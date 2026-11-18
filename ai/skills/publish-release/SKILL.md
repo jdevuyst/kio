@@ -202,16 +202,11 @@ A release tag starts automation that can cross this boundary without another
 pause. Obtain the selected publication authority before that launch, and honor
 any requested human hold before the boundary.
 
-If the user explicitly requests immediate cancellation, cancel promptly and
-check actual publication as the jobs drain. When the user instead asks to pause
-at a particular stage, check the running jobs and public channels immediately.
-Tell the user whether the workflow can pause there, what has already published,
-and what can still publish while they decide. Give this state in the current
-reply even if an earlier update announced the boundary. If the requested pause
-is unavailable or the user may be unaware that publication is already
-irreversible, explain what interruption could still prevent and what would
-remain unfinished. Ask whether to interrupt the active run or let it finish
-before acting on that choice.
+When the user asks to pause, cancel, or change a release in progress, first
+check whether it has passed the point of no return. If you’re unsure the user
+knows what has already been published, tell them what is live, what will happen
+automatically, and which parts can still be stopped or changed. Ask how they
+want to proceed before taking action.
 
 The effective workflow order is:
 

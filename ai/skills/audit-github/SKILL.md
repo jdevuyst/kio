@@ -152,11 +152,9 @@ recovery machinery retained after its stated purpose has ended.
   artifacts and useful local evidence, targets only authorized attempt resources,
   and does not claim to erase provider-internal audit trails. Keep these rules
   coherent across workflows, release instructions and channel documentation.
-- Walk through a pause request that arrives while a registry upload is running.
-  Verify the release instructions tell the user what is already public, whether
-  the requested pause exists, and what stopping or continuing would do. Check
-  that an ambiguous request prompts a decision and an explicit immediate
-  cancellation is acted on promptly.
+- Check the point-of-no-return guidance against a partially published release.
+  Can the user tell which artifacts are already public and decide whether to
+  interrupt the remaining uploads?
 - Recovery reports identify the publication boundary already crossed and the
   remaining reversible actions, and whether existing artifacts can finish through
   `Resume release` or a new version is required. Every run that performed an
