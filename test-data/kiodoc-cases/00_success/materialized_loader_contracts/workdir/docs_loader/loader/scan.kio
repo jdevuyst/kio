@@ -42,6 +42,11 @@ import docs_loader/loader {
   fn module_newtypes
 }
 import docs_loader/loader {
+  fn visibility_is_public;
+  fn visibility_is_scoped;
+  fn visibility_valid_for_owner
+}
+import docs_loader/loader {
   type Alias_decl;
   type Binder_info;
   type Binders;
@@ -103,7 +108,6 @@ import docs_loader/loader { fn pgroups_cons; fn pgroups_nil }
 import docs_loader/loader { fn pnames_cons; fn pnames_has; fn pnames_nil }
 import docs_loader/loader { fn pnames_len; fn un_pgroups; fn un_pnames }
 import docs_loader/loader { fn un_decls; fn un_imports; fn un_modules }
-import docs_loader/loader { fn visibility_is_scoped; fn visibility_valid_for_owner }
 import docs_loader/loader { type Lr_diag; type Lr_image }
 import docs_loader/loader { type Module; type Modules; type Pgroups; type Pnames }
 import docs_loader/macros/control { macro if }
@@ -156,10 +160,11 @@ import docs_loader/token { type Token; type Token_shape; type Toks }
 //   [pub[(a/b)]] type { NAME [A]… <U>… : T { mk; get; }; }
 //   [pub[(a/b)]] rec type { NAME [A]… <U>… : T { mk; get; }; }
 //   rec { type MEMBER; type MEMBER; … }
-//   [pub] host [pub] type NAME … ;
-//   [pub] host [pub] fn NAME (…) -> R;
+//   host type NAME … ;
+//   host fn NAME (…) -> R;
 //
-// and, for a whole-package image, the emitted `.pkg.kio` manifest —
+// A host declaration permits a single `pub` before or after `host`.
+// A whole-package image also includes the emitted `.pkg.kio` manifest —
 // recognized by its `package NAME;` header — whose `build { … }` block is
 // skipped and whose `bridge { … }` block is parsed into the image's
 // contract surface.
@@ -1803,8 +1808,7 @@ fn read_to_semi(ts0: Toks) -> . | Semi_run { read_decl_body(ts0, .f[Bool]) }
 // Scanning `host` declarations
 // =====================================================================
 //
-// `[pub] host [pub] fn NAME sig -> R;` and
-// `[pub] host [pub] type NAME …;` retain the item kind, name, header tokens,
+// `host fn NAME sig -> R;` and `host type NAME …;` retain the item kind, name, header tokens,
 // and name byte offset. Their terminating `;` is consumed but excluded from
 // the retained header; host items carry no body.
 /// Wraps a host scan's `(is-fn, name, header-tokens, name-offset,
@@ -1862,14 +1866,26 @@ fn scan_host_name(is_fn: Bool, ts: Toks, ts0: Toks) -> Host_scan {
   }
 }
 
+fn duplicate_pub(ts: Toks) -> Diag {
+  mk_diag_at(
+  , "dyn_load_prime: malformed image — duplicate `pub` declaration modifier"[String]
+  , head_pos(ts)
+  )
+}
+
 // The head `ts0` is at the `host` keyword.
-fn scan_host(ts0: Toks) -> Host_scan {
+fn scan_host(ts0: Toks, visibility: Visibility) -> Host_scan {
   let after_host = rest(ts0);
-  let after_vis =
-    if(head_word_is(after_host, "pub"[String])) { rest(after_host) } else { after_host };
+  let has_pub = head_word_is(after_host, "pub"[String]);
+  let pub_on_both_sides = if(has_pub) { visibility_is_public(visibility) } else { .f[Bool] };
+  let after_vis = if(has_pub) { rest(after_host) } else { after_host };
   let is_fn = head_word_is(after_vis, "fn"[String]);
   let is_type = head_word_is(after_vis, "type"[String]);
-  if(is_fn) {
+  if(pub_on_both_sides) {
+    widen_sum(Hs_err.mk(duplicate_pub(after_host)))[Host_decl | Hs_err]
+  } else if(head_word_is(after_vis, "pub"[String])) {
+    widen_sum(Hs_err.mk(duplicate_pub(after_vis)))[Host_decl | Hs_err]
+  } else if(is_fn) {
     scan_host_name(.t[Bool], rest(after_vis), ts0)
   } else if(is_type) {
     scan_host_name(.f[Bool], rest(after_vis), ts0)
@@ -2362,7 +2378,9 @@ fn scan_visible_decl(
 , in_group: Bool
 , w: Wip
 ) -> Decl_scan {
-  if(pure) {
+  if(head_word_is(ts, "pub"[String])) {
+    ds_err(duplicate_pub(ts))
+  } else if(pure) {
     if(head_word_is(ts, "fn"[String])) {
       scan_visible_fn(ts, visibility, w)
     } else {
@@ -2508,7 +2526,7 @@ fn scan_visible_decl(
         "`pub(path)` visibility"[String]
       , head_pos(ts)
       ))
-    } else match(un_host_scan(scan_host(ts))) {
+    } else match(un_host_scan(scan_host(ts, visibility))) {
       (
       , .(hd: Host_decl) {
           match(Host_decl.get(hd)) {
@@ -2540,10 +2558,7 @@ fn scan_visible_decl(
 }
 
 fn scan_decl(ts0: Toks, exported: Bool, pure: Bool, w: Wip) -> Decl_scan {
-  let local_pub = head_word_is(ts0, "pub"[String]);
-  let before_visibility = if(local_pub) { rest(ts0) } else { ts0 };
-  let visible = if(local_pub) { .t[Bool] } else { exported };
-  match(read_visibility(before_visibility, visible)) {
+  match(read_visibility(ts0, exported)) {
     (
     , .(read: Visibility_read) {
         match(Visibility_read.get(read)) {

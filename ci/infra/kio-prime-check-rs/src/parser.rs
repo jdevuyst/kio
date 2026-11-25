@@ -831,7 +831,10 @@ impl Parser {
                 };
             }
             self.advance();
-            let _ = self.eat_ident_named("pub");
+            if vis && self.ident_named("pub") {
+                return self.err("duplicate `pub` modifier");
+            }
+            self.eat_ident_named("pub");
             return self.host_item_after_keyword();
         }
 
@@ -2259,13 +2262,18 @@ mod tests {
     }
 
     #[test]
-    fn host_items_accept_redundant_pub() {
+    fn host_items_allow_one_redundant_pub() {
         // Host items are always public; a `pub` before or after `host`
         // is admitted but redundant.
         ok("mod m; pub host type Token;");
         ok("mod m; host pub type Token;");
         ok("mod m; pub host fn print(p0: String) -> .;");
         ok("mod m; host pub fn print(p0: String) -> .;");
+        for item in ["type Token;", "fn print() -> .;"] {
+            for modifiers in ["pub pub host", "pub host pub", "host pub pub"] {
+                err(&format!("mod m; {modifiers} {item}"));
+            }
+        }
     }
 
     #[test]

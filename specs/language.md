@@ -1259,7 +1259,7 @@ import app {type String; fn print}
 pub fn main() { print("hello\n"[String]) }
 ```
 
-`host type` / `host fn` are signature-only — they have no right-hand side; the host fills them in at invocation. They are always public and obey ordinary lexical scoping: another module reaches a `host` item through a plain `import`, exactly like any other `pub` item. There is no private host item; `pub host` / `host pub` are accepted but redundant.
+`host type` / `host fn` are signature-only — they have no right-hand side; the host fills them in at invocation. They are always public and obey ordinary lexical scoping: another module reaches a `host` item through a plain `import`, exactly like any other `pub` item. A host declaration may carry one redundant `pub`, either before or after `host`.
 
 The package file names, with module-path globs, which modules form the host boundary:
 

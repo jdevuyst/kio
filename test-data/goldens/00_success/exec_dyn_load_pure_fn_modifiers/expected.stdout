@@ -1,3 +1,9 @@
+host visibility: loaded
+duplicate host type visibility: dyn_load_prime: malformed image — duplicate `pub` declaration modifier at line 2, column 10
+duplicate host fn visibility: dyn_load_prime: malformed image — duplicate `pub` declaration modifier at line 2, column 10
+repeated prefix visibility: dyn_load_prime: malformed image — duplicate `pub` declaration modifier at line 2, column 5
+repeated ordinary visibility: dyn_load_prime: malformed image — duplicate `pub` declaration modifier at line 2, column 5
+repeated suffix visibility: dyn_load_prime: malformed image — duplicate `pub` declaration modifier at line 2, column 10
 pub pure fn: loaded
 pure pub fn: loaded
 pub(scope) pure fn: loaded

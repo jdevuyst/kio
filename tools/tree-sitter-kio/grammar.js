@@ -7,6 +7,10 @@ function sep1(rule, sep) {
   return seq(repeat(sep), rule, repeat(seq(repeat1(sep), rule)), repeat(sep));
 }
 
+function hostModifier($) {
+  return choice($.keyword_host, seq($._visibility_modifier, $.keyword_host), seq($.keyword_host, $._visibility_modifier));
+}
+
 function kw(word) {
   return token(prec(2, word));
 }
@@ -357,12 +361,11 @@ module.exports = grammar({
     ))),
     _bridge_segment: ($) => choice(alias($._identifier_like, $.identifier), alias(token(/\*\*?/), $.operator_run)),
     host_decl: ($) => choice(
-      seq(optional($._visibility_modifier), $.keyword_host, optional($._visibility_modifier),
-        choice($.host_type_head, alias($._incomplete_host_type_head, $.host_type_head))),
-      seq(optional($._visibility_modifier), $.keyword_host, optional($._visibility_modifier), $.host_fn_head),
+      seq(hostModifier($), choice($.host_type_head, alias($._incomplete_host_type_head, $.host_type_head))),
+      seq(hostModifier($), $.host_fn_head),
     ),
     _variant_host_decl: ($) => seq(
-      optional($._visibility_modifier), $.keyword_host, optional($._visibility_modifier),
+      hostModifier($),
       choice(alias($._signature_host_type_head, $.host_type_head), alias($._signature_host_fn_head, $.host_fn_head)),
     ),
     _signature_host_type_head: ($) => $._host_type_body,

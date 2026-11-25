@@ -117,8 +117,8 @@ host fn print(s: String);
 ```
 
 `host type` / `host fn` are signature-only declarations — no body; the host
-fills them in at invocation. They are always public (`pub host` / `host pub`
-are accepted but redundant) and obey ordinary lexical scoping: a host item's
+fills them in at invocation. They are always public. A single optional `pub` may precede or
+follow `host`. Ordinary lexical scoping applies: a host item's
 signature names types brought into scope by `import`, and another module reaches
 a host item through a plain `import`. There is no env block, no role-priority or
 override system, and no root-to-submodule inheritance — a `host` item is an

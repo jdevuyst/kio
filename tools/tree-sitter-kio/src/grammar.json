@@ -3348,26 +3348,33 @@
               "members": [
                 {
                   "type": "SYMBOL",
-                  "name": "_visibility_modifier"
+                  "name": "keyword_host"
                 },
                 {
-                  "type": "BLANK"
-                }
-              ]
-            },
-            {
-              "type": "SYMBOL",
-              "name": "keyword_host"
-            },
-            {
-              "type": "CHOICE",
-              "members": [
-                {
-                  "type": "SYMBOL",
-                  "name": "_visibility_modifier"
+                  "type": "SEQ",
+                  "members": [
+                    {
+                      "type": "SYMBOL",
+                      "name": "_visibility_modifier"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "keyword_host"
+                    }
+                  ]
                 },
                 {
-                  "type": "BLANK"
+                  "type": "SEQ",
+                  "members": [
+                    {
+                      "type": "SYMBOL",
+                      "name": "keyword_host"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "_visibility_modifier"
+                    }
+                  ]
                 }
               ]
             },
@@ -3399,26 +3406,33 @@
               "members": [
                 {
                   "type": "SYMBOL",
-                  "name": "_visibility_modifier"
+                  "name": "keyword_host"
                 },
                 {
-                  "type": "BLANK"
-                }
-              ]
-            },
-            {
-              "type": "SYMBOL",
-              "name": "keyword_host"
-            },
-            {
-              "type": "CHOICE",
-              "members": [
-                {
-                  "type": "SYMBOL",
-                  "name": "_visibility_modifier"
+                  "type": "SEQ",
+                  "members": [
+                    {
+                      "type": "SYMBOL",
+                      "name": "_visibility_modifier"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "keyword_host"
+                    }
+                  ]
                 },
                 {
-                  "type": "BLANK"
+                  "type": "SEQ",
+                  "members": [
+                    {
+                      "type": "SYMBOL",
+                      "name": "keyword_host"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "_visibility_modifier"
+                    }
+                  ]
                 }
               ]
             },
@@ -3438,26 +3452,33 @@
           "members": [
             {
               "type": "SYMBOL",
-              "name": "_visibility_modifier"
+              "name": "keyword_host"
             },
             {
-              "type": "BLANK"
-            }
-          ]
-        },
-        {
-          "type": "SYMBOL",
-          "name": "keyword_host"
-        },
-        {
-          "type": "CHOICE",
-          "members": [
-            {
-              "type": "SYMBOL",
-              "name": "_visibility_modifier"
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "_visibility_modifier"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "keyword_host"
+                }
+              ]
             },
             {
-              "type": "BLANK"
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "keyword_host"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "_visibility_modifier"
+                }
+              ]
             }
           ]
         },
