@@ -618,7 +618,7 @@ pub trait SurfaceToDesugared {
                     rec_span: group.rec_span,
                     open_brace_span: group.open_brace_span,
                     close_brace_span: group.close_brace_span,
-                    deferred_rec_labels_diagnostic: group.deferred_rec_labels_diagnostic.clone(),
+                    deferred_rec_labels_diagnostic: None,
                     meta: crate::ast::convert_meta(&group.meta),
                 })])
             }

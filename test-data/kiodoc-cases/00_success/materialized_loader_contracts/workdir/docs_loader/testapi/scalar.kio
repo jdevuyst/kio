@@ -23,8 +23,8 @@ import docs_loader/testapi { type Bool; type F64; type I32; type Scalar; type St
 // Literal construction — a literal's text + a host representation key → a Scalar
 // =====================================================================
 //
-// A Kio' literal pins a host-typed value with its `(Type)` annotation —
-// `42(I32)`, `"hi"(String)`, `.t(Bool)`, `562.406(F64)`. The interpreter
+// A Kio' literal pins a host-typed value with its `[Type]` annotation —
+// `42[I32]`, `"hi"[String]`, `.t[Bool]`, `562.406[F64]`. The interpreter
 // parses neither the value nor the type: it carries the literal's **raw
 // text** and exact resolved host-type descriptor. The fixture's literal
 // capability maps that descriptor to a representation key and constructs the

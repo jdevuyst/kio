@@ -763,7 +763,7 @@ impl FnPurityExt for () {
     }
 }
 
-/// The container shape for a literal's `(Type)` annotation, which
+/// The container shape for a literal's `[Type]` annotation, which
 /// narrows at the Lowered → Kio' boundary. `Option<Type<P>>` through
 /// the surface phases ([`Surface`] / [`Desugared`] / [`Lowered`]) —
 /// where the annotation is optional syntax the user may omit — and
@@ -778,7 +778,7 @@ impl FnPurityExt for () {
 /// Eval-facing staging may instead carry the private
 /// [`RESIDUAL_LITERAL_TYPE_HOLE`] sentinel, which the consuming
 /// PrePrime → UncheckedPrime conversion restores to `None`.
-/// `specs/grammar.md` § Kio' grammar mandates a `(Type)` on every
+/// `specs/grammar.md` § Kio' grammar mandates a `[Type]` on every
 /// serialized literal (`LiteralCall ::= LITERAL '(' Type ')'`), so a
 /// bare serialized Kio' literal is statically unrepresentable.
 pub trait LitAnnotationExt<P: Phase> {
@@ -820,7 +820,7 @@ impl<P: Phase> LitAnnotationExt<P> for Type<P> {
         ty.unwrap_or_else(|| {
             unreachable!(
                 "literal at {span:?} reached a mandatory-annotation phase without a resolved \
-                 `(Type)` annotation or the eval-staging sentinel; substitution must pin or \
+                 `[Type]` annotation or the eval-staging sentinel; substitution must pin or \
                  explicitly residualize every literal before crossing that boundary"
             )
         })
@@ -860,7 +860,7 @@ pub(crate) fn is_residual_literal_type_hole<P: Phase>(ty: &Type<P>) -> bool {
     )
 }
 
-/// Convert a literal's `(Type)` annotation across phases, dropping the
+/// Convert a literal's `[Type]` annotation across phases, dropping the
 /// residual literal-type hole ([`RESIDUAL_LITERAL_TYPE_HOLE`]) to the
 /// bare (`None`) compile-time hole. The hole is only ever produced in the
 /// eval path's private substitution staging phase; every other conversion
@@ -893,6 +893,15 @@ where
 /// (`Expr<Self>`, `()`, `bool`, `usize`, `NodeId`, `Vec<Trivia>`, `Never`)
 /// so the bound is satisfied without per-phase impls.
 pub trait Phase: Sized {
+    /// A pending compact-recursion syntax diagnostic belongs to checked
+    /// Lowered and bodyless contract declarations, before executable Prime.
+    type RecLabelsDiagnostic: Copy
+        + std::fmt::Debug
+        + Eq
+        + serde::Serialize
+        + serde::de::DeserializeOwned
+        + Into<DeferredRecLabelsDiagnostic>;
+
     type FnBody: Clone
         + std::fmt::Debug
         + PartialEq
@@ -1020,7 +1029,7 @@ pub trait Phase: Sized {
         + Eq
         + serde::Serialize
         + serde::de::DeserializeOwned;
-    /// Witness for the `(Type)` annotation on the literal `Expr`
+    /// Witness for the `[Type]` annotation on the literal `Expr`
     /// variants (`StrLit` / `IntLit` / `FloatLit` / `BoolLit`).
     /// `Option<Type<P>>` through the surface phases ([`Surface`] /
     /// [`Desugared`] / [`Lowered`]) — where the annotation is optional
@@ -1483,6 +1492,7 @@ pub struct FnTypeCapabilities {
 pub struct Surface;
 
 impl Phase for Surface {
+    type RecLabelsDiagnostic = Never;
     type FnBody = Expr<Self>;
     type ExprBlockSyntax = ();
     type ExpressionOccurrence = ();
@@ -1534,6 +1544,7 @@ impl Phase for Surface {
 pub struct Desugared;
 
 impl Phase for Desugared {
+    type RecLabelsDiagnostic = Never;
     type FnBody = Expr<Self>;
     type ExprBlockSyntax = Never;
     type ExpressionOccurrence = ();
@@ -1577,6 +1588,8 @@ impl Phase for Desugared {
 pub struct Lowered;
 
 impl Phase for Lowered {
+    type RecLabelsDiagnostic = DeferredRecLabelsDiagnostic;
+
     type FnBody = Expr<Self>;
     type ExprBlockSyntax = Never;
     type ExpressionOccurrence = ExpressionOccurrence;
@@ -1623,6 +1636,7 @@ impl Phase for Lowered {
 pub struct UncheckedPrime;
 
 impl Phase for UncheckedPrime {
+    type RecLabelsDiagnostic = Never;
     type FnBody = Expr<Self>;
     type ExprBlockSyntax = Never;
     type ExpressionOccurrence = ();
@@ -1679,6 +1693,7 @@ impl Phase for UncheckedPrime {
 pub struct Prime;
 
 impl Phase for Prime {
+    type RecLabelsDiagnostic = Never;
     type FnBody = Expr<Self>;
     type ExprBlockSyntax = Never;
     type ExpressionOccurrence = ExpressionOccurrence;
@@ -1732,6 +1747,7 @@ impl Phase for Prime {
 pub struct Enriched;
 
 impl Phase for Enriched {
+    type RecLabelsDiagnostic = Never;
     type FnBody = Expr<Self>;
     type ExprBlockSyntax = Never;
     type ExpressionOccurrence = ();
@@ -1796,6 +1812,7 @@ impl Phase for Enriched {
 pub struct Routed;
 
 impl Phase for Routed {
+    type RecLabelsDiagnostic = Never;
     type FnBody = Expr<Self>;
     type ExprBlockSyntax = Never;
     type ExpressionOccurrence = ();
@@ -1980,10 +1997,10 @@ pub struct TypeRecGroup<P: Phase = Surface> {
     /// A compact nominal declaration whose required `rec` marker
     /// was omitted. Label lowering temporarily keeps the declaration's whole
     /// generated type scope in this group so the shared signature checker can
-    /// validate it before publishing the tailored marker diagnostic. Valid
-    /// source and persistent Kio' artifacts leave this unset.
+    /// validate it before publishing the tailored marker diagnostic.
+    /// Executable Prime and its descendants forbid this payload.
     #[serde(default)]
-    pub deferred_rec_labels_diagnostic: Option<DeferredRecLabelsDiagnostic>,
+    pub deferred_rec_labels_diagnostic: Option<P::RecLabelsDiagnostic>,
     pub meta: Meta<P>,
 }
 
@@ -1991,11 +2008,17 @@ pub struct TypeRecGroup<P: Phase = Surface> {
 /// compact nominal declaration. The shared checker emits the missing-marker error
 /// after every generated member passes ordinary visibility, kind, arity,
 /// nominal-grounding, and positivity checks.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DeferredRecLabelsDiagnostic {
     pub reference_span: Span,
     pub declaration_span: Span,
     pub head_span: Span,
+}
+
+impl From<Never> for DeferredRecLabelsDiagnostic {
+    fn from(uninhabited: Never) -> Self {
+        match uninhabited {}
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -4999,7 +5022,7 @@ pub enum Expr<P: Phase = Surface> {
         meta: Meta<P>,
     },
     /// String literal, post-escape. `annotation` is the trailing
-    /// `(Type)` call form (`"hi"(String)`). Its container narrows
+    /// type annotation (`"hi"[String]`). Its container narrows
     /// across the Kio' boundary ([`Phase::LitAnnotation`]):
     /// `Option<Type<P>>` at the surface phases, where `None` is a bare
     /// literal whose type the typer resolves from context; a bare
@@ -5013,7 +5036,7 @@ pub enum Expr<P: Phase = Surface> {
         meta: Meta<P>,
     },
     /// Integer literal — no decimal point. `annotation` is the trailing
-    /// `(Type)` call form (`100(I32)`). See [`Expr::StrLit`] on the
+    /// type annotation (`100[I32]`). See [`Expr::StrLit`] on the
     /// `annotation` field's phase-narrowing container.
     IntLit {
         #[serde(skip)]
@@ -6950,6 +6973,10 @@ where
     P: Phase<ItemLabels = Never>,
     Q: Phase,
 {
+    assert!(
+        group.deferred_rec_labels_diagnostic.is_none(),
+        "a deferred recursive label diagnostic must be consumed before rebranding",
+    );
     TypeRecGroup {
         members: group
             .members
@@ -6969,7 +6996,7 @@ where
         rec_span: group.rec_span,
         open_brace_span: group.open_brace_span,
         close_brace_span: group.close_brace_span,
-        deferred_rec_labels_diagnostic: group.deferred_rec_labels_diagnostic.clone(),
+        deferred_rec_labels_diagnostic: None,
         meta: convert_meta(&group.meta),
     }
 }

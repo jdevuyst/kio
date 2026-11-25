@@ -336,6 +336,8 @@ mod tests {
         let [Item::TypeRecGroup(group)] = lowered.items.as_slice() else {
             panic!("expected one recursive type group")
         };
+        let _: &Option<crate::ast::Never> = &group.deferred_rec_labels_diagnostic;
+        assert!(group.source_layout.is_some());
         assert_eq!(group.members.len(), 2);
     }
 

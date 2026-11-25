@@ -313,7 +313,14 @@ impl<'a> Recoverer<'a> {
             Item::TypeAlias(a) => Item::TypeAlias(convert_type_alias::<Prime, Enriched>(a)),
             Item::Newtype(d) => Item::Newtype(convert_newtype::<Prime, Enriched>(d)),
             Item::TypeRecGroup(group) => {
-                Item::TypeRecGroup(crate::ast::convert_type_rec_group::<Prime, Enriched>(group))
+                let mut group = crate::ast::convert_type_rec_group::<Prime, Enriched>(group);
+                // Declaration validation consumed the written delimiter and
+                // layout evidence for recursive-group diagnostics.
+                group.source_layout = None;
+                group.rec_span = None;
+                group.open_brace_span = None;
+                group.close_brace_span = None;
+                Item::TypeRecGroup(group)
             }
             // Host items are signature-only and opaque in Kio' — a plain
             // phase rebrand suffices, no body to recover.

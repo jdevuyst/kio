@@ -96,8 +96,8 @@ pub fn un_group_slots(groups: Group_slots) -> . | (I32 & Group_slots) { Group_sl
 // Lit — a literal's raw source text paired with its exact host type
 // =====================================================================
 //
-// A Kio' literal pins a host-typed value with a mandatory `(Type)`
-// annotation (`5(I32)`, `"hi"(String)`, `.t(Bool)`, `562.406(F64)`;
+// A Kio' literal pins a host-typed value with a mandatory `[Type]`
+// annotation (`5[I32]`, `"hi"[String]`, `.t[Bool]`, `562.406[F64]`;
 // `specs/prime.md` § Host declarations). The interpreter parses **neither**
 // the value nor the type: it carries the literal's raw source text and the
 // annotation's exact resolved `Host_type` descriptor. The host constructs

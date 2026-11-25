@@ -486,9 +486,7 @@ pub fn value_type_with_locals<P: ReconProfile>(
             ret_ty,
             ..
         } => Some(profile.resolved_call_return_type(sig, type_args, args, ret_ty)),
-        // Every Kio' literal carries its host type directly in the
-        // now-mandatory `(Type)` annotation (`"ok"(String)`,
-        // `42(I32)`), so a literal never reconstructs to a gap.
+        // The literal's `[Type]` annotation supplies its resolved host type.
         Expr::StrLit { annotation, .. }
         | Expr::IntLit { annotation, .. }
         | Expr::FloatLit { annotation, .. }

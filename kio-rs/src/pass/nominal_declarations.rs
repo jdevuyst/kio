@@ -260,7 +260,10 @@ fn emit_recursive_partition<Q: ResolvePhase>(
 /// Validate the supplied members under one compact declaration's recursive
 /// scope, then emit their minimal ordinary declarations. Contract callers
 /// supply members after applying their payload-visibility projection.
-pub(crate) fn normalize_compact_declaration<P: Phase, Q: ResolvePhase>(
+pub(crate) fn normalize_compact_declaration<
+    P: Phase,
+    Q: ResolvePhase<RecLabelsDiagnostic = DeferredRecLabelsDiagnostic>,
+>(
     d: &Labels<P>,
     members: Vec<TypeRecMember<Q>>,
 ) -> Result<Vec<Item<Q>>, Error> {
@@ -286,6 +289,11 @@ pub(crate) fn normalize_compact_declaration<P: Phase, Q: ResolvePhase>(
             // validated every member. It then publishes the tailored
             // marker diagnostic; any kind, arity, grounding, or
             // positivity defect wins first with its ordinary error.
+            let diagnostic = DeferredRecLabelsDiagnostic {
+                reference_span: primary,
+                declaration_span: span,
+                head_span,
+            };
             return Ok(vec![Item::TypeRecGroup(TypeRecGroup {
                 members,
                 doc: None,
@@ -293,11 +301,7 @@ pub(crate) fn normalize_compact_declaration<P: Phase, Q: ResolvePhase>(
                 rec_span: None,
                 open_brace_span: None,
                 close_brace_span: None,
-                deferred_rec_labels_diagnostic: Some(DeferredRecLabelsDiagnostic {
-                    reference_span: primary,
-                    declaration_span: span,
-                    head_span,
-                }),
+                deferred_rec_labels_diagnostic: Some(diagnostic),
                 meta: Meta::new(span),
             })]);
         }

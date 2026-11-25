@@ -1,0 +1,5 @@
+mod main;
+
+host type I32 role(i32);
+
+fn answer() -> I32 { 42 }

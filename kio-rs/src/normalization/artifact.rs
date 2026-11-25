@@ -1,4 +1,4 @@
-//! Validated evaluator ownership and same-artifact context preparation.
+//! Evaluator inputs and the resolution tables derived from each artifact.
 
 use std::sync::Arc;
 
@@ -15,7 +15,7 @@ use crate::pass::resolve::Package;
 #[cfg(test)]
 use crate::span::Span;
 
-/// Resolved evaluator assembly, before its consumer-specific validation.
+/// Resolved evaluator package and the primitive bindings it uses.
 #[derive(Debug)]
 pub(crate) struct EvalArtifactInput {
     package: EvalPackage,
@@ -43,8 +43,10 @@ impl EvalArtifactInput {
     }
 }
 
-/// Independently validated Kio' evaluator input paired with the explicit
-/// host-provided primitive environment under which it may reduce.
+/// A Kio'-shaped package and its explicit primitive environment. Ordinary
+/// evaluation derives both from checked source after runtime Prime validation.
+/// Staged macro evaluation validates its package, primitive bindings, and
+/// implementation expression together before constructing this artifact.
 /// Cloning retains one private evaluator generation; constructing another
 /// artifact, including from identical parts, creates a distinct generation.
 #[derive(Debug, Clone)]
@@ -55,7 +57,7 @@ pub struct EvalArtifact {
 }
 
 impl EvalArtifact {
-    fn from_validated_parts(package: EvalPackage, primitives: EvalPrimitiveEnv) -> Self {
+    fn from_parts(package: EvalPackage, primitives: EvalPrimitiveEnv) -> Self {
         Self {
             package: Arc::new(package),
             primitives,
@@ -72,7 +74,7 @@ impl EvalArtifact {
             checked.elaborations(),
         )?;
         let (package, primitives) = input.into_parts();
-        Ok(Self::from_validated_parts(package, primitives))
+        Ok(Self::from_parts(package, primitives))
     }
 
     pub fn package(&self) -> &Package<UncheckedPrime> {
@@ -95,9 +97,7 @@ impl EvalArtifact {
         let module = &self
             .package
             .module(module_path)
-            .unwrap_or_else(|| {
-                panic!("validated evaluator artifact is missing module `{module_path}`")
-            })
+            .unwrap_or_else(|| panic!("evaluator artifact is missing module `{module_path}`"))
             .module;
         let (fn_defs, qualified_fn_defs) = eval_fn_tables(self.package(), module)?;
         Ok(PreparedEvalModule {
@@ -131,7 +131,7 @@ impl UserMacroEvalArtifactPair {
         )?;
         let (package, primitives) = input.into_parts();
         Ok(Self {
-            artifact: Arc::new(EvalArtifact::from_validated_parts(package, primitives)),
+            artifact: Arc::new(EvalArtifact::from_parts(package, primitives)),
             implementation,
             implementation_module_path,
         })
@@ -209,12 +209,12 @@ impl std::ops::Deref for EvalArtifact {
     }
 }
 
-/// Immutable evaluator context bound to one validated artifact generation.
+/// Immutable evaluator context bound to one artifact generation.
 ///
 /// This wrapper is crate-private so the shared compile/closure caches can be
 /// used only while the package, primitive grants, and root resolution tables
-/// remain exactly those validated for the retained artifact. Public mutable
-/// [`EvalCtx`] values always compile under a fresh root generation instead.
+/// belong to that generation. Public mutable [`EvalCtx`] values compile
+/// under a fresh root generation.
 pub(crate) struct AuthenticatedEvalCtx<'m> {
     inner: EvalCtx<'m>,
     source_generation: EvalSourceGeneration,
@@ -327,7 +327,7 @@ pub(super) mod tests {
             crate::pass::substitute::substitute_package_for_eval(&package, &Elaborations::new())
                 .expect("evaluator artifact");
         let (package, primitives) = input.into_parts();
-        EvalArtifact::from_validated_parts(package, primitives)
+        EvalArtifact::from_parts(package, primitives)
     }
 
     pub(in crate::normalization) fn reserved_shadow_artifact() -> EvalArtifact {
@@ -401,7 +401,7 @@ pub(super) mod tests {
             crate::pass::substitute::substitute_package_for_eval(&package, &Elaborations::new())
                 .expect("shadow evaluator artifact");
         let (package, primitives) = input.into_parts();
-        EvalArtifact::from_validated_parts(package, primitives)
+        EvalArtifact::from_parts(package, primitives)
     }
 
     #[test]

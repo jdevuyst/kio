@@ -48,7 +48,7 @@ import token { type Token; type Toks }
 // holds the verbatim source text — sign, digits, a single `.`-separated
 // fractional part, and an optional `e` / `E` exponent with an optional
 // sign (`562.406`, `1.5e-3`) — not a parsed number. The interpreter never
-// parses a scalar: the parser pairs this text with the literal's `(Type)`
+// parses a scalar: the parser pairs this text with the literal's `[Type]`
 // annotation and the host constructs the scalar (`testapi/scalar.kio`'s
 // `make_scalar`). So every numeric shape a host scalar supports lexes as
 // one raw-text run.
@@ -56,7 +56,7 @@ import token { type Token; type Toks }
 // **The negative-literal carve-out** (`specs/prime.md` § Lexical
 // structure): a `-` flush against a digit fuses into the literal at an
 // expression-starting position. The Prime emitter writes negative
-// numeric literals exactly so — `-5(I32)`, `-1.5(F64)`. In the
+// numeric literals exactly so — `-5[I32]`, `-1.5[F64]`. In the
 // fully-parenthesized, operator-free term subset a `-` that precedes a
 // digit is always at an expression start (the only neighbours a `-` can
 // have before a digit are `(`, `,`, `{`, `=`, or the buffer start), so the

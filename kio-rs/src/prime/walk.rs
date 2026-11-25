@@ -253,7 +253,7 @@ pub trait SurfaceToPrime {
                     rec_span: group.rec_span,
                     open_brace_span: group.open_brace_span,
                     close_brace_span: group.close_brace_span,
-                    deferred_rec_labels_diagnostic: group.deferred_rec_labels_diagnostic.clone(),
+                    deferred_rec_labels_diagnostic: None,
                     meta: crate::ast::convert_meta(&group.meta),
                 }))
             }
@@ -450,7 +450,7 @@ pub trait SurfaceToPrime {
         })
     }
 
-    /// Walk a Kio' literal's mandatory `(Type)` annotation. Kio'
+    /// Walk a Kio' literal's mandatory `[Type]` annotation. Kio'
     /// requires an explicit annotation on every literal
     /// (`specs/grammar.md` § Kio' grammar), so the annotation is
     /// non-optional at `Prime`; a bare or `_`-annotated literal is a
@@ -465,9 +465,8 @@ pub trait SurfaceToPrime {
             Some(t) if !matches!(t, Type::Infer { .. }) => self.walk_type(t),
             _ => Err(Error::parse(
                 span,
-                "Kio' requires a `(Type)` annotation on every literal \
-                 (e.g. `42(I32)`, `\"hi\"(String)`); a bare literal is a surface form and \
-                 is not valid Kio'",
+                "Kio' requires an explicit `[Type]` annotation on every literal, \
+                 for example `42[I32]` or `\"hi\"[String]`",
             )),
         }
     }

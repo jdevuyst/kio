@@ -273,9 +273,9 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
 
         // Number literal: digits, optional `.digits`, optional
         // exponent. No width suffix — a Kio' literal's type comes
-        // from its mandatory trailing `(Type)` call form
+        // from its mandatory trailing `[Type]` annotation
         // (specs/grammar.md § Kio' grammar — `LiteralCall ::=
-        // LITERAL '(' Type ')'`). `100i32` lexes as the integer
+        // LITERAL '[' Type ']'`). `100i32` lexes as the integer
         // `100` followed by the identifier `i32`, which the parser
         // then rejects.
         if b.is_ascii_digit() {

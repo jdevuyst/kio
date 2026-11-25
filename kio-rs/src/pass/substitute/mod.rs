@@ -66,6 +66,7 @@ use rayon::prelude::*;
 pub(crate) struct PrePrime;
 
 impl Phase for PrePrime {
+    type RecLabelsDiagnostic = crate::ast::Never;
     type FnBody = Expr<Self>;
     type ExprBlockSyntax = Never;
     type ExpressionOccurrence = ();

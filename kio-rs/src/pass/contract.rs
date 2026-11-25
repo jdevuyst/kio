@@ -86,12 +86,27 @@ where
                         &mut lower_declaration,
                     )?;
                     if owner.rec_span.is_none() {
-                        crate::pass::nominal_declarations::normalize_compact_declaration(
-                            &owner, members,
-                        )?
-                    } else {
-                        partition_nominal_members(members, owner.rec_span, owner.meta.span)?
+                        use crate::ast::TypeRecMember;
+                        let members = members
+                            .iter()
+                            .map(|member| match member {
+                                TypeRecMember::TypeAlias(alias) => {
+                                    TypeRecMember::TypeAlias(crate::ast::convert_type_alias(alias))
+                                }
+                                TypeRecMember::Newtype(newtype) => {
+                                    TypeRecMember::Newtype(crate::ast::convert_newtype(newtype))
+                                }
+                                TypeRecMember::Labels(_, ext) => match *ext {},
+                            })
+                            .collect();
+                        items.extend(
+                            crate::pass::nominal_declarations::normalize_compact_declaration(
+                                &owner, members,
+                            )?,
+                        );
+                        continue;
                     }
+                    partition_nominal_members(members, owner.rec_span, owner.meta.span)?
                 }
                 Item::TypeRecGroup(group)
                     if group
@@ -257,6 +272,7 @@ pub(crate) fn package_file<P: Phase>(
 }
 
 impl<P: Phase + Clone + std::fmt::Debug + Eq> Phase for Contract<P> {
+    type RecLabelsDiagnostic = crate::ast::DeferredRecLabelsDiagnostic;
     type FnBody = NoBody;
     type ExprBlockSyntax = Never;
     type ExpressionOccurrence = ExpressionOccurrence;

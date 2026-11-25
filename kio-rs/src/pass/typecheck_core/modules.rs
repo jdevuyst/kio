@@ -567,8 +567,8 @@ where
                             crate::ast::TypeRecMember::Labels(_, ext) => match *ext {},
                         }
                     }
-                    if let Some(deferred) = &group.deferred_rec_labels_diagnostic {
-                        Err(missing_recursive_labels_marker_error(deferred))
+                    if let Some(deferred) = group.deferred_rec_labels_diagnostic {
+                        Err(missing_recursive_labels_marker_error(&deferred.into()))
                     } else {
                         Ok(())
                     }
