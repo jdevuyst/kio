@@ -36,7 +36,6 @@ expect_exit 2 "$KIO_BIN" sig --force
 expect_exit 2 "$KIO_BIN" sig status --force
 expect_exit 2 "$KIO_BIN" sig log --force
 expect_exit 2 "$KIO_BIN" sig commit --force
-expect_exit 2 "$KIO_BIN" sig compact 1 --force
 
 # None of the above may have written a changelog (they all rejected
 # before any mutation).

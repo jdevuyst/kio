@@ -17,8 +17,6 @@
 //!   (see [`status_exit_code`] for the precedence).
 //! - `kio sig log` — pretty-print the changelog; `--breaking` /
 //!   `--since <version>` filter the displayed versions.
-//! - `kio sig compact <version>` — collapse additive pre-`<version>`
-//!   history into a synthesized boundary block.
 //!
 //! `--stdout` on the write-path commands prints the recomputed
 //! changelog to stdout instead of writing the `*.sig.kio` file.
@@ -45,7 +43,6 @@ const HELP_TEMPLATE: &str = "Usage: kio sig [<package-path>...]
        kio sig uncommit [--force] [--stdout] [<package-path>...]
        kio sig status [<package-path>...]
        kio sig log [--breaking] [--since <version>] [<package-path>...]
-       kio sig compact <version> [--stdout] [<package-path>...]
 
 Record and gate a package's versioned contract changelog (`*.sig.kio`).
 
@@ -58,7 +55,6 @@ any unrecorded delta). `uncommit --force` pops the most-recently-sealed
 version back into the draft (tip-only; refused without `--force` since it
 rewrites a sealed contract). `status` is the CI gate. `log` pretty-prints
 the changelog (`--breaking` / `--since` filter the displayed versions).
-`compact <version>` collapses additive pre-`<version>` history.
 
 With no <package-path>, every package in the current directory's subtree
 is processed independently. A <package-path> (a directory or a
@@ -95,7 +91,7 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 
     // The subcommand is the first non-flag positional that isn't a
-    // package path. `stage`, `commit`, `status`, `log`, `compact` are
+    // package path. `stage`, `commit`, `uncommit`, `status`, `log` are
     // reserved keywords; a bare `kio sig` (no subcommand) is a
     // non-mutating status summary.
     let mut subcommand = SigCommand::Status;
@@ -105,7 +101,6 @@ pub fn run(args: &[String]) -> ExitCode {
     let mut log_breaking = false;
     let mut log_since: Option<u32> = None;
     let mut positionals: Vec<String> = Vec::new();
-    let mut compact_version: Option<u32> = None;
     let mut i = 0;
     let mut parsed_subcommand = false;
     while i < args.len() {
@@ -179,25 +174,6 @@ pub fn run(args: &[String]) -> ExitCode {
                 subcommand = SigCommand::Log;
                 parsed_subcommand = true;
             }
-            "compact" if !parsed_subcommand => {
-                parsed_subcommand = true;
-                // The next non-flag token is the collapse-before version.
-                i += 1;
-                let Some(ver_arg) = args.get(i) else {
-                    eprintln!("error: `kio sig compact` requires a <version> argument");
-                    return ExitCode::Usage;
-                };
-                match ver_arg.parse::<u32>() {
-                    Ok(v) if v >= 1 => compact_version = Some(v),
-                    _ => {
-                        eprintln!(
-                            "error: `kio sig compact` <version> must be a positive integer, got `{ver_arg}`"
-                        );
-                        return ExitCode::Usage;
-                    }
-                }
-                subcommand = SigCommand::Compact;
-            }
             // Any other positional is a package selector.
             other => positionals.push(other.to_owned()),
         }
@@ -223,7 +199,7 @@ pub fn run(args: &[String]) -> ExitCode {
 
     // `--stdout` only applies to the write-path commands.
     if matches!(subcommand, SigCommand::Status | SigCommand::Log) && stdout {
-        eprintln!("error: `--stdout` is only valid on `kio sig stage` / `commit` / `compact`");
+        eprintln!("error: `--stdout` is only valid on `kio sig stage` / `commit` / `uncommit`");
         return ExitCode::Usage;
     }
 
@@ -274,7 +250,6 @@ pub fn run(args: &[String]) -> ExitCode {
                 dir,
                 &subcommand,
                 stdout,
-                compact_version,
                 message.as_deref(),
                 &log_filter,
                 cap,
@@ -309,7 +284,6 @@ enum SigCommand {
     Uncommit { force: bool },
     Status,
     Log,
-    Compact,
 }
 
 /// Combine a per-package result into the running overall exit code.
@@ -417,7 +391,7 @@ fn resolve_package_dirs(cwd: &Path, selectors: &[String]) -> Result<Vec<PathBuf>
 /// Canonicalize + deduplicate resolved package directories, preserving
 /// first-seen order. Overlapping / duplicate selectors (`./pkg ./pkg`,
 /// or `./pkg ./pkg/foo.pkg.kio`) collapse to one entry, so a fan-out
-/// command (`commit` / `compact`) mutates each package exactly once.
+/// command (`commit` / `uncommit`) mutates each package exactly once.
 fn dedup_dirs(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
     let mut out = Vec::with_capacity(dirs.len());
@@ -438,7 +412,6 @@ fn run_one(
     pkg_dir: &Path,
     command: &SigCommand,
     stdout: bool,
-    compact_version: Option<u32>,
     message: Option<&str>,
     log_filter: &LogFilter,
     cap: &mut CapturedOutput,
@@ -460,18 +433,6 @@ fn run_one(
         Ok(file) => file,
         Err(code) => return code,
     };
-
-    if let SigCommand::Compact = command {
-        let version = compact_version.expect("compact parsed its version");
-        return run_compact(
-            pkg_dir,
-            &package_name,
-            existing.as_ref(),
-            version,
-            stdout,
-            cap,
-        );
-    }
 
     // The remaining commands need the typechecked package. The `1x`
     // typecheck cascade short-circuits here, before any sig comparison.
@@ -528,9 +489,7 @@ fn run_one(
             cap,
         ),
         SigCommand::Status => run_status(&package_name, existing.as_ref(), &plan, cap),
-        SigCommand::Log | SigCommand::Compact => {
-            unreachable!("log / compact handled before typecheck")
-        }
+        SigCommand::Log => unreachable!("log handled before typecheck"),
     }
 }
 
@@ -1224,367 +1183,7 @@ fn resolve_sig_context_head(
     None
 }
 
-/// `kio sig compact <version>` — collapse additive pre-`<version>`
-/// history into a synthesized boundary block, then carry versions
-/// `>= version` through canonical emission without changing their
-/// operations or generations. The collapsed prefix must contain first
-/// introductions only. A `modify`, `remove`, re-add, or other history
-/// that cannot be expressed by one add-only boundary is rejected before
-/// the changelog write begins. The cut cannot pass the current header,
-/// so an open draft always remains in the suffix.
-fn run_compact(
-    pkg_dir: &Path,
-    package_name: &str,
-    existing: Option<&SignatureFile<Surface>>,
-    version: u32,
-    stdout: bool,
-    cap: &mut CapturedOutput,
-) -> ExitCode {
-    let Some(file) = existing else {
-        cap_errln!(
-            cap,
-            "error: `{package_name}` has no `*.sig.kio` changelog to compact"
-        );
-        return ExitCode::Build;
-    };
-    let max_version = file.versions.iter().map(|v| v.version).max().unwrap_or(0);
-    let max_cut = max_version.saturating_add(1).min(file.version);
-    if version < 1 || version > max_cut {
-        cap_errln!(
-            cap,
-            "error: `kio sig compact {version}` is out of range — the cut must be within v(1)..=v({max_cut}) and cannot exceed `{package_name}`'s current header v({})",
-            file.version
-        );
-        return ExitCode::Build;
-    }
-    let compacted_text = match compact_file(file, package_name, version) {
-        Ok(text) => text,
-        Err(e) => {
-            cap_errln!(
-                cap,
-                "error: cannot compact `{package_name}` history before v({version}): {}",
-                e.diag().1
-            );
-            return ExitCode::Build;
-        }
-    };
-    write_text_or_print(
-        pkg_dir,
-        package_name,
-        &compacted_text,
-        stdout,
-        "compacted",
-        cap,
-    )
-}
-
-/// Pure compact computation: collapse `file`'s pre-`version` history into
-/// a synthesized boundary block, carrying versions `>= version` through
-/// canonical emission without changing their operations or generations.
-/// The exact returned text has already been parsed and replayed to prove
-/// that it reproduces the complete interface and retained-removal state,
-/// including every suffix removal's original generation. Separated from
-/// `run_compact` so the replay-equivalence invariant is unit-testable
-/// without disk I/O.
-fn compact_file(
-    file: &SignatureFile<Surface>,
-    package_name: &str,
-    version: u32,
-) -> Result<String, sig::ReplayError> {
-    let max_version = file.versions.iter().map(|v| v.version).max().unwrap_or(0);
-    let max_cut = max_version.saturating_add(1).min(file.version);
-    if version < 1 || version > max_cut {
-        return Err(crate::error::Error::bridge(
-            file.meta.span,
-            format!(
-                "compact cut v({version}) is outside v(1)..=v({max_cut}); a cut cannot exceed the current header v({})",
-                file.version
-            ),
-        ));
-    }
-    validate_compact_prefix(file, version)?;
-
-    // Replay the operation-additive prefix to recover its effective
-    // interface. First-introduction-only eligibility proves there is no
-    // retained removal to flatten and no later incarnation to choose
-    // between.
-    let through = version.saturating_sub(1);
-    let replayed = sig::replay_through(file, through)?;
-
-    // Materialize the surviving interface as a single synthesized
-    // add-only boundary at version `through` (the last collapsed
-    // version). Each surviving suffix block keeps the same version,
-    // operation, message, declaration, and removal generation, while
-    // the canonical emitter may normalize its presentation.
-    let boundary = if through > 0 {
-        synthesize_boundary_block(through, &replayed)
-    } else {
-        None
-    };
-
-    let has_prefix = file.versions.iter().any(|block| block.version < version);
-    if has_prefix && boundary.is_none() {
-        let span = file
-            .versions
-            .iter()
-            .find(|block| block.version < version)
-            .map_or(file.meta.span, |block| block.span);
-        return Err(crate::error::Error::bridge(
-            span,
-            "the pre-cut history has no representable compact boundary; compact leaves no implicit version gap",
-        ));
-    }
-
-    let mut versions: Vec<SigVersion<Surface>> = Vec::new();
-    if let Some(block) = boundary {
-        versions.push(block);
-    }
-    for v in &file.versions {
-        if v.version >= version {
-            versions.push(v.clone());
-        }
-    }
-    let compacted = SignatureFile {
-        pkg: package_name.to_owned(),
-        version: file.version,
-        versions,
-        meta: crate::ast::Meta::new(crate::span::Span::new(0, 0)),
-    };
-
-    // Full replay equality preserves the resulting interface and retained
-    // history. The independent last-sealed comparison prevents a rewrite
-    // that reaches the same tip by moving sealed entries into the open
-    // draft, which would change `kio sig status`.
-    let original_replay = normalized_replay_state(&sig::replay(file)?);
-    let sealed_version = file.version.saturating_sub(1);
-    let original_sealed_replay =
-        normalized_replay_state(&sig::replay_through(file, sealed_version)?);
-    let compacted_replay = sig::replay(&compacted)?;
-    if original_replay != normalized_replay_state(&compacted_replay) {
-        return Err(crate::error::Error::bridge(
-            file.meta.span,
-            "the synthesized compact boundary does not preserve the complete replay state",
-        ));
-    }
-    let compacted_sealed_replay = sig::replay_through(&compacted, sealed_version)?;
-    if original_sealed_replay != normalized_replay_state(&compacted_sealed_replay) {
-        return Err(crate::error::Error::bridge(
-            file.meta.span,
-            "the synthesized compact boundary does not preserve the last sealed replay state",
-        ));
-    }
-
-    // Validate the exact canonical text the caller will print or write,
-    // not merely the pre-render AST. Parsing and replaying that text
-    // catches both an inadmissible later boundary and any semantic change
-    // introduced by canonical ordering before stdout or atomic replace.
-    let rendered = sig::emit_signature_file(&compacted);
-    let reparsed = crate::pass::parser::parse_signature_file(&rendered, Some(package_name))?;
-    let rendered_replay = sig::replay(&reparsed)?;
-    if original_replay != normalized_replay_state(&rendered_replay) {
-        return Err(crate::error::Error::bridge(
-            file.meta.span,
-            "the rendered compact changelog does not preserve the complete replay state",
-        ));
-    }
-    let rendered_sealed_replay = sig::replay_through(&reparsed, sealed_version)?;
-    if original_sealed_replay != normalized_replay_state(&rendered_sealed_replay) {
-        return Err(crate::error::Error::bridge(
-            file.meta.span,
-            "the rendered compact changelog does not preserve the last sealed replay state",
-        ));
-    }
-
-    Ok(rendered)
-}
-
-/// Reject any pre-cut history that is not an operation-additive sequence
-/// of first introductions. The single compact boundary has no syntax for
-/// a historical `modify`, `remove`, or same-name later incarnation, and
-/// silently flattening one would change its frozen origin or removal
-/// generation.
-fn validate_compact_prefix(
-    file: &SignatureFile<Surface>,
-    version: u32,
-) -> Result<(), sig::ReplayError> {
-    use crate::ast::SigItem;
-    use crate::sig::ContractSide;
-    use std::collections::BTreeSet;
-
-    let mut introduced = BTreeSet::new();
-    for block in file.versions.iter().filter(|block| block.version < version) {
-        let context_sides = sig_context_sides(block)?;
-        for (set, expected_side, partition) in [
-            (block.breaking.as_ref(), ContractSide::Env, "breaking"),
-            (
-                block.nonbreaking.as_ref(),
-                ContractSide::Export,
-                "nonbreaking",
-            ),
-        ] {
-            let Some(set) = set else {
-                continue;
-            };
-            if let Some(span) = set
-                .modify
-                .first()
-                .map(|section| section.span)
-                .or_else(|| set.modify_refs.first().map(|reference| reference.span))
-            {
-                return Err(crate::error::Error::bridge(
-                    span,
-                    format!(
-                        "pre-cut v({}) contains `modify`; compact accepts only first-introduction `add` history",
-                        block.version
-                    ),
-                ));
-            }
-            if let Some(span) = set.remove_refs.first().map(|reference| reference.span) {
-                return Err(crate::error::Error::bridge(
-                    span,
-                    format!(
-                        "pre-cut v({}) contains `remove`; compact preserves removals only at their original generations in the surviving suffix",
-                        block.version
-                    ),
-                ));
-            }
-            if set.add.is_empty() && set.add_refs.is_empty() {
-                return Err(crate::error::Error::bridge(
-                    set.span,
-                    format!(
-                        "pre-cut v({}) has no additive introduction to materialize at the compact boundary",
-                        block.version
-                    ),
-                ));
-            }
-
-            for section in &set.add {
-                let module = module_path_string(&section.path);
-                for item in &section.items {
-                    let (name, side) = match item {
-                        SigItem::HostType(item) => (item.name.as_str(), ContractSide::Env),
-                        SigItem::HostFn(item) => (item.name.as_str(), ContractSide::Env),
-                        SigItem::TypeAlias(item) => (item.name.as_str(), ContractSide::Export),
-                        SigItem::Newtype(item) => (item.name.as_str(), ContractSide::Export),
-                        SigItem::ExportFn(item) => {
-                            (item.function.name.as_str(), ContractSide::Export)
-                        }
-                        SigItem::TypeRecGroup(_) => {
-                            return Err(crate::error::Error::bridge(
-                                section.span,
-                                "recursive type groups belong in a version-leading `with` block",
-                            ));
-                        }
-                    };
-                    if side != expected_side {
-                        return Err(crate::error::Error::bridge(
-                            section.span,
-                            format!(
-                                "pre-cut v({}) places `{module}.{name}` in `{partition}`, which is not its computed add verdict",
-                                block.version
-                            ),
-                        ));
-                    }
-                    if !introduced.insert((module.clone(), name.to_owned())) {
-                        return Err(crate::error::Error::bridge(
-                            section.span,
-                            format!(
-                                "pre-cut v({}) re-adds `{module}.{name}`; compact accepts each qualified name's first introduction only",
-                                block.version
-                            ),
-                        ));
-                    }
-                }
-            }
-            for reference in &set.add_refs {
-                let module = module_path_str(&reference.path);
-                let key = (module.clone(), reference.name.clone());
-                let Some(side) = context_sides.get(&key).copied() else {
-                    return Err(crate::error::Error::bridge(
-                        reference.span,
-                        format!(
-                            "pre-cut v({}) references `{module}.{}` outside that version's `with` block",
-                            block.version, reference.name
-                        ),
-                    ));
-                };
-                if side != expected_side {
-                    return Err(crate::error::Error::bridge(
-                        reference.span,
-                        format!(
-                            "pre-cut v({}) places `{module}.{}` in `{partition}`, which is not its computed add verdict",
-                            block.version, reference.name
-                        ),
-                    ));
-                }
-                if !introduced.insert(key) {
-                    return Err(crate::error::Error::bridge(
-                        reference.span,
-                        format!(
-                            "pre-cut v({}) re-adds `{module}.{}`; compact accepts each qualified name's first introduction only",
-                            block.version, reference.name
-                        ),
-                    ));
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Exact declaration sides supplied by one version's `with` block. The map
-/// flattens recursive groups because operations name their members, never the
-/// group container.
-fn sig_context_sides(
-    block: &SigVersion<Surface>,
-) -> Result<std::collections::BTreeMap<(String, String), sig::ContractSide>, sig::ReplayError> {
-    use crate::ast::{SigItem, TypeRecMember};
-    let mut sides = std::collections::BTreeMap::new();
-    for section in &block.with {
-        let module = module_path_str(&section.path);
-        for item in &section.items {
-            let declarations = match item {
-                SigItem::HostType(host) => vec![(host.name.clone(), sig::ContractSide::Env)],
-                SigItem::HostFn(host) => vec![(host.name.clone(), sig::ContractSide::Env)],
-                SigItem::TypeAlias(alias) => {
-                    vec![(alias.name.clone(), sig::ContractSide::Export)]
-                }
-                SigItem::Newtype(newtype) => {
-                    vec![(newtype.name.clone(), sig::ContractSide::Export)]
-                }
-                SigItem::ExportFn(export) => {
-                    vec![(export.function.name.clone(), sig::ContractSide::Export)]
-                }
-                SigItem::TypeRecGroup(group) => group
-                    .members
-                    .iter()
-                    .filter_map(|member| match member {
-                        TypeRecMember::TypeAlias(alias) => {
-                            Some((alias.name.clone(), sig::ContractSide::Export))
-                        }
-                        TypeRecMember::Newtype(newtype) => {
-                            Some((newtype.name.clone(), sig::ContractSide::Export))
-                        }
-                        TypeRecMember::Labels(_, _) => None,
-                    })
-                    .collect(),
-            };
-            for (name, side) in declarations {
-                if sides.insert((module.clone(), name.clone()), side).is_some() {
-                    return Err(crate::error::Error::bridge(
-                        section.span,
-                        format!(
-                            "signature version context declares `{module}.{name}` more than once"
-                        ),
-                    ));
-                }
-            }
-        }
-    }
-    Ok(sides)
-}
-
-/// Build the synthesized add-only compact-boundary block.
+/// Build an add-only block for canonical comparison of frozen declarations.
 ///
 /// Every surviving live item is re-materialized as an `add` (env →
 /// `breaking.add`, export → `nonbreaking.add`). Each item keeps its own
@@ -1592,6 +1191,7 @@ fn sig_context_sides(
 /// section. Keeping origins separate avoids merging two historical
 /// import environments that happen to use the same local head for
 /// different modules.
+#[cfg(test)]
 fn synthesize_boundary_block(
     version: u32,
     replayed: &sig::ReplayedInterface,
@@ -1683,8 +1283,6 @@ fn synthesize_boundary_block(
         trailing_trivia: Vec::new(),
         with_leading_trivia: Vec::new(),
         with_trailing_trivia: Vec::new(),
-        // The synthesized boundary collapses additive history; it carries
-        // no changelog message.
         doc: None,
         version,
         with: recursive_contexts.into_values().collect(),
@@ -1694,6 +1292,7 @@ fn synthesize_boundary_block(
     })
 }
 
+#[cfg(test)]
 fn recursive_context_key(section: &crate::ast::SigModuleSection<Surface>) -> (String, Vec<String>) {
     let mut names = Vec::new();
     for item in &section.items {
@@ -1722,6 +1321,7 @@ fn recursive_context_key(section: &crate::ast::SigModuleSection<Surface>) -> (St
 /// qualified-name/side order, but that presentation order has no contract
 /// meaning. Each retained item is therefore compared by its semantic identity,
 /// canonical frozen declaration plus origin imports, and removal generation.
+#[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 struct NormalizedReplayState {
     current: ContractSnapshot,
@@ -1729,6 +1329,7 @@ struct NormalizedReplayState {
     removed: Vec<NormalizedFrozenItem>,
 }
 
+#[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 struct NormalizedFrozenItem {
     entry: sig::ContractEntry,
@@ -1737,6 +1338,7 @@ struct NormalizedFrozenItem {
     removed_at_version: u32,
 }
 
+#[cfg(test)]
 fn normalized_replay_state(replayed: &sig::ReplayedInterface) -> NormalizedReplayState {
     NormalizedReplayState {
         current: replayed.current.clone(),
@@ -1745,6 +1347,7 @@ fn normalized_replay_state(replayed: &sig::ReplayedInterface) -> NormalizedRepla
     }
 }
 
+#[cfg(test)]
 fn normalized_frozen_items(items: &[sig::RemovedItem]) -> Vec<NormalizedFrozenItem> {
     let mut normalized = items
         .iter()
@@ -1778,6 +1381,7 @@ fn normalized_frozen_items(items: &[sig::RemovedItem]) -> Vec<NormalizedFrozenIt
 /// no nominal declarations. Each declaration is emitted separately with the
 /// `import` clauses from its own historical origin, so equal local spellings do
 /// not erase which declaration generation they resolved against.
+#[cfg(test)]
 fn normalized_frozen_type_closure(
     closure: &sig::FrozenTypeClosure,
 ) -> Vec<(sig::QualifiedName, String)> {
@@ -1799,6 +1403,7 @@ fn normalized_frozen_type_closure(
 /// emitter is the canonicalizer for declaration presentation, import order,
 /// and spans; keeping the item isolated prevents another closure member's
 /// imports from changing its meaning during normalization.
+#[cfg(test)]
 fn normalized_frozen_type_declaration_text(
     name: &sig::QualifiedName,
     declaration: &sig::FrozenTypeDeclaration,
@@ -1864,11 +1469,12 @@ fn normalized_frozen_type_declaration_text(
     })
 }
 
+#[cfg(test)]
 fn normalized_frozen_text(item: &sig::RemovedItem) -> String {
     let mut one = sig::ReplayedInterface::default();
     one.live_frozen.push(item.clone());
     let boundary = synthesize_boundary_block(1, &one)
-        .expect("one retained item always synthesizes one compact boundary");
+        .expect("one retained item always synthesizes one comparison block");
     sig::emit_signature_comparison(&SignatureFile {
         pkg: "normalized".to_owned(),
         version: 1,
@@ -1877,6 +1483,7 @@ fn normalized_frozen_text(item: &sig::RemovedItem) -> String {
     })
 }
 
+#[cfg(test)]
 fn contract_side_rank(side: sig::ContractSide) -> u8 {
     match side {
         sig::ContractSide::Env => 0,
@@ -1884,6 +1491,7 @@ fn contract_side_rank(side: sig::ContractSide) -> u8 {
     }
 }
 
+#[cfg(test)]
 fn module_path_string(path: &crate::ast::ModulePath) -> String {
     path.segments
         .iter()
@@ -1892,6 +1500,7 @@ fn module_path_string(path: &crate::ast::ModulePath) -> String {
         .join("/")
 }
 
+#[cfg(test)]
 fn module_path_of(path: &str) -> crate::ast::ModulePath {
     let segments = path
         .split('/')
@@ -2404,22 +2013,8 @@ fn write_or_print(
     cap: &mut CapturedOutput,
 ) -> ExitCode {
     let text = sig::emit_signature_file(file);
-    write_text_or_print(pkg_dir, package_name, &text, stdout, verb, cap)
-}
-
-/// Print or atomically write already-rendered changelog text. Compact
-/// uses this path so the exact text it parsed and replay-validated is the
-/// text that reaches stdout or disk.
-fn write_text_or_print(
-    pkg_dir: &Path,
-    package_name: &str,
-    text: &str,
-    stdout: bool,
-    verb: &str,
-    cap: &mut CapturedOutput,
-) -> ExitCode {
     if stdout {
-        cap.stdout.push_str(text);
+        cap.stdout.push_str(&text);
         return ExitCode::Success;
     }
     let path = sig_path(pkg_dir, package_name);
@@ -2994,27 +2589,6 @@ v(2) {
     // the arg contract without standing up a package on disk.
 
     #[test]
-    fn run_compact_missing_version_is_usage() {
-        assert_eq!(run(&["compact".to_owned()]), ExitCode::Usage);
-    }
-
-    #[test]
-    fn run_compact_non_integer_version_is_usage() {
-        assert_eq!(
-            run(&["compact".to_owned(), "x".to_owned()]),
-            ExitCode::Usage
-        );
-    }
-
-    #[test]
-    fn run_compact_zero_version_is_usage() {
-        assert_eq!(
-            run(&["compact".to_owned(), "0".to_owned()]),
-            ExitCode::Usage
-        );
-    }
-
-    #[test]
     fn run_stdout_on_status_is_usage() {
         assert_eq!(
             run(&["status".to_owned(), "--stdout".to_owned()]),
@@ -3104,7 +2678,6 @@ v(2) {
                 &command,
                 false,
                 None,
-                None,
                 &LogFilter::default(),
                 &mut output,
             );
@@ -3187,7 +2760,6 @@ v(1) {
             &SigCommand::Status,
             false,
             None,
-            None,
             &LogFilter::default(),
             &mut output,
         );
@@ -3209,275 +2781,6 @@ v(1) {
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
-    }
-
-    /// The compact replay-equivalence invariant: a compacted additive
-    /// prefix reproduces the complete normalized replay state, while
-    /// suffix removals stay at their original generation. The two `app`
-    /// function pairs deliberately resolve the same local `Token` head
-    /// through different origin imports; merging those import
-    /// environments in the boundary would change a frozen signature.
-    /// The two removals are written in noncanonical order so validating
-    /// only the pre-render AST would miss the exact output's reordered suffix
-    /// text.
-    #[test]
-    fn compact_preserves_full_replay_and_suffix_removal_generation() {
-        let src = "sig app v(3);
-
-v(1) {
-  breaking {
-    add {
-      mod app {
-        import left {type Token};
-        host fn boot_left(x: Token) -> Token;
-      };
-      mod left {
-        host type Token role(i32);
-      }
-    }
-  };
-  nonbreaking {
-    add {
-      mod app {
-        import left {type Token};
-        pub fn from_left(x: Token) -> Token;
-      }
-    }
-  }
-}
-
-v(2) {
-  breaking {
-    add {
-      mod right {
-        host type Token role(i32);
-      };
-      mod app {
-        import right {type Token};
-        host fn boot_right(x: Token) -> Token;
-      }
-    }
-  };
-  nonbreaking {
-    add {
-      mod app {
-        import right {type Token};
-        pub fn from_right(x: Token) -> Token;
-      }
-    }
-  }
-}
-
-/// Retire both old boot hooks without changing their introductions.
-v(3) {
-  nonbreaking {
-    remove {
-
-        app.boot_right;
-        app.boot_left;
-
-    }
-  }
-}
-";
-        let file = parse(src);
-        let source_remove = &file.versions[2]
-            .nonbreaking
-            .as_ref()
-            .expect("v(3) nonbreaking changes")
-            .remove_refs;
-        assert_eq!(
-            source_remove
-                .iter()
-                .map(|name| name.name.as_str())
-                .collect::<Vec<_>>(),
-            vec!["boot_right", "boot_left"],
-            "the source removal order is intentionally noncanonical"
-        );
-        let pre = sig::replay(&file).expect("replay before compact");
-
-        // Collapse v(1)..v(2) into a v(2) boundary. The original v(3)
-        // suffix operations stay at v(3), while canonical emission sorts
-        // their presentation. `compact_file` returns the exact text it
-        // already parsed and replay-validated.
-        let text = compact_file(&file, "app", 3).expect("compact");
-        let left_remove = text.find("\n      app.boot_left;\n").expect("left removal");
-        let right_remove = text
-            .find("\n      app.boot_right\n")
-            .expect("right removal");
-        assert!(
-            left_remove < right_remove,
-            "canonical output must reorder the noncanonical suffix:\n{text}"
-        );
-        let compacted = parse_signature_file(&text, Some("app")).unwrap_or_else(|e| {
-            panic!("validated compact text must reparse:\n{text}\nerror: {e:?}")
-        });
-        assert_eq!(compacted.versions.len(), 2);
-        assert_eq!(compacted.versions[0].version, 2);
-        assert_eq!(compacted.versions[1].version, 3);
-        assert_eq!(
-            compacted.versions[1].doc.as_ref().map(|doc| &doc.lines),
-            file.versions[2].doc.as_ref().map(|doc| &doc.lines),
-            "canonical emission keeps the suffix message content"
-        );
-
-        let post = sig::replay(&compacted).expect("replay exact compact output");
-        assert_eq!(
-            post.removed
-                .iter()
-                .map(|item| item.entry.name.leaf.as_str())
-                .collect::<Vec<_>>(),
-            vec!["boot_left", "boot_right"],
-            "the exact rendered artifact is the replayed artifact"
-        );
-        assert_eq!(
-            normalized_replay_state(&pre),
-            normalized_replay_state(&post),
-            "the exact rendered artifact must preserve current state, every frozen declaration and origin import, and every removal generation\ncompacted text:\n{text}"
-        );
-        let removed = post
-            .removed
-            .iter()
-            .filter(|item| item.entry.name.module_path == "app")
-            .collect::<Vec<_>>();
-        assert_eq!(removed.len(), 2);
-        assert!(
-            removed.iter().all(|item| item.removed_at_version == 3),
-            "both suffix removals keep generation v(3)"
-        );
-    }
-
-    #[test]
-    fn compact_preserves_recursive_context_as_one_later_boundary_group() {
-        let file = parse(
-            "sig app v(3);
-
-v(1) {
-  with {
-    mod api {
-      rec {
-        pub type A = B;
-        pub type { B: A { pub mk; pub get; }; };
-      }
-    }
-  };
-  nonbreaking { add { api.A; api.B; } }
-}
-
-v(2) {
-  nonbreaking {
-    add { mod api { pub fn use_b(value: B) -> A; } }
-  }
-}
-",
-        );
-        let before = normalized_replay_state(&sig::replay(&file).expect("replay before compact"));
-
-        let text = compact_file(&file, "app", 3).expect("recursive additive history compacts");
-        assert!(text.contains("v(2) {\n  with {"), "{text}");
-        assert_eq!(text.matches("      rec {").count(), 1, "{text}");
-        assert!(text.contains("api.A;"), "{text}");
-        assert!(text.contains("api.B;"), "{text}");
-
-        let compacted = parse_signature_file(&text, Some("app")).unwrap_or_else(|error| {
-            panic!("recursive compact text must reparse: {error:?}\n{text}")
-        });
-        let after = normalized_replay_state(
-            &sig::replay(&compacted).expect("replay recursive compact boundary"),
-        );
-        assert_eq!(before, after, "{text}");
-    }
-
-    #[test]
-    fn compact_keeps_same_module_recursive_origin_imports_separate() {
-        let file = parse(
-            "sig app v(3);
-
-v(1) {
-  with {
-    mod api {
-      import left as dep;
-      pub rec type { Left: dep.Token | Left { pub mk; pub get; }; };
-    }
-  };
-  breaking { add { mod left { host type Token; } } };
-  nonbreaking { add { api.Left; } }
-}
-
-v(2) {
-  with {
-    mod api {
-      import right as dep;
-      pub rec type { Right: dep.Token | Right { pub mk; pub get; }; };
-    }
-  };
-  breaking { add { mod right { host type Token; } } };
-  nonbreaking { add { api.Right; } }
-}
-",
-        );
-        let before = normalized_replay_state(&sig::replay(&file).expect("replay before compact"));
-
-        let text = compact_file(&file, "app", 3)
-            .expect("distinct recursive origin imports must survive compaction");
-        assert_eq!(text.matches("    mod api {").count(), 2, "{text}");
-        assert_eq!(
-            text.matches("      import left as dep;").count(),
-            1,
-            "{text}"
-        );
-        assert_eq!(
-            text.matches("      import right as dep;").count(),
-            1,
-            "{text}"
-        );
-        assert_eq!(text.matches("pub rec type { Left:").count(), 1, "{text}");
-        assert_eq!(text.matches("pub rec type { Right:").count(), 1, "{text}");
-
-        let compacted = parse_signature_file(&text, Some("app")).unwrap_or_else(|error| {
-            panic!("separated recursive origins must reparse: {error:?}\n{text}")
-        });
-        let after = normalized_replay_state(
-            &sig::replay(&compacted).expect("replay separated recursive origins"),
-        );
-        assert_eq!(before, after, "{text}");
-    }
-
-    #[test]
-    fn compact_preserves_recursive_singleton_context_at_the_boundary() {
-        let file = parse(
-            "sig app v(3);
-
-v(1) {
-  with {
-    mod api {
-      pub rec type { List[A]: . | (A & List[A]) { pub mk; pub get; }; };
-    }
-  };
-  nonbreaking { add { api.List; } }
-}
-
-v(2) {
-  nonbreaking {
-    add { mod api { pub fn empty[A]() -> List[A]; } }
-  }
-}
-",
-        );
-        let before = normalized_replay_state(&sig::replay(&file).expect("replay before compact"));
-
-        let text = compact_file(&file, "app", 3).expect("recursive singleton history compacts");
-        assert!(text.contains("v(2) {\n  with {"), "{text}");
-        assert_eq!(text.matches("rec type { List").count(), 1, "{text}");
-        assert!(text.contains("api.List;"), "{text}");
-
-        let compacted = parse_signature_file(&text, Some("app")).unwrap_or_else(|error| {
-            panic!("recursive singleton compact text must reparse: {error:?}\n{text}")
-        });
-        let after = normalized_replay_state(
-            &sig::replay(&compacted).expect("replay recursive singleton compact boundary"),
-        );
-        assert_eq!(before, after, "{text}");
     }
 
     #[test]
@@ -3581,10 +2884,9 @@ v(2) {
         assert!(text.contains("pub type { C: ."), "{text}");
     }
 
-    /// Compact validates the historical origin before attempting to collapse
-    /// it with a later declaration that happens to satisfy the missing name.
+    /// A later declaration cannot satisfy a missing historical type.
     #[test]
-    fn compact_rejects_missing_historical_type_before_future_rebinding() {
+    fn replay_rejects_missing_historical_type_before_later_declaration() {
         let file = parse(
             "sig app v(3);
 
@@ -3610,8 +2912,8 @@ v(2) {
 }
 ",
         );
-        let message = compact_file(&file, "app", 3)
-            .expect_err("malformed sealed history must fail before compaction")
+        let message = sig::replay(&file)
+            .expect_err("malformed sealed history must fail replay")
             .diag()
             .1
             .to_owned();
@@ -3893,204 +3195,5 @@ v(1) {
         assert_ne!(host_type, type_alias);
         assert_ne!(host_type, newtype);
         assert_ne!(type_alias, newtype);
-    }
-
-    /// A cut after the current header would fold the open compatible
-    /// draft into a boundary at that same open generation. That moves a
-    /// sealed host requirement into the draft's `breaking` partition and
-    /// turns a reconciled staged state from exit 0 into exit 82.
-    #[test]
-    fn compact_rejects_cut_past_header_before_staged_state_becomes_break() {
-        let file = parse(
-            "sig app v(2);
-
-v(1) {
-  breaking {
-    add {
-      mod api {
-        host fn need() -> .;
-      }
-    }
-  }
-}
-
-v(2) {
-  nonbreaking {
-    add {
-      mod api {
-        pub fn provide() -> .;
-      }
-    }
-  }
-}
-",
-        );
-
-        let clean_plan = plan(
-            report(Verdict::Compatible, ChangePlacement::Added),
-            file.clone(),
-        );
-        assert_eq!(
-            status_exit_code(Some(&file), &clean_plan),
-            ExitCode::Success,
-            "the compatible staged export is fully reconciled"
-        );
-
-        // Reconstruct the former header+1 result to pin the failure's
-        // cause: both live items became a v(2) boundary, leaving the
-        // sealed v(1) baseline empty and marking `need` as an open break.
-        let replayed = sig::replay_through(&file, file.version).expect("replay through draft");
-        let boundary = synthesize_boundary_block(file.version, &replayed)
-            .expect("the live interface produces a boundary");
-        let formerly_compacted = SignatureFile {
-            pkg: "app".to_owned(),
-            version: file.version,
-            versions: vec![boundary],
-            meta: crate::ast::Meta::new(crate::span::Span::new(0, 0)),
-        };
-        assert_ne!(
-            normalized_replay_state(
-                &sig::replay_through(&file, file.version - 1)
-                    .expect("sealed replay before compaction")
-            ),
-            normalized_replay_state(
-                &sig::replay_through(&formerly_compacted, file.version - 1)
-                    .expect("sealed replay after former compaction")
-            ),
-            "the former header+1 cut changed the sealed baseline"
-        );
-        let misclassified_plan = plan(
-            report(Verdict::Breaking, ChangePlacement::Added),
-            formerly_compacted.clone(),
-        );
-        assert_eq!(
-            status_exit_code(Some(&formerly_compacted), &misclassified_plan),
-            ExitCode::SigUnsealedBreak,
-            "the former result would report a recorded, unsealed break"
-        );
-
-        let message = compact_file(&file, "app", file.version + 1)
-            .expect_err("a compact cut cannot pass the current header")
-            .diag()
-            .1
-            .to_owned();
-        assert!(
-            message.contains("cannot exceed the current header v(2)"),
-            "got: {message}"
-        );
-    }
-
-    /// A modify or remove before the cut is causally rejected instead of
-    /// being flattened into a new add/remove pair at the boundary.
-    #[test]
-    fn compact_rejects_pre_cut_modify_and_remove() {
-        let modified = parse(
-            "sig app v(3);
-
-v(1) {
-  nonbreaking {
-    add {
-      mod api {
-        pub fn provide(x: .) -> .;
-      }
-    }
-  }
-}
-
-v(2) {
-  breaking {
-    modify {
-      mod api {
-        pub fn provide(x: ., y: .) -> .;
-      }
-    }
-  }
-}
-",
-        );
-        let message = compact_file(&modified, "app", 3)
-            .expect_err("pre-cut modify must fail")
-            .diag()
-            .1
-            .to_owned();
-        assert!(
-            message.contains("pre-cut v(2) contains `modify`"),
-            "got: {message}"
-        );
-
-        let removed = parse(
-            "sig app v(3);
-
-v(1) {
-  nonbreaking {
-    add {
-      mod api {
-        pub fn provide() -> .;
-      }
-    }
-  }
-}
-
-v(2) {
-  breaking {
-    remove {
-
-        api.provide;
-
-    }
-  }
-}
-",
-        );
-        let message = compact_file(&removed, "app", 3)
-            .expect_err("pre-cut remove must fail")
-            .diag()
-            .1
-            .to_owned();
-        assert!(
-            message.contains("pre-cut v(2) contains `remove`"),
-            "got: {message}"
-        );
-    }
-
-    /// Re-adding one qualified name is a later incarnation, not an
-    /// additive first introduction. Replay can choose the last
-    /// declaration, but one compact boundary cannot preserve that
-    /// history, so eligibility fails closed.
-    #[test]
-    fn compact_rejects_pre_cut_re_add() {
-        let file = parse(
-            "sig app v(3);
-
-v(1) {
-  nonbreaking {
-    add {
-      mod api {
-        pub fn provide() -> .;
-      }
-    }
-  }
-}
-
-v(2) {
-  nonbreaking {
-    add {
-      mod api {
-        pub fn provide(x: .) -> .;
-      }
-    }
-  }
-}
-",
-        );
-        let message = compact_file(&file, "app", 3)
-            .expect_err("pre-cut re-add must fail")
-            .diag()
-            .1
-            .to_owned();
-        assert!(
-            message.contains("pre-cut v(2) re-adds `api.provide`"),
-            "got: {message}"
-        );
     }
 }

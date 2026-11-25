@@ -209,10 +209,9 @@ it. A supporting public declaration whose recorded shape differs from the
 currently live item must itself be named by `modify`, and a newly introduced
 one by `add`, so `with` cannot smuggle an operation past the per-name ledger.
 
-History is collapsed only by an explicit `compact` (§ History growth and
-`compact`); there is no garbage collection. A removed item's introducing block
-must survive so that a later `remove` can recover the item's side (host vs.
-export) and its frozen signature.
+History is retained. A removed item's introducing block must survive so that a
+later `remove` can recover the item's side (host vs. export) and its frozen
+signature.
 
 ## Changelog grammar
 
@@ -237,19 +236,11 @@ is no format-version or schema-version field.
 
 ### Version blocks
 
-The body is a sequence of per-version blocks ordered **oldest-first**. An
-ordinary changelog begins with `v(1)` directly under the header and has no
-generation gaps. A changelog may instead begin at a later generation only when
-that first block has the self-validating compact-boundary shape — correctly
-partitioned `add` entries only, with each qualified name introduced once — and
-every surviving block after it remains contiguous. The boundary may carry an
-optional `///` version message; the message is inert during replay, which keeps
-the shape closed under `uncommit` followed by a message-bearing `commit`. The
-parser derives the later-starting authority from the block itself, never from a
-claim that a particular tool produced it. No other later-starting history is
-admitted. A nonempty history ends at the header generation, or at the generation
-immediately before it when the open draft block is absent. The order is
-presentational; the tooling replays by version number.
+The body is a sequence of per-version blocks ordered **oldest-first**. A
+nonempty changelog begins with `v(1)` and has no generation gaps. It ends at
+the header generation, or at the generation immediately before it when the
+open draft block is absent. The order is presentational; the tooling replays by
+version number.
 
 Each version block admits an optional version-local `with` declaration context
 and optional `breaking` and `nonbreaking` sections, in any input order.
@@ -615,46 +606,8 @@ The mutating work is in subcommands:
   dangling FQN or misleading partial recursive scope.
 
 The write-path commands (`kio sig stage`, `kio sig stage --force`, `kio sig
-commit`, `kio sig uncommit`, `kio sig compact`) accept `--stdout` to print the
+commit`, `kio sig uncommit`) accept `--stdout` to print the
 would-be changelog instead of writing the file.
-
-### History growth and `compact`
-
-The changelog grows by one block per sealed version and is never automatically
-collapsed. The single escape hatch is **`kio sig compact <version>`** — **log
-compaction**, not a lossy flatten. It collapses the operation-additive history
-*before* `<version>`; a nonempty eligible prefix becomes one synthesized
-add-only block at `v(<version> - 1)`. Every item in that prefix must be
-introduced exactly once by `add`; a prefix containing `modify`, `remove`, a
-same-name re-add/later incarnation, an invalid verdict partition, or any state
-that cannot be represented by the synthesized boundary is rejected before the
-file is changed. The cut must not exceed the current header generation. Thus an
-open draft remains in the suffix at its own generation; it is never folded into
-a boundary that could reclassify sealed entries as open breaking changes.
-
-The boundary re-materializes the prefix's effective interface from each
-item's frozen declaration and its own origin imports. Distinct historical
-module sections are not allowed to blur two different import environments.
-Recursive members are re-materialized with their complete active context
-epoch in one boundary-leading `with` block and exact per-name add references;
-each group appears once even when its members have different historical
-origins. Projection revalidates the group after public/private erasure.
-Every block at or after `<version>` retains the same semantic history: its
-version, operations, declarations, message content, and removal generations do
-not change. The complete changelog is emitted canonically, so whitespace and
-the presentational ordering of sections, items, `import` clauses, and removals may
-be normalized. A suffix `remove` may therefore recover an introduction
-collapsed into the boundary while keeping its original removal generation and
-complete frozen state. A `remove` before the cut is ineligible; compaction never
-moves it to the boundary or resets its generation.
-
-After synthesis, the exact canonically rendered artifact that would be printed
-or written must reparse under the narrow later-starting compact-boundary rule
-and replay to the same live interface, frozen declarations, origin imports,
-retained removals, and removal generations. Both the complete replay and the
-replay through `v(header - 1)` — the last sealed baseline — must agree before
-and after compaction. Failure of any check leaves the original changelog
-unchanged.
 
 ### Build-time staleness warning
 

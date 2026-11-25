@@ -269,7 +269,7 @@ history.
 kio sig log
 ```
 
-It takes read-only display filters: `kio sig log --breaking` shows only versions that carry a breaking change, and `kio sig log --since 1` scopes the output to versions after `v(1)`. (When the history grows unwieldy, `kio sig compact <version>` collapses the additive history before a version into a single boundary block — a detail for later.)
+It takes read-only display filters: `kio sig log --breaking` shows only versions that carry a breaking change, and `kio sig log --since 1` scopes the output to versions after `v(1)`.
 
 ### The CI gate
 

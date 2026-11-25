@@ -93,11 +93,7 @@ pub struct ReplayedInterface {
     /// removed item against unchanged host source.
     pub removed: Vec<RemovedItem>,
     /// The frozen declaration of every *live* item — its last
-    /// `add` / `modify` origin's `SigItem`. `kio sig compact` materializes
-    /// these into the synthesized boundary block so the collapsed
-    /// history's surviving interface is re-expressed as declarations
-    /// (the `current` snapshot carries only normalized strings, not the
-    /// AST). Keyed in module-qualified-name order.
+    /// `add` / `modify` origin's `SigItem`, in module-qualified-name order.
     pub live_frozen: Vec<RemovedItem>,
 }
 

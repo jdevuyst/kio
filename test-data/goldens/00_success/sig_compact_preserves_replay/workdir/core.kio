@@ -1,5 +1,0 @@
-mod core;
-
-host type Raw role(i32);
-
-pub type { Id: Raw { pub mk; pub get } }

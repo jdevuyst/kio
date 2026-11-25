@@ -120,6 +120,12 @@ Report incidental parser differences separately from deliberate contracts.
 - Every field code reads is documented in the spec.
 - Per-target build-block keys live in `package.md` § Build target files, *not* in per-backend pages.
 
+Check the [package compatibility rules](../../../specs/versioning.md) against
+the `kio sig` goldens. Starting from a sealed contract, verify that a
+compatible addition can be staged normally and that a breaking change
+requires explicit acknowledgment. When a backend uses the same history for
+naming, verify that its choice of host names cannot change either verdict.
+
 ## 5. Style
 
 `specs/style.md` describes the canonical style `kio fmt` produces. Compare against `kio-rs/src/pretty.rs`, its layout engine `kio-rs/src/doc.rs`, and routing in `kio-rs/src/cmd/fmt.rs`:

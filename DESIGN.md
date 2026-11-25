@@ -95,7 +95,9 @@ monadic composition together.
 
 ### Recorded interface compatibility
 
-[`kio sig`](specs/versioning.md) records and checks package contract evolution.
+[`kio sig`](specs/versioning.md) compares a package’s public contract with its
+last sealed version. A breaking change must be detected and explicitly
+acknowledged before it can be sealed.
 The compatibility relation permits adding exports and removing host
 requirements, while checking retained signatures and type identities.
 `kio sig status` reports interface changes that still need to be recorded or

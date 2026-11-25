@@ -3840,16 +3840,7 @@ impl<'a> Parser<'a> {
             );
         }
 
-        // Changelog coherence (an input-error gate, not a panic): the
-        // header generation must be `>= 1`; every block version must be
-        // unique and `<= header`. Ordinary history is contiguous from
-        // `v(1)`. A history carrying the self-validating compact shape
-        // may instead begin at a later, correctly partitioned add-only
-        // boundary, after which its surviving suffix is contiguous. A
-        // nonempty history ends at the header generation, or one before
-        // it when the open draft block is absent. A duplicate or
-        // incoherent block would make replay and the draft recompute
-        // disagree about the same file.
+        // History is contiguous from v(1); the open draft may be absent.
         if version < 1 {
             return Err(self.err(
                 header_version_span,
@@ -3877,26 +3868,12 @@ impl<'a> Parser<'a> {
                 ));
             }
         }
-        // Contiguity: present block versions ordinarily run `1..=k`.
-        // `kio sig compact` deliberately removes the earlier prefix and
-        // emits one synthesized boundary at its last generation, so a
-        // first block `v(start)` with `start > 1` is admitted only when
-        // it has that narrow generated shape. Blocks after the boundary
-        // still have no holes.
-        if let (Some(&first), Some(&max)) = (seen.iter().next(), seen.iter().next_back()) {
-            let later_compact_boundary = first > 1
-                && versions
-                    .iter()
-                    .find(|block| block.version == first)
-                    .is_some_and(Self::is_sig_compact_boundary);
-            let start = if later_compact_boundary { first } else { 1 };
-            for n in start..=max {
+        if let Some(&max) = seen.iter().next_back() {
+            for n in 1..=max {
                 if !seen.contains(&n) {
                     return Err(self.err(
                         header_version_span,
-                        format!(
-                            "signature changelog is non-contiguous: `v({n})` is missing but a later `v({max})` block is present; version blocks must be contiguous, and a later first block is admitted only as a correctly partitioned add-only compact boundary"
-                        ),
+                        format!("signature changelog is non-contiguous: `v({n})` is missing but a later `v({max})` block is present; version blocks must be contiguous from `v(1)`"),
                     ));
                 }
             }
@@ -3921,163 +3898,6 @@ impl<'a> Parser<'a> {
             versions,
             meta,
         })
-    }
-
-    /// Whether a later-starting first version block has exactly the
-    /// representation `kio sig compact` synthesizes. There is no general
-    /// permission to omit old generations: only an add-only snapshot
-    /// whose host requirements are under `breaking` and whose exports are
-    /// under `nonbreaking` can stand in for the removed prefix. An
-    /// optional version message is inert replay metadata, so it does not
-    /// weaken this self-validating boundary shape.
-    fn is_sig_compact_boundary(block: &SigVersion) -> bool {
-        use std::collections::{BTreeMap, BTreeSet};
-
-        // Exact operation references name declarations in the leading
-        // `with` block. Flatten that context while retaining recursive-group
-        // membership, so the boundary remains self-validating without
-        // treating the group container as a contract item.
-        // Values are `(environment side, contract-visible, recursive)`.
-        let mut context = BTreeMap::<(String, String), (bool, bool, bool)>::new();
-        let mut groups = Vec::<Vec<(String, String)>>::new();
-        for section in &block.with {
-            let module = section
-                .path
-                .segments
-                .iter()
-                .map(|segment| segment.name.as_str())
-                .collect::<Vec<_>>()
-                .join("/");
-            for item in &section.items {
-                let declarations: Vec<(String, bool, bool, bool)> = match item {
-                    SigItem::HostType(item) => vec![(item.name.clone(), true, true, false)],
-                    SigItem::HostFn(item) => vec![(item.name.clone(), true, true, false)],
-                    SigItem::TypeAlias(item) => {
-                        vec![(item.name.clone(), false, true, false)]
-                    }
-                    SigItem::Newtype(item) => {
-                        // As in every signature module section, the outer
-                        // newtype declaration is an implied contract export;
-                        // member visibility still controls its public shape.
-                        vec![(item.name.clone(), false, true, item.rec_span.is_some())]
-                    }
-                    SigItem::ExportFn(item) => {
-                        vec![(item.function.name.clone(), false, true, false)]
-                    }
-                    SigItem::TypeRecGroup(group) => {
-                        let mut members = Vec::new();
-                        let mut declarations = Vec::new();
-                        for member in &group.members {
-                            let (name, visible) = match member {
-                                TypeRecMember::TypeAlias(alias) => (alias.name.clone(), true),
-                                TypeRecMember::Newtype(newtype) => (newtype.name.clone(), true),
-                                TypeRecMember::Labels(_, _) => return false,
-                            };
-                            members.push((module.clone(), name.clone()));
-                            declarations.push((name, false, visible, true));
-                        }
-                        groups.push(members);
-                        declarations
-                    }
-                };
-                for (name, env_side, visible, recursive) in declarations {
-                    if context
-                        .insert((module.clone(), name), (env_side, visible, recursive))
-                        .is_some()
-                    {
-                        return false;
-                    }
-                }
-            }
-        }
-
-        let mut names = std::collections::BTreeSet::new();
-        let mut referenced = BTreeSet::new();
-        let valid_set = |set: &SigChangeSet,
-                         env_side: bool,
-                         names: &mut BTreeSet<(String, String)>,
-                         referenced: &mut BTreeSet<(String, String)>| {
-            if (set.add.is_empty() && set.add_refs.is_empty())
-                || !set.modify.is_empty()
-                || !set.modify_refs.is_empty()
-                || !set.remove_refs.is_empty()
-            {
-                return false;
-            }
-            for section in &set.add {
-                if section.items.is_empty() {
-                    return false;
-                }
-                let module = section
-                    .path
-                    .segments
-                    .iter()
-                    .map(|segment| segment.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join("/");
-                for item in &section.items {
-                    let (name, item_is_env) = match item {
-                        SigItem::HostType(item) => (item.name.as_str(), true),
-                        SigItem::HostFn(item) => (item.name.as_str(), true),
-                        SigItem::TypeAlias(item) => (item.name.as_str(), false),
-                        SigItem::Newtype(item) => (item.name.as_str(), false),
-                        SigItem::ExportFn(item) => (item.function.name.as_str(), false),
-                        SigItem::TypeRecGroup(_) => return false,
-                    };
-                    if item_is_env != env_side || !names.insert((module.clone(), name.to_owned())) {
-                        return false;
-                    }
-                }
-            }
-            for reference in &set.add_refs {
-                let module = reference
-                    .path
-                    .segments
-                    .iter()
-                    .map(|segment| segment.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join("/");
-                let key = (module, reference.name.clone());
-                let Some((item_is_env, visible, recursive)) = context.get(&key).copied() else {
-                    return false;
-                };
-                if !visible
-                    || !recursive
-                    || item_is_env != env_side
-                    || !names.insert(key.clone())
-                    || !referenced.insert(key)
-                {
-                    return false;
-                }
-            }
-            true
-        };
-
-        let partitions_valid = block
-            .breaking
-            .as_ref()
-            .is_none_or(|set| valid_set(set, true, &mut names, &mut referenced))
-            && block
-                .nonbreaking
-                .as_ref()
-                .is_none_or(|set| valid_set(set, false, &mut names, &mut referenced));
-        if !partitions_valid {
-            return false;
-        }
-
-        // A compact boundary starts without earlier state. Consequently every
-        // public context declaration must be introduced by exactly one add
-        // reference, while private peers may exist solely to close a recursive
-        // group. No unrelated recursive group is admitted.
-        if !context.is_empty() && referenced.is_empty() {
-            return false;
-        }
-        context
-            .iter()
-            .all(|(name, (_, visible, _))| !visible || referenced.contains(name))
-            && groups
-                .iter()
-                .all(|members| members.iter().any(|member| referenced.contains(member)))
     }
 
     // =====================================================================

@@ -1,8 +1,0 @@
-mod api;
-
-import left as left_dep;
-import right as right_dep;
-
-pub rec type { Left: left_dep.Token | Left { pub mk; pub get } }
-
-pub rec type { Right: right_dep.Token | Right { pub mk; pub get } }

@@ -310,9 +310,7 @@ Subcommands:
                               the draft (`--force` records a break);
                               `sig commit` seals + increments the version;
                               `sig status` is the CI gate (exit 80/81/82);
-                              `sig log` pretty-prints the changelog;
-                              `sig compact <version>` collapses additive
-                              pre-`<version>` history.
+                              `sig log` pretty-prints the changelog.
   doc <subcommand>            Validate and render the package's Kiodoc.
                               `doc check` validates Kiodoc
                               directives and embedded snippets;

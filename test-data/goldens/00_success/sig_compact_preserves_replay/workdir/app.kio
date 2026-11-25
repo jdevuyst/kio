@@ -1,7 +1,0 @@
-mod app;
-
-import core { type Id }
-
-host fn boot();
-
-pub fn wrap(x: Id) -> Id { x }

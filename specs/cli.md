@@ -439,9 +439,8 @@ Bare `kio sig` is **non-mutating**: it prints the status summary for the package
 - `kio sig uncommit` — pop the most recent sealed version back into the draft (tip-only). `--force`-gated: it refuses by default with a note that it rewrites a sealed contract (prefer a forward fix), proceeding only with `--force`.
 - `kio sig status` — the authoritative CI gate. Exits `0` (clean), `80` (unrecorded break of the sealed contract), `81` (unrecorded compatible drift), or `82` (a recorded break not yet sealed), per the precedence in [`versioning.md` § The `kio sig` command](versioning.md#the-kio-sig-command) and [`exit-codes.md`](exit-codes.md).
 - `kio sig log [--breaking] [--since <N>]` — pretty-print the changelog, each version with its commit message. `--breaking` and `--since <N>` are **read-only display filters**.
-- `kio sig compact <version>` — collapse the operation-additive history before `<version>` into one synthesized boundary block. The cut cannot exceed the current header generation, so the open draft remains in the suffix. A prefix containing `modify`, `remove`, or a same-name re-add is rejected; under canonical changelog emission, blocks from `<version>` onward retain their original operations and generations. The exact rendered post-compaction changelog reparses and preserves both the complete replay state and the last sealed baseline, so this is log compaction rather than a lossy flatten.
 
-The write-path subcommands (`stage`, `commit`, `uncommit`, `compact`) accept `--stdout` to print the would-be changelog instead of writing the file.
+The write-path subcommands (`stage`, `commit`, `uncommit`) accept `--stdout` to print the would-be changelog instead of writing the file.
 
 **Package scope.** `kio sig` operates per package: an argument that names an existing path (a directory or a `*.pkg.kio` file) is a **package selector**, anything else is not a valid `kio sig` positional. With no selector it discovers and processes every package in the current directory's subtree, each with its own changelog and generation (no cross-package rollback); with selectors it scopes a subset.
 

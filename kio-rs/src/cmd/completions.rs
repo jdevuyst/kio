@@ -110,7 +110,7 @@ mod grammar {
             Subcommand {
                 name: "sig",
                 flags: &["--force", "--stdout", "--message", "--breaking", "--since"],
-                subs: &["stage", "commit", "uncommit", "status", "log", "compact"],
+                subs: &["stage", "commit", "uncommit", "status", "log"],
             },
             Subcommand {
                 name: "doc",
