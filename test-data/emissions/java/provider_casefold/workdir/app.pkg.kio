@@ -1,0 +1,13 @@
+pkg app;
+
+build {
+  target java {
+    out "out/java";
+    baseline v21
+  }
+}
+
+bridge {
+  foo_bar;
+  foobar
+}

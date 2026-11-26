@@ -20,7 +20,7 @@ PY
 python3 - <<'PY'
 from pathlib import Path
 import re
-source = "\n".join(p.read_text() for p in Path("out/swift").glob("*.swift"))
+source = "\n".join(p.read_text() for p in Path("out/swift").glob("*.swift") if p.name != "Package.swift")
 for marker in ("EXPORT-DOC", "FIRST-SAME-DOC", "SECOND-SAME-DOC", "HOST-FN-DOC",
                "HOST-TYPE-DOC", "HOST-GENERIC-DOC", "NEWTYPE-DOC", "OPAQUE-DOC",
                "GENERIC-DOC", "EXISTENTIAL-DOC", "NATIVE-DOC", "CR-DOC", "NUL-DOC", "BOM-DOC"):
@@ -31,7 +31,7 @@ for marker in ("MODULE-DOC", "PRIVATE-DOC", "UNBRIDGED-DOC", "REPLACEMENT-DOC"):
 assert "[`literal_indented`]" in source, "indented code payload was rewritten"
 assert "[`literal_nested`]" in source, "nested-list code payload was rewritten"
 assert "```a`b" not in source, "native fence info cannot contain a backtick"
-assert "func testapi_native__archived(" in source, "retained negative must execute"
+assert "func archived(" in source, "retained negative must execute"
 assert "\x00" not in source, "native NUL warning must not be introduced"
 assert all(line == line.rstrip() for line in source.splitlines()
            if line.lstrip().startswith("///")), "doc framing has trailing whitespace"
@@ -41,26 +41,29 @@ swiftc -emit-module -module-name NativeDocs \
   -module-cache-path "$scratch/module-cache" \
   -emit-module-path "$scratch/NativeDocs.swiftmodule" \
   -emit-symbol-graph -emit-symbol-graph-dir "$scratch/symbols" \
-  out/swift/*.swift
+  out/swift/pkg.swift out/swift/host.swift out/swift/shapes.swift out/swift/ffi.swift out/swift/kio_runtime.swift
 python3 - "$scratch/symbols/NativeDocs.symbols.json" <<'PY'
 import json
 import re
 import sys
 graph = json.load(open(sys.argv[1], encoding="utf-8"))
 symbols = graph["symbols"]
+assert all(not symbol["names"]["title"].startswith(
+    ("KioNewtype_", "KioNewtypeMk_", "KioHostTypeMk_", "KioHostTypeIdentity_")
+) for symbol in symbols), "an encoded nominal declaration escaped into the public symbol graph"
 def docs(symbol):
     return "\n".join(line["text"] for line in symbol.get("docComment", {}).get("lines", []))
 for marker, kind, title in (
-    ("HOST-TYPE-DOC", "swift.associatedtype", "testapi__String"),
-    ("HOST-GENERIC-DOC", "swift.typealias", "KioHostType_testapi__Box"),
-    ("HOST-FN-DOC", "swift.method", "testapi_io__print"),
+    ("HOST-TYPE-DOC", "swift.associatedtype", "String"),
+    ("HOST-GENERIC-DOC", "swift.typealias", "Box"),
+    ("HOST-FN-DOC", "swift.method", "print"),
     ("EXPORT-DOC", "swift.method", "main"),
     ("FIRST-SAME-DOC", "swift.method", "same"),
     ("SECOND-SAME-DOC", "swift.method", "same"),
-    ("NEWTYPE-DOC", "swift.struct", "KioNewtype_testapi__Token"),
-    ("OPAQUE-DOC", "swift.struct", "KioNewtype_testapi__Opaque"),
-    ("GENERIC-DOC", "swift.enum", "KioNewtypeMk_testapi__Wrapper"),
-    ("EXISTENTIAL-DOC", "swift.struct", "KioNewtype_testapi__Packed"),
+    ("NEWTYPE-DOC", "swift.struct", "Token"),
+    ("OPAQUE-DOC", "swift.struct", "Opaque"),
+    ("GENERIC-DOC", "swift.typealias", "Wrapper"),
+    ("EXISTENTIAL-DOC", "swift.struct", "Packed"),
     ("NATIVE-DOC", "swift.method", "example"),
     ("CR-DOC", "swift.method", "example"),
     ("NUL-DOC", "swift.method", "example"),
@@ -70,6 +73,8 @@ for marker, kind, title in (
     assert len(selected) == 1, (marker, len(selected))
     assert selected[0]["kind"]["identifier"] == kind, selected[0]
     assert title in selected[0]["names"]["title"], selected[0]
+    if marker in ("NEWTYPE-DOC", "OPAQUE-DOC", "GENERIC-DOC", "EXISTENTIAL-DOC"):
+        assert selected[0]["pathComponents"][:-1] == ["Package", "Testapi"], selected[0]
 native = docs(next(symbol for symbol in symbols if "NATIVE-DOC" in docs(symbol)))
 assert all(text in native for text in ("Metadata", "Snippet", "missingSymbol", "param absent"))
 inert_directive = "```text\n@Metadata { @TechnologyRoot }\n```"
@@ -79,8 +84,8 @@ assert not re.search(r"(?m)^\s*[@\\]+(?:Metadata|Snippet|param)", prose), native
 assert not re.search(r"(?<!`)``(?!`)", native), native
 classes = {symbol["identifier"]["precise"] for symbol in symbols
            if symbol["kind"]["identifier"] == "swift.class"}
-for field, marker in (("KioModule_main", "FIRST-SAME-DOC"),
-                      ("KioModule_other", "SECOND-SAME-DOC")):
+for field, marker in (("main", "FIRST-SAME-DOC"),
+                      ("other", "SECOND-SAME-DOC")):
     properties = [symbol for symbol in symbols
                   if symbol["kind"]["identifier"] == "swift.property"
                   and symbol["names"]["title"] == field]
@@ -114,13 +119,15 @@ def without_docs(data):
     result = []
     for line in data.splitlines(keepends=True):
         # This existing synthesized carrier note joins the authored doc block.
-        if line.startswith(b"/// Exact ") and b" carrier for Kio newtype " in line:
-            line = line[1:]
+        note = line.lstrip()
+        if note.startswith(b"/// Exact ") and b" carrier for Kio newtype " in note:
+            prefix = len(line) - len(note)
+            line = line[:prefix] + note[1:]
         if not line.lstrip().startswith(b"///"):
             result.append(line)
     return b"".join(result)
-documented = {p.name: p.read_bytes() for p in Path("out/swift").glob("*.swift")}
-plain = {p.name: p.read_bytes() for p in Path(sys.argv[1]).glob("*.swift")}
+documented = {p.name: p.read_bytes() for p in Path("out/swift").glob("*.swift") if p.name != "Package.swift"}
+plain = {p.name: p.read_bytes() for p in Path(sys.argv[1]).glob("*.swift") if p.name != "Package.swift"}
 assert documented.keys() == plain.keys()
 assert all(b"-DOC" not in data for data in plain.values()), "plain cached build retained authored docs"
 for path in documented:

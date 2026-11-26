@@ -43,6 +43,13 @@ build {
   Always exactly one. No internal sibling files; every Kio module gets
   inlined into the entry's `create<Handle>` factory body.
 
+- `package.json` — a private local npm package, with ES-module type and an
+  export pointing to `<ns>.js`. Its local name is `kio-<ns>` when the
+  namespace begins with a lowercase letter and contains only lowercase letters,
+  digits, and underscores; otherwise it is `kio-x-` followed by the lowercase
+  hex bytes of the namespace. The prefix avoids Node built-in module names. The version is `0.0.0` for local dependency resolution.
+  The host chooses its own dependency mapping; Kio does not install or publish it.
+
 `<ns>` is the artifact's **namespace** — its module stem: the kio
 package name by default, overridden by the `namespace` build-block key
 ([`specs/package.md` § Per-target keys](../package.md#per-target-keys)).
@@ -92,16 +99,12 @@ invoked.
 ### 2. Build the host record
 
 The host argument is a plain JS object that supplies one callable per
-`host fn` the bridged modules declare. The record is **namespaced by
-module**. A path with no source `_` keeps the readable key obtained by
-replacing `/` with `_`, retaining lowercase source components. A path
-containing `_` instead uses `KioModule_<exact-path>`: apply word casing
-componentwise, then encode remaining `_` as `_u` and `/` as `_s`.
-Thus `foo/bar` uses `foo_bar`, while `foo_bar` uses `KioModule_fooBar`;
-the two declarations can coexist. Callable leaves use the same word casing:
-`do_work` becomes `doWork`. A `host fn print` declared in module `app`
-is supplied as `host.app.print`. `host type`
-declarations are erased at runtime and require nothing of the host.
+`host fn` the bridged modules declare. Source module components form nested
+objects: `foo/bar` uses `host.foo.bar`, while `foo_bar` uses `host.fooBar`.
+Each owner allocates child modules and host functions together using the shared
+public-name history rule. Callable leaves use word casing (`do_work` becomes
+`doWork`). A `host fn print` in module `app` is supplied as `host.app.print`.
+`host type` declarations are erased at runtime and require nothing of the host.
 
 ```js
 const host = {
@@ -117,28 +120,27 @@ const host = {
 
 ```js
 const pkg = create<Handle>(host);
-pkg.app.KioModule_main.main();
+pkg.app.main.main();
 ```
 
 `create<Handle>(host)` checks that required host items are present, copies the items it
 cares about into a frozen internal record, evaluates the package's modules
 in dependency order, and returns the package's exposed surface as a plain
-record. The first module segment uses word casing. Every nested
-module segment uses `KioModule_<exact-component>`, and every public newtype
-handle uses `KioType_<exact-component>`; word casing precedes escaping
-remaining `_` as `_u`. An export `main`
+record. Module segments and public newtype handles use their word-cased source
+names, subject to [public-name allocation](README.md#public-name-allocation)
+when entries share an object. An export `main`
 from module `app/main` is therefore reached as
-`pkg.app.KioModule_main.main`.
+`pkg.app.main.main`.
 
 ```js
 // app/main.kio declares `pub fn main() -> .;`, module app/main is bridged
-pkg.app.KioModule_main.main();
+pkg.app.main.main();
 ```
 
 Exporting a public type exposes that type's pub members atomically
 (see [`specs/package.md`](../package.md#package-file));
 members are reachable under the type's module namespace through its
-`KioType_<exact-component>` selector.
+word-cased type selector.
 
 ## Host record contract
 
@@ -153,10 +155,11 @@ host, a module must declare it with a `host fn`; the host then supplies
 exactly that.
 
 For each `host fn <name>(p0: <args...>) -> <ret>;` declared in module `<m>`
-(whose namespace key is `<NS>` — the readable or exact module key described
-above), let `<name>` below denote its word-cased host leaf:
+(whose allocated owner path is `<NS>`), let `<name>` below denote its
+allocated host leaf:
 
-- `host.<NS>.<name>` is a JS function called synchronously with positional arguments.
+- `host.<NS>.<name>` is a JS function called synchronously with positional
+  arguments. Its JavaScript receiver is the provider object at `host.<NS>`.
 - Argument and return types follow the FFI value layout below.
 - The host is responsible for honoring the item's declared semantics; the type system commits to type and arity, not to behavior.
 
@@ -166,18 +169,19 @@ checked numeric values, and their encoding at the FFI boundary (see
 below); it does not require the host to install any functions and does
 not create a canonical JS-side type object.
 
-**Construction-time completeness.** The `create<Handle>` factory checks that
-every declared `host fn` is present on the supplied `host` argument under its
-module sub-record and throws `Error("missing host item: <NS>.<name>")` otherwise.
-Whether a leaf value is actually a function isn't checked —
-the host's first call will surface a JS `TypeError` if the value is
-wrong-shaped, which is a clean enough signal. Extra properties on `host`
-are tolerated; the host may pass a superset for forward compatibility.
+**Construction-time completeness.** The `create<Handle>` factory looks up
+every declared `host fn` on its module provider using ordinary JavaScript
+property access, including inherited properties. An undefined lookup throws
+`Error("missing host item: <NS>.<name>")`. A present non-callable value raises
+a JavaScript `TypeError` when the package first calls it. The host may supply
+extra properties for forward compatibility.
 
-**Isolation.** The factory builds a fresh, frozen internal record by
-walking the declared host fns once and reading each from the supplied
-`host` under its module namespace. Caller-side mutations to `host` after
-the factory returns don't leak into package code.
+**Isolation.** The factory resolves each provider and acquires each declared
+function once during creation. The package keeps those functions and their
+providers in its internal frozen record. Replacing a function property or
+replacing a provider on `host` after creation leaves existing package calls
+bound to the acquired function and provider. Methods can observe changes to
+the provider's own state through JavaScript's ordinary `this` rules.
 
 ## Deprecated host items
 
@@ -245,7 +249,7 @@ frozen host record (built at factory-call time) and the
 lexically-scoped module closures.
 
 **Type erasure.** A `fn run[A](cfg: Config[A]) -> A`
-lowers to the `run(cfg)` method under its role-framed module namespace; a
+lowers to the `run(cfg)` method under its module namespace; a
 `host fn` declared with a rank-N
 parameter type (`f: [T] T -> T`) receives only the value
 argument. A first-class polymorphic value exposes one nullary `.advance()`
@@ -427,6 +431,30 @@ graph. For example, a both-public nonexistential `Root : Hidden[Root]` remains
 a structural wrapper when `Hidden` has a hidden member: its child is an atomic
 handle, so the cycle does not expand structurally.
 
+#### Named product aliases
+
+A public alias in a bridged module whose expanded definition is a product
+with at least one named slot has a namespace on the package handle.
+Its selector follows [public name allocation](README.md#public-name-allocation). For an alias
+`Contact = Name & Email`, `pkg.contacts.Contact.fromFields({ name, email })`
+constructs the canonical contact and `pkg.contacts.Contact.fields(contact)`
+returns its named field record.
+
+The [named view](README.md#named-product-views) uses the ordered
+[right spine](README.md#the-right-spine-walk) and
+[3-step key fallback](README.md#3-step-key-fallback). A bare type name
+uses lower camel case. A qualified key uses word-cased module components
+separated by `/`, followed by `.` and the lower-camel-case type name.
+Positional keys use `_0`, `_1`, and so on. A product in a left-hand slot
+remains a single field.
+
+Construction uses each field's direct public nominal constructor where available.
+Without that member, the field supplies its canonical value. The named view
+uses a field's direct public projector where available and otherwise returns its
+canonical value. Existential fields use their canonical carrier in both
+directions. The two operations preserve the canonical binary
+carrier and use the same nominal values as the ordinary public members.
+
 #### FFI keys for newtype slots
 
 A visible newtype wrapper uses its word-cased type component
@@ -494,12 +522,10 @@ These carve-outs are stable across implementations.
 ## Package API
 
 The value returned by `create<Handle>(host)` exposes the bridged modules'
-`pub` items under a role-framed form of their declaring module path. The root
-module segment uses word casing; nested modules use
-`KioModule_<exact-component>`; public newtype handles use
-`KioType_<exact-component>`. Function leaves use word casing.
-These disjoint selector classes let a function, nested module, and public
-type share a source stem without one hiding another. A multi-value-group export's
+`pub` items under their declaring module path. Module segments, public newtype
+handles and function leaves use word casing. Entries sharing an object follow
+the [public-name allocation rule](README.md#public-name-allocation); source
+modules win same-generation ties. A multi-value-group export's
 record entry takes every group's parameters flat in one call — the wrapper
 applies the internal curried layers group by group
 ([`README.md` § Function-type FFI canonicalization](README.md#function-type-ffi-canonicalization)). The shape is additive — future
@@ -509,19 +535,18 @@ package's bridged modules declare.
 
 ### Exports
 
-One method (or property) per `pub fn`, plus one
-`KioType_<exact-component>` handle for each `pub` type, all under the
-declaring module's role-framed namespace. Function leaf names match the Kio
+One method (or property) per `pub fn`, plus one handle for each public newtype,
+all under the declaring module's namespace. Preferred function leaf names match the Kio
 declaration after word casing (`do_work` → `doWork`):
 
 ```js
 // module app/main declares `pub fn main() -> .;`, module app/main is bridged
-pkg.app.KioModule_main.main();
+pkg.app.main.main();
 ```
 
 Because exports keep their module namespace, two `pub fn main`s in different
 bridged modules (`a/main` and `b/main`) are distinct entries
-(`pkg.a.KioModule_main.main` and `pkg.b.KioModule_main.main`); there is no
+(`pkg.a.main.main` and `pkg.b.main.main`); there is no
 leaf-name collision and no rename.
 
 **Polymorphic exports.** Type arguments are erased at codegen, so a
@@ -538,9 +563,9 @@ First-class polymorphic arguments and results instead retain their explicit
 
 **Type exports.** A `pub` type `Bar` in a bridged module `m` whose target is a
 `newtype` exports the newtype's pub members atomically: members are
-reachable as `pkg.m.KioType_Bar.<member>`. A target that
+reachable as `pkg.m.Bar.<member>`. A target that
 is an alias has no runtime representation — type aliases erase entirely
-— and surfaces nothing at `pkg.m.KioType_Foo`. To expose an alias-shaped surface
+— and surfaces nothing at `pkg.m.Foo`. To expose an alias-shaped surface
 the package either declares a `newtype` and points the package code at that, or
 exposes individual `fn`s that operate on the underlying
 structural type.
@@ -548,10 +573,10 @@ structural type.
 ### Public newtype namespaces
 
 For each public newtype in a bridged module `m`, the package exposes a
-namespace object `pkg.m.KioType_<exact-component>` whose properties are the
+namespace object `pkg.m.<Type>` whose properties are the
 newtype's pub members (constructor and projector), under the declaring
-module's namespace. Word casing is applied before remaining underscores in
-the type name are encoded as `_u` (`Native_token` → `KioType_NativeToken`).
+module's namespace. The preferred selector uses word casing
+(`Native_token` → `NativeToken`).
 The boundary rule depends on the nominal declaration and its member visibility.
 
 ```kio
@@ -560,17 +585,17 @@ pub type { Counter: I32; }
 ```
 
 ```js
-const c = pkg.m.KioType_Counter.mk(0);     // constructor: I32 → Counter
-const n = pkg.m.KioType_Counter.get(c);   // projector:   Counter → I32
+const c = pkg.m.Counter.mk(0);     // constructor: I32 → Counter
+const n = pkg.m.Counter.get(c);   // projector:   Counter → I32
 ```
 
 Public newtype members use the same boundary representation as `pub fn`
 parameters and returns. `mk` accepts `shape(I32)` and returns
 `shape(Counter)` (`{Counter: <i32>}`); `get` accepts that same
 `shape(Counter)` and returns `shape(I32)`. A value built with
-`pkg.m.KioType_Counter.mk` can therefore be passed directly to any
+`pkg.m.Counter.mk` can therefore be passed directly to any
 `Counter`-typed public function, and a `Counter` returned by such a function
-can be passed directly to `pkg.m.KioType_Counter.get`. Payload products, sums,
+can be passed directly to `pkg.m.Counter.get`. Payload products, sums,
 functions, polymorphic binders, and existential projector continuations use
 the same recursive conversion rules as every other public signature.
 
@@ -608,14 +633,11 @@ An `<exact-component>` escapes remaining `_` as `_u` after word casing;
 an `<exact-path>` additionally escapes `/` as `_s`.
 
 Items appear on the host record (`host.<NS>.<name>`) and on the returned
-package under their declaring module's namespace and their word-cased leaf.
-For `<NS>`, a module path without source `_` replaces `/` with `_`;
-a path containing `_` uses `KioModule_<exact-path>`. On the package surface,
-the root module uses word casing, nested modules use
-`KioModule_<exact-component>`, and public newtype handles use
-`KioType_<exact-component>`. JS reserved words
-(e.g. `class`, `delete`, `new`) are permitted because these names appear at
-property-access positions, where JS allows reserved words.
+package under their declaring module's namespace. Each host-input owner
+allocates its child modules and functions together; each returned owner
+separately allocates its modules, functions and newtype handles. Both use the
+shared public-name history rule. JS reserved words (e.g. `class`, `delete`,
+`new`) are permitted because these names appear at property-access positions.
 
 ## Worked example
 
@@ -659,7 +681,7 @@ const pkg = createHello({
   },
 });
 
-pkg.hello.KioModule_main.main();
+pkg.hello.main.main();
 // → writes "hello\n" to stdout
 ```
 
@@ -704,7 +726,7 @@ import { createPairSwap } from './out/js/pair_swap.js';
 const pkg = createPairSwap({});
 
 const p = { _0: 42, _1: "hello" };               // construct an (I32 & String)
-const q = pkg.pairSwap.KioModule_main.pairSwap(p); // (String & I32)
+const q = pkg.pairSwap.main.pairSwap(p); // (String & I32)
 console.log(q._0, q._1);                         // "hello" 42
 ```
 
@@ -723,7 +745,7 @@ pub fn say_hello(g: Greeting) { print(Greeting.get(g)) }
 ```
 
 ```js
-pkg.hello.KioModule_main.sayHello({ Greeting: "hello\n" }); // nominal singleton
+pkg.hello.main.sayHello({ Greeting: "hello\n" }); // nominal singleton
 ```
 
 ### Browser
@@ -738,6 +760,6 @@ A browser host loads it the same way:
       print: (s) => { document.body.append(s); return null; },
     },
   });
-  pkg.hello.KioModule_main.main();
+  pkg.hello.main.main();
 </script>
 ```

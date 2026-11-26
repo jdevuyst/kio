@@ -22,7 +22,7 @@ cp "$scratch/host/main.go" "$stage/main.go"
 cat >"$stage/go.mod" <<'EOF'
 module driver
 
-go 1.26
+go 1.27
 EOF
 
 (

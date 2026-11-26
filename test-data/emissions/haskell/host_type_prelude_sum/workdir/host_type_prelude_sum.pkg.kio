@@ -1,0 +1,13 @@
+pkg host_type_prelude_sum;
+
+build {
+  target haskell {
+    out "out/haskell";
+    baseline ghc9_10;
+    namespace "CapabilitySum"
+  }
+}
+
+bridge {
+  api
+}

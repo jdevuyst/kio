@@ -1,0 +1,5 @@
+mod left/extra_leaf;
+
+pub type { Extra_leaf: . { pub mk; pub get } }
+
+pub fn answer() { () }

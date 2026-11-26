@@ -1,0 +1,25 @@
+mod api;
+
+host type Number role(i32);
+
+host fn save[A](value: A);
+
+host fn load[A]() -> A;
+
+pub type { Pair: Number & Number { pub mk; pub get } }
+
+pub fn save_any[A](value: A) { save[A](value) }
+
+pub fn load_product() -> Number & Number { load[Number & Number]() }
+
+pub fn load_product_first() -> Number {
+  let .(first: Number, second: Number) = load[Number & Number]();
+  first
+}
+
+pub fn load_pair() -> Pair { load[Pair]() }
+
+pub fn load_first() -> Number {
+  let .(first: Number, second: Number) = Pair.get(load[Pair]());
+  first
+}

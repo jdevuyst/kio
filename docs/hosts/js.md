@@ -50,6 +50,53 @@ property paths. Erased host types have no separate declaration. At-signs and
 comment terminators use visible backslash escapes instead of becoming JSDoc
 instructions. See [boundary documentation](../../specs/backends/js.md#boundary-documentation).
 
+## Looking up a contact
+
+The package asks the host to look up a contact ID. A successful lookup returns a
+row-typed record with a name and email address. The other result is `Not_found`.
+
+<!-- contacts-source -->
+```kio {variant=module}
+mod contacts;
+
+host type Text role(str);
+
+pub type { Contact_id: Text; Name: Text; Email: Text; Not_found: . }
+
+pub type Contact = Name & Email;
+
+host fn lookup(id: Contact_id) -> Contact | Not_found;
+
+pub fn find_contact(id: Contact_id) -> Contact | Not_found { lookup(id) }
+```
+
+`Contact.fromFields` constructs the row from its named fields.
+`Contact.fields` reads those fields from the canonical contact.
+The result still uses one property to indicate which arm of the sum it contains.
+
+<!-- contacts-host -->
+```js
+import { createContacts } from './out/js/contacts.js';
+
+const api = createContacts({
+  contacts: {
+    lookup: id => id.ContactId === '1'
+      ? { _0: api.Contact.fromFields({ name: 'Ada', email: 'ada@example.test' }) }
+      : { _1: api.NotFound.mk() }
+  }
+}).contacts;
+
+for (const key of ['1', '0']) {
+  const result = api.findContact(api.ContactId.mk(key));
+  if ('_0' in result) {
+    const { name, email } = api.Contact.fields(result._0);
+    console.log(`${name} <${email}>`);
+  } else {
+    console.log('Contact not found');
+  }
+}
+```
+
 ## Loading the package
 
 A JS host brings the package online in three steps.
@@ -70,12 +117,10 @@ see [the namespace rules](../../specs/backends/js.md#output-layout).
 ### 2. Build the host record
 
 The host record is a plain JS object that supplies one callable per `host fn`
-the bridged modules declare. The record is **namespaced by module**. A path
-without source `_` replaces `/` with `_`, keeping lowercase components;
-a path containing `_` uses `KioModule_...` after word casing and escaping
-remaining `_` as `_u` and `/` as `_s`. Thus `foo/bar` and `foo_bar` use the
-distinct keys `foo_bar` and `KioModule_fooBar`. Callable leaves also use
-word casing (`do_work` → `doWork`). A `host fn print` in module `greeter`
+the bridged modules declare. Source module components form nested objects:
+`foo/bar` uses `host.foo.bar`, while `foo_bar` uses `host.fooBar`. Each owner
+allocates child modules and functions together using sealed signature history.
+Callable leaves use word casing (`do_work` → `doWork`). A `host fn print` in module `greeter`
 is supplied as `greeter.print`:
 
 ```kio {variant=module}
@@ -94,6 +139,10 @@ const host = {
   },
 };
 ```
+
+A module provider can be a class instance. Its methods receive that instance
+as `this`. The package captures the methods when you call the factory, and
+those methods can keep using the provider's state.
 
 `host type` declarations need no runtime property; types are erased. A `role(...)` annotation admits the corresponding Kio literal syntax. The JavaScript backend represents host types carrying these roles with the JS value shapes listed below.
 
@@ -130,17 +179,16 @@ method returning the next function or polymorphic stage.
 
 ```js
 const pkg = createGreeter(host);
-pkg.greeter.KioModule_main.main();
+pkg.greeter.main.main();
 ```
 
 `createGreeter(host)` checks that required host items are present, freezes an internal copy, evaluates
 the package modules, and returns the package's exposed surface as a plain
-object. A root module uses word casing (`my_module` → `myModule`); nested modules use
-`KioModule_<exact-component>`, and public newtype handles use
-`KioType_<exact-component>`. Exact components apply word casing before
-escaping remaining underscores (`Native_token` → `KioType_NativeToken`).
+object. Module segments, function names and public newtype handles use word
+casing (`my_module` → `myModule`, `Native_token` → `NativeToken`). Names that
+compete within one object follow the [allocation rule](../../specs/backends/README.md#public-name-allocation).
 Leading and trailing underscores are preserved by word casing. An export `main` from module `greeter/main` is
-therefore reached as `pkg.greeter.KioModule_main.main`.
+therefore reached as `pkg.greeter.main.main`.
 
 A public nominal type adds a namespace containing only its public constructor
 and projector. When both are public, the newtype is nonexistential, and its
@@ -254,18 +302,9 @@ import greeter {type String; fn print}
 pub fn main() { print("hello from kio\n") }
 ```
 
-For a Node host, mark the package directory as using ES modules. Add
-`"type": "module"` to its `package.json`, or create this file beside
-`greeter.pkg.kio`:
-
-```json
-{
-  "type": "module"
-}
-```
-
-This lets Node load the generated `.js` file as an ES module. Node 14 or
-newer supports the emitted ECMAScript 2020 code.
+The generated `out/js/package.json` marks the emitted directory as an
+ES-module package. A host may also use that directory as a local npm
+dependency; Kio does not run npm or install it.
 
 Build the package:
 
@@ -284,7 +323,7 @@ const pkg = createGreeter({
   },
 });
 
-pkg.greeter.KioModule_main.main();
+pkg.greeter.main.main();
 ```
 
 Run it from that directory:

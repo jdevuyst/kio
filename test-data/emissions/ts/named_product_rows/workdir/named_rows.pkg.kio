@@ -1,0 +1,12 @@
+pkg named_rows;
+
+build {
+  target ts {
+    out "out/ts/";
+    baseline v5_0
+  }
+}
+
+bridge {
+  contacts
+}

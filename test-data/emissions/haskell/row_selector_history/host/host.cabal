@@ -1,0 +1,9 @@
+cabal-version: 2.4
+name: row-selector-history
+version: 0.0.0
+build-type: Simple
+executable row-selector-history
+  main-is: Host.hs
+  ghc-options: -Wall -Werror=incomplete-patterns
+  build-depends: base, kio-address
+  default-language: Haskell2010

@@ -1,0 +1,7 @@
+mod old;
+
+pub type { Name: .; Email: . }
+
+host fn lookup() -> Name & Email;
+
+pub fn find() -> Name & Email { lookup() }

@@ -3,7 +3,7 @@
 
 module OldHost where
 
-import App (AppHostTypes(..))
+import App.Host.Modules.Api (Types(..))
 
 data OldTypes
 data OldScalar
@@ -11,10 +11,10 @@ data OldArray a
 data OldTransformer a b
 data Kept a b
 
-instance AppHostTypes OldTypes where
-  type HostType__api__Scalar OldTypes = OldScalar
-  type HostType__api__Array OldTypes = OldArray
-  type HostType__api__Transformer OldTypes = OldTransformer
-  type HostType__api__Legacy OldTypes = Kept
+instance Types OldTypes where
+  type Scalar OldTypes = OldScalar
+  type Array OldTypes = OldArray
+  type Transformer OldTypes = OldTransformer
+  type Legacy OldTypes = Kept
 
-type LegacyUse = HostType__api__Legacy OldTypes
+type LegacyUse = Legacy OldTypes

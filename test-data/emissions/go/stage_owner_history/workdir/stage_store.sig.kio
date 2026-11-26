@@ -1,0 +1,24 @@
+sig stage_store v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Identity: [A] A -> A { pub mk; pub get } };
+        pub fn expose() -> Identity
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod api {
+        host type Label;
+        pub type Select_identity = . & .;
+        pub fn expose_again() -> Identity
+      }
+    }
+  }
+}

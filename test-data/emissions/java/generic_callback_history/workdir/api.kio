@@ -1,0 +1,7 @@
+mod api;
+
+import callbacks { type Token }
+
+pub fn ready() { () }
+
+pub fn apply_it(mapper: [A] A -> A, value: Token) -> Token { mapper[Token](value) }

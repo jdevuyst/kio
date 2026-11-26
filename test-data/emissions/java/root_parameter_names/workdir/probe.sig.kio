@@ -1,0 +1,37 @@
+sig probe v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod contacts {
+        host type Contacts;
+        host type String role(str);
+        pub fn echo[Payload](value: Payload) -> Payload;
+        host fn former[Past_value](value: Past_value) -> Past_value;
+        pub fn generic[Text](value: Text) -> Text;
+        host fn inspect[Payload](value: Payload) -> Payload;
+        pub fn literal() -> String;
+        pub fn native[String][String_](first: String, second: String_) -> String
+      };
+      mod original {
+        host type Text;
+        pub fn keep(value: Text) -> Text
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod alpha {
+        host type Alpha_text;
+        host type Text;
+        pub fn keep(value: Text) -> Text
+      }
+    };
+    remove {
+      contacts.former
+    }
+  }
+}

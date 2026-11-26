@@ -133,9 +133,9 @@ pub struct HostFunctionApi {
 /// declaration. Each backend rendering remains inseparable from the exact
 /// qualified protocol identity it implements.
 ///
-/// The redesigned host boundary is **module-namespaced**: the emitted
-/// Rust and Swift name exact host members `<encoded-module>__<leaf>` in their
-/// host trait/protocol, and the JS host record nests each item under
+/// The host boundary is **module-namespaced**: Rust names exact host members
+/// `<encoded-module>__<leaf>` in its host trait, Swift groups members under
+/// module-owned providers, and the JS host record nests each item under
 /// `__host__.<MODULE_NS>.<leaf>`. The runner reconstructs that
 /// namespacing from each protocol binding's exact module and leaf, not
 /// from an emitted signature or a global leaf-to-module map.
@@ -313,7 +313,7 @@ pub fn rust_host_member(module: &str, leaf: &str) -> String {
     format!("{encoded}__{leaf}")
 }
 
-/// The Go host-boundary method name for a declaring module + leaf. Paths
+/// The Go boundary alias component for a declaring module and leaf. Paths
 /// without source underscores retain the readable export-capitalized form.
 /// Paths containing underscores use the emitter's reserved `KioItem_` form,
 /// encoding `_` as `_u` and `/` as `_s` before the `__` leaf separator.
@@ -351,21 +351,29 @@ pub fn go_qualified_boundary_member(module: &str, qualifier: Option<&str>, leaf:
     format!("KioItem_{encoded_owner}__{leaf}")
 }
 
-/// The selector for a nested module in the emitted Go package facade.
-///
-/// Root module selectors keep their conventional exported spelling; only a
-/// module below that root uses this role-tagged class.
+/// The ordinary preferred selector for a nested Go module.
 #[cfg(feature = "go")]
 #[allow(dead_code)]
 pub fn go_nested_module_selector(source: &str) -> String {
-    format!("KioModule_{}", go_encode_host_identity(source))
+    go_exported_selector(source)
 }
 
-/// The selector for a public-newtype handle in the emitted Go package facade.
+/// The ordinary preferred selector for a public-newtype handle.
 #[cfg(feature = "go")]
 #[allow(dead_code)]
 pub fn go_type_handle_selector(source: &str) -> String {
-    format!("KioType_{}", go_encode_host_identity(source))
+    go_exported_selector(source)
+}
+
+#[cfg(feature = "go")]
+fn go_exported_selector(source: &str) -> String {
+    let source = source.trim_start_matches('_');
+    if source.is_empty() {
+        return "Kio".to_owned();
+    }
+    let mut name = host_name_core(source);
+    name[..1].make_ascii_uppercase();
+    name
 }
 
 #[cfg(feature = "go")]
@@ -483,29 +491,11 @@ pub fn java_host_member(module: &str, leaf: &str) -> String {
 #[cfg(feature = "swift")]
 #[allow(dead_code)]
 pub fn swift_host_member(module: &str, leaf: &str) -> String {
-    swift_host_member_rendered(module, &host_name_core(leaf))
-}
-
-#[cfg(feature = "swift")]
-fn swift_host_member_rendered(module: &str, leaf: &str) -> String {
+    let leaf = host_name_core(leaf);
     if !module.contains('_') {
         return format!("{}__{leaf}", module.replace('/', "_"));
     }
     format!("KioItem_{}__{leaf}", encode_host_identity(module))
-}
-
-/// The Swift `ffi.swift` member for one public newtype constructor or
-/// projector. Mirrors the emitter independently, retaining module, newtype,
-/// member, and semantic role as separate components.
-#[cfg(feature = "swift")]
-#[allow(dead_code)]
-pub fn swift_export_newtype_member(module: &str, newtype: &str, member: &str) -> String {
-    let leaf = format!(
-        "__KioType_{}__KioItem_{}",
-        encode_host_identity(newtype),
-        encode_host_identity(member)
-    );
-    swift_host_member_rendered(module, &leaf)
 }
 
 /// The Swift exact-host-type member for a declaring module + leaf. The
@@ -586,16 +576,10 @@ mod tests {
             ),
             "KioItem_testapi_stypes__ConstructorPair__makeConstructorPair"
         );
-        assert_eq!(
-            go_nested_module_selector("foo_bar__"),
-            "KioModule_fooBar_u_u"
-        );
-        assert_eq!(go_type_handle_selector("Foo_bar"), "KioType_FooBar");
-        assert_eq!(go_type_handle_selector("_Box"), "KioType__uBox");
-        assert_ne!(
-            go_nested_module_selector("child"),
-            go_type_handle_selector("Child")
-        );
+        assert_eq!(go_nested_module_selector("foo_bar__"), "FooBar__");
+        assert_eq!(go_type_handle_selector("Foo_bar"), "FooBar");
+        assert_eq!(go_type_handle_selector("_Box"), "Box");
+        assert_eq!(go_nested_module_selector("child"), "Child");
     }
 
     #[cfg(feature = "java")]
@@ -617,14 +601,6 @@ mod tests {
         assert_ne!(
             swift_host_member("foo/bar", "read"),
             swift_host_member("foo_bar", "read")
-        );
-        assert_eq!(
-            swift_export_newtype_member("main", "A_b", "c"),
-            "main____KioType_AB__KioItem_c"
-        );
-        assert_ne!(
-            swift_export_newtype_member("main", "A_b", "c"),
-            swift_export_newtype_member("main", "A", "b_c")
         );
     }
 

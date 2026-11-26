@@ -1,0 +1,9 @@
+mod api;
+
+host type Box[A];
+
+host type Box_storage;
+
+pub fn keep_box[A](value: Box[A]) -> Box[A] { value }
+
+pub fn keep_storage(value: Box_storage) -> Box_storage { value }

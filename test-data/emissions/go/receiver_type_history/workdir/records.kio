@@ -1,0 +1,12 @@
+mod records;
+
+host type Text role(str);
+
+pub type {
+  Clash: . { pub mk; get };
+  Late: . { pub mk; get };
+  Ticket: Text { pub mk; get };
+  Receipt: Text { mk; pub get }
+}
+
+pub fn deliver(ticket: Ticket) -> Receipt { Receipt.mk(Ticket.get(ticket)) }

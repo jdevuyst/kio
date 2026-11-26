@@ -29,6 +29,64 @@ host fn short(value: [A] A -> A);
 
 host fn apply_polymorphic_identity_with_a_deliberately_long_public_name(value: [A] A -> A);
 
+host fn dependent8(value: [A] (A & A & A & A & A & A & A & A) -> A);
+
+pub fn pass_stage(value: [A] (& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A) -> A) -> [A] (& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A
+& A) -> A { value }
+
 host fn dependent30(value: [A] (& A
 & A
 & A
@@ -188,3 +246,6 @@ host fn dependent128(value: [A] (& A
 & A
 & A
 & A) -> A);
+
+host fn verify_the_complete_native_classfile_name_budget_for_a_callback_whose_source_declaration_preserves_the_readable_owner_spelling_until_the_classfile_limit_requires_shortening_and_then_still_supports_the_same_independently_typed_host_interface_for_every_properly_bound_type_parameter_and_preserves_the_public_callback_selection(value: [A] (| A
+| A) -> A);

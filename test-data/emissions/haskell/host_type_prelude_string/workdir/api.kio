@@ -1,0 +1,5 @@
+mod api;
+
+host type String role(str);
+
+pub fn echo(value: String) -> String { value }

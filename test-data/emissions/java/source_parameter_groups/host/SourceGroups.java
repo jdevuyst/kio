@@ -7,34 +7,35 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 
 public final class SourceGroups {
-  private static final class Host implements GroupedHost<Integer, String, Boolean> {
+  private static final class Host implements GroupedHost<Integer, String, Boolean>, GroupedHost.Api<Integer, String, Boolean> {
+    @Override public GroupedHost.Api<Integer, String, Boolean> api() { return this; }
     final List<String> events = new ArrayList<>();
 
-    @Override public Integer KioHostBinding_api__A_fromBody(Integer value) { return value; }
-    @Override public Integer KioHostBinding_api__A_toBody(Integer value) { return value; }
-    @Override public String KioHostBinding_api__B_fromBody(String value) { return value; }
-    @Override public String KioHostBinding_api__B_toBody(String value) { return value; }
-    @Override public Boolean KioHostBinding_api__C_fromBody(Boolean value) { return value; }
-    @Override public Boolean KioHostBinding_api__C_toBody(Boolean value) { return value; }
+    @Override public Integer aFromKio(Integer value) { return value; }
+    @Override public Integer aToKio(Integer value) { return value; }
+    @Override public String bFromKio(String value) { return value; }
+    @Override public String bToKio(String value) { return value; }
+    @Override public Boolean cFromKio(Boolean value) { return value; }
+    @Override public Boolean cToKio(Boolean value) { return value; }
 
-    @Override public String api__importSplit(Integer left, String right) {
+    @Override public String importSplit(Integer left, String right) {
       events.add("split:" + left);
       return right + ":" + left;
     }
 
-    @Override public String api__importGrouped(Shapes.Product<Integer, String> pair) {
+    @Override public String importGrouped(Shapes.Product<Integer, String> pair) {
       events.add("grouped:" + pair.left());
       return pair.right() + ":" + pair.left();
     }
 
-    @Override public String api__importCallback(
+    @Override public String importCallback(
         Shapes.Fn1<Shapes.Product<Integer, String>, String> step,
         Shapes.Product<Integer, String> pair) {
       events.add("callback:" + pair.left());
       return step.apply(pair);
     }
 
-    @Override public void api__note(String text) { events.add(text); }
+    @Override public void note(String text) { events.add(text); }
   }
 
   private static void equal(Object actual, Object expected) {

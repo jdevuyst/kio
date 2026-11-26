@@ -4,11 +4,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, TypeVar, TypedDict, Union
 
 from rich_typed_host import (
-    create_richTypedHost,
-    KioHostType_api__Crate,
-    KioViewHost_api__applyPoly_Arg0Source as PolySource,
-    KioViewProj_api__Pack__get_Result_Stage1Source as OpenSource,
-    kio_lift,
+    create_rich_typed_host,
+    CrateStorage,
+    ApplyPolyFSource as PolySource,
+    PackGetResultNextArgumentSource as OpenSource,
     kio_lift_stage,
 )
 
@@ -16,14 +15,14 @@ if TYPE_CHECKING:
     from rich_typed_host import (
         KioApply1,
         KioFn,
-        KioHostMk_api__Crate,
-        KioViewHost_api__applyPoly_Arg0 as Poly,
-        KioViewProj_api__Pack__get_Result_Stage1 as Open,
-        KioNewtype_api__Box,
-        KioNewtype_api__Shadow,
-        KioNewtype_api__Functor,
-        KioNewtypeMk_api__Box,
-        KioViewCtor_api__Shadow__mk_Arg0,
+        CrateConstructor,
+        ApplyPolyF as Poly,
+        PackGetResultNextArgument as Open,
+        Box,
+        Shadow,
+        Functor,
+        BoxConstructor,
+        ShadowMkArgument1,
         RichTypedHostHost,
     )
 
@@ -43,7 +42,7 @@ class Identity(PolySource):
             stage_events.append("identity-value")
             return value
 
-        return kio_lift(identity)
+        return identity
 
 
 class OpenString(OpenSource[str]):
@@ -54,31 +53,31 @@ class OpenString(OpenSource[str]):
             stage_events.append("opener-value")
             return "opened"
 
-        return kio_lift(open_value)
+        return open_value
 
 
 if TYPE_CHECKING:
-    BoxString = KioNewtype_api__Box[str, str]
-    BoxFunctor = KioNewtype_api__Functor[
-        str, KioNewtypeMk_api__Box[str]
+    BoxString = Box[str, str]
+    BoxFunctor = Functor[
+        str, BoxConstructor[str]
     ]
-    ShadowBoxString = KioNewtype_api__Shadow[str, BoxString]
+    ShadowBoxString = Shadow[str, BoxString]
 
 
 class ApiHost:
-    def applyPoly(self, f: Poly) -> str:
+    def apply_poly(self, f: Poly) -> str:
         selected: KioFn[str, str] = f.advance()
         return selected("rank-N")
 
-    def roundShadow(
+    def round_shadow(
         self, value: ShadowBoxString
     ) -> ShadowBoxString:
         return value
 
-    def roundHkt(self, value: KioApply1[F, str]) -> KioApply1[F, str]:
+    def round_hkt(self, value: KioApply1[F, str]) -> KioApply1[F, str]:
         return value
 
-    def roundFunctor(self, value: BoxFunctor) -> BoxFunctor:
+    def round_functor(self, value: BoxFunctor) -> BoxFunctor:
         return value
 
 
@@ -86,36 +85,36 @@ class Host:
     def __init__(self) -> None:
         self.api = ApiHost()
 
-    def KioHostIn_api_String(self, value: str) -> str:
+    def string_to_kio(self, value: str) -> str:
         return value
 
-    def KioHostOut_api_String(self, value: str) -> str:
+    def string_from_kio(self, value: str) -> str:
         return value
 
 
 host: RichTypedHostHost[str] = Host()
-pkg = create_richTypedHost(host)
+pkg = create_rich_typed_host(host)
 
 assert pkg.api.poly() == "rank-N"
 
-boxed = pkg.api.KioType_Box.mk("hkt")
+boxed = pkg.api.Box.mk("hkt")
 hkt_boxed = pkg.api.hkt(boxed)
-assert pkg.api.KioType_Box.get(hkt_boxed) == "hkt"
-box_functor = pkg.api.functor(pkg.api.boxFunctor(boxed))
+assert pkg.api.Box.get(hkt_boxed) == "hkt"
+box_functor = pkg.api.functor(pkg.api.box_functor(boxed))
 applied_box: KioApply1[
-    KioNewtypeMk_api__Box[str], str
-] = pkg.api.KioType_Functor.get(box_functor)
-assert pkg.api.KioType_Box.get(applied_box) == "hkt"
-reconstructed_functor: BoxFunctor = pkg.api.KioType_Functor.mk(applied_box)
-assert pkg.api.KioType_Box.get(
-    pkg.api.KioType_Functor.get(pkg.api.functor(reconstructed_functor))
+    BoxConstructor[str], str
+] = pkg.api.Functor.get(box_functor)
+assert pkg.api.Box.get(applied_box) == "hkt"
+reconstructed_functor: BoxFunctor = pkg.api.Functor.mk(applied_box)
+assert pkg.api.Box.get(
+    pkg.api.Functor.get(pkg.api.functor(reconstructed_functor))
 ) == "hkt"
-shadow_input: KioViewCtor_api__Shadow__mk_Arg0[
+shadow_input: ShadowMkArgument1[
     BoxString
 ] = {"left": boxed, "right": kio_lift_stage(Identity())}
-shadow = pkg.api.KioType_Shadow.mk(shadow_input)
-shadow_payload = pkg.api.KioType_Shadow.get(pkg.api.shadow(shadow))
-assert pkg.api.KioType_Box.get(shadow_payload["left"]) == "hkt"
+shadow = pkg.api.Shadow.mk(shadow_input)
+shadow_payload = pkg.api.Shadow.get(pkg.api.shadow(shadow))
+assert pkg.api.Box.get(shadow_payload["left"]) == "hkt"
 assert stage_events == []
 selected_int: KioFn[int, int] = shadow_payload["right"].advance()
 assert stage_events == ["identity-stage"]
@@ -127,27 +126,27 @@ assert stage_events == [
 ]
 
 packed = pkg.api.pack({"witness": "existential"})
-open_string: KioFn[Open[str], str] = pkg.api.KioType_Pack.get(packed).advance()
+open_string: KioFn[Open[str], str] = pkg.api.Pack.get(packed).advance()
 hidden = open_string(kio_lift_stage(OpenString()))
 assert hidden == "opened"
 assert stage_events[-2:] == ["opener-stage", "opener-value"]
 
-recursive_base = pkg.api.KioType_Recursive.mk({"tag": "left", "value": None})
-recursive = pkg.api.KioType_Recursive.mk({"tag": "right", "value": recursive_base})
-recursive_view = pkg.api.KioType_Recursive.get(recursive)
+recursive_base = pkg.api.Recursive.mk({"tag": "left", "value": None})
+recursive = pkg.api.Recursive.mk({"tag": "right", "value": recursive_base})
+recursive_view = pkg.api.Recursive.get(recursive)
 assert recursive_view["tag"] == "right"
-assert pkg.api.KioType_Recursive.get(recursive_view["value"]) == {"tag": "left", "value": None}
+assert pkg.api.Recursive.get(recursive_view["value"]) == {"tag": "left", "value": None}
 
 deep_recursive = recursive_base
 for _ in range(1200):
-    deep_recursive = pkg.api.KioType_Recursive.mk(
+    deep_recursive = pkg.api.Recursive.mk(
         {"tag": "right", "value": deep_recursive}
     )
 for _ in range(1200):
-    deep_view = pkg.api.KioType_Recursive.get(deep_recursive)
+    deep_view = pkg.api.Recursive.get(deep_recursive)
     assert deep_view["tag"] == "right"
     deep_recursive = deep_view["value"]
-assert pkg.api.KioType_Recursive.get(deep_recursive) == {
+assert pkg.api.Recursive.get(deep_recursive) == {
     "tag": "left", "value": None
 }
 
@@ -203,21 +202,21 @@ events: list[str] = []
 payload: Triple = {"left": "head", "right": {"left": "middle", "right": "tail"}}
 
 
-def pack_product(value: Triple) -> KioApply1[KioHostMk_api__Crate, Triple]:
+def pack_product(value: Triple) -> KioApply1[CrateConstructor, Triple]:
     assert value == payload
     events.append("pack-product")
-    return KioHostType_api__Crate[Triple].from_native(ProductStorage(value))
+    return CrateStorage[Triple].from_native(ProductStorage(value))
 
 
-def read_product(value: KioApply1[KioHostMk_api__Crate, Triple]) -> Triple:
-    stored = KioHostType_api__Crate[Triple].to_native(value)
+def read_product(value: KioApply1[CrateConstructor, Triple]) -> Triple:
+    stored = CrateStorage[Triple].to_native(value)
     assert isinstance(stored, ProductStorage)
     assert stored.value == payload
     events.append("read-product")
     return stored.value
 
 
-product_result: Triple = pkg.api.concreteProductRoundtrip(kio_lift(pack_product), kio_lift(read_product), payload)
+product_result: Triple = pkg.api.concrete_product_roundtrip(pack_product, read_product, payload)
 assert product_result == payload
 assert events == ["pack-product", "read-product"]
 
@@ -227,19 +226,19 @@ sum_payloads: tuple[SumPayload, ...] = (
     {"tag": "right", "value": {"tag": "right", "value": "last"}},
 )
 for index, sum_payload in enumerate(sum_payloads):
-    def pack_sum(value: SumPayload) -> KioApply1[KioHostMk_api__Crate, SumPayload]:
+    def pack_sum(value: SumPayload) -> KioApply1[CrateConstructor, SumPayload]:
         assert value == sum_payload
         events.append(f"pack-sum-{index}")
-        return KioHostType_api__Crate[SumPayload].from_native(SumStorage(value))
+        return CrateStorage[SumPayload].from_native(SumStorage(value))
 
-    def read_sum(value: KioApply1[KioHostMk_api__Crate, SumPayload]) -> SumPayload:
-        stored = KioHostType_api__Crate[SumPayload].to_native(value)
+    def read_sum(value: KioApply1[CrateConstructor, SumPayload]) -> SumPayload:
+        stored = CrateStorage[SumPayload].to_native(value)
         assert isinstance(stored, SumStorage)
         assert stored.value == sum_payload
         events.append(f"read-sum-{index}")
         return stored.value
 
-    sum_result: SumPayload = pkg.api.concreteSumRoundtrip(kio_lift(pack_sum), kio_lift(read_sum), sum_payload)
+    sum_result: SumPayload = pkg.api.concrete_sum_roundtrip(pack_sum, read_sum, sum_payload)
     assert sum_result == sum_payload
 
 assert events == [

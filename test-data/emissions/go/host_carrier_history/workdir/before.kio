@@ -1,0 +1,13 @@
+mod before;
+
+host type Box[T];
+
+pub type Unsafe_box_from_native = . & .;
+
+pub fn keep[T](ready: .)(value: Box[T]) -> Box[T] { value }
+
+pub fn consume(ready: .)(lookup: Box[. -> .]) { () }
+
+pub fn consume_lookup_callback_view() { () }
+
+pub fn detail() { () }

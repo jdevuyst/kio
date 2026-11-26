@@ -1,0 +1,8 @@
+mod main;
+
+import audit as audit;
+import printer as printer;
+
+fn invoke(callback: . -> .) { callback() }
+
+pub fn run() { printer.print(); audit.print(); invoke(printer.print); invoke(audit.print) }

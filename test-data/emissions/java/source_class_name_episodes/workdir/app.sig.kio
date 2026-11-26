@@ -1,0 +1,54 @@
+sig app v(6);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod renewed {
+        pub type { Foobar: . { pub mk; pub get } }
+      };
+      mod survivor {
+        pub type { Foobar: . { pub mk; pub get } }
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod renewed {
+        pub type { Foo_bar: . { pub mk; pub get } }
+      };
+      mod survivor {
+        pub type { Foo_bar: . { pub mk; pub get } }
+      }
+    }
+  }
+}
+
+v(3) {
+  breaking {
+    remove {
+      renewed.Foobar;
+      survivor.Foobar
+    }
+  }
+}
+
+v(4) {
+  breaking {
+    remove {
+      renewed.Foo_bar
+    }
+  }
+}
+
+v(5) {
+  nonbreaking {
+    add {
+      mod renewed {
+        pub type { Foo_bar: . { pub mk; pub get } }
+      }
+    }
+  }
+}

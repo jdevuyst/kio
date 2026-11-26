@@ -1,5 +1,5 @@
 #!/bin/sh
-# Frozen published output is consumed opaquely by the ordinary fixed runner.
+# Consume frozen published output through its published host interface.
 set -eu
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH='' cd -- "$script_dir/../.." && pwd)
@@ -15,14 +15,15 @@ if [ "${1:-}" = --__consume ]; then
       ;;
   esac
   case "$language" in
-    ts|python)
-      node -e 'const fs = require("node:fs"); const [root, backend] = process.argv.slice(1); fs.writeFileSync(root + "/plan.json", JSON.stringify([{package_root:root,target:backend,backend,output_dir:root+"/artifact",namespace:"ffi_export_poly_roundtrip"}]));' \
-        "$scratch" "$language"
-      checker=tsc
-      [ "$language" != python ] || checker=pyright
-      set -- "$checker"
-      if [ "$language" = ts ]; then set -- "$@" --strict --noEmit; fi
-      node "$script_dir/typed-output-check.mjs" check "$scratch" "$scratch/plan.json" "$language" "$@"
+    ts)
+      node -e 'const fs = require("node:fs"); const root = process.argv[1]; fs.writeFileSync(root + "/plan.json", JSON.stringify([{package_root:root,target:"ts",backend:"ts",output_dir:root+"/artifact",namespace:"ffi_export_poly_roundtrip"}]));' "$scratch"
+      node "$script_dir/typed-output-check.mjs" check "$scratch" "$scratch/plan.json" ts tsc --strict --noEmit
+      ;;
+    python)
+      # The published module has a flat .py runtime beside its stub package.
+      printf '%s\n' '{"typeCheckingMode":"strict","pythonVersion":"3.10","extraPaths":["artifact"]}' >"$scratch/pyrightconfig.json"
+      stub_dir=$artifact/ffi_export_poly_roundtrip
+      pyright --project "$scratch/pyrightconfig.json" "$stub_dir/__init__.pyi" "$stub_dir"/_kio_stub_*.pyi >&2
       ;;
   esac
   KIO_TEST_RUNNER_CACHE_DISABLE=1 "$runner" --package-name ffi_export_poly_roundtrip \

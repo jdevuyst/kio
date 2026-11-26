@@ -1,0 +1,20 @@
+sig contacts v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod contacts {
+        host type Text role(str);
+        host fn archived(pair: Text & Text, _pair: Text & Text) -> Text
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    remove {
+      contacts.archived
+    }
+  }
+}

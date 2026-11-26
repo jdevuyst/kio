@@ -4,24 +4,26 @@ set -eu
 
 scratch=$(mktemp -d "${TMPDIR:?}/emissions.generic-public-abi.XXXXXX")
 trap 'rm -rf "$scratch"' 0 HUP INT TERM
+CABAL_DIR="$scratch/cabal"
+export CABAL_DIR
+unset CABAL_CONFIG
 cp -R workdir "$scratch/workdir"
 cp -R host "$scratch/host"
 rm -rf "$scratch/workdir/out"
-mkdir -p "$scratch/ghc"
 
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
+printf 'packages: out/haskell ../host\nactive-repositories: :none\n' > cabal.project
+cabal v2-build --offline exe:generic-abi-host-test >"$scratch/build.log" 2>&1 || { cat "$scratch/build.log" >&2; exit 1; }
+"$(cabal list-bin --offline exe:generic-abi-host-test)"
 
 expect_public_rejection() {
   epr_host=$1
   epr_identity=$2
-  epr_log=$scratch/ghc/$epr_host.stderr
-  if ghc -v0 -fforce-recomp -fno-code \
-    -odir "$scratch/ghc" \
-    -hidir "$scratch/ghc" \
-    -i"$scratch/host" \
-    -iout/haskell \
-    "$scratch/host/$epr_host.hs" >"$scratch/ghc/$epr_host.stdout" 2>"$epr_log"; then
+  epr_log=$scratch/$epr_host.stderr
+  if cabal v2-exec --offline -- ghc -v0 -fforce-recomp -fno-code \
+    -package kio-public-abi -i"$scratch/host" \
+    "$scratch/host/$epr_host.hs" >"$scratch/$epr_host.stdout" 2>"$epr_log"; then
     printf 'generic_public_abi: %s unexpectedly compiled\n' "$epr_host" >&2
     exit 1
   fi
@@ -32,22 +34,16 @@ expect_public_rejection() {
   fi
 }
 
-for host in Wrong PrivatePack PrivateTree PackConstructor TreeConstructor; do
+for host in Wrong PrivatePack PrivateTree PackConstructor TreeConstructor HiddenWriteProjector HiddenReadConstructor RawReadConstructor; do
   case "$host" in
-    Wrong) identity=__api__Pair__mk ;;
-    PrivatePack) identity=KioExists_privatePack__Pack ;;
-    PrivateTree) identity=KioType_privateTree__Tree ;;
-    PackConstructor) identity=KioExists_api__Pack ;;
-    TreeConstructor) identity=KioType_tree__Tree ;;
+    Wrong) identity=Bool ;;
+    PrivatePack) identity=PublicAbi.Modules.Private_pack ;;
+    PrivateTree) identity=PublicAbi.Modules.Private_tree ;;
+    PackConstructor) identity=Pack ;;
+    TreeConstructor) identity=Tree ;;
+    HiddenWriteProjector) identity=WriteOnly.get ;;
+    HiddenReadConstructor) identity=ReadOnly.mk ;;
+    RawReadConstructor) identity=Api.Read_only ;;
   esac
   expect_public_rejection "$host" "$identity"
 done
-ghc -v0 -fforce-recomp \
-  -odir "$scratch/ghc" \
-  -hidir "$scratch/ghc" \
-  -iout/haskell \
-  -main-is Host.main \
-  -o "$scratch/host-check" \
-  "$scratch/host/Host.hs" \
-  "$scratch/host/PublicTypes.hs"
-"$scratch/host-check"

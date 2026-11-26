@@ -1,0 +1,5 @@
+mod api;
+
+pub type { Title: .; Phone: . }
+
+pub type Contact = Title & Phone;

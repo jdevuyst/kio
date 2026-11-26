@@ -1,27 +1,24 @@
 #![forbid(unsafe_code)]
 
-use rust_recursive_newtype_boundary::host::RustRecursiveNewtypeBoundaryHost;
-use rust_recursive_newtype_boundary::shapes::{
-    KioNewtypeMarker_recursiveBoundary__Forest, KioNewtypeMarker_recursiveBoundary__Tree, KioValue,
-    Product, Sum,
-};
+use rust_recursive_newtype_boundary::host::recursive_boundary::Host as RustRecursiveNewtypeBoundaryHost;
+use rust_recursive_newtype_boundary::shapes::{KioValue, Product, Sum};
 
 #[derive(Clone)]
 struct Host;
 
 impl RustRecursiveNewtypeBoundaryHost for Host {
-    type __kio_host_recursiveBoundary__I32 = i32;
+    type I32 = i32;
 }
 
-type Tree = rust_recursive_newtype_boundary::shapes::nominal::recursiveBoundary::Tree<Host>;
-type Forest = rust_recursive_newtype_boundary::shapes::nominal::recursiveBoundary::Forest<Host>;
+type Tree = rust_recursive_newtype_boundary::shapes::nominal::recursive_boundary::Tree<Host>;
+type Forest = rust_recursive_newtype_boundary::shapes::nominal::recursive_boundary::Forest<Host>;
 
 fn tree_facade(value: Tree) -> Tree {
-    KioValue::<KioNewtypeMarker_recursiveBoundary__Tree<Host>>::pack(value).unpack()
+    KioValue::<Tree>::pack(value).unpack()
 }
 
 fn forest_facade(value: Forest) -> Forest {
-    KioValue::<KioNewtypeMarker_recursiveBoundary__Forest<Host>>::pack(value).unpack()
+    KioValue::<Forest>::pack(value).unpack()
 }
 
 fn inspect_forest(value: Forest, expected: i32) {
@@ -40,12 +37,12 @@ fn inspect_forest(value: Forest, expected: i32) {
 }
 
 fn main() {
-    let package = rust_recursive_newtype_boundary::create_rustRecursiveNewtypeBoundary(Host);
-    let leaf: Tree = tree_facade(package.recursiveBoundary.leaf(41));
-    let empty: Forest = forest_facade(package.recursiveBoundary.empty());
+    let package = rust_recursive_newtype_boundary::create_rust_recursive_newtype_boundary(Host);
+    let leaf: Tree = tree_facade(package.recursive_boundary.leaf(41));
+    let empty: Forest = forest_facade(package.recursive_boundary.empty());
     assert!(matches!(Forest::get(empty.clone()), Sum::Left(())));
-    let forest: Forest = package.recursiveBoundary.graft(leaf, empty);
-    let node: Tree = package.recursiveBoundary.node(forest);
+    let forest: Forest = package.recursive_boundary.graft(leaf, empty);
+    let node: Tree = package.recursive_boundary.node(forest);
     let payload: Sum<i32, Forest> = Tree::get(node);
     let Sum::Right(forest) = payload else {
         panic!("expected a forest node");

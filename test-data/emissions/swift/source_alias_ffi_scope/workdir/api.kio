@@ -1,0 +1,13 @@
+mod api;
+
+pub type Slot = . & .;
+
+pub fn echo(value: Slot) -> Slot { value }
+
+pub type Callback = Slot -> Slot;
+
+pub type Choice = Slot | .;
+
+pub fn keep_callback(value: Callback) -> Callback { value }
+
+pub fn keep_choice(value: Choice) -> Choice { value }

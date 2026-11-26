@@ -1,0 +1,9 @@
+mod api;
+
+host type Clock;
+
+pub type { Title: .; Phone: . }
+
+pub type Lookup_result = Title & Phone;
+
+pub fn keep_clock(value: Clock) -> Clock { value }

@@ -1,0 +1,38 @@
+sig app v(4);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod api {
+        type Current = Text & Text;
+        type Previous = Text & Text;
+        host type Text role(str);
+        pub fn echo(value: Current) -> Current;
+        host fn old(value: Previous) -> Previous
+      }
+    }
+  }
+}
+
+v(2) {
+  breaking {
+    remove {
+      api.Previous
+    }
+  };
+  nonbreaking {
+    remove {
+      api.old
+    }
+  }
+}
+
+v(3) {
+  nonbreaking {
+    add {
+      mod next {
+        type Previous = . | .
+      }
+    }
+  }
+}

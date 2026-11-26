@@ -1,0 +1,17 @@
+mod contacts;
+
+host type Text role(str);
+
+host fn visit[X](value: [A] A -> X) -> X;
+
+pub type { Name: Text }
+
+pub type { Packed <U>: U { pub mk; pub get } }
+
+pub type Entry = Name & ([A] A -> A);
+
+pub fn relay(value: [X][A] X -> X) -> [X][A] X -> X { value }
+
+pub fn anonymous(row: Text & ([A] A -> A)) -> Text & ([A] A -> A) { row }
+
+pub fn named(row: Entry) -> Entry { row }

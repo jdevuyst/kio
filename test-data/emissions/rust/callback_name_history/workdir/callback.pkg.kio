@@ -1,0 +1,15 @@
+pkg callback;
+
+build {
+  target rust {
+    out "out/rust/";
+    baseline v1_85
+  }
+}
+
+bridge {
+  contacts;
+  contacts/relay;
+  contacts/refill;
+  contacts/preserved
+}

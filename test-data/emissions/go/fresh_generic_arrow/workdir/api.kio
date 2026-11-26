@@ -1,0 +1,51 @@
+mod api;
+
+host type Number role(i32);
+
+host type Count role(i32);
+
+host type Box[A];
+
+host fn store[A](value: A) -> Box[A];
+
+host fn extract[A](value: Box[A]) -> A;
+
+pub fn identity[A](value: A) -> A { value }
+
+host fn save[A](value: A);
+
+host fn load[A]() -> A;
+
+pub fn load_any[A]() -> A { load[A]() }
+
+pub fn unpack_any[A](value: Box[A]) -> A { extract(value) }
+
+host fn argument();
+
+pub fn save_identity[A]() {
+  save(.(x: A) { x })
+}
+
+pub fn box_identity[A]() -> Box[A -> A] {
+  store(.(x: A) { x })
+}
+
+pub fn save_number_identity() { save_identity[Number]() }
+
+pub fn save_count_identity() { save_identity[Count]() }
+
+pub fn number_identity() -> Number -> Number {
+  .(x: Number) { x }
+}
+
+pub fn count_identity() -> Count -> Count {
+  .(x: Count) { x }
+}
+
+pub fn load_number_identity() -> Number -> Number { load[Number -> Number]() }
+
+pub fn load_count_identity() -> Count -> Count { load[Count -> Count]() }
+
+pub fn save_effect_identity[A]() {
+  save(.(x: A) { argument(); x })
+}

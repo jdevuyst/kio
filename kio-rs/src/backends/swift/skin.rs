@@ -25,7 +25,8 @@
 //! erased-static family.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
+use std::fmt::Write as _;
+use std::sync::{Arc, Mutex};
 
 use crate::ast::{Role, Routed, Type};
 use crate::backends::boundary_docs;
@@ -46,12 +47,30 @@ pub(crate) struct PreparedSwiftHostBinding {
     pub(crate) origin: BoundaryHostBindingOrigin,
 }
 
+struct SwiftNominalPath {
+    owner: String,
+    leaf: String,
+    constructor: Option<String>,
+}
+
+// The source alias is nested in Package<H>. Its KioNative identity lives
+// outside that generic handle so selecting a different H preserves the type.
+struct SwiftHostConstructorPath {
+    source_owner: String,
+    owner: String,
+    leaf: String,
+}
+
 /// Swift's package-complete public-shape realization of one prepared facade
 /// transaction. The erased body still uses `Any`, but every public nominal,
 /// product, sum, and application has a declaration-owned exact carrier.
 pub(crate) struct PreparedSwiftShapes<'p> {
     package: &'p Package<Routed>,
     host_protocol: String,
+    host_binder: String,
+    host_names: Option<Arc<super::emit::SwiftHostNames>>,
+    nominal_names: BTreeMap<QualifiedTypeName, SwiftNominalPath>,
+    host_constructor_names: BTreeMap<QualifiedTypeName, SwiftHostConstructorPath>,
     host_bindings: BTreeMap<QualifiedTypeName, PreparedSwiftHostBinding>,
     application_arities: BTreeMap<usize, BoundaryFacadeSupportOrigin>,
     forall_carriers: Mutex<BTreeMap<String, (String, BoundaryFacadeSupportOrigin)>>,
@@ -213,6 +232,10 @@ impl<'p> PreparedSwiftShapes<'p> {
         Self {
             package,
             host_protocol: host_protocol.to_owned(),
+            host_binder: super::emit::swift_type_binder("H", &BTreeSet::new()),
+            host_names: None,
+            nominal_names: BTreeMap::new(),
+            host_constructor_names: BTreeMap::new(),
             host_bindings,
             application_arities,
             forall_carriers: Mutex::new(BTreeMap::new()),
@@ -226,6 +249,112 @@ impl<'p> PreparedSwiftShapes<'p> {
 
     pub(crate) fn host_protocol(&self) -> &str {
         &self.host_protocol
+    }
+
+    pub(super) fn host_binder(&self) -> &str {
+        &self.host_binder
+    }
+
+    pub(super) fn global_type(&self, name: &str) -> String {
+        match self.host_names {
+            Some(_) => format!(
+                "{}::{}",
+                self.host_protocol
+                    .strip_suffix("Host")
+                    .expect("Swift host protocol carries the module namespace"),
+                name
+            ),
+            None => name.to_owned(),
+        }
+    }
+
+    pub(super) fn set_nominal_names(&mut self, names: &super::emit::SwiftNames) {
+        self.nominal_names = names
+            .nominal_aliases
+            .iter()
+            .map(|(name, alias)| {
+                (
+                    name.clone(),
+                    SwiftNominalPath {
+                        owner: super::rows::source_owner(names, name.module_segments(), None),
+                        leaf: alias.leaf.clone(),
+                        constructor: alias.constructor.clone(),
+                    },
+                )
+            })
+            .collect();
+        self.host_constructor_names = names
+            .host_carriers
+            .iter()
+            .map(|(name, alias)| {
+                let source_owner = super::rows::source_owner(names, name.module_segments(), None);
+                let (_, module) = source_owner
+                    .split_once('.')
+                    .expect("host carrier has a source module");
+                let owner = format!("{}TypeConstructors.{module}", names.ns);
+                let leaf = alias
+                    .constructor
+                    .clone()
+                    .expect("parameterized host type has a marker");
+                (
+                    name.clone(),
+                    SwiftHostConstructorPath {
+                        source_owner,
+                        owner,
+                        leaf,
+                    },
+                )
+            })
+            .collect();
+    }
+
+    pub(super) fn host_constructor_type(&self, name: &QualifiedTypeName) -> String {
+        let path = &self.host_constructor_names[name];
+        let native = self.global_type("KioNative");
+        let identity = self.global_type(&format!("{}.{}", path.owner, path.leaf));
+        format!("{native}<{identity}>")
+    }
+
+    pub(super) fn host_constructor_head(&self, name: &QualifiedTypeName, host: &str) -> String {
+        let path = &self.host_constructor_names[name];
+        self.source_owned_type(&path.source_owner, &path.leaf, host)
+    }
+
+    fn source_owned_type(&self, owner: &str, leaf: &str, host: &str) -> String {
+        let (handle, module) = owner.split_once('.').expect("nominal has a source module");
+        format!("{}<{host}>.{module}.{leaf}", self.global_type(handle))
+    }
+
+    pub(super) fn nominal_type(
+        &self,
+        name: &QualifiedTypeName,
+        arity: usize,
+        host: Option<&str>,
+    ) -> String {
+        if let Some(path) = self.nominal_names.get(name) {
+            let leaf = path.constructor.as_ref().unwrap_or(&path.leaf);
+            return match host {
+                Some(host) => self.source_owned_type(&path.owner, leaf, host),
+                None => format!("{}.{leaf}", path.owner),
+            };
+        }
+        let leaf = if arity == 0 {
+            swift_newtype_carrier_name(name)
+        } else {
+            swift_newtype_constructor_name(name)
+        };
+        match host {
+            Some(host) => format!("{}<{host}>", self.global_type(&leaf)),
+            None => leaf,
+        }
+    }
+
+    pub(super) fn set_host_names(&mut self, names: Arc<super::emit::SwiftHostNames>) {
+        self.host_names = Some(names);
+    }
+
+    pub(super) fn host_names(&self) -> Option<&super::emit::SwiftHostNames> {
+        self.host_names.as_deref()
     }
 
     pub(crate) fn package(&self) -> &'p Package<Routed> {
@@ -242,6 +371,14 @@ impl<'p> PreparedSwiftShapes<'p> {
         self.host_bindings
             .values()
             .filter(|binding| matches!(binding.origin, BoundaryHostBindingOrigin::Retained { .. }))
+    }
+
+    pub(super) fn parameterized_host_bindings(
+        &self,
+    ) -> impl Iterator<Item = &PreparedSwiftHostBinding> {
+        self.host_bindings
+            .values()
+            .filter(|binding| binding.type_arity > 0)
     }
 
     #[cfg(all(test, feature = "surface"))]
@@ -337,40 +474,122 @@ impl<'p> PreparedSwiftShapes<'p> {
             .is_some_and(|(_, previous)| join_support_origin(*previous, origin) == *previous)
     }
 
+    fn render_prepared_newtype_carrier(
+        &self,
+        entry: &crate::backends::boundary_facade::BoundaryPublicNewtypeInventoryEntry,
+        retained_at_version: Option<u32>,
+        comment: Option<&crate::ast::DocComment>,
+        out: &mut String,
+    ) {
+        let deprecated = retained_at_version
+        .map(|version| {
+            swift_deprecated_attribute(&format!(
+                "Kio newtype `{}.{}` is retained only for removed host declarations from contract v{version}",
+                entry.name().module_segments().join("."),
+                entry.name().name()
+            ))
+        })
+        .unwrap_or_default();
+        let surface = match entry.surface() {
+            BoundaryNewtypeSurface::Unexposed => "unexposed",
+            BoundaryNewtypeSurface::Opaque => "opaque",
+            BoundaryNewtypeSurface::Constructor { .. } => "constructor",
+            BoundaryNewtypeSurface::Projector { .. } => "projector",
+            BoundaryNewtypeSurface::Both { .. } => "constructor and projector",
+        };
+        let arity = entry.type_params().len();
+        let name = entry.name();
+        let path = &self.nominal_names[name];
+        let leaf = &path.leaf;
+        let owner = &path.owner;
+        writeln!(out, "\nextension {owner} {{").unwrap();
+        let before = out.len();
+        super::emit::push_doc(out, comment, "    ");
+        let prefix = if out.len() != before {
+            out.push_str("    ///\n");
+            "///"
+        } else {
+            "//"
+        };
+        writeln!(
+            out,
+            "    {prefix} Exact {surface} carrier for Kio newtype `{}.{}`.",
+            name.module_segments().join("."),
+            name.name()
+        )
+        .unwrap();
+        let attribute = if deprecated.is_empty() {
+            String::new()
+        } else {
+            format!("    {deprecated}")
+        };
+        if let Some(marker) = &path.constructor {
+            let parameters = (0..arity)
+                .map(|index| format!("T{index}"))
+                .collect::<Vec<_>>();
+            let applied =
+                swift_host_carrier_application(&self.global_type("KioApply1"), marker, &parameters);
+            writeln!(
+                out,
+                "{attribute}    public typealias {leaf}{} = {applied}",
+                swift_generic_use(&parameters)
+            )
+            .unwrap();
+            writeln!(out, "{attribute}    public enum {marker} {{}}\n}}").unwrap();
+        } else {
+            writeln!(out, "{attribute}    public struct {leaf}: __KioNominalValue {{\n        let __kioValue: Any\n        init(__kioPayload value: Any) {{ self.__kioValue = value }}\n    }}\n}}").unwrap();
+            render_nominal_witness(
+                name,
+                &self.host_protocol,
+                &self.nominal_type(name, arity, Some("H")),
+                out,
+            );
+        }
+    }
+
     pub(crate) fn render_shapes(
         &self,
         package: &Package<Routed>,
         prepared: &PreparedBoundaryCallableSites,
     ) -> String {
         let mut out = String::from("// Generated by kio — do not edit by hand.\n");
-        for binding in self
-            .host_bindings
-            .values()
-            .filter(|binding| binding.type_arity > 0)
-        {
-            let comment = if matches!(binding.origin, BoundaryHostBindingOrigin::Live) {
-                let selected = prepared
-                    .host_binding(&binding.name)
-                    .expect("a live Swift carrier belongs to the prepared boundary");
-                boundary_docs::host_type(package, selected)
-            } else {
-                None
-            };
-            render_parameterized_host_carrier(binding, comment, &mut out);
+        let mut namespaces = BTreeSet::new();
+        for binding in self.parameterized_host_bindings() {
+            let path = &self.host_constructor_names[&binding.name];
+            {
+                let mut components = path.owner.split('.');
+                let root = components.next().expect("host constructor has a namespace");
+                let mut parent = root.to_owned();
+                if namespaces.insert(parent.clone()) {
+                    writeln!(out, "\npublic enum {root} {{}}").unwrap();
+                }
+                for component in components {
+                    let child = format!("{parent}.{component}");
+                    if namespaces.insert(child.clone()) {
+                        writeln!(out, "extension {parent} {{ public enum {component} {{}} }}")
+                            .unwrap();
+                    }
+                    parent = child;
+                }
+            }
+            render_parameterized_host_carrier(
+                binding,
+                path,
+                &self.host_constructor_type(&binding.name),
+                &mut out,
+            );
         }
         for entry in prepared.public_newtypes() {
-            render_prepared_newtype_carrier(
+            self.render_prepared_newtype_carrier(
                 entry,
-                &self.host_protocol,
                 None,
                 boundary_docs::newtype(package, entry),
                 &mut out,
             );
         }
         for entry in prepared.retained_public_newtypes() {
-            render_prepared_newtype_carrier(
+            self.render_prepared_newtype_carrier(
                 entry,
-                &self.host_protocol,
                 prepared.retained_public_newtype_removed_at(entry.name()),
                 None,
                 &mut out,
@@ -395,8 +614,6 @@ impl<'p> PreparedSwiftShapes<'p> {
                                 &name,
                                 declaration.type_params.len(),
                                 &self.host_protocol,
-                                false,
-                                "",
                                 &mut out,
                             );
                         }
@@ -434,14 +651,6 @@ pub(crate) fn swift_nominal_identity(name: &QualifiedTypeName) -> String {
     )
 }
 
-pub(crate) fn swift_host_carrier_name(name: &QualifiedTypeName) -> String {
-    format!("KioHostType_{}", swift_nominal_identity(name))
-}
-
-pub(crate) fn swift_host_constructor_name(name: &QualifiedTypeName) -> String {
-    format!("KioHostTypeMk_{}", swift_nominal_identity(name))
-}
-
 pub(crate) fn swift_newtype_carrier_name(name: &QualifiedTypeName) -> String {
     format!("KioNewtype_{}", swift_nominal_identity(name))
 }
@@ -466,21 +675,27 @@ pub(crate) fn swift_generic_use(parameters: &[String]) -> String {
     swift_generic_declaration(parameters)
 }
 
+pub(super) fn swift_host_carrier_application(
+    apply: &str,
+    marker: &str,
+    parameters: &[String],
+) -> String {
+    parameters
+        .iter()
+        .fold(marker.to_owned(), |prefix, parameter| {
+            format!("{apply}<{prefix}, {parameter}>")
+        })
+}
+
 fn render_parameterized_host_carrier(
     binding: &PreparedSwiftHostBinding,
-    comment: Option<&crate::ast::DocComment>,
+    path: &SwiftHostConstructorPath,
+    marker: &str,
     out: &mut String,
 ) {
-    let name = swift_host_carrier_name(&binding.name);
-    let marker = swift_host_constructor_name(&binding.name);
-    let native_identity = format!(
-        "KioHostTypeIdentity_{}",
-        swift_nominal_identity(&binding.name)
-    );
     let parameters = (0..binding.type_arity)
         .map(|index| format!("T{index}"))
         .collect::<Vec<_>>();
-    let declaration = swift_generic_declaration(&parameters);
     let deprecation = match binding.origin {
         BoundaryHostBindingOrigin::Live => None,
         BoundaryHostBindingOrigin::Retained { removed_at_version } => Some(format!(
@@ -489,100 +704,47 @@ fn render_parameterized_host_carrier(
             binding.name.name()
         )),
     };
-    let deprecated = swift_optional_deprecated_attribute(deprecation.as_deref(), "");
-    let member_deprecated = swift_optional_deprecated_attribute(deprecation.as_deref(), "\t");
-    out.push_str(&format!(
-        "\n{deprecated}public enum {native_identity} {{}}\n{deprecated}public typealias {marker} = KioNative<{native_identity}>\n\n"
-    ));
-    super::emit::push_doc(out, comment, "");
-    let mut prefix = marker.clone();
-    for parameter in parameters.iter().take(parameters.len() - 1) {
-        prefix = format!("KioApply1<{prefix}, {parameter}>");
-    }
-    let applied = format!("KioApply1<{prefix}, {}>", parameters.last().unwrap());
+    let member_deprecated = swift_optional_deprecated_attribute(deprecation.as_deref(), "    ");
+    let SwiftHostConstructorPath { owner, leaf, .. } = path;
+    writeln!(
+        out,
+        "\nextension {owner} {{\n{member_deprecated}    public enum {leaf} {{}}\n}}"
+    )
+    .unwrap();
+    let prefix =
+        swift_host_carrier_application("KioApply1", marker, &parameters[..parameters.len() - 1]);
     let mut method_params = parameters[..parameters.len() - 1].to_vec();
     method_params.push("Storage".to_owned());
     let method_generic = swift_generic_declaration(&method_params);
     out.push_str(&format!(
-        "{deprecated}public typealias {name}{declaration} = {applied}\n\nextension KioApply1 {{\n{member_deprecated}\tpublic init{method_generic}(_ value: Storage) where F == {prefix} {{ self.__kioValue = value }}\n{member_deprecated}\tpublic func value{method_generic}(as _: Storage.Type = Storage.self) -> Storage where F == {prefix} {{ __kioChecked(self.__kioValue, as: Storage.self) }}\n}}\n"
+        "extension KioApply1 {{\n{member_deprecated}\tpublic init{method_generic}(_ value: Storage) where F == {prefix} {{ self.__kioValue = value }}\n{member_deprecated}\tpublic func value{method_generic}(as _: Storage.Type = Storage.self) -> Storage where F == {prefix} {{ __kioChecked(self.__kioValue, as: Storage.self) }}\n}}\n"
     ));
-}
-
-fn render_prepared_newtype_carrier(
-    entry: &crate::backends::boundary_facade::BoundaryPublicNewtypeInventoryEntry,
-    host_protocol: &str,
-    retained_at_version: Option<u32>,
-    comment: Option<&crate::ast::DocComment>,
-    out: &mut String,
-) {
-    let deprecated = retained_at_version
-        .map(|version| {
-            swift_deprecated_attribute(&format!(
-                "Kio newtype `{}.{}` is retained only for removed host declarations from contract v{version}",
-                entry.name().module_segments().join("."),
-                entry.name().name()
-            ))
-        })
-        .unwrap_or_default();
-    let surface = match entry.surface() {
-        BoundaryNewtypeSurface::Unexposed => "unexposed",
-        BoundaryNewtypeSurface::Opaque => "opaque",
-        BoundaryNewtypeSurface::Constructor { .. } => "constructor",
-        BoundaryNewtypeSurface::Projector { .. } => "projector",
-        BoundaryNewtypeSurface::Both { .. } => "constructor and projector",
-    };
-    out.push('\n');
-    let before = out.len();
-    super::emit::push_doc(out, comment, "");
-    let prefix = if out.len() != before {
-        out.push_str("///\n");
-        "///"
-    } else {
-        "//"
-    };
-    out.push_str(&format!(
-        "{prefix} Exact {surface} carrier for Kio newtype `{}.{}`.\n",
-        entry.name().module_segments().join("."),
-        entry.name().name()
-    ));
-    render_newtype_representation(
-        entry.name(),
-        entry.type_params().len(),
-        host_protocol,
-        true,
-        &deprecated,
-        out,
-    );
 }
 
 fn render_newtype_representation(
     name: &QualifiedTypeName,
     arity: usize,
     host_protocol: &str,
-    public: bool,
-    deprecated: &str,
     out: &mut String,
 ) {
-    let access = if public { "public " } else { "" };
     let carrier = swift_newtype_carrier_name(name);
     let marker = swift_newtype_constructor_name(name);
     if arity == 0 {
-        out.push_str(&format!("{deprecated}{access}struct {carrier}<H: {host_protocol}>: __KioNominalValue {{\n    let __kioValue: Any\n    init(_ value: Any) {{ self.__kioValue = value }}\n}}\nprivate struct __KioWitness_{carrier}<H: {host_protocol}>: __KioNominalWitness {{\n    typealias Native = {carrier}<H>\n    func construct(_ payload: Any) -> Any {{ Native(payload) }}\n}}\nfunc __kioWitness_{carrier}<H: {host_protocol}>(_: H.Type) -> any __KioTypeWitness {{ __KioWitness_{carrier}<H>() }}\n"));
+        out.push_str(&format!("struct {carrier}<H: {host_protocol}>: __KioNominalValue {{\n    let __kioValue: Any\n    init(__kioPayload value: Any) {{ self.__kioValue = value }}\n}}\n"));
+        render_nominal_witness(name, host_protocol, &format!("{carrier}<H>"), out);
     } else {
-        out.push_str(&format!(
-            "{deprecated}{access}enum {marker}<H: {host_protocol}> {{}}\n"
-        ));
-        let mut parameters = vec![format!("H: {host_protocol}")];
-        let mut applied = format!("{marker}<H>");
-        for index in 0..arity {
-            parameters.push(format!("T{index}"));
-            applied = format!("KioApply1<{applied}, T{index}>");
-        }
-        out.push_str(&format!(
-            "{deprecated}{access}typealias {carrier}<{}> = {applied}\n",
-            parameters.join(", ")
-        ));
+        out.push_str(&format!("enum {marker}<H: {host_protocol}> {{}}\n"));
     }
+}
+
+fn render_nominal_witness(
+    name: &QualifiedTypeName,
+    host_protocol: &str,
+    native: &str,
+    out: &mut String,
+) {
+    let carrier = swift_newtype_carrier_name(name);
+    writeln!(out, "private struct __KioWitness_{carrier}<H: {host_protocol}>: __KioNominalWitness {{\n    typealias Native = {native}\n    func construct(_ payload: Any) -> Any {{ Native(__kioPayload: payload) }}\n}}\nfunc __kioWitness_{carrier}<H: {host_protocol}>(_: H.Type) -> any __KioTypeWitness {{ __KioWitness_{carrier}<H>() }}").unwrap();
 }
 
 pub(crate) fn swift_deprecated_attribute(message: &str) -> String {
@@ -686,6 +848,7 @@ fn render_application_carrier(arity: usize, origin: BoundaryFacadeSupportOrigin,
 pub(crate) struct SwiftLiteralContext<'p> {
     package: &'p crate::pass::resolve::Package<Routed>,
     exact_host_types: ExactHostTypeTable,
+    host_names: Option<Arc<super::emit::SwiftHostNames>>,
 }
 
 impl<'p> SwiftLiteralContext<'p> {
@@ -696,7 +859,16 @@ impl<'p> SwiftLiteralContext<'p> {
         Self {
             package,
             exact_host_types,
+            host_names: None,
         }
+    }
+
+    pub(super) fn set_host_names(&mut self, names: Arc<super::emit::SwiftHostNames>) {
+        self.host_names = Some(names);
+    }
+
+    pub(super) fn host_names(&self) -> Option<&super::emit::SwiftHostNames> {
+        self.host_names.as_deref()
     }
 
     pub(crate) fn package(&self) -> &'p crate::pass::resolve::Package<Routed> {

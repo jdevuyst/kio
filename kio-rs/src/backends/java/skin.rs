@@ -3,7 +3,7 @@
 //! Exact host declarations remain independent package-root bindings, while
 //! canonical value shapes come from the shared value plan.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{Role, Routed};
 use crate::backends::boundary_facade::{
@@ -12,7 +12,7 @@ use crate::backends::boundary_facade::{
     PreparedBoundaryCallableOriginRef, PreparedBoundaryCallableSites, QualifiedTypeName,
     SemanticKey,
 };
-use crate::backends::public_names::encode_host_identity;
+use crate::backends::public_names::{PublicNameDelta, encode_host_identity, host_name_core};
 use crate::pass::resolve::Package;
 
 pub(crate) const JAVA_INSTANCE_REFERENCE_SLOT_LIMIT: usize = 254;
@@ -45,51 +45,110 @@ pub(crate) struct JavaHostBinding {
     pub type_arity: usize,
     pub role: Option<Role>,
     pub retained_at: Option<u32>,
+    carrier: Option<String>,
+    parameter: Option<String>,
 }
 
 impl JavaHostBinding {
     pub(crate) fn type_parameter(&self) -> Option<String> {
-        (self.type_arity == 0).then(|| java_host_type_parameter(&self.name))
+        self.parameter.clone()
     }
 
     pub(crate) fn carrier(&self) -> String {
-        java_host_type_carrier(&self.name)
-    }
-
-    pub(crate) fn adapter_from_body(&self) -> String {
-        format!(
-            "KioHostBinding_{}_fromBody",
-            java_host_type_identity(&self.name)
-        )
-    }
-
-    pub(crate) fn adapter_to_body(&self) -> String {
-        format!(
-            "KioHostBinding_{}_toBody",
-            java_host_type_identity(&self.name)
-        )
+        self.carrier
+            .clone()
+            .expect("an emitted host carrier has an allocated class name")
     }
 }
 
-pub(crate) fn java_host_type_parameter(name: &QualifiedTypeName) -> String {
-    format!("T_{}", java_host_type_identity(name))
-}
+pub(super) const ROOT_PARAMETER_SCOPE: &str = "java-root-parameter";
 
-pub(crate) fn java_host_type_carrier(name: &QualifiedTypeName) -> String {
-    super::naming::nominal_name(name, super::naming::NominalKind::Host)
-}
+const JAVA_LEXICAL_TYPES: &[&str] = &[
+    "String",
+    "StringBuilder",
+    "Object",
+    "Number",
+    "Byte",
+    "Short",
+    "Integer",
+    "Long",
+    "Float",
+    "Double",
+    "Boolean",
+    "IllegalStateException",
+    "Shapes",
+    "KioRuntime",
+];
 
-pub(crate) fn java_host_type_identity(name: &QualifiedTypeName) -> String {
-    format!(
-        "{}__{}",
-        encode_host_identity(&name.module_segments().join("/")),
-        encode_host_identity(name.name())
-    )
+/// All generated classes that carry the host selections use the same parameter order.
+fn allocate_root_parameters(
+    bindings: &mut BTreeMap<(String, String), JavaHostBinding>,
+    handle: &str,
+    history: &[PublicNameDelta],
+    provider_names: impl Iterator<Item = String>,
+) -> Vec<String> {
+    let mut used: BTreeSet<String> = JAVA_LEXICAL_TYPES
+        .iter()
+        .copied()
+        .map(str::to_owned)
+        .collect();
+    used.extend(provider_names);
+    used.insert(handle.to_owned());
+    used.insert(format!("{handle}Host"));
+    let generations: BTreeMap<_, _> = history
+        .iter()
+        .flat_map(|delta| {
+            delta
+                .added
+                .iter()
+                .filter(|claim| claim.scope == ROOT_PARAMETER_SCOPE)
+                .map(|claim| (claim.id.as_str(), delta.generation))
+        })
+        .collect();
+    let mut ordered = bindings
+        .values_mut()
+        .filter(|binding| binding.type_arity == 0 && binding.retained_at.is_none())
+        .collect::<Vec<_>>();
+    if !generations.is_empty() {
+        ordered.sort_by_cached_key(|binding| {
+            let name = format!(
+                "{}.{}",
+                binding.name.module_segments().join("/"),
+                binding.name.name()
+            );
+            generations.get(name.as_str()).copied().unwrap_or(u32::MAX)
+        });
+    }
+    let entries = ordered
+        .iter()
+        .map(|binding| (&binding.name, host_name_core(binding.name.name())))
+        .collect::<Vec<_>>();
+    let parameters = crate::backends::public_names::lexical_parameter_names(
+        &entries,
+        used,
+        |_| false,
+        |name| {
+            name.module_segments()
+                .iter()
+                .map(|component| super::emit::owner_type_stem(component))
+                .collect()
+        },
+    );
+    for (binding, parameter) in ordered.into_iter().zip(parameters) {
+        binding.parameter = Some(parameter);
+    }
+    bindings
+        .values()
+        .filter_map(JavaHostBinding::type_parameter)
+        .collect()
 }
 
 /// Exact Java boundary inventory selected by the shared planner.
 pub(crate) struct JavaShapes<'p> {
+    pub(super) names: super::naming::JavaNominalNames,
+    pub(super) callbacks: BTreeMap<String, String>,
     package: &'p Package<Routed>,
+    handle: String,
     host_bindings: BTreeMap<(String, String), JavaHostBinding>,
     has_live_host_binding: bool,
     live_root_type_parameters: Vec<String>,
@@ -142,11 +201,42 @@ fn join_support_origin(
 }
 
 impl<'p> JavaShapes<'p> {
+    #[cfg(all(test, feature = "surface"))]
     pub(crate) fn new(
         package: &'p Package<Routed>,
         prepared: &PreparedBoundaryCallableSites,
     ) -> Self {
-        let host_bindings: BTreeMap<(String, String), JavaHostBinding> = prepared
+        Self::with_history(
+            package,
+            prepared,
+            "Pkg",
+            &[],
+            std::iter::empty(),
+            &super::emit::test_callback_inventory(prepared),
+        )
+    }
+    pub(super) fn with_history(
+        package: &'p Package<Routed>,
+        prepared: &PreparedBoundaryCallableSites,
+        handle: &str,
+        history: &[crate::backends::public_names::PublicNameDelta],
+        rows: impl Iterator<Item = QualifiedTypeName>,
+        inventory: &super::callbacks::Inventory,
+    ) -> Self {
+        let names =
+            super::naming::JavaNominalNames::new(prepared, history, rows, !inventory.is_empty());
+        let callbacks = if inventory.is_empty() {
+            BTreeMap::new()
+        } else {
+            let previous = history
+                .iter()
+                .flat_map(|epoch| &epoch.added)
+                .filter(|claim| claim.scope == "java-callbacks")
+                .map(|claim| (claim.id.clone(), claim.preferred.clone()))
+                .collect();
+            inventory.allocate(&previous, names.support("Callbacks"))
+        };
+        let mut host_bindings: BTreeMap<(String, String), JavaHostBinding> = prepared
             .host_bindings()
             .map(|binding| {
                 let name = binding.name().clone();
@@ -163,6 +253,19 @@ impl<'p> JavaShapes<'p> {
                 (
                     (name.module_segments().join("/"), name.name().to_owned()),
                     JavaHostBinding {
+                        parameter: None,
+                        carrier: (!binding.type_params().is_empty() || retained_at.is_some()).then(
+                            || {
+                                names
+                                    .path(
+                                        &name,
+                                        super::naming::NominalKind::Host {
+                                            storage: !binding.type_params().is_empty(),
+                                        },
+                                    )
+                                    .join(".")
+                            },
+                        ),
                         name,
                         type_arity: binding.type_params().len(),
                         role,
@@ -177,11 +280,8 @@ impl<'p> JavaShapes<'p> {
         // Retained host types cannot remain Java root generics without forcing
         // current hosts to select them; see `specs/backends/java.md`
         // § Host-type removal cannot preserve generic arity.
-        let live_root_type_parameters = host_bindings
-            .values()
-            .filter(|binding: &&JavaHostBinding| binding.retained_at.is_none())
-            .filter_map(|binding| binding.type_parameter())
-            .collect();
+        let live_root_type_parameters =
+            allocate_root_parameters(&mut host_bindings, handle, history, std::iter::empty());
         // Shared preparation has already admitted only semantically compatible
         // epochs. Select one deterministic owner per exact transparent
         // newtype, with live provenance replacing retained provenance, and
@@ -241,7 +341,10 @@ impl<'p> JavaShapes<'p> {
             index_construction_visits: newtype_payload_index_construction_visits.get(),
         };
         Self {
+            names,
+            callbacks,
             package,
+            handle: handle.to_owned(),
             host_bindings,
             has_live_host_binding,
             live_root_type_parameters,
@@ -255,6 +358,30 @@ impl<'p> JavaShapes<'p> {
 
     pub(crate) fn host_bindings(&self) -> impl Iterator<Item = &JavaHostBinding> {
         self.host_bindings.values()
+    }
+
+    pub(super) fn reserve_provider_names(
+        &mut self,
+        handle: &str,
+        history: &[PublicNameDelta],
+        names: &BTreeMap<String, String>,
+    ) {
+        self.live_root_type_parameters = allocate_root_parameters(
+            &mut self.host_bindings,
+            handle,
+            history,
+            names.values().cloned(),
+        );
+    }
+
+    pub(super) fn method_parameter_name_unavailable(&self, name: &str) -> bool {
+        JAVA_LEXICAL_TYPES.contains(&name)
+            || name == self.handle
+            || name.strip_suffix("Host") == Some(self.handle.as_str())
+            || self
+                .live_root_type_parameters
+                .iter()
+                .any(|root| root == name)
     }
 
     pub(crate) fn live_root_type_parameters(&self) -> &[String] {

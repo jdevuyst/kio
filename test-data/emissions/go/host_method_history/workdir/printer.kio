@@ -1,0 +1,3 @@
+mod printer;
+
+host fn print();

@@ -1,0 +1,15 @@
+pkg context;
+
+build {
+  cache "out/.kio-cache/";
+
+  target rust {
+    out "out/rust/";
+    baseline v1_85;
+    thread_safety send_sync
+  }
+}
+
+bridge {
+  api
+}

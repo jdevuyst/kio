@@ -1,0 +1,2 @@
+older alias owns child; later function owns child_
+removed alias unreachable; surviving child_ unchanged

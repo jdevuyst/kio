@@ -1,0 +1,12 @@
+pkg wide_probe;
+
+build {
+  target java {
+    out "out/java/";
+    baseline v21
+  }
+}
+
+bridge {
+  api
+}

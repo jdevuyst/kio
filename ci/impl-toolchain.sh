@@ -98,7 +98,7 @@ toolchain_tool_names() {
       python) add_word python; add_word node; add_word npm:pyright ;;
       rust) add_word rust ;;
       go) add_word go ;;
-      java) add_word java ;;
+      java) add_word java; add_word maven ;;
       swift) add_word swift ;;
       haskell) add_word ghcup ;;
       *) printf 'error: unknown target language: %s\n' "$language" >&2; return 2 ;;
@@ -161,7 +161,7 @@ impl_tools_installed() {
     kio@rust) have_cmd cargo && have_cmd rustc ;;
     kio@python) have_any_cmd python3 python ;;
     kio@go) have_cmd go ;;
-    kio@java) have_cmd java && have_cmd javac ;;
+    kio@java) have_cmd java && have_cmd javac && have_cmd mvn ;;
     kio@swift) have_cmd swiftc ;;
     kio@haskell) have_cmd ghc ;;
     *) return 1 ;;
@@ -262,7 +262,7 @@ emit_extra_mise_tools() {
     validate_impl "$impl"
     case "$impl" in
       kio@go) add_word go ;;
-      kio@java) add_word java ;;
+      kio@java) add_word java; add_word maven ;;
       kio@swift) add_word swift ;;
       kio@haskell) add_word ghcup ;;
       *) ;;
@@ -278,9 +278,14 @@ emit_extra_system_packages() {
     validate_impl "$impl"
     case "$impl" in
       kio@swift)
+        swift_gcc=13
+        if [ -r /etc/os-release ]; then
+          # shellcheck disable=SC1091
+          swift_gcc=$( . /etc/os-release; case "${ID:-}:${VERSION_ID:-}" in ubuntu:22.04) printf 11 ;; ubuntu:26.04) printf 15 ;; *) printf 13 ;; esac )
+        fi
         for pkg in \
-          binutils gnupg libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev \
-          libncurses-dev libpython3-dev libsqlite3-0 libstdc++-13-dev \
+          binutils gnupg libc6-dev libcurl4-openssl-dev libedit2 "libgcc-$swift_gcc-dev" \
+          libncurses-dev libpython3-dev libsqlite3-0 "libstdc++-$swift_gcc-dev" \
           libxml2-dev libz3-dev tzdata zlib1g-dev
         do
           add_word "apt:$pkg"

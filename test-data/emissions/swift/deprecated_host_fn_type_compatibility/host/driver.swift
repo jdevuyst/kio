@@ -1,10 +1,17 @@
 import App
 
-struct LiveOnlyHost: AppHost {
-    typealias api__Live = String
+struct LiveProvider: AppCapabilities.Api.Host {
+    typealias Root = LiveOnlyHost
+    typealias Live = String
+    typealias Swift = Int
+    typealias KioUnit = Int
+    func open() -> String { "live" }
+}
 
-    func api__open() -> String {
-        "live"
+struct LiveOnlyHost: AppHost {
+    var api: LiveProvider { LiveProvider() }
+    var retired: KioDefaultProvider_retired<LiveOnlyHost> {
+        fatalError("retained-only providers must not be acquired")
     }
 }
 
@@ -17,31 +24,32 @@ struct LegacyText: ExpressibleByStringLiteral, Equatable {
     }
 }
 
+struct LegacyProvider: AppCapabilities.Api.Host {
+    typealias Root = UnchangedOldHost
+    typealias Live = String
+    typealias Swift = Int
+    typealias KioUnit = Int
+    func open() -> String { "legacy" }
+    func archived(_ value: LegacyText) -> LegacyText { value }
+}
+
 struct UnchangedOldHost: AppHost {
-    typealias api__Live = String
-
-    func api__open() -> String {
-        "legacy"
-    }
-
-    func api__archived(_ arg0: LegacyText) -> LegacyText {
-        arg0
-    }
+    var api: LegacyProvider { LegacyProvider() }
 }
 
 func assertCurrentDefault<H: AppHost>(_: H.Type)
-where H.api__Retired == String {}
+where H.ApiProvider.Retired == String, H.ApiProvider.Unknown == KioUnit {}
 
 func assertLegacyWitnessInference<H: AppHost>(_: H.Type)
-where H.api__Retired == LegacyText {}
+where H.ApiProvider.Retired == LegacyText, H.ApiProvider.Unknown == KioUnit {}
 
 assertCurrentDefault(LiveOnlyHost.self)
 assertLegacyWitnessInference(UnchangedOldHost.self)
 
-let current = createApp(host: LiveOnlyHost())
+let current = App.create(host: LiveOnlyHost())
 precondition(current.api.echo("current") == "current")
 
-let legacy = createApp(host: UnchangedOldHost())
+let legacy = App.create(host: UnchangedOldHost())
 precondition(legacy.api.echo("old host") == "old host")
 
 print("deprecated Swift host history")

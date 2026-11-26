@@ -1,0 +1,9 @@
+mod api;
+
+host type Text role(str);
+
+pub type { Transform: Text -> Text; Label: Text }
+
+pub type Rule = Transform & Label;
+
+pub fn keep(value: Rule) -> Rule { value }

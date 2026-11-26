@@ -24,12 +24,12 @@
 
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{Expr, Role, Routed, Type};
 use crate::backends::boundary_facade::{
-    BoundaryFacadeSiteId, BoundaryFacadeSiteOwner, CallableSourceParamAdapter,
-    PreparedBoundaryCallableSites, QualifiedTypeName,
+    BoundaryAliasUses, BoundaryFacadeSiteId, BoundaryFacadeSiteOwner, CallableSourceParamAdapter,
+    PreparedBoundaryAlias, PreparedBoundaryCallableSites, QualifiedTypeName,
 };
 use crate::backends::product_rebuild::{
     NominalValueRepresentation, ProductRebuildPlan, bound_product_rebuild_plan,
@@ -41,9 +41,10 @@ use crate::host_descriptor;
 use crate::pass::resolve::Package;
 
 use super::facade::{
-    GoFacadeCatalog, GoFacadeScope, GoFacadeUseRef, GoFacadeUseView, GoLiveCallableEntry,
-    GoLiveExistentialProjectorEntry, GoLiveFacadeUseRef, GoLiveFacadeUseView, GoLiveHeadStage,
-    GoLiveNewtypeMemberEntry, GoLiveValueHeadStage, GoLiveValueSourceGroupView, GoPublicParameter,
+    GoFacadeCatalog, GoFacadeScope, GoFacadeUseRef, GoFacadeUseView, GoForallUse,
+    GoLiveCallableEntry, GoLiveExistentialProjectorEntry, GoLiveFacadeUseRef, GoLiveFacadeUseView,
+    GoLiveHeadStage, GoLiveNewtypeMemberEntry, GoLiveValueHeadStage, GoLiveValueSourceGroupView,
+    GoPublicParameter, GoType,
 };
 use super::facade_skin::{self, GoFreshNames, GoStatementSink};
 use super::naming::GoIdentifier;
@@ -66,8 +67,8 @@ mod facade_consumer_tests {
     use crate::pipeline::Pipeline;
     use std::path::{Path, PathBuf};
 
-    const I32_HOST: &str = "KioHost_M1_C3_apiN3_I32";
-    const TEXT_HOST: &str = "KioHost_M1_C3_apiN4_Text";
+    const I32_HOST: &str = "I32";
+    const TEXT_HOST: &str = "Text";
 
     #[test]
     fn native_docs_follow_selected_public_declarations() {
@@ -110,6 +111,108 @@ fn hidden() -> . { () }",
         let emitted = lower_package(&package, "pkg").expect("emit actual bigint binding");
         assert!(emitted.host_go.contains("\"math/big\""));
         assert!(emitted.host_go.contains("*big.Int"));
+    }
+
+    #[test]
+    fn host_parameter_name_respects_source_owned_package_type() {
+        let package = package(
+            "mod api; host type Name role(str); pub type _Name = . & . & .;
+             host fn ask(value: Name) -> Name;
+             host fn row() -> _Name;",
+        );
+        let emitted = lower_package(&package, "pkg").expect("emit lexical host type");
+        assert!(emitted.host_go.contains("type Host[ApiName any]"));
+        assert!(emitted.host_go.contains("Ask(value ApiName) ApiName"));
+        assert!(emitted.ffi_go.contains("type Name ="));
+    }
+
+    #[test]
+    fn public_signatures_use_allocated_context_aliases_and_source_labels() {
+        let package = package(
+            "mod api; host type Text role(str);
+             host fn lookup(id: Text) -> Text | .;
+             pub fn find_contact(id: Text) -> Text | . { lookup(id) }
+             pub fn labels(ns: Text, string: Text, arg0: Text, key: Text) -> Text { arg0 }",
+        );
+        let emitted = lower_package(&package, "contacts").expect("emit contact signatures");
+        assert!(
+            emitted
+                .host_go
+                .contains(&format!("Lookup(id {TEXT_HOST}) LookupResult[{TEXT_HOST}]")),
+            "{}",
+            emitted.host_go
+        );
+        assert!(
+            emitted.pkg_go.contains(&format!(
+                "FindContact(id {TEXT_HOST}) FindContactResult[{TEXT_HOST}]"
+            )),
+            "{}",
+            emitted.pkg_go
+        );
+        assert!(
+            emitted.pkg_go.contains(&format!(
+                "Labels(arg0_ {TEXT_HOST}, arg1 {TEXT_HOST}, arg0 {TEXT_HOST}, key {TEXT_HOST}) {TEXT_HOST}"
+            )),
+            "{}",
+            emitted.pkg_go
+        );
+    }
+
+    #[test]
+    fn generic_exports_use_receiver_methods_and_share_selector_allocation() {
+        let package = package(
+            "mod api; pub type { Box: .; }; pub fn box() -> . { () } pub fn identity[A](value: A) -> A { value }",
+        );
+        let emitted = lower_package(&package, "pkg").expect("emit Go receiver methods");
+        assert!(
+            emitted
+                .pkg_go
+                .contains("func (ns Api) Identity[A any](value A) A"),
+            "{}",
+            emitted.pkg_go
+        );
+        assert!(!emitted.pkg_go.contains("func CallExp_"));
+        assert!(emitted.pkg_go.contains(") Box("));
+        assert!(emitted.pkg_go.lines().any(|line| {
+            line.trim_start().starts_with("Box_") && line.contains("BoxOperations")
+        }));
+    }
+
+    #[test]
+    fn marked_and_unmarked_type_names_keep_distinct_receiver_fields() {
+        let package = package("mod api; pub type { Box: .; _Box: .; }");
+        let emitted = lower_package(&package, "pkg").expect("emit distinct Go type receivers");
+        assert!(emitted.pkg_go.lines().any(|line| {
+            line.trim_start().starts_with("Box ") && line.contains("BoxOperations")
+        }));
+        assert!(emitted.pkg_go.lines().any(|line| {
+            line.trim_start().starts_with("Box_") && line.contains("BoxOperations_")
+        }));
+    }
+
+    #[test]
+    fn older_receiver_claim_keeps_its_name_when_a_method_is_added() {
+        use crate::backends::public_names::{PublicNameClaim, PublicNameDelta};
+
+        let package = package("mod api; pub type { Box: .; }; pub fn box() -> . { () }");
+        let history = [PublicNameDelta {
+            generation: 1,
+            added: vec![PublicNameClaim {
+                id: "type:api:Box".into(),
+                scope: "module-scope:api".into(),
+                preferred: "Box".into(),
+                is_module: false,
+                is_source: true,
+                forbidden_keys: Default::default(),
+            }],
+            removed: Vec::new(),
+        }];
+        let emitted = lower_package_with_history(&package, "pkg", None, &history)
+            .expect("emit Go receiver names with checked history");
+        assert!(emitted.pkg_go.contains(") Box_("));
+        assert!(emitted.pkg_go.lines().any(|line| {
+            line.trim_start().starts_with("Box ") && line.contains("BoxOperations")
+        }));
     }
 
     #[test]
@@ -167,6 +270,7 @@ fn hidden() -> . { () }",
         let roles = HostRoleTable::new();
         let selective_imports = SelectiveImports::new();
         let qualified_imports = QualifiedImports::new();
+        let host_methods = super::super::history::HostMethods::default();
         let mut emitter = BodyEmitter::new(
             &package,
             &roles,
@@ -174,6 +278,7 @@ fn hidden() -> . { () }",
             &selective_imports,
             &qualified_imports,
             &facades,
+            &host_methods,
         );
         let meta = crate::ast::Meta::new(crate::span::Span::new(0, 0));
         let _ = emitter.emit_into(
@@ -196,24 +301,28 @@ fn hidden() -> . { () }",
     }
 
     fn emitted_method<'a>(source: &'a str, name: &str) -> &'a str {
-        let marker = if name.starts_with("CallExp_") {
-            format!("func {name}[")
-        } else {
-            format!(") {name}(")
-        };
-        let marker_at = source.find(&marker).expect("emitted Go method name");
-        let start = if name.starts_with("CallExp_") {
-            marker_at
-        } else {
-            source[..marker_at]
-                .rfind("func (")
-                .expect("emitted Go method start")
-        };
+        let plain = format!(") {name}(");
+        let generic = format!(") {name}[");
+        let marker_at = [source.find(&plain), source.find(&generic)]
+            .into_iter()
+            .flatten()
+            .min()
+            .expect("emitted Go method name");
+        let start = source[..marker_at]
+            .rfind("func (")
+            .expect("emitted Go method start");
         let tail = &source[start..];
         let end = tail[1..]
             .find("\nfunc ")
             .map_or(tail.len(), |offset| offset + 1);
         &tail[..end]
+    }
+
+    fn emitted_method_on<'a>(source: &'a str, receiver: &str, name: &str) -> &'a str {
+        let start = source
+            .find(&format!("func (ns {receiver}"))
+            .expect("emitted Go receiver");
+        emitted_method(&source[start..], name)
     }
 
     fn converted_continuation_call(method: &str) -> &str {
@@ -233,7 +342,7 @@ fn hidden() -> . { () }",
 
     fn assert_selected_result_is_returned(method: &str) {
         let selected = method
-            .find(" = (__kio_existential_selected_callee")
+            .find(" = kioDeferredBodyValue(ns.pkg.host, __kio_existential_selected_callee")
             .expect("selected CPS result call");
         let returned = method
             .rfind("\n\treturn __kio_facade_value")
@@ -259,13 +368,14 @@ fn hidden() -> . { () }",
         );
     }
 
-    #[test]
-    fn marked_type_selector_preserves_its_exact_source_identity() {
-        let ordinary = export_selector_name(&ExportSelector::Type("Box".to_owned()), false);
-        let marked = export_selector_name(&ExportSelector::Type("_Box".to_owned()), false);
-        assert_eq!(ordinary, "KioType_Box");
-        assert_eq!(marked, "KioType__uBox");
-        assert_ne!(ordinary, marked);
+    fn sole_host_parameter(source: &str) -> &str {
+        source
+            .lines()
+            .find_map(|line| {
+                line.strip_prefix("type Host[")
+                    .and_then(|params| params.strip_suffix(" any] interface {"))
+            })
+            .expect("fixture emits one native host type parameter")
     }
 
     #[test]
@@ -274,12 +384,13 @@ fn hidden() -> . { () }",
             "mod api; host type I32 role(i32); host fn split(left: I32, right: I32) -> I32; host fn packed(pair: I32 & I32) -> I32; host fn mixed(left: I32, pair: I32 & I32) -> I32; host fn callback(step: (I32 & I32) -> I32) -> I32; pub fn first(left: I32, _right: I32) -> I32 { left } pub fn second((left: I32, _right: I32)) -> I32 { left } pub fn staged(left: I32)(_right: I32) -> I32 { left } pub fn returned(left: I32) -> I32 -> I32 { .(_right) { left } }",
         );
         let emitted = lower_package(&package, "product").expect("emit grouped Go boundaries");
-        let pair = format!("Product[{I32_HOST}, {I32_HOST}]");
+        let atom = sole_host_parameter(&emitted.host_go);
+        let pair = format!("Product[{atom}, {atom}]");
         for signature in [
-            format!("Api__split(arg0 {I32_HOST}, arg1 {I32_HOST}) {I32_HOST}"),
-            format!("Api__packed(arg0 {pair}) {I32_HOST}"),
-            format!("Api__mixed(arg0 {I32_HOST}, arg1 {pair}) {I32_HOST}"),
-            format!("Api__callback(arg0 func({pair}) {I32_HOST}) {I32_HOST}"),
+            format!("Split(left {atom}, right {atom}) {atom}"),
+            format!("Packed(pair {pair}) {atom}"),
+            format!("Mixed(left {atom}, pair {pair}) {atom}"),
+            format!("Callback(step CallbackArg0[{atom}]) {atom}"),
         ] {
             assert!(
                 emitted.host_go.contains(&signature),
@@ -288,10 +399,10 @@ fn hidden() -> . { () }",
             );
         }
         for signature in [
-            format!("First(arg0 {I32_HOST}, arg1 {I32_HOST}) {I32_HOST}"),
-            format!("Second(arg0 {pair}) {I32_HOST}"),
-            format!("Staged(arg0 {I32_HOST}, arg1 {I32_HOST}) {I32_HOST}"),
-            format!("Returned(arg0 {I32_HOST}) func({I32_HOST}) {I32_HOST}"),
+            format!("First(left {atom}, arg1 {atom}) {atom}"),
+            format!("Second(arg0 {pair}) {atom}"),
+            format!("Staged(left {atom}, arg1 {atom}) {atom}"),
+            format!("Returned(left {atom}) ReturnedResult[{atom}]"),
         ] {
             assert!(
                 emitted.pkg_go.contains(&signature),
@@ -305,8 +416,22 @@ fn hidden() -> . { () }",
         assert!(emitted.pkg_go.contains("func New["));
         assert!(!emitted.pkg_go.contains("CreateProduct"));
         assert!(emitted.shapes_go.contains("type Product["));
-        assert!(emitted.ffi_go.contains("Env_Api__mixed_arg1"));
-        assert!(emitted.ffi_go.contains("Env_Api__callback_arg0_cbarg0"));
+        assert!(
+            emitted.ffi_go.contains(&format!(
+                "type CallbackArg0[{atom} any] = func({pair}) {atom}"
+            )),
+            "{}",
+            emitted.ffi_go
+        );
+        assert!(
+            emitted.ffi_go.contains(&format!(
+                "type ReturnedResult[{atom} any] = func({atom}) {atom}"
+            )),
+            "{}",
+            emitted.ffi_go
+        );
+        assert!(!emitted.ffi_go.contains("type MixedArg1"));
+        assert!(!emitted.ffi_go.contains("type CallbackArg0CallbackArg0"));
     }
 
     #[test]
@@ -318,26 +443,24 @@ fn hidden() -> . { () }",
         assert!(
             emitted
                 .host_go
-                .contains(&format!("Api__sink(arg0 {TEXT_HOST})\n")),
+                .contains(&format!("Sink(value {TEXT_HOST})\n")),
             "{}",
             emitted.host_go
         );
         assert!(
             !emitted
                 .host_go
-                .contains(&format!("Api__sink(arg0 {TEXT_HOST}) Unit")),
+                .contains(&format!("Sink(value {TEXT_HOST}) Unit")),
             "{}",
             emitted.host_go
         );
         assert!(
-            emitted
-                .host_go
-                .contains(&format!("Api__unitArg() {TEXT_HOST}")),
+            emitted.host_go.contains(&format!("UnitArg() {TEXT_HOST}")),
             "{}",
             emitted.host_go
         );
         assert!(
-            !emitted.host_go.contains("Api__unitArg(arg0 Unit)"),
+            !emitted.host_go.contains("UnitArg(value Unit)"),
             "{}",
             emitted.host_go
         );
@@ -349,7 +472,7 @@ fn hidden() -> . { () }",
             "mod api; host type Token; host fn round(value: Token) -> Token; pub fn exported(value: Token) -> Token { value }",
         );
         let emitted = lower_package(&package, "pkg").expect("emit exact Go host binding");
-        let binding = "KioHost_M1_C3_apiN5_Token";
+        let binding = "Token";
 
         assert!(
             emitted
@@ -361,7 +484,7 @@ fn hidden() -> . { () }",
         assert!(
             emitted
                 .host_go
-                .contains(&format!("Api__round(arg0 {binding}) {binding}")),
+                .contains(&format!("Round(value {binding}) {binding}")),
             "{}",
             emitted.host_go
         );
@@ -383,10 +506,10 @@ fn hidden() -> . { () }",
         // the alias's type parameters. The package-root binding itself is the
         // exact public type for these atomic slots; no erased slot alias may
         // replace it.
-        assert!(!emitted.ffi_go.contains("type Env_Api__round_arg0"));
-        assert!(!emitted.ffi_go.contains("type Exp_Api__exported_ret"));
+        assert!(!emitted.ffi_go.contains("type RoundArg0"));
+        assert!(!emitted.ffi_go.contains("type ExportedResult"));
         for public in [&emitted.host_go, &emitted.pkg_go, &emitted.ffi_go] {
-            assert!(!public.contains("Api__round(arg0 any) any"), "{public}");
+            assert!(!public.contains("Round(value any) any"), "{public}");
         }
     }
 
@@ -396,15 +519,15 @@ fn hidden() -> . { () }",
             "mod api; host type Count role(i32); host fn round(value: Count) -> Count; pub fn via(value: Count) -> Count { round(value) }",
         );
         let emitted = lower_package(&package, "pkg").expect("emit exact Go role binding");
-        let binding = "KioHost_M1_C3_apiN5_Count";
-        let convert_in = "KioHostIn_api_Count";
-        let convert_out = "KioHostOut_api_Count";
+        let binding = "Count";
+        let convert_in = "CountToKio";
+        let convert_out = "CountFromKio";
 
         for required in [
             format!("type Host[{binding} any] interface {{"),
             format!("{convert_in}(value {binding}) int32"),
             format!("{convert_out}(value int32) {binding}"),
-            format!("Api__round(arg0 {binding}) {binding}"),
+            format!("Round(value {binding}) {binding}"),
         ] {
             assert!(
                 emitted.host_go.contains(&required),
@@ -426,19 +549,22 @@ fn hidden() -> . { () }",
             "mod api; host type I32 role(i32); host type Box[A]; host fn round(value: Box[I32]) -> Box[I32];",
         );
         let emitted = lower_package(&package, "pkg").expect("emit Go host carrier");
-        let atom = "KioIndexNominal_M1_C3_apiN3_I32[KioHost_M1_C3_apiN3_I32]";
-        let carrier = "KioHostType_api__Box";
+        let atom = sole_host_parameter(&emitted.host_go);
+        let carrier = "Box";
 
         assert!(
-            emitted.host_go.contains(&format!(
-                "Api__round(arg0 {carrier}[{atom}]) {carrier}[{atom}]"
-            )),
+            emitted
+                .host_go
+                .contains(&format!("Round(value {carrier}[{atom}]) {carrier}[{atom}]")),
             "{}",
             emitted.host_go
         );
+        for alias in ["RoundArg0", "RoundResult"] {
+            assert!(!emitted.ffi_go.contains(&format!("type {alias}[")));
+        }
         for required in [
-            format!("type {carrier}[T0 KioIndexKind_S] struct {{"),
-            format!("func Unsafe{carrier}FromNative[T0 KioIndexKind_S](value any) {carrier}[T0]"),
+            format!("type {carrier}[T0 any] struct {{"),
+            format!("func Unsafe{carrier}FromNative[T0 any](value any) {carrier}[T0]"),
             format!("func (value {carrier}[T0]) UnsafeNative() any"),
         ] {
             assert!(
@@ -447,9 +573,13 @@ fn hidden() -> . { () }",
                 emitted.shapes_go
             );
         }
-        assert!(!emitted.host_go.contains("Api__round(arg0 any) any"));
+        assert!(!emitted.host_go.contains("Round(value any) any"));
         assert!(emitted.shapes_go.contains("[0]func(T0)"));
-        assert!(emitted.ffi_go.contains("func PrepareHost_api_Box["));
+        assert!(
+            emitted
+                .ffi_go
+                .contains(" BoxView[KioI0 KioIndexKind_S]() View[Box[KioI0],")
+        );
     }
 
     #[test]
@@ -461,18 +591,24 @@ fn hidden() -> . { () }",
         assert!(
             emitted
                 .ffi_go
-                .contains("func SelectExp_Api__outer_ret[KioI1 KioIndexKind_S](stage ")
+                .contains("func SelectPoly[KioI1 KioIndexKind_S](stage ")
         );
-        assert!(emitted.ffi_go.contains(
-            "func SelectExp_Api__sparse_ret[KioI2 KioIndexKind_S, KioI1 KioIndexKind_S](stage "
-        ));
-        for prefix in ["Value", "Native", "Prepare", "Unprepare"] {
-            assert!(
-                emitted
-                    .ffi_go
-                    .contains(&format!("func {prefix}Exp_Api__outer_ret(pkg *Package,"))
-            );
-        }
+        assert!(
+            emitted
+                .ffi_go
+                .contains("func SelectKeep[KioI2 KioIndexKind_S, KioI1 KioIndexKind_S](stage ")
+        );
+        assert!(emitted.ffi_go.contains(" OuterResultView() View["));
+        assert!(
+            emitted
+                .ffi_go
+                .contains("func kioValueExp_Api__outer_ret_selectedFromBody")
+        );
+        assert!(
+            !emitted
+                .ffi_go
+                .contains("func kioValueExp_Api__outer_ret_selectedIntoBody")
+        );
         for line in emitted
             .ffi_go
             .lines()
@@ -507,12 +643,55 @@ fn hidden() -> . { () }",
                 assert!(!declaration.contains("KioI0"), "{declaration}");
             }
         }
+        assert!(emitted.ffi_go.contains("type RoundArg0TypeArg0["));
+        assert!(emitted.shapes_go.contains("type Vault[T0 any] struct"));
+    }
+
+    #[test]
+    fn native_value_aliases_project_package_host_bindings() {
+        let package = package(
+            "mod api; host type Clock; host type Number role(i32); host type Text role(str);
+             pub type Pair[A] = Number & A;
+             pub type Outcome = Pair[Text] | Text;
+             pub type Constant[A] = Number & Number;
+             pub type Wrap = Constant[Clock] | Number;
+             host fn accept(value: Outcome) -> Number;
+             pub fn classify(value: Outcome) -> Number { accept(value) }
+             pub fn anonymous(value: Number | Text) -> Number | Text { value }",
+        );
+        let emitted = lower_package(&package, "pkg").expect("emit projected Go bindings");
+
         assert!(
             emitted
-                .ffi_go
-                .contains("type Exp_Api__round_arg0_typearg0[")
+                .host_go
+                .contains("type Host[Clock any, Number any, Text any]")
         );
-        assert!(emitted.shapes_go.contains("type KioErasedIndex_S struct"));
+        for required in [
+            "type Pair[Number any, KioT0 any]",
+            "type Outcome[Number any, Text any]",
+            "type OutcomePair[Number any, Text any]",
+            "func NewOutcomePair[Number any, Text any](value Pair[Number, Text]) Outcome[Number, Text]",
+            "type Constant[Number any, KioT0 any] = Product[Number, Number]",
+            "func NewWrapConstant[Number any](value Product[Number, Number]) Wrap[Number]",
+            "type AnonymousArg0[Number any, Text any]",
+            "func NewAnonymousArg0Case1[Number any, Text any](value Number) AnonymousArg0[Number, Text]",
+        ] {
+            assert!(
+                emitted.ffi_go.contains(required),
+                "{required}\n{}",
+                emitted.ffi_go
+            );
+        }
+        assert!(
+            emitted
+                .host_go
+                .contains("Accept(value Outcome[Number, Text]) Number")
+        );
+        assert!(
+            emitted
+                .pkg_go
+                .contains("Classify(value Outcome[Number, Text]) Number")
+        );
     }
 
     #[test]
@@ -528,18 +707,16 @@ fn hidden() -> . { () }",
             let package = package(&format!("mod api; pub fn stage() -> {result} {{ {body} }}"));
             let emitted = lower_package(&package, "pkg").expect("emit nested source stages");
             assert_eq!(
-                emitted
-                    .ffi_go
-                    .matches("func SelectExp_Api__stage_ret")
-                    .count(),
+                emitted.ffi_go.matches("func SelectStageResult").count(),
                 depth
             );
             assert_eq!(
                 emitted
                     .ffi_go
                     .lines()
-                    .filter(|line| line.starts_with("func NewExp_Api__stage_ret")
-                        && line.contains("Stage("))
+                    .filter(
+                        |line| line.starts_with("func NewStageResult") && line.contains("Stage(")
+                    )
                     .count(),
                 depth
             );
@@ -553,7 +730,14 @@ fn hidden() -> . { () }",
         );
         let prepared = PreparedBoundaryCallableSites::collect(&package, None).unwrap();
         let facades = GoFacadeCatalog::prepare(&prepared).unwrap();
-        let aliases = render_ffi_go(&facades, &GoNames::derive("pkg")).unwrap();
+        let aliases = render_ffi_go(
+            &package,
+            &facades,
+            &GoNames::derive("pkg"),
+            &BTreeMap::new(),
+            &[],
+        )
+        .unwrap();
         for line in aliases
             .source
             .lines()
@@ -564,30 +748,19 @@ fn hidden() -> . { () }",
                 assert!(!member.starts_with(prefix), "{line}");
             }
         }
-        for name in [
-            "PrepareHost_api_Number",
-            "PrepareHost_api_Vault",
-            "PrepareExp_Api__round_arg0",
-            "UnprepareExp_Api__round_ret",
-            "PrepareExp_Api__identity_arg0",
-            "ValueHost_api_Number",
-            "NativeHost_api_Vault",
-            "ValueExp_Api__round_arg0",
-            "NativeExp_Api__identity_arg0",
-        ] {
-            assert!(aliases.source.contains(&format!("func {name}[")), "{name}");
-            assert!(aliases.package_names.iter().any(|claim| claim == name));
-        }
-        for claim in aliases.package_names.iter().filter(|name| {
-            ["Value", "Native", "Prepare", "Unprepare"]
-                .iter()
-                .any(|prefix| name.starts_with(prefix))
-        }) {
-            assert!(
-                aliases.source.contains(&format!("func {claim}[")),
-                "{claim}"
-            );
-        }
+        assert!(aliases.source.contains(" NumberView() View["));
+        assert!(
+            aliases
+                .source
+                .contains(" VaultView[KioI0 KioIndexKind_S]() View[")
+        );
+        assert!(
+            aliases
+                .source
+                .contains(" View[KioI0 KioIndexKind_S]() View[")
+        );
+        assert!(!aliases.source.contains(" IdentityValueView"));
+        assert!(!aliases.source.contains("func Prepare"));
         assert!(aliases.source.contains("KioI0 KioIndexKind_S"));
     }
 
@@ -598,23 +771,36 @@ fn hidden() -> . { () }",
         );
         let emitted =
             lower_package(&private_package, "pkg").expect("emit constructor-only host preparation");
-        assert!(emitted.ffi_go.contains("func PrepareHost_api_Number["));
-        assert!(emitted.ffi_go.contains("func PrepareHost_api_Vault["));
-        assert!(emitted.ffi_go.contains("value KioHostType_api__Vault[KioI0]) Prepared[KioIndexApply_ASS[KioIndexNominal_M1_C3_apiN5_Vault, KioI0]]"));
+        assert!(emitted.ffi_go.contains(" NumberView() View["));
+        assert!(
+            emitted
+                .ffi_go
+                .contains(" VaultView[KioI0 KioIndexKind_S]() View[")
+        );
+        assert!(
+            emitted
+                .ffi_go
+                .contains("View[Vault[KioI0], KioIndexApply_ASS[Index_api__Vault, KioI0]]")
+        );
         assert!(
             emitted
                 .shapes_go
-                .contains("type Index_api__Number[Native any] = ")
+                .contains("type Index_api__Number[Native any] struct {")
         );
-        assert!(emitted.shapes_go.contains("type Index_api__Vault = "));
-        assert!(!emitted.pkg_go.contains("Api__Applied_get"));
+        assert!(emitted.shapes_go.contains("type Index_api__Vault struct {"));
+        let has_projector = |source: &str| {
+            source.lines().any(|line| {
+                line.starts_with("func (ns AppliedOperations") && line.contains(") Get")
+            })
+        };
+        assert!(!has_projector(&emitted.pkg_go));
 
         let public_projector = package(
             "mod api; host type Number role(i32); host type Vault[A]; pub type { Applied[*F][A]: F[A] { pub mk; pub get; }; };",
         );
         let public_emitted =
             lower_package(&public_projector, "pkg").expect("emit public projector control");
-        assert!(public_emitted.pkg_go.contains("Api__Applied_get"));
+        assert!(has_projector(&public_emitted.pkg_go));
     }
 
     #[test]
@@ -659,19 +845,14 @@ fn hidden() -> . { () }",
         let emitted = lower_package(&package, "pkg").expect("emit Go facade package");
         assert!(
             emitted.host_go.contains(&format!(
-                "Api__ordered(arg0 {TEXT_HOST}, arg1 Value) {TEXT_HOST}"
+                "Ordered(value {TEXT_HOST}, later Value) {TEXT_HOST}"
             )),
             "{}",
             emitted.host_go
         );
-        let erased_alias = format!("type Env_Api__ordered_arg1[{TEXT_HOST} any] = Value");
-        assert!(
-            emitted.ffi_go.contains(&erased_alias),
-            "{erased_alias}\n{}",
-            emitted.ffi_go
-        );
-        assert!(!emitted.ffi_go.contains("type Env_Api__ordered_arg0"));
-        assert!(!emitted.ffi_go.contains("type Env_Api__ordered_ret"));
+        assert!(!emitted.ffi_go.contains("type OrderedArg1"));
+        assert!(!emitted.ffi_go.contains("type OrderedArg0"));
+        assert!(!emitted.ffi_go.contains("type OrderedResult"));
     }
 
     #[test]
@@ -682,36 +863,16 @@ fn hidden() -> . { () }",
         let emitted = lower_package(&package, "pkg").expect("emit Go facade package");
         assert!(
             emitted.ffi_go.contains(&format!(
-                "type Env_Api__useCallback_arg0[{TEXT_HOST} any] = TypeStage["
+                "type UseCallbackArg0[{TEXT_HOST} any] = TypeStage["
             )),
             "{}",
             emitted.ffi_go
         );
-        assert!(
-            emitted.ffi_go.contains(&format!(
-                "type Env_Api__useCallback_arg0_result_cbarg0[{TEXT_HOST} any] = Value"
-            )),
-            "{}",
-            emitted.ffi_go
-        );
-        assert!(
-            emitted.ffi_go.contains(&format!(
-                "type Env_Api__useCallback_arg0_result_cbret[{TEXT_HOST} any] = Value"
-            )),
-            "{}",
-            emitted.ffi_go
-        );
-        assert!(
-            emitted.ffi_go.contains(&format!(
-                "type Env_Api__useCallback_arg0_result[{TEXT_HOST} any] = func(Value) Value"
-            )),
-            "{}",
-            emitted.ffi_go
-        );
+        assert!(!emitted.ffi_go.contains("type UseCallbackArg0Result"));
         assert!(
             emitted
                 .ffi_go
-                .contains("func SelectEnv_Api__useCallback_arg0[KioI0 KioIndexKind_S,")
+                .contains("func SelectUseCallbackCallback[KioI0 KioIndexKind_S,")
         );
         assert!(
             emitted
@@ -749,14 +910,12 @@ fn hidden() -> . { () }",
         let package = package("mod api; pub type { Token: . { mk; get; }; };");
         let emitted = lower_package(&package, "pkg").expect("emit Go facade package");
         assert!(
-            emitted
-                .pkg_go
-                .contains("type exportNs_M_api__T_Token struct"),
+            emitted.pkg_go.contains("type TokenOperations struct"),
             "{}",
             emitted.pkg_go
         );
         assert!(
-            !emitted.pkg_go.contains("func (ns exportNs_M_api__T_Token)"),
+            !emitted.pkg_go.contains("func (ns TokenOperations)"),
             "{}",
             emitted.pkg_go
         );
@@ -769,12 +928,13 @@ fn hidden() -> . { () }",
         );
         let emitted = lower_package(&package, "pkg").expect("emit transparent aliases");
 
+        let host = I32_HOST;
         for fragment in [
-            format!("type Env_Api__consume_arg0[{I32_HOST} any] = Sum["),
-            format!("type Env_Api__consume_arg0_0[{I32_HOST} any] = "),
-            format!("type Env_Api__consume_arg0_1[{I32_HOST} any] = "),
-            format!("func NewEnv_Api__consume_arg0_0[{I32_HOST} any]("),
-            format!("type Env_Api__consume_arg1[{I32_HOST} any] = func({I32_HOST}) {I32_HOST}"),
+            format!("type ConsumeArg0[{host} any] = Sum["),
+            format!("type ConsumeArg0Case1[{host} any] = "),
+            format!("type ConsumeArg0Case2[{host} any] = "),
+            format!("func NewConsumeArg0Case1[{host} any](value {host}) ConsumeArg0[{host}]"),
+            format!("type ConsumeArg1[{host} any] = func({host}) {host}"),
         ] {
             assert!(
                 emitted.ffi_go.contains(&fragment),
@@ -782,13 +942,9 @@ fn hidden() -> . { () }",
                 emitted.ffi_go
             );
         }
-        assert!(
-            !emitted
-                .ffi_go
-                .contains("type Env_Api__consume_arg0_0_value")
-        );
-        assert!(!emitted.ffi_go.contains("type Env_Api__consume_arg1_cbarg0"));
-        assert!(!emitted.ffi_go.contains("type Env_Api__consume_arg1_cbret"));
+        assert!(!emitted.ffi_go.contains("type ConsumeArg0Case1Value"));
+        assert!(!emitted.ffi_go.contains("type ConsumeArg1CallbackArg0"));
+        assert!(!emitted.ffi_go.contains("type ConsumeArg1CallbackResult"));
     }
 
     #[test]
@@ -798,16 +954,17 @@ fn hidden() -> . { () }",
         );
         let emitted = lower_package(&package, "pkg").expect("emit nested aliases");
 
+        let host = I32_HOST;
         for fragment in [
-            format!("type Env_Api__nested_arg0[{I32_HOST} any] = Product["),
-            format!("type Env_Api__nested_arg0_field1[{I32_HOST} any] = Sum["),
-            format!("type Env_Api__nested_arg0_field1_0[{I32_HOST} any] = "),
-            format!("type Env_Api__nested_arg0_field1_1[{I32_HOST} any] = "),
-            format!("func NewEnv_Api__nested_arg0_field1_0[{I32_HOST} any]("),
-            format!("type Env_Api__nested_ret[{I32_HOST} any] = Sum["),
-            format!("type Env_Api__nested_ret_0_value[{I32_HOST} any] = Sum["),
-            format!("func NewEnv_Api__nested_ret_0_value_0[{I32_HOST} any]("),
-            format!("func NewEnv_Api__nested_ret_0_value_1[{I32_HOST} any]("),
+            format!("type NestedArg0[{host} any] = Product[{host}, Sum[{host}, {host}]]"),
+            format!("type NestedArg0F1[{host} any] = Sum["),
+            format!("type NestedArg0F1Case1[{host} any] = "),
+            format!("type NestedArg0F1Case2[{host} any] = "),
+            format!("func NewNestedArg0F1Case1[{host} any](value {host}) NestedArg0F1[{host}]"),
+            format!("type NestedResult[{host} any] = Sum["),
+            format!("type NestedResultCase1Value[{host} any] = Sum["),
+            format!("func NewNestedResultCase1ValueCase1[{host} any]("),
+            format!("func NewNestedResultCase1ValueCase2[{host} any]("),
         ] {
             assert!(
                 emitted.ffi_go.contains(&fragment),
@@ -815,7 +972,7 @@ fn hidden() -> . { () }",
                 emitted.ffi_go
             );
         }
-        assert!(!emitted.ffi_go.contains("Env_Api__nested_arg1"));
+        assert!(!emitted.ffi_go.contains("NestedArg1"));
     }
 
     #[test]
@@ -847,20 +1004,16 @@ v(2) {
         let emitted = lower_package_with_signature(&package, "pkg", Some(&signature))
             .expect("emit retained nested aliases");
 
-        assert!(
-            !emitted.host_go.contains("Api__old("),
-            "{}",
-            emitted.host_go
-        );
-        assert!(!emitted.pkg_go.contains("Api__old("), "{}", emitted.pkg_go);
+        assert!(!emitted.host_go.contains("Old("), "{}", emitted.host_go);
+        assert!(!emitted.pkg_go.contains("Old("), "{}", emitted.pkg_go);
+        assert!(!emitted.ffi_go.contains("type OldArg0F0"));
         for fragment in [
-            "type Env_Api__old_arg0 = Product[",
-            "type Env_Api__old_arg0_field0 = Unit",
-            "type Env_Api__old_arg0_field1 = Sum[",
-            "func NewEnv_Api__old_arg0_field1_0(",
-            "type Env_Api__old_ret_0_value = Sum[",
-            "type Env_Api__old_ret_1_value = Product[",
-            "func NewEnv_Api__old_ret_0_value_1(",
+            "type OldArg0 = Product[",
+            "type OldArg0F1 = Sum[",
+            "func NewOldArg0F1Case1(",
+            "type OldResultCase1Value = Sum[",
+            "type OldResultCase2Value = Product[",
+            "func NewOldResultCase1ValueCase2(",
         ] {
             assert!(
                 emitted.ffi_go.contains(fragment),
@@ -916,7 +1069,7 @@ v(2) {
         let signature = (2, replayed);
         let emitted = lower_package_with_signature(&package, "pkg", Some(&signature))
             .expect("emit retained Go host type");
-        let live = "KioHost_M1_C3_apiN4_Live";
+        let live = "Live";
         let retained = "KioHost_M1_C3_apiN6_Legacy";
 
         assert!(
@@ -928,8 +1081,7 @@ v(2) {
         );
         assert!(!emitted.host_go.contains(retained), "{}", emitted.host_go);
         assert!(
-            !emitted.host_go.contains("KioHostIn_api_Legacy")
-                && !emitted.host_go.contains("KioHostOut_api_Legacy"),
+            !emitted.host_go.contains("LegacyToKio") && !emitted.host_go.contains("LegacyFromKio"),
             "{}",
             emitted.host_go
         );
@@ -968,9 +1120,11 @@ v(2) {
                 .next_back()
                 .is_some_and(|line| line.starts_with("// Deprecated:"))
         );
-        assert_deprecated_declaration(&emitted.shapes_go, "type Index_api__Legacy[Native any] = ");
-        let retained_alias =
-            format!("type Env_Api__old_ret[{live} any] = Product[{retained}, Unit]");
+        assert_deprecated_declaration(
+            &emitted.shapes_go,
+            "type Index_api__Legacy[Native any] struct {",
+        );
+        let retained_alias = format!("type OldResult = Product[{retained}, Unit]");
         assert_deprecated_declaration(&emitted.ffi_go, &retained_alias);
     }
 
@@ -1004,18 +1158,11 @@ v(2) {
         let signature = (2, replayed);
         let emitted = lower_package_with_signature(&package, "pkg", Some(&signature))
             .expect("emit retained Go newtype carrier");
-        let carrier = "KioNewtype_M1_C3_apiN5_Token";
+        let carrier = "Token";
 
         assert_deprecated_declaration(&emitted.shapes_go, &format!("type {carrier} struct {{"));
-        assert_deprecated_declaration(
-            &emitted.ffi_go,
-            "type Env_Api__old_arg0 = KioNewtype_M1_C3_apiN5_Token",
-        );
-        assert!(
-            !emitted.host_go.contains("Api__old("),
-            "{}",
-            emitted.host_go
-        );
+        assert_deprecated_declaration(&emitted.ffi_go, "type OldArg0 = Token");
+        assert!(!emitted.host_go.contains("Old("), "{}", emitted.host_go);
         assert!(!emitted.pkg_go.contains("Token"), "{}", emitted.pkg_go);
     }
 
@@ -1025,9 +1172,10 @@ v(2) {
             "mod api; host type I32 role(i32); host fn unit_effect() -> .; host fn value_effect() -> I32; host fn direct(unit: ., grouped: I32 & I32) -> I32; pub fn call() -> I32 { direct(unit_effect(), (value_effect(), value_effect())) }",
         );
         let emitted = lower_package(&package, "pkg").expect("emit regrouped direct host call");
+        let atom = sole_host_parameter(&emitted.host_go);
         assert!(
             emitted.host_go.contains(&format!(
-                "Api__direct(arg0 Unit, arg1 Product[{I32_HOST}, {I32_HOST}]) {I32_HOST}"
+                "Direct(unit Unit, grouped Product[{atom}, {atom}]) {atom}"
             )),
             "{}",
             emitted.host_go
@@ -1070,12 +1218,12 @@ v(2) {
         };
         let direct_read = emitted
             .pkg_go
-            .find(" = pkg.host.Api__direct")
+            .find(" = pkg.host.Direct")
             .expect("direct callee is materialized");
-        let direct_invocation = host_invocation("Api__direct", 0);
-        let unit_invocation = host_invocation("Api__unitEffect", 0);
-        let first_value_invocation = host_invocation("Api__valueEffect", 0);
-        let second_value_invocation = host_invocation("Api__valueEffect", 1);
+        let direct_invocation = host_invocation("Direct", 0);
+        let unit_invocation = host_invocation("UnitEffect", 0);
+        let first_value_invocation = host_invocation("ValueEffect", 0);
+        let second_value_invocation = host_invocation("ValueEffect", 1);
         let expansion = emitted
             .pkg_go
             .find("kioProductSlots(")
@@ -1089,10 +1237,7 @@ v(2) {
             "{}",
             emitted.pkg_go
         );
-        assert_eq!(
-            emitted.pkg_go.matches("pkg.host.Api__valueEffect").count(),
-            2
-        );
+        assert_eq!(emitted.pkg_go.matches("pkg.host.ValueEffect").count(), 2);
     }
 
     #[test]
@@ -1101,14 +1246,15 @@ v(2) {
             "mod api; host type I32 role(i32); host fn staged[A](first: I32)[B](second: I32 & I32) -> I32; pub fn call(first: I32, second: I32, third: I32) -> I32 { staged[I32]( first)[ I32]( (second, third)) }",
         );
         let emitted = lower_package(&package, "pkg").expect("emit interleaved host value");
+        let atom = sole_host_parameter(&emitted.host_go);
         assert!(
             emitted.host_go.contains(&format!(
-                "Api__staged(arg0 {I32_HOST}, arg1 Product[{I32_HOST}, {I32_HOST}]) {I32_HOST}"
+                "Staged(first {atom}, second Product[{atom}, {atom}]) {atom}"
             )),
             "{}",
             emitted.host_go
         );
-        assert_eq!(emitted.pkg_go.matches("pkg.host.Api__staged").count(), 1);
+        assert_eq!(emitted.pkg_go.matches("pkg.host.Staged").count(), 1);
         assert!(
             emitted.pkg_go.matches(".(func() any)()").count() >= 2,
             "{}",
@@ -1127,17 +1273,17 @@ v(2) {
             "mod api; host type I32 role(i32); pub fn staged[A](first: I32)[B](second: I32 & I32) -> I32 { first }",
         );
         let emitted = lower_package(&package, "pkg").expect("emit interleaved export");
+        let atom = sole_host_parameter(&emitted.host_go);
         assert!(
-            emitted
-                .pkg_go
-                .contains("func CallExp_Api__staged[KioI0 KioIndexKind_S, KioI1 KioIndexKind_S,")
+            emitted.pkg_go.contains(") Staged[A any, B any](")
                 && emitted.pkg_go.contains(&format!(
-                    "arg0 {I32_HOST}, arg1 Product[{I32_HOST}, {I32_HOST}]) {I32_HOST}"
+                    "first {atom}, second Product[{atom}, {atom}]) {atom}"
                 )),
             "{}",
             emitted.pkg_go
         );
-        let method = emitted_method(&emitted.pkg_go, "CallExp_Api__staged");
+        let method = emitted_method(&emitted.pkg_go, "Staged");
+        assert!(!method.contains("type KioT"), "{method}");
         assert!(method.matches(".(func() any)()").count() >= 2, "{method}");
         assert!(method.contains("[]any{"), "{method}");
     }
@@ -1149,31 +1295,25 @@ v(2) {
         );
         let emitted = lower_package(&package, "pkg").expect("emit generic newtype members");
 
-        let make_generic = emitted_method(&emitted.pkg_go, "CallExp_Api__Generic_mk");
+        let make_generic = emitted_method_on(&emitted.pkg_go, "GenericOperations", "Mk");
         assert!(make_generic.contains(".(func() any)()"), "{make_generic}");
 
         let read_church = emitted_method(&emitted.pkg_go, "Get");
         let header = read_church.lines().next().expect("Church projector header");
         assert!(
-            header.contains("func (ns exportNs_M_api__T_Church) Get("),
+            header.contains("func (ns ChurchOperations) Get("),
             "{header}"
         );
         assert!(header.contains("Get(arg0 "), "{header}");
         assert!(!header.contains(", arg1 "), "{header}");
-        assert!(header.contains(") TypeStage["), "{header}");
-        for alias in [
-            "type Exp_Api__Church_get_ret = TypeStage[",
-            "type Exp_Api__Church_get_ret_result_cbarg0 = func(",
-            "type Exp_Api__Church_get_ret_result_cbret = Value",
-        ] {
-            assert!(
-                emitted.ffi_go.contains(alias),
-                "{alias}\n{}",
-                emitted.ffi_go
-            );
-        }
+        assert!(header.contains(") ChurchGetResult"), "{header}");
         assert!(
-            !emitted.ffi_go.contains("Exp_Api__Church_get_arg1"),
+            emitted.ffi_go.contains("type ChurchGetResult = TypeStage["),
+            "{}",
+            emitted.ffi_go
+        );
+        assert!(
+            !emitted.ffi_go.contains("ChurchGetArg1"),
             "{}",
             emitted.ffi_go
         );
@@ -1186,15 +1326,15 @@ v(2) {
         );
         let emitted = lower_package(&package, "pkg").expect("emit existential projectors");
 
-        let single = emitted_method(&emitted.pkg_go, "Get");
+        let single = emitted_method_on(&emitted.pkg_go, "SingleOperations", "Get");
         let single_header = single.lines().next().expect("Single projector header");
         assert!(
-            single_header.contains("func (ns exportNs_M_api__T_Single) Get("),
+            single_header.contains("func (ns SingleOperations) Get("),
             "{single_header}"
         );
         assert!(
             single_header.contains("Get(arg0 ")
-                && single_header.contains(", arg1 func() func(Value) Value) Value"),
+                && single_header.contains(", arg1 SingleGetArg1) Value"),
             "{single_header}"
         );
         assert_eq!(single.matches("= arg1\n").count(), 1, "{single}");
@@ -1212,13 +1352,11 @@ v(2) {
         );
         assert_selected_result_is_returned(single);
 
-        let packed = emitted_method(&emitted.pkg_go, "CallExp_Api__Packed_get");
+        let packed = emitted_method_on(&emitted.pkg_go, "PackedOperations", "Get");
         let packed_header = packed.lines().next().expect("Packed projector header");
         assert!(
-            packed_header.contains("CallExp_Api__Packed_get[")
-                && packed_header.contains(
-                    ", arg1 func() func() func(KioFacade_Product_K3_P0_P1_P2_[Prepared[KioI0], Value, Value]) Value) Value"
-                ),
+            packed_header.contains(") Get[")
+                && packed_header.contains(", arg1 PackedGetArg1[KioI0]) Value"),
             "{packed_header}"
         );
         assert_eq!(packed.matches("= arg1\n").count(), 1, "{packed}");
@@ -1247,26 +1385,24 @@ v(2) {
             "{packed}"
         );
         assert_selected_result_is_returned(packed);
-        let make_packed = emitted_method(&emitted.pkg_go, "CallExp_Api__Packed_mk");
+        let make_packed = emitted_method_on(&emitted.pkg_go, "PackedOperations", "Mk");
         assert!(
             make_packed.matches(".(func() any)()").count() >= 3,
             "{make_packed}"
         );
 
+        assert!(!emitted.ffi_go.contains("type SingleGetResult"));
+        assert!(!emitted.ffi_go.contains("type PackedGetResult"));
+        assert!(
+            !emitted
+                .ffi_go
+                .contains("type PackedGetArg1ResultResultCallbackArg0F0")
+        );
         for alias in [
-            "type Exp_Api__Single_get_arg0 = ",
-            "type Exp_Api__Single_get_arg1 = func() func(Value) Value",
-            "type Exp_Api__Single_get_arg1_result_cbarg0 = Value",
-            "type Exp_Api__Single_get_arg1_result_cbret = Value",
-            "type Exp_Api__Single_get_ret = Value",
-            "type Exp_Api__Packed_get_arg0[KioI0 KioIndexKind_S] = ",
-            "type Exp_Api__Packed_get_arg1[KioI0 KioIndexKind_S] = func() func() func(KioFacade_Product_K3_P0_P1_P2_[Prepared[KioI0], Value, Value]) Value",
-            "type Exp_Api__Packed_get_arg1_result_result_cbarg0[KioI0 KioIndexKind_S] = KioFacade_Product_K3_P0_P1_P2_[Prepared[KioI0], Value, Value]",
-            "type Exp_Api__Packed_get_arg1_result_result_cbarg0_field0[KioI0 KioIndexKind_S] = Prepared[KioI0]",
-            "type Exp_Api__Packed_get_arg1_result_result_cbarg0_field1[KioI0 KioIndexKind_S] = Value",
-            "type Exp_Api__Packed_get_arg1_result_result_cbarg0_field2[KioI0 KioIndexKind_S] = Value",
-            "type Exp_Api__Packed_get_arg1_result_result_cbret[KioI0 KioIndexKind_S] = Value",
-            "type Exp_Api__Packed_get_ret[KioI0 KioIndexKind_S] = Value",
+            "type SingleGetArg1 = func() func(Value) Value",
+            "type PackedGetArg0[KioI0 KioIndexKind_S] = ",
+            "type PackedGetArg1[KioI0 KioIndexKind_S] = func() func() func(KioFacade_Product_K3_P0_P1_P2_[Prepared[KioI0], Value, Value]) Value",
+            "type PackedGetArg1ResultResultCallbackArg0[KioI0 KioIndexKind_S] = KioFacade_Product_K3_P0_P1_P2_[Prepared[KioI0], Value, Value]",
         ] {
             assert!(
                 emitted.ffi_go.contains(alias),
@@ -1288,17 +1424,21 @@ v(2) {
                 .lines()
                 .next()
                 .unwrap()
-                .contains("func (ns exportNs_M_api__T_Empty) Get("),
+                .contains("func (ns EmptyOperations) Get("),
             "{projector}"
         );
 
+        let invoke = projector
+            .lines()
+            .find(|line| {
+                line.trim_start()
+                    .starts_with("return kioDeferredBodyValue(")
+            })
+            .expect("member invokes its continuation");
         assert!(
-            projector.contains("(__kio_member_continuation).(func() any)()"),
-            "{projector}"
-        );
-        assert!(
-            !projector.contains("(__kio_member_continuation).(func(any) any)(Unit{})"),
-            "{projector}"
+            invoke.contains("__kio_member_continuation).(func() any)()")
+                && invoke.ends_with(".(func() any)()"),
+            "{invoke}"
         );
     }
 }
@@ -1387,6 +1527,15 @@ pub fn lower_package_with_signature(
     ns: &str,
     sig: Option<&(u32, crate::sig::ReplayedInterface)>,
 ) -> Result<GoPackage, EmitError> {
+    lower_package_with_history(package, ns, sig, &[])
+}
+
+pub(crate) fn lower_package_with_history(
+    package: &Package<Routed>,
+    ns: &str,
+    sig: Option<&(u32, crate::sig::ReplayedInterface)>,
+    history: &[crate::backends::public_names::PublicNameDelta],
+) -> Result<GoPackage, EmitError> {
     package.package_file().ok_or_else(|| {
         EmitError::unsupported(
             "Go emitter requires a package file (`<pkg>.pkg.kio`); a package without one has no package boundary to expose",
@@ -1397,9 +1546,8 @@ pub fn lower_package_with_signature(
     let host_desc = host_descriptor::build_host_descriptor(package);
     let roles = host_role_table(&host_desc);
 
-    // Keep the owner and borrowing realization adjacent. Collection and Go
-    // preparation each occur exactly once; every public-boundary consumer
-    // below borrows this one catalog.
+    // Collect the checked boundary once. All public-boundary consumers use
+    // the catalog with the final native names.
     let prepared =
         PreparedBoundaryCallableSites::collect(package, sig.map(|(_, replayed)| replayed))
             .unwrap_or_else(|error| {
@@ -1408,14 +1556,176 @@ pub fn lower_package_with_signature(
                      catalog: {error}"
                 )
             });
-    let facades = GoFacadeCatalog::prepare(&prepared).unwrap_or_else(go_facade_invariant);
+    let function_claims = prepared.sites().filter_map(|site| {
+        use crate::backends::boundary_facade::PreparedBoundaryCallableOriginRef;
+        let BoundaryFacadeSiteOwner::HostFunction { name } = site.site().owner() else {
+            return None;
+        };
+        match site.origin() {
+            PreparedBoundaryCallableOriginRef::Live(_) => Some(super::history::host_claim(
+                &site.site().module_segments().join("/"),
+                name,
+            )),
+            PreparedBoundaryCallableOriginRef::Retained(_) => None,
+        }
+    });
+    let role_claims = prepared
+        .host_bindings()
+        .filter(|binding| {
+            use crate::backends::boundary_facade::{
+                BoundaryHostBindingOrigin, BoundaryHostTypeBinding,
+            };
+            binding.origin() == BoundaryHostBindingOrigin::Live
+                && matches!(binding.binding(), BoundaryHostTypeBinding::Role(_))
+        })
+        .flat_map(|binding| {
+            super::history::host_role_claims(
+                &binding.name().module_segments().join("/"),
+                binding.name().name(),
+            )
+        });
+    let host_claims = function_claims
+        .chain(role_claims)
+        .map(|claim| (claim.id.clone(), claim))
+        .collect();
+    let host_methods = super::history::HostMethods::allocate(host_claims, history)
+        .map_err(EmitError::unsupported)?;
+    let fixed_names = || {
+        PUBLIC_RUNTIME_NAMES
+            .map(|(name, _)| name.to_owned())
+            .into_iter()
+            .chain([
+                names.host_ty.clone(),
+                names.handle.clone(),
+                names.factory.clone(),
+            ])
+    };
+    let parameter_names = GoFacadeCatalog::root_parameter_names(&prepared, fixed_names().collect());
+    let mut facades = GoFacadeCatalog::prepare_with_host_names(
+        &prepared,
+        &BTreeMap::new(),
+        &host_methods,
+        parameter_names,
+    )
+    .unwrap_or_else(go_facade_invariant);
+    let source_aliases = facades
+        .prepared_sites()
+        .public_aliases(package, sig.map(|(_, replayed)| replayed))
+        .map_err(|error| EmitError::unsupported(error.to_string()))?;
+    let mut aliases = render_ffi_go(package, &facades, &names, &source_aliases, history)?;
+    // Alias names and concrete carriers share the package scope. Rebuild
+    // the typed catalog only when native allocation changes a carrier or a
+    // lexical root type parameter would shadow an emitted package declaration.
+    let nominal_allocations = facades.named_nominal_carriers().map(|carrier| {
+        let claim = super::history::nominal_carrier_claim(
+            &carrier.name().module_segments().join("/"),
+            carrier.name().name(),
+        );
+        (
+            &aliases.ordinary_names[&claim.id],
+            carrier.public_type().as_str(),
+        )
+    });
+    let host_carrier_allocations = facades.parametric_host_carriers().flat_map(|carrier| {
+        let [ty, native] = super::history::host_carrier_claims(
+            &carrier.name().module_segments().join("/"),
+            carrier.name().name(),
+        );
+        [
+            (
+                &aliases.ordinary_names[&ty.id],
+                carrier.public_type().as_str(),
+            ),
+            (
+                &aliases.ordinary_names[&native.id],
+                carrier.native_constructor().as_str(),
+            ),
+        ]
+    });
+    let carrier_allocations = nominal_allocations
+        .chain(host_carrier_allocations)
+        .collect::<Vec<_>>();
+    let parameter_names = GoFacadeCatalog::root_parameter_names(
+        &prepared,
+        fixed_names()
+            .chain(aliases.package_names.iter().cloned())
+            .chain(
+                facades
+                    .claims()
+                    .iter()
+                    .filter(|(scope, _, _)| matches!(scope, GoFacadeScope::Package))
+                    .map(|(_, name, _)| name.as_str().to_owned()),
+            )
+            .chain(aliases.allocated_package_names.iter().cloned())
+            .collect(),
+    );
+    if !facades.uses_root_parameter_names(&parameter_names)
+        || carrier_allocations
+            .into_iter()
+            .any(|(allocated, provisional)| allocated.as_str() != provisional)
+    {
+        facades = GoFacadeCatalog::prepare_with_host_names(
+            &prepared,
+            &aliases.ordinary_names,
+            &host_methods,
+            parameter_names,
+        )
+        .unwrap_or_else(go_facade_invariant);
+        aliases = render_ffi_go(package, &facades, &names, &source_aliases, history)?;
+    }
 
-    let export_tree = collect_facade_export_namespaces(&facades)?;
-    let aliases = render_ffi_go(&facades, &names)?;
-    validate_package_names(package, &facades, &export_tree, &aliases, &names)?;
-
-    let host_go = render_host_interface(package, &facades, &names)?;
-    let pkg_go = render_facade_pkg_go(package, &roles, &facades, &export_tree, &names)?;
+    let export_tree = std::mem::take(&mut aliases.export_tree);
+    let return_names =
+        crate::backends::return_names::ReturnNames::from_allocated(aliases.ordinary_names.clone());
+    let host_go = render_host_interface(package, &facades, &names, &host_methods, &aliases)?;
+    let method_type_names = fixed_names()
+        .chain(aliases.package_names.iter().cloned())
+        .chain(aliases.allocated_package_names.iter().cloned())
+        .chain(
+            facades
+                .claims()
+                .iter()
+                .filter(|(scope, _, _)| matches!(scope, GoFacadeScope::Package))
+                .map(|(_, name, _)| name.as_str().to_owned()),
+        )
+        .chain(
+            facades
+                .host_bindings()
+                .parameters()
+                .iter()
+                .map(|parameter| parameter.name.to_string()),
+        )
+        .collect();
+    let (pkg_go, body_requirements) = render_facade_pkg_go(
+        package,
+        &roles,
+        &facades,
+        &export_tree,
+        &names,
+        GoExportNames {
+            selectors: &return_names,
+            aliases: &aliases,
+            method_type_names: &method_type_names,
+        },
+        &host_methods,
+    )?;
+    facades
+        .finish_body_dependencies(body_requirements)
+        .unwrap_or_else(go_facade_invariant);
+    let source_alias_dependencies =
+        render_source_aliases(package, &facades, &source_aliases, &mut aliases)?;
+    facades
+        .finish_body_dependencies(source_alias_dependencies)
+        .unwrap_or_else(go_facade_invariant);
+    validate_package_names(
+        package,
+        &facades,
+        &export_tree,
+        &aliases,
+        &names,
+        &return_names,
+        &host_methods,
+    )?;
     let shape_declarations = facades
         .render_declarations_with_docs(
             |binding| {
@@ -1495,7 +1805,7 @@ fn inject_import(s: String, path: &str, ns: &str) -> String {
     }
 }
 
-/// The injective Go boundary member name for a `host fn` / `host type`.
+/// The injective module and leaf component for an exact facade slot path.
 /// Paths without source underscores keep the readable `/` -> `_` form.
 /// Paths containing underscores use `KioItem_` followed by an encoding in
 /// which `_` is `_u` and `/` is `_s`; `__` then separates the module from
@@ -1504,7 +1814,7 @@ fn inject_import(s: String, path: &str, ns: &str) -> String {
 /// lowercase, and make the fallback Go-exported without losing its reserved
 /// identity. The encoded module contains no `__`, so the separator makes the
 /// original module/leaf pair recoverable.
-fn host_member_name(module_path: &str, leaf: &str) -> String {
+fn boundary_alias_member_name(module_path: &str, leaf: &str) -> String {
     qualified_boundary_member_name(module_path, None, leaf)
 }
 
@@ -1570,46 +1880,144 @@ fn capitalize_first(s: &str) -> String {
     }
 }
 
-/// Complete stable alias surface. Every value slot and return receives its
-/// `Env_`/`Exp_` root alias, including primitive and erased types. Forall results
-/// recurse through `_result`; transparent Both newtypes retain the prefix. Function
-/// legs recurse through `_cbargN`/`_cbret`, and sums delegate their positional
-/// cases and constructors to the facade-owned exact contextual alias. Product
-/// fields recurse through `_fieldN`; a sum arm payload recurses through
-/// `_<N>_value`, so every nested contextual row remains constructible.
+/// The public aliases and helpers share one Go package namespace. Exact
+/// facade slot paths identify contextual claims through signature replay.
 struct FfiAliases {
     source: String,
     package_names: Vec<String>,
+    allocated_package_names: Vec<String>,
+    ordinary_names: BTreeMap<String, String>,
+    native_signature_types: BTreeMap<String, (String, String)>,
+    signature_types: BTreeMap<String, (String, String)>,
+    export_tree: FacadeExportTree,
+}
+
+#[derive(Clone)]
+enum GoFfiAliasBinder {
+    Host(super::facade::GoHostBindingParameter),
+    Selected { name: String, constraint: String },
+}
+
+impl GoFfiAliasBinder {
+    fn name(&self) -> &str {
+        match self {
+            Self::Host(parameter) => parameter.name.as_str(),
+            Self::Selected { name, .. } => name,
+        }
+    }
+
+    fn constraint(&self) -> &str {
+        match self {
+            Self::Host(parameter) => parameter.constraint,
+            Self::Selected { constraint, .. } => constraint,
+        }
+    }
 }
 
 #[derive(Clone)]
 struct GoFfiAliasRootParameters {
-    declaration: String,
-    arguments: String,
+    binders: Vec<GoFfiAliasBinder>,
     selected: bool,
 }
 
 impl GoFfiAliasRootParameters {
-    fn with_index(&self, name: &str, constraint: &str) -> Self {
+    fn host(facades: &GoFacadeCatalog<'_>) -> Self {
         Self {
-            declaration: super::facade::append_type_parameters(
-                &self.declaration,
-                &[format!("{name} {constraint}")],
-            ),
-            arguments: super::facade::append_type_parameters(&self.arguments, &[name.to_owned()]),
-            selected: true,
+            binders: facades
+                .host_bindings()
+                .parameters()
+                .iter()
+                .cloned()
+                .map(GoFfiAliasBinder::Host)
+                .collect(),
+            selected: false,
+        }
+    }
+
+    fn arguments(&self) -> String {
+        let arguments = self
+            .binders
+            .iter()
+            .map(|binder| binder.name().to_owned())
+            .collect::<Vec<_>>();
+        super::facade::append_type_parameters("", &arguments)
+    }
+
+    fn declaration(&self) -> String {
+        let declarations = self
+            .binders
+            .iter()
+            .map(|binder| format!("{} {}", binder.name(), binder.constraint()))
+            .collect::<Vec<_>>();
+        super::facade::append_type_parameters("", &declarations)
+    }
+
+    // A written child alias may still take an authored argument absent
+    // from its representation. Use the canonical type when spelling that
+    // argument would reintroduce a binder outside the enclosing scope.
+    fn display_type<'a>(
+        &self,
+        captures: &Self,
+        canonical: &'a GoType,
+        displayed: &'a GoType,
+    ) -> &'a GoType {
+        let used = displayed.identifiers().collect::<BTreeSet<_>>();
+        let available = captures
+            .binders
+            .iter()
+            .map(GoFfiAliasBinder::name)
+            .collect::<BTreeSet<_>>();
+        if self
+            .binders
+            .iter()
+            .any(|binder| used.contains(binder.name()) && !available.contains(binder.name()))
+        {
+            canonical
+        } else {
+            displayed
+        }
+    }
+
+    fn push_index(&mut self, name: &str, constraint: &str) {
+        self.binders.push(GoFfiAliasBinder::Selected {
+            name: name.to_owned(),
+            constraint: constraint.to_owned(),
+        });
+        self.selected = true;
+    }
+
+    fn with_index(&self, name: &str, constraint: &str) -> Self {
+        let mut parameters = self.clone();
+        parameters.push_index(name, constraint);
+        parameters
+    }
+
+    fn restrict_to(&self, native: &GoType, preserve_indices: bool) -> Self {
+        let used = native.identifiers().collect::<BTreeSet<_>>();
+        Self {
+            binders: self
+                .binders
+                .iter()
+                .filter(|binder| {
+                    used.contains(binder.name())
+                        || (preserve_indices && matches!(binder, GoFfiAliasBinder::Selected { .. }))
+                })
+                .cloned()
+                .collect(),
+            selected: self.selected,
         }
     }
 
     fn selecting_declaration(&self, name: &str, constraint: &str) -> String {
-        if self.declaration.is_empty() {
-            format!("[{name} {constraint}]")
-        } else {
-            format!(
-                "[{name} {constraint}, {}]",
-                &self.declaration[1..self.declaration.len() - 1]
-            )
-        }
+        let mut selected = self.clone();
+        selected.binders.insert(
+            0,
+            GoFfiAliasBinder::Selected {
+                name: name.to_owned(),
+                constraint: constraint.to_owned(),
+            },
+        );
+        selected.declaration()
     }
 }
 
@@ -1617,133 +2025,1078 @@ fn ffi_site_parameters(
     facades: &GoFacadeCatalog<'_>,
     site: &super::facade::GoFacadeSite<'_>,
 ) -> GoFfiAliasRootParameters {
-    let selected = !matches!(
+    let mut parameters = GoFfiAliasRootParameters::host(facades);
+    if !matches!(
         site.id().owner(),
         BoundaryFacadeSiteOwner::HostFunction { .. }
-    );
-    let entry = site.callable_entry().unwrap_or_else(go_facade_invariant);
-    let mut declarations = Vec::new();
-    let mut arguments = Vec::new();
-    if selected {
-        for stage in entry.stages().iter().filter_map(|stage| stage.type_stage()) {
-            let name = format!("KioI{}", arguments.len());
-            declarations.push(format!("{name} {}", stage.index_constraint()));
-            arguments.push(name);
+    ) {
+        let entry = site.callable_entry().unwrap_or_else(go_facade_invariant);
+        for (index, stage) in entry
+            .stages()
+            .iter()
+            .filter_map(|stage| stage.type_stage())
+            .enumerate()
+        {
+            parameters.push_index(&format!("KioI{index}"), &stage.index_constraint());
         }
     }
-    GoFfiAliasRootParameters {
-        declaration: super::facade::append_type_parameters(
-            &facades.host_binding_declaration(),
-            &declarations,
-        ),
-        arguments: super::facade::append_type_parameters(
-            &facades.host_binding_arguments(),
-            &arguments,
-        ),
-        selected: !arguments.is_empty(),
+    parameters
+}
+
+fn render_source_aliases(
+    package: &Package<Routed>,
+    facades: &GoFacadeCatalog<'_>,
+    aliases: &BTreeMap<
+        crate::backends::boundary_facade::QualifiedTypeName,
+        crate::backends::boundary_facade::PreparedBoundaryAlias,
+    >,
+    output: &mut FfiAliases,
+) -> Result<super::facade::GoBodyRequirements, EmitError> {
+    use crate::backends::boundary_facade::FacadeUse;
+
+    let applications = GoSourceAliasApplications {
+        package,
+        facades,
+        declarations: aliases,
+        retained: None,
+    };
+    let visible = |name: &QualifiedTypeName| {
+        aliases.get(name).is_some_and(|alias| {
+            matches!(
+                alias.plan.use_at(alias.plan.root()),
+                FacadeUse::Product { .. } | FacadeUse::Sum { .. }
+            )
+        })
+    };
+    let aliases = aliases
+        .iter()
+        .filter(|(_, alias)| {
+            matches!(
+                alias.plan.use_at(alias.plan.root()),
+                FacadeUse::Product { .. } | FacadeUse::Sum { .. }
+            )
+        })
+        .collect::<Vec<_>>();
+    if aliases.is_empty() {
+        return Ok(super::facade::GoBodyRequirements::default());
+    }
+    let claims = aliases
+        .iter()
+        .map(|(name, _)| {
+            super::history::source_alias_claim(&name.module_segments().join("/"), name.name())
+        })
+        .collect::<Vec<_>>();
+    let allocated = &output.ordinary_names;
+    let mut dependencies = super::facade::GoBodyRequirements::default();
+    for ((name, alias), claim) in aliases.into_iter().zip(claims) {
+        let spelling = &allocated[&claim.id];
+        let (site, required, native) = facades
+            .host_bindings()
+            .alias_site(alias)
+            .unwrap_or_else(go_facade_invariant);
+        dependencies
+            .merge(required)
+            .unwrap_or_else(go_facade_invariant);
+        let root = site
+            .alias_root(alias.binders())
+            .unwrap_or_else(go_facade_invariant);
+        let all_host = GoFfiAliasRootParameters::host(facades);
+        let mut parameters = all_host.restrict_to(&native, true);
+        for (index, binder) in alias.binders().enumerate() {
+            let (name, constraint) = site.alias_binder(binder, index);
+            parameters.push_index(&name, &constraint);
+        }
+        let display = if alias.removed_at_version.is_none() {
+            crate::backends::boundary_facade::project_live_declared_aliases(
+                package, name, alias, visible,
+            )
+        } else {
+            Default::default()
+        };
+        if let GoFacadeUseView::Sum(sum) = root.view().unwrap_or_else(go_facade_invariant) {
+            let alias_name = GoIdentifier::new(spelling.clone()).unwrap_or_else(|error| {
+                unreachable!("allocated Go alias is a legal identifier: {error}")
+            });
+            let arm_names = sum
+                .arms()
+                .iter()
+                .map(|arm| -> Result<_, EmitError> {
+                    let index = arm.index();
+                    let case = super::history::source_alias_case_claim(&claim, index, "", false);
+                    let constructor =
+                        super::history::source_alias_case_claim(&claim, index, "", true);
+                    Ok((
+                        index,
+                        (
+                            allocated[&case.id].clone(),
+                            allocated[&constructor.id].clone(),
+                            source_arm_type(
+                                arm,
+                                (&display, &alias.values),
+                                Some(allocated),
+                                &applications,
+                            )?
+                            .map(|(name, _)| {
+                                let displayed = GoType::new(name);
+                                all_host
+                                    .display_type(&parameters, arm.payload_type(), &displayed)
+                                    .to_string()
+                            }),
+                        ),
+                    ))
+                })
+                .collect::<Result<BTreeMap<_, _>, _>>()?;
+            let exact = sum
+                .named_alias(
+                    &alias_name,
+                    &parameters.declaration(),
+                    &parameters.arguments(),
+                    alias.removed_at_version,
+                    |arm| arm_names[&arm.index()].clone(),
+                )
+                .unwrap_or_else(go_facade_invariant);
+            output.source.push('\n');
+            output.source.push_str(exact.declaration());
+            output.package_names.extend(
+                exact
+                    .claims()
+                    .iter()
+                    .map(|(_, name, _)| name.as_str().to_owned()),
+            );
+            continue;
+        }
+        let boundary_type = GoRowSpelling {
+            source: (&display, &alias.values),
+            names: Some(allocated),
+            applications: &applications,
+        }
+        .value_type(&root)?;
+        let boundary_type = all_host.display_type(&parameters, &native, &boundary_type);
+        if let Some(version) = alias.removed_at_version {
+            output.source.push_str(&format!(
+                "\n// Deprecated: retained for signature v{version}.\n"
+            ));
+        } else {
+            output.source.push('\n');
+        }
+        output.source.push_str(&format!(
+            "type {spelling}{} = {boundary_type}\n",
+            parameters.declaration()
+        ));
+        output.package_names.push(spelling.clone());
+    }
+    Ok(dependencies)
+}
+
+pub(super) fn source_alias_case_claims(
+    claim: &crate::backends::public_names::PublicNameClaim,
+    plan: &crate::backends::boundary_facade::BoundaryFacadePlan,
+    values: &crate::backends::value_plan::ValuePlan,
+    display: &crate::backends::boundary_facade::BoundaryAliasUses,
+) -> Vec<(
+    u64,
+    (
+        crate::backends::public_names::PublicNameClaim,
+        crate::backends::public_names::PublicNameClaim,
+    ),
+)> {
+    let crate::backends::boundary_facade::FacadeUse::Sum { shell, args, .. } =
+        plan.use_at(plan.root())
+    else {
+        return Vec::new();
+    };
+    shell
+        .ordered_keys()
+        .iter()
+        .zip(args)
+        .enumerate()
+        .map(|(index, (key, use_id))| {
+            let index = u64::try_from(index).expect("Go sum case index fits in uint64");
+            let source = display
+                .uses
+                .get(&values.source(*use_id))
+                .map(|alias| alias.name.name());
+            let suffix = go_sum_case_suffix(key, source);
+            (
+                index,
+                (
+                    super::history::source_alias_case_claim(claim, index, &suffix, false),
+                    super::history::source_alias_case_claim(claim, index, &suffix, true),
+                ),
+            )
+        })
+        .collect()
+}
+
+fn go_public_component(source: &str) -> String {
+    capitalize_first(&crate::backends::public_names::host_name_core(
+        source.trim_start_matches('_'),
+    ))
+}
+
+struct GoSourceAliasApplications<'a> {
+    package: &'a Package<Routed>,
+    facades: &'a GoFacadeCatalog<'a>,
+    retained: Option<(
+        &'a crate::backends::boundary_facade::BoundaryAliasUses,
+        &'a BoundaryFacadeSiteId,
+        &'a crate::backends::boundary_facade::BoundaryNominalDependencies,
+    )>,
+    declarations:
+        &'a BTreeMap<QualifiedTypeName, crate::backends::boundary_facade::PreparedBoundaryAlias>,
+}
+
+pub(super) fn closed_row_children(
+    declaration: &PreparedBoundaryAlias,
+    display: &BoundaryAliasUses,
+) -> BTreeMap<usize, QualifiedTypeName> {
+    use crate::backends::boundary_facade::FacadeUse;
+    let (FacadeUse::Sum { args, .. } | FacadeUse::Product { args, .. }) =
+        declaration.plan.use_at(declaration.plan.root())
+    else {
+        return BTreeMap::new();
+    };
+    args.iter()
+        .enumerate()
+        .filter_map(|(index, id)| {
+            let use_ = display.uses.get(&declaration.values.source(*id))?;
+            use_.arguments
+                .is_empty()
+                .then(|| (index, use_.name.clone()))
+        })
+        .collect()
+}
+
+pub(super) trait GoRowApplications {
+    fn closed_row_children(
+        &self,
+        name: &QualifiedTypeName,
+    ) -> Result<BTreeMap<usize, QualifiedTypeName>, EmitError>;
+
+    fn render(
+        &self,
+        use_: &crate::backends::boundary_facade::BoundaryAliasUse,
+        occurrence: &GoFacadeUseRef<'_, '_>,
+        expected: &GoType,
+    ) -> Result<Option<Vec<String>>, EmitError>;
+}
+
+impl GoRowApplications for GoSourceAliasApplications<'_> {
+    fn closed_row_children(
+        &self,
+        name: &QualifiedTypeName,
+    ) -> Result<BTreeMap<usize, QualifiedTypeName>, EmitError> {
+        let declaration = &self.declarations[name];
+        if declaration.removed_at_version.is_some() {
+            return Ok(BTreeMap::new());
+        }
+        let display = crate::backends::boundary_facade::project_live_declared_aliases(
+            self.package,
+            name,
+            declaration,
+            |child| {
+                self.declarations.get(child).is_some_and(|alias| {
+                    matches!(
+                        alias.plan.use_at(alias.plan.root()),
+                        crate::backends::boundary_facade::FacadeUse::Product { .. }
+                            | crate::backends::boundary_facade::FacadeUse::Sum { .. }
+                    )
+                })
+            },
+        );
+        Ok(closed_row_children(declaration, &display))
+    }
+
+    fn render(
+        &self,
+        use_: &crate::backends::boundary_facade::BoundaryAliasUse,
+        occurrence: &GoFacadeUseRef<'_, '_>,
+        expected: &GoType,
+    ) -> Result<Option<Vec<String>>, EmitError> {
+        let Some(declaration) = self.declarations.get(&use_.name) else {
+            return Ok(None);
+        };
+        if declaration.removed_at_version.is_none()
+            && let Some((display, site, _)) = self.retained
+            && !crate::backends::boundary_facade::retained_alias_matches(
+                display,
+                site,
+                &use_.name,
+                declaration,
+            )
+            .map_err(|error| EmitError::unsupported(error.to_string()))?
+        {
+            return Ok(None);
+        }
+        if use_.arguments.len() != declaration.binders().len() {
+            return Ok(None);
+        }
+        let ambient = use_
+            .scope
+            .iter()
+            .map(|(param, _)| param.clone())
+            .collect::<Vec<_>>();
+        let mut arguments = Vec::with_capacity(use_.arguments.len());
+        for argument in &use_.arguments {
+            let prepared = if let Some((display, site, admitted)) = self.retained {
+                let Some(frozen) =
+                    crate::backends::boundary_facade::prepare_retained_alias_argument(
+                        display, site, &ambient, argument, admitted,
+                    )
+                    .map_err(|error| EmitError::unsupported(error.to_string()))?
+                else {
+                    return Ok(None);
+                };
+                frozen
+            } else {
+                crate::backends::boundary_facade::prepare_canonical_alias_argument(
+                    self.package,
+                    &ambient,
+                    argument,
+                    self.facades.prepared_sites(),
+                    |_| false,
+                )
+                .map_err(|error| EmitError::unsupported(error.to_string()))?
+            };
+            arguments.push(prepared);
+        }
+        let application = self
+            .facades
+            .host_bindings()
+            .source_alias_arguments(declaration, use_, &arguments, occurrence)
+            .unwrap_or_else(go_facade_invariant);
+        Ok(application.and_then(|(arguments, native)| (&native == expected).then_some(arguments)))
     }
 }
 
-fn render_ffi_go(facades: &GoFacadeCatalog<'_>, names: &GoNames) -> Result<FfiAliases, EmitError> {
+struct GoRowSpelling<'a> {
+    source: (
+        &'a BoundaryAliasUses,
+        &'a crate::backends::value_plan::ValuePlan,
+    ),
+    names: Option<&'a BTreeMap<String, String>>,
+    applications: &'a dyn GoRowApplications,
+}
+
+impl GoRowSpelling<'_> {
+    /// A written declaration can name this occurrence only when instantiating
+    /// it produces the same native Go type, including any selected indices.
+    fn written_row(
+        &self,
+        parameter_root: Option<crate::backends::value_plan::ValueUseId>,
+        parameter: &GoPublicParameter<'_, '_>,
+    ) -> Result<Option<(String, QualifiedTypeName)>, EmitError> {
+        let (source, values) = self.source;
+        let (root, context) = match parameter {
+            GoPublicParameter::Value(cursor) => {
+                let Some(origin) = cursor.source() else {
+                    return Ok(None);
+                };
+                if !matches!(origin.arena(), super::facade::GoFacadeArenaId::Root) {
+                    return Ok(None);
+                }
+                (values.source(origin.use_id()), cursor)
+            }
+            GoPublicParameter::Product(product) => {
+                let Some(root) = parameter_root else {
+                    return Ok(None);
+                };
+                (root, product.fields()[0].payload())
+            }
+        };
+        let Some(written) = source.uses.get(&root) else {
+            return Ok(None);
+        };
+        let expected = parameter
+            .boundary_type()
+            .unwrap_or_else(go_facade_invariant);
+        let Some(args) = self.applications.render(written, context, &expected)? else {
+            return Ok(None);
+        };
+        let claim = super::history::source_alias_claim(
+            &written.name.module_segments().join("/"),
+            written.name.name(),
+        );
+        let name = self
+            .names
+            .map_or(claim.preferred.as_str(), |names| names[&claim.id].as_str());
+        let args = super::facade::append_type_parameters("", &args);
+        Ok(Some((format!("{name}{args}"), written.name.clone())))
+    }
+
+    fn callback_roots(
+        &self,
+        function: &super::facade::GoFunctionUse<'_, '_>,
+        count: usize,
+    ) -> Vec<Option<crate::backends::value_plan::ValueUseId>> {
+        use crate::backends::value_plan::ValueUse;
+        let source = function.source();
+        if !matches!(source.arena(), super::facade::GoFacadeArenaId::Root) {
+            return vec![None; count];
+        }
+        let values = self.source.1;
+        let ValueUse::Function { domain, .. } = values.use_at(values.source(source.use_id()))
+        else {
+            unreachable!("public Go callback has a checked function domain")
+        };
+        let mut root = *domain;
+        (0..count)
+            .map(|position| {
+                if position + 1 == count {
+                    return Some(root);
+                }
+                let ValueUse::Product { left, right } = values.use_at(root) else {
+                    unreachable!("multiple Go callback groups come from a product domain")
+                };
+                root = *right;
+                Some(*left)
+            })
+            .collect()
+    }
+
+    fn parameter_type(
+        &self,
+        parameter: &GoPublicParameter<'_, '_>,
+        root: Option<crate::backends::value_plan::ValueUseId>,
+    ) -> Result<GoType, EmitError> {
+        if let Some((spelling, _)) = self.written_row(root, parameter)? {
+            return Ok(GoType::new(spelling));
+        }
+        match parameter {
+            GoPublicParameter::Value(value) => self.children_type(value),
+            GoPublicParameter::Product(product) => self.product_type(product),
+        }
+    }
+
+    fn product_type(
+        &self,
+        product: &super::facade::GoProductUse<'_, '_>,
+    ) -> Result<GoType, EmitError> {
+        let fields = product
+            .fields()
+            .iter()
+            .map(|f| self.value_type(f.payload()))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(product
+            .with_field_types(&fields)
+            .unwrap_or_else(go_facade_invariant))
+    }
+
+    fn value_type(&self, value: &GoFacadeUseRef<'_, '_>) -> Result<GoType, EmitError> {
+        self.parameter_type(&GoPublicParameter::Value(value.clone()), None)
+    }
+
+    fn children_type(&self, value: &GoFacadeUseRef<'_, '_>) -> Result<GoType, EmitError> {
+        let native = || value.boundary_type().unwrap_or_else(go_facade_invariant);
+        if self.source.0.uses.is_empty()
+            || !value
+                .source()
+                .is_some_and(|s| matches!(s.arena(), super::facade::GoFacadeArenaId::Root))
+        {
+            return Ok(native());
+        }
+        match value.view().unwrap_or_else(go_facade_invariant) {
+            GoFacadeUseView::Product(product) => self.product_type(&product),
+            GoFacadeUseView::HostCarrier {
+                carrier,
+                arguments,
+                boundary_type,
+            } => {
+                if !carrier_uses_native_arguments(&carrier, &arguments, &boundary_type) {
+                    return Ok(boundary_type);
+                }
+                let shown = arguments
+                    .iter()
+                    .map(|a| self.value_type(a))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(carrier
+                    .applied_type(&shown)
+                    .unwrap_or_else(go_facade_invariant))
+            }
+            GoFacadeUseView::Function(function) => {
+                let params = function
+                    .public_parameters()
+                    .unwrap_or_else(go_facade_invariant);
+                let roots = self.callback_roots(&function, params.len());
+                let args = params
+                    .iter()
+                    .zip(roots)
+                    .map(|(p, root)| self.parameter_type(p, root).map(|t| t.to_string()))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(GoType::new(format!(
+                    "func({}) {}",
+                    args.join(", "),
+                    self.value_type(function.result())?
+                )))
+            }
+            _ => Ok(native()),
+        }
+    }
+}
+
+/// A host carrier over selected Kio indices can differ from the same carrier
+/// applied to the ordinary native arguments. Keep the specialized slot name.
+fn carrier_uses_native_arguments(
+    carrier: &super::facade::GoHostTypeCarrier,
+    arguments: &[GoFacadeUseRef<'_, '_>],
+    boundary: &GoType,
+) -> bool {
+    let native = arguments
+        .iter()
+        .map(|arg| arg.boundary_type().unwrap_or_else(go_facade_invariant))
+        .collect::<Vec<_>>();
+    carrier
+        .applied_type(&native)
+        .unwrap_or_else(go_facade_invariant)
+        == *boundary
+}
+
+fn source_arm_type(
+    arm: &super::facade::GoSumArmUse<'_, '_>,
+    source: (
+        &crate::backends::boundary_facade::BoundaryAliasUses,
+        &crate::backends::value_plan::ValuePlan,
+    ),
+    names: Option<&BTreeMap<String, String>>,
+    applications: &dyn GoRowApplications,
+) -> Result<Option<(String, bool)>, EmitError> {
+    let Some(origin) = arm.payload().source() else {
+        return Ok(None);
+    };
+    if !matches!(origin.arena(), super::facade::GoFacadeArenaId::Root) {
+        return Ok(None);
+    }
+    let Some(use_) = source.0.uses.get(&source.1.source(origin.use_id())) else {
+        return Ok(None);
+    };
+    let closed = use_.arguments.is_empty();
+    let Some(arguments) = applications.render(use_, arm.payload(), arm.payload_type())? else {
+        return Ok(None);
+    };
+    let arguments = super::facade::append_type_parameters("", &arguments);
+    let claim = super::history::source_alias_claim(
+        &use_.name.module_segments().join("/"),
+        use_.name.name(),
+    );
+    let spelling = names.map_or(claim.preferred.as_str(), |names| &names[&claim.id]);
+    Ok(Some((format!("{spelling}{arguments}"), closed)))
+}
+
+fn go_sum_case_suffix(
+    key: &crate::backends::boundary_facade::SemanticKey,
+    source_name: Option<&str>,
+) -> String {
+    use crate::backends::boundary_facade::SemanticKey;
+    match key {
+        SemanticKey::Bare { name } | SemanticKey::Qualified { name, .. } => {
+            go_public_component(name)
+        }
+        SemanticKey::Positional { index } => source_name
+            .map(go_public_component)
+            .unwrap_or_else(|| format!("Case{}", index + 1)),
+    }
+}
+
+#[derive(Default)]
+struct GoOrdinaryNames {
+    requests: BTreeMap<String, crate::backends::public_names::PublicNameClaim>,
+    allocated: Option<BTreeMap<String, String>>,
+    views: BTreeMap<String, GoViewRequest>,
+    stages: BTreeMap<String, GoStageClaim>,
+    stage_contracts: BTreeMap<(String, String), GoStageClaim>,
+    shared_alias_paths: BTreeSet<String>,
+    native_signature_types: BTreeMap<String, (String, String)>,
+    signature_types: BTreeMap<String, (String, String)>,
+    public_nominals: Option<BTreeSet<crate::backends::boundary_facade::QualifiedTypeName>>,
+    named_nominal_carriers: BTreeSet<QualifiedTypeName>,
+    payloads: GoPayloadViews,
+}
+
+impl GoOrdinaryNames {
+    fn name(&mut self, exact: &str, preferred: &str) -> String {
+        if let Some(allocated) = &self.allocated {
+            return allocated[exact].clone();
+        }
+        self.requests.entry(exact.to_owned()).or_insert_with(|| {
+            crate::backends::public_names::PublicNameClaim {
+                id: exact.to_owned(),
+                scope: "go-package".to_owned(),
+                preferred: preferred.to_owned(),
+                is_module: false,
+                is_source: false,
+                forbidden_keys: Default::default(),
+            }
+        });
+        exact.to_owned()
+    }
+
+    fn view(&mut self, exact: &str, owner: GoViewOwner, preferred: String, id: String) {
+        if self.allocated.is_some() {
+            return;
+        }
+        let scope = owner.scope();
+        self.views.entry(exact.to_owned()).or_insert(GoViewRequest {
+            owner,
+            id: id.clone(),
+        });
+        self.requests
+            .entry(id.clone())
+            .or_insert(crate::backends::public_names::PublicNameClaim {
+                id,
+                scope,
+                preferred,
+                is_module: false,
+                is_source: false,
+                forbidden_keys: Default::default(),
+            });
+    }
+
+    fn allocate(
+        &mut self,
+        history: &[crate::backends::public_names::PublicNameDelta],
+        reserved: std::collections::BTreeSet<String>,
+    ) -> Result<(), EmitError> {
+        self.allocated = Some(
+            crate::backends::public_names::allocate_public_names(
+                &self.requests.values().cloned().collect::<Vec<_>>(),
+                history,
+                &BTreeMap::from([("go-package".to_owned(), reserved)]),
+                |name| name.trim_end_matches('_').to_owned(),
+                str::to_owned,
+                |name, ordinal| Some(format!("{name}{}", "_".repeat(ordinal + 1))),
+            )
+            .map_err(EmitError::unsupported)?,
+        );
+        Ok(())
+    }
+}
+
+fn render_callable_aliases(
+    package: &Package<Routed>,
+    facades: &GoFacadeCatalog<'_>,
+    source_aliases: &BTreeMap<
+        crate::backends::boundary_facade::QualifiedTypeName,
+        crate::backends::boundary_facade::PreparedBoundaryAlias,
+    >,
+    ordinary: &mut GoOrdinaryNames,
+    out: &mut String,
+    package_names: &mut Vec<String>,
+) -> Result<(), EmitError> {
+    let mut visited = BTreeMap::new();
+    for site in facades.sites() {
+        let root_parameters = ffi_site_parameters(facades, site);
+        let visible = |name: &crate::backends::boundary_facade::QualifiedTypeName| {
+            source_aliases.get(name).is_some_and(|alias| {
+                matches!(
+                    alias.plan.use_at(alias.plan.root()),
+                    crate::backends::boundary_facade::FacadeUse::Product { .. }
+                        | crate::backends::boundary_facade::FacadeUse::Sum { .. }
+                )
+            })
+        };
+        let prepared = site.prepared();
+        let presentation = if site.removed_at_version().is_some() {
+            crate::backends::boundary_facade::project_retained_callable_aliases(
+                prepared.plan(),
+                prepared.presentation(),
+                visible,
+            )
+        } else {
+            crate::backends::boundary_facade::project_live_callable_aliases(
+                package, prepared, visible,
+            )
+        };
+        let applications = GoSourceAliasApplications {
+            package,
+            facades,
+            declarations: source_aliases,
+            retained: site
+                .removed_at_version()
+                .map(|_| (&presentation, site.id(), prepared.nominals())),
+        };
+        render_site_aliases(
+            site,
+            GoWrittenAliases {
+                uses: &presentation,
+                values: site.prepared().plan().value_plan(),
+                applications: &applications,
+            },
+            &root_parameters,
+            ordinary,
+            out,
+            package_names,
+            &mut visited,
+        )?;
+    }
+    Ok(())
+}
+
+struct GoWrittenAliases<'a> {
+    uses: &'a crate::backends::boundary_facade::BoundaryAliasUses,
+    values: &'a crate::backends::value_plan::ValuePlan,
+    applications: &'a dyn GoRowApplications,
+}
+
+fn render_site_aliases(
+    site: &super::facade::GoFacadeSite<'_>,
+    written: GoWrittenAliases<'_>,
+    root: &GoFfiAliasRootParameters,
+    ordinary: &mut GoOrdinaryNames,
+    out: &mut String,
+    package_names: &mut Vec<String>,
+    visited: &mut BTreeMap<String, String>,
+) -> Result<(), EmitError> {
+    let source = (written.uses, written.values);
+    let prefix = ffi_site_prefix(site.id());
+    let context = ffi_context_stem(site.id());
+    let mut aliases = GoFfiAliasWriter {
+        applications: written.applications,
+        out,
+        package_names,
+        visited,
+        ordinary,
+        removed_at_version: site.removed_at_version(),
+        site: site.id(),
+        existential_projector: site.is_existential_projector(),
+        retained_presentation: site.retained_presentation(),
+    };
+    let (parameters, result) = site
+        .alias_entry(root.selected, false)
+        .unwrap_or_else(go_facade_invariant);
+    let payload_stage_owner = |parameter: bool| {
+        let leaf = match site.id().owner() {
+            BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, .. } if parameter => newtype,
+            BoundaryFacadeSiteOwner::NewtypeProjector { newtype, .. }
+                if !parameter && !site.is_existential_projector() =>
+            {
+                newtype
+            }
+            _ => return None,
+        };
+        let nominal = crate::backends::boundary_facade::QualifiedTypeName::new(
+            site.id().module_segments().to_vec(),
+            leaf,
+        )
+        .expect("checked Go stage payload owner");
+        Some(GoStageOwner {
+            nominal,
+            stem: go_public_component(leaf),
+        })
+    };
+    let roots = presentation_parameter_roots(source.0, source.1, &parameters);
+    for (argument, (parameter, source_root)) in parameters.iter().zip(roots).enumerate() {
+        let mut path = GoFfiAliasPath::new(
+            format!("{prefix}_arg{argument}"),
+            format!("{context}Arg{argument}"),
+            source,
+        );
+        path.parameter_root = source_root;
+        let label = source_root.and_then(|root| source.0.parameter_label(root));
+        if argument == 0 {
+            path.stage_owner = payload_stage_owner(true);
+        }
+        let tail = label.map(go_public_component).unwrap_or_else(|| {
+            if parameters.len() == 1 {
+                String::new()
+            } else {
+                format!("Argument{}", argument + 1)
+            }
+        });
+        aliases.parameter(
+            &path.with_helper(format!("{context}{tail}")),
+            parameter,
+            root,
+        )?;
+    }
+    let mut result_path =
+        GoFfiAliasPath::new(format!("{prefix}_ret"), format!("{context}Result"), source)
+            .with_helper(format!("{context}Result"));
+    result_path.stage_owner = payload_stage_owner(false);
+    aliases.value(&result_path, &result, root)?;
+    if aliases.ordinary.allocated.is_some()
+        && root.selected
+        && matches!(
+            site.id().owner(),
+            BoundaryFacadeSiteOwner::ExportedFunction { .. }
+        )
+    {
+        let (parameters, result) = site
+            .alias_entry(true, true)
+            .unwrap_or_else(go_facade_invariant);
+        let roots = presentation_parameter_roots(source.0, source.1, &parameters);
+        for (index, (parameter, root)) in parameters.iter().zip(roots).enumerate() {
+            let mut path =
+                GoFfiAliasPath::new(format!("{prefix}_arg{index}"), String::new(), source);
+            path.parameter_root = root;
+            aliases.native_signature(&path, parameter)?;
+        }
+        aliases.native_signature(&result_path, &GoPublicParameter::Value(result))?;
+    }
+    Ok(())
+}
+
+fn presentation_parameter_roots(
+    display: &crate::backends::boundary_facade::BoundaryAliasUses,
+    values: &crate::backends::value_plan::ValuePlan,
+    parameters: &[GoPublicParameter<'_, '_>],
+) -> Vec<Option<crate::backends::value_plan::ValueUseId>> {
+    use crate::backends::value_plan::ValueUse;
+    let roots = display
+        .parameters
+        .iter()
+        .filter(|group| !matches!(group.as_slice(), [value] if matches!(values.use_at(*value), ValueUse::Unit)))
+        .flatten()
+        .copied()
+        .map(Some);
+    roots
+        .chain(std::iter::repeat(None))
+        .take(parameters.len())
+        .collect()
+}
+
+#[cfg(feature = "cli")]
+pub(super) fn checked_site_alias_claims(
+    id: &BoundaryFacadeSiteId,
+    checked: &crate::backends::boundary_facade::CheckedEpochCallablePresentation,
+    aliases: &crate::backends::boundary_facade::BoundaryAliasUses,
+    payloads: &mut GoPayloadViews,
+    rows: &super::history::CheckedGoRowContext<'_>,
+    public_nominal: impl Fn(&QualifiedTypeName) -> bool,
+) -> Result<BTreeMap<String, crate::backends::public_names::PublicNameClaim>, String> {
+    let selected = !matches!(id.owner(), BoundaryFacadeSiteOwner::HostFunction { .. });
+    let (site, reachable_carriers, bindings) =
+        super::facade::GoFacadeSite::prepare_checked_epoch(id, checked, selected)
+            .map_err(|error| error.to_string())?;
+    let parameters = GoFfiAliasRootParameters {
+        binders: Vec::new(),
+        selected,
+    };
+    let mut ordinary = GoOrdinaryNames {
+        public_nominals: Some(
+            checked
+                .nominals
+                .declarations()
+                .filter(|(name, _)| public_nominal(name))
+                .map(|(name, _)| name.clone())
+                .collect(),
+        ),
+        payloads: std::mem::take(payloads),
+        ..Default::default()
+    };
+    let live = !matches!(
+        checked.presentation.represented(),
+        Some(crate::backends::boundary_facade::RepresentedBoundarySite::Retained { .. })
+    );
+    for carrier in reachable_carriers
+        .iter()
+        .filter(|carrier| public_nominal(carrier.name()))
+    {
+        let exact = carrier.name();
+        if live {
+            ordinary.named_nominal_carriers.insert(exact.clone());
+        }
+        let claim =
+            super::history::nominal_carrier_claim(&exact.module_segments().join("/"), exact.name());
+        ordinary.requests.insert(claim.id.clone(), claim);
+    }
+    render_site_aliases(
+        &site,
+        GoWrittenAliases {
+            uses: aliases,
+            values: checked.plan.value_plan(),
+            applications: &(&bindings, rows),
+        },
+        &parameters,
+        &mut ordinary,
+        &mut String::new(),
+        &mut Vec::new(),
+        &mut BTreeMap::new(),
+    )
+    .map_err(|error| error.to_string())?;
+    for owner in ordinary
+        .views
+        .values()
+        .map(|request| &request.owner)
+        .collect::<BTreeSet<_>>()
+    {
+        ordinary
+            .requests
+            .extend(crate::backends::return_names::module_owner_claims(
+                &owner.module,
+                super::history::RECEIVER_POLICY,
+            ));
+        for claim in super::history::receiver_type_claims(&owner.module, owner.nominal.as_deref()) {
+            ordinary.requests.insert(claim.id.clone(), claim);
+        }
+    }
+    *payloads = ordinary.payloads;
+    Ok(ordinary
+        .requests
+        .into_values()
+        .map(|claim| (claim.id.clone(), claim))
+        .collect())
+}
+
+fn render_ffi_go(
+    package: &Package<Routed>,
+    facades: &GoFacadeCatalog<'_>,
+    names: &GoNames,
+    source_aliases: &BTreeMap<
+        crate::backends::boundary_facade::QualifiedTypeName,
+        crate::backends::boundary_facade::PreparedBoundaryAlias,
+    >,
+    history: &[crate::backends::public_names::PublicNameDelta],
+) -> Result<FfiAliases, EmitError> {
     let mut out = String::new();
     out.push_str("// Generated by kio — do not edit by hand.\n\n");
     out.push_str(&format!("package {}\n", names.ns));
     let mut package_names = Vec::new();
-    let mut visited = BTreeMap::new();
-    let root_parameters = GoFfiAliasRootParameters {
-        declaration: facades.host_binding_declaration(),
-        arguments: facades.host_binding_arguments(),
-        selected: false,
+    let root_parameters = GoFfiAliasRootParameters::host(facades);
+    let mut ordinary = GoOrdinaryNames {
+        public_nominals: Some(
+            facades
+                .public_newtypes()
+                .map(|ty| ty.name().clone())
+                .collect(),
+        ),
+        ..Default::default()
     };
-    for site in facades.sites() {
-        let root_parameters = ffi_site_parameters(facades, site);
-        let prefix = ffi_site_prefix(site.id());
-        let removed_at_version = site.removed_at_version();
-        match site.id().owner() {
-            BoundaryFacadeSiteOwner::HostFunction { .. }
-            | BoundaryFacadeSiteOwner::ExportedFunction { .. } => {
-                let entry = site
-                    .callable_entry_with_indices(root_parameters.selected)
-                    .unwrap_or_else(go_facade_invariant);
-                let mut argument = 0usize;
-                for stage in entry.stages() {
-                    let Some(value) = stage.value_stage() else {
-                        continue;
-                    };
-                    for parameter in value
-                        .public_parameters()
-                        .unwrap_or_else(go_facade_invariant)
-                    {
-                        emit_ffi_parameter_alias(
-                            &format!("{prefix}_arg{argument}"),
-                            &parameter,
-                            &root_parameters,
-                            &mut out,
-                            &mut package_names,
-                            &mut visited,
-                            removed_at_version,
-                        )?;
-                        argument += 1;
-                    }
-                }
-                emit_ffi_alias_tree(
-                    &format!("{prefix}_ret"),
-                    entry.returned(),
-                    &root_parameters,
-                    &mut out,
-                    &mut package_names,
-                    &mut visited,
-                    removed_at_version,
-                )?;
+    ordinary.named_nominal_carriers.extend(
+        facades
+            .named_nominal_carriers()
+            .map(|carrier| carrier.name().clone()),
+    );
+    let mut provisional = Vec::new();
+    render_callable_aliases(
+        package,
+        facades,
+        source_aliases,
+        &mut ordinary,
+        &mut String::new(),
+        &mut provisional,
+    )?;
+    use super::facade::{GoCarrierNameRole, GoFacadeNameOwner};
+    for carrier in facades.named_nominal_carriers() {
+        let claim = super::history::nominal_carrier_claim(
+            &carrier.name().module_segments().join("/"),
+            carrier.name().name(),
+        );
+        ordinary.requests.insert(claim.id.clone(), claim);
+    }
+    let reserved = facades
+        .claims()
+        .iter()
+        .filter(|(scope, _, owner)| {
+            matches!(scope, GoFacadeScope::Package)
+                && !matches!(owner, GoFacadeNameOwner::Carrier {
+                    name, role: GoCarrierNameRole::PublicType,
+                } if ordinary.named_nominal_carriers.contains(name))
+        })
+        .map(|(_, name, _)| name.as_str().to_owned())
+        .chain(provisional.into_iter().filter(|name| {
+            !ordinary.requests.contains_key(name) && !ordinary.shared_alias_paths.contains(name)
+        }))
+        .chain(PUBLIC_RUNTIME_NAMES.map(|(name, _)| name.to_owned()))
+        .chain([
+            names.host_ty.clone(),
+            names.handle.clone(),
+            names.factory.clone(),
+        ])
+        .collect();
+    let visible = |name: &crate::backends::boundary_facade::QualifiedTypeName| {
+        source_aliases.get(name).is_some_and(|alias| {
+            matches!(
+                alias.plan.use_at(alias.plan.root()),
+                crate::backends::boundary_facade::FacadeUse::Product { .. }
+                    | crate::backends::boundary_facade::FacadeUse::Sum { .. }
+            )
+        })
+    };
+    for (name, alias) in source_aliases {
+        if matches!(
+            alias.plan.use_at(alias.plan.root()),
+            crate::backends::boundary_facade::FacadeUse::Product { .. }
+                | crate::backends::boundary_facade::FacadeUse::Sum { .. }
+        ) {
+            let claim =
+                super::history::source_alias_claim(&name.module_segments().join("/"), name.name());
+            let display = if alias.removed_at_version.is_none() {
+                crate::backends::boundary_facade::project_live_declared_aliases(
+                    package, name, alias, visible,
+                )
+            } else {
+                Default::default()
+            };
+            for (_, (case, constructor)) in
+                source_alias_case_claims(&claim, &alias.plan, &alias.values, &display)
+            {
+                ordinary.requests.insert(case.id.clone(), case);
+                ordinary
+                    .requests
+                    .insert(constructor.id.clone(), constructor);
             }
-            BoundaryFacadeSiteOwner::NewtypeConstructor { .. }
-            | BoundaryFacadeSiteOwner::NewtypeProjector { .. } => {
-                let live = site.live().unwrap_or_else(|| {
-                    unreachable!(
-                        "PreparedBoundaryCallableSites gives every public newtype member a live \
-                         execution capability"
-                    )
-                });
-                let member = (if root_parameters.selected {
-                    live.selected_newtype_member_entry()
-                } else {
-                    live.newtype_member_entry()
-                })
-                .unwrap_or_else(go_facade_invariant);
-                for (argument, parameter) in member
-                    .public_parameters()
-                    .unwrap_or_else(go_facade_invariant)
-                    .iter()
-                    .enumerate()
-                {
-                    emit_ffi_parameter_alias(
-                        &format!("{prefix}_arg{argument}"),
-                        parameter,
-                        &root_parameters,
-                        &mut out,
-                        &mut package_names,
-                        &mut visited,
-                        removed_at_version,
-                    )?;
-                }
-                emit_ffi_alias_tree(
-                    &format!("{prefix}_ret"),
-                    member.result().semantic(),
-                    &root_parameters,
-                    &mut out,
-                    &mut package_names,
-                    &mut visited,
-                    removed_at_version,
-                )?;
-            }
+            ordinary.requests.insert(claim.id.clone(), claim);
         }
     }
+    for carrier in facades.parametric_host_carriers() {
+        for claim in super::history::host_carrier_claims(
+            &carrier.name().module_segments().join("/"),
+            carrier.name().name(),
+        ) {
+            ordinary.requests.insert(claim.id.clone(), claim);
+        }
+    }
+    for preparation in facades
+        .host_preparations()
+        .unwrap_or_else(go_facade_invariant)
+    {
+        let module = preparation.name.module_segments().join("/");
+        let leaf = preparation.name.name();
+        let claim = super::history::host_view_claim(&module, leaf);
+        ordinary.view(
+            &preparation.spelling,
+            GoViewOwner {
+                module: module.clone(),
+                nominal: None,
+            },
+            claim.preferred,
+            claim.id,
+        );
+    }
+    let view_owners = ordinary
+        .views
+        .values()
+        .map(|request| request.owner.clone())
+        .collect::<BTreeSet<_>>();
+    ordinary
+        .requests
+        .extend(crate::backends::return_names::ReturnNames::current_claims(
+            facades.prepared_sites(),
+            std::iter::empty(),
+            view_owners.iter().map(|owner| owner.module.as_str()),
+            super::history::RECEIVER_POLICY,
+        ));
+    let export_tree = collect_facade_export_namespaces(facades, &view_owners)?;
+    export_tree.claim_receiver_types(&mut Vec::new(), &mut ordinary.requests);
+    ordinary.allocate(history, reserved)?;
+    render_callable_aliases(
+        package,
+        facades,
+        source_aliases,
+        &mut ordinary,
+        &mut out,
+        &mut package_names,
+    )?;
     let mut views = GoValueViewRenderer {
+        ordinary: &ordinary,
         source: String::new(),
         package_names: Vec::new(),
         visited: BTreeMap::new(),
-        handle_type: names.handle_ptr(&root_parameters.arguments),
-        host_type: format!("{}{}", names.host_ty, root_parameters.arguments),
+        emitted_views: BTreeSet::new(),
+        emitted_stages: BTreeSet::new(),
+        required_converters: Vec::new(),
+        converters: BTreeMap::new(),
+        host_type: format!("{}{}", names.host_ty, root_parameters.arguments()),
         host_parameters: root_parameters.clone(),
         root_parameters,
     };
@@ -1753,7 +3106,7 @@ fn render_ffi_go(facades: &GoFacadeCatalog<'_>, names: &GoNames) -> Result<FfiAl
     {
         let outer = views.root_parameters.clone();
         for (name, constraint) in &preparation.indices {
-            views.root_parameters = views.root_parameters.with_index(name, constraint);
+            views.root_parameters.push_index(name, constraint);
         }
         views.render(
             &preparation.spelling,
@@ -1794,28 +3147,72 @@ fn render_ffi_go(facades: &GoFacadeCatalog<'_>, names: &GoNames) -> Result<FfiAl
             }
         }
     }
+    views.finish_conversions();
     out.push_str(&views.source);
     package_names.extend(views.package_names);
+    let allocated = ordinary
+        .allocated
+        .expect("ordinary alias claims allocated before emission");
+    let allocated_package_names = ordinary
+        .requests
+        .values()
+        .filter(|claim| claim.scope == "go-package")
+        .filter_map(|claim| allocated.get(&claim.id).cloned())
+        .collect();
     Ok(FfiAliases {
         source: out,
         package_names,
+        allocated_package_names,
+        export_tree,
+        native_signature_types: ordinary.native_signature_types,
+        signature_types: ordinary.signature_types,
+        ordinary_names: allocated,
     })
 }
 
-/// Native Value preparation/recovery follows the same live, contextual
-/// facade topology as ordinary calls. Opaque applications expose views for
-/// their static arguments, never an operation that traverses their storage.
-struct GoValueViewRenderer {
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct GoViewOwner {
+    module: String,
+    nominal: Option<String>,
+}
+
+impl GoViewOwner {
+    fn scope(&self) -> String {
+        match &self.nominal {
+            Some(ty) => crate::backends::return_names::member_scope(&self.module, ty),
+            None => crate::backends::return_names::module_scope(&self.module),
+        }
+    }
+
+    fn receiver(&self, roots: &str, allocated: &BTreeMap<String, String>) -> String {
+        let claim = super::history::receiver_type_claim(&self.module, self.nominal.as_deref());
+        format!("{}{roots}", allocated[&claim.id])
+    }
+}
+
+#[derive(Default)]
+pub(super) struct GoPayloadViews(BTreeMap<GoViewOwner, (GoType, GoType)>);
+
+struct GoViewRequest {
+    owner: GoViewOwner,
+    id: String,
+}
+
+struct GoValueViewRenderer<'a> {
+    ordinary: &'a GoOrdinaryNames,
     source: String,
     package_names: Vec<String>,
     visited: BTreeMap<String, String>,
-    handle_type: String,
+    emitted_views: BTreeSet<String>,
+    emitted_stages: BTreeSet<String>,
+    required_converters: Vec<String>,
+    converters: BTreeMap<String, facade_skin::GoViewConverter>,
     host_type: String,
     host_parameters: GoFfiAliasRootParameters,
     root_parameters: GoFfiAliasRootParameters,
 }
 
-impl GoValueViewRenderer {
+impl GoValueViewRenderer<'_> {
     fn render(
         &mut self,
         spelling: &str,
@@ -1823,35 +3220,74 @@ impl GoValueViewRenderer {
         view: facade_skin::GoValueView<'_, '_, '_>,
         children: &[facade_skin::GoValueViewChild<'_, '_>],
     ) -> String {
+        let captures = view.index_parameters().unwrap_or_else(go_skin_invariant);
         let mut parameters = self.host_parameters.clone();
-        for (name, kind) in view.index_parameters().unwrap_or_else(go_skin_invariant) {
-            parameters = parameters.with_index(&name, &kind);
+        for (name, constraint) in &captures {
+            parameters.push_index(name, constraint);
         }
         if let Some(previous) = self.visited.insert(spelling.to_owned(), ty.clone()) {
             assert_eq!(previous, ty, "one stable Go Value view has one exact type");
-            return parameters.arguments;
+            return parameters.arguments();
         }
-        let (source, has_preparation) = facade_skin::render_value_view(
+        let selector = self.ordinary.views.get(spelling).and_then(|request| {
+            if !self.emitted_views.insert(request.id.clone()) {
+                return None;
+            }
+            let allocated = self
+                .ordinary
+                .allocated
+                .as_ref()
+                .expect("Go FFI names allocated");
+            let name = &allocated[&request.id];
+            let receiver = request
+                .owner
+                .receiver(&self.host_parameters.arguments(), allocated);
+            let method_parameters = if captures.is_empty() {
+                String::new()
+            } else {
+                let entries = captures
+                    .iter()
+                    .map(|(name, constraint)| format!("{name} {constraint}"))
+                    .collect::<Vec<_>>();
+                format!("[{}]", entries.join(", "))
+            };
+            Some((name.as_str(), receiver, method_parameters))
+        });
+        let (source, converters) = facade_skin::render_value_view(
             view,
             children,
             spelling,
-            &self.handle_type,
-            &parameters.declaration,
-            &parameters.arguments,
+            selector.as_ref().map(|(name, receiver, declaration)| {
+                (*name, receiver.as_str(), declaration.as_str())
+            }),
+            &parameters.declaration(),
+            &parameters.arguments(),
         )
         .unwrap_or_else(go_skin_invariant);
         self.source.push_str(&source);
-        self.package_names
-            .push(format!("kioValue{spelling}IntoBody"));
-        self.package_names
-            .push(format!("kioValue{spelling}FromBody"));
-        self.package_names
-            .extend([format!("Value{spelling}"), format!("Native{spelling}")]);
-        if has_preparation {
-            self.package_names
-                .extend([format!("Prepare{spelling}"), format!("Unprepare{spelling}")]);
+        for converter in converters {
+            if selector.is_some() {
+                self.required_converters.push(converter.name.clone());
+            }
+            self.converters.insert(converter.name.clone(), converter);
         }
-        parameters.arguments
+        parameters.arguments()
+    }
+
+    fn finish_conversions(&mut self) {
+        let mut visited = BTreeSet::new();
+        while let Some(name) = self.required_converters.pop() {
+            if !visited.insert(name.clone()) {
+                continue;
+            }
+            let converter = self
+                .converters
+                .remove(&name)
+                .unwrap_or_else(|| unreachable!("missing private Go converter {name}"));
+            self.required_converters.extend(converter.dependencies);
+            self.package_names.push(name);
+            self.source.push_str(&converter.source);
+        }
     }
 
     fn visit_entry_arguments(
@@ -1961,7 +3397,7 @@ impl GoValueViewRenderer {
                         .index_parameters()
                         .unwrap_or_else(go_facade_invariant)
                     {
-                        captures = captures.with_index(&name, &kind);
+                        captures.push_index(&name, &kind);
                     }
                     self.root_parameters = captures.with_index(parameter.as_str(), &constraint);
                     let selected_child =
@@ -1970,20 +3406,36 @@ impl GoValueViewRenderer {
                         .as_ref()
                         .map(|child| child.type_arguments.as_str());
                     self.root_parameters = outer;
-                    self.source.push_str(
-                        &facade_skin::render_type_stage_helpers(
-                            &contextual,
-                            &selected,
-                            spelling,
-                            &self.host_type,
-                            &captures.declaration,
-                            &captures.selecting_declaration(parameter.as_str(), &constraint),
-                            selected_arguments,
-                        )
-                        .unwrap_or_else(go_skin_invariant),
-                    );
-                    self.package_names
-                        .extend([format!("New{spelling}Stage"), format!("Select{spelling}")]);
+                    let stage = &self.ordinary.stages[spelling];
+                    if self.emitted_stages.insert(stage.maker.clone()) {
+                        if let Some(child) = &selected_child {
+                            self.required_converters
+                                .push(format!("kioValue{}FromBody", child.spelling));
+                        }
+                        let allocated = self
+                            .ordinary
+                            .allocated
+                            .as_ref()
+                            .expect("Go FFI names allocated");
+                        let maker_name = &allocated[&stage.maker];
+                        let selector_name = &allocated[&stage.selector];
+                        self.source.push_str(
+                            &facade_skin::render_type_stage_helpers(
+                                &contextual,
+                                &selected,
+                                spelling,
+                                maker_name,
+                                selector_name,
+                                &self.host_type,
+                                &captures.declaration(),
+                                &captures.selecting_declaration(parameter.as_str(), &constraint),
+                                selected_arguments,
+                            )
+                            .unwrap_or_else(go_skin_invariant),
+                        );
+                        self.package_names
+                            .extend([maker_name.clone(), selector_name.clone()]);
+                    }
                 } else {
                     children.extend(self.visit_value(&format!("{spelling}_result"), &result)?);
                 }
@@ -2037,10 +3489,10 @@ fn ffi_site_prefix(site: &BoundaryFacadeSiteId) -> String {
     let module = site.module_segments().join("/");
     match site.owner() {
         BoundaryFacadeSiteOwner::HostFunction { name } => {
-            format!("Env_{}", host_member_name(&module, name))
+            format!("Env_{}", boundary_alias_member_name(&module, name))
         }
         BoundaryFacadeSiteOwner::ExportedFunction { name } => {
-            format!("Exp_{}", host_member_name(&module, name))
+            format!("Exp_{}", boundary_alias_member_name(&module, name))
         }
         BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, member }
         | BoundaryFacadeSiteOwner::NewtypeProjector { newtype, member } => format!(
@@ -2050,264 +3502,1051 @@ fn ffi_site_prefix(site: &BoundaryFacadeSiteId) -> String {
     }
 }
 
-fn emit_ffi_parameter_alias(
-    spelling: &str,
-    parameter: &GoPublicParameter<'_, '_>,
-    root_parameters: &GoFfiAliasRootParameters,
-    out: &mut String,
-    package_names: &mut Vec<String>,
-    visited: &mut BTreeMap<String, String>,
-    removed_at_version: Option<u32>,
-) -> Result<(), EmitError> {
-    match parameter {
-        GoPublicParameter::Value(cursor) => emit_ffi_alias_tree(
-            spelling,
-            cursor,
-            root_parameters,
-            out,
-            package_names,
-            visited,
-            removed_at_version,
-        ),
-        GoPublicParameter::Product(product) => {
-            if let Some(index) = product.index_type().unwrap_or_else(go_facade_invariant) {
-                if let Some(version) = removed_at_version {
-                    out.push_str(&format!("\n// Deprecated: retained only for source compatibility with host declarations removed at signature v{version}.\n"));
-                }
-                out.push_str(&format!(
-                    "type Index{spelling}{} = {index}\n",
-                    root_parameters.declaration
-                ));
-                package_names.push(format!("Index{spelling}"));
-            }
-            out.push('\n');
-            if let Some(version) = removed_at_version {
-                out.push_str(&format!(
-                    "// Deprecated: retained only for source compatibility with host declarations removed at signature v{version}.\n"
-                ));
-            }
-            out.push_str(&format!(
-                "type {spelling}{} = {}\n",
-                root_parameters.declaration,
-                product.boundary_type()
-            ));
-            package_names.push(spelling.to_owned());
-            for (index, field) in product.fields().iter().enumerate() {
-                emit_ffi_alias_tree(
-                    &format!("{spelling}_field{index}"),
-                    field.payload(),
-                    root_parameters,
-                    out,
-                    package_names,
-                    visited,
-                    removed_at_version,
-                )?;
-            }
-            Ok(())
+pub(super) fn ffi_context_stem(site: &BoundaryFacadeSiteId) -> String {
+    match site.owner() {
+        BoundaryFacadeSiteOwner::HostFunction { name }
+        | BoundaryFacadeSiteOwner::ExportedFunction { name } => go_public_component(name),
+        BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, member }
+        | BoundaryFacadeSiteOwner::NewtypeProjector { newtype, member } => {
+            format!(
+                "{}{}",
+                go_public_component(newtype),
+                go_public_component(member)
+            )
         }
     }
 }
 
-fn emit_ffi_alias_tree(
-    spelling: &str,
+#[derive(Clone)]
+struct GoFfiAliasPath<'a> {
+    parameter_root: Option<crate::backends::value_plan::ValueUseId>,
+    named_source_payload: bool,
+    declared_owner: Option<QualifiedTypeName>,
+    exact: String,
+    public: String,
+    helper: Option<String>,
+    stage_owner: Option<GoStageOwner>,
+    shared_alias_owner: Option<crate::backends::boundary_facade::QualifiedTypeName>,
+    view_boundary: bool,
+    source: (
+        &'a crate::backends::boundary_facade::BoundaryAliasUses,
+        &'a crate::backends::value_plan::ValuePlan,
+    ),
+}
+
+impl<'a> GoFfiAliasPath<'a> {
+    fn new(
+        exact: String,
+        public: String,
+        source: (
+            &'a crate::backends::boundary_facade::BoundaryAliasUses,
+            &'a crate::backends::value_plan::ValuePlan,
+        ),
+    ) -> Self {
+        Self {
+            exact,
+            public,
+            helper: None,
+            stage_owner: None,
+            shared_alias_owner: None,
+            parameter_root: None,
+            named_source_payload: false,
+            declared_owner: None,
+            view_boundary: true,
+            source,
+        }
+    }
+
+    fn with_helper(mut self, helper: String) -> Self {
+        self.helper = Some(helper);
+        self
+    }
+
+    fn child(&self, exact: &str, public: &str) -> Self {
+        self.helper_child(exact, public, public)
+    }
+
+    fn helper_child(&self, exact: &str, public: &str, helper: &str) -> Self {
+        Self {
+            exact: format!("{}_{exact}", self.exact),
+            public: format!("{}{public}", self.public),
+            helper: self
+                .helper
+                .as_ref()
+                .map(|parent| format!("{parent}{helper}")),
+            stage_owner: self.stage_owner.as_ref().map(|owner| GoStageOwner {
+                nominal: owner.nominal.clone(),
+                stem: format!("{}{helper}", owner.stem),
+            }),
+            shared_alias_owner: None,
+            parameter_root: None,
+            named_source_payload: false,
+            declared_owner: None,
+            view_boundary: false,
+            source: self.source,
+        }
+    }
+
+    fn inherit_declared_child(
+        &mut self,
+        owner: Option<&QualifiedTypeName>,
+        child: &GoFacadeUseRef<'_, '_>,
+    ) {
+        if let Some(owner) = owner
+            && let Some(origin) = child.source()
+            && matches!(origin.arena(), super::facade::GoFacadeArenaId::Root)
+            && child
+                .closed_source_type(origin.use_id())
+                .unwrap_or_else(go_facade_invariant)
+                == child.boundary_type().unwrap_or_else(go_facade_invariant)
+        {
+            self.declared_owner = Some(owner.clone());
+            self.named_source_payload = true;
+        }
+    }
+
+    fn arm_suffix(&self, arm: &super::facade::GoSumArmUse<'_, '_>) -> String {
+        let (display, values) = self.source;
+        let source = arm
+            .payload()
+            .source()
+            .filter(|source| matches!(source.arena(), super::facade::GoFacadeArenaId::Root))
+            .and_then(|source| display.uses.get(&values.source(source.use_id())))
+            .map(|alias| alias.name.name());
+        go_sum_case_suffix(arm.semantic_key(), source)
+    }
+}
+
+#[derive(Clone)]
+struct GoStageOwner {
+    nominal: crate::backends::boundary_facade::QualifiedTypeName,
+    stem: String,
+}
+
+#[derive(Clone)]
+struct GoStageClaim {
+    maker: String,
+    selector: String,
+}
+
+fn alpha_go_type(typed: &str, binders: &BTreeMap<&str, String>) -> String {
+    let delimiter = |ch: char| !ch.is_ascii_alphanumeric() && ch != '_';
+    let mut parts = String::new();
+    for token in typed.split_inclusive(delimiter) {
+        let leaf = token.trim_end_matches(delimiter);
+        parts.push_str(binders.get(leaf).map_or(leaf, String::as_str));
+        parts.push_str(&token[leaf.len()..]);
+    }
+    parts
+}
+
+fn stage_representation(
     cursor: &GoFacadeUseRef<'_, '_>,
-    root_parameters: &GoFfiAliasRootParameters,
-    out: &mut String,
-    package_names: &mut Vec<String>,
-    visited: &mut BTreeMap<String, String>,
-    removed_at_version: Option<u32>,
-) -> Result<(), EmitError> {
-    let alias = GoIdentifier::new(spelling.to_owned()).unwrap_or_else(|error| {
-        unreachable!(
-            "the fixed Go FFI alias codec must produce a valid identifier for `{spelling}`: \
-             {error}"
+    forall: &GoForallUse<'_, '_>,
+    parameter: &GoType,
+    constraint: &str,
+    selected: &GoFacadeUseRef<'_, '_>,
+) -> String {
+    let captures = cursor
+        .index_parameters()
+        .unwrap_or_else(go_facade_invariant);
+    let binders = captures
+        .iter()
+        .map(|(binder, _)| binder.as_str())
+        .chain([parameter.as_str()])
+        .enumerate()
+        .map(|(index, binder)| (binder, format!("I{index}")))
+        .collect::<BTreeMap<_, _>>();
+    // The package-wide host tuple occupies TypeStage's third parameter;
+    // Kio function values always render an explicit result, including Unit.
+    // Retain exact used host roles in the index while ignoring the common
+    // package tuple's unrelated host parameters in the allocation identity.
+    let host_context = format!(", {}]", cursor.stage_host_type());
+    let normalized = |ty: &GoType| {
+        alpha_go_type(
+            &ty.as_str().replace(&host_context, ", HostContext]"),
+            &binders,
         )
-    });
-    if let Some(index) = cursor
-        .index_alias_type()
-        .unwrap_or_else(go_facade_invariant)
-    {
-        let spelling = format!("Index{alias}");
-        if let Some(previous) = visited.insert(spelling.clone(), index.to_string()) {
-            assert_eq!(
-                previous,
-                index.to_string(),
-                "one boundary index alias has one semantic index"
-            );
-        } else {
-            if let Some(version) = removed_at_version {
-                out.push_str(&format!("\n// Deprecated: retained only for source compatibility with host declarations removed at signature v{version}.\n"));
-            }
-            out.push_str(&format!(
-                "type {spelling}{} = {index}\n",
-                root_parameters.declaration
-            ));
-            package_names.push(spelling);
-        }
-    }
-    let mut contextual = cursor.clone();
-    let view = loop {
-        match contextual.view().unwrap_or_else(go_facade_invariant) {
-            GoFacadeUseView::Transparent { payload } => contextual = payload,
-            view => break view,
-        }
     };
-    let cursor = &contextual;
-    match view {
-        GoFacadeUseView::Sum(sum) => {
-            let context = format!("{:?}|{}", cursor.source(), sum.boundary_type());
-            if let Some(previous) = visited.insert(spelling.to_owned(), context.clone()) {
-                if previous == context {
-                    return Ok(());
-                }
-                unreachable!(
-                    "the prepared facade assigned stable Go FFI alias `{spelling}` to two \
-                     contextual uses"
-                );
+    let exact = cursor
+        .index_type()
+        .unwrap_or_else(go_facade_invariant)
+        .expect("selectable stage has its exact index");
+    let body = forall
+        .result()
+        .boundary_type()
+        .unwrap_or_else(go_facade_invariant);
+    let selected_type = selected.boundary_type().unwrap_or_else(go_facade_invariant);
+    let selected_index = selected.index_type().unwrap_or_else(go_facade_invariant);
+    let types = [
+        normalized(forall.boundary_type()),
+        normalized(&exact),
+        normalized(&body),
+        normalized(&selected_type),
+    ];
+    format!(
+        "{:?}:{constraint}:{types:?}:{:?}",
+        captures.iter().map(|(_, kind)| kind).collect::<Vec<_>>(),
+        selected_index.as_ref().map(normalized)
+    )
+}
+
+fn plain_go_product(product: &super::facade::GoProductUse<'_, '_>) -> bool {
+    product.boundary_type().as_str().starts_with("Product[")
+        && product.fields().iter().all(|field| {
+            match field.payload().view().unwrap_or_else(go_facade_invariant) {
+                GoFacadeUseView::Unit
+                | GoFacadeUseView::Erased { .. }
+                | GoFacadeUseView::Native { .. }
+                | GoFacadeUseView::ExactHost { .. } => true,
+                GoFacadeUseView::Prepared { boundary_type } => boundary_type
+                    .as_str()
+                    .strip_prefix("Prepared[KioI")
+                    .and_then(|index| index.strip_suffix(']'))
+                    .is_some_and(|index| {
+                        !index.is_empty() && index.bytes().all(|ch| ch.is_ascii_digit())
+                    }),
+                _ => false,
             }
-            let exact = sum
-                .exact_alias(
-                    &alias,
-                    &root_parameters.declaration,
-                    &root_parameters.arguments,
-                    removed_at_version,
-                )
-                .unwrap_or_else(go_facade_invariant);
-            out.push('\n');
-            out.push_str(exact.declaration());
-            package_names.extend(
-                exact
-                    .claims()
-                    .iter()
-                    .filter(|(scope, _, _)| matches!(scope, GoFacadeScope::Package))
-                    .map(|(_, name, _)| name.as_str().to_owned()),
+        })
+}
+
+fn needs_go_product_alias(
+    path: &GoFfiAliasPath<'_>,
+    product: &super::facade::GoProductUse<'_, '_>,
+) -> bool {
+    !plain_go_product(product)
+        && (path.view_boundary
+            || path.shared_alias_owner.is_some()
+            || !product.boundary_type().as_str().starts_with("Product["))
+}
+
+struct GoFfiAliasWriter<'a> {
+    applications: &'a dyn GoRowApplications,
+    retained_presentation: bool,
+    out: &'a mut String,
+    package_names: &'a mut Vec<String>,
+    visited: &'a mut BTreeMap<String, String>,
+    ordinary: &'a mut GoOrdinaryNames,
+    removed_at_version: Option<u32>,
+    site: &'a BoundaryFacadeSiteId,
+    existential_projector: bool,
+}
+
+impl GoFfiAliasWriter<'_> {
+    fn stage_owner(
+        &self,
+        path: &GoFfiAliasPath<'_>,
+        cursor: &GoFacadeUseRef<'_, '_>,
+    ) -> Option<GoStageOwner> {
+        let Some(super::facade::GoFacadeArenaId::TransparentPayload(nominal)) =
+            cursor.source().map(|source| source.arena())
+        else {
+            return path.stage_owner.clone();
+        };
+        if let Some(owner) = &path.stage_owner
+            && owner.nominal == *nominal
+        {
+            return Some(owner.clone());
+        }
+        let nominal = nominal.clone();
+        let captured = cursor
+            .index_parameters()
+            .unwrap_or_else(go_facade_invariant)
+            .len();
+        if cursor
+            .nominal_arity(&nominal)
+            .is_some_and(|arity| arity > captured)
+        {
+            return None;
+        }
+        Some(GoStageOwner {
+            stem: go_public_component(nominal.name()),
+            nominal,
+        })
+    }
+
+    fn claim_stage(
+        &mut self,
+        path: &GoFfiAliasPath<'_>,
+        cursor: &GoFacadeUseRef<'_, '_>,
+        forall: &GoForallUse<'_, '_>,
+        selection: (&GoType, &str, &GoFacadeUseRef<'_, '_>),
+        owner: Option<&GoStageOwner>,
+    ) {
+        if self.removed_at_version.is_some() || self.ordinary.allocated.is_some() {
+            return;
+        }
+        let Some(context) = &path.helper else { return };
+        let (identity, stem) = match owner {
+            Some(owner) => (
+                format!(
+                    "nominal:{}.{}:{}",
+                    owner.nominal.module_segments().join("/"),
+                    owner.nominal.name(),
+                    owner.stem
+                ),
+                &owner.stem,
+            ),
+            None => (format!("callable:{}", ffi_site_prefix(self.site)), context),
+        };
+        let (parameter, constraint, selected) = selection;
+        let key = stage_representation(cursor, forall, parameter, constraint, selected);
+        let contract = (identity, key);
+        let stage = if let Some(stage) = self.ordinary.stage_contracts.get(&contract) {
+            stage.clone()
+        } else {
+            let (identity, key) = &contract;
+            let maker = format!("go-stage-maker:{identity}:{stem}:{key}");
+            let selector = format!("go-stage-selector:{identity}:{stem}:{key}");
+            self.ordinary.name(&maker, &format!("New{stem}Stage"));
+            self.ordinary.name(&selector, &format!("Select{stem}"));
+            let stage = GoStageClaim { maker, selector };
+            self.ordinary
+                .stage_contracts
+                .insert(contract, stage.clone());
+            stage
+        };
+        self.ordinary.stages.insert(path.exact.clone(), stage);
+    }
+
+    fn claim_compound_view(&mut self, path: &GoFfiAliasPath<'_>, native: &GoType, index: &GoType) {
+        if self.ordinary.allocated.is_some()
+            || self.removed_at_version.is_some()
+            || path.helper.is_none()
+            || !path.view_boundary
+        {
+            return;
+        }
+        let (newtype, direction) = match self.site.owner() {
+            BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, .. }
+                if path.exact.ends_with("_arg0") =>
+            {
+                (newtype, "Constructor")
+            }
+            BoundaryFacadeSiteOwner::NewtypeProjector { newtype, .. }
+                if path.exact.ends_with("_ret") && !self.existential_projector =>
+            {
+                (newtype, "Projector")
+            }
+            _ => return self.claim_view(path, None),
+        };
+        let module = self.site.module_segments().join("/");
+        let owner = GoViewOwner {
+            module: module.clone(),
+            nominal: Some(newtype.clone()),
+        };
+        let expected = self
+            .ordinary
+            .payloads
+            .0
+            .entry(owner.clone())
+            .or_insert_with(|| (native.clone(), index.clone()));
+        let (id, preferred) = if &expected.0 == native && &expected.1 == index {
+            (
+                format!("go-nominal-payload:{module}.{newtype}"),
+                "PayloadView".to_owned(),
+            )
+        } else {
+            (
+                format!("go-nominal-payload:{module}.{newtype}:{direction}"),
+                format!("{direction}PayloadView"),
+            )
+        };
+        self.ordinary.view(&path.exact, owner, preferred, id);
+    }
+
+    fn claim_view(
+        &mut self,
+        path: &GoFfiAliasPath<'_>,
+        nominal: Option<&crate::backends::boundary_facade::QualifiedTypeName>,
+    ) {
+        let Some(stem) = &path.helper else { return };
+        if self.removed_at_version.is_some() || self.ordinary.allocated.is_some() {
+            return;
+        }
+        let nominal = nominal.filter(|name| {
+            self.ordinary
+                .public_nominals
+                .as_ref()
+                .is_none_or(|public| public.contains(*name))
+        });
+        let (owner, preferred, id) = if let Some(nominal) = nominal {
+            let module = nominal.module_segments().join("/");
+            let leaf = nominal.name().to_owned();
+            let id = format!("go-nominal-view:{module}.{leaf}");
+            (
+                GoViewOwner {
+                    module,
+                    nominal: Some(leaf),
+                },
+                "View".to_owned(),
+                id,
+            )
+        } else if path.view_boundary {
+            let owner = GoViewOwner {
+                module: self.site.module_segments().join("/"),
+                nominal: None,
+            };
+            (
+                owner,
+                format!("{stem}View"),
+                format!("go-context-view:{}:{stem}", path.exact),
+            )
+        } else {
+            return;
+        };
+        self.ordinary.view(&path.exact, owner, preferred, id);
+    }
+
+    fn native_alias(
+        &mut self,
+        path: &GoFfiAliasPath<'_>,
+        parameters: &GoFfiAliasRootParameters,
+        native: &GoType,
+    ) -> (GoIdentifier, GoFfiAliasRootParameters, String) {
+        let parameters = parameters.restrict_to(native, path.shared_alias_owner.is_none());
+        let identity = if let Some(owner) = &path.shared_alias_owner {
+            let mut binders = BTreeMap::new();
+            let kinds = parameters
+                .binders
+                .iter()
+                .enumerate()
+                .map(|(position, binder)| {
+                    binders.insert(binder.name(), format!("I{position}"));
+                    binder.constraint()
+                })
+                .collect::<Vec<_>>();
+            let shape = alpha_go_type(native.as_str(), &binders);
+            format!(
+                "go-shared-alias:{}.{}:{}:{kinds:?}:{shape}",
+                owner.module_segments().join("/"),
+                owner.name(),
+                path.public
+            )
+        } else {
+            path.exact.clone()
+        };
+        let spelling = self.ordinary.name(&identity, &path.public);
+        if self.ordinary.allocated.is_some() {
+            self.ordinary.signature_types.insert(
+                path.exact.clone(),
+                (
+                    format!("{spelling}{}", parameters.arguments()),
+                    native.to_string(),
+                ),
             );
-            for arm in sum.arms() {
-                emit_ffi_alias_tree(
-                    &format!("{alias}_{}_value", arm.index()),
-                    arm.payload(),
-                    root_parameters,
-                    out,
-                    package_names,
-                    visited,
-                    removed_at_version,
-                )?;
-            }
         }
-        GoFacadeUseView::ExactHost { .. } => {
-            // A declaration such as `type Slot[T any] = T` is rejected by
-            // Go. The exact public spelling is already either the live
-            // package-root type parameter or the retained deprecated nominal,
-            // so emitting an erased replacement would weaken that identity.
+        // Allocation identities are only used as provisional names during
+        // collection. They cannot introduce characters outside Go identifiers.
+        let spelling = if self.ordinary.allocated.is_none() && path.shared_alias_owner.is_some() {
+            self.ordinary.shared_alias_paths.insert(path.exact.clone());
+            path.exact.clone()
+        } else {
+            spelling
+        };
+        let alias = GoIdentifier::new(spelling)
+            .unwrap_or_else(|error| unreachable!("allocated Go alias name is invalid: {error}"));
+        (alias, parameters, identity)
+    }
+
+    fn native_signature(
+        &mut self,
+        path: &GoFfiAliasPath<'_>,
+        parameter: &GoPublicParameter<'_, '_>,
+    ) -> Result<(), EmitError> {
+        let display = self.row_spelling(path);
+        let shown = if let Some((name, _)) = display.written_row(path.parameter_root, parameter)? {
+            Some(name)
+        } else if let GoPublicParameter::Value(value) = parameter
+            && let GoFacadeUseView::HostCarrier {
+                carrier,
+                arguments,
+                boundary_type,
+            } = value.view().unwrap_or_else(go_facade_invariant)
+            && carrier_uses_native_arguments(&carrier, &arguments, &boundary_type)
+        {
+            Some(display.children_type(value)?.to_string())
+        } else {
+            None
+        };
+        if let Some(shown) = shown {
+            let native = parameter
+                .boundary_type()
+                .unwrap_or_else(go_facade_invariant);
+            self.ordinary
+                .native_signature_types
+                .insert(path.exact.clone(), (shown, native.to_string()));
         }
-        view => {
-            let boundary_type = cursor.boundary_type().unwrap_or_else(go_facade_invariant);
-            let context = format!("{:?}|{boundary_type}", cursor.source());
-            if let Some(previous) = visited.insert(spelling.to_owned(), context.clone()) {
-                if previous == context {
-                    return Ok(());
-                }
-                unreachable!(
-                    "the prepared facade assigned stable Go FFI alias `{spelling}` to two \
-                     contextual uses"
-                );
+        Ok(())
+    }
+
+    fn covered_children(
+        &self,
+        owner: Option<&QualifiedTypeName>,
+    ) -> Result<BTreeMap<usize, QualifiedTypeName>, EmitError> {
+        match owner {
+            Some(name) => self.applications.closed_row_children(name),
+            None => Ok(BTreeMap::new()),
+        }
+    }
+
+    fn product_children(
+        &mut self,
+        spelling: &GoFfiAliasPath<'_>,
+        product: &super::facade::GoProductUse<'_, '_>,
+        owner: Option<&QualifiedTypeName>,
+        parameters: &GoFfiAliasRootParameters,
+    ) -> Result<(), EmitError> {
+        let covered = self.covered_children(owner)?;
+        for (index, field) in product.fields().iter().enumerate() {
+            let field_name = field.name().as_str();
+            let mut path = spelling.child(&format!("field{index}"), field_name);
+            if let Some(nominal) = field.payload().transparent_payload_stage_field(index) {
+                path.stage_owner = Some(GoStageOwner {
+                    nominal: nominal.clone(),
+                    stem: format!("{}{field_name}", go_public_component(nominal.name())),
+                });
             }
-            out.push('\n');
-            if let Some(version) = removed_at_version {
-                out.push_str(&format!(
-                    "// Deprecated: retained only for source compatibility with host declarations removed at signature v{version}.\n"
-                ));
-            }
-            let declaration = &root_parameters.declaration;
-            out.push_str(&format!("type {alias}{declaration} = {boundary_type}\n"));
-            package_names.push(alias.as_str().to_owned());
-            match view {
-                GoFacadeUseView::HostCarrier { arguments, .. } => {
-                    for (index, argument) in arguments.iter().enumerate() {
-                        emit_ffi_alias_tree(
-                            &format!("{alias}_typearg{index}"),
-                            argument,
-                            root_parameters,
-                            out,
-                            package_names,
-                            visited,
-                            removed_at_version,
-                        )?;
-                    }
+            path.inherit_declared_child(covered.get(&index), field.payload());
+            self.value(&path, field.payload(), parameters)?;
+        }
+        Ok(())
+    }
+
+    fn row_spelling<'b>(&'b self, path: &'b GoFfiAliasPath<'_>) -> GoRowSpelling<'b> {
+        GoRowSpelling {
+            source: path.source,
+            names: self.ordinary.allocated.as_ref(),
+            applications: self.applications,
+        }
+    }
+
+    fn parameter(
+        &mut self,
+        spelling: &GoFfiAliasPath<'_>,
+        parameter: &GoPublicParameter<'_, '_>,
+        root_parameters: &GoFfiAliasRootParameters,
+    ) -> Result<(), EmitError> {
+        match parameter {
+            GoPublicParameter::Value(cursor) => self.value(spelling, cursor, root_parameters),
+            GoPublicParameter::Product(product) => {
+                let index = product.index_type().unwrap_or_else(go_facade_invariant);
+                if let Some(index) = &index {
+                    self.claim_compound_view(spelling, product.boundary_type(), index);
                 }
-                GoFacadeUseView::Forall(forall) => {
-                    emit_ffi_alias_tree(
-                        &format!("{alias}_result"),
-                        forall.result(),
-                        root_parameters,
-                        out,
-                        package_names,
-                        visited,
-                        removed_at_version,
-                    )?;
-                    if let Some((parameter, constraint, selected)) = forall.selection() {
-                        emit_ffi_alias_tree(
-                            &format!("{alias}_selected"),
-                            selected,
-                            &root_parameters.with_index(parameter.as_str(), &constraint),
-                            out,
-                            package_names,
-                            visited,
-                            removed_at_version,
-                        )?;
+                if spelling.view_boundary
+                    && let Some(index) = index
+                {
+                    if let Some(version) = self.removed_at_version {
+                        self.out.push_str(&format!("\n// Deprecated: retained only for source compatibility with host declarations removed at signature v{version}.\n"));
                     }
+                    self.out.push_str(&format!(
+                        "type Index{}{} = {index}\n",
+                        spelling.exact,
+                        root_parameters.declaration()
+                    ));
+                    self.package_names.push(format!("Index{}", spelling.exact));
                 }
-                GoFacadeUseView::Function(function) => {
-                    for (index, parameter) in function
-                        .public_parameters()
-                        .unwrap_or_else(go_facade_invariant)
-                        .iter()
-                        .enumerate()
+                let mut named_owner = None;
+                if let Some((name, owner)) = self
+                    .row_spelling(spelling)
+                    .written_row(spelling.parameter_root, parameter)?
+                {
+                    named_owner = Some(owner);
+                    self.ordinary.signature_types.insert(
+                        spelling.exact.clone(),
+                        (name, product.boundary_type().to_string()),
+                    );
+                } else if self.removed_at_version.is_some()
+                    || needs_go_product_alias(spelling, product)
+                {
+                    let (alias, alias_parameters, context) =
+                        self.native_alias(spelling, root_parameters, product.boundary_type());
+                    if let Some(previous) = self
+                        .visited
+                        .insert(alias.as_str().to_owned(), context.clone())
                     {
-                        emit_ffi_parameter_alias(
-                            &format!("{alias}_cbarg{index}"),
-                            parameter,
-                            root_parameters,
-                            out,
-                            package_names,
-                            visited,
-                            removed_at_version,
-                        )?;
-                    }
-                    emit_ffi_alias_tree(
-                        &format!("{alias}_cbret"),
-                        function.result(),
-                        root_parameters,
-                        out,
-                        package_names,
-                        visited,
-                        removed_at_version,
-                    )?;
-                }
-                GoFacadeUseView::Product(product) => {
-                    for (index, field) in product.fields().iter().enumerate() {
-                        emit_ffi_alias_tree(
-                            &format!("{alias}_field{index}"),
-                            field.payload(),
-                            root_parameters,
-                            out,
-                            package_names,
-                            visited,
-                            removed_at_version,
-                        )?;
+                        assert_eq!(
+                            previous, context,
+                            "one planned Go alias has one native type"
+                        );
+                    } else {
+                        self.out.push('\n');
+                        if let Some(version) = self.removed_at_version {
+                            self.out.push_str(&format!(
+                                "// Deprecated: retained only for source compatibility with host declarations removed at signature v{version}.\n"
+                            ));
+                        }
+                        let displayed = self.row_spelling(spelling).product_type(product)?;
+                        let displayed = root_parameters.display_type(
+                            &alias_parameters,
+                            product.boundary_type(),
+                            &displayed,
+                        );
+                        self.out.push_str(&format!(
+                            "type {alias}{} = {displayed}\n",
+                            alias_parameters.declaration(),
+                        ));
+                        self.package_names.push(alias.as_str().to_owned());
                     }
                 }
-                _ => {}
+                self.product_children(spelling, product, named_owner.as_ref(), root_parameters)?;
+                Ok(())
             }
         }
     }
-    Ok(())
+
+    fn value(
+        &mut self,
+        spelling: &GoFfiAliasPath<'_>,
+        cursor: &GoFacadeUseRef<'_, '_>,
+        root_parameters: &GoFfiAliasRootParameters,
+    ) -> Result<(), EmitError> {
+        let mut contextual = cursor.clone();
+        let view = loop {
+            match contextual.view().unwrap_or_else(go_facade_invariant) {
+                GoFacadeUseView::Transparent { payload } => contextual = payload,
+                view => break view,
+            }
+        };
+        if matches!(
+            view,
+            GoFacadeUseView::Unit
+                | GoFacadeUseView::Bottom
+                | GoFacadeUseView::Prepared { .. }
+                | GoFacadeUseView::Erased { .. }
+                | GoFacadeUseView::Native { .. }
+                | GoFacadeUseView::ExactHost { .. }
+        ) {
+            return Ok(());
+        }
+        if spelling.view_boundary
+            && let Some(index) = cursor
+                .index_alias_type()
+                .unwrap_or_else(go_facade_invariant)
+        {
+            let spelling = format!("Index{}", spelling.exact);
+            if let Some(previous) = self.visited.insert(spelling.clone(), index.to_string()) {
+                assert_eq!(
+                    previous,
+                    index.to_string(),
+                    "one boundary index alias has one semantic index"
+                );
+            } else {
+                if let Some(version) = self.removed_at_version {
+                    self.out.push_str(&format!("\n// Deprecated: retained only for source compatibility with host declarations removed at signature v{version}.\n"));
+                }
+                self.out.push_str(&format!(
+                    "type {spelling}{} = {index}\n",
+                    root_parameters.declaration()
+                ));
+                self.package_names.push(spelling);
+            }
+        }
+        if spelling.view_boundary
+            && spelling.helper.is_some()
+            && self.ordinary.allocated.is_none()
+            && self.removed_at_version.is_none()
+            && let Some(index) = cursor.index_type().unwrap_or_else(go_facade_invariant)
+        {
+            let nominal_member = match self.site.owner() {
+                BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, .. }
+                    if spelling.exact.ends_with("_ret") =>
+                {
+                    Some(newtype)
+                }
+                BoundaryFacadeSiteOwner::NewtypeProjector { newtype, .. }
+                    if spelling.exact.ends_with("_arg0") =>
+                {
+                    Some(newtype)
+                }
+                _ => None,
+            };
+            if let Some(newtype) = nominal_member {
+                let exact = crate::backends::boundary_facade::QualifiedTypeName::new(
+                    self.site.module_segments().to_vec(),
+                    newtype,
+                )
+                .expect("checked Go nominal member owner");
+                self.claim_view(spelling, Some(&exact));
+            } else {
+                match &view {
+                    GoFacadeUseView::Product(_)
+                    | GoFacadeUseView::Sum(_)
+                    | GoFacadeUseView::Function(_)
+                    | GoFacadeUseView::Forall(_) => {
+                        self.claim_compound_view(
+                            spelling,
+                            &cursor.boundary_type().unwrap_or_else(go_facade_invariant),
+                            &index,
+                        );
+                    }
+                    GoFacadeUseView::HostCarrier { arguments, .. }
+                        if arguments.iter().any(|argument| {
+                            !matches!(
+                                argument.view().unwrap_or_else(go_facade_invariant),
+                                GoFacadeUseView::Prepared { .. } | GoFacadeUseView::Erased { .. }
+                            )
+                        }) =>
+                    {
+                        self.claim_compound_view(
+                            spelling,
+                            &cursor.boundary_type().unwrap_or_else(go_facade_invariant),
+                            &index,
+                        )
+                    }
+                    GoFacadeUseView::Carrier { carrier, .. } if carrier.is_nullary() => {
+                        self.claim_view(spelling, Some(carrier.name()));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut named_path;
+        let spelling = if matches!(&view, GoFacadeUseView::Product(_) | GoFacadeUseView::Sum(_))
+            && let Some((name, declaration)) = self.row_spelling(spelling).written_row(
+                spelling.parameter_root,
+                &GoPublicParameter::Value(cursor.clone()),
+            )? {
+            let native = cursor.boundary_type().unwrap_or_else(go_facade_invariant);
+            self.ordinary
+                .signature_types
+                .insert(spelling.exact.clone(), (name, native.to_string()));
+            named_path = spelling.clone();
+            named_path.declared_owner = Some(declaration);
+            named_path.named_source_payload = true;
+            &named_path
+        } else {
+            spelling
+        };
+        let cursor = &contextual;
+        // Exact host selections and source-owned opaque carriers already
+        // have native names. Retained callable aliases preserve their slots.
+        if matches!(view, GoFacadeUseView::ExactHost { .. })
+            || (self.removed_at_version.is_none()
+                && matches!(&view, GoFacadeUseView::Carrier { carrier, .. }
+                    if self.ordinary.named_nominal_carriers.contains(carrier.name())))
+        {
+            return Ok(());
+        }
+        let shared_path = (!spelling.view_boundary
+            && spelling.shared_alias_owner.is_none()
+            && matches!(&view, GoFacadeUseView::Product(product)
+                if !product.boundary_type().as_str().starts_with("Product[")))
+        .then(|| cursor.transparent_payload_owner())
+        .flatten()
+        .map(|nominal| {
+            let mut path = spelling.clone();
+            path.public = format!("{}Payload", go_public_component(nominal.name()));
+            path.shared_alias_owner = Some(nominal.clone());
+            path
+        });
+        let spelling = shared_path.as_ref().unwrap_or(spelling);
+        match view {
+            GoFacadeUseView::Sum(sum) => {
+                let alias = if spelling.named_source_payload {
+                    None
+                } else {
+                    let (alias, parameters, _) =
+                        self.native_alias(spelling, root_parameters, sum.boundary_type());
+                    let context = format!("{:?}|{}", cursor.source(), sum.boundary_type());
+                    if let Some(previous) = self
+                        .visited
+                        .insert(alias.as_str().to_owned(), context.clone())
+                    {
+                        if previous == context {
+                            return Ok(());
+                        }
+                        unreachable!(
+                            "the prepared facade assigned stable Go FFI alias `{}` to two \
+                         contextual uses",
+                            spelling.public
+                        );
+                    }
+                    Some((alias, parameters))
+                };
+                let covered = self.covered_children(spelling.declared_owner.as_ref())?;
+                let mut arm_names = BTreeMap::new();
+                for (position, arm) in sum.arms().iter().enumerate() {
+                    let suffix = spelling.arm_suffix(arm);
+                    let mut child = spelling
+                        .child(&format!("{}_value", arm.index()), &format!("{suffix}Value"));
+                    let source = if self.retained_presentation {
+                        None
+                    } else {
+                        source_arm_type(
+                            arm,
+                            spelling.source,
+                            self.ordinary.allocated.as_ref(),
+                            self.applications,
+                        )?
+                    };
+                    // A generic contextual payload also gives callers its specialized
+                    // parameter list, including captured type indices.
+                    child.named_source_payload = source.as_ref().is_some_and(|(_, closed)| *closed);
+                    child.inherit_declared_child(covered.get(&position), arm.payload());
+                    self.value(&child, arm.payload(), root_parameters)?;
+                    let Some((_, parameters)) = &alias else {
+                        continue;
+                    };
+                    let case = self.ordinary.name(
+                        &format!("{}_{}", spelling.exact, arm.index()),
+                        &format!("{}{suffix}", spelling.public),
+                    );
+                    let constructor = self.ordinary.name(
+                        &format!("New{}_{}", spelling.exact, arm.index()),
+                        &format!("New{}{suffix}", spelling.public),
+                    );
+                    let payload = source.map(|(name, _)| name).or_else(|| {
+                        self.ordinary
+                            .signature_types
+                            .get(&child.exact)
+                            .filter(|(_, canonical)| canonical == arm.payload_type().as_str())
+                            .map(|(name, _)| name.clone())
+                    });
+                    let payload = payload.map(|payload| {
+                        let displayed = GoType::new(payload);
+                        root_parameters
+                            .display_type(parameters, arm.payload_type(), &displayed)
+                            .to_string()
+                    });
+                    arm_names.insert(arm.index(), (case, constructor, payload));
+                }
+                let Some((alias, parameters)) = alias else {
+                    return Ok(());
+                };
+                let exact = sum
+                    .named_alias(
+                        &alias,
+                        &parameters.declaration(),
+                        &parameters.arguments(),
+                        self.removed_at_version,
+                        |arm| arm_names[&arm.index()].clone(),
+                    )
+                    .unwrap_or_else(go_facade_invariant);
+                self.out.push('\n');
+                self.out.push_str(exact.declaration());
+                self.package_names.extend(
+                    exact
+                        .claims()
+                        .iter()
+                        .filter(|(scope, _, _)| matches!(scope, GoFacadeScope::Package))
+                        .map(|(_, name, _)| name.as_str().to_owned()),
+                );
+            }
+            GoFacadeUseView::ExactHost { .. } => {
+                // A declaration such as `type Slot[T any] = T` is rejected by
+                // Go. The exact public spelling is already either the live
+                // package-root type parameter or the retained deprecated nominal,
+                // so emitting an erased replacement would weaken that identity.
+            }
+            view => {
+                let boundary_type = cursor.boundary_type().unwrap_or_else(go_facade_invariant);
+                let native = boundary_type.as_str();
+                let declared_carrier = matches!(&view, GoFacadeUseView::HostCarrier {carrier, arguments, ..}
+                    if carrier_uses_native_arguments(carrier, arguments, &boundary_type));
+                if !spelling.named_source_payload
+                    && !declared_carrier
+                    && native != "Value"
+                    && (!native.starts_with("func(") || spelling.view_boundary)
+                    && (!matches!(view, GoFacadeUseView::Forall(_))
+                        || spelling.view_boundary
+                        || spelling.exact.ends_with("_selected"))
+                    && (self.removed_at_version.is_some()
+                        || !matches!(&view, GoFacadeUseView::Product(product) if !needs_go_product_alias(spelling, product)))
+                {
+                    let (alias, alias_parameters, identity) =
+                        self.native_alias(spelling, root_parameters, &boundary_type);
+                    let context = if spelling.shared_alias_owner.is_some() {
+                        identity
+                    } else {
+                        format!("{:?}|{boundary_type}", cursor.source())
+                    };
+                    if let Some(previous) = self
+                        .visited
+                        .insert(alias.as_str().to_owned(), context.clone())
+                    {
+                        assert_eq!(
+                            previous, context,
+                            "one planned Go alias has one native type"
+                        );
+                        if spelling.shared_alias_owner.is_none() {
+                            return Ok(());
+                        }
+                    } else {
+                        self.out.push('\n');
+                        if let Some(version) = self.removed_at_version {
+                            self.out.push_str(&format!(
+                                "// Deprecated: retained only for source compatibility with host declarations removed at signature v{version}.\n"
+                            ));
+                        }
+                        let declaration = alias_parameters.declaration();
+                        let displayed = self.row_spelling(spelling).children_type(cursor)?;
+                        let displayed = root_parameters.display_type(
+                            &alias_parameters,
+                            &boundary_type,
+                            &displayed,
+                        );
+                        self.out
+                            .push_str(&format!("type {alias}{declaration} = {displayed}\n"));
+                        self.package_names.push(alias.as_str().to_owned());
+                    }
+                }
+                match view {
+                    GoFacadeUseView::HostCarrier {
+                        carrier, arguments, ..
+                    } => {
+                        let mut displayed_arguments = Vec::new();
+                        let callbacks = arguments
+                            .iter()
+                            .map(is_value_view_callback)
+                            .collect::<Vec<_>>();
+                        let unique_callback =
+                            callbacks.iter().filter(|&&callback| callback).count() == 1;
+                        for (index, argument) in arguments.iter().enumerate() {
+                            let helper = if callbacks[index] && unique_callback {
+                                "Callback".to_owned()
+                            } else {
+                                format!("TypeArgument{}", index + 1)
+                            };
+                            let mut argument_path = spelling.helper_child(
+                                &format!("typearg{index}"),
+                                &format!("TypeArg{index}"),
+                                &helper,
+                            );
+                            argument_path.view_boundary = true;
+                            self.value(&argument_path, argument, root_parameters)?;
+                            if declared_carrier && self.ordinary.allocated.is_some() {
+                                let native =
+                                    argument.boundary_type().unwrap_or_else(go_facade_invariant);
+                                let displayed = self
+                                    .ordinary
+                                    .signature_types
+                                    .get(&argument_path.exact)
+                                    .filter(|(_, canonical)| canonical == native.as_str())
+                                    .map(|(name, _)| GoType::new(name));
+                                displayed_arguments.push(match displayed {
+                                    Some(ty) => ty,
+                                    None => {
+                                        self.row_spelling(&argument_path).value_type(argument)?
+                                    }
+                                });
+                            }
+                        }
+                        if declared_carrier && self.ordinary.allocated.is_some() {
+                            let displayed = carrier
+                                .applied_type(&displayed_arguments)
+                                .unwrap_or_else(go_facade_invariant);
+                            self.ordinary.signature_types.insert(
+                                spelling.exact.clone(),
+                                (displayed.to_string(), boundary_type.to_string()),
+                            );
+                        }
+                    }
+                    GoFacadeUseView::Forall(forall) => {
+                        let selection = forall.selection();
+                        let mut result = spelling.child("result", "Result");
+                        if selection.is_some() {
+                            result.helper = None;
+                        }
+                        self.value(&result, forall.result(), root_parameters)?;
+                        if let Some((parameter, constraint, selected)) = selection {
+                            let owner = self.stage_owner(spelling, cursor);
+                            self.claim_stage(
+                                spelling,
+                                cursor,
+                                &forall,
+                                (parameter, &constraint, selected),
+                                owner.as_ref(),
+                            );
+                            let mut selected_path =
+                                spelling.helper_child("selected", "Selected", "Result");
+                            if let Some(mut owner) = owner {
+                                owner.stem.push_str("Result");
+                                selected_path.stage_owner = Some(owner);
+                            }
+                            self.value(
+                                &selected_path,
+                                selected,
+                                &root_parameters.with_index(parameter.as_str(), &constraint),
+                            )?;
+                        }
+                    }
+                    GoFacadeUseView::Function(function) => {
+                        let parameters = function
+                            .public_parameters()
+                            .unwrap_or_else(go_facade_invariant);
+                        let roots = self
+                            .row_spelling(spelling)
+                            .callback_roots(&function, parameters.len());
+                        for (index, (parameter, root)) in parameters.iter().zip(roots).enumerate() {
+                            let mut path = spelling.helper_child(
+                                &format!("cbarg{index}"),
+                                &format!("CallbackArg{index}"),
+                                &format!("Argument{}", index + 1),
+                            );
+                            path.parameter_root = root;
+                            if let Some(owner) = &spelling.stage_owner
+                                && spelling.exact.ends_with("_selected")
+                                && match parameter {
+                                    GoPublicParameter::Product(_) => true,
+                                    GoPublicParameter::Value(cursor) => matches!(
+                                        cursor.view().unwrap_or_else(go_facade_invariant),
+                                        GoFacadeUseView::Product(_)
+                                    ),
+                                }
+                            {
+                                let input = if parameters.len() == 1 {
+                                    "Input".to_owned()
+                                } else {
+                                    format!("Input{}", index + 1)
+                                };
+                                path.public =
+                                    format!("{}{input}", go_public_component(owner.nominal.name()));
+                                path.shared_alias_owner = Some(owner.nominal.clone());
+                            }
+                            self.parameter(&path, parameter, root_parameters)?;
+                        }
+                        self.value(
+                            &spelling.helper_child("cbret", "CallbackResult", "Result"),
+                            function.result(),
+                            root_parameters,
+                        )?;
+                    }
+                    GoFacadeUseView::Product(product) => {
+                        self.product_children(
+                            spelling,
+                            &product,
+                            spelling.declared_owner.as_ref(),
+                            root_parameters,
+                        )?;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn is_value_view_callback(cursor: &GoFacadeUseRef<'_, '_>) -> bool {
+    let mut cursor = cursor.clone();
+    loop {
+        match cursor.view().unwrap_or_else(go_facade_invariant) {
+            GoFacadeUseView::Function(_) | GoFacadeUseView::Forall(_) => return true,
+            GoFacadeUseView::Transparent { payload } => cursor = payload,
+            _ => return false,
+        }
+    }
 }
 
 fn render_host_interface(
     package: &Package<Routed>,
     facades: &GoFacadeCatalog<'_>,
     names: &GoNames,
+    host_methods: &super::history::HostMethods,
+    aliases: &FfiAliases,
 ) -> Result<String, EmitError> {
     let mut out = String::new();
     out.push_str("// Generated by kio — do not edit by hand.\n\n");
@@ -2338,8 +4577,10 @@ fn render_host_interface(
             continue;
         };
         let module = live.site().id().module_segments().join("/");
-        let method = host_member_name(&module, name);
+        let method = host_methods.get(&module, name);
         let entry = live.callable_entry().unwrap_or_else(go_facade_invariant);
+        let prefix = ffi_site_prefix(live.site().id());
+        let labels = go_parameter_labels(live.site().prepared());
         let mut params = Vec::new();
         for stage in entry.stages() {
             let Some(value) = stage.value_stage() else {
@@ -2350,10 +4591,17 @@ fn render_host_interface(
                 .unwrap_or_else(go_facade_invariant)
             {
                 let index = params.len();
-                params.push(format!(
-                    "arg{index} {}",
-                    slot.boundary_type().unwrap_or_else(go_facade_invariant)
-                ));
+                let native = slot.boundary_type().unwrap_or_else(go_facade_invariant);
+                let ty = signature_type(
+                    &aliases.signature_types,
+                    &format!("{prefix}_arg{index}"),
+                    &native,
+                );
+                let name = labels
+                    .get(index)
+                    .cloned()
+                    .unwrap_or_else(|| format!("arg{index}"));
+                params.push(format!("{name} {ty}"));
             }
         }
         let returned = entry
@@ -2366,7 +4614,14 @@ fn render_host_interface(
         ) {
             String::new()
         } else {
-            format!(" {returned}")
+            format!(
+                " {}",
+                signature_type(
+                    &aliases.signature_types,
+                    &format!("{prefix}_ret"),
+                    &returned
+                )
+            )
         };
         out.push_str(&render_doc(
             crate::backends::boundary_docs::callable(package, live.site().prepared()),
@@ -2379,6 +4634,82 @@ fn render_host_interface(
     }
     out.push_str("}\n");
     Ok(out)
+}
+
+fn signature_type<'a>(
+    aliases: &'a BTreeMap<String, (String, String)>,
+    slot: &str,
+    native: &'a GoType,
+) -> &'a str {
+    // The alias catalogue can expose a prepared view of a native signature.
+    // Only an alias of the emitted canonical type is interchangeable here.
+    aliases
+        .get(slot)
+        .filter(|(_, canonical)| canonical == native.as_str())
+        .map_or(native.as_str(), |(alias, _)| alias.as_str())
+}
+
+fn go_parameter_labels(
+    site: crate::backends::boundary_facade::PreparedBoundaryCallableSite<'_>,
+) -> Vec<String> {
+    site.presentation()
+        .native_parameter_names(true, "arg", |name| {
+            usable_go_parameter_label(name).then(|| name.to_owned())
+        })
+}
+
+fn usable_go_parameter_label(name: &str) -> bool {
+    GoIdentifier::new(name.to_owned()).is_ok()
+        && !matches!(
+            name,
+            "pkg"
+                | "ns"
+                | "big"
+                | "any"
+                | "append"
+                | "bool"
+                | "byte"
+                | "cap"
+                | "clear"
+                | "close"
+                | "comparable"
+                | "complex"
+                | "complex64"
+                | "complex128"
+                | "copy"
+                | "delete"
+                | "error"
+                | "false"
+                | "float32"
+                | "float64"
+                | "imag"
+                | "int"
+                | "int8"
+                | "int16"
+                | "int32"
+                | "int64"
+                | "iota"
+                | "len"
+                | "make"
+                | "max"
+                | "min"
+                | "new"
+                | "nil"
+                | "panic"
+                | "print"
+                | "println"
+                | "real"
+                | "recover"
+                | "rune"
+                | "string"
+                | "true"
+                | "uint"
+                | "uint8"
+                | "uint16"
+                | "uint32"
+                | "uint64"
+                | "uintptr"
+        )
 }
 
 fn go_facade_invariant<T>(error: super::facade::GoFacadeError) -> T {
@@ -2414,6 +4745,22 @@ struct FacadeExportTree {
     exports: Vec<FacadeExportEntry>,
 }
 
+impl FacadeExportTree {
+    fn claim_receiver_types(
+        &self,
+        path: &mut Vec<ExportSelector>,
+        claims: &mut BTreeMap<String, crate::backends::public_names::PublicNameClaim>,
+    ) {
+        for (selector, child) in &self.children {
+            path.push(selector.clone());
+            let claim = export_receiver_claim(path);
+            claims.insert(claim.id.clone(), claim);
+            child.claim_receiver_types(path, claims);
+            path.pop();
+        }
+    }
+}
+
 struct FacadeExportEntry {
     leaf: String,
     site: BoundaryFacadeSiteId,
@@ -2421,6 +4768,7 @@ struct FacadeExportEntry {
 
 fn collect_facade_export_namespaces(
     facades: &GoFacadeCatalog<'_>,
+    view_owners: &BTreeSet<GoViewOwner>,
 ) -> Result<FacadeExportTree, EmitError> {
     let mut root = FacadeExportTree::default();
 
@@ -2462,6 +4810,15 @@ fn collect_facade_export_namespaces(
         }
     }
 
+    for owner in view_owners {
+        let node = facade_export_ns_node(&mut root, &owner.module);
+        if let Some(nominal) = &owner.nominal {
+            node.children
+                .entry(ExportSelector::Type(nominal.clone()))
+                .or_default();
+        }
+    }
+
     fn normalize(node: &mut FacadeExportTree) -> Result<(), EmitError> {
         node.exports
             .sort_by(|left, right| left.site.cmp(&right.site));
@@ -2497,12 +4854,27 @@ fn facade_export_ns_node<'a>(
     node
 }
 
+const PUBLIC_RUNTIME_NAMES: [(&str, &str); 10] = [
+    ("Value", "canonical erased boundary value"),
+    ("View", "typed native value view"),
+    ("UnitView", "Kio unit value view"),
+    ("KioIndexUnit", "exact Kio unit index"),
+    ("Prepared", "statically indexed canonical boundary value"),
+    ("TypeStage", "statically indexed delayed type selection"),
+    ("AtomIndex", "abstract native atom index"),
+    ("PrepareAtom", "statically indexed native atom construction"),
+    ("Atom", "abstract native atom construction"),
+    ("NativeAtom", "abstract native atom recovery"),
+];
+
 fn validate_package_names(
     package: &Package<Routed>,
     facades: &GoFacadeCatalog<'_>,
     exports: &FacadeExportTree,
     aliases: &FfiAliases,
     names: &GoNames,
+    return_names: &crate::backends::return_names::ReturnNames,
+    host_methods: &super::history::HostMethods,
 ) -> Result<(), EmitError> {
     let mut claims = BTreeMap::<(String, String), String>::new();
     let mut claim = |scope: String, name: String, owner: String| -> Result<(), EmitError> {
@@ -2529,22 +4901,42 @@ fn validate_package_names(
         (names.handle.as_str(), "package handle"),
         (names.host_ty.as_str(), "host interface"),
         (names.factory.as_str(), "package factory"),
-        ("Value", "canonical erased boundary value"),
-        ("Prepared", "statically indexed canonical boundary value"),
-        ("TypeStage", "statically indexed delayed type selection"),
-        ("AtomIndex", "abstract native atom index"),
-        ("PrepareAtom", "statically indexed native atom construction"),
-        ("Atom", "abstract native atom construction"),
-        ("NativeAtom", "abstract native atom recovery"),
         ("kioAtom", "abstract native atom storage"),
         ("kioNative", "native atom recovery"),
+        ("kioDeferred", "deferred abstract value transport"),
+        ("kioDeferredBody", "deferred body value construction"),
+        ("kioDeferredNative", "deferred native value construction"),
+        (
+            "kioAttachDeferredBody",
+            "deferred body conversion attachment",
+        ),
+        (
+            "kioAttachDeferredNative",
+            "deferred native conversion attachment",
+        ),
+        ("kioDeferredBodyValue", "deferred body conversion"),
+        ("kioDeferredNativeValue", "deferred native conversion"),
+        ("kioDeferredArrow", "deferred function transport"),
+        ("kioArrowArguments", "deferred function native arguments"),
+        ("kioMarkArrow", "deferred function construction"),
+        ("kioMarkArrow0", "deferred nullary function construction"),
+        ("kioMarkArrow1", "deferred unary function construction"),
+        ("kioArrowNative", "deferred function native view"),
+        ("kioArrowReflect", "deferred function reflected view"),
+        ("kioNativeReflect", "deferred native materialization"),
+        ("kioDeferredProduct", "deferred product transport"),
+        ("kioProductBody", "deferred product body view"),
+        ("kioProductNative", "deferred product native view"),
         ("kioSealedValue", "unexposed nominal envelope"),
         ("kioNominalPayload", "resolved nominal projection"),
         ("kioProductSlots", "runtime product expansion"),
         ("kioProductSlot", "runtime product projection"),
         ("kioSumPayload", "runtime sum projection"),
         ("kioSumInject", "runtime sum injection"),
-    ] {
+    ]
+    .into_iter()
+    .chain(PUBLIC_RUNTIME_NAMES)
+    {
         claim("package".to_owned(), name.to_owned(), owner.to_owned())?;
     }
     for alias in &aliases.package_names {
@@ -2577,12 +4969,15 @@ fn validate_package_names(
     fn walk_exports(
         node: &FacadeExportTree,
         path: &mut Vec<ExportSelector>,
+        return_names: &crate::backends::return_names::ReturnNames,
         claim: &mut impl FnMut(String, String, String) -> Result<(), EmitError>,
     ) -> Result<(), EmitError> {
         let receiver = if path.is_empty() {
             "handle".to_owned()
         } else {
-            export_ns_type_name(path)
+            return_names
+                .claim(&export_receiver_claim(path).id)
+                .to_owned()
         };
         if !path.is_empty() {
             claim(
@@ -2598,30 +4993,25 @@ fn validate_package_names(
         }
         for entry in &node.exports {
             claim(
-                "package".to_owned(),
-                format!("Call{}", ffi_site_prefix(&entry.site)),
-                format!("selected export site {:?}", entry.site),
-            )?;
-            claim(
                 format!("selector:{receiver}"),
-                export_method_name(&entry.leaf),
+                allocated_export_method(entry, return_names).to_owned(),
                 format!("export site {:?}", entry.site),
             )?;
         }
         for (selector, child) in &node.children {
-            let field = export_selector_name(selector, path.is_empty());
+            let field = allocated_export_selector(path, selector, return_names);
             claim(
                 format!("selector:{receiver}"),
                 field,
                 format!("export child {selector:?}"),
             )?;
             path.push(selector.clone());
-            walk_exports(child, path, claim)?;
+            walk_exports(child, path, return_names, claim)?;
             path.pop();
         }
         Ok(())
     }
-    walk_exports(exports, &mut Vec::new(), &mut claim)?;
+    walk_exports(exports, &mut Vec::new(), return_names, &mut claim)?;
     claim(
         "selector:handle".to_owned(),
         "host".to_owned(),
@@ -2644,7 +5034,7 @@ fn validate_package_names(
             let module = live.site().id().module_segments().join("/");
             claim(
                 format!("selector:{}", names.host_ty),
-                host_member_name(&module, name),
+                host_methods.get(&module, name).to_owned(),
                 format!("host site {:?}", live.site().id()),
             )?;
         }
@@ -2664,32 +5054,71 @@ fn validate_package_names(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+struct GoExportNames<'a> {
+    method_type_names: &'a BTreeSet<String>,
+    selectors: &'a crate::backends::return_names::ReturnNames,
+    aliases: &'a FfiAliases,
+}
+
 fn render_facade_pkg_go(
     package: &Package<Routed>,
     roles: &HostRoleTable,
     facades: &GoFacadeCatalog<'_>,
     exports: &FacadeExportTree,
     names: &GoNames,
-) -> Result<String, EmitError> {
+    export_names: GoExportNames<'_>,
+    host_methods: &super::history::HostMethods,
+) -> Result<(String, super::facade::GoBodyRequirements), EmitError> {
     let mut out = String::new();
     out.push_str("// Generated by kio — do not edit by hand.\n\n");
     out.push_str(&format!("package {}\n\n", names.ns));
-    render_facade_export_types(package, exports, &mut Vec::new(), facades, names, &mut out)?;
-    out.push_str(&render_facade_package_struct(exports, facades, names));
-    out.push_str(&render_facade_factory(exports, facades, names));
+    render_facade_export_types(
+        package,
+        exports,
+        &mut Vec::new(),
+        facades,
+        names,
+        export_names,
+        &mut out,
+    )?;
+    out.push_str(&render_facade_package_struct(
+        exports,
+        facades,
+        names,
+        export_names.selectors,
+    ));
+    out.push_str(&render_facade_factory(
+        exports,
+        facades,
+        names,
+        export_names.selectors,
+    ));
 
-    let module_pieces: Result<Vec<String>, EmitError> =
+    let module_pieces: Result<Vec<(String, super::facade::GoBodyRequirements)>, EmitError> =
         crate::maybe_into_par_iter!(package.modules().collect::<Vec<_>>())
             .map(|(module_key, entry)| {
-                render_module_fns(module_key, entry, roles, package, facades, names)
+                render_module_fns(
+                    module_key,
+                    entry,
+                    roles,
+                    package,
+                    facades,
+                    names,
+                    host_methods,
+                )
             })
             .collect();
     let mut module_pieces = module_pieces?;
-    module_pieces.sort();
-    for piece in module_pieces {
+    module_pieces.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut requirements = super::facade::GoBodyRequirements::default();
+    for (piece, module_requirements) in module_pieces {
         out.push_str(&piece);
+        requirements
+            .merge(module_requirements)
+            .unwrap_or_else(go_facade_invariant);
     }
-    Ok(out)
+    Ok((out, requirements))
 }
 
 fn render_facade_export_types(
@@ -2698,11 +5127,12 @@ fn render_facade_export_types(
     path: &mut Vec<ExportSelector>,
     facades: &GoFacadeCatalog<'_>,
     names: &GoNames,
+    export_names: GoExportNames<'_>,
     out: &mut String,
 ) -> Result<(), EmitError> {
     for (selector, child) in &node.children {
         path.push(selector.clone());
-        render_facade_export_types(package, child, path, facades, names, out)?;
+        render_facade_export_types(package, child, path, facades, names, export_names, out)?;
         path.pop();
     }
 
@@ -2714,12 +5144,15 @@ fn render_facade_export_types(
                 &names.handle_ptr(&facades.host_binding_arguments()),
                 entry,
                 facades,
+                export_names,
             )?);
         }
         return Ok(());
     }
 
-    let ty = export_ns_type_name(path);
+    let ty = export_names
+        .selectors
+        .claim(&export_receiver_claim(path).id);
     let type_parameters = facades.host_binding_declaration();
     let type_arguments = facades.host_binding_arguments();
     let mut fields = vec![("pkg".to_owned(), names.handle_ptr(&type_arguments))];
@@ -2727,8 +5160,13 @@ fn render_facade_export_types(
         let mut child_path = path.clone();
         child_path.push(selector.clone());
         fields.push((
-            export_selector_name(selector, false),
-            format!("{}{type_arguments}", export_ns_type_name(&child_path)),
+            allocated_export_selector(path, selector, export_names.selectors),
+            format!(
+                "{}{type_arguments}",
+                export_names
+                    .selectors
+                    .claim(&export_receiver_claim(&child_path).id)
+            ),
         ));
     }
     out.push_str(&render_go_struct(
@@ -2743,6 +5181,7 @@ fn render_facade_export_types(
             &format!("{ty}{type_arguments}"),
             entry,
             facades,
+            export_names,
         )?);
     }
     Ok(())
@@ -2752,6 +5191,7 @@ fn render_facade_package_struct(
     root: &FacadeExportTree,
     facades: &GoFacadeCatalog<'_>,
     names: &GoNames,
+    return_names: &crate::backends::return_names::ReturnNames,
 ) -> String {
     let type_parameters = facades.host_binding_declaration();
     let type_arguments = facades.host_binding_arguments();
@@ -2761,10 +5201,10 @@ fn render_facade_package_struct(
     )];
     for selector in root.children.keys() {
         fields.push((
-            export_selector_name(selector, true),
+            allocated_export_selector(&[], selector, return_names),
             format!(
                 "{}{type_arguments}",
-                export_ns_type_name(std::slice::from_ref(selector))
+                return_names.claim(&export_receiver_claim(std::slice::from_ref(selector)).id)
             ),
         ));
     }
@@ -2777,6 +5217,7 @@ fn render_facade_factory(
     root: &FacadeExportTree,
     facades: &GoFacadeCatalog<'_>,
     names: &GoNames,
+    return_names: &crate::backends::return_names::ReturnNames,
 ) -> String {
     let type_parameters = facades.host_binding_declaration();
     let type_arguments = facades.host_binding_arguments();
@@ -2791,7 +5232,7 @@ fn render_facade_factory(
         type_arguments,
     );
     let mut path = Vec::new();
-    wire_facade_namespace_pointers(root, &mut path, &mut out);
+    wire_facade_namespace_pointers(root, &mut path, return_names, &mut out);
     out.push_str("\treturn pkg\n}\n\n");
     out
 }
@@ -2799,6 +5240,7 @@ fn render_facade_factory(
 fn wire_facade_namespace_pointers(
     node: &FacadeExportTree,
     path: &mut Vec<ExportSelector>,
+    return_names: &crate::backends::return_names::ReturnNames,
     out: &mut String,
 ) {
     for (selector, child) in &node.children {
@@ -2806,11 +5248,13 @@ fn wire_facade_namespace_pointers(
         let selectors = path
             .iter()
             .enumerate()
-            .map(|(index, selector)| export_selector_name(selector, index == 0))
+            .map(|(index, selector)| {
+                allocated_export_selector(&path[..index], selector, return_names)
+            })
             .collect::<Vec<_>>()
             .join(".");
         out.push_str(&format!("\tpkg.{selectors}.pkg = pkg\n"));
-        wire_facade_namespace_pointers(child, path, out);
+        wire_facade_namespace_pointers(child, path, return_names, out);
         path.pop();
     }
 }
@@ -2882,6 +5326,7 @@ fn render_facade_export_method(
     receiver_type: &str,
     export: &FacadeExportEntry,
     facades: &GoFacadeCatalog<'_>,
+    export_names: GoExportNames<'_>,
 ) -> Result<String, EmitError> {
     let site = facades.site(&export.site).unwrap_or_else(|| {
         unreachable!("the Go export tree contains only sites from its GoFacadeCatalog")
@@ -2890,18 +5335,66 @@ fn render_facade_export_method(
         unreachable!("the Go export tree contains only live prepared facade sites")
     });
     let semantic_entry = site.callable_entry().unwrap_or_else(go_facade_invariant);
-    let indices = semantic_entry
+    let native_function = matches!(
+        export.site.owner(),
+        BoundaryFacadeSiteOwner::ExportedFunction { .. }
+    );
+    let mut uses_native_indices = false;
+    let mut heads = Vec::new();
+    let mut written = Vec::new();
+    for (index, stage) in semantic_entry
         .stages()
         .iter()
         .filter_map(|stage| stage.type_stage())
         .enumerate()
-        .map(|(index, stage)| format!("KioI{index} {}", stage.index_constraint()))
-        .collect::<Vec<_>>();
-    let selected = !indices.is_empty();
+    {
+        let (name, constraint) =
+            if native_function && site.native_type_parameter(index, &stage.binder().kind) {
+                uses_native_indices = true;
+                (format!("KioT{index}"), "any".to_owned())
+            } else {
+                (format!("KioI{index}"), stage.index_constraint())
+            };
+        if native_function
+            && let Some(label) = site
+                .prepared()
+                .presentation()
+                .type_parameter_label(stage.id())
+        {
+            written.push((index, super::history::host_type_component(label)));
+        }
+        heads.push((name, constraint));
+    }
+    let selected = !heads.is_empty();
+    let renamed = if written.is_empty() {
+        BTreeMap::new()
+    } else {
+        let names = crate::backends::public_names::lexical_parameter_names(
+            &written,
+            BTreeSet::new(),
+            |name| {
+                export_names.method_type_names.contains(name)
+                    || heads.iter().any(|(canonical, _)| canonical == name)
+            },
+            |_| Vec::new(),
+        );
+        written
+            .iter()
+            .zip(names)
+            .map(|(&(index, _), name)| (heads[index].0.as_str(), name))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let project_type = |ty: &str| {
+        if renamed.is_empty() {
+            ty.to_owned()
+        } else {
+            alpha_go_type(ty, &renamed)
+        }
+    };
     let entry = match export.site.owner() {
         BoundaryFacadeSiteOwner::ExportedFunction { .. } => GoLiveExportEntry::Function(
             if selected {
-                live.selected_callable_entry()
+                live.native_callable_entry()
             } else {
                 live.callable_entry()
             }
@@ -2920,23 +5413,38 @@ fn render_facade_export_method(
             unreachable!("Go export-tree collection excludes prepared host-function sites");
         }
     };
-    let method = export_method_name(&export.leaf);
+    let method = allocated_export_method(export, export_names.selectors);
     let package = if receiver == "pkg" { "pkg" } else { "ns.pkg" };
+    let prefix = ffi_site_prefix(site.id());
+    let labels = match &entry {
+        GoLiveExportEntry::Function(_) => go_parameter_labels(site.prepared()),
+        GoLiveExportEntry::Newtype(_) => Vec::new(),
+    };
+    let contextual_aliases = if uses_native_indices {
+        &export_names.aliases.native_signature_types
+    } else {
+        &export_names.aliases.signature_types
+    };
 
     let mut parameters = Vec::new();
     let mut arguments = Vec::new();
     for cursor in entry.public_parameters() {
-        let name = format!("arg{}", arguments.len());
-        parameters.push(format!(
-            "{name} {}",
-            cursor.boundary_type().unwrap_or_else(go_facade_invariant)
-        ));
+        let index = arguments.len();
+        let name = labels
+            .get(index)
+            .cloned()
+            .unwrap_or_else(|| format!("arg{index}"));
+        let native = cursor.boundary_type().unwrap_or_else(go_facade_invariant);
+        let ty = signature_type(contextual_aliases, &format!("{prefix}_arg{index}"), &native);
+        parameters.push(format!("{name} {}", project_type(ty)));
         arguments.push(name);
     }
     let returned_type = entry
         .result()
         .boundary_type()
         .unwrap_or_else(go_facade_invariant);
+    let rendered_result =
+        signature_type(contextual_aliases, &format!("{prefix}_ret"), &returned_type);
     let mut body = GoBlock::default();
     let mut fresh = FacadeFreshNames::new(format!("{package}.host"));
 
@@ -3004,29 +5512,44 @@ fn render_facade_export_method(
     .unwrap_or_else(go_skin_invariant);
     body.line(format!("return {returned}"));
 
+    // Canonical binders remain local to the conversion body: prepared
+    // context keys and their checked carrier instantiations keep one spelling.
+    let mut local_types = String::new();
+    if !renamed.is_empty() {
+        let body_identifiers = body
+            .source
+            .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+            .collect::<BTreeSet<_>>();
+        for (canonical, presented) in &renamed {
+            if body_identifiers.contains(canonical) {
+                local_types.push_str(&format!("type {canonical} = {presented}\n"));
+            }
+        }
+    }
+    let rendered_result = project_type(rendered_result);
     let documentation = render_doc(
         crate::backends::boundary_docs::callable(source_package, site.prepared()),
         "",
     );
     let declaration = if selected {
-        let mut type_parameters = indices;
-        let root = facades.host_binding_declaration();
-        if !root.is_empty() {
-            type_parameters.push(root[1..root.len() - 1].to_owned());
-        }
-        parameters.insert(0, format!("{receiver} {receiver_type}"));
         format!(
-            "func Call{}[{}]",
-            ffi_site_prefix(&export.site),
-            type_parameters.join(", ")
+            "func ({receiver} {receiver_type}) {method}[{}]",
+            heads
+                .iter()
+                .map(|(canonical, constraint)| {
+                    let name = renamed.get(canonical.as_str()).unwrap_or(canonical);
+                    format!("{name} {constraint}")
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
         )
     } else {
         format!("func ({receiver} {receiver_type}) {method}")
     };
     Ok(format!(
-        "{documentation}{declaration}({}) {returned_type} {{\n{}}}\n\n",
+        "{documentation}{declaration}({}) {rendered_result} {{\n{}}}\n\n",
         parameters.join(", "),
-        indent_go_source(&body.source),
+        indent_go_source(&format!("{local_types}{}", body.source)),
     ))
 }
 
@@ -3082,7 +5605,7 @@ fn invoke_newtype_member(
             let receiver = params.first().unwrap_or_else(|| {
                 unreachable!("a prepared newtype projector has one receiver source parameter")
             });
-            facades.project_nominal(nominal, receiver)
+            facades.project_nominal(nominal, receiver, fresh.host_expression())
         }
         GoLiveNewtypeMemberEntry::ExistentialProjector(projector) => {
             let payload = params.first().unwrap_or_else(|| {
@@ -3090,7 +5613,8 @@ fn invoke_newtype_member(
             });
             render_existential_projector_value(
                 projector,
-                &facades.project_nominal(nominal, payload),
+                &facades.project_nominal(nominal, payload, fresh.host_expression()),
+                fresh.host_expression(),
             )?
         }
     };
@@ -3161,10 +5685,15 @@ fn invoke_newtype_member(
 fn render_existential_projector_value(
     projector: &GoLiveExistentialProjectorEntry<'_, '_>,
     payload: &str,
+    host: &str,
 ) -> Result<String, EmitError> {
     let continuation = "__kio_member_continuation".to_owned();
-    let result =
-        render_existential_continuation_call(projector.continuation(), &continuation, payload)?;
+    let result = render_existential_continuation_call(
+        projector.continuation(),
+        &continuation,
+        payload,
+        host,
+    )?;
     let mut continuation_body = GoBlock::default();
     continuation_body.line(format!("return {result}"));
     let continuation_closure = render_go_closure(&[continuation], &continuation_body);
@@ -3197,7 +5726,10 @@ fn invoke_existential_projector_cut(
     };
     let selected_callee = fresh.fresh("existential_selected_callee");
     body.line(format!("var {selected_callee} any"));
-    body.line(format!("{selected_callee} = ({expression}).(func() any)()"));
+    body.line(format!(
+        "{selected_callee} = kioDeferredBodyValue({}, {expression}).(func() any)()",
+        fresh.host_expression()
+    ));
 
     let (layout, slots) = match outer.view().unwrap_or_else(go_facade_invariant) {
         super::facade::GoLiveFacadeUseView::Function { layout, slots, .. } => (layout, slots),
@@ -3232,7 +5764,8 @@ fn invoke_existential_projector_cut(
     let result = fresh.fresh("existential_result");
     body.line(format!("var {result} any"));
     body.line(format!(
-        "{result} = ({selected_callee}).(func(any) any)({converted})"
+        "{result} = kioDeferredBodyValue({}, {selected_callee}).(func(any) any)({converted})",
+        fresh.host_expression()
     ));
     Ok(result)
 }
@@ -3241,13 +5774,14 @@ fn render_existential_continuation_call(
     cursor: &GoLiveFacadeUseRef<'_, '_>,
     continuation: &str,
     payload: &str,
+    host: &str,
 ) -> Result<String, EmitError> {
     let mut cursor = cursor.clone();
     let mut callee = continuation.to_owned();
     loop {
         match cursor.view().unwrap_or_else(go_facade_invariant) {
             super::facade::GoLiveFacadeUseView::Forall { result, .. } => {
-                callee = format!("({callee}).(func() any)()");
+                callee = format!("kioDeferredBodyValue({host}, {callee}).(func() any)()");
                 cursor = result;
             }
             super::facade::GoLiveFacadeUseView::Function { layout, slots, .. } => {
@@ -3257,7 +5791,9 @@ fn render_existential_continuation_call(
                     && layout.source_params().is_empty()
                     && slots.is_empty()
                 {
-                    return Ok(format!("({callee}).(func() any)()"));
+                    return Ok(format!(
+                        "kioDeferredBodyValue({host}, {callee}).(func() any)()"
+                    ));
                 }
                 if layout.source_param_count() != 1
                     || layout.body_abi_arity() != 1
@@ -3281,7 +5817,9 @@ fn render_existential_continuation_call(
                         );
                     }
                 };
-                return Ok(format!("({callee}).(func(any) any)({argument})"));
+                return Ok(format!(
+                    "kioDeferredBodyValue({host}, {callee}).(func(any) any)({argument})"
+                ));
             }
             _ => {
                 unreachable!("a validated prepared existential continuation is callable");
@@ -3307,6 +5845,54 @@ impl ExportSelector {
     fn source(&self) -> &str {
         match self {
             Self::Module(source) | Self::Type(source) => source,
+        }
+    }
+}
+
+fn allocated_export_selector(
+    parent: &[ExportSelector],
+    selector: &ExportSelector,
+    names: &crate::backends::return_names::ReturnNames,
+) -> String {
+    let owner = parent
+        .iter()
+        .filter_map(|segment| match segment {
+            ExportSelector::Module(name) => Some(name.as_str()),
+            ExportSelector::Type(_) => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    match selector {
+        ExportSelector::Module(segment) => {
+            let path = if owner.is_empty() {
+                segment.clone()
+            } else {
+                format!("{owner}/{segment}")
+            };
+            names
+                .module_path(&path)
+                .pop()
+                .expect("an exported module path has a final component")
+        }
+        ExportSelector::Type(name) => names.nominal(&owner, name).to_owned(),
+    }
+}
+
+fn allocated_export_method<'a>(
+    entry: &FacadeExportEntry,
+    names: &'a crate::backends::return_names::ReturnNames,
+) -> &'a str {
+    let owner = entry.site.module_segments().join("/");
+    match entry.site.owner() {
+        BoundaryFacadeSiteOwner::ExportedFunction { name } => names.function(&owner, name),
+        BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, member } => {
+            names.member(&owner, newtype, "ctor", member)
+        }
+        BoundaryFacadeSiteOwner::NewtypeProjector { newtype, member } => {
+            names.member(&owner, newtype, "projector", member)
+        }
+        BoundaryFacadeSiteOwner::HostFunction { .. } => {
+            unreachable!("a host function does not own an export receiver method")
         }
     }
 }
@@ -3339,87 +5925,20 @@ fn module_fn_method_name(module_key: &str, leaf: &str) -> String {
     format!("mod_KioItem_{}__{leaf}", encode_item_module(module_key))
 }
 
-/// The internal Go type name for the export-namespace handle at `path`.
-///
-/// Every source component is encoded independently and prefixed by its role:
-/// `module foo/bar` becomes `exportNs_M_foo__M_bar`, while a public newtype
-/// `Bar` under `foo` becomes `exportNs_M_foo__T_Bar`. The source encoding
-/// contains no `__`, so role and component boundaries are recoverable.
-fn export_ns_type_name(path: &[ExportSelector]) -> String {
-    if path.is_empty() {
-        "exportNs".to_owned()
-    } else {
-        let components: Vec<String> = path
-            .iter()
-            .map(|selector| {
-                let role = match selector {
-                    ExportSelector::Module(_) => "M",
-                    ExportSelector::Type(_) => "T",
-                };
-                format!("{role}_{}", encode_item_module(selector.source()))
-            })
-            .collect();
-        format!("exportNs_{}", components.join("__"))
-    }
-}
-
-/// Render an export-tree edge as a Go selector.
-///
-/// Root modules keep the established natural spelling (`pkg.Api`). Below a
-/// root module, module and type edges occupy disjoint reserved classes, so a
-/// function method, a nested module, and a public-newtype handle can share a
-/// source stem without competing for one Go selector.
-fn export_selector_name(selector: &ExportSelector, root: bool) -> String {
-    match selector {
-        ExportSelector::Module(source) if root => export_component_name(source),
-        ExportSelector::Module(source) => {
-            format!("KioModule_{}", encode_item_module(source))
-        }
-        ExportSelector::Type(source) => format!("KioType_{}", encode_item_module(source)),
-    }
-}
-
-/// The exported method name for an export fn `leaf`.
-fn export_method_name(leaf: &str) -> String {
-    export_component_name(leaf)
-}
-
-/// Render one Kio identifier as an injective Go-exported facade component.
-///
-/// Conventional snake names keep the established title-cased spelling:
-/// `foo_bar` → `FooBar`. Leading/trailing underscore affixes use the reserved
-/// exact class: `_foo_bar` → `KioItem__ufooBar`. Readable names contain no
-/// underscore, while every exact name contains the `KioItem_` separator, so
-/// the two images are disjoint.
-fn export_component_name(source: &str) -> String {
-    if has_readable_snake_components(source) {
-        title_case(source)
-    } else {
-        format!("KioItem_{}", encode_item_module(source))
-    }
-}
-
-/// Whether every underscore in `source` introduces a non-empty lowercase
-/// snake component. Unmarked Kio type names have an uppercase first byte but
-/// the same lowercase tail convention, so this predicate covers readable
-/// value/module names and newtype-handle names. A marked type name begins with
-/// `_` and therefore takes the exact path below.
-fn has_readable_snake_components(source: &str) -> bool {
-    let bytes = source.as_bytes();
-    !bytes.is_empty()
-        && bytes[0] != b'_'
-        && bytes
-            .iter()
-            .enumerate()
-            .all(|(i, byte)| *byte != b'_' || bytes.get(i + 1).is_some_and(u8::is_ascii_lowercase))
-}
-
-/// Title-case a Kio snake_case identifier for Go export: capitalize the
-/// first letter and each letter after `_`, dropping the `_`. Callers first
-/// prove that each underscore marks a recoverable lowercase component via
-/// [`has_readable_snake_components`].
-fn title_case(s: &str) -> String {
-    capitalize_first(&crate::backends::public_names::host_name_core(s))
+fn export_receiver_claim(
+    path: &[ExportSelector],
+) -> crate::backends::public_names::PublicNameClaim {
+    let (modules, nominal) = match path.last() {
+        Some(ExportSelector::Type(leaf)) => (&path[..path.len() - 1], Some(leaf.as_str())),
+        Some(ExportSelector::Module(_)) => (path, None),
+        None => unreachable!("the package root has its own handle"),
+    };
+    let module = modules
+        .iter()
+        .map(ExportSelector::source)
+        .collect::<Vec<_>>()
+        .join("/");
+    super::history::receiver_type_claim(&module, nominal)
 }
 
 /// Render a Go `struct` body with gofmt-style field alignment: each
@@ -3578,10 +6097,12 @@ fn render_module_fns(
     package: &Package<Routed>,
     facades: &GoFacadeCatalog<'_>,
     names: &GoNames,
-) -> Result<String, EmitError> {
+    host_methods: &super::history::HostMethods,
+) -> Result<(String, super::facade::GoBodyRequirements), EmitError> {
     let selective_imports = build_selective_imports(&entry.module, package);
     let qualified_imports = build_qualified_imports(&entry.module.imports);
     let mut out = String::new();
+    let mut requirements = super::facade::GoBodyRequirements::default();
     for item in &entry.module.items {
         if let crate::ast::Item::FnDef(f) = item {
             let method = module_fn_method_name(module_key, &f.name);
@@ -3593,6 +6114,7 @@ fn render_module_fns(
                 &selective_imports,
                 &qualified_imports,
                 facades,
+                host_methods,
             );
             let emitted_groups = emitter.bind_param_groups(&runtime_groups);
             emitter.bind_type_params(&f.sig);
@@ -3603,6 +6125,9 @@ fn render_module_fns(
             // product-grouping (`t() -> Boolc = (A & A) -> A` returning
             // `.[A](x, y)`) adapts the closure to the type's grouping.
             let body_value = emitter.adapt_fn_value_for_type(body_value, &f.body, &f.ret);
+            requirements
+                .merge(emitter.body_requirements)
+                .unwrap_or_else(go_facade_invariant);
             body.line(format!("return {body_value}"));
             // The first runtime stage's params are the method's; the inner
             // stages curry as nested `func(...) any` closures. Go allows
@@ -3625,7 +6150,7 @@ fn render_module_fns(
             ));
         }
     }
-    Ok(out)
+    Ok((out, requirements))
 }
 
 /// Collect a fn signature's value-parameter name groups (each callable
@@ -3762,6 +6287,7 @@ fn build_selective_imports(
 struct GoLocalBinding {
     source: String,
     emitted: String,
+    ty: Option<Type<Routed>>,
 }
 
 /// Walks a module fn body and writes statement-oriented Go over the universal
@@ -3790,6 +6316,8 @@ struct BodyEmitter<'a, 'p> {
     /// semantics are looked up by structured site identity; raw expression
     /// signatures remain body-grouping metadata only.
     facades: &'a GoFacadeCatalog<'p>,
+    host_methods: &'a super::history::HostMethods,
+    body_requirements: super::facade::GoBodyRequirements,
 }
 
 impl GoFreshNames for BodyEmitter<'_, '_> {
@@ -3810,6 +6338,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         selective_imports: &'a SelectiveImports,
         qualified_imports: &'a QualifiedImports,
         facades: &'a GoFacadeCatalog<'p>,
+        host_methods: &'a super::history::HostMethods,
     ) -> Self {
         BodyEmitter {
             package,
@@ -3821,6 +6350,8 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
             selective_imports,
             qualified_imports,
             facades,
+            host_methods,
+            body_requirements: super::facade::GoBodyRequirements::default(),
         }
     }
 
@@ -3837,6 +6368,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         self.locals.push(GoLocalBinding {
             source: source.to_owned(),
             emitted: emitted.clone(),
+            ty: None,
         });
         emitted
     }
@@ -3886,6 +6418,25 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
             name.name.clone(),
         )
         .expect("a resolved nominal operation has an exact module owner")
+    }
+
+    fn routed_value_type(&self, expr: &Expr<Routed>) -> Option<Type<Routed>> {
+        let module = &self.package.module(self.module_key)?.module;
+        let mut values = std::collections::HashMap::new();
+        for binding in &self.locals {
+            if let Some(ty) = &binding.ty {
+                values.insert(binding.source.clone(), ty.clone());
+            } else {
+                values.remove(&binding.source);
+            }
+        }
+        crate::backends::reconstruct::RoutedBodyTypes {
+            package: self.package,
+            module,
+            type_params: &self.type_params,
+            values: &values,
+        }
+        .value_type(expr)
     }
 
     fn local_name(&self, source: &str) -> String {
@@ -3952,6 +6503,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
             Expr::Let {
                 name, value, body, ..
             } => {
+                let ty = self.routed_value_type(value);
                 let ident = self.fresh_name("bind");
                 out.line(format!("var {ident} any"));
                 self.emit_into(value, GoDestination::Assign(&ident), out)?;
@@ -3959,6 +6511,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                 self.locals.push(GoLocalBinding {
                     source: name.clone(),
                     emitted: ident,
+                    ty,
                 });
                 self.emit_into(body, destination, out)?;
                 self.locals.pop();
@@ -3967,12 +6520,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                 self.emit_into(value, GoDestination::Discard, out)?;
                 self.emit_into(body, destination, out)?;
             }
-            Expr::LowHostCall {
-                name,
-                module_path,
-                args,
-                ..
-            } => self.emit_low_host_call(name, module_path, args, destination, out)?,
+            Expr::LowHostCall { .. } => self.emit_low_host_call(e, destination, out)?,
             Expr::LowBoundRef { name, .. } => destination.write(out, self.local_name(name)),
             Expr::EnrichedConditional {
                 cond,
@@ -4023,16 +6571,21 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                 )
                 .expect("a routed field projection fits its resolved product arity");
                 let nominal = self.nominal_identity(slot);
-                destination.write(out, self.facades.project_nominal(&nominal, &value));
+                destination.write(
+                    out,
+                    self.facades.project_nominal(&nominal, &value, "pkg.host"),
+                );
             }
             Expr::LowModuleCall {
                 mangled,
                 type_args,
                 args,
                 sig,
+                ret_ty,
                 ..
             } => {
-                let value = self.emit_module_call(mangled, type_args.len(), args, sig, out)?;
+                let value =
+                    self.emit_module_call(mangled, type_args, args, sig, ret_ty.as_ref(), out)?;
                 destination.write(out, value);
             }
             Expr::LowQualifiedModuleCall {
@@ -4040,10 +6593,17 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                 type_args,
                 args,
                 sig,
+                ret_ty,
                 ..
             } => {
-                let value =
-                    self.emit_qualified_module_call(mangled, type_args.len(), args, sig, out)?;
+                let value = self.emit_qualified_module_call(
+                    mangled,
+                    type_args,
+                    args,
+                    sig,
+                    ret_ty.as_ref(),
+                    out,
+                )?;
                 destination.write(out, value);
             }
             Expr::LowNewtypeCtor {
@@ -4077,7 +6637,9 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                 out.line("panic(\"kio: __absurd__ reached\")");
             }
             Expr::FnExpr { sig, body, .. } => {
+                let ty = self.routed_value_type(e);
                 let value = self.emit_fn_expr(sig, body)?;
+                let value = self.mark_generic_arrow(ty.as_ref(), &value)?;
                 destination.write(out, value);
             }
             Expr::LowClosureCall {
@@ -4091,7 +6653,18 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                 // so apply it directly. The closure was emitted curried
                 // per value-group; a saturated call applies one group.
                 let callee =
-                    self.emit_erased_type_applications(self.local_name(name), type_args.len(), out);
+                    self.emit_resolved_type_applications(self.local_name(name), type_args, out);
+                let callee_type = self
+                    .locals
+                    .iter()
+                    .rev()
+                    .find(|binding| binding.source == *name)
+                    .and_then(|binding| binding.ty.clone());
+                let callee = if let (Some(ty), [type_arg]) = (callee_type, type_args.as_slice()) {
+                    self.adapt_selected_stage_type(&ty, type_arg, &callee)?
+                } else {
+                    callee
+                };
                 let value = self.emit_apply(&callee, args, out)?;
                 destination.write(out, value);
             }
@@ -4102,7 +6675,12 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                 ..
             } => {
                 let c = self.emit_value(callee, out)?;
-                let c = self.emit_erased_type_applications(c, type_args.len(), out);
+                let c = self.emit_resolved_type_applications(c, type_args, out);
+                let c = if let [type_arg] = type_args.as_slice() {
+                    self.adapt_selected_stage(callee, type_arg, &c)?
+                } else {
+                    c
+                };
                 // The callee expression is `any`; assert it to the Go
                 // closure type for the arg count before applying. When the
                 // callee is a closure literal, its declared param types are
@@ -4123,9 +6701,13 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                     }
                 }
             }
-            Expr::LowTypeApplication { callee, .. } => {
+            Expr::LowTypeApplication {
+                callee, type_arg, ..
+            } => {
                 let c = self.emit_value(callee, out)?;
-                let value = self.emit_erased_type_applications(c, 1, out);
+                let value =
+                    self.emit_resolved_type_applications(c, std::slice::from_ref(type_arg), out);
+                let value = self.adapt_selected_stage(callee, type_arg, &value)?;
                 destination.write(out, value);
             }
             Expr::LowCpsProjectorApply {
@@ -4220,7 +6802,8 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                 member, declaration.projector.name,
                 "a resolved Go newtype member is its constructor or projector"
             );
-            Ok(self.facades.project_nominal(&nominal, &value))
+            let value = format!("kioDeferredBodyValue(pkg.host, {value})");
+            Ok(self.facades.project_nominal(&nominal, &value, "pkg.host"))
         }
     }
 
@@ -4239,7 +6822,8 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         out.line(format!("var {receiver_name} any"));
         out.line(format!(
             "{receiver_name} = {}",
-            self.facades.project_nominal(nominal, &receiver_value)
+            self.facades
+                .project_nominal(nominal, &receiver_value, "pkg.host")
         ));
 
         let continuation_value = self.emit_value(continuation, out)?;
@@ -4257,15 +6841,8 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         );
         let continuation_name =
             self.emit_erased_type_applications(continuation_name, type_stages, out);
-        let args = if *abi_arity == 0 {
-            String::new()
-        } else {
-            receiver_name
-        };
-        Ok(format!(
-            "({continuation_name}).({})({args})",
-            go_closure_type(*abi_arity)
-        ))
+        let arguments = [receiver_name];
+        Ok(go_apply_body(&continuation_name, &arguments[..*abi_arity]))
     }
 
     /// `LowHostFnValueRef { name, module_path, .. }` → a Go closure that
@@ -4361,7 +6938,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         body.line(format!("var {callee} {signature}"));
         body.line(format!(
             "{callee} = pkg.host.{}",
-            host_member_name(module_path, name)
+            self.host_methods.get(module_path, name)
         ));
         let mut public_arguments = Vec::with_capacity(slots.len());
         let mut value_index = 0usize;
@@ -4420,7 +6997,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                 GoLiveValueSourceGroupView::RightNest(slots) => {
                     let expanded = self.fresh_name("host_value_slots");
                     out.line(format!(
-                        "{expanded} := kioProductSlots({body_argument}, {})",
+                        "{expanded} := kioProductSlots(pkg.host, {body_argument}, {})",
                         slots.len()
                     ));
                     for (index, slot) in slots.iter().enumerate() {
@@ -4576,13 +7153,203 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
             let peels: Vec<String> = (0..binder_count)
                 .map(|i| product_param_slot_access("__a0", i, binder_count))
                 .collect();
-            return format!(
-                "any(func(__a0 any) any {{ return ({rendered}).({})({}) }})",
-                go_closure_type(binder_count),
-                peels.join(", ")
-            );
+            let call = go_apply_body(&rendered, &peels);
+            return format!("any(func(__a0 any) any {{ return {call} }})");
         }
         rendered
+    }
+
+    /// Apply resolved type arguments without combining their observable stages.
+    fn emit_resolved_type_applications(
+        &mut self,
+        callee: String,
+        type_args: &[Type<Routed>],
+        out: &mut GoBlock,
+    ) -> String {
+        self.emit_erased_type_applications(callee, type_args.len(), out)
+    }
+
+    fn mark_generic_arrow(
+        &self,
+        ty: Option<&Type<Routed>>,
+        value: &str,
+    ) -> Result<String, EmitError> {
+        let Some(ty) = ty else {
+            return Ok(value.to_owned());
+        };
+        let mut free = std::collections::HashSet::new();
+        crate::pass::typecheck_core::collect_free_type_vars(ty, &mut free);
+        if !self
+            .type_params
+            .iter()
+            .any(|binder| free.contains(&binder.name))
+        {
+            return Ok(value.to_owned());
+        }
+        let module = &self
+            .package
+            .module(self.module_key)
+            .expect("a routed Go body belongs to a package module")
+            .module;
+        let body = crate::backends::boundary_facade::prepare_body_facade(
+            self.package,
+            module,
+            &self.type_params,
+            ty,
+            self.facades.prepared_sites(),
+            self.facades.semantic_nominals(),
+        )
+        .unwrap_or_else(|error| unreachable!("resolved Go arrow facade planning failed: {error}"));
+        let site = self
+            .facades
+            .body_site(&body)
+            .unwrap_or_else(go_facade_invariant);
+        let root = site.body_root().unwrap_or_else(go_facade_invariant);
+        let GoLiveFacadeUseView::Function {
+            semantic,
+            layout,
+            slots,
+            result,
+        } = root.view().unwrap_or_else(go_facade_invariant)
+        else {
+            return Ok(value.to_owned());
+        };
+        if result.bound_binder().is_none() {
+            return Ok(value.to_owned());
+        }
+        match layout.body_abi_arity() {
+            0 if slots
+                .iter()
+                .all(|slot| matches!(slot.view(), Ok(GoLiveFacadeUseView::Unit))) =>
+            {
+                Ok(format!("kioMarkArrow0(({value}).(func() any))"))
+            }
+            1 if slots.len() == 1 && slots[0].bound_binder().is_some() => {
+                Ok(format!("kioMarkArrow1(({value}).(func(any) any))"))
+            }
+            _ => Ok(
+                facade_skin::deferred_bound_arrow(&semantic, &slots, &result, layout, value)
+                    .unwrap_or_else(go_skin_invariant)
+                    .unwrap_or_else(|| value.to_owned()),
+            ),
+        }
+    }
+
+    fn adapt_selected_stage(
+        &mut self,
+        callee: &Expr<Routed>,
+        type_arg: &Type<Routed>,
+        selected: &str,
+    ) -> Result<String, EmitError> {
+        let Some(ty) = self.routed_value_type(callee) else {
+            return Ok(selected.to_owned());
+        };
+        self.adapt_selected_stage_type(&ty, type_arg, selected)
+    }
+
+    fn adapt_selected_stage_type(
+        &mut self,
+        ty: &Type<Routed>,
+        type_arg: &Type<Routed>,
+        selected: &str,
+    ) -> Result<String, EmitError> {
+        let Type::Forall {
+            param: binder,
+            body,
+            ..
+        } = ty
+        else {
+            return Ok(selected.to_owned());
+        };
+        let Type::Function {
+            param,
+            abi_arity: 1,
+            ..
+        } = body.as_ref()
+        else {
+            return Ok(selected.to_owned());
+        };
+        let Type::Path { segments, args, .. } = param.as_ref() else {
+            return Ok(selected.to_owned());
+        };
+        if segments.len() != 1 || segments[0].name != binder.name || !args.is_empty() {
+            return Ok(selected.to_owned());
+        }
+        let stage_body = body.as_ref();
+        let module = &self
+            .package
+            .module(self.module_key)
+            .expect("a routed Go body belongs to a package module")
+            .module;
+        let body = crate::backends::boundary_facade::prepare_body_facade(
+            self.package,
+            module,
+            &self.type_params,
+            type_arg,
+            self.facades.prepared_sites(),
+            self.facades.semantic_nominals(),
+        )
+        .unwrap_or_else(|error| unreachable!("resolved Go body facade planning failed: {error}"));
+        let site = self
+            .facades
+            .body_site(&body)
+            .unwrap_or_else(go_facade_invariant);
+        let root = site.body_root().unwrap_or_else(go_facade_invariant);
+        if matches!(
+            root.view().unwrap_or_else(go_facade_invariant),
+            GoLiveFacadeUseView::Erased { .. } | GoLiveFacadeUseView::Bottom
+        ) {
+            return Ok(selected.to_owned());
+        }
+        self.body_requirements
+            .record(&site)
+            .unwrap_or_else(go_facade_invariant);
+        let mut conversion = GoBlock::default();
+        let mut names = FacadeFreshNames::new(format!(
+            "host.(Host{})",
+            self.facades.host_binding_arguments()
+        ));
+        let converted =
+            facade_skin::convert(&root, "value", FfiDir::Out, &mut conversion, &mut names)
+                .unwrap_or_else(go_skin_invariant);
+        conversion.line(format!("return {converted}"));
+        let converter = format!(
+            "func(host any, value any) any {{\n{}}}",
+            indent_go_source(&conversion.source)
+        );
+        let mut remaining = stage_body;
+        let mut stages = 0usize;
+        while let Type::Function {
+            param,
+            ret,
+            abi_arity: 1,
+            ..
+        } = remaining
+        {
+            let Type::Path { segments, args, .. } = param.as_ref() else {
+                break;
+            };
+            if segments.len() != 1 || segments[0].name != binder.name || !args.is_empty() {
+                break;
+            }
+            stages += 1;
+            remaining = ret;
+        }
+        let mut wrapped = String::new();
+        for stage in 0..stages {
+            let target = if stage == 0 { selected } else { "stage_result" };
+            wrapped.push_str(&format!("any(func(argument any) any {{ argument = kioAttachDeferredNative(argument, {converter}); "));
+            let call = go_apply_body(target, &["argument".to_owned()]);
+            if stage + 1 == stages {
+                wrapped.push_str(&format!("return {call}"));
+            } else {
+                wrapped.push_str(&format!("stage_result := {call}; return "));
+            }
+        }
+        for _ in 0..stages {
+            wrapped.push_str(" })");
+        }
+        Ok(wrapped)
     }
 
     /// Apply `count` erased type arguments to an internal closure. Each
@@ -4597,7 +7364,8 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         for _ in 0..count {
             let applied = self.fresh_name("type_stage");
             out.line(format!("var {applied} any"));
-            out.line(format!("{applied} = ({callee}).(func() any)()"));
+            let call = go_apply_body(&callee, &[]);
+            out.line(format!("{applied} = {call}"));
             callee = applied;
         }
         callee
@@ -4651,8 +7419,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
             };
             emitted.push(rendered);
         }
-        let fn_ty = go_closure_type(args.len());
-        Ok(format!("({callee}).({fn_ty})({})", emitted.join(", ")))
+        Ok(go_apply_body(callee, &emitted))
     }
 
     /// A qualified module call (`import <pkg>/<mod> as a; a.fn(...)`): the
@@ -4661,9 +7428,10 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
     fn emit_qualified_module_call(
         &mut self,
         mangled: &str,
-        type_arg_count: usize,
+        type_args: &[Type<Routed>],
         args: &[Expr<Routed>],
         sig: &crate::ast::Signature<Routed>,
+        ret_ty: Option<&Type<Routed>>,
         out: &mut GoBlock,
     ) -> Result<String, EmitError> {
         // `mangled` is `<alias>.<leaf>` (the alias is a single segment
@@ -4680,7 +7448,15 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
             ))
         })?;
         let method = module_fn_method_name(module_key, leaf);
-        self.emit_grouped_method_call(&method, type_arg_count, args, sig, out)
+        let semantic = ret_ty.and_then(|ret| {
+            crate::backends::reconstruct::module_function_scheme(
+                self.package,
+                module_key,
+                leaf,
+                ret.span(),
+            )
+        });
+        self.emit_grouped_method_call(&method, type_args, args, sig, semantic.as_ref(), out)
     }
 
     /// Emit a call to a package-handle module-fn method `method` over `args`,
@@ -4694,18 +7470,25 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
     fn emit_grouped_method_call(
         &mut self,
         method: &str,
-        type_arg_count: usize,
+        type_args: &[Type<Routed>],
         args: &[Expr<Routed>],
         sig: &crate::ast::Signature<Routed>,
+        semantic: Option<&Type<Routed>>,
         out: &mut GoBlock,
     ) -> Result<String, EmitError> {
         let group_arities = value_group_arities(sig);
         let first = group_arities.first().copied().unwrap_or(0);
-        let staged_callee = if type_arg_count > 0 {
+        let staged_callee = if !type_args.is_empty() {
             let first_stage = self.fresh_name("type_stage");
             out.line(format!("var {first_stage} any"));
             out.line(format!("{first_stage} = pkg.{method}()"));
-            Some(self.emit_erased_type_applications(first_stage, type_arg_count - 1, out))
+            let selected = self.emit_resolved_type_applications(first_stage, &type_args[1..], out);
+            let selected = if let ([type_arg], Some(semantic)) = (type_args, semantic) {
+                self.adapt_selected_stage_type(semantic, type_arg, &selected)?
+            } else {
+                selected
+            };
+            Some(selected)
         } else {
             None
         };
@@ -4727,7 +7510,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         // method itself is the first nullary type stage; further binders are
         // nullary closures returned from it. Value applications then begin at
         // the first value group.
-        if type_arg_count > 0 {
+        if !type_args.is_empty() {
             let mut call = staged_callee.expect("type applications produced a staged callee");
             if !sig.has_value_group() {
                 assert!(
@@ -4741,31 +7524,18 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                 let fresh: Vec<String> = (0..missing).map(|_| self.fresh_name("partial")).collect();
                 let mut all_args = emitted.clone();
                 all_args.extend(fresh.iter().cloned());
-                let fn_ty = go_closure_type(all_args.len());
                 let mut body = GoBlock::default();
-                body.line(format!(
-                    "return ({call}).({fn_ty})({})",
-                    all_args.join(", ")
-                ));
+                body.line(format!("return {}", go_apply_body(&call, &all_args)));
                 return Ok(format!("any({})", render_go_closure(&fresh, &body)));
             }
-            let first_args = &emitted[..first];
-            call = format!(
-                "({call}).({})({})",
-                go_closure_type(first),
-                first_args.join(", ")
-            );
+            call = go_apply_body(&call, &emitted[..first]);
             let mut consumed = first;
             for arity in group_arities.iter().skip(1) {
                 if consumed >= emitted.len() {
                     break;
                 }
                 let slice = &emitted[consumed..(consumed + arity).min(emitted.len())];
-                call = format!(
-                    "({call}).({})({})",
-                    go_closure_type(slice.len()),
-                    slice.join(", ")
-                );
+                call = go_apply_body(&call, slice);
                 consumed += arity;
             }
             return Ok(call);
@@ -4796,8 +7566,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                 break;
             }
             let slice = &emitted[consumed..(consumed + arity).min(emitted.len())];
-            let fn_ty = go_closure_type(slice.len());
-            call = format!("({call}).({fn_ty})({})", slice.join(", "));
+            call = go_apply_body(&call, slice);
             consumed += arity;
         }
         Ok(call)
@@ -4819,16 +7588,33 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
     fn emit_module_call(
         &mut self,
         mangled: &str,
-        type_arg_count: usize,
+        type_args: &[Type<Routed>],
         args: &[Expr<Routed>],
         sig: &crate::ast::Signature<Routed>,
+        ret_ty: Option<&Type<Routed>>,
         out: &mut GoBlock,
     ) -> Result<String, EmitError> {
         let method = match self.selective_imports.get(mangled) {
             Some(m) => m.clone(),
             None => module_fn_method_name(self.module_key, mangled),
         };
-        self.emit_grouped_method_call(&method, type_arg_count, args, sig, out)
+        let semantic = ret_ty.and_then(|ret| {
+            let module = &self.package.module(self.module_key)?.module;
+            let values = std::collections::HashMap::new();
+            let profile = crate::backends::reconstruct::RoutedBodyTypes {
+                package: self.package,
+                module,
+                type_params: &self.type_params,
+                values: &values,
+            };
+            crate::backends::reconstruct::ReconProfile::module_fn_value_type(
+                &profile,
+                mangled,
+                sig,
+                ret.span(),
+            )
+        });
+        self.emit_grouped_method_call(&method, type_args, args, sig, semantic.as_ref(), out)
     }
 
     /// Lower an expression-valued conditional into Go statement control
@@ -4847,7 +7633,10 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
             use crate::backends::boolean::NativeBoolean;
             let inline = |value: &Expr<Routed>| match value {
                 Expr::BoolLit { value, .. } => Some(value.to_string()),
-                Expr::LowBoundRef { name, .. } => Some(format!("{}.(bool)", self.local_name(name))),
+                Expr::LowBoundRef { name, .. } => Some(format!(
+                    "kioDeferredBodyValue(pkg.host, {}).(bool)",
+                    self.local_name(name)
+                )),
                 _ => None,
             };
             let suffix = match native {
@@ -4882,7 +7671,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
             Expr::BoolLit { value, .. } => Ok(format!("{value}")),
             other => {
                 let v = self.emit_value(other, out)?;
-                Ok(format!("{v}.(bool)"))
+                Ok(format!("kioDeferredBodyValue(pkg.host, {v}).(bool)"))
             }
         }
     }
@@ -4908,16 +7697,25 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         }
         let slots = Type::right_spine_product(synth_ty);
         let item_refs: Vec<&Expr<Routed>> = items.iter().collect();
-        if let Some(plan) =
+        let mut free = std::collections::HashSet::new();
+        crate::pass::typecheck_core::collect_free_type_vars(synth_ty, &mut free);
+        let deferred = n == 2
+            && self
+                .type_params
+                .iter()
+                .any(|binder| free.contains(&binder.name));
+        let value = if let Some(plan) =
             bound_product_rebuild_plan(&item_refs, NominalValueRepresentation::Retained)
         {
-            return self.emit_tuple_with_cached_slots(&item_refs, Some(&slots), &plan, out);
-        }
-        let mut rendered = Vec::with_capacity(n);
-        for i in 0..n {
-            rendered.push(self.emit_tuple_item(items, &slots, i, out)?);
-        }
-        Ok(Self::emit_tuple_from_rendered(&rendered))
+            self.emit_tuple_with_cached_slots(&item_refs, Some(&slots), &plan, deferred, out)?
+        } else {
+            let mut rendered = Vec::with_capacity(n);
+            for i in 0..n {
+                rendered.push(self.emit_tuple_item(items, &slots, i, out)?);
+            }
+            Self::emit_tuple_from_rendered(&rendered, deferred)
+        };
+        Ok(value)
     }
 
     /// Emit tuple item `i`, adapting it to slot `i`'s function-type
@@ -4938,9 +7736,16 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         }
     }
 
-    fn emit_tuple_from_rendered(rendered: &[String]) -> String {
+    fn emit_tuple_from_rendered(rendered: &[String], deferred: bool) -> String {
         let n = rendered.len();
         debug_assert!(n > 0);
+        if deferred {
+            debug_assert_eq!(n, 2);
+            return format!(
+                "any(kioDeferredProduct{{{}, {}}})",
+                rendered[0], rendered[1]
+            );
+        }
         let mut acc = rendered[n - 1].clone();
         for head in rendered[..n - 1].iter().rev() {
             acc = format!("[]any{{{head}, {acc}}}");
@@ -4953,12 +7758,13 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         items: &[&Expr<Routed>],
         slot_tys: Option<&[&Type<Routed>]>,
         plan: &ProductRebuildPlan,
+        deferred: bool,
         out: &mut GoBlock,
     ) -> Result<String, EmitError> {
         let slots_name = self.fresh_name("slots");
         let source = self.local_name(&plan.source);
         out.line(format!(
-            "{slots_name} := kioProductSlots({source}, {})",
+            "{slots_name} := kioProductSlots(pkg.host, {source}, {})",
             plan.source_arity
         ));
         let mut rendered = Vec::with_capacity(plan.slots.len());
@@ -4978,7 +7784,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
             };
             rendered.push(value);
         }
-        Ok(Self::emit_tuple_from_rendered(&rendered))
+        Ok(Self::emit_tuple_from_rendered(&rendered, deferred))
     }
 
     /// Project slot `index` (of `arity`) from the erased nested-binary product
@@ -4991,7 +7797,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         out: &mut GoBlock,
     ) -> Result<String, EmitError> {
         let t = self.emit_value(target, out)?;
-        Ok(format!("kioProductSlot(({t}), {index}, {arity})"))
+        Ok(format!("kioProductSlot(pkg.host, ({t}), {index}, {arity})"))
     }
 
     /// Inject `payload` as variant `variant` of `variants`.
@@ -5027,7 +7833,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         let variant = self.fresh_name("variant");
         let payload = self.fresh_name("payload");
         out.line(format!(
-            "{variant}, {payload} := kioSumPayload({scrutinee}, {n})"
+            "{variant}, {payload} := kioSumPayload(pkg.host, {scrutinee}, {n})"
         ));
         out.open(format!("switch {variant}"));
         for (i, arm) in arms.iter().enumerate() {
@@ -5051,18 +7857,26 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
     /// `LowHostCall` → `pkg.host.<module>__<member>(<args>)`. The opaque
     /// prepared value heads map source ABI arguments through semantic slots;
     /// each source is evaluated once, then Unit/identity/right-nest groups
-    /// expand through facade conversion in order. Raw expression `sig` and
-    /// `ret_ty` remain irrelevant to public grouping and conversion. A
-    /// Unit-returning Host method runs as a statement before the erased body
-    /// receives `Unit{}`.
+    /// expand through facade conversion in order. The prepared site governs
+    /// public grouping; the Routed call retains its local type arguments and
+    /// return type for body-local planning. A Unit-returning Host method runs
+    /// as a statement before the erased body receives `Unit{}`.
     fn emit_low_host_call(
         &mut self,
-        name: &str,
-        module_path: &str,
-        args: &[Expr<Routed>],
+        host_call: &Expr<Routed>,
         destination: GoDestination<'_>,
         out: &mut GoBlock,
     ) -> Result<(), EmitError> {
+        let Expr::LowHostCall {
+            name,
+            module_path,
+            type_args,
+            args,
+            ..
+        } = host_call
+        else {
+            unreachable!("only Routed host calls use the Go host-call emitter")
+        };
         let catalog = self.facades;
         let site_id = host_site_id(module_path, name);
         let site = catalog.site(&site_id).unwrap_or_else(|| {
@@ -5136,9 +7950,16 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         out.line(format!("var {callee} {signature}"));
         out.line(format!(
             "{callee} = pkg.host.{}",
-            host_member_name(module_path, name)
+            self.host_methods.get(module_path, name)
         ));
 
+        let selected = entry
+            .stages()
+            .iter()
+            .filter_map(GoLiveHeadStage::type_stage)
+            .zip(type_args.iter())
+            .map(|(stage, ty)| (stage.id(), ty))
+            .collect::<Vec<_>>();
         let mut arguments = Vec::with_capacity(slots.len());
         let mut source_offset = 0usize;
         for stage in entry.stages() {
@@ -5150,8 +7971,21 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                 .unwrap_or_else(go_facade_invariant);
             let end = source_offset + source_groups.len();
             let mut body_arguments = Vec::with_capacity(source_groups.len());
-            for argument in &args[source_offset..end] {
-                body_arguments.push(self.emit_value(argument, out)?);
+            for (source, argument) in source_groups.iter().zip(&args[source_offset..end]) {
+                let value = self.emit_value(argument, out)?;
+                let value = if let GoLiveValueSourceGroupView::Identity(slot) = source.view() {
+                    if let Some((_, ty)) = slot
+                        .bound_binder()
+                        .and_then(|binder| selected.iter().find(|(id, _)| *id == binder))
+                    {
+                        self.attach_native_conversion(ty, &value)?
+                    } else {
+                        value
+                    }
+                } else {
+                    value
+                };
+                body_arguments.push(value);
             }
             arguments.extend(self.expand_host_value_stage(
                 value_stage,
@@ -5174,9 +8008,148 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         } else {
             let converted = facade_skin::convert(entry.returned(), &call, FfiDir::In, out, self)
                 .unwrap_or_else(go_skin_invariant);
+            let converted = if matches!(
+                entry.returned().view().unwrap_or_else(go_facade_invariant),
+                GoLiveFacadeUseView::Erased { .. }
+            ) {
+                self.attach_body_conversion(host_call, &converted)?
+            } else {
+                converted
+            };
             destination.write(out, converted);
         }
         Ok(())
+    }
+
+    fn attach_native_conversion(
+        &mut self,
+        ty: &Type<Routed>,
+        value: &str,
+    ) -> Result<String, EmitError> {
+        let mut free = std::collections::HashSet::new();
+        crate::pass::typecheck_core::collect_free_type_vars(ty, &mut free);
+        if self
+            .type_params
+            .iter()
+            .any(|binder| free.contains(&binder.name))
+        {
+            return Ok(value.to_owned());
+        }
+        let module = &self
+            .package
+            .module(self.module_key)
+            .expect("a routed Go body belongs to a package module")
+            .module;
+        let body = crate::backends::boundary_facade::prepare_body_facade(
+            self.package,
+            module,
+            &self.type_params,
+            ty,
+            self.facades.prepared_sites(),
+            self.facades.semantic_nominals(),
+        )
+        .unwrap_or_else(|error| {
+            unreachable!("resolved Go argument facade planning failed: {error}")
+        });
+        let site = self
+            .facades
+            .body_site(&body)
+            .unwrap_or_else(go_facade_invariant);
+        let root = site.body_root().unwrap_or_else(go_facade_invariant);
+        if matches!(
+            root.view().unwrap_or_else(go_facade_invariant),
+            GoLiveFacadeUseView::Erased { .. } | GoLiveFacadeUseView::Bottom
+        ) {
+            return Ok(value.to_owned());
+        }
+        self.body_requirements
+            .record(&site)
+            .unwrap_or_else(go_facade_invariant);
+        let mut conversion = GoBlock::default();
+        let mut names = FacadeFreshNames::new(format!(
+            "host.(Host{})",
+            self.facades.host_binding_arguments()
+        ));
+        let converted =
+            facade_skin::convert(&root, "value", FfiDir::Out, &mut conversion, &mut names)
+                .unwrap_or_else(go_skin_invariant);
+        conversion.line(format!("return {converted}"));
+        Ok(format!(
+            "kioAttachDeferredNative({value}, func(host any, value any) any {{\n{}}})",
+            indent_go_source(&conversion.source)
+        ))
+    }
+
+    fn attach_body_conversion(
+        &mut self,
+        call: &Expr<Routed>,
+        value: &str,
+    ) -> Result<String, EmitError> {
+        let module = &self
+            .package
+            .module(self.module_key)
+            .expect("a routed Go body belongs to a package module")
+            .module;
+        let locals = std::collections::HashMap::new();
+        let ty = crate::backends::reconstruct::RoutedBodyTypes {
+            package: self.package,
+            module,
+            type_params: &self.type_params,
+            values: &locals,
+        }
+        .value_type(call)
+        .expect("a routed host call retains its resolved return type");
+        let mut free = std::collections::HashSet::new();
+        crate::pass::typecheck_core::collect_free_type_vars(&ty, &mut free);
+        if self
+            .type_params
+            .iter()
+            .any(|binder| free.contains(&binder.name))
+        {
+            return Ok(value.to_owned());
+        }
+        let body = crate::backends::boundary_facade::prepare_body_facade(
+            self.package,
+            module,
+            &self.type_params,
+            &ty,
+            self.facades.prepared_sites(),
+            self.facades.semantic_nominals(),
+        )
+        .unwrap_or_else(|error| unreachable!("resolved Go body facade planning failed: {error}"));
+        let site = self
+            .facades
+            .body_site(&body)
+            .unwrap_or_else(go_facade_invariant);
+        let root = site.body_root().unwrap_or_else(go_facade_invariant);
+        if matches!(
+            root.view().unwrap_or_else(go_facade_invariant),
+            GoLiveFacadeUseView::Erased { .. } | GoLiveFacadeUseView::Bottom
+        ) {
+            return Ok(value.to_owned());
+        }
+        self.body_requirements
+            .record(&site)
+            .unwrap_or_else(go_facade_invariant);
+        let ty = root.boundary_type().unwrap_or_else(go_facade_invariant);
+        let mut body = GoBlock::default();
+        let mut names = FacadeFreshNames::new(format!(
+            "host.(Host{})",
+            self.facades.host_binding_arguments()
+        ));
+        let converted = facade_skin::convert(
+            &root,
+            &format!("kioNative[{ty}](value)"),
+            FfiDir::In,
+            &mut body,
+            &mut names,
+        )
+        .unwrap_or_else(go_skin_invariant);
+        body.line(format!("return {converted}"));
+        Ok(format!(
+            "kioDeferredBodyValue(pkg.host, kioAttachDeferredBody({value}, func(host any, value any) any {{\n{}}}))",
+            indent_go_source(&body.source)
+        ))
     }
 
     /// Resolve a role-typed atom `Type::Path` to its `Role` via the role
@@ -5285,6 +8258,16 @@ fn go_closure_type(arity: usize) -> String {
     format!("func({params}) any")
 }
 
+/// Materialize the erased body function at the point of application so
+/// forwarding and storage can keep deferred host arrow conversions intact.
+fn go_apply_body(callee: &str, arguments: &[String]) -> String {
+    let function = go_closure_type(arguments.len());
+    format!(
+        "kioDeferredBodyValue(pkg.host, {callee}).({function})({})",
+        arguments.join(", ")
+    )
+}
+
 /// Peel every leading `Forall` binder off a type, yielding its body
 /// (the host supplies no type arguments, so the binders erase). Returns
 /// the type unchanged if it is not a `Forall`.
@@ -5303,5 +8286,5 @@ fn peel_forall(ty: &Type<Routed>) -> &Type<Routed> {
 /// `emit_project`; used to peel a destructured product param into its
 /// binders (see [`BodyEmitter::adapt_fn_value_for_type`]).
 fn product_param_slot_access(v_expr: &str, i: usize, n: usize) -> String {
-    format!("kioProductSlot({v_expr}, {i}, {n})")
+    format!("kioProductSlot(pkg.host, {v_expr}, {i}, {n})")
 }

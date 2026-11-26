@@ -1,0 +1,33 @@
+mod api;
+
+host type Native;
+
+pub type { Seal: . { mk; pub get }; Box: Native { mk; pub get }; Hidden: . { mk; get } }
+
+pub fn make_seal() -> Seal { Seal.mk(()) }
+
+pub fn make_box(value: Native) -> Box { Box.mk(value) }
+
+pub fn make_hidden() -> Hidden { Hidden.mk(()) }
+
+pub fn open_hidden(value: Hidden) { Hidden.get(value) }
+
+pub fn keep_seal(value: Seal) -> Seal { value }
+
+pub fn keep_hidden(value: Hidden) -> Hidden { value }
+
+pub type Choice = Box | Native;
+
+pub type Reversed = Native | Seal;
+
+pub type Maybe = . | Seal;
+
+pub type Nested = (Box & Native) | Native;
+
+pub fn keep_choice(value: Choice) -> Choice { value }
+
+pub fn keep_reversed(value: Reversed) -> Reversed { value }
+
+pub fn keep_nested(value: Nested) -> Nested { value }
+
+pub fn keep_maybe(value: Maybe) -> Maybe { value }

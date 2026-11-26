@@ -1,0 +1,14 @@
+pkg missing_host_selector;
+
+build {
+  target python {
+    out "out/python/";
+    baseline v3_10
+  }
+}
+
+bridge {
+  api;
+  data_api;
+  nested/leaf
+}

@@ -1,0 +1,12 @@
+pkg native_snake_names;
+
+build {
+  target python {
+    out "out/python/";
+    baseline v3_10
+  }
+}
+
+bridge {
+  word_api
+}

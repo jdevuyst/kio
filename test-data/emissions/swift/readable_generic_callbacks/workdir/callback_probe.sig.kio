@@ -1,0 +1,52 @@
+sig callback_probe v(3);
+
+v(1) {
+  breaking {
+    add {
+      mod api {
+        host type Box[T]
+      };
+      mod archived {
+        host fn old(callback: Archived_identity[Old_value]) -> Archived_identity[Old_value]
+      }
+    }
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type First_stage = [A][B] (A & B) -> A;
+        pub type Identity = [T] T -> T;
+        pub fn adopt(stage: First_stage) -> First_stage;
+        pub fn apply(callback: [T] T -> T) -> [T] T -> T;
+        pub fn echo(callback: Identity) -> Identity;
+        pub fn generic[T](value: T) -> T;
+        pub fn keep(boxed: Box[Identity]) -> Box[Identity]
+      };
+      mod archived {
+        pub type Archived_identity[P] = [T] (P & T) -> T;
+        pub type Old_value = .
+      }
+    }
+  }
+}
+
+v(2) {
+  breaking {
+    modify {
+      mod archived {
+        pub type Old_value = [U] U -> U
+      }
+    }
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type Apply_callback = [A] A -> A
+      }
+    };
+    remove {
+      archived.Archived_identity;
+      archived.old
+    }
+  }
+}

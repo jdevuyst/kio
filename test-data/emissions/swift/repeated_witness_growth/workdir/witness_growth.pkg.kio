@@ -1,0 +1,12 @@
+pkg witness_growth;
+
+build {
+  target swift {
+    out "out/swift/";
+    baseline v6_3
+  }
+}
+
+bridge {
+  api
+}

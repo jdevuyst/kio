@@ -1,0 +1,56 @@
+mod api;
+
+host type Text role(str);
+
+host type Box[T];
+
+pub type {
+  Name: Text { pub mk; pub get };
+  Email: Text { pub mk; pub get };
+  Secret: Text { pub mk; get };
+  Protected: Text { mk; pub get };
+  Wrapped[A][B]: A & B { pub mk; pub get };
+  Packed <T>: T { pub mk; pub get }
+}
+
+pub type Contact = Name & Email;
+
+pub type With_secret = Name & Secret;
+
+pub type With_protected = Name & Protected;
+
+pub type With_three = Name & Email & Secret;
+
+pub type Repeated = Name & Name & Name;
+
+pub type Wrapped_row = Wrapped[Name][Email] & Secret;
+
+pub type Packed_row = Name & Packed;
+
+pub type Contact_with[T] = Name & T;
+
+pub type Recipient = Email;
+
+pub fn identity[T](value: T) -> T { value }
+
+pub fn keep_unnamed(value: Name & Email) -> Name & Email { value }
+
+pub fn whole_box[T](value: Box[T]) -> Box[T] { value }
+
+pub fn product_box[A][T](value: Box[A & T]) -> Box[A & T] { value }
+
+pub fn concrete_box(value: Box[Contact]) -> Box[Contact] { value }
+
+pub fn concrete_box3(value: Box[With_three]) -> Box[With_three] { value }
+
+pub fn make_protected(value: Text) -> Protected { Protected.mk(value) }
+
+pub fn repeat_names(value: Repeated) -> Repeated { value }
+
+pub fn wrapped_box(value: Box[Wrapped_row]) -> Box[Wrapped_row] { value }
+
+pub fn keep_packet(value: Packed_row) -> Packed_row { value }
+
+pub fn by_alias(value: Box[Contact_with[Recipient]]) -> Box[Contact_with[Recipient]] { value }
+
+pub fn by_row_alias(value: Box[Contact_with[Contact]]) -> Box[Contact_with[Contact]] { value }

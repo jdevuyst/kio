@@ -1,0 +1,13 @@
+pkg host_type_prelude_string;
+
+build {
+  target haskell {
+    out "out/haskell";
+    baseline ghc9_10;
+    namespace "HostString"
+  }
+}
+
+bridge {
+  api
+}

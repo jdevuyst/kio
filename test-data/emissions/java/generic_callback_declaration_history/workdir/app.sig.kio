@@ -1,0 +1,48 @@
+sig app v(4);
+
+v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn keep(table: Dictionary[.])
+      }
+    }
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Dictionary[T]: [B] B -> T { pub mk; pub get } };
+        pub type Entry = Flag & ([A] A -> A);
+        pub type { Flag: . { pub mk; pub get } }
+      }
+    }
+  }
+}
+
+v(2) {
+  breaking {
+    remove {
+      api.Dictionary
+    }
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub fn select(callback: [A] A -> A)
+      }
+    };
+    remove {
+      api.keep
+    }
+  }
+}
+
+v(3) {
+  nonbreaking {
+    add {
+      mod api {
+        pub fn discard(callback: [A] A -> .)
+      }
+    }
+  }
+}

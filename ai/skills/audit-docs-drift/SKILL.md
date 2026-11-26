@@ -95,6 +95,7 @@ Start at `docs/README.md` and follow the order and branches it recommends as a n
   separate. Flag examples or prose that quietly
   restore flat curry crossing; passing fragments alone do not teach the rule.
 - Audit tutorials as a sequence. Audit each guide as a standalone topic: it must either explain its prerequisites or link to where the learning path teaches them. Treat case studies and host guides according to the specialized audiences in `ai/topics/docs.md`.
+- For host guides, check the early structured-data example and practical explanations of specialized APIs against `ai/topics/docs.md`. A list of wrapper or descriptor names without a usable value-construction and retrieval example does not satisfy that guidance.
 - For each tutorial, identify its learner goal, prerequisites, and progression.
   Check consecutive `## Chapter N — Title` headings starting at 1, and whether
   each chapter advances that learning rather than inserting reference,

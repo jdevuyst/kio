@@ -1,0 +1,3 @@
+mod testapi/wrappers;
+
+pub type { Monad[A]: A { pub mk; pub get } }

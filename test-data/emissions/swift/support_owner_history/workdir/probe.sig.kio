@@ -1,0 +1,21 @@
+sig probe v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod foo_capabilities {
+        host fn ping()
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod foo_capabilities {
+        pub fn run()
+      }
+    }
+  }
+}

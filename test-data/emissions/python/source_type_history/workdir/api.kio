@@ -1,0 +1,15 @@
+mod api;
+
+pub type { Name: .; Email: . }
+
+pub type Contact = Name & Email;
+
+pub type Zipped[A] = A & Email;
+
+pub type Address = Zipped[Contact];
+
+pub fn address(value: Address) -> Address { value }
+
+host fn lookup(id: Name) -> Contact | Email;
+
+pub fn run(id: Name) -> Contact | Email { lookup(id) }

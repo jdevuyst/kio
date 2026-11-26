@@ -1,0 +1,5 @@
+mod kio_runtime;
+
+pub type { Token: . { pub mk; pub get } }
+
+pub fn echo(value: Token) -> Token { value }

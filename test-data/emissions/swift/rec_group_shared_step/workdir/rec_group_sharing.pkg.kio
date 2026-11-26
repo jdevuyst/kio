@@ -3,7 +3,7 @@ pkg rec_group_sharing;
 build {
   target swift {
     out "out/swift/";
-    baseline v6_0
+    baseline v6_3
   }
 }
 

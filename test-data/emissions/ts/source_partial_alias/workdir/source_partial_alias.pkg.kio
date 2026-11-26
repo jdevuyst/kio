@@ -1,0 +1,13 @@
+pkg source_partial_alias;
+
+build {
+  target ts {
+    out "out/ts/";
+    baseline v5_0;
+    namespace "app"
+  }
+}
+
+bridge {
+  api
+}

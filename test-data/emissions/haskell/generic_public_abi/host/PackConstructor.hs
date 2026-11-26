@@ -1,7 +1,5 @@
 module PackConstructor where
 
-import PublicAbi
-  ( KioExists_api__Pack
-  )
+import PublicAbi.Modules.Api (Pack)
 
-unavailableConstructor = KioExists_api__Pack
+unavailableConstructor = Pack

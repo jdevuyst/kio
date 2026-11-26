@@ -1,0 +1,7 @@
+mod a/b;
+
+import shared { type Token }
+
+host fn get() -> Token;
+
+pub fn run() -> Token { get() }

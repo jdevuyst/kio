@@ -50,3 +50,16 @@ pub fn staged[A] -> Number -> Number {
 pub fn computed() -> [A] Number -> Number { mark(0); staged }
 
 pub fn invoke() -> Number { computed()[Number](argument()) }
+
+// Each exposed operation must retain its own capability inside structural values.
+pub type { Write_only: Number { pub mk; get } }
+
+pub type { Read_only: Number { mk; pub get } }
+
+pub fn make_read_only(value: Number) -> Read_only { Read_only.mk(value) }
+
+pub fn read_write_only(value: Write_only) -> Number { Write_only.get(value) }
+
+pub fn keep_mixed(value: Write_only & Read_only) -> Write_only & Read_only { value }
+
+pub fn keep_choice(value: Write_only | Read_only) -> Write_only | Read_only { value }

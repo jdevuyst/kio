@@ -1,0 +1,42 @@
+cabal-version: 2.4
+name: fixture-hosts
+version: 0.0.0
+build-type: Simple
+
+common host-settings
+  hs-source-dirs: .
+  build-depends: base, kio-app
+  default-language: Haskell2010
+  ghc-options: -Werror=missing-methods
+
+library oldhost
+  import: host-settings
+  exposed-modules: OldHost
+
+library newhost
+  import: host-settings
+  exposed-modules: NewHost
+
+library parametrichost
+  import: host-settings
+  exposed-modules: ParametricHost
+
+library stuckfamilyhost
+  import: host-settings
+  exposed-modules: StuckFamilyHost
+
+library missingscalarhost
+  import: host-settings
+  exposed-modules: MissingScalarHost
+
+library missingarrayhost
+  import: host-settings
+  exposed-modules: MissingArrayHost
+
+library missingtransformerhost
+  import: host-settings
+  exposed-modules: MissingTransformerHost
+
+library higherkindedhost
+  import: host-settings
+  exposed-modules: HigherKindedHost

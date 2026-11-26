@@ -1,0 +1,9 @@
+mod api;
+
+host fn first();
+
+host fn second();
+
+pub fn return() { first() }
+
+pub fn return__() { second() }

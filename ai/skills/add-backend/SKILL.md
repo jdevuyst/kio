@@ -87,8 +87,10 @@ fail the change if violated:
   private implementation binding reserves an unreachable identity class where
   host syntax or identifier mapping permits one; otherwise it allocates
   deterministically from the complete namespace-specific seed. A host-visible
-  facade identity instead uses the stable injective semantic mapping and never
-  occupancy-dependent renaming. Classify each import-introduced identity into
+  facade identity instead uses shared
+  [historical public-name allocation](../../../specs/backends/README.md#public-name-allocation),
+  preserving surviving entries while resolving new native collisions.
+  Classify each import-introduced identity into
   the host value, type, module, package, or other namespace that actually
   resolves it; there is no presumed standalone import namespace. Keep actual
   namespaces separate unless the host merges them, and render every declaration
@@ -111,13 +113,30 @@ fail the change if violated:
   discharge
   [`audit-backend-family-conformance`](../audit-backend-family-conformance/SKILL.md)
   § Human-usable host facade. Before implementation, write short complete
-  proposed host examples and public declarations, and compare native
-  alternatives, covering ordinary
+  proposed host examples and public declarations, and
+  [compare native representations](../../topics/emit.md#compare-native-representations),
+  covering ordinary
   capability setup, package creation, calls and data/callback operations in
   both directions. Use that audit's workflow/necessity record to explain the
   whole API and remaining ceremony; compiler acceptance is not the usability
   verdict. At acceptance, reconcile those examples with the actual public
   declarations and independently authored host evidence.
+  Test the proposed shared rules with the
+  [Kio-to-Kio identity check](../../topics/emit.md#kio-to-kio-identity-check):
+  target-specific calling, naming and representation machinery must not become
+  unconditional requirements when Kio already expresses the same interface.
+  Apply [Nominal values and structural host views](../../topics/emit.md#nominal-values-and-structural-host-views)
+  before choosing carriers: compare standalone nominals, named row fields or
+  cases, restricted members and host-selected bindings. Carry the comparison
+  through generics, callbacks and opaque containers. A universal wrapper rule
+  or universal payload-erasure rule is not a representation argument.
+  Work through the [shared example portfolio](../../../specs/backends/README.md#host-interface-example-portfolio)
+  with native host clients, adding focused examples for uncovered mechanisms.
+  Apply its [construction and inspection capability checks](../../topics/emit.md#preserve-construction-and-inspection-capabilities)
+  to every public view and conversion; weaker nominal static checking never
+  authorizes exposing a private projector or bypassing a private constructor.
+  Apply emit's [Proportionate naming limits](../../topics/emit.md#proportionate-naming-limits)
+  guidance before expanding machinery for extreme names.
 - **A settled backend decision propagates to every semantic peer.** State one
   backend-neutral law and its applicability predicate, then record independent
   applicability, conformance, and evidence results for every shipping backend
@@ -130,6 +149,8 @@ fail the change if violated:
   independently agrees. Keep host syntax and genuinely unique integration
   leaves in the backend, and apply the same classification when an audit or
   ergonomic improvement first exposes the rule.
+  Before implementing a decision, locate its owner in the shared backend
+  code. Reuse it wherever its inputs and meaning apply to the new target.
 - **Surface forms must not survive into Kio'** — an emitter consumes strict
   Kio' already classified into `Expr::Low*` / `Expr::Enriched*` nodes; it
   never sees, and must never reintroduce, a surface-only form. (This is a
@@ -378,6 +399,12 @@ artifact and complete host-fence set with those exact stable settings. Floor
 freezing, later compatibility changes, and reason-driven toolchain updates
 follow the canonical emit rule rather than being redefined here.
 
+For language-driven compromises, follow
+[`Revisiting host-language workarounds`](../../topics/emit.md#revisiting-host-language-workarounds):
+verify current upstream capability, distinguish it from the selected baseline,
+and record only evidence-backed conditions for reconsidering the design in
+[`evidence/backend-decisions.md` § Host-language constraints and reconsideration](../../../evidence/backend-decisions.md#host-language-constraints-and-reconsideration).
+
 Choose a concrete generation baseline deliberately, independently of the exact
 development compiler pin. Map its minimum/current-tested endpoints to named
 provisioning environments by ID, leaving exact versions in their native mise
@@ -447,11 +474,11 @@ ABI arity, or another producer-side side channel.
   Fixed role names still require a declaration-local collision argument.
   Every path below that facade
   preserves exact source module components and their boundaries plus selector
-  role (nested module, type, or value) until target-language rendering. A flat
-  host namespace that discards those distinctions, or an occupancy suffix
-  whose spelling changes when an unrelated declaration is added, is
-  non-conformant. The renderer must be deterministic and injective under the
-  host's escaping and name-equivalence rules, while remaining reasonable for
+  role (nested module, type, or value) until target-language rendering. Preserve
+  those identities when native lookup merges their namespaces, and allocate
+  their names through the shared historical collision rules. Surviving entries
+  retain their names under declaration growth and retirement. Apply the host's
+  escaping and name-equivalence rules while keeping the result reasonable for
   a human host author to navigate. Do not replace a usable typed facade with
   string-keyed lookup, untyped universal-value handles, or host-side casts
   merely for emitter convenience. Where exact static expression imposes
@@ -545,11 +572,11 @@ The plug-in points, in the order a new backend fills them:
    demonstrate actual integer-boundary, float-rounding, subnormal and signed-zero
    behavior through the runner. Native constant syntax and intermediate numeric
    conversions must not change those values. Keep independently justified regions in
-   dedicated files: Go separates `emit` / `facade` / `facade_skin`, Swift
-   separates `emit` / `runtime` / `skin`, and Haskell separates `emit` /
-   `skin` / `reconstruct`; JS and Rust keep their current monolithic banner
-   sections. Follow the independently justified regions, not one backend's
-   file count.
+   dedicated files. Go separates `emit`, `facade` and `facade_skin`.
+   Swift separates its runtime, skin and named-row realization. Haskell has
+   separate reconstruction and skin modules. Rust separates rank-N rendering,
+   row views and naming history from its main emitter. Organize those regions
+   according to their responsibilities and the target's needs.
 3. **The boundary facade / SKIN** — select the narrowest current planning and
    conversion architecture whose semantic predicate the new host satisfies;
    do not create a `<Lang>Shapes` registry merely because another backend has
@@ -629,15 +656,16 @@ value names for value bindings; type parameters, aliases, nominal owners, and
 fixed runtime types for type bindings; and every authored, imported, or
 generated identity visible where an import binds into that namespace,
 including aliases and qualifiers when applicable. A public facade identity
-instead derives from the stable injective semantic mapping. Do not conflate
+instead uses the shared historical allocator with its exact semantic owner
+and the host's actual collision scope. Do not conflate
 host namespaces unless the host does. Compare names after the host's escaping,
 raw-identifier decoding, normalization, truncation, and mangling rules. The
 supply for a private implementation binding stays scoped to its lexical or
 emitted owner so declarations outside that owner cannot perturb its spelling.
 A colliding user binding added inside the owner may select a different private
-spelling, but cannot change binding or program meaning. Public facade names do
-not use occupancy-dependent suffixes: their injective semantic mapping remains
-stable when unrelated declarations are added. Declaration and use rendering
+spelling, but cannot change binding or program meaning. Public facade names
+resolve actual collisions using the shared allocation-episode rules; surviving
+entries retain their names as declarations are added or retired. Declaration and use rendering
 consume the same identity; ad hoc per-template counters are not a substitute.
 Any backend type substitution beneath `forall` alpha-freshens a colliding
 binder and all bound uses before descent, including applied-head occurrences.
@@ -1157,7 +1185,7 @@ Run each and resolve its findings:
 - [`audit-generated-binder-hygiene`](../audit-generated-binder-hygiene/SKILL.md)
   — every private generated host/IR value, type, and import binding is outside
   its user-reachable namespace or uses a justified complete allocator, while
-  every public facade identity has a stable injective semantic mapping, with
+  every public facade identity uses the shared historical allocator, with
   alpha-renaming, declaration/use, nested-shadowing, and emitted-artifact
   collision evidence.
 - [`audit-backend-family-conformance`](../audit-backend-family-conformance/SKILL.md)
@@ -1392,10 +1420,12 @@ The backend is accepted only when **all** of the following hold:
    host examples and native alternatives against the actual API using that
    audit's existing record. Any `ARTIFACT_SHAPE` case pins only a durable
    spec- or recorded-measurement-backed fact, and emissions were not counted as
-   runtime cells. For long generated identifiers or filenames, discharge the
-   target's actual limits with native artifact evidence; reuse the existing
-   bounded-mint mechanism where applicable rather than imposing one host's
-   limit on every backend (see the bounded-mint guidance in `ai/topics/emit.md`).
+   runtime cells. For long generated identifiers or filenames, distinguish
+   generator amplification on ordinary input from extreme supplied names under
+   emit's Proportionate naming limits. Use native artifact evidence for actual
+   limits and reuse the existing bounded-mint mechanism where applicable;
+   neither impose one host's limit on every backend nor infer an unlimited-name
+   contract from a stress probe.
 5. The runner's protocol host-body completeness gate passes.
 6. Every native compiler route uses shared `CompilerAdmission` at the actual
    command boundary; cache hits and same-key waiters consume no permit.

@@ -1,0 +1,13 @@
+mod api;
+
+host type I32 role(i32);
+
+host fn read(value: I32) -> I32;
+
+pub fn direct() -> I32 { read(0) }
+
+pub fn callback() -> I32 -> I32 {
+  .(value: I32) { read(value) }
+}
+
+pub fn host_callback() -> I32 -> I32 { read }

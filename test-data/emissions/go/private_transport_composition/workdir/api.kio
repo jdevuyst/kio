@@ -1,0 +1,34 @@
+mod api;
+
+host type Number role(i32);
+
+host fn save[A](value: A);
+
+host fn load[A]() -> A;
+
+pub fn load_any[A]() -> A { load[A]() }
+
+pub fn save_arrow_pair[A]() {
+  save((.(x: A) { x }, .(y: A) { y }))
+}
+
+pub fn save_number_arrow_pair() { save_arrow_pair[Number]() }
+
+pub fn run_number_arrow_pair(value: Number) -> Number {
+  let .(first: Number -> Number, second: Number -> Number) =
+    load[(Number -> Number) & (Number -> Number)]();
+  first(value)
+}
+
+host fn save_seed[A](value: A);
+
+host fn load_seed[A]() -> A;
+
+fn save_seed_callback[A]() {
+  save(.() { load_seed[A]() })
+}
+
+pub fn setup_pair_seed[A](first: A, second: A) {
+  save_seed[A & A]((first, second));
+  save_seed_callback[A & A]()
+}

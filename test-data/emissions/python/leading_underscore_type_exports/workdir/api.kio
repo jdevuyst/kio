@@ -1,0 +1,13 @@
+mod api;
+
+import __intrinsics__;
+
+host type Text role(str);
+
+pub type { _Packet: Text { pub mk; pub get } }
+
+pub fn seal(value: Text) -> _Packet { _Packet.mk(value) }
+
+pub fn open(value: _Packet) -> Text { _Packet.get(value) }
+
+pub fn pair(value: Text) -> Text & Text { __pair__[Text][Text](value, value) }

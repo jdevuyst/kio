@@ -1,0 +1,13 @@
+mod api;
+
+pub fn foo_bar() { () }
+
+pub fn foo_bar_() { () }
+
+pub fn foo_bar__() { () }
+
+pub fn _foo_bar_() { () }
+
+pub fn identity_[T](value: T) -> T { value }
+
+pub fn identity__[T](value: T) -> T { value }

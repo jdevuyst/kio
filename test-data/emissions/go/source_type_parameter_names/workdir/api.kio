@@ -1,0 +1,25 @@
+mod api;
+
+host type Item;
+
+host fn exchange[Value](value: Value) -> Value;
+
+pub fn identity[Item](value: Item) -> Item { exchange(value) }
+
+pub fn reserve[Kio_t0](value: Kio_t0) -> Kio_t0 { value }
+
+pub fn spare[Kio_t32](value: Kio_t32) -> Kio_t32 { value }
+
+pub fn reshape[First](first: First)[Second](second: Second) -> Second & First { (second, first) }
+
+pub rec type { List[Element]: . | (Element & List[Element]) { pub mk; pub get } }
+
+pub fn keep[Element](value: List[Element]) -> List[Element] { value }
+
+pub fn inspect[Element](value: List[Element]) -> . | (Element & List[Element]) { value.>List.get }
+
+pub fn later[Element](value: List[Element]) -> . -> (. | (Element & List[Element])) {
+  .() { value.>List.get }
+}
+
+pub fn repeat[Item](first: Item)[Item](second: Item) -> Item { second }

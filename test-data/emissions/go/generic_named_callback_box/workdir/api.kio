@@ -1,0 +1,15 @@
+mod api;
+
+host type Box[T];
+
+host fn store[T](value: T) -> Box[T];
+
+host fn extract[T](value: Box[T]) -> T;
+
+host fn touch();
+
+fn second[A][B](first: A, second: B) -> B { touch(); second }
+
+pub fn box_named[A][B]() -> Box[(A & B) -> B] { let callback = second[A][B]; store(callback) }
+
+pub fn unpack_any[T](value: Box[T]) -> T { extract(value) }

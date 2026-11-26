@@ -1,0 +1,15 @@
+mod api;
+
+host type Text role(str);
+
+pub type A = Text & Text;
+
+pub type B = Text & Text;
+
+pub type Pair[T] = T & T;
+
+pub type Identity[T] = T;
+
+pub type Impossible[T] = !;
+
+pub fn echo(value: B) -> B { value }

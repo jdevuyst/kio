@@ -1,5 +1,5 @@
 package main
 
-import p "driver/out/go"
+import p "kio/pkg-realpack"
 
-var wrongKind p.Exp_Api__Applied_mk_ret[int, int, string, numberIndex, numberIndex]
+var wrongKind p.Applied[numberIndex, numberIndex]

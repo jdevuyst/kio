@@ -1,0 +1,10 @@
+package main
+
+import artifact "driver/artifact"
+
+func wrongViewRecover(pkg *artifact.Package[int, int, any]) {
+	prepared := pkg.Api.UseCallbackValueCallbackView_().Prepare(func(value int) int {
+		return value
+	})
+	pkg.Api.UseReversedValueCallbackView().Unprepare(prepared)
+}

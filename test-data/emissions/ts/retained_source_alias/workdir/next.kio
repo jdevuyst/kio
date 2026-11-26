@@ -1,0 +1,3 @@
+mod next;
+
+pub type Previous = . | .;

@@ -119,9 +119,7 @@ const JAVA_KEYWORDS: &[&str] = &[
     "while",
 ];
 
-/// Whether `segment` is a legal Java identifier (ASCII ident grammar —
-/// the package name grammar is ASCII, so the emitted namespace stays
-/// ASCII) that is not a Java reserved word.
+/// ASCII spelling grammar for Java namespace segments and emitted identifiers.
 fn java_ident_grammar_ok(segment: &str) -> bool {
     let mut chars = segment.chars();
     let first_ok = chars
@@ -129,6 +127,10 @@ fn java_ident_grammar_ok(segment: &str) -> bool {
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$');
     let rest_ok = chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
     first_ok && rest_ok
+}
+
+pub(crate) fn java_member_identifier_ok(name: &str) -> bool {
+    java_ident_grammar_ok(name) && !JAVA_KEYWORDS.contains(&name)
 }
 
 /// These file-named support classes share the handle's Java package.
@@ -218,6 +220,22 @@ pub fn value_brand(namespace: &str) -> String {
     let mut brand = pascal_case(namespace);
     if !brand.starts_with("KioPkg_") && !brand.starts_with("KioNs_") {
         brand[..1].make_ascii_lowercase();
+    }
+    brand
+}
+
+/// Value-level brand for Rust and Python factories, preserving source snake case.
+pub fn snake_value_brand(namespace: &str) -> String {
+    if let Some(source) = escaped_default_source(namespace) {
+        return format!("__kio_pkg_{}", encode_source_identity(&source));
+    }
+    if crate::naming::is_value_name(namespace) {
+        return namespace.to_owned();
+    }
+    let mut brand = String::from("__kio_ns_");
+    for byte in namespace.bytes() {
+        use std::fmt::Write;
+        write!(&mut brand, "{byte:02x}").expect("writing a string cannot fail");
     }
     brand
 }
@@ -354,9 +372,8 @@ const PYTHON_KEYWORDS: &[&str] = &[
 /// be written as a Python attribute, method, or class-member spelling
 /// (`def and(...)` / `x.and` are syntax errors). Soft keywords (`match`,
 /// `case`, `type`, `_`) are legal identifiers outside their statement
-/// context and return `false`. The `.pyi` stub renderer uses this to
-/// route such a member through `getattr`-typed access rather than a dot
-/// spelling (`specs/backends/python.md` § Item naming).
+/// context and return `false`. Callable leaves and namespace members use
+/// distinct escapes (`specs/backends/python.md` § Item naming).
 pub(crate) fn is_python_keyword(name: &str) -> bool {
     PYTHON_KEYWORDS.contains(&name)
 }
@@ -384,7 +401,7 @@ pub fn default_python_namespace(pkg_name: &str) -> String {
 }
 
 /// Explicit Python module stems use the host's ASCII identifier grammar and
-/// exclude hard keywords and static support. The public factory component uses `value_brand`.
+/// exclude hard keywords and static support. The public factory component uses `snake_value_brand`.
 pub fn validate_python_namespace(value: &str) -> Result<(), String> {
     let mut chars = value.chars();
     let first_ok = chars
@@ -545,7 +562,6 @@ const SWIFT_SUPPORT_BRANDS: &[&str] = &[
 ];
 const SWIFT_SUPPORT_BRAND_PREFIXES: &[&str] = &[
     "KioFacade_",
-    "KioHostType_",
     "KioHostTypeMk_",
     "KioHostTypeIdentity_",
     "KioNewtype_",
@@ -958,6 +974,24 @@ mod tests {
     }
 
     #[test]
+    fn snake_value_brands_preserve_affixes_and_disjoint_namespace_classes() {
+        let cases = [
+            ("my_pkg", "my_pkg"),
+            ("_my_pkg", "_my_pkg"),
+            ("my_pkg_", "my_pkg_"),
+            ("my_pkg__", "my_pkg__"),
+            ("__kio_pkg_match", "__kio_pkg_match"),
+            ("two-part", "__kio_ns_74776f2d70617274"),
+        ];
+        let mut brands = std::collections::BTreeSet::new();
+        for (namespace, expected) in cases {
+            let brand = snake_value_brand(namespace);
+            assert_eq!(brand, expected);
+            assert!(brands.insert(brand));
+        }
+    }
+
+    #[test]
     fn js_brand_is_pascal_case_of_the_stem() {
         // The stem doubles as the brand root: handle `<Handle>`, host
         // `<Handle>Host`, factory `create<Handle>` all derive from this.
@@ -1114,7 +1148,7 @@ mod tests {
         assert!(validate_swift_namespace("KioNativeConstructor").is_err());
         assert!(validate_swift_namespace("KioHostTypeIdentity_api__Box").is_err());
         assert!(validate_swift_namespace("KioFacade_Product_K2_P0_P1").is_err());
-        assert!(validate_swift_namespace("KioHostType_api__Box").is_err());
+        assert!(validate_swift_namespace("KioHostTypeMk_api__Box").is_err());
         assert!(validate_swift_namespace("KioHostTypeMk_api__Box").is_err());
         assert!(validate_swift_namespace("KioNewtype_api__Token").is_err());
         assert!(validate_swift_namespace("KioNewtypeMk_api__Token").is_err());

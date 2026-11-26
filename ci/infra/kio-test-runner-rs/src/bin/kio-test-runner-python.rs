@@ -4,7 +4,7 @@
 //!
 //! The corpus harness supplies the package's artifact namespace
 //! independently of emitted source. The runner uses it to address
-//! `<namespace>.py` and the `create_<value-brand>` factory per
+//! `src/<namespace>/__init__.py` and the `create_<value-brand>` factory per
 //! `specs/backends/python.md` § Output layout; it does not scan the
 //! output directory or inspect package source (`.kio` / `.pkg.kio`).
 //! The host API it drives still comes entirely from the **protocol**
@@ -27,13 +27,122 @@ mod protocol;
 mod runner;
 
 use artifact_identity::{ArtifactIdentity, ArtifactIdentityArgs};
-use host_api::{HostApi, facade_module_selector, facade_type_selector, host_module_key};
+use host_api::HostApi;
 use protocol::{
     ExportDriver, HostFnBinding, HostFnBodyKind, HostTypeBinding, HostTypeFixture,
     NUMERIC_LITERAL_SAMPLES, NumericLiteralExpected, ProtocolExecution, RunnerProtocol,
     WIDE_CALLABLE_SLOT_COUNT,
 };
 use runner::{EXIT_RUNTIME_FAILURE, EXIT_USAGE, TestRunner};
+
+fn callable_name(source: &str) -> String {
+    let mut name = source.to_owned();
+    const KEYWORDS: &[&str] = &[
+        "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class",
+        "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global",
+        "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return",
+        "try", "while", "with", "yield",
+    ];
+    if KEYWORDS.contains(&name.trim_end_matches('_')) {
+        name.push('_');
+    }
+    name
+}
+
+fn return_selector(source: &str) -> String {
+    if !source.ends_with('_') && callable_name(source) != source {
+        format!("{source}_")
+    } else {
+        source.to_owned()
+    }
+}
+
+fn facade_module_selector(source: &str, _root: bool) -> String {
+    return_selector(source)
+}
+
+fn facade_type_selector(source: &str) -> String {
+    return_selector(&host_api::host_name_core(source))
+}
+
+// Build the fixed protocol's own host tree without consulting generated output.
+fn host_paths(host: &HostApi) -> std::collections::BTreeMap<(String, String), (String, String)> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut scopes: BTreeMap<String, BTreeSet<(bool, String, String)>> = BTreeMap::new();
+    for function in &host.functions {
+        let mut parent = String::new();
+        for segment in function
+            .identity
+            .module
+            .split('/')
+            .filter(|part| !part.is_empty())
+        {
+            let owner = if parent.is_empty() {
+                segment.to_owned()
+            } else {
+                format!("{parent}/{segment}")
+            };
+            scopes.entry(parent.clone()).or_default().insert((
+                true,
+                owner.clone(),
+                segment.to_owned(),
+            ));
+            parent = owner;
+        }
+        scopes.entry(parent.clone()).or_default().insert((
+            false,
+            format!("{}:{}", parent, function.identity.leaf),
+            function.identity.leaf.clone(),
+        ));
+    }
+    let mut names = BTreeMap::new();
+    for (_, members) in scopes {
+        let preferred: BTreeSet<_> = members
+            .iter()
+            .map(|(_, _, leaf)| return_selector(leaf))
+            .collect();
+        let mut used = BTreeSet::new();
+        let mut ordered = members.into_iter().collect::<Vec<_>>();
+        ordered.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        let mut deferred = Vec::new();
+        for (module, id, leaf) in ordered {
+            let name = return_selector(&leaf);
+            if used.insert(name.clone()) {
+                names.insert((module, id), name);
+            } else {
+                deferred.push((module, id, name));
+            }
+        }
+        for (module, id, base) in deferred {
+            let mut name = format!("{base}_");
+            while preferred.contains(&name) || used.contains(&name) {
+                name.push('_');
+            }
+            used.insert(name.clone());
+            names.insert((module, id), name);
+        }
+    }
+    host.functions
+        .iter()
+        .map(|function| {
+            let identity = &function.identity;
+            let mut owner = String::new();
+            let mut path = Vec::new();
+            for segment in identity.module.split('/').filter(|part| !part.is_empty()) {
+                if !owner.is_empty() {
+                    owner.push('/');
+                }
+                owner.push_str(segment);
+                path.push(names[&(true, owner.clone())].clone());
+            }
+            let leaf = names[&(false, format!("{}:{}", identity.module, identity.leaf))].clone();
+            (
+                (identity.module.clone(), identity.leaf.clone()),
+                (path.join("."), leaf),
+            )
+        })
+        .collect()
+}
 
 const USAGE: &str = "\
 Usage: kio-test-runner-python [--protocol <name>] <output-dir>
@@ -42,7 +151,7 @@ Import and run the Python module emitted by `kio build python`.
 
 Arguments:
   <output-dir>   Directory containing the Python package module
-                 (`<ns>.py`) emitted by `kio build python`.
+                 (`src/<ns>/__init__.py`) emitted by `kio build python`.
 
 Options:
   --package-name <name>
@@ -203,10 +312,8 @@ def _host(prefix):
         sys.stdout.write(prefix + s)
         return None
     host = types.SimpleNamespace(greeter=types.SimpleNamespace(print=_print))
-    setattr(host, "KioHostIn_" + {string_frame}, lambda value: value)
-    setattr(host, "KioHostOut_" + {string_frame}, lambda value: value)
-    setattr(host, "KioHostIn_" + {i32_frame}, lambda value: value)
-    setattr(host, "KioHostOut_" + {i32_frame}, lambda value: value)
+    host.string_to_kio = host.string_from_kio = lambda value: value
+    host.i32_to_kio = host.i32_from_kio = lambda value: value
     return host
 
 def _pair(pkg, label):
@@ -230,15 +337,13 @@ _pair(_pa, "first")
         lit_b = python_string_literal(stem_b),
         factory_a = python_string_literal(&format!(
             "create_{}",
-            artifact_identity::value_brand(stem_a)
+            artifact_identity::snake_value_brand(stem_a)
         )),
         factory_b = python_string_literal(&format!(
             "create_{}",
-            artifact_identity::value_brand(stem_b)
+            artifact_identity::snake_value_brand(stem_b)
         )),
         main_selector = python_string_literal(&facade_module_selector("main", false)),
-        string_frame = python_string_literal(&python_role_adapter_identity("greeter", "String")),
-        i32_frame = python_string_literal(&python_role_adapter_identity("greeter", "I32")),
     );
     let mut child = Command::new(python_command())
         .arg("-c")
@@ -308,12 +413,12 @@ fn build_driver_script_with_host(
     if protocol == RunnerProtocol::RustCallbackAliases {
         return "raise RuntimeError('rust-callback-aliases tests the Rust public naming contract only')\n".to_owned();
     }
-    let host_types = host_types_literal(protocol.contract().host_types);
+    let host_types = host_types_literal(protocol.contract().host_types, host_api);
     let driver = python_driver(protocol);
     let mut numeric_literal_checks = String::new();
     if protocol == RunnerProtocol::NumericLiteralValues {
         for (leaf, expected) in NUMERIC_LITERAL_SAMPLES {
-            let member = host_api::host_name_core(leaf);
+            let member = callable_name(leaf);
             let call = format!("main.{member}()");
             let check = match expected {
                 NumericLiteralExpected::Integer(_, value) => {
@@ -336,7 +441,7 @@ fn build_driver_script_with_host(
     }
     // The package's public factory is `create_<value-brand>`, derived from
     // the independently supplied artifact identity.
-    let factory = format!("create_{}", artifact_identity::value_brand(namespace));
+    let factory = format!("create_{}", artifact_identity::snake_value_brand(namespace));
     let export_root = match protocol.export_root() {
         Some(root) => python_string_literal(&root),
         None => "None".to_owned(),
@@ -570,6 +675,8 @@ def _float_to_string(value):
 def _host_fn(tag, operation, kind, carrier):
     if tag == "observe-packed":
         return lambda value: observe_packed(value)
+    if tag == "supply-packed":
+        return lambda: supply_packed()
     if tag == "nested-curried-roundtrip":
         def nested_curried_roundtrip(callback):
             _print("round host probe: " + callback("host-left")("host-right") + "\n")
@@ -609,7 +716,7 @@ def _host_fn(tag, operation, kind, carrier):
     if tag == "make-pair-callback":
         return lambda build, seed: build(seed)["left"]
     if tag == "make-step":
-        return lambda delta: module.kio_lift(lambda n: _wrap_int(int(n) + int(delta), 32, True))
+        return lambda delta: lambda n: _wrap_int(int(n) + int(delta), 32, True)
     if tag == "box-make":
         return lambda v: _carrier_out(carrier, v)
     if tag == "box-get":
@@ -677,7 +784,7 @@ def _host_fn(tag, operation, kind, carrier):
                         state = value
                         continue
                     return value
-            reenter = module.kio_lift(run)
+            reenter = run
             return run(initial)
         return loop_reentry
     if tag == "numeric-to-string":
@@ -786,6 +893,7 @@ HOST = types.SimpleNamespace()
 HOST_ROLE_FRAMES = {{}}
 HOST_ROLE_ADAPTERS = {{}}
 HOST_TYPE_FIXTURES = {{}}
+HOST_STORAGE_NAMES = {{}}
 
 def _selected_role_type(label):
     class SelectedRole:
@@ -797,26 +905,14 @@ def _selected_role_type(label):
     SelectedRole.__name__ = "KioRunnerSelected_" + label
     return SelectedRole
 
-def _role_adapter_identity(source_module, leaf, frame):
-    def render(source):
-        leading = len(source) - len(source.lstrip("_"))
-        trailing = len(source) - len(source.rstrip("_"))
-        words = source.strip("_").split("_")
-        return "_" * leading + words[0] + "".join(word[:1].upper() + word[1:] for word in words[1:]) + "_" * trailing
-    components = [render(source) for source in source_module.split("/") + [leaf]]
-    if (not source_module
-            or any(not component or not component.isascii()
-                   or not component.isalnum() for component in components)):
-        return frame
-    return "_".join(components)
-
-for source_module, leaf, frame, fixture in HOST_TYPES:
+for source_module, leaf, frame, fixture, adapters in HOST_TYPES:
     HOST_TYPE_FIXTURES[frame] = fixture
+    if fixture in ("array", "box"):
+        HOST_STORAGE_NAMES[frame] = leaf + "Storage"
     if fixture not in ("role", "selected-role"):
         continue
-    adapter = _role_adapter_identity(source_module, leaf, frame)
     HOST_ROLE_FRAMES[(source_module, leaf)] = frame
-    HOST_ROLE_ADAPTERS[frame] = adapter
+    HOST_ROLE_ADAPTERS[frame] = adapters
     if fixture == "selected-role":
         selected = _selected_role_type(frame)
         def host_in(value, selected=selected, frame=frame):
@@ -828,14 +924,14 @@ for source_module, leaf, frame, fixture in HOST_TYPES:
     else:
         host_in = lambda value: value
         host_out = lambda value: value
-    setattr(HOST, "KioHostIn_" + adapter, host_in)
-    setattr(HOST, "KioHostOut_" + adapter, host_out)
+    setattr(HOST, adapters[0], host_in)
+    setattr(HOST, adapters[1], host_out)
 
 def _role_in(frame, value):
-    return getattr(HOST, "KioHostIn_" + HOST_ROLE_ADAPTERS[frame])(value)
+    return getattr(HOST, HOST_ROLE_ADAPTERS[frame][0])(value)
 
 def _role_out(frame, value):
-    return getattr(HOST, "KioHostOut_" + HOST_ROLE_ADAPTERS[frame])(value)
+    return getattr(HOST, HOST_ROLE_ADAPTERS[frame][1])(value)
 
 def _public_role(source_module, leaf, value):
     return _role_out(HOST_ROLE_FRAMES[(source_module, leaf)], value)
@@ -849,13 +945,13 @@ if PROTOCOL == "host-type-roundtrip":
         raise RuntimeError("readable role adapter did not round-trip")
 
 def _carrier_in(frame, value):
-    expected = getattr(module, "KioHostType_" + frame)[object]
+    expected = getattr(module, HOST_STORAGE_NAMES[frame])[object]
     if type(value) is not expected:
         raise TypeError("expected exact host carrier " + frame)
     return expected.to_native(value)
 
 def _carrier_out(frame, value):
-    return getattr(module, "KioHostType_" + frame)[object].from_native(value)
+    return getattr(module, HOST_STORAGE_NAMES[frame])[object].from_native(value)
 
 def _adapt_host_fn(fn, tag, roles):
     if not any(HOST_TYPE_FIXTURES[frame] == "selected-role" for frame in roles):
@@ -893,11 +989,8 @@ if PROTOCOL == "facade-selector-collisions":
             (ns + "." + leaf) if ns is not None else leaf
             for ns, leaf, _tag, _operation, _kind, _roles, _carrier in HOST_ITEMS
         }}
-        for _source_module, _leaf, frame, fixture in HOST_TYPES:
-            if fixture in ("role", "selected-role"):
-                adapter = _role_adapter_identity(_source_module, _leaf, frame)
-                expected.add("KioHostIn_" + adapter)
-                expected.add("KioHostOut_" + adapter)
+        for adapters in HOST_ROLE_ADAPTERS.values():
+            expected.update(adapters)
         if missing != expected:
             raise RuntimeError("unexpected flat-host rejection: " + message)
     else:
@@ -940,8 +1033,8 @@ elif PROTOCOL == "export-namespace-roundtrip":
     _print(str(utils_ns.echo("namespace-utils")) + "\n")
 elif PROTOCOL == "export-callback-roundtrip":
     main = _base("main")
-    _print(str(main.applyTwice(module.kio_lift(lambda n: n + 3), 10)) + "\n")
-    _print(str(main.makeStep(4)(5)) + "\n")
+    _print(str(main.apply_twice(lambda n: n + 3, 10)) + "\n")
+    _print(str(main.make_step(4)(5)) + "\n")
 elif PROTOCOL == "export-module-roundtrip":
     api = _base("api")
     _print(str(api.tag()) + "\n")
@@ -952,10 +1045,10 @@ elif PROTOCOL == "export-multi-label-roundtrip":
     a = getattr(main, TYPE_SELECTORS["A"])
     b = _type(main, "B")
     main.say({{"left": a.mk(42), "right": b.mk("shown\n")}})
-    row = main.echoPair({{"left": a.mk(88), "right": b.mk("99")}})
+    row = main.echo_pair({{"left": a.mk(88), "right": b.mk("99")}})
     row_a = a.get(row["left"])
     row_b = b.get(row["right"])
-    out_a = a.get(main.echoA(a.mk(111)))
+    out_a = a.get(main.echo_a(a.mk(111)))
     if type(row_a) is not int or type(row_b) is not str or type(out_a) is not int:
         raise RuntimeError("labels facade did not preserve the selected host representations")
     _print(str(row_a) + "\n")
@@ -970,22 +1063,22 @@ elif PROTOCOL == "same-artifact-exchange":
     second_pkg = module.{factory}(second_host)
     first_api, second_api = _base("api"), _base("api", second_pkg)
     for origin, recipient, value in ((first_api, second_api, 17), (second_api, first_api, 29)):
-        result = recipient.readHidden(origin.makeHidden(value))
+        result = recipient.read_hidden(origin.make_hidden(value))
         if result != value:
             raise RuntimeError("exchange payload changed")
         _print("direct: " + str(result) + "\n")
     for origin, recipient, value in ((first_api, second_api, 17), (second_api, first_api, 29)):
-        result = recipient.readBox(origin.boxed(origin.makeHidden(value)))
+        result = recipient.read_box(origin.boxed(origin.make_hidden(value)))
         if result != value:
             raise RuntimeError("exchange payload changed")
         _print("box: " + str(result) + "\n")
     for origin, recipient, value in ((first_api, second_api, 23), (second_api, first_api, 31)):
-        result = recipient.readPacked(origin.makePacked(value))
+        result = recipient.read_packed(origin.make_packed(value))
         if result != value:
             raise RuntimeError("exchange payload changed")
         _print("packed: " + str(result) + "\n")
     for origin, recipient, value in ((first_api, second_api, 17), (second_api, first_api, 29)):
-        result = recipient.runBox(origin.boxedLater(origin.makeHidden(value)))
+        result = recipient.run_box(origin.boxed_later(origin.make_hidden(value)))
         if result != value:
             raise RuntimeError("exchange payload changed")
         _print("callback: " + str(result) + "\n")
@@ -1010,7 +1103,7 @@ elif PROTOCOL == "export-type-only-roundtrip":
     _print(main.ordinary("ordinary-string") + "\n")
     main.phantom()
     _print("phantom-called\n")
-    main.phantomUnit()
+    main.phantom_unit()
     _print("phantom-unit-called\n")
     poly = main.poly()
     _print("poly-returned\n")
@@ -1024,65 +1117,65 @@ elif PROTOCOL == "export-type-only-roundtrip":
     _print(str(value) + "\n")
 elif PROTOCOL == "export-poly-roundtrip":
     root = _root_base()
-    _print(str(root.polyEcho("poly-string")) + "\n")
-    _print(str(root.polyEcho(42)) + "\n")
-    _print(str(root.keepLeft("left", 99)) + "\n")
+    _print(str(root.poly_echo("poly-string")) + "\n")
+    _print(str(root.poly_echo(42)) + "\n")
+    _print(str(root.keep_left("left", 99)) + "\n")
 elif PROTOCOL == "export-poly-callback-roundtrip":
     main = _base("main")
-    _print(main.applyVia(module.kio_lift(lambda s: "via: " + s), "apply") + "\n")
-    _print(str(main.applyVia(module.kio_lift(lambda n: n + 8), 7)) + "\n")
+    _print(main.apply_via(lambda s: "via: " + s, "apply") + "\n")
+    _print(str(main.apply_via(lambda n: n + 8, 7)) + "\n")
 elif PROTOCOL == "incoming-callable-stages":
     api = _base("main")
-    seal, other = api.makeSeal(5), api.makeOther(5)
-    for name in ["typeOnlyResult", "cpsResult"]:
+    seal, other = api.make_seal(5), api.make_other(5)
+    for name in ["type_only_result", "cps_result"]:
         for value in [seal]:
             trace = []
             class Stage:
                 def advance(self):
                     trace.append("advance")
-                    if name == "typeOnlyResult":
+                    if name == "type_only_result":
                         return value
                     def invoke(_hidden):
                         trace.append("invoke")
                         return value
-                    return module.kio_lift(invoke)
+                    return invoke
             getattr(api, name)(api.stash(module.kio_lift_stage(Stage())),
-                module.kio_lift(lambda _unit: trace.append("consume")))
-            expected = ["advance", "consume"] if name == "typeOnlyResult" else ["advance", "invoke", "consume"]
+                lambda _unit: trace.append("consume"))
+            expected = ["advance", "consume"] if name == "type_only_result" else ["advance", "invoke", "consume"]
             if trace != expected:
                 raise RuntimeError("concrete stage result effect order")
         thrown = RuntimeError("host stage exception")
         effects = []
         class FailingStage:
             def advance(self):
-                if name == "typeOnlyResult":
+                if name == "type_only_result":
                     raise thrown
                 def invoke(_hidden):
                     raise thrown
-                return module.kio_lift(invoke)
+                return invoke
         caught = None
         try:
             getattr(api, name)(api.stash(module.kio_lift_stage(FailingStage())),
-                module.kio_lift(lambda _unit: effects.append("consume")))
+                lambda _unit: effects.append("consume"))
         except RuntimeError as error:
             caught = error
         if caught is not thrown or effects:
             raise RuntimeError("stage exception identity")
     effects = []
-    consume = module.kio_lift(lambda _unit: effects.append("consume"))
-    api.typeOnlyResult(api.localStage(seal), consume)
-    api.cpsResult(api.localContinuation(seal), consume)
+    consume = lambda _unit: effects.append("consume")
+    api.type_only_result(api.local_stage(seal), consume)
+    api.cps_result(api.local_continuation(seal), consume)
     if len(effects) != 2:
         raise RuntimeError("Kio-origin stages")
-    observer = api.release(api.specializedObserver(consume))
+    observer = api.release(api.specialized_observer(consume))
     observer(seal)
     if len(effects) != 3:
         raise RuntimeError("escaping Kio specialization")
-    if api.readSeal(seal) != 5:
+    if api.read_seal(seal) != 5:
         raise RuntimeError("local nominal payload access")
     for value in [other, object()]:
         try:
-            api.readSeal(value)
+            api.read_seal(value)
         except TypeError:
             pass
         else:
@@ -1090,9 +1183,9 @@ elif PROTOCOL == "incoming-callable-stages":
     _print("incoming callable stages ok\n")
 elif PROTOCOL == "incoming-callable-views":
     api = _base("main")
-    seal, other = api.makeSeal(5), api.makeOther(5)
+    seal, other = api.make_seal(5), api.make_other(5)
     effects = []
-    consume = module.kio_lift(lambda _unit: effects.append("consume"))
+    consume = lambda _unit: effects.append("consume")
     def rejects(action):
         effects.clear()
         try:
@@ -1103,29 +1196,29 @@ elif PROTOCOL == "incoming-callable-views":
             raise RuntimeError("opaque payload access requires its exact storage owner")
         if effects:
             raise RuntimeError("nominal payload access invoked an unrelated consumer")
-    for invoke in [api.hostResult, api.hostValueResult]:
+    for invoke in [api.host_result, api.host_value_result]:
         effects.clear()
         invoke(_carrier_out({box_frame}, seal), consume)
         if effects != ["consume"]:
             raise RuntimeError("valid host result")
-    for invoke in [api.receive, api.receiveComputed]:
+    for invoke in [api.receive, api.receive_computed]:
         effects.clear()
-        invoke(api.stash(module.kio_lift(lambda _unit: seal)), consume)
+        invoke(api.stash(lambda _unit: seal), consume)
         if effects != ["consume"]:
             raise RuntimeError("valid callback result")
         effects.clear()
-        invoke(api.localCallback(seal), consume)
+        invoke(api.local_callback(seal), consume)
         if effects != ["consume"]:
             raise RuntimeError("Kio-origin callback")
-    specialized = api.release(api.specializedObserver(consume))
+    specialized = api.release(api.specialized_observer(consume))
     effects.clear()
     specialized(seal)
     if effects != ["consume"]:
         raise RuntimeError("valid escaping specialization")
-    if api.readSeal(seal) != 5:
+    if api.read_seal(seal) != 5:
         raise RuntimeError("local nominal payload access")
     for value in [other, object()]:
-        rejects(lambda: api.readSeal(value))
+        rejects(lambda: api.read_seal(value))
     _print("incoming callable views ok\n")
 elif PROTOCOL == "direct-sum-forall-boundary":
     api = _base("api")
@@ -1138,10 +1231,9 @@ elif PROTOCOL == "direct-sum-forall-boundary":
     def callback(value):
         _print("callback\n")
         return value
-    unit = _sum(0, module.kio_lift(unit_call))
-    poly = _sum(1, _stage(lambda: module.kio_lift(poly_call)))
-    callback = module.kio_lift(callback)
-    for transport in [api.relay, lambda value: api.throughCallback(value, callback)]:
+    unit = _sum(0, unit_call)
+    poly = _sum(1, _stage(lambda: poly_call))
+    for transport in [api.relay, lambda value: api.through_callback(value, callback)]:
         left = transport(unit)
         _print("unit ready\n")
         arm, step = _sum_view(left, 2)
@@ -1173,30 +1265,28 @@ elif PROTOCOL == "export-callable-slots-roundtrip":
     def sum_step(value):
         calls[1] += 1
         return value + 7
-    product_step = module.kio_lift(product_step)
-    sum_step = module.kio_lift(sum_step)
-    check(main.applyProduct({{"left": product_step, "right": 11}}), 16)
-    echoed_product = main.echoProduct({{"left": product_step, "right": 17}})
+    check(main.apply_product({{"left": product_step, "right": 11}}), 16)
+    echoed_product = main.echo_product({{"left": product_step, "right": 17}})
     check(echoed_product["right"], 17)
     check(echoed_product["left"](echoed_product["right"]), 22)
-    made_product = main.makeProduct(23)
+    made_product = main.make_product(23)
     check(made_product["right"], 23)
     check(made_product["left"](29), 29)
-    check(main.applySum(_sum(0, sum_step), 31), 38)
-    echoed_sum = main.echoSum(_sum(0, sum_step))
+    check(main.apply_sum(_sum(0, sum_step), 31), 38)
+    echoed_sum = main.echo_sum(_sum(0, sum_step))
     arm, step = _sum_view(echoed_sum, 2)
     check(arm, 0)
     check(step(37), 44)
-    made_sum = main.makeCallableSum()
+    made_sum = main.make_callable_sum()
     arm, step = _sum_view(made_sum, 2)
     check(arm, 0)
     check(step(41), 41)
-    scalar = main.makeScalarSum(97)
+    scalar = main.make_scalar_sum(97)
     arm, value = _sum_view(scalar, 2)
     check(arm, 1)
     check(value, 97)
-    check(main.applySum(scalar, 43), 97)
-    echoed_scalar = main.echoSum(scalar)
+    check(main.apply_sum(scalar, 43), 97)
+    echoed_scalar = main.echo_sum(scalar)
     arm, value = _sum_view(echoed_scalar, 2)
     check(arm, 1)
     check(value, 97)
@@ -1210,10 +1300,10 @@ elif PROTOCOL == "numeric-literal-values":
 elif PROTOCOL == "export-scalar-roundtrip":
     main = _base("main")
     samples = [
-        (main.echoI128, -1208925819614629174706299),
-        (main.echoU128, 2417851639229258349412391),
-        (main.echoF32, 1.5), (main.echoF32, -2.25),
-        (main.echoF64, 1.0000000000000002), (main.echoF64, -3.125),
+        (main.echo_i128, -1208925819614629174706299),
+        (main.echo_u128, 2417851639229258349412391),
+        (main.echo_f32, 1.5), (main.echo_f32, -2.25),
+        (main.echo_f64, 1.0000000000000002), (main.echo_f64, -3.125),
     ]
     for echo, value in samples:
         returned = echo(value)
@@ -1223,11 +1313,11 @@ elif PROTOCOL == "export-scalar-roundtrip":
 elif PROTOCOL == "export-host-owned-roundtrip":
     main = _base("main")
     for value in (7, 19):
-        returned = main.echoToken({{"value": value}})
+        returned = main.echo_token({{"value": value}})
         if type(returned["value"]) is not int or returned["value"] != value:
             raise RuntimeError("token payload changed")
     for value in (42, "box-value"):
-        returned = _carrier_in({box_frame}, main.echoBox(_carrier_out({box_frame}, value)))
+        returned = _carrier_in({box_frame}, main.echo_box(_carrier_out({box_frame}, value)))
         if type(returned) is not type(value) or returned != value:
             raise RuntimeError("box payload changed")
     _print("host-owned payloads ok\n")
@@ -1258,54 +1348,54 @@ elif PROTOCOL == "opaque-compound-roundtrip":
         return _carrier_out({box_frame}, value)
     def print_number(value):
         _print(str(native_i32(value)) + "\n")
-    print_number(main.readSum(box(_sum(0, i32(19)))))
-    print_number(main.readSum(box(_sum(1, None))))
-    print_number(main.readSum(main.makeSum()))
-    print_number(main.readSum(main.makeEmpty()))
+    print_number(main.read_sum(box(_sum(0, i32(19)))))
+    print_number(main.read_sum(box(_sum(1, None))))
+    print_number(main.read_sum(main.make_sum()))
+    print_number(main.read_sum(main.make_empty()))
     calls = [0]
     def step(value):
         calls[0] += 1
         _print("call\n")
         return i32(native_i32(value) + 1)
-    host = box(module.kio_lift(step))
+    host = box(step)
     if calls != [0]:
         raise RuntimeError("opaque callback called during construction")
     print_number(main.call(host, i32(31)))
     print_number(main.call(host, i32(43)))
     if calls != [2]:
         raise RuntimeError("opaque callback count changed")
-    print_number(main.call(main.makeCallable(), i32(47)))
+    print_number(main.call(main.make_callable(), i32(47)))
     nominal = _type(main, "Wrapped").mk({{"left": i32(41), "right": i32(43)}})
-    for value in (main.readNominal(box(nominal)), main.readNominal(main.makeNominal())):
+    for value in (main.read_nominal(box(nominal)), main.read_nominal(main.make_nominal())):
         _print(str(native_i32(value["left"])) + " " + str(native_i32(value["right"])) + "\n")
 elif PROTOCOL == "export-structural-roundtrip":
     main = _base("main")
-    q = main.pairSwap({{ "left": 42, "right": "hello" }})
+    q = main.pair_swap({{ "left": 42, "right": "hello" }})
     _print(str(q["left"]) + " " + str(q["right"]) + "\n")
-    _print(str(main.dispatchLeft(_sum(0, 7))) + "\n")
-    _print(str(main.dispatchLeft(_sum(1, "from-sum"))) + "\n")
+    _print(str(main.dispatch_left(_sum(0, 7))) + "\n")
+    _print(str(main.dispatch_left(_sum(1, "from-sum"))) + "\n")
     wide = main.rotate(_product(list(range(1, 13))))
     _print(str(_product_field(wide, 0, 12)) + " " + str(_product_field(wide, 1, 12)) + " " + str(_product_field(wide, 11, 12)) + "\n")
     _print(str(main.classify(_sum(0, 1, 10))) + "\n")
     _print(str(main.classify(_sum(4, 5, 10))) + "\n")
     _print(str(main.classify(_sum(9, "ten", 10))) + "\n")
-    _print(str(main.classify(main.chooseFirst())) + "\n")
-    _print(str(main.classify(main.chooseMiddle())) + "\n")
-    _print(str(main.classify(main.chooseLast())) + "\n")
+    _print(str(main.classify(main.choose_first())) + "\n")
+    _print(str(main.classify(main.choose_middle())) + "\n")
+    _print(str(main.classify(main.choose_last())) + "\n")
     samples = [
         (0, -101), (1, -12345), (2, -123456789), (3, -9007199254740993),
         (4, 201), (5, 54321), (6, 3456789012), (7, 18014398509481987),
         (8, False), (8, True), (9, "sum-value"),
     ]
     for arm, value in samples:
-        returned = main.echoSum(_sum(arm, value, 10))
+        returned = main.echo_sum(_sum(arm, value, 10))
         returned_arm, returned_value = _sum_view(returned, 10)
         if returned_arm != arm or type(returned_value) is not type(value) or returned_value != value:
             raise RuntimeError("export-structural-roundtrip: sum payload changed at arm " + str(arm))
         payload = str(returned_value).lower() if type(value) is bool else str(returned_value)
         _print(str(main.classify(returned)) + " " + payload + "\n")
 elif PROTOCOL == "export-positional-product-roundtrip":
-    q = _base("main").makePair(7, "hello")
+    q = _base("main").make_pair(7, "hello")
     _print(str(q["left"]) + " " + str(q["right"]) + "\n")
 elif PROTOCOL == "host-existential-roundtrip":
     counts = [0, 0]
@@ -1315,11 +1405,25 @@ elif PROTOCOL == "host-existential-roundtrip":
             counts[1] += 1
             return payload["right"](payload["left"])
         return _type(_base("types"), "Packed").get(value).advance()(
-            _stage(lambda: module.kio_lift(open_payload)))
+            _stage(lambda: open_payload))
     result = _base("main").exercise()
     if type(result["left"]) is not int or type(result["right"]) is not int or result["left"] != 37 or result["right"] != 83 or counts != [2, 2]:
         raise RuntimeError("existential host observations changed")
     _print("existential host opening ok\n")
+    supply_counts = [0, 0]
+    seed = object()
+    def supply_packed():
+        supply_counts[0] += 1
+        def reader(value):
+            supply_counts[1] += 1
+            if value is not seed:
+                raise RuntimeError("existential reader received a different seed")
+            return 97
+        return _type(_base("types"), "Packed").mk({{"left": seed, "right": reader}})
+    supplied = _base("main").read_supplied()
+    if type(supplied) is not int or supplied != 97 or supply_counts != [1, 1]:
+        raise RuntimeError("existential package opening changed")
+    _print("existential package opening ok\n")
 elif PROTOCOL == "export-functor-dict-roundtrip":
     main = _base("main")
     box = _type(_base("types"), "Box")
@@ -1331,8 +1435,6 @@ elif PROTOCOL == "export-functor-dict-roundtrip":
     def to_integer(value):
         texts.append(value)
         return len(value)
-    to_text = module.kio_lift(to_text)
-    to_integer = module.kio_lift(to_integer)
     def wrap(value):
         return box.mk({{"left": value, "right": None}})
     def unwrap(value):
@@ -1343,9 +1445,9 @@ elif PROTOCOL == "export-functor-dict-roundtrip":
     def check(actual, expected):
         if type(actual) is not type(expected) or actual != expected:
             raise RuntimeError("functor payload changed")
-    dictionary = main.echoFunctor(main.boxFunctor())
-    check(unwrap(main.applyFunctor(dictionary, to_text, wrap(42))), "v:42")
-    check(unwrap(main.applyFunctor(dictionary, to_integer, wrap("apple"))), 5)
+    dictionary = main.echo_functor(main.box_functor())
+    check(unwrap(main.apply_functor(dictionary, to_text, wrap(42))), "v:42")
+    check(unwrap(main.apply_functor(dictionary, to_integer, wrap("apple"))), 5)
     mapping = functor.get(dictionary)
     check(unwrap(mapping.advance().advance()({{"left": to_text, "right": wrap(7)}})), "v:7")
     check(unwrap(mapping.advance().advance()({{"left": to_integer, "right": wrap("pear")}})), 4)
@@ -1359,7 +1461,7 @@ elif PROTOCOL == "export-type-roundtrip":
     _print(str(payload["right"]) + "\n")
 elif PROTOCOL == "export-newtype-sum-roundtrip":
     main = _base("main")
-    _print(str(main.firstOr(0, main.pack(7, "hi"))) + "\n")
+    _print(str(main.first_or(0, main.pack(7, "hi"))) + "\n")
 elif PROTOCOL == "export-newtype-scalar-roundtrip":
     main = _base("main")
     wrap = _type(main, "Wrap")
@@ -1371,58 +1473,57 @@ elif PROTOCOL == "newtype-visibility-facade":
     right = _base("right")
     i32 = lambda value: _public_role("testapi", "I32", value)
     native_i32 = lambda value: _native_role("testapi", "I32", value)
-    a = facade.makeA(i32(11))
-    b = facade.makeB(i32(22))
+    a = facade.make_a(i32(11))
+    b = facade.make_b(i32(22))
     c = _type(facade, "Constructor_only").mk(i32(33))
-    p = facade.makeProjectorOnlyValue(i32(44))
+    p = facade.make_projector_only_value(i32(44))
     d = _type(facade, "Both_public").mk(i32(55))
     l = left.make(i32(66))
     r = right.make(i32(77))
-    out_a = facade.readA(a)
-    out_b = facade.readB(b)
-    out_c = facade.readConstructorOnlyValue(c)
+    out_a = facade.read_a(a)
+    out_b = facade.read_b(b)
+    out_c = facade.read_constructor_only_value(c)
     out_p = _type(facade, "Projector_only").get(p)
     out_d = _type(facade, "Both_public").get(d)
     out_l = _type(left, "Shared").get(_type(left, "Shared").mk(left.read(l)))
     out_r = _type(right, "Shared").get(_type(right, "Shared").mk(right.read(r)))
     constructor_pair = _type(facade, "Constructor_pair").mk(
         {{ "left": i32(81), "right": i32(82) }})
-    constructor_pair_out = facade.readConstructorPairValue(constructor_pair)
-    projector_pair = facade.makeProjectorPairValue(constructor_pair_out)
+    constructor_pair_out = facade.read_constructor_pair_value(constructor_pair)
+    projector_pair = facade.make_projector_pair_value(constructor_pair_out)
     projector_pair_out = _type(facade, "Projector_pair").get(projector_pair)
-    constructor_generic_out = facade.readConstructorGenericValue(
+    constructor_generic_out = facade.read_constructor_generic_value(
         _type(facade, "Constructor_generic").mk(i32(85)))
     projector_generic_out = _type(facade, "Projector_generic").get(
-        facade.makeProjectorGenericValue(i32(86)))
-    packed = _type(facade, "Packed_function").mk(module.kio_lift(
-        lambda value: i32(native_i32(value["left"]) + native_i32(value["right"]))))
+        facade.make_projector_generic_value(i32(86)))
+    packed = _type(facade, "Packed_function").mk(
+        lambda value: i32(native_i32(value["left"]) + native_i32(value["right"])))
     unpacked = _type(facade, "Packed_function").get(packed)
     packed_out = unpacked(constructor_pair_out)
     existential_out = _type(facade, "Existential_unit").get(
-        facade.makeExistentialUnitValue()).advance()(_stage(lambda: module.kio_lift(lambda _value: i32(89))))
+        facade.make_existential_unit_value()).advance()(_stage(lambda: lambda _value: i32(89)))
     existential_empty_out = _type(facade, "Existential_empty").get(
-        facade.makeExistentialEmptyValue()).advance()(_stage(lambda: module.kio_lift(lambda _unit: i32(90))))
+        facade.make_existential_empty_value()).advance()(_stage(lambda: lambda _unit: i32(90)))
     recursive_both = _type(facade, "Recursive_both").mk(
-        facade.recursiveBothBasePayload())
-    recursive_both_out = facade.recursiveBothPayloadIsBase(
+        facade.recursive_both_base_payload())
+    recursive_both_out = facade.recursive_both_payload_is_base(
         _type(facade, "Recursive_both").get(recursive_both))
     recursive_constructor = _type(facade, "Recursive_constructor").mk(
-        facade.recursiveConstructorBasePayload())
-    recursive_constructor_out = facade.recursiveConstructorPayloadIsBase(
-        facade.readRecursiveConstructorValue(recursive_constructor))
-    recursive_projector_out = facade.recursiveProjectorPayloadIsBase(
+        facade.recursive_constructor_base_payload())
+    recursive_constructor_out = facade.recursive_constructor_payload_is_base(
+        facade.read_recursive_constructor_value(recursive_constructor))
+    recursive_projector_out = facade.recursive_projector_payload_is_base(
         _type(facade, "Recursive_projector").get(
-            facade.makeRecursiveProjectorBase()))
+            facade.make_recursive_projector_base()))
     constructor_inputs = []
     def constructor_step(value):
         seed = native_i32(value["left"])
         constructor_inputs.append(seed)
         return i32(seed + 3)
-    constructor_step = module.kio_lift(constructor_step)
     constructed = _type(facade, "Constructor_spread").mk(_stage(lambda: constructor_step))
-    if native_i32(facade.invokeConstructorSpreadI32(constructed, i32(101))) != 104 or native_i32(facade.invokeConstructorSpreadUnit(constructed, i32(102))) != 105 or constructor_inputs != [101, 102]:
+    if native_i32(facade.invoke_constructor_spread_i32(constructed, i32(101))) != 104 or native_i32(facade.invoke_constructor_spread_unit(constructed, i32(102))) != 105 or constructor_inputs != [101, 102]:
         raise RuntimeError("constructor-only polymorphic callback changed")
-    projected = _type(facade, "Projector_spread").get(facade.makeProjectorSpreadValue())
+    projected = _type(facade, "Projector_spread").get(facade.make_projector_spread_value())
     if native_i32(projected.advance()({{"left": i32(111), "right": i32(1)}})) != 111 or native_i32(projected.advance()({{"left": i32(112), "right": None}})) != 112:
         raise RuntimeError("projector-only polymorphic callback changed")
     spread_payloads = []
@@ -1437,21 +1538,21 @@ elif PROTOCOL == "newtype-visibility-facade":
             raise RuntimeError("existential payload is not callable")
         recursive_payloads.append(value)
         return i32(92)
-    opened_spread = _type(facade, "Existential_spread").get(facade.makeExistentialSpreadValue()).advance()(_stage(lambda: module.kio_lift(open_spread)))
-    opened_recursive = _type(facade, "Recursive_existential_function").get(facade.makeRecursiveExistentialFunctionValue()).advance()(_stage(lambda: module.kio_lift(open_recursive)))
+    opened_spread = _type(facade, "Existential_spread").get(facade.make_existential_spread_value()).advance()(_stage(lambda: open_spread))
+    opened_recursive = _type(facade, "Recursive_existential_function").get(facade.make_recursive_existential_function_value()).advance()(_stage(lambda: open_recursive))
     if native_i32(opened_spread) != 91 or native_i32(opened_recursive) != 92 or len(spread_payloads) != 1 or len(recursive_payloads) != 1:
         raise RuntimeError("existential continuation count changed")
-    cycle_outer = facade.makeVisibleCycleOuterBase()
+    cycle_outer = facade.make_visible_cycle_outer_base()
     cycle = _type(facade, "Visible_cycle_outer")
     cycle_inner = cycle.get(cycle_outer)
     if type(cycle.get(cycle.mk(cycle_inner))) is not type(cycle_inner):
         raise RuntimeError("hidden carrier did not cut the visible outer recursion")
-    comptime_outer = facade.makeVisibleComptimeOuterBase()
+    comptime_outer = facade.make_visible_comptime_outer_base()
     comptime = _type(facade, "Visible_comptime_outer")
     comptime_inner = comptime.get(comptime_outer)
     if type(comptime.get(comptime.mk(comptime_inner))) is not type(comptime_inner):
         raise RuntimeError("hidden compile-time payload changed the visible outer boundary")
-    for reader, wrong in [(facade.readA, b), (facade.readB, a)]:
+    for reader, wrong in [(facade.read_a, b), (facade.read_b, a)]:
         try:
             reader(wrong)
         except TypeError:
@@ -1518,24 +1619,24 @@ elif PROTOCOL == "export-nested-product-roundtrip":
     _print(str(inner["left"]) + "\n")
     _print(str(inner["right"]) + "\n")
 elif PROTOCOL == "public-word-names":
-    word_api = _root_base().wordApi
-    _print(str(word_api.readWord()) + "\n")
-    _print(str(word_api._readWord()) + "\n")
-    _print(str(word_api.readWord_()) + "\n")
-    _print(str(word_api._readWord_()) + "\n")
-    _print(str(word_api.readWord__()) + "\n")
-    word_nodes = word_api.KioModule_wordNodes
-    boxed = word_nodes.KioType__uWordBox_u_u.mk(55)
-    if word_nodes.KioType__uWordBox_u_u.get(boxed) != 55:
+    word_api = _root_base().word_api
+    _print(str(word_api.read_word()) + "\n")
+    _print(str(word_api._read_word()) + "\n")
+    _print(str(word_api.read_word_()) + "\n")
+    _print(str(word_api._read_word_()) + "\n")
+    _print(str(word_api.read_word__()) + "\n")
+    word_nodes = word_api.word_nodes
+    boxed = word_nodes._WordBox__.mk(55)
+    if word_nodes._WordBox__.get(boxed) != 55:
         raise RuntimeError("incorrect public nominal wrapper payload")
-    _print(str(word_nodes.KioType__uWordBox_u_u.get(boxed)) + "\n")
-    _print(str(word_nodes.keepWord(66)) + "\n")
-    other_nodes = word_api.KioModule_otherNodes
-    pair = word_api.keepPair({{"left": word_nodes.KioType__uWordBox_u_u.mk(77), "right": other_nodes.KioType__uWordBox_u_u.mk(88)}})
-    _print(str(word_nodes.KioType__uWordBox_u_u.get(pair["left"])) + "\n")
-    _print(str(other_nodes.KioType__uWordBox_u_u.get(pair["right"])) + "\n")
+    _print(str(word_nodes._WordBox__.get(boxed)) + "\n")
+    _print(str(word_nodes.keep_word(66)) + "\n")
+    other_nodes = word_api.other_nodes
+    pair = word_api.keep_pair({{"left": word_nodes._WordBox__.mk(77), "right": other_nodes._WordBox__.mk(88)}})
+    _print(str(word_nodes._WordBox__.get(pair["left"])) + "\n")
+    _print(str(other_nodes._WordBox__.get(pair["right"])) + "\n")
     try:
-        other_nodes.KioType__uWordBox_u_u.get(pair["left"])
+        other_nodes._WordBox__.get(pair["left"])
     except TypeError:
         pass
     else:
@@ -1553,7 +1654,7 @@ elif PROTOCOL == "export-compound-input-once":
         callback_calls += 1
         line("callback")
         return {{"left": 9, "right": "callback-value"}}
-    returned = api.callback(module.kio_lift(callback))
+    returned = api.callback(callback)
     if callback_calls != 1:
         raise RuntimeError("compound-input-once: callback count " + str(callback_calls))
     line(returned["left"])
@@ -1563,7 +1664,7 @@ elif PROTOCOL == "export-compound-input-once":
     choice_type = _type(api, "Choice")
     inner = inner_type.mk({{"left": 11, "right": 13}})
     outer = outer_type.mk({{"left": "nest", "right": inner}})
-    nested = outer_type.get(api.echoOuter(outer))
+    nested = outer_type.get(api.echo_outer(outer))
     nested_inner = inner_type.get(nested["right"])
     line(nested["left"])
     line(nested_inner["left"])
@@ -1571,7 +1672,7 @@ elif PROTOCOL == "export-compound-input-once":
     for index, choice in enumerate([api.first(17), api.middle(19, 23), api.last("choice", 29, 31)]):
         payload = choice_type.get(choice)
         rebuilt = choice_type.mk(payload)
-        returned = choice_type.get(api.echoChoice(rebuilt))
+        returned = choice_type.get(api.echo_choice(rebuilt))
         arm, value = _sum_view(returned, 3)
         if arm != index:
             raise RuntimeError("compound-input-once: selected arm changed")
@@ -1587,19 +1688,19 @@ elif PROTOCOL == "export-compound-input-once":
             line(outer["left"])
             line(inner["left"])
             line(inner["right"])
-    line(api.echoText("atomic"))
+    line(api.echo_text("atomic"))
 elif PROTOCOL == "export-curried-facade":
     _print(_base("main").pick("ku", "rz") + "\n")
     _print(str(_base("main").last(1, 2, 3)) + "\n")
 elif PROTOCOL == "nested-curried-roundtrip":
     api = _base("api")
-    join = module.kio_lift(lambda left: module.kio_lift(lambda right: left + "/" + right))
-    via_host = api.viaHost(join)
+    join = lambda left: lambda right: left + "/" + right
+    via_host = api.via_host(join)
     _print("via host: " + via_host("env-left")("env-right") + "\n")
-    round_export = api.roundExport(join)
+    round_export = api.round_export(join)
     _print("round export: " + round_export("export-left")("export-right") + "\n")
 elif PROTOCOL == "host-substituted-unit-callback":
-    _print(_base("api").viaHost(module.kio_lift(lambda _unit: "callback")) + "\n")
+    _print(_base("api").via_host(lambda _unit: "callback") + "\n")
 elif PROTOCOL == "returned-forall-call-by-value":
     _base("main").main()
 elif PROTOCOL == "returned-forall-host-failure":
@@ -1615,7 +1716,7 @@ elif PROTOCOL == "returned-forall-host-failure":
         raise RuntimeError("produce did not fail")
 elif PROTOCOL == "export-newtype-ignored-argument-roundtrip":
     main = _base("main")
-    wrapped = main.fromI32(7)
+    wrapped = main.from_i32(7)
     constant = _type(main, "Wrap").get(wrapped)
     scalar = _type(main, "Const").get(constant)
     if type(scalar) is not int or scalar != 7:
@@ -1626,15 +1727,15 @@ elif PROTOCOL == "export-newtype-ignored-argument-roundtrip":
         pass
     else:
         raise RuntimeError("raw dictionary forged an opaque newtype")
-    _print(str(main.toI32(wrapped)) + "\n")
+    _print(str(main.to_i32(wrapped)) + "\n")
 elif PROTOCOL == "recursive-newtype-boundary":
     main = _base("main")
     root_type = _type(main, "Root")
-    payload = main.basePayload()
+    payload = main.base_payload()
     root = root_type.mk(payload)
     kept = main.keep(root)
     projected = root_type.get(kept)
-    _print(str(main.acceptPayload(projected)) + "\n")
+    _print(str(main.accept_payload(projected)) + "\n")
 elif PROTOCOL == "facade-selector-collisions":
     api = _base("api")
     api.pkg()
@@ -1645,7 +1746,7 @@ elif PROTOCOL == "facade-selector-collisions":
     _print(str(getattr(foo, MODULE_SELECTORS["bar"]).value(9, 1)) + "\n")
     _print(str(_base("foo_bar").value(10, 2)) + "\n")
     _print(str(_base("i").value(41, 1)) + "\n")
-    api.child()
+    api.child_()
     _print("api.child function\n")
     getattr(api, MODULE_SELECTORS["child"]).value()
     _print("api/child module\n")
@@ -1666,7 +1767,7 @@ elif PROTOCOL == "export-wide-callable":
     _print(str(out["right"]["left"]) + "\n")
     _print(str(out["right"]["right"]) + "\n")
     callback_args = _product(list(values))
-    callback_out = main.makeSelect()(callback_args)
+    callback_out = main.make_select()(callback_args)
     _print(str(callback_out["left"]) + "\n")
     _print(str(callback_out["right"]["left"]) + "\n")
     _print(str(callback_out["right"]["right"]) + "\n")
@@ -1687,19 +1788,59 @@ else:
 fn host_items_literal(host_api: &HostApi, protocol: RunnerProtocol) -> String {
     let contract = protocol.contract();
     host_api::assert_host_api(contract, host_api);
+    let paths = host_paths(host_api);
     let entries = host_api
         .functions
         .iter()
         .zip(contract.host_fns)
         .map(|(entry, binding)| {
             assert_eq!(entry.rendered.name, entry.identity.leaf);
-            host_item_literal(&entry.identity, binding, contract.host_types)
+            host_item_literal(
+                &paths[&(entry.identity.module.clone(), entry.identity.leaf.clone())],
+                binding,
+                contract.host_types,
+            )
         })
         .collect::<Vec<_>>();
     format!("[{}]", entries.join(", "))
 }
 
-fn host_types_literal(bindings: &[HostTypeBinding]) -> String {
+fn host_types_literal(bindings: &[HostTypeBinding], host: &HostApi) -> String {
+    // This oracle knows the fixed protocol, including the root namespaces its functions require.
+    let mut occupied: std::collections::BTreeSet<String> = host_paths(host)
+        .into_values()
+        .filter_map(|(module, _)| {
+            module
+                .split('.')
+                .next()
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+        })
+        .collect();
+    let mut roles = bindings
+        .iter()
+        .filter(|binding| {
+            matches!(
+                binding.fixture,
+                HostTypeFixture::Role(_) | HostTypeFixture::SelectedRole(_)
+            )
+        })
+        .collect::<Vec<_>>();
+    roles.sort_by_key(|binding| (binding.module, binding.leaf));
+    let mut adapters = std::collections::BTreeMap::new();
+    for role in roles {
+        let mut allocate = |direction| {
+            let mut name = format!("{}_{direction}", role.leaf.to_ascii_lowercase());
+            while !occupied.insert(name.clone()) {
+                name.push('_');
+            }
+            python_string_literal(&name)
+        };
+        adapters.insert(
+            (role.module, role.leaf),
+            format!("({}, {})", allocate("to_kio"), allocate("from_kio")),
+        );
+    }
     let entries = bindings
         .iter()
         .map(|binding| {
@@ -1712,11 +1853,14 @@ fn host_types_literal(bindings: &[HostTypeBinding]) -> String {
                 HostTypeFixture::Scalar => "scalar",
             };
             format!(
-                "({}, {}, {}, {})",
+                "({}, {}, {}, {}, {})",
                 python_string_literal(binding.module),
                 python_string_literal(binding.leaf),
                 python_string_literal(&exact_host_type_frame(binding.module, binding.leaf)),
                 python_string_literal(fixture),
+                adapters
+                    .get(&(binding.module, binding.leaf))
+                    .map_or("None", String::as_str),
             )
         })
         .collect::<Vec<_>>();
@@ -1724,7 +1868,7 @@ fn host_types_literal(bindings: &[HostTypeBinding]) -> String {
 }
 
 fn host_item_literal(
-    identity: &host_api::HostItemIdentity,
+    path: &(String, String),
     binding: &HostFnBinding,
     host_types: &[HostTypeBinding],
 ) -> String {
@@ -1763,7 +1907,7 @@ fn host_item_literal(
             python_string_literal(&exact_host_type_frame(identity.module, identity.leaf))
         })
         .unwrap_or_else(|| "None".to_owned());
-    let module = (!identity.module.is_empty()).then(|| host_module_key(&identity.module));
+    let module = (!path.0.is_empty()).then_some(&path.0);
     let (tag, operation, kind) = python_host_body_descriptor(binding.body);
     format!(
         "({}, {}, {}, {}, {}, [{}], {})",
@@ -1771,7 +1915,7 @@ fn host_item_literal(
             .as_ref()
             .map(|s| python_string_literal(s))
             .unwrap_or_else(|| "None".to_owned()),
-        python_string_literal(&host_api::host_name_core(&identity.leaf)),
+        python_string_literal(&path.1),
         python_string_literal(tag),
         operation
             .map(python_string_literal)
@@ -1797,23 +1941,6 @@ fn exact_host_type_frame(module: &str, leaf: &str) -> String {
     let leaf = host_api::host_name_core(leaf);
     out.push_str(&format!("N{}_{}", leaf.len(), leaf));
     out
-}
-
-fn python_role_adapter_identity(module: &str, leaf: &str) -> String {
-    let components = module
-        .split('/')
-        .chain(std::iter::once(leaf))
-        .map(host_api::host_name_core)
-        .collect::<Vec<_>>();
-    if module.is_empty()
-        || components.iter().any(|component| {
-            component.is_empty() || !component.bytes().all(|byte| byte.is_ascii_alphanumeric())
-        })
-    {
-        exact_host_type_frame(module, leaf)
-    } else {
-        components.join("_")
-    }
 }
 
 fn python_host_body_descriptor(
@@ -1878,6 +2005,7 @@ fn python_host_body_descriptor(
         HostFnBodyKind::ReturnedForallUnit => ("returned-forall-unit", None, None),
         HostFnBodyKind::ForallStageEffects => ("forall-stage-effects", None, None),
         HostFnBodyKind::ObservePacked { .. } => ("observe-packed", None, None),
+        HostFnBodyKind::SupplyPacked => ("supply-packed", None, None),
         HostFnBodyKind::TraceUnit { text } => ("trace-unit", Some(text), None),
         HostFnBodyKind::StagedUnitCall => ("staged-unit-call", None, None),
         HostFnBodyKind::UnreachableI32Print { .. } => ("unreachable-i32-print", None, None),
@@ -2007,7 +2135,7 @@ fn python_string_literal(s: &str) -> String {
 }
 
 fn package_py_module(dir: &Path, namespace: &str) -> Result<PathBuf, String> {
-    let path = dir.join(format!("{namespace}.py"));
+    let path = dir.join("src").join(namespace).join("__init__.py");
     if path.is_file() {
         Ok(path)
     } else {
@@ -2025,6 +2153,45 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn host_paths_distinguish_modules_functions_and_keyword_fallbacks() {
+        let mut host =
+            host_api::dynamic_host_api(RunnerProtocol::FacadeSelectorCollisions.contract());
+        let template = host
+            .functions
+            .first()
+            .expect("protocol has a host function")
+            .clone();
+        host.functions.clear();
+        for (module, leaf) in [
+            ("api", "users"),
+            ("api/users", "echo"),
+            ("api", "from"),
+            ("api", "from_"),
+        ] {
+            let mut item = template.clone();
+            item.identity = host_api::HostItemIdentity::new(module, leaf);
+            host.functions.push(item);
+        }
+        let paths = host_paths(&host);
+        assert_eq!(
+            paths[&("api".into(), "users".into())],
+            ("api".into(), "users_".into())
+        );
+        assert_eq!(
+            paths[&("api/users".into(), "echo".into())],
+            ("api.users".into(), "echo".into())
+        );
+        assert_eq!(
+            paths[&("api".into(), "from".into())],
+            ("api".into(), "from_".into())
+        );
+        assert_eq!(
+            paths[&("api".into(), "from_".into())],
+            ("api".into(), "from__".into())
+        );
+    }
 
     fn temp_dir(label: &str) -> PathBuf {
         let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -2054,6 +2221,19 @@ mod tests {
     }
 
     #[test]
+    fn keyword_callable_names_keep_affixes_distinct() {
+        assert_eq!(callable_name("return"), "return_");
+        assert_eq!(callable_name("return_"), "return__");
+        assert_eq!(callable_name("return__"), "return___");
+        assert_eq!(callable_name("_return"), "_return");
+        assert_eq!(callable_name("match"), "match");
+        assert_eq!(facade_module_selector("class", false), "class_");
+        assert_eq!(facade_module_selector("class_", false), "class_");
+        assert_eq!(facade_type_selector("_Foo_bar_"), "_FooBar_");
+        assert_eq!(facade_type_selector("True"), "True_");
+    }
+
+    #[test]
     fn exact_api_main_is_required_and_invoked() {
         let output = run_fixture_driver(
             "import types\ndef create_fixture(host):\n    return types.SimpleNamespace(api=types.SimpleNamespace(main=lambda: None))\n",
@@ -2067,14 +2247,14 @@ mod tests {
     }
 
     #[test]
-    fn generated_driver_uses_role_framed_facade_selectors() {
+    fn generated_driver_uses_native_facade_selectors() {
         let script = build_driver_script(
             Path::new("fixture.py"),
             "fixture",
             RunnerProtocol::NewtypeVisibilityFacade,
         );
-        assert!(script.contains("'types': 'KioModule_types'"));
-        assert!(script.contains("'Constructor_only': 'KioType_ConstructorOnly'"));
+        assert!(script.contains("'types': 'types'"));
+        assert!(script.contains("'Constructor_only': 'ConstructorOnly'"));
     }
 
     #[test]
@@ -2085,27 +2265,27 @@ mod tests {
             RunnerProtocol::PublicWordNames,
         );
         for literal in [
-            "word_api.readWord()",
-            "word_api._readWord()",
-            "word_api.readWord_()",
-            "word_api._readWord_()",
-            "word_api.readWord__()",
-            "word_nodes = word_api.KioModule_wordNodes",
-            "word_nodes.KioType__uWordBox_u_u.mk(55)",
-            "word_nodes.KioType__uWordBox_u_u.get(boxed)",
-            "word_nodes.keepWord(66)",
-            "other_nodes = word_api.KioModule_otherNodes",
-            "pair = word_api.keepPair({\"left\": word_nodes.KioType__uWordBox_u_u.mk(77), \"right\": other_nodes.KioType__uWordBox_u_u.mk(88)})",
-            "word_nodes.KioType__uWordBox_u_u.get(pair[\"left\"])",
-            "other_nodes.KioType__uWordBox_u_u.get(pair[\"right\"])",
-            "try:\n        other_nodes.KioType__uWordBox_u_u.get(pair[\"left\"])\n    except TypeError:\n        pass\n    else:\n        raise RuntimeError(\"public same-leaf nominal identities collapsed\")",
+            "word_api.read_word()",
+            "word_api._read_word()",
+            "word_api.read_word_()",
+            "word_api._read_word_()",
+            "word_api.read_word__()",
+            "word_nodes = word_api.word_nodes",
+            "word_nodes._WordBox__.mk(55)",
+            "word_nodes._WordBox__.get(boxed)",
+            "word_nodes.keep_word(66)",
+            "other_nodes = word_api.other_nodes",
+            "pair = word_api.keep_pair({\"left\": word_nodes._WordBox__.mk(77), \"right\": other_nodes._WordBox__.mk(88)})",
+            "word_nodes._WordBox__.get(pair[\"left\"])",
+            "other_nodes._WordBox__.get(pair[\"right\"])",
+            "try:\n        other_nodes._WordBox__.get(pair[\"left\"])\n    except TypeError:\n        pass\n    else:\n        raise RuntimeError(\"public same-leaf nominal identities collapsed\")",
         ] {
             assert!(script.contains(literal), "{script}");
         }
     }
 
     #[test]
-    fn selector_collision_oracle_names_readable_and_fallback_role_adapters() {
+    fn selector_collision_oracle_checks_each_role_adapter() {
         let script = build_driver_script(
             Path::new("fixture.py"),
             "fixture",
@@ -2115,8 +2295,8 @@ mod tests {
             script
                 .contains("for ns, leaf, _tag, _operation, _kind, _roles, _carrier in HOST_ITEMS")
         );
-        assert!(script.contains("expected.add(\"KioHostIn_\" + adapter)"));
-        assert!(script.contains("expected.add(\"KioHostOut_\" + adapter)"));
+        assert!(script.contains("expected.update(adapters)"));
+        assert!(script.contains("('i32_to_kio___', 'i32_from_kio___')"));
     }
 
     #[test]
@@ -2126,7 +2306,7 @@ mod tests {
             "fixture",
             RunnerProtocol::ExportMultilabelRoundtrip,
         );
-        assert!(script.contains("'A': 'KioType_A'"));
+        assert!(script.contains("'A': 'A'"));
         assert!(script.contains("a = getattr(main, TYPE_SELECTORS[\"A\"])"));
         assert!(!script.contains("main.A"));
     }
@@ -2199,16 +2379,8 @@ mod tests {
     }
 
     #[test]
-    fn host_type_frames_and_readable_adapters_keep_disjoint_source_paths() {
+    fn host_type_frames_keep_disjoint_source_paths() {
         assert_eq!(exact_host_type_frame("api", "Box"), "M1_C3_apiN3_Box");
-        assert_eq!(
-            python_role_adapter_identity("m1/c3/api_n3", "Box"),
-            "m1_c3_apiN3_Box"
-        );
-        assert_eq!(
-            python_role_adapter_identity("api_", "Box"),
-            "M1_C4_api_N3_Box"
-        );
         assert_ne!(
             exact_host_type_frame("a/b", "Box"),
             exact_host_type_frame("a_b", "Box")
@@ -2228,11 +2400,13 @@ mod tests {
             leaf: "add_i128",
             body: HostFnBodyKind::StringConcat { string },
         };
-        let string_concat_identity =
-            host_api::HostItemIdentity::new(string_concat.module, string_concat.leaf);
         assert_eq!(
-            host_item_literal(&string_concat_identity, &string_concat, &host_types),
-            "('odd_module', 'addI128', 'string-concat', None, None, ['M1_C7_testapiN6_String'], None)"
+            host_item_literal(
+                &("odd.module".into(), "add_i128".into()),
+                &string_concat,
+                &host_types
+            ),
+            "('odd.module', 'add_i128', 'string-concat', None, None, ['M1_C7_testapiN6_String'], None)"
         );
 
         let arithmetic = HostFnBinding {
@@ -2243,10 +2417,8 @@ mod tests {
                 number: i64,
             },
         };
-        let arithmetic_identity =
-            host_api::HostItemIdentity::new(arithmetic.module, arithmetic.leaf);
         assert_eq!(
-            host_item_literal(&arithmetic_identity, &arithmetic, &host_types),
+            host_item_literal(&("".into(), "print".into()), &arithmetic, &host_types),
             "(None, 'print', 'arithmetic', 'mul', 'i64', ['M1_C7_testapiN3_I64'], None)"
         );
     }
@@ -2254,7 +2426,8 @@ mod tests {
     #[test]
     fn selected_role_host_types_get_distinct_exact_type_frames() {
         let contract = RunnerProtocol::HostTypeRoundtrip.contract();
-        let literal = host_types_literal(contract.host_types);
+        let literal =
+            host_types_literal(contract.host_types, &host_api::dynamic_host_api(contract));
         assert!(literal.contains("'M1_C7_testapiN5_Count', 'selected-role'"));
         assert!(literal.contains("'M1_C7_testapiN3_I32', 'selected-role'"));
         assert!(literal.contains("'M1_C7_testapiN6_String', 'selected-role'"));
@@ -2266,30 +2439,25 @@ mod tests {
 
     #[test]
     fn selected_role_driver_keeps_equal_primitive_roles_distinct() {
-        let count = python_role_adapter_identity("testapi", "Count");
-        let i32 = python_role_adapter_identity("testapi", "I32");
-        let string = python_role_adapter_identity("testapi", "String");
-        let module = format!(
-            r#"import types
+        let module = r#"import types
 def create_fixture(host):
     def main():
-        count = getattr(host, "KioHostOut_{count}")(40)
-        two = getattr(host, "KioHostOut_{count}")(2)
-        exact_i32 = getattr(host, "KioHostOut_{i32}")(37)
+        count = host.count_from_kio(40)
+        two = host.count_from_kio(2)
+        exact_i32 = host.i32_from_kio(37)
         if type(count) is type(exact_i32):
             raise RuntimeError("Count and I32 aliases collapsed")
-        total = host.testapi_arith.addCount(count, two)
-        if getattr(host, "KioHostIn_{count}")(total) != 42:
+        total = host.testapi.arith.add_count(count, two)
+        if host.count_to_kio(total) != 42:
             raise RuntimeError("Count adapter lost the host result")
-        rendered = host.testapi_fmt.countToString(total)
-        if getattr(host, "KioHostIn_{string}")(rendered) != "42":
+        rendered = host.testapi.fmt.count_to_string(total)
+        if host.string_to_kio(rendered) != "42":
             raise RuntimeError("String adapter lost the formatter result")
-        host.testapi_io.print(rendered)
+        host.testapi.io.print(rendered)
     return types.SimpleNamespace(
-        testapi=types.SimpleNamespace(KioModule_main=types.SimpleNamespace(main=main)))
-"#
-        );
-        let output = run_fixture_driver(&module, RunnerProtocol::HostTypeRoundtrip);
+        testapi=types.SimpleNamespace(main=types.SimpleNamespace(main=main)))
+"#;
+        let output = run_fixture_driver(module, RunnerProtocol::HostTypeRoundtrip);
         assert!(
             output.status.success(),
             "{}",
@@ -2300,29 +2468,25 @@ def create_fixture(host):
 
     #[test]
     fn parameterized_host_fixture_uses_the_emitted_declaration_carrier() {
-        let box_frame = exact_host_type_frame("testapi", "Box");
-        let module = format!(
-            r#"import types
-class Carrier:
+        let module = r#"import types
+class BoxStorage:
     def __init__(self, value): self.value = value
     def __class_getitem__(cls, _args): return cls
     @classmethod
     def from_native(cls, value): return cls(value)
     @classmethod
     def to_native(cls, value): return value.value
-KioHostType_{box_frame} = Carrier
 def create_fixture(host):
     def main():
-        box = host.testapi_arith.boxMake(42)
-        if type(box) is not Carrier:
+        box = host.testapi.arith.box_make(42)
+        if type(box) is not BoxStorage:
             raise RuntimeError("Box did not use the emitted carrier")
-        if host.testapi_arith.boxGet(box) != 42:
+        if host.testapi.arith.box_get(box) != 42:
             raise RuntimeError("Box carrier did not round-trip")
     return types.SimpleNamespace(
-        testapi=types.SimpleNamespace(KioModule_main=types.SimpleNamespace(main=main)))
-"#
-        );
-        let output = run_fixture_driver(&module, RunnerProtocol::HostGenericTypeRoundtrip);
+        testapi=types.SimpleNamespace(main=types.SimpleNamespace(main=main)))
+"#;
+        let output = run_fixture_driver(module, RunnerProtocol::HostGenericTypeRoundtrip);
         assert!(
             output.status.success(),
             "{}",

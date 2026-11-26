@@ -1,0 +1,5 @@
+mod directory;
+
+import contacts { type Box; type Contact; type Group }
+
+pub type Entry = Group & Box[Contact];

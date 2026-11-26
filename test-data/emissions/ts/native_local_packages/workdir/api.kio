@@ -1,0 +1,7 @@
+mod api;
+
+host fn alpha();
+
+host fn beta();
+
+pub fn run() { alpha() }

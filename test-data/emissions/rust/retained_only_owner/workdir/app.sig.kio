@@ -1,0 +1,24 @@
+sig app v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod api {
+        host fn legacy();
+        pub fn run()
+      };
+      mod live {
+        host fn active();
+        pub fn run()
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    remove {
+      api.legacy
+    }
+  }
+}

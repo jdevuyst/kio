@@ -1,0 +1,15 @@
+pkg app;
+
+build {
+  target python {
+    out "out/python/";
+    baseline v3_10;
+    namespace "app"
+  }
+}
+
+bridge {
+  shared;
+  a_b;
+  a/b
+}

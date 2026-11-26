@@ -1,0 +1,7 @@
+package main
+
+import k "kio/pkg-store"
+
+func forgetOwner(value k.Box[int]) {
+	_ = k.Box_[int](value)
+}

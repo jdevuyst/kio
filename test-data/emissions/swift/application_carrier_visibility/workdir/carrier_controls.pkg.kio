@@ -3,10 +3,11 @@ pkg carrier_controls;
 build {
   target swift {
     out "out/swift/";
-    baseline v6_0
+    baseline v6_3
   }
 }
 
 bridge {
-  api
+  api;
+  api/**
 }

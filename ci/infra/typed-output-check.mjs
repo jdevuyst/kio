@@ -60,9 +60,10 @@ function checkOutput(row) {
   };
   // Resolve the built directory before host tools normalize their input paths.
   const output = physical(row.output_dir);
-  const runtime = path.join(output, `${row.namespace}.${backend === 'ts' ? 'js' : 'py'}`);
+  const runtime = backend === 'ts' ? path.join(output, `${row.namespace}.js`) : path.join(output, 'src', row.namespace, '__init__.py');
   if (!regular(runtime)) report(`missing generated runtime ${JSON.stringify(runtime)}`);
   let input;
+  let checkerInputs;
   if (backend === 'ts') {
     input = path.join(output, `${row.namespace}.d.ts`);
     if (!regular(input)) {
@@ -70,7 +71,7 @@ function checkOutput(row) {
       return false;
     }
   } else {
-    input = path.join(output, row.namespace);
+    input = path.join(output, 'src', row.namespace);
     const entrypoint = path.join(input, '__init__.pyi');
     if (!regular(entrypoint)) {
       report(`\`${runtime}\` has no generated stub package`);
@@ -84,8 +85,9 @@ function checkOutput(row) {
         report(`\`${entrypoint}\` does not re-export \`${shard}\``);
       }
     }
+    checkerInputs = [entrypoint, ...shards.sort().map(name => path.join(input, name))];
   }
-  const args = backend === 'python' ? [...checkerArgs, '--project', pyrightConfig, input] : [...checkerArgs, input];
+  const args = backend === 'python' ? [...checkerArgs, '--project', pyrightConfig, ...checkerInputs] : [...checkerArgs, input];
   const result = spawnSync(checker, args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
   if (result.error || result.status !== 0) {
     report(`\`${input}\` failed strict type-check:`);
@@ -126,7 +128,7 @@ try {
   } else {
     if (!checker) fail('checker executable is missing');
     if (backend === 'python') {
-      fs.writeFileSync(pyrightConfig, JSON.stringify({ typeCheckingMode: 'strict', pythonVersion: '3.10' }));
+      fs.writeFileSync(pyrightConfig, JSON.stringify({ typeCheckingMode: 'strict', pythonVersion: '3.10', extraPaths: applicable.map(row => path.join(row.output_dir, 'src')) }));
     }
     let valid = true;
     for (const row of applicable) if (!checkOutput(row)) valid = false;

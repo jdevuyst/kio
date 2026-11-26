@@ -7,7 +7,7 @@ host type String role(str);
 /// HOST-GENERIC-DOC Box.
 host type Box[A];
 
-/// NEWTYPE-DOC Token.
+/// NEWTYPE-DOC Token. Keep literal code `KioNewtype_M1_C7_testapiN5_Token`.
 pub type { Token: . { pub mk; pub get } }
 
 /// OPAQUE-DOC Opaque.

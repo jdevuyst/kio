@@ -1,0 +1,11 @@
+mod api;
+
+pub type { Seed[P]: P }
+
+pub type { Read[P]: P -> . }
+
+pub type Surface[P] = Seed[P] & Read[P];
+
+pub type { Packed <P>: Surface[P] }
+
+pub type { Choice <P>: Surface[P] | . }

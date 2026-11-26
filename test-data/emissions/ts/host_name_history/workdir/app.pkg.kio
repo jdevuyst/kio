@@ -1,0 +1,16 @@
+pkg app;
+
+build {
+  cache "out/.kio-cache/";
+
+  target ts {
+    out "out/ts/";
+    baseline v5_0;
+    namespace "app"
+  }
+}
+
+bridge {
+  api;
+  api/users
+}

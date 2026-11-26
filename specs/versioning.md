@@ -162,9 +162,11 @@ Properties:
   re-emit (§ Deprecated host items). For a fixed changelog plus source, `kio sig
   stage` is idempotent: re-running it produces byte-identical output, so the
   file is diffable and CI-gateable.
-- **A build input.** A backend that re-emits deprecated items (§ Deprecated host
-  items) reads the changelog at build time, so build output is a function of
-  *both* the source and the changelog. Both are committed to the package, like
+- **A build input.** Backends use sealed versions to resolve public names
+  that collide in the host language. An earlier entry keeps its allocated
+  name when a later entry conflicts. See [public-name allocation](backends/README.md#public-name-allocation).
+  A backend that re-emits [deprecated host items](#deprecated-host-items)
+  also reads their signatures from this file. Both source and changelog are committed to the package, like
   a lockfile; the changelog is a declared, committed build input, not a hidden
   side channel. An implementation that caches build artifacts must fold the
   changelog's content hash into the artifact cache key — otherwise a changelog

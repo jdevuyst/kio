@@ -18,14 +18,10 @@
 //! contract as a `StubHost` and links that against the emitted package; any
 //! FFI drift therefore fails at `go build`.
 //!
-//! Every native boundary parameter, plus recursively reached callback and
-//! structural slots, is named through the emitted package's `ffi.go`
-//! aliases (`<ns>.Env_<member>_<slot>` /
-//! `<ns>.Exp_<member>_<slot>`). Products use those aliases as generic
-//! flat structs with named fields. Sums use the alias-local
-//! `New<alias>_<k>` constructors and inspect `Case()` through the
-//! per-arm `<alias>_<k>` case aliases, never by scraping emitted source
-//! or naming facade-global helpers.
+//! Ordinary products use the public `Product[T, U]` shape with native
+//! host bindings. Contextual record and sum aliases use their public fields,
+//! constructors, and case types. The runner derives these names from the
+//! protocol without scraping emitted source.
 //!
 //! Pipeline (the [`TestRunner`] implementation):
 //!
@@ -380,13 +376,14 @@ impl TestRunner for GoRunner {
         files.push((
             PathBuf::from("go.mod"),
             format!(
-                "module kiodriver\n\n{GO_DIRECTIVE}\n\nrequire {GO_MODULE_ROOT}/{ns} v0.0.0\n\nreplace {GO_MODULE_ROOT}/{ns} => ./{ns}\n"
+                "module kiodriver\n\n{GO_DIRECTIVE}\n\nrequire {GO_MODULE_ROOT}/pkg-{ns} v0.0.0\n\nreplace {GO_MODULE_ROOT}/pkg-{ns} => ./{ns}\n"
             )
             .into_bytes(),
         ));
         files.push((
             PathBuf::from(format!("{ns}/go.mod")),
-            format!("module {GO_MODULE_ROOT}/{ns}\n\n{GO_DIRECTIVE}\n").into_bytes(),
+            fs::read(output_dir.join("go.mod"))
+                .map_err(|e| format!("reading emitted go.mod: {e}"))?,
         ));
         files.push((PathBuf::from("driver/main.go"), driver.into_bytes()));
         files.sort_by(|a, b| a.0.cmp(&b.0));
@@ -417,14 +414,14 @@ impl GoRunner {
         files.push((
             PathBuf::from("go.mod"),
             format!(
-                "module kiodriver\n\n{GO_DIRECTIVE}\n\nrequire (\n\t{GO_MODULE_ROOT}/{ns_a} v0.0.0\n\t{GO_MODULE_ROOT}/{ns_b} v0.0.0\n)\n\nreplace {GO_MODULE_ROOT}/{ns_a} => ./{ns_a}\n\nreplace {GO_MODULE_ROOT}/{ns_b} => ./{ns_b}\n"
+                "module kiodriver\n\n{GO_DIRECTIVE}\n\nrequire (\n\t{GO_MODULE_ROOT}/pkg-{ns_a} v0.0.0\n\t{GO_MODULE_ROOT}/pkg-{ns_b} v0.0.0\n)\n\nreplace {GO_MODULE_ROOT}/pkg-{ns_a} => ./{ns_a}\n\nreplace {GO_MODULE_ROOT}/pkg-{ns_b} => ./{ns_b}\n"
             )
             .into_bytes(),
         ));
-        for ns in [ns_a, ns_b] {
+        for (ns, dir) in [(ns_a, dir_a), (ns_b, dir_b)] {
             files.push((
                 PathBuf::from(format!("{ns}/go.mod")),
-                format!("module {GO_MODULE_ROOT}/{ns}\n\n{GO_DIRECTIVE}\n").into_bytes(),
+                fs::read(dir.join("go.mod")).map_err(|e| format!("reading emitted go.mod: {e}"))?,
             ));
         }
         files.push((
@@ -502,13 +499,10 @@ impl GoRunner {
 /// The `go 1.NN` directive the runner writes into both `go.mod`s. Folded
 /// into the cache key (see the go adapter's `build_flags`) since it can
 /// affect codegen.
-const GO_DIRECTIVE: &str = "go 1.26";
+const GO_DIRECTIVE: &str = "go 1.27";
 
-/// The module-path root for the synthesized `go.mod`s. A dotted first
-/// element can never collide with a standard-library import path, which
-/// a bare `module <ns>` did for stdlib-named namespaces (`runtime`,
-/// `sort`, ...).
-const GO_MODULE_ROOT: &str = "kio.local";
+/// The module-path root specified by the generated local library contract.
+const GO_MODULE_ROOT: &str = "kio";
 
 /// The Go source-level qualifier the driver binds the artifact package
 /// to: normally the namespace itself (spelled as an explicit import
@@ -535,11 +529,11 @@ fn build_coexist_driver(ns_a: &str, ns_b: &str) -> String {
     let mut out = String::new();
     out.push_str("package main\n\nimport (\n\t\"fmt\"\n\n");
     out.push_str(&format!(
-        "\t{qual_a} \"{GO_MODULE_ROOT}/{ns_a}\"\n\t{qual_b} \"{GO_MODULE_ROOT}/{ns_b}\"\n)\n\n"
+        "\t{qual_a} \"{GO_MODULE_ROOT}/pkg-{ns_a}\"\n\t{qual_b} \"{GO_MODULE_ROOT}/pkg-{ns_b}\"\n)\n\n"
     ));
     for (tag, prefix) in [("A", "first"), ("B", "second")] {
         out.push_str(&format!(
-            "type host{tag} struct{{}}\n\nfunc (host{tag}) Greeter__print(arg0 string) {{\n\tfmt.Print(\"{prefix}: \" + arg0)\n}}\n\n"
+            "type host{tag} struct{{}}\n\nfunc (host{tag}) Print(arg0 string) {{\n\tfmt.Print(\"{prefix}: \" + arg0)\n}}\n\n"
         ));
         selection.render_role_adapters_for(&format!("host{tag}"), &mut out);
     }
@@ -556,7 +550,7 @@ fn build_coexist_driver(ns_a: &str, ns_b: &str) -> String {
     // same generic positional product shape inside distinct package
     // namespaces; reading `.F0` / `.F1` from both proves they coexist.
     out.push_str(
-        "\tpa.Greeter.KioModule_main.Main()\n\tpb.Greeter.KioModule_main.Main()\n\tpa.Greeter.KioModule_main.Main()\n\tqa := pa.Greeter.KioModule_main.Pair()\n\tfmt.Println(\"first pair:\", qa.F0, qa.F1)\n\tqb := pb.Greeter.KioModule_main.Pair()\n\tfmt.Println(\"second pair:\", qb.F0, qb.F1)\n\tqa = pa.Greeter.KioModule_main.Pair()\n\tfmt.Println(\"first pair:\", qa.F0, qa.F1)\n}\n",
+        "\tpa.Greeter.Main.Main()\n\tpb.Greeter.Main.Main()\n\tpa.Greeter.Main.Main()\n\tqa := pa.Greeter.Main.Pair()\n\tfmt.Println(\"first pair:\", qa.F0, qa.F1)\n\tqb := pb.Greeter.Main.Pair()\n\tfmt.Println(\"second pair:\", qb.F0, qb.F1)\n\tqa = pa.Greeter.Main.Pair()\n\tfmt.Println(\"first pair:\", qa.F0, qa.F1)\n}\n",
     );
     out
 }
@@ -591,9 +585,13 @@ fn collect_go_files(
 // Host API construction (Go-typed).
 // =========================================================================
 
+type GoHostSelectors =
+    std::collections::BTreeMap<(&'static str, &'static str, &'static str), String>;
+
 struct GoHostBindingSelection<'a> {
     contract: ProtocolContract,
     roots: Vec<&'a HostTypeBinding>,
+    host_selectors: GoHostSelectors,
 }
 
 impl<'a> GoHostBindingSelection<'a> {
@@ -609,21 +607,42 @@ impl<'a> GoHostBindingSelection<'a> {
                 .cmp(right.module.split('/'))
                 .then_with(|| left.leaf.cmp(right.leaf))
         });
-        Self { contract, roots }
+        Self {
+            contract,
+            roots,
+            host_selectors: go_protocol_host_selectors(contract),
+        }
     }
 
     fn root_arguments(&self) -> String {
-        if self.roots.is_empty() {
-            return String::new();
+        self.arguments_matching(|_| true)
+    }
+
+    fn arguments_matching(&self, keep: impl Fn(&HostTypeBinding) -> bool) -> String {
+        let arguments = self
+            .roots
+            .iter()
+            .copied()
+            .filter(|binding| keep(binding))
+            .map(go_runner_host_type)
+            .collect::<Vec<_>>();
+        if arguments.is_empty() {
+            String::new()
+        } else {
+            format!("[{}]", arguments.join(", "))
         }
-        format!(
-            "[{}]",
-            self.roots
-                .iter()
-                .map(|binding| go_runner_host_type(binding))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
+    }
+
+    fn arguments_for(&self, identities: &[HostTypeIdentity]) -> String {
+        let bindings = identities
+            .iter()
+            .map(|id| self.binding(*id))
+            .collect::<Vec<_>>();
+        self.arguments_matching(|binding| bindings.contains(&binding))
+    }
+
+    fn testapi_arguments<const N: usize>(&self, leaves: [&'static str; N]) -> String {
+        self.arguments_for(&leaves.map(|leaf| HostTypeIdentity::new("testapi", leaf)))
     }
 
     fn binding(&self, identity: HostTypeIdentity) -> &HostTypeBinding {
@@ -696,7 +715,8 @@ impl<'a> GoHostBindingSelection<'a> {
                 HostTypeFixture::Role(role) | HostTypeFixture::SelectedRole(role) => role,
                 _ => continue,
             };
-            let adapter = go_role_adapter_identity(binding.module, binding.leaf);
+            let into = &self.host_selectors[&(binding.module, binding.leaf, "ToKio")];
+            let from = &self.host_selectors[&(binding.module, binding.leaf, "FromKio")];
             let selected = go_runner_host_type(binding);
             let native = go_native_role_type(role);
             let offset_i32 = self.contract.execution
@@ -718,32 +738,15 @@ impl<'a> GoHostBindingSelection<'a> {
             };
             writeln!(
                 out,
-                "func ({receiver}) KioHostIn_{adapter}(value {selected}) {native} {{ return {into_native} }}"
+                "func ({receiver}) {into}(value {selected}) {native} {{ return {into_native} }}"
             )
             .expect("writing to String cannot fail");
             writeln!(
                 out,
-                "func ({receiver}) KioHostOut_{adapter}(value {native}) {selected} {{ return {from_native} }}\n"
+                "func ({receiver}) {from}(value {native}) {selected} {{ return {from_native} }}\n"
             )
             .expect("writing to String cannot fail");
         }
-    }
-}
-
-fn go_role_adapter_identity(module: &str, leaf: &str) -> String {
-    let components = module
-        .split('/')
-        .chain(std::iter::once(leaf))
-        .map(host_api::host_name_core)
-        .collect::<Vec<_>>();
-    if module.is_empty()
-        || components.iter().any(|component| {
-            component.is_empty() || !component.bytes().all(|b| b.is_ascii_alphanumeric())
-        })
-    {
-        go_host_type_frame(module, leaf)
-    } else {
-        components.join("_")
     }
 }
 
@@ -841,8 +844,95 @@ fn go_host_api_for_protocol(
                 .map(|index| format!("T{index}"))
                 .collect(),
         },
-        |binding| go_method(binding, qualifier, selection),
+        |binding| {
+            let mut method = go_method(binding, qualifier, selection);
+            method.name = selection.host_selectors[&(binding.module, binding.leaf, "")].clone();
+            method
+        },
     )
+}
+
+// Unsigned protocols allocate ordinary host methods and conversion hooks in
+// one native selector scope. A source method has priority over a generated
+// adapter first preferred in the same generation.
+fn go_protocol_host_selectors(contract: ProtocolContract) -> GoHostSelectors {
+    use std::collections::BTreeSet;
+
+    let mut candidates = contract
+        .host_fns
+        .iter()
+        .map(|binding| (binding.module, binding.leaf, ""))
+        .chain(
+            contract
+                .host_types
+                .iter()
+                .filter_map(|binding| {
+                    matches!(
+                        binding.fixture,
+                        HostTypeFixture::Role(_) | HostTypeFixture::SelectedRole(_)
+                    )
+                    .then_some([
+                        (binding.module, binding.leaf, "ToKio"),
+                        (binding.module, binding.leaf, "FromKio"),
+                    ])
+                })
+                .flatten(),
+        )
+        .collect::<Vec<_>>();
+    candidates.sort_by_key(|(module, leaf, suffix)| {
+        (!suffix.is_empty(), format!("{module}.{leaf}:{suffix}"))
+    });
+
+    let mut allocated = GoHostSelectors::new();
+    let mut occupied = BTreeSet::new();
+    let mut collisions = Vec::new();
+    for identity @ (_, leaf, suffix) in candidates {
+        let preferred = format!("{}{suffix}", go_preferred_method(leaf));
+        if occupied.insert(preferred.clone()) {
+            allocated.insert(identity, preferred);
+        } else {
+            collisions.push((identity, preferred));
+        }
+    }
+    for (identity @ (module, _, _), preferred) in collisions {
+        let owner: String = module.split('/').map(go_preferred_method).collect();
+        let mut alternative = format!("{owner}{preferred}");
+        while !occupied.insert(alternative.clone()) {
+            alternative.push('_');
+        }
+        allocated.insert(identity, alternative);
+    }
+    allocated
+}
+
+fn go_preferred_method(leaf: &str) -> String {
+    let leaf = leaf.trim_start_matches('_');
+    if leaf.is_empty() {
+        return "Kio".to_owned();
+    }
+    host_api::go_export_capitalize(&host_api::host_name_core(leaf))
+}
+
+fn go_role_product(
+    qualifier: &str,
+    selection: &GoHostBindingSelection<'_>,
+    first: HostRoleRef,
+    second: HostRoleRef,
+) -> String {
+    format!(
+        "{qualifier}.Product[{}, {}]",
+        selection.role_type(first),
+        selection.role_type(second)
+    )
+}
+
+fn go_packed(ns: &str, number: &str) -> String {
+    format!("{ns}.Product[{ns}.Value, func({ns}.Value) {number}]")
+}
+
+fn go_erased_host_carrier(ns: &str, identity: HostTypeIdentity) -> String {
+    let name = go_preferred_method(identity.leaf);
+    format!("{ns}.{name}[{ns}.KioErasedIndex_S]")
 }
 
 fn go_method(
@@ -850,50 +940,25 @@ fn go_method(
     qualifier: &str,
     selection: &GoHostBindingSelection<'_>,
 ) -> TraitMethod {
+    let stage = |slot| env_alias(qualifier, binding.leaf, slot, &selection.root_arguments());
     match binding.body {
-        HostFnBodyKind::DirectSumForallEcho { .. } => go_method_with_types(
-            binding,
-            vec![env_alias(
-                qualifier,
-                binding.module,
-                binding.leaf,
-                "arg0",
-                &selection.root_arguments(),
-            )],
-            env_alias(
-                qualifier,
-                binding.module,
-                binding.leaf,
-                "ret",
-                &selection.root_arguments(),
-            ),
-        ),
-        HostFnBodyKind::CallStep { i32, .. } => {
-            let i32 = selection.role_type(i32);
-            let callback = env_alias(
-                qualifier,
-                binding.module,
-                binding.leaf,
-                "arg0",
-                &selection.root_arguments(),
-            );
-            go_method_with_types(binding, vec![callback, i32.clone()], i32)
+        HostFnBodyKind::DirectSumForallEcho { .. } => {
+            go_method_with_types(binding, vec![stage("arg0")], stage("ret"))
         }
-        HostFnBodyKind::MakePairCallback { i32, .. } => {
-            let i32 = selection.role_type(i32);
+        HostFnBodyKind::CallStep { i32, string, bool_ } => {
+            let arguments =
+                selection.arguments_for(&[i32.identity, string.identity, bool_.identity]);
+            let callback = env_alias(qualifier, binding.leaf, "arg0", &arguments);
+            let number = selection.role_type(i32);
+            go_method_with_types(binding, vec![callback, number.clone()], number)
+        }
+        HostFnBodyKind::MakePairCallback { i32, string } => {
+            let number = selection.role_type(i32);
+            let pair = go_role_product(qualifier, selection, i32, string);
             go_method_with_types(
                 binding,
-                vec![
-                    env_alias(
-                        qualifier,
-                        binding.module,
-                        binding.leaf,
-                        "arg0",
-                        &selection.root_arguments(),
-                    ),
-                    i32.clone(),
-                ],
-                i32,
+                vec![format!("func({number}) {pair}"), number.clone()],
+                number,
             )
         }
         HostFnBodyKind::StagedSecond { string } => {
@@ -903,96 +968,80 @@ fn go_method(
         HostFnBodyKind::MakePairStructural { i32, string } => go_method_with_types(
             binding,
             vec![selection.role_type(i32), selection.role_type(string)],
-            env_alias(
-                qualifier,
-                binding.module,
-                binding.leaf,
-                "ret",
-                &selection.root_arguments(),
-            ),
+            go_role_product(qualifier, selection, i32, string),
         ),
-        HostFnBodyKind::ProducePair { .. } => go_method_with_types(
+        HostFnBodyKind::ProducePair { i32, string } => go_method_with_types(
             binding,
             Vec::new(),
-            env_alias(
-                qualifier,
-                binding.module,
-                binding.leaf,
-                "ret",
-                &selection.root_arguments(),
-            ),
+            go_role_product(qualifier, selection, i32, string),
         ),
-        HostFnBodyKind::MakeStep { i32 } => go_method_with_types(
-            binding,
-            vec![selection.role_type(i32)],
-            env_alias(
-                qualifier,
-                binding.module,
-                binding.leaf,
-                "ret",
-                &selection.root_arguments(),
-            ),
-        ),
-        HostFnBodyKind::ApplyPoly { string } => go_method_with_types(
+        HostFnBodyKind::MakeStep { i32 } => {
+            let number = selection.role_type(i32);
+            go_method_with_types(
+                binding,
+                vec![number.clone()],
+                format!("func({number}) {number}"),
+            )
+        }
+        HostFnBodyKind::ApplyPoly { string } => {
+            go_method_with_types(binding, vec![stage("arg0")], selection.role_type(string))
+        }
+        HostFnBodyKind::SumToString { i32, string } => go_method_with_types(
             binding,
             vec![env_alias(
                 qualifier,
-                binding.module,
                 binding.leaf,
                 "arg0",
-                &selection.root_arguments(),
+                &selection.arguments_for(&[i32.identity, string.identity]),
             )],
             selection.role_type(string),
         ),
-        HostFnBodyKind::SumToString { string, .. } => go_method_with_types(
+        HostFnBodyKind::BoxMake { box_type } => go_method_with_types(
             binding,
-            vec![env_alias(
-                qualifier,
-                binding.module,
-                binding.leaf,
-                "arg0",
-                &selection.root_arguments(),
-            )],
-            selection.role_type(string),
+            vec![format!("{qualifier}.Value")],
+            go_erased_host_carrier(qualifier, box_type),
         ),
-        HostFnBodyKind::BoxMake { .. }
-        | HostFnBodyKind::BoxGet { .. }
-        | HostFnBodyKind::RoundFunctor
+        HostFnBodyKind::BoxGet { box_type } => go_method_with_types(
+            binding,
+            vec![go_erased_host_carrier(qualifier, box_type)],
+            format!("{qualifier}.Value"),
+        ),
+        HostFnBodyKind::RoundFunctor
         | HostFnBodyKind::RoundPicker
         | HostFnBodyKind::RoundPolyThunk
-        | HostFnBodyKind::RoundPolyUnitSlot
-        | HostFnBodyKind::NestedCurriedRoundtrip { .. } => {
-            go_alias_method(binding, qualifier, selection, 1, true)
+        | HostFnBodyKind::RoundPolyUnitSlot => {
+            go_method_with_types(binding, vec![stage("arg0")], stage("ret"))
         }
-        HostFnBodyKind::InvokeSubstitutedUnitCallback { text } => go_method_with_types(
-            binding,
-            vec![env_alias(
-                qualifier,
-                binding.module,
-                binding.leaf,
-                "arg0",
-                &selection.root_arguments(),
-            )],
-            selection.role_type(text),
-        ),
+        HostFnBodyKind::NestedCurriedRoundtrip { string } => {
+            let text = selection.role_type(string);
+            let callback = format!("func({text}) func({text}) {text}");
+            go_method_with_types(binding, vec![callback.clone()], callback)
+        }
+        HostFnBodyKind::InvokeSubstitutedUnitCallback { text } => {
+            let text = selection.role_type(text);
+            go_method_with_types(
+                binding,
+                vec![format!("func({qualifier}.Unit) {text}")],
+                text,
+            )
+        }
         HostFnBodyKind::ReturnedForallUnit | HostFnBodyKind::ForallStageEffects => {
-            go_alias_method(binding, qualifier, selection, 0, true)
+            go_method_with_types(binding, Vec::new(), stage("ret"))
         }
-        HostFnBodyKind::ObservePacked { i32 } => go_method_with_types(
-            binding,
-            vec![env_alias(
-                qualifier,
-                binding.module,
-                binding.leaf,
-                "arg0",
-                &selection.root_arguments(),
-            )],
-            selection.role_type(i32),
-        ),
+        HostFnBodyKind::SupplyPacked => {
+            go_method_with_types(binding, Vec::new(), go_packed(qualifier, "int32"))
+        }
+        HostFnBodyKind::ObservePacked { i32 } => {
+            let number = selection.role_type(i32);
+            let packed = go_packed(qualifier, &number);
+            go_method_with_types(binding, vec![packed], number)
+        }
         HostFnBodyKind::TraceUnit { .. } => {
-            go_alias_method(binding, qualifier, selection, 0, false)
+            go_method_with_types(binding, Vec::new(), "()".to_owned())
         }
-        HostFnBodyKind::StagedUnitCall => go_alias_method(binding, qualifier, selection, 1, false),
+        HostFnBodyKind::StagedUnitCall => {
+            go_method_with_types(binding, vec![format!("{qualifier}.Value")], "()".to_owned())
+        }
         HostFnBodyKind::MakeToken { value_i32, token } => go_method_with_types(
             binding,
             vec![selection.role_type(value_i32)],
@@ -1015,11 +1064,7 @@ fn go_method_with_types(
     arg_types: Vec<String>,
     ret_type: String,
 ) -> TraitMethod {
-    let name = if binding.module.is_empty() {
-        host_api::go_export_capitalize(binding.leaf)
-    } else {
-        go_host_member(binding.module, binding.leaf)
-    };
+    let name = go_preferred_method(binding.leaf);
     TraitMethod {
         name,
         type_params: Vec::new(),
@@ -1029,55 +1074,9 @@ fn go_method_with_types(
     }
 }
 
-/// Project one host method entirely through its stable boundary-slot aliases.
-/// The protocol identity supplies the alias owner and native parameter count;
-/// no fixture type or emitted declaration is inspected to recover a spelling.
-fn go_alias_method(
-    binding: &HostFnBinding,
-    qualifier: &str,
-    selection: &GoHostBindingSelection<'_>,
-    arg_count: usize,
-    has_return: bool,
-) -> TraitMethod {
-    let name = if binding.module.is_empty() {
-        host_api::go_export_capitalize(binding.leaf)
-    } else {
-        go_host_member(binding.module, binding.leaf)
-    };
-    TraitMethod {
-        name,
-        type_params: Vec::new(),
-        arg_types: (0..arg_count)
-            .map(|index| {
-                env_alias(
-                    qualifier,
-                    binding.module,
-                    binding.leaf,
-                    &format!("arg{index}"),
-                    &selection.root_arguments(),
-                )
-            })
-            .collect(),
-        ret_type: if has_return {
-            env_alias(
-                qualifier,
-                binding.module,
-                binding.leaf,
-                "ret",
-                &selection.root_arguments(),
-            )
-        } else {
-            "()".to_owned()
-        },
-        where_clause: String::new(),
-    }
-}
-
-/// Build one canonical host fn's Go-typed [`TraitMethod`] for leaf
-/// `leaf` declared in `module` (the namespaced testapi submodule, or
-/// `None` for a bare env). Structural, function, and sum slots use the
-/// emitted package's stable `ffi.go` aliases. Direct exact host roots use the
-/// package handle's declaration-keyed type parameters instead.
+/// Render canonical host operations with the native types selected by the
+/// protocol and contextual aliases for the sum and callback slots that have
+/// them.
 fn go_canonical_method(
     binding: &HostFnBinding,
     qualifier: &str,
@@ -1090,9 +1089,16 @@ fn go_canonical_method(
         HostFnBodyKind::PrintI32 { value } | HostFnBodyKind::InstanceMark { value } => {
             go_method_with_types(binding, vec![selection.role_type(value)], "()".to_owned())
         }
-        HostFnBodyKind::ReadAsciiLine { .. } => {
-            go_alias_method(binding, qualifier, selection, 0, true)
-        }
+        HostFnBodyKind::ReadAsciiLine { string } => go_method_with_types(
+            binding,
+            Vec::new(),
+            env_alias(
+                qualifier,
+                binding.leaf,
+                "ret",
+                &selection.arguments_for(&[string.identity]),
+            ),
+        ),
         HostFnBodyKind::StringConcat { string } => {
             let string = selection.role_type(string);
             go_method_with_types(binding, vec![string.clone(), string.clone()], string)
@@ -1110,10 +1116,9 @@ fn go_canonical_method(
             vec![selection.role_type(string), selection.role_type(index)],
             env_alias(
                 qualifier,
-                binding.module,
                 binding.leaf,
                 "ret",
-                &selection.root_arguments(),
+                &selection.arguments_for(&[index.identity]),
             ),
         ),
         HostFnBodyKind::Arithmetic { number, .. }
@@ -1130,7 +1135,9 @@ fn go_canonical_method(
             )
         }
         HostFnBodyKind::Loop | HostFnBodyKind::LoopReentry => {
-            go_alias_method(binding, qualifier, selection, 2, true)
+            let value = format!("{qualifier}.Value");
+            let step = env_alias(qualifier, binding.leaf, "arg0", "");
+            go_method_with_types(binding, vec![step, value.clone()], value)
         }
         HostFnBodyKind::StringSlice { string, index } => go_method_with_types(
             binding,
@@ -1144,13 +1151,7 @@ fn go_canonical_method(
         HostFnBodyKind::Exit { status_i32 } => go_method_with_types(
             binding,
             vec![selection.role_type(status_i32)],
-            env_alias(
-                qualifier,
-                binding.module,
-                binding.leaf,
-                "ret",
-                &selection.root_arguments(),
-            ),
+            format!("{qualifier}.Value"),
         ),
         HostFnBodyKind::NumericToString { value, string } => go_method_with_types(
             binding,
@@ -1167,15 +1168,14 @@ fn go_canonical_method(
             vec![selection.role_type(string)],
             selection.role_type(index),
         ),
-        HostFnBodyKind::StringToInt { string, .. } => go_method_with_types(
+        HostFnBodyKind::StringToInt { string, int } => go_method_with_types(
             binding,
             vec![selection.role_type(string)],
             env_alias(
                 qualifier,
-                binding.module,
                 binding.leaf,
                 "ret",
-                &selection.root_arguments(),
+                &selection.arguments_for(&[int.identity]),
             ),
         ),
         // dyn_load_prime's opaque-scalar surface. `Scalar` is a role-less
@@ -1184,9 +1184,7 @@ fn go_canonical_method(
         // `render_go_body`). `make_scalar` / `scalar_of_*` build a `Scalar`;
         // `scalar_as_*` project a `. | <Kind>` sum (named via the ffi `ret`
         // alias); `scalar_is_true` tests an opaque bool.
-        HostFnBodyKind::Array { operation, .. } => {
-            go_array_method(binding, qualifier, selection, operation)
-        }
+        HostFnBodyKind::Array { .. } => go_array_method(binding, qualifier, selection),
         HostFnBodyKind::MakeScalar { string, scalar } => {
             let string = selection.role_type(string);
             go_method_with_types(
@@ -1200,15 +1198,14 @@ fn go_canonical_method(
             vec![selection.role_type(value)],
             selection.host_type(scalar),
         ),
-        HostFnBodyKind::ScalarAs { scalar, .. } => go_method_with_types(
+        HostFnBodyKind::ScalarAs { scalar, value } => go_method_with_types(
             binding,
             vec![selection.host_type(scalar)],
             env_alias(
                 qualifier,
-                binding.module,
                 binding.leaf,
                 "ret",
-                &selection.root_arguments(),
+                &selection.arguments_for(&[value.identity]),
             ),
         ),
         HostFnBodyKind::ScalarIsTrue { scalar, bool_ } => go_method_with_types(
@@ -1237,6 +1234,7 @@ fn go_canonical_method(
         | HostFnBodyKind::InvokeSubstitutedUnitCallback { .. }
         | HostFnBodyKind::ReturnedForallUnit
         | HostFnBodyKind::ForallStageEffects
+        | HostFnBodyKind::SupplyPacked
         | HostFnBodyKind::ObservePacked { .. }
         | HostFnBodyKind::TraceUnit { .. }
         | HostFnBodyKind::StagedUnitCall
@@ -1249,55 +1247,75 @@ fn go_canonical_method(
     }
 }
 
-/// One `array_*` host fn's Go-typed method. Parametric Array/element slots use
-/// their prepared aliases; direct index roots use the declaration-keyed exact
-/// type selected by the protocol.
+/// The host stores erased elements in its declaration-owned array carrier.
+/// Index arguments use the exact protocol role. The pop result is a sum.
 fn go_array_method(
     binding: &HostFnBinding,
     qualifier: &str,
     selection: &GoHostBindingSelection<'_>,
-    operation: &str,
 ) -> TraitMethod {
-    let mut method = match operation {
-        "make-empty" => go_alias_method(binding, qualifier, selection, 0, true),
-        "make-filled" => go_alias_method(binding, qualifier, selection, 2, true),
-        "len" | "pop-back" | "clone" => go_alias_method(binding, qualifier, selection, 1, true),
-        "get" => go_alias_method(binding, qualifier, selection, 2, true),
-        "set" => go_alias_method(binding, qualifier, selection, 3, false),
-        "push" => go_alias_method(binding, qualifier, selection, 2, false),
-        "swap" => go_alias_method(binding, qualifier, selection, 3, false),
-        "clear" => go_alias_method(binding, qualifier, selection, 1, false),
-        other => unreachable!("unknown protocol array operation `{other}`"),
+    let HostFnBodyKind::Array {
+        operation,
+        array,
+        index,
+    } = binding.body
+    else {
+        unreachable!("an array method requires its declared carrier");
     };
-    let index = match binding.body {
-        HostFnBodyKind::Array { index, .. } => index.map(|role| selection.role_type(role)),
-        _ => unreachable!("array renderer received a non-array binding"),
-    };
-    match operation {
-        "make-filled" => method.arg_types[0] = index.expect("make-filled has an index role"),
-        "len" => method.ret_type = index.expect("len has an index role"),
-        "get" | "set" => method.arg_types[1] = index.expect("indexed array op has an index role"),
+    let array = || go_erased_host_carrier(qualifier, array);
+    let index = || selection.role_type(index.expect("indexed array operation has an index role"));
+    let value = || format!("{qualifier}.Value");
+    let unit = || "()".to_owned();
+
+    let (arguments, result) = match operation {
+        "make-empty" => (Vec::new(), array()),
+        "make-filled" => (vec![index(), value()], array()),
+        "len" => (vec![array()], index()),
+        "pop-back" => (vec![array()], env_alias(qualifier, binding.leaf, "ret", "")),
+        "clone" => (vec![array()], array()),
+        "get" => (vec![array(), index()], value()),
+        "set" => (vec![array(), index(), value()], unit()),
+        "push" => (vec![array(), value()], unit()),
         "swap" => {
-            let index = index.expect("swap has an index role");
-            method.arg_types[1] = index.clone();
-            method.arg_types[2] = index;
+            let index = index();
+            (vec![array(), index.clone(), index], unit())
         }
-        "make-empty" | "push" | "pop-back" | "clear" | "clone" => {}
+        "clear" => (vec![array()], unit()),
         other => unreachable!("unknown protocol array operation `{other}`"),
-    }
-    method
+    };
+    go_method_with_types(binding, arguments, result)
 }
 
-/// The Go `ffi.go` alias naming an env member's boundary slot:
-/// `<ns>.Env_<member>_<slot>`, where `<member>` is the emitted
-/// boundary method name (`go_host_member`). Every native parameter and
-/// non-Unit structural return references its prepared alias, while direct
-/// exact host roots come from the protocol's declaration-keyed selection.
-fn env_alias(ns: &str, module: &str, leaf: &str, slot: &str, root_arguments: &str) -> String {
-    format!(
-        "{ns}.Env_{}_{slot}{root_arguments}",
-        go_host_member(module, leaf)
-    )
+/// Spell the public alias of a protocol slot that owns a contextual type.
+fn env_alias(ns: &str, leaf: &str, slot: &str, arguments: &str) -> String {
+    format!("{ns}.{}{arguments}", go_context_alias(leaf, slot))
+}
+
+fn go_context_alias(leaf: &str, slot: &str) -> String {
+    let mut alias = go_preferred_method(leaf);
+    for leg in slot.split('_') {
+        match leg {
+            "ret" | "result" => alias.push_str("Result"),
+            "cbret" => alias.push_str("CallbackResult"),
+            "selected" => alias.push_str("Selected"),
+            "value" => alias.push_str("Value"),
+            _ => {
+                if let Some(index) = leg.strip_prefix("cbarg") {
+                    alias.push_str("CallbackArg");
+                    alias.push_str(index);
+                } else if let Some(index) = leg.strip_prefix("typearg") {
+                    alias.push_str("TypeArg");
+                    alias.push_str(index);
+                } else if let Some(index) = leg.strip_prefix("arg") {
+                    alias.push_str("Arg");
+                    alias.push_str(index);
+                } else {
+                    unreachable!("unknown Go protocol slot `{slot}`");
+                }
+            }
+        }
+    }
+    alias
 }
 
 // =========================================================================
@@ -1317,7 +1335,9 @@ fn build_driver(host: &HostApi, protocol: RunnerProtocol, ns: &str, qual: &str) 
     let contract = protocol.contract();
     let selection = GoHostBindingSelection::new(contract);
     if contract.execution == ProtocolExecution::CompileOnly {
-        return format!("package main\n\nimport _ \"{GO_MODULE_ROOT}/{ns}\"\n\nfunc main() {{}}\n");
+        return format!(
+            "package main\n\nimport _ \"{GO_MODULE_ROOT}/pkg-{ns}\"\n\nfunc main() {{}}\n"
+        );
     }
     let mut out = String::new();
     out.push_str("// Generated by kio-test-runner-go — do not edit by hand.\n");
@@ -1332,7 +1352,7 @@ fn build_driver(host: &HostApi, protocol: RunnerProtocol, ns: &str, qual: &str) 
     out.push_str("\t\"os\"\n");
     out.push_str("\t\"strconv\"\n");
     out.push_str("\t\"strings\"\n");
-    out.push_str(&format!("\t{qual} \"{GO_MODULE_ROOT}/{ns}\"\n"));
+    out.push_str(&format!("\t{qual} \"{GO_MODULE_ROOT}/pkg-{ns}\"\n"));
     out.push_str(")\n\n");
     // Silence unused-import complaints — not every driver uses every pkg.
     out.push_str("var _ = bufio.NewReader\nvar _ = fmt.Sprintf\nvar _ = big.NewInt\nvar _ = os.Stdout\nvar _ = strconv.Itoa\nvar _ = strings.Repeat\n\n");
@@ -1399,15 +1419,10 @@ fn build_driver(host: &HostApi, protocol: RunnerProtocol, ns: &str, qual: &str) 
         );
     }
     if protocol == RunnerProtocol::HostExistentialRoundtrip {
-        let payload = env_alias(
-            qual,
-            "testapi/arith",
-            "observe",
-            "arg0",
-            &selection.root_arguments(),
-        );
+        let payload = go_packed(qual, "int32");
         out.push_str(&format!(
-            "var observePacked func({payload}) int32\nvar existentialObservations int\n\n"
+            "var observePacked func({payload}) int32\nvar existentialObservations int\nvar supplyPacked func() {ns}.Product[{ns}.Value, func({ns}.Value) int32]\nvar existentialSupplies, existentialReads int\n\n",
+            ns = qual
         ));
     }
     if protocol == RunnerProtocol::SameArtifactExchange {
@@ -1526,9 +1541,9 @@ fn render_export_driver(
         }
         // These abstract values are selected solely by the host.
         ExportDriver::PolyRoundtrip => format!(
-            "\tfmt.Println({ns}.NativeAtom[string]({ns}.CallExp_Testapi__polyEcho({root_ns}, {ns}.PrepareAtom(\"poly-string\")).Erase()))\n\
-             \tfmt.Println({ns}.NativeAtom[int32]({ns}.CallExp_Testapi__polyEcho({root_ns}, {ns}.PrepareAtom(int32(42))).Erase()))\n\
-             \tfmt.Println({ns}.NativeAtom[string]({ns}.CallExp_Testapi__keepLeft({root_ns}, {ns}.PrepareAtom(\"left\"), {ns}.PrepareAtom(int32(99))).Erase()))\n"
+            "\tfmt.Println({ns}.NativeAtom[string]({root_ns}.PolyEcho({ns}.PrepareAtom(\"poly-string\")).Erase()))\n\
+             \tfmt.Println({ns}.NativeAtom[int32]({root_ns}.PolyEcho({ns}.PrepareAtom(int32(42))).Erase()))\n\
+             \tfmt.Println({ns}.NativeAtom[string]({root_ns}.KeepLeft({ns}.PrepareAtom(\"left\"), {ns}.PrepareAtom(int32(99))).Erase()))\n"
         ),
         // `apply_twice(step, seed)` and `make_step(delta)` in
         // `testapi/main`; the callback / returned closure are concrete
@@ -1551,10 +1566,11 @@ fn render_export_driver(
         // Each written product parameter stays one native structural value.
         ExportDriver::MultilabelRoundtrip => {
             let main = module("main");
+            let arguments = selection.testapi_arguments(["I32", "String"]);
             let a = type_handle(&main, "A");
             format!(
-                "\t{main}.Say({ns}.Exp_Testapi_main__say_arg0{root_arguments}{{A: 42, B: \"shown\\n\"}})\n\
-                 \trow := {main}.EchoPair({ns}.Exp_Testapi_main__echoPair_arg0{root_arguments}{{A: 88, B: \"99\"}})\n\
+                "\t{main}.Say({ns}.SayArg0{arguments}{{A: 42, B: \"shown\\n\"}})\n\
+                 \trow := {main}.EchoPair({ns}.EchoPairArg0{arguments}{{A: 88, B: \"99\"}})\n\
                  \tfmt.Println(row.A)\n\
                  \tfmt.Println(row.B)\n\
                  \tfmt.Println({a}.Get({main}.EchoA({a}.Mk(111))))\n"
@@ -1573,16 +1589,38 @@ fn render_export_driver(
         ExportDriver::HostExistentialRoundtrip => {
             let main = module("main");
             let types = module("types");
-            let payload = env_alias(
-                ns,
-                "testapi/arith",
-                "observe",
-                "arg0",
-                &selection.root_arguments(),
-            );
+            let payload = go_packed(ns, "int32");
             let packed = go_type_handle_selector("Packed");
             format!(
-                "\topenings := 0\n\tobservePacked = func(value {payload}) int32 {{\n\t\treturn {ns}.NativeAtom[int32]({types}.{packed}.Get(value, func() func({ns}.Exp_Testapi_types__Packed_get_arg1_result_cbarg0{root_arguments}) {ns}.Value {{ return func(pair {ns}.Exp_Testapi_types__Packed_get_arg1_result_cbarg0{root_arguments}) {ns}.Value {{ openings++; return {ns}.Atom(pair.F1(pair.F0)) }} }}))\n\t}}\n\tresult := {main}.Exercise()\n\tif result.F0 != 37 || result.F1 != 83 || existentialObservations != 2 || openings != 2 {{ panic(\"existential host observations changed\") }}\n\tfmt.Println(\"existential host opening ok\")\n"
+                r#"	openings := 0
+	observePacked = func(value {payload}) int32 {{
+		type packedBody = {payload}
+		return {ns}.NativeAtom[int32]({types}.{packed}.Get(value, func() func(packedBody) {ns}.Value {{
+			return func(pair packedBody) {ns}.Value {{
+				openings++
+				return {ns}.Atom(pair.F1(pair.F0))
+			}}
+		}}))
+	}}
+	type seed struct {{ text string }}
+	supplyPacked = func() {ns}.Product[{ns}.Value, func({ns}.Value) int32] {{
+		return {types}.{packed}.Mk({ns}.PackedMkArg0[int32, {ns}.AtomIndex[seed]]{{
+			F0: {ns}.PrepareAtom(seed{{text: "host-only seed"}}),
+			F1: func(value {ns}.Prepared[{ns}.AtomIndex[seed]]) int32 {{
+				if {ns}.NativeAtom[seed](value.Erase()).text != "host-only seed" {{
+					panic("wrong existential seed")
+				}}
+				existentialReads++
+				return 97
+			}},
+		}})
+	}}
+	result := {main}.Exercise()
+	if result.F0 != 37 || result.F1 != 83 || existentialObservations != 2 || openings != 2 {{ panic("existential host observations changed") }}
+	fmt.Println("existential host opening ok")
+	if {main}.ReadSupplied() != 97 || existentialSupplies != 1 || existentialReads != 1 {{ panic("existential package observations changed") }}
+	fmt.Println("existential package opening ok")
+"#
             )
         }
         ExportDriver::FunctorDictRoundtrip => {
@@ -1590,52 +1628,64 @@ fn render_export_driver(
             let types = module("types");
             let box_type = type_handle(&types, "Box");
             let functor = type_handle(&types, "Functor");
-            let roots = root_arguments.trim_start_matches('[').trim_end_matches(']');
             format!(
                 r#"    type numberIndex = {ns}.Index_testapi__I32[int32]
     type textIndex = {ns}.Index_testapi__String[string]
     type boxIndex = {ns}.Index_testapi__types__Box
     type numberValue = {ns}.Prepared[numberIndex]
     type textValue = {ns}.Prepared[textIndex]
-    type numberBox = {ns}.Exp_Testapi_types__Box_mk_arg0[{roots}, numberIndex]
-    type textBox = {ns}.Exp_Testapi_types__Box_mk_arg0[{roots}, textIndex]
+    type numberBox = {ns}.Product[numberValue, {ns}.Unit]
+    type textBox = {ns}.Product[textValue, {ns}.Unit]
     integers := []int32{{}}
     texts := []string{{}}
-    toText := func(value numberValue) textValue {{ number := {ns}.UnprepareHost_testapi_I32(pkg, value); integers = append(integers, number); return {ns}.PrepareHost_testapi_String(pkg, fmt.Sprintf("v:%d", number)) }}
-    toInteger := func(value textValue) numberValue {{ text := {ns}.UnprepareHost_testapi_String(pkg, value); texts = append(texts, text); return {ns}.PrepareHost_testapi_I32(pkg, int32(len(text))) }}
+    toText := func(value numberValue) textValue {{ number := pkg.Testapi.I32View().Unprepare(value); integers = append(integers, number); return pkg.Testapi.StringView().Prepare(fmt.Sprintf("v:%d", number)) }}
+    toInteger := func(value textValue) numberValue {{ text := pkg.Testapi.StringView().Unprepare(value); texts = append(texts, text); return pkg.Testapi.I32View().Prepare(int32(len(text))) }}
     dict := {main}.EchoFunctor({main}.BoxFunctor())
-    first := {ns}.CallExp_Testapi_main__applyFunctor({main}, dict, toText, {ns}.CallExp_Testapi_types__Box_mk({box_type}, numberBox{{F0: {ns}.PrepareHost_testapi_I32(pkg, 42), F1: {ns}.Unit{{}}}}))
-    if {ns}.UnprepareHost_testapi_String(pkg, {ns}.CallExp_Testapi_types__Box_get({box_type}, first).F0) != "v:42" {{ panic("functor integer input") }}
-    second := {ns}.CallExp_Testapi_main__applyFunctor({main}, dict, toInteger, {ns}.CallExp_Testapi_types__Box_mk({box_type}, textBox{{F0: {ns}.PrepareHost_testapi_String(pkg, "apple"), F1: {ns}.Unit{{}}}}))
-    if {ns}.UnprepareHost_testapi_I32(pkg, {ns}.CallExp_Testapi_types__Box_get({box_type}, second).F0) != int32(5) {{ panic("functor text input") }}
-    abstractDict := {ns}.NativeExp_Testapi_types__Functor_get_arg0[{roots}, boxIndex](pkg, {ns}.ValueExp_Testapi_main__boxFunctor_ret(pkg, dict))
-    mapping := {ns}.CallExp_Testapi_types__Functor_get({functor}, abstractDict)
-    numberMapping := {ns}.SelectExp_Testapi_types__Functor_get_ret_selected[textIndex]({ns}.SelectExp_Testapi_types__Functor_get_ret[numberIndex](mapping))
-    thirdValue := numberMapping({ns}.Exp_Testapi_types__Functor_get_ret_selected_selected_cbarg0[{roots}, boxIndex, numberIndex, textIndex]{{F0: toText, F1: {ns}.PrepareExp_Testapi_types__Box_mk_ret[{roots}, numberIndex](pkg, {ns}.CallExp_Testapi_types__Box_mk({box_type}, numberBox{{F0: {ns}.PrepareHost_testapi_I32(pkg, 7), F1: {ns}.Unit{{}}}}))}})
-    third := {ns}.UnprepareExp_Testapi_types__Box_get_arg0[{roots}, textIndex](pkg, thirdValue)
-    if {ns}.UnprepareHost_testapi_String(pkg, {ns}.CallExp_Testapi_types__Box_get({box_type}, third).F0) != "v:7" {{ panic("projected functor integer input") }}
-    textMapping := {ns}.SelectExp_Testapi_types__Functor_get_ret_selected[numberIndex]({ns}.SelectExp_Testapi_types__Functor_get_ret[textIndex](mapping))
-    fourthValue := textMapping({ns}.Exp_Testapi_types__Functor_get_ret_selected_selected_cbarg0[{roots}, boxIndex, textIndex, numberIndex]{{F0: toInteger, F1: {ns}.PrepareExp_Testapi_types__Box_mk_ret[{roots}, textIndex](pkg, {ns}.CallExp_Testapi_types__Box_mk({box_type}, textBox{{F0: {ns}.PrepareHost_testapi_String(pkg, "pear"), F1: {ns}.Unit{{}}}}))}})
-    fourth := {ns}.UnprepareExp_Testapi_types__Box_get_arg0[{roots}, numberIndex](pkg, fourthValue)
-    if {ns}.UnprepareHost_testapi_I32(pkg, {ns}.CallExp_Testapi_types__Box_get({box_type}, fourth).F0) != int32(4) {{ panic("projected functor text input") }}
-    if len(integers) != 2 || integers[0] != 42 || integers[1] != 7 || len(texts) != 2 || texts[0] != "apple" || texts[1] != "pear" {{ panic("functor callback events") }}
+    first := {main}.ApplyFunctor(dict, toText, {box_type}.Mk(numberBox{{F0: pkg.Testapi.I32View().Prepare(42), F1: {ns}.Unit{{}}}}))
+    if pkg.Testapi.StringView().Unprepare({box_type}.Get(first).F0) != "v:42" {{ panic("functor integer input") }}
+    second := {main}.ApplyFunctor(dict, toInteger, {box_type}.Mk(textBox{{F0: pkg.Testapi.StringView().Prepare("apple"), F1: {ns}.Unit{{}}}}))
+    if pkg.Testapi.I32View().Unprepare({box_type}.Get(second).F0) != int32(5) {{ panic("functor text input") }}
+    abstractDict := {functor}.View[boxIndex]().Native({main}.BoxFunctorResultView().Prepare(dict).Erase())
+    mapping := {functor}.Get(abstractDict)
+    numberMapping := {ns}.SelectFunctorResult[textIndex]({ns}.SelectFunctor[numberIndex](mapping))
+    rawPayload := numberBox{{F0: pkg.Testapi.I32View().Prepare(7), F1: {ns}.Unit{{}}}}
+    payloadView := {box_type}.PayloadView[numberIndex]()
+    payload := payloadView.Unprepare(payloadView.Prepare(rawPayload))
+    thirdValue := numberMapping({ns}.FunctorInput[boxIndex, numberIndex, textIndex]{{F0: toText, F1: {box_type}.View[numberIndex]().Prepare({box_type}.Mk(payload))}})
+    third := {box_type}.View[textIndex]().Unprepare(thirdValue)
+    if pkg.Testapi.StringView().Unprepare({box_type}.Get(third).F0) != "v:7" {{ panic("projected functor integer input") }}
+    textMapping := {ns}.SelectFunctorResult[numberIndex]({ns}.SelectFunctor[textIndex](mapping))
+    fourthValue := textMapping({ns}.FunctorInput[boxIndex, textIndex, numberIndex]{{F0: toInteger, F1: {box_type}.View[textIndex]().Prepare({box_type}.Mk(textBox{{F0: pkg.Testapi.StringView().Prepare("pear"), F1: {ns}.Unit{{}}}}))}})
+    fourth := {box_type}.View[numberIndex]().Unprepare(fourthValue)
+    if pkg.Testapi.I32View().Unprepare({box_type}.Get(fourth).F0) != int32(4) {{ panic("projected functor text input") }}
+    starts := 0
+    hostStage := {ns}.NewFunctorStage[int32, string, boxIndex](StubHost{{}}, func() func() func({ns}.Product[func({ns}.Value) {ns}.Value, {ns}.Value]) {ns}.Value {{
+        starts++
+        return mapping.Invoke()
+    }})
+    rebuilt := {functor}.Mk[boxIndex](hostStage)
+    concrete := {main}.ApplyFunctorDictView().Native({functor}.View[boxIndex]().Prepare(rebuilt).Erase())
+    if starts != 0 {{ panic("early dictionary specialization") }}
+    fifth := {main}.ApplyFunctor(concrete, toText, {box_type}.Mk(numberBox{{F0: pkg.Testapi.I32View().Prepare(19), F1: {ns}.Unit{{}}}}))
+    if starts != 1 || pkg.Testapi.StringView().Unprepare({box_type}.Get(fifth).F0) != "v:19" {{ panic("host-created dictionary") }}
+    if len(integers) != 3 || integers[0] != 42 || integers[1] != 7 || integers[2] != 19 || len(texts) != 2 || texts[0] != "apple" || texts[1] != "pear" {{ panic("functor callback events") }}
     fmt.Println("functor dictionary ok")
 "#
             )
         }
         ExportDriver::DirectSumForallBoundary => {
             let api = module("api");
-            let input = format!("{ns}.Exp_Testapi_api__relay_arg0{root_arguments}");
+            let input = format!("{ns}.RelayArg0{root_arguments}");
             let left = sum_constructor(&input, 0);
             let right = sum_constructor(&input, 1);
-            let callback = format!("{ns}.Exp_Testapi_api__throughCallback_arg1{root_arguments}");
-            let relay_left = format!("{ns}.Exp_Testapi_api__relay_ret_0{root_arguments}");
-            let relay_right = format!("{ns}.Exp_Testapi_api__relay_ret_1{root_arguments}");
+            let callback = format!("{ns}.ThroughCallbackArg1{root_arguments}");
+            let relay_left = format!("{ns}.RelayResultCase1{root_arguments}");
+            let relay_right = format!("{ns}.RelayResultCase2{root_arguments}");
             format!(
                 r#"
     unit := {left}(func() int32 {{ fmt.Println("unit call"); return 17 }})
-    poly := {right}({ns}.NewExp_Testapi_api__relay_arg0_1_valueStage{root_arguments}(StubHost{{}}, func() func({ns}.Value) {ns}.Value {{ return func(value {ns}.Value) {ns}.Value {{ fmt.Println("poly call"); return value }} }}))
-    callback := {callback}(func(value {ns}.Exp_Testapi_api__throughCallback_arg1_cbarg0{root_arguments}) {ns}.Exp_Testapi_api__throughCallback_arg1_cbret{root_arguments} {{ fmt.Println("callback"); return value }})
+    poly := {right}({ns}.NewRelayValueCase2ValueStage{root_arguments}(StubHost{{}}, func() func({ns}.Value) {ns}.Value {{ return func(value {ns}.Value) {ns}.Value {{ fmt.Println("poly call"); return value }} }}))
+    callback := {callback}(func(value {ns}.ThroughCallbackArg1CallbackArg0{root_arguments}) {ns}.ThroughCallbackArg1CallbackResult{root_arguments} {{ fmt.Println("callback"); return value }})
     for _, viaCallback := range []bool{{false, true}} {{
         returnedUnit := unit
         if viaCallback {{ returnedUnit = {api}.ThroughCallback(unit, callback) }} else {{ returnedUnit = {api}.Relay(unit) }}
@@ -1659,18 +1709,18 @@ fn render_export_driver(
         }
         ExportDriver::CallableSlotsRoundtrip => {
             let main = module("main");
-            let input_sum = format!("{ns}.Exp_Testapi_main__applySum_arg0{root_arguments}");
+            let arguments = selection.testapi_arguments(["I32"]);
+            let input_sum = format!("{ns}.ApplySumArg0{arguments}");
             let input_callable = sum_constructor(&input_sum, 0);
-            let echo_callable = format!("{ns}.Exp_Testapi_main__echoSum_ret_0{root_arguments}");
-            let echo_scalar = format!("{ns}.Exp_Testapi_main__echoSum_ret_1{root_arguments}");
-            let made_callable =
-                format!("{ns}.Exp_Testapi_main__makeCallableSum_ret_0{root_arguments}");
-            let made_scalar = format!("{ns}.Exp_Testapi_main__makeScalarSum_ret_1{root_arguments}");
+            let echo_callable = format!("{ns}.EchoSumResultCase1{arguments}");
+            let echo_scalar = format!("{ns}.EchoSumResultCase2{arguments}");
+            let made_callable = format!("{ns}.MakeCallableSumResultCase1{arguments}");
+            let made_scalar = format!("{ns}.MakeScalarSumResultCase2{arguments}");
             format!(
                 "\tproductCalls := 0\n\
                  \tproductStep := func(value int32) int32 {{ productCalls++; return value + 5 }}\n\
-                 \tif {main}.ApplyProduct({ns}.Exp_Testapi_main__applyProduct_arg0{root_arguments}{{F0: productStep, F1: 11}}) != 16 {{ panic(\"product callback input\") }}\n\
-                 \techoedProduct := {main}.EchoProduct({ns}.Exp_Testapi_main__echoProduct_arg0{root_arguments}{{F0: productStep, F1: 17}})\n\
+                 \tif {main}.ApplyProduct({ns}.ApplyProductArg0{arguments}{{F0: productStep, F1: 11}}) != 16 {{ panic(\"product callback input\") }}\n\
+                 \techoedProduct := {main}.EchoProduct({ns}.EchoProductArg0{arguments}{{F0: productStep, F1: 17}})\n\
                  \tif echoedProduct.F1 != 17 || echoedProduct.F0(echoedProduct.F1) != 22 {{ panic(\"product callback roundtrip\") }}\n\
                  \tmadeProduct := {main}.MakeProduct(23)\n\
                  \tif madeProduct.F1 != 23 || madeProduct.F0(29) != 29 {{ panic(\"package product callback\") }}\n\
@@ -1739,18 +1789,18 @@ fn render_export_driver(
             let number_box = go_parametric_host_from_native_at(
                 ns,
                 HostTypeIdentity::new("testapi", "Box"),
-                &format!("{ns}.AtomIndex[int32]"),
+                "int32",
             );
             let text_box = go_parametric_host_from_native_at(
                 ns,
                 HostTypeIdentity::new("testapi", "Box"),
-                &format!("{ns}.AtomIndex[string]"),
+                "string",
             );
             format!(
                 "\tfor _, value := range []int32{{7, 19}} {{ if {main}.EchoToken(value).(int32) != value {{ panic(\"token payload changed\") }} }}\n\
-                 \tinteger := {ns}.CallExp_Testapi_main__echoBox({main}, {number_box}(&kioBox{{value: {ns}.Atom(int32(42))}})).UnsafeNative().(*kioBox).value\n\
+                 \tinteger := {main}.EchoBox({number_box}(&kioBox{{value: {ns}.Atom(int32(42))}})).UnsafeNative().(*kioBox).value\n\
                  \tif {ns}.NativeAtom[int32](integer) != 42 {{ panic(\"integer box payload changed\") }}\n\
-                 \ttext := {ns}.CallExp_Testapi_main__echoBox({main}, {text_box}(&kioBox{{value: {ns}.Atom(\"box-value\")}})).UnsafeNative().(*kioBox).value\n\
+                 \ttext := {main}.EchoBox({text_box}(&kioBox{{value: {ns}.Atom(\"box-value\")}})).UnsafeNative().(*kioBox).value\n\
                  \tif {ns}.NativeAtom[string](text) != \"box-value\" {{ panic(\"string box payload changed\") }}\n\
                  \tfmt.Println(\"host-owned payloads ok\")\n"
             )
@@ -1758,7 +1808,9 @@ fn render_export_driver(
         ExportDriver::GenericNominalOpaqueRoundtrip => {
             let main = module("main");
             let wrapped = type_handle(&main, "Wrapped");
-            let nominal = format!("{ns}.IndexExp_Testapi_main__unwrap_arg0{root_arguments}");
+            let number = selection.host_type(HostTypeIdentity::new("testapi", "I32"));
+            let number_index = format!("{ns}.Index_testapi__I32[{number}]");
+            let nominal = format!("{ns}.Wrapped[{number_index}]");
             let boxed = go_parametric_host_from_native_at(
                 ns,
                 HostTypeIdentity::new("testapi", "Box"),
@@ -1766,53 +1818,52 @@ fn render_export_driver(
             );
             format!(
                 r#"
-    wrapped := {ns}.CallExp_Testapi_main__Wrapped_mk({wrapped}, {ns}.PrepareHost_testapi_I32(pkg, 1037))
-    hostBox := {boxed}(&kioBox{{value: {ns}.ValueExp_Testapi_main__unwrap_arg0(pkg, wrapped)}})
+    var wrapped {nominal} = {wrapped}.Mk(pkg.Testapi.I32View().Prepare(1037))
+    hostBox := {boxed}(&kioBox{{value: {wrapped}.View[{number_index}]().Prepare(wrapped).Erase()}})
     fmt.Println({main}.Read(hostBox) - 1000)
     made := {main}.Make(1061)
     fmt.Println({main}.Read(made) - 1000)
     extracted := made.UnsafeNative().(*kioBox).value
-    fmt.Println({main}.Unwrap({ns}.NativeExp_Testapi_main__unwrap_arg0(pkg, extracted)) - 1000)
+    fmt.Println({main}.Unwrap({wrapped}.View[{number_index}]().Native(extracted)) - 1000)
 "#
             )
         }
         ExportDriver::OpaqueProductRoundtrip => {
             let main = module("main");
-            let index = format!("{ns}.Exp_Testapi_main__direct_arg0_typearg0{root_arguments}");
+            let number = selection.host_type(HostTypeIdentity::new("testapi", "I32"));
+            let pair = format!("{ns}.Product[{number}, {number}]");
             let boxed = go_parametric_host_from_native_at(
                 ns,
                 HostTypeIdentity::new("testapi", "Box"),
-                &format!("{ns}.IndexExp_Testapi_main__direct_arg0_typearg0{root_arguments}"),
+                &pair,
             );
             format!(
                 r#"
-    pair := {index}{{F0: 11, F1: 17}}
-    hostBox := {boxed}(&kioBox{{value: {ns}.ValueExp_Testapi_main__direct_arg0_typearg0(pkg, pair)}})
-    for _, result := range []{ns}.Exp_Testapi_main__direct_ret{root_arguments}{{{main}.Direct(hostBox), {main}.Relayed(hostBox)}} {{ fmt.Println(result.F0, result.F1) }}
+    pair := {pair}{{F0: 11, F1: 17}}
+    hostBox := {boxed}(&kioBox{{value: {main}.DirectValueTypeArgument1View().Prepare(pair).Erase()}})
+    for _, result := range []{pair}{{{main}.Direct(hostBox), {main}.Relayed(hostBox)}} {{ fmt.Println(result.F0, result.F1) }}
     kioBoxed := {main}.Make()
-    native := {ns}.NativeExp_Testapi_main__direct_arg0_typearg0(pkg, kioBoxed.UnsafeNative().(*kioBox).value)
+    native := {main}.DirectValueTypeArgument1View().Native(kioBoxed.UnsafeNative().(*kioBox).value)
     if native.F0 != 31 || native.F1 != 37 {{ panic("native product extraction changed") }}
-    for _, result := range []{ns}.Exp_Testapi_main__direct_ret{root_arguments}{{{main}.Direct(kioBoxed), {main}.Relayed(kioBoxed)}} {{ fmt.Println(result.F0, result.F1) }}
+    for _, result := range []{pair}{{{main}.Direct(kioBoxed), {main}.Relayed(kioBoxed)}} {{ fmt.Println(result.F0, result.F1) }}
 "#
             )
         }
         ExportDriver::OpaqueCompoundRoundtrip => {
             let main = module("main");
             let number = selection.host_type(HostTypeIdentity::new("testapi", "I32"));
-            let sum = format!("{ns}.Exp_Testapi_main__readSum_arg0_typearg0{root_arguments}");
-            let callback = format!("{ns}.Exp_Testapi_main__call_arg0_typearg0{root_arguments}");
-            let nominal =
-                format!("{ns}.Exp_Testapi_main__readNominal_arg0_typearg0{root_arguments}");
+            let sum = format!("{ns}.ReadSumArg0TypeArg0[{number}]");
             let boxed = |index: &str| {
                 go_parametric_host_from_native_at(
                     ns,
                     HostTypeIdentity::new("testapi", "Box"),
-                    &index.replacen(".Exp_", ".IndexExp_", 1),
+                    index,
                 )
             };
             let sum_box = boxed(&sum);
-            let callback_box = boxed(&callback);
-            let nominal_box = boxed(&nominal);
+            let callback_box = boxed(&format!("{ns}.CallArg0TypeArg0[{number}]"));
+            let pair = format!("{ns}.Product[{number}, {number}]");
+            let nominal_box = boxed(&pair);
             let left = sum_constructor(&sum, 0);
             let right = sum_constructor(&sum, 1);
             let wrapped = type_handle(&main, "Wrapped");
@@ -1820,42 +1871,47 @@ fn render_export_driver(
                 r#"
     left := {left}({number}(19))
     right := {right}({ns}.Unit{{}})
-    fmt.Println({main}.ReadSum({sum_box}(&kioBox{{value: {ns}.ValueExp_Testapi_main__readSum_arg0_typearg0(pkg, left)}})))
-    fmt.Println({main}.ReadSum({sum_box}(&kioBox{{value: {ns}.ValueExp_Testapi_main__readSum_arg0_typearg0(pkg, right)}})))
+    fmt.Println({main}.ReadSum({sum_box}(&kioBox{{value: {main}.ReadSumValueTypeArgument1View().Prepare(left).Erase()}})))
+    fmt.Println({main}.ReadSum({sum_box}(&kioBox{{value: {main}.ReadSumValueTypeArgument1View().Prepare(right).Erase()}})))
     fmt.Println({main}.ReadSum({main}.MakeSum()))
     fmt.Println({main}.ReadSum({main}.MakeEmpty()))
     calls := 0
     step := func(value {number}) {number} {{ calls++; fmt.Println("call"); return value + 1 }}
-    hostBox := {callback_box}(&kioBox{{value: {ns}.ValueExp_Testapi_main__call_arg0_typearg0(pkg, step)}})
+    hostBox := {callback_box}(&kioBox{{value: {main}.CallValueCallbackView().Prepare(step).Erase()}})
     if calls != 0 {{ panic("callback ran during preparation") }}
     fmt.Println({main}.Call(hostBox, {number}(31)))
     fmt.Println({main}.Call(hostBox, {number}(43)))
     if calls != 2 {{ panic("callback invocation count changed") }}
     kioCallable := {main}.MakeCallable()
-    nativeStep := {ns}.NativeExp_Testapi_main__call_arg0_typearg0(pkg, kioCallable.UnsafeNative().(*kioBox).value)
+    nativeStep := {main}.CallValueCallbackView().Native(kioCallable.UnsafeNative().(*kioBox).value)
     if nativeStep({number}(61)) != {number}(61) {{ panic("native callable extraction changed") }}
     fmt.Println({main}.Call(kioCallable, {number}(47)))
-    nativeNominal := {wrapped}.Mk({ns}.Exp_Testapi_main__Wrapped_mk_arg0{root_arguments}{{F0: 41, F1: 43}})
-    hostNominal := {nominal_box}(&kioBox{{value: {ns}.ValueExp_Testapi_main__readNominal_arg0_typearg0(pkg, nativeNominal)}})
-    for _, value := range []{nominal}{{{main}.ReadNominal(hostNominal), {main}.ReadNominal({main}.MakeNominal())}} {{ fmt.Println(value.F0, value.F1) }}
+    nativeNominal := {wrapped}.Mk({pair}{{F0: 41, F1: 43}})
+    hostNominal := {nominal_box}(&kioBox{{value: {wrapped}.View().Prepare(nativeNominal).Erase()}})
+    for _, value := range []{pair}{{{main}.ReadNominal(hostNominal), {main}.ReadNominal({main}.MakeNominal())}} {{ fmt.Println(value.F0, value.F1) }}
 "#
             )
         }
-        // `pair_swap((I32, String)) -> (String & I32)` and
-        // `dispatch_left(I32 | String) -> String`, exported in
-        // `testapi/main`. The product param/return read positional `F0`/`F1`
-        // fields; each sum param is built through the exact slot alias's
-        // local constructor (`New<alias>_<arm>`), so the driver never needs
-        // a facade-global semantic-key helper name.
+        // Products use native positional fields. DispatchLeft accepts an
+        // unnamed sum, while Classify and EchoSum share the source Wide_sum
+        // alias and its constructors and case types.
         ExportDriver::StructuralRoundtrip => {
             let main = module("main");
-            let dispatch = format!("{ns}.Exp_Testapi_main__dispatchLeft_arg0{root_arguments}");
-            let classify = format!("{ns}.Exp_Testapi_main__classify_arg0{root_arguments}");
+            let number = selection.host_type(HostTypeIdentity::new("testapi", "I32"));
+            let text = selection.host_type(HostTypeIdentity::new("testapi", "String"));
+            let dispatch = format!(
+                "{ns}.DispatchLeftArg0{}",
+                selection.testapi_arguments(["I32", "String"])
+            );
+            let wide_arguments = selection.testapi_arguments([
+                "I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64", "Bool", "String",
+            ]);
+            let wide_sum = format!("{ns}.WideSum{wide_arguments}");
             let dispatch_0 = sum_constructor(&dispatch, 0);
             let dispatch_1 = sum_constructor(&dispatch, 1);
-            let classify_0 = sum_constructor(&classify, 0);
-            let classify_4 = sum_constructor(&classify, 4);
-            let classify_9 = sum_constructor(&classify, 9);
+            let classify_0 = sum_constructor(&wide_sum, 0);
+            let classify_4 = sum_constructor(&wide_sum, 4);
+            let classify_9 = sum_constructor(&wide_sum, 9);
             let samples = [
                 (0, "int8(-101)"),
                 (1, "int16(-12345)"),
@@ -1870,23 +1926,23 @@ fn render_export_driver(
                 (9, "\"sum-value\""),
             ]
             .into_iter()
-            .map(|(arm, value)| format!("{}({value})", sum_constructor(&classify, arm)))
+            .map(|(arm, value)| format!("{}({value})", sum_constructor(&wide_sum, arm)))
             .collect::<Vec<_>>()
             .join(", ");
-            let payload_arms = (0..10)
-                .map(|arm| {
+            let payload_arms = (1..=10)
+                .map(|case| {
                     format!(
-                        "\t\tcase {ns}.Exp_Testapi_main__echoSum_ret_{arm}{root_arguments}:\n\
+                        "\t\tcase {ns}.WideSumCase{case}{wide_arguments}:\n\
                          \t\t\tpayload = value.Value()\n"
                     )
                 })
                 .collect::<String>();
             format!(
-                "\tq := {main}.PairSwap({ns}.Exp_Testapi_main__pairSwap_arg0{root_arguments}{{F0: 42, F1: \"hello\"}})\n\
+                "\tq := {main}.PairSwap({ns}.Product[{number}, {text}]{{F0: 42, F1: \"hello\"}})\n\
                  \tfmt.Println(q.F0, q.F1)\n\
                  \tfmt.Println({main}.DispatchLeft({dispatch_0}(7)))\n\
                  \tfmt.Println({main}.DispatchLeft({dispatch_1}(\"from-sum\")))\n\
-                 \trotated := {main}.Rotate({ns}.Exp_Testapi_main__rotate_arg0{root_arguments}{{F0: 1, F1: 2, F2: 3, F3: 4, F4: 5, F5: 6, F6: 7, F7: 8, F8: 9, F9: 10, F10: 11, F11: 12}})\n\
+                 \trotated := {main}.Rotate({ns}.RotateArg0[{number}]{{F0: 1, F1: 2, F2: 3, F3: 4, F4: 5, F5: 6, F6: 7, F7: 8, F8: 9, F9: 10, F10: 11, F11: 12}})\n\
                  \tfmt.Println(rotated.F0, rotated.F1, rotated.F11)\n\
                  \tfmt.Println({main}.Classify({classify_0}(int8(1))))\n\
                  \tfmt.Println({main}.Classify({classify_4}(uint8(5))))\n\
@@ -1897,7 +1953,7 @@ fn render_export_driver(
                  \tfmt.Println({main}.Classify(middle))\n\
                  \tlast := {main}.ChooseLast()\n\
                  \tfmt.Println({main}.Classify(last))\n\
-                 \tfor _, sample := range []{classify}{{{samples}}} {{\n\
+                 \tfor _, sample := range []{wide_sum}{{{samples}}} {{\n\
                  \t\treturned := {main}.EchoSum(sample)\n\
                  \t\tvar payload any\n\
                  \t\tswitch value := returned.Case().(type) {{\n{payload_arms}\
@@ -1972,43 +2028,13 @@ fn render_export_driver(
             let existential_spread = type_handle(&types, "Existential_spread");
             let recursive_existential = type_handle(&types, "Recursive_existential_function");
             let visible_comptime_outer = type_handle(&types, "Visible_comptime_outer");
-            let member_alias = |owner, member, slot| {
-                format!(
-                    "{ns}.Exp_{}_{slot}{root_arguments}",
-                    host_api::go_qualified_boundary_member("testapi/types", Some(owner), member)
-                )
-            };
-            let constructor_pair_arg = member_alias("Constructor_pair", "mk", "arg0");
-            let packed_function_arg = member_alias("Packed_function", "mk", "arg0_cbarg0");
-            let constructor_spread_arg =
-                member_alias("Constructor_spread", "mk", "arg0_result_cbarg0");
-            let constructor_spread_stage = format!(
-                "{ns}.NewExp_{}_arg0Stage{root_arguments}",
-                host_api::go_qualified_boundary_member(
-                    "testapi/types",
-                    Some("Constructor_spread"),
-                    "mk"
-                )
-            );
-            let constructor_generic_call = format!(
-                "{ns}.CallExp_{}",
-                host_api::go_qualified_boundary_member(
-                    "testapi/types",
-                    Some("Constructor_generic"),
-                    "mk"
-                )
-            );
-            let projector_generic_call = format!(
-                "{ns}.CallExp_{}",
-                host_api::go_qualified_boundary_member(
-                    "testapi/types",
-                    Some("Projector_generic"),
-                    "get"
-                )
-            );
-            let projector_spread_arg = member_alias("Projector_spread", "get", "ret_result_cbarg0");
+            let constructor_pair_arg = format!("{ns}.Product[{i32_type}, {i32_type}]");
+            let packed_function_arg = format!("{ns}.Product[{i32_type}, {i32_type}]");
+            let spread_pair = format!("{ns}.Product[{i32_type}, {ns}.Value]");
+            let constructor_spread_stage =
+                format!("{ns}.NewConstructorSpreadStage{root_arguments}");
             let existential_spread_arg =
-                member_alias("Existential_spread", "get", "arg1_result_cbarg0");
+                format!("func() func({ns}.Product[{ns}.Value, {ns}.Value]) {ns}.Value");
             format!(
                 "\tvar inputA {i32_type} = 11\n\
              \ta := {types}.MakeA(inputA)\n\
@@ -2044,10 +2070,10 @@ fn render_export_driver(
              \tprojectorPairValue := {types}.MakeProjectorPairValue(constructorPairOut)\n\
              \tprojectorPairOut := {projector_pair}.Get(projectorPairValue)\n\
              \tfmt.Println(projectorPairOut.F0, projectorPairOut.F1)\n\
-             \tconstructorGenericValue := {constructor_generic_call}({constructor_generic}, {ns}.PrepareHost_testapi_I32(pkg, 85))\n\
-             \tfmt.Println({ns}.UnprepareHost_testapi_I32(pkg, {ns}.CallExp_Testapi_types__readConstructorGenericValue({types}, constructorGenericValue)))\n\
-             \tprojectorGenericValue := {ns}.CallExp_Testapi_types__makeProjectorGenericValue({types}, {ns}.PrepareHost_testapi_I32(pkg, 86))\n\
-             \tfmt.Println({ns}.UnprepareHost_testapi_I32(pkg, {projector_generic_call}({projector_generic}, projectorGenericValue)))\n\
+             \tconstructorGenericValue := {constructor_generic}.Mk(pkg.Testapi.I32View().Prepare(85))\n\
+             \tfmt.Println(pkg.Testapi.I32View().Unprepare({types}.ReadConstructorGenericValue(constructorGenericValue)))\n\
+             \tprojectorGenericValue := {types}.MakeProjectorGenericValue(pkg.Testapi.I32View().Prepare(86))\n\
+             \tfmt.Println(pkg.Testapi.I32View().Unprepare({projector_generic}.Get(projectorGenericValue)))\n\
              \tpacked := {packed_function}.Mk(func(pair {packed_function_arg}) {i32_type} {{ return pair.F0 + pair.F1 }})\n\
              \tunpacked := {packed_function}.Get(packed)\n\
              \tfmt.Println(unpacked(constructorPairOut))\n\
@@ -2062,13 +2088,13 @@ fn render_export_driver(
              \trecursiveProjectorValue := {types}.MakeRecursiveProjectorBase()\n\
              \tfmt.Println({types}.RecursiveProjectorPayloadIsBase({recursive_projector}.Get(recursiveProjectorValue)))\n\
              \tinputs := []{i32_type}{{}}\n\
-             \tconstructed := {constructor_spread}.Mk({constructor_spread_stage}(StubHost{{}}, func() func({constructor_spread_arg}) {i32_type} {{ return func(pair {constructor_spread_arg}) {i32_type} {{ inputs = append(inputs, pair.F0); return pair.F0 + 3 }} }}))\n\
+             \tconstructed := {constructor_spread}.Mk({constructor_spread_stage}(StubHost{{}}, func() func({spread_pair}) {i32_type} {{ return func(pair {spread_pair}) {i32_type} {{ inputs = append(inputs, pair.F0); return pair.F0 + 3 }} }}))\n\
              \tif {types}.InvokeConstructorSpreadI32(constructed, 101) != 104 || {types}.InvokeConstructorSpreadUnit(constructed, 102) != 105 || len(inputs) != 2 || inputs[0] != 101 || inputs[1] != 102 {{ panic(\"constructor callback changed\") }}\n\
              \tprojected := {projector_spread}.Get({types}.MakeProjectorSpreadValue())\n\
-             \tif projected.Invoke()({projector_spread_arg}{{F0: 111, F1: {ns}.Atom({i32_type}(1))}}) != 111 || projected.Invoke()({projector_spread_arg}{{F0: 112, F1: {ns}.Atom({ns}.Unit{{}})}}) != 112 {{ panic(\"projector callback changed\") }}\n\
+             \tif projected.Invoke()({spread_pair}{{F0: 111, F1: {ns}.Atom({i32_type}(1))}}) != 111 || projected.Invoke()({spread_pair}{{F0: 112, F1: {ns}.Atom({ns}.Unit{{}})}}) != 112 {{ panic(\"projector callback changed\") }}\n\
              \tspreadOpens, recursiveOpens := 0, 0\n\
              \topenedSpread := {existential_spread}.Get({types}.MakeExistentialSpreadValue(), func() func({existential_spread_arg}) {ns}.Value {{ return func(_ {existential_spread_arg}) {ns}.Value {{ spreadOpens++; return {ns}.Atom(int32(91)) }} }})\n\
-             \topenedRecursive := {recursive_existential}.Get({types}.MakeRecursiveExistentialFunctionValue(), func() func(func({ns}.Value) {ns}.Exp_Testapi_types__makeRecursiveExistentialFunctionValue_ret{root_arguments}) {ns}.Value {{ return func(_ func({ns}.Value) {ns}.Exp_Testapi_types__makeRecursiveExistentialFunctionValue_ret{root_arguments}) {ns}.Value {{ recursiveOpens++; return {ns}.Atom(int32(92)) }} }})\n\
+             \topenedRecursive := {recursive_existential}.Get({types}.MakeRecursiveExistentialFunctionValue(), func() func(func({ns}.Value) {ns}.RecursiveExistentialFunction) {ns}.Value {{ return func(_ func({ns}.Value) {ns}.RecursiveExistentialFunction) {ns}.Value {{ recursiveOpens++; return {ns}.Atom(int32(92)) }} }})\n\
              \tif {ns}.NativeAtom[int32](openedSpread) != 91 || {ns}.NativeAtom[int32](openedRecursive) != 92 || spreadOpens != 1 || recursiveOpens != 1 {{ panic(\"existential continuation count changed\") }}\n\
              \tinner := {visible_comptime_outer}.Get({types}.MakeVisibleComptimeOuterBase())\n\
              \t_ = {visible_comptime_outer}.Get({visible_comptime_outer}.Mk(inner))\n"
@@ -2083,13 +2109,20 @@ fn render_export_driver(
         // nested-binder regression shape.
         ExportDriver::CompoundInputOnce => {
             let main = module("main");
+            let arguments = selection.testapi_arguments(["I32", "String"]);
+            let callback_result = go_role_product(
+                ns,
+                selection,
+                HostRoleRef::new("testapi", "I32", RoleFixture::I32),
+                HostRoleRef::new("testapi", "String", RoleFixture::String),
+            );
             format!(
                 r#"    direct := {main}.Direct()
     fmt.Println(direct.F0)
     fmt.Println(direct.F1)
-    callback := {main}.Callback(func() {ns}.Exp_Testapi_main__callback_arg0_cbret{root_arguments} {{
+    callback := {main}.Callback(func() {callback_result} {{
         fmt.Println("callback")
-        return {ns}.Exp_Testapi_main__callback_arg0_cbret{root_arguments}{{F0: 9, F1: "callback-value"}}
+        return {callback_result}{{F0: 9, F1: "callback-value"}}
     }})
     fmt.Println(callback.F0)
     fmt.Println(callback.F1)
@@ -2097,15 +2130,15 @@ fn render_export_driver(
     fmt.Println(outer.F0)
     fmt.Println(outer.Inner.F0)
     fmt.Println(outer.Inner.F1)
-    for _, choice := range []{ns}.Exp_Testapi_main__echoChoice_ret{root_arguments}{{{main}.First(17), {main}.Middle(19, 23), {main}.Last("choice", 29, 31)}} {{
+    for _, choice := range []{ns}.EchoChoiceResult{arguments}{{{main}.First(17), {main}.Middle(19, 23), {main}.Last("choice", 29, 31)}} {{
         switch value := {main}.EchoChoice(choice).Case().(type) {{
-        case {ns}.Exp_Testapi_main__echoChoice_ret_0{root_arguments}:
+        case {ns}.EchoChoiceResultCase1{arguments}:
             fmt.Println(value.Value())
-        case {ns}.Exp_Testapi_main__echoChoice_ret_1{root_arguments}:
+        case {ns}.EchoChoiceResultInner{arguments}:
             inner := value.Value()
             fmt.Println(inner.F0)
             fmt.Println(inner.F1)
-        case {ns}.Exp_Testapi_main__echoChoice_ret_2{root_arguments}:
+        case {ns}.EchoChoiceResultOuter{arguments}:
             outer := value.Value()
             fmt.Println(outer.F0)
             fmt.Println(outer.Inner.F0)
@@ -2149,21 +2182,21 @@ fn render_export_driver(
             let main = module("main");
             format!(
                 r#"    fmt.Println("ready")
-    direct := {ns}.CallExp_Testapi_main__direct[{ns}.AtomIndex[string]]({main})
+    direct := {main}.Direct[string]()
     fmt.Println("specialized")
-    fmt.Println({ns}.NativeAtom[string](direct({ns}.PrepareAtom("direct-string")).Erase()))
-    integer := {ns}.CallExp_Testapi_main__direct[{ns}.AtomIndex[int32]]({main})
+    fmt.Println(direct("direct-string"))
+    integer := {main}.Direct[int32]()
     fmt.Println("specialized-again")
-    fmt.Println({ns}.NativeAtom[int32](integer({ns}.PrepareAtom(int32(42))).Erase()))
-    delayed := {ns}.CallExp_Testapi_main__delayed[{ns}.AtomIndex[string]]({main})
+    fmt.Println(integer(42))
+    delayed := {main}.Delayed[string]()
     fmt.Println("unit-called")
-    fmt.Println({ns}.NativeAtom[string](delayed({ns}.PrepareAtom("unit-string")).Erase()))
-    fmt.Println({ns}.NativeAtom[string]({ns}.CallExp_Testapi_main__ordinary({main}, {ns}.PrepareAtom("ordinary-string")).Erase()))
-    {ns}.CallExp_Testapi_main__phantom[{ns}.AtomIndex[string]]({main})
+    fmt.Println(delayed("unit-string"))
+    fmt.Println({main}.Ordinary("ordinary-string"))
+    {main}.Phantom[string]()
     fmt.Println("phantom-called")
-    {ns}.CallExp_Testapi_main__phantomUnit[{ns}.AtomIndex[string]]({main})
+    {main}.PhantomUnit[string]()
     fmt.Println("phantom-unit-called")
-    poly := {ns}.CallExp_Testapi_main__poly[{ns}.AtomIndex[string]]({main})
+    poly := {main}.Poly[string]()
     fmt.Println("poly-returned")
     fmt.Println({ns}.NativeAtom[string](poly.Invoke()({ns}.Atom("poly-string"))))
     fmt.Println({ns}.NativeAtom[int32](poly.Invoke()({ns}.Atom(int32(73)))))
@@ -2185,34 +2218,19 @@ fn render_export_driver(
             )
         }
         ExportDriver::PublicWordNames => {
+            let count = selection.host_type(HostTypeIdentity::new("word_api", "Count_value"));
             let word_api = format!("{root_ns}.WordApi");
-            let word_nodes = format!("{word_api}.KioModule_wordNodes");
-            let member_call = |member| {
-                format!(
-                    "{ns}.CallExp_{}",
-                    host_api::go_qualified_boundary_member(
-                        "word_api/word_nodes",
-                        Some("_Word_box__"),
-                        member
-                    )
-                )
-            };
-            let wrap = member_call("mk");
-            let unwrap = member_call("get");
-            let keep = format!(
-                "{ns}.CallExp_{}",
-                host_api::go_qualified_boundary_member("word_api/word_nodes", None, "keep_word")
-            );
+            let word_nodes = format!("{word_api}.WordNodes");
             format!(
-                "\tfmt.Println({word_api}.ReadWord())\n\
-                 \tfmt.Println({word_api}.KioItem__ureadWord())\n\
-                 \tfmt.Println({word_api}.KioItem_readWord_u())\n\
-                 \tfmt.Println({word_api}.KioItem__ureadWord_u())\n\
-                 \tfmt.Println({word_api}.KioItem_readWord_u_u())\n\
-                 \tboxed := {wrap}({word_nodes}.KioType__uWordBox_u_u, {ns}.PrepareHost_wordApi_CountValue(pkg, 55))\n\
-                 \tfmt.Println({ns}.UnprepareHost_wordApi_CountValue(pkg, {unwrap}({word_nodes}.KioType__uWordBox_u_u, boxed)))\n\
-                 \tfmt.Println({ns}.UnprepareHost_wordApi_CountValue(pkg, {keep}({word_nodes}, {ns}.PrepareHost_wordApi_CountValue(pkg, 66))))\n\
-                 \tpair := {word_api}.KeepPair({ns}.Exp_KioItem_wordApi__keepPair_arg0{root_arguments}{{KioKey_B13__uWordBox_u_u: 77, KioKey_Q2_M7_wordApiM10_otherNodesN13__uWordBox_u_u: 88}})\n\
+                "\tfmt.Println({word_api}.ReadWord___())\n\
+                 \tfmt.Println({word_api}.ReadWord())\n\
+                 \tfmt.Println({word_api}.ReadWord____())\n\
+                 \tfmt.Println({word_api}.ReadWord_())\n\
+                 \tfmt.Println({word_api}.ReadWord__())\n\
+                 \tboxed := {word_nodes}.WordBox__.Mk(pkg.WordApi.CountValueView().Prepare(55))\n\
+                 \tfmt.Println(pkg.WordApi.CountValueView().Unprepare({word_nodes}.WordBox__.Get(boxed)))\n\
+                 \tfmt.Println(pkg.WordApi.CountValueView().Unprepare({word_nodes}.KeepWord(pkg.WordApi.CountValueView().Prepare(66))))\n\
+                 \tpair := {word_api}.KeepPair({ns}.KeepPairArg0[{count}]{{KioKey_B13__uWordBox_u_u: 77, KioKey_Q2_M7_wordApiM10_otherNodesN13__uWordBox_u_u: 88}})\n\
                  \tfmt.Println(pair.KioKey_B13__uWordBox_u_u)\n\
                  \tfmt.Println(pair.KioKey_Q2_M7_wordApiM10_otherNodesN13__uWordBox_u_u)\n"
             )
@@ -2226,7 +2244,7 @@ fn render_export_driver(
             let mod_api_value = module("mod_api_value");
             let bar_module = go_nested_module_selector("bar");
             let child_module = format!("{api}.{}", go_nested_module_selector("child"));
-            let child_type = type_handle(&api, "Child");
+            let child_type = format!("{api}.Child__");
             format!(
                 "\t{api}.Pkg()\n\
                  \t{api}.Value()\n\
@@ -2235,7 +2253,7 @@ fn render_export_driver(
                  \tfmt.Println({foo_module}.{bar_module}.Value(9, 1))\n\
                  \tfmt.Println({foo_bar}.Value(10, 2))\n\
                  \tfmt.Println({i}.Value(41, 1))\n\
-                 \t{api}.Child()\n\
+                 \t{api}.Child_()\n\
                  \tfmt.Println(\"api.child function\")\n\
                  \t{child_module}.Value()\n\
                  \tfmt.Println(\"api/child module\")\n\
@@ -2256,6 +2274,7 @@ fn render_export_driver(
         }
         ExportDriver::WideCallable => {
             let main = module("main");
+            let number = selection.host_type(HostTypeIdentity::new("testapi", "I32"));
             let arguments = (0..WIDE_CALLABLE_SLOT_COUNT)
                 .map(|index| index.to_string())
                 .collect::<Vec<_>>()
@@ -2265,27 +2284,25 @@ fn render_export_driver(
                 .collect::<Vec<_>>()
                 .join(", ");
             format!(
-                "\tout := {main}.Select({arguments})\n\tfmt.Println(out.F0)\n\tfmt.Println(out.F1)\n\tfmt.Println(out.F2)\n\tcallbackOut := {main}.MakeSelect()({ns}.Exp_Testapi_main__makeSelect_ret_cbarg0{root_arguments}{{{fields}}})\n\tfmt.Println(callbackOut.F0)\n\tfmt.Println(callbackOut.F1)\n\tfmt.Println(callbackOut.F2)\n"
+                "\tout := {main}.Select({arguments})\n\tfmt.Println(out.F0)\n\tfmt.Println(out.F1)\n\tfmt.Println(out.F2)\n\tcallbackOut := {main}.MakeSelect()({ns}.MakeSelectResultCallbackArg0[{number}]{{{fields}}})\n\tfmt.Println(callbackOut.F0)\n\tfmt.Println(callbackOut.F1)\n\tfmt.Println(callbackOut.F2)\n"
             )
         }
         // The driver selects opaque atoms for the abstract K and R slots.
         ExportDriver::PolyCallbackRoundtrip => {
             let main = module("main");
             format!(
-                "\tfmt.Println({ns}.NativeAtom[string]({ns}.CallExp_Testapi_main__applyVia({main}, func(v {ns}.Prepared[{ns}.AtomIndex[string]]) {ns}.Prepared[{ns}.AtomIndex[string]] {{ return {ns}.PrepareAtom(\"via: \" + {ns}.NativeAtom[string](v.Erase())) }}, {ns}.PrepareAtom(\"apply\")).Erase()))\n\
-                 \tfmt.Println({ns}.NativeAtom[int]({ns}.CallExp_Testapi_main__applyVia({main}, func(v {ns}.Prepared[{ns}.AtomIndex[int]]) {ns}.Prepared[{ns}.AtomIndex[int]] {{ return {ns}.PrepareAtom({ns}.NativeAtom[int](v.Erase()) + 8) }}, {ns}.PrepareAtom(7)).Erase()))\n"
+                "\tfmt.Println({ns}.NativeAtom[string]({main}.ApplyVia(func(v {ns}.Prepared[{ns}.AtomIndex[string]]) {ns}.Prepared[{ns}.AtomIndex[string]] {{ return {ns}.PrepareAtom(\"via: \" + {ns}.NativeAtom[string](v.Erase())) }}, {ns}.PrepareAtom(\"apply\")).Erase()))\n\
+                 \tfmt.Println({ns}.NativeAtom[int]({main}.ApplyVia(func(v {ns}.Prepared[{ns}.AtomIndex[int]]) {ns}.Prepared[{ns}.AtomIndex[int]] {{ return {ns}.PrepareAtom({ns}.NativeAtom[int](v.Erase()) + 8) }}, {ns}.PrepareAtom(7)).Erase()))\n"
             )
         }
         ExportDriver::TypeRoundtrip => {
             let types = module("types");
             let pair = type_handle(&types, "Pair");
-            let input = format!(
-                "{ns}.Exp_{}_arg0[{ns}.AtomIndex[string], {ns}.AtomIndex[string]]",
-                host_api::go_qualified_boundary_member("testapi/types", Some("Pair"), "mk")
-            );
+            let text = format!("{ns}.Prepared[{ns}.AtomIndex[string]]");
+            let input = format!("{ns}.Product[{text}, {text}]");
             format!(
-                "\tboxed := {ns}.CallExp_Testapi_types__Pair_mk({pair}, {input}{{F0: {ns}.PrepareAtom(\"export-type-left\"), F1: {ns}.PrepareAtom(\"export-type-right\")}})\n\
-                 \tout := {ns}.CallExp_Testapi_types__Pair_get({pair}, boxed)\n\
+                "\tboxed := {pair}.Mk({input}{{F0: {ns}.PrepareAtom(\"export-type-left\"), F1: {ns}.PrepareAtom(\"export-type-right\")}})\n\
+                 \tout := {pair}.Get(boxed)\n\
                  \tfmt.Println({ns}.NativeAtom[string](out.F0.Erase()))\n\
                  \tfmt.Println({ns}.NativeAtom[string](out.F1.Erase()))\n"
             )
@@ -2394,6 +2411,7 @@ fn canonical_kind(body: HostFnBodyKind) -> CanonicalKind {
         | HostFnBodyKind::InvokeSubstitutedUnitCallback { .. }
         | HostFnBodyKind::ReturnedForallUnit
         | HostFnBodyKind::ForallStageEffects
+        | HostFnBodyKind::SupplyPacked
         | HostFnBodyKind::ObservePacked { .. }
         | HostFnBodyKind::TraceUnit { .. }
         | HostFnBodyKind::StagedUnitCall
@@ -2441,24 +2459,21 @@ fn render_go_body_for_binding(
             "fmt.Println(\"echo\"); return arg0".to_owned()
         }
         // `call_step(step, seed)` takes a callback with one product parameter.
-        HostFnBodyKind::CallStep { string, bool_, .. } => {
+        HostFnBodyKind::CallStep { i32, string, bool_ } => {
+            let arguments =
+                selection.arguments_for(&[i32.identity, string.identity, bool_.identity]);
             let string = selection.role_from_native(string, "\"compound-callback\"");
             let bool_ = selection.role_from_native(bool_, "true");
-            let input = env_alias(
-                ns,
-                binding.module,
-                binding.leaf,
-                "arg0_cbarg0",
-                &selection.root_arguments(),
-            );
+            let input = env_alias(ns, binding.leaf, "arg0_cbarg0", &arguments);
             format!("return arg0({input}{{F0: arg1, F1: {string}, F2: {bool_}}})")
         }
         // `make_pair(build, seed)`: apply the callback (returns `(I32 &
         // String)`) and take the first field.
         HostFnBodyKind::MakePairCallback { .. } => "return arg0(arg1).F0".to_owned(),
         // `make_step(delta)`: return an `I32 -> I32` step closure.
-        HostFnBodyKind::MakeStep { .. } => {
-            "return func(n int32) int32 { return n + arg0 }".to_owned()
+        HostFnBodyKind::MakeStep { i32 } => {
+            let number = selection.role_type(i32);
+            format!("return func(n {number}) {number} {{ return n + arg0 }}")
         }
         // The package owns one declaration-keyed carrier for `Box(T)`. The
         // fixture keeps its native payload erased, but crosses the public
@@ -2484,6 +2499,7 @@ fn render_go_body_for_binding(
         | HostFnBodyKind::RoundPicker
         | HostFnBodyKind::RoundPolyThunk
         | HostFnBodyKind::RoundPolyUnitSlot => "return arg0".to_owned(),
+        HostFnBodyKind::SupplyPacked => "existentialSupplies++; return supplyPacked()".to_owned(),
         HostFnBodyKind::ObservePacked { .. } => {
             "existentialObservations++; return observePacked(arg0)".to_owned()
         }
@@ -2496,19 +2512,13 @@ fn render_go_body_for_binding(
             format!("return \"host/\" + arg0({ns}.Unit{{}})")
         }
         HostFnBodyKind::ReturnedForallUnit => {
-            let stage = format!(
-                "{ns}.NewEnv_{}_retStage",
-                go_host_member(binding.module, binding.leaf)
-            );
+            let stage = format!("{ns}.New{}ResultStage", go_preferred_method(binding.leaf));
             format!(
                 "if returnedForallProduced {{\n\t\tfmt.Println(\"throw\")\n\t\tpanic(\"produce failed\")\n\t}}\n\treturnedForallProduced = true\n\tfmt.Println(\"produce\")\n\treturn {stage}(host, func() {ns}.Unit {{ return {ns}.Unit{{}} }})"
             )
         }
         HostFnBodyKind::ForallStageEffects => {
-            let stage = format!(
-                "{ns}.NewEnv_{}_retStage",
-                go_host_member(binding.module, binding.leaf)
-            );
+            let stage = format!("{ns}.New{}ResultStage", go_preferred_method(binding.leaf));
             format!(
                 "fmt.Println(\"create\")\n\treturn {stage}(host, func() {ns}.Unit {{ fmt.Println(\"apply\"); return {ns}.Unit{{}} }})"
             )
@@ -2521,35 +2531,22 @@ fn render_go_body_for_binding(
             format!("return {ns}.NativeAtom[string](arg0.Invoke()({ns}.Atom(\"rank-n\\n\")))")
         }
         // `make_pair(n, s)`: build the `(I32 & String)` product directly.
-        HostFnBodyKind::MakePairStructural { .. } => {
-            let ret = env_alias(
-                ns,
-                binding.module,
-                binding.leaf,
-                "ret",
-                &selection.root_arguments(),
-            );
+        HostFnBodyKind::MakePairStructural { i32, string } => {
+            let ret = go_role_product(ns, selection, i32, string);
             format!("return {ret}{{F0: arg0, F1: arg1}}")
         }
-        HostFnBodyKind::ProducePair { .. } => {
-            let ret = env_alias(
-                ns,
-                binding.module,
-                binding.leaf,
-                "ret",
-                &selection.root_arguments(),
-            );
+        HostFnBodyKind::ProducePair { i32, string } => {
+            let ret = go_role_product(ns, selection, i32, string);
             format!("fmt.Println(\"direct\")\n\treturn {ret}{{F0: 7, F1: \"direct-value\"}}")
         }
         // `sum_to_string(v)`: inspect the `(I32 | String)` carrier's exact
         // case; arm 0 stringifies the `I32`, arm 1 is the `String`.
-        HostFnBodyKind::SumToString { .. } => {
+        HostFnBodyKind::SumToString { i32, string } => {
             let alias = env_alias(
                 ns,
-                binding.module,
                 binding.leaf,
                 "arg0",
-                &selection.root_arguments(),
+                &selection.arguments_for(&[i32.identity, string.identity]),
             );
             let (case_0, case_1) = sum_cases(&alias);
             format!(
@@ -2564,27 +2561,13 @@ fn render_go_body_for_binding(
             _ => unreachable!("array binding must classify as an array operation"),
         },
         HostFnBodyKind::Loop => {
-            let cbret = env_alias(
-                ns,
-                binding.module,
-                binding.leaf,
-                "arg0_cbret",
-                &selection.root_arguments(),
-            );
+            let cbret = env_alias(ns, binding.leaf, "arg0_cbret", "");
             render_loop_body(&cbret)
         }
         HostFnBodyKind::LoopReentry => {
-            let alias = |slot| {
-                env_alias(
-                    ns,
-                    binding.module,
-                    binding.leaf,
-                    slot,
-                    &selection.root_arguments(),
-                )
-            };
+            let alias = |slot| env_alias(ns, binding.leaf, slot, "");
             let (case_0, case_1) = sum_cases(&alias("arg0_cbret"));
-            let pair = alias("arg0_cbarg0");
+            let pair = format!("{ns}.Product[func({ns}.Value) {ns}.Value, {ns}.Value]");
             let state = &m.arg_types[1];
             let result = &m.ret_type;
             format!(
@@ -2611,20 +2594,7 @@ fn render_method_sig(m: &TraitMethod) -> String {
     } else {
         format!(" {}", m.ret_type)
     };
-    format!(
-        "{}({}){ret_clause}",
-        go_host_method_recv_name(&m.name),
-        params.join(", ")
-    )
-}
-
-/// The method name as it appears on the receiver (the emitted interface
-/// method name). For a Go-exported package these are the mangled
-/// `<Module>__<leaf>` names the emitter writes — export-capitalized (the
-/// mangled slash-path's first character is upper-cased so the method is
-/// Go-exported) and reachable through the interface.
-fn go_host_method_recv_name(name: &str) -> &str {
-    name
+    format!("{}({}){ret_clause}", m.name, params.join(", "))
 }
 
 /// Render a Go expression body for one canonical kind. Mirrors the Rust
@@ -2842,8 +2812,8 @@ fn render_loop_body(cbret: &str) -> String {
 fn sum_cases(alias: &str) -> (String, String) {
     let (base, arguments) = split_go_type_arguments(alias);
     (
-        format!("{base}_0{arguments}"),
-        format!("{base}_1{arguments}"),
+        format!("{base}Case1{arguments}"),
+        format!("{base}Case2{arguments}"),
     )
 }
 
@@ -2852,11 +2822,12 @@ fn sum_cases(alias: &str) -> (String, String) {
 /// `<qualifier>.New<alias>_<index>`.
 fn sum_constructor(alias: &str, index: usize) -> String {
     let (base, arguments) = split_go_type_arguments(alias);
+    let case = index + 1;
     match base.rsplit_once('.') {
         Some((qualifier, local)) => {
-            format!("{qualifier}.New{local}_{index}{arguments}")
+            format!("{qualifier}.New{local}Case{case}{arguments}")
         }
-        None => format!("New{base}_{index}{arguments}"),
+        None => format!("New{base}Case{case}{arguments}"),
     }
 }
 
@@ -2871,15 +2842,8 @@ fn go_parametric_host_from_native(ns: &str, identity: HostTypeIdentity) -> Strin
 }
 
 fn go_parametric_host_from_native_at(ns: &str, identity: HostTypeIdentity, index: &str) -> String {
-    let name = identity
-        .module
-        .split('/')
-        .filter(|component| !component.is_empty())
-        .chain(std::iter::once(identity.leaf))
-        .map(go_escape_identity_component)
-        .collect::<Vec<_>>()
-        .join("__");
-    format!("{ns}.UnsafeKioHostType_{name}FromNative[{index}]")
+    let name = go_preferred_method(identity.leaf);
+    format!("{ns}.Unsafe{name}FromNative[{index}]")
 }
 
 fn sum_constructors(alias: &str) -> (String, String) {
@@ -2991,7 +2955,9 @@ mod tests {
                 &selection,
             );
             assert!(
-                body.contains("NewEnv_Testapi_main__produce_retStage(host, func() fixture.Unit { return fixture.Unit{} })"),
+                body.contains(
+                    "NewProduceResultStage(host, func() fixture.Unit { return fixture.Unit{} })"
+                ),
                 "{body}"
             );
             assert!(!body.contains("fixture.Value"), "{body}");
@@ -3002,10 +2968,7 @@ mod tests {
     #[test]
     fn main_call_uses_the_exact_declaring_module() {
         assert_eq!(go_main_call("main"), "\tpkg.Main.Main()\n");
-        assert_eq!(
-            go_main_call("testapi/main"),
-            "\tpkg.Testapi.KioModule_main.Main()\n"
-        );
+        assert_eq!(go_main_call("testapi/main"), "\tpkg.Testapi.Main.Main()\n");
         assert_eq!(go_main_call("prog"), "\tpkg.Prog.Main()\n");
         assert_eq!(go_main_call("api"), "\tpkg.Api.Main()\n");
     }
@@ -3047,9 +3010,12 @@ mod tests {
                 )
             })
             .expect("array protocol has get");
-        let get = go_array_method(get, "demo", &selection, "get");
-        assert_eq!(get.arg_types[1], "int32");
-        assert!(!get.arg_types[1].contains("Env_"));
+        let get = go_array_method(get, "demo", &selection);
+        assert_eq!(
+            get.arg_types,
+            ["demo.Array[demo.KioErasedIndex_S]", "int32"]
+        );
+        assert_eq!(get.ret_type, "demo.Value");
 
         let len = contract
             .host_fns
@@ -3064,24 +3030,16 @@ mod tests {
                 )
             })
             .expect("array protocol has len");
-        let len = go_array_method(len, "demo", &selection, "len");
+        let len = go_array_method(len, "demo", &selection);
         assert_eq!(len.ret_type, "int32");
-        assert!(!len.ret_type.contains("Env_"));
+        assert!(!len.ret_type.contains("Result"));
     }
 
     #[test]
-    fn parameterized_host_storage_uses_readable_exact_declaration_paths() {
+    fn parameterized_host_storage_uses_the_source_carrier_name() {
         assert_eq!(
             go_parametric_host_from_native("pkg", HostTypeIdentity::new("api", "Box")),
-            "pkg.UnsafeKioHostType_api__BoxFromNative[pkg.KioErasedIndex_S]"
-        );
-        assert_eq!(
-            go_parametric_host_from_native("pkg", HostTypeIdentity::new("a/_b", "Box")),
-            "pkg.UnsafeKioHostType_a___ub__BoxFromNative[pkg.KioErasedIndex_S]"
-        );
-        assert_eq!(
-            go_parametric_host_from_native("pkg", HostTypeIdentity::new("a_/b", "Box")),
-            "pkg.UnsafeKioHostType_a_u__b__BoxFromNative[pkg.KioErasedIndex_S]"
+            "pkg.UnsafeBoxFromNative[pkg.KioErasedIndex_S]"
         );
     }
 
@@ -3096,33 +3054,27 @@ mod tests {
             go_host_type_frame("api/foo_bar", "read_value"),
             "M2_C3_apiC6_fooBarN9_readValue"
         );
-        assert_eq!(
-            go_role_adapter_identity("testapi/foo_bar_", "I32"),
-            "M2_C7_testapiC8_fooBar_uN3_I32"
-        );
         assert_eq!(go_host_type_frame("api", "Box"), "M1_C3_apiN3_Box");
-        assert_eq!(
-            go_role_adapter_identity("m1/c3/api_n3", "Box"),
-            "m1_c3_apiN3_Box"
-        );
 
-        assert!(
-            driver.contains("func (StubHost) KioItem_testapi_sfooBar__read("),
-            "{driver}"
-        );
+        for method in ["Read", "TestapiFooBarRead", "TestapiIRead"] {
+            assert!(
+                driver.contains(&format!("func (StubHost) {method}(")),
+                "missing host method `{method}` in:\n{driver}"
+            );
+        }
         for adapter in [
-            "testapi_I32",
-            "testapi_foo_bar_I32",
-            "testapi_fooBar_I32",
-            "testapi_i_I32",
+            "I32ToKio",
+            "I32FromKio",
+            "TestapiFooBarI32ToKio",
+            "TestapiFooBarI32ToKio_",
+            "TestapiFooBarI32FromKio",
+            "TestapiFooBarI32FromKio_",
+            "TestapiII32ToKio",
+            "TestapiII32FromKio",
         ] {
             assert!(
-                driver.contains(&format!("func (StubHost) KioHostIn_{adapter}(")),
-                "missing input adapter `{adapter}` in:\n{driver}"
-            );
-            assert!(
-                driver.contains(&format!("func (StubHost) KioHostOut_{adapter}(")),
-                "missing output adapter `{adapter}` in:\n{driver}"
+                driver.contains(&format!("func (StubHost) {adapter}(")),
+                "missing role adapter `{adapter}` in:\n{driver}"
             );
         }
     }
@@ -3146,31 +3098,42 @@ mod tests {
                 .contract(),
         );
         let method = go_canonical_method(&binding, "demo", &selection);
-        let member = go_host_member(binding.module, binding.leaf);
-        let root_arguments = selection.root_arguments();
-        assert_eq!(method.name, member);
+        assert_eq!(method.name, "NotLoop");
         assert_eq!(
             method.arg_types,
-            vec![
-                format!("demo.Env_{member}_arg0{root_arguments}"),
-                format!("demo.Env_{member}_arg1{root_arguments}"),
-            ]
+            vec!["demo.NotLoopArg0".to_owned(), "demo.Value".to_owned(),]
         );
-        assert_eq!(
-            method.ret_type,
-            format!("demo.Env_{member}_ret{root_arguments}")
-        );
+        assert_eq!(method.ret_type, "demo.Value");
         assert!(method.type_params.is_empty());
         assert!(method.where_clause.is_empty());
 
         let body =
             render_go_body_for_binding(&binding, &CanonicalKind::Loop, &method, "demo", &selection);
         assert!(body.contains("arg0(s).Case().(type)"), "{body}");
-        let cbret = format!("demo.Env_{member}_arg0_cbret{root_arguments}");
-        let (case_0, case_1) = sum_cases(&cbret);
+        let cbret = "demo.NotLoopArg0CallbackResult";
+        let (case_0, case_1) = sum_cases(cbret);
         assert!(body.contains(&format!("case {case_0}:")), "{body}");
         assert!(body.contains(&format!("case {case_1}:")), "{body}");
         assert!(body.contains("step.Value()"), "{body}");
+
+        let reentry = HostFnBinding {
+            body: HostFnBodyKind::LoopReentry,
+            ..binding
+        };
+        let method = go_canonical_method(&reentry, "demo", &selection);
+        let body = render_go_body_for_binding(
+            &reentry,
+            &CanonicalKind::LoopReentry,
+            &method,
+            "demo",
+            &selection,
+        );
+        assert!(
+            body.contains(
+                "demo.Product[func(demo.Value) demo.Value, demo.Value]{F0: run, F1: state}"
+            ),
+            "{body}"
+        );
     }
 
     #[test]
@@ -3184,15 +3147,13 @@ mod tests {
             .expect("testapi-print has print");
         let selection = GoHostBindingSelection::new(contract);
         let method = go_method(binding, "demo", &selection);
-        let member = go_host_member(binding.module, binding.leaf);
-
         assert_eq!(method.arg_types, vec!["string"]);
         assert_eq!(method.ret_type, "()");
-        assert_eq!(render_method_sig(&method), format!("{member}(arg0 string)"));
+        assert_eq!(render_method_sig(&method), "Print(arg0 string)");
     }
 
     #[test]
-    fn bottom_host_return_keeps_erased_alias() {
+    fn bottom_host_return_uses_erased_value() {
         let contract = RunnerProtocol::TestApiIo.contract();
         let binding = contract
             .host_fns
@@ -3201,14 +3162,11 @@ mod tests {
             .expect("testapi-io has exit");
         let selection = GoHostBindingSelection::new(contract);
         let method = go_method(binding, "demo", &selection);
-        let ret = "demo.Env_Testapi_io__exit_ret[int32, string]";
+        let ret = "demo.Value";
 
         assert_eq!(method.arg_types, vec!["int32"]);
         assert_eq!(method.ret_type, ret);
-        assert_eq!(
-            render_method_sig(&method),
-            "Testapi_io__exit(arg0 int32) demo.Env_Testapi_io__exit_ret[int32, string]"
-        );
+        assert_eq!(render_method_sig(&method), "Exit(arg0 int32) demo.Value");
         assert_eq!(
             render_go_body_for_binding(
                 binding,
@@ -3242,13 +3200,13 @@ mod tests {
 
         assert_eq!(
             method.arg_types[0],
-            "demo.Env_Testapi_arith__callStep_arg0[bool, int32, string]"
+            "demo.CallStepArg0[bool, int32, string]"
         );
         assert_eq!(method.arg_types[1], "int32");
         assert_eq!(method.ret_type, "int32");
         assert_eq!(
             body,
-            "return arg0(demo.Env_Testapi_arith__callStep_arg0_cbarg0[bool, int32, string]{F0: arg1, F1: \"compound-callback\", F2: true})"
+            "return arg0(demo.CallStepArg0CallbackArg0[bool, int32, string]{F0: arg1, F1: \"compound-callback\", F2: true})"
         );
     }
 
@@ -3283,11 +3241,11 @@ mod tests {
         );
         for receiver in ["hostA", "hostB"] {
             assert!(
-                driver.contains(&format!("func ({receiver}) KioHostIn_greeter_I32")),
+                driver.contains(&format!("func ({receiver}) I32ToKio")),
                 "{driver}"
             );
             assert!(
-                driver.contains(&format!("func ({receiver}) KioHostOut_greeter_String")),
+                driver.contains(&format!("func ({receiver}) StringFromKio")),
                 "{driver}"
             );
         }
@@ -3305,16 +3263,15 @@ mod tests {
             .expect("host-poly-function-newtype-roundtrip has round_picker");
         let selection = GoHostBindingSelection::new(contract);
         let method = go_method(binding, "demo", &selection);
-        let member = go_host_member(binding.module, binding.leaf);
         let root_arguments = selection.root_arguments();
 
         assert_eq!(
             method.arg_types,
-            vec![format!("demo.Env_{member}_arg0{root_arguments}")]
+            vec![env_alias("demo", binding.leaf, "arg0", &root_arguments)]
         );
         assert_eq!(
             method.ret_type,
-            format!("demo.Env_{member}_ret{root_arguments}")
+            env_alias("demo", binding.leaf, "ret", &root_arguments)
         );
         assert!(!method.arg_types[0].contains("_result"));
         assert!(!method.ret_type.contains("_result"));
@@ -3322,44 +3279,45 @@ mod tests {
 
     #[test]
     fn sum_api_is_derived_only_from_the_exact_alias() {
-        let alias = "demo.Env_Testapi_io__read_ascii_line_ret";
+        let alias = "demo.ReadAsciiLineResult";
         assert_eq!(
             sum_cases(alias),
-            (format!("{alias}_0"), format!("{alias}_1"))
+            (format!("{alias}Case1"), format!("{alias}Case2"))
         );
         assert_eq!(
             sum_constructors(alias),
             (
-                "demo.NewEnv_Testapi_io__read_ascii_line_ret_0".to_owned(),
-                "demo.NewEnv_Testapi_io__read_ascii_line_ret_1".to_owned(),
+                "demo.NewReadAsciiLineResultCase1".to_owned(),
+                "demo.NewReadAsciiLineResultCase2".to_owned(),
             )
         );
-        let generic = "demo.Env_Testapi_io__read_ascii_line_ret[int32, any]";
+        let generic = "demo.ReadAsciiLineResult[string]";
         assert_eq!(
             sum_cases(generic),
             (
-                "demo.Env_Testapi_io__read_ascii_line_ret_0[int32, any]".to_owned(),
-                "demo.Env_Testapi_io__read_ascii_line_ret_1[int32, any]".to_owned(),
+                "demo.ReadAsciiLineResultCase1[string]".to_owned(),
+                "demo.ReadAsciiLineResultCase2[string]".to_owned(),
             )
         );
         assert_eq!(
             sum_constructors(generic),
             (
-                "demo.NewEnv_Testapi_io__read_ascii_line_ret_0[int32, any]".to_owned(),
-                "demo.NewEnv_Testapi_io__read_ascii_line_ret_1[int32, any]".to_owned(),
+                "demo.NewReadAsciiLineResultCase1[string]".to_owned(),
+                "demo.NewReadAsciiLineResultCase2[string]".to_owned(),
             )
         );
 
-        let body = render_loop_body("demo.Env_Testapi_control__loop_arg0_cbret");
+        let body = render_loop_body("demo.LoopArg0CallbackResult");
         assert!(body.contains(".Case().(type)"), "{body}");
         assert!(body.contains(".Value()"), "{body}");
     }
 
     #[test]
-    fn structural_export_driver_uses_alias_local_sum_constructors() {
+    fn structural_export_driver_uses_source_owned_wide_sum() {
         let selection =
             GoHostBindingSelection::new(RunnerProtocol::ExportStructuralRoundtrip.contract());
-        let root_arguments = selection.root_arguments();
+        let wide_arguments =
+            "[bool, int16, int32, int64, int8, string, uint16, uint32, uint64, uint8]";
         let body = render_export_driver(
             ExportDriver::StructuralRoundtrip,
             "pkg.Testapi",
@@ -3370,20 +3328,27 @@ mod tests {
         .expect("structural driver");
 
         assert!(
-            body.contains(&format!(
-                "demo.NewExp_Testapi_main__dispatchLeft_arg0_0{root_arguments}(7)"
-            )),
+            body.contains("demo.NewDispatchLeftArg0Case1[int32, string](7)"),
             "{body}"
         );
         assert!(
-            body.contains(&format!(
-                "demo.NewExp_Testapi_main__classify_arg0_9{root_arguments}(\"ten\")"
-            )),
+            body.contains(&format!("demo.NewWideSumCase10{wide_arguments}(\"ten\")")),
             "{body}"
         );
-        assert!(body.contains(&format!(".PairSwap(demo.Exp_Testapi_main__pairSwap_arg0{root_arguments}{{F0: 42, F1: \"hello\"}})")), "{body}");
         assert!(
-            body.contains(&format!(".Rotate(demo.Exp_Testapi_main__rotate_arg0{root_arguments}{{F0: 1, F1: 2, F2: 3, F3: 4, F4: 5, F5: 6, F6: 7, F7: 8, F8: 9, F9: 10, F10: 11, F11: 12}})")),
+            body.contains(&format!("range []demo.WideSum{wide_arguments}")),
+            "{body}"
+        );
+        assert!(
+            body.contains(&format!("case demo.WideSumCase10{wide_arguments}:")),
+            "{body}"
+        );
+        assert!(
+            body.contains(".PairSwap(demo.Product[int32, string]{F0: 42, F1: \"hello\"})"),
+            "{body}"
+        );
+        assert!(
+            body.contains(".Rotate(demo.RotateArg0[int32]{F0: 1, F1: 2, F2: 3, F3: 4, F4: 5, F5: 6, F6: 7, F7: 8, F8: 9, F9: 10, F10: 11, F11: 12})"),
             "{body}"
         );
     }
@@ -3400,15 +3365,15 @@ mod tests {
         )
         .expect("driver");
         for literal in [
+            "pkg.WordApi.ReadWord___()",
             "pkg.WordApi.ReadWord()",
-            "pkg.WordApi.KioItem__ureadWord()",
-            "pkg.WordApi.KioItem_readWord_u()",
-            "pkg.WordApi.KioItem__ureadWord_u()",
-            "pkg.WordApi.KioItem_readWord_u_u()",
-            "demo.CallExp_KioItem_wordApi_swordNodes___uWordBox_u_u__mk(pkg.WordApi.KioModule_wordNodes.KioType__uWordBox_u_u, demo.PrepareHost_wordApi_CountValue(pkg, 55))",
-            "demo.CallExp_KioItem_wordApi_swordNodes___uWordBox_u_u__get(pkg.WordApi.KioModule_wordNodes.KioType__uWordBox_u_u, boxed)",
-            "demo.CallExp_KioItem_wordApi_swordNodes__keepWord(pkg.WordApi.KioModule_wordNodes, demo.PrepareHost_wordApi_CountValue(pkg, 66))",
-            "pkg.WordApi.KeepPair(demo.Exp_KioItem_wordApi__keepPair_arg0",
+            "pkg.WordApi.ReadWord____()",
+            "pkg.WordApi.ReadWord_()",
+            "pkg.WordApi.ReadWord__()",
+            "pkg.WordApi.WordNodes.WordBox__.Mk(pkg.WordApi.CountValueView().Prepare(55))",
+            "pkg.WordApi.WordNodes.WordBox__.Get(boxed)",
+            "pkg.WordApi.WordNodes.KeepWord(pkg.WordApi.CountValueView().Prepare(66))",
+            "pkg.WordApi.KeepPair(demo.KeepPairArg0",
             "pair.KioKey_B13__uWordBox_u_u",
             "pair.KioKey_Q2_M7_wordApiM10_otherNodesN13__uWordBox_u_u",
         ] {
@@ -3430,8 +3395,8 @@ mod tests {
 
         assert_eq!(
             body,
-            "\tboxed := demo.CallExp_Testapi_types__Pair_mk(pkg.Testapi.KioModule_types.KioType_Pair, demo.Exp_Testapi_types__Pair_mk_arg0[demo.AtomIndex[string], demo.AtomIndex[string]]{F0: demo.PrepareAtom(\"export-type-left\"), F1: demo.PrepareAtom(\"export-type-right\")})\n\
-             \tout := demo.CallExp_Testapi_types__Pair_get(pkg.Testapi.KioModule_types.KioType_Pair, boxed)\n\
+            "\tboxed := pkg.Testapi.Types.Pair.Mk(demo.Product[demo.Prepared[demo.AtomIndex[string]], demo.Prepared[demo.AtomIndex[string]]]{F0: demo.PrepareAtom(\"export-type-left\"), F1: demo.PrepareAtom(\"export-type-right\")})\n\
+             \tout := pkg.Testapi.Types.Pair.Get(boxed)\n\
              \tfmt.Println(demo.NativeAtom[string](out.F0.Erase()))\n\
              \tfmt.Println(demo.NativeAtom[string](out.F1.Erase()))\n"
         );
@@ -3466,6 +3431,11 @@ mod tests {
             body.contains("MakeProjectorPairValue(constructorPairOut)"),
             "{body}"
         );
-        assert!(body.contains("_arg0_cbarg0"), "{body}");
+        assert!(
+            body.contains(&format!(
+                "func(pair demo.Product[{selected_i32}, {selected_i32}])"
+            )),
+            "{body}"
+        );
     }
 }

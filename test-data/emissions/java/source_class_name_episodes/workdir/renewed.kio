@@ -1,0 +1,3 @@
+mod renewed;
+
+pub type { Foo_bar: . { pub mk; pub get } }

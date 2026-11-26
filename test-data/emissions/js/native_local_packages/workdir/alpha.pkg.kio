@@ -1,0 +1,13 @@
+pkg alpha;
+
+build {
+  target js {
+    out "out/js/";
+    baseline es2020;
+    namespace "fs"
+  }
+}
+
+bridge {
+  api
+}

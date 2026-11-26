@@ -28,15 +28,15 @@ assert_go_deprecated() {
 }
 
 for declaration in \
-  'type Env_Api__archived_arg1' \
-  'func NewEnv_Api__archived_arg1_0' \
-  'func NewEnv_Api__archived_arg1_1' \
-  'type Env_Api__archived_ret' \
-  'func NewEnv_Api__archived_ret_0' \
-  'func NewEnv_Api__archived_ret_1' \
-  'type Env_Api__archived_ret_0_value' \
-  'func NewEnv_Api__archived_ret_0_value_0' \
-  'func NewEnv_Api__archived_ret_0_value_1'
+  'type ArchivedArg1' \
+  'func NewArchivedArg1Case1' \
+  'func NewArchivedArg1Case2' \
+  'type ArchivedResult' \
+  'func NewArchivedResultCase1' \
+  'func NewArchivedResultCase2' \
+  'type ArchivedResultCase1Value' \
+  'func NewArchivedResultCase1ValueCase1' \
+  'func NewArchivedResultCase1ValueCase2'
 do
   assert_go_deprecated out/go/ffi.go "$declaration"
 done

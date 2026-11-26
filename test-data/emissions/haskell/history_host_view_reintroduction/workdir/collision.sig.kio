@@ -1,0 +1,29 @@
+sig collision v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod collision/api {
+        host fn foo(value: . & . & .)
+      }
+    }
+  }
+}
+
+v(2) {
+  breaking {
+    remove {
+      collision/api.foo
+    }
+  };
+  nonbreaking {
+    add {
+      mod collision/api {
+        host fn foo(value: . & . & .)
+      };
+      mod collision/interface/views/host/api/foo {
+        pub fn marker(value: .)
+      }
+    }
+  }
+}

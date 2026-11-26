@@ -2,6 +2,7 @@
 {-# LANGUAGE FlexibleInstances #-}
 {-# LANGUAGE ImpredicativeTypes #-}
 {-# LANGUAGE KindSignatures #-}
+{-# LANGUAGE MultiParamTypeClasses #-}
 {-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE TypeApplications #-}
@@ -11,82 +12,114 @@ module Host where
 
 import Data.Kind (Type)
 import qualified PublicAbi as P
+import qualified PublicAbi.Host.Modules.Api as HostApi
+import qualified PublicAbi.Host.Modules.Origin as HostOrigin
+import qualified PublicAbi.Modules.Api as Api
+import qualified PublicAbi.Modules.Origin as Origin
+import qualified PublicAbi.Modules.Caller as Caller
+import qualified PublicAbi.Modules.Tree as Tree
+import qualified PublicAbi.Modules.Other_tree as OtherTree
+import qualified PublicAbi.Types.Modules.Api.Write_only as WriteOnly
+import qualified PublicAbi.Types.Modules.Api.Read_only as ReadOnly
+import qualified PublicAbi.Types.Modules.Api.Pair as Pair
+import qualified PublicAbi.Types.Modules.Api.Pair_endo as PairEndo
+import qualified PublicAbi.Types.Modules.Api.Pack as Pack
+import qualified PublicAbi.Types.Modules.Origin.Box as Box
+import qualified PublicAbi.Types.Modules.Tree.Tree as TreeType
+import qualified PublicAbi.Types.Modules.Tree.Alpha as Alpha
+import qualified PublicAbi.Types.Modules.Tree.Beta as Beta
+import qualified PublicAbi.Interface.Views.Host.Modules.Api.Collision as HostCollision
+import qualified PublicAbi.Interface.Views.Host.Modules.Api.Inspect as HostInspect
+import qualified PublicAbi.Interface.Views.Host.Modules.Api.Shadow as HostShadow
+import qualified PublicAbi.Interface.Views.Host.Modules.Api.Relay_pack as HostRelay
+import qualified PublicAbi.Interface.Views.Exports.Modules.Api.Preserve_pair as Preserve
+import qualified PublicAbi.Interface.Views.Exports.Modules.Api.Run_pair_endo as RunEndo
+import qualified PublicAbi.Interface.Views.Exports.Modules.Api.Apply_given as ApplyGiven
+import qualified PublicAbi.Interface.Views.Exports.Modules.Api.Relay_packed as Relay
+import qualified PublicAbi.Interface.Views.Exports.Modules.Caller.Qualified_nodes as Nodes
+import qualified PublicAbi.Interface.Views.Exports.Modules.Caller.Qualified_node_payloads as NodePayloads
+import qualified PublicAbi.Interface.Views.Exports.Modules.Tree.Branch_wrapped as TreeBranch
+import qualified PublicAbi.Interface.Views.Exports.Modules.Other_tree.Branch_wrapped as OtherBranch
+import qualified PublicAbi.Interface.Views.Exports.Modules.Tree.Leaf_wrapped as Leaf
+import qualified PublicAbi.Interface.Views.Members.Modules.Origin.Box.Get as BoxGet
+import qualified PublicAbi.Interface.Views.Members.Modules.Tree.Tree.Mk as TreeMk
+import qualified PublicAbi.Interface.Views.Members.Modules.Tree.Tree.Get as TreeGet
+import qualified PublicAbi.Interface.Views.Members.Modules.Tree.Alpha.Mk as AlphaMk
+import qualified PublicAbi.Interface.Views.Members.Modules.Tree.Alpha.Get as AlphaGet
+import qualified PublicAbi.Interface.Views.Members.Modules.Tree.Beta.Mk as BetaMk
+import qualified PublicAbi.Interface.Views.Members.Modules.Tree.Beta.Get as BetaGet
 
-data HostTypes
+data HostTypes = HostTypes
 
-instance P.PublicAbiHostTypes HostTypes
-
-exchange
+hostExchange
   :: forall (a :: Type) (b :: Type)
    . (a, b)
   -> IO (Either b a)
-exchange (_, b) = pure (Left b)
+hostExchange (_, b) = pure (Left b)
 
-preserve
+hostPreserve
   :: forall (f :: Type -> Type) (a :: Type) (b :: Type)
    . f (a, b)
   -> IO (f (a, b))
-preserve = pure
+hostPreserve = pure
 
-collision
+hostCollision
   :: forall (a :: Type)
    . (a, a)
-  -> IO (P.Host_api__collision_Result HostTypes IO a)
-collision (left, right) =
-  pure (P.Host_api__collision_Result left right)
+  -> IO (HostCollision.Result HostTypes IO a)
+hostCollision (left, right) =
+  pure (HostCollision.Result left right)
 
-inspect
+hostInspect
   :: forall (f :: Type -> Type)
    . ( forall (a :: Type)
      . IO
          ( forall (b :: Type)
          . IO
-             ( f (P.Host_api__inspect_Arg0_CallbackArg0_App0 HostTypes IO a b)
-            -> IO (f (P.Host_api__inspect_Arg0_CallbackResult_App0 HostTypes IO a b))
+             ( f (HostInspect.CallbackInput'TypeArg1 HostTypes IO a b)
+            -> IO (f (HostInspect.Input'CallbackResult'TypeArg1 HostTypes IO a b))
              )
          )
      )
   -> IO ()
-inspect _ = pure ()
+hostInspect _ = pure ()
 
-shadow
+hostShadow
   :: forall (outer :: Type)
    . ( forall (inner :: Type)
      . IO
          ( (inner, inner)
-        -> IO (P.Host_api__shadow_Arg0_CallbackResult HostTypes IO inner)
+        -> IO (HostShadow.Input'CallbackResult HostTypes IO inner)
          )
      )
   -> IO ()
-shadow _ = pure ()
+hostShadow _ = pure ()
 
-relayPack
+hostRelayPack
   :: forall (a :: Type)
-   . (P.KioExists_api__Pack HostTypes IO a, a)
-  -> IO (P.Host_api__relayPack_Result HostTypes IO a)
-relayPack (carrier, _) =
-  pure (P.Host_api__relayPack_Result_Case1_Type_Pack carrier)
+   . (Api.Pack HostTypes IO a, a)
+  -> IO (HostRelay.Result HostTypes IO a)
+hostRelayPack (carrier, _) =
+  pure (HostRelay.IsPack carrier)
 
-originPreserve
+hostOriginPreserve
   :: forall (a :: Type)
-   . P.KioType_origin__Box HostTypes IO a
-  -> IO (P.KioType_origin__Box HostTypes IO a)
-originPreserve = pure
+   . Origin.Box HostTypes IO a
+  -> IO (Origin.Box HostTypes IO a)
+hostOriginPreserve = pure
 
-host :: P.PublicAbiHost HostTypes IO
-host =
-  P.PublicAbiHost
-    { P.host__api__exchange = exchange
-    , P.host__api__preserve = preserve
-    , P.host__api__collision = collision
-    , P.host__api__inspect = inspect
-    , P.host__api__shadow = shadow
-    , P.host__api__relayPack = relayPack
-    , P.host__origin__preserve = originPreserve
-    }
+instance HostApi.Host HostTypes IO where
+  exchange _ = hostExchange
+  preserve _ = hostPreserve
+  collision _ = hostCollision
+  inspect _ = hostInspect
+  shadow _ = hostShadow
+  relayPack _ = hostRelayPack
+instance HostOrigin.Host HostTypes IO where
+  preserve _ = hostOriginPreserve
 
-package :: P.PublicAbi HostTypes IO
-package = P.createPublicAbi host
+package :: P.Package HostTypes IO
+package = P.create HostTypes
 
 pair
   :: (Int, String)
@@ -94,23 +127,23 @@ pair = (7, "seven")
 
 round_trip :: IO (Int, String)
 round_trip = do
-  wrapped <- P.export__api__Pair__mk package (7, "seven")
+  wrapped <- Pair.mk package (7, "seven")
   (number, text) <-
-    P.export__api__Pair__get package wrapped
+    Pair.get package wrapped
   pure (number, text)
 
 swapped :: IO String
 swapped = do
-  result <- P.export__api__exchangePair package (7, "seven")
+  result <- Api.exchangePair package (7, "seven")
   case result of
     Left text -> pure text
     Right number -> pure (show number)
 
 hktRoundTrip :: IO (Int, String)
 hktRoundTrip = do
-  result <- P.export__api__preservePair package (Just pair)
+  result <- Api.preservePair package (Just pair)
   case result of
-    Just (P.Export_api__preservePair_Result_App0 number text) ->
+    Just (Preserve.Result'TypeArg1 number text) ->
       pure (number, text)
     Nothing -> pure (0, "missing")
 
@@ -118,44 +151,44 @@ hktRoundTrip = do
 -- synonym: it can be passed directly as the higher-kinded F parameter.
 nominalHktRoundTrip :: IO ((Int, String), (Int, String))
 nominalHktRoundTrip = do
-  wrapped <- P.export__origin__Box__mk package (pair, (11, "eleven"))
+  wrapped <- Box.mk package (pair, (11, "eleven"))
   result <- preserveNominal wrapped
-  P.export__origin__Box__get package result
+  Box.get package result
   where
     preserveNominal
-      :: P.KioType_origin__Box HostTypes IO (Int, String)
-      -> IO (P.KioType_origin__Box HostTypes IO (Int, String))
-    preserveNominal = P.export__api__preservePair package
+      :: Origin.Box HostTypes IO (Int, String)
+      -> IO (Origin.Box HostTypes IO (Int, String))
+    preserveNominal = Api.preservePair package
 
 dictionaryRoundTrip :: IO (Int, String)
 dictionaryRoundTrip = do
-  result <- P.export__api__runPairEndo package (Just pair)
+  result <- Api.runPairEndo package (Just pair)
   case result of
-    Just (P.Export_api__runPairEndo_Result_App0 number text) ->
+    Just (RunEndo.Result'TypeArg1 number text) ->
       pure (number, text)
     Nothing -> pure (0, "missing")
 
 dictionaryMemberRoundTrip :: IO (Int, String)
 dictionaryMemberRoundTrip = do
-  dictionary <- P.export__api__PairEndo__mk package pure
-  result <- P.export__api__applyGiven package dictionary (Just pair)
+  dictionary <- PairEndo.mk package pure
+  result <- Api.applyGiven package dictionary (Just pair)
   case result of
-    Just (P.Export_api__applyGiven_Result_App0 number text) ->
+    Just (ApplyGiven.Result'TypeArg1 number text) ->
       pure (number, text)
     Nothing -> pure (0, "missing")
 
 originRoundTrip :: IO (Int, Int)
 originRoundTrip = do
   wrapped <-
-    P.export__origin__Box__mk
+    Box.mk
       package
       (7, 11)
   result <-
-    P.export__caller__preserveOrigin
+    Caller.preserveOrigin
       package
       wrapped
-  P.Member_origin__Box__get_Result first second <-
-    P.export__origin__Box__get
+  BoxGet.Result first second <-
+    Box.get
       package
       result
   pure (first, second)
@@ -163,60 +196,60 @@ originRoundTrip = do
 treeRoundTrip :: IO ()
 treeRoundTrip = do
   value <-
-    P.export__tree__Tree__mk
+    TreeType.mk
       package
-      (P.Member_tree__Tree__mk_Arg0_Case0_Position0 ())
-  payload <- P.export__tree__Tree__get package value
+      (TreeMk.First ())
+  payload <- TreeType.get package value
   case payload of
-    P.Member_tree__Tree__get_Result_Case0_Position0 () -> pure ()
-    P.Member_tree__Tree__get_Result_Case1_Type_Tree _ -> error "unexpected recursive arm"
-  _ <- P.export__tree__keep package value
-  P.Export_tree__branchWrapped_Result _ () <-
-    P.export__tree__branchWrapped package
-  P.Export_otherTree__branchWrapped_Result _ () <-
-    P.export__otherTree__branchWrapped package
+    TreeGet.First () -> pure ()
+    TreeGet.IsTree _ -> error "unexpected recursive arm"
+  _ <- Tree.keep package value
+  TreeBranch.Result _ () <-
+    Tree.branchWrapped package
+  OtherBranch.Result _ () <-
+    OtherTree.branchWrapped package
   pure ()
 
 leafRoundTrip :: IO ()
 leafRoundTrip = do
-  result <- P.export__tree__leafWrapped package
+  result <- Tree.leafWrapped package
   case result of
-    P.Export_tree__leafWrapped_Result_Case0_Position0 () -> pure ()
-    P.Export_tree__leafWrapped_Result_Case1_Type_Leaf _ -> error "unexpected recursive leaf arm"
+    Leaf.First () -> pure ()
+    Leaf.IsLeaf _ -> error "unexpected recursive leaf arm"
 
 qualifiedNodeRoundTrip :: IO ()
 qualifiedNodeRoundTrip = do
-  P.Export_caller__qualifiedNodes_Result left right <-
-    P.export__caller__qualifiedNodes package
-  P.Export_caller__qualifiedNodePayloads_Result _ _ <-
-    P.export__caller__qualifiedNodePayloads package left right
+  Nodes.Result left right <-
+    Caller.qualifiedNodes package
+  NodePayloads.Result _ _ <-
+    Caller.qualifiedNodePayloads package left right
   pure ()
 
 mutualRecursiveRoundTrip :: IO ()
 mutualRecursiveRoundTrip = do
   alpha <-
-    P.export__tree__Alpha__mk
+    Alpha.mk
       package
-      (P.Member_tree__Alpha__mk_Arg0_Case0_Position0 ())
-  P.Member_tree__Alpha__get_Result_Case0_Position0 () <-
-    P.export__tree__Alpha__get package alpha
+      (AlphaMk.First ())
+  AlphaGet.First () <-
+    Alpha.get package alpha
   beta <-
-    P.export__tree__Beta__mk
+    Beta.mk
       package
-      (P.Member_tree__Beta__mk_Arg0_Case0_Position0 ())
-  P.Member_tree__Beta__get_Result_Case0_Position0 () <-
-    P.export__tree__Beta__get package beta
+      (BetaMk.First ())
+  BetaGet.First () <-
+    Beta.get package beta
   pure ()
 
 packed
   :: IO
-       ( P.KioExists_api__Pack
+       ( Api.Pack
            HostTypes
            IO
            Int
        )
 packed =
-  P.export__api__Pack__mk
+  Pack.mk
     package
     (7, "hidden")
 
@@ -233,17 +266,17 @@ visible =
 unpacked :: IO Int
 unpacked = do
   value <- packed
-  P.export__api__Pack__get package value visible
+  Pack.get package value visible
 
 nestedPacked
   :: IO
-       ( P.KioExists_api__Pack
+       ( Api.Pack
            HostTypes
            IO
            ((), ())
        )
 nestedPacked =
-  P.export__api__Pack__mk
+  Pack.mk
     package
     (((), ()), "nested")
 
@@ -258,23 +291,36 @@ nestedVisible = pure $ \(((), ()), _) -> pure ()
 nestedPackRoundTrip :: IO ()
 nestedPackRoundTrip = do
   value <- nestedPacked
-  kept <- P.export__api__keepNestedPack package value
-  P.export__api__Pack__get package kept nestedVisible
+  kept <- Api.keepNestedPack package value
+  Pack.get package kept nestedVisible
 
 relayed :: IO Int
 relayed = do
   value <- packed
   result <-
-    P.export__api__relayPacked
+    Api.relayPacked
       package
       (value, 13)
   case result of
-    P.Export_api__relayPacked_Result_Case0_Position0 _ -> pure 0
-    P.Export_api__relayPacked_Result_Case1_Type_Pack carrier ->
-      P.export__api__Pack__get package carrier visible
+    Relay.First _ -> pure 0
+    Relay.IsPack carrier ->
+      Pack.get package carrier visible
 
 main :: IO ()
 main = do
+  w <- WriteOnly.mk package
+  r <- Api.makeReadOnly package
+  (w2, r2) <- Api.keepMixed package (w, r)
+  () <- Api.readWriteOnly package w2
+  () <- ReadOnly.get package r2
+  leftChoice <- Api.keepChoice package (Left w)
+  case leftChoice of
+    Left v -> Api.readWriteOnly package v
+    Right v -> ReadOnly.get package v
+  choice <- Api.keepChoice package (Right r)
+  case choice of
+    Right v -> ReadOnly.get package v
+    Left v -> Api.readWriteOnly package v
   check "round trip" (7, "seven") =<< round_trip
   check "swap" "seven" =<< swapped
   check "HKT round trip" (7, "seven") =<< hktRoundTrip

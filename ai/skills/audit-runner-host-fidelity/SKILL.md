@@ -52,8 +52,10 @@ otherwise mask a history-derived obligation that a real new host would face.
 The runner must bring the package online only through the **published** factory and implement the **published** host interface.
 
 - **Rust** (`build_driver`, the `driver.rs` template it `format!`s). The generated driver must:
-  - `use <crate>::host::<Handle>Host;` — the published branded trait path, its name derived from the crate name (`specs/backends/rust.md` § 2. Implement the host interface; `docs/hosts/rust.md` § 2. Implement the host trait).
-  - `impl <Handle>Host for StubHost { … }` — implement that trait.
+  - Implement each live `<crate>::host::<owner path>::Host` trait for
+    `StubHost`. Its associated types and methods belong to that owner. The
+    branded aggregate trait is provided for conforming hosts
+    (`specs/backends/rust.md` § 2. Implement the host interface).
   - construct via `<crate>::create_<ident>(StubHost)` — the published branded factory (`specs/backends/rust.md` § 3. Instantiate and invoke).
   - **Finding:** the driver hardcodes a fixed handle/trait/factory name instead of deriving them from the artifact's published crate name, implements a non-`host` trait, or reaches a `crate::__kio_runtime::…` / `crate::shapes` internal to *stand the host up* (referencing `crate::shapes::…` to spell a parameter type is the published Package API and is fine — see § 5).
 - **JS** (`build_host_record_expression` + the factory call site). The runner must instantiate only via the branded `create<Handle>(host)` factory — its name derived from the effective artifact namespace, not a fixed `createPackage` (`specs/backends/js.md` § 3. Instantiate and invoke) — passing a plain namespaced record (§ 2. Build the host record). Installing native callables (`__kio_host_print__`, …) on the global and referencing them from the record's arrow bodies is an embedding mechanism, **not** a package-internal reach — not a finding. **Finding:** the runner reads or mutates package-internal state (the frozen internal record, evaluated-module internals) instead of going through the factory + the returned surface.
@@ -80,17 +82,15 @@ Detection: read each runner's driver template / record-builder strings and confi
 The single highest-value check: the name a host must spell for each `host fn` has to agree across **runner ↔ emitter ↔ spec** (and not be contradicted by docs). This is the check that catches a recurrence of the "lower-cased" drift.
 
 - **Rust** — compare, literally, the transformation in all four:
-  1. `rust_host_member(module, leaf)` — [`src/shared/host_api.rs`](../../../ci/infra/kio-test-runner-rs/src/shared/host_api.rs).
-  2. `mangle_host_name` — `kio-rs/src/backends/rust/emit.rs`.
-  3. `specs/backends/rust.md` § Host record contract ("Namespaced method names") and § 2. Implement the host interface.
+  1. `rust_owner(module)` and the native method leaf in [`kio-test-runner-rust.rs`](../../../ci/infra/kio-test-runner-rs/src/bin/kio-test-runner-rust.rs).
+  2. `rust_host_owner` and `render_rust_host_trait` in `kio-rs/src/backends/rust/emit.rs`.
+  3. `specs/backends/rust.md` § Host record contract and § 2. Implement the host interface.
   4. `docs/hosts/rust.md` § 2. Implement the host trait.
 - **JS** — compare:
-  1. `js_host_namespace(module)` — `host_api.rs`.
-  2. `host_module_key(module)` — `kio-rs/src/backends/public_names.rs` and
-     its host-call / host-record use sites in
-     `kio-rs/src/backends/js/emit.rs`. The similarly named
-     `module_namespace` / `module_namespace_from_key` functions identify
-     internal emitted modules and are not the public host-record transform.
+  1. `runner_host_paths` in [`src/shared/js_exec.rs`](../../../ci/infra/kio-test-runner-rs/src/shared/js_exec.rs).
+  2. The `ReturnNames` host allocation consumed by
+     `render_prepared_js_host_factory_prelude` in `kio-rs/src/backends/js/emit.rs`.
+     The flat `host_module_key` names an internal record owner.
   3. `specs/backends/js.md` § 2. Build the host record / § Host record contract.
   4. `docs/hosts/js.md` § 2. Build the host record.
 
@@ -119,21 +119,25 @@ output coincides only because of a constraint, state the constraint
 (module/subdirectory/package segments are lowercase per
 `specs/language.md` § Naming conventions, so a Rust "lower-cased" step would
 be vacuous) — and still flag any description that claims a step the mangler
-doesn't take. JS public host-module keys preserve lowercase slash-only paths
-with `/` replaced by `_`; paths containing a source underscore use the
-injective `KioModule_...` encoding. Do not substitute the internal emitted
-module-name transform for that public rule.
+doesn't take. JS and TS preserve source module components as nested host
+objects. They apply word casing to each component and allocate child module
+and function properties together in the owning scope. For example, `foo/bar`
+uses `host.foo.bar`, while `foo_bar` uses `host.fooBar`.
 
 ## 3. Package-surface navigation parity
 
 The export paths the runner calls must match the published package-surface
 namespacing.
 
-- The runner reaches exports through the documented role-bearing facade tree.
+- The runner reaches exports through the documented facade tree.
   Root-module selectors use the backend's documented root rendering (usually
   the source spelling, with a keyword/unspellable fallback); nested-module,
-  newtype-handle, and value selectors use their documented disjoint
-  renderings. Confirm each runner's navigation expressions follow its
+  newtype-handle, and value selectors use their documented renderings.
+  For Java, check source-derived fields in each owning scope and nominal
+  types under `Shapes`. A native client should exercise both introduction
+  orders for a source holder that competes with structural support, and
+  distinguish a surviving class from one withdrawn and reintroduced.
+  Confirm each runner's navigation expressions follow its
   backend's rule for every protocol's export-set (the roundtrip protocols
   navigate to bespoke exports — check each).
 - **Finding:** a navigation shape the spec doesn't document (reaching a
@@ -160,12 +164,25 @@ The host-fn bodies the runner supplies must be ordinary host code — a plain tr
   that failure mechanism does not apply to a host interface; do not fabricate
   an exception or silently change the interface to fit the test.
 
-## 5. Shape-naming through documented aliases
+## 5. Naming types in host signatures
 
-When a `host fn` signature names an emitted structural shape (the Rust roundtrips — sum returns, the `loop` step's result, roundtrip payloads), the runner must spell it through the **documented** boundary-alias module — `crate::ffi::env::<member>::<slot>` / `crate::ffi::exp::<member>::<slot>` (`specs/backends/rust.md` § Output layout, `src/ffi.rs`) — the same stable, host-facing name a real consumer uses.
+Read a host callback or exported function signature as an external caller.
+Use its documented source or contextual type name where one is provided. A
+signature can also use an ordinary native type or a shared public type such as
+Go’s `Product[T0, T1]`. Check that the runner can name that type from the
+public contract alone, including its type arguments and declaration owner.
 
-- Naming a shape through its `ffi` alias, or rewriting a `crate::shapes::…` reference to the driver crate (the published Package API), is "as a real user would" — **not** a finding (this is the spec-compatibility complement to `audit-test-strategy` § Runner independence, which forbids *reading* build output to learn the interface).
-- **Finding:** a signature reconstructed by re-deriving a structural spelling rather than referencing the emitted alias, or reaching an internal (non-`ffi`, non-`shapes`) path to name a boundary type.
+Flag a driver that guesses a private layout, reaches an internal path, or
+reads the generated output to discover how to spell its signature. Compare
+its call site with the backend’s host guide and the published type mapping.
+
+When a public type or member spelling changes, find the independent drivers
+that write it, including callback annotations, constructor calls and match
+arms. Exercise each distinct spelling against an emitted package with the
+native host tool. Where several packages use one protocol, check whether its
+driver assumes a parameter name or type alias specific to one package. A
+documented native or shared type can express the protocol in every package
+when the Kio signatures differ only in those names.
 
 ## 6. Namespace parity and coexistence-driver realism
 

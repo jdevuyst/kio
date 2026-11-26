@@ -1,0 +1,9 @@
+mod word_api;
+
+host type Number role(i32);
+
+host fn kio_lift(value: Number) -> Number;
+
+pub type { User_token: Number { pub mk; pub get } }
+
+pub fn round_trip(value: Number) -> Number { kio_lift(value) }

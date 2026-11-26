@@ -9,47 +9,29 @@ trap 'rm -rf "$scratch"' 0 HUP INT TERM
 cp -R workdir "$scratch/workdir"
 cp -R host "$scratch/host"
 rm -rf "$scratch/workdir/out"
-mkdir -p "$scratch/ghc"
+mkdir -p "$scratch/logs"
 
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
+cd "$scratch"
+printf 'packages: workdir/out/haskell host\nactive-repositories: :none\n' > cabal.project
 
 legacy_deprecation='host type `api/Legacy` removed at signature v2'
-
-ghc -v0 -fforce-recomp -fno-code -Wdeprecations \
-  -odir "$scratch/ghc" \
-  -hidir "$scratch/ghc" \
-  -iout/haskell \
-  "$scratch/host/OldHost.hs" \
-  2>"$scratch/ghc/OldHost.stderr"
-grep -qF "$legacy_deprecation" "$scratch/ghc/OldHost.stderr" || {
+cabal v2-build --offline -v0 lib:oldhost --ghc-options=-Wdeprecations 2>logs/OldHost.stderr
+grep -qF "$legacy_deprecation" logs/OldHost.stderr || {
   printf 'deprecated_host_type_compatibility: old host equation did not trigger the retained family deprecation\n' >&2
-  cat "$scratch/ghc/OldHost.stderr" >&2
+  cat logs/OldHost.stderr >&2
   exit 1
 }
-
-ghc -v0 -fforce-recomp -fno-code -Werror=deprecations \
-  -odir "$scratch/ghc" \
-  -hidir "$scratch/ghc" \
-  -iout/haskell \
-  "$scratch/host/NewHost.hs"
-
-ghc -v0 -fforce-recomp -fno-code \
-  -odir "$scratch/ghc" \
-  -hidir "$scratch/ghc" \
-  -iout/haskell \
-  "$scratch/host/ParametricHost.hs" \
-  "$scratch/host/StuckFamilyHost.hs"
+cabal v2-build --offline -v0 lib:newhost --ghc-options=-Werror=deprecations
+cabal v2-build --offline -v0 lib:parametrichost lib:stuckfamilyhost
 
 expect_missing_contract() {
   emc_host=$1
   emc_identity=$2
-  emc_log=$scratch/ghc/$emc_host.stderr
-  if ghc -v0 -fforce-recomp -fno-code \
-    -odir "$scratch/ghc" \
-    -hidir "$scratch/ghc" \
-    -iout/haskell \
-    "$scratch/host/$emc_host.hs" >"$scratch/ghc/$emc_host.stdout" 2>"$emc_log"; then
+  emc_component=$3
+  emc_log=$scratch/logs/$emc_host.stderr
+  if cabal v2-build --offline -v0 "lib:$emc_component" >"$scratch/logs/$emc_host.stdout" 2>"$emc_log"; then
     printf 'deprecated_host_type_compatibility: %s unexpectedly compiled\n' "$emc_host" >&2
     exit 1
   fi
@@ -59,13 +41,7 @@ expect_missing_contract() {
     exit 1
   fi
 }
-
-for host in MissingScalarHost MissingArrayHost MissingTransformerHost HigherKindedHost; do
-  case "$host" in
-    MissingScalarHost) identity='api/Scalar' ;;
-    MissingArrayHost) identity='api/Array' ;;
-    MissingTransformerHost) identity='api/Transformer' ;;
-    HigherKindedHost) identity=HigherKindedTypes ;;
-  esac
-  expect_missing_contract "$host" "$identity"
-done
+expect_missing_contract MissingScalarHost 'api/Scalar' missingscalarhost
+expect_missing_contract MissingArrayHost 'api/Array' missingarrayhost
+expect_missing_contract MissingTransformerHost 'api/Transformer' missingtransformerhost
+expect_missing_contract HigherKindedHost HigherKindedTypes higherkindedhost

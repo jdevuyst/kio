@@ -58,6 +58,10 @@ A page that adopts an idiom outside the family contract (e.g., a `dynamic` backe
 
 ## 3. Human-usable host facade
 
+Apply the source-name/context-name and conversion-helper guidance in
+[`emit.md` § Runtime model](../../topics/emit.md#runtime-model--the-body-and-the-ffi-skin), including its
+distinction between public views and shared semantic representation.
+
 For every backend, inspect representative **actual emitted artifacts and host
 call sites**, not just the backend page. The public FFI is a human-authored API:
 a host author must be able to discover, name, construct, pass, and inspect its
@@ -65,14 +69,79 @@ values through ordinary host-language tools and idioms, using
 `specs/backends/<lang>.md` and `docs/hosts/<lang>.md` rather than reverse-
 engineering generated source.
 
+Read a generated signature as a caller would see it in an editor. Follow each
+displayed parameter name back to the argument it describes, including when the
+host omits a Unit argument or combines several call stages. A call can still
+typecheck when two parameter hints are swapped.
+For compiled packages, check the names exposed to an external consumer of
+the normal packaged artifact. Building a test client with extra compiler
+options can preserve metadata that the shipped package loses.
+Where a target renders product and sum aliases differently, check both.
+Where a target can use a written type alias in a signature, compare an
+argument and result that use that alias with an anonymous shape of the same
+structure. Check what each signature displays. Assignability alone can hide
+redundant public names.
+
+For a redesign, compare the public surface before and after for every affected
+backend. For each replaced operation, look for the old spelling in generated
+exports, wrapper types, overloads, aliases, factories and completion-visible
+members. Trace any remnants to their emitters, shared plans, runner code,
+fixtures, specs and host guides. Search by what the operation does as well as
+by its old name. Report a duplicate unless a current compatibility requirement
+or a distinct host use justifies both paths. Exercise that use where one is
+claimed. Preserve tests for the underlying behavior on the replacement API.
+For example, compare a native initializer with a generated factory and ask
+whether a host ever needs the factory to construct the same value. Check
+opening an existential separately when that operation requires a continuation.
+
 Check that available native type and module capabilities actually simplify
 host authoring. Where they directly express the boundary relationship, report
 avoidable public encodings or scaffolding even if they type-check. Require a
 semantic justification for remaining ceremony, distinguishing necessary
 ownership/effect/staging behavior from emitter implementation convenience.
-Distinguish readable names with compact stable hash suffixes from full encoded
-identities; check explicit collision handling rather than assuming short
-hashes are unique.
+Apply [Compare native representations](../../topics/emit.md#compare-native-representations):
+check that the relevant native tuple/record/variant alternatives were considered
+through construction, access and pattern matching as well as generic use.
+For a row with meaningful source fields, require an actual ordinary named
+construction/access workflow; a named alias over positional fields or a private
+carrier's successful generic proof alone is insufficient. Check named APIs and
+their generic interoperability together, rather than treating named access as
+an optional cosmetic follow-up.
+Report an omitted plausible native alternative or a private-runtime limitation
+presented as a host-language impossibility. A direct assignment probe alone
+does not establish compatibility inside opaque generic containers. Compare
+similar backend capabilities and require reasons for different realizations.
+For a language-driven workaround, check its recorded constraint and baseline
+in the canonical
+[host-language constraint inventory](../../../evidence/backend-decisions.md#host-language-constraints-and-reconsideration)
+against current primary upstream sources under
+[`Revisiting host-language workarounds`](../../topics/emit.md#revisiting-host-language-workarounds).
+Check whether a documented reconsideration condition has occurred; flag an
+obsolete limitation claim even when output still compiles. Distinguish a newer
+stable capability from an unshipped proposal, and a baseline restriction from a
+language-wide restriction. A workaround absent from that inventory, missing
+rationale or speculative evolution claims
+are findings; a newly available capability does not itself authorize an API or
+baseline change. Where recommending a newer baseline, apply that topic's
+candidate-version and add-versus-raise comparisons and whole-backend improvement
+review, and report the retained support and costs.
+Check that backends use the shared collision-directed naming machinery, with
+native scope/equivalence adapters rather than separate historical algorithms.
+Exercise a past collision after its competitor is removed, a collision with
+an earlier fallback name, and withdrawal followed by reintroduction of the
+disambiguated entry, including an admitted removal and re-addition within one
+recorded version. Check that the survivor retains its allocation while a
+reintroduced entry starts a fresh allocation episode. Require integrated
+evidence; a standalone allocation model does not establish backend conformance.
+For shortened source-derived public names or module paths, require a genuine
+documented native constraint and check the complete encoded identifier or
+output path, including generated overhead. Report cosmetic shortening limits
+and machine-dependent public renaming. Check explicit collision handling and
+cross-artifact identity obligations rather than assuming short hashes are
+unique. Distinguish private helper naming from user-chosen source names.
+Compare the host spelling just inside and just outside the limit. Flag a
+lost source name, moved declaration, or empty namespace when shortening
+one component would have preserved the caller's path.
 
 For each distinct public facade policy, record a short complete host workflow
 and corresponding public declaration excerpt, the native alternative
@@ -85,13 +154,40 @@ source/artifact identities, target baseline, evidence actually executed, and
 the explicit usability disposition; a source-only review does not establish
 native execution. Apply emit's reporting duty regardless of Host API stability.
 
+For a source-derived public interface, include a representative direct build
+and a build from independently reparsed Kio' with the same package inputs.
+Exercise the declaration affected by the change, including a retained
+signature when it supplies the name. See the
+[phase-boundary audit](../audit-surface-forms-survival/SKILL.md#phase-boundary-side-channels).
+
 Prefer a fixed independent runner protocol and cross-implementation golden for
 public conformance and runtime behavior. It uses the documented interface and
 ordinary host tooling, so an incompatible facade fails without golden-owned
 source scraping. A conforming runner can faithfully automate an awkward
 interface; passing it does not establish human usability. Record a separate
 human-usability verdict from the actual public declarations and independently
-authored host workflow.
+authored host workflow. Identify any step a host programmer would routinely
+wrap to make a common task pleasant. Show the call they would prefer and
+what that spelling can express. Report avoidable friction when the generated
+interface can offer it directly while preserving the contract.
+Use the host’s default public documentation view to find a representative
+method on the returned package. Verify that its receiver, signature, and
+authored documentation are discoverable there. Report a check that succeeds
+only after the tool is told to include private implementation details.
+Include an ordinary, independently written callback implementation and a typed
+local variable where the backend offers a checked interface. Verify both with
+the native checker. See the [host-facing workflow](../../topics/emit.md#runtime-model--the-body-and-the-ffi-skin).
+Where hosts select types individually, add an unrelated host type to a package
+and compile the original value annotation, constructor and pattern match.
+Adding the selection to the package handle should suffice for a value whose
+representation and nominal identity are independent of that selection.
+Inspect the module’s public member list as well as the hand-written calls.
+For large families of generated helpers, count them in a representative
+package and trace the distinct operations they provide. Check whether
+type-safe shared operations can serve repeated uses.
+Where hosts implement generic callbacks, read a complete implementation
+signature as well as its call. Check how the host names the callback argument
+and the value returned by specialization, including names shown by completion.
 The golden passes the output directory opaquely; it is not the place for
 case-owned host imports, native compilation, or generated-file inspection.
 Use backend-first `test-data/emissions/<backend>/*/HOST_INTERFACE` evidence only
@@ -131,6 +227,67 @@ Host-guide snippets corroborate normal authoring. Require separate
 cannot naturally express; both missing needed evidence and redundant emission
 evidence are findings.
 
+Apply the [Kio-to-Kio identity check](../../topics/emit.md#kio-to-kio-identity-check)
+to shared policy, including factory/handle requirements, public naming,
+nominal/structural mapping, generic witnesses and call-stage compaction. Show a
+small Kio interface before and after applying the rule; a required change is a
+finding unless the rule has a real host-capability or integration precondition
+absent in Kio. Check the written scope rather than assuming intended exceptions.
+Keep policy conformance separate from native-backend test results and Kio'
+round trips; this check does not require implementing another backend.
+
+Audit [Nominal values and structural host views](../../topics/emit.md#nominal-values-and-structural-host-views)
+as separate occurrences, not one backend-wide nominality verdict. Inspect a
+named record and sum, two standalone same-payload nominals, restricted members,
+and host-selected types sharing a native binding. Check same-leaf declarations
+both within one row and in separate values: local key disambiguation does not
+prove global nominal distinction. Follow these values through a generic call,
+a callback and an opaque host container; report incompatible representations
+and attempts to map an opaque container. Include generic projection and
+reconstruction of a nominal row component also used standalone and under
+`F[T]`; testing only an identity function on the whole row is insufficient.
+Distinguish unnecessary native value brands from required exact-selection
+witnesses when host declarations share a native binding.
+Record which invalid uses the native
+checker rejects and which remain documented host obligations. Flag both lost
+contractual protection and unnecessary wrapping that obstructs ordinary host
+record construction or inspection. A spec conflict is unresolved authority,
+not permission to choose either representation. Use focused existing evidence
+where it covers these cases; this is not a requirement for duplicate fixtures.
+
+Audit [construction and inspection capabilities](../../topics/emit.md#preserve-construction-and-inspection-capabilities)
+independently of nominal static distinctions. Cover public/public,
+public/private, private/public and private/private members using the existing
+applicable fixtures. In a mixed row or sum, attempt to read a hidden payload
+through a field, pattern or decomposition helper, and to fabricate a value
+with a hidden constructor through an initializer, mutation or reconstruction
+helper. Exercise public extension points that participate in these operations. Where
+the host allows external conformances, subclasses, or caller-supplied witnesses,
+try using one from a separate consumer to obtain a generated constructor or
+projector for a real declaration that keeps that member private. Check that
+the generated operation derives authority from the Kio declaration and that
+the corresponding authorized path still works.
+Follow equivalent casts and tuple/sum conversions in both directions;
+merely omitting `mk` or `get` does not prove that the operation is unavailable.
+Check that an opaque component can still be passed and reused normally.
+Where the host can default-initialize a value without invoking a constructor,
+check whether the resulting value can stand in for a Kio nominal with a
+private constructor, both directly and inside a sum. Include a genuinely
+constructed value carrying the host's zero
+or null payload as a control when the payload type admits it.
+Separate ordinary API violations from deliberate unsafe, reflective or
+private-internal access. Record source findings and executed negative controls
+separately for every applicable backend, including dynamic hosts.
+
+For reorganized host providers, compare capture versus live lookup, accessor
+counts/order and initialization timing with the contract and prior behavior.
+For hosts with native method receivers, use an ordinary method that reads
+its instance state. Include two required methods from one provider when its
+lookup can have effects.
+An ownership or naming change must not silently replace callbacks or adapters
+observed on later calls. Do not apply Kio shared-data immutability to arbitrary
+host capability objects.
+
 Establish the backend's selected stable public language floor independently of
 its family and private body representation. For every public relationship,
 check whether a capability in that floor's GA/final stable surface, available
@@ -165,6 +322,17 @@ unchanged Kio-origin payload does not prove that a host-created public product,
 sum, nominal value or callable works when returned through a generic operation.
 Exercise actual construction and consumption through the documented interface,
 including compound type arguments and retained/returned callable stages.
+Where Kio can construct a compound value, store it with the host and read it
+in a separate generic call, exercise that path as well. Construct the value
+before the reading call supplies its type arguments. Include independently
+hidden component types when they affect how the backend recovers the public value.
+Check the same section's native generic identity contract with ordinary
+host-created structural, nominal, opaque-application and callable inputs where
+admitted by the backend. Use the ordinary native call and closure surface where
+the host expresses the full scheme; flag a caller's extra codec/index choice or
+callable wrapper required only by private storage. An identity-only shortcut
+does not discharge other generic schemes. Compare any claimed native
+limitation against the actual scheme and the Kio-to-Kio policy check.
 Adapters must not inspect an opaque constructor or assume it can map its
 contents. For statically checked host interfaces, verify the full generic
 relationship as well as runtime behavior: selecting a callable's type argument fixes subsequent
@@ -236,6 +404,11 @@ concrete host-authoring burden with an unproved remedy remains an open
 investigation; uncertainty about its replacement is not a clean usability
 verdict.
 
+Apply [Proportionate naming limits](../../topics/emit.md#proportionate-naming-limits):
+separate generator amplification on ordinary inputs from extreme supplied names,
+and flag public options or lasting machinery justified only by a stress case.
+Preserve existing correctness and contract obligations in the recommended repair.
+
 ## 4. Cross-backend decision propagation
 
 For [Boolean and branch recovery](../../topics/emit.md#native-boolean-and-branch-recovery),
@@ -266,6 +439,10 @@ added or changed in the audited range. For each candidate:
    conformance, and evidence columns from `ai/topics/emit.md` § Decision record
    and propagation gate. Do not infer a row from family membership or from the
    mechanism used by the backend that exposed the rule.
+   Put equivalent host calls side by side and trace any difference through
+   the shared plan and the emitters. Record the native language rule or the
+   specific benefit to callers that accounts for each meaningful difference.
+   Report unexplained divergence even when each backend passes its own tests.
 4. **Check placement and closure.** A current host-observable shared law lives
    in the README, with each backend page referencing it and recording only its
    host realization. Shared implementation policy and planning live at the
@@ -278,10 +455,42 @@ added or changed in the audited range. For each candidate:
    not reuse merely because their outputs agree. Host capabilities and
    ownership differences must be explicit inputs or justified local
    realizations, not a reason to duplicate otherwise common decisions.
+   For a changed shared decision, search its callers and search independently
+   for other code answering the same question. Check live, historical and
+   generated-helper paths where applicable. Exercise an input where a local
+   copy could give a different answer. Verify that the authoring topic leads
+   a new backend author to the shared owner.
 
 A missing row, a family conclusion without member evidence, a reusable law
 left only in one emitter/page, a shared rule copied across per-backend pages,
 or an unresolved/incremental row presented as overall completion is a finding.
+
+### Evaluate the authoring guidance
+
+Review the instructions from the perspective of someone adding a backend.
+Use [Human-centered host interfaces](../../../DESIGN.md#human-centered-host-interfaces)
+as the standard for judging the shared and backend-specific instructions.
+
+- **Soundness.** Start with the advice an author would actually find. Apply
+  it to a representative host call and to a target where a relevant language
+  constraint differs. Check the predicted API against the public contract
+  and against the experience of writing the call in each host. Report advice
+  that leads to a broken or awkward API, or rules out a better native one.
+  For a conflict, quote the instruction and show the caller code it produces.
+  Compare the more natural host spelling and identify any semantic, privacy,
+  or host-language constraint that requires the difference.
+- **Completeness.** Start independently with the host code examined in § 3
+  and the differences found in § 4. For each material decision, follow the
+  new-backend authoring path to the principle, contract, or approved shared
+  implementation that helps an author make it. Flag decisions that depend
+  on knowing the history of a particular emitter. A deliberate
+  target-specific choice is covered when an author can identify what to
+  compare and how to validate the result.
+
+Give the guidance its own verdict. Cite the host examples, the instructions
+used, and any missing or misleading step. Repair the owning guidance or its
+pointer and repeat the example that exposed the gap. A working pointer to
+tested shared code can cover the details of a decision.
 
 ## 5. Cross-page consistency
 

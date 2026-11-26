@@ -1,0 +1,5 @@
+mod api;
+
+host fn get_class();
+
+host fn get_class_();

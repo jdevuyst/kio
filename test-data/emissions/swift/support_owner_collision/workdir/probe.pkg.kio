@@ -1,0 +1,13 @@
+pkg probe;
+
+build {
+  target swift {
+    out "out/swift/";
+    baseline v6_3;
+    namespace "ExportNs_M_foo"
+  }
+}
+
+bridge {
+  foo_capabilities
+}

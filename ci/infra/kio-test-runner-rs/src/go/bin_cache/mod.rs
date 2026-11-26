@@ -54,7 +54,7 @@
 //! configuration from changing a supposedly identical compile; the second
 //! prevents a module directive or ambient configuration from selecting and
 //! downloading another toolchain; the third prevents a stale experiment
-//! selection from changing the Go 1.26 language surface. The same settings
+//! selection from changing the Go 1.27 language surface. The same settings
 //! govern the `go version` identity probe, and they are folded into the
 //! artifact key so entries built before this hermetic policy cannot alias
 //! entries built under it. **`TEST_TELEMETRY_DIR`** redirects cmd/go's local

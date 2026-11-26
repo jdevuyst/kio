@@ -9,3 +9,7 @@ pub fn exercise() -> t.I32 & t.I32 {
   let pair = types.Packed.mk(((41[t.I32], 83[t.I32]), .((left: t.I32, right: t.I32)) { right }));
   (arith.observe(scalar), arith.observe(pair))
 }
+
+fn read[U](seed: U, reader: U -> t.I32) -> t.I32 { reader(seed) }
+
+pub fn read_supplied() -> t.I32 { types.Packed.get(arith.supply())[t.I32](read) }

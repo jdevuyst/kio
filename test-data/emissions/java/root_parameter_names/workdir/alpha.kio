@@ -1,0 +1,7 @@
+mod alpha;
+
+host type Alpha_text;
+
+host type Text;
+
+pub fn keep(value: Text) -> Text { value }

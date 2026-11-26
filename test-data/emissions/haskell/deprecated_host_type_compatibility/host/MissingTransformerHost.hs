@@ -3,12 +3,12 @@
 
 module MissingTransformerHost where
 
-import App (AppHostTypes(..))
+import App.Host.Modules.Api (Types(..))
 
 data MissingTransformerTypes
 data PresentScalar
 data PresentArray a
 
-instance AppHostTypes MissingTransformerTypes where
-  type HostType__api__Scalar MissingTransformerTypes = PresentScalar
-  type HostType__api__Array MissingTransformerTypes = PresentArray
+instance Types MissingTransformerTypes where
+  type Scalar MissingTransformerTypes = PresentScalar
+  type Array MissingTransformerTypes = PresentArray

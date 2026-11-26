@@ -52,7 +52,7 @@ function walk(node) {
     const type = checker.getTypeAtLocation(node), api = type.getProperty('testapi');
     if (api) {
       const nested = checker.getTypeOfSymbolAtLocation(api, api.valueDeclaration || api.declarations[0]);
-      if (nested.getProperty('KioModule_main') && nested.getProperty('KioModule_other')) candidates.push(type);
+      if (nested.getProperty('main') && nested.getProperty('other')) candidates.push(type);
     }
   }
   ts.forEachChild(node, walk);
@@ -68,18 +68,18 @@ function member(names) {
   return symbol;
 }
 for (const [names, yes, no] of [
-  [['testapi', 'KioModule_main', 'same'], 'FIRST-SAME-DOC', 'SECOND-SAME-DOC'],
-  [['testapi', 'KioModule_other', 'same'], 'SECOND-SAME-DOC', 'FIRST-SAME-DOC'],
-  [['testapi', 'KioModule_main', 'main'], exportMarker, 'PRIVATE-DOC'],
+  [['testapi', 'main', 'same'], 'FIRST-SAME-DOC', 'SECOND-SAME-DOC'],
+  [['testapi', 'other', 'same'], 'SECOND-SAME-DOC', 'FIRST-SAME-DOC'],
+  [['testapi', 'main', 'main'], exportMarker, 'PRIVATE-DOC'],
 ]) {
   const symbol = member(names);
   assert(has(docs(symbol), yes), names.join('.') + ': missing ' + yes);
   assert(!has(docs(symbol), no), names.join('.') + ': wrong identity ' + no);
   assert.deepEqual(symbol.getJsDocTags(checker), [], 'authored prose became native metadata');
 }
-const mainDoc = docs(member(['testapi', 'KioModule_main', 'main']));
+const mainDoc = docs(member(['testapi', 'main', 'main']));
 for (const [name, marker] of [['Token', 'NEWTYPE-DOC'], ['Opaque', 'OPAQUE-DOC'], ['Wrapper', 'GENERIC-DOC'], ['Packed', 'EXISTENTIAL-DOC']]) {
-  const symbol = member(['testapi', 'KioType_' + name]);
+  const symbol = member(['testapi', name]);
   assert(has(docs(symbol), marker), name + ': documentation attached to wrong nominal namespace');
   assert.deepEqual(symbol.getJsDocTags(checker), []);
 }

@@ -1,0 +1,53 @@
+mod row_views;
+
+host type Text;
+
+host type Box[A];
+
+pub type {
+  Name: Text;
+  Email: Text;
+  Tag: Text;
+  Read_only: Text { mk; pub get };
+  Write_only: Text { pub mk; get };
+  Secret: Text { mk; get };
+  Label: Text;
+  Callback: . -> Text;
+  Poly_id: [A] A -> A
+}
+
+pub type Contact = Name & Email;
+
+pub type { Stored: Contact { pub mk; get } }
+
+pub type Envelope[A] = Tag & A;
+
+pub type Job = Label & Callback;
+
+pub type Ranked = Poly_id & .;
+
+pub type Access = Read_only & Write_only & Secret;
+
+pub fn direct(value: Contact) -> Contact { value }
+
+pub fn maybe_contact(value: Contact | .) -> Contact | . { value }
+
+pub fn boxed(value: Box[Contact]) -> Box[Contact] { value }
+
+pub fn envelope[A](value: Envelope[A]) -> Envelope[A] { value }
+
+pub fn job(value: Job) -> Job { value }
+
+pub fn boxed_job(value: Box[Job]) -> Box[Job] { value }
+
+pub fn ranked(value: Ranked) -> Ranked { value }
+
+pub fn access(value: Access) -> Access { value }
+
+pub fn issue_readable(value: Text) -> Read_only { Read_only.mk(value) }
+
+pub fn issue_secret(value: Text) -> Secret { Secret.mk(value) }
+
+pub fn tag(value: Text) -> Text { value }
+
+pub fn expose(value: Stored) -> Contact { Stored.get(value) }

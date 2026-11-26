@@ -25,6 +25,10 @@ pub type { Token: Text { pub mk; pub get } }
 
 pub type { Pick_first[A][B]: A { pub mk; pub get } }
 
+pub type Empty_payload = .;
+
+pub type { Phantom[A]: Empty_payload { pub mk; pub get } }
+
 pub type { Opaque: Text { mk; get } }
 
 pub type { Object: . { pub mk; pub get } }
@@ -68,3 +72,5 @@ pub fn box_round[T](value: Box[T]) -> Box[T] { value }
 pub fn storage_round[T](value: Storage[T]) -> Storage[T] { value }
 
 pub fn deep_box_round[T](value: deep.Box[T]) -> deep.Box[T] { value }
+
+pub fn phantom_round[A](value: Phantom[A]) -> Phantom[A] { value }

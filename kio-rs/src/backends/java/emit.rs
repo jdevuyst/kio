@@ -15,33 +15,34 @@
 //! groups and casts the interpreter's erased references to their checked
 //! indices; role adapters run at the exact literal and condition operations.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::Routed;
 use crate::backends::boundary_facade::{
-    BoundaryCallableHeadStage, BoundaryFacadePlan, BoundaryFacadeSiteId, BoundaryFacadeSiteOwner,
-    BoundaryFacadeSupportOrigin, BoundaryHostBindingOrigin, BoundaryNewtypePayloadPlan,
-    BoundaryNewtypeSurface, BoundaryNominalDeclaration, BoundaryNominalDependencies,
-    BoundaryNominalTypeParam, CallableExecutionStage, CallableSourceParamAdapter,
-    CallableValueStageLayout, FacadeBinderId, FacadeKind, FacadeShellId, FacadeUse, FacadeUseId,
-    PreparedBoundaryCallableOriginRef, PreparedBoundaryCallableSite, PreparedBoundaryCallableSites,
-    QualifiedTypeName, SemanticKey,
+    BoundaryCallableHeadStage, BoundaryCallablePlan, BoundaryFacadePlan, BoundaryFacadeSiteId,
+    BoundaryFacadeSiteOwner, BoundaryFacadeSupportOrigin, BoundaryHostBindingOrigin,
+    BoundaryNewtypePayloadPlan, BoundaryNewtypeSurface, BoundaryNominalDeclaration,
+    BoundaryNominalDependencies, BoundaryNominalTypeParam, BoundaryPublicNewtypeInventoryEntry,
+    CallableExecutionStage, CallableSourceParamAdapter, CallableValueStageLayout, FacadeBinderId,
+    FacadeKind, FacadeShellId, FacadeUse, FacadeUseId, PreparedBoundaryCallableOriginRef,
+    PreparedBoundaryCallableSite, PreparedBoundaryCallableSites, QualifiedTypeName, SemanticKey,
 };
 use crate::backends::namespace::pascal_case;
 use crate::backends::public_names::{
-    FacadeSelector, encode_host_identity, host_module_key, host_name_core,
+    FacadeSelector, encode_host_identity, host_module_key, host_name_core, role_adapter_suffix,
 };
-use crate::backends::skin::{budgeted_mint_name, fnv1a_64_hex};
+use crate::backends::skin::{FfiDir, fnv1a_64_hex};
 use crate::backends::value_plan::{ValueCapture, ValuePlan, ValueStageShape, ValueUse, ValueUseId};
 use crate::pass::resolve::Package;
 
 use super::naming::{
-    NominalKind, facade_class_name, nominal_name, nominal_path, shadows_support_package,
-    storage_name,
+    NominalKind, namespace_class_name, shadows_support_package, shapes_class_name_fits,
 };
+#[cfg(all(test, feature = "surface"))]
+use super::naming::{nominal_name, nominal_path};
 use super::skin::{
     JAVA_INSTANCE_REFERENCE_SLOT_LIMIT, JavaHostBinding, JavaShapes, java_semantic_member,
-    role_to_java_type, sanitize_java_member,
+    role_to_java_type,
 };
 
 const RUNTIME: &str = include_str!("runtime.java");
@@ -158,28 +159,24 @@ fn java_host_binding_parameters(binding: &JavaHostBinding) -> Vec<String> {
         .collect()
 }
 
-fn java_host_binding_public_type(binding: &JavaHostBinding, parameters: &[String]) -> String {
-    if binding.type_arity != 0 {
-        let marker = format!(
-            "Shapes.{}",
-            java_nominal_constructor_marker(&binding.name, NominalKind::Host)
-        );
-        render_java_application(&marker, parameters)
-    } else if binding.retained_at.is_some() {
+fn java_role_binding_public_type(binding: &JavaHostBinding) -> String {
+    assert_eq!(
+        binding.type_arity, 0,
+        "literal roles are nullary host types"
+    );
+    if binding.retained_at.is_some() {
         format!("Shapes.{}", binding.carrier())
     } else {
         binding
             .type_parameter()
-            .expect("nullary host binding has a selected native parameter")
+            .expect("live role binding has a native parameter")
     }
 }
 
-fn java_host_binding_body_type(binding: &JavaHostBinding) -> String {
-    binding
-        .role
-        .map(role_to_java_type)
-        .map(boxed_java_type)
-        .unwrap_or_else(|| "Object".to_owned())
+fn java_role_binding_body_type(binding: &JavaHostBinding) -> String {
+    boxed_java_type(role_to_java_type(
+        binding.role.expect("role adapter has a literal role"),
+    ))
 }
 
 #[derive(Debug)]
@@ -221,7 +218,35 @@ pub fn lower_package(
     namespace: &str,
     sig: Option<&(u32, crate::sig::ReplayedInterface)>,
 ) -> Result<JavaPackage, EmitError> {
+    lower_package_with_history(package, namespace, sig, &[])
+}
+
+pub(crate) fn lower_package_with_history(
+    package: &Package<Routed>,
+    namespace: &str,
+    sig: Option<&(u32, crate::sig::ReplayedInterface)>,
+    history: &[crate::backends::public_names::PublicNameDelta],
+) -> Result<JavaPackage, EmitError> {
     let handle = pascal_case(namespace.rsplit('.').next().unwrap_or(namespace));
+    for component in namespace.split('.') {
+        if !crate::backends::skin::native_ascii_component_fits(component) {
+            return Err(EmitError::internal(format!(
+                "Java namespace component `{component}` exceeds the native filename component limit"
+            )));
+        }
+    }
+    for filename in [
+        format!("{handle}.java"),
+        format!("{handle}Host.java"),
+        format!("{handle}.class"),
+        format!("{handle}Host.class"),
+    ] {
+        if !crate::backends::skin::native_ascii_component_fits(&filename) {
+            return Err(EmitError::internal(format!(
+                "Java namespace `{namespace}` produces filename `{filename}` exceeding the native filename component limit"
+            )));
+        }
+    }
 
     let prepared =
         PreparedBoundaryCallableSites::collect(package, sig.map(|(_, replayed)| replayed))
@@ -233,14 +258,36 @@ pub fn lower_package(
     .map_err(EmitError::internal)?;
     let ir_json = serde_json::to_string(&ir)
         .map_err(|e| EmitError::internal(format!("cannot encode Java IR: {e}")))?;
-    let mut shapes = JavaShapes::new(package, &prepared);
+    let aliases = prepared
+        .public_aliases(package, None)
+        .map_err(|error| EmitError::internal(error.to_string()))?;
+    let rows = rows::prepare(&aliases, &prepared);
+    let inventory = callback_inventory(&prepared, &rows)?;
+    let mut shapes = JavaShapes::with_history(
+        package,
+        &prepared,
+        &handle,
+        history,
+        rows.iter().map(|row| row.name.clone()),
+        &inventory,
+    );
 
-    let tree = collect_export_tree(&prepared, &mut shapes)?;
+    let host_names = JavaHostNames::new(&handle, &prepared, &mut shapes, history)?;
+    let facade_names = JavaFacadeNames::new(&prepared, history)?;
 
-    let handle_java = render_handle(namespace, &handle, &tree, &prepared, &mut shapes, &ir_json)?;
-    let host_java = render_host_interface(namespace, &handle, &prepared, &mut shapes)?;
-    let shapes_java = render_shapes_java(namespace, &shapes, &prepared, ir.body_value_plans())?;
-    let runtime_java = render_runtime(namespace);
+    let handle_java = render_handle(
+        namespace,
+        &handle,
+        &prepared,
+        &mut shapes,
+        &host_names,
+        &facade_names,
+        &ir_json,
+    )?;
+    let host_java = render_host_interface(namespace, &handle, &prepared, &mut shapes, &host_names)?;
+    let shapes_java =
+        render_shapes_java(namespace, &shapes, &prepared, ir.body_value_plans(), &rows)?;
+    let runtime_java = render_runtime(namespace, &shapes.names);
 
     Ok(JavaPackage {
         handle,
@@ -251,6 +298,64 @@ pub fn lower_package(
     })
 }
 
+#[cfg(all(test, feature = "surface"))]
+pub(super) fn test_callback_inventory(
+    prepared: &PreparedBoundaryCallableSites,
+) -> super::callbacks::Inventory {
+    callback_inventory(prepared, &[]).expect("checked test callback inventory")
+}
+
+fn callback_inventory(
+    prepared: &PreparedBoundaryCallableSites,
+    rows: &[rows::Row<'_>],
+) -> Result<super::callbacks::Inventory, EmitError> {
+    let mut inventory = super::callbacks::Inventory::default();
+    for site in prepared.sites() {
+        inventory
+            .site(
+                site.site(),
+                site.plan(),
+                site.presentation(),
+                site.nominals(),
+                &site.presentation().helper_parameter_labels(),
+            )
+            .map_err(EmitError::internal)?;
+    }
+    for row in rows {
+        inventory
+            .row(row.name, &row.alias.values, &row.alias.nominals)
+            .map_err(EmitError::internal)?;
+    }
+    let mut retained_payloads = prepared
+        .retained_public_newtypes()
+        .map(|entry| entry.name())
+        .collect::<BTreeSet<_>>();
+    for site in prepared.sites() {
+        if retained_payloads.is_empty() {
+            break;
+        }
+        for (name, declaration) in site.nominals().declarations() {
+            if let BoundaryNominalDeclaration::Newtype {
+                transparent_payload: Some(payload),
+                ..
+            } = declaration
+                && retained_payloads.remove(name)
+            {
+                let values = payload.value_plan();
+                inventory
+                    .payload(
+                        name,
+                        values,
+                        values.source(payload.payload_root()),
+                        site.nominals(),
+                    )
+                    .map_err(EmitError::internal)?;
+            }
+        }
+    }
+    Ok(inventory)
+}
+
 // =========================================================================
 // Export tree.
 // =========================================================================
@@ -259,7 +364,6 @@ pub fn lower_package(
 struct ExportNode {
     children: BTreeMap<String, ExportNode>,
     fns: Vec<ExportFn>,
-    newtypes: Vec<ExportNewtypeHandle>,
 }
 
 struct ExportFn {
@@ -275,17 +379,6 @@ struct ExportFn {
     method_type_parameters: Vec<String>,
 }
 
-struct ExportNewtypeHandle {
-    type_name: String,
-    ctor: Option<ExportNewtypeMember>,
-    projector: Option<ExportNewtypeMember>,
-}
-
-struct ExportNewtypeMember {
-    leaf: String,
-    site: BoundaryFacadeSiteId,
-}
-
 struct JavaPreparedCallable {
     method_type_parameters: Vec<String>,
     param_javas: Vec<String>,
@@ -298,24 +391,32 @@ struct JavaPreparedCallable {
 /// The interpreter's argument list is independently selected by execution
 /// provenance; retained declarations need only this presentation view.
 struct JavaParameters<'a> {
+    product: String,
     stages: Vec<&'a CallableValueStageLayout>,
     shell: Option<&'a FacadeShellId>,
     wide: bool,
+    source_names: Vec<String>,
 }
 
 impl<'a> JavaParameters<'a> {
-    fn new(stages: Vec<&'a CallableValueStageLayout>, shell: Option<&'a FacadeShellId>) -> Self {
+    fn new(
+        stages: Vec<&'a CallableValueStageLayout>,
+        shell: Option<&'a FacadeShellId>,
+        product: &str,
+    ) -> Self {
         let mut parameters = Self {
+            product: product.to_owned(),
             stages,
             shell,
             wide: false,
+            source_names: Vec::new(),
         };
         parameters.wide = parameters.arity() > JAVA_INSTANCE_REFERENCE_SLOT_LIMIT;
         parameters
     }
 
-    fn head(site: PreparedBoundaryCallableSite<'a>) -> Self {
-        Self::new(
+    fn head(site: PreparedBoundaryCallableSite<'a>, product: &str) -> Self {
+        let mut parameters = Self::new(
             site.presentation()
                 .head_stages()
                 .iter()
@@ -325,7 +426,22 @@ impl<'a> JavaParameters<'a> {
                 })
                 .collect(),
             site.plan().head_value_shell(),
-        )
+            product,
+        );
+        if !parameters.wide {
+            parameters.source_names =
+                site.presentation()
+                    .native_parameter_names(true, "p", |name| {
+                        let name = host_name_core(name);
+                        (crate::backends::namespace::java_member_identifier_ok(&name)
+                            && !matches!(
+                                name.as_str(),
+                                "java" | "var" | "yield" | "record" | "sealed" | "permits"
+                            ))
+                        .then_some(name)
+                    });
+        }
+        parameters
     }
 
     fn arity(&self) -> usize {
@@ -339,6 +455,9 @@ impl<'a> JavaParameters<'a> {
     }
 
     fn names(&self, prefix: &str) -> Vec<String> {
+        if !self.source_names.is_empty() {
+            return self.source_names.clone();
+        }
         (0..self.arity())
             .map(|index| format!("{prefix}{index}"))
             .collect()
@@ -358,7 +477,7 @@ impl<'a> JavaParameters<'a> {
                     CallableSourceParamAdapter::UnitValue => {}
                     CallableSourceParamAdapter::Identity => types.push(values[0].clone()),
                     CallableSourceParamAdapter::RightNest => {
-                        types.push(java_binary_product_type(values)?)
+                        types.push(java_binary_product_type(values, &self.product)?)
                     }
                 }
             }
@@ -390,19 +509,21 @@ impl<'a> JavaParameters<'a> {
                 .map(|key| format!("{prefix}0.{}()", java_semantic_member(key)))
                 .collect());
         }
+        let names = self.names(prefix);
         let mut slots = Vec::new();
         let mut index = 0;
         for source in self.stages.iter().flat_map(|stage| stage.source_params()) {
             match source.adapter() {
                 CallableSourceParamAdapter::UnitValue => continue,
-                CallableSourceParamAdapter::Identity => slots.push(format!("{prefix}{index}")),
+                CallableSourceParamAdapter::Identity => slots.push(names[index].clone()),
                 CallableSourceParamAdapter::RightNest => {
                     let shell = source
                         .product_shell()
                         .expect("prepared product parameter shell");
                     slots.extend(render_internal_product_slots(
-                        &format!("{prefix}{index}"),
+                        &names[index],
                         shell.ordered_keys().len(),
+                        &self.product,
                     )?);
                 }
             }
@@ -429,7 +550,7 @@ impl<'a> JavaParameters<'a> {
                     CallableSourceParamAdapter::UnitValue => {}
                     CallableSourceParamAdapter::Identity => args.push(slots[range.start].clone()),
                     CallableSourceParamAdapter::RightNest => {
-                        args.push(render_internal_product(&slots[range])?)
+                        args.push(render_internal_product(&slots[range], &self.product)?)
                     }
                 }
             }
@@ -449,6 +570,46 @@ impl<'a> JavaParameters<'a> {
     }
 }
 
+/// Project only the JVM erasure fact needed by inherited Object methods.
+/// Source parameter grouping and unit elision use the same JavaParameters path
+/// as the emitted signature.
+pub(super) fn java_object_erased_parameters(
+    plan: &BoundaryCallablePlan,
+    stages: &[CallableExecutionStage],
+    is_live_nullary_host: impl Fn(&QualifiedTypeName) -> bool,
+) -> Result<Vec<bool>, EmitError> {
+    let parameters = JavaParameters::new(
+        stages
+            .iter()
+            .filter_map(|stage| match stage {
+                CallableExecutionStage::Value(layout) => Some(layout),
+                CallableExecutionStage::Type { .. } => None,
+            })
+            .collect(),
+        plan.head_value_shell(),
+        "Product",
+    );
+    let slots = plan
+        .entry()
+        .head_stages
+        .iter()
+        .flat_map(|stage| match stage {
+            BoundaryCallableHeadStage::Type { .. } => &[][..],
+            BoundaryCallableHeadStage::Value { slots } => slots,
+        })
+        .map(|slot| match plan.facade().use_at(*slot) {
+            FacadeUse::Bound { .. } => "Object".to_owned(),
+            FacadeUse::Nominal { name, .. } if is_live_nullary_host(name) => "Object".to_owned(),
+            _ => "java.lang.Void".to_owned(),
+        })
+        .collect::<Vec<_>>();
+    Ok(parameters
+        .types(&slots)?
+        .iter()
+        .map(|ty| ty == "Object")
+        .collect())
+}
+
 fn prepared_site<'a>(
     prepared: &'a PreparedBoundaryCallableSites,
     id: &BoundaryFacadeSiteId,
@@ -465,16 +626,14 @@ fn render_prepared_callable(
     let plan = site.plan();
     let entry = plan.entry();
     let ret_use = entry.returned;
-    let mut binders = BTreeMap::new();
+    let binders = prepared_callable_binders(site, shapes);
     let mut method_type_parameters = Vec::new();
     let mut param_javas = Vec::new();
     let mut param_uses = Vec::new();
     for stage in entry.head_stages {
         match stage {
             BoundaryCallableHeadStage::Type { id, .. } => {
-                let rendered = format!("KioCallType_{}", id.index());
-                binders.insert(id, rendered.clone());
-                method_type_parameters.push(rendered);
+                method_type_parameters.push(binders[&id].clone());
             }
             BoundaryCallableHeadStage::Value { slots } => {
                 for slot in slots {
@@ -619,11 +778,11 @@ fn java_value_stage_shape(
     })
 }
 
-fn java_value_forall_name(shape: &ValuePlan, identity: &str) -> String {
-    budgeted_mint_name(shape.readable_stage_symbol(), |_| {
-        Ok::<_, std::convert::Infallible>(format!("KioForall_H{}", fnv1a_64_hex(identity)))
-    })
-    .unwrap_or_else(|never| match never {})
+fn java_value_forall_name(identity: &str, shapes: &JavaShapes<'_>) -> String {
+    match shapes.callbacks.get(identity) {
+        Some(name) => format!("{}.{name}", shapes.names.support("Callbacks")),
+        None => format!("KioStage_H{}", fnv1a_64_hex(identity)),
+    }
 }
 
 fn render_java_value_use(
@@ -650,7 +809,7 @@ fn render_java_value_use(
                         .plan
                         .identity(shape.plan.root(), shape.plan.ambient_binders());
                     pending.push(Task::Stage(
-                        java_value_forall_name(&shape.plan, &identity),
+                        java_value_forall_name(&identity, shapes),
                         shape.captures.len(),
                     ));
                     for capture in shape.captures.into_iter().rev() {
@@ -681,7 +840,7 @@ fn render_java_value_use(
             Task::Finish(id, count) => {
                 let children = rendered.split_off(rendered.len() - count);
                 rendered.push(match values.use_at(id) {
-                    ValueUse::Unit => "Shapes.Unit".to_owned(),
+                    ValueUse::Unit => format!("Shapes.{}", shapes.names.support("Unit")),
                     ValueUse::Bottom => "java.lang.Void".to_owned(),
                     ValueUse::Bound(binder) => binders.get(binder).cloned().ok_or_else(|| {
                         EmitError::internal("Java value plan refers to an unbound type parameter")
@@ -696,13 +855,16 @@ fn render_java_value_use(
                         })?,
                         shapes,
                     )?,
-                    ValueUse::Apply { .. } => render_java_application(&children[0], &children[1..]),
+                    ValueUse::Apply { .. } => {
+                        render_java_application(&children[0], &children[1..], shapes)
+                    }
                     ValueUse::Product { .. } | ValueUse::Sum { .. } | ValueUse::Function { .. } => {
                         let carrier = match values.use_at(id) {
                             ValueUse::Product { .. } => "Product",
                             ValueUse::Sum { .. } => "Sum",
                             _ => "Fn1",
                         };
+                        let carrier = shapes.names.support(carrier);
                         format!(
                             "Shapes.{carrier}<{}, {}>",
                             boxed_java_type(&children[0]),
@@ -714,7 +876,11 @@ fn render_java_value_use(
             }
             Task::Application(count) => {
                 let children = rendered.split_off(rendered.len() - count - 1);
-                rendered.push(render_java_application(&children[0], &children[1..]));
+                rendered.push(render_java_application(
+                    &children[0],
+                    &children[1..],
+                    shapes,
+                ));
             }
             Task::Stage(name, count) => {
                 let arguments = rendered.split_off(rendered.len() - count);
@@ -751,12 +917,15 @@ fn render_prepared_nominal(
                 EmitError::internal("prepared Java host nominal has no exact root binding")
             })?;
             if !type_params.is_empty() {
-                let constructor =
-                    render_nominal_constructor_marker_use(name, NominalKind::Host, shapes);
+                let constructor = render_nominal_constructor_marker_use(
+                    name,
+                    NominalKind::Host { storage: true },
+                    shapes,
+                );
                 return Ok(if args.is_empty() {
                     constructor
                 } else {
-                    render_java_application(&constructor, args)
+                    render_java_application(&constructor, args, shapes)
                 });
             }
             if args.is_empty() {
@@ -784,26 +953,23 @@ fn render_prepared_nominal(
                 return Ok(if args.is_empty() {
                     constructor
                 } else {
-                    render_java_application(&constructor, args)
+                    render_java_application(&constructor, args, shapes)
                 });
             }
             let mut parameters = shapes.live_root_type_parameters().to_vec();
             parameters.extend(args.iter().cloned());
             Ok(format!(
                 "Shapes.{}{}",
-                java_newtype_carrier(name),
+                shapes.names.path(name, NominalKind::Newtype).join("."),
                 java_generic_use(&parameters)
             ))
         }
     }
 }
 
+#[cfg(all(test, feature = "surface"))]
 fn java_newtype_carrier(name: &QualifiedTypeName) -> String {
     nominal_name(name, NominalKind::Newtype)
-}
-
-fn java_nominal_constructor_marker(name: &QualifiedTypeName, kind: NominalKind) -> String {
-    nominal_name(name, kind)
 }
 
 fn render_nominal_constructor_marker_use(
@@ -812,19 +978,24 @@ fn render_nominal_constructor_marker_use(
     shapes: &JavaShapes<'_>,
 ) -> String {
     let parameters = match kind {
-        NominalKind::Host => Vec::new(),
+        NominalKind::Host { .. } => Vec::new(),
         NominalKind::Newtype => shapes.live_root_type_parameters().to_vec(),
+        NominalKind::Row => unreachable!("a Java row view is never a constructor marker"),
     };
     format!(
         "Shapes.{}{}",
-        java_nominal_constructor_marker(name, kind),
+        shapes.names.path(name, kind).join("."),
         java_generic_use(&parameters)
     )
 }
 
-fn render_java_application(constructor: &str, args: &[String]) -> String {
+fn render_java_application(constructor: &str, args: &[String], shapes: &JavaShapes<'_>) -> String {
     args.iter().fold(boxed_java_type(constructor), |head, arg| {
-        format!("Shapes.Apply1<{head}, {}>", boxed_java_type(arg))
+        format!(
+            "Shapes.{}<{head}, {}>",
+            shapes.names.support("Apply1"),
+            boxed_java_type(arg)
+        )
     })
 }
 
@@ -872,6 +1043,7 @@ fn convert_prepared_use(
 }
 
 fn pack_prepared_source_arguments(
+    shapes: &JavaShapes<'_>,
     layout: Option<&CallableValueStageLayout>,
     converted: &[String],
 ) -> Result<Vec<String>, EmitError> {
@@ -887,7 +1059,9 @@ fn pack_prepared_source_arguments(
                 .get(range)
                 .ok_or_else(|| EmitError::internal("prepared Java source range drift"))?;
             Ok(match source.adapter() {
-                CallableSourceParamAdapter::UnitValue => "new Shapes.Unit()".to_owned(),
+                CallableSourceParamAdapter::UnitValue => {
+                    format!("new Shapes.{}()", shapes.names.support("Unit"))
+                }
                 CallableSourceParamAdapter::Identity => values
                     .first()
                     .cloned()
@@ -899,7 +1073,7 @@ fn pack_prepared_source_arguments(
                     if shell.ordered_keys().len() != values.len() {
                         return Err(EmitError::internal("Java source product arity drift"));
                     }
-                    render_internal_product(values)?
+                    render_internal_product(values, shapes.names.support("Product"))?
                 }
             })
         })
@@ -908,21 +1082,36 @@ fn pack_prepared_source_arguments(
 
 fn prepared_callable_binders(
     site: PreparedBoundaryCallableSite<'_>,
+    shapes: &JavaShapes<'_>,
 ) -> BTreeMap<FacadeBinderId, String> {
-    site.plan()
+    let entries: Vec<_> = site
+        .plan()
         .entry()
         .head_stages
         .into_iter()
-        .filter_map(|stage| match stage {
-            BoundaryCallableHeadStage::Type { id, .. } => {
-                Some((id, format!("KioCallType_{}", id.index())))
-            }
-            BoundaryCallableHeadStage::Value { .. } => None,
+        .filter_map(|stage| {
+            let BoundaryCallableHeadStage::Type { id, .. } = stage else {
+                return None;
+            };
+            let name = site
+                .presentation()
+                .type_parameter_label(id)
+                .map(host_name_core)
+                .unwrap_or_else(|| format!("KioCallType_{}", id.index()));
+            Some((id, name))
         })
-        .collect()
+        .collect();
+    let names = crate::backends::public_names::lexical_parameter_names(
+        &entries,
+        BTreeSet::new(),
+        |name| shapes.method_parameter_name_unavailable(name),
+        |_| Vec::new(),
+    );
+    entries.into_iter().map(|(id, _)| id).zip(names).collect()
 }
 
 fn pack_prepared_callable_arguments(
+    shapes: &JavaShapes<'_>,
     site: PreparedBoundaryCallableSite<'_>,
     converted: &[String],
 ) -> Result<Vec<String>, EmitError> {
@@ -941,7 +1130,11 @@ fn pack_prepared_callable_arguments(
         let stage_values = converted
             .get(cursor..end)
             .ok_or_else(|| EmitError::internal("prepared Java callable slot range drift"))?;
-        raw.extend(pack_prepared_source_arguments(Some(layout), stage_values)?);
+        raw.extend(pack_prepared_source_arguments(
+            shapes,
+            Some(layout),
+            stage_values,
+        )?);
         cursor = end;
     }
     if cursor != converted.len() {
@@ -953,6 +1146,7 @@ fn pack_prepared_callable_arguments(
 }
 
 fn expand_prepared_callable_arguments(
+    shapes: &JavaShapes<'_>,
     site: PreparedBoundaryCallableSite<'_>,
 ) -> Result<Vec<String>, EmitError> {
     let execution = site.execution().ok_or_else(|| {
@@ -968,6 +1162,7 @@ fn expand_prepared_callable_arguments(
             .map(|offset| format!("__a[{}]", raw_index + offset))
             .collect::<Vec<_>>();
         public.extend(expand_prepared_source_arguments(
+            shapes,
             Some(layout),
             layout.facade_slot_count(),
             &raw,
@@ -978,14 +1173,16 @@ fn expand_prepared_callable_arguments(
 }
 
 fn expand_prepared_source_arguments(
+    shapes: &JavaShapes<'_>,
     layout: Option<&CallableValueStageLayout>,
     slot_count: usize,
     raw: &[String],
 ) -> Result<Vec<String>, EmitError> {
-    expand_prepared_source_arguments_in_domain(layout, slot_count, raw, false)
+    expand_prepared_source_arguments_in_domain(shapes, layout, slot_count, raw, false)
 }
 
 fn expand_prepared_source_arguments_in_domain(
+    shapes: &JavaShapes<'_>,
     layout: Option<&CallableValueStageLayout>,
     slot_count: usize,
     raw: &[String],
@@ -1006,6 +1203,7 @@ fn expand_prepared_source_arguments_in_domain(
                 expanded.extend(render_internal_product_slots(
                     raw,
                     shell.ordered_keys().len(),
+                    shapes.names.support("Product"),
                 )?);
             }
         }
@@ -1018,18 +1216,22 @@ fn expand_prepared_source_arguments_in_domain(
     Ok(expanded)
 }
 
-fn render_internal_product(values: &[String]) -> Result<String, EmitError> {
+fn render_internal_product(values: &[String], product: &str) -> Result<String, EmitError> {
     let Some((last, prefix)) = values.split_last() else {
         return Err(EmitError::internal(
             "prepared Java internal product has no values",
         ));
     };
     Ok(prefix.iter().rev().fold(last.clone(), |tail, value| {
-        format!("new Shapes.Product<>({value}, {tail})")
+        format!("new Shapes.{product}<>({value}, {tail})")
     }))
 }
 
-fn render_internal_product_slots(raw: &str, arity: usize) -> Result<Vec<String>, EmitError> {
+fn render_internal_product_slots(
+    raw: &str,
+    arity: usize,
+    product: &str,
+) -> Result<Vec<String>, EmitError> {
     if arity < 2 {
         return Err(EmitError::internal(
             "prepared Java internal RightNest has fewer than two slots",
@@ -1041,8 +1243,8 @@ fn render_internal_product_slots(raw: &str, arity: usize) -> Result<Vec<String>,
         if index + 1 == arity {
             slots.push(current.clone());
         } else {
-            slots.push(format!("((Shapes.Product<?, ?>) {current}).left()"));
-            current = format!("((Shapes.Product<?, ?>) {current}).right()");
+            slots.push(format!("((Shapes.{product}<?, ?>) {current}).left()"));
+            current = format!("((Shapes.{product}<?, ?>) {current}).right()");
         }
     }
     Ok(slots)
@@ -1058,7 +1260,7 @@ fn export_node<'t>(root: &'t mut ExportNode, module_key: &str) -> &'t mut Export
 
 fn collect_export_tree(
     prepared: &PreparedBoundaryCallableSites,
-    shapes: &mut JavaShapes<'_>,
+    shapes: &JavaShapes<'_>,
 ) -> Result<ExportNode, EmitError> {
     let mut root = ExportNode::default();
     // The prepared transaction is the sole public export inventory; module
@@ -1078,53 +1280,6 @@ fn collect_export_tree(
             ret_use: callable.ret_use,
             method_type_parameters: callable.method_type_parameters,
         });
-    }
-    for entry in prepared.public_newtypes() {
-        let name = entry.name().clone();
-        let module_segments = name.module_segments().to_vec();
-        let member = |leaf: &str, constructor: bool| {
-            let owner = if constructor {
-                BoundaryFacadeSiteOwner::NewtypeConstructor {
-                    newtype: name.name().to_owned(),
-                    member: leaf.to_owned(),
-                }
-            } else {
-                BoundaryFacadeSiteOwner::NewtypeProjector {
-                    newtype: name.name().to_owned(),
-                    member: leaf.to_owned(),
-                }
-            };
-            ExportNewtypeMember {
-                leaf: leaf.to_owned(),
-                site: BoundaryFacadeSiteId::new(module_segments.clone(), owner)
-                    .expect("a prepared Java newtype member has a valid exact site"),
-            }
-        };
-        let (ctor, projector) = match entry.surface() {
-            BoundaryNewtypeSurface::Unexposed => unreachable!(
-                "the prepared public-newtype inventory excludes unexposed declarations"
-            ),
-            BoundaryNewtypeSurface::Opaque => (None, None),
-            BoundaryNewtypeSurface::Constructor { member: leaf } => {
-                (Some(member(leaf, true)), None)
-            }
-            BoundaryNewtypeSurface::Projector { member: leaf } => (None, Some(member(leaf, false))),
-            BoundaryNewtypeSurface::Both {
-                constructor,
-                projector,
-            } => (
-                Some(member(constructor, true)),
-                Some(member(projector, false)),
-            ),
-        };
-        let module_key = name.module_segments().join("/");
-        export_node(&mut root, &module_key)
-            .newtypes
-            .push(ExportNewtypeHandle {
-                type_name: name.name().to_owned(),
-                ctor,
-                projector,
-            });
     }
     Ok(root)
 }
@@ -1166,12 +1321,14 @@ fn to_kio(java_ty: &str, expr: &str) -> String {
 fn render_handle(
     namespace: &str,
     handle: &str,
-    tree: &ExportNode,
     prepared: &PreparedBoundaryCallableSites,
     shapes: &mut JavaShapes<'_>,
+    host_names: &JavaHostNames,
+    facade_names: &JavaFacadeNames,
     ir_json: &str,
 ) -> Result<String, EmitError> {
-    validate_facade_class_names(handle, tree)?;
+    let tree = collect_export_tree(prepared, shapes)?;
+    validate_facade_class_names(handle, &tree)?;
     let root_parameters = shapes.live_root_type_parameters().to_vec();
     let root_declaration = java_generic_declaration(&root_parameters);
     let root_inference = if root_parameters.is_empty() { "" } else { "<>" };
@@ -1187,7 +1344,6 @@ fn render_handle(
         "public final class {handle}{root_declaration} {{\n"
     ));
     out.push_str("  private static final String KIO_IR_JSON = buildKioIrJson();\n\n");
-    out.push_str(&format!("  private final {host_type} __host;\n\n"));
     out.push_str("  private static String buildKioIrJson() {\n");
     out.push_str(&java_chunked_string_builder(ir_json));
     out.push_str("  }\n\n");
@@ -1195,8 +1351,8 @@ fn render_handle(
     // Namespace fields (root children).
     for seg in tree.children.keys() {
         let selector = FacadeSelector::Module(seg.clone());
-        let field = java_facade_selector_name(&selector, true);
-        let class = namespace_class_name(std::slice::from_ref(&selector));
+        let field = facade_names.field(&[], &selector);
+        let class = namespace_class_name(std::slice::from_ref(&selector), handle);
         out.push_str(&format!(
             "  public final {} {field};\n",
             java_applied_type(&class, &root_parameters)
@@ -1206,15 +1362,15 @@ fn render_handle(
 
     // Constructor: navigate the interpreter's export tree once.
     out.push_str(&format!(
-        "  private {handle}(KioRuntime.KioObject __exports, {host_type} __host) {{\n    this.__host = __host;\n"
+        "  private {handle}(KioRuntime.KioObject __exports) {{\n"
     ));
     for seg in tree.children.keys() {
         let selector = FacadeSelector::Module(seg.clone());
-        let field = java_facade_selector_name(&selector, true);
-        let class = namespace_class_name(std::slice::from_ref(&selector));
+        let field = facade_names.field(&[], &selector);
+        let class = namespace_class_name(std::slice::from_ref(&selector), handle);
         let runtime_key = selector.facade_name(true);
         out.push_str(&format!(
-            "    this.{field} = new {class}{root_inference}((KioRuntime.KioObject) __exports.get(\"{}\"), __host);\n",
+            "    this.{field} = new {class}{root_inference}((KioRuntime.KioObject) __exports.get(\"{}\"));\n",
             escape_java(&runtime_key)
         ));
     }
@@ -1222,7 +1378,7 @@ fn render_handle(
 
     // Factory.
     out.push_str(&format!(
-        "  /** Instantiate the package against `host` (§ Loading protocol). */\n  public static {root_declaration} {handle_type} create({host_type} host) {{\n    return new {handle}{root_inference}(KioRuntime.createPackage(KIO_IR_JSON, __hostRecord(host)), host);\n  }}\n\n"
+        "  /** Instantiate the package against `host` (§ Loading protocol). */\n  public static {root_declaration} {handle_type} create({host_type} host) {{\n    return new {handle}{root_inference}(KioRuntime.createPackage(KIO_IR_JSON, __hostRecord(host)));\n  }}\n\n"
     ));
     let has_live_host_function = prepared.sites().any(|site| {
         matches!(
@@ -1233,7 +1389,7 @@ fn render_handle(
     let has_live_host_binding = shapes.has_live_host_binding();
     if !has_live_host_function && !has_live_host_binding {
         out.push_str(&format!(
-            "  /** The package declares no host contract, so a host-less instantiation exists. */\n  public static {root_declaration} {handle_type} create() {{\n    return new {handle}{root_inference}(KioRuntime.createPackage(KIO_IR_JSON, new KioRuntime.KioObject()), null);\n  }}\n\n"
+            "  /** The package declares no host contract, so a host-less instantiation exists. */\n  public static {root_declaration} {handle_type} create() {{\n    return new {handle}{root_inference}(KioRuntime.createPackage(KIO_IR_JSON, new KioRuntime.KioObject()));\n  }}\n\n"
         ));
     }
 
@@ -1248,13 +1404,13 @@ fn render_handle(
             handle,
             prepared,
             shapes,
-            &root_parameters,
+            facade_names,
         )?;
         path.pop();
     }
 
     // Host adapter.
-    out.push_str(&render_host_adapter(handle, prepared, shapes)?);
+    out.push_str(&render_host_adapter(handle, prepared, shapes, host_names)?);
 
     out.push_str(
         "  private static java.math.BigInteger __big(Object value) {\n    return value instanceof java.math.BigInteger big\n        ? big\n        : java.math.BigInteger.valueOf(((Number) value).longValue());\n  }\n\n",
@@ -1264,11 +1420,6 @@ fn render_handle(
     Ok(out)
 }
 
-/// Deterministic Java class name for one role-bearing facade path.
-fn namespace_class_name(path: &[FacadeSelector]) -> String {
-    facade_class_name(path, "Ns")
-}
-
 fn validate_facade_class_names(handle: &str, tree: &ExportNode) -> Result<(), EmitError> {
     let mut names = BTreeMap::new();
     let mut pending = vec![(tree, Vec::new())];
@@ -1276,27 +1427,27 @@ fn validate_facade_class_names(handle: &str, tree: &ExportNode) -> Result<(), Em
         for (source, child) in &node.children {
             let mut child_path = path.clone();
             child_path.push(FacadeSelector::Module(source.clone()));
-            claim_facade_class_name(&mut names, handle, &child_path, "Ns")?;
+            claim_facade_class_name(&mut names, handle, &child_path)?;
             pending.push((child, child_path));
-        }
-        for newtype in &node.newtypes {
-            let mut type_path = path.clone();
-            type_path.push(FacadeSelector::Type(newtype.type_name.clone()));
-            claim_facade_class_name(&mut names, handle, &type_path, "NtH")?;
         }
     }
     Ok(())
 }
 
 fn claim_facade_class_name(
-    names: &mut BTreeMap<String, (String, Vec<FacadeSelector>)>,
+    names: &mut BTreeMap<String, Vec<FacadeSelector>>,
     handle: &str,
     path: &[FacadeSelector],
-    role: &str,
 ) -> Result<(), EmitError> {
-    let class = facade_class_name(path, role);
-    let key = format!("{handle}${class}.class").to_ascii_lowercase();
-    let identity = (role.to_owned(), path.to_vec());
+    let class = namespace_class_name(path, handle);
+    let filename = format!("{handle}${class}.class");
+    if !crate::backends::skin::native_ascii_component_fits(&filename) {
+        return Err(EmitError::internal(format!(
+            "Java namespace `{handle}` leaves insufficient space for a generated class filename"
+        )));
+    }
+    let key = filename.to_ascii_lowercase();
+    let identity = path.to_vec();
     if let Some(existing) = names.insert(key.clone(), identity.clone())
         && existing != identity
     {
@@ -1307,18 +1458,130 @@ fn claim_facade_class_name(
     Ok(())
 }
 
-fn java_facade_selector_name(selector: &FacadeSelector, root: bool) -> String {
-    if root
-        && matches!(selector, FacadeSelector::Module(_))
-        && shadows_support_package(&host_name_core(selector.source()))
-    {
-        return selector.facade_name(false);
+fn java_field_claim(
+    path: &[FacadeSelector],
+    selector: &FacadeSelector,
+) -> crate::backends::public_names::PublicNameClaim {
+    use crate::backends::public_names::PublicNameClaim;
+    let owner = path
+        .iter()
+        .map(FacadeSelector::source)
+        .collect::<Vec<_>>()
+        .join("/");
+    let preferred = java_public_item_name(selector.source());
+    let mut forbidden_keys = BTreeSet::new();
+    if owner.is_empty() && shadows_support_package(&preferred) {
+        forbidden_keys.insert(preferred.clone());
     }
-    let source = selector.facade_name(root);
-    if root {
-        java_public_item_name(&source)
-    } else {
-        source
+    PublicNameClaim {
+        id: format!("java-export-field:module:{owner}:{}", selector.source()),
+        scope: format!("java-export-fields:{owner}"),
+        preferred,
+        is_module: true,
+        is_source: true,
+        forbidden_keys,
+    }
+}
+
+pub(super) fn java_export_projection(
+    owner: &str,
+    declaration: crate::backends::return_names::SourceDeclaration<'_>,
+) -> crate::backends::return_names::ProjectedClaims {
+    use crate::backends::return_names::{ProjectedClaims, SourceDeclaration};
+    let mut claims = BTreeMap::new();
+    let direct = BTreeSet::new();
+    if matches!(declaration, SourceDeclaration::Nominal { .. }) {
+        return ProjectedClaims { claims, direct };
+    }
+    let mut path = Vec::new();
+    for segment in owner.split('/') {
+        let selector = FacadeSelector::Module(segment.to_owned());
+        let claim = java_field_claim(&path, &selector);
+        claims.insert(claim.id.clone(), claim);
+        path.push(selector);
+    }
+    ProjectedClaims { claims, direct }
+}
+
+#[cfg(feature = "cli")]
+fn java_export_preferred(_: crate::backends::return_names::ReturnNameRole, source: &str) -> String {
+    java_public_item_name(source)
+}
+fn java_export_family(name: &str) -> String {
+    name.trim_end_matches('_').to_owned()
+}
+fn java_export_key(name: &str) -> String {
+    name.to_owned()
+}
+fn java_export_fallback(name: &str, index: usize) -> Option<String> {
+    Some(format!("{name}{}", "_".repeat(index + 1)))
+}
+fn java_export_reserved() -> BTreeMap<String, BTreeSet<String>> {
+    BTreeMap::from([(
+        "java-export-fields:".to_owned(),
+        BTreeSet::from(["java".to_owned()]),
+    )])
+}
+#[cfg(feature = "cli")]
+pub(super) const JAVA_EXPORT_POLICY: crate::backends::return_names::ReturnNamePolicy =
+    crate::backends::return_names::ReturnNamePolicy {
+        preferred: java_export_preferred,
+        family: java_export_family,
+        key: java_export_key,
+        fallback: java_export_fallback,
+        reserved: java_export_reserved,
+    };
+
+struct JavaFacadeNames(BTreeMap<String, String>);
+impl JavaFacadeNames {
+    fn new(
+        prepared: &PreparedBoundaryCallableSites,
+        history: &[crate::backends::public_names::PublicNameDelta],
+    ) -> Result<Self, EmitError> {
+        use crate::backends::return_names::SourceDeclaration;
+        let mut claims = BTreeMap::new();
+        for site in prepared.sites().filter(|site| site.execution().is_some()) {
+            if let BoundaryFacadeSiteOwner::ExportedFunction { name } = site.site().owner() {
+                claims.extend(
+                    java_export_projection(
+                        &site.site().module_segments().join("/"),
+                        SourceDeclaration::Function { leaf: name },
+                    )
+                    .claims,
+                );
+            }
+        }
+        let history = history
+            .iter()
+            .map(|delta| crate::backends::public_names::PublicNameDelta {
+                generation: delta.generation,
+                added: delta
+                    .added
+                    .iter()
+                    .filter(|claim| claim.scope.starts_with("java-export-fields:"))
+                    .cloned()
+                    .collect(),
+                removed: delta
+                    .removed
+                    .iter()
+                    .filter(|id| id.starts_with("java-export-field:"))
+                    .cloned()
+                    .collect(),
+            })
+            .collect::<Vec<_>>();
+        let names = crate::backends::public_names::allocate_public_names(
+            &claims.into_values().collect::<Vec<_>>(),
+            &history,
+            &java_export_reserved(),
+            java_export_family,
+            java_export_key,
+            java_export_fallback,
+        )
+        .map_err(EmitError::internal)?;
+        Ok(Self(names))
+    }
+    fn field(&self, path: &[FacadeSelector], selector: &FacadeSelector) -> &str {
+        &self.0[&java_field_claim(path, selector).id]
     }
 }
 
@@ -1328,8 +1591,7 @@ fn java_facade_selector_name(selector: &FacadeSelector, root: bool) -> String {
 /// unspellable source component uses the disjoint exact `KioItem_` class.
 fn java_public_item_name(source: &str) -> String {
     let rendered = host_name_core(source);
-    let sanitized = sanitize_java_member(&rendered);
-    if sanitized == rendered {
+    if crate::backends::namespace::java_member_identifier_ok(&rendered) {
         rendered
     } else {
         format!("KioItem_{}", encode_host_identity(source))
@@ -1342,42 +1604,31 @@ fn render_ns_class(
     path: &[FacadeSelector],
     handle: &str,
     prepared: &PreparedBoundaryCallableSites,
-    shapes: &mut JavaShapes<'_>,
-    root_parameters: &[String],
+    shapes: &JavaShapes<'_>,
+    facade_names: &JavaFacadeNames,
 ) -> Result<(), EmitError> {
-    let class = namespace_class_name(path);
+    let root_parameters = shapes.live_root_type_parameters();
+    let class = namespace_class_name(path, handle);
     let root_declaration = java_generic_declaration(root_parameters);
     let root_inference = if root_parameters.is_empty() { "" } else { "<>" };
-    let host_type = java_applied_type(&format!("{handle}Host"), root_parameters);
-
-    // Claim child and handle class names before rendering the body.
+    // Claim child namespace class names before rendering the body.
     let mut child_decls = Vec::new();
     for seg in node.children.keys() {
         let mut child_path = path.to_vec();
         let selector = FacadeSelector::Module(seg.clone());
         child_path.push(selector.clone());
-        let child_class = namespace_class_name(&child_path);
+        let child_class = namespace_class_name(&child_path, handle);
         child_decls.push((seg.clone(), selector, child_class));
     }
 
     out.push_str(&format!(
         "  public static final class {class}{root_declaration} {{\n"
     ));
-    out.push_str(&format!("    private final {host_type} __host;\n"));
     for (_seg, selector, child_class) in &child_decls {
         out.push_str(&format!(
             "    public final {} {};\n",
             java_applied_type(child_class, root_parameters),
-            java_facade_selector_name(selector, false)
-        ));
-    }
-    for nt in &node.newtypes {
-        let handle_class = newtype_handle_class(path, &nt.type_name);
-        let selector = FacadeSelector::Type(nt.type_name.clone());
-        out.push_str(&format!(
-            "    public final {} {};\n",
-            java_applied_type(&handle_class, root_parameters),
-            java_facade_selector_name(&selector, false)
+            facade_names.field(path, selector)
         ));
     }
     for f in &node.fns {
@@ -1388,23 +1639,13 @@ fn render_ns_class(
     }
     out.push('\n');
     out.push_str(&format!(
-        "    private {class}(KioRuntime.KioObject __node, {host_type} __host) {{\n      this.__host = __host;\n"
+        "    private {class}(KioRuntime.KioObject __node) {{\n"
     ));
     for (_seg, selector, child_class) in &child_decls {
-        let field = java_facade_selector_name(selector, false);
+        let field = facade_names.field(path, selector);
         let runtime_key = selector.facade_name(false);
         out.push_str(&format!(
-            "      this.{field} = new {child_class}{root_inference}((KioRuntime.KioObject) __node.get(\"{}\"), __host);\n",
-            escape_java(&runtime_key)
-        ));
-    }
-    for nt in &node.newtypes {
-        let handle_class = newtype_handle_class(path, &nt.type_name);
-        let selector = FacadeSelector::Type(nt.type_name.clone());
-        let field = java_facade_selector_name(&selector, false);
-        let runtime_key = selector.facade_name(false);
-        out.push_str(&format!(
-            "      this.{field} = new {handle_class}{root_inference}((KioRuntime.KioObject) __node.get(\"{}\"), __host);\n",
+            "      this.{field} = new {child_class}{root_inference}((KioRuntime.KioObject) __node.get(\"{}\"));\n",
             escape_java(&runtime_key)
         ));
     }
@@ -1419,7 +1660,7 @@ fn render_ns_class(
 
     for f in &node.fns {
         let site = prepared_site(prepared, &f.site)?;
-        let binders = prepared_callable_binders(site);
+        let binders = prepared_callable_binders(site, shapes);
         let method = java_public_item_name(&f.leaf);
         let method_generics = java_generic_declaration(&f.method_type_parameters);
         let method_prefix = if method_generics.is_empty() {
@@ -1427,7 +1668,7 @@ fn render_ns_class(
         } else {
             format!("{method_generics} ")
         };
-        let parameters = JavaParameters::head(site);
+        let parameters = JavaParameters::head(site, shapes.names.support("Product"));
         let params = parameters.declarations(&f.param_javas, "p")?;
         let flat_parameters = parameters.expand("p")?;
         let converted: Vec<String> = f
@@ -1445,7 +1686,7 @@ fn render_ns_class(
                 )
             })
             .collect::<Result<_, _>>()?;
-        let args = pack_prepared_callable_arguments(site, &converted)?;
+        let args = pack_prepared_callable_arguments(shapes, site, &converted)?;
         let call = format!("__fn_{method}.call({})", args.join(", "));
         out.push('\n');
         push_doc(
@@ -1477,13 +1718,6 @@ fn render_ns_class(
     }
     out.push_str("  }\n\n");
 
-    // Per-type handles expose exactly the prepared public constructor and
-    // projector members; their conversions preserve the declaration-specific
-    // carrier while invocation stays on the private interpreter boundary.
-    for nt in &node.newtypes {
-        render_newtype_handle(out, path, nt, handle, prepared, shapes, root_parameters)?;
-    }
-
     for (seg, _selector, _) in &child_decls {
         let mut child_path = path.to_vec();
         child_path.push(FacadeSelector::Module(seg.clone()));
@@ -1494,106 +1728,8 @@ fn render_ns_class(
             handle,
             prepared,
             shapes,
-            root_parameters,
+            facade_names,
         )?;
-    }
-    Ok(())
-}
-
-fn newtype_handle_class(path: &[FacadeSelector], type_name: &str) -> String {
-    let mut full_path = path.to_vec();
-    full_path.push(FacadeSelector::Type(type_name.to_owned()));
-    facade_class_name(&full_path, "NtH")
-}
-
-fn render_newtype_handle(
-    out: &mut String,
-    path: &[FacadeSelector],
-    nt: &ExportNewtypeHandle,
-    handle: &str,
-    prepared: &PreparedBoundaryCallableSites,
-    shapes: &mut JavaShapes<'_>,
-    root_parameters: &[String],
-) -> Result<(), EmitError> {
-    let class = newtype_handle_class(path, &nt.type_name);
-    let root_declaration = java_generic_declaration(root_parameters);
-    let host_type = java_applied_type(&format!("{handle}Host"), root_parameters);
-    out.push_str(&format!(
-        "  public static final class {class}{root_declaration} {{\n"
-    ));
-    out.push_str(&format!("    private final {host_type} __host;\n"));
-    if nt.ctor.is_some() {
-        out.push_str("    private final KioRuntime.KioFn __constructor;\n");
-    }
-    if nt.projector.is_some() {
-        out.push_str("    private final KioRuntime.KioFn __projector;\n");
-    }
-    out.push_str(&format!(
-        "    private {class}(KioRuntime.KioObject __node, {host_type} __host) {{\n      this.__host = __host;\n"
-    ));
-    if let Some(ctor) = &nt.ctor {
-        out.push_str(&format!(
-            "      this.__constructor = (KioRuntime.KioFn) __node.get(\"{}\");\n",
-            escape_java(&ctor.leaf)
-        ));
-    }
-    if let Some(projector) = &nt.projector {
-        out.push_str(&format!(
-            "      this.__projector = (KioRuntime.KioFn) __node.get(\"{}\");\n",
-            escape_java(&projector.leaf)
-        ));
-    }
-    out.push_str("    }\n");
-    if let Some(ctor) = &nt.ctor {
-        render_newtype_member_method(out, ctor, "__constructor", prepared, shapes)?;
-    }
-    if let Some(projector) = &nt.projector {
-        render_newtype_member_method(out, projector, "__projector", prepared, shapes)?;
-    }
-    out.push_str("  }\n\n");
-    Ok(())
-}
-
-fn render_newtype_member_method(
-    out: &mut String,
-    member: &ExportNewtypeMember,
-    runtime_field: &str,
-    prepared: &PreparedBoundaryCallableSites,
-    shapes: &mut JavaShapes<'_>,
-) -> Result<(), EmitError> {
-    let site = prepared_site(prepared, &member.site)?;
-    let callable = render_prepared_callable(site, shapes)?;
-    let binders = prepared_callable_binders(site);
-    let method = java_public_item_name(&member.leaf);
-    let generics = java_generic_declaration(&callable.method_type_parameters);
-    let prefix = if generics.is_empty() {
-        String::new()
-    } else {
-        format!("{generics} ")
-    };
-    let head = JavaParameters::head(site);
-    let params = head.declarations(&callable.param_javas, "p")?;
-    let raw_args = pack_prepared_callable_arguments(site, &head.expand("p")?)?;
-    let call = format!("{runtime_field}.call({})", raw_args.join(", "));
-    if callable.ret_java == "void" {
-        out.push_str(&format!(
-            "\n    public {prefix}void {method}({}) {{\n      {call};\n    }}\n",
-            params.join(", ")
-        ));
-    } else {
-        let returned = convert_prepared_use(
-            site,
-            callable.ret_use,
-            &binders,
-            &call,
-            JavaFfiDirection::Out,
-            shapes,
-        )?;
-        out.push_str(&format!(
-            "\n    public {prefix}{ret} {method}({}) {{\n      return {returned};\n    }}\n",
-            params.join(", "),
-            ret = callable.ret_java
-        ));
     }
     Ok(())
 }
@@ -1602,17 +1738,381 @@ fn render_newtype_member_method(
 // Host interface + adapter.
 // =========================================================================
 
-/// The emitted host-interface method name for a `host fn`.
-///
-/// Slash-only module paths keep the established rung-2 spelling. A source
-/// underscore selects an exact reserved form so path separators remain
-/// recoverable.
-fn host_member_name(module_path: &str, leaf: &str) -> String {
-    let leaf = host_name_core(leaf);
-    if !module_path.contains('_') {
-        return format!("{}__{leaf}", module_path.replace('/', "_"));
+/// Owner-scoped names shared by the host contract and the captured adapter.
+struct JavaHostNames {
+    owners: BTreeMap<String, JavaHostOwner>,
+    names: BTreeMap<String, String>,
+}
+
+#[derive(Default)]
+struct JavaHostOwner {
+    bindings: Vec<JavaHostBinding>,
+    sites: Vec<BoundaryFacadeSiteId>,
+    callable: bool,
+}
+
+impl JavaHostOwner {
+    fn has_provider(&self) -> bool {
+        self.callable
+            || !self.sites.is_empty()
+            || self.bindings.iter().any(|binding| binding.role.is_some())
     }
-    format!("KioItem_{}__{leaf}", encode_host_identity(module_path))
+}
+
+pub(super) fn host_claim(role: &str, owner: &str, leaf: &str) -> String {
+    format!("{role}:{owner}:{leaf}")
+}
+
+pub(super) fn owner_type_stem(source: &str) -> String {
+    let mut stem = host_name_core(source);
+    if let Some((at, ch)) = stem.char_indices().find(|(_, ch)| ch.is_ascii_alphabetic()) {
+        stem.replace_range(at..at + 1, &ch.to_ascii_uppercase().to_string());
+    }
+    stem
+}
+
+fn owner_stem(path: &str) -> String {
+    let mut segments = path.split('/');
+    let mut stem = host_name_core(segments.next().unwrap_or_default());
+    for segment in segments {
+        stem.push_str(&owner_type_stem(segment));
+    }
+    stem
+}
+
+fn binding_member(leaf: &str, direction: FfiDir) -> String {
+    let mut stem = host_name_core(leaf);
+    if let Some((at, ch)) = stem.char_indices().find(|(_, ch)| ch.is_ascii_alphabetic()) {
+        stem.replace_range(at..at + 1, &ch.to_ascii_lowercase().to_string());
+    }
+    format!("{stem}{}", owner_type_stem(role_adapter_suffix(direction)))
+}
+
+#[derive(Default)]
+pub(super) struct JavaClaimOwner {
+    pub(super) bindings: BTreeSet<String>,
+    pub(super) functions: BTreeMap<String, Vec<bool>>,
+}
+
+pub(super) fn java_host_claims(
+    owners: &BTreeMap<String, JavaClaimOwner>,
+    handle: &str,
+) -> (
+    Vec<crate::backends::public_names::PublicNameClaim>,
+    BTreeMap<String, BTreeSet<String>>,
+) {
+    use crate::backends::public_names::PublicNameClaim;
+    let mut claims = Vec::new();
+    let mut reserved = BTreeMap::<String, BTreeSet<String>>::new();
+    reserved.entry("getters".into()).or_default().extend(
+        [
+            "getClass",
+            "wait",
+            "notify",
+            "notifyAll",
+            "hashCode",
+            "toString",
+            "clone",
+            "finalize",
+        ]
+        .into_iter()
+        .map(str::to_owned),
+    );
+    for (path, owner) in owners {
+        let stem = owner_stem(path);
+        for (role, scope, preferred) in [
+            ("type", "owner-types", owner_type_stem(&stem)),
+            ("getter", "getters", java_public_item_name(&stem)),
+        ] {
+            let forbidden_keys = if scope == "owner-types"
+                && (preferred == format!("{handle}Host")
+                    || !crate::backends::skin::native_ascii_component_fits(&format!(
+                        "{handle}Host${preferred}.class"
+                    ))) {
+                [preferred.to_ascii_lowercase()].into_iter().collect()
+            } else {
+                BTreeSet::new()
+            };
+            claims.push(PublicNameClaim {
+                id: host_claim(role, path, ""),
+                scope: scope.into(),
+                preferred,
+                is_module: true,
+                is_source: true,
+                forbidden_keys,
+            });
+        }
+        let scope = format!("owner:{path}");
+        for binding in &owner.bindings {
+            for (role, direction) in [("from", FfiDir::Out), ("to", FfiDir::In)] {
+                claims.push(PublicNameClaim {
+                    id: host_claim(role, path, binding),
+                    scope: scope.clone(),
+                    preferred: java_public_item_name(&binding_member(binding, direction)),
+                    is_module: false,
+                    is_source: false,
+                    forbidden_keys: BTreeSet::new(),
+                });
+            }
+        }
+        for (name, erased) in &owner.functions {
+            let preferred = java_public_item_name(name);
+            let invalid = erased.is_empty()
+                && matches!(
+                    preferred.as_str(),
+                    "getClass"
+                        | "wait"
+                        | "notify"
+                        | "notifyAll"
+                        | "hashCode"
+                        | "toString"
+                        | "clone"
+                        | "finalize"
+                )
+                || preferred == "equals" && erased.as_slice() == [true];
+            claims.push(PublicNameClaim {
+                id: host_claim("fn", path, name),
+                scope: scope.clone(),
+                preferred: preferred.clone(),
+                is_module: false,
+                is_source: true,
+                forbidden_keys: if invalid {
+                    [preferred].into_iter().collect()
+                } else {
+                    BTreeSet::new()
+                },
+            });
+        }
+    }
+    (claims, reserved)
+}
+
+/// Widen the owner-type family only when a collision fallback can reach
+/// another preferred classfile name under the complete component budget.
+pub(super) fn java_owner_wide<'a>(
+    claims: impl IntoIterator<Item = &'a crate::backends::public_names::PublicNameClaim>,
+    handle: &str,
+) -> bool {
+    let mut candidates = BTreeMap::<&str, usize>::new();
+    for claim in claims
+        .into_iter()
+        .filter(|claim| claim.scope == "owner-types")
+    {
+        candidates
+            .entry(&claim.id)
+            .and_modify(|length| *length = (*length).max(claim.preferred.len()))
+            .or_insert(claim.preferred.len());
+    }
+    let overhead = format!("{handle}Host$.class").len();
+    candidates.values().any(|length| {
+        overhead
+            .checked_add(*length)
+            .and_then(|n| n.checked_add(candidates.len()))
+            .is_none_or(|n| n > crate::backends::skin::NATIVE_ASCII_COMPONENT_MAX)
+    })
+}
+
+fn java_owner_fallback(name: &str, index: usize, limit: usize) -> Option<String> {
+    let count = index.checked_add(1)?;
+    if name.len().checked_add(count)? <= limit {
+        return Some(format!("{name}{}", "_".repeat(count)));
+    }
+    if limit <= 2 {
+        const FIRST: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ_$";
+        const REST: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789_$";
+        if limit == 1 {
+            return FIRST
+                .iter()
+                .copied()
+                .filter(|ch| *ch != b'_')
+                .nth(index)
+                .map(|ch| (ch as char).to_string());
+        }
+        if limit == 0 {
+            return None;
+        }
+        let first_tiny_index = limit.saturating_sub(name.len());
+        let tiny_index = index.checked_sub(first_tiny_index)?;
+        let first = *FIRST.get(tiny_index / REST.len())?;
+        let second = REST[tiny_index % REST.len()];
+        return Some(format!("{}{}", first as char, second as char));
+    }
+    crate::backends::skin::bounded_stem_ordinal(name, limit, '_', count)
+}
+
+impl JavaHostNames {
+    fn new(
+        handle: &str,
+        prepared: &PreparedBoundaryCallableSites,
+        shapes: &mut JavaShapes<'_>,
+        history: &[crate::backends::public_names::PublicNameDelta],
+    ) -> Result<Self, EmitError> {
+        use crate::backends::public_names::allocate_public_names;
+        let mut owners = BTreeMap::<String, JavaHostOwner>::new();
+        for binding in shapes.host_bindings() {
+            let owner = binding.name.module_segments().join("/");
+            let entry = owners.entry(owner).or_default();
+            entry.callable |= binding.retained_at.is_none() && binding.role.is_some();
+            entry.bindings.push(binding.clone());
+        }
+        for site in prepared.sites() {
+            if !matches!(
+                site.site().owner(),
+                BoundaryFacadeSiteOwner::HostFunction { .. }
+            ) {
+                continue;
+            }
+            let owner = site.site().module_segments().join("/");
+            let entry = owners.entry(owner).or_default();
+            entry.callable |= matches!(site.origin(), PreparedBoundaryCallableOriginRef::Live(_));
+            entry.sites.push(site.site().clone());
+        }
+        let mut inventory = BTreeMap::<String, JavaClaimOwner>::new();
+        for (path, owner) in &owners {
+            if !owner.has_provider() {
+                continue;
+            }
+            let entry = inventory.entry(path.clone()).or_default();
+            entry.bindings.extend(
+                owner
+                    .bindings
+                    .iter()
+                    .filter(|binding| binding.role.is_some())
+                    .map(|binding| binding.name.name().to_owned()),
+            );
+            for id in &owner.sites {
+                let site = prepared_site(prepared, id)?;
+                let BoundaryFacadeSiteOwner::HostFunction { name } = site.site().owner() else {
+                    unreachable!()
+                };
+                let callable = render_prepared_callable(site, shapes)?;
+                let params = JavaParameters::head(site, shapes.names.support("Product"))
+                    .types(&callable.param_javas)?;
+                let erased = java_object_erased_parameters(
+                    site.plan(),
+                    site.presentation().head_stages(),
+                    |name| {
+                        shapes.host_binding(name).is_some_and(|binding| {
+                            binding.type_arity == 0 && binding.retained_at.is_none()
+                        })
+                    },
+                )?;
+                debug_assert_eq!(
+                    erased,
+                    params
+                        .iter()
+                        .map(|param| param == "Object"
+                            || param == "java.lang.Object"
+                            || shapes.live_root_type_parameters().contains(param)
+                            || callable.method_type_parameters.contains(param))
+                        .collect::<Vec<_>>()
+                );
+                entry.functions.insert(name.clone(), erased);
+            }
+        }
+        let (claims, reserved) = java_host_claims(&inventory, handle);
+        let partition = |owner_types: bool| {
+            claims
+                .iter()
+                .filter(|claim| (claim.scope == "owner-types") == owner_types)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let history_partition = |owner_types: bool| {
+            history
+                .iter()
+                .map(|delta| crate::backends::public_names::PublicNameDelta {
+                    generation: delta.generation,
+                    added: delta
+                        .added
+                        .iter()
+                        .filter(|claim| {
+                            claim.scope != super::skin::ROOT_PARAMETER_SCOPE
+                                && !claim.scope.starts_with("java-shapes:")
+                                && !claim.scope.starts_with("java-export-fields:")
+                                && (claim.scope == "owner-types") == owner_types
+                        })
+                        .cloned()
+                        .collect(),
+                    removed: delta.removed.clone(),
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut names = allocate_public_names(
+            &partition(false),
+            &history_partition(false),
+            &reserved,
+            |name| name.trim_end_matches('_').to_owned(),
+            str::to_owned,
+            |name, index| Some(format!("{name}{}", "_".repeat(index + 1))),
+        )
+        .map_err(EmitError::internal)?;
+        let type_claims = partition(true);
+        let type_limit = crate::backends::skin::NATIVE_ASCII_COMPONENT_MAX
+            .saturating_sub(format!("{handle}Host$.class").len());
+        if type_limit == 0 && !type_claims.is_empty() {
+            return Err(EmitError::internal(
+                "Java host class filename leaves no space for a nested owner",
+            ));
+        }
+        let type_history = history_partition(true);
+        let wide = java_owner_wide(
+            type_history
+                .iter()
+                .flat_map(|delta| &delta.added)
+                .chain(&type_claims),
+            handle,
+        );
+        let type_names = allocate_public_names(
+            &type_claims,
+            &type_history,
+            &reserved,
+            |name| {
+                if wide {
+                    String::new()
+                } else {
+                    name.trim_end_matches('_').to_ascii_lowercase()
+                }
+            },
+            str::to_ascii_lowercase,
+            |name, index| java_owner_fallback(name, index, type_limit),
+        )
+        .map_err(EmitError::internal)?;
+        let mut filenames = BTreeMap::new();
+        for (id, name) in &type_names {
+            let filename = format!("{handle}Host${name}.class");
+            if !crate::backends::skin::native_ascii_component_fits(&filename) {
+                return Err(EmitError::internal(format!(
+                    "Java owner classfile `{filename}` exceeds the native component limit"
+                )));
+            }
+            if let Some(previous) = filenames.insert(filename.to_ascii_lowercase(), id) {
+                return Err(EmitError::internal(format!(
+                    "distinct Java owners `{previous}` and `{id}` collide at classfile `{filename}`"
+                )));
+            }
+        }
+        if type_names
+            .values()
+            .any(|ty| shapes.live_root_type_parameters().contains(ty))
+        {
+            shapes.reserve_provider_names(handle, history, &type_names);
+            for owner in owners.values_mut() {
+                for binding in &mut owner.bindings {
+                    binding.clone_from(
+                        shapes
+                            .host_binding(&binding.name)
+                            .expect("allocated host binding"),
+                    );
+                }
+            }
+        }
+        names.extend(type_names);
+        Ok(Self { owners, names })
+    }
+    fn name(&self, role: &str, owner: &str, leaf: &str) -> &str {
+        &self.names[&host_claim(role, owner, leaf)]
+    }
 }
 
 fn render_host_interface(
@@ -1620,81 +2120,86 @@ fn render_host_interface(
     handle: &str,
     prepared: &PreparedBoundaryCallableSites,
     shapes: &mut JavaShapes<'_>,
+    host_names: &JavaHostNames,
 ) -> Result<String, EmitError> {
     let root_parameters = shapes.live_root_type_parameters().to_vec();
     let root_declaration = java_generic_declaration(&root_parameters);
-    let mut out = String::new();
-    out.push_str("// Generated by kio - do not edit by hand.\n");
-    out.push_str(&format!("package {namespace};\n\n"));
-    out.push_str(&format!(
-        "/**\n * The host record contract: one method per `host fn` the bridged\n * modules declare, module-qualified (rung 2). Implement it and pass an\n * instance to {{@link {handle}#create}}\n * (see `specs/backends/java.md` § Host record contract).\n */\n"
-    ));
-    out.push_str(&format!(
-        "public interface {handle}Host{root_declaration} {{\n"
-    ));
-    for binding in shapes.host_bindings() {
-        let parameters = java_host_binding_parameters(binding);
-        let method_generics = java_generic_declaration(&parameters);
-        let method_prefix = if method_generics.is_empty() {
-            String::new()
-        } else {
-            format!("{method_generics} ")
-        };
-        let public_type = java_host_binding_public_type(binding, &parameters);
-        let body_type = java_host_binding_body_type(binding);
-        let from_body = binding.adapter_from_body();
-        let to_body = binding.adapter_to_body();
-        let qualified = format!(
-            "{}.{}",
-            binding.name.module_segments().join("/"),
-            binding.name.name()
-        );
-        if let Some(removed_at) = binding.retained_at {
-            out.push_str(&format!(
-                "  /** Host type `{qualified}` was removed at contract v{removed_at}. */\n  @java.lang.Deprecated\n  default {method_prefix}{public_type} {from_body}({body_type} value) {{\n    throw new IllegalStateException(\n        \"host type {qualified} was removed at contract v{removed_at}\");\n  }}\n\n  @java.lang.Deprecated\n  default {method_prefix}{body_type} {to_body}({public_type} value) {{\n    throw new IllegalStateException(\n        \"host type {qualified} was removed at contract v{removed_at}\");\n  }}\n"
-            ));
-        } else {
-            out.push_str(&format!(
-                "  /** Bind the private body carrier of `{qualified}` to its exact host type. */\n  {method_prefix}{public_type} {from_body}({body_type} value);\n  {method_prefix}{body_type} {to_body}({public_type} value);\n"
-            ));
-        }
-    }
-    // The prepared transaction is likewise the sole public host-method
-    // inventory. A second descriptor walk could diverge from retained-site
-    // validation or admit a callable the facade planner did not authorize.
-    for site in prepared.sites() {
-        let BoundaryFacadeSiteOwner::HostFunction { name } = site.site().owner() else {
-            continue;
-        };
-        let module_path = site.site().module_segments().join("/");
-        let callable = render_prepared_callable(site, shapes)?;
-        let ret = callable.ret_java.clone();
-        let method_generics = java_generic_declaration(&callable.method_type_parameters);
-        let method_prefix = if method_generics.is_empty() {
-            String::new()
-        } else {
-            format!("{method_generics} ")
-        };
-        let decls = JavaParameters::head(site).declarations(&callable.param_javas, "p")?;
-        let member = host_member_name(&module_path, name);
-        push_doc(
-            &mut out,
-            crate::backends::boundary_docs::callable(shapes.package(), site),
-            None,
-            "  ",
-        );
-        match site.origin() {
-            PreparedBoundaryCallableOriginRef::Live(_) => out.push_str(&format!(
-                "  {method_prefix}{ret} {member}({});\n",
-                decls.join(", ")
-            )),
-            PreparedBoundaryCallableOriginRef::Retained(metadata) => {
-                let removed_at = metadata.removed_at_version();
-                out.push_str(&format!(
-                    "\n  /** Removed at contract v{removed_at}; the package no longer calls it. */\n  @java.lang.Deprecated\n  default {method_prefix}{ret} {member}({}) {{\n    throw new IllegalStateException(\n        \"host fn {module_path}.{name} was removed at contract v{removed_at}\");\n  }}\n",
-                    decls.join(", "),
-                ));
+    let root_use = java_generic_use(&root_parameters);
+    let mut out = format!(
+        "// Generated by kio - do not edit by hand.\npackage {namespace};\n\npublic interface {handle}Host{root_declaration} {{\n"
+    );
+    for (path, owner) in &host_names.owners {
+        let indent = if owner.has_provider() { "    " } else { "  " };
+        if owner.has_provider() {
+            let ty = host_names.name("type", path, "");
+            let getter = host_names.name("getter", path, "");
+            if owner.callable {
+                out.push_str(&format!("  {ty}{root_use} {getter}();\n"));
+            } else {
+                out.push_str(&format!("  /** Retained for source compatibility; this owner is not acquired. */\n  @java.lang.Deprecated\n  default {ty}{root_use} {getter}() {{ throw new IllegalStateException(\"host owner {path} was removed\"); }}\n"));
             }
+            if !owner.callable {
+                out.push_str(
+                    "  /** Retained only for source compatibility. */\n  @java.lang.Deprecated\n",
+                );
+            }
+            out.push_str(&format!("  interface {ty}{root_declaration} {{\n"));
+        }
+        for binding in owner
+            .bindings
+            .iter()
+            .filter(|binding| binding.role.is_some())
+        {
+            let public_type = java_role_binding_public_type(binding);
+            let body_type = java_role_binding_body_type(binding);
+            let from_kio = host_names.name("from", path, binding.name.name());
+            let to_kio = host_names.name("to", path, binding.name.name());
+            let qualified = format!(
+                "{}.{}",
+                binding.name.module_segments().join("/"),
+                binding.name.name()
+            );
+            if let Some(removed_at) = binding.retained_at {
+                out.push_str(&format!("{indent}/** Host type `{qualified}` was removed at contract v{removed_at}. */\n{indent}@java.lang.Deprecated\n{indent}default {public_type} {from_kio}({body_type} value) {{ throw new IllegalStateException(\"host type {qualified} was removed at contract v{removed_at}\"); }}\n{indent}@java.lang.Deprecated\n{indent}default {body_type} {to_kio}({public_type} value) {{ throw new IllegalStateException(\"host type {qualified} was removed at contract v{removed_at}\"); }}\n"));
+            } else {
+                out.push_str(&format!("{indent}/** Convert the Kio role value for `{qualified}` to its selected host type. */\n{indent}{public_type} {from_kio}({body_type} value);\n{indent}/** Convert the selected host value for `{qualified}` to its Kio role value. */\n{indent}{body_type} {to_kio}({public_type} value);\n"));
+            }
+        }
+        for id in &owner.sites {
+            let site = prepared_site(prepared, id)?;
+            let BoundaryFacadeSiteOwner::HostFunction { name } = site.site().owner() else {
+                unreachable!()
+            };
+            let callable = render_prepared_callable(site, shapes)?;
+            let ret = callable.ret_java.clone();
+            let method_generics = java_generic_declaration(&callable.method_type_parameters);
+            let method_prefix = if method_generics.is_empty() {
+                String::new()
+            } else {
+                format!("{method_generics} ")
+            };
+            let decls = JavaParameters::head(site, shapes.names.support("Product"))
+                .declarations(&callable.param_javas, "p")?;
+            let member = host_names.name("fn", path, name);
+            push_doc(
+                &mut out,
+                crate::backends::boundary_docs::callable(shapes.package(), site),
+                None,
+                indent,
+            );
+            match site.origin() {
+                PreparedBoundaryCallableOriginRef::Live(_) => out.push_str(&format!(
+                    "{indent}{method_prefix}{ret} {member}({});\n",
+                    decls.join(", ")
+                )),
+                PreparedBoundaryCallableOriginRef::Retained(metadata) => {
+                    let removed_at = metadata.removed_at_version();
+                    out.push_str(&format!("{indent}/** Removed at contract v{removed_at}; the package no longer calls it. */\n{indent}@java.lang.Deprecated\n{indent}default {method_prefix}{ret} {member}({}) {{ throw new IllegalStateException(\"host fn {path}.{name} was removed at contract v{removed_at}\"); }}\n", decls.join(", ")));
+                }
+            }
+        }
+        if owner.has_provider() {
+            out.push_str("  }\n");
         }
     }
     out.push_str("}\n");
@@ -1705,14 +2210,26 @@ fn render_host_adapter(
     handle: &str,
     prepared: &PreparedBoundaryCallableSites,
     shapes: &mut JavaShapes<'_>,
+    host_names: &JavaHostNames,
 ) -> Result<String, EmitError> {
     let root_parameters = shapes.live_root_type_parameters().to_vec();
     let root_declaration = java_generic_declaration(&root_parameters);
     let host_type = java_applied_type(&format!("{handle}Host"), &root_parameters);
     let mut out = String::new();
     out.push_str(&format!(
-        "  private static {root_declaration} KioRuntime.KioObject __hostRecord({host_type} __host) {{\n    KioRuntime.KioObject __r = new KioRuntime.KioObject();\n"
+        "  private static {root_declaration} KioRuntime.KioObject __hostRecord({host_type} __host) {{\n"
     ));
+    let mut owner_vars = BTreeMap::new();
+    for (index, (path, owner)) in host_names.owners.iter().enumerate() {
+        if !owner.callable {
+            continue;
+        }
+        let var = format!("__owner{index}");
+        let getter = host_names.name("getter", path, "");
+        out.push_str(&format!("    var {var} = java.util.Objects.requireNonNull(__host.{getter}(), \"host owner {path}\");\n"));
+        owner_vars.insert(path.clone(), var);
+    }
+    out.push_str("    KioRuntime.KioObject __r = new KioRuntime.KioObject();\n");
     out.push_str("    KioRuntime.KioObject __fromRole = new KioRuntime.KioObject();\n    KioRuntime.KioObject __toRole = new KioRuntime.KioObject();\n    __r.set(\"__fromRole\", __fromRole);\n    __r.set(\"__toRole\", __toRole);\n");
     for binding in shapes
         .host_bindings()
@@ -1724,19 +2241,19 @@ fn render_host_adapter(
             "literal roles are nullary host types"
         );
         let role_type = role_to_java_type(role);
-        let native_type = java_host_binding_public_type(binding, &[]);
+        let native_type = java_role_binding_public_type(binding);
         let key = escape_java(&java_nominal_runtime_key(&binding.name));
+        let owner = binding.name.module_segments().join("/");
+        let receiver = &owner_vars[&owner];
+        let from_name = host_names.name("from", &owner, binding.name.name());
+        let to_name = host_names.name("to", &owner, binding.name.name());
         let from = from_kio(role_type, "__a[0]");
         let to = to_kio(
             role_type,
-            &format!(
-                "__host.{}(({native_type}) __a[0])",
-                binding.adapter_to_body()
-            ),
+            &format!("{receiver}.{to_name}(({native_type}) __a[0])"),
         );
         out.push_str(&format!(
-            "    __fromRole.set(\"{key}\", (KioRuntime.KioFn) __a -> __host.{adapter}({from}));\n    __toRole.set(\"{key}\", (KioRuntime.KioFn) __a -> {to});\n",
-            adapter=binding.adapter_from_body(),
+            "    __fromRole.set(\"{key}\", (KioRuntime.KioFn) __a -> {receiver}.{from_name}({from}));\n    __toRole.set(\"{key}\", (KioRuntime.KioFn) __a -> {to});\n"
         ));
     }
     // Group live prepared sites by the interpreter's exact host-record
@@ -1767,12 +2284,13 @@ fn render_host_adapter(
             let module_path = site.site().module_segments().join("/");
             let callable = render_prepared_callable(site, shapes)?;
             let ret = callable.ret_java.clone();
-            let binders = prepared_callable_binders(site)
+            let binders = prepared_callable_binders(site, shapes)
                 .into_keys()
                 .map(|binder| (binder, "Object".to_owned()))
                 .collect::<BTreeMap<_, _>>();
-            let member = host_member_name(&module_path, name);
-            let boundary_args = expand_prepared_callable_arguments(site)?;
+            let member = host_names.name("fn", &module_path, name);
+            let receiver = &owner_vars[&module_path];
+            let boundary_args = expand_prepared_callable_arguments(shapes, site)?;
             let args: Vec<String> = callable
                 .param_uses
                 .iter()
@@ -1802,10 +2320,14 @@ fn render_host_adapter(
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let args = JavaParameters::head(site).pack(&parameter_types, &args)?;
-            let call = format!("__host.{member}({})", args.join(", "));
+            let args = JavaParameters::head(site, shapes.names.support("Product"))
+                .pack(&parameter_types, &args)?;
+            let call = format!("{receiver}.{member}({})", args.join(", "));
             let body = if ret == "void" {
-                format!("{{ {call}; return new Shapes.Unit(); }}")
+                format!(
+                    "{{ {call}; return new Shapes.{}(); }}",
+                    shapes.names.support("Unit")
+                )
             } else {
                 convert_prepared_use(
                     site,
@@ -1830,22 +2352,33 @@ fn render_host_adapter(
 // `Shapes.java` + `KioRuntime.java`.
 // =========================================================================
 
+#[path = "rows.rs"]
+mod rows;
+
 fn render_shapes_java(
     namespace: &str,
     shapes: &JavaShapes<'_>,
     prepared: &PreparedBoundaryCallableSites,
     body_plans: &[ValuePlan],
+    rows: &[rows::Row<'_>],
 ) -> Result<String, EmitError> {
     let mut out = String::new();
     out.push_str("// Generated by kio - do not edit by hand.\n");
     out.push_str(&format!("package {namespace};\n\n"));
+    let runtime = if shapes.names.runtime_shadowed() {
+        // The top-level alias resolves the package runtime outside the source holder's scope.
+        out.push_str("abstract class KioRuntime_Internal extends KioRuntime {}\n\n");
+        "KioRuntime_Internal"
+    } else {
+        "KioRuntime"
+    };
     out.push_str(
-        "/**\n * Boundary shape declarations: one nominal Java type per distinct\n * FFI shape (see `specs/backends/java.md` § FFI surface). Names derive\n * from exact semantic keys and declaration identities.\n */\n",
+        "/**\n * Boundary carriers and source-named product views\n * (see `specs/backends/java.md` § FFI surface).\n */\n",
     );
     out.push_str("public final class Shapes {\n  private Shapes() {}\n");
     let mut wide_shells = BTreeMap::new();
     for site in prepared.sites() {
-        let parameters = JavaParameters::head(site);
+        let parameters = JavaParameters::head(site, shapes.names.support("Product"));
         if parameters.wide {
             insert_java_support_origin(
                 &mut wide_shells,
@@ -1858,13 +2391,14 @@ fn render_shapes_java(
     for (shell, origin) in wide_shells {
         render_facade_shell_java(&mut out, &shell, origin);
     }
-    render_canonical_value_support(&mut out);
-    render_prepared_forall_interfaces(&mut out, prepared, shapes, body_plans)?;
-    render_body_stage_factories(&mut out, body_plans, shapes)?;
+    render_canonical_value_support(&mut out, &shapes.names);
+    render_prepared_forall_interfaces(&mut out, prepared, shapes, body_plans, rows)?;
+    render_body_stage_factories(&mut out, body_plans, shapes, runtime)?;
     let mut nominals = JavaNominalTree::default();
     render_nominal_constructor_markers(&mut nominals, prepared, shapes)?;
     render_parameterized_host_carriers(&mut nominals, prepared, shapes)?;
-    render_prepared_newtype_carriers(&mut out, &mut nominals, prepared, shapes)?;
+    render_prepared_newtype_carriers(&mut out, &mut nominals, prepared, shapes, runtime)?;
+    rows::render(&mut nominals, prepared, shapes, rows)?;
     nominals.render(&mut out, 1);
     out.push_str("}\n");
     Ok(out)
@@ -1890,14 +2424,18 @@ fn java_facade_shell_name(shell: &FacadeShellId) -> String {
         );
     }
     let readable = shell.encode_public();
-    budgeted_mint_name(readable, |identity| {
+    let nested = (shell.kind() == FacadeKind::Product
+        && shell.ordered_keys().len() > JAVA_INSTANCE_REFERENCE_SLOT_LIMIT)
+        .then_some("Builder");
+    if shapes_class_name_fits(&readable, nested) {
+        readable
+    } else {
         let kind = match shell.kind() {
             FacadeKind::Product => "Product",
             FacadeKind::Sum => "Sum",
         };
-        Ok::<_, std::convert::Infallible>(format!("KioFacade_{kind}_H{}", fnv1a_64_hex(identity)))
-    })
-    .unwrap_or_else(|never| match never {})
+        format!("KioFacade_{kind}_H{}", fnv1a_64_hex(&readable))
+    }
 }
 
 fn validate_facade_shell_names<'a>(
@@ -1958,6 +2496,7 @@ fn render_prepared_forall_interfaces(
     prepared: &PreparedBoundaryCallableSites,
     shapes: &JavaShapes<'_>,
     body_plans: &[ValuePlan],
+    rows: &[rows::Row<'_>],
 ) -> Result<(), EmitError> {
     let mut interfaces = BTreeMap::<String, (String, String, BoundaryFacadeSupportOrigin)>::new();
     for site in prepared.sites() {
@@ -2018,6 +2557,18 @@ fn render_prepared_forall_interfaces(
         )?;
     }
 
+    for row in rows {
+        let alias = row.alias;
+        collect_java_value_forall_interfaces(
+            &mut interfaces,
+            &alias.values,
+            Some(&alias.nominals),
+            alias.values.root(),
+            BoundaryFacadeSupportOrigin::Live,
+            shapes,
+        )?;
+    }
+
     for values in body_plans {
         collect_java_value_forall_interfaces(
             &mut interfaces,
@@ -2029,13 +2580,45 @@ fn render_prepared_forall_interfaces(
         )?;
     }
 
-    for (_, (_, declaration, origin)) in interfaces {
-        out.push('\n');
-        push_java_deprecation(out, origin, "  ");
-        out.push_str(&declaration.replace(
-            "__KIO_MEMBER_DEPRECATION__",
-            java_deprecation_annotation(origin),
-        ));
+    let public_origin = interfaces
+        .values()
+        .filter(|(identity, _, _)| shapes.callbacks.contains_key(identity))
+        .map(|(_, _, origin)| *origin)
+        .reduce(join_java_support_origin);
+    for public in [false, true] {
+        if public {
+            let Some(origin) = public_origin else {
+                continue;
+            };
+            let holder = shapes.names.support("Callbacks");
+            out.push('\n');
+            push_java_deprecation(out, origin, "  ");
+            out.push_str(&format!(
+                "  public static final class {holder} {{\n    private {holder}() {{}}\n"
+            ));
+        }
+        for (identity, declaration, origin) in interfaces.values() {
+            if shapes.callbacks.contains_key(identity) != public {
+                continue;
+            }
+            let mut body = String::new();
+            push_java_deprecation(&mut body, *origin, "  ");
+            body.push_str(&declaration.replace(
+                "__KIO_MEMBER_DEPRECATION__",
+                java_deprecation_annotation(*origin),
+            ));
+            out.push('\n');
+            for line in body.lines() {
+                if public {
+                    out.push_str("  ");
+                }
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        if public {
+            out.push_str("  }\n");
+        }
     }
     Ok(())
 }
@@ -2090,7 +2673,7 @@ fn collect_java_value_forall_interfaces(
                 let identity = shape
                     .plan
                     .identity(shape.plan.root(), shape.plan.ambient_binders());
-                let name = java_value_forall_name(&shape.plan, &identity);
+                let name = java_value_forall_name(&identity, shapes);
                 let mut nested = shape
                     .plan
                     .ambient_binders()
@@ -2114,11 +2697,25 @@ fn collect_java_value_forall_interfaces(
                 nested.insert(*binder, "KioType".to_owned());
                 let ret =
                     render_java_value_use(&shape.plan, None, *shaped_result, &nested, shapes)?;
+                let (visibility, leaf) = shapes
+                    .callbacks
+                    .get(&identity)
+                    .map_or(("", name.as_str()), |leaf| ("public ", leaf.as_str()));
                 let declaration = format!(
-                    "  @FunctionalInterface\n  public interface {name}{} {{\n    __KIO_MEMBER_DEPRECATION__public <KioType> {ret} advance();\n  }}\n",
+                    "  @java.lang.FunctionalInterface\n  {visibility}interface {leaf}{} {{\n    __KIO_MEMBER_DEPRECATION__public <KioType> {ret} advance();\n  }}\n",
                     java_generic_declaration(&parameters),
                 );
-                register_java_forall_interface(interfaces, name, identity, declaration, origin)?;
+                // A live body can need the same implementation as a deprecated
+                // public signature. Only public uses determine its deprecation.
+                if nominals.is_some() || !shapes.callbacks.contains_key(&identity) {
+                    register_java_forall_interface(
+                        interfaces,
+                        name,
+                        identity,
+                        declaration,
+                        origin,
+                    )?;
+                }
                 pending.push(*result);
             }
         }
@@ -2148,10 +2745,15 @@ fn register_java_forall_interface(
     Ok(())
 }
 
+fn stage_factory_name(identity: &str) -> String {
+    format!("Factory_H{}", fnv1a_64_hex(identity))
+}
+
 fn render_body_stage_factories(
     out: &mut String,
     plans: &[ValuePlan],
     shapes: &JavaShapes<'_>,
+    runtime: &str,
 ) -> Result<(), EmitError> {
     let mut factories = BTreeMap::<String, (String, String)>::new();
     let mut registrations = Vec::new();
@@ -2165,60 +2767,61 @@ fn render_body_stage_factories(
             let identity = shape
                 .plan
                 .identity(shape.plan.root(), shape.plan.ambient_binders());
-            let name = java_value_forall_name(&shape.plan, &identity);
+            let name = java_value_forall_name(&identity, shapes);
+            let factory_name = stage_factory_name(&identity);
             let mut binders = shape
                 .plan
                 .ambient_binders()
                 .iter()
-                .map(|binder| (*binder, "Object".to_owned()))
+                .map(|binder| (*binder, "java.lang.Object".to_owned()))
                 .collect::<BTreeMap<_, _>>();
             let ValueUse::Forall { binder, result } = shape.plan.use_at(shape.plan.root()) else {
                 unreachable!("a factored Java stage retains its leading binder")
             };
             binders.insert(*binder, "KioType".to_owned());
             let result = render_java_value_use(&shape.plan, None, *result, &binders, shapes)?;
-            let parameters = vec!["Object".to_owned(); shape.captures.len()];
+            let parameters = vec!["java.lang.Object".to_owned(); shape.captures.len()];
             let carrier = java_applied_type(&name, &parameters);
             // The shared binder-dependent skeleton fixes the actual interface.
             // Its independent captures are erased only inside this private factory.
             let factory = format!(
-                "  private static final class Factory_{name} implements KioRuntime.StageFactory {{\n\
-                 \x20   static final KioRuntime.StageFactory INSTANCE = new Factory_{name}();\n\
-                 \x20   public Object create(java.util.function.Supplier<Object> body) {{\n\
+                "  private static final class {factory_name} implements {runtime}.StageFactory {{\n\
+                 \x20   static final {runtime}.StageFactory INSTANCE = new {factory_name}();\n\
+                 \x20   public java.lang.Object create(java.util.function.Supplier<java.lang.Object> body) {{\n\
                  \x20     return new {carrier}() {{\n\
-                 \x20       @SuppressWarnings(\"unchecked\")\n\
+                 \x20       @java.lang.SuppressWarnings(\"unchecked\")\n\
                  \x20       public <KioType> {result} advance() {{ return ({result}) body.get(); }}\n\
                  \x20     }};\n\
                  \x20   }}\n\
-                 \x20   @SuppressWarnings(\"unchecked\")\n\
-                 \x20   public Object advance(Object value) {{ return (({carrier}) value).<Object>advance(); }}\n\
+                 \x20   @java.lang.SuppressWarnings(\"unchecked\")\n\
+                 \x20   public java.lang.Object advance(java.lang.Object value) {{ return (({carrier}) value).<java.lang.Object>advance(); }}\n\
                  \x20 }}\n"
             );
-            if let Some((previous, declaration)) = factories.get(&name) {
+            if let Some((previous, declaration)) = factories.get(&factory_name) {
                 if previous != &identity || declaration != &factory {
                     return Err(EmitError::internal(format!(
-                        "distinct Java stage factories collide at `{name}`"
+                        "distinct Java stage factories collide at `{factory_name}`"
                     )));
                 }
             } else {
-                factories.insert(name.clone(), (identity, factory));
+                factories.insert(factory_name.clone(), (identity, factory));
             }
             registrations.push(format!(
-                "    stages.put(KioRuntime.stageKey({plan_index}, {node_index}), Factory_{name}.INSTANCE);\n"
+                "    stages.put({runtime}.stageKey({plan_index}, {node_index}), {factory_name}.INSTANCE);\n"
             ));
         }
     }
     for (_, declaration) in factories.values() {
         out.push_str(declaration);
     }
-    out.push_str("  static java.util.Map<Long, KioRuntime.StageFactory> stageFactories() {\n    var stages = new java.util.HashMap<Long, KioRuntime.StageFactory>();\n");
+    out.push_str(&format!("  static java.util.Map<java.lang.Long, {runtime}.StageFactory> stageFactories() {{\n    var stages = new java.util.HashMap<java.lang.Long, {runtime}.StageFactory>();\n"));
     for index in 0..registrations.len().div_ceil(128) {
         out.push_str(&format!("    registerStages{index}(stages);\n"));
     }
     out.push_str("    return java.util.Map.copyOf(stages);\n  }\n");
     for (index, chunk) in registrations.chunks(128).enumerate() {
         out.push_str(&format!(
-            "  private static void registerStages{index}(java.util.Map<Long, KioRuntime.StageFactory> stages) {{\n"
+            "  private static void registerStages{index}(java.util.Map<java.lang.Long, {runtime}.StageFactory> stages) {{\n"
         ));
         for line in chunk {
             out.push_str(line);
@@ -2284,11 +2887,11 @@ fn render_facade_shell_java(
             );
             push_java_deprecation(out, origin, "  ");
             out.push_str(&format!(
-                "  public static final class {name}{declaration} {{\n    private final Object[] values;\n\n    private {name}(Object[] values) {{ this.values = values; }}\n"
+                "  public static final class {name}{declaration} {{\n    private final java.lang.Object[] values;\n\n    private {name}(java.lang.Object[] values) {{ this.values = values; }}\n"
             ));
             for (index, member) in members.iter().enumerate() {
                 out.push_str(&format!(
-                    "\n    @SuppressWarnings(\"unchecked\")\n    {member_deprecated}public T{index} {member}() {{ return (T{index}) values[{index}]; }}\n"
+                    "\n    @java.lang.SuppressWarnings(\"unchecked\")\n    {member_deprecated}public T{index} {member}() {{ return (T{index}) values[{index}]; }}\n"
                 ));
             }
             out.push_str(&format!(
@@ -2296,7 +2899,7 @@ fn render_facade_shell_java(
             ));
             push_java_deprecation(out, origin, "    ");
             out.push_str(&format!(
-                "    public static final class Builder{declaration} {{\n      private final Object[] values = new Object[{arity}];\n"
+                "    public static final class Builder{declaration} {{\n      private final java.lang.Object[] values = new java.lang.Object[{arity}];\n"
             ));
             for (index, member) in members.iter().enumerate() {
                 out.push_str(&format!(
@@ -2311,30 +2914,48 @@ fn render_facade_shell_java(
     }
 }
 
-fn render_canonical_value_support(out: &mut String) {
-    out.push_str(
-        "  /** The canonical unit value. */\n  public record Unit() {}\n\n\
-         \x20 public record Product<L, R>(L left, R right) {}\n\n\
-         \x20 public sealed interface Sum<L, R> permits Left, Right {}\n\
-         \x20 public record Left<L, R>(L value) implements Sum<L, R> {}\n\
-         \x20 public record Right<L, R>(R value) implements Sum<L, R> {}\n\n\
-         \x20 @FunctionalInterface\n  public interface Fn1<A, R> { R apply(A value); }\n\n\
-         \x20 /** A canonical application index; storage is owned by its exact declaration. */\n\
-         \x20 public static final class Apply1<F, A> {\n\
-         \x20   private final String identity;\n    private final Object payload;\n\
-         \x20   private Apply1(String identity, Object payload) { this.identity = identity; this.payload = payload; }\n\
-         \x20 }\n\n\
-         \x20 private static Object applicationPayload(Apply1<?, ?> value, String identity) {\n\
-         \x20   if (!value.identity.equals(identity)) throw new IllegalArgumentException(\"wrong nominal application identity\");\n\
-         \x20   return value.payload;\n  }\n\n\
-         \x20 static Object createAppliedNominal(String identity, Object payload) {\n\
-         \x20   return new Apply1<>(identity, payload);\n  }\n\n\
-         \x20 static Object projectAppliedNominal(String identity, Object value) {\n\
-         \x20   return applicationPayload((Apply1<?, ?>) value, identity);\n  }\n"
-    );
+fn render_java_support_template(
+    mut template: &str,
+    names: &super::naming::JavaNominalNames,
+) -> String {
+    let mut output = String::with_capacity(template.len());
+    while let Some((before, slot)) = template.split_once("@kio(") {
+        let (support, after) = slot
+            .split_once(')')
+            .expect("Java support template has a closed name slot");
+        output.push_str(before);
+        output.push_str(names.support(support));
+        template = after;
+    }
+    output.push_str(template);
+    output
 }
 
-fn java_binary_product_type(types: &[String]) -> Result<String, EmitError> {
+fn render_canonical_value_support(out: &mut String, names: &super::naming::JavaNominalNames) {
+    out.push_str(&render_java_support_template(
+        "  /** The canonical unit value. */\n  public record @kio(Unit)() {}\n\n\
+         \x20 public record @kio(Product)<L, R>(L left, R right) {}\n\n\
+         \x20 public sealed interface @kio(Sum)<L, R> permits @kio(Left), @kio(Right) {}\n\
+         \x20 public record @kio(Left)<L, R>(L value) implements @kio(Sum)<L, R> {}\n\
+         \x20 public record @kio(Right)<L, R>(R value) implements @kio(Sum)<L, R> {}\n\n\
+         \x20 @java.lang.FunctionalInterface\n  public interface @kio(Fn1)<A, R> { R apply(A value); }\n\n\
+         \x20 /** A canonical application index; storage is owned by its exact declaration. */\n\
+         \x20 public static final class @kio(Apply1)<F, A> {\n\
+         \x20   private final java.lang.String identity;\n    private final java.lang.Object payload;\n\
+         \x20   private @kio(Apply1)(java.lang.String identity, java.lang.Object payload) { this.identity = identity; this.payload = payload; }\n\
+         \x20 }\n\n\
+         \x20 private static java.lang.Object applicationPayload(@kio(Apply1)<?, ?> value, java.lang.String identity) {\n\
+         \x20   if (!value.identity.equals(identity)) throw new java.lang.IllegalArgumentException(\"wrong nominal application identity\");\n\
+         \x20   return value.payload;\n  }\n\n\
+         \x20 static java.lang.Object createAppliedNominal(java.lang.String identity, java.lang.Object payload) {\n\
+         \x20   return new @kio(Apply1)<>(identity, payload);\n  }\n\n\
+         \x20 static java.lang.Object projectAppliedNominal(java.lang.String identity, java.lang.Object value) {\n\
+         \x20   return applicationPayload((@kio(Apply1)<?, ?>) value, identity);\n  }\n",
+        names,
+    ));
+}
+
+fn java_binary_product_type(types: &[String], product: &str) -> Result<String, EmitError> {
     let Some((last, prefix)) = types.split_last() else {
         return Err(EmitError::internal(
             "a grouped Java product has at least one slot",
@@ -2344,7 +2965,7 @@ fn java_binary_product_type(types: &[String]) -> Result<String, EmitError> {
         .iter()
         .rev()
         .fold(boxed_java_type(last), |right, left| {
-            format!("Shapes.Product<{}, {right}>", boxed_java_type(left))
+            format!("Shapes.{product}<{}, {right}>", boxed_java_type(left))
         }))
 }
 
@@ -2436,17 +3057,22 @@ impl JavaNominalTree {
 }
 
 fn render_nominal_constructor_marker(
+    shapes: &JavaShapes<'_>,
     tree: &mut JavaNominalTree,
-    name: &QualifiedTypeName,
+    identity: (&QualifiedTypeName, NominalKind),
     parameters: &[BoundaryNominalTypeParam],
-    kind: NominalKind,
-    marker_parameters: &[String],
     origin: BoundaryFacadeSupportOrigin,
     doc: Option<&crate::ast::DocComment>,
+    body: String,
 ) -> Result<(), EmitError> {
     if parameters.is_empty() {
         return Ok(());
     }
+    let (name, kind) = identity;
+    let marker_parameters = match kind {
+        NominalKind::Newtype => shapes.live_root_type_parameters(),
+        _ => &[],
+    };
     let kinds = parameters
         .iter()
         .map(|parameter| parameter.kind().clone())
@@ -2463,9 +3089,9 @@ fn render_nominal_constructor_marker(
     );
     let mut docs = String::new();
     push_nominal_doc(&mut docs, doc, &note, origin, "");
-    let path = nominal_path(name, kind);
+    let path = shapes.names.path(name, kind);
     tree.insert(
-        &path,
+        path,
         JavaNominalDeclaration {
             identity: (name.clone(), kind),
             docs,
@@ -2474,7 +3100,7 @@ fn render_nominal_constructor_marker(
                 path.last().unwrap(),
                 java_generic_declaration(marker_parameters)
             ),
-            body: String::new(),
+            body,
         },
         origin,
     )
@@ -2493,25 +3119,33 @@ fn render_nominal_constructor_markers(
             }
         };
         render_nominal_constructor_marker(
+            shapes,
             tree,
-            binding.name(),
+            (
+                binding.name(),
+                NominalKind::Host {
+                    storage: !binding.type_params().is_empty(),
+                },
+            ),
             binding.type_params(),
-            NominalKind::Host,
-            &[],
             origin,
             crate::backends::boundary_docs::host_type(shapes.package(), binding),
+            String::new(),
         )?;
     }
-    let root_parameters = shapes.live_root_type_parameters().to_vec();
     for entry in prepared.public_newtypes() {
         render_nominal_constructor_marker(
+            shapes,
             tree,
-            entry.name(),
+            (entry.name(), NominalKind::Newtype),
             entry.type_params(),
-            NominalKind::Newtype,
-            &root_parameters,
             BoundaryFacadeSupportOrigin::Live,
             crate::backends::boundary_docs::newtype(shapes.package(), entry),
+            if entry.type_params().is_empty() {
+                String::new()
+            } else {
+                render_nominal_operations(prepared, shapes, entry)?
+            },
         )?;
     }
     for entry in prepared.retained_public_newtypes() {
@@ -2521,13 +3155,13 @@ fn render_nominal_constructor_markers(
                 unreachable!("a retained Java public newtype has removal provenance")
             });
         render_nominal_constructor_marker(
+            shapes,
             tree,
-            entry.name(),
+            (entry.name(), NominalKind::Newtype),
             entry.type_params(),
-            NominalKind::Newtype,
-            &root_parameters,
             BoundaryFacadeSupportOrigin::Retained { removed_at_version },
             None,
+            String::new(),
         )?;
     }
     Ok(())
@@ -2559,12 +3193,25 @@ fn render_parameterized_host_carriers(
             origin,
             "",
         );
-        let mut path = nominal_path(&binding.name, NominalKind::Host);
+        let mut path = shapes
+            .names
+            .path(
+                &binding.name,
+                NominalKind::Host {
+                    storage: binding.type_arity > 0,
+                },
+            )
+            .to_vec();
         if parameters.is_empty() {
             tree.insert(
                 &path,
                 JavaNominalDeclaration {
-                    identity: (binding.name.clone(), NominalKind::Host),
+                    identity: (
+                        binding.name.clone(),
+                        NominalKind::Host {
+                            storage: binding.type_arity > 0,
+                        },
+                    ),
                     docs,
                     header: format!("public interface {}", path.last().unwrap()),
                     body: String::new(),
@@ -2573,21 +3220,25 @@ fn render_parameterized_host_carriers(
             )?;
             continue;
         }
-        let marker =
-            render_nominal_constructor_marker_use(&binding.name, NominalKind::Host, shapes);
-        let ty = render_java_application(&marker, &parameters);
+        let marker = render_nominal_constructor_marker_use(
+            &binding.name,
+            NominalKind::Host { storage: true },
+            shapes,
+        );
+        let apply = shapes.names.support("Apply1");
+        let ty = render_java_application(&marker, &parameters, shapes);
         let generics = java_generic_declaration(&parameters);
         let key = escape_java(&java_nominal_runtime_key(&binding.name));
         let attribute = java_deprecation_annotation(origin);
-        let carrier = storage_name(&binding.name);
-        path.push(carrier.to_owned());
+        let carrier = super::naming::storage_component(&path, None);
+        path.push(carrier.clone());
         tree.insert(&path, JavaNominalDeclaration {
-            identity: (binding.name.clone(), NominalKind::Host),
+            identity: (binding.name.clone(), NominalKind::Host { storage: binding.type_arity > 0 }),
             docs,
             header: format!("public static final class {carrier}"),
             body: format!(
                 "private {carrier}() {{}}\n\
-                 {attribute}public static {generics} {ty} fromNative(java.lang.Object value) {{ return new Shapes.Apply1<>(\"{key}\", value); }}\n\
+                 {attribute}public static {generics} {ty} fromNative(java.lang.Object value) {{ return new Shapes.{apply}<>(\"{key}\", value); }}\n\
                  {attribute}public static {generics} java.lang.Object toNative({ty} value) {{ return Shapes.applicationPayload(value, \"{key}\"); }}\n"
             ),
         }, origin)?;
@@ -2595,12 +3246,169 @@ fn render_parameterized_host_carriers(
     Ok(())
 }
 
+pub(super) fn nominal_member_value_stage(values: &ValuePlan) -> (ValueUseId, ValueUseId) {
+    let mut current = values.root();
+    loop {
+        match values.use_at(current) {
+            ValueUse::Forall { result, .. } => current = *result,
+            ValueUse::Function { domain, result, .. } => return (*domain, *result),
+            _ => unreachable!("a public nominal member has a value stage"),
+        }
+    }
+}
+
+/// Public members operate on the canonical payload stored by the declaration's
+/// private factory. Their value plans also specify every CPS application stage.
+fn render_nominal_operations(
+    prepared: &PreparedBoundaryCallableSites,
+    shapes: &JavaShapes<'_>,
+    entry: &BoundaryPublicNewtypeInventoryEntry,
+) -> Result<String, EmitError> {
+    let (constructor, projector) = match entry.surface() {
+        BoundaryNewtypeSurface::Opaque => return Ok(String::new()),
+        BoundaryNewtypeSurface::Constructor { member } => (Some(member), None),
+        BoundaryNewtypeSurface::Projector { member } => (None, Some(member)),
+        BoundaryNewtypeSurface::Both {
+            constructor,
+            projector,
+        } => (Some(constructor), Some(projector)),
+        BoundaryNewtypeSurface::Unexposed => {
+            unreachable!("public newtypes have an exposed surface")
+        }
+    };
+    let name = entry.name();
+    let leaf = shapes
+        .names
+        .path(name, NominalKind::Newtype)
+        .last()
+        .unwrap();
+    let applied = !entry.type_params().is_empty();
+    let key = escape_java(&java_nominal_runtime_key(name));
+    let mut body = String::new();
+    for (constructs, member) in [(true, constructor), (false, projector)] {
+        let Some(member) = member else { continue };
+        let newtype = name.name().to_owned();
+        let member = member.clone();
+        let owner = if constructs {
+            BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, member }
+        } else {
+            BoundaryFacadeSiteOwner::NewtypeProjector { newtype, member }
+        };
+        let id = BoundaryFacadeSiteId::new(name.module_segments().to_vec(), owner)
+            .expect("prepared public nominal member has an exact site");
+        let site = prepared_site(prepared, &id)?;
+        let binders = prepared_callable_binders(site, shapes);
+        let mut parameters = if applied {
+            shapes.live_root_type_parameters().to_vec()
+        } else {
+            Vec::new()
+        };
+        parameters.extend(site.plan().entry().head_stages.into_iter().filter_map(
+            |stage| match stage {
+                BoundaryCallableHeadStage::Type { id, .. } => Some(binders[&id].clone()),
+                _ => None,
+            },
+        ));
+        let generics = java_generic_declaration(&parameters);
+        let prefix = if generics.is_empty() {
+            String::new()
+        } else {
+            format!("{generics} ")
+        };
+        let values = site.plan().value_plan();
+        let (domain, result) = nominal_member_value_stage(values);
+        let ty = |id| render_java_value_use(values, Some(site.nominals()), id, &binders, shapes);
+        let argument = ty(domain)?;
+        let returned = ty(result)?;
+        if constructs {
+            let (param, value) = if matches!(values.use_at(domain), ValueUse::Unit) {
+                (
+                    String::new(),
+                    format!("new Shapes.{}()", shapes.names.support("Unit")),
+                )
+            } else {
+                (format!("{argument} value"), "value".to_owned())
+            };
+            if applied {
+                let apply = shapes.names.support("Apply1");
+                body.push_str(&format!("public static {prefix}{returned} of({param}) {{ return new Shapes.{apply}<>(\"{key}\", {value}); }}\n"));
+            } else {
+                body.push_str(&format!(
+                    "public {prefix}{leaf}({param}) {{ this.payload = {value}; }}\n"
+                ));
+            }
+        } else {
+            let (head, payload) = if applied {
+                (
+                    format!("public static {prefix}{returned} value({argument} value)"),
+                    format!("Shapes.applicationPayload(value, \"{key}\")"),
+                )
+            } else {
+                (
+                    format!("public {returned} value()"),
+                    "this.payload".to_owned(),
+                )
+            };
+            let value = if entry.existential_params().is_empty() {
+                payload
+            } else {
+                render_existential_opening(site, shapes, result, &payload)?
+            };
+            body.push_str(&format!("@java.lang.SuppressWarnings(\"unchecked\")\n{head} {{ return ({returned}) {value}; }}\n"));
+        }
+    }
+    Ok(body)
+}
+
+fn render_existential_opening(
+    site: PreparedBoundaryCallableSite<'_>,
+    shapes: &JavaShapes<'_>,
+    result: ValueUseId,
+    payload: &str,
+) -> Result<String, EmitError> {
+    let values = site.plan().value_plan();
+    let factory = |id| -> Result<String, EmitError> {
+        let shape = java_value_stage_shape(values, id, Some(site.nominals()), shapes)?;
+        let identity = shape
+            .plan
+            .identity(shape.plan.root(), shape.plan.ambient_binders());
+        Ok(format!("Shapes.{}.INSTANCE", stage_factory_name(&identity)))
+    };
+    let mut cursor = result;
+    let mut stages = Vec::new();
+    while let ValueUse::Forall { result, .. } = values.use_at(cursor) {
+        stages.push(factory(cursor)?);
+        cursor = *result;
+    }
+    let ValueUse::Function { domain, .. } = values.use_at(cursor) else {
+        unreachable!("an existential projector returns a continuation stage")
+    };
+    cursor = *domain;
+    let mut continuation = "continuation".to_owned();
+    while let ValueUse::Forall { result, .. } = values.use_at(cursor) {
+        continuation = format!("{}.advance({continuation})", factory(cursor)?);
+        cursor = *result;
+    }
+    let function = format!(
+        "Shapes.{}<java.lang.Object, java.lang.Object>",
+        shapes.names.support("Fn1")
+    );
+    let mut opening =
+        format!("({function}) continuation -> (({function}) {continuation}).apply({payload})");
+    for stage in stages.into_iter().rev() {
+        opening = format!("{stage}.create(() -> {opening})");
+    }
+    Ok(opening)
+}
+
 fn render_prepared_newtype_carriers(
     out: &mut String,
     tree: &mut JavaNominalTree,
     prepared: &PreparedBoundaryCallableSites,
     shapes: &JavaShapes<'_>,
+    runtime: &str,
 ) -> Result<(), EmitError> {
+    let apply = shapes.names.support("Apply1");
     let mut registrations = Vec::new();
     for (entry, origin) in prepared
         .public_newtypes()
@@ -2619,14 +3427,14 @@ fn render_prepared_newtype_carriers(
         let key = escape_java(&java_nominal_runtime_key(name));
         if !entry.type_params().is_empty() {
             registrations.push(format!(
-                "    factories.put(\"{key}\", new KioRuntime.NominalFactory() {{\n\
-                 \x20     public Object create(Object payload) {{ return new Apply1<>(\"{key}\", payload); }}\n\
-                 \x20     public Object project(Object value) {{ return applicationPayload((Apply1<?, ?>) value, \"{key}\"); }}\n    }});\n"
+                "    factories.put(\"{key}\", new {runtime}.NominalFactory() {{\n\
+                 \x20     public java.lang.Object create(java.lang.Object payload) {{ return new {apply}<>(\"{key}\", payload); }}\n\
+                 \x20     public java.lang.Object project(java.lang.Object value) {{ return applicationPayload(({apply}<?, ?>) value, \"{key}\"); }}\n    }});\n"
             ));
             continue;
         }
-        let carrier = java_newtype_carrier(name);
-        let path = nominal_path(name, NominalKind::Newtype);
+        let path = shapes.names.path(name, NominalKind::Newtype);
+        let carrier = path.join(".");
         let leaf = path.last().unwrap();
         let parameters = shapes.live_root_type_parameters();
         let declaration = java_generic_declaration(parameters);
@@ -2643,7 +3451,9 @@ fn render_prepared_newtype_carriers(
             "private final java.lang.Object payload;\n\
              private {leaf}(java.lang.Object payload, boolean internal) {{ this.payload = payload; }}\n"
         );
-        if transparent {
+        if matches!(origin, BoundaryFacadeSupportOrigin::Live) {
+            body.push_str(&render_nominal_operations(prepared, shapes, entry)?);
+        } else if transparent {
             let (payload, site, _) = prepared_newtype_payload_owner(prepared, shapes, name)?
                 .ok_or_else(|| {
                     EmitError::internal("transparent Java newtype has a prepared payload")
@@ -2656,14 +3466,25 @@ fn render_prepared_newtype_carriers(
                 &BTreeMap::new(),
                 shapes,
             )?;
+            let (param, value) = if matches!(
+                payload.facade().use_at(payload.payload_root()),
+                FacadeUse::Unit { .. }
+            ) {
+                (
+                    String::new(),
+                    format!("new Shapes.{}()", shapes.names.support("Unit")),
+                )
+            } else {
+                (format!("{payload_ty} value"), "value".to_owned())
+            };
             let attribute = java_deprecation_annotation(origin);
             body.push_str(&format!(
-                "{attribute}public {leaf}({payload_ty} value) {{ this.payload = value; }}\n\
+                "{attribute}public {leaf}({param}) {{ this.payload = {value}; }}\n\
                  @java.lang.SuppressWarnings(\"unchecked\")\n{attribute}public {payload_ty} value() {{ return ({payload_ty}) payload; }}\n"
             ));
         }
         tree.insert(
-            &path,
+            path,
             JavaNominalDeclaration {
                 identity: (name.clone(), NominalKind::Newtype),
                 docs,
@@ -2674,18 +3495,18 @@ fn render_prepared_newtype_carriers(
         )?;
         let erased = java_applied_type(&carrier, &vec!["?".to_owned(); parameters.len()]);
         registrations.push(format!(
-            "    factories.put(\"{key}\", new KioRuntime.NominalFactory() {{\n\
-             \x20     public Object create(Object payload) {{ return new {carrier}{inference}(payload, true); }}\n\
-             \x20     public Object project(Object value) {{ return (({erased}) value).payload; }}\n    }});\n"
+            "    factories.put(\"{key}\", new {runtime}.NominalFactory() {{\n\
+             \x20     public java.lang.Object create(java.lang.Object payload) {{ return new {carrier}{inference}(payload, true); }}\n\
+             \x20     public java.lang.Object project(java.lang.Object value) {{ return (({erased}) value).payload; }}\n    }});\n"
         ));
     }
-    out.push_str("  static java.util.Map<String, KioRuntime.NominalFactory> nominalFactories() {\n    var factories = new java.util.HashMap<String, KioRuntime.NominalFactory>();\n");
+    out.push_str(&format!("  static java.util.Map<java.lang.String, {runtime}.NominalFactory> nominalFactories() {{\n    var factories = new java.util.HashMap<java.lang.String, {runtime}.NominalFactory>();\n"));
     for index in 0..registrations.len().div_ceil(128) {
         out.push_str(&format!("    registerNominals{index}(factories);\n"));
     }
     out.push_str("    return java.util.Map.copyOf(factories);\n  }\n");
     for (index, chunk) in registrations.chunks(128).enumerate() {
-        out.push_str(&format!("  private static void registerNominals{index}(java.util.Map<String, KioRuntime.NominalFactory> factories) {{\n"));
+        out.push_str(&format!("  private static void registerNominals{index}(java.util.Map<java.lang.String, {runtime}.NominalFactory> factories) {{\n"));
         for registration in chunk {
             out.push_str(registration);
         }
@@ -2736,7 +3557,7 @@ fn push_doc(
     }
 }
 
-fn render_runtime(namespace: &str) -> String {
+fn render_runtime(namespace: &str, names: &super::naming::JavaNominalNames) -> String {
     let mut out = String::new();
     out.push_str("// Generated by kio - do not edit by hand.\n");
     out.push_str(&format!("package {namespace};\n\n"));
@@ -2753,12 +3574,15 @@ fn render_runtime(namespace: &str) -> String {
     out.push_str(
         "/** The serialized-IR interpreter body — internal to the package's\n * emit, not part of the host contract. */\n",
     );
-    out.push_str("final class KioRuntime {\n");
-    out.push_str("  private KioRuntime() {}\n\n");
+    if names.runtime_shadowed() {
+        out.push_str("abstract class KioRuntime {\n  KioRuntime() {}\n\n");
+    } else {
+        out.push_str("final class KioRuntime {\n  private KioRuntime() {}\n\n");
+    }
     out.push_str(
         "  static KioObject createPackage(String irJson, Object host) {\n    return new CompiledPackage(Json.parseObject(irJson)).create(host);\n  }\n\n",
     );
-    out.push_str(RUNTIME);
+    out.push_str(&render_java_support_template(RUNTIME, names));
     out.push_str("\n}\n");
     out
 }
@@ -2783,7 +3607,6 @@ fn escape_java(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::ast::Type;
-    use crate::backends::skin::READABLE_MINT_MAX_LEN;
     use crate::pass::parser::{parse, parse_package_file, parse_signature_file};
     use crate::pass::resolve::PackageFileEntry;
     use crate::pass::structural_recovery;
@@ -2815,22 +3638,15 @@ mod tests {
         let identity = shape
             .plan
             .identity(shape.plan.root(), shape.plan.ambient_binders());
-        Ok(java_value_forall_name(&shape.plan, &identity))
+        Ok(java_value_forall_name(&identity, shapes))
     }
 
     #[test]
     fn facade_and_host_names_preserve_semantic_components() {
-        assert_eq!(host_member_name("foo/bar", "read"), "foo_bar__read");
-        assert_eq!(host_member_name("foo_bar", "read"), "KioItem_fooBar__read");
         assert_eq!(
-            java_facade_selector_name(&FacadeSelector::Module("child".to_owned()), false),
-            "KioModule_child"
+            java_field_claim(&[], &FacadeSelector::Module("child".to_owned())).preferred,
+            "child"
         );
-        assert_eq!(
-            java_facade_selector_name(&FacadeSelector::Type("Child".to_owned()), false),
-            "KioType_Child"
-        );
-
         let long_shell = FacadeShellId::new(
             FacadeKind::Product,
             vec![SemanticKey::Bare {
@@ -2839,11 +3655,31 @@ mod tests {
         );
         let exact_identity = long_shell.encode_public();
         let bounded = java_facade_shell_name(&long_shell);
-        assert_eq!(
-            bounded,
-            format!("KioFacade_Product_H{}", fnv1a_64_hex(&exact_identity))
+        assert_eq!(bounded, exact_identity);
+        let oversized_shell = FacadeShellId::new(
+            FacadeKind::Product,
+            vec![SemanticKey::Bare {
+                name: "A".repeat(250),
+            }],
         );
-        assert!(bounded.len() <= READABLE_MINT_MAX_LEN);
+        let identity = oversized_shell.encode_public();
+        assert_eq!(
+            java_facade_shell_name(&oversized_shell),
+            format!("KioFacade_Product_H{}", fnv1a_64_hex(&identity))
+        );
+    }
+
+    #[test]
+    fn java_owner_small_native_budgets_are_bounded() {
+        assert_eq!(java_owner_fallback("Long", 0, 0), None);
+        assert_eq!(java_owner_fallback("Long", 0, 1).as_deref(), Some("A"));
+        assert_eq!(java_owner_fallback("Long", 26, 1).as_deref(), Some("$"));
+        assert_eq!(java_owner_fallback("Long", 27, 1), None);
+        assert_eq!(java_owner_fallback("Long", 0, 2).as_deref(), Some("Aa"));
+        assert_eq!(java_owner_fallback("X", 0, 2).as_deref(), Some("X_"));
+        assert_eq!(java_owner_fallback("X", 1, 2).as_deref(), Some("Aa"));
+        assert_eq!(java_owner_fallback("Long", 28 * 38, 2), None);
+        assert_eq!(java_owner_fallback("Long", 0, 3).as_deref(), Some("L_1"));
     }
 
     #[test]
@@ -2918,7 +3754,7 @@ mod tests {
         assert_eq!(native.matches("Shapes.Sum<").count(), 2, "{native}");
         assert_eq!(native.matches("Shapes.Product<").count(), 1, "{native}");
         assert!(
-            native.contains("api.Red") && native.contains("api.Black"),
+            native.contains("Api.Red") && native.contains("Api.Black"),
             "{native}"
         );
     }
@@ -2974,31 +3810,47 @@ mod tests {
     #[test]
     fn support_package_reservation_applies_to_module_fields_not_methods() {
         let module = FacadeSelector::Module("java".to_owned());
-        assert_eq!(java_facade_selector_name(&module, true), "KioModule_java");
+        assert!(
+            java_field_claim(&[], &module)
+                .forbidden_keys
+                .contains("java")
+        );
         assert_eq!(module.facade_name(true), "java");
-        assert_eq!(java_facade_selector_name(&module, false), "KioModule_java");
+        assert!(
+            java_field_claim(&[FacadeSelector::Module("parent".to_owned())], &module)
+                .forbidden_keys
+                .is_empty()
+        );
         assert_eq!(java_public_item_name("java"), "java");
         let package = build_package(&["mod java; pub fn java() -> . { () }"], "bridge { java; }");
         let emitted = lower_package(&package, "pkg", None).expect("module and method java");
-        assert!(emitted.handle_java.contains("Ns_M_java KioModule_java;"));
+        assert!(emitted.handle_java.contains("Ns_M_java java_;"));
         assert!(emitted.handle_java.contains("__exports.get(\"java\")"));
         assert!(emitted.handle_java.contains("public void java()"));
         assert!(emitted.handle_java.contains("__fn_java.call("));
     }
 
     #[test]
+    fn oversized_namespace_reports_the_native_component_limit() {
+        let package = build_package(&["mod api; pub fn run() { () }"], "bridge { api; }");
+        let namespace = "a".repeat(250);
+        let error = match lower_package(&package, &namespace, None) {
+            Ok(_) => panic!("an oversized configured namespace must be rejected"),
+            Err(error) => error,
+        };
+        assert!(error.message.contains("namespace"), "{}", error.message);
+        assert!(error.message.contains("filename"), "{}", error.message);
+        assert!(error.message.contains("limit"), "{}", error.message);
+    }
+
+    #[test]
     fn facade_class_registry_rejects_folded_full_identity_collisions() {
         let path = vec![FacadeSelector::Module("a_".repeat(80))];
-        let class = facade_class_name(&path, "Ns");
+        let class = namespace_class_name(&path, "Pkg");
         let key = format!("Pkg${class}.class").to_ascii_lowercase();
-        let mut names = BTreeMap::from([(
-            key,
-            (
-                "Ns".to_owned(),
-                vec![FacadeSelector::Module("different".to_owned())],
-            ),
-        )]);
-        assert!(claim_facade_class_name(&mut names, "Pkg", &path, "Ns").is_err());
+        let mut names =
+            BTreeMap::from([(key, vec![FacadeSelector::Module("different".to_owned())])]);
+        assert!(claim_facade_class_name(&mut names, "Pkg", &path).is_err());
     }
 
     #[test]
@@ -3049,11 +3901,11 @@ mod tests {
                 leaf.to_owned(),
             )
             .unwrap();
-            let path = nominal_path(&name, NominalKind::Host);
+            let path = nominal_path(&name, NominalKind::Host { storage: true });
             tree.insert(
                 &path,
                 JavaNominalDeclaration {
-                    identity: (name, NominalKind::Host),
+                    identity: (name, NominalKind::Host { storage: true }),
                     docs: String::new(),
                     header: format!("public interface {leaf}"),
                     body: String::new(),
@@ -3083,9 +3935,9 @@ mod tests {
             if !live_first {
                 let mut retained = String::new();
                 tree.render(&mut retained, 1);
-                assert!(retained.contains(
-                    "@java.lang.Deprecated\n  public static final class KioModule_shared"
-                ));
+                assert!(
+                    retained.contains("@java.lang.Deprecated\n  public static final class Shared")
+                );
                 add(
                     &mut tree,
                     &["shared"],
@@ -3095,10 +3947,10 @@ mod tests {
             }
             let mut joined = String::new();
             tree.render(&mut joined, 1);
-            assert!(joined.starts_with("  public static final class KioModule_shared"));
-            assert!(joined.contains(
-                "@java.lang.Deprecated\n    public static final class KioModule_removed"
-            ));
+            assert!(joined.starts_with("  public static final class Shared"));
+            assert!(
+                joined.contains("@java.lang.Deprecated\n    public static final class Removed")
+            );
         }
     }
 
@@ -3257,7 +4109,7 @@ fn hidden() -> . { () }"],
         );
         for factory in factories {
             let create = factory
-                .split_once("public Object create(")
+                .split_once("public java.lang.Object create(")
                 .expect("factory creates a stage")
                 .1;
             let (construction, advance) =
@@ -3283,7 +4135,7 @@ fn hidden() -> . { () }"],
         assert!(
             public_stages
                 .iter()
-                .any(|line| line.contains("Shapes.KioForall_")),
+                .any(|line| line.contains("Shapes.Callbacks.")),
             "{public_stages:?}"
         );
         assert!(
@@ -3314,10 +4166,31 @@ fn hidden() -> . { () }"],
                 .shapes_java
                 .contains("Shapes.Fn1<KioType, KioType> advance();")
         );
+        let dictionary = emitted
+            .shapes_java
+            .split_once("public interface Dictionary {")
+            .expect("the declared higher-kinded type owns its public operations")
+            .1;
+        let constructor = dictionary
+            .lines()
+            .find(|line| line.contains(" of("))
+            .expect("public Dictionary constructor");
+        let (payload, _) = constructor
+            .split_once(" of(")
+            .unwrap()
+            .1
+            .split_once(" value)")
+            .expect("typed constructor parameter");
         assert!(
-            emitted.handle_java.contains("<Shapes.KioForall_"),
-            "{}",
-            emitted.handle_java
+            payload
+                == "Shapes.Callbacks.DictionaryPayload<Shapes.Callbacks.DictionaryPayloadResult>",
+            "{constructor}"
+        );
+        assert!(
+            dictionary
+                .lines()
+                .any(|line| line.contains(&format!(" {payload} value("))),
+            "the projector must return the same nested polymorphic value"
         );
     }
 
@@ -3365,7 +4238,7 @@ fn hidden() -> . { () }"],
             let rendered = convert_prepared_use(
                 site,
                 payload,
-                &prepared_callable_binders(site),
+                &prepared_callable_binders(site, &shapes),
                 "value",
                 direction,
                 &shapes,
@@ -3500,19 +4373,19 @@ fn hidden() -> . { () }"],
         assert!(
             emitted
                 .shapes_java
-                .contains("public Shapes.Sum<Shapes.Unit, Shapes.KioModule_api.Chain> value()"),
+                .contains("public Shapes.Sum<Shapes.Unit, Shapes.Api.Chain> value()"),
             "{}",
             emitted.shapes_java
         );
         assert!(
             emitted
                 .shapes_java
-                .contains("return new KioModule_api.Chain(payload, true);")
+                .contains("return new Api.Chain(payload, true);")
         );
         assert!(
             emitted
                 .shapes_java
-                .contains("return ((KioModule_api.Chain) value).payload;")
+                .contains("return ((Api.Chain) value).payload;")
         );
         assert!(!RUNTIME.contains("newtypeIsRecursive") && !RUNTIME.contains("substType"));
         assert!(!RUNTIME.contains("new LinkedHashSet<>(visited)"));
@@ -3528,13 +4401,13 @@ fn hidden() -> . { () }"],
         );
         let emitted = lower_package(&package, "pkg", None).expect("internal applied nominal");
         assert!(emitted.shapes_java.contains(
-            "\n  static Object createAppliedNominal(String identity, Object payload) {\n    return new Apply1<>(identity, payload);"
+            "\n  static java.lang.Object createAppliedNominal(java.lang.String identity, java.lang.Object payload) {\n    return new Apply1<>(identity, payload);"
         ));
         assert!(emitted.shapes_java.contains(
-            "\n  static Object projectAppliedNominal(String identity, Object value) {\n    return applicationPayload((Apply1<?, ?>) value, identity);"
+            "\n  static java.lang.Object projectAppliedNominal(java.lang.String identity, java.lang.Object value) {\n    return applicationPayload((Apply1<?, ?>) value, identity);"
         ));
         assert!(emitted.shapes_java.contains(
-            "if (!value.identity.equals(identity)) throw new IllegalArgumentException(\"wrong nominal application identity\");"
+            "if (!value.identity.equals(identity)) throw new java.lang.IllegalArgumentException(\"wrong nominal application identity\");"
         ));
         assert!(!emitted.shapes_java.contains("public interface Hidden"));
         assert!(
@@ -3576,10 +4449,10 @@ fn hidden() -> . { () }"],
             "{carrier}"
         );
         assert!(
-            !carrier.contains("public ") && !carrier.contains(" value()"),
+            carrier.contains("public <KioCallType_0> Pack(") && carrier.contains(" value()"),
             "{carrier}"
         );
-        assert!(emitted.handle_java.contains(" mk(") && emitted.handle_java.contains(" get("));
+        assert!(!emitted.handle_java.contains("NtH_"));
     }
     #[test]
     fn exact_existential_newtype_factories_preserve_the_payload_without_conversion() {
@@ -3594,14 +4467,14 @@ fn hidden() -> . { () }"],
             assert!(
                 emitted
                     .shapes_java
-                    .contains(&format!("return new KioModule_api.{name}(payload, true);")),
+                    .contains(&format!("return new Api.{name}(payload, true);")),
                 "{}",
                 emitted.shapes_java
             );
             assert!(
                 emitted
                     .shapes_java
-                    .contains(&format!("return ((KioModule_api.{name}) value).payload;")),
+                    .contains(&format!("return ((Api.{name}) value).payload;")),
                 "{}",
                 emitted.shapes_java
             );
@@ -3609,8 +4482,8 @@ fn hidden() -> . { () }"],
         }
         assert!(!emitted.handle_java.contains("__newtype_body_"));
         let loaded = emitted
-            .handle_java
-            .split_once("class NtH_M_api__T_Loaded")
+            .shapes_java
+            .split_once("class Loaded {")
             .expect("Loaded owner")
             .1
             .split_once("\n  }")
@@ -3619,7 +4492,7 @@ fn hidden() -> . { () }"],
         assert!(
             loaded
                 .lines()
-                .any(|line| line.contains(" get(") && line.contains("Shapes.KioForall_"))
+                .any(|line| line.contains(" value()") && line.contains("Shapes.Callbacks."))
         );
     }
     #[test]
@@ -3630,17 +4503,20 @@ fn hidden() -> . { () }"],
         );
         let emitted = lower_package(&package, "pkg", None).expect("emit Java");
         let declaration = emitted
-            .handle_java
+            .shapes_java
             .lines()
-            .find(|line| line.contains(" get("))
+            .find(|line| line.contains(" value(Shapes.Apply1"))
             .expect("public projector method");
         assert!(
-            declaration.contains("public <KioCallType_0> Shapes.KioForall_")
+            declaration.contains("public static <KioCallType_0> Shapes.Callbacks.")
                 && declaration
-                    .contains(" get(Shapes.Apply1<Shapes.KioModule_api.Packed, KioCallType_0> p0)"),
+                    .contains(" value(Shapes.Apply1<Shapes.Api.Packed, KioCallType_0> value)"),
             "{declaration}"
         );
-        assert!(!declaration.contains("Object"), "{declaration}");
+        assert!(
+            !declaration.split('{').next().unwrap().contains("Object"),
+            "{declaration}"
+        );
     }
 
     #[test]
@@ -3656,7 +4532,7 @@ fn hidden() -> . { () }"],
         assert!(
             emitted
                 .handle_java
-                .contains("return ((java.lang.Void) __fn_keep.call(p0));")
+                .contains("return ((java.lang.Void) __fn_keep.call(value));")
                 && emitted.handle_java.matches("((java.lang.Void)").count() >= 3,
             "{}",
             emitted.handle_java
@@ -3701,8 +4577,8 @@ fn hidden() -> . { () }"],
             over_limit_java.contains(&format!(
                 "public static final class {}<",
                 java_facade_shell_name(&over_limit)
-            )) && over_limit_java.contains("private final Object[] values;")
-                && over_limit_java.contains("new Object[255]")
+            )) && over_limit_java.contains("private final java.lang.Object[] values;")
+                && over_limit_java.contains("new java.lang.Object[255]")
                 && over_limit_java.contains("public T254 _254()")
                 && over_limit_java.contains("Builder<T0, T1")
                 && over_limit_java.contains("public Builder<")
@@ -3735,11 +4611,11 @@ fn hidden() -> . { () }"],
                 let package = build_package(&[&source], "bridge { api; }");
                 let emitted = lower_package(&package, "pkg", None).expect("emit wide Java facade");
 
-                let wide_method = "api__receive(Shapes.";
+                let wide_method = "receive(Shapes.";
                 assert!(
                     emitted.host_java.contains(wide_method)
                         && emitted.handle_java.contains("public void send(Shapes.")
-                        && emitted.handle_java.contains(".<T_api__Str")
+                        && emitted.handle_java.contains(".<Str")
                         && emitted.handle_java.contains("builder()")
                         && emitted.host_java.contains("Shapes.Fn1<Shapes.Product<")
                         && !emitted.host_java.contains("Shapes.Fn255<")
@@ -3787,18 +4663,20 @@ v(2) {
 
         assert!(
             emitted.host_java.contains("public interface PkgHost {")
-                && !emitted.host_java.contains("PkgHost<T_api__Gone>"),
+                && !emitted.host_java.contains("PkgHost<Gone>"),
             "{}",
             emitted.host_java
         );
         assert!(
-            emitted.host_java.contains(
-                "default Shapes.KioModule_api.Gone KioHostBinding_api__Gone_fromBody(Integer value)"
-            ) && emitted.host_java.contains(
-                "default Integer KioHostBinding_api__Gone_toBody(Shapes.KioModule_api.Gone value)"
-            ) && emitted.host_java.contains(
-                "default Shapes.KioModule_api.Gone api__archived(Shapes.KioModule_api.Gone p0)"
-            ),
+            emitted
+                .host_java
+                .contains("default Shapes.Api.Gone goneFromKio(Integer value)")
+                && emitted
+                    .host_java
+                    .contains("default Integer goneToKio(Shapes.Api.Gone value)")
+                && emitted
+                    .host_java
+                    .contains("default Shapes.Api.Gone archived(Shapes.Api.Gone value)"),
             "{}",
             emitted.host_java
         );
@@ -3819,12 +4697,8 @@ v(2) {
             emitted.host_java
         );
         assert!(
-            !emitted
-                .handle_java
-                .contains("KioHostBinding_api__Gone_fromBody(")
-                && !emitted
-                    .handle_java
-                    .contains("KioHostBinding_api__Gone_toBody("),
+            !emitted.handle_java.contains("goneFromKio(")
+                && !emitted.handle_java.contains("goneToKio("),
             "{}",
             emitted.handle_java
         );
@@ -3873,9 +4747,9 @@ v(2) {
             emitted.shapes_java
         );
         assert!(
-            emitted.host_java.contains(
-                "api__archived(Shapes.Apply1<Shapes.KioModule_api.Token, Shapes.Unit> p0)"
-            ),
+            emitted
+                .host_java
+                .contains("archived(Shapes.Apply1<Shapes.Api.Token, Shapes.Unit> value)"),
             "{}",
             emitted.host_java
         );
@@ -3945,7 +4819,10 @@ v(3) {
             .shapes_java
             .lines()
             .enumerate()
-            .filter(|(_, line)| line.trim_start().starts_with("public interface KioForall_"))
+            .filter(|(_, line)| {
+                line.trim_start()
+                    .starts_with("public interface BoxPayload<")
+            })
             .collect();
         assert_eq!(
             stages.len(),
@@ -3993,25 +4870,19 @@ v(2) {
         );
 
         assert!(
-            emitted
-                .host_java
-                .contains("default Shapes.KioModule_api.Gone")
+            emitted.host_java.contains("default Shapes.Api.Gone")
                 && emitted.handle_java.contains("Pkg create() {")
-                && emitted.handle_java.contains(
-                    "KioRuntime.createPackage(KIO_IR_JSON, new KioRuntime.KioObject()), null"
-                ),
+                && emitted
+                    .handle_java
+                    .contains("KioRuntime.createPackage(KIO_IR_JSON, new KioRuntime.KioObject()))"),
             "retained-only Java host history made a current host/factory argument mandatory:\nhost:\n{}\nhandle:\n{}",
             emitted.host_java,
             emitted.handle_java
         );
         assert!(
             !emitted.handle_java.contains("__ns_API.set(\"archived\"")
-                && !emitted
-                    .handle_java
-                    .contains("KioHostBinding_api__Gone_fromBody")
-                && !emitted
-                    .handle_java
-                    .contains("KioHostBinding_api__Gone_toBody"),
+                && !emitted.handle_java.contains("goneFromKio")
+                && !emitted.handle_java.contains("goneToKio"),
             "retained-only Java host history entered the live runtime adapter:\n{}",
             emitted.handle_java
         );
@@ -4058,7 +4929,7 @@ v(2) {{
                 let declaration = emitted
                     .host_java
                     .lines()
-                    .find(|line| line.contains("default void api__archived("))
+                    .find(|line| line.contains("default void archived("))
                     .expect("retained wide Java host declaration");
 
                 assert!(
@@ -4067,7 +4938,7 @@ v(2) {{
                         && !declaration.contains(" p1")
                         && emitted
                             .shapes_java
-                            .contains("private final Object[] values;")
+                            .contains("private final java.lang.Object[] values;")
                         && emitted.shapes_java.contains("builder()"),
                     "host:\n{}\nshapes:\n{}",
                     emitted.host_java,
@@ -4189,14 +5060,14 @@ v(2) {
         assert!(
             emitted
                 .shapes_java
-                .contains(&format!("public static final class {leaf}<T_api__Str>"))
+                .contains(&format!("public static final class {leaf}<Str>"))
                 && emitted
                     .shapes_java
-                    .contains(&format!("public {leaf}(T_api__Str value)"))
-                && emitted.shapes_java.contains("public T_api__Str value()")
+                    .contains(&format!("public {leaf}(Str value)"))
+                && emitted.shapes_java.contains("public Str value()")
                 && !emitted
                     .shapes_java
-                    .contains(&format!("public {leaf}(Shapes.KioModule_api.I32 value)")),
+                    .contains(&format!("public {leaf}(Shapes.Api.I32 value)")),
             "retained payload replaced the live Java newtype carrier:\n{}",
             emitted.shapes_java
         );
@@ -4223,7 +5094,7 @@ v(2) {
                 matches!(site.site().owner(), BoundaryFacadeSiteOwner::HostFunction { name: leaf } if leaf == name)
             }).expect("host site");
             let callable = render_prepared_callable(site, &shapes).expect("render");
-            let public = JavaParameters::head(site);
+            let public = JavaParameters::head(site, "Product");
             assert_eq!(callable.param_uses.len(), semantic, "{name}");
             assert_eq!(
                 public.types(&callable.param_javas).expect("types").len(),
@@ -4259,12 +5130,12 @@ v(2) {
         );
         let emitted = lower_package(&package, "pkg", None).expect("emit grouped Java");
         for signature in [
-            "first(T_api__A p0, T_api__B p1)",
-            "second(Shapes.Product<T_api__A, T_api__B> p0)",
-            "<KioCallType_0> KioCallType_0 generic(KioCallType_0 p0)",
+            "first(A x, B y)",
+            "second(Shapes.Product<A, B> pair)",
+            "<T> T generic(T value)",
             "void unit()",
-            "Shapes.Fn1<T_api__B, T_api__A> returned(T_api__A p0)",
-            "callback(Shapes.Fn1<Shapes.Product<T_api__A, T_api__B>, T_api__A> p0, Shapes.Product<T_api__A, T_api__B> p1)",
+            "Shapes.Fn1<B, A> returned(A x)",
+            "callback(Shapes.Fn1<Shapes.Product<A, B>, A> step, Shapes.Product<A, B> pair)",
         ] {
             assert!(
                 emitted.handle_java.contains(signature),
@@ -4287,7 +5158,7 @@ v(2) {
         assert!(
             emitted
                 .host_java
-                .contains("default T_api__A api__archived(Shapes.Product<T_api__A, T_api__B> p0)"),
+                .contains("default A archived(Shapes.Product<A, B> pair)"),
             "{}",
             emitted.host_java
         );
@@ -4308,20 +5179,10 @@ v(2) {
         );
         let emitted = lower_package(&package, "pkg", None).expect("emit Java");
 
-        let rank_n = emitted
-            .shapes_java
-            .lines()
-            .find_map(|line| {
-                line.trim_start()
-                    .strip_prefix("public interface KioForall_")
-                    .and_then(|tail| tail.strip_suffix(" {"))
-            })
-            .expect("one canonical identity stage");
-        let rank_n = format!("KioForall_{rank_n}");
         assert!(
             emitted
                 .host_java
-                .contains(&format!("T_main__Str main__applyPoly(Shapes.{rank_n} p0);")),
+                .contains("Str applyPoly(Shapes.Callbacks.ApplyPolyF f);"),
             "{}",
             emitted.host_java
         );
@@ -4332,16 +5193,16 @@ v(2) {
         );
         assert!(!emitted.host_java.contains("Fn1<Object, Object>"));
         assert!(
-            emitted.handle_java.contains(
-                "public <KioCallType_0> KioCallType_0 ordered(Shapes.KioModule_main.T<T_main__Str> p0, KioCallType_0 p1)"
-            ),
+            emitted
+                .handle_java
+                .contains("public <T> T ordered(Shapes.Main.T<Str> value, T later)"),
             "{}",
             emitted.handle_java
         );
     }
 
     #[test]
-    fn rank_n_names_follow_shared_alpha_stable_shape_not_source_sites() {
+    fn unrelated_source_sites_share_a_canonical_callback_interface() {
         let package = build_package(
             &[
                 "mod testapi; host type String role(str);",
@@ -4368,12 +5229,11 @@ v(2) {
         let rank_n = java_forall_interface_name(site, site.plan().facade(), slots[0], &shapes)
             .expect("name rank-N interface");
         let emitted = lower_package(&package, "pkg", None).expect("emit Java");
-        assert!(emitted.host_java.contains(&format!("Shapes.{rank_n} p0")));
-        assert!(
-            emitted
-                .shapes_java
-                .contains(&format!("public interface {rank_n} {{"))
-        );
+        assert!(emitted.host_java.contains(&format!("Shapes.{rank_n} f")));
+        assert!(emitted.shapes_java.contains(&format!(
+            "public interface {} {{",
+            rank_n.rsplit('.').next().unwrap()
+        )));
         let long_site = prepared
             .sites()
             .find(|site| {
@@ -4400,11 +5260,14 @@ v(2) {
             "alpha-renaming and source-site names do not change the stage"
         );
         assert_eq!(exact, "e0;q*fb0;b0;", "exact shape identity is unchanged");
-        assert_eq!(bounded, "KioForall_Type_Fn_T0_T0");
+        assert_eq!(bounded, "Callbacks.Callback");
         assert_eq!(
             emitted
                 .shapes_java
-                .matches(&format!("public interface {bounded} {{"))
+                .matches(&format!(
+                    "public interface {} {{",
+                    bounded.rsplit('.').next().unwrap()
+                ))
                 .count(),
             1
         );
@@ -4417,24 +5280,15 @@ v(2) {
             let source = format!("mod api; host fn use_stage(f: [T] ({domain}) -> T) -> .;");
             let package = build_package(&[&source], "bridge { api; }");
             let emitted = lower_package(&package, "pkg", None).expect("emit wide Java stage");
-            let identity = format!("e0;q*f{}b0;b0;", "pb0;".repeat(width - 1));
-            let name = format!("KioForall_H{}", fnv1a_64_hex(&identity));
-            assert!(name.len() <= crate::backends::skin::READABLE_MINT_MAX_LEN);
-            assert!(
-                emitted
-                    .shapes_java
-                    .contains(&format!("public interface {name} {{")),
-                "width {width}: {}",
-                emitted.shapes_java
-            );
-            assert!(emitted.host_java.contains(&format!("Shapes.{name} p0")));
+            assert!(emitted.shapes_java.contains("public interface UseStageF {"));
+            assert!(emitted.host_java.contains("Shapes.Callbacks.UseStageF f"));
         }
     }
 
     #[test]
     fn bounded_forall_registry_compares_full_identity_and_declaration() {
         let mut interfaces = BTreeMap::new();
-        let name = "KioForall_H0000000000000000".to_owned();
+        let name = "KioStage_H0000000000000000".to_owned();
         let retained = BoundaryFacadeSupportOrigin::Retained {
             removed_at_version: 2,
         };
@@ -4483,11 +5337,11 @@ v(2) {
             "bridge { api; }",
         );
         let emitted = lower_package(&package, "pkg", None).expect("emit Java");
-        let functor = "Shapes.Apply1<Shapes.KioModule_api.Functor, Shapes.KioModule_api.Box>";
+        let functor = "Shapes.Apply1<Shapes.Api.Functor, Shapes.Api.Box>";
         assert!(
             emitted
                 .host_java
-                .contains(&format!("{functor} api__round({functor} p0);")),
+                .contains(&format!("{functor} round({functor} value);")),
             "{}",
             emitted.host_java
         );
@@ -4502,7 +5356,7 @@ v(2) {
         assert!(
             emitted
                 .shapes_java
-                .contains("private Apply1(String identity, Object payload)")
+                .contains("private Apply1(java.lang.String identity, java.lang.Object payload)")
         );
         assert!(!emitted.shapes_java.contains("public Apply1("));
         assert!(
@@ -4510,8 +5364,8 @@ v(2) {
         );
         assert!(
             emitted
-                .handle_java
-                .contains("Shapes.Apply1<Shapes.KioModule_api.Box, KioCallType_0> mk("),
+                .shapes_java
+                .contains("Shapes.Apply1<Shapes.Api.Box, KioCallType_0> of("),
             "{}",
             emitted.handle_java
         );
@@ -4526,24 +5380,24 @@ v(2) {
         );
         let emitted = lower_package(&package, "pkg", None).expect("emit Java");
         let visible = emitted
-            .handle_java
-            .split_once("class NtH_M_api__T_Box")
+            .shapes_java
+            .split_once("interface Box {")
             .expect("Box owner")
             .1
-            .split_once("\n  }")
+            .split_once("\n    }")
             .expect("Box class end")
             .0;
-        assert!(visible.contains(" mk(") && visible.contains(" get("));
+        assert!(visible.contains(" of(") && visible.contains(" value("));
         let hidden = emitted
-            .handle_java
-            .split_once("class NtH_M_api__T_Hidden")
+            .shapes_java
+            .split_once("interface Hidden {")
             .unwrap()
             .1
-            .split_once("\n  }")
+            .split_once("\n    }")
             .unwrap()
             .0;
         assert!(
-            !hidden.contains(" mk(") && !hidden.contains(" get("),
+            !hidden.contains(" of(") && !hidden.contains(" value("),
             "{hidden}"
         );
         assert!(
@@ -4562,7 +5416,7 @@ v(2) {
             .unwrap()
             .0;
         assert!(
-            application.contains("private final Object payload;")
+            application.contains("private final java.lang.Object payload;")
                 && !application.contains("public "),
             "{application}"
         );
@@ -4579,7 +5433,7 @@ v(2) {
             "bridge { api; }",
         );
         let emitted = lower_package(&package, "pkg", None).expect("emit Java");
-        let index = "Shapes.Apply1<Shapes.KioModule_api.Box, KioHostArg_0>";
+        let index = "Shapes.Apply1<Shapes.Api.Box, KioHostArg_0>";
         assert!(emitted.shapes_java.contains("public interface Box {"));
         assert!(
             emitted.shapes_java.contains(&format!(
@@ -4613,17 +5467,21 @@ v(2) {
         assert!(
             emitted
                 .handle_java
-                .contains("public void invoke(Shapes.Fn1<T_api__Str, Shapes.Unit> p0)")
+                .contains("public void invoke(Shapes.Fn1<Str, Shapes.Unit> callback)")
         );
         assert!(
             emitted
                 .handle_java
-                .contains("public Shapes.Fn1<T_api__Str, Shapes.Unit> supply()")
+                .contains("public Shapes.Fn1<Str, Shapes.Unit> supply()")
         );
-        assert!(emitted.handle_java.contains("__fn_invoke.call(p0);"));
+        assert!(emitted.handle_java.contains("__fn_invoke.call(callback);"));
         assert_eq!(emitted.handle_java.matches("__fn_supply.call()").count(), 1);
         assert!(!emitted.handle_java.contains("__convert("));
-        assert!(RUNTIME.contains("((Shapes.Fn1<Object, Object>) value).apply(domain)"));
+        assert!(
+            emitted
+                .runtime_java
+                .contains("((Shapes.Fn1<Object, Object>) value).apply(domain)")
+        );
     }
     #[test]
     fn public_opaque_newtypes_are_nameable_without_public_payload_access() {
@@ -4636,6 +5494,7 @@ v(2) {
         let emitted = lower_package(&package, "pkg", None).expect("emit Java");
 
         let class_body = |name: &str| {
+            let name = host_name_core(name);
             let header = format!("public static final class {name} {{");
             emitted
                 .shapes_java
@@ -4646,17 +5505,7 @@ v(2) {
                 .expect("carrier end")
                 .0
         };
-        for name in [
-            "Opaque_a",
-            "Opaque_b",
-            "Existential",
-            "Hidden",
-            "Recursive_constructor",
-            "Recursive_projector",
-            "Comptime_opaque",
-            "Comptime_constructor",
-            "Constructor_unit_alias",
-        ] {
+        for name in ["Opaque_a", "Opaque_b", "Hidden", "Comptime_opaque"] {
             let body = class_body(name);
             assert!(
                 body.contains("private final java.lang.Object payload;"),
@@ -4690,6 +5539,7 @@ v(2) {
             );
         }
         for name in ["Constructor_only", "Projector_only"] {
+            let name = host_name_core(name);
             assert!(
                 emitted
                     .shapes_java
@@ -4698,68 +5548,64 @@ v(2) {
             assert!(!emitted.shapes_java.contains(&format!("class {name}<")));
         }
         assert!(emitted.shapes_java.contains("public record Unit() {}"));
-        let handle_body = |name: &str| {
-            let class = super::newtype_handle_class(
-                &[crate::backends::public_names::FacadeSelector::Module(
-                    "api".to_owned(),
-                )],
-                name,
-            );
+        let marker = |name| {
             emitted
-                .handle_java
-                .split_once(&format!("class {class}"))
-                .unwrap_or_else(|| panic!("missing handle for {name}"))
+                .shapes_java
+                .split_once(&format!("public interface {name} {{"))
+                .unwrap()
                 .1
-                .split_once("\n  }")
-                .expect("handle class end")
+                .split_once("\n    }")
+                .unwrap()
                 .0
         };
-        let constructor_only = handle_body("Constructor_only");
-        let projector_only = handle_body("Projector_only");
-        assert!(constructor_only.contains(" mk(") && !constructor_only.contains(" get("));
-        assert!(!projector_only.contains(" mk(") && projector_only.contains(" get("));
-        assert!(handle_body("Existential").contains(" get("));
-        assert!(handle_body("Constructor_unit_alias").contains(" mk()"));
-        assert!(emitted.handle_java.contains("class NtH_M_api__T_Opaque_ua"));
         assert!(
-            emitted.host_java.contains(
-                "Shapes.KioModule_api.Outer api__echoOuter(Shapes.KioModule_api.Outer p0)"
-            )
+            marker("ConstructorOnly").contains(" of(")
+                && !marker("ConstructorOnly").contains(" value(")
+        );
+        assert!(
+            !marker("ProjectorOnly").contains(" of(")
+                && marker("ProjectorOnly").contains(" value(")
+        );
+        assert!(class_body("Existential").contains(" value()"));
+        assert!(class_body("Constructor_unit_alias").contains("public ConstructorUnitAlias("));
+        assert!(
+            emitted
+                .host_java
+                .contains("Shapes.Api.Outer echoOuter(Shapes.Api.Outer value)")
         );
         assert!(
             emitted.host_java.contains(
-                "Shapes.KioModule_api.Direct_recursive api__echoDirect(Shapes.KioModule_api.Direct_recursive p0)"
+                "Shapes.Api.DirectRecursive echoDirect(Shapes.Api.DirectRecursive value)"
             )
         );
-        let constructor = handle_body("Recursive_constructor")
+        let constructor = class_body("Recursive_constructor")
             .lines()
-            .find(|line| line.contains(" mk("))
+            .find(|line| line.contains("public RecursiveConstructor("))
             .unwrap();
-        let projector = handle_body("Recursive_projector")
+        let projector = class_body("Recursive_projector")
             .lines()
-            .find(|line| line.contains(" get("))
+            .find(|line| line.contains(" value()"))
             .unwrap();
         assert!(
-            constructor
-                .contains("Shapes.Sum<Shapes.Unit, Shapes.KioModule_api.Recursive_constructor>"),
+            constructor.contains("Shapes.Sum<Shapes.Unit, Shapes.Api.RecursiveConstructor>"),
             "{constructor}"
         );
         assert!(
-            projector.contains("Shapes.Sum<Shapes.Unit, Shapes.KioModule_api.Recursive_projector>"),
+            projector.contains("Shapes.Sum<Shapes.Unit, Shapes.Api.RecursiveProjector>"),
             "{projector}"
         );
         assert!(class_body("Comptime_both").contains("public java.lang.Void value()"));
-        assert!(class_body("Packed_function").contains("Shapes.Fn1<Shapes.Product<Shapes.KioModule_api.Opaque_a, Shapes.Apply1<Shapes.KioModule_api.Projector_only, Shapes.Unit>>, Shapes.KioModule_api.Opaque_a>"));
-        assert!(!emitted.shapes_java.contains("KioModule_api.Hidden_payload"));
+        assert!(class_body("Packed_function").contains("Shapes.Fn1<Shapes.Product<Shapes.Api.OpaqueA, Shapes.Apply1<Shapes.Api.ProjectorOnly, Shapes.Unit>>, Shapes.Api.OpaqueA>"));
+        assert!(!emitted.shapes_java.contains("Api.HiddenPayload"));
         assert!(
             !emitted
                 .shapes_java
-                .contains("public static final class Hidden_payload")
+                .contains("public static final class HiddenPayload")
         );
         assert!(
             !emitted
                 .shapes_java
-                .contains("public interface Hidden_payload")
+                .contains("public interface HiddenPayload")
         );
         for line in emitted.shapes_java.lines().filter(|line| {
             line.starts_with("  public ")
@@ -4793,7 +5639,7 @@ v(2) {
         assert_eq!(
             emitted
                 .shapes_java
-                .matches("public static final class Comptime_bool<")
+                .matches("public static final class ComptimeBool<")
                 .count(),
             2,
             "{}",
@@ -4801,19 +5647,19 @@ v(2) {
         );
         assert!(
             emitted.handle_java.contains(&format!(
-                "Shapes.{visible}<T_aliasing__I32, T_hidden__I32, T_hostish__ComptimeBool, T_visible__I32> roundVisible(Shapes.{visible}<T_aliasing__I32, T_hidden__I32, T_hostish__ComptimeBool, T_visible__I32> p0)"
+                "Shapes.{visible}<I32, HiddenI32, ComptimeBool, VisibleI32> roundVisible(Shapes.{visible}<I32, HiddenI32, ComptimeBool, VisibleI32> value)"
             )) && emitted.handle_java.contains(&format!(
-                "Shapes.{hidden}<T_aliasing__I32, T_hidden__I32, T_hostish__ComptimeBool, T_visible__I32> roundHidden(Shapes.{hidden}<T_aliasing__I32, T_hidden__I32, T_hostish__ComptimeBool, T_visible__I32> p0)"
+                "Shapes.{hidden}<I32, HiddenI32, ComptimeBool, VisibleI32> roundHidden(Shapes.{hidden}<I32, HiddenI32, ComptimeBool, VisibleI32> value)"
             ))
                 && emitted
                     .handle_java
-                    .contains("public <KioCallType_0> KioCallType_0 keep(KioCallType_0 p0)")
+                    .contains("public <ComptimeBoolN2> ComptimeBoolN2 keep(ComptimeBoolN2 value)")
                 && emitted
                     .handle_java
-                    .contains("public T_hostish__ComptimeBool roundHost(T_hostish__ComptimeBool p0)")
+                    .contains("public ComptimeBool roundHost(ComptimeBool value)")
                 && emitted
                     .handle_java
-                    .contains("public T_aliasing__I32 roundAlias(T_aliasing__I32 p0)")
+                    .contains("public I32 roundAlias(I32 value)")
                 && emitted
                     .handle_java
                     .contains(&format!("Shapes.{wrapped}<"))
@@ -4872,12 +5718,12 @@ v(2) {
         let left = emitted
             .host_java
             .lines()
-            .find(|line| line.contains("left__roundToken"))
+            .find(|line| line.contains("roundToken") && line.contains("Left.Token"))
             .expect("left host method");
         let right = emitted
             .host_java
             .lines()
-            .find(|line| line.contains("right__roundToken"))
+            .find(|line| line.contains("roundToken") && line.contains("Right.Token"))
             .expect("right host method");
 
         assert_ne!(left, right, "{}", emitted.host_java);
@@ -4917,7 +5763,7 @@ v(2) {
         let target_method = |host_java: &str| {
             host_java
                 .lines()
-                .find(|line| line.contains("zed__roundToken"))
+                .find(|line| line.contains("roundToken") && line.contains("Zed.Token"))
                 .expect("target host method")
                 .trim()
                 .to_owned()

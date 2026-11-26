@@ -1,0 +1,11 @@
+mod api_child;
+
+host type Type;
+
+host type Type_;
+
+host fn ping();
+
+host fn first(value: Type);
+
+host fn second(value: Type_);

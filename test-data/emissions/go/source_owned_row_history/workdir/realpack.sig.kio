@@ -1,0 +1,25 @@
+sig realpack v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod old {
+        pub type Contact = Name & Email;
+        pub type { Email: . { pub mk; pub get } };
+        pub type { Name: . { pub mk; pub get } }
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod api {
+        pub type Contact = Title & Phone;
+        pub type { Phone: . { pub mk; pub get } };
+        pub type { Title: . { pub mk; pub get } }
+      }
+    }
+  }
+}

@@ -15,7 +15,18 @@ if printf '%s' "$app_js" | grep -q 'log'; then
   printf 'removed host fn log must be absent from the JavaScript module\n' >&2
   exit 1
 fi
-printf '%s' "$app_js" | grep -q 'host.api.open' || {
-  printf 'live host fn open must remain in the JavaScript module\n' >&2
-  exit 1
-}
+cp out/js/app.js app.mjs
+node --input-type=module <<'JS'
+import { strict as assert } from 'assert';
+import { createApp } from './app.mjs';
+
+assert.throws(() => createApp({ api: {} }), /^Error: missing host item: api[.]open$/);
+const app = createApp({
+  api: {
+    open: () => 'open',
+    get log() { assert.fail('read removed host fn log'); },
+    get archived() { assert.fail('read removed host fn archived'); },
+  },
+});
+assert.equal(app.api.echo('live'), 'live');
+JS

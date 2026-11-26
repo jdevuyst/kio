@@ -33,6 +33,14 @@ Apply the counterfactual to every field flagged in step 7 below: if a fresh-load
 
 ### Phase-boundary side channels
 
+Include user-visible output in the dump-and-reload check. Look at package-level
+metadata, cache fingerprints and host interface planning as well as AST fields.
+Compare the generated files for a direct build and a fresh, cache-disabled
+build from textual Kio' with the same signature history and target settings.
+For a change to public presentation, choose an example where lowering rewrites
+the relevant declaration. Trace an observed name, type or documentation
+difference to the first phase that loses or introduces it.
+
 The counterfactual rules out one obvious cheat (surface-provenance fields on the AST). It also rules out a subtler one: **a parallel data structure that carries the same info around the AST instead of through it.** A `HashMap<NodeId, Type<P>>` consumed by codegen is just as much hidden state as a `ty: Option<Type<P>>` on `Param` — the AST looks clean, but the information still flows from the typer to the back-end via a cross-boundary side channel.
 
 Use the vocabulary precisely:

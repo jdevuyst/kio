@@ -108,10 +108,6 @@
     return source;
   }
 
-  private static String typeFacadeName(String name) {
-    return "KioType_" + encodeHostIdentity(name);
-  }
-
   @SuppressWarnings("unchecked")
   private static Map<String, Object> asMap(Object value) {
     return (Map<String, Object>) value;
@@ -162,10 +158,10 @@
   }
 
   private static Object productFromSlots(List<Object> values) {
-    if (values.isEmpty()) return new Shapes.Unit();
+    if (values.isEmpty()) return new Shapes.@kio(Unit)();
     Object value = values.get(values.size() - 1);
     for (int i = values.size() - 2; i >= 0; i--) {
-      value = new Shapes.Product<>(values.get(i), value);
+      value = new Shapes.@kio(Product)<>(values.get(i), value);
     }
     return value;
   }
@@ -176,7 +172,7 @@
       if (i + 1 == count) {
         values.add(value);
       } else {
-        Shapes.Product<?, ?> pair = (Shapes.Product<?, ?>) value;
+        Shapes.@kio(Product)<?, ?> pair = (Shapes.@kio(Product)<?, ?>) value;
         values.add(pair.left());
         value = pair.right();
       }
@@ -186,14 +182,14 @@
 
   private static Object productSlot(Object value, int index, int count) {
     if (index < 0 || index >= count) throw new IllegalStateException("invalid prepared product slot");
-    for (int i = 0; i < index; i++) value = ((Shapes.Product<?, ?>) value).right();
-    return index + 1 == count ? value : ((Shapes.Product<?, ?>) value).left();
+    for (int i = 0; i < index; i++) value = ((Shapes.@kio(Product)<?, ?>) value).right();
+    return index + 1 == count ? value : ((Shapes.@kio(Product)<?, ?>) value).left();
   }
 
   private static Object sumInject(Object value, int index, int count) {
     if (index < 0 || index >= count) throw new IllegalStateException("invalid prepared sum arm");
-    Object sum = index + 1 == count ? value : new Shapes.Left<>(value);
-    for (int i = 0; i < index; i++) sum = new Shapes.Right<>(sum);
+    Object sum = index + 1 == count ? value : new Shapes.@kio(Left)<>(value);
+    for (int i = 0; i < index; i++) sum = new Shapes.@kio(Right)<>(sum);
     return sum;
   }
 
@@ -201,15 +197,15 @@
 
   private static SumPayload sumPayload(Object value, int count) {
     for (int i = 0; i + 1 < count; i++) {
-      if (value instanceof Shapes.Left<?, ?> left) return new SumPayload(i, left.value());
-      value = ((Shapes.Right<?, ?>) value).value();
+      if (value instanceof Shapes.@kio(Left)<?, ?> left) return new SumPayload(i, left.value());
+      value = ((Shapes.@kio(Right)<?, ?>) value).value();
     }
     return new SumPayload(count - 1, value);
   }
 
   @SuppressWarnings("unchecked")
   private static Object applyValue(Object value, Object domain) {
-    return ((Shapes.Fn1<Object, Object>) value).apply(domain);
+    return ((Shapes.@kio(Fn1)<Object, Object>) value).apply(domain);
   }
 
   private static List<SignatureStage> signatureRuntimeGroups(Map<String, Object> sig) {
@@ -406,10 +402,6 @@
             List<String> path = new ArrayList<>(prefix);
             path.add(asString(data.get("name")));
             namespaceSet(root, path, exportFn(key, data));
-          } else if (item.tag().equals("Newtype") && isExported(data.get("vis"))) {
-            List<String> path = new ArrayList<>(prefix);
-            path.add(typeFacadeName(asString(data.get("name"))));
-            namespaceSet(root, path, exportNewtype(data));
           }
         }
       }
@@ -437,44 +429,6 @@
       };
     }
 
-    private KioObject exportNewtype(Map<String, Object> data) {
-      KioObject result = new KioObject();
-      Map<String, Object> ctor = asMap(data.get("constructor"));
-      Map<String, Object> proj = asMap(data.get("projector"));
-      result.set(asString(ctor.get("name")), (KioFn) args ->
-          compiled.construct(data.get("nominal"), productFromSlots(Arrays.asList(args))));
-      result.set(asString(proj.get("name")), (KioFn) args -> {
-        if (args.length != 1) throw new IllegalStateException("newtype projector takes one receiver");
-        Object payload = compiled.project(data.get("nominal"), args[0]);
-        if (!asBool(data.get("has_existentials"))) return payload;
-        PlanRef plan = compiled.plan(proj.get("value_plan"));
-        while (asString(compiled.node(plan).get("kind")).equals("forall")) {
-          plan = compiled.child(plan, "result");
-        }
-        return existentialResult(compiled.child(plan, "result"), payload);
-      });
-      return result;
-    }
-
-    private Object existentialResult(PlanRef plan, Object payload) {
-      Map<String, Object> node = compiled.node(plan);
-      if (asString(node.get("kind")).equals("forall")) {
-        return compiled.stage(plan).create(() -> existentialResult(compiled.child(plan, "result"), payload));
-      }
-      if (!asString(node.get("kind")).equals("function")) {
-        throw new IllegalStateException("prepared existential projector result is callable");
-      }
-      PlanRef continuation = compiled.child(plan, "domain");
-      return (Shapes.Fn1<Object, Object>) value -> {
-        PlanRef current = continuation;
-        while (asString(compiled.node(current).get("kind")).equals("forall")) {
-          value = compiled.stage(current).advance(value);
-          current = compiled.child(current, "result");
-        }
-        return applyValue(value, payload);
-      };
-    }
-
     private Object fn(String module, String name) {
       String key = module + "\u0000" + name;
       Object cached = fnCache.get(key);
@@ -498,13 +452,13 @@
         return compiled.stage(plan).create(() ->
             nextLayer(module, def, stages, index, env, compiled.child(plan, "result")));
       }
-      return (Shapes.Fn1<Object, Object>) domain -> {
+      return (Shapes.@kio(Fn1)<Object, Object>) domain -> {
         Map<String, Object> local = new LinkedHashMap<>(env);
         for (int i = 0; i < stage.names().size(); i++) {
           if (i + 1 == stage.names().size()) {
             local.put(stage.names().get(i), domain);
           } else {
-            Shapes.Product<?, ?> pair = (Shapes.Product<?, ?>) domain;
+            Shapes.@kio(Product)<?, ?> pair = (Shapes.@kio(Product)<?, ?>) domain;
             local.put(stage.names().get(i), pair.left());
             domain = pair.right();
           }
@@ -530,7 +484,7 @@
         return compiled.stage(plan).create(() ->
             nextHostLayer(name, module, stages, index, values, compiled.child(plan, "result")));
       }
-      return (Shapes.Fn1<Object, Object>) domain -> {
+      return (Shapes.@kio(Fn1)<Object, Object>) domain -> {
         List<Object> all = new ArrayList<>(values);
         all.addAll(productSlots(domain, stage.names().size()));
         return nextHostLayer(name, module, stages, index, all, compiled.child(plan, "result"));
@@ -562,7 +516,7 @@
       Tag tagged = tag(expression);
       Map<String, Object> data = tagged.data() instanceof Map<?, ?> ? asMap(tagged.data()) : Map.of();
       switch (tagged.tag()) {
-        case "Unit": return new Shapes.Unit();
+        case "Unit": return new Shapes.@kio(Unit)();
         case "Let": {
           Object value = eval(module, data.get("value"), env);
           Map<String, Object> local = new LinkedHashMap<>(env);
@@ -646,7 +600,7 @@
               compiled.plan(data.get("continuation_plan")), count).value();
           int arity = asInt(data.get("continuation_abi_arity"));
           if (arity != 0 && arity != 1) throw new IllegalStateException("invalid prepared CPS arity");
-          return applyValue(continuation, arity == 0 ? new Shapes.Unit() : payload);
+          return applyValue(continuation, arity == 0 ? new Shapes.@kio(Unit)() : payload);
         }
         default: throw new IllegalStateException("java target cannot evaluate routed expression " + tagged.tag());
       }

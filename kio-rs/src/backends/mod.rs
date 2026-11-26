@@ -99,53 +99,31 @@
 //! *convention* — that there is one fixed file, written by the
 //! emitter, not user-modifiable — is the framework's.
 //!
-//! ## Backends
+//! ## Public host interfaces
 //!
-//! - [`js`] — JavaScript. The emitter consumes `Package<Routed>` and writes a
-//!   single `<ns>.js` ES module exporting a branded
-//!   `create<Handle>(host)` factory (the namespace/stem defaults to the
-//!   package name; the handle is its PascalCase).
-//! - [`ts`] — TypeScript. A pure typed skin over the JS backend:
-//!   byte-identical `<ns>.js` plus a generated `<ns>.d.ts`.
-//! - [`go`] — Go. An **erased body** over `any` / `[]any` (the JS
-//!   dynamic body's shape on a statically-typed host — higher-kinded
-//!   values ride the uniform `[]any` rep) plus a
-//!   typed FFI facade (generic row-anchored sums, generic struct products),
-//!   emitted as a multi-file Go package exposing `Package`, `Host` and
-//!   `New` under the package's namespace.
-//! - [`java`] — Java. An erased body over `Object` (a serialized-IR
-//!   interpreter) plus a generated typed facade, emitted as four source
-//!   files under the package-namespace directory.
-//! - [`python`] — Python. A type-erased dynamic body over ordinary Python
-//!   values plus a keyed-dictionary FFI skin, emitted as a single
-//!   `<ns>.py` module (the stem is the package namespace) exposing a
-//!   branded `create_<ns>(host)` factory.
-//! - [`rust`] — Rust. An erased body over `Rc<dyn Any>` plus a typed FFI
-//!   skin, emitted as a Cargo crate exposing a branded `create_<crate>` factory.
-//! - [`swift`] — Swift. An erased body over `Any` / `[Any]` plus a typed
-//!   FFI skin (native `enum` sums, `struct` products), emitted as a
-//!   multi-file Swift module exposing a branded `create<Handle>(host:)`
-//!   factory under the package's namespace — the module name, imposed via
-//!   `-module-name` and published in the `pkg.swift` marker line.
-//! - [`haskell`] — Haskell. The native-HKT backend using GHC's kind and
-//!   rank-N support, with strictness inserted to preserve Kio evaluation,
-//!   emitted as a namespaced Haskell module exposing a branded
-//!   `create<Handle>` factory under the package's namespace.
+//! [`boundary_facade`] prepares checked types and source presentation for a
+//! host interface. `public_names` allocates names using the host's native
+//! collision rules and signature history. The emitters render these decisions
+//! using their own modules, types and operations. The output layout and host
+//! API of each target are documented in its `specs/backends/` page.
 
 pub(crate) mod boolean;
 pub(crate) mod boundary_docs;
 pub mod boundary_facade;
+pub(crate) mod callback_stage;
 pub(crate) mod doc;
 pub mod go;
 pub mod haskell;
 pub mod java;
 pub mod js;
 pub mod kio_prime;
+pub(crate) mod name_candidates;
 pub mod namespace;
 pub mod product_rebuild;
 pub(crate) mod public_names;
 pub mod python;
 pub mod reconstruct;
+pub(crate) mod return_names;
 pub mod rust;
 pub(crate) mod serialized_runtime_ir;
 pub mod skin;

@@ -1,0 +1,49 @@
+sig row_probe v(3);
+
+v(1) {
+  breaking {
+    add {
+      mod api {
+        host type Box[T];
+        host type Text role(str)
+      }
+    }
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type Compact_row = Name & Secret;
+        pub type Contact[T] = Name & Email[T];
+        pub type { Email[T]: T { pub mk; pub get } };
+        pub type { Name: Text { pub mk; pub get } };
+        pub type { Pack <T>: T { pub mk; pub get } };
+        pub type { Protected: Text { mk; pub get } };
+        pub type { Secret: Text { pub mk; get } };
+        pub type With_pack = Name & Pack;
+        pub type With_protected = Name & Protected;
+        pub type With_secret = Name & Secret;
+        pub fn keep[T](value: Box[Contact[T]]) -> Box[Contact[T]];
+        pub fn make_protected(value: Text) -> Protected
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod api {
+        import api/fresh_row as newer;
+        import api/compact_row as older;
+        pub type Companion_pair = older.Companion & newer.Companion;
+        pub type Fresh_row = Name & Protected
+      };
+      mod api/compact_row {
+        pub type { Companion: . { pub mk; pub get } }
+      };
+      mod api/fresh_row {
+        pub type { Companion: . { pub mk; pub get } }
+      }
+    }
+  }
+}

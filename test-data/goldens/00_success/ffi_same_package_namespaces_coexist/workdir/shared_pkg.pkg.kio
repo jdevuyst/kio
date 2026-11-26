@@ -65,25 +65,25 @@ build {
 
   target (go, "go-a") {
     out "out/go-a/";
-    baseline v1_26;
+    baseline v1_27;
     namespace "shared_a"
   };
 
   target (go, "go-b") {
     out "out/go-b/";
-    baseline v1_26;
+    baseline v1_27;
     namespace "shared_b"
   };
 
   target (swift, "swift-a") {
     out "out/swift-a/";
-    baseline v6_0;
+    baseline v6_3;
     namespace "SharedA"
   };
 
   target (swift, "swift-b") {
     out "out/swift-b/";
-    baseline v6_0;
+    baseline v6_3;
     namespace "SharedB"
   };
 

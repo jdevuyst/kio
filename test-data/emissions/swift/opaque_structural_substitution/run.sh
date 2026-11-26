@@ -25,7 +25,7 @@ swiftc \
   -emit-library \
   -static \
   -o "$host_build/libOpaqueSubstitution.a" \
-  "$out"/*.swift
+  "$out"/pkg.swift "$out"/host.swift "$out"/shapes.swift "$out"/ffi.swift "$out"/kio_runtime.swift
 swiftc \
   -Onone \
   -module-cache-path "$host_build/.module-cache" \

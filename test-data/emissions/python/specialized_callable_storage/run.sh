@@ -22,5 +22,12 @@ done
     cat pyright.log >&2
     exit 1
   fi
-  PYTHONPATH=../workdir/out/python:../workdir/peer/out/python python3 consumer.py
+  if pyright --project pyrightconfig.json visibility_negative.py >negative.log 2>&1; then
+    printf 'private nominal operations unexpectedly type-checked\n' >&2
+    exit 1
+  fi
+  for member in 'get' 'mk' 'payload'; do
+    grep -Fq "Cannot access attribute \"$member\"" negative.log || { cat negative.log >&2; exit 1; }
+  done
+  PYTHONPATH=../workdir/out/python/src:../workdir/peer/out/python/src python3 consumer.py
 )

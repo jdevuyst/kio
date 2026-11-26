@@ -1,0 +1,3 @@
+mod records/former;
+
+pub fn ping() { () }

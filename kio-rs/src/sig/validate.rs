@@ -171,7 +171,15 @@ pub(crate) fn canonicalize_pending(
 /// Validate one complete, fully-qualified interface epoch through the same
 /// package resolver and signature checker used for ordinary source packages.
 pub(crate) fn validate_epoch(epoch: &CanonicalEpoch) -> Result<(), Error> {
+    validate_epoch_observed(epoch, &mut |_| {})
+}
+
+pub(super) fn validate_epoch_observed(
+    epoch: &CanonicalEpoch,
+    observer: &mut impl FnMut(Option<&Package<Contract>>),
+) -> Result<(), Error> {
     if epoch.is_empty() {
+        observer(None);
         return Ok(());
     }
     let package = build_package(epoch, None, &[])?;
@@ -184,7 +192,9 @@ pub(crate) fn validate_epoch(epoch: &CanonicalEpoch) -> Result<(), Error> {
     }
     crate::pass::typecheck_core::check_no_alias_only_cycles(&package)
         .map_err(|error| error.error)?;
-    crate::pass::typecheck_core::check_package_signatures(&package).map_err(|error| error.error)
+    crate::pass::typecheck_core::check_package_signatures(&package).map_err(|error| error.error)?;
+    observer(Some(&package));
+    Ok(())
 }
 
 /// Verify that every live canonical recursive component is represented by

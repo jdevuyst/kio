@@ -1,0 +1,11 @@
+package main
+
+import artifact "driver/artifact"
+
+type number int
+type count int
+
+func distinctNativeBoxes(pkg *artifact.Package[number, count, any]) {
+	box := pkg.Api.BoxNumber(19)
+	pkg.Api.UnboxCount(box)
+}

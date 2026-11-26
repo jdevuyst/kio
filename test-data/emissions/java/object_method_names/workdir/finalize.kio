@@ -1,0 +1,3 @@
+mod finalize;
+
+host fn ping();

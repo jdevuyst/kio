@@ -16,7 +16,7 @@ done
 grep -qF 'name = "rust_output_layout"' out/rust/Cargo.toml
 grep -qF 'edition = "2024"' out/rust/Cargo.toml
 grep -qF 'pub trait RustOutputLayoutHost' out/rust/src/host.rs
-grep -qF 'pub fn create_rustOutputLayout' out/rust/src/lib.rs
+grep -qF 'pub fn create_rust_output_layout' out/rust/src/lib.rs
 (
   cd out/rust
   cargo check --offline --quiet

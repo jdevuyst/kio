@@ -1,28 +1,26 @@
-{-# LANGUAGE EmptyDataDecls #-}
-{-# LANGUAGE FlexibleInstances #-}
-{-# LANGUAGE TypeFamilies #-}
-
-module Host where
-
-import qualified BottomAbi as P
+{-# LANGUAGE FlexibleInstances, MultiParamTypeClasses, PackageImports #-}
+module Main where
 import qualified Data.Void
+import qualified "kio-bottom-abi" BottomAbi as P
+import qualified "kio-bottom-abi" BottomAbi.Host.Modules.Api as Host
+import qualified "kio-bottom-abi" BottomAbi.Modules.Api as Api
 
-data HostTypes
-
-instance P.BottomAbiHostTypes HostTypes
-
-host :: P.BottomAbiHost HostTypes IO
-host =
-  P.BottomAbiHost
-    { P.host__api__stop = error "unreachable stop"
-    , P.host__api__discard = \value -> Data.Void.absurd value
-    , P.host__api__inspect = \((), impossible) ->
-        Data.Void.absurd impossible
-    , P.host__api__branch = pure (P.Host_api__branch_Result_Case0_Position0 ())
-    }
-
-package :: P.BottomAbi HostTypes IO
-package = P.createBottomAbi host
+data Context = Context
+instance Host.Host Context IO where
+  stop _ = error "unreachable stop"
+  discard _ value = Data.Void.absurd value
+  inspect _ ((), impossible) = Data.Void.absurd impossible
+  branch _ = pure (Left ())
 
 main :: IO ()
-main = pure ()
+main = do
+  let package = P.create Context
+      discard :: Data.Void.Void -> IO ()
+      discard = Api.discardPublic package
+      inspect :: ((), Data.Void.Void) -> IO ()
+      inspect = Api.inspectPublic package
+  discard `seq` inspect `seq` pure ()
+  value <- Api.branchPublic package
+  case value of
+    Left () -> Api.main package
+    Right impossible -> Data.Void.absurd impossible

@@ -235,6 +235,8 @@ With no argument every target is emitted; giving target names builds only those 
 
 The package's **contract surface** is everything its `bridge` block exposes: the host capabilities it requires and the `pub` items it offers back. When that surface changes, consumers that loaded the package care. `kio sig` records each version of the surface in a changelog file (`greeter.sig.kio`) and gates changes on backward compatibility. The full contract is in [`specs/versioning.md`](../../specs/versioning.md); here we walk the everyday path.
 
+Backends also use the sealed history in `greeter.sig.kio` when two entries would have the same name in the host language. The earlier entry keeps its name.
+
 Run it bare first. With no changelog yet, `kio sig` is non-mutating and points you at the first step:
 
 ```sh

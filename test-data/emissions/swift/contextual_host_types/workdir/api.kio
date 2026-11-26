@@ -1,0 +1,43 @@
+mod api;
+
+host type Type role(str);
+
+host type Self role(i32);
+
+host type Any role(bool);
+
+host type Type_;
+
+host type Protocol role(str);
+
+host type Protocol_;
+
+host type Swift;
+
+host type Equatable;
+
+host type Expressible_by_integer_literal;
+
+host type Contextual_host;
+
+host type Contextual_host_;
+
+host type Root;
+
+host type Root_;
+
+host fn echo_type(value: Type) -> Type;
+
+host fn echo_self(value: Self) -> Self;
+
+host fn echo_any(value: Any) -> Any;
+
+host fn echo_protocol(value: Protocol) -> Protocol;
+
+pub fn text(value: Type) -> Type { echo_type(value) }
+
+pub fn number(value: Self) -> Self { echo_self(value) }
+
+pub fn flag(value: Any) -> Any { echo_any(value) }
+
+pub fn protocol_text(value: Protocol) -> Protocol { echo_protocol(value) }

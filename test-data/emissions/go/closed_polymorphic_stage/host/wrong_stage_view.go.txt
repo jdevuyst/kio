@@ -1,0 +1,7 @@
+package main
+
+import p "kio/pkg-stage"
+
+func wrongStageView(pkg *p.Package[int, string], capture func(p.Value) p.Value) {
+	pkg.Api.Poly.View().Unprepare(p.PrepareAtom(capture))
+}

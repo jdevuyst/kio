@@ -27,7 +27,7 @@ build {
 
   target go {
     out "out/go/";
-    baseline v1_26;
+    baseline v1_27;
     baseline latest
   };
 
@@ -39,7 +39,7 @@ build {
 
   target swift {
     out "out/swift/";
-    baseline v6_0;
+    baseline v6_3;
     baseline latest
   };
 

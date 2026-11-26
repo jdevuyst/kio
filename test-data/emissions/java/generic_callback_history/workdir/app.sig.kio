@@ -1,0 +1,38 @@
+sig app v(4);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod api {
+        pub fn ready()
+      };
+      mod callbacks {
+        pub type { Token: . { pub mk; pub get } }
+      }
+    }
+  }
+}
+
+v(2) {
+  breaking {
+    add {
+      mod api {
+        host fn previous(mapper: [A] A -> A)
+      }
+    }
+  }
+}
+
+v(3) {
+  nonbreaking {
+    add {
+      mod api {
+        import callbacks { type Token };
+        pub fn apply_it(mapper: [A] A -> A, value: Token) -> Token
+      }
+    };
+    remove {
+      api.previous
+    }
+  }
+}

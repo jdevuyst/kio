@@ -306,7 +306,7 @@ mod tests {
     }
 
     #[test]
-    fn python_keyword_members_document_the_existing_dynamic_accessor() {
+    fn python_keyword_members_document_their_callable_spelling() {
         let package = package_from_sources(&[
             (
                 "a.kio",
@@ -316,12 +316,13 @@ mod tests {
         ]);
         let py = super::super::python::stub::lower_package_to_stub(&package, "fixture").unwrap();
         assert!(
-            py.contains(
-                "def __getattr__(self, name: str) -> object:\n        \"is:\\nKeyword host prose.\""
-            ),
+            py.contains("def is_(self) -> None:\n        \"Keyword host prose.\""),
             "{py}"
         );
-        assert!(py.contains("def __getattr__(self, name: str) -> object:\n        \"return:\\nKeyword export prose.\""), "{py}");
+        assert!(
+            py.contains("def return_(self) -> None:\n        \"Keyword export prose.\""),
+            "{py}"
+        );
         assert!(!py.contains("def is("), "{py}");
         assert!(!py.contains("def return("), "{py}");
     }

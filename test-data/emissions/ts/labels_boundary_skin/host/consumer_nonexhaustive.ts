@@ -1,7 +1,7 @@
 import { createBuildTsLabelsBoundarySkin } from "../workdir/out/ts/build_ts_labels_boundary_skin.js";
 
 const pkg = createBuildTsLabelsBoundarySkin();
-type GeneratedChoice = ReturnType<typeof pkg.api.KioModule_main.echoChoice>;
+type GeneratedChoice = ReturnType<typeof pkg.api.main.echoChoice>;
 
 function readChoiceNonexhaustively(value: GeneratedChoice): string {
   if ("_0" in value) {

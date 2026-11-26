@@ -1,0 +1,25 @@
+mod alpha;
+
+import __intrinsics__;
+
+host type Flag role(bool);
+
+host type Number role(i32);
+
+host fn ping() -> Number;
+
+host fn number_from_kio(value: Number) -> Number;
+
+pub fn direct() -> Number { ping() }
+
+pub fn callback() -> . -> Number {
+  .(unused: .) { ping() }
+}
+
+pub fn literal() -> Number { 7 }
+
+pub fn collision(value: Number) -> Number { number_from_kio(value) }
+
+pub fn both(value: Flag) -> Flag {
+  __and__[Flag](value, .() { value })
+}

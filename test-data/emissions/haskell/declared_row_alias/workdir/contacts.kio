@@ -1,0 +1,19 @@
+mod contacts;
+
+host type Box[A];
+
+host type Text;
+
+pub type { Name: Text; Email: Text; Group: Text }
+
+pub type Contact = Name & Email;
+
+pub type Local = Group & Box[Contact];
+
+pub type Wrapped[A] = Group & A;
+
+pub fn nested(value: Wrapped[Contact]) -> Wrapped[Contact] { value }
+
+pub type Phantom[A] = Name & Email;
+
+pub type Contact_list = Group & Box[Phantom[. -> Text]];

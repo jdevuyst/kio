@@ -1,0 +1,7 @@
+mod api;
+
+pub type None = [A] A -> A;
+
+pub type { True: . }
+
+pub fn same(value: None) -> None { value }

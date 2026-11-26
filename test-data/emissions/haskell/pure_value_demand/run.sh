@@ -76,4 +76,4 @@ awk '
     fields(facade, index(facade, call), "result facade")
     if (failed) exit 1
   }
-' out/haskell/PureDemand.hs
+' out/haskell/PureDemand/Internal/Core.hs

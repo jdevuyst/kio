@@ -1,7 +1,5 @@
 module TreeConstructor where
 
-import PublicAbi
-  ( KioType_tree__Tree
-  )
+import PublicAbi.Modules.Tree (Tree)
 
-unavailableConstructor = KioType_tree__Tree
+unavailableConstructor = Tree

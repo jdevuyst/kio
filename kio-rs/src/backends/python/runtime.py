@@ -22,10 +22,6 @@ class KioFn:
     def __class_getitem__(cls, _arguments):
         return cls
 
-    @staticmethod
-    def lift(body):
-        return _KioFunction(body)
-
     def __call__(self, domain):
         raise NotImplementedError("a host callable implements __call__")
 
@@ -38,10 +34,6 @@ class _KioTypeIndex:
 class KioApply1(_KioTypeIndex):
     def __new__(cls, *_arguments):
         raise TypeError("application values use their exact declaration operations")
-
-
-def kio_lift(body):
-    return KioFn.lift(body)
 
 
 def kio_lift_stage(source):
@@ -64,45 +56,6 @@ def _tag(value):
 
 def _seg_name(segment):
     return segment["name"] if isinstance(segment, dict) else segment
-
-
-def _host_name_core(source):
-    leading = len(source) - len(source.lstrip("_"))
-    trailing = len(source) - len(source.rstrip("_"))
-    words = source.strip("_").split("_")
-    core = words[0] + "".join(word[:1].upper() + word[1:] for word in words[1:])
-    return "_" * leading + core + "_" * trailing
-
-
-def _encode_host_identity(source):
-    source = "/".join(_host_name_core(part) for part in source.split("/"))
-    return source.replace("_", "_u").replace("/", "_s")
-
-
-def _host_module_key(path):
-    if "_" not in path:
-        return path.replace("/", "_")
-    return "KioModule_" + _encode_host_identity(path)
-
-
-def _module_facade_path(path):
-    segments = path.split("/")
-    return [_host_name_core(segments[0])] + [
-        "KioModule_" + _encode_host_identity(segment)
-        for segment in segments[1:]
-    ]
-
-
-def _type_facade_name(name):
-    return "KioType_" + _encode_host_identity(name)
-
-def _role_adapter_identity(name):
-    components = [_host_name_core(component) for component in name["module"] + [name["name"]]]
-    if (not name["module"]
-            or any(not component or not component.isascii()
-                   or not component.isalnum() for component in components)):
-        return name["frame"]
-    return "_".join(components)
 
 
 def _get_member(value, key, default=None):
@@ -351,8 +304,11 @@ class _CompiledPackage:
         self.host_type_carriers = {}
         for binding in self.boundary["host_bindings"]:
             if binding["type_params"]:
-                public_name = "KioHostType_" + binding["name"]["frame"]
-                self.host_type_carriers[public_name] = _make_host_type_carrier(public_name)
+                name = binding["name"]
+                key = "KioHostType_" + name["frame"]
+                self.host_type_carriers[key] = _make_host_type_carrier(
+                    ".".join(name["module"] + [name["name"]])
+                )
 
     def install_declarations(self, namespace):
         namespace.update(self.host_type_carriers)
@@ -398,29 +354,25 @@ class _PackageRuntime:
             if owner["kind"] == "host_function":
                 module_path = "/".join(site["module"])
                 if self._host_fn(owner["name"], module_path, required=False) is None:
-                    missing.append(f"{_host_module_key(module_path)}.{owner['name']}")
-        for binding in self.compiled.boundary["host_bindings"]:
-            if binding["role"] is None:
-                continue
-            identity = _role_adapter_identity(binding["name"])
-            for prefix in ("KioHostIn_", "KioHostOut_"):
-                name = prefix + identity
+                    missing.append(".".join(_KIO_HOST_PATHS[f"{module_path}.{owner['name']}"]))
+        for adapters in _KIO_ROLE_ADAPTERS.values():
+            for name in adapters.values():
                 if _get_member(self.host, name) is None:
                     missing.append(name)
         if missing:
             raise RuntimeError("missing host item: " + ", ".join(missing))
 
     def _host_fn(self, name, module_path, required=True):
-        name = _host_name_core(name)
-        ns = _host_module_key(module_path)
-        nested = _get_member(self.host, ns)
-        fn = _get_member(nested, name) if nested is not None else None
+        path = _KIO_HOST_PATHS[f"{module_path}.{name}"]
+        fn = self.host
+        for component in path:
+            fn = _get_member(fn, component) if fn is not None else None
         if fn is None and required:
-            raise RuntimeError(f"missing host item: {ns}.{name}")
+            raise RuntimeError(f"missing host item: {'.'.join(path)}")
         return fn
 
-    def _role_adapter(self, identity, direction, value):
-        name = ("KioHostIn_" if direction == "in" else "KioHostOut_") + identity
+    def _role_adapter(self, binding, direction, value):
+        name = _KIO_ROLE_ADAPTERS[binding["frame"]][direction]
         adapter = _get_member(self.host, name)
         if adapter is None:
             raise RuntimeError(f"missing host item: {name}")
@@ -429,23 +381,55 @@ class _PackageRuntime:
     def exports(self):
         root = types.SimpleNamespace()
         for entry in self.compiled.boundary["public_newtypes"]:
-            path = _module_facade_path("/".join(entry["name"]["module"]))
-            path.append(_type_facade_name(entry["name"]["name"]))
+            path = _KIO_RETURN_PATHS["/".join(entry["name"]["module"]) + "." + entry["name"]["name"]]
             _namespace_set(root, path, types.SimpleNamespace())
         for site in self.compiled.boundary["sites"]:
             owner = site["owner"]
             if owner["kind"] == "host_function":
                 continue
-            path = _module_facade_path("/".join(site["module"]))
+            key = "/".join(site["module"]) + "."
             if owner["kind"] == "exported_function":
-                path.append(_host_name_core(owner["name"]))
+                key += owner["name"]
             else:
-                path.extend([_type_facade_name(owner["newtype"]), _host_name_core(owner["member"])])
+                key += owner["newtype"] + "." + owner["member"]
+            path = _KIO_RETURN_PATHS[key]
             function = self._direct_callable(site)
             if "doc" in site:
                 function.__doc__ = site["doc"]
             _namespace_set(root, path, function)
+        for view in _KIO_ROW_VIEWS:
+            _namespace_set(root, view["path"], self._row_view(view))
         return root
+
+    def _row_view(self, view):
+        keys = view["keys"]
+
+        def callables(sites):
+            return [
+                self._direct_callable(self.compiled.sites[(tuple(site[0]), site[1], site[2])])
+                if site is not None else None
+                for site in sites
+            ]
+
+        constructors = callables(view["construct"])
+        projectors = callables(view["project"])
+
+        def from_fields(fields):
+            values = []
+            for key, constructor in zip(keys, constructors):
+                value = fields[key]
+                if constructor is not None:
+                    value = constructor(value) if constructor.arity else constructor()
+                values.append(value)
+            return _product_from_slots(values)
+
+        def fields(value):
+            return {
+                key: projector(slot) if projector is not None else slot
+                for key, projector, slot in zip(keys, projectors, _product_slots(value, len(keys)))
+            }
+
+        return types.SimpleNamespace(from_fields=from_fields, fields=fields)
 
     def _direct_callable(self, site):
         expected = sum(
@@ -646,7 +630,7 @@ class _PackageRuntime:
             return self.eval(module_key, arm["body"], local)
         if tag == "EnrichedConditional":
             condition = self.eval(module_key, data["cond"], env)
-            native = self._role_adapter(_role_adapter_identity(data["host_type"]), "in", condition)
+            native = self._role_adapter(data["host_type"], "to_kio", condition)
             branch = data["then_branch"] if native else data["else_branch"]
             return self.eval(module_key, branch, env)
         if tag == "LowBoundRef":
@@ -720,7 +704,7 @@ class _PackageRuntime:
         raise RuntimeError(f"python target cannot evaluate routed expression {tag}")
 
     def _literal(self, data, value):
-        return self._role_adapter(_role_adapter_identity(data["host_type"]), "out", value)
+        return self._role_adapter(data["host_type"], "from_kio", value)
 
     def _nominal_wrap(self, name, payload):
         return self.compiled.nominal_newtypes[name["frame"]][1](payload)

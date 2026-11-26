@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Callable, NoReturn
 
-from qualifier_hygiene import create_qualifierHygiene
+from qualifier_hygiene import create_qualifier_hygiene
 
 if TYPE_CHECKING:
     from qualifier_hygiene import QualifierHygieneHost
@@ -19,7 +19,7 @@ class Capabilities:
     def typing(self) -> None:
         self.events.append("typing")
 
-    def zStop(self) -> NoReturn:
+    def z_stop(self) -> NoReturn:
         self.events.append("stop")
         raise StopError("host stop")
 
@@ -35,11 +35,11 @@ def requires_bottom(callback: Callable[[], NoReturn]) -> None:
 
 events: list[str] = []
 host: QualifierHygieneHost = Host(events)
-package = create_qualifierHygiene(host)
+package = create_qualifier_hygiene(host)
 package.api.typing()
-requires_bottom(package.api.zStop)
+requires_bottom(package.api.z_stop)
 try:
-    package.api.zStop()
+    package.api.z_stop()
 except StopError as error:
     assert str(error) == "host stop"
 else:

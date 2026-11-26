@@ -1,0 +1,12 @@
+mod api;
+
+host type Number role(i32);
+
+pub type { Box[A]: A { pub mk; pub get }; Higher[*F]: Number { pub mk; pub get } }
+
+host fn round(value: Higher[Box]) -> Higher[Box];
+
+pub fn exercise() -> Number {
+  let value = Higher.mk[Box](97[Number]);
+  Higher.get[Box](round(value))
+}

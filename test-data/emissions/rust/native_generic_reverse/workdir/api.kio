@@ -1,0 +1,9 @@
+mod api;
+
+host fn save[A](value: A);
+
+host fn load[A]() -> A;
+
+pub fn save_product[A][B](first: A, second: B) { save[A & B]((first, second)) }
+
+pub fn load_any[A]() -> A { load[A]() }

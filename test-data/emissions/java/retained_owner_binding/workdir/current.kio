@@ -1,0 +1,5 @@
+mod current;
+
+host fn ping();
+
+pub fn run() { ping() }

@@ -1,5 +1,5 @@
 #!/bin/sh
-# SUBJECT: Exact Go Value views preserve role ownership, opaque nominal access, nil atoms and static host-constructor indices.
+# SUBJECT: Native Go box arguments determine ordinary assignability. Typed views preserve role ownership and opaque access.
 # CONTRACT: specs/backends/go.md, Abstract values and typed views.
 set -eu
 
@@ -17,7 +17,7 @@ cd "$scratch/host"
 export GOENV=off GOEXPERIMENT='' GOTOOLCHAIN=local GOWORK=off GOPROXY=off GOSUMDB=off
 export GOCACHE="$scratch/host/.gocache" GOTMPDIR="$scratch/host/.gotmp"
 go run .
-for negative in wrong_index private_payload; do
+for negative in wrong_index distinct_native_boxes private_payload wrong_view_prepare wrong_view_recover; do
   cp "$negative.go.txt" negative.go
   if go build -o negative . >negative.log 2>&1; then
     echo "$negative unexpectedly compiled" >&2
@@ -25,7 +25,10 @@ for negative in wrong_index private_payload; do
   fi
   case "$negative" in
     wrong_index) grep -q 'cannot use.*box' negative.log ;;
+    distinct_native_boxes) grep -q 'cannot use box.*in argument to pkg.Api.UnboxCount' negative.log ;;
     private_payload) grep -q 'unexported field body' negative.log ;;
+    wrong_view_prepare) grep -q 'cannot use.*in argument to .*Prepare' negative.log ;;
+    wrong_view_recover) grep -q 'cannot use prepared.*in argument to .*Unprepare' negative.log ;;
   esac
   rm negative.go
 done

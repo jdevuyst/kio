@@ -39,6 +39,8 @@ mod validate;
 mod verdict;
 
 pub use digest::contract_digest;
+#[cfg(all(feature = "cli", feature = "surface"))]
+pub(crate) use draft::compute_draft_with_prefix;
 pub use draft::{DraftPlan, compute_draft, replay_through};
 #[cfg(all(feature = "cli", feature = "surface"))]
 pub(crate) use emit::emit_signature_comparison;
@@ -46,10 +48,13 @@ pub use emit::emit_signature_file;
 pub use record::{RecordedItem, RecordedSurface};
 #[cfg(all(test, feature = "cli", feature = "surface"))]
 pub(crate) use replay::FrozenTypeDeclaration;
+#[cfg(feature = "cli")]
+pub(crate) use replay::ValidatedSignaturePrefix;
 #[cfg(test)]
 pub(crate) use replay::replay_unvalidated_for_downstream_defense;
 pub(crate) use replay::{FrozenTypeClosure, FrozenTypeItem};
 pub use replay::{RemovedItem, ReplayError, ReplayedInterface, replay};
+pub(crate) use replay::{SignatureEpoch, validate_signature_prefix_observed};
 pub use verdict::{Change, ChangePlacement, CompatReport, Verdict, compare};
 
 use crate::ast::{

@@ -6,9 +6,8 @@ Status policy: [`README.md` § Host API stability](README.md#host-api-stability)
 
 > **Known host-source compatibility caveat.** Removing a nullary bridged
 > `host type` removes its package-root generic argument, so an existing host
-> must drop that type selection from every package-root-generic spelling,
-> including `Host[...]`, `Package[...]`, `New[...]`, and
-> any `Env_` / `Exp_` alias it names. Go has no optional or default type
+> must drop that selection from `Host[...]`, `Package[...]`, `New[...]`,
+> and any boundary alias that used it. Go has no optional or default type
 > argument. See
 > [§ Host-type removal cannot preserve generic arity](#host-type-removal-cannot-preserve-generic-arity).
 > When retained signatures require incompatible epochs of one exact nominal
@@ -25,27 +24,27 @@ files](../package.md#build-target-files)) emits a self-contained Go
 package. This page describes the surface a Go host calls against.
 
 Go is an **`erased-static`** backend: a statically typed host facade over
-an erased body. Generic public positions use `Prepared[I]`, where `I`
-records the exact Kio type; concrete positions retain their native types.
+an erased body. Generic exported methods accept ordinary native Go values;
+concrete positions retain their native types.
 Type application neither supplies a runtime type descriptor nor traverses
 an opaque host container
 (see [`README.md` § Higher-kinded types](README.md#higher-kinded-types)).
 
 ## Language version
 
-The generation baseline is `v1_26`; see
+The generation baseline is `v1_27`; see
 [baseline selection](../package.md#per-target-keys).
 
-Emitted code and consuming host modules target **Go 1.26+**. The selected
+Emitted code and consuming host modules target **Go 1.27+**. The selected
 stable line provides:
 
 - The predeclared **`any`** alias for `interface{}` (Go 1.18). The
   emitted body uses `any` for its private universal representation.
 - **Generic type aliases**, finalized and enabled by default since Go 1.24.
-  The Go 1.26 floor includes this host-facing type facility without an
+  The Go 1.27 floor includes this host-facing type facility without an
   experiment flag.
 
-A module that builds the emitted package declares `go 1.26`. No
+A module that builds the emitted package declares `go 1.27`. No
 `toolchain` directive or `GOEXPERIMENT` setting is required. The erased
 body itself remains non-generic: its universal representation is `any`,
 independently of the typed host-facing declarations.
@@ -85,9 +84,12 @@ an import alias. Names such as `unit`, `product`, `sum`, `kio_sum`, and
 `my_pkg` are valid namespaces; package clauses do not compete with exported
 type names in the package block.
 
+- `go.mod` — a local module named `kio/pkg-<ns>` with `go 1.27`. The
+  path is a local module identity, not a repository location. The host uses
+  its own `require` and local `replace` or workspace configuration.
 - `pkg.go` — the package's invocable surface: the generic `Package[...]`
   handle, the `New[...](host)` factory, the export-namespace tree, ordinary
-  exported methods, and generic `CallExp_<member>` functions. **The entry point.**
+  exported methods, including generic methods. **The entry point.**
 - `host.go` — the generic `Host[...]` interface (one method per
   `host fn`, plus declaration-keyed role conversion methods). The host selects
   every exact host-type binding and implements the resulting interface.
@@ -97,25 +99,19 @@ type names in the package block.
   types are generic arguments rather than separate payload-specific
   declarations. **Part of the surface** (host code constructs products and
   matches sums through the stable aliases in `ffi.go`).
-- `ffi.go` — one stable type alias for every compound, concrete-primitive,
-  erased, Unit, and function-valued parameter or return at every live host-fn /
-  export-fn / public-newtype-member site and every retained host-fn site.
-  A direct exact nullary host binding uses the package-root type parameter
-  itself. Function aliases
-  recurse through `_cbarg<i>` / `_cbret`, products through `_field<i>`, and
-  sum payloads through `_<i>_value`; each encountered sum alias also has one
-  typed `<alias>_<i>` case alias and `New<alias>_<i>(value)` constructor per
-  arm. **Part of the surface.**
+- `ffi.go` — source-named and contextual aliases for compound boundary
+  types, typed sum cases and their constructors, and helpers for specializing
+  generic functions. Ordinary native types appear directly in signatures.
+  See [Stable boundary aliases](#stable-boundary-aliases) for the naming rules.
 - `kio_runtime.go` — the runtime-support file containing the canonical
   `Unit`, with canonical content below its `package` clause. **Internal**;
   rewritten on every build, not user-modifiable. Named without a leading
   `_` because the Go toolchain ignores `_`-prefixed source files.
 
-The host authored the package's manifest, so it knows the namespace
-without reading build output; the rules above make every public
-name reconstructible from the `package` clause alone. Fixed filenames and
-support types remain scoped by Go's package/import qualification, so two Kio
-packages with distinct namespaces coexist in one Go build.
+The manifest determines the generated module’s import path and package name.
+Public member names follow the declarations and their sealed naming history.
+Go import qualification keeps fixed names such as `Package` and `New` distinct
+when a host uses two generated packages.
 
 ## Loading protocol
 
@@ -144,22 +140,15 @@ package handle's **export-namespace tree**. A multi-value-group export
 takes every group's parameters flat in one call — the wrapper applies
 the internal curried layers group by group
 ([`README.md` § Function-type FFI canonicalization](README.md#function-type-ffi-canonicalization)).
-Items are reached: for a package `greeter`, a
-`pub fn` in module `a/b` is reached on the `*Package` handle at
-`pkg.A.KioModule_b.<Fn>()`. A root module segment keeps the natural exported
-component spelling: unmarked names use title word casing, while a leading
-or trailing underscore run uses `KioItem_<encoded-component>`. The encoded
-component word-cases first, then escapes remaining `_` as `_u`; thus root
-module `foo_bar` is `FooBar`, while `_foo_bar` is
-`KioItem__ufooBar`. Every module segment below that root instead uses the
-disjoint exact class `KioModule_<encoded-component>`; for example, nested
-segment `foo_bar` is `KioModule_fooBar`. Function method names use the same
-natural/exact component rule as root modules. A `pub fn` in a single-segment
-module `m` uses the
-`pkg.M` namespace field (`pkg.M.<Fn>()` for a non-generic export): entries
-keep their module
-namespace down to a single segment ([`specs/package.md` § The bridge
-block](../package.md#the-bridge-block)).
+For a package `greeter`, a `pub fn` in module `a/b` is reached at
+`pkg.A.B.<Fn>()`. Module and function names use exported Go word casing.
+Leading underscores are omitted from a preferred exported spelling and
+trailing underscores are retained. Module fields, public-newtype handles and
+function methods share their receiver's selector scope. When preferred names
+collide, the shared public-name allocator gives each declaration a stable
+spelling, preserving sealed historical assignments and the documented
+same-generation priority. Thus the exact spelling is determined from the
+package interface and its retained signature history.
 
 An exported callable's signature is the host's typed contract: each exposed
 written parameter is its boundary shape (§ FFI surface), and the return is its
@@ -169,14 +158,15 @@ wrapper converts each typed argument into the internal representation, runs the
 package function, and converts the result back to the typed shape — the host
 never sees the internal `[]any` rep.
 
-Go methods cannot introduce their own type parameters. An export with
-declaration-local type binders therefore uses the free generic function
-`CallExp_<member>[I, ...](namespace, args...)`, passing its module namespace
-or newtype handle as the first value argument. The selected exact Kio indices
-come first in the generic argument list; the package's native host selections
-follow and can ordinarily be inferred from the namespace. Ordinary exports
-remain methods. Public generic constructors and projectors use the same
-`CallExp_` convention with their per-type handle.
+Go 1.27 concrete methods can declare type parameters. Generic exports and
+public newtype members therefore use methods on their source-owned receiver,
+for example `pkg.Api.Identity(value)` or `pkg.Api.Box.Mk(value)`. Go normally
+infers type arguments from the receiver and value arguments; callers may write
+method type arguments when inference needs them. Concrete exported methods
+use the [checked declaration's type parameter names](README.md#source-derived-public-names), such as
+`Identity[Item any](value Item) Item`. A lexical collision uses an available
+underscore suffix. Generic methods are not interface methods: a genuinely polymorphic host capability uses its declared
+host representation rather than a generic interface method.
 
 Written parameter grouping is retained: `fn first(x: A, y: B)` has two Go
 parameters, while `fn second(pair: A & B)` has one product parameter.
@@ -185,17 +175,13 @@ applies to host methods and public newtype members. Only declaration-head
 groups join the callable's parameter list; a returned function remains a
 returned function, with its own parameter list.
 
-Every public nominal type contributes a **per-type handle** under
-its module namespace, even when it exports no members: a newtype `T` in
-module `a/b` is reached at
-`pkg.A.KioModule_b.KioType_T`. Every handle uses the disjoint exact class
-`KioType_<encoded-component>` (`Foo_bar` becomes `KioType_FooBar`). The
-handle exposes exactly the constructor and projector whose declarations are
-`pub`; each member name uses the same natural/exact exported-component
-rendering as an ordinary `pub fn`. Module selectors, type-handle selectors,
-and function/member method names therefore occupy disjoint Go name classes;
-same-stem declarations in Kio's separate namespaces all remain available. The
-four surfaces are:
+Every public nominal type contributes a **per-type handle** under its
+module namespace, even when it exports no members: a newtype `T` in module
+`a/b` is normally reached at `pkg.A.B.T`. Its handle exposes exactly the
+constructor and projector whose declarations are `pub`. Module fields,
+type-handle fields and callable methods share the receiver selector namespace;
+when their preferred spellings coincide, the public-name allocator assigns
+distinct stable names. The four surfaces are:
 
 | Public members | Go boundary value |
 | --- | --- |
@@ -206,10 +192,12 @@ four surfaces are:
 
 An opaque or one-member carrier is one exported Go `struct` with hidden
 storage, parameterized by its exact Kio type arguments when the declaration
-has binders. Its name is branded from the complete qualified
-Kio declaration identity (`KioNewtype_…`; § Item naming), so a same-leaf
-newtype in another module is a different Go type without relying on package
-occupancy. Its selected member has the exact declared Kio member scheme after
+has binders. A zero-initialized carrier has no Kio nominal body, even for a
+Unit payload. A constructed nominal can contain a nil host payload when its
+host type permits nil. A public declaration named `Ticket` prefers `Ticket` in the
+Go package (§ Item naming). The carrier's identity belongs to the qualified
+Kio declaration, so a same-leaf newtype in another module remains a distinct
+Go type. Its selected member has the exact declared Kio member scheme after
 the Go boundary mapping, including exact host-type applications, and an
 existential projector takes a continuation rather than returning the hidden
 type. With both members public and no existential
@@ -231,8 +219,8 @@ another.
 
 There is no separate intrinsic API for structural values. A product crosses
 as a concrete application of a generic Go `struct` shell; a sum crosses as a
-concrete `KioSum[Row]`. The stable boundary aliases name those applications
-and supply the sum's typed cases and constructors. See § FFI surface.
+concrete `KioSum[Row]`. Boundary aliases give source or context names to
+compound shapes and supply the sum's typed cases and constructors. See § FFI surface.
 
 ### Doc comments
 
@@ -250,16 +238,17 @@ host-contract **interface** `Host` in `host.go`. The host supplies an
 implementation; Go interface satisfaction is structural, so any value
 with the right method set satisfies it.
 
-A method whose declaring module contains no `_` uses the module's slash-path
-with `/` → `_`, then `__`, then the fn leaf, with the **first character
-capitalized** so the method is **Go-exported**; the leaf uses word casing.
-Thus `host fn print` in module
-`app/io` is `App_io__print`. When the module path contains `_`, the method is
-`KioItem_<encoded-module>__<leaf>`, with word casing before escaping remaining
-`_` as `_u` and `/` as `_s`; `data_api.do_work` becomes
-`KioItem_dataApi__doWork`. The internal capitals
-in `KioItem_` keep this fallback disjoint from the readable form. Both forms
-are injective across declaring-module/leaf pairs.
+A host method uses the exported Go word-cased function name. For example,
+`host fn print` becomes `Print`. All host functions compete in the single
+`Host` selector namespace, regardless of signature. The
+[shared allocation rule](README.md#public-name-allocation) preserves earlier
+sealed allocations. Ties between host functions use their exact qualified
+source identities in lexical order. A conflicting function prefixes the
+preferred name with its exported word-cased module path, concatenating the
+components. If that spelling also conflicts, it appends as many underscores
+as needed. For example, if `Print` is already allocated, a later `audit.print`
+can become `AuditPrint`. The interface declaration, direct host calls and
+first-class host function values use the same allocation.
 
 Every live host-type declaration contributes an exact declaration-keyed
 binding. Live nullary bindings are type parameters on `Host[...]`,
@@ -278,11 +267,16 @@ its `shapes.go` type, and Unit that occupies an already-planned slot uses
 takes its boundary shape except that a `()`-returning method has no return
 clause.
 
+Signatures can use an emitted source or callable-context alias for the exact
+native type. Method parameters use the shared [source naming
+rule](README.md#source-derived-public-names). Parameter labels do not affect
+Go interface satisfaction.
+
 Following the shared [declaration-keyed conversion-adapter
 rule](README.md#declaration-keyed-conversion-adapters), for each live nullary
 `host type T role(r)`, the interface additionally declares
-the declaration-keyed methods `KioHostIn_<identity>(T) <role-type>` and
-`KioHostOut_<identity>(<role-type>) T`. These are the only conversion between the
+declaration-keyed methods such as `TextToKio(value Text) string` and
+`TextFromKio(value string) Text`. These are the only conversion between the
 host-selected public type and the erased body's private role representation.
 Selecting the role's ordinary Go type makes them identity methods; selecting a
 distinct named Go type keeps that public identity everywhere without changing
@@ -311,8 +305,10 @@ The removed method itself is never re-emitted.
 
 The old method's source may name generated boundary types, so for a
 representable frozen closure `ffi.go` keeps its stable
-`Env_<member>_arg<i>` / `Env_<member>_ret` alias tree from the version-exact
-signature. `shapes.go` likewise keeps only the generic
+boundary alias tree from the version-exact
+signature. An old sum constructor can use a contextual payload name from that
+frozen interface. A current alias with the same spelling does not establish
+that both occurrences refer to the same declaration. `shapes.go` likewise keeps only the generic
 shells and concrete nominal carriers reachable from that signature. These are
 plan-only type dependencies: they contribute no host-interface method,
 package export, handle capability, or executable body. Every exported
@@ -334,7 +330,7 @@ Go has no optional or default type argument. Keeping a removed nullary host
 type as a package-root parameter would force every new host to select a
 history-only type, so the backend removes that parameter. An existing host
 must drop the old argument from the host interface, handle, factory, and
-any `Env_` / `Exp_` alias that carries the package-root parameters. Code that
+any boundary alias that uses the removed binding. Code that
 directly used the removed selected type may also need to migrate to the
 emitted deprecated nominal.
 When emitted, the retained nominal remains source-addressable for inspection and migration,
@@ -348,7 +344,7 @@ section.
 One generated Go type identity cannot describe two incompatible exact
 declaration epochs. Under the shared
 [`README.md` rule](README.md#incompatible-retained-declaration-epochs), Go
-omits every retained root, `Env_` / `Exp_` alias, nominal, and structural shell
+omits every retained root, boundary alias, nominal, and structural shell
 that depends on the conflict. An old host's extra method remains structurally
 acceptable only while every type in its signature is still nameable; affected
 source must delete or rewrite that method signature and any direct reference
@@ -378,14 +374,14 @@ the Go instantiations:
   call and an exported invocation are each a direct Go call. No
   async, no scheduler.
 - **Type erasure at the FFI** ([`README.md`](README.md)) — the body is
-  erased to `any`; the *skin* is fully typed. A selected type-variable
-  position surfaces as `Prepared[I]`; declaration-owned carriers retain
-  their exact arguments and kind constraints. Polymorphic
+  erased to `any`; the *skin* is fully typed. Generic exported methods use
+  native Go type parameters; declaration-owned carriers retain their
+  application arguments. Polymorphic
   callable values retain the ordered stages specified by
   [`README.md` § 2](README.md#2-type-erasure-at-the-ffi): every binder of an
   escaped value is one callable stage (`TypeStage` in an exact selected
   view), while declaration-owned leading binders are selected by the generic
-  `CallExp_` function. No stage receives
+  receiver method. No stage receives
   a runtime type argument.
 - **Facade topology and execution provenance** ([`README.md`
   § Facade topology and execution
@@ -443,16 +439,19 @@ arbitrary-width integers exactly; the emitter injects the `math/big`
 import when a file references `big.`. `()` (unit) is the canonical `Unit`
 (`struct{}` — Go has no built-in unit value).
 
-A parameterized host declaration `F[A, ...]` surfaces as the
-declaration-owned `KioHostType_<module-path>__<name>[I, ...]` carrier. Its type arguments
-are exact Kio type indices constrained to the declaration's argument kinds;
-the carrier is never collapsed to
-`any` or merged with another declaration. Go cannot abstract over a
-host-selected type constructor, so the carrier stores the erased runtime value
-privately and exposes the explicitly unsafe host integration pair
-`UnsafeKioHostType_<module-path>__<name>FromNative` / `UnsafeNative`. Those operations
-wrap and unwrap only the private runtime carrier; the public application and
-its declaration identity remain statically exact.
+A parameterized host declaration `F[A, ...]` has a declaration-owned
+`F[T, ...]` carrier. Ordinary applications
+use the native Go view for each kind-`*` argument. Two Kio arguments with
+the same native Go type therefore give the same ordinary Go application of
+that carrier. Distinct named Go argument types give distinct applications.
+Kio dispatch and role conversion use the checked declarations.
+Explicitly selected index slots use the corresponding kinded indices.
+
+Go cannot abstract over a host-selected type constructor. The carrier stores
+the erased runtime payload privately and exposes the explicitly unsafe
+integration pair `UnsafeFFromNative` /
+`UnsafeNative`. These operations wrap and unwrap the stored payload.
+Distinct host declarations retain distinct carrier types.
 
 The host is responsible for keeping that erased storage consistent with the
 selected type arguments and for returning the declared type from generic host
@@ -473,55 +472,46 @@ bare selected index parameter, which Go cannot alias. Indices
 describe products, sums, functions, nominal applications, and binder kinds;
 they are static Go types, not runtime type descriptors.
 
-For each live slot `S` with an available exact index, `PrepareS(pkg, native S)`
-produces its exact `Prepared[IndexS]`, and `UnprepareS(pkg, prepared)` recovers
-the native view. A selected generic variable already has type `Prepared[I]`.
-Nullary host bindings have
-declaration-owned `PrepareHost_<identity>` / `UnprepareHost_<identity>`
-functions, so a generic call needs no unrelated concrete export to establish
-its argument's index. Every slot- or declaration-owned preparation and
-recovery helper is a free function with the package handle first, including
-host helpers. Helpers retain only the actual captured generic parameters
-needed by their views; Go ordinarily infers them from the package and typed
-value. Bottom and unselected erased positions have no exact preparation
-operation.
+A `View[T, I]` binds the native Go type `T` and the exact Kio index
+`I` to a package instance. Use `Prepare(T) Prepared[I]` to keep that
+index and `Unprepare(Prepared[I]) T` to recover the native representation.
+`Native(Value) T` recovers that same representation from erased storage
+known to hold the declared Kio type.
 
-`Prepared[I].Erase()` produces opaque `Value` storage for an erased host
-operation or a host-owned container. The host's declared extraction operation
-retrieves that same storage; generated code never inspects the container to
-find its contents. Erasure does not turn a value into a different exact index.
+A host type has a declaration-owned selector such as
+`pkg.Api.NumberView()`. A public nominal uses its type handle, for example
+`pkg.Api.Entry.View()`. When a public nominal member exposes an independently
+convertible payload, `pkg.Api.Entry.PayloadView()` uses the payload's exact
+index. A constructor and projector share that selector when their payload
+views agree. An existential projector keeps its hidden payload inside the
+continuation. A contextual selector covers a distinct native
+representation at a structural or callable occurrence, such as a callback
+stored in an opaque host container. For example,
+`pkg.Api.ResolveInvoiceLookupCallbackView()` selects the exact Kio roles
+of the lookup function even when the host supplies both roles as `int`.
+Ordinary arguments and results use their native Go types. A selected
+generic binder already has its typed `Prepared[I]` value. Use `UnitView()`
+for exact Unit and `PrepareAtom[T](T)` for an opaque native atom.
 
-For each live concrete slot name `S` from the alias grammar below, the package
-provides free functions `ValueS(pkg, native S) Value` and
-`NativeS(pkg, Value) S`. For a direct nullary host binding, the helpers use
-its selected type even though Go cannot declare an alias to that type
-parameter. All slot- and declaration-owned `Value`, `Native`, `Prepare`,
-and `Unprepare` helpers take the package handle first; their type parameters
-list the native host selections followed by the view's actual captured
-indices. Preparing a value is effect-free:
-role adapters run when the value enters the consuming package, or when a
-native view is requested. Callable arguments and results convert on each
-invocation; preparing or transporting a callable does not invoke it. A
-previously converted callable retains its original captures and host instance.
-Receiving instances must have compatible exact host/type instantiations, as
-required by [package isolation](README.md#4-package-isolation).
+The package receiver fixes the host selections. A selector whose view
+captures a Kio index may need an explicit method type argument, as in
+`pkg.Api.BoxView[NumberIndex]()`. Bottom has no value to prepare.
+Unselected values use their declared erased representation.
 
-A generic `NativeS` recovery may require explicit selected indices: erased
-`Value` storage cannot supply those indices for Go type inference.
+`Prepared[I].Erase()` produces `Value` storage for an erased host
+operation or host-owned container. The host's declared extraction operation
+retrieves that same storage. Erasure preserves the carried value's type.
+Preparing or transporting a value runs no role adapters or callbacks.
+Adapters run when the value enters the consuming package or when a native
+view is requested. A previously converted callable retains its captures and
+host. Receiving packages must have compatible exact host type instantiations
+under [package isolation](README.md#4-package-isolation).
 
-These helpers consume ordinary typed products, sums, functions, and nominal
-carriers. They do not infer a Kio declaration from a Go type: two declarations
-whose selected native types are both `int` still use their own adapters.
-Nominal storage remains sealed; a structural view cannot reveal its payload.
-Supplying a `Value` at the wrong declared type remains a host error, not a
-promise of general runtime validation. Ordinary concrete calls do not require
-`Value` or a cast.
-
-For a purely abstract host-selected value, `PrepareAtom[T](T)` produces
-`Prepared[AtomIndex[T]]`. `Atom[T](T) Value` and
-`NativeAtom[T](Value) T` store and retrieve an opaque native atom. They do not
-encode or inspect a Kio structural or nominal value; those use their exact
-typed slot helpers. A nil interface atom and Unit remain distinct.
+Views use checked Kio declarations even when several share a Go type.
+Nominal storage remains sealed. Supplying a `Value` with the wrong
+declared type is a host error. `Atom[T](T) Value` and
+`NativeAtom[T](Value) T` store and retrieve opaque native atoms. A nil
+interface atom and exact Kio Unit are distinct.
 
 ### Structural and nominal types
 
@@ -541,30 +531,45 @@ is realized as follows:
   topologies use the reversible `KioFacade_…` shell name. Field names
   follow the 3-step key fallback, rendered into Go's exact key codec when a
   bare identifier is not enough. Payload types do not participate in the
-  shell name: a boundary site gives the concrete application a stable alias,
-  for example `type Env_Api__pair_ret = Product[int32, string]`.
+  shell name. A plain binary product can use `Product[int32, string]`
+  directly. Compound payloads that need a contextual name have stable
+  aliases.
 - **Sum** `(A | B | C)` → a concrete, row-anchored
   `KioSum[Row]`. The row records the ordered arm keys and payload types and
   self-anchors every constructor and case to that exact row, so cases for
   another sum topology cannot inhabit it. The site's stable declaration is
   `type <alias> = KioSum[<site-local Row>]`. For each arm `<i>`, `ffi.go`
-  declares the typed case alias `<alias>_<i>` and the alias-local constructor
-  `New<alias>_<i>(value) <alias>`. A host inspects a value through
+  declares a typed case alias using the case name and a corresponding
+  `New` constructor. A host inspects a value through
   `value.Case()`, type-switches on those case aliases, and obtains the typed
-  payload with `Value()`. The zero value of a concrete sum is valid:
-  `Case()` reports its first arm with that arm's payload zero value.
+  payload with `Value()`. On a zero-initialized sum, `Case()` reports the
+  first arm with its payload's Go zero value. The sum is usable as a Kio
+  value exactly when that zero represents a value of the payload's Kio type.
+  The positional binary family also has the reusable spelling
+  `Sum[A, B]`. For another row, `KioSum[R]` directly names the fully
+  generic value. A caller that independently chooses both payload types
+  can use `NewKioSum_K0[Sum_Row[A, B]](a)` and the case type
+  `KioSum_K0_Case[Sum_Row[A, B], A]`. The same arm operation works for
+  each row with that key and payload, including wider rows. The row
+  argument preserves the distinction between different sums even when
+  their selected payload types coincide. A public constructor's parameter
+  uses the source row or contextual payload alias when that alias has
+  the exact native type. A written generic row keeps its declared type
+  argument order. For example, the arm `Pair[Y][X]` of `Reply[X][Y]`
+  uses `Pair[I, T]` when Go represents `X` by native type `T` and
+  `Y` by index `I`.
 - **Newtype** → when both members are public, carried with the established
   transparent representation: in the erased body it shares its payload's
   `[]any` rep, and the skin re-imposes no wrapper, so its boundary type is
   its instantiated payload's. With neither member or exactly one member
   public, the boundary type is instead that declaration's
-  `KioNewtype_…[I, ...]` carrier, with one exact index per declaration
+  source-named carrier application (for example, `Ticket[I]`), with one exact index per declaration
   binder; the hidden payload does not contribute to an enclosing shape.
 - **Function value** → a Go `func(...) ...` whose compound legs are
   converted across the boundary. The host sees that value-only callable;
   a product domain is one product parameter, so `(A & B) -> R` is
   `func(Product[A, B]) R`. A first-class `[A] R` is a
-  `TypeStage[I, R, H]`. Its site-local `SelectS[ChosenIndex](stage)`
+  `TypeStage[I, R, H]`. A selector such as `SelectFunctor[ChosenIndex](stage)`
   selects one binder and returns the exact instantiated native view;
   `stage.Invoke()` executes the same stage with its abstract result view.
   Each selection or invocation executes that stage once; calling a returned
@@ -575,10 +580,12 @@ is realized as follows:
   written `. -> R` is `func() R`. Instantiating `A -> R` with `A = .`
   preserves that existing argument slot; a selected generic view receives
   the exact prepared Unit value in that slot.
-- A selected **type-variable / abstract** position uses `Prepared[I]`.
-  A generic host-interface method uses `Value` for an unselected bare
-  variable and `KioErasedIndex_S` in its unselected carrier applications.
-  Exact selected host applications retain their declaration indices.
+- An ordinary generic exported method uses a native Go type parameter for
+  a kind-`*` variable. If the variable is needed as an exact argument of a
+  nominal carrier, the method uses that index throughout its signature.
+  A bare value of the indexed variable uses `Prepared[I]`. A generic
+  host-interface method uses `Value` for an unselected bare variable and
+  `KioErasedIndex_S` in its unselected kind-`*` carrier arguments.
 
 An existential projector preserves exact known declaration indices, but its
 hidden existential positions and elimination result use the erased `Value`
@@ -621,42 +628,38 @@ following [package isolation](README.md#4-package-isolation).
 
 ### Stable boundary aliases
 
-The `ffi.go` aliases name every compound, function, erased, Unit, or concrete
-primitive value slot and return stably:
-`Env_<member>_arg<i>` / `Env_<member>_ret` for host functions and
-`Exp_<member>_arg<i>` / `Exp_<member>_ret` for exports and public-newtype
-members. This includes primitive, `Value`, `Unit`, product, sum, newtype, and
-function types. A direct exact nullary host binding instead uses the package
-root's type parameter: Go forbids a generic alias whose right-hand side is
-only that parameter. A `Forall` stage's returned value adds `_result`;
-a selected stage's view adds `_selected`, and its recursive alias tree uses
-the selected indices. A finite transparent both-member newtype keeps the
-incoming prefix while its payload is visited. A parameterized host carrier's
-static argument adds
-`_typearg<i>`; this names a value view, not a container projection. Every product field
-recursively contributes `<alias>_field<i>`, every sum-arm payload contributes
-`<alias>_<i>_value`, and every visited cursor gets an alias. A function-valued
-slot contributes `<alias>_cbarg<j>` and `<alias>_cbret`. When any of those
-nested cursors is itself a sum, it gets the same full case-alias and
-`New<alias>_<i>` constructor surface recursively. For example, a sum in product
-field 1 uses `<alias>_field1_0` and `New<alias>_field1_0`, while a sum nested in
-outer arm 0's payload uses `<alias>_0_value_0` and
-`New<alias>_0_value_0`. A public newtype member's
-alias treats the declaring module plus newtype as its owner and the member as
-its leaf. An owner containing a source underscore uses the reserved exact
-form, word-casing each component before encoding remaining `_` as `_u`
-and `/` as `_s`; for example, nominal type `A_b` member
-`mk` in module `api` contributes an
-`Exp_KioItem_api__AB__mk_<slot>` alias. This stays distinct from nominal type `A`
-member `mk`, whose readable alias is `Exp_Api__A_mk_<slot>`.
+A written public product or sum alias has a source-owned Go name over the
+canonical carrier. An occurrence written with that alias reuses its Go name
+when the applied alias denotes the same native type. A parameterized host
+declaration uses its own carrier name applied to the native arguments,
+such as `Box[Contact[Text]]`. An index-specialized application can have
+its own contextual name. Other compound shapes
+use their callable context, such as `LookupResult`. Checked signature history
+reserves a contextual name only where that native view used it. A retained
+site can reuse a live alias when its checked frozen declaration has the same
+parameterized Kio type and nominal dependencies. The stable exact index
+aliases retain their own names. A selected stage with a compound input can
+use the source nominal, as in `FunctorInput[F, A, B]`, and quantifies the
+binders used by that input. Plain positional pairs, raw `Value`, Unit,
+bare prepared binders, and nested native functions use their ordinary Go
+types. An independent nominal or structural case retains its exact typed
+shape and visibility.
 
-### Carve-outs
+A public value alias takes the package host bindings its representation uses,
+in the package's binding order, followed by its declared type parameters.
+Its sum case types and constructors take the same arguments as the sum.
+Nested aliases apply this rule at each referenced declaration. This also
+applies to contextual and retained aliases. A representation that captures
+the package's host interface carries the bindings that interface requires.
 
-None. Go expresses every spec- and IR-admitted FFI shape its host
-language can carry: structural products as generic structs, sums as
-row-anchored `KioSum` values with typed cases, all atomic roles (including
-`i128` / `u128` via `math/big`), function values, and the erased
-higher-kinded body.
+A case's preferred name appends the source semantic name, an explicitly
+written Go-visible payload alias for an otherwise positional arm, or
+`Case1`, `Case2`, and so on. Its constructor prepends `New`. Types and
+constructors share Go's package namespace. The shared chronological allocator
+keeps a sealed surviving name when a later declaration competes for it,
+including while a deprecated host declaration still exposes the name.
+These aliases preserve the Go type, the ordered row, and the exact host role
+bindings.
 
 ## Item naming
 
@@ -668,70 +671,80 @@ with title casing for exported leaves (`do_work` → `DoWork`).
 - **The facade names** — the `package` clause is the namespace
   (§ Output layout); the package-qualified roles are `Package`, `Host`, and
   `New`. They are independent of the namespace's spelling.
-- **Host interface methods** — the readable export-capitalized
-  `<module-with-_>__<leaf>` form when the module contains no source `_`;
-  otherwise the reserved exact `KioItem_<encoded-module>__<leaf>` form
+- **Host interface methods** — exported source leaves with collision
+  alternatives allocated in the `Host` selector namespace
   (§ Host record contract).
-- **Exact host bindings** — one `KioHost_<frame>` root parameter per nullary
-  declaration. `<frame>` is
-  `M<count>_C<len>_<segment>...N<len>_<leaf>`, so it encodes the complete
-  qualified declaration identity without package occupancy or leaf lookup.
-  Word-case every source component before escaping it and calculating its
-  encoded byte length; fixed count, role, and index fields are unchanged.
-- **Parameterized host carriers** — `KioHostType_<module-path>__<name>` and
-  `UnsafeKioHostType_<module-path>__<name>FromNative`. Word-case each source
-  module/type component, escape remaining `_` as `_u`, then join components
-  with `__`. For example, `a/b.Box` gives `KioHostType_a__b__Box`, distinct
-  from `a_b.Box`'s `KioHostType_aB__Box`. The private identity and unsafe
-  storage boundary remain declaration-specific; naming adds no conversion.
-- **Role adapters** — `KioHostIn_<identity>` / `KioHostOut_<identity>`, where
-  ASCII-alphanumeric word-cased components are joined by `_`
-  (`api.Count` → `api_Count`, `data_api.Native_count` → `dataApi_NativeCount`).
-  A remaining affix underscore or another unspellable component selects the
-  exact `<frame>` instead. The choice depends only on that
-  declaration, so adding another declaration cannot rename an adapter.
-- **Exported items** — a root module and every function/member method use the
-  natural/exact component rule: unmarked names use title word casing, while
-  a leading or trailing underscore run selects `KioItem_<encoded-component>`
-  (word casing, then `_` → `_u`). Nested module
-  selectors always use `KioModule_<encoded-component>`, and public-newtype
-  handles always use `KioType_<encoded-component>`. The role prefixes are
-  disjoint, and every exact component is encoded independently.
-- **Newtype carriers** — `KioNewtype_M<count>_`, followed by one
-  `C<len>_<component>` frame per module component and one
-  `N<len>_<name>` frame for the newtype leaf. Each component is word-cased
-  first. ASCII letters and digits remain
-  literal, `_` becomes `_u`, and every other UTF-8 byte becomes `_x<hh>`;
-  lengths count the escaped spelling. The complete qualified identity alone
-  selects the carrier declaration, so same-leaf declarations in
-  different modules never share one.
+- **Exact host bindings** — one lexical root parameter per live nullary
+  declaration. A source `Text` prefers `Host[Text any]`. A native scope
+  collision uses the word-cased owner path and, when needed, underscores.
+  The canonical declaration order fixes application order.
+- **Parameterized host carriers** — A source declaration `Box[T]` prefers
+  `Box` and `UnsafeBoxFromNative` in the Go package. A collision with another
+  emitted declaration uses the package's ordinary underscore suffixes and
+  sealed signature history. The private identity and unsafe storage boundary
+  remain declaration-specific.
+- **Role adapters** — append `ToKio` and `FromKio` to the source type's
+  Go leaf. They share the `Host` selector namespace with the source methods.
+  The chronological allocator preserves a surviving sealed allocation. For
+  simultaneous claims it prefers source methods, then applies the
+  word-cased owner path and, when needed, underscores to competing names.
+- **Exported items** — module and nominal handles and callable methods use
+  exported Go word casing in their receiver's selector namespace. A leading
+  underscore is omitted from the preferred exported spelling; trailing
+  underscores remain. Preferred-name collisions use the shared chronological
+  public-name allocator, including actual module priority and source-owned
+  claims. Names from sealed surviving declarations remain stable.
+- **Module receiver types and nominal operations** — each module in the
+  package's export tree has an exported receiver type named from its source
+  leaf. A nominal handle's receiver prefers its source leaf followed by
+  `Operations`. Both own their methods and retain the package instance.
+  Their names share the Go package namespace with carriers and aliases.
+  The shared chronological allocator gives a source module priority over a
+  source declaration and a source declaration priority over a generated
+  operations name when new claims arrive together.
+- **Newtype carriers** — a public opaque or one-member declaration, or a
+  recursive public declaration that needs a carrier, prefers its exported
+  source leaf in the Go package. Collisions use the package's shared
+  chronological allocator and underscore alternatives. Each named carrier
+  keeps its declaration's private storage and nominal identity.
 - **Generic product and row declarations** — named from structural kind plus
   the ordered 3-step semantic keys, never from payload types. The common
-  positional binary product is `Product`; every other topology uses the
-  reversible `KioFacade_<kind>_K<count>_…` spelling. The encoding is
+  positional binary families are `Product` and `Sum`. The other generic
+  product structs and sum rows use the reversible
+  `KioFacade_<kind>_K<count>_…` identity. The row has a `_Row` suffix
+  and its sum value is `KioSum[Row]`. The encoding is
   selected before package namespace validation and has no content hash,
   registry-occupancy suffix, or length-triggered alternate name. This opaque
   structural identity codec retains raw semantic keys; public word casing
   does not rewrite its identity bytes. Concrete
   payload types appear as generic arguments behind the stable boundary aliases.
-- **`ffi.go` aliases** — `Env_<member>_<slot>` / `Exp_<member>_<slot>`.
-  Host fns and ordinary exports use the same injective module/leaf name as
-  the host interface. A public-newtype member additionally makes its type a
-  distinct owner component; an underscore in that owner selects the exact
-  `KioItem_<encoded-owner>__<leaf>` form described under § FFI surface. A
-  sum alias derives only its indexed case aliases `<alias>_<i>` and
-  constructors `New<alias>_<i>`; hosts need not name row helpers.
-- **Exact-index aliases and helpers** — `Index_<module>__<declaration>`
-  uses the readable declaration-owned encoding used by host carriers;
+- **`ffi.go` aliases** use source or callable context names
+  (§ Stable boundary aliases).
+- **Value selectors** — A host type uses its source leaf and `View` in
+  its module. A named nominal uses `View` on its type handle and can share
+  `PayloadView` across its public members. Contextual selectors use callable names, written parameter labels, and `Result`
+  for the return position. A unique callback inside a host-carrier
+  argument uses `Callback`. Positional fallbacks identify distinct
+  unnamed arguments. View methods share the native selector scope and
+  sealed allocation of the surrounding module or type.
+- **Exact indices and stage selection** — `Index_<module>__<declaration>`
+  names its declaration’s exact nominal marker. A private field distinguishes every marker; nullary host declaration indices also carry the native type selection.
   `IndexEnv_<member>_<slot>` / `IndexExp_<member>_<slot>` uses the stable
-  slot encoding. `Prepare<slot>` / `Unprepare<slot>`,
-  `PrepareHost_<identity>` / `UnprepareHost_<identity>`, `CallExp_<member>`,
-  `Select<slot>`, and `New<slot>Stage` retain those same exact owners.
+  exact encoding for a boundary's distinct index witness.
+- **Type-stage helpers** — Names prefer the stage's source nominal or
+  callable context. A second named stage uses a result name such as
+  `SelectFunctorResult`. Equivalent stages of the same owner share
+  `New<Name>Stage` and `Select<Name>` when their exact index, native
+  argument and result shapes, and captured binder constraints and order
+  agree. A direct polymorphic product field retains its nominal payload owner
+  when reached through a callable or a nominal member. Distinct source fields,
+  declarations and native specializations retain distinct helpers.
+  The maker takes the host explicitly. The selector uses the context
+  captured by the stage and accepts its exact stage type.
 
 Product-field and sum-arm semantic keys follow the 3-step key fallback
 ([`README.md`](README.md)). A positional product field renders as `F<i>`
-(Go-exported, so the field is host-visible); the stable sum API presents arms
-by their alias-local index.
+(Go-exported, so the field is host-visible).
 Named semantic field keys word-case their source components; positional
 roles such as `F1` and `K1` are not source words and retain their fixed spelling.
 Exact key fallbacks use the `KioKey_` prefix with role-tagged, length-framed
@@ -764,7 +777,7 @@ import app {fn print}
 pub fn main() { print("hello\n"[Str]) }
 ```
 
-`kio build go` writes `out/go/{pkg.go, host.go, shapes.go, ffi.go,
+`kio build go` writes `out/go/{go.mod, pkg.go, host.go, shapes.go, ffi.go,
 kio_runtime.go}`, each declaring `package greet`; the handle is `Package`,
 the host contract `Host`, the factory `New`.
 
@@ -773,21 +786,17 @@ Place the host's `go.mod` beside `greet.pkg.kio`:
 ```go.mod
 module greet-host
 
-go 1.26
+go 1.27
 
-require greet v0.0.0
+require kio/pkg-greet v0.0.0
 
-replace greet => ./out/go
+replace kio/pkg-greet => ./out/go
 ```
 
-The replacement directory also needs its own module manifest. Create that
-manifest **after** building, because each Kio build replaces the output
-directory:
+Build the generated local module:
 
 ```sh
 kio build go
-go -C out/go mod init greet
-go -C out/go mod edit -go=1.26
 ```
 
 Save the following host as `main.go` beside the host's `go.mod`:
@@ -795,17 +804,17 @@ Save the following host as `main.go` beside the host's `go.mod`:
 ```go
 package main
 
-import "greet"
+import "kio/pkg-greet"
 
 type Stdout struct{}
 
-func (Stdout) KioHostIn_app_Str(value string) string { return value }
-func (Stdout) KioHostOut_app_Str(value string) string { return value }
+func (Stdout) StrToKio(value string) string { return value }
+func (Stdout) StrFromKio(value string) string { return value }
 func (Stdout) App__print(arg0 string) { print(arg0) }
 
 func main() {
     pkg := greet.New(Stdout{})
-    pkg.App.KioModule_main.Main()
+    pkg.App.Main.Main()
 }
 ```
 

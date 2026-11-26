@@ -1,0 +1,5 @@
+mod records;
+
+import atoms { type Text }
+
+pub type { Former: Text }

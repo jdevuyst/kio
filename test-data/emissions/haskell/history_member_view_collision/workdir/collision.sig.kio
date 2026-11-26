@@ -1,0 +1,30 @@
+sig collision v(4);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod collision/interface/views/members/api/box/mk {
+        pub fn marker(value: .)
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod collision/api {
+        pub type { Box: . & . & . { pub mk; pub get } };
+        pub type { Locked: . & . & . { pub mk; get } }
+      }
+    }
+  }
+}
+
+v(3) {
+  breaking {
+    remove {
+      collision/interface/views/members/api/box/mk.marker
+    }
+  }
+}

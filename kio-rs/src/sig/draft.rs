@@ -88,12 +88,44 @@ pub fn compute_draft(
     recorded: &RecordedSurface,
     live: &ContractSnapshot,
 ) -> Result<DraftPlan, ReplayError> {
+    compute_draft_with_optional_prefix(pkg_name, existing, recorded, live, None)
+}
+
+#[cfg(all(feature = "cli", feature = "surface"))]
+pub(crate) fn compute_draft_with_prefix(
+    pkg_name: &str,
+    existing: &SignatureFile<Surface>,
+    recorded: &RecordedSurface,
+    live: &ContractSnapshot,
+    prefix: &super::replay::ValidatedSignaturePrefix,
+) -> Result<DraftPlan, ReplayError> {
+    compute_draft_with_optional_prefix(pkg_name, Some(existing), recorded, live, Some(prefix))
+}
+
+fn compute_draft_with_optional_prefix(
+    pkg_name: &str,
+    existing: Option<&SignatureFile<Surface>>,
+    recorded: &RecordedSurface,
+    live: &ContractSnapshot,
+    #[cfg(feature = "surface")] prefix: Option<&super::replay::ValidatedSignaturePrefix>,
+    #[cfg(not(feature = "surface"))] _prefix: Option<&()>,
+) -> Result<DraftPlan, ReplayError> {
     // The current draft generation. A fresh package starts at v(1); an
     // existing file's header version is the open draft.
     let current_version = existing.map(|f| f.version).unwrap_or(1);
 
     // Sealed baseline = replay through the last sealed version
     // (current_version - 1). v(1) (or no file) has no sealed history.
+    #[cfg(feature = "surface")]
+    let sealed = if let Some(prefix) = prefix {
+        prefix.sealed()
+    } else {
+        match existing {
+            Some(file) if current_version > 1 => replay_through(file, current_version - 1)?,
+            _ => ReplayedInterface::default(),
+        }
+    };
+    #[cfg(not(feature = "surface"))]
     let sealed = match existing {
         Some(file) if current_version > 1 => replay_through(file, current_version - 1)?,
         _ => ReplayedInterface::default(),
@@ -137,6 +169,13 @@ pub fn compute_draft(
     // exactly what record/status/commit will consume before returning it so a
     // malformed reconstruction cannot be written and acquire authority from
     // its producer.
+    #[cfg(feature = "surface")]
+    if let Some(prefix) = prefix {
+        prefix.validate(&recomputed)?;
+    } else {
+        super::replay(&recomputed)?;
+    }
+    #[cfg(not(feature = "surface"))]
     super::replay(&recomputed)?;
 
     Ok(DraftPlan { report, recomputed })

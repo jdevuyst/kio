@@ -243,7 +243,7 @@ pub fn run_coexist(
         };
         let pkg_a = instantiate(&file_a, ns_a, "first")?;
         let pkg_b = instantiate(&file_b, ns_b, "second")?;
-        let main_selector = host_api::facade_module_selector("main", false);
+        let main_selector = host_api::host_name_core("main");
         let call_main = |pkg: &Object<'_>, ns: &str| -> Result<(), String> {
             let greeter: Object = pkg
                 .get("greeter")
@@ -576,7 +576,7 @@ fn run_newtype_visibility_facade_js<'js>(
 }
 
 fn render_newtype_visibility_facade_js(types: &str, left: &str, right: &str) -> String {
-    let type_selector = |source| js_string_literal(&host_api::facade_type_selector(source));
+    let type_selector = |source| js_string_literal(&host_api::host_name_core(source));
     let constructor_only = type_selector("Constructor_only");
     let projector_only = type_selector("Projector_only");
     let both_public = type_selector("Both_public");
@@ -882,7 +882,7 @@ fn run_recursive_newtype_boundary_js<'js>(
         .set("__kio_protocol_pkg__", pkg_obj.clone())
         .map_err(|e| format!("installing protocol package binding: {e}"))?;
     let main = export_base_js_expr(protocol, "main");
-    let root_type = js_string_literal(&host_api::facade_type_selector("Root"));
+    let root_type = js_string_literal(&host_api::host_name_core("Root"));
     let script = format!(
         r#"
 (() => {{
@@ -915,9 +915,9 @@ fn run_facade_selector_collisions_js<'js>(
     let i = export_base_js_expr(protocol, "i");
     let host = export_base_js_expr(protocol, "host");
     let mod_api_value = export_base_js_expr(protocol, "mod_api_value");
-    let bar_module = js_string_literal(&host_api::facade_module_selector("bar", false));
-    let child_module = js_string_literal(&host_api::facade_module_selector("child", false));
-    let child_type = js_string_literal(&host_api::facade_type_selector("Child"));
+    let bar_module = js_string_literal(&host_api::host_name_core("bar"));
+    let child_module = js_string_literal(&host_api::host_name_core("child"));
+    let child_type = js_string_literal(&host_api::host_name_core("Child"));
     let script = format!(
         r#"
 (() => {{
@@ -932,7 +932,7 @@ fn run_facade_selector_collisions_js<'js>(
   __kio_host_print__(String(foo[{bar_module}].value(9, 1)) + "\n");
   __kio_host_print__(String(fooBar.value(10, 2)) + "\n");
   __kio_host_print__(String(i.value(41, 1)) + "\n");
-  api.child();
+  api.child_();
   __kio_host_print__("api.child function\n");
   api[{child_module}].value();
   __kio_host_print__("api/child module\n");
@@ -954,8 +954,8 @@ fn run_public_word_names_js<'js>(ctx: &Ctx<'js>, pkg_obj: &Object<'js>) -> Resul
     let script = r#"
 (() => {
   const api = globalThis.__kio_protocol_pkg__.wordApi;
-  const nodes = api.KioModule_wordNodes;
-  const box = nodes.KioType__uWordBox_u_u;
+  const nodes = api.wordNodes;
+  const box = nodes._WordBox__;
   const boxed = box.mk(55);
   if (boxed._WordBox__ !== 55 || Object.keys(boxed).join() !== "_WordBox__")
     throw new Error("incorrect public transparent wrapper key");
@@ -1066,7 +1066,7 @@ fn run_export_multilabel_roundtrip_js<'js>(
 }
 
 fn render_export_multilabel_roundtrip_js(base: &str) -> String {
-    let a = js_string_literal(&host_api::facade_type_selector("A"));
+    let a = js_string_literal(&host_api::host_name_core("A"));
     format!(
         r#"
 (() => {{
@@ -1128,7 +1128,7 @@ fn run_host_existential_roundtrip_js<'js>(
         .map_err(|e| format!("installing protocol package binding: {e}"))?;
     let main = export_base_js_expr(protocol, "main");
     let types = export_base_js_expr(protocol, "types");
-    let packed = js_string_literal(&host_api::facade_type_selector("Packed"));
+    let packed = js_string_literal(&host_api::host_name_core("Packed"));
     let script = format!(
         r#"(() => {{
   let observations = 0, openings = 0;
@@ -1144,6 +1144,19 @@ fn run_host_existential_roundtrip_js<'js>(
   if (result._0 !== 37 || result._1 !== 83 || observations !== 2 || openings !== 2)
     throw new Error("existential host observations changed");
   __kio_host_print__("existential host opening ok\n");
+  let supplies = 0, reads = 0;
+  const seed = Object.freeze({{ text: "host-private" }});
+  globalThis.__kio_existential_supply__ = () => {{
+    supplies++;
+    return {types}[{packed}].mk({{ _0: seed, _1: value => {{
+      reads++;
+      if (value !== seed) throw new Error("existential reader received a different seed");
+      return 97;
+    }} }});
+  }};
+  if ({main}.readSupplied() !== 97 || supplies !== 1 || reads !== 1)
+    throw new Error("existential package opening changed");
+  __kio_host_print__("existential package opening ok\n");
 }})()"#
     );
     ctx.eval::<(), _>(script.into_bytes())
@@ -1161,8 +1174,8 @@ fn run_export_functor_dict_roundtrip_js<'js>(
         .map_err(|e| format!("installing protocol package binding: {e}"))?;
     let main = export_base_js_expr(protocol, "main");
     let types = export_base_js_expr(protocol, "types");
-    let box_type = js_string_literal(&host_api::facade_type_selector("Box"));
-    let functor_type = js_string_literal(&host_api::facade_type_selector("Functor"));
+    let box_type = js_string_literal(&host_api::host_name_core("Box"));
+    let functor_type = js_string_literal(&host_api::host_name_core("Functor"));
     let script = format!(
         r#"(() => {{
   const main = {main};
@@ -1376,7 +1389,7 @@ fn run_same_artifact_exchange_js<'js>(
         .set("__kio_exchange_factory__", factory.clone())
         .map_err(|e| format!("installing public package factory: {e}"))?;
     let record = build_host_record_expression(host, protocol);
-    let selector = js_string_literal(&host_api::facade_module_selector("api", false));
+    let selector = js_string_literal(&host_api::host_name_core("api"));
     let script = format!(
         r#"(() => {{
       const create = (__exchange_label) => __kio_exchange_factory__({record});
@@ -1489,7 +1502,7 @@ fn run_export_native_payload_roundtrip_js<'js>(
         ProtocolExecution::Invoke(ExportDriver::GenericNominalOpaqueRoundtrip) => {
             r#"
   const printNumber = value => __kio_host_print__(String(value) + "\n");
-  const nominal = main.KioType_Wrapped.mk(37);
+  const nominal = main.Wrapped.mk(37);
   printNumber(main.read({value: nominal}));
   const kio = main.make(61);
   printNumber(main.read(kio));
@@ -1510,7 +1523,7 @@ fn run_export_native_payload_roundtrip_js<'js>(
   printNumber(main.call(host, 43));
   if (calls !== 2) throw new Error('opaque callback count changed');
   printNumber(main.call(main.makeCallable(), 47));
-  const nominal = main.KioType_Wrapped.mk({_0: 41, _1: 43});
+  const nominal = main.Wrapped.mk({_0: 41, _1: 43});
   const printPair = value => __kio_host_print__(value._0 + " " + value._1 + "\n");
   printPair(main.readNominal({value: nominal}));
   printPair(main.readNominal(main.makeNominal()));
@@ -1657,10 +1670,10 @@ fn run_export_type_roundtrip_js<'js>(
     ctx.globals()
         .set("__kio_protocol_pkg__", pkg_obj.clone())
         .map_err(|e| format!("installing protocol package binding: {e}"))?;
-    // The exported `Pair` handle sits under the role-framed `types`
+    // The exported `Pair` handle sits under the `types`
     // namespace at the testapi package surface.
     let base = export_base_js_expr(protocol, "types");
-    let pair = js_string_literal(&host_api::facade_type_selector("Pair"));
+    let pair = js_string_literal(&host_api::host_name_core("Pair"));
     let script = format!(
         r#"
 (() => {{
@@ -2031,7 +2044,7 @@ fn run_export_newtype_scalar_roundtrip_js<'js>(
 /// testapi protocol that is `pkg.testapi.<leaf>`, else the bulk flat
 /// `pkg.<leaf>`.
 fn export_base_js_expr(protocol: RunnerProtocol, leaf: &str) -> String {
-    let selector = host_api::facade_module_selector(leaf, testapi_export_root(protocol).is_none());
+    let selector = host_api::host_name_core(leaf);
     let selector = js_string_literal(&selector);
     match testapi_export_root(protocol) {
         Some(root) => format!(
@@ -2069,8 +2082,8 @@ fn main_callable<'js>(
     module: &str,
 ) -> Result<Function<'js>, String> {
     let mut current = pkg.clone();
-    for (index, segment) in module.split('/').enumerate() {
-        let selector = host_api::facade_module_selector(segment, index == 0);
+    for segment in module.split('/') {
+        let selector = host_api::host_name_core(segment);
         let value: Value<'js> = current
             .get(selector)
             .catch(ctx)
@@ -2130,78 +2143,151 @@ fn format_caught(err: &rquickjs::CaughtError<'_>) -> String {
 /// outside the IIFE — so the caller can pass it to `Ctx::eval` and
 /// receive the record as an `Object`.
 ///
-/// The emitted package reads each host item at
-/// `__host__.<MODULE_NS>.<leaf>` (nested by the declaring module's JS
-/// namespace). Each host fn is nested under the module named by its
-/// exact protocol binding (`TESTAPI_IO`, `TESTAPI_ARITH`, … after JS
-/// namespace encoding). The module assignment is never inferred from a
-/// leaf and is never read from a golden's `run.args`, source, or build
-/// output. A flat binding keeps a top-level key. The JS engine is the
-/// checker: a namespace / leaf mismatch surfaces as the package's
-/// "missing host item" throw.
+/// Host entries follow their exact protocol-owned module paths. The runner
+/// allocates each native property scope from that fixed inventory, without
+/// reading generated files or inferring an owner from a leaf.
+#[derive(Default)]
+struct RunnerHostTree<'a> {
+    entries: std::collections::BTreeMap<String, RunnerHostEntry<'a>>,
+}
+enum RunnerHostEntry<'a> {
+    Child(RunnerHostTree<'a>),
+    Function(&'a HostFnBinding),
+}
+impl<'a> RunnerHostTree<'a> {
+    fn insert(&mut self, path: &[String], binding: &'a HostFnBinding) {
+        if path.len() == 1 {
+            assert!(
+                self.entries
+                    .insert(path[0].clone(), RunnerHostEntry::Function(binding))
+                    .is_none()
+            );
+            return;
+        }
+        let entry = self
+            .entries
+            .entry(path[0].clone())
+            .or_insert_with(|| RunnerHostEntry::Child(Self::default()));
+        let RunnerHostEntry::Child(child) = entry else {
+            panic!("host protocol owner crosses a function")
+        };
+        child.insert(&path[1..], binding);
+    }
+    fn render(&self, out: &mut String, depth: usize) {
+        let indent = "  ".repeat(depth);
+        for (name, entry) in &self.entries {
+            out.push_str(&indent);
+            out.push_str(&js_string_literal(name));
+            out.push_str(": ");
+            match entry {
+                RunnerHostEntry::Child(child) => {
+                    out.push_str("({\n");
+                    child.render(out, depth + 1);
+                    out.push_str(&format!("{indent}}}),\n"));
+                }
+                RunnerHostEntry::Function(binding) => {
+                    out.push_str(&render_js_host_fn_value(binding));
+                    out.push_str(",\n");
+                }
+            }
+        }
+    }
+}
+
+fn runner_host_paths(host: &HostApi) -> std::collections::BTreeMap<(String, String), Vec<String>> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut scopes: BTreeMap<String, BTreeSet<(bool, String, String)>> = BTreeMap::new();
+    for function in &host.functions {
+        let mut parent = String::new();
+        for segment in function
+            .identity
+            .module
+            .split('/')
+            .filter(|s| !s.is_empty())
+        {
+            let owner = if parent.is_empty() {
+                segment.to_owned()
+            } else {
+                format!("{parent}/{segment}")
+            };
+            scopes.entry(parent.clone()).or_default().insert((
+                true,
+                owner.clone(),
+                segment.to_owned(),
+            ));
+            parent = owner;
+        }
+        scopes.entry(parent.clone()).or_default().insert((
+            false,
+            format!("{}:{}", parent, function.identity.leaf),
+            function.identity.leaf.clone(),
+        ));
+    }
+    let mut names = BTreeMap::new();
+    for (_, members) in scopes {
+        let preferred: BTreeSet<_> = members
+            .iter()
+            .map(|(_, _, leaf)| host_api::host_name_core(leaf))
+            .collect();
+        let mut used = BTreeSet::new();
+        let mut ordered = members.into_iter().collect::<Vec<_>>();
+        ordered.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        let mut deferred = Vec::new();
+        for (module, id, leaf) in ordered {
+            let name = host_api::host_name_core(&leaf);
+            if used.insert(name.clone()) {
+                names.insert((module, id), name);
+            } else {
+                deferred.push((module, id, name));
+            }
+        }
+        for (module, id, base) in deferred {
+            let mut name = format!("{base}_");
+            while preferred.contains(&name) || used.contains(&name) {
+                name.push('_');
+            }
+            used.insert(name.clone());
+            names.insert((module, id), name);
+        }
+    }
+    host.functions
+        .iter()
+        .map(|function| {
+            let identity = &function.identity;
+            let mut owner = String::new();
+            let mut path = Vec::new();
+            for segment in identity.module.split('/').filter(|s| !s.is_empty()) {
+                if !owner.is_empty() {
+                    owner.push('/');
+                }
+                owner.push_str(segment);
+                path.push(names[&(true, owner.clone())].clone());
+            }
+            path.push(names[&(false, format!("{}:{}", identity.module, identity.leaf))].clone());
+            ((identity.module.clone(), identity.leaf.clone()), path)
+        })
+        .collect()
+}
+
 fn build_host_record_expression(host: &HostApi, protocol: RunnerProtocol) -> String {
     let contract = protocol.contract();
     host_api::assert_host_api(contract, host);
-    let mut out = String::new();
-    out.push_str("(() => {\n");
-    out.push_str("  return ({\n");
-    // Each host item nests under its declaring module's JS namespace,
-    // matching the package's `__host__.<NS>.<leaf>` lookup. Resolve the
-    // declaring module directly from the projected structured
-    // identity. Decoding `<module>__<leaf>` from a flattened spelling would
-    // be ambiguous when either source identifier legally contains `__`.
-    let mut groups = std::collections::BTreeMap::<
-        Option<String>,
-        Vec<(&host_api::HostFunctionApi, &HostFnBinding)>,
-    >::new();
+    let paths = runner_host_paths(host);
+    let mut tree = RunnerHostTree::default();
     for (entry, binding) in host.functions.iter().zip(contract.host_fns) {
         assert_eq!(entry.rendered.name, entry.identity.leaf);
         for role in binding.body.role_refs().into_iter().flatten() {
             role.resolve(contract.host_types);
         }
-        let ns = (!entry.identity.module.is_empty())
-            .then(|| host_api::js_host_namespace(&entry.identity.module));
-        groups.entry(ns).or_default().push((entry, binding));
+        tree.insert(
+            &paths[&(entry.identity.module.clone(), entry.identity.leaf.clone())],
+            binding,
+        );
     }
-    for (ns, entries) in &groups {
-        match ns {
-            Some(ns) => {
-                out.push_str("    ");
-                out.push_str(&js_string_literal(ns));
-                out.push_str(": ({\n");
-                for (entry, binding) in entries {
-                    push_js_host_fn_entry(&mut out, "      ", entry, binding);
-                }
-                out.push_str("    }),\n");
-            }
-            None => {
-                for (entry, binding) in entries {
-                    push_js_host_fn_entry(&mut out, "    ", entry, binding);
-                }
-            }
-        }
-    }
-    out.push_str("  });\n");
-    out.push_str("})()");
+    let mut out = String::from("(() => {\n  return ({\n");
+    tree.render(&mut out, 2);
+    out.push_str("  });\n})()");
     out
-}
-
-fn push_js_host_fn_entry(
-    out: &mut String,
-    indent: &str,
-    entry: &host_api::HostFunctionApi,
-    binding: &HostFnBinding,
-) {
-    out.push_str(indent);
-    // The record key is the host item's **bare leaf** (`print`,
-    // `add_i32`) — the JS package nests these under the module
-    // namespace, so the key carries no module prefix.
-    out.push_str(&js_string_literal(&host_api::host_name_core(
-        &entry.identity.leaf,
-    )));
-    out.push_str(": ");
-    out.push_str(&render_js_host_fn_value(binding));
-    out.push_str(",\n");
 }
 
 fn render_js_host_fn_value(binding: &HostFnBinding) -> String {
@@ -2238,6 +2324,7 @@ fn render_js_host_fn_value(binding: &HostFnBinding) -> String {
             "(d) => d".to_owned()
         }
         HostFnBodyKind::ObservePacked { .. } => "value => globalThis.__kio_existential_observe__(value)".to_owned(),
+        HostFnBodyKind::SupplyPacked => "() => globalThis.__kio_existential_supply__()".to_owned(),
         HostFnBodyKind::RoundPolyThunk => {
             "(thunk) => { const payload = thunk.PolyThunk; \
              if (typeof payload.advance !== 'function') \
@@ -2610,6 +2697,30 @@ mod tests {
     use super::*;
     use crate::protocol::{HostRoleRef, RoleFixture};
 
+    #[test]
+    fn independent_host_paths_keep_modules_and_functions_distinct() {
+        let mut host =
+            host_api::dynamic_host_api(RunnerProtocol::FacadeSelectorCollisions.contract());
+        let template = host
+            .functions
+            .first()
+            .expect("protocol has a host function")
+            .clone();
+        host.functions.clear();
+        for (module, leaf) in [("api", "users"), ("api/users", "echo"), ("api", "users_")] {
+            let mut item = template.clone();
+            item.identity = host_api::HostItemIdentity::new(module, leaf);
+            host.functions.push(item);
+        }
+        let paths = runner_host_paths(&host);
+        assert_eq!(paths[&("api".into(), "users".into())], ["api", "users__"]);
+        assert_eq!(
+            paths[&("api/users".into(), "echo".into())],
+            ["api", "users", "echo"]
+        );
+        assert_eq!(paths[&("api".into(), "users_".into())], ["api", "users_"]);
+    }
+
     fn role(fixture: RoleFixture) -> HostRoleRef {
         HostRoleRef::new("testapi", fixture.role(), fixture)
     }
@@ -2739,7 +2850,7 @@ mod tests {
         context.with(|ctx| {
             let pkg: Object<'_> = ctx
                 .eval(
-                    "({ main: { main() {} }, testapi: { KioModule_main: { main() {} } }, prog: { main() {} } })",
+                    "({ main: { main() {} }, testapi: { main: { main() {} } }, prog: { main() {} } })",
                 )
                 .expect("package object");
 
@@ -2763,16 +2874,16 @@ mod tests {
     }
 
     #[test]
-    fn export_navigation_uses_role_framed_facade_selectors() {
+    fn export_navigation_uses_native_facade_selectors() {
         assert_eq!(
             export_base_js_expr(RunnerProtocol::ExportNamespaceRoundtrip, "main"),
-            r#"globalThis.__kio_protocol_pkg__["testapi"]["KioModule_main"]"#
+            r#"globalThis.__kio_protocol_pkg__["testapi"]["main"]"#
         );
         let rendered = render_newtype_visibility_facade_js("types", "left", "right");
-        assert!(rendered.contains(r#"types["KioType_ConstructorOnly"]"#));
+        assert!(rendered.contains(r#"types["ConstructorOnly"]"#));
 
         let rendered = render_export_multilabel_roundtrip_js("main");
-        assert!(rendered.contains(r#"main_ns["KioType_A"].get"#));
+        assert!(rendered.contains(r#"main_ns["A"].get"#));
         assert!(!rendered.contains("main_ns.A"));
     }
 
@@ -2888,6 +2999,7 @@ mod tests {
         let runner = JsRunner::new(
             protocol,
             ArtifactIdentity {
+                package_name: "pkg".to_owned(),
                 namespace: "pkg".to_owned(),
             },
         );
@@ -2909,6 +3021,7 @@ mod tests {
         let runner = JsRunner::new(
             protocol,
             ArtifactIdentity {
+                package_name: "pkg".to_owned(),
                 namespace: "pkg".to_owned(),
             },
         );
@@ -2943,7 +3056,7 @@ mod tests {
         let protocol = RunnerProtocol::TestApiPrint;
         let host = host_api::dynamic_host_api(protocol.contract());
         let s = build_host_record_expression(&host, protocol);
-        assert!(s.contains("\"testapi_io\": ({"));
+        assert!(s.contains("\"io\": ({"));
         assert!(s.contains("\"print\": (s) => { __kio_host_print__(s); return null; }"));
     }
 
@@ -2954,11 +3067,11 @@ mod tests {
         let protocol = RunnerProtocol::TestApiBareCollection;
         let host = host_api::dynamic_host_api(protocol.contract());
         let s = build_host_record_expression(&host, protocol);
-        assert!(s.contains("\"testapi_io\": ({"));
-        assert!(s.contains("\"testapi_fmt\": ({"));
-        assert!(s.contains("\"testapi_text\": ({"));
-        assert!(s.contains("\"testapi_arith\": ({"));
-        assert!(s.contains("\"testapi_iter\": ({"));
+        assert!(s.contains("\"io\": ({"));
+        assert!(s.contains("\"fmt\": ({"));
+        assert!(s.contains("\"text\": ({"));
+        assert!(s.contains("\"arith\": ({"));
+        assert!(s.contains("\"iter\": ({"));
         assert!(s.contains("\"print\": (s) => { __kio_host_print__(s); return null; }"));
         assert!(s.contains("\"add\": (a, b) => Number(BigInt.asIntN(32"));
     }
@@ -3147,10 +3260,10 @@ mod tests {
         let protocol = RunnerProtocol::HostTypeRoundtrip;
         let host = host_api::dynamic_host_api(protocol.contract());
         let s = build_host_record_expression(&host, protocol);
-        assert!(s.contains("\"testapi_opaque\": ({"));
+        assert!(s.contains("\"opaque\": ({"));
         assert!(s.contains("\"makeToken\": (n) => ({ value: n })"));
         assert!(s.contains("\"tokenValue\": (token) => token.value"));
-        assert!(s.contains("\"testapi_io\": ({"));
+        assert!(s.contains("\"io\": ({"));
         assert!(s.contains("\"print\": (s) => { __kio_host_print__(s); return null; }"));
     }
 }

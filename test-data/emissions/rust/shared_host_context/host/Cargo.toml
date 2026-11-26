@@ -1,0 +1,11 @@
+[package]
+name = "shared-host-context-host"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[features]
+threadsafe = []
+
+[dependencies]
+context = { path = "../out/rust" }

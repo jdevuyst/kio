@@ -1,0 +1,7 @@
+mod other;
+
+import api { type Text }
+
+pub type { Name: Text }
+
+pub type Disjoint[T] = T & Name;

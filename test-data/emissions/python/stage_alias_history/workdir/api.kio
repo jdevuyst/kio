@@ -1,0 +1,7 @@
+mod api;
+
+host fn apply(callback: [T] T -> T);
+
+pub fn call() {
+  apply(.[T](value: T) { value })
+}

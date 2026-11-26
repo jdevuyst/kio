@@ -36,11 +36,11 @@ if len(errors) != 1:
     raise SystemExit(f"unexpected invariant-index diagnostics: {errors}")
 error = errors[0]
 if (Path(error["file"]).name != "consumer_index_negative.py"
-        or error["range"]["start"]["line"] != 16
+        or error["range"]["start"]["line"] != 15
         or error.get("rule") != "reportReturnType"
         or "bool" not in error["message"]
         or "str" not in error["message"]):
     raise SystemExit(f"unexpected invariant-index rejection: {error}")
 PY
-  PYTHONPATH=../workdir/out/python python3 consumer.py
+  PYTHONPATH=../workdir/out/python/src python3 consumer.py
 )

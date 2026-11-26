@@ -1,0 +1,8 @@
+cabal-version: 2.4
+name: contacts-author
+version: 0.1.0
+build-type: Simple
+executable contacts-author
+  main-is: Main.hs
+  build-depends: base, kio-contacts
+  default-language: Haskell2010

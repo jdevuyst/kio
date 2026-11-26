@@ -1,0 +1,7 @@
+mod api;
+
+host type Either;
+
+host fn inspect(value: Either | .) -> Either;
+
+pub fn query(value: Either | .) -> Either { inspect(value) }

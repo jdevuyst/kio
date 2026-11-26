@@ -1,0 +1,16 @@
+pkg substitution_stable_host_shapes;
+
+build {
+  cache "out/.kio-cache/";
+
+  target haskell {
+    out "out/haskell/";
+    baseline ghc9_10;
+    namespace "SubstitutionStableHostShapes"
+  }
+}
+
+bridge {
+  api;
+  other
+}

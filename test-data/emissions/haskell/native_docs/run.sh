@@ -5,6 +5,9 @@ set -eu
 
 scratch=$(mktemp -d "${TMPDIR:?}/emissions.native-docs.XXXXXX")
 trap 'rm -rf "$scratch"' 0 HUP INT TERM
+CABAL_DIR="$scratch/cabal"
+export CABAL_DIR
+unset CABAL_CONFIG
 cp -R workdir "$scratch/workdir"
 cd "$scratch/workdir"
 python3 - <<'PY'
@@ -17,10 +20,13 @@ path.write_bytes(source.replace(needle, needle + b" big.Int.\rCR-DOC remains com
 PY
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 
-haddock --html --odir="$scratch/docs" out/haskell/NativeDocs.hs >"$scratch/haddock.log" 2>&1 || {
+printf 'packages: out/haskell\nactive-repositories: :none\n' > cabal.project
+cabal v2-haddock --offline lib:kio-native-docs >"$scratch/haddock.log" 2>&1 || {
   cat "$scratch/haddock.log" >&2
   exit 1
 }
+mkdir -p "$scratch/docs"
+find dist-newstyle -type f -name '*.html' -exec cp {} "$scratch/docs/" \;
 
 python3 - "$scratch" <<'PY'
 from pathlib import Path
@@ -33,17 +39,18 @@ for marker in ["EXPORT-DOC","FIRST-SAME-DOC","SECOND-SAME-DOC","HOST-FN-DOC","HO
 for marker in ("PRIVATE-DOC", "MODULE-DOC", "UNBRIDGED-DOC"):
     assert marker not in documentation, marker
 assert "NEWTYPE-DOC" not in documentation
-html = (scratch / "docs/NativeDocs.html").read_text()
-def declaration(anchor):
+def declaration(module, anchor):
+    html = (scratch / "docs" / (module.replace(".", "-") + ".html")).read_text()
     selected = html.split('id="' + anchor + '"', 1)
-    assert len(selected) == 2, anchor
+    assert len(selected) == 2, (module, anchor)
     return selected[1].split('id="', 1)[0]
-for module, marker, other in (("main", "FIRST-SAME-DOC", "SECOND-SAME-DOC"),
-                              ("other", "SECOND-SAME-DOC", "FIRST-SAME-DOC")):
-    selected = declaration("v:export__testapi__" + module + "__same")
+for module, marker, other in (("Main", "FIRST-SAME-DOC", "SECOND-SAME-DOC"),
+                              ("Other", "SECOND-SAME-DOC", "FIRST-SAME-DOC")):
+    selected = declaration("NativeDocs.Modules.Testapi." + module, "v:same")
     assert marker in selected and other not in selected, module
-assert "HOST-TYPE-DOC" in declaration("t:HostType__testapi__String")
-assert "HOST-FN-DOC" in declaration("v:host__testapi__io__print")
+assert "HOST-TYPE-DOC" in declaration("NativeDocs.Host.Types.Modules.Testapi", "t:String")
+assert "HOST-FN-DOC" in declaration("NativeDocs.Host.Modules.Testapi.Io", "v:print")
+
 PY
 
 cp -R . "$scratch/plain"

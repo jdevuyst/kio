@@ -1,0 +1,54 @@
+mod api;
+
+host type Number role(i32);
+
+host type Count role(i32);
+
+host fn observe(value: Number) -> Count;
+
+host fn save[A](value: A);
+
+host fn load[A]() -> A;
+
+pub fn save_any[A](value: A) { save[A](value) }
+
+host fn argument();
+
+fn make_closed_pair[A](first: A, second: A) -> A & A { (first, second) }
+
+pub fn save_closed_pair(first: Number, second: Number) {
+  save[Number & Number](make_closed_pair[Number](first, second))
+}
+
+pub fn load_closed_first() -> Number {
+  let .(first: Number, second: Number) = load[Number & Number]();
+  first
+}
+
+pub fn load_closed_both() -> Number & Number {
+  let .(first: Number, second: Number) = load[Number & Number]();
+  (first, second)
+}
+
+pub fn load_closed_reuse() -> Number & Number {
+  let pair = load[Number & Number]();
+  let .(a: Number, b: Number) = pair;
+  let first_seen = observe(a);
+  argument();
+  let .(c: Number, d: Number) = pair;
+  let second_seen = observe(d);
+  (a, d)
+}
+
+pub fn load_closed_ignored() { let unused = load[Number & Number](); argument() }
+
+pub fn load_closed_after_effect() -> Number {
+  let pair = load[Number & Number]();
+  argument();
+  let .(first: Number, second: Number) = pair;
+  first
+}
+
+pub fn load_closed_forward() { let pair = load[Number & Number](); save(pair) }
+
+pub fn forward_abstract[A]() { let value = load[A](); argument(); save(value) }

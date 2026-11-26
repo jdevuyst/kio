@@ -1,0 +1,3 @@
+mod defs;
+
+host type Flag role(bool);

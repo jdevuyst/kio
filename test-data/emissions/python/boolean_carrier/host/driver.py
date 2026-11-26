@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from boolean_carrier import create_booleanCarrier, kio_lift
+from boolean_carrier import create_boolean_carrier
 
 
 @dataclass(frozen=True, eq=False)
@@ -25,22 +25,22 @@ class Api:
 
     def factory(self):
         self.events.append("F")
-        return kio_lift(self.callback)
+        return self.callback
 
 
 class Host:
     def __init__(self):
         self.api = Api()
 
-    def KioHostIn_api_Flag(self, value):
+    def flag_to_kio(self, value):
         return value.truth
 
-    def KioHostOut_api_Flag(self, value):
+    def flag_from_kio(self, value):
         return Flag(value, "literal")
 
 
 host = Host()
-package = create_booleanCarrier(host)
+package = create_boolean_carrier(host)
 for left_truth in [False, True]:
     for right_truth in [False, True]:
         left = Flag(left_truth, "left")
@@ -50,16 +50,16 @@ for left_truth in [False, True]:
         for conjunction in [False, True]:
             taken = left_truth if conjunction else not left_truth
             expected = right if taken else left
-            inline = package.api.andInline if conjunction else package.api.orInline
-            opaque = package.api.andCallback if conjunction else package.api.orCallback
-            factory = package.api.andFactory if conjunction else package.api.orFactory
+            inline = package.api.and_inline if conjunction else package.api.or_inline
+            opaque = package.api.and_callback if conjunction else package.api.or_callback
+            factory = package.api.and_factory if conjunction else package.api.or_factory
 
             result = inline(left, right)
             assert result is expected
             assert result.tag == expected.tag
 
             host.api.events.clear()
-            result = opaque(left, kio_lift(host.api.callback))
+            result = opaque(left, host.api.callback)
             assert result is expected
             assert result.tag == expected.tag
             assert host.api.events == (["R"] if taken else [])

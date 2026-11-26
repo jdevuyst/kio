@@ -1,6 +1,6 @@
 package main
 
-import p "driver/out/go"
+import p "kio/pkg-realpack"
 
 func wrongRole(pkg *p.Package[int, int, string]) {
 	pkg.Api.ReadCount(pkg.Api.Number(11))

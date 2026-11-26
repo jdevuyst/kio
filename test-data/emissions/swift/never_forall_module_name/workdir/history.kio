@@ -1,0 +1,5 @@
+mod history;
+
+host fn bottom[A](value: A) -> !;
+
+pub fn obtain() -> [A] A -> ! { bottom }

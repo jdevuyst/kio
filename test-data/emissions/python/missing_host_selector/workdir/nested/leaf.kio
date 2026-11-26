@@ -1,0 +1,3 @@
+mod nested/leaf;
+
+host fn nested_work();

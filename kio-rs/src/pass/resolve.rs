@@ -1806,9 +1806,6 @@ struct SelectiveTypePath {
 
 impl std::fmt::Debug for TopLevelScope {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Package Debug output participates in the JS emit-cache context.
-        // Import edges are already present in `Module.imports`; keep this derived
-        // acceleration index out of that semantic fingerprint.
         f.debug_struct("TopLevelScope")
             .field("decls", &self.decls)
             .finish()
@@ -3221,7 +3218,7 @@ pub(crate) fn qualify_contract_type_in_module_with_binder_lookup<
     let mut nested = Vec::new();
     qualify_contract_type_in_module_with_lookup(
         ty,
-        defining_module,
+        &ContractTypeScope::Module(defining_module),
         locals,
         &mut nested,
         ContractPathState::Unresolved,
@@ -3248,6 +3245,39 @@ enum ContractPathState {
     Routed,
 }
 
+enum ContractTypeScope<'a, P: Phase> {
+    Module(&'a crate::ast::Module<P>),
+    Entry(&'a ModuleEntry<P>),
+}
+
+pub(crate) fn qualify_contract_type_in_entry<P: ExportContractPhase + Clone>(
+    ty: &Type<P>,
+    entry: &ModuleEntry<P>,
+    locals: &HashMap<String, Kind>,
+) -> Type<P> {
+    qualify_contract_type_in_module_with_lookup(
+        ty,
+        &ContractTypeScope::Entry(entry),
+        locals,
+        &mut Vec::new(),
+        ContractPathState::Unresolved,
+    )
+}
+
+pub(crate) fn qualify_routed_contract_type_in_entry(
+    ty: &Type<crate::ast::Routed>,
+    entry: &ModuleEntry<crate::ast::Routed>,
+    locals: &HashMap<String, Kind>,
+) -> Type<crate::ast::Routed> {
+    qualify_contract_type_in_module_with_lookup(
+        ty,
+        &ContractTypeScope::Entry(entry),
+        locals,
+        &mut Vec::new(),
+        ContractPathState::Routed,
+    )
+}
+
 fn qualify_contract_type_in_module_with<P: Phase + Clone>(
     ty: &Type<P>,
     defining_module: &crate::ast::Module<P>,
@@ -3257,7 +3287,7 @@ fn qualify_contract_type_in_module_with<P: Phase + Clone>(
     let mut nested = Vec::new();
     qualify_contract_type_in_module_with_lookup(
         ty,
-        defining_module,
+        &ContractTypeScope::Module(defining_module),
         locals,
         &mut nested,
         path_state,
@@ -3269,7 +3299,7 @@ fn qualify_contract_type_in_module_with_lookup<
     L: ContractBinderLookup + ?Sized,
 >(
     ty: &Type<P>,
-    defining_module: &crate::ast::Module<P>,
+    scope: &ContractTypeScope<'_, P>,
     locals: &L,
     nested: &mut Vec<String>,
     path_state: ContractPathState,
@@ -3284,20 +3314,24 @@ fn qualify_contract_type_in_module_with_lookup<
                 if matches!(path_state, ContractPathState::Routed) && segments.len() > 1 {
                     segments.clone()
                 } else {
-                    qualify_type_segments_in_module_with(segments, defining_module, |name| {
+                    let is_local = |name: &str| {
                         nested.iter().rev().any(|bound| bound == name)
                             || locals.contains_contract_binder(name)
-                    })
+                    };
+                    match scope {
+                        ContractTypeScope::Module(module) => {
+                            qualify_type_segments_in_module_with(segments, module, is_local)
+                        }
+                        ContractTypeScope::Entry(entry) => {
+                            qualify_type_segments_in_entry_with(segments, entry, is_local)
+                        }
+                    }
                 };
             let qualified_args: Vec<Type<P>> = args
                 .iter()
                 .map(|arg| {
                     qualify_contract_type_in_module_with_lookup(
-                        arg,
-                        defining_module,
-                        locals,
-                        nested,
-                        path_state,
+                        arg, scope, locals, nested, path_state,
                     )
                 })
                 .collect();
@@ -3320,11 +3354,7 @@ fn qualify_contract_type_in_module_with_lookup<
                 .iter()
                 .map(|arg| {
                     qualify_contract_type_in_module_with_lookup(
-                        arg,
-                        defining_module,
-                        locals,
-                        nested,
-                        path_state,
+                        arg, scope, locals, nested, path_state,
                     )
                 })
                 .collect(),
@@ -3339,18 +3369,10 @@ fn qualify_contract_type_in_module_with_lookup<
             caps,
         } => Type::Function {
             param: Box::new(qualify_contract_type_in_module_with_lookup(
-                param,
-                defining_module,
-                locals,
-                nested,
-                path_state,
+                param, scope, locals, nested, path_state,
             )),
             ret: Box::new(qualify_contract_type_in_module_with_lookup(
-                ret,
-                defining_module,
-                locals,
-                nested,
-                path_state,
+                ret, scope, locals, nested, path_state,
             )),
             meta: meta.clone(),
             abi_arity: *abi_arity,
@@ -3358,35 +3380,19 @@ fn qualify_contract_type_in_module_with_lookup<
         },
         Type::Product { left, right, meta } => Type::Product {
             left: Box::new(qualify_contract_type_in_module_with_lookup(
-                left,
-                defining_module,
-                locals,
-                nested,
-                path_state,
+                left, scope, locals, nested, path_state,
             )),
             right: Box::new(qualify_contract_type_in_module_with_lookup(
-                right,
-                defining_module,
-                locals,
-                nested,
-                path_state,
+                right, scope, locals, nested, path_state,
             )),
             meta: meta.clone(),
         },
         Type::Sum { left, right, meta } => Type::Sum {
             left: Box::new(qualify_contract_type_in_module_with_lookup(
-                left,
-                defining_module,
-                locals,
-                nested,
-                path_state,
+                left, scope, locals, nested, path_state,
             )),
             right: Box::new(qualify_contract_type_in_module_with_lookup(
-                right,
-                defining_module,
-                locals,
-                nested,
-                path_state,
+                right, scope, locals, nested, path_state,
             )),
             meta: meta.clone(),
         },
@@ -3395,11 +3401,7 @@ fn qualify_contract_type_in_module_with_lookup<
             let qualified = Type::Forall {
                 param: param.clone(),
                 body: Box::new(qualify_contract_type_in_module_with_lookup(
-                    body,
-                    defining_module,
-                    locals,
-                    nested,
-                    path_state,
+                    body, scope, locals, nested, path_state,
                 )),
                 meta: meta.clone(),
             };
@@ -3444,21 +3446,54 @@ pub(crate) fn qualify_contract_fn_signature_and_ret_in_module<P: ExportContractP
     )
 }
 
+pub(crate) fn qualify_contract_fn_signature_and_ret_in_entry<P: ExportContractPhase + Clone>(
+    sig: &crate::ast::Signature<P>,
+    ret: &Type<P>,
+    entry: &ModuleEntry<P>,
+) -> (crate::ast::Signature<P>, Type<P>) {
+    qualify_contract_fn_signature_and_ret_in_scope(
+        sig,
+        ret,
+        &ContractTypeScope::Entry(entry),
+        ContractPathState::Unresolved,
+    )
+}
+
 fn qualify_contract_fn_signature_and_ret_in_module_with<P: ExportContractPhase + Clone>(
     sig: &crate::ast::Signature<P>,
     ret: &Type<P>,
     defining_module: &crate::ast::Module<P>,
     path_state: ContractPathState,
 ) -> (crate::ast::Signature<P>, Type<P>) {
-    let sig = qualify_contract_signature_in_module_with(sig, defining_module, path_state);
+    qualify_contract_fn_signature_and_ret_in_scope(
+        sig,
+        ret,
+        &ContractTypeScope::Module(defining_module),
+        path_state,
+    )
+}
+
+fn qualify_contract_fn_signature_and_ret_in_scope<P: ExportContractPhase + Clone>(
+    sig: &crate::ast::Signature<P>,
+    ret: &Type<P>,
+    scope: &ContractTypeScope<'_, P>,
+    path_state: ContractPathState,
+) -> (crate::ast::Signature<P>, Type<P>) {
+    let sig = qualify_contract_signature_in_scope(sig, scope, path_state);
     let locals = signature_type_param_scope(&sig);
-    let ret = qualify_contract_type_in_module_with(ret, defining_module, &locals, path_state);
+    let ret = qualify_contract_type_in_module_with_lookup(
+        ret,
+        scope,
+        &locals,
+        &mut Vec::new(),
+        path_state,
+    );
     (sig, ret)
 }
 
-fn qualify_contract_signature_in_module_with<P: ExportContractPhase + Clone>(
+fn qualify_contract_signature_in_scope<P: ExportContractPhase + Clone>(
     sig: &crate::ast::Signature<P>,
-    defining_module: &crate::ast::Module<P>,
+    scope: &ContractTypeScope<'_, P>,
     path_state: ContractPathState,
 ) -> crate::ast::Signature<P> {
     let mut locals = HashMap::new();
@@ -3474,10 +3509,11 @@ fn qualify_contract_signature_in_module_with<P: ExportContractPhase + Clone>(
                 crate::ast::SignatureParam::Value(crate::ast::Param {
                     name: vp.name.clone(),
                     ty: vp.ty.as_ref().map(|ty| {
-                        qualify_contract_type_in_module_with(
+                        qualify_contract_type_in_module_with_lookup(
                             ty,
-                            defining_module,
+                            scope,
                             &locals,
+                            &mut Vec::new(),
                             path_state,
                         )
                     }),
@@ -3553,10 +3589,18 @@ pub(crate) fn qualify_type_segments_in_entry<P: Phase>(
     defining_module: &ModuleEntry<P>,
     locals: &HashMap<String, Kind>,
 ) -> Vec<crate::ast::PathSegment> {
+    qualify_type_segments_in_entry_with(segments, defining_module, |name| locals.contains_key(name))
+}
+
+fn qualify_type_segments_in_entry_with<P: Phase>(
+    segments: &[crate::ast::PathSegment],
+    defining_module: &ModuleEntry<P>,
+    is_local: impl Fn(&str) -> bool,
+) -> Vec<crate::ast::PathSegment> {
     qualify_type_segments_with(
         segments,
         &defining_module.module,
-        |name| locals.contains_key(name),
+        is_local,
         |name| defining_module.scope.selective_type_path(name),
         |name| defining_module.scope.qualified_type_path(name),
         |name| scope_declares_type_name(defining_module, name),
@@ -3840,6 +3884,10 @@ pub struct Package<P: Phase = Lowered> {
     /// is the package file's filename stem; consumers that import from
     /// `import <pkg>(...);` against that name route through here.
     package_file: Option<PackageFileEntry<P>>,
+    /// Checked, display-only information captured at the route boundary.
+    /// It never participates in resolution or type checking.
+    pub(crate) boundary_presentation:
+        Option<std::sync::Arc<crate::pass::route::BoundaryPresentation>>,
 }
 
 /// One package-level package file. Carries the parsed AST plus its
@@ -4049,6 +4097,7 @@ impl<P: Phase> Package<P> {
         Package {
             modules,
             package_file,
+            boundary_presentation: None,
         }
     }
 
@@ -5223,6 +5272,7 @@ impl<P: ResolvePhase> Package<P> {
         let package = Package {
             modules,
             package_file,
+            boundary_presentation: None,
         };
         if validate_bridge {
             package.validate_bridge_contract()?;
@@ -7661,6 +7711,40 @@ pub type Tag = .;";
             TypeReexportWork::default(),
             "a direct declaration must use the exact top-level scope instead of scanning unrelated items"
         );
+    }
+
+    #[test]
+    fn indexed_deep_contract_qualification_matches_module_without_item_scans() {
+        let mut source = String::from("mod m; ");
+        for index in 0..96 {
+            source.push_str(&format!("type N{index} = .; "));
+        }
+        let package = pkg(vec![&source]).expect("package");
+        let entry = package.module("m").expect("module");
+        let mut ty = Type::Unit {
+            meta: crate::ast::Meta::new(Span::new(0, 0)),
+        };
+        for index in (0..96).rev() {
+            let head = Type::synth_path_segments(
+                vec![crate::ast::PathSegment::synth(
+                    format!("N{index}"),
+                    Span::new(0, 0),
+                )],
+                Vec::new(),
+                Span::new(0, 0),
+            );
+            ty = Type::Product {
+                left: Box::new(head),
+                right: Box::new(ty),
+                meta: crate::ast::Meta::new(Span::new(0, 0)),
+            };
+        }
+        let locals = HashMap::new();
+        let expected = qualify_contract_type_in_module(&ty, &entry.module, &locals);
+        reset_type_reexport_work();
+        let actual = qualify_contract_type_in_entry(&ty, entry, &locals);
+        assert_eq!(actual, expected);
+        assert_eq!(type_reexport_work().declaration_items_scanned, 0);
     }
 
     fn full_pkg(srcs: &[(&str, &str)]) -> Result<Package, LocatedError> {

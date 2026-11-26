@@ -16,12 +16,12 @@ narrative companion.
 > Swift contract's
 > [incompatible-retained-epochs section](../../specs/backends/swift.md#incompatible-retained-declaration-epochs-are-not-source-stable-on-swift).
 
-The generated module requires **Swift 6.0 or newer** and uses only the
+The generated module requires **Swift 6.3 or newer** and uses only the
 standard library.
 
 ## The build target
 
-The concrete generation baseline is `v6_0`. Write `baseline v6_0`
+The concrete generation baseline is `v6_3`. Write `baseline v6_3`
 to keep that compatibility contract across compiler upgrades, or `baseline latest`
 to follow the compiler's newest baseline. Omission and `baseline ()` also follow
 the newest baseline until `kio fmt` pins them to its concrete name. See
@@ -37,7 +37,7 @@ build {
 
   target swift {
     out "out/swift/";
-    baseline v6_0
+    baseline v6_3
   }
 }
 
@@ -52,17 +52,16 @@ single flat directory built as one Swift module (the host `import`s it):
 
 ```text
 out/swift/
-├── pkg.swift          // surface: the Greeter handle + createGreeter(host:) + export namespaces
+├── pkg.swift          // surface: the Package handle + Greeter.create(host:) + export namespaces
 ├── host.swift         // the GreeterHost protocol the host conforms to
-├── shapes.swift       // a Swift type per structural shape that crosses the FFI
-├── ffi.swift          // stable per-slot typealiases
+├── shapes.swift       // nominal and polymorphic callable carriers
+├── ffi.swift          // public type aliases and native value operations
 └── kio_runtime.swift  // fixed support and public Product/Sum/Unit types
 ```
 
-The module's **name is the package's namespace**, and every top-level name
-is branded from it. For `greeter` the module is `Greeter`, the handle type
-`Greeter`, the host protocol `GreeterHost`, and the factory
-`createGreeter(host:)`. A Swift source carries no module declaration — the
+The module's **name is the package's namespace**. For `greeter` the
+module is `Greeter`, the handle type is `Greeter.Package`, the host protocol
+is `GreeterHost`, and the factory is `Greeter.create(host:)`. A Swift source carries no module declaration — the
 name is imposed at build time — so `pkg.swift`'s first line publishes it as
 a marker:
 
@@ -75,15 +74,26 @@ SwiftPM target named `Greeter`) and `import Greeter`. The default module
 name is the title-word-cased package name (`my_pkg` → `MyPkg`); affixed
 source names use an exact `KioPkg_...` brand. The `namespace "<value>"`
 target key overrides it (a capital-initial Swift module name), retained
-exactly as both the module name and handle name.
+exactly as the module name.
+
+When another import exposes a type with the same name as the package module,
+use Swift’s explicit module selector. With both `import Foundation` and
+`import Host`, write `Host::create(host: app)` and `Host::Package<MyHost>`.
 
 A default name that collides with Swift, an imported stdlib module, or an
 emitted support type uses the exact `KioPkg_...` frame (`swift` → `KioPkg_Swift`);
 an explicit override with the
 same collision is rejected. Support collisions include `KioUnit`, `Product`,
-`Sum`, `KioNative`, `KioNativeConstructor`, the numeric `KioApplyN` names, and the exact generated-name classes
-`KioFacade_...`, `KioHostType_...`, `KioHostTypeMk_...`, `KioNewtype_...`,
+`Sum`, `KioNative`, `KioNativeConstructor`, the numeric `KioApplyN` names, and the reserved generated-name classes
+`KioFacade_...`, `KioHostTypeMk_...`, `KioNewtype_...`,
 `KioNewtypeMk_...`, `KioHostTypeIdentity_...`, and `KioForall_...` names.
+
+The output also contains a `Package.swift` for a local SwiftPM library. Its
+product and target use the module namespace. To use two generated outputs in
+one SwiftPM host, give their dependency paths distinct final directory names;
+SwiftPM uses those names as local dependency identities. Distinct output paths
+or host-owned symlinks both provide distinct identities. The manifest is not
+included when compiling the five generated source files directly.
 
 ## How Swift hosts the package
 
@@ -114,16 +124,11 @@ you build the package under it and import it by that name.
 
 ### 2. Conform to the GreeterHost protocol
 
-The generated `GreeterHost` protocol in `host.swift` declares one associated
-type per exact nullary `host type` and one method requirement per `host fn` the
-bridged modules currently declare, plus the deprecated defaults described
-below when sealed history contains a removal. A module path without source `_`
-uses the module path with `/` replaced by `_`, then `__`, then the leaf. A path
-containing `_` uses the exact `KioItem_<encoded-path>__<leaf>` form, word-casing
-each component before escaping remaining `_` as `_u` and `/` as `_s`.
-Callable leaves are word-cased in both forms (`make_pair` → `makePair`).
-A `host fn print` in module `greeter` becomes the protocol
-requirement `greeter__print`:
+The generated `GreeterHost` protocol selects a provider for each declaring
+module. A provider protocol owns that module's exact nullary host types and
+host functions. For example, `greeter` has the provider protocol
+`GreeterCapabilities.Greeter.Host`, whose `print` method is an ordinary Swift
+method:
 
 ```kio {variant=module}
 // greeter.kio
@@ -137,34 +142,38 @@ host fn print(p0: String);
 ```swift
 import Greeter
 
-struct MyHost: GreeterHost {
-    typealias greeter__String = Swift.String
+struct GreeterProvider: GreeterCapabilities.Greeter.Host {
+    typealias Root = MyHost
+    typealias String = Swift.String
 
-    func greeter__print(_ arg0: Swift.String) {
-        print(arg0, terminator: "")
+    func print(_ arg0: Swift.String) {
+        Swift.print(arg0, terminator: "")
     }
+}
+
+struct MyHost: GreeterHost {
+    var greeter: GreeterProvider { GreeterProvider() }
 }
 ```
 
-The protocol name is the handle name plus `Host` — `GreeterHost` for the
-`Greeter` module. Each exact nullary `host type` is an associated type whose
-name includes its declaring module; the host conformance selects its concrete
-Swift type. Here `role(str)` requires `greeter__String` to accept string
-literals, and `Swift.String` is this host's choice. The role does not force
-that choice: a custom `ExpressibleByStringLiteral` type is equally valid.
+The root host protocol name is the module name plus `Host`. The provider's
+`Root` associated type identifies that host; its other associated types select
+the exact native host types for the module. Here `role(str)` requires `String`
+to accept string literals. A custom `ExpressibleByStringLiteral` type is also
+valid.
 
-Swift protocol conformance is declared explicitly — the host type's
-`: GreeterHost` annotation, its associated types, and its methods are the
-contract. Swift may infer a used associated type from a witness signature, but
-the conformance must determine every one; an explicit `typealias` is clearest
-and is required in practice for an unused declaration. A mismatched method or
-undetermined associated type is a compile error.
+A root getter supplies each live callable provider. The factory reads the
+getters once in source module-path order and stores their results; calls and
+escaped callbacks keep the provider captured by their package instance. A
+module that only declares host types needs a provider type selection but no
+getter or runtime acquisition. Names use the shared source-derived public-name
+rules, including collision handling.
 
 After a host method is removed, the generated protocol keeps its frozen
 signature as an `@available(..., deprecated, ...)` requirement when its
 nominal epochs are compatible. A deprecated
 protocol-extension default traps, so a new conforming type does not implement
-the removed method; an unchanged host method still satisfies the requirement.
+the removed method; an existing method on the corresponding provider still satisfies the requirement.
 The same deprecation marker appears on every host-visible alias, carrier,
 carrier member, and structural shell kept only so that old signature still
 compiles. A declaration also reached by current code stays nondeprecated. None
@@ -188,39 +197,28 @@ caveat banner above.
 ### 3. Instantiate the package
 
 ```swift
-let pkg = createGreeter(host: MyHost())
+let pkg = Greeter.create(host: MyHost())
 ```
 
-`createGreeter(host:)` — `create` plus the handle name — is the sole
-factory. It takes any value conforming to `GreeterHost` and returns a
-`Greeter<MyHost>` handle. The handle and its export namespaces retain that
-generic host parameter so exact associated types remain available throughout
-the typed boundary; type inference means the call normally needs no explicit
-generic arguments. All three names are used **unqualified** after
-`import Greeter`; because the handle type `Greeter` equals the module name,
-the import brings the type into scope and it shadows the module name — do
-not write `Greeter.createGreeter`. Package construction cannot fail at the
-boundary: a structural type mismatch is a compile error, not a runtime
-panic.
+`Greeter.create(host:)` takes a `GreeterHost` and returns a
+`Greeter.Package<MyHost>` handle. The handle and its export namespaces retain
+the concrete host type, so exact associated types remain available throughout
+the boundary. Swift infers the host type from the argument. Package construction
+has no boundary failure mode: an incompatible host is a compile error.
 
 ### 4. Invoke exports
 
 ```swift
-pkg.greeter.KioModule_main.main()
+pkg.greeter.main.main()
 ```
 
-The `Greeter` handle's **export-namespace tree** keeps a natural root module
-property, uses `KioModule_<exact-component>` for every nested module, and
-uses `KioType_<exact-component>` for every public newtype handle. Each
-exported `pub fn` is a method at the leaf. An export from a single-segment
-module (`greeter`) is a method on `pkg.greeter`; an export from nested module
-`greeter/main` is a method on `pkg.greeter.KioModule_main`.
+The `Greeter` handle's **export-namespace tree** uses word-cased module
+properties and callable names. For example, `greeter/main` is accessed as
+`pkg.greeter.main`; its namespace type is `Greeter.Package<MyHost>.Greeter.Main`.
+Public newtype names appear as Swift value types in their module's namespace type.
+Swift keywords are escaped, and native name collisions receive distinct
+underscore suffixes while earlier sealed names remain stable.
 
-Source components use word casing (`my_module` → `myModule`, `Native_token`
-→ `NativeToken`), preserving initial case and outer underscore runs. Exact
-selectors word-case before escaping remaining underscores as `_u`.
-Function/member leaves use the same word casing (`make_pair` → `makePair`),
-with `KioItem_...` escaping for affixed names and Swift escaping for keywords.
 Host methods, associated-type leaves, and source-readable carrier/slot frames
 also word-case their source components; their fixed role delimiters stay fixed.
 
@@ -245,6 +243,11 @@ value crosses as a **typed Swift value**, not an opaque handle.
   Wider products nest to the right: `(A & B & C)` is
   `Product<A, Product<B, C>>`. The same representation is used when a
   generic argument becomes a product.
+  A public row alias such as `Contact = Name & Email` names that Swift type
+  in its module's exported namespace. With public constructors and
+  projectors, construct a contact with `Contact(name: ..., email: ...)`
+  and read `.name` and `.email`. A restricted field accepts or returns its
+  original nominal value in the direction where the member is private.
 
 - A **sum** `(A | B)` is the native `enum` `Sum<A, B>`. Wider sums nest to
   the right: `(A | B | C)` is `Sum<A, Sum<B, C>>`. Each case carries its
@@ -265,13 +268,74 @@ value crosses as a **typed Swift value**, not an opaque handle.
   This is the idiomatic Swift native encoding — an exhaustive `switch`
   with no default branch.
 
-Stable spellings live in `ffi.swift`, which gives every boundary slot a
-`typealias` — for example `Env_greeter__makePair_ret<H>` for a host fn's
-exact-nullary-host-dependent return type, with `Env_..._arg0` /
-`Env_..._arg1` for parameters. Use the alias at a host method boundary; the
-binary structural types do not change their shape when unrelated declarations
-are added. Generic values also keep that representation inside host-owned
-containers; the package does not inspect or rearrange a host container's storage.
+Use the source type name when the package names a structure or callback. An anonymous
+product or sum has a contextual name under the callable's module. For
+example, a host fn `greeter.make_pair` can return
+`Package<MyHost>.Greeter.MakePairResult`. A structural parameter uses
+the callable and source parameter names. Native atoms and ordinary
+closures use their Swift types directly. The contextual alias names the same
+binary structure in annotations, stored fields, and generic code.
+
+## Looking up a contact
+
+This package accepts a contact ID and returns a contact or a
+`Not_found` value. Save the module as `contacts.kio`. For its
+`contacts.pkg.kio`, use the Swift target above with `pkg contacts`
+and `bridge { contacts }`.
+
+<!-- contacts-source -->
+```kio {variant=module}
+mod contacts;
+
+host type Text role(str);
+
+pub type { Contact_id: Text; Name: Text; Email: Text; Not_found: . }
+
+pub type Contact = Name & Email;
+
+host fn lookup(id: Contact_id) -> Contact | Not_found;
+
+pub fn find_contact(id: Contact_id) -> Contact | Not_found { lookup(id) }
+```
+
+The host chooses `Swift.String` for `Text`. The module's type namespace
+contains `ContactId`, `Contact`, and `NotFound`. The provider reads the ID,
+constructs a contact with named arguments, and returns the native sum
+through the contextual type `Api.LookupResult`. The
+caller handles both outcomes with an exhaustive `switch`.
+
+<!-- contacts-host -->
+```swift
+import Contacts
+
+typealias Api = Contacts.Package<App>.Contacts
+
+struct Provider: ContactsCapabilities.Contacts.Host {
+    typealias Root = App
+    typealias Text = Swift.String
+
+    func lookup(_ id: Api.ContactId) -> Api.LookupResult {
+        if id.value == "1" {
+            return ._0(Api.Contact(name: "Ada", email: "ada@example.test"))
+        }
+        return ._1(Api.NotFound())
+    }
+}
+
+struct App: ContactsHost {
+    var contacts: Provider { Provider() }
+}
+
+let pkg = Contacts.create(host: App())
+for key in ["1", "0"] {
+    switch pkg.contacts.findContact(Api.ContactId(key)) {
+    case ._0(let contact):
+        print("\(contact.name) <\(contact.email)>")
+    case ._1:
+        print("Contact not found")
+    }
+}
+```
 
 ## Atomic types
 
@@ -303,17 +367,18 @@ arithmetic remains host-defined. See the
 [shared literal contract](../../specs/language.md#literals).
 
 A parameterized declaration such as `host type Box[A]` cannot be a Swift
-associated type constructor. Its exact public type is instead
-`KioHostType_<module-and-name><A>`, with a matching
-`KioHostTypeMk_<module-and-name>` marker for the constructor head. The
-name aliases the corresponding ordered `KioApply1` application. Its generic
+associated type constructor. For a declaration in module `api`, a Swift host can import the module
+and write `typealias Api = Package<MyHost>.Api`. Use `Api.Box<A>` in
+ordinary host signatures and `Api.Box<A>(storage)` to wrap native storage.
+The type aliases the corresponding ordered `KioApply1` application. Its generic
 initializer stores any native host value, and
 `value(as:)` retrieves it at the host-selected storage type. A fully applied
 host method therefore stays generic and exact without exposing `Any` in its
 signature. Those construction/access methods apply only to that exact host
 declaration, not an arbitrary application or a Kio newtype.
 
-For a native constructor, use its marker's `.constructor` witness to transfer
+For a higher-kinded use, select the native constructor through
+`Api.BoxConstructor`. Use its `.constructor` witness to transfer
 storage: `witness.lift(value)` creates an application, and
 `witness.project(application, as: Storage.self)` retrieves it. The result type
 of `lift` selects the application's type argument. Use
@@ -327,34 +392,27 @@ first-class callback expects a Unit value.
 
 ## Newtypes and function values
 
-- Every public **newtype** in a bridged module has a
-  `KioType_<exact-component>` handle at its module namespace
-  (`pkg.a.KioModule_b.KioType_T`), even when that handle has no methods. Values
-  use an exact `KioNewtype_<module-and-name><H, ...>` carrier with private
-  storage in every visibility configuration. With only the constructor
-  public, the host can create but not inspect values; with only the projector
-  public, it can inspect values received from the package but cannot create
-  them; with both public, it can do both through the namespace methods. A
-  parameterized declaration also has a `KioNewtypeMk_<module-and-name><H>` marker
-  for its constructor head. Same-leaf declarations in different modules
-  remain distinct types, and the nominal carrier cuts recursive graphs.
+- A public **newtype** in module `a/b` is available as
+  `Greeter.Package<MyHost>.A.B.T`. Its public constructor becomes a Swift
+  initializer and its public projector becomes the read-only `.value`
+  property. A unit payload uses `T()`. Use the type directly in host methods,
+  including when the module exports only types.
 
-  A parameterized nominal value already has the corresponding application
-  type: `KioNewtype_...<H, A>` aliases `KioApply1<KioNewtypeMk_...<H>, A>`.
-  No conversion is needed. The application retains the host conformance and
-  every ordered type argument, including when its payload hides another type.
-  Flat `KioApply2<F, A, B>` and grouped `KioApply1<KioApply1<F, A>, B>` spellings
-  are the same type. A nominal application has no raw initializer or storage
-  accessor, and wrapping its marker in `KioNative` creates a different type,
-  not a way to access its payload.
+  A parameterized newtype takes its declaration arguments on that type, such
+  as `T<Int32>`. It remains the exact generic application
+  `KioApply1<Greeter.Package<MyHost>.A.B.TConstructor, Int32>`. The host
+  conformance and every type argument stay part of the value's identity.
+  Flat `KioApply2<F, A, B>` and nested `KioApply1<KioApply1<F, A>, B>`
+  spellings denote the same type.
 
-  Public method binders are Swift generic parameters. An existential
-  projector returns an exact rank-N callable carrier instead of its payload;
-  call that carrier with a continuation carrier implementing the stable
-  `ffi.swift` `..._typeRet_cbarg0Implementation` alias after selecting the
-  projector's result type. A continuation receives one
-  argument, including `KioUnit` for a Unit payload. This lets
-  the host use the hidden value while preserving its exact scoped type.
+  An existential constructor infers its hidden type arguments from the input
+  where possible. Pass an explicit metatype using `asKioType0:` when the
+  first hidden type is absent from the input type. For an existential
+  projector, `.value` is a polymorphic callable. Select its result type
+  and call it with a continuation conforming to the generated
+  `...Implementation` protocol for that result's argument. The continuation
+  receives the payload at its exact scoped type, including `KioUnit` for
+  a Unit payload.
 
 - A monomorphic **function value** is a Swift closure with one argument:
   its whole input type. A function from `A & B` receives `Product<A, B>`;
@@ -369,20 +427,23 @@ first-class callback expects a Unit value.
   infer the selection, allowing `value.specialize()` instead. Selecting a type
   is an actual stage: effects at that stage happen then, before a later
   specialization or closure invocation.
-  To supply such a value, conform to its stable `...Implementation` alias and
-  implement `specialize<T>(_: T.Type)`, returning the next typed value. Pass
-  that implementation to the carrier initializer. The returned value can
-  capture state from the selection without exposing `Any` to the host.
-  Its residual type is available as the stable `<slot>_typeRet` alias; each
-  later specialization extends that alias path once more.
-  A callable inside a product, sum or exposed type argument adds `_fieldN`,
-  `_armN` or `_typeargN` to the slot name. Indices start at zero; right-nested
-  products and sums number their fields or alternatives from left to right.
-  For example, a polymorphic second sum arm uses `<slot>_arm1` and
-  `<slot>_arm1Implementation`. Nested structures add another segment; these
-  aliases do not expose opaque payloads.
+  To supply one, implement the generated companion protocol and pass your
+  implementation to the value's initializer. When Kio declares
+  `pub type Identity = [T] T -> T` in `api`, use
+  `Package<App>.Api.Identity` and `Package<App>.Api.IdentityImplementation`.
+  The protocol's `specialize<T>(_: T.Type)` returns `(T) -> T` in this
+  example. `IdentitySpecialized<T>` names that same result. The protocol's
+  `H` associated type selects your host conformance.
+  An inline rank-N parameter called `callback` on `apply` uses
+  `ApplyCallback` in the callable's type namespace, and an inline return
+  uses `ApplyResult`. Descendant stages use the enclosing type context,
+  such as `IdentityNext` for another binder. These aliases name the
+  same exact Swift value even when a generic function or host container
+  carries it. Opaque nominal payloads do not contribute callback aliases.
 
-- A named method retains every declared type binder. If a binder is absent
+- A named method retains every declared type binder and shows its written
+  name in Swift casing, with a distinct spelling for any name collision.
+  If a binder is absent
   from its native arguments and result, select it with the trailing
   `asKioType<i>: T.self` parameter, using its zero-based head-binder index.
   A host protocol implementation declares the matching `T.Type` parameter.
@@ -401,7 +462,7 @@ build {
 
   target swift {
     out "out/swift/";
-    baseline v6_0
+    baseline v6_3
   }
 }
 
@@ -466,16 +527,21 @@ Save this host as `main.swift` beside the Kio package manifest:
 ```swift
 import Greeter
 
-struct MyHost: GreeterHost {
-    typealias greeter__String = Swift.String
+struct GreeterProvider: GreeterCapabilities.Greeter.Host {
+    typealias Root = MyHost
+    typealias String = Swift.String
 
-    func greeter__print(_ arg0: Swift.String) {
-        print(arg0, terminator: "")
+    func print(_ arg0: Swift.String) {
+        Swift.print(arg0, terminator: "")
     }
 }
 
-let pkg = createGreeter(host: MyHost())
-pkg.greeter.KioModule_main.main()
+struct MyHost: GreeterHost {
+    var greeter: GreeterProvider { GreeterProvider() }
+}
+
+let pkg = Greeter.create(host: MyHost())
+pkg.greeter.main.main()
 ```
 
 Compile the generated source as a static library and module, then link the
@@ -485,7 +551,8 @@ host against it. The module name must match the marker in `pkg.swift`:
 mkdir -p out/swift-host
 swiftc -emit-library -static -emit-module -module-name Greeter \
   -emit-module-path out/swift-host/Greeter.swiftmodule \
-  out/swift/*.swift -o out/swift-host/libGreeter.a
+  out/swift/pkg.swift out/swift/host.swift out/swift/shapes.swift \
+  out/swift/ffi.swift out/swift/kio_runtime.swift -o out/swift-host/libGreeter.a
 swiftc -I out/swift-host -L out/swift-host -lGreeter \
   main.swift -o out/swift-host/host
 ./out/swift-host/host

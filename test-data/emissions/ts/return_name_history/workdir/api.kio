@@ -1,0 +1,5 @@
+mod api;
+
+pub type { Users: . { pub mk; pub get } }
+
+pub fn kid() { () }

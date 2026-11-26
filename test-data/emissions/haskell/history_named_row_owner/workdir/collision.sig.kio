@@ -1,0 +1,24 @@
+sig collision v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod collision/api {
+        pub type Contact = Name & Email;
+        pub type { Email: . { pub mk; pub get } };
+        pub type { Name: . { pub mk; pub get } };
+        pub fn foo(value: Contact) -> Contact
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod collision/interface/views/exports/api/foo {
+        pub fn marker()
+      }
+    }
+  }
+}

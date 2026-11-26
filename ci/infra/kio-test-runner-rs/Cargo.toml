@@ -48,7 +48,7 @@ rust = ["typed-native", "dep:tempfile", "dep:blake3", "dep:fs2", "compiler-admis
 # to skip `go build` on warm runs, so it pulls in tempfile + blake3 + fs2
 # like the rust runner.
 go = ["typed-native", "dep:tempfile", "dep:blake3", "dep:fs2", "compiler-admission"]
-# The `python` runner imports the emitted `<ns>.py` module in a
+# The `python` runner imports the emitted `src/<ns>/__init__.py` module in a
 # Python subprocess with a synthesized protocol host object, deriving
 # the `create_<value-brand>` factory from the harness-supplied effective
 # artifact namespace.

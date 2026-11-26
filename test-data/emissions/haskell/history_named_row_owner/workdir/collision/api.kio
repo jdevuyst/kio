@@ -1,0 +1,7 @@
+mod collision/api;
+
+pub type { Name: .; Email: . }
+
+pub type Contact = Name & Email;
+
+pub fn foo(value: Contact) -> Contact { value }

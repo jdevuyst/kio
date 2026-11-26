@@ -1,0 +1,14 @@
+pkg trailing_export_methods;
+
+build {
+  cache "out/.kio-cache/";
+
+  target swift {
+    out "out/swift/";
+    baseline v6_3
+  }
+}
+
+bridge {
+  api
+}

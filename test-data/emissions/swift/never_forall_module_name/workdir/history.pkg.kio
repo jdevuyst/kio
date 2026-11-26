@@ -1,0 +1,14 @@
+pkg history;
+
+build {
+  target swift {
+    out "out/swift/";
+    baseline v6_3;
+    namespace "Never"
+  }
+}
+
+bridge {
+  history;
+  history/**
+}

@@ -1,0 +1,6 @@
+mod api/users;
+
+import defs { type Email }
+import defs { type Name }
+
+pub type Contact = Name & Email;

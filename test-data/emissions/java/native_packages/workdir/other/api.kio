@@ -1,0 +1,7 @@
+mod api;
+
+host fn first();
+
+host fn second();
+
+pub fn ready() { second() }

@@ -52,10 +52,9 @@ use std::sync::Arc;
 pub type ReplayError = Error;
 
 /// The version-exact nominal declarations reachable from one frozen host
-/// function origin. Each host function owns a separate logical closure: the
-/// map is never unioned with declarations reachable from another root or from
-/// a later live interface. [`Arc`] only shares immutable declaration storage
-/// between roots frozen against the same replay generation.
+/// function origin. Retained presentation shares its root's immutable closure.
+/// Separate roots keep separate maps even when they share declarations from
+/// the same replay generation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct FrozenTypeClosure {
     pub(crate) declarations: BTreeMap<QualifiedName, Arc<FrozenTypeDeclaration>>,
@@ -97,13 +96,143 @@ pub struct ReplayedInterface {
     pub live_frozen: Vec<RemovedItem>,
 }
 
+/// A validated sealed prefix and its compact source-name history. It can
+/// validate a draft only after checking that the prefix matches exactly.
+pub(crate) struct ValidatedSignaturePrefix {
+    package: String,
+    version: u32,
+    sealed_blocks: Vec<SigVersion<Surface>>,
+    state: ReplayState,
+}
+
+impl ValidatedSignaturePrefix {
+    pub(crate) fn sealed(&self) -> ReplayedInterface {
+        self.state.clone().finish()
+    }
+
+    /// Reuse a validated prefix only for exactly the same sealed artifact;
+    /// the independently supplied draft still runs the normal validator.
+    pub(crate) fn validate(&self, file: &SignatureFile<Surface>) -> Result<(), ReplayError> {
+        let through = self.version.saturating_sub(1);
+        let blocks: Vec<_> = file
+            .versions
+            .iter()
+            .filter(|block| block.version <= through)
+            .cloned()
+            .collect();
+        let drafts: Vec<_> = file
+            .versions
+            .iter()
+            .filter(|block| block.version > through)
+            .collect();
+        if file.pkg != self.package
+            || file.version != self.version
+            || blocks != self.sealed_blocks
+            || drafts.len() > 1
+            || drafts.iter().any(|block| block.version != self.version)
+        {
+            return Err(crate::error::Error::bridge(
+                crate::span::Span::new(0, 0),
+                "signature changelog does not match the validated sealed prefix".to_owned(),
+            ));
+        }
+        let mut state = self.state.clone();
+        for draft in drafts {
+            state.apply_version(draft)?;
+        }
+        Ok(())
+    }
+}
+
+/// Borrowed state of an already validated sealed generation.
+#[derive(Clone, Copy)]
+pub(crate) struct SignatureEpoch<'a> {
+    pub(crate) package: Option<&'a crate::pass::resolve::Package<crate::pass::contract::Contract>>,
+    state: &'a ReplayState,
+    reintroduced: &'a BTreeSet<QualifiedName>,
+    retained_catalog: &'a std::cell::OnceCell<
+        Result<
+            crate::backends::boundary_facade::CheckedRetainedCatalog,
+            crate::backends::boundary_facade::BoundaryFacadeCollectionError,
+        >,
+    >,
+}
+
+impl<'a> SignatureEpoch<'a> {
+    pub(crate) fn get(&self, name: &QualifiedName) -> Option<&ContractEntry> {
+        self.state.live.get(name)
+    }
+
+    pub(crate) fn retired(&self) -> impl Iterator<Item = &'a RemovedItem> + 'a {
+        self.state.retired.values()
+    }
+
+    /// Lazily prepare one shared transient catalog for this checked epoch.
+    pub(crate) fn retained_catalog(
+        &self,
+    ) -> Result<
+        &crate::backends::boundary_facade::CheckedRetainedCatalog,
+        &crate::backends::boundary_facade::BoundaryFacadeCollectionError,
+    > {
+        self.retained_catalog
+            .get_or_init(|| crate::backends::boundary_facade::checked_epoch_retained_catalog(*self))
+            .as_ref()
+    }
+
+    pub(crate) fn reintroduced(&self) -> &BTreeSet<QualifiedName> {
+        self.reintroduced
+    }
+
+    #[cfg(feature = "cli")]
+    pub(crate) fn live(&self) -> impl Iterator<Item = (&QualifiedName, &ContractEntry)> {
+        self.state.live.iter()
+    }
+}
+
+/// Validate each sealed generation once and notify the borrowed observer.
+pub(crate) fn validate_signature_prefix_observed(
+    file: &SignatureFile<Surface>,
+    observer: &mut impl FnMut(u32, SignatureEpoch<'_>),
+) -> Result<ValidatedSignaturePrefix, ReplayError> {
+    let through = file.version.saturating_sub(1);
+    let sealed_blocks: Vec<_> = file
+        .versions
+        .iter()
+        .filter(|block| block.version <= through)
+        .cloned()
+        .collect();
+    let mut versions: Vec<_> = sealed_blocks.iter().collect();
+    versions.sort_by_key(|version| version.version);
+    let mut state = ReplayState::default();
+    for version in versions {
+        let reintroduced = same_generation_reintroductions(version);
+        let retained_catalog = std::cell::OnceCell::new();
+        state.apply_version_observed(version, &mut |state, _package| {
+            observer(
+                version.version,
+                SignatureEpoch {
+                    package: _package,
+                    state,
+                    reintroduced: &reintroduced,
+                    retained_catalog: &retained_catalog,
+                },
+            );
+        })?;
+    }
+    Ok(ValidatedSignaturePrefix {
+        package: file.pkg.clone(),
+        version: file.version,
+        sealed_blocks,
+        state,
+    })
+}
+
 /// One item removed across the replayed history — its normalized
 /// contract entry, the frozen `SigItem` declaration recovered from its
 /// last `add` / `modify` origin (the source of the deprecation re-emit),
 /// the `import` clauses of that origin's module section (so a re-emit of
 /// the frozen declaration re-qualifies cross-module references exactly
-/// as the original did — `kio sig compact` rebuilds a boundary section's
-/// `uses` from these), and the version at which it was last removed.
+/// as the original did), and the version at which it was last removed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemovedItem {
     pub entry: ContractEntry,
@@ -114,10 +243,9 @@ pub struct RemovedItem {
     /// Present exactly when `frozen` is a host function. Together with the
     /// outer `entry`, `frozen`, and `uses`, this captures one complete root at
     /// one replay generation without duplicating that root's data.
-    pub(crate) frozen_type_closure: Option<FrozenTypeClosure>,
+    pub(crate) frozen_type_closure: Option<Arc<FrozenTypeClosure>>,
     /// Complete recursive declaration epoch owning this member at its last
-    /// add/modify origin. Compact uses it to reconstruct the mandatory
-    /// version-leading `with` group.
+    /// add/modify origin.
     pub(crate) recursive_context: Option<Arc<SigModuleSection<Surface>>>,
     pub removed_at_version: u32,
 }
@@ -176,12 +304,17 @@ struct ReplayState {
 
 type TypeCatalog = BTreeMap<QualifiedName, Arc<FrozenTypeDeclaration>>;
 
+#[cfg(test)]
+thread_local! {
+    static REPLAYED_GENERATIONS: std::cell::RefCell<Option<Vec<u32>>> = const { std::cell::RefCell::new(None) };
+}
+
 #[derive(Debug, Clone)]
 struct FrozenRecord {
     entry: ContractEntry,
     frozen: SigItem<Surface>,
     imports: Vec<Import>,
-    frozen_type_closure: Option<FrozenTypeClosure>,
+    frozen_type_closure: Option<Arc<FrozenTypeClosure>>,
     recursive_context: Option<Arc<SigModuleSection<Surface>>>,
     canonical: Option<SigItem<Prime>>,
     canonical_recursive_context: Option<Arc<SigModuleSection<Prime>>>,
@@ -238,6 +371,23 @@ enum SectionKind {
 
 impl ReplayState {
     fn apply_version(&mut self, version: &SigVersion<Surface>) -> Result<(), ReplayError> {
+        self.apply_version_observed(version, &mut |_, _| {})
+    }
+
+    fn apply_version_observed(
+        &mut self,
+        version: &SigVersion<Surface>,
+        observer: &mut impl FnMut(
+            &Self,
+            Option<&crate::pass::resolve::Package<crate::pass::contract::Contract>>,
+        ),
+    ) -> Result<(), ReplayError> {
+        #[cfg(test)]
+        REPLAYED_GENERATIONS.with(|work| {
+            if let Some(generations) = work.borrow_mut().as_mut() {
+                generations.push(version.version);
+            }
+        });
         let (mut staged, pending) = self.stage_version(version)?;
         let pre_removal =
             super::validate::canonicalize_pending(self.canonical_live_epoch(), &pending)?;
@@ -245,7 +395,9 @@ impl ReplayState {
         staged.install_canonical_declarations(&pending, &pre_removal);
         let live_epoch = staged.canonical_live_epoch();
         super::validate::validate_recursive_context_partition(&live_epoch)?;
-        super::validate::validate_epoch(&live_epoch)?;
+        super::validate::validate_epoch_observed(&live_epoch, &mut |package| {
+            observer(&staged, package)
+        })?;
         *self = staged;
         Ok(())
     }
@@ -560,12 +712,12 @@ impl ReplayState {
             }
 
             let frozen_type_closure = match &projected_item {
-                SigItem::HostFn(host_fn) => Some(freeze_host_fn_type_closure(
+                SigItem::HostFn(host_fn) => Some(Arc::new(freeze_host_fn_type_closure(
                     host_fn,
                     &module_path,
                     &imports,
                     version_catalog,
-                )?),
+                )?)),
                 SigItem::HostType(_)
                 | SigItem::TypeAlias(_)
                 | SigItem::Newtype(_)
@@ -596,7 +748,7 @@ impl ReplayState {
 
     fn finish(self) -> ReplayedInterface {
         // The live items' frozen declarations, in module-qualified-name
-        // order — compact materializes these into the boundary block.
+        // order.
         let mut live_frozen: Vec<RemovedItem> = self
             .live
             .keys()
@@ -976,6 +1128,32 @@ struct VersionTargetSpans {
     context_refs: BTreeMap<QualifiedName, Span>,
     inline: BTreeMap<QualifiedName, Span>,
     removed: BTreeMap<QualifiedName, Span>,
+}
+
+// A breaking removal followed by a nonbreaking add can withdraw and
+// reintroduce one identity within the same sealed generation. Intermediate
+// states need not form independently valid interfaces.
+fn same_generation_reintroductions(version: &SigVersion<Surface>) -> BTreeSet<QualifiedName> {
+    let (Some(breaking), Some(nonbreaking)) = (&version.breaking, &version.nonbreaking) else {
+        return BTreeSet::new();
+    };
+    let removed: BTreeSet<_> = breaking.remove_refs.iter().map(qualified_ref).collect();
+    let mut added: BTreeSet<_> = nonbreaking.add_refs.iter().map(qualified_ref).collect();
+    for section in &nonbreaking.add {
+        let module = module_path_str(&section.path);
+        for item in &section.items {
+            if let SigItem::TypeRecGroup(group) = item {
+                for member in &group.members {
+                    if let Some(name) = sig_type_rec_member_name(member) {
+                        added.insert(QualifiedName::new(&module, name));
+                    }
+                }
+            } else {
+                added.insert(QualifiedName::new(&module, sig_item_name(item)));
+            }
+        }
+    }
+    removed.intersection(&added).cloned().collect()
 }
 
 fn version_target_spans(version: &SigVersion<Surface>) -> VersionTargetSpans {
@@ -1484,6 +1662,159 @@ mod tests {
     use crate::ast::SigItem;
     use crate::pass::parser::parse_signature_file;
     use crate::sig::ContractSide;
+
+    #[cfg(feature = "surface")]
+    #[test]
+    fn observed_epoch_plans_selected_callable_with_current_aliases() {
+        use crate::ast::{Item, Routed};
+        use crate::backends::boundary_facade::{
+            BoundaryFacadePlan, FacadeUse, PreparedBoundaryScheme,
+        };
+        let source = r#"sig collision v(3);
+v(1) { nonbreaking { add {
+  mod collision/api { pub type A = .; pub fn foo(value: A) -> A; };
+  mod collision/interface/views/exports/api/foo { pub fn marker(); }
+} } }
+v(2) { breaking { modify { mod collision/api { pub type A = . & . & .; } }; remove { collision/interface/views/exports/api/foo.marker; } } }
+"#;
+        let file = parse_signature_file(source, Some("collision")).expect("signature syntax");
+        let mut state = ReplayState::default();
+        let mut claims = Vec::new();
+        for version in &file.versions {
+            state
+                .apply_version_observed(version, &mut |state, package| {
+                    let package = package.expect("callable remains live");
+                    let entry = package.module("collision/api").expect("candidate module");
+                    let function = entry
+                        .module
+                        .items
+                        .iter()
+                        .find_map(|item| match item {
+                            Item::FnDef(function) if function.name == "foo" => Some(function),
+                            _ => None,
+                        })
+                        .expect("candidate function");
+                    let scheme = function
+                        .sig
+                        .signature_ty(function.ret.clone(), function.ret.span());
+                    let local = std::collections::HashMap::new();
+                    let cross_module = std::collections::HashMap::new();
+                    let aliases = crate::pass::typecheck_core::AliasCtx {
+                        local: &local,
+                        cross_module: &cross_module,
+                        type_interner: None,
+                        source_module: None,
+                        package: Some(package),
+                        binder_locals: None,
+                    };
+                    let (expanded, canonical) =
+                        crate::pass::typecheck_core::canonicalize_deep_for_comparison(
+                            &scheme, &aliases, true,
+                        );
+                    assert!(canonical);
+                    let routed = crate::ast::convert_type::<_, Routed>(&expanded);
+                    let nominals = BTreeSet::new();
+                    let prepared = PreparedBoundaryScheme::try_new(&routed, &nominals)
+                        .expect("validated scheme");
+                    let plan = BoundaryFacadePlan::from_prepared_scheme(prepared);
+                    let compound = plan
+                        .uses()
+                        .iter()
+                        .any(|use_| matches!(use_, FacadeUse::Product { .. }));
+                    let owner = state
+                        .live
+                        .contains_key(&name("collision/interface/views/exports/api/foo", "marker"));
+                    claims.push((owner, compound));
+                })
+                .expect("validate generation");
+        }
+        assert_eq!(claims, vec![(true, false), (false, true)]);
+    }
+
+    #[cfg(all(feature = "cli", feature = "surface"))]
+    #[test]
+    fn retained_catalog_is_shared_by_epoch_observers() {
+        let source = "sig app v(3); v(1) { breaking { add { mod api { host fn call(); } } } } v(2) { nonbreaking { remove { api.call; } } }";
+        let file = parse_signature_file(source, Some("app")).expect("parse history");
+        let mut visited = 0;
+        let prefix = validate_signature_prefix_observed(&file, &mut |_, epoch| {
+            let first = epoch.retained_catalog().expect("first observer");
+            let second = epoch.retained_catalog().expect("second observer");
+            assert!(
+                std::ptr::eq(first, second),
+                "same epoch shares one retained catalog"
+            );
+            visited += 1;
+        })
+        .expect("validate history");
+        prefix.validate(&file).expect("validate draft");
+        assert_eq!(visited, 2);
+    }
+
+    #[cfg(all(feature = "cli", feature = "surface"))]
+    #[test]
+    fn sealed_observer_records_same_generation_reintroduction() {
+        let source = r#"sig app v(4);
+v(1) { nonbreaking { add { mod api { pub fn return_(); } } } }
+v(2) { nonbreaking { add { mod api { pub fn return(); } } } }
+v(3) { breaking { remove { api.return_; api.return; } }; nonbreaking { add { mod api { pub fn return(); } } } }
+"#;
+        let file = parse_signature_file(source, Some("app")).expect("parse history");
+        let mut observed = Vec::new();
+        let prefix = validate_signature_prefix_observed(&file, &mut |generation, epoch| {
+            observed.push((generation, epoch.reintroduced().clone()));
+        })
+        .expect("validate history");
+        prefix.validate(&file).expect("validate draft");
+        assert_eq!(observed[2].1, BTreeSet::from([name("api", "return")]));
+        assert!(
+            prefix
+                .sealed()
+                .current
+                .items
+                .contains_key(&name("api", "return"))
+        );
+    }
+
+    #[cfg(all(feature = "cli", feature = "surface"))]
+    #[test]
+    fn validated_prefix_rejects_different_sealed_source_and_invalid_draft() {
+        let source = "sig app v(2); v(1) { nonbreaking { add { mod api { pub fn first(); } } } }";
+        let original = parse_signature_file(source, Some("app")).expect("parse original");
+        let prefix =
+            validate_signature_prefix_observed(&original, &mut |_, _| {}).expect("validate prefix");
+        let changed = parse_signature_file(&source.replace("first", "other"), Some("app"))
+            .expect("parse changed");
+        assert!(prefix.validate(&changed).is_err());
+        let invalid = format!("{source} v(2) {{ breaking {{ remove {{ api.missing; }} }} }}");
+        let invalid = parse_signature_file(&invalid, Some("app")).expect("parse invalid draft");
+        assert!(prefix.validate(&invalid).is_err());
+    }
+
+    #[cfg(all(feature = "cli", feature = "surface"))]
+    #[test]
+    fn validated_prefix_is_reused_for_distinct_drafts() {
+        let source = "sig app v(3);
+v(1) { nonbreaking { add { mod api { pub fn first(); } } } }
+v(2) { nonbreaking { add { mod api { pub fn second(); } } } }";
+        let original = format!(
+            "{source}\nv(3) {{ nonbreaking {{ add {{ mod api {{ pub fn third(); }} }} }} }}"
+        );
+        let reconstructed = format!(
+            "{source}\nv(3) {{ nonbreaking {{ add {{ mod api {{ pub fn other(); }} }} }} }}"
+        );
+        let original = parse_signature_file(&original, Some("app")).expect("parse original");
+        let reconstructed = parse_signature_file(&reconstructed, Some("app")).expect("parse draft");
+        REPLAYED_GENERATIONS.with(|work| *work.borrow_mut() = Some(Vec::new()));
+        let prefix =
+            validate_signature_prefix_observed(&original, &mut |_, _| {}).expect("validate prefix");
+        prefix.validate(&original).expect("validate on-disk draft");
+        prefix
+            .validate(&reconstructed)
+            .expect("validate reconstructed draft");
+        let generations = REPLAYED_GENERATIONS.with(|work| work.borrow_mut().take().unwrap());
+        assert_eq!(generations, [1, 2, 3, 3]);
+    }
 
     fn replay_src(src: &str) -> ReplayedInterface {
         let file = parse_signature_file(src, None)

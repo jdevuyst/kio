@@ -1,0 +1,19 @@
+mod api;
+
+host type Box[T];
+
+pub type Identity = [T] T -> T;
+
+pub fn generic[T](value: T) -> T { value }
+
+pub fn keep(boxed: Box[Identity]) -> Box[Identity] { boxed }
+
+pub fn echo(callback: Identity) -> Identity { callback }
+
+pub fn apply(callback: [T] T -> T) -> [T] T -> T { callback }
+
+pub type Apply_callback = [A] A -> A;
+
+pub type First_stage = [A][B] (A & B) -> A;
+
+pub fn adopt(stage: First_stage) -> First_stage { stage }

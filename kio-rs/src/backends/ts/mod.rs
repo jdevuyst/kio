@@ -29,7 +29,12 @@
 //! framework in [`super`] documents the per-backend convention every
 //! backend follows.
 
+mod catalog_names;
 pub mod emit;
+#[cfg(feature = "cli")]
+pub(crate) use catalog_names::TypeCatalogNameHistory;
+#[cfg(feature = "cli")]
+pub(crate) use emit::lower_package_to_dts_with_histories;
 
 use super::{FieldAccessStyle, Profile, RuntimeSupport};
 
@@ -57,5 +62,6 @@ pub fn profile() -> Profile {
 }
 
 pub use crate::backends::ts::emit::{
-    EmitError, lower_package_to_dts, lower_package_to_dts_with_signature,
+    EmitError, lower_package_to_dts, lower_package_to_dts_with_changelog,
+    lower_package_to_dts_with_signature,
 };

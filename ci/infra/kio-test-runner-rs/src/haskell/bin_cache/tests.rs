@@ -38,7 +38,6 @@ fn native_input_admission_counts_package_and_driver_and_skips_cache_hits() {
         .unwrap();
         let tree = super::HaskellBuildTree {
             ghc_identity: "fixture".into(),
-            main_module: "Main.hs".into(),
             profile: OptProfile::Unoptimized,
             files: vec![
                 (
@@ -61,7 +60,7 @@ fn ghc_build_uses_the_shared_outer_observer_shape() {
     let observer = crate::compiler_observer::CompilerObserver::for_test("observe");
     let command = super::ghc_compile_command(&observer);
     assert_eq!(command.get_program(), "observe");
-    assert_eq!(command.get_args().collect::<Vec<_>>(), ["ghc"]);
+    assert_eq!(command.get_args().collect::<Vec<_>>(), ["cabal"]);
 }
 
 #[cfg(unix)]
@@ -97,7 +96,6 @@ fn failed_native_compile_keeps_process_evidence_and_never_publishes() {
         let tree = super::HaskellBuildTree {
             ghc_identity: "fake compiler".into(),
             files: vec![(PathBuf::from("Main.hs"), b"module Main where".to_vec())],
-            main_module: "Main.hs".into(),
             profile: OptProfile::Unoptimized,
         };
         let cache_root = fixture.path().join("cache");
@@ -187,6 +185,16 @@ fn bin_key_changes_on_platform() {
     let a = bin_key(&i);
     i.ghc_identity = "9.10.3\naarch64-apple-darwin".into();
     assert_ne!(a, bin_key(&i));
+}
+
+#[test]
+fn bin_key_changes_on_cabal_version_and_manifest() {
+    let first = input(&[("package0/library.cabal", b"name: first")]);
+    let mut next_tool = first.clone();
+    next_tool.ghc_identity.push_str("\ncabal:3.16.1.0");
+    assert_ne!(bin_key(&first), bin_key(&next_tool));
+    let next_manifest = input(&[("package0/library.cabal", b"name: second")]);
+    assert_ne!(bin_key(&first), bin_key(&next_manifest));
 }
 
 #[test]

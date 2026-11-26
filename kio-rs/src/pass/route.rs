@@ -83,6 +83,235 @@ use crate::ast::{
 };
 use crate::pass::resolve::{ModuleEntry, Package, PackageFileEntry};
 
+/// Represented boundary types, captured before routing unfolds aliases. These
+/// trees are presentation data; routed types remain the semantic authority.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct RepresentedCallable {
+    pub(crate) signature: Signature<Enriched>,
+    pub(crate) result: Type<Enriched>,
+    /// Whether each value slot has a represented name. Core binders may be
+    /// synthesized from erased source patterns; this does not certify authorship.
+    pub(crate) named_parameters: Vec<bool>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct RepresentedNominal {
+    pub(crate) universals: Vec<crate::ast::TypeParam>,
+    pub(crate) existentials: Vec<crate::ast::TypeParam>,
+    pub(crate) payload: Option<Type<Enriched>>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct RepresentedAlias {
+    pub(crate) binders: Vec<crate::ast::TypeParam>,
+    pub(crate) body: Type<Enriched>,
+    pub(crate) exported: bool,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct BoundaryPresentation {
+    pub(crate) functions: BTreeMap<(String, String), std::sync::Arc<RepresentedCallable>>,
+    pub(crate) hosts: BTreeMap<(String, String), std::sync::Arc<RepresentedCallable>>,
+    pub(crate) nominals: BTreeMap<(String, String), std::sync::Arc<RepresentedNominal>>,
+    pub(crate) aliases: BTreeMap<(String, String), RepresentedAlias>,
+}
+
+impl BoundaryPresentation {
+    fn capture(package: &Package<Enriched>) -> Self {
+        let bridged = crate::pass::resolve::bridged_module_paths(package);
+        let mut result = Self::default();
+        let mut aliases = BTreeMap::new();
+        let mut needed = BTreeSet::new();
+        for (path, entry) in package.modules() {
+            for item in &entry.module.items {
+                crate::pass::resolve::for_each_item_declaration(item, |decl| {
+                    if let Some(alias) = decl.type_alias() {
+                        let key = (path.to_owned(), alias.name.clone());
+                        aliases.insert(key.clone(), (entry, alias));
+                        if bridged.contains(path) && alias.vis.is_exported() {
+                            needed.insert(key);
+                        }
+                    }
+                    if !bridged.contains(path) {
+                        return;
+                    }
+                    if let Some(function) = decl.fn_def().filter(|f| f.vis.is_exported()) {
+                        let (signature, result_ty) =
+                            crate::pass::resolve::qualify_contract_fn_signature_and_ret_in_entry(
+                                &function.sig,
+                                &function.ret,
+                                entry,
+                            );
+                        result.functions.insert(
+                            (path.to_owned(), function.name.clone()),
+                            std::sync::Arc::new(RepresentedCallable {
+                                signature,
+                                result: result_ty,
+                                named_parameters: function
+                                    .sig
+                                    .params
+                                    .iter()
+                                    .filter_map(|param| match param {
+                                        SignatureParam::Value(_) => Some(true),
+                                        SignatureParam::Type(_) => None,
+                                    })
+                                    .collect(),
+                            }),
+                        );
+                    }
+                    if let Some(host) = decl.host_fn() {
+                        let params = host
+                            .params
+                            .iter()
+                            .map(|param| match param {
+                                crate::ast::HostFnParam::Type(param) => {
+                                    SignatureParam::Type(param.clone())
+                                }
+                                crate::ast::HostFnParam::Value(param) => {
+                                    SignatureParam::Value(Param {
+                                        name: param.name.clone().unwrap_or_default(),
+                                        ty: Some(param.ty.clone()),
+                                        pattern: (),
+                                        meta: param.meta.clone(),
+                                    })
+                                }
+                            })
+                            .collect();
+                        let signature = Signature::from_parts(params, host.param_groups.clone());
+                        let (signature, result_ty) =
+                            crate::pass::resolve::qualify_contract_fn_signature_and_ret_in_entry(
+                                &signature, &host.ret, entry,
+                            );
+                        result.hosts.insert(
+                            (path.to_owned(), host.name.clone()),
+                            std::sync::Arc::new(RepresentedCallable {
+                                signature,
+                                result: result_ty,
+                                named_parameters: host
+                                    .params
+                                    .iter()
+                                    .filter_map(|param| match param {
+                                        crate::ast::HostFnParam::Value(param) => {
+                                            Some(param.name.is_some())
+                                        }
+                                        crate::ast::HostFnParam::Type(_) => None,
+                                    })
+                                    .collect(),
+                            }),
+                        );
+                    }
+                    if let Some(nominal) = decl.newtype().filter(|n| n.host_surface().is_some()) {
+                        let binders: Vec<_> = nominal
+                            .type_params
+                            .iter()
+                            .chain(&nominal.existential_params)
+                            .cloned()
+                            .collect();
+                        let locals = binders
+                            .iter()
+                            .map(|p| (p.name.clone(), p.effective_kind()))
+                            .collect();
+                        let payload = nominal.host_surface().and_then(|s| {
+                            s.payload().map(|ty| {
+                                crate::pass::resolve::qualify_contract_type_in_entry(
+                                    ty, entry, &locals,
+                                )
+                            })
+                        });
+                        result.nominals.insert(
+                            (path.to_owned(), nominal.name.clone()),
+                            std::sync::Arc::new(RepresentedNominal {
+                                universals: nominal.type_params.clone(),
+                                existentials: nominal.existential_params.clone(),
+                                payload,
+                            }),
+                        );
+                    }
+                });
+            }
+        }
+        for callable in result.functions.values().chain(result.hosts.values()) {
+            for param in &callable.signature.params {
+                if let SignatureParam::Value(param) = param
+                    && let Some(ty) = &param.ty
+                {
+                    collect_alias_references(ty, &aliases, &mut needed);
+                }
+            }
+            collect_alias_references(&callable.result, &aliases, &mut needed);
+        }
+        for nominal in result.nominals.values() {
+            if let Some(ty) = &nominal.payload {
+                collect_alias_references(ty, &aliases, &mut needed);
+            }
+        }
+        while let Some(key) = needed.pop_first() {
+            if result.aliases.contains_key(&key) {
+                continue;
+            }
+            let Some((entry, alias)) = aliases.get(&key) else {
+                continue;
+            };
+            let locals = alias
+                .type_params
+                .iter()
+                .map(|p| (p.name.clone(), p.effective_kind()))
+                .collect();
+            let body =
+                crate::pass::resolve::qualify_contract_type_in_entry(&alias.body, entry, &locals);
+            collect_alias_references(&body, &aliases, &mut needed);
+            let exported = bridged.contains(&key.0) && alias.vis.is_exported();
+            result.aliases.insert(
+                key,
+                RepresentedAlias {
+                    binders: alias.type_params.clone(),
+                    body,
+                    exported,
+                },
+            );
+        }
+        result
+    }
+}
+
+fn collect_alias_references<T>(
+    ty: &Type<Enriched>,
+    aliases: &BTreeMap<(String, String), T>,
+    needed: &mut BTreeSet<(String, String)>,
+) {
+    let mut pending = vec![ty];
+    while let Some(ty) = pending.pop() {
+        match ty {
+            Type::Path { segments, args, .. } => {
+                if let Some((leaf, module)) = segments.split_last() {
+                    let key = (
+                        module
+                            .iter()
+                            .map(|part| part.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join("/"),
+                        leaf.name.clone(),
+                    );
+                    if aliases.contains_key(&key) {
+                        needed.insert(key);
+                    }
+                }
+                pending.extend(args);
+            }
+            Type::Function { param, ret, .. } => {
+                pending.push(param);
+                pending.push(ret);
+            }
+            Type::Product { left, right, .. } | Type::Sum { left, right, .. } => {
+                pending.push(left);
+                pending.push(right);
+            }
+            Type::Forall { body, .. } => pending.push(body),
+            Type::Unit { .. } | Type::Bottom { .. } | Type::Infer { .. } | Type::Goal { .. } => {}
+        }
+    }
+}
+
 #[cfg(all(test, feature = "surface"))]
 mod type_rec_group_lowering_work {
     use std::cell::Cell;
@@ -155,7 +384,10 @@ pub fn route_package(package: &Package<Enriched>) -> Package<Routed> {
                 meta: convert_meta(&entry.package_file.meta),
             },
         });
-    Package::<Routed>::from_parts(modules, export)
+    let mut routed = Package::<Routed>::from_parts(modules, export);
+    routed.boundary_presentation =
+        Some(std::sync::Arc::new(BoundaryPresentation::capture(package)));
+    routed
 }
 
 // ---- LoweringCtx --------------------------------------------------------

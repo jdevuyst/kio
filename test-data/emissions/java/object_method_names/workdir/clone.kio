@@ -1,0 +1,3 @@
+mod clone;
+
+host fn ping();

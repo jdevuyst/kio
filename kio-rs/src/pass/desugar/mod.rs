@@ -64,6 +64,7 @@ use crate::ast::{
 use crate::error::Error;
 use crate::pass::desugar::walk::SurfaceToDesugared;
 use crate::pass::resolve::LocatedError;
+use crate::pass::visit_mut::{TypecheckVisitMut, walk_type};
 use crate::span::Span;
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
@@ -1576,30 +1577,22 @@ fn rec_state_outer_type_params(
 fn rec_wrapper_outer_signature(
     sig: &Signature<Desugared>,
     ret: &Type<Desugared>,
-    type_params: &[TypeParam],
     outer_params: &[TypeParam],
 ) -> (Signature<Desugared>, Type<Desugared>, Vec<Param<Desugared>>) {
-    let subst: std::collections::HashMap<String, Type<Desugared>> = type_params
-        .iter()
-        .zip(outer_params)
-        .map(|(source, outer)| {
-            (
-                source.name.clone(),
-                Type::synth_path(vec![outer.name.clone()], Vec::new(), outer.span),
-            )
-        })
-        .collect();
+    let mut subst = std::collections::HashMap::new();
     let mut outer_iter = outer_params.iter();
     let params = sig
         .params
         .iter()
         .map(|param| match param {
-            SignatureParam::Type(_) => SignatureParam::Type(
-                outer_iter
-                    .next()
-                    .expect("outer param count matches")
-                    .clone(),
-            ),
+            SignatureParam::Type(source) => {
+                let outer = outer_iter.next().expect("outer param count matches");
+                subst.insert(
+                    source.name.clone(),
+                    Type::synth_path(vec![outer.name.clone()], Vec::new(), outer.span),
+                );
+                SignatureParam::Type(outer.clone())
+            }
             SignatureParam::Value(value) => SignatureParam::Value(Param {
                 name: value.name.clone(),
                 ty: value.ty.as_ref().map(|ty| subst_rec_type(ty, &subst)),
@@ -1612,6 +1605,138 @@ fn rec_wrapper_outer_signature(
     let wrapper_ret = subst_rec_type(ret, &subst);
     let wrapper_value_params = signature_value_params(&wrapper_sig);
     (wrapper_sig, wrapper_ret, wrapper_value_params)
+}
+
+/// A continuation's private state and its public entry can bind the same
+/// types with different names. Rebind the complete entry, including the
+/// generated type arguments in its loop, and freshen intervening binders.
+fn restore_rec_wrapper_type_names(wrapper: &mut FnDef<Desugared>, source: &[TypeParam]) {
+    #[derive(Default)]
+    struct TypeNames {
+        taken: std::collections::HashSet<String>,
+        free_at: std::collections::HashMap<String, usize>,
+        bound: Vec<String>,
+        head_binders: usize,
+    }
+
+    impl TypecheckVisitMut<Desugared> for TypeNames {
+        fn enter_type_binder(&mut self, param: &mut TypeParam, _: Span) {
+            self.taken.insert(param.name.clone());
+            self.bound.push(param.name.clone());
+        }
+
+        fn exit_type_binder(&mut self, _: &mut TypeParam, _: Span) {
+            self.bound.pop();
+        }
+
+        fn visit_type(&mut self, ty: &mut Type<Desugared>) {
+            if let Type::Path { segments, .. } = ty
+                && let [segment] = segments.as_slice()
+            {
+                self.taken.insert(segment.name.clone());
+                if !self.bound.contains(&segment.name) {
+                    self.free_at.insert(segment.name.clone(), self.head_binders);
+                }
+            }
+            walk_type(self, ty);
+        }
+    }
+
+    struct Rebind {
+        bound: Vec<(String, String)>,
+        taken: std::collections::HashSet<String>,
+    }
+
+    impl Rebind {
+        fn bind(&mut self, param: &mut TypeParam, name: String) {
+            self.bound.push((param.name.clone(), name.clone()));
+            param.rename(name);
+        }
+    }
+
+    impl TypecheckVisitMut<Desugared> for Rebind {
+        fn enter_type_binder(&mut self, param: &mut TypeParam, _: Span) {
+            let mut name = param.name.clone();
+            if self
+                .bound
+                .iter()
+                .any(|(old, new)| old != new && *new == name)
+            {
+                name = crate::pass::typecheck_core::fresh_type_var(&name, &self.taken);
+                self.taken.insert(name.clone());
+            }
+            self.bind(param, name);
+        }
+
+        fn exit_type_binder(&mut self, _: &mut TypeParam, _: Span) {
+            self.bound.pop();
+        }
+
+        fn visit_type(&mut self, ty: &mut Type<Desugared>) {
+            if let Type::Path { segments, .. } = ty
+                && let [segment] = segments.as_mut_slice()
+                && let Some((_, name)) = self
+                    .bound
+                    .iter()
+                    .rev()
+                    .find(|(old, _)| *old == segment.name)
+            {
+                segment.name.clone_from(name);
+            }
+            walk_type(self, ty);
+        }
+    }
+
+    let mut names = TypeNames::default();
+    for param in &mut wrapper.sig.params {
+        match param {
+            SignatureParam::Type(param) => {
+                names.head_binders += 1;
+                names.enter_type_binder(param, wrapper.meta.span);
+            }
+            SignatureParam::Value(value) => {
+                if let Some(ty) = &mut value.ty {
+                    names.visit_type(ty);
+                }
+            }
+        }
+    }
+    names.visit_type(&mut wrapper.ret);
+    names.visit_expr(&mut wrapper.body);
+
+    let mut rebind = Rebind {
+        bound: Vec::new(),
+        taken: names.taken,
+    };
+    rebind
+        .taken
+        .extend(source.iter().map(|param| param.name.clone()));
+    let mut source = source.iter().enumerate();
+    for param in &mut wrapper.sig.params {
+        match param {
+            SignatureParam::Type(param) => {
+                let (index, source) = source.next().expect("rec wrapper preserves type stages");
+                let name = source.name.clone();
+                let name = if names.free_at.get(&name).is_some_and(|at| *at > index)
+                    || rebind.bound.iter().any(|(_, existing)| *existing == name)
+                {
+                    let fresh = crate::pass::typecheck_core::fresh_type_var(&name, &rebind.taken);
+                    rebind.taken.insert(fresh.clone());
+                    fresh
+                } else {
+                    name
+                };
+                rebind.bind(param, name);
+            }
+            SignatureParam::Value(value) => {
+                if let Some(ty) = &mut value.ty {
+                    rebind.visit_type(ty);
+                }
+            }
+        }
+    }
+    rebind.visit_type(&mut wrapper.ret);
+    rebind.visit_expr(&mut wrapper.body);
 }
 
 fn finish_cont_rec_member_plans(
@@ -1946,7 +2071,7 @@ impl DesugarVisitor {
                 let value_params = signature_value_params(&sig);
                 let (wrapper_sig, wrapper_ret, wrapper_value_params) =
                     if uses_cont && escape.is_none() {
-                        rec_wrapper_outer_signature(&sig, &ret, &type_params, &state_type_params)
+                        rec_wrapper_outer_signature(&sig, &ret, &state_type_params)
                     } else {
                         (sig.clone(), ret.clone(), value_params.clone())
                     };
@@ -2133,7 +2258,7 @@ impl DesugarVisitor {
             member.meta.span,
         )
         .with_call_diagnostic(crate::ast::RecLoopDiagnostic::Loop { selected_path });
-        Ok(FnDef {
+        let mut wrapper = FnDef {
             // Carry the member's full visibility — including a
             // `pub(<module-path>)` scope — onto the wrapper `fn`, so the
             // restriction is enforced at name resolution rather than being
@@ -2147,7 +2272,11 @@ impl DesugarVisitor {
             body,
             meta: member.meta.clone(),
             doc: member.doc.clone(),
-        })
+        };
+        if ctx.uses_cont && wrapper.vis.is_exported() && !member.type_params.is_empty() {
+            restore_rec_wrapper_type_names(&mut wrapper, &member.type_params);
+        }
+        Ok(wrapper)
     }
 
     fn rec_step_fn(
@@ -7852,6 +7981,88 @@ mod tests {
         assert_eq!(definitions[0].name, "only");
         assert!(is_call_to(&definitions[0].body, "loop"));
         assert_eq!(desugared_path_use_count(&definitions[0].body, "observe"), 1);
+    }
+
+    #[test]
+    fn public_continuation_wrapper_keeps_its_binder_and_inline_step() {
+        let module = d(
+            "mod x; pub rec(loop) fn only[Payload](value: Payload) -> Payload { let next = recur(cont) only(value); observe(next) }",
+        );
+        let definitions = module
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::FnDef(def) => Some(def),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let [wrapper] = definitions.as_slice() else {
+            panic!("the singleton emits one ordinary wrapper with its inline step");
+        };
+        assert!(matches!(
+            wrapper.sig.params.first(),
+            Some(SignatureParam::Type(param)) if param.name == "Payload"
+        ));
+        let Expr::Call { args, .. } = &wrapper.body else {
+            panic!("the wrapper invokes the chosen loop");
+        };
+        let [
+            CallArg::Type(state),
+            CallArg::Type(ret),
+            CallArg::Value(step),
+            CallArg::Value(_),
+        ] = args.as_slice()
+        else {
+            panic!("the loop accepts state and result types before its operands");
+        };
+        let Type::Sum { left, right, .. } = state else {
+            panic!("the loop state admits work and continuation resumption");
+        };
+        for arm in [left, right] {
+            assert!(matches!(arm.as_ref(), Type::Path { args, .. }
+                if matches!(args.as_slice(), [Type::Path { segments, args, .. }]
+                    if args.is_empty() && segments.len() == 1 && segments[0].name == "Payload")));
+        }
+        assert!(matches!(ret, Type::Path { segments, .. } if segments[0].name == "Payload"));
+        assert!(matches!(step, Expr::FnExpr { .. }));
+        assert_eq!(desugared_path_use_count(step, "observe"), 1);
+    }
+
+    #[test]
+    fn restoring_wrapper_names_preserves_nested_and_free_type_bindings() {
+        let mut module = d(
+            "mod x; fn both[Internal](value: Internal) -> [Payload] Internal & Payload { value } fn free[Internal](value: Internal) -> Payload { value }",
+        );
+        for item in &mut module.items {
+            let Item::FnDef(wrapper) = item else {
+                continue;
+            };
+            let mut source = signature_type_params(&wrapper.sig);
+            source[0].rename("Payload".to_owned());
+            restore_rec_wrapper_type_names(wrapper, &source);
+            let outer = &signature_type_params(&wrapper.sig)[0].name;
+            if wrapper.name == "both" {
+                let Type::Forall { param, body, .. } = &wrapper.ret else {
+                    panic!("preserve the nested binder");
+                };
+                assert_eq!(outer, "Payload");
+                assert_ne!(outer, &param.name);
+                let Type::Product { left, right, .. } = body.as_ref() else {
+                    panic!("preserve both bound uses");
+                };
+                assert!(
+                    matches!(left.as_ref(), Type::Path { segments, .. } if &segments[0].name == outer)
+                );
+                assert!(
+                    matches!(right.as_ref(), Type::Path { segments, .. } if segments[0].name == param.name)
+                );
+            } else {
+                assert_ne!(outer, "Payload");
+                assert!(
+                    matches!(&wrapper.ret, Type::Path { segments, .. } if segments[0].name == "Payload")
+                );
+            }
+        }
     }
 
     #[test]

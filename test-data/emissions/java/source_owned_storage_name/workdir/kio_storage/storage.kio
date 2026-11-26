@@ -1,0 +1,5 @@
+mod kio_storage/storage;
+
+host type Box[T];
+
+pub fn echo(value: Box[.]) -> Box[.] { value }

@@ -1,0 +1,3 @@
+mod api/product;
+
+host fn ping();

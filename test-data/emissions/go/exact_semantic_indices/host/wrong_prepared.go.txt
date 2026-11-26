@@ -1,7 +1,7 @@
 package main
 
-import p "driver/out/go"
+import p "kio/pkg-realpack"
 
 func wrongPrepared(pkg *p.Package[int, int, string]) {
-	pkg.Api.ReadNumber(p.CallExp_Api__Box_mk(pkg.Api.KioType_Box, p.PrepareHost_api_Count(pkg, 11)))
+	pkg.Api.ReadNumber(pkg.Api.Box.Mk(pkg.Api.CountView().Prepare(11)))
 }

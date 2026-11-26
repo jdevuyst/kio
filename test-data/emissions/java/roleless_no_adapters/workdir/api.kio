@@ -1,0 +1,13 @@
+mod api;
+
+host type Plain;
+
+host type Box[A];
+
+host type Number role(i32);
+
+host fn box_from_kio() -> Number;
+
+pub fn run() -> Number { box_from_kio() }
+
+pub fn literal() -> Number { 42 }

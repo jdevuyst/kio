@@ -1,0 +1,14 @@
+pkg owners;
+
+build {
+  target java {
+    out "out/java/";
+    baseline v21;
+    namespace "owners"
+  }
+}
+
+bridge {
+  alpha;
+  beta
+}

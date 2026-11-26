@@ -24,14 +24,15 @@ use std::sync::Arc;
 
 use crate::ast::Role;
 use crate::backends::boundary_facade::{
-    BoundaryCallableHeadStage, BoundaryCallablePlan, BoundaryFacadeExecutionUse,
-    BoundaryFacadePlan, BoundaryFacadeSiteId, BoundaryFacadeSiteOwner, BoundaryHostBinding,
-    BoundaryHostBindingOrigin, BoundaryHostTypeBinding, BoundaryNewtypePayloadPlan,
-    BoundaryNewtypeSurface, BoundaryNominalDeclaration, BoundaryNominalTypeParam,
-    BoundaryPublicNewtypeInventoryEntry, CallableExecutionLayout, CallableExecutionStage,
-    CallableSourceParamAdapter, CallableTypeStageAction, CallableValueStageLayout, FacadeBinder,
-    FacadeBinderId, FacadeKind, FacadeShellId, FacadeUse, FacadeUseId,
-    PreparedBoundaryCallableSite, PreparedBoundaryCallableSites, QualifiedTypeName, SemanticKey,
+    BoundaryCallableHeadStage, BoundaryCallablePlan, BoundaryFacadeExecutionPlan,
+    BoundaryFacadeExecutionUse, BoundaryFacadePlan, BoundaryFacadeSiteId, BoundaryFacadeSiteOwner,
+    BoundaryHostBinding, BoundaryHostBindingOrigin, BoundaryHostTypeBinding,
+    BoundaryNewtypePayloadPlan, BoundaryNewtypeSurface, BoundaryNominalDeclaration,
+    BoundaryNominalDependencies, BoundaryNominalTypeParam, BoundaryPublicNewtypeInventoryEntry,
+    CallableExecutionLayout, CallableExecutionStage, CallableSourceParamAdapter,
+    CallableTypeStageAction, CallableValueStageLayout, FacadeBinder, FacadeBinderId, FacadeKind,
+    FacadeShellId, FacadeUse, FacadeUseId, PreparedBodyFacade, PreparedBoundaryCallableSite,
+    PreparedBoundaryCallableSites, QualifiedTypeName, SemanticKey,
 };
 use crate::backends::public_names::readable_role_adapter_identity;
 
@@ -145,12 +146,18 @@ impl std::error::Error for GoFacadeError {}
 pub(crate) struct GoType(String);
 
 impl GoType {
-    fn new(spelling: impl Into<String>) -> Self {
+    pub(crate) fn new(spelling: impl Into<String>) -> Self {
         Self(spelling.into())
     }
 
     pub(crate) fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Public host binders are hygienic ASCII identifiers in the realized type.
+    pub(super) fn identifiers(&self) -> impl Iterator<Item = &str> {
+        self.as_str()
+            .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
     }
 
     #[cfg(all(test, feature = "surface"))]
@@ -282,6 +289,7 @@ enum GoFacadeTerm {
     },
     Erased(GoErasureReason),
     Index(GoIndexType),
+    Native(GoType),
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -363,17 +371,20 @@ pub(crate) struct GoNewtypeCarrier {
 impl GoNewtypeCarrier {
     #[cfg(test)]
     fn new(name: &QualifiedTypeName) -> Result<Self, GoFacadeError> {
-        Self::with_parameters(name, &[])
+        Self::with_parameters(name, &[], None)
     }
 
     fn with_parameters(
         name: &QualifiedTypeName,
         parameters: &[BoundaryNominalTypeParam],
+        allocated_name: Option<&str>,
     ) -> Result<Self, GoFacadeError> {
         let frame = encode_qualified_type_frame(name);
         Ok(Self {
             name: name.clone(),
-            public_type: go_identifier(format!("KioNewtype_{frame}"))?,
+            public_type: go_identifier(
+                allocated_name.map_or_else(|| format!("KioNewtype_{frame}"), str::to_owned),
+            )?,
             body_type: go_identifier(format!("kioNewtypeBody_{frame}"))?,
             parameter_kinds: parameters
                 .iter()
@@ -389,7 +400,10 @@ impl GoNewtypeCarrier {
         &self.name
     }
 
-    #[cfg(test)]
+    pub(crate) fn is_nullary(&self) -> bool {
+        self.parameter_kinds.is_empty()
+    }
+
     pub(crate) fn public_type(&self) -> &GoIdentifier {
         &self.public_type
     }
@@ -432,7 +446,8 @@ impl GoNewtypeCarrier {
         Ok(GoType::new(format!("{}{arguments}", self.public_type)))
     }
 
-    pub(crate) fn render_out(&self, boundary_type: &GoType, value: &str) -> String {
+    pub(crate) fn render_out(&self, boundary_type: &GoType, value: &str, host: &str) -> String {
+        let value = format!("kioDeferredBodyValue({host}, {value})");
         if self.transparent_body {
             format!("{boundary_type}{{body: {value}}}")
         } else {
@@ -483,12 +498,8 @@ impl GoNewtypeCarrier {
         };
         writeln!(out, "\t{} [0]{identity}", self.identity_field)
             .expect("writing to String cannot fail");
-        let body_type = if self.transparent_body {
-            "any"
-        } else {
-            self.body_type.as_str()
-        };
-        writeln!(out, "\tbody {body_type}").expect("writing to String cannot fail");
+        // The interface zero has no nominal body. A constructed body can itself carry nil.
+        writeln!(out, "\tbody any").expect("writing to String cannot fail");
         writeln!(out, "}}\n").expect("writing to String cannot fail");
         if self.transparent_body {
             return;
@@ -672,6 +683,22 @@ impl GoFacadeShell {
         &self.fields
     }
 
+    /// Only the positional binary sum has a standalone Go value alias.
+    /// Every other sum is directly expressible as KioSum applied to its row.
+    fn standalone_value_name(&self) -> Option<&GoIdentifier> {
+        match (self.id.kind(), self.id.ordered_keys()) {
+            (FacadeKind::Product, _)
+            | (
+                FacadeKind::Sum,
+                [
+                    SemanticKey::Positional { index: 0 },
+                    SemanticKey::Positional { index: 1 },
+                ],
+            ) => Some(&self.name),
+            _ => None,
+        }
+    }
+
     fn application(&self, arguments: &[GoType]) -> Result<GoType, GoFacadeError> {
         if arguments.len() != self.id.ordered_keys().len() {
             return Err(GoFacadeError::new(format!(
@@ -681,7 +708,12 @@ impl GoFacadeShell {
                 arguments.len()
             )));
         }
-        Ok(GoType::new(apply_go_type(self.name.as_str(), arguments)))
+        if let Some(name) = self.standalone_value_name() {
+            Ok(GoType::new(apply_go_type(name.as_str(), arguments)))
+        } else {
+            let row = self.concrete_row_type(arguments)?;
+            Ok(GoType::new(format!("{SUM_CARRIER_TYPE}[{row}]")))
+        }
     }
 
     fn concrete_row_type(&self, arguments: &[GoType]) -> Result<GoType, GoFacadeError> {
@@ -731,25 +763,22 @@ fn encode_qualified_type_frame(name: &QualifiedTypeName) -> String {
 
 /// Package-root Go type parameters for exact host-owned declarations.
 ///
-/// The parameter name is a pure function of the exact declaration identity;
-/// canonical shared-plan order fixes the parameter order. Only live nullary
-/// bindings enter this list: a retained nullary binding is instead a concrete
-/// deprecated nominal, so a new host never selects a history-only type.
-/// Unrelated non-host declarations cannot perturb any existing public
-/// spelling.
+/// Canonical shared-plan order fixes the type argument order. Only live nullary
+/// bindings introduce a lexical type parameter; its spelling is local to Go.
 #[derive(Clone, Debug, Default)]
-struct GoHostBindingPlan {
+pub(super) struct GoHostBindingPlan {
     parameters: Vec<GoHostBindingParameter>,
     exact_types: BTreeMap<QualifiedTypeName, GoType>,
     role_adapters: BTreeMap<QualifiedTypeName, GoRoleAdapter>,
     parametric_carriers: BTreeMap<QualifiedTypeName, GoHostTypeCarrier>,
     retained_types: BTreeMap<QualifiedTypeName, GoRetainedHostType>,
+    nominal_names: BTreeMap<QualifiedTypeName, String>,
 }
 
 #[derive(Clone, Debug)]
-struct GoHostBindingParameter {
-    name: GoIdentifier,
-    constraint: &'static str,
+pub(super) struct GoHostBindingParameter {
+    pub(super) name: GoIdentifier,
+    pub(super) constraint: &'static str,
 }
 
 #[derive(Clone, Debug)]
@@ -762,6 +791,7 @@ pub(crate) struct GoRoleAdapter {
 }
 
 pub(crate) struct GoHostPreparation<'a> {
+    pub(crate) name: &'a QualifiedTypeName,
     pub(crate) spelling: String,
     pub(crate) boundary_type: GoType,
     pub(crate) index_type: GoType,
@@ -786,21 +816,21 @@ impl GoHostTypeCarrier {
         name: &QualifiedTypeName,
         kinds: Vec<crate::ast::Kind>,
         provenance: GoDeclarationProvenance,
+        names: &BTreeMap<String, String>,
     ) -> Result<Self, GoFacadeError> {
         let frame = encode_qualified_type_frame(name);
-        let readable = crate::backends::public_names::readable_public_identity(
-            name.module_segments()
-                .iter()
-                .map(String::as_str)
-                .chain([name.name()]),
-        );
+        let [carrier, native] =
+            super::history::host_carrier_claims(&name.module_segments().join("/"), name.name());
+        let allocated = |claim: crate::backends::public_names::PublicNameClaim| {
+            names.get(&claim.id).cloned().unwrap_or(claim.preferred)
+        };
         Ok(Self {
             name: name.clone(),
             arity: kinds.len(),
             kinds,
-            public_type: go_identifier(format!("KioHostType_{readable}"))?,
+            public_type: go_identifier(allocated(carrier))?,
             identity_field: go_identifier(format!("kioHostTypeMarker_{frame}"))?,
-            from_native: go_identifier(format!("UnsafeKioHostType_{readable}FromNative"))?,
+            from_native: go_identifier(allocated(native))?,
             provenance,
         })
     }
@@ -817,7 +847,7 @@ impl GoHostTypeCarrier {
         &self.from_native
     }
 
-    fn applied_type(&self, arguments: &[GoType]) -> Result<GoType, GoFacadeError> {
+    pub(super) fn applied_type(&self, arguments: &[GoType]) -> Result<GoType, GoFacadeError> {
         if arguments.len() != self.arity {
             return Err(GoFacadeError::new(format!(
                 "Go host carrier {}.{} expected {} arguments, got {}",
@@ -837,8 +867,8 @@ impl GoHostTypeCarrier {
         format!("({value}).UnsafeNative()")
     }
 
-    pub(crate) fn render_out(&self, boundary_type: &GoType, value: &str) -> String {
-        format!("{boundary_type}{{value: {value}}}")
+    pub(crate) fn render_out(&self, boundary_type: &GoType, value: &str, host: &str) -> String {
+        format!("{boundary_type}{{value: kioDeferredBodyValue({host}, {value})}}")
     }
 
     fn render_declaration(&self, out: &mut String) {
@@ -847,8 +877,9 @@ impl GoHostTypeCarrier {
                 .kinds
                 .iter()
                 .enumerate()
-                .map(|(position, kind)| {
-                    format!("T{position} KioIndexKind_{}", index::kind_key(kind))
+                .map(|(position, kind)| match kind {
+                    crate::ast::Kind::Star => format!("T{position} any"),
+                    _ => format!("T{position} KioIndexKind_{}", index::kind_key(kind)),
                 })
                 .collect::<Vec<_>>(),
         );
@@ -945,10 +976,165 @@ impl GoRoleAdapter {
     }
 }
 
+fn host_parameter_names<'a>(
+    bindings: impl IntoIterator<Item = &'a BoundaryHostBinding>,
+    blocked: BTreeSet<String>,
+) -> Vec<String> {
+    // These binder families are appended to root parameters in public aliases
+    // and native type applications.
+    let generated = |name: &str| {
+        ["KioI", "KioT"].iter().any(|prefix| {
+            name.strip_prefix(prefix).is_some_and(|tail| {
+                !tail.is_empty() && tail.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        })
+    };
+    let bindings = bindings
+        .into_iter()
+        .filter(|binding| {
+            binding.type_params().is_empty()
+                && binding.origin()
+                    == crate::backends::boundary_facade::BoundaryHostBindingOrigin::Live
+        })
+        .map(|binding| {
+            let name = binding.name();
+            (name, super::history::host_type_component(name.name()))
+        })
+        .collect::<Vec<_>>();
+    crate::backends::public_names::lexical_parameter_names(&bindings, blocked, generated, |name| {
+        name.module_segments()
+            .iter()
+            .map(|segment| super::history::host_type_component(segment))
+            .collect()
+    })
+}
+
 impl GoHostBindingPlan {
+    #[cfg(feature = "cli")]
+    pub(super) fn add_checked_declarations(
+        &mut self,
+        nominals: &BoundaryNominalDependencies,
+    ) -> Result<(), GoFacadeError> {
+        for (name, declaration) in nominals.declarations() {
+            let BoundaryNominalDeclaration::HostType { type_params, .. } = declaration else {
+                continue;
+            };
+            if type_params.is_empty() {
+                self.exact_types.insert(
+                    name.clone(),
+                    GoType::new(format!("KioHost_{}", encode_qualified_type_frame(name))),
+                );
+            } else {
+                self.parametric_carriers.insert(
+                    name.clone(),
+                    GoHostTypeCarrier::new(
+                        name,
+                        type_params
+                            .iter()
+                            .map(|parameter| parameter.kind().clone())
+                            .collect(),
+                        GoDeclarationProvenance::Live,
+                        &BTreeMap::new(),
+                    )?,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Apply the written source arguments in the Go declaration's own native
+    /// or index positions. Only an equal resulting facade can name this use.
+    pub(crate) fn source_alias_arguments(
+        &self,
+        alias: &crate::backends::boundary_facade::PreparedBoundaryAlias,
+        use_: &crate::backends::boundary_facade::BoundaryAliasUse,
+        arguments: &[crate::backends::boundary_facade::CanonicalAliasArgument],
+        occurrence: &GoFacadeUseRef<'_, '_>,
+    ) -> Result<Option<(Vec<String>, GoType)>, GoFacadeError> {
+        let (declaration, _, generic) = self.alias_site(alias)?;
+        let mut rendered = self
+            .parameters_for(&generic)
+            .map(|parameter| parameter.name.to_string())
+            .collect::<Vec<_>>();
+        if arguments.is_empty() {
+            return Ok(Some((rendered, generic)));
+        }
+        let mut selected = Vec::new();
+        for (index, (binder, argument)) in alias.binders().zip(arguments).enumerate() {
+            let argument_site = GoFacadeSite::prepare_value(
+                self,
+                &argument.facade,
+                &argument.execution,
+                &argument.nominals,
+                &argument.transparent_payloads,
+                false,
+            )?;
+            let mut ambient = Vec::new();
+            for (local, (_, outer)) in argument.binders.iter().zip(&use_.scope) {
+                let value = occurrence
+                    .site
+                    .resolve_bound_traversal(&occurrence.traversal, *outer)?;
+                let term = value.context.term.as_ref();
+                if matches!(term, GoFacadeTerm::Use { .. }) {
+                    return Ok(None);
+                }
+                ambient.push((*local, term.clone()));
+            }
+            let value = argument_site.alias_root_with_terms(ambient)?;
+            let kind = &alias.plan.binder(binder).kind;
+            let term = if declaration.native_type_parameter(index, kind) {
+                let ty = value.boundary_type()?;
+                rendered.push(ty.to_string());
+                GoFacadeTerm::Native(ty)
+            } else {
+                let Some(ty) = value.index_type()? else {
+                    return Ok(None);
+                };
+                rendered.push(ty.to_string());
+                GoFacadeTerm::Index(GoIndexType {
+                    ty,
+                    kind: kind.clone(),
+                })
+            };
+            selected.push((binder, term));
+        }
+        let instantiated = declaration
+            .alias_root_with_terms(selected)?
+            .boundary_type()?;
+        Ok(Some((rendered, instantiated)))
+    }
+    pub(crate) fn alias_site<'alias>(
+        &self,
+        alias: &'alias crate::backends::boundary_facade::PreparedBoundaryAlias,
+    ) -> Result<(GoFacadeSite<'alias>, GoBodyRequirements, GoType), GoFacadeError> {
+        let mut site = GoFacadeSite::prepare_value(
+            self,
+            &alias.plan,
+            &alias.execution,
+            &alias.nominals,
+            &alias.transparent_payloads,
+            false,
+        )?;
+        if alias.binders().len() != 0 {
+            let mut selected = GoReachability::default();
+            let root = site
+                .alias_root_with_selection(alias.binders(), false)?
+                .traversal;
+            site.render_context(&root, &mut selected)?;
+            site.carrier_parameters = selected.carrier_parameters;
+        }
+        let root = site.alias_root(alias.binders())?.traversal;
+        let mut reachable = GoReachability::default();
+        let native = site
+            .complete_type_with_reachability(&root, &mut reachable)?
+            .ty;
+        site.local_sum_rows = std::mem::take(&mut reachable.contextual_sums);
+        Ok((site, GoBodyRequirements(reachable), native))
+    }
+
     fn preparation<'a>(
         &'a self,
-        binding: &BoundaryHostBinding,
+        binding: &'a BoundaryHostBinding,
         declarations: &mut GoIndexDeclarations,
     ) -> Result<GoHostPreparation<'a>, GoFacadeError> {
         let carrier = self.parametric_carrier(binding.name());
@@ -989,6 +1175,7 @@ impl GoHostBindingPlan {
             readable_role_adapter_identity(binding.name().module_segments(), binding.name().name())
                 .unwrap_or_else(|| encode_qualified_type_frame(binding.name()));
         Ok(GoHostPreparation {
+            name: binding.name(),
             spelling: format!("Host_{identity}"),
             boundary_type,
             index_type: index.ty,
@@ -1000,8 +1187,12 @@ impl GoHostBindingPlan {
 
     fn prepare<'a>(
         bindings: impl IntoIterator<Item = &'a BoundaryHostBinding>,
+        names: &BTreeMap<String, String>,
+        host_methods: &super::history::HostMethods,
+        parameter_names: impl IntoIterator<Item = String>,
     ) -> Result<Self, GoFacadeError> {
         let mut plan = Self::default();
+        let mut parameter_names = parameter_names.into_iter();
         for binding in bindings {
             let provenance = GoDeclarationProvenance::from_host_binding(binding.origin());
             if !binding.type_params().is_empty() {
@@ -1013,6 +1204,7 @@ impl GoHostBindingPlan {
                         .map(|parameter| parameter.kind().clone())
                         .collect(),
                     provenance,
+                    names,
                 )?;
                 if plan
                     .parametric_carriers
@@ -1049,8 +1241,7 @@ impl GoHostBindingPlan {
                 }
                 continue;
             }
-            let frame = encode_qualified_type_frame(binding.name());
-            let name = go_identifier(format!("KioHost_{frame}"))?;
+            let name = go_identifier(parameter_names.next().expect("live Go binding parameter"))?;
             let boundary_type = GoType::new(name.as_str());
             if plan
                 .exact_types
@@ -1066,17 +1257,16 @@ impl GoHostBindingPlan {
                 constraint: "any",
             });
             if let BoundaryHostTypeBinding::Role(role) = binding.binding() {
-                let adapter_identity = readable_role_adapter_identity(
-                    binding.name().module_segments(),
+                let [to_kio, from_kio] = host_methods.role_names(
+                    &binding.name().module_segments().join("/"),
                     binding.name().name(),
-                )
-                .unwrap_or_else(|| frame.clone());
+                );
                 let adapter = GoRoleAdapter {
                     name: binding.name().clone(),
                     boundary_type: plan.exact_types[binding.name()].clone(),
                     internal_type: GoType::new(go_role_type(role)),
-                    convert_in: go_identifier(format!("KioHostIn_{adapter_identity}"))?,
-                    convert_out: go_identifier(format!("KioHostOut_{adapter_identity}"))?,
+                    convert_in: go_identifier(to_kio)?,
+                    convert_out: go_identifier(from_kio)?,
                 };
                 if plan
                     .role_adapters
@@ -1114,6 +1304,17 @@ impl GoHostBindingPlan {
 
     fn retained_types(&self) -> impl ExactSizeIterator<Item = &GoRetainedHostType> {
         self.retained_types.values()
+    }
+
+    pub(super) fn parameters(&self) -> &[GoHostBindingParameter] {
+        &self.parameters
+    }
+
+    fn parameters_for(&self, native: &GoType) -> impl Iterator<Item = &GoHostBindingParameter> {
+        let used = native.identifiers().collect::<BTreeSet<_>>();
+        self.parameters
+            .iter()
+            .filter(move |parameter| used.contains(parameter.name.as_str()))
     }
 
     fn declaration(&self) -> String {
@@ -1227,7 +1428,29 @@ struct GoReachability {
     carriers: BTreeSet<GoNewtypeCarrier>,
     contextual_sums: BTreeMap<GoFacadeContext, GoPreparedSumRow>,
     indices: GoIndexDeclarations,
+    carrier_parameters: BTreeSet<GoType>,
     recursion_probe: bool,
+}
+
+/// Owned dependencies of conversions emitted within a single module.
+#[derive(Default)]
+pub(crate) struct GoBodyRequirements(GoReachability);
+
+impl GoBodyRequirements {
+    pub(crate) fn record(&mut self, site: &GoFacadeSite<'_>) -> Result<(), GoFacadeError> {
+        let root = site.body_root()?.semantic.traversal;
+        let mut reachable = GoReachability::default();
+        site.index_type(&root, &mut reachable.indices)?;
+        site.render_context(&root, &mut reachable)?;
+        // Contextual rows belong to their individual site, not this module's
+        // declaration dependency inventory.
+        reachable.contextual_sums.clear();
+        self.0.merge(reachable)
+    }
+
+    pub(crate) fn merge(&mut self, other: Self) -> Result<(), GoFacadeError> {
+        self.0.merge(other.0)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1241,6 +1464,7 @@ impl GoReachability {
         self.shells.extend(other.shells);
         self.carriers.extend(other.carriers);
         self.indices.merge(other.indices)?;
+        self.carrier_parameters.extend(other.carrier_parameters);
         for (context, concrete_type) in other.contextual_sums {
             if let Some(previous) = self.contextual_sums.insert(context, concrete_type.clone())
                 && previous != concrete_type
@@ -1305,11 +1529,86 @@ enum GoResolvedHead {
 /// The borrowed prepared site keeps semantic and live execution topology
 /// paired by construction. A retained site exposes no execution value.
 pub(crate) struct GoFacadeSite<'a> {
-    prepared: PreparedBoundaryCallableSite<'a>,
+    prepared: Option<PreparedBoundaryCallableSite<'a>>,
+    #[cfg(feature = "cli")]
+    epoch: Option<(
+        &'a BoundaryFacadeSiteId,
+        &'a crate::backends::boundary_facade::CheckedEpochCallablePresentation,
+    )>,
+    root: GoFacadeRoot<'a>,
+    nominal_dependencies: &'a BoundaryNominalDependencies,
     nominals: BTreeMap<QualifiedTypeName, GoNominalPlan<'a>>,
     contextual_sum_rows: BTreeMap<GoFacadeContext, GoContextualSumRow>,
+    local_sum_rows: BTreeMap<GoFacadeContext, GoPreparedSumRow>,
     recursive_skins: BTreeMap<QualifiedTypeName, GoNewtypeCarrier>,
     stage_host_type: GoType,
+    carrier_parameters: BTreeSet<GoType>,
+}
+
+/// The root semantic arena and the independently paired presentation and
+/// live execution arenas. Retained sites have presentation but no execution.
+struct GoFacadeRoot<'a> {
+    semantic: &'a BoundaryFacadePlan,
+    presentation: &'a BoundaryFacadeExecutionPlan,
+    execution: Option<&'a BoundaryFacadeExecutionPlan>,
+    body_payloads: Option<&'a BTreeMap<QualifiedTypeName, BoundaryFacadeExecutionPlan>>,
+}
+
+fn prepare_nominals<'a>(
+    dependencies: &'a BoundaryNominalDependencies,
+    root_bindings: &GoHostBindingPlan,
+) -> Result<BTreeMap<QualifiedTypeName, GoNominalPlan<'a>>, GoFacadeError> {
+    let mut nominals = BTreeMap::new();
+    for (name, declaration) in dependencies.declarations() {
+        let plan = match declaration {
+            BoundaryNominalDeclaration::HostType {
+                type_params,
+                binding,
+            } => GoNominalPlan::Host {
+                arity: type_params.len(),
+                binding: *binding,
+                exact_boundary_type: root_bindings.exact_type(name).cloned(),
+                role_adapter: root_bindings.role_adapter(name).cloned(),
+                parametric_carrier: root_bindings.parametric_carrier(name).cloned(),
+            },
+            BoundaryNominalDeclaration::Newtype {
+                type_params,
+                existential_params,
+                transparent_payload: Some(payload),
+                surface: BoundaryNewtypeSurface::Both { .. },
+            } => GoNominalPlan::Transparent {
+                arity: type_params.len(),
+                existential_count: existential_params.len(),
+                payload,
+            },
+            BoundaryNominalDeclaration::Newtype {
+                type_params,
+                transparent_payload: None,
+                surface,
+                ..
+            } if surface.uses_nominal_carrier() => GoNominalPlan::Carrier {
+                arity: type_params.len(),
+                carrier: GoNewtypeCarrier::with_parameters(
+                    name,
+                    type_params,
+                    root_bindings.nominal_names.get(name).map(String::as_str),
+                )?,
+            },
+            BoundaryNominalDeclaration::Newtype { .. } => {
+                return Err(GoFacadeError::new(format!(
+                    "prepared nominal {}.{} has inconsistent newtype surface/payload facts",
+                    name.module_segments().join("."),
+                    name.name()
+                )));
+            }
+        };
+        if nominals.insert(name.clone(), plan).is_some() {
+            return Err(GoFacadeError::new(
+                "one site-local nominal declaration occurred more than once",
+            ));
+        }
+    }
+    Ok(nominals)
 }
 
 impl<'a> GoFacadeSite<'a> {
@@ -1317,57 +1616,24 @@ impl<'a> GoFacadeSite<'a> {
         prepared: PreparedBoundaryCallableSite<'a>,
         root_bindings: &GoHostBindingPlan,
     ) -> Result<Self, GoFacadeError> {
-        let mut nominals = BTreeMap::new();
-        for (name, declaration) in prepared.nominals().declarations() {
-            let plan = match declaration {
-                BoundaryNominalDeclaration::HostType {
-                    type_params,
-                    binding,
-                } => GoNominalPlan::Host {
-                    arity: type_params.len(),
-                    binding: *binding,
-                    exact_boundary_type: root_bindings.exact_type(name).cloned(),
-                    role_adapter: root_bindings.role_adapter(name).cloned(),
-                    parametric_carrier: root_bindings.parametric_carrier(name).cloned(),
-                },
-                BoundaryNominalDeclaration::Newtype {
-                    type_params,
-                    existential_params,
-                    transparent_payload: Some(payload),
-                    surface: BoundaryNewtypeSurface::Both { .. },
-                } => GoNominalPlan::Transparent {
-                    arity: type_params.len(),
-                    existential_count: existential_params.len(),
-                    payload,
-                },
-                BoundaryNominalDeclaration::Newtype {
-                    type_params,
-                    transparent_payload: None,
-                    surface,
-                    ..
-                } if surface.uses_nominal_carrier() => GoNominalPlan::Carrier {
-                    arity: type_params.len(),
-                    carrier: GoNewtypeCarrier::with_parameters(name, type_params)?,
-                },
-                BoundaryNominalDeclaration::Newtype { .. } => {
-                    return Err(GoFacadeError::new(format!(
-                        "prepared nominal {}.{} has inconsistent newtype surface/payload facts",
-                        name.module_segments().join("."),
-                        name.name()
-                    )));
-                }
-            };
-            if nominals.insert(name.clone(), plan).is_some() {
-                return Err(GoFacadeError::new(
-                    "one site-local nominal declaration occurred more than once",
-                ));
-            }
-        }
+        let nominals = prepare_nominals(prepared.nominals(), root_bindings)?;
+        let root = GoFacadeRoot {
+            semantic: prepared.plan().facade(),
+            presentation: prepared.presentation().root_uses(),
+            execution: prepared.execution().map(|execution| execution.root_uses()),
+            body_payloads: None,
+        };
         let mut site = Self {
-            prepared,
+            prepared: Some(prepared),
+            #[cfg(feature = "cli")]
+            epoch: None,
+            root,
+            nominal_dependencies: prepared.nominals(),
             nominals,
             contextual_sum_rows: BTreeMap::new(),
+            local_sum_rows: BTreeMap::new(),
             recursive_skins: BTreeMap::new(),
+            carrier_parameters: BTreeSet::new(),
             stage_host_type: GoType::new(format!(
                 "func({})",
                 root_bindings
@@ -1378,8 +1644,173 @@ impl<'a> GoFacadeSite<'a> {
                     .join(", ")
             )),
         };
+        site.prepare_recursive_skins(&root_bindings.nominal_names)?;
+        Ok(site)
+    }
+
+    fn prepare_body(
+        root_bindings: &GoHostBindingPlan,
+        body: &'a PreparedBodyFacade,
+    ) -> Result<Self, GoFacadeError> {
+        let mut site = Self::prepare_value(
+            root_bindings,
+            &body.semantic,
+            &body.execution,
+            &body.nominals,
+            &body.transparent_payloads,
+            true,
+        )?;
+        let root = site.root_facade().root_use()?.traversal;
+        let mut reachable = GoReachability::default();
+        site.render_context(&root, &mut reachable)?;
+        site.local_sum_rows = reachable.contextual_sums;
+        Ok(site)
+    }
+
+    fn prepare_value(
+        root_bindings: &GoHostBindingPlan,
+        semantic: &'a BoundaryFacadePlan,
+        presentation: &'a BoundaryFacadeExecutionPlan,
+        nominals: &'a BoundaryNominalDependencies,
+        payloads: &'a BTreeMap<QualifiedTypeName, BoundaryFacadeExecutionPlan>,
+        live: bool,
+    ) -> Result<Self, GoFacadeError> {
+        let mut site = Self {
+            prepared: None,
+            #[cfg(feature = "cli")]
+            epoch: None,
+            root: GoFacadeRoot {
+                semantic,
+                presentation,
+                execution: live.then_some(presentation),
+                body_payloads: Some(payloads),
+            },
+            nominal_dependencies: nominals,
+            nominals: prepare_nominals(nominals, root_bindings)?,
+            contextual_sum_rows: BTreeMap::new(),
+            local_sum_rows: BTreeMap::new(),
+            recursive_skins: BTreeMap::new(),
+            carrier_parameters: BTreeSet::new(),
+            stage_host_type: GoType::new(format!(
+                "func({})",
+                root_bindings
+                    .parameters
+                    .iter()
+                    .map(|parameter| parameter.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+        };
+        site.prepare_recursive_skins(&root_bindings.nominal_names)?;
+        Ok(site)
+    }
+
+    pub(crate) fn alias_root(
+        &self,
+        binders: impl IntoIterator<Item = FacadeBinderId>,
+    ) -> Result<GoFacadeUseRef<'_, 'a>, GoFacadeError> {
+        self.alias_root_with_selection(binders, true)
+    }
+
+    pub(crate) fn alias_binder(&self, binder: FacadeBinderId, index: usize) -> (String, String) {
+        let kind = &self.root.semantic.binder(binder).kind;
+        if self.native_type_parameter(index, kind) {
+            (format!("KioT{index}"), "any".to_owned())
+        } else {
+            (
+                format!("KioI{index}"),
+                format!("KioIndexKind_{}", index::kind_key(kind)),
+            )
+        }
+    }
+
+    fn alias_root_with_selection(
+        &self,
+        binders: impl IntoIterator<Item = FacadeBinderId>,
+        native: bool,
+    ) -> Result<GoFacadeUseRef<'_, 'a>, GoFacadeError> {
+        let arguments = binders.into_iter().enumerate().map(|(index, binder)| {
+            let kind = &self.root.semantic.binder(binder).kind;
+            let term = if native && self.native_type_parameter(index, kind) {
+                GoFacadeTerm::Native(GoType::new(format!("KioT{index}")))
+            } else {
+                GoFacadeTerm::Index(GoIndexType {
+                    ty: GoType::new(format!("KioI{index}")),
+                    kind: kind.clone(),
+                })
+            };
+            (binder, term)
+        });
+        self.alias_root_with_terms(arguments)
+    }
+
+    fn alias_root_with_terms(
+        &self,
+        terms: impl IntoIterator<Item = (FacadeBinderId, GoFacadeTerm)>,
+    ) -> Result<GoFacadeUseRef<'_, 'a>, GoFacadeError> {
+        let mut arena = self.root_facade();
+        let mut substitutions = BTreeMap::new();
+        for (index, (binder, term)) in terms.into_iter().enumerate() {
+            let context = GoFacadeContext {
+                term: Arc::new(term),
+                typed_stages: false,
+                next_index: 0,
+            };
+            substitutions.insert(binder, context.clone());
+            Arc::make_mut(&mut arena.bound_args).insert(
+                binder,
+                GoFacadeTraversal {
+                    context,
+                    bound_args: Arc::new(BTreeMap::new()),
+                    active_newtypes: Arc::clone(&arena.active_newtypes),
+                },
+            );
+            arena.next_index = index + 1;
+        }
+        arena.substitutions = Arc::new(substitutions);
+        arena.root_use()
+    }
+
+    #[cfg(feature = "cli")]
+    pub(super) fn prepare_checked_epoch(
+        id: &'a BoundaryFacadeSiteId,
+        checked: &'a crate::backends::boundary_facade::CheckedEpochCallablePresentation,
+        selected: bool,
+    ) -> Result<(Self, BTreeSet<GoNewtypeCarrier>, GoHostBindingPlan), GoFacadeError> {
+        let mut bindings = GoHostBindingPlan::default();
+        bindings.add_checked_declarations(&checked.nominals)?;
+        let mut site = Self::prepare_value(
+            &bindings,
+            checked.plan.facade(),
+            checked.presentation.root_uses(),
+            &checked.nominals,
+            checked.presentation.transparent_payloads(),
+            false,
+        )?;
+        site.epoch = Some((id, checked));
+        let mut reachable = GoReachability::default();
+        let entry = site.callable_entry_with_indices(selected)?;
+        site.collect_entry_reachability(&entry, &mut reachable)?;
+        site.local_sum_rows = reachable.contextual_sums;
+        Ok((site, reachable.carriers, bindings))
+    }
+
+    pub(crate) fn body_root(&self) -> Result<GoLiveFacadeUseRef<'_, 'a>, GoFacadeError> {
+        if self.root.body_payloads.is_none() {
+            return Err(GoFacadeError::new("body root requires a body-local facade"));
+        }
+        Ok(GoLiveFacadeUseRef::new(
+            GoLiveUseContext { site: self },
+            self.root_facade().root_use()?,
+        ))
+    }
+
+    fn prepare_recursive_skins(
+        &mut self,
+        nominal_names: &BTreeMap<QualifiedTypeName, String>,
+    ) -> Result<(), GoFacadeError> {
         let mut recursive_skins = BTreeMap::new();
-        for (name, nominal) in &site.nominals {
+        for (name, nominal) in &self.nominals {
             let GoNominalPlan::Transparent { arity, .. } = nominal else {
                 continue;
             };
@@ -1393,34 +1824,43 @@ impl<'a> GoFacadeSite<'a> {
             if let GoRenderResult::Complete(GoRenderedType {
                 erasure: Some(GoErasureReason::RecursiveBoth(target)),
                 ..
-            }) = site.render_nominal(name, &arguments, &caller, &mut probe)?
+            }) = self.render_nominal(name, &arguments, &caller, &mut probe)?
                 && &target == name
             {
                 let Some(BoundaryNominalDeclaration::Newtype { type_params, .. }) =
-                    prepared.nominals().declaration(name)
+                    self.nominal_dependencies.declaration(name)
                 else {
                     unreachable!("transparent nominal owns a newtype declaration")
                 };
-                let mut carrier = GoNewtypeCarrier::with_parameters(name, type_params)?;
+                let mut carrier = GoNewtypeCarrier::with_parameters(
+                    name,
+                    type_params,
+                    nominal_names.get(name).map(String::as_str),
+                )?;
                 carrier.transparent_body = true;
                 recursive_skins.insert(name.clone(), carrier);
             }
         }
-        site.recursive_skins = recursive_skins;
-        Ok(site)
+        self.recursive_skins = recursive_skins;
+        Ok(())
     }
 
     pub(crate) fn id(&self) -> &BoundaryFacadeSiteId {
-        self.prepared.site()
+        #[cfg(feature = "cli")]
+        if let Some((id, _)) = self.epoch {
+            return id;
+        }
+        self.prepared().site()
     }
 
     pub(crate) fn prepared(&self) -> PreparedBoundaryCallableSite<'a> {
         self.prepared
+            .expect("only callable facade roots have callable authority")
     }
 
     pub(crate) fn removed_at_version(&self) -> Option<u32> {
         self.prepared
-            .retained()
+            .and_then(|prepared| prepared.retained())
             .map(|metadata| metadata.removed_at_version())
     }
 
@@ -1432,14 +1872,36 @@ impl<'a> GoFacadeSite<'a> {
     }
 
     fn callable(&self) -> &'a BoundaryCallablePlan {
-        self.prepared.plan()
+        #[cfg(feature = "cli")]
+        if let Some((_, checked)) = self.epoch {
+            return &checked.plan;
+        }
+        self.prepared().plan()
+    }
+
+    fn presentation(&self) -> &'a crate::backends::boundary_facade::CallablePresentationLayout {
+        #[cfg(feature = "cli")]
+        if let Some((_, checked)) = self.epoch {
+            return &checked.presentation;
+        }
+        self.prepared().presentation()
+    }
+
+    pub(crate) fn retained_presentation(&self) -> bool {
+        matches!(
+            self.presentation().represented(),
+            Some(crate::backends::boundary_facade::RepresentedBoundarySite::Retained { .. })
+        )
     }
 
     fn execution(&self) -> Option<&'a CallableExecutionLayout> {
-        self.prepared.execution()
+        self.prepared.and_then(|prepared| prepared.execution())
     }
 
     pub(crate) fn live(&self) -> Option<GoLiveFacadeSite<'_, 'a>> {
+        if self.root.body_payloads.is_some() {
+            return None;
+        }
         Some(GoLiveFacadeSite {
             site: self,
             execution: self.execution()?,
@@ -1479,6 +1941,63 @@ impl<'a> GoFacadeSite<'a> {
         &self,
         selected: bool,
     ) -> Result<GoCallableEntry<'_, 'a>, GoFacadeError> {
+        self.callable_entry_with_selection(selected, false)
+    }
+
+    pub(crate) fn alias_entry(
+        &self,
+        selected: bool,
+        native: bool,
+    ) -> Result<(Vec<GoPublicParameter<'_, 'a>>, GoFacadeUseRef<'_, 'a>), GoFacadeError> {
+        let entry = self.callable_entry_with_selection(selected, native)?;
+        let mut parameters = Vec::new();
+        for stage in entry
+            .stages()
+            .iter()
+            .filter_map(GoCallableHeadStage::value_stage)
+        {
+            parameters.extend(stage.public_parameters()?);
+        }
+        let mut result = entry.returned().clone();
+        if self.is_existential_projector() {
+            let GoFacadeUseView::Forall(selection) = result.view()? else {
+                unreachable!("a checked existential projector selects its result");
+            };
+            let GoFacadeUseView::Function(continuation) = selection.result().view()? else {
+                unreachable!("a checked existential projector accepts its continuation");
+            };
+            let [parameter] = continuation.slots() else {
+                unreachable!("a checked existential projector has one continuation parameter");
+            };
+            parameters.push(GoPublicParameter::Value(parameter.clone()));
+            result = continuation.result().clone();
+        }
+        Ok((parameters, result))
+    }
+
+    pub(crate) fn is_existential_projector(&self) -> bool {
+        let BoundaryFacadeSiteOwner::NewtypeProjector { newtype, .. } = self.id().owner() else {
+            return false;
+        };
+        let name = QualifiedTypeName::new(self.id().module_segments().to_vec(), newtype)
+            .expect("go projector has a qualified nominal");
+        matches!(self.nominal_dependencies.declaration(&name),
+            Some(BoundaryNominalDeclaration::Newtype { existential_params, .. })
+                if !existential_params.is_empty())
+    }
+
+    pub(crate) fn native_type_parameter(&self, index: usize, kind: &crate::ast::Kind) -> bool {
+        *kind == crate::ast::Kind::Star
+            && !self
+                .carrier_parameters
+                .contains(&GoType::new(format!("KioI{index}")))
+    }
+
+    fn callable_entry_with_selection(
+        &self,
+        selected: bool,
+        native: bool,
+    ) -> Result<GoCallableEntry<'_, 'a>, GoFacadeError> {
         let semantic = self.callable().entry();
         let mut current = self.root_facade().root_use()?.traversal;
         let mut stages = Vec::with_capacity(semantic.head_stages.len());
@@ -1487,7 +2006,7 @@ impl<'a> GoFacadeSite<'a> {
         for (semantic_stage, presentation) in semantic
             .head_stages
             .into_iter()
-            .zip(self.prepared.presentation().head_stages())
+            .zip(self.presentation().head_stages())
         {
             match semantic_stage {
                 BoundaryCallableHeadStage::Type { id, binder } => {
@@ -1507,7 +2026,6 @@ impl<'a> GoFacadeSite<'a> {
                         ));
                     }
                     stages.push(GoCallableHeadStage::Type(GoCallableTypeHeadStage {
-                        #[cfg(all(test, feature = "surface"))]
                         id,
                         binder,
                     }));
@@ -1519,7 +2037,22 @@ impl<'a> GoFacadeSite<'a> {
                     else {
                         unreachable!("a semantic Forall head has a semantic source")
                     };
-                    let argument = if selected {
+                    let argument = if selected
+                        && native
+                        && self.native_type_parameter(index_count, &binder.kind)
+                    {
+                        GoFacadeTraversal {
+                            context: GoFacadeContext {
+                                term: Arc::new(GoFacadeTerm::Native(GoType::new(format!(
+                                    "KioT{index_count}"
+                                )))),
+                                typed_stages: false,
+                                next_index: 0,
+                            },
+                            bound_args: Arc::new(BTreeMap::new()),
+                            active_newtypes: Arc::clone(&current.active_newtypes),
+                        }
+                    } else if selected {
                         GoFacadeTraversal {
                             context: GoFacadeContext {
                                 term: Arc::new(GoFacadeTerm::Index(GoIndexType {
@@ -1612,29 +2145,33 @@ impl<'a> GoFacadeSite<'a> {
     }
 
     fn execution_use(&self, source: &GoFacadeUseSource) -> Option<&'a BoundaryFacadeExecutionUse> {
-        let execution = self.execution()?;
         Some(match &source.arena {
-            GoFacadeArenaId::Root => execution.root_uses().use_at(source.use_id),
-            GoFacadeArenaId::TransparentPayload(name) => {
-                execution.transparent_payload(name)?.use_at(source.use_id)
-            }
+            GoFacadeArenaId::Root => self.root.execution?.use_at(source.use_id),
+            GoFacadeArenaId::TransparentPayload(name) => match self.root.body_payloads {
+                Some(payloads) => payloads.get(name)?.use_at(source.use_id),
+                None => self
+                    .execution()?
+                    .transparent_payload(name)?
+                    .use_at(source.use_id),
+            },
         })
     }
 
     fn presentation_use(&self, source: &GoFacadeUseSource) -> &'a BoundaryFacadeExecutionUse {
-        let presentation = self.prepared.presentation();
         match &source.arena {
-            GoFacadeArenaId::Root => presentation.root_uses().use_at(source.use_id),
-            GoFacadeArenaId::TransparentPayload(name) => presentation
-                .transparent_payload(name)
-                .expect("a prepared transparent payload has presentation metadata")
-                .use_at(source.use_id),
+            GoFacadeArenaId::Root => self.root.presentation.use_at(source.use_id),
+            GoFacadeArenaId::TransparentPayload(name) => match self.root.body_payloads {
+                Some(payloads) => payloads.get(name),
+                None => self.prepared().presentation().transparent_payload(name),
+            }
+            .expect("a prepared transparent payload has presentation metadata")
+            .use_at(source.use_id),
         }
     }
 
     fn arena_plan(&self, arena: &GoFacadeArenaId) -> Result<&BoundaryFacadePlan, GoFacadeError> {
         match arena {
-            GoFacadeArenaId::Root => Ok(self.callable().facade()),
+            GoFacadeArenaId::Root => Ok(self.root.semantic),
             GoFacadeArenaId::TransparentPayload(name) => match self.nominals.get(name) {
                 Some(GoNominalPlan::Transparent { payload, .. }) => Ok(payload.facade()),
                 _ => Err(GoFacadeError::new(
@@ -1849,6 +2386,11 @@ impl<'a> GoFacadeSite<'a> {
         let context = &traversal.context;
         match context.term.as_ref() {
             GoFacadeTerm::Use { .. } => {}
+            GoFacadeTerm::Native(ty) => {
+                return Ok(GoRenderResult::Complete(GoRenderedType::concrete(
+                    ty.as_str(),
+                )));
+            }
             GoFacadeTerm::Index(index) => {
                 reachability.indices.kind(&index.kind)?;
                 return Ok(GoRenderResult::Complete(GoRenderedType::concrete(format!(
@@ -2149,13 +2691,28 @@ impl<'a> GoFacadeSite<'a> {
             } => {
                 let mut rendered_arguments = Vec::with_capacity(arguments.len());
                 for (argument, kind) in arguments.iter().zip(&carrier.kinds) {
-                    self.render_context(argument, reachability)?;
-                    rendered_arguments.push(
-                        match self.index_type(argument, &mut reachability.indices)? {
-                            Some(index) => index.ty,
-                            None => reachability.indices.erased(kind)?,
+                    let resolved = match argument.context.term.as_ref() {
+                        GoFacadeTerm::Use { .. } => match self.use_at(&argument.context)? {
+                            FacadeUse::Bound { binder, .. } => {
+                                self.resolve_bound_traversal(argument, *binder)?
+                            }
+                            _ => argument.clone(),
                         },
-                    );
+                        _ => argument.clone(),
+                    };
+                    let rendered = self.render_context(&resolved, reachability)?;
+                    match (resolved.context.term.as_ref(), rendered) {
+                        (GoFacadeTerm::Index(index), _) => {
+                            rendered_arguments.push(index.ty.clone())
+                        }
+                        (GoFacadeTerm::Erased(_), _) => {
+                            rendered_arguments.push(reachability.indices.erased(kind)?);
+                        }
+                        (_, GoRenderResult::Complete(value)) => rendered_arguments.push(value.ty),
+                        (_, GoRenderResult::Cycle(target)) => {
+                            return Ok(GoRenderResult::Cycle(target));
+                        }
+                    }
                 }
                 Ok(GoRenderResult::Complete(GoRenderedType::concrete(
                     carrier.applied_type(&rendered_arguments)?.as_str(),
@@ -2207,7 +2764,7 @@ impl<'a> GoFacadeSite<'a> {
     ) -> Result<GoRenderResult, GoFacadeError> {
         reachability.carriers.insert(carrier.clone());
         if let Some(BoundaryNominalDeclaration::Newtype { type_params, .. }) =
-            self.prepared.nominals().declaration(name)
+            self.nominal_dependencies.declaration(name)
         {
             for parameter in type_params {
                 reachability.indices.kind(parameter.kind())?;
@@ -2215,11 +2772,16 @@ impl<'a> GoFacadeSite<'a> {
         }
         let mut indices = Vec::with_capacity(arguments.len());
         for argument in arguments {
-            let Some(index) = self.index_type(argument, &mut reachability.indices)? else {
+            let mut index_declarations = GoIndexDeclarations::default();
+            let Some(index) = self.index_type(argument, &mut index_declarations)? else {
                 return Ok(GoRenderResult::Complete(GoRenderedType::erased(
                     GoErasureReason::UnboundType,
                 )));
             };
+            reachability
+                .carrier_parameters
+                .extend(index_declarations.parameters.keys().cloned());
+            reachability.indices.merge(index_declarations)?;
             indices.push(index);
         }
         Ok(GoRenderResult::Complete(GoRenderedType::concrete(
@@ -2235,7 +2797,7 @@ impl<'a> GoFacadeSite<'a> {
         let context = &traversal.context;
         match context.term.as_ref() {
             GoFacadeTerm::Erased(reason) => Ok(GoResolvedHead::Erased(reason.clone(), trailing)),
-            GoFacadeTerm::Index(_) => Ok(GoResolvedHead::Erased(
+            GoFacadeTerm::Index(_) | GoFacadeTerm::Native(_) => Ok(GoResolvedHead::Erased(
                 GoErasureReason::HigherKindedApplication,
                 trailing,
             )),
@@ -2274,12 +2836,12 @@ impl<'a> GoFacadeSite<'a> {
         }
     }
 
-    fn collect_reachability(&self) -> Result<GoReachability, GoFacadeError> {
+    fn collect_reachability(&self) -> Result<(GoReachability, BTreeSet<GoType>), GoFacadeError> {
         let root = self.root_facade().root_use()?;
         let root = root.traversal;
         let mut reachability = GoReachability::default();
         self.index_type(&root, &mut reachability.indices)?;
-        for stage in self.prepared.presentation().head_stages() {
+        for stage in self.prepared().presentation().head_stages() {
             if let CallableExecutionStage::Value(layout) = stage {
                 for parameter in layout.source_params() {
                     if let Some(shell) = parameter.product_shell() {
@@ -2296,35 +2858,46 @@ impl<'a> GoFacadeSite<'a> {
                 name.name()
             )))?,
         }
-        for selected in [false, true] {
-            let selected = self.callable_entry_with_indices(selected)?;
-            for stage in selected.stages() {
-                if let Some(stage) = stage.type_stage() {
-                    reachability.indices.kind(&stage.binder().kind)?;
+        let unselected = self.callable_entry_with_indices(false)?;
+        self.collect_entry_reachability(&unselected, &mut reachability)?;
+        let selected = self.callable_entry_with_indices(true)?;
+        let mut selected_reachability = GoReachability::default();
+        self.collect_entry_reachability(&selected, &mut selected_reachability)?;
+        let carrier_parameters = std::mem::take(&mut selected_reachability.carrier_parameters);
+        reachability.merge(selected_reachability)?;
+        Ok((reachability, carrier_parameters))
+    }
+
+    fn collect_entry_reachability(
+        &self,
+        entry: &GoCallableEntry<'_, '_>,
+        reachability: &mut GoReachability,
+    ) -> Result<(), GoFacadeError> {
+        for stage in entry.stages() {
+            if let Some(stage) = stage.type_stage() {
+                reachability.indices.kind(&stage.binder().kind)?;
+            }
+            if let Some(stage) = stage.value_stage() {
+                for parameter in stage.public_parameters()? {
+                    if let GoPublicParameter::Product(product) = parameter {
+                        product.index_type_with_declarations(&mut reachability.indices)?;
+                    }
                 }
-                if let Some(stage) = stage.value_stage() {
-                    for parameter in stage.public_parameters()? {
-                        if let GoPublicParameter::Product(product) = parameter {
-                            product.index_type_with_declarations(&mut reachability.indices)?;
-                        }
-                    }
-                    for slot in stage.slots() {
-                        self.index_type(&slot.traversal, &mut reachability.indices)?;
-                        self.render_context(&slot.traversal, &mut reachability)?;
-                    }
+                for slot in stage.slots() {
+                    self.index_type(&slot.traversal, &mut reachability.indices)?;
+                    self.render_context(&slot.traversal, reachability)?;
                 }
             }
-            self.index_type(&selected.returned.traversal, &mut reachability.indices)?;
-            self.render_context(&selected.returned.traversal, &mut reachability)?;
         }
-        Ok(reachability)
+        self.index_type(&entry.returned.traversal, &mut reachability.indices)?;
+        self.render_context(&entry.returned.traversal, reachability)?;
+        Ok(())
     }
 
     fn install_contextual_sum_rows(
         &mut self,
         contexts: BTreeMap<GoFacadeContext, GoPreparedSumRow>,
-        type_arguments: &str,
-        type_declaration: &str,
+        bindings: &GoHostBindingPlan,
     ) -> Result<(), GoFacadeError> {
         let site_frame = encode_site_frame(self.id());
         let mut rows = BTreeMap::new();
@@ -2333,6 +2906,15 @@ impl<'a> GoFacadeSite<'a> {
                 GoFacadeError::new("one site has more contextual sum uses than fit in u64")
             })?;
             let name = go_identifier(format!("kioSumUse_{site_frame}_U{ordinal}"))?;
+            let (host_declarations, host_arguments): (Vec<_>, Vec<_>) = bindings
+                .parameters_for(&prepared_row.concrete_type)
+                .map(|parameter| {
+                    (
+                        format!("{} {}", parameter.name, parameter.constraint),
+                        parameter.name.to_string(),
+                    )
+                })
+                .unzip();
             let indices = prepared_row.indices;
             let arguments = indices
                 .values()
@@ -2348,8 +2930,14 @@ impl<'a> GoFacadeSite<'a> {
                     ordinal,
                     name,
                     concrete_type: prepared_row.concrete_type,
-                    type_arguments: append_type_parameters(type_arguments, &arguments),
-                    type_declaration: append_type_parameters(type_declaration, &declarations),
+                    type_arguments: append_type_parameters(
+                        &append_type_parameters("", &host_arguments),
+                        &arguments,
+                    ),
+                    type_declaration: append_type_parameters(
+                        &append_type_parameters("", &host_declarations),
+                        &declarations,
+                    ),
                 },
             );
         }
@@ -2370,7 +2958,7 @@ mod prepared_tests {
     use crate::pipeline::Pipeline;
     use std::path::{Path, PathBuf};
 
-    const I32_HOST: &str = "KioHost_M1_C3_apiN3_I32";
+    const I32_HOST: &str = "I32";
 
     fn package(source: &str) -> Package<Routed> {
         package_sources(&[("api", source)], "api;")
@@ -2705,18 +3293,21 @@ mod prepared_tests {
             catalog.construct_nominal(&name("Outer"), "hidden"),
             "hidden"
         );
-        assert_eq!(catalog.project_nominal(&name("Outer"), "hidden"), "hidden");
         assert_eq!(
-            catalog.project_nominal(&name("Hidden"), "hidden"),
-            "kioNominalPayload(hidden)"
+            catalog.project_nominal(&name("Outer"), "hidden", "host"),
+            "hidden"
+        );
+        assert_eq!(
+            catalog.project_nominal(&name("Hidden"), "hidden", "host"),
+            "kioNominalPayload(host, hidden)"
         );
         assert_eq!(
             catalog.construct_nominal(&name("Private_outer"), "hidden"),
             "kioSealedValue{value: hidden}"
         );
         assert_eq!(
-            catalog.project_nominal(&name("Private_outer"), "outer"),
-            "kioNominalPayload(outer)"
+            catalog.project_nominal(&name("Private_outer"), "outer", "host"),
+            "kioNominalPayload(host, outer)"
         );
     }
 
@@ -3257,15 +3848,13 @@ mod tests {
                 &qualified(module, name),
                 vec![crate::ast::Kind::Star],
                 GoDeclarationProvenance::Live,
+                &BTreeMap::new(),
             )
             .expect("host carrier")
         };
         let carrier = named(&["api"], "Box");
-        assert_eq!(carrier.public_type().as_str(), "KioHostType_api__Box");
-        assert_eq!(
-            carrier.native_constructor().as_str(),
-            "UnsafeKioHostType_api__BoxFromNative"
-        );
+        assert_eq!(carrier.public_type().as_str(), "Box");
+        assert_eq!(carrier.native_constructor().as_str(), "UnsafeBoxFromNative");
         assert_eq!(
             carrier.identity_field.as_str(),
             "kioHostTypeMarker_M1_C3_apiN3_Box"
@@ -3279,7 +3868,7 @@ mod tests {
         ];
         let names = paths
             .iter()
-            .map(|carrier| carrier.public_type().as_str())
+            .map(|carrier| carrier.identity_field.as_str())
             .collect::<BTreeSet<_>>();
         assert_eq!(names.len(), paths.len());
         assert_eq!(carrier.public_type(), named(&["api"], "Box").public_type());
@@ -3326,9 +3915,9 @@ mod tests {
         assert_ne!(left.storage_type(), left.public_type());
         let boundary_type = GoType::new(left.public_type().as_str());
         assert_eq!(
-            left.render_out(&boundary_type, "raw"),
+            left.render_out(&boundary_type, "raw", "host"),
             format!(
-                "{}{{body: (raw).({})}}",
+                "{}{{body: (kioDeferredBodyValue(host, raw)).({})}}",
                 left.public_type(),
                 left.storage_type()
             )
@@ -3619,13 +4208,11 @@ impl<'site, 'source> GoCallableHeadStage<'site, 'source> {
 
 /// Semantic metadata for one declaration-owned type head.
 pub(crate) struct GoCallableTypeHeadStage<'source> {
-    #[cfg(all(test, feature = "surface"))]
     id: FacadeBinderId,
     binder: &'source FacadeBinder,
 }
 
 impl<'source> GoCallableTypeHeadStage<'source> {
-    #[cfg(all(test, feature = "surface"))]
     pub(crate) fn id(&self) -> FacadeBinderId {
         self.id
     }
@@ -3770,6 +4357,10 @@ impl<'site, 'source> GoLiveFacadeSite<'site, 'source> {
         self.site
     }
 
+    fn uses(&self) -> GoLiveUseContext<'site, 'source> {
+        GoLiveUseContext { site: self.site }
+    }
+
     /// Pair the declaration-owned semantic cut with its exact execution cut.
     /// The returned cursor begins after every paired head, so those actions
     /// cannot also be consumed through generic per-use traversal.
@@ -3785,11 +4376,25 @@ impl<'site, 'source> GoLiveFacadeSite<'site, 'source> {
         self.callable_entry_with_indices(true)
     }
 
+    pub(crate) fn native_callable_entry(
+        &self,
+    ) -> Result<GoLiveCallableEntry<'site, 'source>, GoFacadeError> {
+        self.callable_entry_with_selection(true, true)
+    }
+
     fn callable_entry_with_indices(
         &self,
         selected: bool,
     ) -> Result<GoLiveCallableEntry<'site, 'source>, GoFacadeError> {
-        let semantic = self.site.callable_entry_with_indices(selected)?;
+        self.callable_entry_with_selection(selected, false)
+    }
+
+    fn callable_entry_with_selection(
+        &self,
+        selected: bool,
+        native: bool,
+    ) -> Result<GoLiveCallableEntry<'site, 'source>, GoFacadeError> {
+        let semantic = self.site.callable_entry_with_selection(selected, native)?;
         let execution = self.execution.head_stages();
         if semantic.stages.len() != execution.len() {
             return Err(GoFacadeError::new(
@@ -3807,6 +4412,7 @@ impl<'site, 'source> GoLiveFacadeSite<'site, 'source> {
                         ));
                     };
                     stages.push(GoLiveHeadStage::Type(GoLiveTypeHeadStage {
+                        id: semantic.id(),
                         binder: semantic.binder(),
                         action: *action,
                     }));
@@ -3822,7 +4428,7 @@ impl<'site, 'source> GoLiveFacadeSite<'site, 'source> {
                             .slots()
                             .iter()
                             .cloned()
-                            .map(|slot| GoLiveFacadeUseRef::new(*self, slot))
+                            .map(|slot| GoLiveFacadeUseRef::new(self.uses(), slot))
                             .collect(),
                         layout,
                     }));
@@ -3831,7 +4437,7 @@ impl<'site, 'source> GoLiveFacadeSite<'site, 'source> {
         }
         Ok(GoLiveCallableEntry {
             stages,
-            returned: GoLiveFacadeUseRef::new(*self, semantic.returned),
+            returned: GoLiveFacadeUseRef::new(self.uses(), semantic.returned),
         })
     }
 
@@ -3878,7 +4484,7 @@ impl<'site, 'source> GoLiveFacadeSite<'site, 'source> {
                 })?;
         let declaration = self
             .site
-            .prepared
+            .prepared()
             .nominals()
             .declaration(&name)
             .ok_or_else(|| {
@@ -4217,11 +4823,16 @@ pub(crate) enum GoLiveHeadStage<'site, 'source> {
 /// independently assembled stage. Holding this value proves that the action
 /// came from the same live entry as its binder metadata.
 pub(crate) struct GoLiveTypeHeadStage<'source> {
+    id: FacadeBinderId,
     binder: &'source FacadeBinder,
     action: CallableTypeStageAction,
 }
 
 impl<'source> GoLiveTypeHeadStage<'source> {
+    pub(crate) fn id(&self) -> FacadeBinderId {
+        self.id
+    }
+
     pub(crate) fn binder(&self) -> &'source FacadeBinder {
         self.binder
     }
@@ -4387,6 +4998,7 @@ impl<'site, 'source> GoLiveHeadStage<'site, 'source> {
 /// attempt unsafe or self-referential ownership.
 pub(crate) struct GoFacadeCatalog<'a> {
     prepared: &'a PreparedBoundaryCallableSites,
+    semantic_nominals: BTreeSet<QualifiedTypeName>,
     host_bindings: GoHostBindingPlan,
     sites: BTreeMap<BoundaryFacadeSiteId, GoFacadeSite<'a>>,
     shells: BTreeMap<FacadeShellId, GoFacadeShell>,
@@ -4400,10 +5012,59 @@ pub(crate) struct GoFacadeCatalog<'a> {
 }
 
 impl<'a> GoFacadeCatalog<'a> {
+    pub(super) fn root_parameter_names(
+        prepared: &PreparedBoundaryCallableSites,
+        blocked: BTreeSet<String>,
+    ) -> Vec<String> {
+        host_parameter_names(prepared.host_bindings(), blocked)
+    }
+
+    pub(super) fn uses_root_parameter_names(&self, names: &[String]) -> bool {
+        self.host_bindings
+            .parameters
+            .iter()
+            .map(|parameter| parameter.name.as_str())
+            .eq(names.iter().map(String::as_str))
+    }
+
+    #[cfg(all(test, feature = "surface"))]
     pub(crate) fn prepare(
         prepared: &'a PreparedBoundaryCallableSites,
     ) -> Result<Self, GoFacadeError> {
-        let host_bindings = GoHostBindingPlan::prepare(prepared.host_bindings())?;
+        Self::prepare_with_host_names(
+            prepared,
+            &BTreeMap::new(),
+            &super::history::HostMethods::default(),
+            Self::root_parameter_names(prepared, BTreeSet::new()),
+        )
+    }
+
+    pub(super) fn prepare_with_host_names(
+        prepared: &'a PreparedBoundaryCallableSites,
+        names: &BTreeMap<String, String>,
+        host_methods: &super::history::HostMethods,
+        parameter_names: Vec<String>,
+    ) -> Result<Self, GoFacadeError> {
+        let mut host_bindings = GoHostBindingPlan::prepare(
+            prepared.host_bindings(),
+            names,
+            host_methods,
+            parameter_names,
+        )?;
+        host_bindings.nominal_names = prepared
+            .public_newtypes()
+            .chain(prepared.retained_public_newtypes())
+            .filter_map(|entry| {
+                let name = entry.name();
+                let claim = super::history::nominal_carrier_claim(
+                    &name.module_segments().join("/"),
+                    name.name(),
+                );
+                names
+                    .get(&claim.id)
+                    .map(|allocated| (name.clone(), allocated.clone()))
+            })
+            .collect();
         let mut sites = BTreeMap::new();
         let mut shell_provenance = BTreeMap::new();
         let mut sum_key_provenance = BTreeMap::new();
@@ -4423,7 +5084,25 @@ impl<'a> GoFacadeCatalog<'a> {
             host_bindings.preparation(binding, &mut reachable.indices)?;
         }
         for site in sites.values_mut() {
-            let mut site_reachable = site.collect_reachability()?;
+            let (mut site_reachable, carrier_parameters) = site.collect_reachability()?;
+            site.carrier_parameters = carrier_parameters;
+            if site.live().is_some()
+                && matches!(
+                    site.id().owner(),
+                    BoundaryFacadeSiteOwner::ExportedFunction { .. }
+                )
+                && site
+                    .callable_entry()?
+                    .stages()
+                    .iter()
+                    .any(|stage| stage.type_stage().is_some())
+            {
+                let mut native_reachable = GoReachability::default();
+                let entry = site.callable_entry_with_selection(true, true)?;
+                site.collect_entry_reachability(&entry, &mut native_reachable)?;
+                site.local_sum_rows = std::mem::take(&mut native_reachable.contextual_sums);
+                site_reachable.merge(native_reachable)?;
+            }
             let provenance = site.provenance();
             for shell in &site_reachable.shells {
                 record_declaration_provenance(&mut shell_provenance, shell, provenance);
@@ -4437,11 +5116,7 @@ impl<'a> GoFacadeCatalog<'a> {
                 record_declaration_provenance(&mut carrier_provenance, carrier.name(), provenance);
             }
             let contextual_sums = std::mem::take(&mut site_reachable.contextual_sums);
-            site.install_contextual_sum_rows(
-                contextual_sums,
-                &host_bindings.arguments(),
-                &host_bindings.declaration(),
-            )?;
+            site.install_contextual_sum_rows(contextual_sums, &host_bindings)?;
             reachable.merge(site_reachable)?;
         }
 
@@ -4480,6 +5155,10 @@ impl<'a> GoFacadeCatalog<'a> {
                 reachable.carriers.insert(GoNewtypeCarrier::with_parameters(
                     entry.name(),
                     entry.type_params(),
+                    host_bindings
+                        .nominal_names
+                        .get(entry.name())
+                        .map(String::as_str),
                 )?);
                 for parameter in entry.type_params() {
                     reachable.indices.kind(parameter.kind())?;
@@ -4499,6 +5178,10 @@ impl<'a> GoFacadeCatalog<'a> {
                 reachable.carriers.insert(GoNewtypeCarrier::with_parameters(
                     entry.name(),
                     entry.type_params(),
+                    host_bindings
+                        .nominal_names
+                        .get(entry.name())
+                        .map(String::as_str),
                 )?);
                 for parameter in entry.type_params() {
                     reachable.indices.kind(parameter.kind())?;
@@ -4546,6 +5229,10 @@ impl<'a> GoFacadeCatalog<'a> {
 
         Ok(Self {
             prepared,
+            semantic_nominals: prepared
+                .public_newtypes()
+                .map(|entry| entry.name().clone())
+                .collect(),
             host_bindings,
             sites,
             shells,
@@ -4559,8 +5246,89 @@ impl<'a> GoFacadeCatalog<'a> {
         })
     }
 
+    /// Merge body conversion requirements before validating package-level names.
+    pub(crate) fn finish_body_dependencies(
+        &mut self,
+        requirements: GoBodyRequirements,
+    ) -> Result<(), GoFacadeError> {
+        let reachable = requirements.0;
+        self.indices.merge(reachable.indices)?;
+        for id in reachable.shells {
+            record_declaration_provenance(
+                &mut self.shell_provenance,
+                &id,
+                GoDeclarationProvenance::Live,
+            );
+            let shell = GoFacadeShell::new(&id)?;
+            for key in &shell.sum_keys {
+                record_declaration_provenance(
+                    &mut self.sum_key_provenance,
+                    &key.key,
+                    GoDeclarationProvenance::Live,
+                );
+                self.sum_keys
+                    .entry(key.key.clone())
+                    .or_insert_with(|| key.clone());
+            }
+            self.shells.entry(id).or_insert(shell);
+        }
+        for carrier in reachable.carriers {
+            record_declaration_provenance(
+                &mut self.carrier_provenance,
+                carrier.name(),
+                GoDeclarationProvenance::Live,
+            );
+            self.carriers
+                .entry(carrier.name().clone())
+                .or_insert(carrier);
+        }
+        let claims =
+            build_facade_claims(&self.sites, &self.shells, &self.sum_keys, &self.carriers)?;
+        let index_claims = self.indices.claims().map(|(name, identity)| {
+            (
+                GoFacadeScope::Package,
+                name.clone(),
+                GoFacadeNameOwner::Index {
+                    identity: identity.to_owned(),
+                },
+            )
+        });
+        self.claims = ScopeClaims::try_collect(
+            claims
+                .iter()
+                .map(|(scope, name, owner)| (scope.clone(), name.clone(), owner.clone()))
+                .chain(index_claims),
+        )
+        .map_err(|_| {
+            GoFacadeError::new("static index declarations collide with facade declarations")
+        })?;
+        Ok(())
+    }
+
     pub(crate) fn site(&self, id: &BoundaryFacadeSiteId) -> Option<&GoFacadeSite<'a>> {
         self.sites.get(id)
+    }
+
+    pub(super) fn host_bindings(&self) -> &GoHostBindingPlan {
+        &self.host_bindings
+    }
+
+    pub(crate) fn body_site<'body>(
+        &'body self,
+        body: &'body PreparedBodyFacade,
+    ) -> Result<GoFacadeSite<'body>, GoFacadeError>
+    where
+        'a: 'body,
+    {
+        GoFacadeSite::prepare_body(&self.host_bindings, body)
+    }
+
+    pub(crate) fn prepared_sites(&self) -> &PreparedBoundaryCallableSites {
+        self.prepared
+    }
+
+    pub(crate) fn semantic_nominals(&self) -> &BTreeSet<QualifiedTypeName> {
+        &self.semantic_nominals
     }
 
     pub(crate) fn host_binding_declaration(&self) -> String {
@@ -4641,11 +5409,16 @@ impl<'a> GoFacadeCatalog<'a> {
         }
     }
 
-    pub(crate) fn project_nominal(&self, name: &QualifiedTypeName, receiver: &str) -> String {
+    pub(crate) fn project_nominal(
+        &self,
+        name: &QualifiedTypeName,
+        receiver: &str,
+        host: &str,
+    ) -> String {
         if self.nominal_is_transparent(name) {
             receiver.to_owned()
         } else {
-            format!("kioNominalPayload({receiver})")
+            format!("kioNominalPayload({host}, {receiver})")
         }
     }
 
@@ -4653,6 +5426,13 @@ impl<'a> GoFacadeCatalog<'a> {
         self.prepared
             .public_newtype(name)
             .is_some_and(|entry| !entry.surface().uses_nominal_carrier())
+    }
+
+    pub(super) fn named_nominal_carriers(&self) -> impl Iterator<Item = &GoNewtypeCarrier> {
+        self.prepared
+            .public_newtypes()
+            .chain(self.prepared.retained_public_newtypes())
+            .filter_map(|entry| self.carriers.get(entry.name()))
     }
 
     pub(crate) fn claims(&self) -> &GoFacadeClaims {
@@ -4714,7 +5494,7 @@ impl<'a> GoFacadeCatalog<'a> {
             )?;
         }
         for site in self.sites.values() {
-            let provenance = match site.prepared.origin() {
+            let provenance = match site.prepared().origin() {
                 crate::backends::boundary_facade::PreparedBoundaryCallableOriginRef::Live(_) => {
                     GoDeclarationProvenance::Live
                 }
@@ -4768,14 +5548,16 @@ fn build_facade_claims(
     ];
 
     for shell in shells.values() {
-        claims.push((
-            GoFacadeScope::Package,
-            shell.name.clone(),
-            GoFacadeNameOwner::Shell {
-                shell: shell.id.clone(),
-                role: GoShellNameRole::Shell,
-            },
-        ));
+        if let Some(name) = shell.standalone_value_name() {
+            claims.push((
+                GoFacadeScope::Package,
+                name.clone(),
+                GoFacadeNameOwner::Shell {
+                    shell: shell.id.clone(),
+                    role: GoShellNameRole::Shell,
+                },
+            ));
+        }
         match shell.id.kind() {
             FacadeKind::Product => {
                 for (key, name) in shell.id.ordered_keys().iter().zip(&shell.fields) {
@@ -4945,13 +5727,14 @@ impl GoFacadeShell {
                 )
                 .expect("writing to String cannot fail");
                 writeln!(out, "}}\n").expect("writing to String cannot fail");
-                render_deprecation_comment(out, provenance.removed_at_version());
-                writeln!(
-                    out,
-                    "type {}{declaration_params} = {SUM_CARRIER_TYPE}[{row}{use_params}]\n",
-                    self.name
-                )
-                .expect("writing to String cannot fail");
+                if let Some(name) = self.standalone_value_name() {
+                    render_deprecation_comment(out, provenance.removed_at_version());
+                    writeln!(
+                        out,
+                        "type {name}{declaration_params} = {SUM_CARRIER_TYPE}[{row}{use_params}]\n",
+                    )
+                    .expect("writing to String cannot fail");
+                }
             }
         }
         Ok(())
@@ -5045,7 +5828,7 @@ impl<'site, 'source> GoFacadeArenaRef<'site, 'source> {
 
     fn root_use(&self) -> Result<GoFacadeUseRef<'site, 'source>, GoFacadeError> {
         let use_id = match &self.arena {
-            GoFacadeArenaId::Root => self.site.callable().facade().root(),
+            GoFacadeArenaId::Root => self.site.root.semantic.root(),
             GoFacadeArenaId::TransparentPayload(name) => {
                 let (_, payload) = self.site.payload_plan(name)?;
                 payload.payload_root()
@@ -5132,14 +5915,55 @@ impl<'site, 'source> GoFacadeUseRef<'site, 'source> {
     }
     /// Private converter reuse also preserves the traversal's representation
     /// cut. This is deliberately stricter than public semantic row identity.
+    pub(crate) fn stage_host_type(&self) -> &GoType {
+        &self.site.stage_host_type
+    }
+
+    pub(crate) fn transparent_payload_owner(&self) -> Option<&QualifiedTypeName> {
+        let source = self.source()?;
+        let GoFacadeArenaId::TransparentPayload(name) = source.arena() else {
+            return None;
+        };
+        let (_, payload) = self.site.payload_plan(name).ok()?;
+        (source.use_id() == payload.payload_root()).then_some(name)
+    }
+
+    pub(super) fn transparent_payload_stage_field(
+        &self,
+        field: usize,
+    ) -> Option<&QualifiedTypeName> {
+        let source = self.source()?;
+        let GoFacadeArenaId::TransparentPayload(name) = source.arena() else {
+            return None;
+        };
+        let (_, payload) = self.site.payload_plan(name).ok()?;
+        let plan = payload.facade();
+        let FacadeUse::Product { args, .. } = plan.use_at(payload.payload_root()) else {
+            return None;
+        };
+        (args.get(field) == Some(&source.use_id())
+            && matches!(plan.use_at(source.use_id()), FacadeUse::Forall { .. }))
+        .then_some(name)
+    }
+
+    pub(crate) fn nominal_arity(&self, name: &QualifiedTypeName) -> Option<usize> {
+        self.site.nominals.get(name).map(GoNominalPlan::arity)
+    }
+
     pub(crate) fn same_conversion_use(&self, other: &Self) -> bool {
         std::ptr::eq(self.site, other.site) && self.traversal.same_conversion_use(&other.traversal)
+    }
+
+    /// Reuse the site's checked semantic occurrence in a standalone source alias.
+    /// A closed alias has no caller binders, selections, or surrounding recursive cut.
+    pub(crate) fn closed_source_type(&self, use_id: FacadeUseId) -> Result<GoType, GoFacadeError> {
+        self.site.root_facade().use_ref(use_id)?.boundary_type()
     }
 
     pub(crate) fn source(&self) -> Option<&GoFacadeUseSource> {
         match self.traversal.context.term.as_ref() {
             GoFacadeTerm::Use { source, .. } => Some(source),
-            GoFacadeTerm::Erased(_) | GoFacadeTerm::Index(_) => None,
+            GoFacadeTerm::Erased(_) | GoFacadeTerm::Index(_) | GoFacadeTerm::Native(_) => None,
         }
     }
 
@@ -5156,11 +5980,17 @@ impl<'site, 'source> GoFacadeUseRef<'site, 'source> {
     }
 }
 
-/// Opaque live post-cut cursor. Only paired callable heads and descendants
-/// can mint this capability, so declaration heads cannot be consumed once as
-/// stages and again as generic execution uses.
+/// The live per-use context is distinct from callable-head execution. Only a
+/// live site or another paired live context can mint a per-use cursor.
+#[derive(Clone, Copy)]
+struct GoLiveUseContext<'site, 'source> {
+    site: &'site GoFacadeSite<'source>,
+}
+
+/// Opaque live post-cut cursor. Paired callable heads and their descendants
+/// cannot consume a declaration head again as a generic execution use.
 pub(crate) struct GoLiveFacadeUseRef<'site, 'source> {
-    live: GoLiveFacadeSite<'site, 'source>,
+    live: GoLiveUseContext<'site, 'source>,
     semantic: GoFacadeUseRef<'site, 'source>,
 }
 
@@ -5175,7 +6005,7 @@ impl<'site, 'source> Clone for GoLiveFacadeUseRef<'site, 'source> {
 
 impl<'site, 'source> GoLiveFacadeUseRef<'site, 'source> {
     fn new(
-        live: GoLiveFacadeSite<'site, 'source>,
+        live: GoLiveUseContext<'site, 'source>,
         semantic: GoFacadeUseRef<'site, 'source>,
     ) -> Self {
         debug_assert!(std::ptr::eq(live.site, semantic.site));
@@ -5197,6 +6027,18 @@ impl<'site, 'source> GoLiveFacadeUseRef<'site, 'source> {
     /// the enclosing live cursor.
     pub(crate) fn semantic(&self) -> &GoFacadeUseRef<'site, 'source> {
         &self.semantic
+    }
+
+    pub(crate) fn bound_binder(&self) -> Option<FacadeBinderId> {
+        match self
+            .semantic
+            .site
+            .use_at(&self.semantic.traversal.context)
+            .ok()?
+        {
+            FacadeUse::Bound { binder, .. } => Some(*binder),
+            _ => None,
+        }
     }
 
     pub(crate) fn select_forall(&self) -> Result<Option<(GoType, String, Self)>, GoFacadeError> {
@@ -5248,6 +6090,9 @@ impl<'site, 'source> GoLiveFacadeUseRef<'site, 'source> {
             },
             GoFacadeUseView::Prepared { boundary_type } => {
                 GoLiveFacadeUseView::Prepared { boundary_type }
+            }
+            GoFacadeUseView::Native { boundary_type } => {
+                GoLiveFacadeUseView::Native { boundary_type }
             }
             GoFacadeUseView::Transparent { payload } => GoLiveFacadeUseView::Transparent {
                 payload: GoLiveFacadeUseRef::new(live, payload),
@@ -5337,6 +6182,9 @@ pub(crate) enum GoLiveFacadeUseView<'site, 'source> {
     Prepared {
         boundary_type: GoType,
     },
+    Native {
+        boundary_type: GoType,
+    },
     ExactHost {
         boundary_type: GoType,
         role_adapter: Option<GoRoleAdapter>,
@@ -5381,6 +6229,9 @@ pub(crate) enum GoFacadeUseView<'site, 'source> {
         reason: GoErasureReason,
     },
     Prepared {
+        boundary_type: GoType,
+    },
+    Native {
         boundary_type: GoType,
     },
     ExactHost {
@@ -5483,6 +6334,10 @@ fn public_parameters<'site, 'source>(
 }
 
 impl<'site, 'source> GoProductUse<'site, 'source> {
+    pub(super) fn with_field_types(&self, fields: &[GoType]) -> Result<GoType, GoFacadeError> {
+        self.shell.application(fields)
+    }
+
     pub(crate) fn boundary_type(&self) -> &GoType {
         &self.boundary_type
     }
@@ -5509,6 +6364,10 @@ impl<'site, 'source> GoSumArmUse<'site, 'source> {
 
     pub(crate) fn payload(&self) -> &GoFacadeUseRef<'site, 'source> {
         &self.payload
+    }
+
+    pub(crate) fn semantic_key(&self) -> &SemanticKey {
+        &self.helper.key
     }
 
     pub(crate) fn payload_type(&self) -> &GoType {
@@ -5539,7 +6398,7 @@ impl<'site, 'source> GoSumArmUse<'site, 'source> {
 /// Contextual concrete sum alias, its one short Row alias, and ordered arms.
 pub(crate) struct GoSumUse<'site, 'source> {
     boundary_type: GoType,
-    row_name: GoIdentifier,
+    row_name: Option<GoIdentifier>,
     row_alias: GoType,
     arms: Vec<GoSumArmUse<'site, 'source>>,
 }
@@ -5553,23 +6412,37 @@ impl<'site, 'source> GoSumUse<'site, 'source> {
         &self.row_alias
     }
 
+    pub(crate) fn needs_local_row_alias(&self) -> bool {
+        self.row_name.is_none()
+    }
+
     pub(crate) fn arms(&self) -> &[GoSumArmUse<'site, 'source>] {
         &self.arms
     }
 
-    /// Render one caller-named stable alias and its positional arm API.
-    ///
-    /// The caller owns the `Env_`/`Exp_` base-name grammar. The facade owns
-    /// every derived case/constructor spelling and uses the contextual short
-    /// Row alias, so no arm repeats the full O(N) Row instantiation.
-    pub(crate) fn exact_alias(
+    /// Share one short row instantiation across the caller-named cases and constructors.
+    pub(crate) fn named_alias(
         &self,
         alias: &GoIdentifier,
         type_parameter_declaration: &str,
         type_arguments: &str,
         removed_at_version: Option<u32>,
+        names: impl Fn(&GoSumArmUse<'_, '_>) -> (String, String, Option<String>),
     ) -> Result<GoExactSumAlias, GoFacadeError> {
         let mut declaration = String::new();
+        let (row_name, row_type) = if let Some(row) = &self.row_name {
+            (row.clone(), self.row_alias.clone())
+        } else {
+            let row = go_identifier(format!("kioRowFor{alias}"))?;
+            writeln!(
+                declaration,
+                "type {row}{type_parameter_declaration} = {}",
+                self.row_alias
+            )
+            .expect("writing to String cannot fail");
+            let row_type = GoType::new(format!("{row}{type_arguments}"));
+            (row, row_type)
+        };
         render_deprecation_comment(&mut declaration, removed_at_version);
         writeln!(
             declaration,
@@ -5581,14 +6454,16 @@ impl<'site, 'source> GoSumUse<'site, 'source> {
             GoFacadeScope::Package,
             alias.clone(),
             GoSumAliasNameOwner::Alias {
-                row: self.row_name.clone(),
+                row: row_name.clone(),
                 alias: alias.clone(),
             },
         )];
         for arm in &self.arms {
-            let case_alias = go_identifier(format!("{alias}_{}", arm.index))?;
-            let constructor = go_identifier(format!("New{alias}_{}", arm.index))?;
-            let case_type = arm.case_type(&self.row_alias);
+            let (case_alias, constructor, payload) = names(arm);
+            let payload = payload.as_deref().unwrap_or(arm.payload_type.as_str());
+            let case_alias = go_identifier(case_alias)?;
+            let constructor = go_identifier(constructor)?;
+            let case_type = format!("{}[{row_type}, {payload}]", arm.helper.public_case);
             render_deprecation_comment(&mut declaration, removed_at_version);
             writeln!(
                 declaration,
@@ -5598,14 +6473,13 @@ impl<'site, 'source> GoSumUse<'site, 'source> {
             render_deprecation_comment(&mut declaration, removed_at_version);
             writeln!(
                 declaration,
-                "func {constructor}{type_parameter_declaration}(value {}) {alias}{type_arguments} {{",
-                arm.payload_type
+                "func {constructor}{type_parameter_declaration}(value {payload}) {alias}{type_arguments} {{"
             )
             .expect("writing to String cannot fail");
             writeln!(
                 declaration,
                 "\treturn {}",
-                arm.render_constructor(&self.row_alias, "value")
+                arm.render_constructor(&row_type, "value")
             )
             .expect("writing to String cannot fail");
             writeln!(declaration, "}}").expect("writing to String cannot fail");
@@ -5613,7 +6487,7 @@ impl<'site, 'source> GoSumUse<'site, 'source> {
                 GoFacadeScope::Package,
                 case_alias.clone(),
                 GoSumAliasNameOwner::Case {
-                    row: self.row_name.clone(),
+                    row: row_name.clone(),
                     alias: alias.clone(),
                     index: arm.index,
                 },
@@ -5622,7 +6496,7 @@ impl<'site, 'source> GoSumUse<'site, 'source> {
                 GoFacadeScope::Package,
                 constructor.clone(),
                 GoSumAliasNameOwner::Constructor {
-                    row: self.row_name.clone(),
+                    row: row_name.clone(),
                     alias: alias.clone(),
                     index: arm.index,
                 },
@@ -5761,7 +6635,7 @@ impl<'a> GoFacadeSite<'a> {
     fn source_of(context: &GoFacadeContext) -> Option<GoFacadeUseSource> {
         match context.term.as_ref() {
             GoFacadeTerm::Use { source, .. } => Some(source.clone()),
-            GoFacadeTerm::Erased(_) | GoFacadeTerm::Index(_) => None,
+            GoFacadeTerm::Erased(_) | GoFacadeTerm::Index(_) | GoFacadeTerm::Native(_) => None,
         }
     }
 
@@ -5769,8 +6643,15 @@ impl<'a> GoFacadeSite<'a> {
         &self,
         traversal: &GoFacadeTraversal,
     ) -> Result<GoRenderedType, GoFacadeError> {
-        let mut ignored = GoReachability::default();
-        match self.render_context(traversal, &mut ignored)? {
+        self.complete_type_with_reachability(traversal, &mut GoReachability::default())
+    }
+
+    fn complete_type_with_reachability(
+        &self,
+        traversal: &GoFacadeTraversal,
+        reachable: &mut GoReachability,
+    ) -> Result<GoRenderedType, GoFacadeError> {
+        match self.render_context(traversal, reachable)? {
             GoRenderResult::Complete(complete) => Ok(complete),
             GoRenderResult::Cycle(name) => {
                 Ok(GoRenderedType::erased(GoErasureReason::RecursiveBoth(name)))
@@ -5791,6 +6672,11 @@ impl<'a> GoFacadeSite<'a> {
         if let GoFacadeTerm::Index(index) = context.term.as_ref() {
             return Ok(GoFacadeUseView::Prepared {
                 boundary_type: GoType::new(format!("Prepared[{}]", index.ty)),
+            });
+        }
+        if let GoFacadeTerm::Native(ty) = context.term.as_ref() {
+            return Ok(GoFacadeUseView::Native {
+                boundary_type: ty.clone(),
             });
         }
         let source =
@@ -5857,11 +6743,19 @@ impl<'a> GoFacadeSite<'a> {
                         reason: GoErasureReason::RecursiveBoth(name),
                     });
                 }
-                let row = self.contextual_sum_rows.get(context).ok_or_else(|| {
-                    GoFacadeError::new(
-                        "contextual sum use was not included in prepared reachability",
+                let (row_name, row_alias) = if let Some(row) = self.contextual_sum_rows.get(context)
+                {
+                    (
+                        Some(row.name.clone()),
+                        GoType::new(format!("{}{}", row.name, row.type_arguments)),
                     )
-                })?;
+                } else if let Some(row) = self.local_sum_rows.get(context) {
+                    (None, row.concrete_type.clone())
+                } else {
+                    return Err(GoFacadeError::new(
+                        "contextual sum use was not included in prepared reachability",
+                    ));
+                };
                 let shell = GoFacadeShell::new(shell)?;
                 let mut arms = Vec::with_capacity(args.len());
                 for (index, (key, use_id)) in shell.id().ordered_keys().iter().zip(args).enumerate()
@@ -5882,8 +6776,8 @@ impl<'a> GoFacadeSite<'a> {
                 }
                 Ok(GoFacadeUseView::Sum(GoSumUse {
                     boundary_type: rendered.ty,
-                    row_name: row.name.clone(),
-                    row_alias: GoType::new(format!("{}{}", row.name, row.type_arguments)),
+                    row_name,
+                    row_alias,
                     arms,
                 }))
             }

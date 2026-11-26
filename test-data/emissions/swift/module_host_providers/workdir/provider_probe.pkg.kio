@@ -1,0 +1,15 @@
+pkg provider_probe;
+
+build {
+  target swift {
+    out "out/swift/";
+    baseline v6_3
+  }
+}
+
+bridge {
+  api;
+  api/**;
+  api_child;
+  defs
+}

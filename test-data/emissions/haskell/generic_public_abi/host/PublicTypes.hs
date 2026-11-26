@@ -1,13 +1,5 @@
 module PublicTypes where
 
-import PublicAbi
-  ( KioType_otherTree__Branch
-  , KioType_otherTree__Node
-  , KioType_tree__Alpha
-  , KioType_tree__Beta
-  , KioType_tree__Branch
-  , KioType_tree__Leaf
-  , KioType_tree__Node
-  , KioType_tree__Tree
-  , KioExists_api__Pack
-  )
+import PublicAbi.Modules.Other_tree (Branch, Node)
+import PublicAbi.Modules.Tree (Alpha, Beta, Branch, Leaf, Node, Tree)
+import PublicAbi.Modules.Api (Pack)

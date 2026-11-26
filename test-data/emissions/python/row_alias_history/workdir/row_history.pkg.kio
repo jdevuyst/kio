@@ -1,0 +1,15 @@
+pkg row_history;
+
+build {
+  cache "out/.kio-cache/";
+
+  target python {
+    out "out/python/";
+    baseline v3_10
+  }
+}
+
+bridge {
+  api;
+  api/child
+}

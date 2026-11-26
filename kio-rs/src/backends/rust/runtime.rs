@@ -30,7 +30,7 @@
 pub const RUNTIME_SUPPORT_FILE_PATH: &str = "src/__kio_runtime.rs";
 
 /// The Rust module name the emitted code references the runtime
-/// file's items as. `lib.rs` declares `pub mod __kio_runtime;` so
+/// file's items as. `lib.rs` declares `mod __kio_runtime;` so
 /// internal call sites read `crate::__kio_runtime::as_any(...)`,
 /// `crate::__kio_runtime::from_any(...)`, etc.
 pub const RUNTIME_SUPPORT_MODULE: &str = "__kio_runtime";
@@ -98,25 +98,47 @@ pub(crate) fn as_any<T: 'static>(v: T) -> Rc<dyn Any> {
     Rc::new(v)
 }
 
-/// Recover a concrete `'static` value previously erased with
-/// [`as_any`]. The inverse of `as_any`: downcasts the `Rc<dyn Any>`
-/// back to `T` and clones it out.
-///
-/// The whole body computes over `Rc<dyn Any>`, so every narrowing —
-/// applying an erased closure, peeling a product / sum slot, handing
-/// an erased value to a typed host slot — recovers its concrete type
-/// here. A well-typed program drives a consistent type to each
-/// recovery site, so the downcast cannot fail unless generated code violated
-/// its representation invariant or a host deliberately relabelled malformed
-/// `KioStoredValue` data inside declaration-owned storage. Either case is a
-/// boundary-contract violation, not a recoverable Kio program error.
+/// A native host value whose Kio body representation has not been selected.
+pub(crate) struct NativeValue<T: Clone + 'static>(pub(crate) T);
+
+/// Recover a raw or native value at a typed narrowing site.
 pub(crate) fn from_any<T: Clone + 'static>(v: Rc<dyn Any>) -> T {
-    (*v
-        .downcast::<T>()
-        .expect(
-            "kio erased body: from_any downcast failed — generated representation or host storage contract violated",
-        ))
-    .clone()
+    match v.downcast::<T>() {
+        Ok(value) => (*value).clone(),
+        Err(value) => value
+            .downcast::<NativeValue<T>>()
+            .expect("kio erased body: from_any downcast failed — generated representation or host storage contract violated")
+            .0
+            .clone(),
+    }
+}
+
+type Nullary = Rc<dyn Fn() -> Rc<dyn Any>>;
+type Unary = Rc<dyn Fn(Rc<dyn Any>) -> Rc<dyn Any>>;
+
+/// A written Unit domain can have a private nullary ABI. A substituted Unit
+/// domain and a specialized rank-N callback use one semantic argument.
+pub(crate) fn call_nullary(callee: Rc<dyn Any>) -> Rc<dyn Any> {
+    match callee.downcast::<Nullary>() {
+        Ok(nullary) => nullary(),
+        Err(value) => match value.downcast_ref::<Unary>() {
+            Some(unary) => unary(as_any(())),
+            None => from_any::<Nullary>(value)(),
+        },
+    }
+}
+
+pub(crate) fn call_unary(callee: Rc<dyn Any>, argument: Rc<dyn Any>) -> Rc<dyn Any> {
+    match callee.downcast::<Unary>() {
+        Ok(unary) => unary(argument),
+        Err(value) => match value.downcast_ref::<Nullary>() {
+            Some(nullary) => {
+                from_any::<()>(argument);
+                nullary()
+            }
+            None => from_any::<Unary>(value)(argument),
+        },
+    }
 }
 
 pub(crate) fn product_slots(v: Rc<dyn Any>, arity: usize) -> Vec<Rc<dyn Any>> {

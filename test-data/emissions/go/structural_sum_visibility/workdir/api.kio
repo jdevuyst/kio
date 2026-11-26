@@ -1,0 +1,27 @@
+mod api;
+
+pub type { Label[A]: A; Rank[A]: A; Missing: . }
+
+pub type Record = Label[.] & Rank[.];
+
+pub fn lookup(value: Record | Missing) -> Record | Missing { value }
+
+pub fn choose(value: Label[.] | Rank[.]) -> Label[.] | Rank[.] { value }
+
+pub fn keep[A](value: A) -> A { value }
+
+pub type Lookup_arg0_record_value = . & .;
+
+pub type { Box[A]: A { pub mk; get } }
+
+pub type Pair[A][B] = Box[A] & Label[B];
+
+pub type Marked[Z][A][B] = Box[A] & Label[B];
+
+pub type Reply[X][Y] = Pair[Y][X] | Missing;
+
+pub type Captured[X][Y] = Pair[Y][[Q] X -> Q -> X] | Missing;
+
+pub type Phantom[X][Y] = Marked[.][Y][X] | Missing;
+
+pub fn box_unit() -> Box[.] { Box.mk(()) }

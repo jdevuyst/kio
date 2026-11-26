@@ -30,10 +30,15 @@ use super::{FieldAccessStyle, Profile, RuntimeSupport};
 pub mod emit;
 pub(crate) mod facade;
 pub(crate) mod facade_skin;
+mod history;
 pub(crate) mod naming;
 pub mod runtime;
 
+#[cfg(feature = "cli")]
+pub(crate) use emit::lower_package_with_history;
 pub use emit::{EmitError, GoPackage, lower_package, lower_package_with_signature};
+#[cfg(feature = "cli")]
+pub(crate) use history::GoHistoryIndex;
 pub use runtime::{RUNTIME_SUPPORT_FILE_PATH, runtime_support_content};
 
 /// The Go backend's profile.

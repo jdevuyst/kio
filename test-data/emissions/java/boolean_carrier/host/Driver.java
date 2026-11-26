@@ -15,20 +15,21 @@ public final class Driver {
     }
   }
 
-  private static final class Host implements BooleanCarrierHost<Flag> {
+  private static final class Host implements BooleanCarrierHost<Flag>, BooleanCarrierHost.Api<Flag> {
+    @Override public BooleanCarrierHost.Api<Flag> api() { return this; }
     final List<String> events = new ArrayList<>();
     Flag left = new Flag(false, "initial-left");
     Flag right = new Flag(false, "initial-right");
 
-    @Override public Flag KioHostBinding_api__Flag_fromBody(Boolean value) {
+    @Override public Flag flagFromKio(Boolean value) {
       return new Flag(value, "literal");
     }
 
-    @Override public Boolean KioHostBinding_api__Flag_toBody(Flag value) {
+    @Override public Boolean flagToKio(Flag value) {
       return value.truth;
     }
 
-    @Override public Flag api__left() {
+    @Override public Flag left() {
       events.add("L");
       return left;
     }
@@ -38,7 +39,7 @@ public final class Driver {
       return right;
     }
 
-    @Override public Shapes.Fn1<Shapes.Unit, Flag> api__factory() {
+    @Override public Shapes.Fn1<Shapes.Unit, Flag> factory() {
       events.add("F");
       return this::callback;
     }

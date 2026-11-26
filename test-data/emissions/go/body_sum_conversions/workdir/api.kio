@@ -1,0 +1,21 @@
+mod api;
+
+host type Number role(i32);
+
+host type Count role(i32);
+
+host fn load[A]() -> A;
+
+host fn save[A](value: A);
+
+pub fn save_any[A](value: A) { save[A](value) }
+
+pub fn ignored_first() { let value = load[Number | Count](); () }
+
+pub fn ignored_second() { let value = load[Count | Number](); () }
+
+pub fn ignored_nested() { let value = load[(Number | Count) & (Count | Number)](); () }
+
+pub fn save_spine(value: (Number | Count) | Count | Number) { save(value) }
+
+pub fn ignored_spine() { let value = load[(Number | Count) | Count | Number](); () }

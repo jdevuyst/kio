@@ -1,0 +1,5 @@
+mod records;
+
+import api { type Contact }
+
+pub type Contact_alias = Contact;

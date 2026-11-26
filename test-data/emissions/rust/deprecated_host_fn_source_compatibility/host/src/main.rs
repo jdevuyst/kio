@@ -1,10 +1,10 @@
 #[derive(Clone)]
 struct LiveHost;
 
-impl app::host::AppHost for LiveHost {
-    type api__Str = String;
+impl app::host::api::Host for LiveHost {
+    type Str = String;
 
-    fn api__open(&self) -> Self::api__Str {
+    fn open(&self) -> Self::Str {
         String::from("live")
     }
 }
@@ -13,30 +13,31 @@ impl app::host::AppHost for LiveHost {
 struct OldHost;
 
 #[allow(deprecated)]
-impl app::host::AppHost for OldHost {
-    type api__Str = String;
+impl app::host::api::Host for OldHost {
+    type Str = String;
 
-    fn api__open(&self) -> Self::api__Str {
+    fn open(&self) -> Self::Str {
         String::from("old host")
     }
 
-    fn api__log(&self, _value: Self::api__Str) {
+    fn log(&self, _value: Self::Str) {
         panic!("removed log method dispatched")
     }
 
-    fn api__archived(
+    fn archived(
         &self,
-        _head: Self::api__Str,
-        _value: app::ffi::env::api__archived::arg1<Self>,
-    ) -> app::ffi::env::api__archived::ret<Self> {
+        _head: Self::Str,
+        _value: app::ffi::env::api::archived::Value<Self>,
+    ) -> app::ffi::env::api::archived::Output<Self> {
         panic!("removed archived method dispatched")
     }
 }
 
 #[allow(dead_code, deprecated, unreachable_code)]
 fn retained_source_must_compile<H: app::host::AppHost>(host: &H) {
-    host.api__log(panic!("compile-time-only retained method witness"));
-    let _ = host.api__archived(
+    app::host::api::Host::log(host, panic!("compile-time-only retained method witness"));
+    let _ = app::host::api::Host::archived(
+        host,
         panic!("compile-time-only retained method witness"),
         panic!("compile-time-only retained method witness"),
     );

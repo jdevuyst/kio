@@ -1,0 +1,11 @@
+mod api;
+
+pub type { Parcel[A]: A & ([T] T -> T) { pub mk; pub get } }
+
+pub type { Mirror[A]: A & ([T] T -> T) { pub mk; pub get } }
+
+pub type { Double[A]: A & ([T] T -> T) & ([T] T -> T) { pub mk; pub get } }
+
+host fn relay(value: Parcel[.]) -> Parcel[.];
+
+pub fn round(value: Parcel[.]) -> Parcel[.] { relay(value) }

@@ -10,14 +10,14 @@
 //! product/native-sum shells, declaration-owned nominal and application
 //! carriers, exact callable carriers, and the exported surface. One shared
 //! [`PreparedBoundaryCallableSites`] transaction supplies every public type,
-//! slot, source layout, and body adapter. Every top-level name is branded
-//! from the package's namespace ([`SwiftNames`]): the handle `<Handle>`, the
-//! host contract `<Handle>Host`, the factory `create<Handle>`.
+//! slot, source layout, and body adapter. The module namespace names the
+//! host protocol and qualifies the `Package` handle and `create` factory.
 
 use crate::backends::{boundary_docs, doc};
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use crate::ast::{Expr, Role, Routed, Type};
 use crate::backends::boundary_facade::{
@@ -25,13 +25,14 @@ use crate::backends::boundary_facade::{
     BoundaryFacadeSupportOrigin, BoundaryHostBindingOrigin, CallableExecutionLayout,
     CallableExecutionStage, CallableSourceParamAdapter, CallableValueStageLayout, FacadeBinderId,
     FacadeUse, FacadeUseId, PreparedBoundaryCallableSite, PreparedBoundaryCallableSites,
+    QualifiedTypeName,
 };
 use crate::backends::product_rebuild::{
     NominalValueRepresentation, bound_product_rebuild_plan, render_cached_product_rebuild,
 };
 use crate::backends::public_names::{
-    FacadeSelector, encode_host_identity, encode_source_identity, has_readable_snake_components,
-    host_name_core,
+    FacadeSelector, PublicNameClaim, allocate_public_names, encode_host_identity,
+    encode_source_identity, host_name_core,
 };
 use crate::backends::reconstruct::RoutedBodyTypes;
 use crate::backends::skin::exact_nullary_host_type_table;
@@ -73,10 +74,10 @@ impl std::fmt::Display for EmitError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwiftPackage {
     /// `pkg.swift` — the package's invocable surface: the `// kio-swift-module:`
-    /// marker, the package-handle class, the `create<Handle>(host:)`
+    /// marker, the package-handle class, the `create(host:)`
     /// factory, and every module fn as a method.
     pub pkg_swift: String,
-    /// `host.swift` — the `<Handle>Host` protocol (current requirements plus
+    /// `host.swift` — the `<Ns>Host` protocol (current requirements plus
     /// optional deprecated defaults retained from sealed history).
     pub host_swift: String,
     /// `shapes.swift` — exact nominal and rank-N callable declarations.
@@ -87,26 +88,34 @@ pub struct SwiftPackage {
     pub runtime_swift: String,
 }
 
-/// The branded facade names for one emitted Swift package, all derived
-/// from the effective namespace: the emitted module name (`ns` — the
-/// `// kio-swift-module:` marker's value and the `-module-name` a host
-/// builds with), the PascalCase package handle, the `<Handle>Host`
-/// contract, and the `create<Handle>` factory. One derivation root means
-/// a consumer can reconstruct the whole surface from the marker alone.
-///
-/// Swift sources carry **no** module declaration — the module name is
-/// imposed at compile time — so the namespace lives in the `pkg.swift`
-/// marker line, not a per-file clause (contrast Go's `package <ns>` on
-/// every file). For a single-segment PascalCase namespace the handle type
-/// name **equals** the module name; a host `import <Ns>` sees the type
-/// `<Ns>`, which shadows the module name in the host's scope, so the
-/// factory and types resolve unqualified (verified: qualifying
-/// `<Ns>.create<Ns>` instead binds `<Ns>` to the type and fails).
+/// Public names derived from the emitted module namespace. The handle and
+/// factory stay distinct from the module so generated references can qualify
+/// top-level declarations without lexical capture.
 pub(crate) struct SwiftNames {
     pub ns: String,
     pub handle: String,
     pub host_ty: String,
     pub factory: String,
+    host_binder: String,
+    capabilities: String,
+    export_types: BTreeMap<Vec<FacadeSelector>, String>,
+    export_values: BTreeMap<Vec<FacadeSelector>, String>,
+    export_methods: BTreeMap<BoundaryFacadeSiteId, String>,
+    pub(super) source_aliases: BTreeMap<QualifiedTypeName, SwiftAliasName>,
+    pub(super) source_alias_stages: BTreeMap<QualifiedTypeName, Vec<super::stages::StageAlias>>,
+    pub(super) structural_aliases:
+        BTreeMap<BoundaryFacadeSiteId, Vec<super::stages::StructuralAlias>>,
+    pub(super) stage_aliases: BTreeMap<BoundaryFacadeSiteId, Vec<super::stages::StageAlias>>,
+    pub(super) host_carriers: BTreeMap<QualifiedTypeName, SwiftAliasName>,
+    pub(super) nominal_aliases: BTreeMap<QualifiedTypeName, SwiftAliasName>,
+}
+
+pub(super) struct SwiftAliasName {
+    pub leaf: String,
+    pub arity: usize,
+    pub retained: bool,
+    pub stage_companions: Option<[String; 2]>,
+    pub constructor: Option<String>,
 }
 
 // Facade-internal value members use Kio's compiler-reserved `__` class.
@@ -118,14 +127,69 @@ const MODULE_FN_MEMBER_PREFIX: &str = "__kio_mod_";
 
 impl SwiftNames {
     pub(crate) fn derive(ns: &str) -> SwiftNames {
-        let handle = ns.to_owned();
+        let handle = if ns == "Package" {
+            "Package_"
+        } else {
+            "Package"
+        }
+        .to_owned();
         SwiftNames {
             ns: ns.to_owned(),
-            host_ty: format!("{handle}Host"),
-            factory: format!("create{handle}"),
+            host_ty: format!("{ns}Host"),
+            factory: "create".to_owned(),
+            host_binder: swift_type_binder("H", &BTreeSet::new()),
+            capabilities: format!("{ns}Capabilities"),
+            export_types: BTreeMap::new(),
+            export_values: BTreeMap::new(),
+            export_methods: BTreeMap::new(),
+            source_aliases: BTreeMap::new(),
+            nominal_aliases: BTreeMap::new(),
+            host_carriers: BTreeMap::new(),
+            stage_aliases: BTreeMap::new(),
+            structural_aliases: BTreeMap::new(),
+            source_alias_stages: BTreeMap::new(),
             handle,
         }
     }
+
+    pub(super) fn export_type(&self, path: &[FacadeSelector]) -> String {
+        self.export_types
+            .get(path)
+            .expect("every rendered Swift export namespace has an allocated name")
+            .clone()
+    }
+    fn export_value(&self, path: &[FacadeSelector]) -> &str {
+        self.export_values
+            .get(path)
+            .expect("every Swift export selector has an allocated name")
+    }
+    fn export_method(&self, site: &BoundaryFacadeSiteId) -> &str {
+        self.export_methods
+            .get(site)
+            .expect("every Swift export callable has an allocated name")
+    }
+}
+
+pub(super) fn swift_type_binder(preferred: &str, enclosing: &BTreeSet<String>) -> String {
+    let claim = PublicNameClaim {
+        id: "binder".to_owned(),
+        scope: "swift-binder".to_owned(),
+        preferred: preferred.to_owned(),
+        is_module: false,
+        is_source: false,
+        forbidden_keys: BTreeSet::new(),
+    };
+    let reserved = BTreeMap::from([("swift-binder".to_owned(), enclosing.clone())]);
+    allocate_public_names(
+        &[claim],
+        &[],
+        &reserved,
+        str::to_owned,
+        str::to_owned,
+        |name, index| Some(format!("{name}{}", "_".repeat(index + 1))),
+    )
+    .expect("a Swift lexical binder has an available name")["binder"]
+        .clone()
 }
 
 /// Lower a typed (post-recovery) Kio package to a Swift package whose
@@ -143,27 +207,63 @@ pub fn lower_package_with_signature(
     ns: &str,
     sig: Option<&(u32, crate::sig::ReplayedInterface)>,
 ) -> Result<SwiftPackage, EmitError> {
+    lower_package_with_history(package, ns, sig, &[])
+}
+
+pub(crate) fn lower_package_with_history(
+    package: &Package<Routed>,
+    ns: &str,
+    sig: Option<&(u32, crate::sig::ReplayedInterface)>,
+    history: &[crate::backends::public_names::PublicNameDelta],
+) -> Result<SwiftPackage, EmitError> {
     package.package_file().ok_or_else(|| {
         EmitError::unsupported(
             "Swift emitter requires a package file (`<pkg>.pkg.kio`); a package without one has no package boundary to expose",
         )
     })?;
 
-    let names = SwiftNames::derive(ns);
+    let mut names = SwiftNames::derive(ns);
     let prepared =
         PreparedBoundaryCallableSites::collect(package, sig.map(|(_, replayed)| replayed))
             .map_err(|error| EmitError::internal(format!("facade planning failed: {error}")))?;
+    let aliases = prepared
+        .public_aliases(package, sig.map(|(_, replayed)| replayed))
+        .map_err(|error| EmitError::internal(format!("type alias planning failed: {error}")))?;
+    let rows = super::rows::SourceAliases::new(aliases);
     let host_desc = host_descriptor::build_host_descriptor(package);
     let exact_host_types = exact_nullary_host_type_table(&host_desc);
 
     // Expression literals need only their exact nullary host identity. Public
     // facade planning and every callable adapter consume `prepared` below.
-    let literal_shapes = super::skin::SwiftLiteralContext::new(package, exact_host_types);
-    let facade_shapes = super::skin::PreparedSwiftShapes::new(&prepared, &names.host_ty, package);
+    let mut facade_shapes =
+        super::skin::PreparedSwiftShapes::new(&prepared, &names.host_ty, package);
+    let export_tree = collect_export_namespaces(package, &prepared, &facade_shapes, &rows)?;
+    allocate_swift_top_level(&mut names, &export_tree, history)?;
+    let host_names = Arc::new(SwiftHostNames::new(&prepared, &facade_shapes, history)?);
+    facade_shapes.set_host_names(Arc::clone(&host_names));
+    facade_shapes.set_nominal_names(&names);
+    let mut literal_shapes = super::skin::SwiftLiteralContext::new(package, exact_host_types);
+    literal_shapes.set_host_names(host_names);
 
     let host_swift = render_host_protocol(package, &prepared, &facade_shapes, &names)?;
-    let pkg_swift = render_pkg_swift(package, &prepared, &facade_shapes, &literal_shapes, &names)?;
-    let ffi_swift = render_ffi_swift(&prepared, &facade_shapes, &names)?;
+    let pkg_swift = render_pkg_swift(
+        package,
+        &prepared,
+        &facade_shapes,
+        &literal_shapes,
+        &names,
+        &export_tree,
+    )?;
+    let mut ffi_swift = String::from("// Generated by kio — do not edit by hand.\n");
+    super::stages::render_structures(&prepared, &facade_shapes, &names, &mut ffi_swift)?;
+    rows.render(&prepared, &facade_shapes, &names, history, &mut ffi_swift)?;
+    super::stages::render(
+        &names.stage_aliases,
+        &prepared,
+        &facade_shapes,
+        &names,
+        &mut ffi_swift,
+    )?;
     let shapes_swift = facade_shapes.render_shapes(package, &prepared);
 
     Ok(SwiftPackage {
@@ -190,31 +290,6 @@ fn finalize_swift_file(mut s: String) -> String {
     s
 }
 
-/// The exact Swift boundary member name for a `host fn`.
-fn host_member_name(module_path: &str, leaf: &str) -> String {
-    host_member_with_rendered_leaf(module_path, &host_name_core(leaf))
-}
-
-fn host_member_with_rendered_leaf(module_path: &str, leaf: &str) -> String {
-    if !module_path.contains('_') {
-        return format!("{}__{leaf}", module_path.replace('/', "_"));
-    }
-    format!("KioItem_{}__{leaf}", encode_host_identity(module_path))
-}
-
-/// The exact boundary-alias member for one public newtype constructor or
-/// projector. The reserved leading `__` keeps this role distinct from an
-/// ordinary exported function, while the separately encoded newtype and
-/// member components keep `(A_b, c)` distinct from `(A, b_c)`.
-fn export_newtype_member_name(module_path: &str, newtype_name: &str, member_name: &str) -> String {
-    let leaf = format!(
-        "__KioType_{}__KioItem_{}",
-        encode_host_identity(newtype_name),
-        encode_host_identity(member_name)
-    );
-    host_member_with_rendered_leaf(module_path, &leaf)
-}
-
 /// Exact host-type member name. Paths without underscores keep the readable
 /// slash-to-underscore form. Paths containing underscores use a reserved,
 /// injective encoding so source-word and module boundaries remain distinct.
@@ -228,13 +303,33 @@ pub(crate) fn host_type_member_name(module_path: &str, leaf: &str) -> String {
 }
 
 #[derive(Clone, Default)]
-struct SwiftFacadeScope {
-    binders: BTreeMap<FacadeBinderId, String>,
+pub(super) struct SwiftFacadeScope {
+    pub(super) binders: BTreeMap<FacadeBinderId, String>,
+    enclosing: BTreeSet<String>,
 }
 
 impl SwiftFacadeScope {
-    fn bind(&mut self, id: FacadeBinderId) -> String {
-        let rendered = format!("KioType_{}", id.index());
+    pub(super) fn new(shapes: &super::skin::PreparedSwiftShapes<'_>) -> Self {
+        Self::with_host(shapes.host_binder())
+    }
+
+    fn with_host(host_ref: &str) -> Self {
+        Self {
+            binders: BTreeMap::new(),
+            enclosing: BTreeSet::from([host_ref.to_owned()]),
+        }
+    }
+    pub(super) fn bind(&mut self, id: FacadeBinderId) -> String {
+        self.bind_preferred(id, None)
+    }
+
+    fn bind_preferred(&mut self, id: FacadeBinderId, source_name: Option<&str>) -> String {
+        let preferred = source_name
+            .map(crate::backends::public_names::host_name_core)
+            .unwrap_or_else(|| format!("KioType_{}", id.index()));
+        let rendered = swift_type_binder(&preferred, &self.enclosing);
+        self.enclosing.insert(rendered.clone());
+        let rendered = swift_ident(&rendered);
         self.binders.insert(id, rendered.clone());
         rendered
     }
@@ -243,9 +338,25 @@ impl SwiftFacadeScope {
 struct PreparedSwiftCallable {
     generic_params: Vec<String>,
     param_types: Vec<String>,
+    param_escaping: Vec<bool>,
+    param_dependencies: Vec<BTreeSet<FacadeBinderId>>,
     ret_type: String,
+    ret_dependencies: BTreeSet<FacadeBinderId>,
     ret_use: FacadeUseId,
     scope: SwiftFacadeScope,
+}
+
+fn swift_type_dependencies(
+    values: &super::value::Types<'_, '_>,
+    roots: &[crate::backends::value_plan::ValueUseId],
+    scope: &SwiftFacadeScope,
+) -> BTreeSet<FacadeBinderId> {
+    let ambient = scope.binders.keys().copied().collect::<Vec<_>>();
+    let mut binders = BTreeSet::new();
+    for root in roots {
+        binders.extend(values.plan.free_binders(*root, &ambient));
+    }
+    binders
 }
 
 /// Exact semantic and source-presentation views for one prepared callable
@@ -258,7 +369,7 @@ struct PreparedSwiftRender<'site, 'shapes> {
     shapes: &'shapes super::skin::PreparedSwiftShapes<'shapes>,
 }
 
-fn prepared_site<'a>(
+pub(super) fn prepared_site<'a>(
     prepared: &'a PreparedBoundaryCallableSites,
     site: &BoundaryFacadeSiteId,
 ) -> Result<PreparedBoundaryCallableSite<'a>, EmitError> {
@@ -291,6 +402,292 @@ fn retained_host_function_deprecation(site: PreparedBoundaryCallableSite<'_>) ->
     ))
 }
 
+#[derive(Default)]
+struct SwiftHostOwner<'a> {
+    bindings: Vec<&'a super::skin::PreparedSwiftHostBinding>,
+    functions: Vec<PreparedBoundaryCallableSite<'a>>,
+}
+
+fn swift_host_owners<'a>(
+    prepared: &'a PreparedBoundaryCallableSites,
+    shapes: &'a super::skin::PreparedSwiftShapes<'_>,
+) -> BTreeMap<String, SwiftHostOwner<'a>> {
+    let mut owners = BTreeMap::<String, SwiftHostOwner<'a>>::new();
+    for binding in shapes
+        .live_host_bindings()
+        .chain(shapes.retained_host_bindings())
+    {
+        owners
+            .entry(binding.name.module_segments().join("/"))
+            .or_default()
+            .bindings
+            .push(binding);
+    }
+    for site in prepared.sites() {
+        if matches!(
+            site.site().owner(),
+            BoundaryFacadeSiteOwner::HostFunction { .. }
+        ) {
+            owners
+                .entry(site.site().module_segments().join("/"))
+                .or_default()
+                .functions
+                .push(site);
+        }
+    }
+    owners
+}
+
+/// Names shared by host protocol emission, type rendering, and dispatch.
+/// Historical claims are supplied separately by the validated history path.
+pub(super) struct SwiftHostNames {
+    allocated: BTreeMap<String, String>,
+    live_types: BTreeSet<String>,
+    exposed_types: BTreeSet<String>,
+    owners: BTreeSet<String>,
+    modules: BTreeSet<String>,
+}
+
+pub(super) fn swift_host_claim(role: &str, owner: &str, leaf: &str) -> String {
+    format!("{role}:{owner}:{leaf}")
+}
+
+pub(super) fn swift_type_stem(source: &str) -> String {
+    let mut name = host_name_core(source);
+    if let Some((index, first)) = name.char_indices().find(|(_, c)| c.is_ascii_alphabetic()) {
+        name.replace_range(index..index + 1, &first.to_ascii_uppercase().to_string());
+    }
+    name
+}
+
+fn swift_owner_stem(path: &str) -> String {
+    let mut parts = path.split('/');
+    let mut name = host_name_core(parts.next().unwrap_or_default());
+    for part in parts {
+        name.push_str(&swift_type_stem(part));
+    }
+    name
+}
+
+#[derive(Default)]
+pub(super) struct SwiftClaimOwner {
+    pub(super) types: BTreeSet<String>,
+    pub(super) functions: BTreeSet<String>,
+}
+
+pub(super) struct SwiftClaimSet {
+    pub(super) claims: Vec<PublicNameClaim>,
+    pub(super) reserved: BTreeMap<String, BTreeSet<String>>,
+    owners: BTreeSet<String>,
+    modules: BTreeSet<String>,
+}
+
+pub(super) fn swift_host_claims(
+    grouped: &BTreeMap<String, SwiftClaimOwner>,
+    host_protocol: &str,
+) -> SwiftClaimSet {
+    let mut owners = BTreeSet::new();
+    let mut modules = BTreeSet::new();
+    let mut claims = Vec::new();
+    let mut reserved = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut claim = |id: String, scope: String, preferred: String, is_module: bool| {
+        let is_source = is_module || id.starts_with("function:") || id.starts_with("type:");
+        claims.push(PublicNameClaim {
+            id,
+            scope,
+            preferred,
+            is_module,
+            is_source,
+            forbidden_keys: std::collections::BTreeSet::new(),
+        });
+    };
+    for (path, owner) in grouped {
+        if owner.functions.is_empty() && owner.types.is_empty() {
+            continue;
+        }
+        owners.insert(path.clone());
+        let mut parent = String::new();
+        for segment in path.split('/') {
+            let child = if parent.is_empty() {
+                segment.to_owned()
+            } else {
+                format!("{parent}/{segment}")
+            };
+            if modules.insert(child.clone()) {
+                claim(
+                    swift_host_claim("module", &child, ""),
+                    format!("namespace:{parent}"),
+                    swift_type_stem(segment),
+                    true,
+                );
+            }
+            parent = child;
+        }
+        claim(
+            swift_host_claim("protocol", path, ""),
+            format!("namespace:{path}"),
+            "Host".to_owned(),
+            false,
+        );
+        claim(
+            swift_host_claim("associated", path, ""),
+            "root-type".to_owned(),
+            format!("{}Provider", swift_type_stem(&swift_owner_stem(path))),
+            true,
+        );
+        if !owner.functions.is_empty() {
+            claim(
+                swift_host_claim("getter", path, ""),
+                "root-value".to_owned(),
+                swift_owner_stem(path),
+                true,
+            );
+        }
+        let type_scope = format!("owner-type:{path}");
+        reserved.entry(type_scope.clone()).or_default().extend([
+            "Root".to_owned(),
+            "Type".to_owned(),
+            "Protocol".to_owned(),
+            host_protocol.to_owned(),
+        ]);
+        for name in &owner.types {
+            claim(
+                swift_host_claim("type", path, name),
+                type_scope.clone(),
+                swift_type_stem(name),
+                false,
+            );
+        }
+        for name in &owner.functions {
+            claim(
+                swift_host_claim("function", path, name),
+                format!("owner-value:{path}"),
+                host_name_core(name),
+                false,
+            );
+        }
+    }
+    SwiftClaimSet {
+        claims,
+        reserved,
+        owners,
+        modules,
+    }
+}
+
+impl SwiftHostNames {
+    fn new(
+        prepared: &PreparedBoundaryCallableSites,
+        shapes: &super::skin::PreparedSwiftShapes<'_>,
+        history: &[crate::backends::public_names::PublicNameDelta],
+    ) -> Result<Self, EmitError> {
+        let live_types = shapes
+            .live_host_bindings()
+            .map(|binding| {
+                swift_host_claim(
+                    "type",
+                    &binding.name.module_segments().join("/"),
+                    binding.name.name(),
+                )
+            })
+            .collect();
+        let exposed_types = shapes
+            .live_host_bindings()
+            .chain(shapes.retained_host_bindings())
+            .map(|binding| {
+                swift_host_claim(
+                    "type",
+                    &binding.name.module_segments().join("/"),
+                    binding.name.name(),
+                )
+            })
+            .collect();
+        let grouped = swift_host_owners(prepared, shapes);
+        let mut inventory = BTreeMap::<String, SwiftClaimOwner>::new();
+        for (path, owner) in grouped {
+            let entry = inventory.entry(path).or_default();
+            for binding in owner.bindings {
+                if binding.type_arity == 0 {
+                    entry.types.insert(binding.name.name().to_owned());
+                }
+            }
+            for site in owner.functions {
+                let BoundaryFacadeSiteOwner::HostFunction { name } = site.site().owner() else {
+                    unreachable!()
+                };
+                entry.functions.insert(name.to_owned());
+            }
+        }
+        let sets = swift_host_claims(&inventory, shapes.host_protocol());
+        let allocated = allocate_public_names(
+            &sets.claims,
+            history,
+            &sets.reserved,
+            |name| name.trim_end_matches('_').to_owned(),
+            str::to_owned,
+            |name, index| Some(format!("{name}{}", "_".repeat(index + 1))),
+        )
+        .map_err(EmitError::internal)?;
+        Ok(Self {
+            allocated,
+            live_types,
+            exposed_types,
+            owners: sets.owners,
+            modules: sets.modules,
+        })
+    }
+
+    fn name(&self, role: &str, path: &str, leaf: &str) -> String {
+        swift_ident(&self.allocated[&swift_host_claim(role, path, leaf)])
+    }
+
+    pub(super) fn host_type(&self, path: &str, leaf: &str) -> String {
+        format!(
+            "{}.{}",
+            self.name("associated", path, ""),
+            self.name("type", path, leaf)
+        )
+    }
+
+    pub(super) fn host_type_if_exposed(&self, path: &str, leaf: &str) -> Option<String> {
+        self.allocated
+            .contains_key(&swift_host_claim("type", path, leaf))
+            .then(|| self.host_type(path, leaf))
+    }
+
+    pub(super) fn live_host_type(&self, path: &str, leaf: &str) -> Option<String> {
+        self.live_types
+            .contains(&swift_host_claim("type", path, leaf))
+            .then(|| self.host_type(path, leaf))
+    }
+
+    pub(super) fn has_host_type(&self, path: &str, leaf: &str, live: bool) -> bool {
+        let types = if live {
+            &self.live_types
+        } else {
+            &self.exposed_types
+        };
+        types.contains(&swift_host_claim("type", path, leaf))
+    }
+
+    fn protocol(&self, path: &str, capabilities: &str) -> String {
+        let mut result = capabilities.to_owned();
+        let mut parent = String::new();
+        for part in path.split('/') {
+            parent = if parent.is_empty() {
+                part.to_owned()
+            } else {
+                format!("{parent}/{part}")
+            };
+            result.push('.');
+            result.push_str(&self.name("module", &parent, ""));
+        }
+        result.push('.');
+        result.push_str(&self.name("protocol", path, ""));
+        result
+    }
+}
+
 fn live_execution(
     site: PreparedBoundaryCallableSite<'_>,
 ) -> Result<&CallableExecutionLayout, EmitError> {
@@ -314,7 +711,7 @@ fn render_prepared_source_param_type(
         EmitError::internal("Swift prepared source parameter exceeds its semantic stage")
     })?;
     match source.adapter() {
-        CallableSourceParamAdapter::UnitValue => Ok("KioUnit".to_owned()),
+        CallableSourceParamAdapter::UnitValue => Ok(render.shapes.global_type("KioUnit")),
         CallableSourceParamAdapter::Identity => {
             let [slot] = source_slots else {
                 return Err(EmitError::internal(
@@ -331,9 +728,9 @@ fn render_prepared_source_param_type(
                     crate::backends::value_plan::ValueDomainStep::Value(id) => {
                         values.native(id, &scope.binders, host_ref)
                     }
-                    crate::backends::value_plan::ValueDomainStep::Product(left, right) => {
-                        Ok(format!("Product<{left}, {right}>"))
-                    }
+                    crate::backends::value_plan::ValueDomainStep::Product(left, right) => Ok(
+                        format!("{}<{left}, {right}>", render.shapes.global_type("Product")),
+                    ),
                 })?
                 .ok_or_else(|| {
                     EmitError::internal("a prepared product source parameter has a domain")
@@ -350,6 +747,7 @@ where
         plan: render.site.plan().value_plan(),
         shapes: render.shapes,
         retained_nominals: Some(render.site.nominals()),
+
         origin: render
             .site
             .retained()
@@ -389,19 +787,32 @@ fn render_prepared_callable(
             "Swift callable semantic/source head stages have different lengths",
         ));
     }
-    let mut scope = SwiftFacadeScope::default();
+    let mut scope = SwiftFacadeScope::with_host(host_ref);
+    scope.enclosing.insert("Self".to_owned());
     let mut generic_params = Vec::new();
     let mut param_types = Vec::new();
+    let mut param_escaping = Vec::new();
+    let mut param_roots = Vec::new();
     for (semantic, source) in entry.head_stages.iter().zip(presentation.head_stages()) {
         match (semantic, source) {
             (BoundaryCallableHeadStage::Type { id, .. }, CallableExecutionStage::Type { .. }) => {
-                generic_params.push(scope.bind(*id))
+                generic_params
+                    .push(scope.bind_preferred(*id, presentation.type_parameter_label(*id)))
             }
             (BoundaryCallableHeadStage::Value { slots }, CallableExecutionStage::Value(layout)) => {
                 for source in layout.source_params() {
                     param_types.push(render_prepared_source_param_type(
                         render, slots, source, &scope, host_ref,
                     )?);
+                    param_escaping.push(source_param_is_closure(render.plan, slots, source));
+                    let roots = match source.adapter() {
+                        CallableSourceParamAdapter::UnitValue => Vec::new(),
+                        _ => slots[source.facade_slots()]
+                            .iter()
+                            .map(|id| plan.value_plan().source(*id))
+                            .collect(),
+                    };
+                    param_roots.push(roots);
                 }
             }
             _ => {
@@ -412,114 +823,148 @@ fn render_prepared_callable(
         }
     }
     let ret_type = render_prepared_use(render, entry.returned, &scope, host_ref)?;
+    let values = prepared_values(render);
+    let param_dependencies = param_roots
+        .iter()
+        .map(|roots| swift_type_dependencies(&values, roots, &scope))
+        .collect();
+    let ret_dependencies =
+        swift_type_dependencies(&values, &[values.plan.source(entry.returned)], &scope);
     Ok(PreparedSwiftCallable {
         generic_params,
         param_types,
+        param_escaping,
+        param_dependencies,
         ret_type,
+        ret_dependencies,
         ret_use: entry.returned,
         scope,
     })
 }
 
+pub(super) struct SwiftRowPayload {
+    pub ty: String,
+    pub is_unit: bool,
+    pub escaping: bool,
+    pub projected: Option<String>,
+    pub captured: BTreeSet<String>,
+}
+
+pub(super) fn swift_row_member_payload(
+    site: PreparedBoundaryCallableSite<'_>,
+    shapes: &super::skin::PreparedSwiftShapes<'_>,
+    constructor: bool,
+    host: &str,
+    bound_types: &[String],
+) -> Result<SwiftRowPayload, EmitError> {
+    let plan = site.plan();
+    let render = PreparedSwiftRender {
+        site,
+        plan: plan.facade(),
+        shapes,
+    };
+    let mut bound_types = bound_types.iter();
+    let mut scope = SwiftFacadeScope::new(shapes);
+    let mut domain = None;
+    let mut is_unit = false;
+    let mut escaping = false;
+    let mut captured = BTreeSet::new();
+    let entry = plan.entry();
+    let presentation = site.presentation().head_stages();
+    if entry.head_stages.len() != presentation.len() {
+        return Err(EmitError::internal(
+            "Swift row member semantic/source stages disagree",
+        ));
+    }
+    for (semantic, source) in entry.head_stages.iter().zip(presentation) {
+        match (semantic, source) {
+            (BoundaryCallableHeadStage::Type { id, .. }, CallableExecutionStage::Type { .. }) => {
+                let ty = bound_types
+                    .next()
+                    .ok_or_else(|| EmitError::internal("Swift row member lost a lexical binder"))?;
+                scope.binders.insert(*id, ty.clone());
+            }
+            (BoundaryCallableHeadStage::Value { slots }, CallableExecutionStage::Value(layout))
+                if constructor =>
+            {
+                let [source] = layout.source_params() else {
+                    return Err(EmitError::internal(
+                        "Swift row constructor must take one exact payload",
+                    ));
+                };
+                is_unit = matches!(source.adapter(), CallableSourceParamAdapter::UnitValue)
+                    || matches!(
+                        &slots[source.facade_slots()],
+                        [id] if matches!(render.plan.use_at(*id), FacadeUse::Unit { .. })
+                    );
+                escaping = source_param_is_closure(render.plan, slots, source);
+                domain = Some(render_prepared_source_param_type(
+                    render, slots, source, &scope, host,
+                )?);
+                if !scope.binders.is_empty() {
+                    let values = prepared_values(render);
+                    let ambient = scope.binders.keys().copied().collect::<Vec<_>>();
+                    for id in &slots[source.facade_slots()] {
+                        for binder in values.plan.free_binders(values.plan.source(*id), &ambient) {
+                            captured.insert(scope.binders[&binder].clone());
+                        }
+                    }
+                }
+            }
+            (BoundaryCallableHeadStage::Value { .. }, CallableExecutionStage::Value(_)) => {}
+            _ => {
+                return Err(EmitError::internal(
+                    "Swift row member semantic/source stage kind drift",
+                ));
+            }
+        }
+    }
+    if bound_types.next().is_some() {
+        return Err(EmitError::internal(
+            "Swift row member has surplus lexical bindings",
+        ));
+    }
+    if constructor {
+        Ok(SwiftRowPayload {
+            ty: domain.unwrap_or_else(|| shapes.global_type("KioUnit")),
+            is_unit,
+            escaping,
+            projected: None,
+            captured,
+        })
+    } else {
+        let returned = plan.entry().returned;
+        let payload = render_prepared_use(render, returned, &scope, host)?;
+        let execution = live_execution(site)?;
+        let projected = if execution.direct_projector_compactable_foralls().is_empty() {
+            None
+        } else {
+            let values = prepared_values(render);
+            let witnesses = scope
+                .binders
+                .iter()
+                .map(|(binder, ty)| (*binder, format!("__KioNativeWitness<{ty}>()")))
+                .collect();
+            Some(render_existential_projection(
+                &values,
+                values.plan.source(returned),
+                &witnesses,
+                host,
+                "self",
+            )?)
+        };
+        Ok(SwiftRowPayload {
+            ty: payload,
+            escaping: false,
+            is_unit: matches!(render.plan.use_at(returned), FacadeUse::Unit { .. }),
+            projected,
+            captured,
+        })
+    }
+}
+
 /// Render `ffi.swift`: stable-named type aliases for every compound type
 /// at a host-fn / export-fn boundary slot.
-fn render_ffi_swift(
-    prepared: &PreparedBoundaryCallableSites,
-    shapes: &super::skin::PreparedSwiftShapes,
-    names: &SwiftNames,
-) -> Result<String, EmitError> {
-    let mut out = String::new();
-    out.push_str("// Generated by kio — do not edit by hand.\n");
-
-    for site in prepared.sites() {
-        let prefix = match site.site().owner() {
-            BoundaryFacadeSiteOwner::HostFunction { name } => format!(
-                "Env_{}",
-                host_member_name(&site.site().module_segments().join("/"), name)
-            ),
-            BoundaryFacadeSiteOwner::ExportedFunction { name } => format!(
-                "Exp_{}",
-                host_member_name(&site.site().module_segments().join("/"), name)
-            ),
-            BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, member }
-            | BoundaryFacadeSiteOwner::NewtypeProjector { newtype, member } => format!(
-                "Exp_{}",
-                export_newtype_member_name(
-                    &site.site().module_segments().join("/"),
-                    newtype,
-                    member,
-                )
-            ),
-        };
-        let callable = render_prepared_callable(site, shapes, "H")?;
-        let deprecation = retained_host_function_deprecation(site);
-        for (index, ty) in callable.param_types.iter().enumerate() {
-            emit_prepared_ffi_alias(
-                &format!("{prefix}_arg{index}"),
-                ty,
-                &callable.generic_params,
-                names,
-                deprecation.as_deref(),
-                &mut out,
-            );
-        }
-        emit_prepared_ffi_alias(
-            &format!("{prefix}_ret"),
-            &callable.ret_type,
-            &callable.generic_params,
-            names,
-            deprecation.as_deref(),
-            &mut out,
-        );
-        emit_prepared_nested_callable_aliases(
-            site,
-            &prefix,
-            &callable,
-            shapes,
-            names,
-            deprecation.as_deref(),
-            &mut out,
-        )?;
-    }
-    Ok(out)
-}
-
-fn emit_prepared_ffi_alias(
-    alias: &str,
-    ty: &str,
-    callable_generics: &[String],
-    names: &SwiftNames,
-    deprecation_message: Option<&str>,
-    out: &mut String,
-) {
-    let mut generics = Vec::new();
-    if swift_type_mentions_identifier(ty, "H") {
-        generics.push(format!("H: {}", names.host_ty));
-    }
-    generics.extend(
-        callable_generics
-            .iter()
-            .filter(|generic| swift_type_mentions_identifier(ty, generic))
-            .cloned(),
-    );
-    let deprecated = deprecation_message
-        .map(super::skin::swift_deprecated_attribute)
-        .unwrap_or_default();
-    out.push_str(&format!(
-        "\n{deprecated}public typealias {alias}{} = {ty}\n",
-        super::skin::swift_generic_use(&generics)
-    ));
-}
-
-fn swift_type_mentions_identifier(ty: &str, identifier: &str) -> bool {
-    ty.match_indices(identifier).any(|(start, _)| {
-        let before = ty[..start].chars().next_back();
-        let after = ty[start + identifier.len()..].chars().next();
-        !before.is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-            && !after.is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-    })
-}
-
 fn swift_public_method_generics(callable: &PreparedSwiftCallable) -> Vec<String> {
     callable.generic_params.clone()
 }
@@ -530,346 +975,373 @@ fn swift_method_type_selectors(callable: &PreparedSwiftCallable) -> Vec<(usize, 
         .iter()
         .enumerate()
         .filter_map(|(index, generic)| {
-            let inferred = callable
-                .param_types
+            let id = callable
+                .scope
+                .binders
                 .iter()
-                .chain(std::iter::once(&callable.ret_type))
-                .any(|ty| swift_type_mentions_identifier(ty, generic));
+                .find_map(|(id, name)| (name == generic).then_some(*id))
+                .expect("Swift generic retains its semantic binder");
+            let inferred = callable
+                .param_dependencies
+                .iter()
+                .chain(std::iter::once(&callable.ret_dependencies))
+                .any(|dependencies| dependencies.contains(&id));
             (!inferred).then_some((index, generic.as_str()))
         })
         .collect()
 }
 
-#[derive(Clone, Copy)]
-struct SwiftNestedAliasContext<'scope, 'generics, 'names, 'deprecation> {
-    scope: &'scope SwiftFacadeScope,
-    callable_generics: &'generics [String],
-    names: &'names SwiftNames,
-    deprecation: Option<&'deprecation str>,
-}
-
-fn emit_prepared_nested_callable_aliases(
-    site: PreparedBoundaryCallableSite<'_>,
-    prefix: &str,
-    callable: &PreparedSwiftCallable,
-    shapes: &super::skin::PreparedSwiftShapes,
-    names: &SwiftNames,
-    deprecation_message: Option<&str>,
-    out: &mut String,
-) -> Result<(), EmitError> {
-    let presentation = site.presentation();
-    let render = PreparedSwiftRender {
-        site,
-        plan: site.plan().facade(),
-        shapes,
-    };
-    let entry = site.plan().entry();
-    let mut public_index = 0usize;
-    for (semantic, source) in entry.head_stages.iter().zip(presentation.head_stages()) {
-        let (BoundaryCallableHeadStage::Value { slots }, CallableExecutionStage::Value(layout)) =
-            (semantic, source)
-        else {
-            continue;
-        };
-        for source in layout.source_params() {
-            let alias = format!("{prefix}_arg{public_index}");
-            let context = SwiftNestedAliasContext {
-                scope: &callable.scope,
-                callable_generics: &callable.generic_params,
-                names,
-                deprecation: deprecation_message,
-            };
-            let source_slots = &slots[source.facade_slots()];
-            match source.adapter() {
-                CallableSourceParamAdapter::UnitValue => {}
-                CallableSourceParamAdapter::Identity => {
-                    let [slot] = source_slots else {
-                        return Err(EmitError::internal(
-                            "Swift FFI alias identity source does not own one slot",
-                        ));
-                    };
-                    emit_prepared_nested_use_aliases(render, *slot, &alias, context, out)?;
-                }
-                CallableSourceParamAdapter::RightNest => {
-                    emit_prepared_structural_callable_aliases(
-                        render,
-                        source_slots,
-                        "field",
-                        &alias,
-                        context,
-                        out,
-                    )?;
-                }
-            }
-            public_index += 1;
-        }
-    }
-    emit_prepared_nested_use_aliases(
-        render,
-        callable.ret_use,
-        &format!("{prefix}_ret"),
-        SwiftNestedAliasContext {
-            scope: &callable.scope,
-            callable_generics: &callable.generic_params,
-            names,
-            deprecation: deprecation_message,
-        },
-        out,
-    )
-}
-
-fn emit_prepared_structural_callable_aliases(
-    render: PreparedSwiftRender<'_, '_>,
-    children: &[FacadeUseId],
-    step: &str,
-    alias: &str,
-    context: SwiftNestedAliasContext<'_, '_, '_, '_>,
-    out: &mut String,
-) -> Result<(), EmitError> {
-    for (index, child) in children.iter().enumerate() {
-        let alias = format!("{alias}_{step}{index}");
-        if matches!(
-            render.plan.use_at(*child),
-            FacadeUse::Function { .. } | FacadeUse::Forall { .. }
-        ) {
-            let ty = render_prepared_use(render, *child, context.scope, "H")?;
-            emit_prepared_ffi_alias(
-                &alias,
-                &ty,
-                context.callable_generics,
-                context.names,
-                context.deprecation,
-                out,
-            );
-        }
-        emit_prepared_nested_use_aliases(render, *child, &alias, context, out)?;
-    }
-    Ok(())
-}
-
-fn emit_prepared_nested_use_aliases(
-    render: PreparedSwiftRender<'_, '_>,
-    id: FacadeUseId,
-    alias: &str,
-    context: SwiftNestedAliasContext<'_, '_, '_, '_>,
-    out: &mut String,
-) -> Result<(), EmitError> {
-    match render.plan.use_at(id) {
-        FacadeUse::Product { args, .. } => {
-            emit_prepared_structural_callable_aliases(render, args, "field", alias, context, out)?;
-        }
-        FacadeUse::Sum { args, .. } => {
-            emit_prepared_structural_callable_aliases(render, args, "arm", alias, context, out)?;
-        }
-        FacadeUse::Apply { args, .. } => {
-            emit_prepared_structural_callable_aliases(
-                render, args, "typearg", alias, context, out,
-            )?;
-        }
-        FacadeUse::Function { slots, result, .. } => {
-            let values = prepared_values(render);
-            let ValueUse::Function { domain, .. } = values.plan.use_at(values.plan.source(id))
-            else {
-                unreachable!()
-            };
-            let ty = values.native(*domain, &context.scope.binders, "H")?;
-            let nested_alias = format!("{alias}_cbarg0");
-            emit_prepared_ffi_alias(
-                &nested_alias,
-                &ty,
-                context.callable_generics,
-                context.names,
-                context.deprecation,
-                out,
-            );
-            if let [slot] = slots.as_slice() {
-                emit_prepared_nested_use_aliases(render, *slot, &nested_alias, context, out)?;
-            } else {
-                emit_prepared_structural_callable_aliases(
-                    render,
-                    slots,
-                    "field",
-                    &nested_alias,
-                    context,
-                    out,
-                )?;
-            }
-            let ret = render_prepared_use(render, *result, context.scope, "H")?;
-            let nested_alias = format!("{alias}_cbret");
-            emit_prepared_ffi_alias(
-                &nested_alias,
-                &ret,
-                context.callable_generics,
-                context.names,
-                context.deprecation,
-                out,
-            );
-            emit_prepared_nested_use_aliases(render, *result, &nested_alias, context, out)?;
-        }
-        FacadeUse::Forall { binder, result, .. } => {
-            let values = prepared_values(render);
-            let carrier = values.forall_name(values.plan.source(id))?;
-            let deprecated = context
-                .deprecation
-                .map(super::skin::swift_deprecated_attribute)
-                .unwrap_or_default();
-            out.push_str(&format!(
-                "\n{deprecated}public typealias {alias}Implementation = {carrier}Implementation\n"
-            ));
-            let mut nested_scope = context.scope.clone();
-            let mut nested_generics = context.callable_generics.to_vec();
-            nested_generics.push(nested_scope.bind(*binder));
-            let nested_alias = format!("{alias}_typeRet");
-            let ty = render_prepared_use(render, *result, &nested_scope, "H")?;
-            emit_prepared_ffi_alias(
-                &nested_alias,
-                &ty,
-                &nested_generics,
-                context.names,
-                context.deprecation,
-                out,
-            );
-            emit_prepared_nested_use_aliases(
-                render,
-                *result,
-                &nested_alias,
-                SwiftNestedAliasContext {
-                    scope: &nested_scope,
-                    callable_generics: &nested_generics,
-                    names: context.names,
-                    deprecation: context.deprecation,
-                },
-                out,
-            )?;
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-/// Render `host.swift`: the current `<Handle>Host` requirements plus optional
-/// deprecated, trapping removal defaults from sealed signature history.
 fn render_host_protocol(
     package: &Package<Routed>,
     prepared: &PreparedBoundaryCallableSites,
     shapes: &super::skin::PreparedSwiftShapes,
     names: &SwiftNames,
 ) -> Result<String, EmitError> {
-    let mut out = String::new();
-    out.push_str("// Generated by kio — do not edit by hand.\n\n");
-    out.push_str(&format!(
-        "// {} is the host record contract. Conform to it to invoke the\n\
-         // package. See `specs/backends/swift.md` § Host record contract.\n",
-        names.host_ty
-    ));
+    let row_types = super::rows::SourceTypePresentation {
+        prepared,
+        shapes,
+        names,
+    };
+    let plan = shapes
+        .host_names()
+        .expect("production Swift emission has host names");
+    let owners = swift_host_owners(prepared, shapes);
+    let capabilities = &names.capabilities;
+    let mut out = String::from("// Generated by kio — do not edit by hand.\n\n");
     out.push_str(&format!("public protocol {} {{\n", names.host_ty));
-    for host_type in shapes.live_host_bindings() {
-        if host_type.type_arity != 0 {
+    for path in &plan.owners {
+        let owner = &owners[path];
+        let assoc = plan.name("associated", path, "");
+        let protocol = plan.protocol(path, capabilities);
+        let all_retained = owner
+            .bindings
+            .iter()
+            .filter(|b| b.type_arity == 0)
+            .all(|b| !matches!(b.origin, BoundaryHostBindingOrigin::Live))
+            && owner.functions.iter().all(|s| s.retained().is_some());
+        let default = if all_retained {
+            format!(" = {}<Self>", swift_default_provider(path))
+        } else {
+            String::new()
+        };
+        let mut constraints = vec![format!("{assoc}.Root == Self")];
+        for binding in owner
+            .bindings
+            .iter()
+            .filter(|binding| binding.type_arity == 0)
+        {
+            let selected = plan.name("type", path, binding.name.name());
+            for bound in swift_host_type_constraints(binding.role)
+                .trim_start_matches(": ")
+                .split(", ")
+                .filter(|bound| !bound.is_empty())
+            {
+                constraints.push(format!("{assoc}.{selected}: Swift::{bound}"));
+            }
+        }
+        if let Some(version) = swift_retained_owner_version(owner) {
+            out.push_str(&format!(
+                "\t{}",
+                swift_retained_owner_attribute(path, version)
+            ));
+        }
+        out.push_str(&format!(
+            "\tassociatedtype {assoc}: {protocol}{default} where {}\n",
+            constraints.join(", ")
+        ));
+        if !owner.functions.is_empty() {
+            let getter = plan.name("getter", path, "");
+            if let Some(version) = swift_retained_functions_version(owner) {
+                out.push_str(&format!(
+                    "\t{}",
+                    swift_retained_owner_attribute(path, version)
+                ));
+            }
+            out.push_str(&format!("\tvar {getter}: {assoc} {{ get }}\n"));
+        }
+    }
+    out.push_str("}\n\n");
+    if !plan.owners.is_empty() {
+        if let Some(version) = swift_retained_scope_version("", &owners, plan) {
+            out.push_str(&swift_retained_owner_attribute("", version));
+        }
+        out.push_str(&format!("public enum {capabilities} {{\n"));
+        render_host_namespace("", 1, &owners, plan, package, &row_types, &mut out)?;
+        out.push_str("}\n");
+    }
+    for path in &plan.owners {
+        let owner = &owners[path];
+        let protocol = plan.protocol(path, capabilities);
+        let assoc = plan.name("associated", path, "");
+        let all_retained = owner
+            .bindings
+            .iter()
+            .filter(|b| b.type_arity == 0)
+            .all(|b| !matches!(b.origin, BoundaryHostBindingOrigin::Live))
+            && owner.functions.iter().all(|s| s.retained().is_some());
+        if all_retained {
+            let version = swift_retained_owner_version(owner)
+                .expect("a retained-only provider has removal provenance");
+            out.push('\n');
+            out.push_str(&swift_retained_owner_attribute(path, version));
+            out.push_str(&format!("public struct {}<{}: {}>: {protocol} {{\n\tpublic typealias Root = {}\n\tpublic init() {{}}\n}}\n", swift_default_provider(path), names.host_binder, names.host_ty, names.host_binder));
+        }
+        if !owner.functions.is_empty() && owner.functions.iter().all(|s| s.retained().is_some()) {
+            let getter = plan.name("getter", path, "");
+            let version = swift_retained_functions_version(owner)
+                .expect("retained functions have removal provenance");
+            out.push_str(&format!("\npublic extension {} {{\n\t{}\tvar {getter}: {assoc} {{ Swift::fatalError(\"retired Kio host provider\") }}\n}}\n", names.host_ty, swift_retained_owner_attribute(path, version)));
+        }
+        let mut defaults = Vec::new();
+        for site in &owner.functions {
+            if let Some(message) = retained_host_function_deprecation(*site) {
+                let signature = swift_host_signature(*site, path, plan, &row_types)?;
+                defaults.push((message, signature));
+            }
+        }
+        if !defaults.is_empty() {
+            out.push_str(&format!("\npublic extension {protocol} {{\n"));
+            for (message, signature) in defaults {
+                out.push_str(&format!(
+                    "\t{}\t{signature} {{ Swift::fatalError(\"{message}\") }}\n",
+                    super::skin::swift_deprecated_attribute(&message)
+                ));
+            }
+            out.push_str("}\n");
+        }
+    }
+    Ok(out)
+}
+
+fn swift_default_provider(path: &str) -> String {
+    format!("KioDefaultProvider_{}", encode_host_identity(path))
+}
+
+fn swift_provider_storage(path: &str) -> String {
+    format!("__kio_provider_{}", encode_source_identity(path))
+}
+
+fn swift_retained_owner_version(owner: &SwiftHostOwner<'_>) -> Option<u32> {
+    if owner.bindings.iter().any(|binding| {
+        binding.type_arity == 0 && matches!(binding.origin, BoundaryHostBindingOrigin::Live)
+    }) || owner.functions.iter().any(|site| site.retained().is_none())
+    {
+        return None;
+    }
+    owner
+        .bindings
+        .iter()
+        .filter(|binding| binding.type_arity == 0)
+        .filter_map(|binding| match binding.origin {
+            BoundaryHostBindingOrigin::Retained { removed_at_version } => Some(removed_at_version),
+            BoundaryHostBindingOrigin::Live => None,
+        })
+        .chain(owner.functions.iter().filter_map(|site| {
+            site.retained()
+                .map(|metadata| metadata.removed_at_version())
+        }))
+        .min()
+}
+
+fn swift_retained_functions_version(owner: &SwiftHostOwner<'_>) -> Option<u32> {
+    if owner.functions.is_empty() || owner.functions.iter().any(|site| site.retained().is_none()) {
+        return None;
+    }
+    owner
+        .functions
+        .iter()
+        .filter_map(|site| site.retained())
+        .map(|metadata| metadata.removed_at_version())
+        .min()
+}
+
+fn swift_retained_scope_version(
+    path: &str,
+    owners: &BTreeMap<String, SwiftHostOwner<'_>>,
+    plan: &SwiftHostNames,
+) -> Option<u32> {
+    let prefix = format!("{path}/");
+    let mut versions = Vec::new();
+    for name in &plan.owners {
+        if !path.is_empty() && name != path && !name.starts_with(&prefix) {
             continue;
         }
-        let binding = prepared
-            .host_binding(&host_type.name)
-            .expect("a live Swift host binding belongs to the prepared boundary");
-        push_doc(&mut out, boundary_docs::host_type(package, binding), "\t");
-        let assoc = host_type_member_name(
-            &host_type.name.module_segments().join("/"),
-            host_type.name.name(),
-        );
-        let constraints = swift_host_type_constraints(host_type.role);
-        out.push_str(&format!("\tassociatedtype {assoc}{constraints}\n"));
+        versions.push(swift_retained_owner_version(&owners[name])?);
     }
-    let retained_host_types = shapes
-        .retained_host_bindings()
-        .filter(|binding| binding.type_arity == 0)
-        .collect::<Vec<_>>();
-    for host_type in &retained_host_types {
-        let BoundaryHostBindingOrigin::Retained { removed_at_version } = host_type.origin else {
-            unreachable!("the retained Swift host-binding iterator returned a live binding")
-        };
-        let qualified = format!(
-            "{}.{}",
-            host_type.name.module_segments().join("."),
-            host_type.name.name()
-        );
-        let assoc = host_type_member_name(
-            &host_type.name.module_segments().join("/"),
-            host_type.name.name(),
-        );
-        let constraints = swift_host_type_constraints(host_type.role);
-        let default = swift_host_type_default(host_type.role);
-        out.push_str(&format!(
-            "\t{}\tassociatedtype {assoc}{constraints} = {default}\n",
-            super::skin::swift_deprecated_attribute(&format!(
-                "Kio host type `{qualified}` is retained only for removed host declarations from contract v{removed_at_version}"
-            ))
-        ));
-    }
-    let host_sites = prepared
-        .sites()
-        .filter(|site| {
-            matches!(
-                site.site().owner(),
-                BoundaryFacadeSiteOwner::HostFunction { .. }
+    versions.into_iter().min()
+}
+
+fn swift_retained_owner_attribute(path: &str, version: u32) -> String {
+    let subject = if path.is_empty() {
+        "Kio host capabilities".to_owned()
+    } else {
+        format!("Kio host module `{}`", path.replace('/', "."))
+    };
+    super::skin::swift_deprecated_attribute(&format!(
+        "{subject} is retained only for removed declarations from contract v{version}"
+    ))
+}
+
+fn swift_parameter_names(site: PreparedBoundaryCallableSite<'_>) -> Vec<String> {
+    site.presentation()
+        .native_parameter_names(false, "arg", |name| {
+            let name = host_name_core(name);
+            (!matches!(name.as_str(), "self" | "super")).then(|| swift_ident(&name))
+        })
+}
+
+fn swift_host_signature(
+    site: PreparedBoundaryCallableSite<'_>,
+    path: &str,
+    plan: &SwiftHostNames,
+    row_types: &super::rows::SourceTypePresentation<'_, '_>,
+) -> Result<String, EmitError> {
+    let BoundaryFacadeSiteOwner::HostFunction { name } = site.site().owner() else {
+        unreachable!()
+    };
+    let method = plan.name("function", path, name);
+    let mut callable = render_prepared_callable(site, row_types.shapes, "Root")?;
+    row_types.callable(
+        site,
+        &callable.scope.binders,
+        "Root",
+        &mut callable.param_types,
+        &mut callable.ret_type,
+    )?;
+    // The selected provider's own associated types can be inferred from its
+    // requirements. Other owners still refer through the aggregate host.
+    let own_prefix = format!("Root.{}.", plan.name("associated", path, ""));
+    let own_type = |ty: &str| ty.replace(&own_prefix, "Self.");
+    let generic = super::skin::swift_generic_use(&swift_public_method_generics(&callable));
+    let public_values = swift_parameter_names(site);
+    let mut params = callable
+        .param_types
+        .iter()
+        .enumerate()
+        .map(|(index, ty)| {
+            format!(
+                "_ {}: {}",
+                public_values[index],
+                escaping_param_ty(&own_type(ty), callable.param_escaping[index])
             )
         })
         .collect::<Vec<_>>();
-    if (shapes.live_host_bindings().next().is_some() || !retained_host_types.is_empty())
-        && !host_sites.is_empty()
-    {
-        out.push('\n');
-    }
-    let mut retained_defaults = Vec::new();
-    for site in host_sites {
-        let BoundaryFacadeSiteOwner::HostFunction { name } = site.site().owner() else {
-            unreachable!()
-        };
-        let method = host_member_name(&site.site().module_segments().join("/"), name);
-        let callable = render_prepared_callable(site, shapes, "Self")?;
-        let generic = super::skin::swift_generic_use(&swift_public_method_generics(&callable));
-        let mut params = callable
-            .param_types
-            .iter()
-            .enumerate()
-            .map(|(index, ty)| format!("_ arg{index}: {}", escaping_param_ty(ty)))
-            .collect::<Vec<_>>();
-        params.extend(
-            swift_method_type_selectors(&callable)
-                .into_iter()
-                .map(|(index, ty)| format!("asKioType{index} _: {ty}.Type")),
-        );
-        let params = params.join(", ");
-        let ret = if matches!(
-            site.plan().facade().use_at(callable.ret_use),
-            FacadeUse::Unit { .. }
-        ) {
-            String::new()
-        } else {
-            format!(" -> {}", callable.ret_type)
-        };
-        let signature = format!("func {method}{generic}({params}){ret}");
-        push_doc(&mut out, boundary_docs::callable(package, site), "\t");
-        if let Some(message) = retained_host_function_deprecation(site) {
-            out.push_str(&format!(
-                "\t{}\t{signature}\n",
-                super::skin::swift_deprecated_attribute(&message)
-            ));
-            retained_defaults.push((message, signature));
-        } else {
-            out.push_str(&format!("\t{signature}\n"));
+    params.extend(
+        swift_method_type_selectors(&callable)
+            .into_iter()
+            .map(|(index, ty)| format!("asKioType{index} _: {}.Type", own_type(ty))),
+    );
+    let ret = if matches!(
+        site.plan().facade().use_at(callable.ret_use),
+        FacadeUse::Unit { .. }
+    ) {
+        String::new()
+    } else {
+        format!(" -> {}", own_type(&callable.ret_type))
+    };
+    Ok(format!(
+        "func {method}{generic}({}){ret}",
+        params.join(", ")
+    ))
+}
+
+fn render_host_namespace(
+    parent: &str,
+    depth: usize,
+    owners: &BTreeMap<String, SwiftHostOwner<'_>>,
+    plan: &SwiftHostNames,
+    package: &Package<Routed>,
+    row_types: &super::rows::SourceTypePresentation<'_, '_>,
+    out: &mut String,
+) -> Result<(), EmitError> {
+    let shapes = row_types.shapes;
+    let prepared = row_types.prepared;
+    for path in &plan.modules {
+        let (prefix, _) = path.rsplit_once('/').unwrap_or(("", path));
+        if prefix != parent {
+            continue;
         }
-    }
-    out.push_str("}\n");
-    if !retained_defaults.is_empty() {
-        out.push_str(&format!("\npublic extension {} {{\n", names.host_ty));
-        for (message, signature) in retained_defaults {
+        let indent = "\t".repeat(depth);
+        if let Some(version) = swift_retained_scope_version(path, owners, plan) {
             out.push_str(&format!(
-                "\t{}\t{signature} {{\n\t\tfatalError(\"{message}\")\n\t}}\n",
-                super::skin::swift_deprecated_attribute(&message)
+                "{indent}{}",
+                swift_retained_owner_attribute(path, version)
             ));
         }
-        out.push_str("}\n");
+        out.push_str(&format!(
+            "{indent}public enum {} {{\n",
+            plan.name("module", path, "")
+        ));
+        if plan.owners.contains(path) {
+            let owner = &owners[path];
+            let inner = "\t".repeat(depth + 1);
+            if let Some(version) = swift_retained_owner_version(owner) {
+                out.push_str(&format!(
+                    "{inner}{}",
+                    swift_retained_owner_attribute(path, version)
+                ));
+            }
+            out.push_str(&format!(
+                "{inner}public protocol {} {{\n{inner}\tassociatedtype Root: {}\n",
+                plan.name("protocol", path, ""),
+                shapes.host_protocol()
+            ));
+            for binding in &owner.bindings {
+                if binding.type_arity != 0 {
+                    continue;
+                }
+                let assoc = plan.name("type", path, binding.name.name());
+                if let BoundaryHostBindingOrigin::Retained { removed_at_version } = binding.origin {
+                    let qualified = format!(
+                        "{}.{}",
+                        binding.name.module_segments().join("."),
+                        binding.name.name()
+                    );
+                    let message = format!(
+                        "Kio host type `{qualified}` is retained only for removed host declarations from contract v{removed_at_version}"
+                    );
+                    out.push_str(&format!(
+                        "{inner}\t{}{inner}\tassociatedtype {assoc} = {}\n",
+                        super::skin::swift_deprecated_attribute(&message),
+                        binding.role.map_or_else(
+                            || shapes.global_type("KioUnit"),
+                            |role| swift_host_type_default(role).to_owned()
+                        )
+                    ));
+                } else {
+                    let entry = prepared
+                        .host_binding(&binding.name)
+                        .expect("live host binding is prepared");
+                    push_doc(
+                        out,
+                        boundary_docs::host_type(package, entry),
+                        &format!("{inner}\t"),
+                    );
+                    out.push_str(&format!("{inner}\tassociatedtype {assoc}\n"));
+                }
+            }
+            for site in &owner.functions {
+                let signature = swift_host_signature(*site, path, plan, row_types)?;
+                push_doc(
+                    out,
+                    boundary_docs::callable(package, *site),
+                    &format!("{inner}\t"),
+                );
+                if let Some(message) = retained_host_function_deprecation(*site) {
+                    out.push_str(&format!(
+                        "{inner}\t{}{inner}\t{signature}\n",
+                        super::skin::swift_deprecated_attribute(&message)
+                    ));
+                } else {
+                    out.push_str(&format!("{inner}\t{signature}\n"));
+                }
+            }
+            out.push_str(&format!("{inner}}}\n"));
+        }
+        render_host_namespace(path, depth + 1, owners, plan, package, row_types, out)?;
+        out.push_str(&format!("{indent}}}\n"));
     }
-    Ok(out)
+    Ok(())
 }
 
 fn swift_host_type_constraints(role: Option<Role>) -> &'static str {
@@ -893,33 +1365,26 @@ fn swift_host_type_constraints(role: Option<Role>) -> &'static str {
     }
 }
 
-fn swift_host_type_default(role: Option<Role>) -> &'static str {
+fn swift_host_type_default(role: Role) -> &'static str {
     match role {
-        None => "KioUnit",
-        Some(
-            Role::I8
-            | Role::I16
-            | Role::I32
-            | Role::I64
-            | Role::I128
-            | Role::U8
-            | Role::U16
-            | Role::U32
-            | Role::U64
-            | Role::U128,
-        ) => "Swift.Int",
-        Some(Role::F32 | Role::F64) => "Swift.Double",
-        Some(Role::Bool) => "Swift.Bool",
-        Some(Role::Str) => "Swift.String",
+        Role::F32 | Role::F64 => "Swift::Double",
+        Role::Bool => "Swift::Bool",
+        Role::Str => "Swift::String",
+        _ => "Swift::Int",
     }
 }
 
-/// A function-typed Swift parameter must be `@escaping` when it can outlive
-/// the call. Generated top-level closure types start with `(` and contain
-/// ` -> `; a named Product can contain that arrow only in a nested generic
-/// argument and must not receive the parameter-only attribute.
-fn escaping_param_ty(rendered: &str) -> String {
-    if rendered.starts_with('(') && rendered.contains(" -> ") {
+fn source_param_is_closure(
+    plan: &BoundaryFacadePlan,
+    slots: &[FacadeUseId],
+    source: &crate::backends::boundary_facade::CallableSourceParamLayout,
+) -> bool {
+    matches!(source.adapter(), CallableSourceParamAdapter::Identity)
+        && matches!(&slots[source.facade_slots()], [id] if matches!(plan.use_at(*id), FacadeUse::Function { .. }))
+}
+
+pub(super) fn escaping_param_ty(rendered: &str, escaping: bool) -> String {
+    if escaping {
         format!("@escaping {rendered}")
     } else {
         rendered.to_owned()
@@ -941,21 +1406,14 @@ fn render_pkg_swift(
     shapes: &super::skin::PreparedSwiftShapes,
     literal_shapes: &super::skin::SwiftLiteralContext<'_>,
     names: &SwiftNames,
+    export_tree: &ExportTree,
 ) -> Result<String, EmitError> {
     let mut out = String::new();
     out.push_str(&format!("// kio-swift-module: {}\n", names.ns));
     out.push_str("// Generated by kio — do not edit by hand.\n\n");
 
-    let export_tree = collect_export_namespaces(prepared);
-    out.push_str(&render_export_namespace_types(
-        package,
-        &export_tree,
-        prepared,
-        shapes,
-        names,
-    )?);
     out.push_str(&render_package_class(
-        &export_tree,
+        export_tree,
         package,
         prepared,
         shapes,
@@ -971,74 +1429,132 @@ fn render_pkg_swift(
 struct ExportTree {
     children: BTreeMap<FacadeSelector, ExportTree>,
     exports: Vec<ExportEntry>,
+    aliases: Vec<ExportAlias>,
+    stages: BTreeMap<BoundaryFacadeSiteId, Vec<super::stages::StageAlias>>,
+    structures: BTreeMap<BoundaryFacadeSiteId, Vec<super::stages::StructuralAlias>>,
+    alias_stages: BTreeMap<QualifiedTypeName, Vec<super::stages::StageAlias>>,
+    has_value: bool,
+}
+
+impl ExportTree {
+    fn value_children(&self) -> impl Iterator<Item = (&FacadeSelector, &Self)> {
+        self.children.iter().filter(|(_, child)| child.has_value)
+    }
 }
 
 struct ExportEntry {
     leaf: String,
     site: BoundaryFacadeSiteId,
-    body: ExportBody,
+    method: String,
 }
 
-enum ExportBody {
-    ModuleFn { method: String },
-    NewtypeConstructor,
-    NewtypeProjector,
+#[derive(Clone)]
+struct ExportAlias {
+    name: QualifiedTypeName,
+    arity: usize,
+    is_nominal: bool,
+    is_host_carrier: bool,
+    is_stage: bool,
+    retained: bool,
 }
 
-fn collect_export_namespaces(prepared: &PreparedBoundaryCallableSites) -> ExportTree {
+fn collect_export_namespaces(
+    package: &Package<Routed>,
+    prepared: &PreparedBoundaryCallableSites,
+    shapes: &super::skin::PreparedSwiftShapes<'_>,
+    rows: &super::rows::SourceAliases,
+) -> Result<ExportTree, EmitError> {
     let mut root = ExportTree::default();
-    for newtype in prepared.public_newtypes() {
-        export_ns_node(&mut root, &newtype.name().module_segments().join("/"))
-            .children
-            .entry(FacadeSelector::Type(newtype.name().name().to_owned()))
-            .or_default();
+    for (name, arity, is_stage, retained) in rows.names() {
+        export_ns_node(&mut root, &name.module_segments().join("/"), false)
+            .aliases
+            .push(ExportAlias {
+                name: name.clone(),
+                arity,
+                is_nominal: false,
+                is_host_carrier: false,
+                is_stage,
+                retained,
+            });
+    }
+    for (alias, stages) in rows.stages(package) {
+        export_ns_node(&mut root, &alias.module_segments().join("/"), false)
+            .alias_stages
+            .insert(alias.clone(), stages);
+    }
+    for binding in shapes.parameterized_host_bindings() {
+        let name = &binding.name;
+        export_ns_node(&mut root, &name.module_segments().join("/"), false)
+            .aliases
+            .push(ExportAlias {
+                name: name.clone(),
+                arity: binding.type_arity,
+                is_nominal: false,
+                is_host_carrier: true,
+                is_stage: false,
+                retained: matches!(binding.origin, BoundaryHostBindingOrigin::Retained { .. }),
+            });
+    }
+    for newtype in prepared
+        .public_newtypes()
+        .chain(prepared.retained_public_newtypes())
+    {
+        export_ns_node(
+            &mut root,
+            &newtype.name().module_segments().join("/"),
+            false,
+        )
+        .aliases
+        .push(ExportAlias {
+            name: newtype.name().clone(),
+            arity: newtype.type_params().len(),
+            is_nominal: true,
+            is_host_carrier: false,
+            is_stage: false,
+            retained: prepared.retained_public_newtype(newtype.name()).is_some(),
+        });
     }
     for site in prepared.sites() {
         let module = site.site().module_segments().join("/");
-        let (leaf, body, newtype) = match site.site().owner() {
-            BoundaryFacadeSiteOwner::HostFunction { .. } => continue,
-            BoundaryFacadeSiteOwner::ExportedFunction { name } => (
-                name.clone(),
-                ExportBody::ModuleFn {
-                    method: module_fn_method_name(&module, name),
-                },
-                None,
-            ),
-            BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, member } => (
-                member.clone(),
-                ExportBody::NewtypeConstructor,
-                Some(newtype.clone()),
-            ),
-            BoundaryFacadeSiteOwner::NewtypeProjector { newtype, member } => (
-                member.clone(),
-                ExportBody::NewtypeProjector,
-                Some(newtype.clone()),
-            ),
+        let display = super::stages::project(package, site, |name| rows.visible(site, name))
+            .map_err(|error| EmitError::internal(error.to_string()))?;
+        let structures = super::stages::select_structures(site.site(), site.plan(), &display);
+        if !structures.is_empty() {
+            export_ns_node(&mut root, &module, false)
+                .structures
+                .insert(site.site().clone(), structures);
+        }
+        let stages = super::stages::select(site.site(), site.plan(), &display);
+        if !stages.is_empty() {
+            export_ns_node(&mut root, &module, false)
+                .stages
+                .insert(site.site().clone(), stages);
+        }
+        let BoundaryFacadeSiteOwner::ExportedFunction { name } = site.site().owner() else {
+            continue;
         };
-        let node = export_ns_node(&mut root, &module);
-        let node = if let Some(newtype) = newtype {
-            node.children
-                .entry(FacadeSelector::Type(newtype))
-                .or_default()
-        } else {
-            node
-        };
+        let node = export_ns_node(&mut root, &module, true);
         node.exports.push(ExportEntry {
-            leaf,
+            leaf: name.clone(),
             site: site.site().clone(),
-            body,
+            method: module_fn_method_name(&module, name),
         });
     }
-    root
+    Ok(root)
 }
 
-fn export_ns_node<'t>(root: &'t mut ExportTree, module_key: &str) -> &'t mut ExportTree {
+fn export_ns_node<'t>(
+    root: &'t mut ExportTree,
+    module_key: &str,
+    has_value: bool,
+) -> &'t mut ExportTree {
     let mut node = root;
     for seg in module_key.split('/') {
         node = node
             .children
             .entry(FacadeSelector::Module(seg.to_owned()))
             .or_default();
+        node.has_value |= has_value;
     }
     node
 }
@@ -1058,7 +1574,7 @@ fn module_fn_method_name(module_key: &str, leaf: &str) -> String {
 }
 
 /// The exact Swift class name for one role-bearing export-namespace path.
-fn export_ns_type_name(path: &[FacadeSelector]) -> String {
+pub(super) fn export_ns_type_name(path: &[FacadeSelector]) -> String {
     if path.is_empty() {
         "ExportNs".to_owned()
     } else {
@@ -1076,27 +1592,311 @@ fn export_ns_type_name(path: &[FacadeSelector]) -> String {
     }
 }
 
-/// Render the Swift class for each non-root export-namespace node.
-fn render_export_namespace_types(
-    package: &Package<Routed>,
-    root: &ExportTree,
-    prepared: &PreparedBoundaryCallableSites,
-    shapes: &super::skin::PreparedSwiftShapes,
-    names: &SwiftNames,
-) -> Result<String, EmitError> {
-    let mut out = String::new();
-    render_export_ns_type_rec(
-        package,
-        root,
-        &mut Vec::new(),
-        prepared,
-        shapes,
-        names,
-        &mut out,
-    )?;
-    Ok(out)
+pub(super) fn swift_export_selector_claims(path: &[FacadeSelector]) -> [PublicNameClaim; 2] {
+    let (selector, parent) = path
+        .split_last()
+        .expect("a Swift export selector has a parent");
+    let parent = export_ns_type_name(parent);
+    let id = export_ns_type_name(path);
+    let mut value = host_name_core(selector.source());
+    if let Some((index, first)) = value.char_indices().find(|(_, c)| c.is_ascii_alphabetic()) {
+        value.replace_range(index..index + 1, &first.to_ascii_lowercase().to_string());
+    }
+    let is_module = matches!(selector, FacadeSelector::Module(_));
+    [
+        PublicNameClaim {
+            id: format!("swift-export-type:{id}"),
+            scope: format!("swift-export-type:{parent}"),
+            preferred: swift_type_stem(selector.source()),
+            is_module,
+            is_source: true,
+            forbidden_keys: BTreeSet::new(),
+        },
+        PublicNameClaim {
+            id: format!("swift-export-value:selector:{id}"),
+            scope: format!("swift-export-value:{parent}"),
+            preferred: value,
+            is_module,
+            is_source: true,
+            forbidden_keys: BTreeSet::new(),
+        },
+    ]
 }
 
+pub(super) fn swift_export_callable_claim(path: &[FacadeSelector], leaf: &str) -> PublicNameClaim {
+    let parent = export_ns_type_name(path);
+    PublicNameClaim {
+        id: format!("swift-export-value:call:{parent}:{leaf}"),
+        scope: format!("swift-export-value:{parent}"),
+        preferred: host_name_core(leaf),
+        is_module: false,
+        is_source: true,
+        forbidden_keys: BTreeSet::new(),
+    }
+}
+
+pub(super) fn swift_export_alias_claim(path: &[FacadeSelector], leaf: &str) -> PublicNameClaim {
+    let parent = export_ns_type_name(path);
+    PublicNameClaim {
+        id: format!("swift-export-alias:{parent}:{leaf}"),
+        scope: format!("swift-export-type:{parent}"),
+        preferred: swift_type_stem(leaf),
+        is_module: false,
+        is_source: true,
+        forbidden_keys: BTreeSet::new(),
+    }
+}
+
+pub(super) fn swift_host_carrier_claim(path: &[FacadeSelector], leaf: &str) -> PublicNameClaim {
+    let mut claim = swift_export_alias_claim(path, leaf);
+    claim.id = format!("swift-host-carrier:{}:{leaf}", export_ns_type_name(path));
+    claim
+}
+
+pub(super) fn swift_nominal_constructor_claim(
+    path: &[FacadeSelector],
+    leaf: &str,
+) -> PublicNameClaim {
+    let mut claim = swift_export_alias_claim(path, leaf);
+    claim.id = format!(
+        "swift-nominal-constructor:{}:{leaf}",
+        export_ns_type_name(path)
+    );
+    claim.preferred.push_str("Constructor");
+    claim.is_source = false;
+    claim
+}
+
+pub(super) fn swift_stage_companion_claims(
+    path: &[FacadeSelector],
+    leaf: &str,
+) -> [PublicNameClaim; 2] {
+    let parent = export_ns_type_name(path);
+    ["Implementation", "Specialized"].map(|companion| PublicNameClaim {
+        id: format!("swift-source-stage:{parent}:{leaf}:{companion}"),
+        scope: format!("swift-export-type:{parent}"),
+        preferred: format!("{}{companion}", swift_type_stem(leaf)),
+        is_module: false,
+        is_source: false,
+        forbidden_keys: BTreeSet::new(),
+    })
+}
+
+fn allocate_swift_top_level(
+    names: &mut SwiftNames,
+    tree: &ExportTree,
+    history: &[crate::backends::public_names::PublicNameDelta],
+) -> Result<(), EmitError> {
+    enum StageOwner {
+        Site(BoundaryFacadeSiteId),
+        Alias(QualifiedTypeName),
+    }
+    #[derive(Default)]
+    struct ContextClaims {
+        stages: Vec<(StageOwner, super::stages::StageAlias, [String; 3])>,
+        structures: Vec<(BoundaryFacadeSiteId, super::stages::StructuralAlias, String)>,
+    }
+    struct AliasClaims {
+        alias: ExportAlias,
+        id: String,
+        stages: Option<[String; 2]>,
+        constructor: Option<String>,
+    }
+    fn visit(
+        node: &ExportTree,
+        path: &mut Vec<FacadeSelector>,
+        claims: &mut Vec<PublicNameClaim>,
+        paths: &mut Vec<(Vec<FacadeSelector>, bool)>,
+        sites: &mut Vec<(BoundaryFacadeSiteId, String)>,
+        aliases: &mut Vec<AliasClaims>,
+        contexts: &mut ContextClaims,
+    ) {
+        for entry in &node.exports {
+            let claim = swift_export_callable_claim(path, &entry.leaf);
+            sites.push((entry.site.clone(), claim.id.clone()));
+            claims.push(claim);
+        }
+        for alias in &node.aliases {
+            let claim = if alias.is_host_carrier {
+                swift_host_carrier_claim(path, alias.name.name())
+            } else if alias.is_nominal {
+                path.push(FacadeSelector::Type(alias.name.name().to_owned()));
+                let [claim, _] = swift_export_selector_claims(path);
+                path.pop();
+                claim
+            } else {
+                swift_export_alias_claim(path, alias.name.name())
+            };
+            let companions = alias.is_stage.then(|| {
+                let stage = swift_stage_companion_claims(path, alias.name.name());
+                let ids = stage.clone().map(|claim| claim.id);
+                claims.extend(stage);
+                ids
+            });
+            let constructor = (alias.arity != 0 && (alias.is_nominal || alias.is_host_carrier))
+                .then(|| {
+                    let constructor = swift_nominal_constructor_claim(path, alias.name.name());
+                    let id = constructor.id.clone();
+                    claims.push(constructor);
+                    id
+                });
+            aliases.push(AliasClaims {
+                alias: alias.clone(),
+                id: claim.id.clone(),
+                stages: companions,
+                constructor,
+            });
+            claims.push(claim);
+        }
+        for (site, selected) in &node.structures {
+            for alias in selected {
+                let claim = alias.claim(path);
+                contexts
+                    .structures
+                    .push((site.clone(), alias.clone(), claim.id.clone()));
+                claims.push(claim);
+            }
+        }
+        for (site, selected) in &node.stages {
+            for stage in selected {
+                let staged = stage.claims(path);
+                contexts.stages.push((
+                    StageOwner::Site(site.clone()),
+                    stage.clone(),
+                    staged.clone().map(|claim| claim.id),
+                ));
+                claims.extend(staged);
+            }
+        }
+        for (alias, selected) in &node.alias_stages {
+            for stage in selected {
+                let staged = stage.claims(path);
+                contexts.stages.push((
+                    StageOwner::Alias(alias.clone()),
+                    stage.clone(),
+                    staged.clone().map(|claim| claim.id),
+                ));
+                claims.extend(staged);
+            }
+        }
+        for (selector, child) in &node.children {
+            path.push(selector.clone());
+            let [ty, value] = swift_export_selector_claims(path);
+            claims.push(ty);
+            if child.has_value {
+                claims.push(value);
+            }
+            paths.push((path.clone(), child.has_value));
+            visit(child, path, claims, paths, sites, aliases, contexts);
+            path.pop();
+        }
+    }
+    let mut claims = Vec::new();
+    let mut paths = Vec::new();
+    let mut sites = Vec::new();
+    let mut aliases = Vec::new();
+    let mut contexts = ContextClaims::default();
+    visit(
+        tree,
+        &mut Vec::new(),
+        &mut claims,
+        &mut paths,
+        &mut sites,
+        &mut aliases,
+        &mut contexts,
+    );
+    let reserved = claims
+        .iter()
+        .filter(|claim| claim.scope.starts_with("swift-export-type:"))
+        .map(|claim| {
+            (
+                claim.scope.clone(),
+                BTreeSet::from([
+                    "Type".to_owned(),
+                    "Protocol".to_owned(),
+                    names.host_binder.clone(),
+                ]),
+            )
+        })
+        .collect();
+    let allocated = allocate_public_names(
+        &claims,
+        history,
+        &reserved,
+        |name| name.trim_end_matches('_').to_owned(),
+        str::to_owned,
+        |name, index| Some(format!("{name}{}", "_".repeat(index + 1))),
+    )
+    .map_err(EmitError::internal)?;
+    for (path, has_value) in paths {
+        let id = export_ns_type_name(&path);
+        names.export_types.insert(
+            path.clone(),
+            swift_ident(&allocated[&format!("swift-export-type:{id}")]),
+        );
+        if has_value {
+            names.export_values.insert(
+                path,
+                swift_ident(&allocated[&format!("swift-export-value:selector:{id}")]),
+            );
+        }
+    }
+    for (site, id) in sites {
+        names
+            .export_methods
+            .insert(site, swift_ident(&allocated[&id]));
+    }
+    for AliasClaims {
+        alias,
+        id,
+        stages,
+        constructor,
+    } in aliases
+    {
+        let leaf = swift_ident(&allocated[&id]);
+        let inventory = if alias.is_host_carrier {
+            &mut names.host_carriers
+        } else if alias.is_nominal {
+            &mut names.nominal_aliases
+        } else {
+            &mut names.source_aliases
+        };
+        inventory.insert(
+            alias.name,
+            SwiftAliasName {
+                leaf,
+                arity: alias.arity,
+                retained: alias.retained,
+                stage_companions: stages.map(|ids| ids.map(|id| swift_ident(&allocated[&id]))),
+                constructor: constructor.map(|id| swift_ident(&allocated[&id])),
+            },
+        );
+    }
+    for (site, mut alias, id) in contexts.structures {
+        alias.leaf = swift_ident(&allocated[&id]);
+        names
+            .structural_aliases
+            .entry(site)
+            .or_default()
+            .push(alias);
+    }
+    for (owner, mut stage, ids) in contexts.stages {
+        let [leaf, implementation, specialized] = ids.map(|id| swift_ident(&allocated[&id]));
+        stage.allocate(leaf, implementation, specialized);
+        match owner {
+            StageOwner::Site(site) => names.stage_aliases.entry(site).or_default().push(stage),
+            StageOwner::Alias(alias) => names
+                .source_alias_stages
+                .entry(alias)
+                .or_default()
+                .push(stage),
+        }
+    }
+
+    Ok(())
+}
+
+/// Render namespace types nested under the package handle and their parents.
 fn render_export_ns_type_rec(
     package: &Package<Routed>,
     node: &ExportTree,
@@ -1108,49 +1908,48 @@ fn render_export_ns_type_rec(
 ) -> Result<(), EmitError> {
     for (selector, child) in &node.children {
         path.push(selector.clone());
+        let ty = names.export_type(path);
+        if !child.has_value {
+            out.push_str(&format!("public enum {ty} {{\n"));
+            render_export_ns_type_rec(package, child, path, prepared, shapes, names, out)?;
+            out.push_str("}\n\n");
+            path.pop();
+            continue;
+        }
+        out.push_str(&format!("public final class {ty} {{\n"));
         render_export_ns_type_rec(package, child, path, prepared, shapes, names, out)?;
+        out.push_str(&format!(
+            "\tvar {PACKAGE_BACKREF_MEMBER}: {}::{}<{}>!\n",
+            names.ns, names.handle, names.host_binder
+        ));
+        for (selector, _) in child.value_children() {
+            let mut child_path = path.clone();
+            child_path.push(selector.clone());
+            out.push_str(&format!(
+                "\tpublic let {}: {}\n",
+                names.export_value(&child_path),
+                names.export_type(&child_path)
+            ));
+        }
+        out.push_str("\tinit() {\n");
+        for (selector, _) in child.value_children() {
+            let mut child_path = path.clone();
+            child_path.push(selector.clone());
+            out.push_str(&format!(
+                "\t\tself.{} = {}()\n",
+                names.export_value(&child_path),
+                names.export_type(&child_path)
+            ));
+        }
+        out.push_str("\t}\n");
+        for entry in &child.exports {
+            out.push_str(&render_export_method(
+                package, entry, prepared, shapes, names,
+            )?);
+        }
+        out.push_str("}\n\n");
         path.pop();
     }
-    if path.is_empty() {
-        // The root node's exports (a `pub fn` in a top-level module) become
-        // methods on the package handle directly — rendered there.
-        return Ok(());
-    }
-    let ty = export_ns_type_name(path);
-    out.push_str(&format!(
-        "public final class {ty}<H: {}> {{\n",
-        names.host_ty
-    ));
-    out.push_str(&format!(
-        "\tvar {PACKAGE_BACKREF_MEMBER}: {}<H>!\n",
-        names.handle
-    ));
-    for selector in node.children.keys() {
-        let mut child_path = path.clone();
-        child_path.push(selector.clone());
-        out.push_str(&format!(
-            "\tpublic let {}: {}<H>\n",
-            export_selector_name(selector, false),
-            export_ns_type_name(&child_path)
-        ));
-    }
-    // Init: construct child namespaces (the back-reference is wired by the
-    // package handle's initializer).
-    out.push_str("\tinit() {\n");
-    for selector in node.children.keys() {
-        let mut child_path = path.clone();
-        child_path.push(selector.clone());
-        out.push_str(&format!(
-            "\t\tself.{} = {}<H>()\n",
-            export_selector_name(selector, false),
-            export_ns_type_name(&child_path)
-        ));
-    }
-    out.push_str("\t}\n");
-    for e in &node.exports {
-        out.push_str(&render_export_method(package, e, prepared, shapes)?);
-    }
-    out.push_str("}\n\n");
     Ok(())
 }
 
@@ -1187,7 +1986,13 @@ fn prepared_public_to_body_args(
         .iter()
         .zip(public_values)
         .map(|(source, value)| {
-            let ty = render_prepared_source_param_type(render, slots, source, scope, "H")?;
+            let ty = render_prepared_source_param_type(
+                render,
+                slots,
+                source,
+                scope,
+                render.shapes.host_binder(),
+            )?;
             Ok(format!("(({value} as {ty}) as Any)"))
         })
         .collect()
@@ -1211,7 +2016,13 @@ fn prepared_body_to_public_args(
         .iter()
         .zip(body_values)
         .map(|(source, value)| {
-            let ty = render_prepared_source_param_type(render, slots, source, scope, "H")?;
+            let ty = render_prepared_source_param_type(
+                render,
+                slots,
+                source,
+                scope,
+                render.shapes.host_binder(),
+            )?;
             Ok(format!("__kioChecked({value}, as: ({ty}).self)"))
         })
         .collect()
@@ -1241,7 +2052,7 @@ fn render_existential_continuation(
             "Swift existential continuation lost its typed value stage",
         ));
     }
-    let witness = types.witness(current, &scope, "H")?;
+    let witness = types.witness(current, &scope, types.shapes.host_binder())?;
     Ok(format!(
         "{{ () -> Any in precondition({packet}.witnesses.count == {index}); let __kioContinuation: Any = {advanced}; return __kioChecked({witness}, as: (any __KioFunctionWitness).self).invoke(__kioContinuation, {packet}.payload) }}()"
     ))
@@ -1251,13 +2062,14 @@ fn render_existential_projection(
     types: &super::value::Types<'_, '_>,
     root: crate::backends::value_plan::ValueUseId,
     scope: &super::value::Scope,
+    host: &str,
     target: &str,
 ) -> Result<String, EmitError> {
     let mut scope = scope.clone();
     let mut current = root;
     let mut stages = Vec::new();
     while let ValueUse::Forall { binder, result } = types.plan.use_at(current) {
-        let witness = types.witness(current, &scope, "H")?;
+        let witness = types.witness(current, &scope, host)?;
         let argument = format!("__kioSelected{}", stages.len());
         scope.insert(*binder, argument.clone());
         stages.push((witness, argument));
@@ -1275,7 +2087,7 @@ fn render_existential_projection(
         "__kioContinuation",
         "__kioPacket",
     )?;
-    let witness = types.witness(current, &scope, "H")?;
+    let witness = types.witness(current, &scope, host)?;
     let mut body = format!(
         "__kioChecked({witness}, as: (any __KioFunctionWitness).self).construct {{ __kioContinuation in return {call} }}"
     );
@@ -1296,6 +2108,7 @@ fn render_export_method(
     entry: &ExportEntry,
     prepared: &PreparedBoundaryCallableSites,
     shapes: &super::skin::PreparedSwiftShapes,
+    names: &SwiftNames,
 ) -> Result<String, EmitError> {
     let site = prepared_site(prepared, &entry.site)?;
     let execution = live_execution(site)?;
@@ -1304,22 +2117,38 @@ fn render_export_method(
         plan: site.plan().facade(),
         shapes,
     };
-    let callable = render_prepared_callable(site, shapes, "H")?;
+    let mut callable = render_prepared_callable(site, shapes, shapes.host_binder())?;
+    let row_types = super::rows::SourceTypePresentation {
+        prepared,
+        shapes,
+        names,
+    };
+    row_types.callable(
+        site,
+        &callable.scope.binders,
+        shapes.host_binder(),
+        &mut callable.param_types,
+        &mut callable.ret_type,
+    )?;
     let generic = super::skin::swift_generic_use(&swift_public_method_generics(&callable));
+    let public_values = swift_parameter_names(site);
     let mut params = callable
         .param_types
         .iter()
         .enumerate()
-        .map(|(index, ty)| format!("_ arg{index}: {}", escaping_param_ty(ty)))
+        .map(|(index, ty)| {
+            format!(
+                "_ {}: {}",
+                public_values[index],
+                escaping_param_ty(ty, callable.param_escaping[index])
+            )
+        })
         .collect::<Vec<_>>();
     params.extend(
         swift_method_type_selectors(&callable)
             .into_iter()
             .map(|(index, ty)| format!("asKioType{index} _: {ty}.Type = {ty}.self")),
     );
-    let public_values = (0..callable.param_types.len())
-        .map(|index| format!("arg{index}"))
-        .collect::<Vec<_>>();
     let mut public_cursor = 0usize;
     let mut stage_body_args = Vec::<Vec<String>>::new();
     let semantic_entry = site.plan().entry();
@@ -1367,108 +2196,60 @@ fn render_export_method(
         .iter()
         .map(|(binder, ty)| (*binder, format!("__KioNativeWitness<{ty}>()")))
         .collect::<super::value::Scope>();
-    let internal = match &entry.body {
-        ExportBody::ModuleFn { method } => {
-            let mut applied = format!("self.{PACKAGE_BACKREF_MEMBER}.{method}()");
-            let mut current = values.plan.root();
-            for (runtime, args) in execution.head_stages().iter().zip(&stage_body_args) {
-                match (runtime, values.plan.use_at(current)) {
-                    (CallableExecutionStage::Type { .. }, ValueUse::Forall { binder, result }) => {
-                        applied = format!("__kioAdvance({applied}, {})", witness_scope[binder]);
-                        current = *result;
-                    }
-                    (
-                        CallableExecutionStage::Value(_),
-                        ValueUse::Function { domain, result, .. },
-                    ) => {
-                        let parts = values.plan.right_spine_parts(*domain, args.len(), false);
-                        let witnesses = parts
-                            .into_iter()
-                            .map(|id| values.witness(id, &witness_scope, "H"))
-                            .collect::<Result<Vec<_>, _>>()?;
-                        let domain = if args.is_empty() {
-                            "KioUnit()".to_owned()
-                        } else {
-                            format!(
-                                "__kioProduct([{}], [{}])",
-                                args.join(", "),
-                                witnesses.join(", ")
-                            )
-                        };
-                        let witness = values.witness(current, &witness_scope, "H")?;
-                        applied = format!(
-                            "__kioChecked({witness}, as: (any __KioFunctionWitness).self).invoke({applied}, {domain})"
-                        );
-                        current = *result;
-                    }
-                    _ => {
-                        return Err(EmitError::internal(
-                            "Swift export execution disagrees with its canonical value stages",
-                        ));
-                    }
+    let internal = {
+        let method = &entry.method;
+        let mut applied = format!("self.{PACKAGE_BACKREF_MEMBER}.{method}()");
+        let mut current = values.plan.root();
+        for (runtime, args) in execution.head_stages().iter().zip(&stage_body_args) {
+            match (runtime, values.plan.use_at(current)) {
+                (CallableExecutionStage::Type { .. }, ValueUse::Forall { binder, result }) => {
+                    applied = format!("__kioAdvance({applied}, {})", witness_scope[binder]);
+                    current = *result;
+                }
+                (CallableExecutionStage::Value(_), ValueUse::Function { domain, result, .. }) => {
+                    let parts = values.plan.right_spine_parts(*domain, args.len(), false);
+                    let witnesses = parts
+                        .into_iter()
+                        .map(|id| values.witness(id, &witness_scope, values.shapes.host_binder()))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let domain = if args.is_empty() {
+                        format!("{}()", shapes.global_type("KioUnit"))
+                    } else {
+                        format!(
+                            "__kioProduct([{}], [{}])",
+                            args.join(", "),
+                            witnesses.join(", ")
+                        )
+                    };
+                    let witness =
+                        values.witness(current, &witness_scope, values.shapes.host_binder())?;
+                    applied = format!(
+                        "__kioChecked({witness}, as: (any __KioFunctionWitness).self).invoke({applied}, {domain})"
+                    );
+                    current = *result;
+                }
+                _ => {
+                    return Err(EmitError::internal(
+                        "Swift export execution disagrees with its canonical value stages",
+                    ));
                 }
             }
-            applied
         }
-        ExportBody::NewtypeConstructor => {
-            let payload = stage_body_args
-                .iter()
-                .flatten()
-                .next()
-                .cloned()
-                .unwrap_or_else(|| "KioUnit()".to_owned());
-            let result = values.plan.source(callable.ret_use);
-            let ambient = witness_scope.keys().copied().collect::<Vec<_>>();
-            let universal = values.plan.free_binders(result, &ambient);
-            let hidden = ambient
-                .iter()
-                .filter(|binder| !universal.contains(binder))
-                .map(|binder| witness_scope[binder].clone())
-                .collect::<Vec<_>>();
-            let payload = if hidden.is_empty() {
-                payload
-            } else {
-                format!(
-                    "__KioExistential(payload: {payload}, witnesses: [{}])",
-                    hidden.join(", ")
-                )
-            };
-            let witness = values.witness(result, &witness_scope, "H")?;
-            format!(
-                "__kioChecked({witness}, as: (any __KioNominalWitness).self).construct({payload})"
-            )
-        }
-        ExportBody::NewtypeProjector => {
-            let args = stage_body_args
-                .iter()
-                .flatten()
-                .cloned()
-                .collect::<Vec<_>>();
-            let [target] = args.as_slice() else {
-                return Err(EmitError::internal(
-                    "Swift projector must consume one exact receiver",
-                ));
-            };
-            if execution.direct_projector_compactable_foralls().is_empty() {
-                format!("__kioChecked({target}, as: (any __KioNominalValue).self).__kioValue")
-            } else {
-                render_existential_projection(
-                    &values,
-                    values.plan.source(callable.ret_use),
-                    &witness_scope,
-                    target,
-                )?
-            }
-        }
+        applied
     };
-    let method_name = export_method_name(&entry.leaf);
+    let method_name = names.export_method(&entry.site);
     let returned = if matches!(
         site.plan().facade().use_at(callable.ret_use),
         FacadeUse::Unit { .. }
     ) {
-        format!("_ = {internal}; return KioUnit()")
+        format!("_ = {internal}; return {}()", shapes.global_type("KioUnit"))
     } else {
-        let ty = render_prepared_use(render, callable.ret_use, &callable.scope, "H")?;
+        let ty = render_prepared_use(
+            render,
+            callable.ret_use,
+            &callable.scope,
+            shapes.host_binder(),
+        )?;
         format!("return __kioChecked({internal}, as: ({ty}).self)")
     };
     let mut out = String::new();
@@ -1492,26 +2273,8 @@ pub(super) fn push_doc(out: &mut String, comment: Option<&crate::ast::DocComment
     }
 }
 
-/// The exported property name for one role-bearing facade edge.
-fn export_selector_name(selector: &FacadeSelector, root: bool) -> String {
-    swift_ident(&selector.facade_name(root))
-}
-
-/// The exported method name for an export fn `leaf`, lowerCamelCased per
-/// Swift's method-naming convention: the natural Kio snake_case
-/// `make_pair` surfaces as `makePair`. Visibility is `public`, but the
-/// *name* still follows Swift idiom — unlike Go, which capitalizes for
-/// export.
-fn export_method_name(leaf: &str) -> String {
-    if has_readable_snake_components(leaf) {
-        swift_ident(&host_name_core(leaf))
-    } else {
-        swift_ident(&format!("KioItem_{}", encode_host_identity(leaf)))
-    }
-}
-
 /// A Kio identifier as a Swift identifier (keyword-escaped).
-fn swift_ident(s: &str) -> String {
+pub(super) fn swift_ident(s: &str) -> String {
     if super::skin::is_swift_keyword(s) {
         format!("`{s}`")
     } else {
@@ -1538,33 +2301,76 @@ fn render_package_class(
         names.handle
     ));
     out.push_str(&format!(
-        "public final class {}<H: {}> {{\n",
-        names.handle, names.host_ty
+        "public final class {}<{}: {}> {{\n",
+        names.handle, names.host_binder, names.host_ty
     ));
-    out.push_str(&format!("\tlet {HOST_STORAGE_MEMBER}: H\n"));
-    for selector in root.children.keys() {
+    render_export_ns_type_rec(
+        package,
+        root,
+        &mut Vec::new(),
+        prepared,
+        shapes,
+        names,
+        &mut out,
+    )?;
+    out.push_str(&format!(
+        "\tlet {HOST_STORAGE_MEMBER}: {}\n",
+        names.host_binder
+    ));
+    let owners = swift_host_owners(prepared, shapes);
+    let host_names = shapes
+        .host_names()
+        .expect("production Swift emission has host names");
+    for (path, owner) in &owners {
+        if owner
+            .functions
+            .iter()
+            .any(|site| site.execution().is_some())
+        {
+            out.push_str(&format!(
+                "\tlet {}: {}.{}\n",
+                swift_provider_storage(path),
+                names.host_binder,
+                host_names.name("associated", path, "")
+            ));
+        }
+    }
+    for (selector, _) in root.value_children() {
         out.push_str(&format!(
-            "\tpublic let {}: {}<H>\n",
-            export_selector_name(selector, true),
-            export_ns_type_name(std::slice::from_ref(selector))
+            "\tpublic let {}: {}\n",
+            names.export_value(std::slice::from_ref(selector)),
+            names.export_type(std::slice::from_ref(selector))
         ));
     }
     // Init: store host, construct namespaces, wire back-pointers.
-    out.push_str("\tinit(host: H) {\n");
+    out.push_str(&format!("\tinit(host: {}) {{\n", names.host_binder));
     out.push_str(&format!("\t\tself.{HOST_STORAGE_MEMBER} = host\n"));
-    for selector in root.children.keys() {
+    for (path, owner) in &owners {
+        if owner
+            .functions
+            .iter()
+            .any(|site| site.execution().is_some())
+        {
+            out.push_str(&format!(
+                "\t\tself.{} = host.{}\n",
+                swift_provider_storage(path),
+                host_names.name("getter", path, "")
+            ));
+        }
+    }
+    for (selector, _) in root.value_children() {
         out.push_str(&format!(
-            "\t\tself.{} = {}<H>()\n",
-            export_selector_name(selector, true),
-            export_ns_type_name(std::slice::from_ref(selector))
+            "\t\tself.{} = {}()\n",
+            names.export_value(std::slice::from_ref(selector)),
+            names.export_type(std::slice::from_ref(selector))
         ));
     }
-    wire_namespace_pointers(root, &mut Vec::new(), &mut out);
+    wire_namespace_pointers(root, &mut Vec::new(), names, &mut out);
     out.push_str("\t}\n");
 
     // Root-level export methods (a `pub fn` in a top-level module).
     for e in &root.exports {
-        out.push_str(&render_export_method(package, e, prepared, shapes)?);
+        out.push_str(&render_export_method(package, e, prepared, shapes, names)?);
     }
 
     // Module fns become methods on the package handle. Fan out per module.
@@ -1584,33 +2390,39 @@ fn render_package_class(
     Ok(out)
 }
 
-fn wire_namespace_pointers(node: &ExportTree, path: &mut Vec<FacadeSelector>, out: &mut String) {
-    for (selector, child) in &node.children {
+fn wire_namespace_pointers(
+    node: &ExportTree,
+    path: &mut Vec<FacadeSelector>,
+    names: &SwiftNames,
+    out: &mut String,
+) {
+    for (selector, child) in node.value_children() {
         path.push(selector.clone());
         let access: Vec<String> = path
             .iter()
             .enumerate()
-            .map(|(index, edge)| export_selector_name(edge, index == 0))
+            .map(|(index, _)| names.export_value(&path[..=index]).to_owned())
             .collect();
         out.push_str(&format!(
             "\t\tself.{}.{PACKAGE_BACKREF_MEMBER} = self\n",
             access.join(".")
         ));
-        wire_namespace_pointers(child, path, out);
+        wire_namespace_pointers(child, path, names, out);
         path.pop();
     }
 }
 
-/// Render the branded `create<Handle>` factory: instantiate the package
+/// Render the module-scoped `create` factory: instantiate the package
 /// against a host.
 fn render_create_package(names: &SwiftNames) -> String {
     format!(
         "// {factory} instantiates the package against a host conformance.
-public func {factory}<H: {host_ty}>(host: H) -> {handle}<H> {{
-\treturn {handle}<H>(host: host)
+public func {factory}<{host}: {host_ty}>(host: {host}) -> {handle}<{host}> {{
+\treturn {handle}<{host}>(host: host)
 }}
 ",
         factory = names.factory,
+        host = names.host_binder,
         host_ty = names.host_ty,
         handle = names.handle,
     )
@@ -1628,17 +2440,18 @@ fn render_module_fns(
     let selective_imports = build_selective_imports(&entry.module, package);
     let qualified_imports = build_qualified_imports(&entry.module.imports);
     let mut out = String::new();
+    let mut emitter = BodyEmitter::new(
+        module_key,
+        &selective_imports,
+        &qualified_imports,
+        prepared,
+        shapes,
+        literal_shapes,
+    );
     for item in &entry.module.items {
         if let crate::ast::Item::FnDef(f) = item {
+            emitter.fresh = 0;
             let method = module_fn_method_name(module_key, &f.name);
-            let mut emitter = BodyEmitter::new(
-                module_key,
-                &selective_imports,
-                &qualified_imports,
-                prepared,
-                shapes,
-                literal_shapes,
-            );
             let full_type = f.sig.signature_ty(f.ret.clone(), f.meta.span);
             let body = emitter.callable_value(&f.sig, &full_type, &f.body)?;
             out.push_str(&format!(
@@ -1646,6 +2459,7 @@ fn render_module_fns(
             ));
         }
     }
+    out.push_str(&emitter.witness_factories);
     Ok(out)
 }
 
@@ -1700,6 +2514,8 @@ struct BodyEmitter<'a, 'p> {
     locals: Vec<String>,
     local_types: HashMap<String, Type<Routed>>,
     type_binders: Vec<(crate::ast::TypeParam, String)>,
+    witness_names: HashMap<String, String>,
+    witness_factories: String,
     fresh: usize,
     module_key: &'a str,
     selective_imports: &'a SelectiveImports,
@@ -1722,6 +2538,8 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
             locals: Vec::new(),
             local_types: HashMap::new(),
             type_binders: Vec::new(),
+            witness_names: HashMap::new(),
+            witness_factories: String::new(),
             fresh: 0,
             module_key,
             selective_imports,
@@ -1770,21 +2588,77 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         })
     }
 
-    fn witness(&self, ty: &Type<Routed>) -> Result<String, EmitError> {
+    fn witness(&mut self, ty: &Type<Routed>) -> Result<String, EmitError> {
         let plan = self.value_plan(ty)?;
-        let scope = plan
+        let scope: super::value::Scope = plan
             .ambient_binders()
             .iter()
             .copied()
             .zip(self.type_binders.iter().map(|(_, value)| value.clone()))
             .collect();
-        super::value::Types {
+        let types = super::value::Types {
             plan: &plan,
             shapes: self.facade_shapes,
             retained_nominals: None,
             origin: BoundaryFacadeSupportOrigin::Live,
+        };
+        self.planned_witness(&types, plan.root(), &scope)
+    }
+
+    fn planned_witness(
+        &mut self,
+        types: &super::value::Types<'_, '_>,
+        root: crate::backends::value_plan::ValueUseId,
+        scope: &super::value::Scope,
+    ) -> Result<String, EmitError> {
+        let plan = types.plan;
+        let host = self.facade_shapes.host_binder();
+        if !matches!(
+            plan.use_at(root),
+            ValueUse::Product { .. }
+                | ValueUse::Sum { .. }
+                | ValueUse::Function { .. }
+                | ValueUse::Apply { .. }
+                | ValueUse::Forall { .. }
+        ) {
+            return types.witness(root, scope, host);
         }
-        .witness(plan.root(), &scope, "H")
+
+        // Two alpha-equivalent recipes build the same witness only when each
+        // invocation supplies its own lexical witnesses in the same order.
+        let ambient = scope.keys().copied().collect::<Vec<_>>();
+        let identity = plan.identity(root, &ambient);
+        let captures = plan.free_binders(root, &ambient);
+        let index = self.witness_names.len();
+        let name = match self.witness_names.entry(identity) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let name = format!(
+                    "__kioRecipe_{}_{index}",
+                    encode_source_identity(self.module_key)
+                );
+                let parameters = captures
+                    .iter()
+                    .enumerate()
+                    .map(|(i, _)| format!("_ w{i}: any __KioTypeWitness"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let locals = captures
+                    .iter()
+                    .enumerate()
+                    .map(|(i, binder)| (*binder, format!("w{i}")))
+                    .collect();
+                let expression = types.witness(root, &locals, host)?;
+                self.witness_factories.push_str(&format!("\tprivate static func {name}({parameters}) -> any __KioTypeWitness {{ return {expression} }}\n"));
+                entry.insert(name)
+            }
+        };
+        let arguments = captures
+            .iter()
+            .map(|binder| scope[binder].as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        Ok(format!("Self.{name}({arguments})"))
     }
 
     fn callable_value(
@@ -1798,6 +2672,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
             plan: &plan,
             shapes: self.facade_shapes,
             retained_nominals: None,
+
             origin: BoundaryFacadeSupportOrigin::Live,
         };
         let mut scope = plan
@@ -1823,7 +2698,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                                 "Swift signature type stage disagrees with its value plan",
                             ));
                         };
-                        let witness = types.witness(current, &scope, "H")?;
+                        let witness = self.planned_witness(&types, current, &scope)?;
                         let local = self.fresh_name("binder");
                         stages.push((true, witness, local.clone(), Vec::new()));
                         scope.insert(*binder, local.clone());
@@ -1837,7 +2712,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                             "Swift signature value stage disagrees with its value plan",
                         ));
                     };
-                    let witness = types.witness(current, &scope, "H")?;
+                    let witness = self.planned_witness(&types, current, &scope)?;
                     let local = self.fresh_name("domain");
                     let mut names = Vec::new();
                     for param in params {
@@ -1862,7 +2737,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
             };
             stages.push((
                 false,
-                types.witness(current, &scope, "H")?,
+                self.planned_witness(&types, current, &scope)?,
                 self.fresh_name("domain"),
                 Vec::new(),
             ));
@@ -1899,7 +2774,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
     fn emit_expr(&mut self, e: &Expr<Routed>) -> Result<String, EmitError> {
         match e {
             crate::ast::Expr::BlockCall { ext, .. } => match *ext {},
-            Expr::Unit { .. } => Ok("(KioUnit())".to_owned()),
+            Expr::Unit { .. } => Ok(format!("({}())", self.facade_shapes.global_type("KioUnit"))),
             Expr::Path { ext, .. }
             | Expr::Call { ext, .. }
             | Expr::Tuple { ext, .. }
@@ -1921,7 +2796,9 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                         "Swift emitter: check_literal_annotation established role(str) for a string literal"
                     );
                 }
-                let exact = self.exact_host_type_name(annotation)?;
+                let Some(exact) = self.exact_host_type_name(annotation)? else {
+                    return Ok("Swift::fatalError(\"unbridged host capability\")".to_owned());
+                };
                 Ok(format!("(({} as {exact}) as Any)", swift_string_lit(value)))
             }
             Expr::IntLit {
@@ -1945,7 +2822,9 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                         "Swift emitter: check_literal_annotation established role(bool) for a Boolean literal"
                     );
                 }
-                let exact = self.exact_host_type_name(annotation)?;
+                let Some(exact) = self.exact_host_type_name(annotation)? else {
+                    return Ok("Swift::fatalError(\"unbridged host capability\")".to_owned());
+                };
                 Ok(format!("(({value} as {exact}) as Any)"))
             }
             Expr::Let {
@@ -2075,7 +2954,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
             Expr::LowAbsurdCall { value_arg, .. } => {
                 let arg = self.emit_expr(value_arg)?;
                 Ok(format!(
-                    "{{ () -> Any in _ = {arg}; fatalError(\"kio: __absurd__ reached\") }}()"
+                    "{{ () -> Any in _ = {arg}; Swift::fatalError(\"kio: __absurd__ reached\") }}()"
                 ))
             }
             Expr::FnExpr { sig, body, .. } => {
@@ -2244,9 +3123,16 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                     plan: &plan,
                     shapes: self.facade_shapes,
                     retained_nominals: None,
+
                     origin: BoundaryFacadeSupportOrigin::Live,
                 };
-                render_existential_projection(&types, plan.root(), &scope, &value)
+                render_existential_projection(
+                    &types,
+                    plan.root(),
+                    &scope,
+                    types.shapes.host_binder(),
+                    &value,
+                )
             }
         } else {
             Err(EmitError::internal(
@@ -2274,6 +3160,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
             plan: &plan,
             shapes: self.facade_shapes,
             retained_nominals: None,
+
             origin: BoundaryFacadeSupportOrigin::Live,
         };
         let call = render_existential_continuation(
@@ -2299,6 +3186,13 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         module_path: &str,
     ) -> Result<String, EmitError> {
         let site_id = host_function_site_id(module_path, name);
+        if self
+            .prepared
+            .site(&site_id)
+            .is_none_or(|site| site.execution().is_none())
+        {
+            return Ok("Swift::fatalError(\"unbridged host capability\")".to_owned());
+        }
         let site = prepared_site(self.prepared, &site_id)?;
         let execution = live_execution(site)?;
         let render = PreparedSwiftRender {
@@ -2313,7 +3207,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         let mut arguments = Vec::new();
         let mut witnesses = Vec::new();
         for stage in execution.head_stages() {
-            let witness = values.witness(current, &scope, "H")?;
+            let witness = values.witness(current, &scope, self.facade_shapes.host_binder())?;
             let argument = self.fresh_name("host_stage");
             match (stage, values.plan.use_at(current)) {
                 (CallableExecutionStage::Type { .. }, ValueUse::Forall { binder, result }) => {
@@ -2369,7 +3263,11 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         witnesses: &[String],
         arguments: &[String],
     ) -> Result<String, EmitError> {
-        let callable = render_prepared_callable(render.site, self.facade_shapes, "H")?;
+        let callable = render_prepared_callable(
+            render.site,
+            self.facade_shapes,
+            self.facade_shapes.host_binder(),
+        )?;
         let execution = live_execution(render.site)?;
         let type_selectors = swift_method_type_selectors(&callable)
             .into_iter()
@@ -2414,19 +3312,32 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                 "Swift opened host call value arity drift",
             ));
         }
-        let method = host_member_name(module_path, name);
+        let plan = self
+            .facade_shapes
+            .host_names()
+            .expect("production Swift emission has host names");
+        let method = plan.name("function", module_path, name);
         public_args.extend(
             type_selectors
                 .into_iter()
                 .map(|index| format!("asKioType{index}: W{index}.Native.self")),
         );
-        let ty = render_prepared_use(render, callable.ret_use, &scope, "H")?;
+        let ty = render_prepared_use(
+            render,
+            callable.ret_use,
+            &scope,
+            self.facade_shapes.host_binder(),
+        )?;
         let call = format!(
-            "self.{HOST_STORAGE_MEMBER}.{method}({})",
+            "self.{}.{method}({})",
+            swift_provider_storage(module_path),
             public_args.join(", ")
         );
         let returned = if matches!(render.plan.use_at(callable.ret_use), FacadeUse::Unit { .. }) {
-            format!("{call}; return KioUnit()")
+            format!(
+                "{call}; return {}()",
+                self.facade_shapes.global_type("KioUnit")
+            )
         } else {
             format!("return (({call}) as {ty}) as Any")
         };
@@ -2483,7 +3394,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
     }
 
     fn emit_type_applications(
-        &self,
+        &mut self,
         mut callee: String,
         arguments: &[Type<Routed>],
     ) -> Result<String, EmitError> {
@@ -2494,19 +3405,19 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
     }
 
     fn product_from_values(
-        &self,
+        &mut self,
         ty: &Type<Routed>,
         values: &[String],
     ) -> Result<String, EmitError> {
         if values.is_empty() {
-            return Ok("KioUnit()".to_owned());
+            return Ok(format!("{}()", self.facade_shapes.global_type("KioUnit")));
         }
         let witnesses = self.structural_witnesses(ty, values.len(), false)?;
         Ok(swift_product_expression(values, &witnesses))
     }
 
     fn structural_witnesses(
-        &self,
+        &mut self,
         ty: &Type<Routed>,
         arity: usize,
         sum: bool,
@@ -2522,11 +3433,12 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
             plan: &plan,
             shapes: self.facade_shapes,
             retained_nominals: None,
+
             origin: BoundaryFacadeSupportOrigin::Live,
         };
         plan.right_spine_parts(plan.root(), arity, sum)
             .into_iter()
-            .map(|id| types.witness(id, &scope, "H"))
+            .map(|id| self.planned_witness(&types, id, &scope))
             .collect()
     }
 
@@ -2620,7 +3532,9 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                 "Swift emitter: structural recovery preserves the checked conditional's role(bool) condition"
             );
         }
-        let exact = self.exact_host_type_name(&ty)?;
+        let Some(exact) = self.exact_host_type_name(&ty)? else {
+            return Ok("Swift::fatalError(\"unbridged host capability\")".to_owned());
+        };
         let value = self.emit_expr(e)?;
         Ok(format!("({value} as! {exact}) == (true as {exact})"))
     }
@@ -2633,7 +3547,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         synth_ty: &Type<Routed>,
     ) -> Result<String, EmitError> {
         if items.is_empty() {
-            return Ok("KioUnit()".to_owned());
+            return Ok(format!("{}()", self.facade_shapes.global_type("KioUnit")));
         }
         let witnesses = self.structural_witnesses(synth_ty, items.len(), false)?;
         let construct = |values: &[String]| swift_product_expression(values, &witnesses);
@@ -2734,7 +3648,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                 "case {i}: let {ident} = __payload; _ = {ident}; return {b}; "
             ));
         }
-        body.push_str("default: fatalError(\"kio erased body: invalid sum variant\") }");
+        body.push_str("default: Swift::fatalError(\"kio erased body: invalid sum variant\") }");
         Ok(format!("{{ () -> Any in {body} }}()"))
     }
 
@@ -2752,6 +3666,13 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         _ret_ty: &Type<Routed>,
     ) -> Result<String, EmitError> {
         let site_id = host_function_site_id(module_path, name);
+        if self
+            .prepared
+            .site(&site_id)
+            .is_none_or(|site| site.execution().is_none())
+        {
+            return Ok("Swift::fatalError(\"unbridged host capability\")".to_owned());
+        }
         let site = prepared_site(self.prepared, &site_id)?;
         let render = PreparedSwiftRender {
             site,
@@ -2776,13 +3697,17 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
             .and_then(|(_, _, role)| role)
     }
 
-    fn exact_host_type_name(&self, ty: &Type<Routed>) -> Result<String, EmitError> {
+    fn exact_host_type_name(&self, ty: &Type<Routed>) -> Result<Option<String>, EmitError> {
         let Some((module, name, _)) = self.shapes.exact_host_type_of(ty) else {
             unreachable!(
                 "Swift emitter: checked literal and conditional annotations name exact nullary host types"
             );
         };
-        Ok(format!("H.{}", host_type_member_name(&module, &name)))
+        let member = match self.shapes.host_names() {
+            None => Some(host_type_member_name(&module, &name)),
+            Some(names) => names.live_host_type(&module, &name),
+        };
+        Ok(member.map(|member| format!("{}.{member}", self.facade_shapes.host_binder())))
     }
 
     fn exact_integer_literal(&self, exact: &str, role: Option<Role>, digits: &str) -> String {
@@ -2794,13 +3719,17 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
 
     fn emit_int_lit(&self, digits: &str, annotation: &Type<Routed>) -> Result<String, EmitError> {
         let role = self.literal_role(annotation)?;
-        let exact = self.exact_host_type_name(annotation)?;
+        let Some(exact) = self.exact_host_type_name(annotation)? else {
+            return Ok("Swift::fatalError(\"unbridged host capability\")".to_owned());
+        };
         Ok(self.exact_integer_literal(&exact, Some(role), digits))
     }
 
     fn emit_float_lit(&self, digits: &str, annotation: &Type<Routed>) -> Result<String, EmitError> {
         let _role = self.literal_role(annotation)?;
-        let exact = self.exact_host_type_name(annotation)?;
+        let Some(exact) = self.exact_host_type_name(annotation)? else {
+            return Ok("Swift::fatalError(\"unbridged host capability\")".to_owned());
+        };
         Ok(format!("({digits} as {exact})"))
     }
 
@@ -2854,14 +3783,14 @@ mod tests {
 
     fn assert_no_public_any(emitted: &SwiftPackage) {
         assert!(
-            !emitted.host_swift.contains("Any") && !emitted.ffi_swift.contains("Any"),
-            "host:\n{}\nffi:\n{}",
-            emitted.host_swift,
-            emitted.ffi_swift
+            !emitted.host_swift.contains("Any"),
+            "{}",
+            emitted.host_swift
         );
         for source in [
             &emitted.pkg_swift,
             &emitted.shapes_swift,
+            &emitted.ffi_swift,
             &emitted.runtime_swift,
         ] {
             for line in source.lines().filter(|line| line.contains("public ")) {
@@ -2933,6 +3862,7 @@ mod tests {
                 plan: &plan,
                 shapes: &shapes,
                 retained_nominals: None,
+
                 origin: BoundaryFacadeSupportOrigin::Live,
             };
             let scope = Default::default();
@@ -2961,14 +3891,37 @@ mod tests {
 
     #[test]
     fn escaping_parameter_type_only_marks_top_level_closures() {
-        let closure = "(Swift.Int) -> Swift.Int";
-        assert_eq!(escaping_param_ty(closure), format!("@escaping {closure}"));
-
-        let product_with_closure = "Product<(Swift.Int) -> Swift.Int, Swift.Int>";
+        let closure = "(Swift::Int) -> Swift::Int";
         assert_eq!(
-            escaping_param_ty(product_with_closure),
-            product_with_closure
+            escaping_param_ty(closure, true),
+            format!("@escaping {closure}")
         );
+        let emitted = lower_package(&single_api_package(
+            "mod api; pub type Callback = . -> .; pub fn echo(callback: Callback) -> Callback { callback }",
+        ), "Pkg").expect("emit a source-named escaping callback");
+        assert!(
+            emitted
+                .pkg_swift
+                .contains("_ callback: @escaping Pkg::Package<H>.Api.Callback")
+        );
+    }
+
+    #[test]
+    fn public_parameter_labels_preserve_native_grouping_and_external_omission() {
+        let package = single_api_package(
+            "mod api; \
+             host type Text role(str); \
+             host fn lookup(contact_id: Text, self: Text, class: Text, arg1: Text, _hidden: Text) -> Text; \
+             pub fn query(contact_id: Text, pair: Text & Text) -> Text { contact_id }",
+        );
+        let emitted = lower_package(&package, "Pkg").expect("emit named parameters");
+        assert!(emitted.host_swift.contains(
+            "func lookup(_ contactId: Self.Text, _ arg1_: Self.Text, _ `class`: Self.Text, _ arg1: Self.Text, _ arg4: Self.Text)"
+        ));
+        assert!(emitted.pkg_swift.contains(
+            "func query(_ contactId: H.ApiProvider.Text, _ pair: Pkg::Package<H>.Api.QueryPair)"
+        ));
+        assert!(!emitted.host_swift.contains("_hidden:"));
     }
 
     #[test]
@@ -2979,13 +3932,15 @@ mod tests {
              pub fn keep(value: (. -> .) -> .) -> (. -> .) -> . { value }",
         );
         let emitted = lower_package(&package, "Pkg").expect("emit higher-order Swift");
-        let higher_order = "(@escaping (KioUnit) -> KioUnit) -> KioUnit";
-        assert!(emitted.ffi_swift.contains(&format!("= {higher_order}")));
-        assert!(emitted.host_swift.contains(&format!(
-            "func api__apply(_ arg0: @escaping {higher_order})"
-        )));
+        let higher_order = "(@escaping (Pkg::KioUnit) -> Pkg::KioUnit) -> Pkg::KioUnit";
+        assert!(!emitted.ffi_swift.contains(&format!("= {higher_order}")));
+        assert!(
+            emitted
+                .host_swift
+                .contains(&format!("func apply(_ value: @escaping {higher_order})"))
+        );
         assert!(emitted.pkg_swift.contains(&format!(
-            "public func keep(_ arg0: @escaping {higher_order}) -> {higher_order}"
+            "public func keep(_ value: @escaping {higher_order}) -> {higher_order}"
         )));
     }
 
@@ -3007,7 +3962,7 @@ mod tests {
                 Type::Bottom {
                     meta: Meta::new(span),
                 },
-                "Never",
+                "Swift::Never",
             ),
             (
                 Type::Path {
@@ -3029,6 +3984,7 @@ mod tests {
                 plan: &plan,
                 shapes: &shapes,
                 retained_nominals: None,
+
                 origin: BoundaryFacadeSupportOrigin::Live,
             };
             assert_eq!(
@@ -3077,12 +4033,13 @@ mod tests {
             plan: &plan,
             shapes: &shapes,
             retained_nominals: None,
+
             origin: BoundaryFacadeSupportOrigin::Live,
         };
         let witness = types
             .witness(plan.root(), &Default::default(), "H")
             .unwrap();
-        for native in ["H.api__Atom", "H.api__Other", "KioUnit", "Never"] {
+        for native in ["H.api__Atom", "H.api__Other", "KioUnit", "Swift::Never"] {
             assert_eq!(
                 witness
                     .matches(&format!("__KioNativeWitness<{native}>()"))
@@ -3101,29 +4058,11 @@ mod tests {
 
     #[test]
     fn boundary_and_facade_names_preserve_semantic_components() {
-        assert_eq!(host_member_name("foo/bar", "read"), "foo_bar__read");
-        assert_eq!(host_member_name("foo_bar", "read"), "KioItem_fooBar__read");
         let slash_module_fn = module_fn_method_name("foo/bar", "value");
         let underscore_module_fn = module_fn_method_name("foo_bar", "value");
         assert_ne!(slash_module_fn, underscore_module_fn);
         assert!(slash_module_fn.starts_with("__"));
         assert!(underscore_module_fn.starts_with("__"));
-        assert_eq!(
-            export_selector_name(&FacadeSelector::Module("child".to_owned()), false),
-            "KioModule_child"
-        );
-        assert_eq!(
-            export_selector_name(&FacadeSelector::Type("Child".to_owned()), false),
-            "KioType_Child"
-        );
-        assert_eq!(
-            export_newtype_member_name("main", "A_b", "c"),
-            "main____KioType_AB__KioItem_c"
-        );
-        assert_ne!(
-            export_newtype_member_name("main", "A_b", "c"),
-            export_newtype_member_name("main", "A", "b_c")
-        );
     }
 
     fn same_leaf_package() -> Package<Routed> {
@@ -3190,6 +4129,40 @@ mod tests {
             .expect("check body resolution");
         let prime = check_package(&package).expect("typecheck");
         crate::pass::route::route_package(&structural_recovery::recover_package(&prime))
+    }
+
+    #[test]
+    fn written_source_aliases_preserve_owner_and_nested_arguments() {
+        let package = single_api_package(
+            "mod api;
+             host type Text;
+             host type Box[T];
+             pub type { Name: Text; Email: Text };
+             pub type Contact = Name & Email;
+             pub type Recipient = Email;
+             pub type Other_contact = Name & Email;
+             pub type With_item[T] = Name & T;
+             pub fn nested(row: Box[With_item[Other_contact]]) -> Box[With_item[Other_contact]] { row }
+             pub fn atom(row: Box[With_item[Recipient]]) -> Box[With_item[Recipient]] { row }",
+        );
+        let emitted = lower_package(&package, "Pkg").unwrap();
+        let signature = |function: &str| {
+            emitted
+                .pkg_swift
+                .lines()
+                .find(|line| {
+                    line.trim_start()
+                        .starts_with(&format!("public func {function}("))
+                })
+                .expect("exported method has a typed signature")
+        };
+        assert!(
+            signature("nested")
+                .contains("Pkg::Package<H>.Api.WithItem<Pkg::Package<H>.Api.OtherContact>")
+        );
+        assert!(
+            signature("atom").contains("Pkg::Package<H>.Api.WithItem<Pkg::Package<H>.Api.Email>")
+        );
     }
 
     fn with_routed_invariant_emitter(test: impl FnOnce(&mut BodyEmitter<'_, '_>)) {
@@ -3329,6 +4302,8 @@ v(1) {
         host fn old_text(value: Legacy) -> Legacy;
       }
     }
+
+
   }
 }
 v(2) {
@@ -3351,6 +4326,41 @@ v(2) {
             .expect("parse retained Swift fixture");
         let replayed = crate::sig::replay(&file).expect("replay retained Swift fixture");
         (2, replayed)
+    }
+
+    #[test]
+    fn unbridged_current_hosts_do_not_use_retained_namesakes() {
+        let parsed = vec![
+            (PathBuf::from("api.kio"), parse("mod api; pub fn unit() -> . { () }").unwrap()),
+            (PathBuf::from("extra.kio"), parse("mod extra; host type Text role(i32); host type Box[A]; host fn old(value: Text); pub fn body(value: Box[Text]) { old(1[Text]) }").unwrap()),
+        ];
+        let file = parse_package_file("pkg pkg; bridge { api; }", None).unwrap();
+        let (modules, file) = FullPipeline::lower_package(parsed, Some(file)).unwrap();
+        let file = file.map(|package_file| PackageFileEntry {
+            file_path: PathBuf::from("pkg.pkg.kio"),
+            package_name: "pkg".to_owned(),
+            package_file,
+        });
+        let package = Package::build(Path::new(""), modules, file).unwrap();
+        package.resolve_imports().unwrap();
+        package.check_in_body_resolution().unwrap();
+        let prime = check_package(&package).unwrap();
+        let package =
+            crate::pass::route::route_package(&structural_recovery::recover_package(&prime));
+        let sig = crate::pass::parser::parse_signature_file(
+            "sig pkg v(3); v(1) { nonbreaking { add { mod extra { host type Text role(str); host fn old(value: Text) } } } } v(2) { breaking { remove { extra.Text; extra.old } } }",
+            None,
+        ).unwrap();
+        let retained = (2, crate::sig::replay(&sig).unwrap());
+        let emitted = lower_package_with_signature(&package, "Pkg", Some(&retained)).unwrap();
+        assert!(emitted.host_swift.contains("associatedtype Text"));
+        assert!(
+            emitted
+                .pkg_swift
+                .contains("Swift::fatalError(\"unbridged host capability\")")
+        );
+        assert!(!emitted.pkg_swift.contains("H.ExtraProvider.Text"));
+        assert!(!emitted.pkg_swift.contains("KioHostConstructor_extra__Box"));
     }
 
     fn reached_nominal_index_measurement(
@@ -3451,27 +4461,26 @@ v(2) {{ nonbreaking {{ remove {{
                 swift_host_type_constraints(Some(role)),
                 ": ExpressibleByIntegerLiteral"
             );
-            assert_eq!(swift_host_type_default(Some(role)), "Swift.Int");
+            assert_eq!(swift_host_type_default(role), "Swift::Int");
         }
         for role in [Role::F32, Role::F64] {
             assert_eq!(
                 swift_host_type_constraints(Some(role)),
                 ": ExpressibleByFloatLiteral"
             );
-            assert_eq!(swift_host_type_default(Some(role)), "Swift.Double");
+            assert_eq!(swift_host_type_default(role), "Swift::Double");
         }
         assert_eq!(
             swift_host_type_constraints(Some(Role::Bool)),
             ": ExpressibleByBooleanLiteral, Equatable"
         );
-        assert_eq!(swift_host_type_default(Some(Role::Bool)), "Swift.Bool");
+        assert_eq!(swift_host_type_default(Role::Bool), "Swift::Bool");
         assert_eq!(
             swift_host_type_constraints(Some(Role::Str)),
             ": ExpressibleByStringLiteral"
         );
-        assert_eq!(swift_host_type_default(Some(Role::Str)), "Swift.String");
+        assert_eq!(swift_host_type_default(Role::Str), "Swift::String");
         assert_eq!(swift_host_type_constraints(None), "");
-        assert_eq!(swift_host_type_default(None), "KioUnit");
     }
 
     #[test]
@@ -3492,66 +4501,75 @@ v(2) {{ nonbreaking {{ remove {{
             .expect("qualified retained newtype");
         let legacy_name = QualifiedTypeName::new(vec!["api".to_owned()], "Legacy")
             .expect("qualified retained nullary host type");
-        let box_carrier = super::super::skin::swift_host_carrier_name(&box_name);
-        let unused_carrier = super::super::skin::swift_host_carrier_name(&unused_name);
-        let token_carrier = super::super::skin::swift_newtype_carrier_name(&token_name);
+        let box_carrier = box_name.name();
+        let unused_carrier = unused_name.name();
+        let token_carrier = token_name.name();
 
         assert!(
-            !live.shapes_swift.contains(&box_carrier),
+            !live.ffi_swift.contains("public typealias Box<"),
             "{}",
             live.shapes_swift
         );
         assert!(
-            retained
-                .shapes_swift
-                .contains(&format!("public typealias {box_carrier}<T0> = KioApply1<")),
+            retained.ffi_swift.contains(&format!(
+                "public typealias {box_carrier}<T0> = Facade::KioApply1<"
+            )),
             "{}",
-            retained.shapes_swift
+            retained.ffi_swift
         );
         assert!(
-            retained.shapes_swift.contains(&format!(
-                "@available(*, deprecated, message: \"Kio host type `api.Box` is retained only for removed host declarations from contract v2\")\npublic typealias {box_carrier}<T0>"
+            retained.ffi_swift.contains(&format!(
+                "@available(*, deprecated, message: \"Kio host type `api.Box` is retained only for removed host declarations from contract v2\")\n    public typealias {box_carrier}<T0>"
             )),
             "{}",
             retained.shapes_swift
         );
         assert!(
             retained.shapes_swift.contains(&format!(
-                "public typealias {token_carrier}<H: FacadeHost, T0> = KioApply1<"
+                "public typealias {token_carrier}<T0> = Facade::KioApply1<"
             )),
             "{}",
             retained.shapes_swift
         );
         assert!(
             retained.shapes_swift.contains(&format!(
-                "@available(*, deprecated, message: \"Kio newtype `api.Token` is retained only for removed host declarations from contract v2\")\npublic typealias {token_carrier}<H: FacadeHost, T0>"
+                "@available(*, deprecated, message: \"Kio newtype `api.Token` is retained only for removed host declarations from contract v2\")\n    public typealias {token_carrier}<T0>"
             )),
             "{}",
             retained.shapes_swift
         );
-        assert!(!retained.shapes_swift.contains(&unused_carrier));
         assert!(
-            !retained.host_swift.contains(&host_type_member_name(
-                &unused_nullary_name.module_segments().join("/"),
-                unused_nullary_name.name()
+            !retained
+                .ffi_swift
+                .contains(&format!("public typealias {unused_carrier}<"))
+        );
+        assert!(
+            !retained.host_swift.contains(&format!(
+                "associatedtype {}",
+                swift_type_stem(unused_nullary_name.name())
             )),
             "{}",
             retained.host_swift
         );
         assert!(
-            !live.host_swift.contains(&host_type_member_name(
-                &legacy_name.module_segments().join("/"),
-                legacy_name.name()
+            !live.host_swift.contains(&format!(
+                "associatedtype {}",
+                swift_type_stem(legacy_name.name())
             )),
             "{}",
             live.host_swift
         );
         assert!(
             retained.host_swift.contains(
-                "@available(*, deprecated, message: \"Kio host type `api.Legacy` is retained only for removed host declarations from contract v2\")\n\tassociatedtype api__Legacy: ExpressibleByStringLiteral = Swift.String"
+                "@available(*, deprecated, message: \"Kio host type `api.Legacy` is retained only for removed host declarations from contract v2\")\n\t\t\tassociatedtype Legacy = Swift::String"
             ),
             "{}",
             retained.host_swift
+        );
+        assert!(
+            retained
+                .host_swift
+                .contains("ApiProvider.Legacy: Swift::ExpressibleByStringLiteral")
         );
         let old_message = "Kio host fn `api.old` was removed at contract v2";
         let old_attribute = super::super::skin::swift_deprecated_attribute(old_message);
@@ -3562,22 +4580,20 @@ v(2) {{ nonbreaking {{ remove {{
             retained.host_swift
         );
         assert!(
-            retained.host_swift.contains("\tfunc api__old("),
+            retained.host_swift.contains("\tfunc old("),
             "{}",
             retained.host_swift
         );
         assert!(
             retained
                 .host_swift
-                .contains(&format!("fatalError(\"{old_message}\")")),
+                .contains(&format!("Swift::fatalError(\"{old_message}\")")),
             "{}",
             retained.host_swift
         );
         assert!(
-            retained.ffi_swift.contains(&format!(
-                "{}public typealias Env_api__old_arg0",
-                old_attribute
-            )),
+            retained.ffi_swift.contains("public typealias OldValue = ")
+                && retained.ffi_swift.contains("public typealias OldResult = "),
             "{}",
             retained.ffi_swift
         );
@@ -3599,6 +4615,10 @@ v(2) {{ nonbreaking {{ remove {{
         let shape_lines = retained.shapes_swift.lines().collect::<Vec<_>>();
         for (index, line) in shape_lines.iter().enumerate() {
             let declaration = line.trim_start();
+            if declaration == "public enum FacadeTypeConstructors {}" {
+                // The namespace itself carries no host requirement.
+                continue;
+            }
             if declaration.starts_with("public ")
                 || declaration.starts_with("case ")
                 || declaration.starts_with("associatedtype ")
@@ -3612,10 +4632,11 @@ v(2) {{ nonbreaking {{ remove {{
             }
         }
         let ffi_lines = retained.ffi_swift.lines().collect::<Vec<_>>();
-        for (index, line) in ffi_lines.iter().enumerate().filter(|(_, line)| {
-            line.starts_with("public typealias Env_api__old")
-                || line.starts_with("public typealias Env_api__old_text")
-        }) {
+        for (index, line) in ffi_lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.trim_start().starts_with("public typealias Old"))
+        {
             assert!(
                 index > 0 && ffi_lines[index - 1].contains("@available(*, deprecated"),
                 "history-only Swift alias is not deprecated: {line}\n{}",
@@ -3678,14 +4699,14 @@ v(2) {{ nonbreaking {{ remove {{
             .expect("emit Swift package with live and retained support provenance");
         let box_name = QualifiedTypeName::new(vec!["api".to_owned()], "Box")
             .expect("qualified live host type");
-        let box_carrier = super::super::skin::swift_host_carrier_name(&box_name);
+        let box_carrier = box_name.name();
 
         assert!(
-            emitted
-                .shapes_swift
-                .contains(&format!("public typealias {box_carrier}<T0> = KioApply1<")),
+            emitted.ffi_swift.contains(&format!(
+                "public typealias {box_carrier}<T0> = Facade::KioApply1<"
+            )),
             "{}",
-            emitted.shapes_swift
+            emitted.ffi_swift
         );
         assert!(
             !emitted
@@ -3771,7 +4792,7 @@ v(2) {{ nonbreaking {{ remove {{
             emitted.pkg_swift
         );
         assert!(
-            emitted.pkg_swift.contains("host.api__hostId(")
+            emitted.pkg_swift.contains("__kio_provider_api.hostId(")
                 && emitted.pkg_swift.contains(".construct { __kio_host_stage")
                 && emitted
                     .pkg_swift
@@ -3783,17 +4804,17 @@ v(2) {{ nonbreaking {{ remove {{
             emitted.pkg_swift
         );
         assert!(
-            emitted.pkg_swift.contains("public func call(_ arg0:")
+            emitted.pkg_swift.contains("public func call(_ value:")
                 && !emitted
                     .pkg_swift
-                    .contains("public func call(_ arg0: Any, _ arg1:"),
+                    .contains("public func call(_ value: Any, _ arg1:"),
             "{}",
             emitted.pkg_swift
         );
         assert!(
-            emitted.host_swift.contains("func api__hostId<KioType_")
-                && emitted.host_swift.contains("_ arg0: KioType_")
-                && emitted.host_swift.contains("-> KioType_"),
+            emitted
+                .host_swift
+                .contains("func hostId<A>(_ value: A) -> A"),
             "{}",
             emitted.host_swift
         );
@@ -3810,7 +4831,7 @@ v(2) {{ nonbreaking {{ remove {{
         assert!(
             emitted
                 .host_swift
-                .contains("func api__staged<KioType_0, KioType_1>(_ arg0: KioType_0, asKioType1 _: KioType_1.Type)"),
+                .contains("func staged<A, B>(_ value: A, asKioType1 _: B.Type)"),
             "{}",
             emitted.host_swift
         );
@@ -3820,7 +4841,9 @@ v(2) {{ nonbreaking {{ remove {{
             emitted.host_swift
         );
         assert!(
-            emitted.pkg_swift.contains("self.__kio_host.api__staged(")
+            emitted
+                .pkg_swift
+                .contains("self.__kio_provider_api.staged(")
                 && emitted.pkg_swift.contains("asKioType1: W1.Native.self"),
             "{}",
             emitted.pkg_swift
@@ -3836,17 +4859,43 @@ v(2) {{ nonbreaking {{ remove {{
         assert!(
             emitted
                 .pkg_swift
-                .contains("public func staged<KioType_0, KioType_1>(_ arg0: KioType_0, asKioType1 _: KioType_1.Type = KioType_1.self) -> KioUnit"),
+                .contains("public func staged<A, B>(_ value: A, asKioType1 _: B.Type = B.self) -> Pkg::KioUnit"),
             "{}",
             emitted.pkg_swift
         );
         assert!(
-            emitted
-                .pkg_swift
-                .contains("__KioNativeWitness<KioType_1>()"),
+            emitted.pkg_swift.contains("__KioNativeWitness<B>()"),
             "{}",
             emitted.pkg_swift
         );
+    }
+
+    #[test]
+    fn public_method_type_parameters_keep_written_names_and_native_scope() {
+        let package = single_api_package(
+            "mod api; host fn echo[Root](value: Root) -> Root; host fn host_never[T](value: T) -> !; pub fn repeat[Item](first: Item)[Item](second: Item) -> Item { second } pub fn discard[H](value: .) -> . { value } pub fn use_swift[Swift](value: Swift) -> ! { host_never(value) }",
+        );
+        let emitted = lower_package(&package, "Pkg").expect("emit Swift method type parameters");
+        for (source, expected) in [
+            (
+                &emitted.host_swift,
+                "func echo<Root_>(_ value: Root_) -> Root_",
+            ),
+            (
+                &emitted.pkg_swift,
+                "func `repeat`<Item, ItemN2>(_ first: Item, _ second: ItemN2) -> ItemN2",
+            ),
+            (
+                &emitted.pkg_swift,
+                "func discard<H_>(asKioType0 _: H_.Type = H_.self)",
+            ),
+            (
+                &emitted.pkg_swift,
+                "func useSwift<Swift>(_ value: Swift) -> Swift::Never",
+            ),
+        ] {
+            assert!(source.contains(expected), "missing {expected} in {source}");
+        }
     }
 
     fn comptime_named_package() -> Package<Routed> {
@@ -3881,19 +4930,24 @@ v(2) {{ nonbreaking {{ remove {{
         let emitted = lower_package(&comptime_named_package(), "Pkg").expect("emit Swift");
         assert!(
             emitted.host_swift.contains(
-                "func api__roundHost(_ arg0: Self.api__ComptimeBool) \
-                 -> Self.api__ComptimeBool"
+                "func roundHost(_ value: Self.ComptimeBool) \
+                 -> Self.ComptimeBool"
             ),
             "{}",
             emitted.host_swift
         );
         assert!(
             emitted.host_swift.contains(
-                "func api__roundNewtype(_ arg0: KioNewtype_api__ComptimeStr<Self>) \
-                 -> KioNewtype_api__ComptimeStr<Self>"
+                "func roundNewtype(_ value: Pkg::Package<Root>.Api.ComptimeStr) \
+                 -> Pkg::Package<Root>.Api.ComptimeStr"
             ),
             "{}",
             emitted.host_swift
+        );
+        assert!(
+            emitted
+                .shapes_swift
+                .contains("    public struct ComptimeStr: __KioNominalValue")
         );
         assert_no_public_any(&emitted);
     }
@@ -3937,7 +4991,7 @@ v(2) {{ nonbreaking {{ remove {{
             emitted.shapes_swift
         );
         assert!(
-            emitted.pkg_swift.contains("public final class Foo<"),
+            emitted.pkg_swift.contains("public final class Package<"),
             "{}",
             emitted.pkg_swift
         );
@@ -3950,15 +5004,7 @@ v(2) {{ nonbreaking {{ remove {{
     #[test]
     fn public_newtypes_use_exact_declaration_owned_carriers() {
         let emitted = lower_package(&opaque_newtype_package(), "Pkg").expect("emit Swift");
-        let carrier = |leaf: &str| {
-            format!(
-                "KioNewtype_api__{}",
-                crate::backends::public_names::encode_host_identity(leaf)
-            )
-        };
-        let opaque_a = carrier("Opaque_a");
-        let opaque_b = carrier("Opaque_b");
-        assert_ne!(opaque_a, opaque_b);
+        let carrier = swift_type_stem;
 
         for leaf in [
             "Hidden_type",
@@ -3982,7 +5028,7 @@ v(2) {{ nonbreaking {{ remove {{
             assert!(
                 emitted
                     .shapes_swift
-                    .contains(&format!("public struct {}", carrier(leaf))),
+                    .contains(&format!("public struct {}:", carrier(leaf))),
                 "missing exact carrier for {leaf}:\\n{}",
                 emitted.shapes_swift
             );
@@ -3995,20 +5041,24 @@ v(2) {{ nonbreaking {{ remove {{
             emitted.shapes_swift
         );
         assert!(
-            emitted.shapes_swift.contains(&format!(
-                "public typealias {}<H: PkgHost, T0> = KioApply1<KioNewtypeMk_api__Generic<H>, T0>",
-                carrier("Generic")
-            )),
+            emitted
+                .shapes_swift
+                .contains("public typealias Generic<T0> = Pkg::KioApply1<GenericConstructor, T0>"),
             "{}",
             emitted.shapes_swift
         );
         assert!(
-            emitted
+            emitted.ffi_swift.contains(
+                "guard Swift::ObjectIdentifier(F.self) == Swift::ObjectIdentifier((Pkg::Package<F.__KioRowHost_api__Generic>.Api.GenericConstructor).self)"
+            ),
+            "generic initializer must verify the exact constructor before storing a payload"
+        );
+        assert!(
+            emitted.host_swift.contains(
+                "_ value: Pkg::Package<Root>.Api.OpaqueA) -> Pkg::Package<Root>.Api.OpaqueA"
+            ) && emitted
                 .host_swift
-                .contains(&format!("_ arg0: {opaque_a}<Self>) -> {opaque_a}<Self>"))
-                && emitted
-                    .host_swift
-                    .contains("_ arg0: KioApply1<KioNewtypeMk_api__Generic<Self>, KioType_"),
+                .contains("_ value: Pkg::Package<Root>.Api.Generic<A>"),
             "{}",
             emitted.host_swift
         );
@@ -4018,6 +5068,8 @@ v(2) {{ nonbreaking {{ remove {{
             "{}",
             emitted.shapes_swift
         );
+        assert!(!emitted.shapes_swift.contains("public struct KioNewtype_"));
+        assert!(!emitted.shapes_swift.contains("public enum KioNewtypeMk_"));
         assert_no_public_any(&emitted);
     }
 
@@ -4026,25 +5078,25 @@ v(2) {{ nonbreaking {{ remove {{
         let emitted = lower_package(&opaque_newtype_package(), "Pkg").expect("emit Swift");
 
         assert!(
-            emitted.pkg_swift.contains("as: __KioExistential.self)")
-                && emitted.pkg_swift.contains(".construct { __kioSelected0 in")
+            emitted.ffi_swift.contains("as: __KioExistential.self)")
+                && emitted.ffi_swift.contains(".construct { __kioSelected0 in")
                 && emitted
-                    .pkg_swift
+                    .ffi_swift
                     .contains("__kioAdvance(__kioContinuation, __kioPacket.witnesses[0])")
                 && emitted
-                    .pkg_swift
+                    .ffi_swift
                     .contains(".invoke(__kioContinuation, __kioPacket.payload)"),
             "{}",
-            emitted.pkg_swift
+            emitted.ffi_swift
         );
         assert_eq!(
             emitted
-                .pkg_swift
+                .ffi_swift
                 .matches("precondition(__kioPacket.witnesses.count == 1)")
                 .count(),
             2,
             "each existential projector opens its one retained hidden witness:\n{}",
-            emitted.pkg_swift
+            emitted.ffi_swift
         );
         assert_no_public_any(&emitted);
     }
@@ -4052,7 +5104,7 @@ v(2) {{ nonbreaking {{ remove {{
     #[test]
     fn parameterized_host_types_use_exact_generic_carriers_and_constructor_markers() {
         let package = single_api_package(
-            "mod api; host type Box[A]; host fn round[A](value: Box[A]) -> Box[A];",
+            "mod api; host type Box[A]; host fn round[A](value: Box[A]) -> Box[A]; pub fn keep[A](value: Box[A]) -> Box[A] { value }",
         );
         let emitted = lower_package(&package, "Pkg").expect("emit Swift");
 
@@ -4060,10 +5112,11 @@ v(2) {{ nonbreaking {{ remove {{
             !emitted.host_swift.contains("associatedtype api__Box")
                 && emitted
                     .shapes_swift
-                    .contains("public typealias KioHostTypeMk_api__Box = KioNative<KioHostTypeIdentity_api__Box>")
+                    .contains("extension PkgTypeConstructors.Api {\n    public enum BoxConstructor {")
                 && emitted
-                    .shapes_swift
-                    .contains("public typealias KioHostType_api__Box<T0> = KioApply1<KioHostTypeMk_api__Box, T0>")
+                    .ffi_swift
+                    .contains("public typealias Box<T0> = Pkg::KioApply1<Pkg::KioNative<Pkg::PkgTypeConstructors.Api.BoxConstructor>, T0>")
+                && !emitted.shapes_swift.contains("public typealias KioHostType_api__Box<")
                 && emitted
                     .runtime_swift
                     .contains("public struct KioApply1<F, T>"),
@@ -4074,13 +5127,19 @@ v(2) {{ nonbreaking {{ remove {{
         assert!(
             emitted
                 .host_swift
-                .contains("_ arg0: KioApply1<KioHostTypeMk_api__Box, KioType_")
+                .contains("_ value: Pkg::Package<Root>.Api.Box<A>")
                 && emitted
                     .host_swift
-                    .contains("-> KioApply1<KioHostTypeMk_api__Box, KioType_"),
+                    .contains("-> Pkg::Package<Root>.Api.Box<A>"),
             "{}",
             emitted.host_swift
         );
+        assert!(
+            emitted
+                .pkg_swift
+                .contains("_ value: Pkg::Package<H>.Api.Box<A>")
+        );
+        assert!(emitted.pkg_swift.contains("-> Pkg::Package<H>.Api.Box<A>"));
         assert_no_public_any(&emitted);
     }
 
@@ -4094,12 +5153,12 @@ v(2) {{ nonbreaking {{ remove {{
             assert!(
                 emitted
                     .shapes_swift
-                    .contains(&format!("public enum KioNewtypeMk_api__{name}<H: PkgHost>"))
+                    .contains(&format!("public enum {name}Constructor {{}}"))
             );
             assert!(
                 emitted
                     .shapes_swift
-                    .contains(&format!("public typealias KioNewtype_api__{name}<H: PkgHost, T0, T1> = KioApply1<KioApply1<KioNewtypeMk_api__{name}<H>, T0>, T1>"))
+                    .contains(&format!("public typealias {name}<T0, T1> = Pkg::KioApply1<Pkg::KioApply1<{name}Constructor, T0>, T1>"))
             );
         }
         assert!(!emitted.pkg_swift.contains("KioNewtypeApplication_"));
@@ -4143,21 +5202,27 @@ v(2) {{ nonbreaking {{ remove {{
             emitted.shapes_swift
         );
         assert!(
-            emitted.host_swift.contains("_ arg0: KioForall_")
-                && emitted.host_swift.contains("-> KioForall_"),
+            emitted
+                .host_swift
+                .contains("_ poly: Pkg::Package<Root>.Api.ApplyPoly")
+                && emitted
+                    .host_swift
+                    .contains("-> Pkg::Package<Root>.Api.ProduceResult"),
             "{}",
             emitted.host_swift
         );
         assert!(
             emitted
                 .ffi_swift
-                .contains("public typealias Env_api__apply_arg0Implementation = KioForall_")
+                .contains("public typealias ApplyPolyImplementation = Pkg::KioForall_")
                 && emitted
                     .ffi_swift
-                    .contains("public typealias Env_api__produce_retImplementation = KioForall_"),
+                    .contains("public typealias ProduceResultImplementation = Pkg::KioForall_"),
             "{}",
             emitted.ffi_swift
         );
+        assert!(!emitted.ffi_swift.contains("Env_api__apply_arg0"));
+        assert!(!emitted.ffi_swift.contains("Env_api__produce_ret"));
         assert_no_public_any(&emitted);
     }
 
@@ -4169,18 +5234,9 @@ v(2) {{ nonbreaking {{ remove {{
         let emitted = lower_package(&package, "Pkg").expect("emit structural callable aliases");
         let ffi = &emitted.ffi_swift;
         for alias in [
-            "Env_api__exchange_arg0_arm0",
-            "Env_api__exchange_arg0_arm1",
-            "Env_api__exchange_arg1_field0",
-            "Env_api__exchange_arg1_field1",
-            "Env_api__exchange_arg2_typearg0",
-            "Env_api__exchange_arg3_cbarg0_arm1",
-            "Env_api__exchange_arg3_cbret_arm1",
-            "Env_api__exchange_ret_typearg0",
-            "Env_api__nested_arg0_field0_field0",
-            "Env_api__nested_arg0_field1",
-            "Env_api__grouped_arg0_cbarg0_field0",
-            "Env_api__grouped_arg0_cbarg0_field1",
+            "ExchangeChoice",
+            "ExchangeProduct",
+            "GroupedCallbackArgument",
         ] {
             assert!(
                 ffi.contains(&format!("public typealias {alias}")),
@@ -4188,23 +5244,27 @@ v(2) {{ nonbreaking {{ remove {{
             );
         }
         for alias in [
-            "Env_api__exchange_arg0_arm1",
-            "Env_api__exchange_arg1_field1",
-            "Env_api__exchange_arg2_typearg0",
-            "Env_api__exchange_arg3_cbarg0_arm1",
-            "Env_api__exchange_arg3_cbret_arm1",
-            "Env_api__exchange_ret_typearg0",
+            "ExchangeChoiceRight",
+            "ExchangeProductRight",
+            "ExchangeWrappedTypeArgument1",
+            "ExchangeCallbackArgumentRight",
+            "ExchangeCallbackResultRight",
+            "ExchangeResultTypeArgument1",
+            "NestedValueLeftLeft",
+            "NestedValueRight",
+            "GroupedCallbackArgumentRight",
         ] {
             let carrier = ffi
                 .lines()
-                .find(|line| line.starts_with(&format!("public typealias {alias}<")))
-                .unwrap();
+                .find(|line| {
+                    line.contains(&format!("public typealias {alias}"))
+                        && !line.contains("Implementation")
+                })
+                .unwrap_or_else(|| panic!("{alias}: {ffi}"));
             let implementation = ffi
                 .lines()
-                .find(|line| {
-                    line.starts_with(&format!("public typealias {alias}Implementation = "))
-                })
-                .unwrap();
+                .find(|line| line.contains(&format!("public typealias {alias}Implementation = ")))
+                .unwrap_or_else(|| panic!("{alias}: {ffi}"));
             let name = implementation
                 .split(" = ")
                 .nth(1)
@@ -4213,20 +5273,45 @@ v(2) {{ nonbreaking {{ remove {{
                 .unwrap();
             assert!(carrier.contains(&format!(" = {name}<")), "{carrier}");
         }
-        let field = ffi
+        let product = ffi
             .lines()
-            .find(|line| line.starts_with("public typealias Env_api__exchange_arg1_field0<"))
+            .find(|line| {
+                line.trim_start()
+                    .starts_with("public typealias ExchangeProduct<")
+            })
             .unwrap();
         assert!(
-            field.contains("<KioType_0, KioType_1> = (KioType_0) -> KioType_1"),
-            "{field}"
+            product.contains("ExchangeProduct<T0, T1>") && product.contains("(T0) -> T1"),
+            "{product}"
+        );
+        assert!(!ffi.contains("public typealias Opaque"), "{ffi}");
+        assert!(!ffi.contains("public typealias Env_"), "{ffi}");
+        assert_no_public_any(&emitted);
+    }
+
+    #[test]
+    fn explicit_sum_name_wins_over_contextual_result_alias() {
+        let emitted = lower_package(
+            &single_api_package("mod api; host type Number role(i32); pub type Choice = Number | .; host fn load() -> Choice; pub fn read() -> Choice { load() }"),
+            "Pkg",
+        ).expect("emit source-named Swift sum");
+        assert!(
+            emitted
+                .ffi_swift
+                .contains("public typealias Choice = Pkg::Sum<")
+        );
+        assert!(!emitted.ffi_swift.contains("public typealias LoadResult"));
+        assert!(!emitted.ffi_swift.contains("public typealias ReadResult"));
+        assert!(
+            emitted
+                .host_swift
+                .contains("func load() -> Pkg::Package<Root>.Api.Choice")
         );
         assert!(
-            !ffi.lines()
-                .any(|line| line.contains("Env_api__opaque_") && line.contains("Implementation")),
-            "{ffi}"
+            emitted
+                .pkg_swift
+                .contains("func read() -> Pkg::Package<H>.Api.Choice")
         );
-        assert_no_public_any(&emitted);
     }
 
     #[test]
@@ -4241,20 +5326,25 @@ v(2) {{ nonbreaking {{ remove {{
         );
         let emitted = lower_package_with_signature(&package, "Pkg", Some(&sig))
             .expect("emit retained aliases");
+        assert!(
+            emitted.host_swift.contains("func oldField0<H>("),
+            "{}",
+            emitted.host_swift
+        );
         let ffi = &emitted.ffi_swift;
         assert!(
-            ffi.contains("public typealias Env_api__oldField0_arg0_arm0<H: PkgHost, KioType_0>"),
+            ffi.contains("public typealias OldField0ValueLeft<C0>"),
             "{ffi}"
         );
         assert!(
-            ffi.contains("public typealias Env_api__oldField0_arg0_arm0Implementation = "),
+            ffi.contains("public typealias OldField0ValueLeftImplementation = "),
             "{ffi}"
         );
         let lines = ffi.lines().collect::<Vec<_>>();
         for (index, line) in lines
             .iter()
             .enumerate()
-            .filter(|(_, line)| line.starts_with("public typealias Env_api__oldField0_arg0_arm"))
+            .filter(|(_, line)| line.contains("public typealias OldField0ValueLeft"))
         {
             assert!(
                 index > 0 && lines[index - 1].contains("@available(*, deprecated"),
@@ -4266,21 +5356,65 @@ v(2) {{ nonbreaking {{ remove {{
     }
 
     #[test]
+    fn retained_generic_callback_alias_uses_frozen_explicit_argument() {
+        let package = single_api_package(
+            "mod api; pub type Old_value = [U] U -> U; pub fn unit() -> . { () }",
+        );
+        let signature = r#"sig pkg v(3);
+v(1) {
+  nonbreaking { add { mod api {
+    pub type Old_value = .;
+    pub type Archived_identity[P] = [T] (P & T) -> T;
+    host fn old(callback: Archived_identity[Old_value]) -> Archived_identity[Old_value];
+  } } }
+}
+v(2) {
+  breaking { modify { mod api { pub type Old_value = [U] U -> U; } } };
+  nonbreaking { remove { api.old; api.Archived_identity; } }
+}
+"#;
+        let file = crate::pass::parser::parse_signature_file(signature, None)
+            .expect("parse the sealed callback history");
+        let sig = (
+            2,
+            crate::sig::replay(&file).expect("replay callback history"),
+        );
+        let emitted = lower_package_with_signature(&package, "Pkg", Some(&sig))
+            .expect("emit frozen callback aliases");
+        let signature = "func old(_ callback: Pkg::Package<Root>.Api.ArchivedIdentity<Pkg::KioUnit>) -> Pkg::Package<Root>.Api.ArchivedIdentity<Pkg::KioUnit>";
+        assert!(
+            emitted.host_swift.contains(signature),
+            "{}",
+            emitted.host_swift
+        );
+        assert!(emitted.ffi_swift.contains("public typealias OldValue = "));
+        assert!(
+            emitted
+                .ffi_swift
+                .contains("public typealias ArchivedIdentity<KioType_0> = ")
+        );
+        assert!(
+            !emitted
+                .host_swift
+                .contains("ArchivedIdentity<Pkg::Package<Root>.Api.OldValue>")
+        );
+    }
+
+    #[test]
     fn callable_alias_paths_do_not_render_higher_kinded_containers_as_values() {
         let package = single_api_package(
             "mod api; host type Box[A]; host type Pair[A][B]; pub type { Holder[*F][A]: . { mk; get; }; }; host fn higher[*F](bound: Holder[F][ [A] A -> A], nominal: Holder[Box][ [B] B -> B], partial: Holder[Pair[[C] C -> C]][ .]) -> .;",
         );
         let emitted = lower_package(&package, "Pkg").expect("emit higher-kinded alias paths");
         let ffi = &emitted.ffi_swift;
-        for suffix in ["arg0_typearg1", "arg1_typearg1", "arg2_typearg0_typearg0"] {
+        for context in [
+            "HigherBoundTypeArgument2",
+            "HigherNominalTypeArgument2",
+            "HigherPartialTypeArgument1TypeArgument1",
+        ] {
             assert!(
-                ffi.contains(&format!("public typealias Env_api__higher_{suffix}<")),
-                "{ffi}"
-            );
-            assert!(
-                ffi.contains(&format!(
-                    "public typealias Env_api__higher_{suffix}Implementation = "
-                )),
+                ffi.contains(&format!("public typealias {context} = "))
+                    && ffi.contains(&format!("public typealias {context}Implementation = ")),
                 "{ffi}"
             );
         }
@@ -4308,11 +5442,9 @@ v(2) {{ nonbreaking {{ remove {{
                 emitted
                     .ffi_swift
                     .lines()
-                    .filter(
-                        |line| line.starts_with("public typealias Env_api__many_arg0_arm")
-                            && line.contains(" = KioForall_")
-                            && !line.contains("Implementation")
-                    )
+                    .filter(|line| line.contains("public typealias ManyValue")
+                        && line.contains(" = Pkg::KioForall_")
+                        && !line.contains("Implementation"))
                     .count(),
                 width,
             );
@@ -4336,12 +5468,7 @@ v(2) {{ nonbreaking {{ remove {{
         )
         .expect("emit extended Swift");
 
-        for needle in [
-            "api__round",
-            "KioHostType_api__Box",
-            "KioHostTypeMk_api__Box",
-            "KioApply1",
-        ] {
+        for needle in ["api__round", ".Api.Box", "BoxConstructor", "KioApply1"] {
             let relevant = |source: &str| {
                 source
                     .lines()
@@ -4382,46 +5509,57 @@ v(2) {{ nonbreaking {{ remove {{
         );
 
         let emitted = lower_package(&package, "Pkg").expect("emit Swift");
-        assert!(
+        assert_eq!(
             emitted
                 .host_swift
-                .contains("associatedtype left__Shared: ExpressibleByIntegerLiteral"),
+                .matches("associatedtype Shared\n")
+                .count(),
+            2,
             "{}",
             emitted.host_swift,
         );
         assert!(
             emitted
                 .host_swift
-                .contains("associatedtype right__Shared: ExpressibleByIntegerLiteral"),
-            "{}",
-            emitted.host_swift,
+                .contains("LeftProvider.Shared: Swift::ExpressibleByIntegerLiteral")
         );
         assert!(
-            emitted.pkg_swift.contains("(1 as H.left__Shared)"),
+            emitted
+                .host_swift
+                .contains("RightProvider.Shared: Swift::ExpressibleByIntegerLiteral")
+        );
+        assert!(
+            emitted.pkg_swift.contains("(1 as H.LeftProvider.Shared)"),
             "{}",
             emitted.pkg_swift,
         );
         assert!(
-            emitted.pkg_swift.contains("(2 as H.right__Shared)"),
+            emitted.pkg_swift.contains("(2 as H.RightProvider.Shared)"),
             "{}",
             emitted.pkg_swift,
         );
         assert!(!emitted.pkg_swift.contains("(1 as Int32)"));
         assert!(!emitted.pkg_swift.contains("(2 as Int64)"));
 
-        let left = "KioNewtype_left__Token<Self>";
-        let right = "KioNewtype_right__Token<Self>";
+        let left = "Pkg::Package<Root>.Left.Token";
+        let right = "Pkg::Package<Root>.Right.Token";
         assert_ne!(left, right);
         assert!(
             emitted
                 .host_swift
-                .contains(&format!("_ arg0: {left}) -> {left}"))
+                .contains(&format!("_ value: {left}) -> {left}"))
         );
         assert!(
             emitted
                 .host_swift
-                .contains(&format!("_ arg0: {right}) -> {right}"))
+                .contains(&format!("_ value: {right}) -> {right}"))
         );
+        assert!(emitted.shapes_swift.contains(
+            "extension Package.Left {\n    // Exact opaque carrier for Kio newtype `left.Token`.\n    public struct Token:"
+        ));
+        assert!(emitted.shapes_swift.contains(
+            "extension Package.Right {\n    // Exact opaque carrier for Kio newtype `right.Token`.\n    public struct Token:"
+        ));
         assert_no_public_any(&emitted);
     }
 

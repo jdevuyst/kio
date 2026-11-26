@@ -1,0 +1,7 @@
+mod a;
+
+import a/b { type Pair }
+
+pub type { Marker[A]: A }
+
+pub fn echo(value: Pair) -> Pair { value }

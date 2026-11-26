@@ -24,14 +24,13 @@
 //!
 //! ## Skin
 //!
-//! The **skin** is the host's typed contract — the `Host h m` value record,
-//! the closed product / sum families and flat patterns the FFI surfaces, the
-//! exported surface. The prepared facade plans its topology,
-//! [`super::skin::HaskellShapes`] renders its types, and [`super::native`]
-//! renders body-to-boundary conversions. Every emitted function is
-//! **monad-polymorphic** (`Monad m => …`); the host record is a value
-//! record of `m`-returning functions (not a typeclass); the exported
-//! surface is `Monad m => …`.
+//! The prepared facade describes the public operations, and
+//! [`super::skin::HaskellShapes`] renders their native types. Package
+//! creation captures the context in a private record of host functions.
+//! The public entry modules expose wrappers which accept the package handle.
+
+mod public_types;
+pub(super) mod rows;
 
 use std::collections::BTreeMap;
 
@@ -67,25 +66,33 @@ impl std::fmt::Display for EmitError {
     }
 }
 
-/// Emitted Haskell package — one self-contained facade module.
+/// Emitted Haskell package, including its public and private modules.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HaskellPackage {
-    /// `<Ns>.hs` — the package's invocable surface: the `<Handle>Host h m`
-    /// record, the structural family API, the `<Handle> h m` handle, the
-    /// `create<Handle>` factory, and every module fn / export as a
-    /// monad-polymorphic top-level function.
-    pub pkg_hs: String,
+    /// Owner-scoped host type modules, keyed by their dotted module names.
+    pub owner_type_modules: Vec<(String, String)>,
+    /// Owner-scoped host capability classes.
+    pub owner_host_modules: Vec<(String, String)>,
+    /// Private core module used by owner-scoped facades.
+    pub core_module: (String, String),
+    /// Root facade for the owner-class host contract.
+    pub root_module: String,
+    /// Public functions grouped by source module.
+    pub public_modules: Vec<(String, String)>,
+    /// Hidden support and nominal declaration modules.
+    pub internal_modules: Vec<(String, String)>,
+    /// Public nominal member modules.
+    pub member_modules: Vec<(String, String)>,
+    /// Public package-interface and private instance bridge modules.
+    pub interface_modules: Vec<(String, String)>,
+    /// Cabal manifest filename and contents.
+    pub cabal_manifest: (String, String),
 }
 
-/// The branded facade names for one emitted package, all derived from the
-/// effective namespace: the `module` clause (`ns`), the package handle
-/// (`<Handle>`, the namespace's final segment PascalCased into a GHC
-/// module segment), the `<Handle>Host` contract, the `create<Handle>`
-/// factory, and the namespace-derived private runtime declarations. One
-/// derivation root means a consumer can reconstruct the whole public surface
-/// from the artifact's `module` clause alone.
+/// Namespace-derived Haskell names and the allocated module paths.
 pub(crate) struct HaskellNames {
     pub ns: String,
+    module_paths: Option<super::path_plan::ModulePlan>,
     pub handle: String,
     pub host_ty: String,
     pub host_types_ty: String,
@@ -99,14 +106,11 @@ pub(crate) struct HaskellNames {
 
 impl HaskellNames {
     pub(crate) fn derive(ns: &str) -> HaskellNames {
-        // The handle is the namespace's final segment (already an
-        // upper-initial GHC module segment); a dotted `Com.Acme.Greeter`
-        // brands as `Greeter`.
-        let handle = ns.rsplit('.').next().unwrap_or(ns).to_owned();
+        let stem = ns.rsplit('.').next().unwrap_or(ns);
         let structural_names = StructuralNames::new(ns);
-        let host_ty = format!("{handle}Host");
-        let host_types_ty = format!("{handle}HostTypes");
-        let factory = format!("create{handle}");
+        let host_ty = format!("{stem}Host");
+        let host_types_ty = format!("{stem}HostTypes");
+        let factory = format!("create{stem}");
         let product_family = structural_names.product_family().to_owned();
         let sum_family = structural_names.sum_family().to_owned();
         let runtime_names = super::naming::RuntimeNames::new(ns);
@@ -121,8 +125,40 @@ impl HaskellNames {
             runtime_names,
             standard_names,
             ns: ns.to_owned(),
-            handle,
+            module_paths: None,
+            handle: super::naming::PACKAGE_HANDLE.to_owned(),
         }
+    }
+
+    fn module_path(&self, role: &str, exact: &str, preferred: String) -> String {
+        self.module_paths
+            .as_ref()
+            .and_then(|paths| paths.lookup(&super::path_plan::identity(role, exact)))
+            .map_or(preferred, str::to_owned)
+    }
+
+    fn view_module(&self, site: &super::facade::HaskellFacadeSite, preferred: String) -> String {
+        self.module_paths.as_ref().map_or(preferred, |paths| {
+            paths
+                .module(&super::path_plan::view_identity(site.id()))
+                .to_owned()
+        })
+    }
+
+    fn fixed_module(&self, role: &str, suffix: &str) -> String {
+        self.module_path(role, "", format!("{}.{suffix}", self.ns))
+    }
+
+    fn owner_module(&self, role: &str, package: &str, owner: &str) -> String {
+        let suffix = super::layout::owner_suffix(package, owner).join(".");
+        let preferred = match role {
+            "export" => format!("{}.{suffix}", self.ns),
+            "host" => format!("{}.Host.{suffix}", self.ns),
+            "host-types" => format!("{}.Host.Types.{suffix}", self.ns),
+            "nominal" => format!("{}.Internal.Nominal.{suffix}", self.ns),
+            _ => unreachable!("unknown Haskell owner module role"),
+        };
+        self.module_path(role, owner, preferred)
     }
 }
 
@@ -139,13 +175,22 @@ pub fn lower_package_with_signature(
     ns: &str,
     sig: Option<&(u32, crate::sig::ReplayedInterface)>,
 ) -> Result<HaskellPackage, EmitError> {
+    lower_package_with_history(package, ns, sig, &Default::default())
+}
+
+/// Lower using compact, validated history for Haskell module files and record selectors. Callers without such history use the current snapshot.
+pub(crate) fn lower_package_with_history(
+    package: &Package<Routed>,
+    ns: &str,
+    sig: Option<&(u32, crate::sig::ReplayedInterface)>,
+    history: &super::HaskellPublicHistory,
+) -> Result<HaskellPackage, EmitError> {
     package.package_file().ok_or_else(|| {
         EmitError::unsupported(
             "Haskell emitter requires a package file (`<pkg>.pkg.kio`); a package without one has no package boundary to expose",
         )
     })?;
 
-    let names = HaskellNames::derive(ns);
     let prepared =
         PreparedBoundaryCallableSites::collect(package, sig.map(|(_, replayed)| replayed))
             .unwrap_or_else(|error| {
@@ -155,14 +200,927 @@ pub fn lower_package_with_signature(
                      {error}"
                 )
             });
-    let shapes = super::skin::HaskellShapes::new_with_prepared(package, &names, &prepared);
-    let facade = HaskellFacadeCatalog::new(&prepared, &shapes);
+    let owner_names = HaskellNames::derive(ns);
+    let mut owner_shapes =
+        super::skin::HaskellShapes::new_with_prepared(package, &owner_names, &prepared);
+    let mut owner_facade = HaskellFacadeCatalog::new(&prepared, &owner_shapes);
+    #[cfg(debug_assertions)]
+    for site in prepared.sites() {
+        let semantic = super::facade::plan_has_view_patterns(
+            site.plan(),
+            site.presentation().head_stages(),
+            site.nominals(),
+            &Default::default(),
+            |name| {
+                !owner_shapes.newtype_has_nominal_boundary_carrier(
+                    &name.module_segments().join("/"),
+                    name.name(),
+                )
+            },
+        );
+        debug_assert_eq!(semantic, owner_facade.has_view_patterns(site.site()));
+    }
+    let mut row_aliases = prepared
+        .public_aliases(package, None)
+        .map_err(|e| EmitError::unsupported(e.to_string()))?;
+    row_aliases
+        .retain(|_, alias| alias.row_fields(&prepared).is_some() || rows::is_sum(&alias.plan));
+    let row_names =
+        super::row_names::RowNames::new(&row_aliases, &prepared, &history.owner_items, |name| {
+            owner_shapes.newtype_has_nominal_boundary_carrier(
+                &name.module_segments().join("/"),
+                name.name(),
+            )
+        })
+        .map_err(EmitError::unsupported)?;
+    owner_facade.realize_rows(&row_aliases, &owner_shapes);
+    owner_facade.select_named_rows(package, &prepared, &row_aliases);
+    let mut view_sites = Vec::new();
+    for site in owner_facade.sites() {
+        let ffi = render_ffi_site_views(site, &owner_facade, &owner_shapes)?;
+        if ffi.has_pattern_synonyms {
+            view_sites.push((site, ffi));
+        }
+    }
+    let package_name = &package
+        .package_file()
+        .expect("the package boundary was checked above")
+        .package_name;
+    let mut host_owners = prepared
+        .host_bindings()
+        .map(|binding| binding.name().module_segments().join("/"))
+        .collect::<std::collections::BTreeSet<_>>();
+    host_owners.extend(
+        owner_facade
+            .sites()
+            .filter(|&site| {
+                matches!(
+                    site.id().owner(),
+                    BoundaryFacadeSiteOwner::HostFunction { .. }
+                )
+            })
+            .map(|site| site.id().module_segments().join("/")),
+    );
+    let mut native = super::native::PreparedNative::collect(package, &owner_names, &prepared)?;
+    let nominal_owners = native.nominal_owners();
+    let public_nominal_owners = native.public_nominal_owners();
+    let exposed_nominal_owners = native.exposed_nominal_owners();
+    let mut public_owners = public_nominal_owners.clone();
+    public_owners.extend(
+        row_aliases
+            .keys()
+            .map(|key| key.module_segments().join("/")),
+    );
+    let mut member_owners = std::collections::BTreeSet::new();
+    for site in owner_facade.sites().filter(|site| site.entry().is_live()) {
+        let owner = site.id().module_segments().join("/");
+        match site.id().owner() {
+            BoundaryFacadeSiteOwner::ExportedFunction { .. } => {
+                public_owners.insert(owner);
+            }
+            BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, .. }
+            | BoundaryFacadeSiteOwner::NewtypeProjector { newtype, .. } => {
+                member_owners.insert((owner, newtype.clone()));
+            }
+            BoundaryFacadeSiteOwner::HostFunction { .. } => {}
+        }
+    }
+    // Gather actual files before rendering references. Public identities are
+    // allocated with their history before private file names are selected.
+    use super::path_plan::{ModuleClaim, ModulePlan, identity as module_identity};
+    let mut module_claims = Vec::new();
+    let mut add_claim =
+        |role: &str, exact: &str, preferred: String, source_module: bool, public_identity: bool| {
+            module_claims.push(ModuleClaim {
+                id: module_identity(role, exact),
+                preferred,
+                source_module,
+                public_identity,
+            });
+        };
+    add_claim("root", "", owner_names.ns.clone(), false, true);
+    for (role, suffix) in [
+        ("core", "Internal.Core"),
+        ("internal-types", "Internal.Types"),
+        ("instances", "Internal.Instances"),
+        ("interface", "Interface"),
+    ] {
+        add_claim(
+            role,
+            "",
+            format!("{}.{suffix}", owner_names.ns),
+            false,
+            role == "interface",
+        );
+    }
+    for owner in &public_owners {
+        let suffix = super::layout::owner_suffix(package_name, owner).join(".");
+        add_claim(
+            "export",
+            owner,
+            format!("{}.{suffix}", owner_names.ns),
+            true,
+            true,
+        );
+    }
+    for (owner, nominal) in &member_owners {
+        let suffix = super::layout::owner_suffix(package_name, owner).join(".");
+        let leaf = super::layout::type_module_segment(nominal);
+        add_claim(
+            "member",
+            &format!("{owner}/{nominal}"),
+            format!("{}.Types.{suffix}.{leaf}", owner_names.ns),
+            false,
+            true,
+        );
+    }
+    for owner in &host_owners {
+        let suffix = super::layout::owner_suffix(package_name, owner).join(".");
+        add_claim(
+            "host",
+            owner,
+            format!("{}.Host.{suffix}", owner_names.ns),
+            false,
+            true,
+        );
+        add_claim(
+            "host-types",
+            owner,
+            format!("{}.Host.Types.{suffix}", owner_names.ns),
+            false,
+            true,
+        );
+    }
+    for owner in &nominal_owners {
+        let suffix = super::layout::owner_suffix(package_name, owner).join(".");
+        add_claim(
+            "nominal",
+            owner,
+            format!("{}.Internal.Nominal.{suffix}", owner_names.ns),
+            false,
+            exposed_nominal_owners.contains(owner),
+        );
+    }
+    let view_role_root = format!("{}.Interface.Views", owner_names.ns);
+    for (site, _) in &view_sites {
+        module_claims.push(ModuleClaim {
+            id: super::path_plan::view_identity(site.id()),
+            preferred: view_module_name(&view_role_root, package_name, site.id()),
+            source_module: false,
+            public_identity: true,
+        });
+    }
+    let module_plan =
+        ModulePlan::new(module_claims, &history.modules).map_err(EmitError::unsupported)?;
+    debug_assert_eq!(
+        module_plan.module(&module_identity("root", "")),
+        owner_names.ns
+    );
+    native.apply_module_paths(&module_plan, &row_names);
+    owner_shapes.apply_module_paths(&module_plan, &row_names);
+    let mut owner_types = owner_shapes.host_types().declarations_by_owner();
+    let owner_types = host_owners
+        .iter()
+        .map(|owner| {
+            (
+                owner.clone(),
+                owner_types.remove(owner.as_str()).unwrap_or_default(),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    let core_name = module_plan.module(&module_identity("core", "")).to_owned();
+    let mut planned_names = HaskellNames::derive(ns);
+    planned_names.module_paths = Some(module_plan);
+    let names = &planned_names;
+    let row_types = row_aliases
+        .iter()
+        .map(|(key, alias)| {
+            let ty = rows::prepare(
+                key,
+                alias,
+                &row_names,
+                &prepared,
+                &owner_facade,
+                &owner_shapes,
+            )?;
+            Ok((key.clone(), ty))
+        })
+        .collect::<Result<BTreeMap<_, _>, EmitError>>()?;
+    let named_uses = rows::applications(
+        package,
+        package_name,
+        names,
+        &owner_facade,
+        &owner_shapes,
+        &row_types,
+        &prepared,
+    )?;
+    native.set_row_names(named_uses);
 
-    let pkg_hs = render_pkg_hs(package, &shapes, &facade, &names, &prepared)?;
+    let (core_hs, emitted_native) = render_core(
+        package,
+        &owner_shapes,
+        &owner_facade,
+        names,
+        &native,
+        &core_name,
+    )?;
+    let public_types = public_types::PublicTypeNames::new(
+        names,
+        package_name,
+        &emitted_native.type_decls,
+        &public_owners,
+        &owner_types,
+        &row_types,
+    );
+    let mut owner_rows = BTreeMap::<String, rows::OwnerRows>::new();
+    for (key, row_type) in row_types {
+        let owner = key.module_segments().join("/");
+        let row = rows::render(
+            &key,
+            row_type,
+            &owner_facade,
+            &owner_shapes,
+            &names.owner_module("export", package_name, &owner),
+            native.row_names(),
+            &public_types,
+        )?;
+        let target = owner_rows.entry(owner).or_default();
+        target.imports.extend(row.imports);
+        target.exports.extend(row.exports);
+        target.body.push_str(&row.body);
+    }
+    let native = emitted_native;
+    debug_assert_eq!(
+        nominal_owners,
+        native
+            .type_decls
+            .iter()
+            .map(|declaration| declaration.owner.clone())
+            .collect(),
+        "pre-render nominal owners match emitted nominal modules"
+    );
+    debug_assert_eq!(
+        public_nominal_owners,
+        native
+            .type_decls
+            .iter()
+            .filter(|declaration| declaration.public)
+            .map(|declaration| declaration.owner.clone())
+            .collect(),
+        "pre-render public nominal owners match emitted owner modules"
+    );
+    let mut owner_methods: std::collections::BTreeMap<String, Vec<_>> =
+        std::collections::BTreeMap::new();
+    for method in &native.host_methods {
+        owner_methods
+            .entry(method.owner.clone())
+            .or_default()
+            .push(method);
+    }
+    let root_module = render_owner_root(names, package_name, &owner_types, &owner_methods);
+    let interface_modules = render_package_interfaces(names, package_name, &owner_types);
+    let mut public_functions: std::collections::BTreeMap<String, Vec<_>> =
+        std::collections::BTreeMap::new();
+    for function in &native.public_functions {
+        public_functions
+            .entry(function.owner.clone())
+            .or_default()
+            .push(function);
+    }
+    for nominal in &native.type_decls {
+        if nominal.public {
+            public_functions.entry(nominal.owner.clone()).or_default();
+        }
+    }
+    for owner in owner_rows.keys() {
+        public_functions.entry(owner.clone()).or_default();
+    }
+    debug_assert_eq!(public_owners, public_functions.keys().cloned().collect());
+    let public_scope = PublicModuleScope {
+        package_name,
+        names,
+        nominals: &native.type_decls,
+        types: &public_types,
+        rows: &owner_rows,
+    };
+    let mut public_modules: Vec<_> = public_functions
+        .into_iter()
+        .map(|(owner, functions)| {
+            let module = names.owner_module("export", package_name, &owner);
+            let body = render_public_functions_module(
+                &module,
+                &owner,
+                &public_scope,
+                &functions,
+                Some(&row_names),
+            );
+            (module, finalize_hs_file(body))
+        })
+        .collect();
+    // Each emitted view file uses its own allocated module path.
+    for (site, ffi) in view_sites {
+        let module = names.view_module(
+            site,
+            view_module_name(&view_role_root, package_name, site.id()),
+        );
+        public_modules.push((module.clone(), render_view_module(&module, names, ffi)));
+    }
+    let mut member_groups: std::collections::BTreeMap<(String, String), Vec<_>> =
+        std::collections::BTreeMap::new();
+    for member in &native.public_members {
+        member_groups
+            .entry((member.owner.clone(), member.nominal.clone()))
+            .or_default()
+            .push(member);
+    }
+    debug_assert_eq!(member_owners, member_groups.keys().cloned().collect());
+    let member_modules: Vec<_> = member_groups
+        .into_iter()
+        .map(|((owner, nominal), members)| {
+            let suffix = super::layout::owner_suffix(package_name, &owner).join(".");
+            let leaf = super::layout::type_module_segment(&nominal);
+            let module = names.module_path(
+                "member",
+                &format!("{owner}/{nominal}"),
+                format!("{}.Types.{suffix}.{leaf}", names.ns),
+            );
+            let functions: Vec<_> = members
+                .iter()
+                .map(|member| super::native::NativePublicFunction {
+                    owner: member.owner.clone(),
+                    name: member.member.clone(),
+                    core_name: member.core_name.clone(),
+                    ty: member.ty.clone(),
+                    doc: String::new(),
+                })
+                .collect();
+            let references: Vec<_> = functions.iter().collect();
+            let body =
+                render_public_functions_module(&module, &owner, &public_scope, &references, None);
+            (module, finalize_hs_file(body))
+        })
+        .collect();
+    let owner_host_modules: Vec<_> = owner_types
+        .iter()
+        .map(|(owner, declarations)| {
+            let module = names.owner_module("host", package_name, owner);
+            let types_module = names.owner_module("host-types", package_name, owner);
+            let has_live_types = declarations.iter().any(|declaration| {
+                matches!(
+                    declaration.origin,
+                    crate::backends::boundary_facade::BoundaryHostBindingOrigin::Live
+                )
+            });
+            let methods = owner_methods.get(owner).map_or(&[][..], Vec::as_slice);
+            let body = render_owner_host_module(
+                &module,
+                &types_module,
+                &public_scope,
+                has_live_types,
+                methods,
+            );
+            (module, finalize_hs_file(body))
+        })
+        .collect();
+    let mut internal_modules =
+        render_internal_nominal_modules(package, package_name, names, &native.type_decls);
+    internal_modules.push(render_internal_types_module(
+        package,
+        &prepared,
+        &owner_shapes,
+        names,
+    ));
+    let owner_type_modules: Vec<_> = owner_types
+        .into_iter()
+        .map(|(owner, declarations)| {
+            let module = names.owner_module("host-types", package_name, &owner);
+            let body = super::runtime::render_owner_types_module(
+                package,
+                &prepared,
+                &module,
+                &declarations,
+                &names.runtime_names,
+                &names.standard_names,
+            );
+            (module, finalize_hs_file(body))
+        })
+        .collect();
 
+    let cabal_name = super::layout::cabal_package_name(&names.ns);
+    let mut exposed = vec![names.ns.clone()];
+    exposed.extend(public_modules.iter().map(|(module, _)| module.clone()));
+    exposed.extend(member_modules.iter().map(|(module, _)| module.clone()));
+    exposed.push(names.fixed_module("interface", "Interface"));
+    exposed.extend(owner_host_modules.iter().map(|(module, _)| module.clone()));
+    exposed.extend(owner_type_modules.iter().map(|(module, _)| module.clone()));
+    exposed.sort();
+    let mut hidden = vec![core_name.clone()];
+    hidden.extend(internal_modules.iter().map(|(module, _)| module.clone()));
+    hidden.push(names.fixed_module("instances", "Internal.Instances"));
+    hidden.sort();
+    let cabal = format!(
+        "cabal-version: 2.4\nname: {cabal_name}\nversion: 0.0.0\nbuild-type: Simple\nlibrary\n  hs-source-dirs: .\n  exposed-modules: {}\n  other-modules: {}\n  build-depends: base, text\n  default-language: Haskell2010\n",
+        exposed.join(", "),
+        hidden.join(", ")
+    );
     Ok(HaskellPackage {
-        pkg_hs: finalize_hs_file(pkg_hs),
+        owner_type_modules,
+        owner_host_modules,
+        core_module: (core_name, finalize_hs_file(core_hs)),
+        root_module: finalize_hs_file(root_module),
+        public_modules,
+        internal_modules,
+        member_modules,
+        interface_modules,
+        cabal_manifest: (format!("{cabal_name}.cabal"), cabal),
     })
+}
+
+fn render_internal_types_module(
+    package: &Package<Routed>,
+    prepared: &PreparedBoundaryCallableSites,
+    shapes: &super::skin::HaskellShapes<'_>,
+    names: &HaskellNames,
+) -> (String, String) {
+    let module = names.fixed_module("internal-types", "Internal.Types");
+    let body = super::runtime_declarations(
+        package,
+        prepared,
+        &names.host_types_ty,
+        shapes.host_types(),
+        &names.runtime_names,
+        &names.standard_names,
+    );
+    let mut out = String::from("-- Generated by kio — do not edit by hand.\n");
+    for pragma in [
+        "BangPatterns",
+        "ConstraintKinds",
+        "DataKinds",
+        "ExplicitNamespaces",
+        "FlexibleContexts",
+        "FlexibleInstances",
+        "KindSignatures",
+        "PackageImports",
+        "PolyKinds",
+        "RankNTypes",
+        "TypeFamilies",
+        "TypeOperators",
+        "UndecidableInstances",
+        "UndecidableSuperClasses",
+    ] {
+        out.push_str(&format!("{{-# LANGUAGE {pragma} #-}}\n"));
+    }
+    out.push_str(&format!("module {module} where\n"));
+    for (package, imported, alias) in names.standard_names.imports() {
+        if references_standard(&body, alias) {
+            out.push_str(&format!(
+                "import qualified \"{package}\" {imported} as {alias}\n"
+            ));
+        }
+    }
+    out.push('\n');
+    out.push_str(&body);
+    (module, finalize_hs_file(out))
+}
+
+fn render_internal_nominal_modules(
+    package: &Package<Routed>,
+    package_name: &str,
+    names: &HaskellNames,
+    declarations: &[super::native::NativeNominal],
+) -> Vec<(String, String)> {
+    let mut owners: std::collections::BTreeMap<&str, Vec<&super::native::NativeNominal>> =
+        std::collections::BTreeMap::new();
+    for declaration in declarations {
+        owners
+            .entry(&declaration.owner)
+            .or_default()
+            .push(declaration);
+    }
+    owners
+        .iter()
+        .map(|(owner, declarations)| {
+            let module = names.owner_module("nominal", package_name, owner);
+            let body = declarations
+                .iter()
+                .map(|declaration| declaration.head.as_str())
+                .collect::<String>();
+            let mut out = String::from("-- Generated by kio — do not edit by hand.\n");
+            for pragma in [
+                "DataKinds",
+                "EmptyDataDecls",
+                "ExplicitNamespaces",
+                "ExistentialQuantification",
+                "ImpredicativeTypes",
+                "KindSignatures",
+                "PackageImports",
+                "PolyKinds",
+                "RankNTypes",
+                "TypeFamilies",
+                "TypeOperators",
+            ] {
+                out.push_str(&format!("{{-# LANGUAGE {pragma} #-}}\n"));
+            }
+            out.push_str(&format!(
+                "module {module} where\nimport {}\n",
+                names.fixed_module("internal-types", "Internal.Types")
+            ));
+            for dependency in transitive_source_imports(package, owner) {
+                if owners.contains_key(dependency.as_str()) {
+                    let target = names.owner_module("nominal", package_name, &dependency);
+                    out.push_str(&format!("import qualified {target}\n"));
+                }
+            }
+            for (package, imported, alias) in names.standard_names.imports() {
+                if references_standard(&body, alias) {
+                    out.push_str(&format!(
+                        "import qualified \"{package}\" {imported} as {alias}\n"
+                    ));
+                }
+            }
+            out.push_str(&body);
+            (module, finalize_hs_file(out))
+        })
+        .collect()
+}
+
+fn transitive_source_imports(
+    package: &Package<Routed>,
+    owner: &str,
+) -> std::collections::BTreeSet<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut pending = vec![owner.to_owned()];
+    while let Some(current) = pending.pop() {
+        if let Some(entry) = package.module(&current) {
+            for import in &entry.module.imports {
+                let path = match &import.kind {
+                    crate::ast::ImportKind::Selective { from, .. } => from,
+                    crate::ast::ImportKind::Qualified { path, .. } => path,
+                    crate::ast::ImportKind::Intrinsics | crate::ast::ImportKind::Comptime => {
+                        continue;
+                    }
+                };
+                let dependency = path
+                    .segments
+                    .iter()
+                    .map(|segment| segment.as_str())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                if dependency != owner && seen.insert(dependency.clone()) {
+                    pending.push(dependency);
+                }
+            }
+        }
+    }
+    seen
+}
+
+struct PublicModuleScope<'a> {
+    package_name: &'a str,
+    names: &'a HaskellNames,
+    nominals: &'a [super::native::NativeNominal],
+    types: &'a public_types::PublicTypeNames<'a>,
+    rows: &'a BTreeMap<String, rows::OwnerRows>,
+}
+
+fn render_public_functions_module(
+    module: &str,
+    owner: &str,
+    scope: &PublicModuleScope<'_>,
+    functions: &[&super::native::NativePublicFunction],
+    owner_names: Option<&super::row_names::RowNames>,
+) -> String {
+    let names = scope.names;
+    let mut out = String::from("-- Generated by kio — do not edit by hand.\n");
+    for pragma in [
+        "DataKinds",
+        "ExplicitForAll",
+        "FlexibleContexts",
+        "ImpredicativeTypes",
+        "KindSignatures",
+        "PackageImports",
+        "PolyKinds",
+        "RankNTypes",
+        "TypeFamilies",
+        "TypeOperators",
+    ] {
+        out.push_str(&format!("{{-# LANGUAGE {pragma} #-}}\n"));
+    }
+    let row = owner_names.and_then(|_| scope.rows.get(owner));
+    if row.is_some() {
+        out.push_str("{-# LANGUAGE ExplicitNamespaces, GADTs, PatternSynonyms, ScopedTypeVariables, TypeApplications, ViewPatterns #-}\n");
+    }
+    let public_name = |source: &str| {
+        owner_names.map_or_else(
+            || super::layout::value_name(source),
+            |names| names.function(owner, source).to_owned(),
+        )
+    };
+    let mut exports = functions
+        .iter()
+        .map(|function| format!("{module}.{}", public_name(&function.name)))
+        .collect::<Vec<_>>();
+    let own_nominals: Vec<_> = scope
+        .nominals
+        .iter()
+        .filter(|nominal| owner_names.is_some() && nominal.public && nominal.owner == owner)
+        .collect();
+    exports.extend(
+        own_nominals
+            .iter()
+            .map(|nominal| format!("OwnerTypes.{}", nominal.name)),
+    );
+    if let Some(row) = row {
+        exports.extend(row.exports.iter().map(|name| {
+            if let Some((role, name)) = name.split_once(' ') {
+                format!("{role} {module}.{name}")
+            } else {
+                format!("{module}.{name}")
+            }
+        }));
+    }
+    let exports = exports.join(", ");
+    out.push_str(&format!("module {module} ({exports}) where\n"));
+    out.push_str(&format!(
+        "import qualified {} as Root\n",
+        names.fixed_module("interface", "Interface")
+    ));
+    out.push_str(&format!(
+        "import {} ()\n",
+        names.fixed_module("instances", "Internal.Instances")
+    ));
+    out.push_str(&format!(
+        "import {}\n",
+        names.fixed_module("core", "Internal.Core")
+    ));
+    out.push_str(&format!(
+        "import qualified {} as Core\n",
+        names.fixed_module("core", "Internal.Core")
+    ));
+    let mut types = scope.types.in_module(module);
+    if let Some(row) = row {
+        types.imports.extend(row.imports.iter().cloned());
+    }
+    let rendered_types: Vec<_> = functions
+        .iter()
+        .map(|f| types.render(&f.ty, true))
+        .collect();
+    if types.imports.contains(&names.standard_names.prelude) {
+        out.push_str("import \"base\" Prelude\n");
+    }
+    if !own_nominals.is_empty() {
+        let target = names.owner_module("nominal", scope.package_name, owner);
+        let heads = own_nominals
+            .iter()
+            .map(|nominal| nominal.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!(
+            "import qualified {target} as OwnerTypes ({heads})\n"
+        ));
+    }
+    types.write_imports(&mut out);
+    out.push('\n');
+    if let Some(row) = row {
+        out.push_str(&row.body);
+    }
+    for (function, ty) in functions.iter().zip(rendered_types) {
+        let name = public_name(&function.name);
+        out.push('\n');
+        out.push_str(&function.doc);
+        out.push_str(&format!(
+            "{name} :: {}\n{name} = Core.{}\n",
+            ty, function.core_name
+        ));
+    }
+    out
+}
+
+fn haskell_name_character(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '_' | '\'' | '.')
+}
+
+fn render_package_interfaces(
+    names: &HaskellNames,
+    package_name: &str,
+    owner_types: &std::collections::BTreeMap<String, Vec<&super::skin::HaskellHostType>>,
+) -> Vec<(String, String)> {
+    use crate::backends::boundary_facade::BoundaryHostBindingOrigin;
+    let interface = names.fixed_module("interface", "Interface");
+    let instances = names.fixed_module("instances", "Internal.Instances");
+    let mut imports = String::new();
+    let mut constraints = Vec::new();
+    let mut equations = String::new();
+    for (index, (owner, declarations)) in owner_types.iter().enumerate() {
+        let live: Vec<_> = declarations
+            .iter()
+            .filter(|declaration| matches!(declaration.origin, BoundaryHostBindingOrigin::Live))
+            .collect();
+        if live.is_empty() {
+            continue;
+        }
+        let target = names.owner_module("host-types", package_name, owner);
+        imports.push_str(&format!("import qualified {target} as T{index}\n"));
+        constraints.push(format!("T{index}.Types h"));
+        for declaration in live {
+            let name = super::layout::type_name(&declaration.source_name, &["Types", "Host"]);
+            equations.push_str(&format!(
+                "  type {} h = T{index}.{name} h\n",
+                declaration.assoc_name
+            ));
+        }
+    }
+    let public_constraint = if constraints.is_empty() {
+        "(() :: Constraint)".to_owned()
+    } else {
+        super::runtime::balanced_constraint_tree(&constraints, 2)
+    };
+    let instance_constraint = if constraints.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "{} => ",
+            super::runtime::balanced_constraint_tree(&constraints, 2)
+        )
+    };
+    if equations.is_empty() {
+        equations.push_str("  -- No live host type equations.\n");
+    }
+    let pragmas = "{-# LANGUAGE ConstraintKinds #-}\n{-# LANGUAGE FlexibleContexts #-}\n{-# LANGUAGE FlexibleInstances #-}\n{-# LANGUAGE KindSignatures #-}\n{-# LANGUAGE TypeFamilies #-}\n{-# LANGUAGE UndecidableInstances #-}\n";
+    let interface_body = format!(
+        "-- Generated by kio — do not edit by hand.\n{pragmas}module {interface} (Package, HostTypes, Product, Sum) where\nimport Data.Kind (Constraint)\nimport qualified {} as Core\n{imports}\ntype Package h m = Core.{} h m\ntype HostTypes h = {public_constraint}\ntype Product xs = Core.{} xs\ntype Sum xs = Core.{} xs\n",
+        names.fixed_module("core", "Internal.Core"),
+        names.handle,
+        names.product_family,
+        names.sum_family
+    );
+    let instance_body = format!(
+        "-- Generated by kio — do not edit by hand.\n{pragmas}module {instances} () where\nimport {} ({}(..))\n{imports}\ninstance {instance_constraint}{} h where\n{equations}",
+        names.fixed_module("core", "Internal.Core"),
+        names.host_types_ty,
+        names.host_types_ty
+    );
+    vec![(interface, interface_body), (instances, instance_body)]
+}
+
+fn render_owner_root(
+    names: &HaskellNames,
+    package_name: &str,
+    owner_types: &std::collections::BTreeMap<String, Vec<&super::skin::HaskellHostType>>,
+    owner_methods: &std::collections::BTreeMap<String, Vec<&super::native::NativeHostMethod>>,
+) -> String {
+    use crate::backends::boundary_facade::BoundaryHostBindingOrigin;
+    let mut out = String::from("-- Generated by kio — do not edit by hand.\n");
+    for pragma in [
+        "ConstraintKinds",
+        "FlexibleContexts",
+        "FlexibleInstances",
+        "KindSignatures",
+        "MultiParamTypeClasses",
+        "TypeFamilies",
+        "UndecidableInstances",
+    ] {
+        out.push_str(&format!("{{-# LANGUAGE {pragma} #-}}\n"));
+    }
+    out.push_str(&format!(
+        "module {} (Package, HostTypes, create) where\n",
+        names.ns
+    ));
+    out.push_str(&format!(
+        "import qualified {} as Core\n",
+        names.fixed_module("core", "Internal.Core")
+    ));
+    out.push_str(&format!(
+        "import {} (Package, HostTypes)\n",
+        names.fixed_module("interface", "Interface")
+    ));
+    out.push_str(&format!(
+        "import {} ()\n",
+        names.fixed_module("instances", "Internal.Instances")
+    ));
+    let mut type_constraints = Vec::new();
+    let mut host_constraints = Vec::new();
+    let mut fields = Vec::new();
+    for (index, (owner, declarations)) in owner_types.iter().enumerate() {
+        let live: Vec<_> = declarations
+            .iter()
+            .filter(|declaration| matches!(declaration.origin, BoundaryHostBindingOrigin::Live))
+            .collect();
+        if !live.is_empty() {
+            out.push_str(&format!(
+                "import qualified {} as T{index}\n",
+                names.owner_module("host-types", package_name, owner)
+            ));
+            type_constraints.push(format!("T{index}.Types h"));
+        }
+        if let Some(methods) = owner_methods
+            .get(owner)
+            .filter(|methods| methods.iter().any(|method| method.removed_at.is_none()))
+        {
+            out.push_str(&format!(
+                "import qualified {} as H{index}\n",
+                names.owner_module("host", package_name, owner)
+            ));
+            host_constraints.push(format!("H{index}.Host h m"));
+            for method in methods.iter().filter(|method| method.removed_at.is_none()) {
+                let field = host_field_name(owner, &method.name);
+                let name = super::layout::value_name(&method.name);
+                fields.push(format!("Core.{field} = H{index}.{name} h"));
+            }
+        }
+    }
+    let mut create_constraints = vec!["Monad m".to_owned()];
+    create_constraints.extend(type_constraints);
+    create_constraints.extend(host_constraints);
+
+    out.push_str(&format!(
+        "create :: ({}) => h -> Package h m\n",
+        super::runtime::balanced_constraint_tree(&create_constraints, 2)
+    ));
+    out.push_str(&format!(
+        "create h = Core.{} Core.{} {{ {} }}\n",
+        names.factory,
+        names.host_ty,
+        fields.join(", ")
+    ));
+    out
+}
+
+fn render_owner_host_module(
+    module: &str,
+    types_module: &str,
+    scope: &PublicModuleScope<'_>,
+    has_live_types: bool,
+    methods: &[&super::native::NativeHostMethod],
+) -> String {
+    let mut out = String::from("-- Generated by kio — do not edit by hand.\n");
+    for pragma in [
+        "ExplicitForAll",
+        "FlexibleContexts",
+        "ImpredicativeTypes",
+        "KindSignatures",
+        "MultiParamTypeClasses",
+        "PackageImports",
+        "PolyKinds",
+        "RankNTypes",
+        "TypeFamilies",
+        "TypeOperators",
+    ] {
+        out.push_str(&format!("{{-# LANGUAGE {pragma} #-}}\n"));
+    }
+    let exports = if methods.is_empty() {
+        "OwnerTypes.Types(..)"
+    } else {
+        "OwnerTypes.Types(..), Host(..)"
+    };
+    out.push_str(&format!("module {module} ({exports}) where\n"));
+    out.push_str(&format!("import qualified {types_module} as OwnerTypes\n"));
+    if !methods.is_empty() {
+        out.push_str("import Prelude\nimport qualified Prelude as P\n");
+        out.push_str(&format!(
+            "import {}\n",
+            scope.names.fixed_module("core", "Internal.Core")
+        ));
+        let mut types = scope.types.in_module(module);
+        let rendered_types: Vec<_> = methods
+            .iter()
+            .map(|m| types.render(&m.class_ty, false))
+            .collect();
+        types.write_imports(&mut out);
+        let superclass = if has_live_types {
+            "OwnerTypes.Types h => "
+        } else {
+            ""
+        };
+        out.push_str(&format!("\nclass {superclass}Host h m where\n"));
+        for (method, ty) in methods.iter().zip(rendered_types) {
+            let name = super::layout::value_name(&method.name);
+            out.push_str(&method.doc);
+            out.push_str(&format!("  {name} :: {ty}\n"));
+            if method.removed_at.is_some() {
+                out.push_str(&format!("  {name} = P.error \"removed host method\"\n"));
+            }
+        }
+        let live: Vec<_> = methods
+            .iter()
+            .filter(|method| method.removed_at.is_none())
+            .map(|method| super::layout::value_name(&method.name))
+            .collect();
+        if !live.is_empty() {
+            out.push_str(&format!("  {{-# MINIMAL {} #-}}\n", live.join(", ")));
+        }
+        for method in methods.iter().filter(|method| method.removed_at.is_some()) {
+            let name = super::layout::value_name(&method.name);
+            let version = method
+                .removed_at
+                .expect("retained method has a removal version");
+            out.push_str(&format!(
+                "{{-# DEPRECATED {name} \"host method removed at signature v{version}\" #-}}\n"
+            ));
+        }
+    }
+    out
 }
 
 /// Normalize an emitted Haskell file: strip trailing blank lines, end with
@@ -175,21 +1133,16 @@ fn finalize_hs_file(mut s: String) -> String {
     s
 }
 
-/// Render `<Ns>.hs`: the language pragmas + module header + exports, the
-/// `<Handle>Host h m` record, the structural family API, the `<Handle> h m`
-/// handle, the `create<Handle>` factory, every export wrapper, and every module
-/// fn as a monad-polymorphic top-level function.
-fn render_pkg_hs(
+/// Render the private core and return the native declarations used by owner modules.
+fn render_core(
     package: &Package<Routed>,
     shapes: &super::skin::HaskellShapes<'_>,
     facade: &HaskellFacadeCatalog,
     names: &HaskellNames,
-    prepared: &PreparedBoundaryCallableSites,
-) -> Result<String, EmitError> {
-    // The export list: create<Handle>, the host record + its accessor, the
-    // package handle, the structural family names, and every export wrapper.
-    // `mod_*` functions implement the body and are intentionally absent from
-    // the facade export list.
+    prepared_native: &super::native::PreparedNative<'_>,
+    module_name: &str,
+) -> Result<(String, super::native::NativeRender), EmitError> {
+    // Public facade modules import wrappers from this Cabal-hidden module.
     let mut export_list: Vec<String> = vec![
         format!("{}(..)", names.host_types_ty),
         format!("{}(..)", names.host_ty),
@@ -215,19 +1168,13 @@ fn render_pkg_hs(
     wrapper_names.sort();
     export_list.extend(wrapper_names);
 
-    // The FFI boundary aliases: a stable-named `type` synonym per compound
-    // boundary slot (and a per-arm `pattern` synonym for a sum slot), so a
-    // host implementation — and the per-backend test runner, which reads no
-    // emitted file — can name each family application through the stable
-    // semantic-name ABI (`Host_…` / `Export_…` / `Member_…`). Flat product and
-    // keyed sum patterns hide the right-nested pair / `Either` representation.
-    let ffi = render_ffi_aliases(facade, shapes)?;
+    // Core boundary synonyms give owner modules exact names for their shared types.
+    let ffi = render_core_aliases(facade, shapes)?;
     for name in &ffi.exported_names {
         export_list.push(name.clone());
     }
 
-    let shape_decls = shapes.render_shape_decls();
-    let mut shared_decls = shape_decls.clone();
+    let mut shared_decls = shapes.render_shape_decls();
     shared_decls.push_str(&ffi.decls);
     shared_decls.push_str(&render_package_handle(names));
     shared_decls.push('\n');
@@ -235,27 +1182,16 @@ fn render_pkg_hs(
     shared_decls.push('\n');
     let mut decls = String::new();
 
-    let native = super::native::render_native_body(package, names, &ffi.decls, prepared)?;
-    for name in &native.export_names {
-        export_list.push(name.clone());
-    }
-    let extra_pragmas = native.extra_pragmas;
+    let native = prepared_native.render()?;
     decls.push_str(&native.host_record);
     decls.push('\n');
     decls.push_str(&shared_decls);
-    decls.push_str(&native.type_decls);
+    for nominal in &native.type_decls {
+        decls.push_str(&nominal.helpers);
+    }
     decls.push_str(&native.module_fns);
     decls.push_str(&native.export_wrappers);
-
     decls.push('\n');
-    decls.push_str(&super::runtime_declarations(
-        package,
-        prepared,
-        &names.host_types_ty,
-        shapes.host_types(),
-        &names.runtime_names,
-        &names.standard_names,
-    ));
 
     let mut out = String::new();
     out.push_str("-- Generated by kio — do not edit by hand.\n");
@@ -263,6 +1199,9 @@ fn render_pkg_hs(
     out.push_str("{-# LANGUAGE BangPatterns #-}\n");
     out.push_str("{-# LANGUAGE ScopedTypeVariables #-}\n");
     out.push_str("{-# LANGUAGE FlexibleContexts #-}\n");
+    out.push_str("{-# LANGUAGE FlexibleInstances #-}\n");
+    out.push_str("{-# LANGUAGE UndecidableInstances #-}\n");
+    out.push_str("{-# LANGUAGE UndecidableSuperClasses #-}\n");
     out.push_str("{-# LANGUAGE ConstraintKinds #-}\n");
     out.push_str("{-# LANGUAGE ExplicitNamespaces #-}\n");
     out.push_str("{-# LANGUAGE PackageImports #-}\n");
@@ -271,26 +1210,31 @@ fn render_pkg_hs(
     out.push_str("{-# LANGUAGE TypeFamilies #-}\n");
     out.push_str("{-# LANGUAGE DataKinds #-}\n");
     out.push_str("{-# LANGUAGE TypeOperators #-}\n");
-    // Structural boundary patterns are bidirectional pattern synonyms;
-    // enable the extension only when one was emitted.
-    if ffi.has_pattern_synonyms {
-        out.push_str("{-# LANGUAGE PatternSynonyms #-}\n");
-    }
-    if ffi.has_rank_n_patterns {
-        out.push_str("{-# LANGUAGE ImpredicativeTypes #-}\n");
-        out.push_str("{-# LANGUAGE TypeApplications #-}\n");
-        out.push_str("{-# LANGUAGE ViewPatterns #-}\n");
-    }
-    for pragma in &extra_pragmas {
-        if ffi.has_rank_n_patterns && *pragma == "ImpredicativeTypes" {
-            continue;
-        }
+    for pragma in &native.extra_pragmas {
         out.push_str(&format!("{{-# LANGUAGE {pragma} #-}}\n"));
     }
-    out.push_str(&format!("module {}\n", names.ns));
+    out.push_str(&format!("module {module_name}\n"));
     out.push_str("  ( ");
     out.push_str(&export_list.join("\n  , "));
     out.push_str("\n  ) where\n");
+    // Core defines its monad helpers with ordinary Prelude operations.
+    // A qualified Prelude import for a structural sum disables the implicit one.
+    out.push_str("import \"base\" Prelude\n");
+    out.push_str(&format!(
+        "import {}\n",
+        names.fixed_module("internal-types", "Internal.Types")
+    ));
+    let package_name = &package
+        .package_file()
+        .expect("package boundary was checked")
+        .package_name;
+    let mut owners = std::collections::BTreeSet::new();
+    for nominal in &native.type_decls {
+        if owners.insert(&nominal.owner) {
+            let target = names.owner_module("nominal", package_name, &nominal.owner);
+            out.push_str(&format!("import qualified {target}\n"));
+        }
+    }
     let imports = names
         .standard_names
         .imports()
@@ -308,10 +1252,10 @@ fn render_pkg_hs(
     out.push('\n');
     out.push_str(&decls);
 
-    Ok(out)
+    Ok((out, native))
 }
 
-fn references_standard(declarations: &str, alias: &str) -> bool {
+pub(super) fn references_standard(declarations: &str, alias: &str) -> bool {
     let reference = format!("{alias}.");
     declarations
         .lines()
@@ -355,14 +1299,13 @@ mod facade_tests {
 
     use crate::ast::{Expr, HostFnParam, Item, Kind, Routed, SignatureParam, Type};
     use crate::backends::haskell::naming::{
-        BoundaryId, BoundaryRoot, BoundaryStep, HaskellName, ItemId, ModuleItemId, StructuralKey,
-        SumPatternId,
+        BoundaryId, BoundaryRoot, BoundaryStep, HaskellName, ItemId, ModuleItemId,
     };
     use crate::pass::full::FullPipeline;
     use crate::pass::resolve::{Package, PackageFileEntry};
     use crate::pipeline::Pipeline;
 
-    use super::{HaskellNames, rank_n_pattern_shape, render_pkg_hs};
+    use super::{HaskellNames, rank_n_pattern_shape};
 
     fn module_fn(module: &str, item: &str) -> String {
         HaskellName::ModuleFn(ModuleItemId::new(module, item)).render()
@@ -431,21 +1374,12 @@ mod facade_tests {
         panic!("unterminated type application: {line}")
     }
 
-    fn sum_pattern(boundary: &BoundaryId, key: StructuralKey, index: u32) -> String {
-        HaskellName::SumPattern(SumPatternId {
-            boundary: boundary.clone(),
-            key,
-            index,
-        })
-        .render()
-    }
-
     fn routed_package(source: &str) -> Package<Routed> {
         routed_package_files(&[("api.kio", source)])
     }
 
     fn routed_package_files(sources: &[(&str, &str)]) -> Package<Routed> {
-        routed_package_files_with_package(sources, None)
+        routed_package_files_with_bridge(sources, "**;")
     }
 
     fn routed_package_files_with_bridge(
@@ -455,13 +1389,6 @@ mod facade_tests {
         let source = format!("pkg fallback_probe; bridge {{ {bridge_items} }}");
         let package_file = crate::pass::parser::parse_package_file(&source, None)
             .expect("parse fallback-probe package file");
-        routed_package_files_with_package(sources, Some(package_file))
-    }
-
-    fn routed_package_files_with_package(
-        sources: &[(&str, &str)],
-        package_file: Option<crate::ast::PackageFile>,
-    ) -> Package<Routed> {
         let parsed = sources
             .iter()
             .map(|(path, source)| {
@@ -473,7 +1400,7 @@ mod facade_tests {
             })
             .collect();
         let (modules, package_file) =
-            FullPipeline::lower_package(parsed, package_file).expect("lower package");
+            FullPipeline::lower_package(parsed, Some(package_file)).expect("lower package");
         let package_file = package_file.map(|package_file| PackageFileEntry {
             file_path: PathBuf::from("fallback_probe.pkg.kio"),
             package_name: "fallback_probe".to_owned(),
@@ -490,6 +1417,29 @@ mod facade_tests {
         ))
     }
 
+    fn module<'a>(modules: &'a [(String, String)], name: &str) -> &'a str {
+        &modules
+            .iter()
+            .find(|(module, _)| module == name)
+            .unwrap_or_else(|| panic!("missing emitted module {name}"))
+            .1
+    }
+
+    fn header(source: &str) -> &str {
+        source
+            .lines()
+            .find(|line| line.starts_with("module "))
+            .expect("module header")
+    }
+
+    fn signature<'a>(source: &'a str, name: &str) -> &'a str {
+        let prefix = format!("{name} ::");
+        source
+            .lines()
+            .find(|line| line.trim_start().starts_with(&prefix))
+            .unwrap_or_else(|| panic!("missing {name} signature:\n{source}"))
+    }
+
     fn render(source: &str) -> Result<String, super::EmitError> {
         render_files(&[("api.kio", source)])
     }
@@ -500,23 +1450,7 @@ mod facade_tests {
     }
 
     fn render_package(package: &Package<Routed>) -> Result<String, super::EmitError> {
-        render_package_as(package, "FallbackProbe")
-    }
-
-    fn render_package_as(
-        package: &Package<Routed>,
-        namespace: &str,
-    ) -> Result<String, super::EmitError> {
-        let names = HaskellNames::derive(namespace);
-        let prepared =
-            crate::backends::boundary_facade::PreparedBoundaryCallableSites::collect_live(package)
-                .expect("prepare Haskell test facade");
-        let shapes = crate::backends::haskell::skin::HaskellShapes::new_with_prepared(
-            package, &names, &prepared,
-        );
-        let facade =
-            crate::backends::haskell::facade::HaskellFacadeCatalog::new(&prepared, &shapes);
-        render_pkg_hs(package, &shapes, &facade, &names, &prepared)
+        super::lower_package(package, "FallbackProbe").map(|emitted| emitted.core_module.1)
     }
 
     #[test]
@@ -543,27 +1477,40 @@ mod facade_tests {
             )],
             "api;",
         );
-        let rendered = render_package_as(&package, "Data.Text").expect("render Data.Text facade");
+        let emitted = super::lower_package(&package, "Data.Text").expect("emit text package");
         let standard_names = crate::backends::haskell::naming::StandardNames::new("Data.Text");
+        let runtime = module(&emitted.internal_modules, "Data.Text.Internal.Types");
+        let core = &emitted.core_module.1;
 
-        assert!(rendered.contains("module Data.Text\n"), "{rendered}");
         assert!(
-            rendered.contains(&format!(
+            header(&emitted.root_module).starts_with("module Data.Text ("),
+            "{}",
+            emitted.root_module
+        );
+        assert!(
+            runtime.contains(&format!(
                 "import qualified \"text\" Data.Text as {}",
                 standard_names.data_text
             )),
-            "{rendered}"
+            "{runtime}"
         );
         assert!(
-            rendered.contains(&format!("{}.Text", standard_names.data_text)),
-            "{rendered}"
+            runtime.contains(&format!("{}.Text", standard_names.data_text)),
+            "{runtime}"
         );
-        assert!(rendered.contains("\"Data.Text.Text\""), "{rendered}");
+        assert!(!runtime.contains("Data.Text.Text"), "{runtime}");
         assert!(
-            !rendered
+            core.contains(&format!(
+                "{}.fromString \"Data.Text.Text\"",
+                standard_names.data_string
+            )),
+            "{core}"
+        );
+        assert!(
+            !core
                 .replace("\"Data.Text.Text\"", "")
                 .contains("Data.Text.Text"),
-            "{rendered}"
+            "{core}"
         );
     }
 
@@ -586,11 +1533,39 @@ fn hidden() -> . { () }",
             )],
             "api;",
         );
-        let native = render_package(&package).expect("native documented facade");
-        for marker in ["HOSTTYPEDOC", "HOSTFNDOC", "OPAQUEDOC", "EXPORTDOC"] {
-            assert!(native.contains(&format!("-- | {marker}")), "{native}");
+        let emitted =
+            super::lower_package(&package, "FallbackProbe").expect("emit documented package");
+        for (source, marker) in [
+            (
+                module(
+                    &emitted.owner_type_modules,
+                    "FallbackProbe.Host.Types.Modules.Api",
+                ),
+                "HOSTTYPEDOC",
+            ),
+            (
+                module(
+                    &emitted.owner_host_modules,
+                    "FallbackProbe.Host.Modules.Api",
+                ),
+                "HOSTFNDOC",
+            ),
+            (
+                module(
+                    &emitted.internal_modules,
+                    "FallbackProbe.Internal.Nominal.Modules.Api",
+                ),
+                "OPAQUEDOC",
+            ),
+            (
+                module(&emitted.public_modules, "FallbackProbe.Modules.Api"),
+                "EXPORTDOC",
+            ),
+        ] {
+            assert!(source.contains(&format!("-- | {marker}")), "{source}");
+            assert!(!source.contains("PRIVATEDOC"), "{source}");
         }
-        assert!(!native.contains("PRIVATEDOC"));
+        assert!(!emitted.core_module.1.contains("PRIVATEDOC"));
         assert!(!super::references_standard(
             "-- | Alias.value\nf = ()",
             "Alias"
@@ -606,11 +1581,194 @@ fn hidden() -> . { () }",
     }
 
     #[test]
+    fn host_type_modules_keep_same_leaf_types_in_their_source_owners() {
+        let package = routed_package_files_with_bridge(
+            &[
+                ("left.kio", "mod left; host type Text;"),
+                ("right.kio", "mod right; host type Text;"),
+                ("empty.kio", "mod empty; host fn tick() -> .;"),
+            ],
+            "left; right; empty;",
+        );
+        let emitted = super::lower_package(&package, "Example").expect("emit owner types");
+        for owner in ["Left", "Right"] {
+            let module = format!("Example.Host.Types.Modules.{owner}");
+            let (_, body) = emitted
+                .owner_type_modules
+                .iter()
+                .find(|(name, _)| name == &module)
+                .expect("the owner has its own host type module");
+            assert!(body.contains("class "));
+            assert!(body.contains("type Text (h ::"), "{body}");
+            assert!(
+                body.contains(&format!(
+                    "missing Haskell host type binding for `{}/Text`",
+                    owner.to_ascii_lowercase()
+                )),
+                "{body}"
+            );
+        }
+        assert!(
+            emitted
+                .owner_type_modules
+                .iter()
+                .any(|(name, _)| name == "Example.Host.Types.Modules.Empty")
+        );
+    }
+
+    #[test]
+    fn owner_host_type_named_string_does_not_capture_prelude() {
+        let package = routed_package_files_with_bridge(
+            &[(
+                "api.kio",
+                "mod api; host type String role(str); fn dummy() -> . { () }",
+            )],
+            "api;",
+        );
+        let emitted = super::lower_package(&package, "Example").expect("emit host type");
+        let (_, types) = emitted
+            .owner_type_modules
+            .iter()
+            .find(|(name, _)| name == "Example.Host.Types.Modules.Api")
+            .expect("owner types");
+        assert!(
+            types.contains("import qualified \"base\" Prelude"),
+            "{types}"
+        );
+        assert!(types.contains("type String (h ::"), "{types}");
+    }
+
+    #[test]
+    fn retained_host_method_keeps_source_grouping_as_a_default() {
+        let package = routed_package_files_with_bridge(
+            &[(
+                "api.kio",
+                "mod api; host type Str role(str); fn dummy() -> . { () }",
+            )],
+            "api;",
+        );
+        let signature = crate::pass::parser::parse_signature_file(
+            r#"sig fallback_probe v(3);
+v(1) { nonbreaking { add { mod api { host type Str role(str); host fn old(pair: Str & Str) -> .; } } } }
+v(2) { nonbreaking { remove { api.old; } } }
+"#,
+            None,
+        ).expect("parse retained host signature");
+        let replayed = crate::sig::replay(&signature).expect("replay retained host signature");
+        let emitted =
+            super::lower_package_with_signature(&package, "Example", Some(&(2, replayed)))
+                .expect("emit retained host method");
+        let (_, host) = emitted
+            .owner_host_modules
+            .iter()
+            .find(|(name, _)| name == "Example.Host.Modules.Api")
+            .expect("owner host module");
+        assert!(
+            host.contains("old :: h -> (OwnerTypes.Str h, OwnerTypes.Str h) -> m ()"),
+            "{host}"
+        );
+        assert!(host.contains("old = P.error"), "{host}");
+        assert!(host.contains("DEPRECATED old"), "{host}");
+        assert!(
+            !emitted.root_module.contains("H0.Host h m"),
+            "{}",
+            emitted.root_module
+        );
+    }
+
+    #[test]
+    fn public_sum_alias_qualifies_either_only_in_the_owner_that_shadows_it() {
+        let package = routed_package_files_with_bridge(
+            &[
+                (
+                    "plain.kio",
+                    "mod plain; pub type { L: .; R: . } pub type Selection = L | R;",
+                ),
+                (
+                    "shadow.kio",
+                    "mod shadow; pub type { L: .; R: . } pub type Either = L & R; pub type Selection = L | R;",
+                ),
+            ],
+            "plain; shadow;",
+        );
+        let emitted = super::lower_package(&package, "Example").expect("emit public sum aliases");
+        for (owner, either) in [
+            ("Plain", "Either"),
+            ("Shadow", "Example.KioStandardPrelude.Either"),
+        ] {
+            let owner = module(&emitted.public_modules, &format!("Example.Modules.{owner}"));
+            let alias = owner
+                .lines()
+                .find(|line| line.starts_with("type Selection "))
+                .expect("Selection synonym");
+            assert!(alias.contains(&format!(" = {either} ")), "{alias}");
+        }
+    }
+
+    #[test]
+    fn public_facade_qualifies_exports_that_shadow_prelude_names() {
+        let package = routed_package_files_with_bridge(
+            &[(
+                "api.kio",
+                "mod api; pub type { Bool[A]: A { pub mk; pub get; }; }; pub fn id[A](x: A) -> A { x }",
+            )],
+            "api;",
+        );
+        let emitted = super::lower_package(&package, "Example").expect("emit public facade");
+        let (_, facade) = emitted
+            .public_modules
+            .iter()
+            .find(|(name, _)| name == "Example.Modules.Api")
+            .expect("source owner facade");
+        assert!(facade.contains("Example.Modules.Api.id"), "{facade}");
+        assert!(facade.contains("OwnerTypes.Bool"), "{facade}");
+    }
+
+    #[test]
+    fn retained_host_method_keeps_its_frozen_nominal_head() {
+        let package = routed_package_files_with_bridge(
+            &[("api.kio", "mod api; pub fn main() -> . { () }")],
+            "api;",
+        );
+        let signature = crate::pass::parser::parse_signature_file(
+            r#"sig fallback_probe v(3);
+v(1) { nonbreaking { add { mod api { type { Token[A]: A { pub mk; get; }; }; host fn old(value: Token[.]) -> .; } } } }
+v(2) { nonbreaking { remove { api.Token; api.old; } } }
+"#, None,
+        ).expect("parse retained nominal signature");
+        let replayed = crate::sig::replay(&signature).expect("replay retained nominal signature");
+        let emitted =
+            super::lower_package_with_signature(&package, "Example", Some(&(2, replayed)))
+                .expect("emit frozen nominal");
+        let (_, host) = emitted
+            .owner_host_modules
+            .iter()
+            .find(|(name, _)| name == "Example.Host.Modules.Api")
+            .expect("retained owner class");
+        assert!(host.contains("Example.Modules.Api.Token"), "{host}");
+        assert!(!host.contains("__Opaque"), "{host}");
+        let (_, owner) = emitted
+            .public_modules
+            .iter()
+            .find(|(name, _)| name == "Example.Modules.Api")
+            .expect("retained owner facade");
+        assert!(owner.contains("OwnerTypes.Token"), "{owner}");
+        assert!(
+            !emitted
+                .member_modules
+                .iter()
+                .any(|(name, _)| name.ends_with(".Token"))
+        );
+    }
+
+    #[test]
     fn native_docs_do_not_choose_declaration_order() {
         let source =
             "mod api;\n/// ZZZ\npub fn alpha() -> . { () }\n/// AAA\npub fn zeta() -> . { () }";
         let package = routed_package_files_with_bridge(&[("api.kio", source)], "api;");
-        let native = render_package(&package).expect("native docs ordering");
+        let emitted =
+            super::lower_package(&package, "FallbackProbe").expect("emit documented package");
+        let native = module(&emitted.public_modules, "FallbackProbe.Modules.Api");
         assert!(native.find("-- | ZZZ").unwrap() < native.find("-- | AAA").unwrap());
         let plain = super::render_documented_declarations(vec![
             ("zeta :: ()\n".to_owned(), None),
@@ -674,39 +1832,27 @@ v(2) {
         let emitted =
             super::lower_package_with_signature(&package, "FallbackProbe", Some(&(2, replayed)))
                 .expect("emit Haskell retained host types");
-        let names = HaskellNames::derive("FallbackProbe");
-        let legacy = names.structural_names.host_assoc_name("api", "Legacy");
-        let restored = names.structural_names.host_assoc_name("api", "Restored");
-        let missing = names.runtime_names.missing_host_type(&restored);
-
-        assert!(
-            emitted
-                .pkg_hs
-                .contains(&format!("{{-# DEPRECATED type {legacy} \"")),
-            "{}",
-            emitted.pkg_hs
+        let types = module(
+            &emitted.owner_type_modules,
+            "FallbackProbe.Host.Types.Modules.Api",
         );
+        assert!(types.contains("{-# DEPRECATED type Legacy \""), "{types}");
         assert!(
-            !emitted
-                .pkg_hs
-                .contains(&format!("{{-# DEPRECATED type {restored} \"")),
-            "{}",
-            emitted.pkg_hs
+            !types.contains("{-# DEPRECATED type Restored \""),
+            "{types}"
         );
+        let missing = HaskellNames::derive("FallbackProbe")
+            .runtime_names
+            .missing_host_type("Restored");
         assert!(
-            emitted
-                .pkg_hs
-                .contains(&format!("type {restored} h = {missing} h")),
-            "{}",
-            emitted.pkg_hs
+            types.contains(&format!("type Restored h = {missing} h")),
+            "{types}"
         );
-        for forbidden in [
-            "module FallbackProbe.Runtime",
-            "import FallbackProbe.Runtime",
-            "import qualified FallbackProbe.Runtime",
-        ] {
-            assert!(!emitted.pkg_hs.contains(forbidden), "{}", emitted.pkg_hs);
+        for emitted_module in [&emitted.root_module, &emitted.core_module.1] {
+            assert!(!emitted_module.contains("import qualified FallbackProbe.Runtime"));
+            assert!(!emitted_module.contains("import FallbackProbe.Runtime"));
         }
+        assert!(!emitted.cabal_manifest.1.contains("FallbackProbe.Runtime"));
     }
 
     fn inject_unknown_newtype_constructor(package: &mut Package<Routed>) {
@@ -902,7 +2048,7 @@ v(2) {
         let choice_concrete =
             visible_parenthesized_type_application(choice_equation, "= kioPure @");
         assert!(
-            choice_concrete.starts_with("(Either (forall"),
+            choice_concrete.starts_with("(FallbackProbe.KioStandardPrelude.Either (forall"),
             "transparent newtype wrapper did not use the shared concrete lift: {choice_equation}"
         );
 
@@ -1171,38 +2317,38 @@ v(2) {
             )],
             "api;",
         );
-        let emitted = render_package(&package).expect("render Haskell");
-        let field = |name: &str| {
-            emitted
-                .lines()
-                .find(|line| line.contains(&host_field("api", name)))
-                .unwrap_or_else(|| panic!("missing `{name}` host field"))
-        };
+        let emitted =
+            super::lower_package(&package, "FallbackProbe").expect("emit owner host class");
+        let host = module(
+            &emitted.owner_host_modules,
+            "FallbackProbe.Host.Modules.Api",
+        );
+        let field = |name: &str| signature(host, name);
 
         let product = field("product");
         let split = field("split");
         assert!(
             product.contains(&standard_hs(
-                ":: forall (t_a :: %KIND%.Type) (t_b :: %KIND%.Type). (t_a, t_b) -> m ()"
+                ":: forall (t_a :: %KIND%.Type) (t_b :: %KIND%.Type). h -> (t_a, t_b) -> m ()"
             )),
             "{product}"
         );
         assert!(
             split.contains(&standard_hs(
-                ":: forall (t_a :: %KIND%.Type) (t_b :: %KIND%.Type). t_a -> t_b -> m ()"
+                ":: forall (t_a :: %KIND%.Type) (t_b :: %KIND%.Type). h -> t_a -> t_b -> m ()"
             )),
             "{split}"
         );
 
-        let direct = field("direct_unit");
-        let alias = field("substituted_unit");
-        assert!(direct.contains(":: m ()"), "{direct}");
+        let direct = field("directUnit");
+        let alias = field("substitutedUnit");
+        assert!(direct.contains(":: h -> m ()"), "{direct}");
         // Transparent aliases are canonicalized before facade planning, so a
         // declaration written through a Unit alias is nullary too. The
         // distinct substituted-Unit rule applies when an existing semantic
         // slot is later instantiated with Unit; the shared planner pins that
         // occurrence and the nested callback adapter consumes its layout.
-        assert!(alias.contains(":: m ()"), "{alias}");
+        assert!(alias.contains(":: h -> m ()"), "{alias}");
     }
 
     #[test]
@@ -1438,133 +2584,81 @@ v(2) {
             "api;",
         );
         let emitted = super::lower_package(&package, "FallbackProbe").expect("emit Haskell");
-        let carrier_name = |source_name: &str| {
-            let marker = format!("-- Nominal representation of Kio newtype `{source_name}`.");
-            emitted
-                .pkg_hs
-                .split_once(&marker)
-                .and_then(|(_, suffix)| suffix.lines().find(|line| line.starts_with("newtype ")))
-                .and_then(|line| line.split_whitespace().nth(1))
-                .unwrap_or_else(|| panic!("missing nominal carrier for `{source_name}`"))
-        };
-        let a = carrier_name("Opaque_a");
-        let b = carrier_name("Opaque_b");
-        let constructor_only = carrier_name("Constructor_only");
-        let projector_only = carrier_name("Projector_only");
-        let hidden = carrier_name("Hidden");
-        let constructor_hidden = carrier_name("Constructor_hidden");
-        let projector_hidden = carrier_name("Projector_hidden");
-        let direct = carrier_name("Direct_recursive");
-
-        assert!(
-            emitted.pkg_hs.contains(&format!("  , {a}\n")),
-            "{}",
-            emitted.pkg_hs
-        );
-        assert!(
-            emitted.pkg_hs.contains(&format!("  , {b}\n")),
-            "{}",
-            emitted.pkg_hs
-        );
-        assert!(
-            !emitted.pkg_hs.contains(&format!("{a}(..)")),
-            "{}",
-            emitted.pkg_hs
-        );
-        assert!(
-            !emitted.pkg_hs.contains(&format!("{b}(..)")),
-            "{}",
-            emitted.pkg_hs
+        let owner = module(&emitted.public_modules, "FallbackProbe.Modules.Api");
+        let owner_header = header(owner);
+        let nominals = module(
+            &emitted.internal_modules,
+            "FallbackProbe.Internal.Nominal.Modules.Api",
         );
         for carrier in [
-            constructor_only,
-            projector_only,
-            hidden,
-            constructor_hidden,
-            projector_hidden,
-            direct,
+            "OpaqueA",
+            "OpaqueB",
+            "ConstructorOnly",
+            "ProjectorOnly",
+            "Hidden",
+            "ConstructorHidden",
+            "ProjectorHidden",
+            "DirectRecursive",
+            "Existential",
         ] {
             assert!(
-                emitted.pkg_hs.contains(&format!("  , {carrier}\n")),
-                "{}",
-                emitted.pkg_hs
+                owner_header.contains(&format!("OwnerTypes.{carrier}")),
+                "{owner_header}"
             );
             assert!(
-                !emitted.pkg_hs.contains(&format!("{carrier}(..)")),
-                "{}",
-                emitted.pkg_hs
+                !owner_header.contains(&format!("{carrier}(..)")),
+                "{owner_header}"
+            );
+            let declaration = if carrier == "Existential" {
+                "data"
+            } else {
+                "newtype"
+            };
+            assert!(
+                nominals.contains(&format!("\n{declaration} {carrier} ")),
+                "{nominals}"
             );
         }
-        let ctor = super::export_newtype_wrapper_name("api", "Constructor_only", "mk");
-        let hidden_ctor = super::export_newtype_wrapper_name("api", "Constructor_only", "get");
-        let projector = super::export_newtype_wrapper_name("api", "Projector_only", "get");
-        let hidden_projector = super::export_newtype_wrapper_name("api", "Projector_only", "mk");
-        assert!(
-            emitted.pkg_hs.contains(&format!("  , {ctor}\n")),
-            "{}",
-            emitted.pkg_hs
-        );
-        assert!(
-            !emitted.pkg_hs.contains(&format!("  , {hidden_ctor}\n")),
-            "{}",
-            emitted.pkg_hs
-        );
-        assert!(
-            emitted.pkg_hs.contains(&format!("  , {projector}\n")),
-            "{}",
-            emitted.pkg_hs
-        );
-        assert!(
-            !emitted
-                .pkg_hs
-                .contains(&format!("  , {hidden_projector}\n")),
-            "{}",
-            emitted.pkg_hs
-        );
-        let existential_marker = "-- Existential carrier `Existential`";
-        let existential = emitted
-            .pkg_hs
-            .split_once(existential_marker)
-            .and_then(|(_, suffix)| suffix.lines().find(|line| line.starts_with("data ")))
-            .and_then(|line| line.split_whitespace().nth(1))
-            .expect("existential public carrier");
-        assert!(
-            emitted.pkg_hs.contains(&format!("  , {existential}\n"))
-                && !emitted.pkg_hs.contains(&format!("{existential}(..)")),
-            "{}",
-            emitted.pkg_hs
-        );
-        assert!(
-            !emitted
-                .pkg_hs
-                .contains("-- Nominal representation of Kio newtype `Outer`.")
-                && !emitted
-                    .pkg_hs
-                    .contains("-- Nominal representation of Kio newtype `Constructor_outer`.")
-                && !emitted
-                    .pkg_hs
-                    .contains("-- Nominal representation of Kio newtype `Projector_outer`."),
-            "{}",
-            emitted.pkg_hs
-        );
-        for (field, carrier) in [
-            (host_field("api", "echo_outer"), hidden),
-            (
-                host_field("api", "echo_constructor_outer"),
-                constructor_hidden,
-            ),
-            (host_field("api", "echo_projector_outer"), projector_hidden),
-            (host_field("api", "echo_direct"), direct),
+        let ctor = header(module(
+            &emitted.member_modules,
+            "FallbackProbe.Types.Modules.Api.Constructor_only",
+        ));
+        assert!(ctor.contains(".Constructor_only.mk"), "{ctor}");
+        assert!(!ctor.contains(".Constructor_only.get"), "{ctor}");
+        let projector = header(module(
+            &emitted.member_modules,
+            "FallbackProbe.Types.Modules.Api.Projector_only",
+        ));
+        assert!(projector.contains(".Projector_only.get"), "{projector}");
+        assert!(!projector.contains(".Projector_only.mk"), "{projector}");
+        for transparent in [
+            "Outer",
+            "ConstructorOuter",
+            "ProjectorOuter",
+            "TransparentBoth",
         ] {
-            let signature = emitted
-                .pkg_hs
-                .lines()
-                .find(|line| line.contains(&field))
-                .unwrap_or_else(|| panic!("missing host field `{field}`\n{}", emitted.pkg_hs));
             assert!(
-                signature.contains(carrier),
-                "{signature}\n{}",
-                emitted.pkg_hs
+                !nominals.contains(&format!("\nnewtype {transparent} ")),
+                "{nominals}"
+            );
+        }
+        let host = module(
+            &emitted.owner_host_modules,
+            "FallbackProbe.Host.Modules.Api",
+        );
+        for (method, carrier) in [
+            ("echoOuter", "Hidden"),
+            ("echoConstructorOuter", "ConstructorHidden"),
+            ("echoProjectorOuter", "ProjectorHidden"),
+            ("echoDirect", "DirectRecursive"),
+        ] {
+            let method = signature(host, method);
+            assert_eq!(
+                method
+                    .matches(&format!("FallbackProbe.Modules.Api.{carrier} h m"))
+                    .count(),
+                2,
+                "{method}"
             );
         }
     }
@@ -1585,23 +2679,28 @@ v(2) {
             "left; right;",
         );
         let emitted = super::lower_package(&package, "FallbackProbe").expect("emit Haskell");
-        let marker = "-- Nominal representation of Kio newtype `Token`.";
-        let carriers = emitted
-            .pkg_hs
-            .split(marker)
-            .skip(1)
-            .filter_map(|suffix| suffix.lines().find(|line| line.starts_with("newtype ")))
-            .filter_map(|line| line.split_whitespace().nth(1))
-            .collect::<Vec<_>>();
-
-        assert_eq!(carriers.len(), 2, "{}", emitted.pkg_hs);
-        assert_ne!(carriers[0], carriers[1], "{}", emitted.pkg_hs);
-        for carrier in carriers {
+        for owner in ["Left", "Right"] {
+            let public_path = format!("FallbackProbe.Modules.{owner}");
+            let nominal_path = format!("FallbackProbe.Internal.Nominal.Modules.{owner}");
+            let facade = module(&emitted.public_modules, &public_path);
+            assert!(header(facade).contains("(OwnerTypes.Token)"), "{facade}");
             assert!(
-                emitted.pkg_hs.contains(&format!("  , {carrier}\n"))
-                    && emitted.pkg_hs.matches(carrier).count() > 2,
-                "{}",
-                emitted.pkg_hs
+                facade.contains(&format!(
+                    "import qualified {nominal_path} as OwnerTypes (Token)"
+                )),
+                "{facade}"
+            );
+            let nominal = module(&emitted.internal_modules, &nominal_path);
+            assert!(nominal.contains("\nnewtype Token "), "{nominal}");
+            let host_path = format!("FallbackProbe.Host.Modules.{owner}");
+            let host = module(&emitted.owner_host_modules, &host_path);
+            let roundtrip = signature(host, "roundToken");
+            assert_eq!(
+                roundtrip
+                    .matches(&format!("{public_path}.Token h m"))
+                    .count(),
+                2,
+                "{roundtrip}"
             );
         }
     }
@@ -1619,20 +2718,33 @@ v(2) {
             "api;",
         );
         let emitted = super::lower_package(&package, "FallbackProbe").expect("emit Haskell");
-        let marker = "-- Nominal representation of Kio newtype `Secret`.";
-        let carrier = emitted
-            .pkg_hs
-            .split_once(marker)
-            .and_then(|(_, suffix)| suffix.lines().find(|line| line.starts_with("newtype ")))
-            .and_then(|line| line.split_whitespace().nth(1))
-            .expect("unbridged carrier remains available to the package body");
-        let export_header = emitted
-            .pkg_hs
-            .split_once(") where")
-            .map(|(header, _)| header)
-            .expect("generated Haskell module has an explicit export list");
-
-        assert!(!export_header.contains(carrier), "{}", emitted.pkg_hs);
+        let nominal = module(
+            &emitted.internal_modules,
+            "FallbackProbe.Internal.Nominal.Modules.Hidden",
+        );
+        assert!(nominal.contains("\nnewtype Secret "), "{nominal}");
+        assert!(
+            emitted
+                .cabal_manifest
+                .1
+                .lines()
+                .any(|line| line.starts_with("  other-modules:")
+                    && line.contains("FallbackProbe.Internal.Nominal.Modules.Hidden"))
+        );
+        let exposed = emitted
+            .cabal_manifest
+            .1
+            .lines()
+            .find(|line| line.starts_with("  exposed-modules:"))
+            .expect("Cabal exposures");
+        assert!(!exposed.contains(".Hidden"), "{exposed}");
+        for (name, source) in &emitted.public_modules {
+            assert!(
+                !header(source).contains("Secret"),
+                "{name}: {}",
+                header(source)
+            );
+        }
     }
 
     #[test]
@@ -1651,61 +2763,44 @@ v(2) {
             "api;",
         );
         let emitted = super::lower_package(&package, "FallbackProbe").expect("emit Haskell");
-        let export_header = emitted
-            .pkg_hs
-            .split_once(") where")
-            .map(|(header, _)| header)
-            .expect("generated Haskell module has an explicit export list");
-
-        let visible_wrapper = export_wrapper("api", "keep");
-        let hidden_wrapper = export_wrapper("hidden", "hidden_pair");
-        let hidden_constructor = super::export_newtype_wrapper_name("hidden", "Hidden_pair", "mk");
-        let hidden_projector = super::export_newtype_wrapper_name("hidden", "Hidden_pair", "get");
-        let hidden_fn_arg = boundary_alias(&export_boundary(
-            "hidden",
-            "hidden_pair",
-            BoundaryRoot::Arg(0),
-        ));
-        let hidden_fn_ret =
-            boundary_alias(&export_boundary("hidden", "hidden_pair", BoundaryRoot::Ret));
-        let hidden_constructor_arg = boundary_alias(&member_export_boundary(
-            "hidden",
-            "Hidden_pair",
-            "mk",
-            BoundaryRoot::Arg(0),
-        ));
-        let hidden_projector_ret = boundary_alias(&member_export_boundary(
-            "hidden",
-            "Hidden_pair",
-            "get",
-            BoundaryRoot::Ret,
-        ));
-
+        let visible = module(&emitted.public_modules, "FallbackProbe.Modules.Api");
         assert!(
-            export_header.contains(&visible_wrapper),
-            "{}",
-            emitted.pkg_hs
+            header(visible).contains("FallbackProbe.Modules.Api.keep"),
+            "{visible}"
         );
+        let core = &emitted.core_module.1;
         for hidden in [
-            hidden_wrapper,
-            hidden_constructor,
-            hidden_projector,
-            hidden_fn_arg,
-            hidden_fn_ret,
-            hidden_constructor_arg,
-            hidden_projector_ret,
+            export_wrapper("hidden", "hidden_pair"),
+            super::export_newtype_wrapper_name("hidden", "Hidden_pair", "mk"),
+            super::export_newtype_wrapper_name("hidden", "Hidden_pair", "get"),
+            boundary_alias(&export_boundary(
+                "hidden",
+                "hidden_pair",
+                BoundaryRoot::Arg(0),
+            )),
+            boundary_alias(&export_boundary("hidden", "hidden_pair", BoundaryRoot::Ret)),
+            boundary_alias(&member_export_boundary(
+                "hidden",
+                "Hidden_pair",
+                "mk",
+                BoundaryRoot::Arg(0),
+            )),
+            boundary_alias(&member_export_boundary(
+                "hidden",
+                "Hidden_pair",
+                "get",
+                BoundaryRoot::Ret,
+            )),
         ] {
             assert!(
-                !emitted.pkg_hs.contains(&hidden),
-                "unbridged facade declaration `{hidden}` was emitted:\n{}",
-                emitted.pkg_hs
+                !core.contains(&hidden),
+                "unbridged facade declaration `{hidden}` was emitted"
             );
         }
-        assert!(
-            emitted.pkg_hs.contains(&module_fn("hidden", "hidden_pair")),
-            "unbridged definitions must remain available to the package body:\n{}",
-            emitted.pkg_hs
-        );
+        for (name, _) in emitted.public_modules.iter().chain(&emitted.member_modules) {
+            assert!(!name.contains(".Hidden"), "{name}");
+        }
+        assert!(core.contains(&module_fn("hidden", "hidden_pair")), "{core}");
     }
 
     #[test]
@@ -1792,11 +2887,11 @@ v(2) {
             .expect("direct sum wrapper");
         assert_eq!(direct.matches("either @").count(), 2, "{direct}");
         assert!(
-            direct.contains("either @(m (HostType__api__N h)) @(Either (() -> m"),
+            direct.contains("either @(m (HostType__api__N h)) @(FallbackProbe.KioStandardPrelude.Either (() -> m"),
             "{direct}"
         );
         assert!(
-            direct.contains("either @(() -> m (HostType__api__N h)) @(Either (m"),
+            direct.contains("either @(() -> m (HostType__api__N h)) @(FallbackProbe.KioStandardPrelude.Either (m"),
             "{direct}"
         );
         assert_eq!(direct.matches("Left @").count(), 2, "{direct}");
@@ -1991,7 +3086,7 @@ v(2) {
         let package = routed_package_files(&[
             (
                 "api.kio",
-                "mod api; pub type Id = [A] (A) -> A; pub type { Wrapped_id: [A] (A) -> A { mk; get; }; }; host fn alias_product(value: Id & ([A] (A) -> A)) -> .; host fn alias_sum(value: Id | ([A] (A) -> A)) -> .; host fn newtype_product(value: Wrapped_id & ([A] (A) -> A)) -> .; host fn newtype_sum(value: Wrapped_id | ([A] (A) -> A)) -> .;",
+                "mod api; pub type Id = [A] (A) -> A; pub type { Wrapped_id: [A] (A) -> A { pub mk; pub get; }; }; host fn alias_product(value: Id & ([A] (A) -> A)) -> .; host fn alias_sum(value: Id | ([A] (A) -> A)) -> .; host fn newtype_product(value: Wrapped_id & ([A] (A) -> A)) -> .; host fn newtype_sum(value: Wrapped_id | ([A] (A) -> A)) -> .;",
             ),
             (
                 "decoy.kio",
@@ -2076,16 +3171,15 @@ v(2) {
             )],
             "**;",
         );
-        let output = render_package(&package).expect("render binder-collision package");
-
-        let carrier = crate::backends::haskell::skin::nominal_haskell_type_name(
-            "KioCarrier",
-            "api",
-            "Carrier",
+        let emitted =
+            super::lower_package(&package, "FallbackProbe").expect("emit binder-collision package");
+        let nominals = module(
+            &emitted.internal_modules,
+            "FallbackProbe.Internal.Nominal.Modules.Api",
         );
-        let carrier_decl = output
+        let carrier_decl = nominals
             .lines()
-            .find(|line| line.starts_with(&format!("newtype {carrier} ")))
+            .find(|line| line.starts_with("newtype Carrier "))
             .expect("generic carrier declaration");
         let (carrier_head, carrier_body) = carrier_decl
             .split_once(" = ")
@@ -2098,14 +3192,9 @@ v(2) {
             assert!(tokens(carrier_body).contains(&source), "{carrier_decl}");
         }
 
-        let existential = crate::backends::haskell::skin::nominal_haskell_type_name(
-            "KioExistential",
-            "api",
-            "Packed",
-        );
-        let existential_decl = output
+        let existential_decl = nominals
             .lines()
-            .find(|line| line.starts_with(&format!("data {existential} ")))
+            .find(|line| line.starts_with("data Packed "))
             .expect("existential carrier declaration");
         let (existential_head, existential_body) = existential_decl
             .split_once(" = ")
@@ -2129,14 +3218,15 @@ v(2) {
             2,
             "the existential source binder must be declared and referenced unchanged: {existential_decl}"
         );
-        let projector_sig = output
-            .lines()
-            .find(|line| {
-                line.contains(&existential)
-                    && line.contains(" :: forall ")
-                    && line.contains(&standard_hs("(r :: %KIND%.Type)"))
-            })
-            .expect("existential CPS projector signature");
+        let member = module(
+            &emitted.member_modules,
+            "FallbackProbe.Types.Modules.Api.Packed",
+        );
+        let projector_sig = signature(member, "get");
+        assert!(
+            projector_sig.contains("FallbackProbe.Modules.Api.Packed"),
+            "{projector_sig}"
+        );
         for binder in ["h", "m", "r", "t_r", "t_rp0"] {
             assert!(tokens(projector_sig).contains(&binder), "{projector_sig}");
         }
@@ -2204,27 +3294,18 @@ v(2) {
             shape.slots
         );
 
-        let wrapper = export_wrapper("api", "rank");
-        let wrapper_sig = output
-            .lines()
-            .find(|line| line.starts_with(&format!("{wrapper} ::")))
-            .unwrap_or_else(|| panic!("rank export signature `{wrapper}`:\n{output}"));
+        let public = module(&emitted.public_modules, "FallbackProbe.Modules.Api");
+        let wrapper_sig = signature(public, "rank");
         for binder in ["h", "m", "t_rq0"] {
             assert!(tokens(wrapper_sig).contains(&binder), "{wrapper_sig}");
         }
         assert!(count_token(wrapper_sig, "t_rq0") >= 2, "{wrapper_sig}");
 
-        let pattern = shapes
-            .structural_names()
-            .render(&HaskellName::ProductPattern(export_boundary(
-                "api",
-                "rank",
-                BoundaryRoot::Ret,
-            )));
-        let pattern_sig = output
-            .lines()
-            .find(|line| line.starts_with(&format!("pattern {pattern} ::")))
-            .unwrap_or_else(|| panic!("rank-N product pattern signature `{pattern}`:\n{output}"));
+        let view = module(
+            &emitted.public_modules,
+            "FallbackProbe.Interface.Views.Exports.Modules.Api.Rank",
+        );
+        let pattern_sig = signature(view, "pattern Result");
         for generated in ["rp0", "rp1", "rq0"] {
             assert!(tokens(pattern_sig).contains(&generated), "{pattern_sig}");
         }
@@ -2347,27 +3428,21 @@ v(2) {
 
     #[test]
     fn unrelated_declaration_cannot_rename_structural_facade_entries() {
-        let render_ffi = |source: &str| {
+        let render_view = |source: &str| {
             let package = routed_package_files_with_bridge(&[("api.kio", source)], "api;");
-            let names = HaskellNames::derive("FallbackProbe");
-            let shapes = crate::backends::haskell::skin::HaskellShapes::new(&package, &names);
-            let prepared =
-                crate::backends::boundary_facade::PreparedBoundaryCallableSites::collect_live(
-                    &package,
-                )
-                .expect("prepare structural facade");
-            let facade =
-                crate::backends::haskell::facade::HaskellFacadeCatalog::new(&prepared, &shapes);
-            super::render_ffi_aliases(&facade, &shapes)
-                .expect("structural facade")
-                .decls
+            let emitted = super::lower_package(&package, "FallbackProbe").expect("emit facade");
+            module(
+                &emitted.public_modules,
+                "FallbackProbe.Interface.Views.Host.Modules.Api.Exchange",
+            )
+            .to_owned()
         };
         let boundary = "host fn exchange(value: . & .) -> . & .;";
         let with_unrelated = "host fn exchange(value: . & .) -> . & .; \
             type { Other[A]: A { mk; get; }; };";
         assert_eq!(
-            render_ffi(&format!("mod api; {boundary}")),
-            render_ffi(&format!("mod api; {with_unrelated}")),
+            render_view(&format!("mod api; {boundary}")),
+            render_view(&format!("mod api; {with_unrelated}")),
         );
     }
 
@@ -2424,61 +3499,35 @@ v(2) {
             "api;",
         );
         let emitted = super::lower_package(&package, "FallbackProbe").expect("emit Haskell");
-        let carrier = crate::backends::haskell::skin::nominal_haskell_type_name(
-            "KioCarrier",
-            "api",
-            "Comptime_bool",
+        let nominal = module(
+            &emitted.internal_modules,
+            "FallbackProbe.Internal.Nominal.Modules.Api",
         );
-        let bool_export = export_wrapper("api", "keep_bool");
-        let str_export = export_wrapper("api", "keep_str");
-        let binder_export = export_wrapper("api", "keep_binder");
-
+        assert!(nominal.contains("\nnewtype ComptimeBool "), "{nominal}");
+        let public = module(&emitted.public_modules, "FallbackProbe.Modules.Api");
+        let generic = signature(public, "keepBool");
         assert!(
-            emitted.pkg_hs.contains(&format!("newtype {carrier} ")),
-            "{}",
-            emitted.pkg_hs
+            generic.contains(&standard_hs("(t_a :: %KIND%.Type).")),
+            "{generic}"
         );
-        assert!(
-            emitted.pkg_hs.contains(&standard_hs(&format!(
-                "{bool_export} :: forall (h :: %KIND%.Type) \
-                 (m :: %KIND%.Type -> %KIND%.Type) (t_a :: %KIND%.Type)."
-            ))),
-            "{}",
-            emitted.pkg_hs
+        assert_eq!(
+            generic.matches("OwnerTypes.ComptimeBool h m t_a").count(),
+            2,
+            "{generic}"
         );
+        let transparent = signature(public, "keepStr");
         assert!(
-            emitted.pkg_hs.contains(&format!("({carrier} h m t_a)")),
-            "{}",
-            emitted.pkg_hs
+            transparent.ends_with("Root.Package h m -> () -> m ()"),
+            "{transparent}"
         );
+        let binder = signature(public, "keepBinder");
         assert!(
-            emitted.pkg_hs.contains(&standard_hs(&format!(
-                "{str_export} :: forall (h :: %KIND%.Type)"
-            ))),
-            "{}",
-            emitted.pkg_hs
+            binder.contains(&standard_hs("(t_comptimeBoolN2 :: %KIND%.Type).")),
+            "{binder}"
         );
         assert!(
-            emitted.pkg_hs.contains(&format!("{str_export} _pkg arg0"))
-                && emitted.pkg_hs.contains("-> () -> m ()"),
-            "{}",
-            emitted.pkg_hs
-        );
-        assert!(
-            emitted.pkg_hs.contains(&standard_hs(&format!(
-                "{binder_export} :: forall (h :: %KIND%.Type) \
-                 (m :: %KIND%.Type -> %KIND%.Type) \
-                 (t_comptimeBoolN2 :: %KIND%.Type)."
-            ))),
-            "{}",
-            emitted.pkg_hs
-        );
-        assert!(
-            emitted
-                .pkg_hs
-                .contains("FallbackProbe h m -> t_comptimeBoolN2 -> m t_comptimeBoolN2"),
-            "{}",
-            emitted.pkg_hs
+            binder.ends_with("Root.Package h m -> t_comptimeBoolN2 -> m t_comptimeBoolN2"),
+            "{binder}"
         );
     }
 
@@ -2510,10 +3559,12 @@ v(2) {
 
     #[test]
     fn recursive_comptime_payload_keeps_its_structural_boundary() {
-        let output = render(
+        let package = routed_package(
             "mod api; import __comptime__; pub rec type { Type_list: . | (__Type__ & Type_list) { pub mk; pub get; }; };",
-        )
-        .expect("recursive comptime payload has a structural Haskell boundary");
+        );
+        let emitted =
+            super::lower_package(&package, "FallbackProbe").expect("emit structural boundary");
+        let output = &emitted.core_module.1;
 
         let constructor = member_export_boundary("api", "Type_list", "mk", BoundaryRoot::Arg(0));
         let projector = member_export_boundary("api", "Type_list", "get", BoundaryRoot::Ret);
@@ -2544,21 +3595,13 @@ v(2) {
                 "{output}"
             );
         }
-        let unit_pattern = sum_pattern(&constructor, StructuralKey::Positional(0), 0);
-        let product_pattern = sum_pattern(&constructor, StructuralKey::Positional(1), 1);
-        assert!(
-            output.contains(&format!("pattern {unit_pattern} __x = Left __x")),
-            "{output}"
+        let view = module(
+            &emitted.public_modules,
+            "FallbackProbe.Interface.Views.Members.Modules.Api.Type_list.Mk",
         );
-        assert!(
-            output.contains(&format!("pattern {product_pattern} __x = Right (__x)")),
-            "{output}"
-        );
-        let nested_pattern = HaskellName::ProductPattern(constructor_product).render();
-        assert!(
-            output.contains(&format!("pattern {nested_pattern} ")),
-            "{output}"
-        );
+        assert!(view.contains("pattern First __x = Left __x"), "{view}");
+        assert!(view.contains("pattern Second __x = Right (__x)"), "{view}");
+        assert!(view.contains("pattern Input'Field2 {"), "{view}");
     }
 
     #[test]
@@ -2610,16 +3653,21 @@ v(2) {
             ),
         ];
         let package = routed_package_files_with_bridge(&sources, "caller; left; right;");
-        let output = render_package(&package).expect("native host record");
-        let carrier =
-            crate::backends::haskell::skin::nominal_haskell_type_name("KioCarrier", "left", "Same");
-        assert!(
-            output.contains(&format!(
-                "{} :: ({carrier} h m) -> m ({carrier} h m)",
-                host_field("left", "round")
-            )),
-            "{output}"
+        let emitted = super::lower_package(&package, "FallbackProbe").expect("emit host contracts");
+        let host = module(
+            &emitted.owner_host_modules,
+            "FallbackProbe.Host.Modules.Left",
         );
+        let method = signature(host, "round");
+        assert_eq!(
+            method
+                .matches("FallbackProbe.Modules.Left.Same h m")
+                .count(),
+            2,
+            "{method}"
+        );
+        assert!(!method.contains("FallbackProbe.Modules.Right"), "{method}");
+        assert!(!method.contains("FallbackProbe.Modules.Caller"), "{method}");
     }
 
     #[test]
@@ -2648,34 +3696,34 @@ v(2) {
 
     #[test]
     fn sum_patterns_use_the_assigned_three_step_keys() {
-        let output = render(
+        let package = routed_package(
             "mod api; pub type { Same: . { mk; get; }; }; pub fn keep(value: Same | Same | .) -> Same | Same | . { value }",
-        )
-        .expect("render repeated sum slots");
-
-        let boundary = export_boundary("api", "keep", BoundaryRoot::Arg(0));
-        let bare = sum_pattern(&boundary, StructuralKey::BareNewtype("Same".to_owned()), 0);
-        let qualified = sum_pattern(
-            &boundary,
-            StructuralKey::QualifiedNewtype {
-                module: crate::backends::haskell::naming::ModuleId::from_path("api"),
-                newtype: "Same".to_owned(),
-            },
-            1,
         );
-        let positional = sum_pattern(&boundary, StructuralKey::Positional(2), 2);
-
-        assert!(output.contains(&format!("pattern {bare} ")));
-        assert!(output.contains(&format!("pattern {qualified} ")));
-        assert!(output.contains(&format!("pattern {positional} ")));
-        assert!(output.contains(&format!(
-            "{{-# COMPLETE {bare}, {qualified}, {positional} #-}}"
-        )));
+        let emitted =
+            super::lower_package(&package, "FallbackProbe").expect("emit repeated sum slots");
+        let view = module(
+            &emitted.public_modules,
+            "FallbackProbe.Interface.Views.Exports.Modules.Api.Keep",
+        );
+        for (pattern, arm) in [
+            ("Input'IsSame", "Left __x"),
+            ("Input'IsAt'api'Same", "Right (Left __x)"),
+            ("Input'Third", "Right (Right (__x))"),
+        ] {
+            assert!(
+                view.contains(&format!("pattern {pattern} __x = {arm}")),
+                "{view}"
+            );
+        }
+        assert!(
+            view.contains("{-# COMPLETE Input'IsSame, Input'IsAt'api'Same, Input'Third #-}"),
+            "{view}"
+        );
     }
 
     #[test]
     fn polymorphic_function_newtype_uses_the_shared_nominal_head() {
-        let output = render_files(&[
+        let package = routed_package_files(&[
             (
                 "types.kio",
                 "mod types; pub type { Box[A]: A { mk; get; }; }; pub type { Functor[*F]: [A][B] ((A -> B) & F[A]) -> F[B] { mk; get; }; };",
@@ -2684,29 +3732,32 @@ v(2) {
                 "api.kio",
                 "mod api; import types {type Box; type Functor} pub fn keep(value: Functor[Box]) -> Functor[Box] { value }",
             ),
-        ])
-        .expect("render polymorphic-newtype export");
-        let wrapper = export_wrapper("api", "keep");
-        let signature = output
-            .lines()
-            .find(|line| line.starts_with(&format!("{wrapper} ::")))
-            .expect("export signature");
-        let nominal = crate::backends::haskell::skin::nominal_haskell_type_name(
-            "KioCarrier",
-            "types",
-            "Functor",
+        ]);
+        let emitted =
+            super::lower_package(&package, "FallbackProbe").expect("emit polymorphic newtype");
+        let facade = module(&emitted.public_modules, "FallbackProbe.Modules.Api");
+        let callable = signature(facade, "keep");
+        assert_eq!(
+            callable
+                .matches("FallbackProbe.Modules.Types.Functor")
+                .count(),
+            2,
+            "{callable}"
         );
-        let header = output
-            .split(") where")
-            .next()
-            .expect("generated module header");
-
-        assert!(signature.contains(&nominal), "{signature}");
-        assert!(header.contains(&nominal), "{header}");
-        assert!(!header.contains(&format!("{nominal}(..)")), "{header}");
-        let callback_arg = export_boundary("api", "keep", BoundaryRoot::Arg(0))
-            .nested(BoundaryStep::CallbackArg(0));
-        assert!(!signature.contains(&boundary_alias(&callback_arg)));
+        assert_eq!(
+            callable.matches("FallbackProbe.Modules.Types.Box").count(),
+            2,
+            "{callable}"
+        );
+        let owner = module(&emitted.public_modules, "FallbackProbe.Modules.Types");
+        assert!(header(owner).contains("OwnerTypes.Functor"), "{owner}");
+        assert!(!header(owner).contains("Functor(..)"), "{owner}");
+        assert!(
+            !emitted
+                .public_modules
+                .iter()
+                .any(|(name, _)| name.ends_with("Views.Exports.Modules.Api.Keep"))
+        );
     }
 
     #[test]
@@ -2745,9 +3796,7 @@ fn render_package_handle(names: &HaskellNames) -> String {
     )
 }
 
-/// Render the `create<Handle>` factory: instantiate the package against a
-/// host record. `Monad m =>` so the exported surface stays
-/// monad-polymorphic.
+/// Wrap the captured host functions in the private package handle.
 fn render_create_package(names: &HaskellNames) -> String {
     let (handle, host_ty, factory, host_types) = (
         &names.handle,
@@ -2847,39 +3896,18 @@ struct FfiAliases {
     /// The export-list entries (a bare type-synonym name, or a
     /// `pattern <Name>` entry for a pattern synonym).
     exported_names: Vec<String>,
-    /// True when at least one pattern synonym was emitted (gates the
-    /// `PatternSynonyms` pragma).
+    /// A view module is published only when it contains a pattern.
     has_pattern_synonyms: bool,
-    /// True when an impredicative slot requires a hidden view helper.
-    has_rank_n_patterns: bool,
 }
 
-/// Emit the stable-named boundary aliases for every host-fn and export
-/// boundary slot. Mirrors Go's `render_ffi_go` / Swift's `render_ffi_swift`:
-///
-/// - host fns get typed `Host_…` argument / return aliases;
-/// - exports and newtype members get typed `Export_…` / `Member_…` aliases;
-/// - a function-typed slot recurses into its compound legs as
-///   `<base>_cbarg<j>` / `<base>_cbret`;
-/// - a product / sum slot emits `type <alias> ... = <Family> '[...]`; a
-///   product also gets one flat record pattern and a sum gets one keyed
-///   bidirectional pattern per arm, hiding the right-nested representation;
-/// - a passthrough slot emits nothing: the runner can name its direct
-///   host-selected, unit, universal, or abstract nominal carrier type.
-fn render_ffi_aliases(
+/// Emit private structural synonyms referenced by core and the owner modules.
+fn render_core_aliases(
     facade: &HaskellFacadeCatalog,
     shapes: &super::skin::HaskellShapes<'_>,
 ) -> Result<FfiAliases, EmitError> {
     let mut acc = AliasAcc::default();
-
-    // The package-complete shared catalog is the sole public-topology walk.
-    // Haskell deliberately does not preserve removed host-function fields,
-    // so retained callable roots contribute no aliases or record slots.
     for site in facade.sites() {
         let entry = site.entry();
-        if !entry.is_live() {
-            continue;
-        }
         let module_path = site.id().module_segments().join("/");
         let module = Some(module_path.as_str());
         let mut scope = Vec::new();
@@ -2888,8 +3916,12 @@ fn render_ffi_aliases(
                 HaskellCallableHeadStage::Type(param) => {
                     scope = super::skin::extend_type_scope(&scope, param);
                 }
-                HaskellCallableHeadStage::Value { slots, .. } => {
-                    for slot in slots {
+                HaskellCallableHeadStage::Value {
+                    slots,
+                    grouped_domains,
+                    ..
+                } => {
+                    for slot in slots.iter().chain(grouped_domains) {
                         emit_ffi_slot_aliases(
                             slot.boundary(),
                             slot.ty(),
@@ -2917,6 +3949,129 @@ fn render_ffi_aliases(
     Ok(acc.finish())
 }
 
+/// Render one declaration's views from the same exact prepared slots as Core.
+fn render_ffi_site_views(
+    site: &super::facade::HaskellFacadeSite,
+    facade: &HaskellFacadeCatalog,
+    shapes: &super::skin::HaskellShapes<'_>,
+) -> Result<FfiAliases, EmitError> {
+    let mut acc = AliasAcc {
+        view: Some(super::views::ViewNames::for_site(site, facade)),
+        ..AliasAcc::default()
+    };
+    let module_path = site.id().module_segments().join("/");
+    let mut scope = Vec::new();
+    for stage in site.entry().stages() {
+        match stage {
+            HaskellCallableHeadStage::Type(param) => {
+                scope = super::skin::extend_type_scope(&scope, param);
+            }
+            HaskellCallableHeadStage::Value {
+                slots,
+                grouped_domains,
+                ..
+            } => {
+                for slot in slots.iter().chain(grouped_domains) {
+                    emit_ffi_slot_aliases(
+                        slot.boundary(),
+                        slot.ty(),
+                        &scope,
+                        Some(&module_path),
+                        shapes,
+                        facade,
+                        &mut acc,
+                    )?;
+                }
+            }
+        }
+    }
+    let returned = site.entry().returned();
+    emit_ffi_slot_aliases(
+        returned.boundary(),
+        returned.ty(),
+        &scope,
+        Some(&module_path),
+        shapes,
+        facade,
+        &mut acc,
+    )?;
+    Ok(acc.finish())
+}
+
+/// The role root is supplied by the package's public-name allocation.
+pub(super) fn view_module_name(
+    role_root: &str,
+    package_name: &str,
+    site: &crate::backends::boundary_facade::BoundaryFacadeSiteId,
+) -> String {
+    let owner = site.module_segments().join("/");
+    let suffix = super::layout::owner_suffix(package_name, &owner).join(".");
+    match site.owner() {
+        BoundaryFacadeSiteOwner::HostFunction { name } => format!(
+            "{role_root}.Host.{suffix}.{}",
+            super::layout::module_segment(name)
+        ),
+        BoundaryFacadeSiteOwner::ExportedFunction { name } => format!(
+            "{role_root}.Exports.{suffix}.{}",
+            super::layout::module_segment(name)
+        ),
+        BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, member }
+        | BoundaryFacadeSiteOwner::NewtypeProjector { newtype, member } => format!(
+            "{role_root}.Members.{suffix}.{}.{}",
+            super::layout::type_module_segment(newtype),
+            super::layout::module_segment(member)
+        ),
+    }
+}
+
+fn render_view_module(module: &str, names: &HaskellNames, ffi: FfiAliases) -> String {
+    let mut out = String::from("-- Generated by kio — do not edit by hand.\n");
+    for pragma in [
+        "DataKinds",
+        "ExplicitForAll",
+        "ExplicitNamespaces",
+        "GADTs",
+        "ImpredicativeTypes",
+        "KindSignatures",
+        "PackageImports",
+        "PatternSynonyms",
+        "PolyKinds",
+        "RankNTypes",
+        "ScopedTypeVariables",
+        "TypeApplications",
+        "TypeFamilies",
+        "TypeOperators",
+        "ViewPatterns",
+    ] {
+        out.push_str(&format!("{{-# LANGUAGE {pragma} #-}}\n"));
+    }
+    out.push_str(&format!(
+        "module {module}\n  ( {}\n  ) where\n",
+        ffi.exported_names.join("\n  , ")
+    ));
+    out.push_str(&format!(
+        "import qualified {} as Core\n",
+        names.fixed_module("core", "Internal.Core")
+    ));
+    out.push_str(&format!(
+        "import {} ()\n",
+        names.fixed_module("instances", "Internal.Instances")
+    ));
+    if references_standard(&ffi.decls, &names.standard_names.prelude) {
+        out.push_str("import \"base\" Prelude\n");
+    }
+    for (package, name, alias) in names.standard_names.imports() {
+        if references_standard(&ffi.decls, alias) {
+            out.push_str(&format!(
+                "import qualified \"{package}\" {name} as {alias}\n"
+            ));
+        }
+    }
+    out.push('\n');
+    out.push_str(&ffi.decls);
+    finalize_hs_file(out)
+}
+
 /// Accumulator for the alias walk. Claims are keyed by typed semantic
 /// identity; rendered strings never decide whether two declarations dedupe.
 #[derive(Default)]
@@ -2925,7 +4080,8 @@ struct AliasAcc {
     exported_names: Vec<String>,
     claims: NameClaims,
     has_pattern_synonyms: bool,
-    has_rank_n_patterns: bool,
+    /// Optional declaration-local presentation; typed identities stay the same.
+    view: Option<super::views::ViewNames>,
 }
 
 impl AliasAcc {
@@ -2934,13 +4090,12 @@ impl AliasAcc {
             decls: self.decls,
             exported_names: self.exported_names,
             has_pattern_synonyms: self.has_pattern_synonyms,
-            has_rank_n_patterns: self.has_rank_n_patterns,
         }
     }
 }
 
 /// Emit the alias(es) for one boundary slot of stable identity `boundary`
-/// carrying type `ty`. See [`render_ffi_aliases`] for the per-shape rules.
+/// carrying type `ty`. See [`render_core_aliases`] for the per-shape rules.
 fn emit_ffi_slot_aliases(
     boundary: &BoundaryId,
     ty: &Type<Routed>,
@@ -2991,22 +4146,39 @@ fn emit_ffi_slot_aliases(
                     crate::backends::boundary_facade::FacadeKind::Product,
                 )
                 .expect("a prepared Haskell product carries its exact occurrence");
-            emit_compound_type_alias(boundary, ty, occurrence, scope, module, shapes, facade, acc)?;
-            for slot in occurrence.slots() {
-                emit_ffi_slot_aliases(
-                    slot.boundary(),
-                    slot.ty(),
-                    scope,
-                    module,
-                    shapes,
-                    facade,
-                    acc,
+            let source_owned = acc.view.is_some()
+                && facade.row_uses.contains_key(boundary)
+                && rows::has_owner_pattern(occurrence, boundary, scope, module, shapes)?;
+            if !source_owned {
+                emit_compound_type_alias(
+                    boundary, ty, occurrence, scope, module, shapes, facade, acc,
                 )?;
             }
+            // Callback-domain slots are the same already-visited semantic
+            // callback arguments, not a second recursive shape traversal.
+            if !matches!(
+                boundary.tail.last(),
+                Some(BoundaryStep::CallbackDomain | BoundaryStep::HeadDomain)
+            ) {
+                for slot in occurrence.slots() {
+                    emit_ffi_slot_aliases(
+                        slot.boundary(),
+                        slot.ty(),
+                        scope,
+                        module,
+                        shapes,
+                        facade,
+                        acc,
+                    )?;
+                }
+            }
+            let Some(view) = acc.view.as_ref().filter(|_| !source_owned) else {
+                return Ok(());
+            };
             let keys = occurrence.keys();
             let pattern_id = PatternId::Product(boundary.clone());
             let pattern_name = HaskellName::ProductPattern(boundary.clone());
-            let pat = shapes.structural_names().render(&pattern_name);
+            let pat = view.site(boundary);
             let selectors = keys
                 .iter()
                 .enumerate()
@@ -3016,9 +4188,9 @@ fn emit_ffi_slot_aliases(
                     index: index.try_into().expect("product selector index fits u32"),
                 })
                 .collect::<Vec<_>>();
-            let rendered_selectors = selectors
+            let rendered_selectors = keys
                 .iter()
-                .map(|name| shapes.structural_names().render(name))
+                .map(|key| view.selector(boundary, key))
                 .collect::<Vec<_>>();
             let product_slots = occurrence
                 .slots()
@@ -3035,7 +4207,6 @@ fn emit_ffi_slot_aliases(
                     .iter()
                     .any(|step| matches!(step, BoundaryStep::App(_))),
             )? {
-                acc.has_rank_n_patterns = true;
                 render_rank_n_product_pattern(
                     &pattern_id,
                     &pat,
@@ -3086,6 +4257,9 @@ fn emit_ffi_slot_aliases(
                     acc,
                 )?;
             }
+            let Some(view) = acc.view.as_ref() else {
+                return Ok(());
+            };
             let keys = occurrence.keys();
             let sum_slots = occurrence
                 .slots()
@@ -3110,9 +4284,8 @@ fn emit_ffi_slot_aliases(
                     index: k.try_into().expect("sum arm index fits u32"),
                 };
                 let pattern_name = HaskellName::SumPattern(pattern.clone());
-                let pat = shapes.structural_names().render(&pattern_name);
+                let pat = view.sum_pattern(boundary, key);
                 let (decl, helpers) = if let Some(shape) = &rank_n_shape {
-                    acc.has_rank_n_patterns = true;
                     render_rank_n_sum_pattern(
                         &pattern,
                         &pat,
@@ -3175,6 +4348,16 @@ fn emit_ffi_slot_aliases(
                     acc,
                 )?;
             }
+            let domain = boundary.nested(BoundaryStep::CallbackDomain);
+            if facade
+                .structural_occurrence(
+                    &domain,
+                    crate::backends::boundary_facade::FacadeKind::Product,
+                )
+                .is_some()
+            {
+                emit_ffi_slot_aliases(&domain, param, scope, module, shapes, facade, acc)?;
+            }
             emit_ffi_slot_aliases(
                 &boundary.nested(BoundaryStep::CallbackRet),
                 ret,
@@ -3206,7 +4389,11 @@ fn emit_compound_type_alias(
     acc: &mut AliasAcc,
 ) -> Result<(), EmitError> {
     let name = HaskellName::BoundaryAlias(boundary.clone());
-    let alias = shapes.structural_names().render(&name);
+    let core_alias = shapes.structural_names().render(&name);
+    let alias = acc
+        .view
+        .as_ref()
+        .map_or_else(|| core_alias.clone(), |view| view.site(boundary));
     let binders = shapes.scoped_binders(ty, scope);
     let binder_decls = binders
         .iter()
@@ -3234,8 +4421,17 @@ fn emit_compound_type_alias(
         .collect::<Result<Vec<_>, _>>()?;
     let structural = format!("{family} '[{}]", slots.join(", "));
     let kind = &shapes.standard_names().data_kind;
+    let value = if acc.view.is_some() {
+        let args = binders
+            .iter()
+            .map(|param| format!(" {}", super::skin::haskell_type_var(&param.name)))
+            .collect::<String>();
+        format!("Core.{core_alias} h m{args}")
+    } else {
+        structural
+    };
     let declaration = format!(
-        "type {alias} (h :: {kind}.Type) (m :: {kind}.Type -> {kind}.Type){binder_decls} = {structural}\n"
+        "type {alias} (h :: {kind}.Type) (m :: {kind}.Type -> {kind}.Type){binder_decls} = {value}\n"
     );
     if acc.claims.claim(name, &alias, &declaration) {
         acc.decls.push_str(&declaration);
@@ -3625,12 +4821,16 @@ fn raw_product_type(slots: &[String]) -> String {
     }
 }
 
-fn raw_sum_type(slots: &[String], standard_names: &super::naming::StandardNames) -> String {
+pub(super) fn raw_sum_type(
+    slots: &[String],
+    standard_names: &super::naming::StandardNames,
+) -> String {
     match slots {
         [] => format!("{}.Void", standard_names.data_void),
         [only] => only.clone(),
         [head, rest @ ..] => format!(
-            "Either {head_arg} {tail_arg}",
+            "{prelude}.Either {head_arg} {tail_arg}",
+            prelude = standard_names.prelude,
             head_arg = ty_arg_paren(head),
             tail_arg = ty_arg_paren(&raw_sum_type(rest, standard_names)),
         ),
@@ -3651,7 +4851,7 @@ fn raw_product_expr(slots: &[String], fields: &[String]) -> String {
     }
 }
 
-fn raw_product_projection(slots: &[String], index: usize, value: &str) -> String {
+fn raw_product_projection(slots: &[String], index: usize, value: &str, prelude: &str) -> String {
     let mut remaining = slots;
     let mut expression = value.to_owned();
     for _ in 0..index {
@@ -3659,7 +4859,7 @@ fn raw_product_projection(slots: &[String], index: usize, value: &str) -> String
             unreachable!("product projection index is in range");
         };
         expression = format!(
-            "snd {} {} ({expression})",
+            "{prelude}.snd {} {} ({expression})",
             explicit_type_arg(head),
             explicit_type_arg(&raw_product_type(rest))
         );
@@ -3668,7 +4868,7 @@ fn raw_product_projection(slots: &[String], index: usize, value: &str) -> String
     match remaining {
         [_] => expression,
         [head, rest @ ..] => format!(
-            "fst {} {} ({expression})",
+            "{prelude}.fst {} {} ({expression})",
             explicit_type_arg(head),
             explicit_type_arg(&raw_product_type(rest))
         ),
@@ -3717,7 +4917,7 @@ fn render_rank_n_product_pattern(
         .map(|index| {
             format!(
                 "({})",
-                raw_product_projection(&shape.slots, index, "__kioValue")
+                raw_product_projection(&shape.slots, index, "__kioValue", &standard_names.prelude)
             )
         })
         .collect::<Vec<_>>()

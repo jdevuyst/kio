@@ -1,0 +1,17 @@
+mod api;
+
+pub type { Box[A]: A { pub mk; get }; Label[A]: A; Missing: . }
+
+pub type Pair[A][B] = Box[A] & Label[B];
+
+pub type Marked[Z][A][B] = Box[A] & Label[B];
+
+pub type Reply[X][Y] = Pair[Y][X] | Missing;
+
+pub type Nested[X][Y] = Pair[Y][X & X] | Missing;
+
+pub type Captured[X][Y] = Pair[Y][[Q] X -> Q -> X] | Missing;
+
+pub type Phantom[X][Y] = Marked[.][Y][X] | Missing;
+
+pub fn pass[X][Y](value: Pair[Y][X] | Missing) -> Pair[Y][X] | Missing { value }

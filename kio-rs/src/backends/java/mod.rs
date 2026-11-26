@@ -15,11 +15,18 @@
 
 use super::{FieldAccessStyle, Profile, RuntimeSupport};
 
+mod callbacks;
 pub mod emit;
+#[cfg(feature = "cli")]
+mod history;
 mod naming;
 pub mod skin;
 
+#[cfg(feature = "cli")]
+pub(crate) use emit::lower_package_with_history;
 pub use emit::{EmitError, JavaPackage, lower_package};
+#[cfg(feature = "cli")]
+pub(crate) use history::JavaHistoryIndex;
 
 pub fn profile() -> Profile {
     Profile {

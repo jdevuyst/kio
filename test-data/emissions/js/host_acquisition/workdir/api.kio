@@ -1,0 +1,11 @@
+mod api;
+
+host type Text role(str);
+
+host fn pick() -> Text;
+
+host fn peek() -> Text;
+
+pub fn read() -> Text { pick() }
+
+pub fn look() -> Text { peek() }

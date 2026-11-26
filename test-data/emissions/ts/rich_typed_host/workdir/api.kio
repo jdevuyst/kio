@@ -25,3 +25,15 @@ pub fn shadow(value: Shadow[Box[String]]) -> Shadow[Box[String]] { round_shadow(
 pub fn hkt(value: Box[String]) -> Box[String] { round_hkt[Box](value) }
 
 pub fn pack[T](value: T) -> Pack { Pack.mk[T](value) }
+
+pub type { Write_only: String { pub mk; get } }
+
+pub type { Read_only: String { mk; pub get } }
+
+pub fn make_read_only(value: String) -> Read_only { Read_only.mk(value) }
+
+pub fn read_write_only(value: Write_only) -> String { Write_only.get(value) }
+
+pub fn keep_mixed(value: Write_only & Read_only) -> Write_only & Read_only { value }
+
+pub fn keep_choice(value: Write_only | Read_only) -> Write_only | Read_only { value }

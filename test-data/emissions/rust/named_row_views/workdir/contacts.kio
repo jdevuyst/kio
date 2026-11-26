@@ -1,0 +1,51 @@
+mod contacts;
+
+host type Text role(str);
+
+pub type { Contact_id: Text; Name: Text; Email: Text; Not_found: . }
+
+pub type Contact = Name & Email;
+
+host fn lookup(id: Contact_id) -> Contact | Not_found;
+
+pub fn find_contact(id: Contact_id) -> Contact | Not_found { lookup(id) }
+
+pub type Person = Name & Email;
+
+pub type { Archive: Contact { pub mk; pub get } }
+
+pub type Clone = Name & Email;
+
+pub type Contact_fields = Name & Email;
+
+pub type Poly = Name & ([A] A -> A);
+
+pub type Poly_fields = Name & ([A] A -> A);
+
+pub fn make_poly() -> Poly {
+  (Name.mk("Polymorphic"), .[A](value: A) { value })
+}
+
+pub type With_note[A] = Name & A;
+
+pub fn keep_note[A](value: With_note[A]) -> With_note[A] { value }
+
+pub fn keep_nested(value: With_note[Contact]) -> With_note[Person] { value }
+
+pub fn use_peers(left: Contact, right: Person) -> Person { right }
+
+pub fn keep_tail(value: . & Contact) -> . & Contact { value }
+
+pub type With_value[*F][A] = Name & F[A];
+
+pub fn keep_value[*F][A](value: With_value[F][A]) -> With_value[F][A] { value }
+
+pub fn keep[*F][A](value: F[A]) -> F[A] { value }
+
+pub type { Write_only: Text { pub mk; get }; Read_only: Text { mk; pub get } }
+
+pub type Restricted = Write_only & Read_only;
+
+pub fn make_read_only(value: Text) -> Read_only { Read_only.mk(value) }
+
+pub fn keep_restricted(value: Restricted) -> Restricted { value }

@@ -1,0 +1,8 @@
+cabal-version: 2.4
+name: long-owner-filename-test
+version: 0.0.0
+build-type: Simple
+executable long-owner-filename-test
+  main-is: Host.hs
+  build-depends: base, kio-long-names
+  default-language: Haskell2010

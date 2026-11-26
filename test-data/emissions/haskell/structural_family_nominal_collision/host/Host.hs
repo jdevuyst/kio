@@ -1,14 +1,20 @@
 {-# LANGUAGE DataKinds #-}
-{-# LANGUAGE KindSignatures #-}
+{-# LANGUAGE PackageImports #-}
 
-module Host where
+module Main (main) where
 
-import Data.Kind (Type)
-import qualified KioType_api__ as P
+import Control.Monad (unless)
+import qualified "kio-catalog" Catalog as P
+import qualified "kio-catalog" Catalog.Interface as I
+import qualified "kio-catalog" Catalog.Modules.Api as Api
+import qualified "kio-catalog" Catalog.Types.Modules.Api.Product as Product
 
-type StructuralProduct =
-  P.KioStructT_N16_KioType_uapi_u_u_ProductFamily_KioType_api__Product
-    '[(), ()]
+fields :: I.Product '[Int, Bool]
+fields = (17, True)
 
-type NominalProduct (h :: Type) (m :: Type -> Type) (a :: Type) =
-  P.KioType_api__Product h m a
+main :: IO ()
+main = do
+  let package = P.create () :: P.Package () IO
+  value <- Product.mk package fields :: IO (Api.Product () IO (Int, Bool))
+  result <- Product.get package value
+  unless (result == (17, True)) (fail (show result))

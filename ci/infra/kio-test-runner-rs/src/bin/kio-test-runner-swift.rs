@@ -44,14 +44,9 @@
 //! protocol; Swift conformance is checked at compile time, so if the
 //! emitted FFI drifts, the `StubHost` stops conforming and `swiftc` fails.
 //!
-//! Shaped slots (sum returns, the `loop` step's callback return, a
-//! roundtrip's product / sum payloads) are named through the emitted
-//! package's `ffi.swift` `public typealias`es (`Env_<member>_<slot>` /
-//! `Exp_<member>_<slot>`), referenced **unqualified** because the driver
-//! `import`s the module — a `<Ns>.`-qualified spelling would bind `<Ns>`
-//! to the handle *type* and fail. A sum is a native `enum`; the protocol
-//! fixtures use positional `._<k>` semantic keys, built
-//! `<EnumAlias>._<k>(payload)` and matched `case ._<k>(let p)`.
+//! The driver uses source declarations under the package's module types
+//! and the published Swift `Product` and `Sum` representations. Positional
+//! sum alternatives use `._0` and `._1` at each binary level.
 //!
 //! Exits 0 on success, 1 on a `swiftc` / runtime error; the CLI tier is 2
 //! per `specs/exit-codes.md`. A module call to host `exit(n)` propagates
@@ -92,9 +87,12 @@ use artifact_identity::{ArtifactIdentity, ArtifactIdentityArgs};
 use canonical::{ArrayOp, CanonicalKind};
 use compiler_observer::CompilerObserver;
 use host_api::{
-    AssocType, HostApi, TraitMethod, facade_module_selector, facade_type_selector,
-    swift_export_newtype_member, swift_host_member, swift_host_type_member,
+    AssocType, HostApi, TraitMethod, host_name_core, swift_host_member, swift_host_type_member,
 };
+fn facade_module_selector(source: &str, _root: bool) -> String {
+    host_name_core(source)
+}
+
 use opt_profile::OptProfile;
 use protocol::{
     ExportDriver, HostFnBinding, HostFnBodyKind, HostRoleRef, HostTypeBinding, HostTypeFixture,
@@ -172,7 +170,9 @@ fn run_coexist(
         let mut found = 0usize;
         for entry in entries {
             let path = entry.map_err(|e| e.to_string())?.path();
-            if path.extension().is_some_and(|x| x == "swift") {
+            if path.extension().is_some_and(|x| x == "swift")
+                && path.file_name().is_none_or(|name| name != "Package.swift")
+            {
                 let input = fs::metadata(&path)
                     .map(|metadata| {
                         compiler_admission::NativeCompileInput::from_lengths([metadata.len()])
@@ -192,7 +192,7 @@ fn run_coexist(
     let mut driver = format!("import {mod_a}\nimport {mod_b}\n\n");
     for (tag, prefix, module) in [("A", "first", mod_a), ("B", "second", mod_b)] {
         driver.push_str(&format!(
-            "struct Host{tag}: {module}Host {{\n    typealias greeter__I32 = Int32\n    typealias greeter__String = String\n\n    func greeter__print(_ arg0: String) {{\n        print(\"{prefix}: \" + arg0, terminator: \"\")\n    }}\n}}\n\n"
+            "struct Host{tag}: {module}Host {{\n    var greeter: Provider{tag} {{ Provider{tag}() }}\n}}\n\nstruct Provider{tag}: {module}Capabilities.Greeter.Host {{\n    typealias Root = Host{tag}\n    typealias I32 = Int32\n    typealias String = Swift.String\n\n    func print(_ arg0: Swift.String) {{\n        Swift.print(\"{prefix}: \" + arg0, terminator: \"\")\n    }}\n}}\n\n"
         ));
     }
     // The structural half of the witness: both packages export the same
@@ -201,7 +201,7 @@ fn run_coexist(
     // package surfaces coexist.
     let main = facade_module_selector("main", false);
     driver.push_str(&format!(
-        "let pa = create{mod_a}(host: HostA())\nlet pb = create{mod_b}(host: HostB())\npa.greeter.{main}.main()\npb.greeter.{main}.main()\npa.greeter.{main}.main()\nvar qa = pa.greeter.{main}.pair()\nprint(\"first pair: \\(qa._0) \\(qa._1)\")\nlet qb = pb.greeter.{main}.pair()\nprint(\"second pair: \\(qb._0) \\(qb._1)\")\nqa = pa.greeter.{main}.pair()\nprint(\"first pair: \\(qa._0) \\(qa._1)\")\n"
+        "let pa = {mod_a}::create(host: HostA())\nlet pb = {mod_b}::create(host: HostB())\npa.greeter.{main}.main()\npb.greeter.{main}.main()\npa.greeter.{main}.main()\nvar qa = pa.greeter.{main}.pair()\nprint(\"first pair: \\(qa._0) \\(qa._1)\")\nlet qb = pb.greeter.{main}.pair()\nprint(\"second pair: \\(qb._0) \\(qb._1)\")\nqa = pa.greeter.{main}.pair()\nprint(\"first pair: \\(qa._0) \\(qa._1)\")\n"
     ));
     linked_input = linked_input.with_bytes(driver.len() as u64);
     fs::write(build.path().join("main.swift"), driver)
@@ -585,7 +585,9 @@ fn collect_swift_files(src: &Path, files: &mut Vec<(PathBuf, Vec<u8>)>) -> Resul
     for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
-        if path.extension().is_some_and(|x| x == "swift") {
+        if path.extension().is_some_and(|x| x == "swift")
+            && path.file_name().is_none_or(|name| name != "Package.swift")
+        {
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
             let bytes = fs::read(&path).map_err(|e| format!("reading {}: {e}", path.display()))?;
             files.push((PathBuf::from(name), bytes));
@@ -662,11 +664,13 @@ fn swift_exact_component(source: &str) -> String {
 }
 
 fn swift_host_carrier(identity: HostTypeIdentity, args: &[&str]) -> String {
-    let name = format!(
-        "KioHostType_{}__{}",
-        swift_exact_component(identity.module),
-        swift_exact_component(identity.leaf)
-    );
+    let owner = identity
+        .module
+        .split('/')
+        .map(runner_type_stem)
+        .collect::<Vec<_>>()
+        .join(".");
+    let name = format!("RunnerPackage.{owner}.{}", runner_type_stem(identity.leaf));
     if args.is_empty() {
         name
     } else {
@@ -681,13 +685,6 @@ fn swift_role_ref_type(role: HostRoleRef, host_types: &[HostTypeBinding]) -> Str
         HostTypeFixture::SelectedRole(_) => swift_selected_role_type(binding),
         other => unreachable!("role reference resolved to non-role fixture {other:?}"),
     }
-}
-
-fn swift_assoc_decl_name(assoc: &AssocType) -> String {
-    assoc
-        .boundary_name
-        .clone()
-        .unwrap_or_else(|| assoc.name.clone())
 }
 
 fn swift_assoc_fixture_type(
@@ -764,16 +761,39 @@ fn swift_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> Trai
         ret_type: ret,
         where_clause: String::new(),
     };
-    let alias = |slot: &str| env_alias(binding.module, binding.leaf, slot);
+    let nominal_identity = |source_type: &str| {
+        let ty = format!("RunnerPackage.Testapi.Types.{source_type}");
+        method(vec![ty.clone()], ty)
+    };
     let role = |role| swift_role_ref_type(role, host_types);
     match binding.body {
-        HostFnBodyKind::DirectSumForallEcho { .. } => method(vec![alias("arg0")], alias("ret")),
-        HostFnBodyKind::CallStep { i32, .. } => method(
-            vec![format!("({}) -> Int32", alias("arg0_cbarg0")), role(i32)],
+        HostFnBodyKind::DirectSumForallEcho { .. } => {
+            let ty = "RunnerPackage.Testapi.Api.EchoResult".to_owned();
+            method(vec![ty.clone()], ty)
+        }
+        HostFnBodyKind::CallStep { i32, string, bool_ } => method(
+            vec![
+                format!(
+                    "(Product<{}, Product<{}, {}>>) -> {}",
+                    role(i32),
+                    role(string),
+                    role(bool_),
+                    role(i32)
+                ),
+                role(i32),
+            ],
             role(i32),
         ),
-        HostFnBodyKind::MakePairCallback { i32, .. } => method(
-            vec![format!("(Int32) -> {}", alias("arg0_cbret")), role(i32)],
+        HostFnBodyKind::MakePairCallback { i32, string } => method(
+            vec![
+                format!(
+                    "({}) -> Product<{}, {}>",
+                    role(i32),
+                    role(i32),
+                    role(string)
+                ),
+                role(i32),
+            ],
             role(i32),
         ),
         HostFnBodyKind::MakeStep { i32 } => {
@@ -787,10 +807,17 @@ fn swift_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> Trai
         HostFnBodyKind::InvokeSubstitutedUnitCallback { text } => {
             method(vec![format!("(KioUnit) -> {}", role(text))], role(text))
         }
-        HostFnBodyKind::ReturnedForallUnit | HostFnBodyKind::ForallStageEffects => {
-            method(Vec::new(), alias("ret"))
+        HostFnBodyKind::ReturnedForallUnit | HostFnBodyKind::ForallStageEffects => method(
+            Vec::new(),
+            "RunnerPackage.Testapi.Main.ProduceResult".to_owned(),
+        ),
+        HostFnBodyKind::ObservePacked { i32 } => method(
+            vec!["RunnerPackage.Testapi.Types.Packed".to_owned()],
+            role(i32),
+        ),
+        HostFnBodyKind::SupplyPacked => {
+            method(Vec::new(), "RunnerPackage.Testapi.Types.Packed".to_owned())
         }
-        HostFnBodyKind::ObservePacked { i32 } => method(vec![alias("arg0")], role(i32)),
         HostFnBodyKind::TraceUnit { .. } => method(Vec::new(), "()".to_owned()),
         HostFnBodyKind::StagedUnitCall => TraitMethod {
             name: member,
@@ -813,7 +840,10 @@ fn swift_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> Trai
             ret_type: "t".to_owned(),
             where_clause: String::new(),
         },
-        HostFnBodyKind::ApplyPoly { string } => method(vec![alias("arg0")], role(string)),
+        HostFnBodyKind::ApplyPoly { string } => method(
+            vec!["RunnerPackage.Testapi.Arith.ApplyPolyF".to_owned()],
+            role(string),
+        ),
         HostFnBodyKind::MakeToken { value_i32, token } => method(
             vec![role(value_i32)],
             swift_host_type_member(token.module, token.leaf),
@@ -822,10 +852,12 @@ fn swift_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> Trai
             vec![swift_host_type_member(token.module, token.leaf)],
             role(value_i32),
         ),
-        HostFnBodyKind::RoundFunctor
-        | HostFnBodyKind::RoundPicker
-        | HostFnBodyKind::RoundPolyThunk
-        | HostFnBodyKind::RoundPolyUnitSlot => method(vec![alias("arg0")], alias("ret")),
+        HostFnBodyKind::RoundFunctor => {
+            nominal_identity("Functor<RunnerPackage.Testapi.Types.BoxConstructor>")
+        }
+        HostFnBodyKind::RoundPicker => nominal_identity("PickFirst"),
+        HostFnBodyKind::RoundPolyThunk => nominal_identity("PolyThunk"),
+        HostFnBodyKind::RoundPolyUnitSlot => nominal_identity("UnitSlot<KioUnit>"),
         HostFnBodyKind::StagedSecond { string } => TraitMethod {
             name: member,
             type_params: vec!["A".to_owned(), "B".to_owned()],
@@ -833,28 +865,29 @@ fn swift_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> Trai
             ret_type: role(string),
             where_clause: String::new(),
         },
-        HostFnBodyKind::MakePairStructural { i32, string } => {
-            method(vec![role(i32), role(string)], alias("ret"))
-        }
-        HostFnBodyKind::ProducePair { .. } => method(Vec::new(), alias("ret")),
-        HostFnBodyKind::SumToString { string, .. } => method(vec![alias("arg0")], role(string)),
+        HostFnBodyKind::MakePairStructural { i32, string } => method(
+            vec![role(i32), role(string)],
+            format!("Product<{}, {}>", role(i32), role(string)),
+        ),
+        HostFnBodyKind::ProducePair { i32, string } => method(
+            Vec::new(),
+            format!("Product<{}, {}>", role(i32), role(string)),
+        ),
+        HostFnBodyKind::SumToString { i32, string } => method(
+            vec![format!("Sum<{}, {}>", role(i32), role(string))],
+            role(string),
+        ),
         HostFnBodyKind::UnreachableI32Print { i32 } => method(vec![role(i32)], "()".to_owned()),
         _ => swift_canonical_method(binding, host_types),
     }
 }
 
-/// Build one canonical host fn's Swift-typed [`TraitMethod`]. Shaped
-/// returns are named through the emitted package's `ffi.swift`
-/// `Env_<member>_<slot>` typealiases (referenced unqualified — the driver
-/// `import`s the package module).
 fn swift_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> TraitMethod {
     let module = (!binding.module.is_empty()).then_some(binding.module);
     let member = |l: &str| match module {
         Some(m) => swift_host_member(m, l),
         None => l.to_owned(),
     };
-    let ffi = |sub: &str| format!("Env_{}_{sub}<StubHost>", member(binding.leaf));
-    let ffi_host_free = |sub: &str| format!("Env_{}_{sub}", member(binding.leaf));
     let m = |args: Vec<String>, ret: String| TraitMethod {
         name: member(binding.leaf),
         type_params: Vec::new(),
@@ -883,11 +916,16 @@ fn swift_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding
         HostFnBodyKind::StringSlice { string, index } => {
             m(vec![role(string), role(index), role(index)], role(string))
         }
-        HostFnBodyKind::StringCodeAt { string, index } => {
-            m(vec![role(string), role(index)], ffi("ret"))
+        HostFnBodyKind::StringCodeAt { string, index } => m(
+            vec![role(string), role(index)],
+            format!("Sum<{}, KioUnit>", role(index)),
+        ),
+        HostFnBodyKind::StringToInt { string, int } => {
+            m(vec![role(string)], format!("Sum<{}, KioUnit>", role(int)))
         }
-        HostFnBodyKind::StringToInt { string, .. } => m(vec![role(string)], ffi("ret")),
-        HostFnBodyKind::ReadAsciiLine { .. } => m(Vec::new(), ffi("ret")),
+        HostFnBodyKind::ReadAsciiLine { string } => {
+            m(Vec::new(), format!("Sum<{}, KioUnit>", role(string)))
+        }
         HostFnBodyKind::Arithmetic { number, .. }
         | HostFnBodyKind::FloatArithmetic { number, .. } => {
             let native = role(number);
@@ -900,10 +938,7 @@ fn swift_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding
         HostFnBodyKind::Loop => TraitMethod {
             name: member(binding.leaf),
             type_params: vec!["s".to_owned(), "r".to_owned()],
-            arg_types: vec![
-                format!("(s) -> {}<s, r>", ffi_host_free("arg0_cbret")),
-                "s".to_owned(),
-            ],
+            arg_types: vec!["(s) -> Sum<s, r>".to_owned(), "s".to_owned()],
             ret_type: "r".to_owned(),
             where_clause: String::new(),
         },
@@ -911,10 +946,7 @@ fn swift_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding
             name: member(binding.leaf),
             type_params: vec!["s".to_owned(), "r".to_owned()],
             arg_types: vec![
-                format!(
-                    "(Product<(s) -> r, s>) -> {}<s, r>",
-                    ffi_host_free("arg0_cbret")
-                ),
+                "(Product<(s) -> r, s>) -> Sum<s, r>".to_owned(),
                 "s".to_owned(),
             ],
             ret_type: "r".to_owned(),
@@ -922,12 +954,15 @@ fn swift_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding
         },
         HostFnBodyKind::Array {
             operation, array, ..
-        } => swift_array_method(binding.leaf, operation, array, &member, &ffi_host_free),
+        } => swift_array_method(binding.leaf, operation, array, &member),
         HostFnBodyKind::MakeScalar { string, .. } => {
             m(vec![role(string), role(string)], "Any".to_owned())
         }
         HostFnBodyKind::ScalarOf { value, .. } => m(vec![role(value)], "Any".to_owned()),
-        HostFnBodyKind::ScalarAs { .. } => m(vec!["Any".to_owned()], ffi("ret")),
+        HostFnBodyKind::ScalarAs { value, .. } => m(
+            vec!["Any".to_owned()],
+            format!("Sum<KioUnit, {}>", role(value)),
+        ),
         HostFnBodyKind::ScalarIsTrue { bool_, .. } => m(vec!["Any".to_owned()], role(bool_)),
         HostFnBodyKind::MakeToken { .. }
         | HostFnBodyKind::TokenValue { .. }
@@ -951,6 +986,7 @@ fn swift_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding
         | HostFnBodyKind::ReturnedForallUnit
         | HostFnBodyKind::ForallStageEffects
         | HostFnBodyKind::ObservePacked { .. }
+        | HostFnBodyKind::SupplyPacked
         | HostFnBodyKind::TraceUnit { .. }
         | HostFnBodyKind::StagedUnitCall
         | HostFnBodyKind::UnreachableI32Print { .. } => {
@@ -970,7 +1006,6 @@ fn swift_array_method(
     operation: &str,
     array: HostTypeIdentity,
     member: &dyn Fn(&str) -> String,
-    ffi: &dyn Fn(&str) -> String,
 ) -> TraitMethod {
     let m = |args: &[&str], ret: &str| TraitMethod {
         name: member(leaf),
@@ -979,7 +1014,11 @@ fn swift_array_method(
         ret_type: ret.to_owned(),
         where_clause: String::new(),
     };
-    let arr = swift_host_carrier(array, &["t"]);
+    // The array fixtures also have a testapi/array provider. Its pop-back
+    // result can give the Array module a public type, displacing the short
+    // carrier alias. Their ArrayConstructor marker has no competing claim.
+    let marker = swift_host_carrier(array, &[]);
+    let arr = format!("KioApply1<{marker}Constructor, t>");
     match operation {
         "make-empty" => m(&[], &arr),
         "make-filled" => m(&["Int32", "t"], &arr),
@@ -987,7 +1026,7 @@ fn swift_array_method(
         "get" => m(&[&arr, "Int32"], "t"),
         "set" => m(&[&arr, "Int32", "t"], "()"),
         "push" => m(&[&arr, "t"], "()"),
-        "pop-back" => m(&[&arr], &format!("{}<t>", ffi("ret"))),
+        "pop-back" => m(&[&arr], "Sum<t, KioUnit>"),
         "swap" => m(&[&arr, "Int32", "Int32"], "()"),
         "clear" => m(&[&arr], "()"),
         "clone" => m(&[&arr], &arr),
@@ -995,16 +1034,10 @@ fn swift_array_method(
     }
 }
 
-/// The Swift `ffi.swift` alias naming an env member's shaped slot.
-fn env_alias(module: &str, leaf: &str, slot: &str) -> String {
-    format!("Env_{}_{slot}<StubHost>", swift_host_member(module, leaf))
-}
-
-/// One exported public-newtype member slot in `ffi.swift`.
-fn export_newtype_member_alias(module: &str, newtype: &str, member: &str, slot: &str) -> String {
+fn swift_existential_continuation(newtype: &str) -> String {
     format!(
-        "Exp_{}_{slot}",
-        swift_export_newtype_member(module, newtype, member)
+        "RunnerPackage.Testapi.Types.{}ResultNextArgument",
+        runner_type_stem(newtype)
     )
 }
 
@@ -1014,7 +1047,7 @@ fn render_export_driver_support(contract: protocol::ProtocolContract) -> String 
         .iter()
         .any(|binding| matches!(binding.body, HostFnBodyKind::ForallStageEffects))
     {
-        return "struct KioRunnerForallStage: Env_testapi_main__produce_retImplementation {\n\
+        return "struct KioRunnerForallStage: RunnerPackage.Testapi.Main.ProduceResultImplementation {\n\
                 \ttypealias H = StubHost\n\
                 \tfunc specialize<A>(_: A.Type) -> KioUnit {\n\
                 \t\tprint(\"apply\")\n\
@@ -1024,11 +1057,10 @@ fn render_export_driver_support(contract: protocol::ProtocolContract) -> String 
             .to_owned();
     }
     if contract.execution == ProtocolExecution::Invoke(ExportDriver::HostExistentialRoundtrip) {
-        let continuation =
-            export_newtype_member_alias("testapi/types", "Packed", "get", "ret_typeRet_cbarg0");
-        let payload = env_alias("testapi/arith", "observe", "arg0");
+        let continuation = swift_existential_continuation("Packed");
+        let payload = "RunnerPackage.Testapi.Types.Packed";
         return format!(
-            "final class KioRunnerExistentialState {{\n  var observe: (({payload}) -> Int32)?\n  var observations = 0\n  var openings = 0\n}}\nstruct KioRunnerOpenPacked: {continuation}Implementation {{\n  typealias H = StubHost\n  typealias Outer0 = Int32\n  typealias Outer1 = Int32\n  let state: KioRunnerExistentialState\n  func specialize<U>(_: U.Type) -> {continuation}_typeRet<StubHost, Int32, U> {{\n    return {{ payload in state.openings += 1; return payload._1(payload._0) }}\n  }}\n}}\n"
+            "final class KioRunnerExistentialState {{\n  var observe: (({payload}) -> Int32)?\n  var observations = 0\n  var openings = 0\n  var supplied = 0\n  var reads = 0\n}}\nprivate struct KioRunnerSeed {{ let text: String }}\nstruct KioRunnerOpenPacked: {continuation}Implementation {{\n  typealias H = StubHost\n  typealias Outer0 = Int32\n  typealias Outer1 = Int32\n  let state: KioRunnerExistentialState\n  func specialize<U>(_: U.Type) -> {continuation}Specialized<Int32, U> {{\n    return {{ payload in state.openings += 1; return payload._1(payload._0) }}\n  }}\n}}\n"
         );
     }
     if contract
@@ -1036,7 +1068,7 @@ fn render_export_driver_support(contract: protocol::ProtocolContract) -> String 
         .iter()
         .any(|binding| matches!(binding.body, HostFnBodyKind::ReturnedForallUnit))
     {
-        return "struct KioRunnerReturnedForall: Env_testapi_main__produce_retImplementation {\n\
+        return "struct KioRunnerReturnedForall: RunnerPackage.Testapi.Main.ProduceResultImplementation {\n\
                 \ttypealias H = StubHost\n\
                 \tfunc specialize<KioType_0>(_: KioType_0.Type) -> KioUnit {\n\
                 \t\treturn KioUnit()\n\
@@ -1055,50 +1087,24 @@ fn render_export_driver_support(contract: protocol::ProtocolContract) -> String 
             unreachable!("newtype visibility protocol has no selected I32 host type")
         });
     let selected = swift_selected_role_type(binding);
-    let unit = export_newtype_member_alias(
-        "testapi/types",
-        "Existential_unit",
-        "get",
-        "ret_typeRet_cbarg0",
-    );
-    let empty = export_newtype_member_alias(
-        "testapi/types",
-        "Existential_empty",
-        "get",
-        "ret_typeRet_cbarg0",
-    );
-    let constructor =
-        export_newtype_member_alias("testapi/types", "Constructor_spread", "mk", "arg0");
-    let spread = export_newtype_member_alias(
-        "testapi/types",
-        "Existential_spread",
-        "get",
-        "ret_typeRet_cbarg0",
-    );
-    let recursive = export_newtype_member_alias(
-        "testapi/types",
-        "Recursive_existential_function",
-        "get",
-        "ret_typeRet_cbarg0",
-    );
-    let recursive_value = export_newtype_member_alias(
-        "testapi/types",
-        "Recursive_existential_function",
-        "get",
-        "arg0",
-    );
+    let unit = swift_existential_continuation("Existential_unit");
+    let empty = swift_existential_continuation("Existential_empty");
+    let constructor = "RunnerPackage.Testapi.Types.ConstructorSpreadPayload";
+    let spread = swift_existential_continuation("Existential_spread");
+    let recursive = swift_existential_continuation("Recursive_existential_function");
+    let recursive_value = "RunnerPackage.Testapi.Types.RecursiveExistentialFunction";
     format!(
         "struct KioRunnerExistentialUnitContinuation: {unit}Implementation {{\n\
          \ttypealias H = StubHost\n\
          \ttypealias Outer0 = {selected}\n\
-         \tfunc specialize<U>(_: U.Type) -> {unit}_typeRet<{selected}, U> {{\n\
+         \tfunc specialize<U>(_: U.Type) -> {unit}Specialized<{selected}, U> {{\n\
          \t\treturn {{ _ in {selected}(89) }}\n\
          \t}}\n\
          }}\n\n\
          struct KioRunnerExistentialEmptyContinuation: {empty}Implementation {{\n\
          \ttypealias H = StubHost\n\
          \ttypealias Outer0 = (KioUnit) -> {selected}\n\
-         \tfunc specialize<U>(_: U.Type) -> {empty}_typeRet<{selected}> {{\n\
+         \tfunc specialize<U>(_: U.Type) -> {empty}Specialized<{selected}> {{\n\
          \t\treturn {{ _ in {selected}(90) }}\n\
          \t}}\n\
          }}\n\n\
@@ -1108,20 +1114,20 @@ fn render_export_driver_support(contract: protocol::ProtocolContract) -> String 
            typealias Outer0 = {selected}\n\
            typealias Outer1 = {selected}\n\
            let counts: KioRunnerVisibilityCounts\n\
-           func specialize<A>(_: A.Type) -> {constructor}_typeRet<StubHost, A> {{ return {{ value in counts.inputs.append(value._0.value); return {selected}(value._0.value + 3) }} }}\n\
+           func specialize<A>(_: A.Type) -> {constructor}Specialized<A> {{ return {{ value in counts.inputs.append(value._0.value); return {selected}(value._0.value + 3) }} }}\n\
          }}\n\
          struct KioRunnerOpenSpread: {spread}Implementation {{\n\
            typealias H = StubHost\n\
            typealias Outer0 = {selected}\n\
            let counts: KioRunnerVisibilityCounts\n\
-           func specialize<U>(_: U.Type) -> {spread}_typeRet<StubHost, {selected}, U> {{ return {{ _ in counts.spreadOpens += 1; return {selected}(91) }} }}\n\
+           func specialize<U>(_: U.Type) -> {spread}Specialized<{selected}, U> {{ return {{ _ in counts.spreadOpens += 1; return {selected}(91) }} }}\n\
          }}\n\
          struct KioRunnerOpenRecursive: {recursive}Implementation {{\n\
            typealias H = StubHost\n\
-           typealias Outer0 = {recursive_value}<StubHost>\n\
+           typealias Outer0 = {recursive_value}\n\
            typealias Outer1 = {selected}\n\
            let counts: KioRunnerVisibilityCounts\n\
-           func specialize<U>(_: U.Type) -> {recursive}_typeRet<StubHost, {selected}, U> {{ return {{ _ in counts.recursiveOpens += 1; return {selected}(92) }} }}\n\
+           func specialize<U>(_: U.Type) -> {recursive}Specialized<{selected}, U> {{ return {{ _ in counts.recursiveOpens += 1; return {selected}(92) }} }}\n\
          }}\n\n"
     )
 }
@@ -1130,21 +1136,238 @@ fn render_export_driver_support(contract: protocol::ProtocolContract) -> String 
 // Driver synthesis.
 // =========================================================================
 
+// The fixed protocol independently supplies the current exact owner identities.
+// Allocation mirrors the documented native scopes; no emitted file is read.
+struct SwiftRunnerHostNames {
+    names: std::collections::BTreeMap<String, String>,
+    owners: std::collections::BTreeSet<String>,
+}
+
+fn runner_claim(role: &str, path: &str, leaf: &str) -> String {
+    format!("{role}:{path}:{leaf}")
+}
+
+fn runner_type_stem(source: &str) -> String {
+    let mut name = host_api::host_name_core(source);
+    if let Some((index, first)) = name.char_indices().find(|(_, c)| c.is_ascii_alphabetic()) {
+        name.replace_range(index..index + 1, &first.to_ascii_uppercase().to_string());
+    }
+    name
+}
+
+fn runner_owner_stem(path: &str) -> String {
+    let mut parts = path.split('/');
+    let mut stem = host_api::host_name_core(parts.next().unwrap_or_default());
+    for part in parts {
+        stem.push_str(&runner_type_stem(part));
+    }
+    stem
+}
+
+impl SwiftRunnerHostNames {
+    fn new(host: &HostApi, handle: &str) -> Self {
+        use std::collections::{BTreeMap, BTreeSet};
+        let mut owners = BTreeSet::new();
+        for binding in &host.types {
+            if binding.rendered.type_params.is_empty() {
+                owners.insert(binding.identity.module.clone());
+            }
+        }
+        for binding in &host.functions {
+            owners.insert(binding.identity.module.clone());
+        }
+        let mut modules = BTreeSet::new();
+        let mut claims = BTreeMap::<String, Vec<(String, String, bool)>>::new();
+        let mut add = |scope: String, id: String, preferred: String, module: bool| {
+            claims
+                .entry(scope)
+                .or_default()
+                .push((id, preferred, module));
+        };
+        for path in &owners {
+            let mut parent = String::new();
+            for part in path.split('/') {
+                let child = if parent.is_empty() {
+                    part.to_owned()
+                } else {
+                    format!("{parent}/{part}")
+                };
+                if modules.insert(child.clone()) {
+                    add(
+                        format!("namespace:{parent}"),
+                        runner_claim("module", &child, ""),
+                        runner_type_stem(part),
+                        true,
+                    );
+                }
+                parent = child;
+            }
+            add(
+                format!("namespace:{path}"),
+                runner_claim("protocol", path, ""),
+                "Host".to_owned(),
+                false,
+            );
+            add(
+                "root-type".to_owned(),
+                runner_claim("associated", path, ""),
+                format!("{}Provider", runner_type_stem(&runner_owner_stem(path))),
+                true,
+            );
+            if host
+                .functions
+                .iter()
+                .any(|entry| &entry.identity.module == path)
+            {
+                add(
+                    "root-value".to_owned(),
+                    runner_claim("getter", path, ""),
+                    runner_owner_stem(path),
+                    true,
+                );
+            }
+        }
+        for entry in &host.types {
+            if entry.rendered.type_params.is_empty() {
+                add(
+                    format!("owner-type:{}", entry.identity.module),
+                    runner_claim("type", &entry.identity.module, &entry.identity.leaf),
+                    runner_type_stem(&entry.identity.leaf),
+                    false,
+                );
+            }
+        }
+        for entry in &host.functions {
+            add(
+                format!("owner-value:{}", entry.identity.module),
+                runner_claim("function", &entry.identity.module, &entry.identity.leaf),
+                host_api::host_name_core(&entry.identity.leaf),
+                false,
+            );
+        }
+        let mut names = BTreeMap::new();
+        for (scope, mut group) in claims {
+            group.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
+            let mut used = BTreeSet::new();
+            if scope.starts_with("owner-type:") {
+                used.extend([
+                    "Root".to_owned(),
+                    "Type".to_owned(),
+                    "Protocol".to_owned(),
+                    format!("{handle}Host"),
+                ]);
+            }
+            let mut losers = Vec::new();
+            for (id, preferred, _) in group {
+                if used.insert(preferred.clone()) {
+                    names.insert(id, preferred);
+                } else {
+                    losers.push((id, preferred));
+                }
+            }
+            for (id, preferred) in losers {
+                let mut candidate = format!("{preferred}_");
+                while !used.insert(candidate.clone()) {
+                    candidate.push('_');
+                }
+                names.insert(id, candidate);
+            }
+        }
+        Self { names, owners }
+    }
+
+    fn name(&self, role: &str, path: &str, leaf: &str) -> String {
+        format!("`{}`", self.names[&runner_claim(role, path, leaf)])
+    }
+
+    fn protocol(&self, path: &str, handle: &str) -> String {
+        let mut result = format!("{handle}Capabilities");
+        let mut parent = String::new();
+        for part in path.split('/') {
+            parent = if parent.is_empty() {
+                part.to_owned()
+            } else {
+                format!("{parent}/{part}")
+            };
+            result.push('.');
+            result.push_str(&self.name("module", &parent, ""));
+        }
+        result.push('.');
+        result.push_str(&self.name("protocol", path, ""));
+        result
+    }
+}
+
+fn runner_provider_type(ty: &str, host: &HostApi, names: &SwiftRunnerHostNames) -> String {
+    let mut out = String::new();
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        if word.is_empty() {
+            return;
+        }
+        if let Some(entry) = host.types.iter().find(|entry| {
+            entry.rendered.type_params.is_empty()
+                && swift_host_type_member(&entry.identity.module, &entry.identity.leaf) == *word
+        }) {
+            out.push_str(&format!(
+                "StubHost.{}.{}",
+                names.name("associated", &entry.identity.module, ""),
+                names.name("type", &entry.identity.module, &entry.identity.leaf)
+            ));
+        } else if !out.ends_with('.') && is_swift_standard_type(word) {
+            out.push_str("Swift::");
+            out.push_str(word);
+        } else {
+            out.push_str(word);
+        }
+        word.clear();
+    };
+    for character in ty.chars() {
+        if character.is_alphanumeric() || character == '_' {
+            word.push(character);
+        } else {
+            flush(&mut word, &mut out);
+            out.push(character);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
+}
+
+fn is_swift_standard_type(name: &str) -> bool {
+    matches!(
+        name,
+        "String"
+            | "Bool"
+            | "Int"
+            | "Int8"
+            | "Int16"
+            | "Int32"
+            | "Int64"
+            | "Int128"
+            | "UInt"
+            | "UInt8"
+            | "UInt16"
+            | "UInt32"
+            | "UInt64"
+            | "UInt128"
+            | "Float"
+            | "Double"
+    )
+}
+
 /// Build the Swift `main.swift` driver: a `StubHost` conforming to the
 /// emitted `<Ns>Host` protocol plus top-level code that instantiates the
 /// package and runs the protocol. `module` is the harness-supplied effective
-/// artifact namespace; the branded host protocol (`<Handle>Host`) and factory
-/// (`create<Handle>`) use that module as their handle verbatim.
+/// artifact namespace; the host protocol is `<Ns>Host` and the factory is
+/// `<Ns>.create`.
 fn build_driver(module: &str, host: &HostApi, protocol: RunnerProtocol) -> String {
     let contract = protocol.contract();
     let handle = module;
     let mut out = String::new();
     out.push_str("// Generated by kio-test-runner-swift — do not edit by hand.\n");
     // The driver is a *separate* module — a real host — that `import`s the
-    // emitted package `<module>`, so it references the package's `public`
-    // symbols **unqualified**. A `<module>.<name>` spelling would bind
-    // `<module>` to the handle *type* (which equals the module name) and
-    // fail; import brings the names into scope directly.
+    // emitted package `<module>` and calls its module-qualified factory.
     out.push_str("import Foundation\n");
     out.push_str(&format!("import {module}\n\n"));
 
@@ -1171,12 +1394,16 @@ fn build_driver(module: &str, host: &HostApi, protocol: RunnerProtocol) -> Strin
     if needs_stdin {
         out.push_str(STDIN_READER_DECL);
     }
-    let needs_exit = contract
-        .host_fns
-        .iter()
-        .any(|binding| matches!(binding.body, HostFnBodyKind::Exit { .. }));
+    let needs_exit = contract.host_fns.iter().any(|binding| {
+        matches!(
+            binding.body,
+            HostFnBodyKind::Exit { .. }
+                | HostFnBodyKind::ReadAsciiLine { .. }
+                | HostFnBodyKind::StringSlice { .. }
+        )
+    });
     if needs_exit {
-        out.push_str(CLAMP_EXIT_DECL);
+        out.push_str(PROCESS_EXIT_DECL);
     }
 
     let has_returned_forall_state = contract
@@ -1187,6 +1414,7 @@ fn build_driver(module: &str, host: &HostApi, protocol: RunnerProtocol) -> Strin
         out.push_str("var returnedForallProduced = false\n\n");
     }
 
+    let names = SwiftRunnerHostNames::new(host, handle);
     out.push_str(&format!("struct StubHost: {handle}Host {{\n"));
     if protocol == RunnerProtocol::SameArtifactExchange {
         out.push_str("let exchangeLabel: String\n");
@@ -1194,30 +1422,91 @@ fn build_driver(module: &str, host: &HostApi, protocol: RunnerProtocol) -> Strin
     if protocol == RunnerProtocol::HostExistentialRoundtrip {
         out.push_str("let state: KioRunnerExistentialState\n");
     }
-    for assoc in host.assoc_types() {
-        if let Some(native) = swift_assoc_fixture_type(contract, assoc) {
-            let member = swift_assoc_decl_name(assoc);
-            out.push_str(&format!("typealias {member} = {native}\n"));
+    for path in &names.owners {
+        let provider = format!("KioRunnerProvider_{}", swift_exact_component(path));
+        let assoc = names.name("associated", path, "");
+        out.push_str(&format!("typealias {assoc} = {provider}\n"));
+        if host
+            .functions
+            .iter()
+            .any(|entry| &entry.identity.module == path)
+        {
+            let getter = names.name("getter", path, "");
+            let args = if protocol == RunnerProtocol::SameArtifactExchange {
+                "exchangeLabel: exchangeLabel"
+            } else if protocol == RunnerProtocol::HostExistentialRoundtrip {
+                "state: state"
+            } else {
+                ""
+            };
+            out.push_str(&format!(
+                "var {getter}: {provider} {{ {provider}({args}) }}\n"
+            ));
         }
     }
-    if !host.types.is_empty() && !host.functions.is_empty() {
-        out.push('\n');
-    }
-    for (method, binding) in host.methods().zip(contract.host_fns) {
-        let kind = canonical_kind(binding.body);
-        out.push_str(&render_method(method, binding, &kind, contract.host_types));
-        out.push('\n');
-    }
     out.push_str("}\n\n");
+    for path in &names.owners {
+        let provider = format!("KioRunnerProvider_{}", swift_exact_component(path));
+        let interface = names.protocol(path, handle);
+        out.push_str(&format!(
+            "struct {provider}: {interface} {{\ntypealias Root = StubHost\n"
+        ));
+        if protocol == RunnerProtocol::SameArtifactExchange {
+            out.push_str("let exchangeLabel: String\n");
+        }
+        if protocol == RunnerProtocol::HostExistentialRoundtrip {
+            out.push_str("let state: KioRunnerExistentialState\n");
+        }
+        for entry in host
+            .types
+            .iter()
+            .filter(|entry| &entry.identity.module == path)
+        {
+            if let Some(native) = swift_assoc_fixture_type(contract, &entry.rendered) {
+                let member = names.name("type", path, &entry.identity.leaf);
+                let native = if is_swift_standard_type(&native) {
+                    format!("Swift::{native}")
+                } else {
+                    native
+                };
+                out.push_str(&format!("typealias {member} = {native}\n"));
+            }
+        }
+        for (entry, binding) in host
+            .functions
+            .iter()
+            .zip(contract.host_fns)
+            .filter(|(entry, _)| &entry.identity.module == path)
+        {
+            let mut method = entry.rendered.clone();
+            method.name = names.name("function", path, &entry.identity.leaf);
+            for ty in &mut method.arg_types {
+                *ty = runner_provider_type(ty, host, &names);
+            }
+            method.ret_type = runner_provider_type(&method.ret_type, host, &names);
+            let kind = canonical_kind(binding.body);
+            out.push_str(&render_method(&method, binding, &kind, contract.host_types));
+            out.push('\n');
+        }
+        out.push_str("}\n\n");
+    }
     out.push_str(&render_export_driver_support(contract));
 
     if protocol == RunnerProtocol::SameArtifactExchange {
-        out.push_str(&format!("let pkg = create{handle}(host: StubHost(exchangeLabel: \"first\"))\nlet pkgSecond = create{handle}(host: StubHost(exchangeLabel: \"second\"))\n"));
+        out.push_str(&format!("let pkg = {handle}::create(host: StubHost(exchangeLabel: \"first\"))\nlet pkgSecond = {handle}::create(host: StubHost(exchangeLabel: \"second\"))\n"));
     } else if protocol == RunnerProtocol::HostExistentialRoundtrip {
-        out.push_str(&format!("let state = KioRunnerExistentialState()\nlet pkg = create{handle}(host: StubHost(state: state))\n"));
+        out.push_str(&format!("let state = KioRunnerExistentialState()\nlet pkg = {handle}::create(host: StubHost(state: state))\n"));
     } else {
-        out.push_str(&format!("let pkg = create{handle}(host: StubHost())\n"));
+        out.push_str(&format!("let pkg = {handle}::create(host: StubHost())\n"));
     }
+    let package_type = if module == "Package" {
+        "Package_"
+    } else {
+        "Package"
+    };
+    out.push_str(&format!(
+        "typealias RunnerPackage = {module}::{package_type}<StubHost>\n"
+    ));
     out.push_str(&render_main_body(contract));
     out.push_str("_ = pkg\n");
     out
@@ -1290,58 +1579,17 @@ fn render_export_driver(
     let types_ns = module("types");
     let left_ns = module("left");
     let right_ns = module("right");
-    let constructor_only = facade_type_selector("Constructor_only");
-    let projector_only = facade_type_selector("Projector_only");
-    let both_public = facade_type_selector("Both_public");
-    let shared = facade_type_selector("Shared");
-    let constructor_pair = facade_type_selector("Constructor_pair");
-    let projector_pair = facade_type_selector("Projector_pair");
-    let constructor_generic = facade_type_selector("Constructor_generic");
-    let projector_generic = facade_type_selector("Projector_generic");
-    let packed_function = facade_type_selector("Packed_function");
-    let existential_unit = facade_type_selector("Existential_unit");
-    let existential_empty = facade_type_selector("Existential_empty");
-    let recursive_both = facade_type_selector("Recursive_both");
-    let recursive_constructor = facade_type_selector("Recursive_constructor");
-    let recursive_projector = facade_type_selector("Recursive_projector");
-    let constructor_spread = facade_type_selector("Constructor_spread");
-    let projector_spread = facade_type_selector("Projector_spread");
-    let existential_spread = facade_type_selector("Existential_spread");
-    let recursive_existential_function = facade_type_selector("Recursive_existential_function");
-    let constructor_spread_arg =
-        export_newtype_member_alias("testapi/types", "Constructor_spread", "mk", "arg0");
-    let existential_spread_continuation = export_newtype_member_alias(
-        "testapi/types",
-        "Existential_spread",
-        "get",
-        "ret_typeRet_cbarg0",
-    );
-    let recursive_existential_continuation = export_newtype_member_alias(
-        "testapi/types",
-        "Recursive_existential_function",
-        "get",
-        "ret_typeRet_cbarg0",
-    );
-    let pair = facade_type_selector("Pair");
-    let root = facade_type_selector("Root");
-    let wrap = facade_type_selector("Wrap");
-    let a = facade_type_selector("A");
-    let b = facade_type_selector("B");
-    let constructor_pair_arg =
-        export_newtype_member_alias("testapi/types", "Constructor_pair", "mk", "arg0");
-    let pair_arg = export_newtype_member_alias("testapi/types", "Pair", "mk", "arg0");
-    let existential_unit_continuation = export_newtype_member_alias(
-        "testapi/types",
-        "Existential_unit",
-        "get",
-        "ret_typeRet_cbarg0",
-    );
-    let existential_empty_continuation = export_newtype_member_alias(
-        "testapi/types",
-        "Existential_empty",
-        "get",
-        "ret_typeRet_cbarg0",
-    );
+    let type_root = if has_export_root {
+        "RunnerPackage.Testapi"
+    } else {
+        "RunnerPackage"
+    };
+    let constructor_spread_arg = "RunnerPackage.Testapi.Types.ConstructorSpreadPayload";
+    let existential_spread_continuation = swift_existential_continuation("Existential_spread");
+    let recursive_existential_continuation =
+        swift_existential_continuation("Recursive_existential_function");
+    let existential_unit_continuation = swift_existential_continuation("Existential_unit");
+    let existential_empty_continuation = swift_existential_continuation("Existential_empty");
 
     let body = match driver {
         ExportDriver::IncomingCallableViews => {
@@ -1377,47 +1625,39 @@ fn render_export_driver(
             format!("let q = {main_ns}.makePair(7, \"hello\")\nprint(q._0, q._1)\n")
         }
         ExportDriver::MultilabelRoundtrip => format!(
-            "let payload = Exp_testapi_main__say_arg0<StubHost>(_0: {main_ns}.{a}.mk(42), _1: {main_ns}.{b}.mk(\"shown\\n\"))\n\
+            "let payload = Product(_0: {type_root}.Main.A(42), _1: {type_root}.Main.B(\"shown\\n\"))\n\
              {main_ns}.say(payload)\n\
-             let row = {main_ns}.echoPair(Exp_testapi_main__echoPair_arg0<StubHost>(_0: {main_ns}.{a}.mk(88), _1: {main_ns}.{b}.mk(\"99\")))\n\
-             print({main_ns}.{a}.get(row._0))\n\
-             print({main_ns}.{b}.get(row._1))\n\
-             print({main_ns}.{a}.get({main_ns}.echoA({main_ns}.{a}.mk(111))))\n"
+             let row = {main_ns}.echoPair(Product(_0: {type_root}.Main.A(88), _1: {type_root}.Main.B(\"99\")))\n\
+             print(row._0.value)\n\
+             print(row._1.value)\n\
+             print({main_ns}.echoA({type_root}.Main.A(111)).value)\n"
         ),
         ExportDriver::HostExistentialRoundtrip => {
-            let packed = facade_type_selector("Packed");
-            let continuation = export_newtype_member_alias(
-                "testapi/types",
-                "Packed",
-                "get",
-                "ret_typeRet_cbarg0",
-            );
+            let continuation = swift_existential_continuation("Packed");
             format!(
-                "state.observe = {{ value in {types_ns}.{packed}.get(value).specialize(asKioType: Int32.self)({continuation}<StubHost, Int32>(KioRunnerOpenPacked(state: state))) }}\nlet result = {main_ns}.exercise()\nprecondition(result._0 == 37 && result._1 == 83 && state.observations == 2 && state.openings == 2)\nprint(\"existential host opening ok\")\n"
+                "state.observe = {{ value in value.value.specialize(asKioType: Int32.self)({continuation}<Int32>(KioRunnerOpenPacked(state: state))) }}\nlet result = {main_ns}.exercise()\nprecondition(result._0 == 37 && result._1 == 83 && state.observations == 2 && state.openings == 2)\nprint(\"existential host opening ok\")\nprecondition(state.supplied == 0 && state.reads == 0)\nprecondition({main_ns}.readSupplied() == 97 && state.supplied == 1 && state.reads == 1)\nprint(\"existential package opening ok\")\n"
             )
         }
         ExportDriver::FunctorDictRoundtrip => {
-            let box_type = format!("{types_ns}.{}", facade_type_selector("Box"));
-            let functor = format!("{types_ns}.{}", facade_type_selector("Functor"));
             format!(
                 r#"var integers: [Int32] = []
 var texts: [String] = []
 let toText: (Int32) -> String = {{ value in integers.append(value); return "v:\(value)" }}
 let toInteger: (String) -> Int32 = {{ value in texts.append(value); return Int32(value.count) }}
 let dict = {main_ns}.echoFunctor({main_ns}.boxFunctor())
-let first = {main_ns}.applyFunctor(dict, toText, {box_type}.mk(Product(_0: Int32(42), _1: KioUnit())))
-precondition({box_type}.get(first)._0 == "v:42")
-let second = {main_ns}.applyFunctor(dict, toInteger, {box_type}.mk(Product(_0: "apple", _1: KioUnit())))
-precondition({box_type}.get(second)._0 == 5)
-let mapping = {functor}.get(dict)
-let integerInput = {box_type}.mk(Product(_0: Int32(7), _1: KioUnit()))
+let first = {main_ns}.applyFunctor(dict, toText, {type_root}.Types.Box(Product(_0: Int32(42), _1: KioUnit())))
+precondition(first.value._0 == "v:42")
+let second = {main_ns}.applyFunctor(dict, toInteger, {type_root}.Types.Box(Product(_0: "apple", _1: KioUnit())))
+precondition(second.value._0 == 5)
+let mapping = dict.value
+let integerInput = {type_root}.Types.Box(Product(_0: Int32(7), _1: KioUnit()))
 let third = mapping.specialize(asKioType: Int32.self).specialize(asKioType: String.self)(Product(_0: toText, _1: integerInput))
 let thirdBox = third
-precondition({box_type}.get(thirdBox)._0 == "v:7")
-let textInput = {box_type}.mk(Product(_0: "pear", _1: KioUnit()))
+precondition(thirdBox.value._0 == "v:7")
+let textInput = {type_root}.Types.Box(Product(_0: "pear", _1: KioUnit()))
 let fourth = mapping.specialize(asKioType: String.self).specialize(asKioType: Int32.self)(Product(_0: toInteger, _1: textInput))
 let fourthBox = fourth
-precondition({box_type}.get(fourthBox)._0 == 4)
+precondition(fourthBox.value._0 == 4)
 precondition(integers == [42, 7] && texts == ["apple", "pear"])
 print("functor dictionary ok")
 "#
@@ -1425,15 +1665,15 @@ print("functor dictionary ok")
         }
         ExportDriver::DirectSumForallBoundary => format!(
             r#"
-struct KioRunnerDirectSumIdentity: Exp_testapi_api__relay_arg0_arm1Implementation {{
+struct KioRunnerDirectSumIdentity: RunnerPackage.Testapi.Api.RelayValueRightImplementation {{
     typealias H = StubHost
     func specialize<T>(_ type: T.Type) -> (T) -> T {{
         return {{ value in print("poly call"); return value }}
     }}
 }}
-let unit = Exp_testapi_api__relay_arg0<StubHost>._0({{ (_unit: KioUnit) -> Int32 in print("unit call"); return 17 }})
-let poly = Exp_testapi_api__relay_arg0<StubHost>._1(Exp_testapi_api__relay_arg0_arm1<StubHost>(KioRunnerDirectSumIdentity()))
-let callback: Exp_testapi_api__throughCallback_arg1<StubHost> = {{ value in print("callback"); return value }}
+let unit = RunnerPackage.Testapi.Api.RelayValue._0({{ (_unit: KioUnit) -> Int32 in print("unit call"); return 17 }})
+let poly = RunnerPackage.Testapi.Api.RelayValue._1(RunnerPackage.Testapi.Api.RelayValueRight(KioRunnerDirectSumIdentity()))
+let callback: (RunnerPackage.Testapi.Api.RelayValue) -> RunnerPackage.Testapi.Api.RelayValue = {{ value in print("callback"); return value }}
 for viaCallback in [false, true] {{
     let left = viaCallback ? {api_ns}.throughCallback(unit, callback) : {api_ns}.relay(unit)
     print("unit ready")
@@ -1462,14 +1702,14 @@ for viaCallback in [false, true] {{
         ExportDriver::CallableSlotsRoundtrip => format!(
             "var productCalls = 0\n\
              let productStep: (Int32) -> Int32 = {{ value in productCalls += 1; return value + 5 }}\n\
-             precondition({main_ns}.applyProduct(Exp_testapi_main__applyProduct_arg0<StubHost>(_0: productStep, _1: 11)) == 16)\n\
-             let echoedProduct = {main_ns}.echoProduct(Exp_testapi_main__echoProduct_arg0<StubHost>(_0: productStep, _1: 17))\n\
+             precondition({main_ns}.applyProduct(Product(_0: productStep, _1: 11)) == 16)\n\
+             let echoedProduct = {main_ns}.echoProduct(Product(_0: productStep, _1: 17))\n\
              precondition(echoedProduct._1 == 17 && echoedProduct._0(echoedProduct._1) == 22)\n\
              let madeProduct = {main_ns}.makeProduct(23)\n\
              precondition(madeProduct._1 == 23 && madeProduct._0(29) == 29)\n\
              var sumCalls = 0\n\
              let sumStep: (Int32) -> Int32 = {{ value in sumCalls += 1; return value + 7 }}\n\
-             let sum = Exp_testapi_main__applySum_arg0<StubHost>._0(sumStep)\n\
+             let sum = Sum<(Int32) -> Int32, Int32>._0(sumStep)\n\
              precondition({main_ns}.applySum(sum, 31) == 38)\n\
              switch {main_ns}.echoSum(sum) {{ case ._0(let step): precondition(step(37) == 44); case ._1: fatalError(\"callable sum arm changed\") }}\n\
              switch {main_ns}.makeCallableSum() {{ case ._0(let step): precondition(step(41) == 41); case ._1: fatalError(\"callable sum arm changed\") }}\n\
@@ -1523,58 +1763,56 @@ for viaCallback in [false, true] {{
         }
         ExportDriver::OpaqueProductRoundtrip => format!(
             r#"
-let host = KioHostType_testapi__Box<Product<Int32, Int32>>(Product<Int32, Int32>(_0: 11, _1: 17))
+let host = RunnerPackage.Testapi.Box<Product<Int32, Int32>>(Product<Int32, Int32>(_0: 11, _1: 17))
 for value in [{main_ns}.direct(host), {main_ns}.relayed(host)] {{ print(value._0, value._1) }}
 let kio = {main_ns}.make()
 for value in [{main_ns}.direct(kio), {main_ns}.relayed(kio)] {{ print(value._0, value._1) }}
 "#
         ),
         ExportDriver::GenericNominalOpaqueRoundtrip => {
-            let wrapped = facade_type_selector("Wrapped");
             format!(
                 r#"
-let nominal = {main_ns}.{wrapped}.mk(KioRunnerSelectedI32(37))
-print({main_ns}.read(KioHostType_testapi__Box(nominal)).value)
+let nominal = {type_root}.Main.Wrapped(KioRunnerSelectedI32(37))
+print({main_ns}.read(RunnerPackage.Testapi.Box(nominal)).value)
 let kio = {main_ns}.make(KioRunnerSelectedI32(61))
 print({main_ns}.read(kio).value)
-let native = kio.value(as: Exp_testapi_main__unwrap_arg0<StubHost>.self)
+let native = kio.value(as: RunnerPackage.Testapi.Main.Wrapped<KioRunnerSelectedI32>.self)
 print({main_ns}.unwrap(native).value)
 "#
             )
         }
         ExportDriver::OpaqueCompoundRoundtrip => {
-            let wrapped = facade_type_selector("Wrapped");
             format!(
                 r#"
 typealias Number = KioRunnerSelectedI32
 typealias Choice = Sum<Number, KioUnit>
-print({main_ns}.readSum(KioHostType_testapi__Box<Choice>(Choice._0(Number(19)))).value)
-print({main_ns}.readSum(KioHostType_testapi__Box<Choice>(Choice._1(KioUnit()))).value)
+print({main_ns}.readSum(RunnerPackage.Testapi.Box<Choice>(Choice._0(Number(19)))).value)
+print({main_ns}.readSum(RunnerPackage.Testapi.Box<Choice>(Choice._1(KioUnit()))).value)
 print({main_ns}.readSum({main_ns}.makeSum()).value)
 print({main_ns}.readSum({main_ns}.makeEmpty()).value)
 var calls = 0
 let step: (Number) -> Number = {{ value in calls += 1; print("call"); return Number(value.value + 1) }}
-let host = KioHostType_testapi__Box<(Number) -> Number>(step)
+let host = RunnerPackage.Testapi.Box<(Number) -> Number>(step)
 precondition(calls == 0)
 print({main_ns}.call(host, Number(31)).value)
 print({main_ns}.call(host, Number(43)).value)
 precondition(calls == 2)
 print({main_ns}.call({main_ns}.makeCallable(), Number(47)).value)
-let nominal = {main_ns}.{wrapped}.mk(Product(_0: Number(41), _1: Number(43)))
-for value in [{main_ns}.readNominal(KioHostType_testapi__Box(nominal)), {main_ns}.readNominal({main_ns}.makeNominal())] {{ print(value._0.value, value._1.value) }}
+let nominal = {type_root}.Main.Wrapped(Product(_0: Number(41), _1: Number(43)))
+for value in [{main_ns}.readNominal(RunnerPackage.Testapi.Box(nominal)), {main_ns}.readNominal({main_ns}.makeNominal())] {{ print(value._0.value, value._1.value) }}
 "#
             )
         }
         ExportDriver::StructuralRoundtrip => format!(
-            "let p = Exp_testapi_main__pairSwap_arg0<StubHost>(_0: 42, _1: \"hello\")\n\
+            "let p = Product<Int32, String>(_0: 42, _1: \"hello\")\n\
              let q = {main_ns}.pairSwap(p)\n\
              print(q._0, q._1)\n\
-             print({main_ns}.dispatchLeft(Exp_testapi_main__dispatchLeft_arg0<StubHost>._0(7)))\n\
-             print({main_ns}.dispatchLeft(Exp_testapi_main__dispatchLeft_arg0<StubHost>._1(\"from-sum\")))\n\
-             let wide: Exp_testapi_main__rotate_arg0<StubHost> = Product(_0: 1, _1: Product(_0: 2, _1: Product(_0: 3, _1: Product(_0: 4, _1: Product(_0: 5, _1: Product(_0: 6, _1: Product(_0: 7, _1: Product(_0: 8, _1: Product(_0: 9, _1: Product(_0: 10, _1: Product(_0: 11, _1: 12)))))))))))\n\
+             print({main_ns}.dispatchLeft(Sum<Int32, String>._0(7)))\n\
+             print({main_ns}.dispatchLeft(Sum<Int32, String>._1(\"from-sum\")))\n\
+             let wide: RunnerPackage.Testapi.Main.WideProduct = Product(_0: 1, _1: Product(_0: 2, _1: Product(_0: 3, _1: Product(_0: 4, _1: Product(_0: 5, _1: Product(_0: 6, _1: Product(_0: 7, _1: Product(_0: 8, _1: Product(_0: 9, _1: Product(_0: 10, _1: Product(_0: 11, _1: 12)))))))))))\n\
              let rotated = {main_ns}.rotate(wide)\n\
              print(rotated._0, rotated._1._0, rotated._1._1._1._1._1._1._1._1._1._1._1)\n\
-             print({main_ns}.classify(Exp_testapi_main__classify_arg0<StubHost>._0(1)))\n\
+             print({main_ns}.classify(RunnerPackage.Testapi.Main.WideSum._0(1)))\n\
              print({main_ns}.classify(._1(._1(._1(._1(._0(5)))))))\n\
              print({main_ns}.classify(._1(._1(._1(._1(._1(._1(._1(._1(._1(\"ten\")))))))))))\n\
              let first = {main_ns}.chooseFirst()\n\
@@ -1583,7 +1821,7 @@ for value in [{main_ns}.readNominal(KioHostType_testapi__Box(nominal)), {main_ns
              print({main_ns}.classify(middle))\n\
              let last = {main_ns}.chooseLast()\n\
              print({main_ns}.classify(last))\n\
-             let samples: [Exp_testapi_main__echoSum_arg0<StubHost>] = [\n\
+             let samples: [RunnerPackage.Testapi.Main.WideSum] = [\n\
                  ._0(-101), ._1(._0(-12345)), ._1(._1(._0(-123456789))), ._1(._1(._1(._0(-9007199254740993)))),\n\
                  ._1(._1(._1(._1(._0(201))))), ._1(._1(._1(._1(._1(._0(54321)))))), ._1(._1(._1(._1(._1(._1(._0(3456789012))))))), ._1(._1(._1(._1(._1(._1(._1(._0(18014398509481987)))))))),\n\
                  ._1(._1(._1(._1(._1(._1(._1(._1(._0(false))))))))), ._1(._1(._1(._1(._1(._1(._1(._1(._0(true))))))))), ._1(._1(._1(._1(._1(._1(._1(._1(._1(\"sum-value\")))))))))\n\
@@ -1613,9 +1851,9 @@ for value in [{main_ns}.readNominal(KioHostType_testapi__Box(nominal)), {main_ns
         // the public constructor/projector around the exported roundtrip.
         ExportDriver::NewtypeScalarRoundtrip => {
             format!(
-                "let wrapped = {main_ns}.{wrap}.mk(7)\n\
+                "let wrapped = {type_root}.Main.Wrap(7)\n\
                  let bumped = {main_ns}.bump(wrapped)\n\
-                 print({main_ns}.{wrap}.get(bumped))\n"
+                 print(bumped.value)\n"
             )
         }
         ExportDriver::NewtypeIgnoredArgumentRoundtrip => {
@@ -1623,9 +1861,9 @@ for value in [{main_ns}.readNominal(KioHostType_testapi__Box(nominal)), {main_ns
         }
         ExportDriver::RecursiveNewtypeBoundary => format!(
             "let payload = {main_ns}.basePayload()\n\
-             let root = {main_ns}.{root}.mk(payload)\n\
+             let root = {type_root}.Main.Root(payload)\n\
              let kept = {main_ns}.keep(root)\n\
-             let projected = {main_ns}.{root}.get(kept)\n\
+             let projected = kept.value\n\
              print({main_ns}.acceptPayload(projected))\n"
         ),
         ExportDriver::NewtypeVisibilityFacade => format!(
@@ -1638,69 +1876,69 @@ for value in [{main_ns}.readNominal(KioHostType_testapi__Box(nominal)), {main_ns
              let outB: KioRunnerSelectedI32 = {types_ns}.readB(b)\n\
              print(outB.value)\n\
              let inputC = KioRunnerSelectedI32(33)\n\
-             let c = {types_ns}.{constructor_only}.mk(inputC)\n\
+             let c = {type_root}.Types.ConstructorOnly(inputC)\n\
              let outC: KioRunnerSelectedI32 = {types_ns}.readConstructorOnlyValue(c)\n\
              print(outC.value)\n\
              let inputP = KioRunnerSelectedI32(44)\n\
              let p = {types_ns}.makeProjectorOnlyValue(inputP)\n\
-             let outP: KioRunnerSelectedI32 = {types_ns}.{projector_only}.get(p)\n\
+             let outP: KioRunnerSelectedI32 = p.value\n\
              print(outP.value)\n\
-             let both = {types_ns}.{both_public}.mk(KioRunnerSelectedI32(55))\n\
-             let outBoth: KioRunnerSelectedI32 = {types_ns}.{both_public}.get(both)\n\
+             let both = {type_root}.Types.BothPublic(KioRunnerSelectedI32(55))\n\
+             let outBoth: KioRunnerSelectedI32 = both.value\n\
              print(outBoth.value)\n\
              let left = {left_ns}.make(KioRunnerSelectedI32(66))\n\
-             let outLeft: KioRunnerSelectedI32 = {left_ns}.{shared}.get({left_ns}.{shared}.mk({left_ns}.read(left)))\n\
+             let outLeft: KioRunnerSelectedI32 = {type_root}.Left.Shared({left_ns}.read(left)).value\n\
              print(outLeft.value)\n\
              let right = {right_ns}.make(KioRunnerSelectedI32(77))\n\
-             let outRight: KioRunnerSelectedI32 = {right_ns}.{shared}.get({right_ns}.{shared}.mk({right_ns}.read(right)))\n\
+             let outRight: KioRunnerSelectedI32 = {type_root}.Right.Shared({right_ns}.read(right)).value\n\
              print(outRight.value)\n\
-             let constructorPairPayload = {constructor_pair_arg}<StubHost>(_0: KioRunnerSelectedI32(81), _1: KioRunnerSelectedI32(82))\n\
-             let constructorPair = {types_ns}.{constructor_pair}.mk(constructorPairPayload)\n\
+             let constructorPairPayload = Product(_0: KioRunnerSelectedI32(81), _1: KioRunnerSelectedI32(82))\n\
+             let constructorPair = {type_root}.Types.ConstructorPair(constructorPairPayload)\n\
              let constructorPairOut = {types_ns}.readConstructorPairValue(constructorPair)\n\
              print(constructorPairOut._0.value, constructorPairOut._1.value)\n\
              let projectorPair = {types_ns}.makeProjectorPairValue(constructorPairOut)\n\
-             let projectorPairOut = {types_ns}.{projector_pair}.get(projectorPair)\n\
+             let projectorPairOut = projectorPair.value\n\
              print(projectorPairOut._0.value, projectorPairOut._1.value)\n\
-             let constructorGeneric = {types_ns}.{constructor_generic}.mk(KioRunnerSelectedI32(85))\n\
+             let constructorGeneric = {type_root}.Types.ConstructorGeneric(KioRunnerSelectedI32(85))\n\
              let constructorGenericOut = {types_ns}.readConstructorGenericValue(constructorGeneric)\n\
              print(constructorGenericOut.value)\n\
              let projectorGeneric = {types_ns}.makeProjectorGenericValue(KioRunnerSelectedI32(86))\n\
-             let projectorGenericOut = {types_ns}.{projector_generic}.get(projectorGeneric)\n\
+             let projectorGenericOut = projectorGeneric.value\n\
              print(projectorGenericOut.value)\n\
-             let packed = {types_ns}.{packed_function}.mk({{ value in KioRunnerSelectedI32(value._0.value + value._1.value) }})\n\
-             let unpacked = {types_ns}.{packed_function}.get(packed)\n\
+             let packed = {type_root}.Types.PackedFunction({{ value in KioRunnerSelectedI32(value._0.value + value._1.value) }})\n\
+             let unpacked = packed.value\n\
              print(unpacked(constructorPairOut).value)\n\
              let existential = {types_ns}.makeExistentialUnitValue()\n\
-             let existentialUnitContinuation = {existential_unit_continuation}<StubHost, KioRunnerSelectedI32>(KioRunnerExistentialUnitContinuation())\n\
-             let existentialOut = {types_ns}.{existential_unit}.get(existential).specialize(asKioType: KioRunnerSelectedI32.self)(existentialUnitContinuation)\n\
+             let existentialUnitContinuation = {existential_unit_continuation}<KioRunnerSelectedI32>(KioRunnerExistentialUnitContinuation())\n\
+             let existentialOut = existential.value.specialize(asKioType: KioRunnerSelectedI32.self)(existentialUnitContinuation)\n\
              print(existentialOut.value)\n\
              let existentialEmpty = {types_ns}.makeExistentialEmptyValue()\n\
-             let existentialEmptyContinuation = {existential_empty_continuation}<StubHost, KioRunnerSelectedI32>(KioRunnerExistentialEmptyContinuation())\n\
-             let existentialEmptyOut = {types_ns}.{existential_empty}.get(existentialEmpty).specialize(asKioType: KioRunnerSelectedI32.self)(existentialEmptyContinuation)\n\
+             let existentialEmptyContinuation = {existential_empty_continuation}<KioRunnerSelectedI32>(KioRunnerExistentialEmptyContinuation())\n\
+             let existentialEmptyOut = existentialEmpty.value.specialize(asKioType: KioRunnerSelectedI32.self)(existentialEmptyContinuation)\n\
              print(existentialEmptyOut.value)\n\
-             let recursiveBoth = {types_ns}.{recursive_both}.mk({types_ns}.recursiveBothBasePayload())\n\
-             print({types_ns}.recursiveBothPayloadIsBase({types_ns}.{recursive_both}.get(recursiveBoth)).value)\n\
-             let recursiveConstructor = {types_ns}.{recursive_constructor}.mk({types_ns}.recursiveConstructorBasePayload())\n\
+             let recursiveBoth = {type_root}.Types.RecursiveBoth({types_ns}.recursiveBothBasePayload())\n\
+             print({types_ns}.recursiveBothPayloadIsBase(recursiveBoth.value).value)\n\
+             let recursiveConstructor = {type_root}.Types.RecursiveConstructor({types_ns}.recursiveConstructorBasePayload())\n\
              print({types_ns}.recursiveConstructorPayloadIsBase({types_ns}.readRecursiveConstructorValue(recursiveConstructor)).value)\n\
              let recursiveProjector = {types_ns}.makeRecursiveProjectorBase()\n\
-             print({types_ns}.recursiveProjectorPayloadIsBase({types_ns}.{recursive_projector}.get(recursiveProjector)).value)\n\
+             print({types_ns}.recursiveProjectorPayloadIsBase(recursiveProjector.value).value)\n\
              let counts = KioRunnerVisibilityCounts()\n\
-             let spread = {constructor_spread_arg}<StubHost>(KioRunnerConstructorSpread(counts: counts))\n\
-             let constructed = {types_ns}.{constructor_spread}.mk(spread)\n\
+             let spread = {constructor_spread_arg}(KioRunnerConstructorSpread(counts: counts))\n\
+             let constructed = {type_root}.Types.ConstructorSpread(spread)\n\
              precondition({types_ns}.invokeConstructorSpreadI32(constructed, KioRunnerSelectedI32(101)).value == 104)\n\
              precondition({types_ns}.invokeConstructorSpreadUnit(constructed, KioRunnerSelectedI32(102)).value == 105)\n\
              precondition(counts.inputs == [101, 102])\n\
-             let projected = {types_ns}.{projector_spread}.get({types_ns}.makeProjectorSpreadValue())\n\
+             let projected = {types_ns}.makeProjectorSpreadValue().value\n\
              precondition(projected.specialize(asKioType: KioRunnerSelectedI32.self)(Product(_0: KioRunnerSelectedI32(111), _1: KioRunnerSelectedI32(1))).value == 111)\n\
              precondition(projected.specialize(asKioType: KioUnit.self)(Product(_0: KioRunnerSelectedI32(112), _1: KioUnit())).value == 112)\n\
-             let openSpread = {existential_spread_continuation}<StubHost, KioRunnerSelectedI32>(KioRunnerOpenSpread(counts: counts))\n\
-             let openRecursive = {recursive_existential_continuation}<StubHost, KioRunnerSelectedI32>(KioRunnerOpenRecursive(counts: counts))\n\
-             precondition({types_ns}.{existential_spread}.get({types_ns}.makeExistentialSpreadValue()).specialize(asKioType: KioRunnerSelectedI32.self)(openSpread).value == 91)\n\
-             precondition({types_ns}.{recursive_existential_function}.get({types_ns}.makeRecursiveExistentialFunctionValue()).specialize(asKioType: KioRunnerSelectedI32.self)(openRecursive).value == 92)\n\
+             let openSpread = {existential_spread_continuation}<KioRunnerSelectedI32>(KioRunnerOpenSpread(counts: counts))\n\
+             let openRecursive = {recursive_existential_continuation}<KioRunnerSelectedI32>(KioRunnerOpenRecursive(counts: counts))\n\
+             precondition({types_ns}.makeExistentialSpreadValue().value.specialize(asKioType: KioRunnerSelectedI32.self)(openSpread).value == 91)\n\
+             precondition({types_ns}.makeRecursiveExistentialFunctionValue().value.specialize(asKioType: KioRunnerSelectedI32.self)(openRecursive).value == 92)\n\
              precondition(counts.spreadOpens == 1 && counts.recursiveOpens == 1)\n"
         ),
         // `make(String, I32, I32) -> Outer` retains exact `Outer` and `Inner`
-        // carriers. Project each through its public type handle, then read the
+        // carriers. Read each public payload, then access the
         // positional and bare-newtype semantic fields.
         ExportDriver::CompoundInputOnce => format!(
             r#"let direct = {main_ns}.direct()
@@ -1708,26 +1946,26 @@ print(direct._0)
 print(direct._1)
 let callback = {main_ns}.callback({{ (_: KioUnit) in
     print("callback")
-    return Exp_testapi_main__callback_arg0_cbret<StubHost>(_0: 9, _1: "callback-value")
+    return Product(_0: 9, _1: "callback-value")
 }})
 print(callback._0)
 print(callback._1)
-let outer = {main_ns}.KioType_Outer.get({main_ns}.echoOuter({main_ns}.makeOuter("nest", 11, 13)))
-let inner = {main_ns}.KioType_Inner.get(outer._1)
+let outer = {main_ns}.echoOuter({main_ns}.makeOuter("nest", 11, 13)).value
+let inner = outer._1.value
 print(outer._0)
 print(inner._0)
 print(inner._1)
 for choice in [{main_ns}.first(17), {main_ns}.middle(19, 23), {main_ns}.last("choice", 29, 31)] {{
-    switch {main_ns}.KioType_Choice.get({main_ns}.echoChoice(choice)) {{
+    switch {main_ns}.echoChoice(choice).value {{
     case ._0(let value):
         print(value)
     case ._1(._0(let value)):
-        let inner = {main_ns}.KioType_Inner.get(value)
+        let inner = value.value
         print(inner._0)
         print(inner._1)
     case ._1(._1(let value)):
-        let outer = {main_ns}.KioType_Outer.get(value)
-        let inner = {main_ns}.KioType_Inner.get(outer._1)
+        let outer = value.value
+        let inner = outer._1.value
         print(outer._0)
         print(inner._0)
         print(inner._1)
@@ -1738,8 +1976,8 @@ print({main_ns}.echoText("atomic"))
         ),
         ExportDriver::NestedProductRoundtrip => format!(
             "let o = {main_ns}.make(\"nest\", 7, 9)\n\
-             let outer = {main_ns}.KioType_Outer.get(o)\n\
-             let inner = {main_ns}.KioType_Inner.get(outer._1)\n\
+             let outer = o.value\n\
+             let inner = outer._1.value\n\
              print(outer._0)\n\
              print(inner._0)\n\
              print(inner._1)\n"
@@ -1773,7 +2011,7 @@ print({main_ns}.ordinary("ordinary-string"))
 print("phantom-called")
 {main_ns}.phantomUnit(asKioType0: String.self)
 print("phantom-unit-called")
-let poly: Exp_testapi_main__poly_ret<StubHost> = {main_ns}.poly(asKioType0: String.self)
+let poly: RunnerPackage.Testapi.Main.PolyResult = {main_ns}.poly(asKioType0: String.self)
 print("poly-returned")
 print(poly.specialize(asKioType: String.self)("poly-string"))
 print(poly.specialize(asKioType: Int32.self)(Int32(73)))
@@ -1790,18 +2028,17 @@ print(poly.specialize(asKioType: Int32.self)(Int32(73)))
         ExportDriver::PublicWordNames => format!(
             "let wordApi = {root_ns}.wordApi\n\
              print(wordApi.readWord())\n\
-             print(wordApi.KioItem__ureadWord())\n\
-             print(wordApi.KioItem_readWord_u())\n\
-             print(wordApi.KioItem__ureadWord_u())\n\
-             print(wordApi.KioItem_readWord_u_u())\n\
-             let wordNodes = wordApi.KioModule_wordNodes\n\
-             let boxed = wordNodes.KioType__uWordBox_u_u.mk(55)\n\
-             print(wordNodes.KioType__uWordBox_u_u.get(boxed))\n\
+             print(wordApi._readWord())\n\
+             print(wordApi.readWord_())\n\
+             print(wordApi._readWord_())\n\
+             print(wordApi.readWord__())\n\
+             let wordNodes = wordApi.wordNodes\n\
+             let boxed = {type_root}.WordApi.WordNodes._WordBox__(55)\n\
+             print(boxed.value)\n\
              print(wordNodes.keepWord(66))\n\
-             let otherNodes = wordApi.KioModule_otherNodes\n\
-             let pair = wordApi.keepPair(Exp_KioItem_wordApi__keepPair_arg0<StubHost>(_0: wordNodes.KioType__uWordBox_u_u.mk(Int32(77)), _1: otherNodes.KioType__uWordBox_u_u.mk(Int32(88))))\n\
-             print(wordNodes.KioType__uWordBox_u_u.get(pair._0))\n\
-             print(otherNodes.KioType__uWordBox_u_u.get(pair._1))\n"
+             let pair = wordApi.keepPair(Product(_0: {type_root}.WordApi.WordNodes._WordBox__(Int32(77)), _1: {type_root}.WordApi.OtherNodes._WordBox__(Int32(88))))\n\
+             print(pair._0.value)\n\
+             print(pair._1.value)\n"
         ),
         ExportDriver::FacadeSelectorCollisions => {
             let api = module("api");
@@ -1812,7 +2049,6 @@ print(poly.specialize(asKioType: Int32.self)(Int32(73)))
             let mod_api_value = module("mod_api_value");
             let bar_module = facade_module_selector("bar", false);
             let child_module = facade_module_selector("child", false);
-            let child_type = facade_type_selector("Child");
             format!(
                 "{api}.pkg()\n\
                  {api}.value()\n\
@@ -1821,12 +2057,12 @@ print(poly.specialize(asKioType: Int32.self)(Int32(73)))
                  print({foo_module}.{bar_module}.value(9, 1))\n\
                  print({foo_bar}.value(10, 2))\n\
                  print({i}.value(41, 1))\n\
-                 {api}.child()\n\
+                 {api}.child_()\n\
                  print(\"api.child function\")\n\
                  {api}.{child_module}.value()\n\
                  print(\"api/child module\")\n\
-                 let child = {api}.{child_type}.mk(30)\n\
-                 _ = {api}.{child_type}.get(child)\n\
+                 let child = {type_root}.Api.Child_(30)\n\
+                 _ = child.value\n\
                  print(\"api.Child type\")\n"
             )
         }
@@ -1850,7 +2086,7 @@ print(poly.specialize(asKioType: Int32.self)(Int32(73)))
                     format!("Product(_0: {head}, _1: {tail})")
                 });
             format!(
-                "let out = {main_ns}.select({arguments})\nprint(out._0)\nprint(out._1._0)\nprint(out._1._1)\nlet callbackArgs: Exp_testapi_main__makeSelect_ret_cbarg0<StubHost> = {callback_fields}\nlet callbackOut = {main_ns}.makeSelect()(callbackArgs)\nprint(callbackOut._0)\nprint(callbackOut._1._0)\nprint(callbackOut._1._1)\n"
+                "let out = {main_ns}.select({arguments})\nprint(out._0)\nprint(out._1._0)\nprint(out._1._1)\nlet callbackArgs: RunnerPackage.Testapi.Main.MakeSelectResultArgument = {callback_fields}\nlet callbackOut = {main_ns}.makeSelect()(callbackArgs)\nprint(callbackOut._0)\nprint(callbackOut._1._0)\nprint(callbackOut._1._1)\n"
             )
         }
         // `apply_via[K][R](f: K -> R, x: K) -> R` remains a Swift generic
@@ -1860,9 +2096,9 @@ print(poly.specialize(asKioType: Int32.self)(Int32(73)))
              print({main_ns}.applyVia({{ v in v + 8 }}, 7))\n"
         ),
         ExportDriver::TypeRoundtrip => format!(
-            "let payload = {pair_arg}(_0: \"export-type-left\", _1: \"export-type-right\")\n\
-             let boxed = {types_ns}.{pair}.mk(payload)\n\
-             let out = {types_ns}.{pair}.get(boxed)\n\
+            "let payload = Product(_0: \"export-type-left\", _1: \"export-type-right\")\n\
+             let boxed = {type_root}.Types.Pair(payload)\n\
+             let out = boxed.value\n\
              print(out._0)\n\
              print(out._1)\n"
         ),
@@ -1879,7 +2115,10 @@ fn render_method(
     host_types: &[HostTypeBinding],
 ) -> String {
     let sig = render_method_sig(m);
-    let body = render_swift_body_for_binding(binding, kind, m, host_types);
+    let mut body = render_swift_body_for_binding(binding, kind, m, host_types);
+    if m.name == "`print`" {
+        body = body.replace("print(", "Swift::print(");
+    }
     format!("func {sig} {{\n{body}\n}}\n")
 }
 
@@ -2003,8 +2242,7 @@ fn render_swift_body_for_binding(
     match binding.body {
         HostFnBodyKind::InstanceMark { .. } => "print(exchangeLabel + \": \" + String(arg0))".to_owned(),
         HostFnBodyKind::CallStep { .. } => {
-            let payload = swift_param_type_name(&m.arg_types[0]).unwrap_or_default();
-            format!("return arg0({payload}(_0: arg1, _1: Product(_0: \"compound-callback\", _1: true)))")
+            "return arg0(Product(_0: arg1, _1: Product(_0: \"compound-callback\", _1: true)))".to_owned()
         }
         HostFnBodyKind::DirectSumForallEcho { .. } => "print(\"echo\"); return arg0".to_owned(),
         HostFnBodyKind::MakePairCallback { .. } => "return arg0(arg1)._0".to_owned(),
@@ -2023,6 +2261,14 @@ fn render_swift_body_for_binding(
         | HostFnBodyKind::RoundPolyThunk
         | HostFnBodyKind::RoundPolyUnitSlot => "return arg0".to_owned(),
         HostFnBodyKind::ObservePacked { .. } => "state.observations += 1; return state.observe!(arg0)".to_owned(),
+        HostFnBodyKind::SupplyPacked => r#"state.supplied += 1
+let seed = KioRunnerSeed(text: "swift host seed")
+let reader: (KioRunnerSeed) -> Int32 = { [state] received in
+  precondition(received.text == seed.text)
+  state.reads += 1
+  return 97
+}
+return RunnerPackage.Testapi.Types.Packed(Product(_0: seed, _1: reader))"#.to_owned(),
         HostFnBodyKind::StagedSecond { .. } => "return arg1".to_owned(),
         HostFnBodyKind::NestedCurriedRoundtrip { .. } => {
             "print(\"round host probe:\", arg0(\"host-left\")(\"host-right\"))\nreturn arg0"
@@ -2050,11 +2296,11 @@ fn render_swift_body_for_binding(
             "return arg0.specialize(asKioType: String.self)(\"rank-n\\n\")".to_owned()
         }
         HostFnBodyKind::MakePairStructural { .. } => {
-            let ret = swift_param_type_name(&m.ret_type).unwrap_or_default();
+            let ret = &m.ret_type;
             format!("return {ret}(_0: arg0, _1: arg1)")
         }
         HostFnBodyKind::ProducePair { .. } => {
-            let ret = swift_param_type_name(&m.ret_type).unwrap_or_default();
+            let ret = &m.ret_type;
             format!("print(\"direct\")\nreturn {ret}(_0: 7, _1: \"direct-value\")")
         }
         HostFnBodyKind::SumToString { .. } => {
@@ -2144,27 +2390,11 @@ fn canonical_kind(body: HostFnBodyKind) -> CanonicalKind {
         | HostFnBodyKind::ReturnedForallUnit
         | HostFnBodyKind::ForallStageEffects
         | HostFnBodyKind::ObservePacked { .. }
+        | HostFnBodyKind::SupplyPacked
         | HostFnBodyKind::TraceUnit { .. }
         | HostFnBodyKind::StagedUnitCall
         | HostFnBodyKind::UnreachableI32Print { .. } => CanonicalKind::Custom,
     }
-}
-
-/// The emitted Swift type a host method's shaped slot resolves to, pulled
-/// from the slot's rendered type (`Env_…` / a `(…) -> …` closure
-/// whose leg is the alias).
-fn swift_param_type_name(ty: &str) -> Option<String> {
-    let start = ty.find("Env_")?;
-    let rest = &ty[start..];
-    let base_end = rest
-        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
-        .unwrap_or(rest.len());
-    let end = if rest[base_end..].starts_with("<StubHost>") {
-        base_end + "<StubHost>".len()
-    } else {
-        base_end
-    };
-    Some(rest[..end].to_owned())
 }
 
 /// Render the exact Swift method signature for `m`. Params are `_ arg0: T`,
@@ -2220,7 +2450,7 @@ fn render_swift_body(kind: &CanonicalKind, m: &TraitMethod) -> String {
         CanonicalKind::Print => "print(arg0, terminator: \"\")".to_owned(),
         CanonicalKind::PrintI32 => "print(String(arg0), terminator: \"\")".to_owned(),
         CanonicalKind::Eprint => "FileHandle.standardError.write(Data(arg0.utf8))".to_owned(),
-        CanonicalKind::Exit => "exit(Int32(clampExit(Int64(arg0))))".to_owned(),
+        CanonicalKind::Exit => "kioRunnerExit(arg0)".to_owned(),
         CanonicalKind::ReadAsciiLine => render_read_ascii_line(m),
         CanonicalKind::StringLen => "return Int32(Array(arg0.utf8).count)".to_owned(),
         CanonicalKind::StringSlice => render_string_slice(),
@@ -2251,12 +2481,6 @@ fn render_swift_body(kind: &CanonicalKind, m: &TraitMethod) -> String {
     }
 }
 
-/// The sum enum-alias for a sum-typed ffi alias. A sum
-/// is a native `enum`; build arm `k` as `<alias>._<k>(payload)`.
-fn sum_alias(alias: &str) -> &str {
-    alias
-}
-
 fn render_make_scalar_body() -> String {
     "switch arg1 {\n\
      \tcase \"I32\", \"Int\":\n\
@@ -2276,7 +2500,7 @@ fn render_make_scalar_body() -> String {
 }
 
 fn render_scalar_as_body(kind: &str, m: &TraitMethod) -> String {
-    let base = sum_alias(&m.ret_type);
+    let base = &m.ret_type;
     let swift_ty = match kind {
         "i32" => "Int32",
         "f64" => "Double",
@@ -2337,32 +2561,32 @@ fn numeric_to_string_body(kind: &str) -> String {
 }
 
 fn render_string_slice() -> String {
-    "let b = Array(arg0.utf8)\n\tif arg1 < 0 || arg1 > arg2 || Int(arg2) > b.count {\n\t\tFileHandle.standardError.write(Data(\"string_slice: invalid range\\n\".utf8))\n\t\texit(1)\n\t}\n\treturn String(decoding: b[Int(arg1)..<Int(arg2)], as: UTF8.self)".to_owned()
+    "let b = Array(arg0.utf8)\n\tif arg1 < 0 || arg1 > arg2 || Int(arg2) > b.count {\n\t\tFileHandle.standardError.write(Data(\"string_slice: invalid range\\n\".utf8))\n\t\tkioRunnerExit(1)\n\t}\n\treturn String(decoding: b[Int(arg1)..<Int(arg2)], as: UTF8.self)".to_owned()
 }
 
 fn render_string_code_at(m: &TraitMethod) -> String {
-    let base = sum_alias(&m.ret_type);
+    let base = &m.ret_type;
     format!(
         "let b = Array(arg0.utf8)\n\tif arg1 < 0 || Int(arg1) >= b.count {{\n\t\treturn {base}._1(KioUnit())\n\t}}\n\treturn {base}._0(Int32(b[Int(arg1)]))"
     )
 }
 
 fn render_string_to_int(m: &TraitMethod) -> String {
-    let base = sum_alias(&m.ret_type);
+    let base = &m.ret_type;
     format!(
         "guard let n = Int32(arg0) else {{\n\t\treturn {base}._1(KioUnit())\n\t}}\n\treturn {base}._0(n)"
     )
 }
 
 fn render_read_ascii_line(m: &TraitMethod) -> String {
-    let base = sum_alias(&m.ret_type);
+    let base = &m.ret_type;
     format!(
         "guard let line = kioReadLine() else {{\n\t\treturn {base}._1(KioUnit())\n\t}}\n\treturn {base}._0(line)"
     )
 }
 
 /// `loop`: drive the step callback until it returns the exit arm. The
-/// step's `s | r` return is the `arg0_cbret` sum; arm `_0` continues, `_1`
+/// step's `s | r` return is a binary sum; arm `_0` continues, `_1`
 /// exits.
 fn render_loop_body(_m: &TraitMethod) -> String {
     "var state = arg1\n\twhile true {\n\t\tswitch arg0(state) {\n\t\tcase ._0(let next):\n\t\t\tstate = next\n\t\tcase ._1(let result):\n\t\t\treturn result\n\t\t}\n\t}"
@@ -2376,7 +2600,7 @@ fn render_array_body(op: &ArrayOp, m: &TraitMethod) -> String {
         .expect("an Array host method has one exact element binder");
     let native = format!("KioArray<{element}>");
     let recv = format!("let a: {native} = arg0.value()\n\t");
-    let base = sum_alias(&m.ret_type);
+    let base = &m.ret_type;
     match op {
         ArrayOp::MakeEmpty => format!("return {}({native}())", m.ret_type),
         ArrayOp::MakeFilled => format!(
@@ -2410,14 +2634,28 @@ fn render_array_body(op: &ArrayOp, m: &TraitMethod) -> String {
 const KIO_ARRAY_DECL: &str = "final class KioArray<T> { var v: [T] = [] }\n\n";
 
 /// Stdin line reader backing `read_ascii_line` (ASCII-validated).
-const STDIN_READER_DECL: &str = "func kioReadLine() -> String? {\n\tguard let line = readLine(strippingNewline: true) else { return nil }\n\tfor b in line.utf8 {\n\t\tif b > 127 {\n\t\t\tFileHandle.standardError.write(Data(\"read_ascii_line: non-ASCII input\\n\".utf8))\n\t\t\texit(1)\n\t\t}\n\t}\n\treturn line\n}\n\n";
+const STDIN_READER_DECL: &str = "func kioReadLine() -> String? {\n\tguard let line = readLine(strippingNewline: true) else { return nil }\n\tfor b in line.utf8 {\n\t\tif b > 127 {\n\t\t\tFileHandle.standardError.write(Data(\"read_ascii_line: non-ASCII input\\n\".utf8))\n\t\t\tkioRunnerExit(1)\n\t\t}\n\t}\n\treturn line\n}\n\n";
 
-/// Clamp an exit code into `0..=125` per `specs/exit-codes.md`.
-const CLAMP_EXIT_DECL: &str = "func clampExit(_ n: Int64) -> Int64 {\n\tif n < 0 { return 0 }\n\tif n > 125 { return 125 }\n\treturn n\n}\n\n";
+/// Resolve the process exit function outside the provider that implements `exit`.
+const PROCESS_EXIT_DECL: &str =
+    "func kioRunnerExit(_ status: Int32) -> Never {\n\texit(min(125, max(0, status)))\n}\n\n";
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swiftpm_manifest_is_not_compiled_as_a_module_source() {
+        let fixture = tempfile::tempdir().unwrap();
+        fs::write(fixture.path().join("pkg.swift"), "module source").unwrap();
+        fs::write(fixture.path().join("Package.swift"), "manifest").unwrap();
+        let mut files = Vec::new();
+        collect_swift_files(fixture.path(), &mut files).unwrap();
+        assert_eq!(
+            files,
+            vec![(PathBuf::from("pkg.swift"), b"module source".to_vec())]
+        );
+    }
 
     #[cfg(unix)]
     #[test]
@@ -2439,10 +2677,12 @@ mod tests {
                 run_coexist(
                     &a,
                     &ArtifactIdentity {
+                        package_name: "first".to_owned(),
                         namespace: "First".into()
                     },
                     &b,
                     &ArtifactIdentity {
+                        package_name: "second".to_owned(),
                         namespace: "Second".into()
                     },
                     &observer,
@@ -2505,10 +2745,7 @@ mod tests {
     #[test]
     fn main_call_uses_the_exact_declaring_module() {
         assert_eq!(swift_main_call("main"), "pkg.main.main()\n");
-        assert_eq!(
-            swift_main_call("testapi/main"),
-            "pkg.testapi.KioModule_main.main()\n"
-        );
+        assert_eq!(swift_main_call("testapi/main"), "pkg.testapi.main.main()\n");
         assert_eq!(swift_main_call("prog"), "pkg.prog.main()\n");
         assert_eq!(swift_main_call("api"), "pkg.api.main()\n");
     }
@@ -2516,30 +2753,38 @@ mod tests {
     #[test]
     fn artifact_module_is_the_verbatim_swift_handle() {
         let host = swift_host_api_for_protocol(RunnerProtocol::Empty);
-        for module in ["Demo", "FooBar", "KioPkg__uFooBar"] {
+        for (module, handle) in [
+            ("Demo", "Package"),
+            ("Host", "Package"),
+            ("Package", "Package_"),
+            ("FooBar", "Package"),
+            ("KioPkg__uFooBar", "Package"),
+        ] {
             let driver = build_driver(module, &host, RunnerProtocol::Empty);
             assert!(
                 driver.contains(&format!("struct StubHost: {module}Host")),
                 "{driver}"
             );
             assert!(
-                driver.contains(&format!("create{module}(host: StubHost())")),
+                driver.contains(&format!("{module}::create(host: StubHost())"))
+                    && driver.contains(&format!(
+                        "typealias RunnerPackage = {module}::{handle}<StubHost>"
+                    )),
                 "{driver}"
             );
         }
     }
 
     #[test]
-    fn export_driver_uses_role_framed_facade_selectors() {
+    fn export_driver_uses_native_facade_selectors() {
         let body = render_export_driver(ExportDriver::NewtypeVisibilityFacade, "pkg.testapi", true)
             .expect("driver");
-        assert!(body.contains("pkg.testapi.KioModule_types.makeA"));
-        assert!(body.contains("pkg.testapi.KioModule_types.KioType_ConstructorOnly.mk"));
+        assert!(body.contains("pkg.testapi.types.makeA"));
+        assert!(body.contains("RunnerPackage.Testapi.Types.ConstructorOnly("));
 
         let body = render_export_driver(ExportDriver::MultilabelRoundtrip, "pkg.testapi", true)
             .expect("driver");
-        assert!(body.contains("pkg.testapi.KioModule_main.KioType_A.get"));
-        assert!(!body.contains("pkg.testapi.KioModule_main.A.get"));
+        assert!(body.contains("row._0.value"));
     }
 
     #[test]
@@ -2548,16 +2793,16 @@ mod tests {
             render_export_driver(ExportDriver::PublicWordNames, "pkg", false).expect("driver");
         for literal in [
             "wordApi.readWord()",
-            "wordApi.KioItem__ureadWord()",
-            "wordApi.KioItem_readWord_u()",
-            "wordApi.KioItem__ureadWord_u()",
-            "wordApi.KioItem_readWord_u_u()",
-            "wordNodes.KioType__uWordBox_u_u.mk(55)",
-            "wordNodes.KioType__uWordBox_u_u.get(boxed)",
+            "wordApi._readWord()",
+            "wordApi.readWord_()",
+            "wordApi._readWord_()",
+            "wordApi.readWord__()",
+            "RunnerPackage.WordApi.WordNodes._WordBox__(55)",
+            "boxed.value",
             "wordNodes.keepWord(66)",
-            "wordApi.keepPair(Exp_KioItem_wordApi__keepPair_arg0<StubHost>(",
-            "get(pair._0)",
-            "get(pair._1)",
+            "wordApi.keepPair(Product(",
+            "pair._0.value",
+            "pair._1.value",
         ] {
             assert!(body.contains(literal), "{body}");
         }
@@ -2569,19 +2814,17 @@ mod tests {
             .expect("multilabel driver");
 
         assert!(
-            body.contains(
-                "_0: pkg.testapi.KioModule_main.KioType_A.mk(42), _1: pkg.testapi.KioModule_main.KioType_B.mk(\"shown\\n\")"
-            ),
+            body.contains("_0: RunnerPackage.Testapi.Main.A(42), _1: RunnerPackage.Testapi.Main.B(\"shown\\n\")"),
             "{body}"
         );
         assert!(
             body.contains(
-                "_0: pkg.testapi.KioModule_main.KioType_A.mk(88), _1: pkg.testapi.KioModule_main.KioType_B.mk(\"99\")"
+                "_0: RunnerPackage.Testapi.Main.A(88), _1: RunnerPackage.Testapi.Main.B(\"99\")"
             ),
             "{body}"
         );
-        assert!(body.contains("KioType_A.get(row._0)"), "{body}");
-        assert!(body.contains("KioType_B.get(row._1)"), "{body}");
+        assert!(body.contains("row._0.value"), "{body}");
+        assert!(body.contains("row._1.value"), "{body}");
         assert!(!body.contains("_0: 42"), "{body}");
         assert!(!body.contains("_1: \"shown\\n\""), "{body}");
         assert!(!body.contains("print(row._0)"), "{body}");
@@ -2595,12 +2838,12 @@ mod tests {
 
         assert!(
             body.contains(
-                "let callbackArgs: Exp_testapi_main__makeSelect_ret_cbarg0<StubHost> = Product("
+                "let callbackArgs: RunnerPackage.Testapi.Main.MakeSelectResultArgument = Product("
             ),
             "{body}"
         );
         assert!(
-            body.contains("pkg.testapi.KioModule_main.makeSelect()(callbackArgs)"),
+            body.contains("pkg.testapi.main.makeSelect()(callbackArgs)"),
             "{body}"
         );
         assert_eq!(body.matches("Int32(").count(), WIDE_CALLABLE_SLOT_COUNT * 2);
@@ -2621,7 +2864,57 @@ mod tests {
                 && item.boundary_name.as_deref() == Some("logic__LaterBool")
         }));
         let driver = build_driver("Demo", &print_host, RunnerProtocol::TestApiPrintLogicBool);
-        assert!(driver.contains("typealias logic__LaterBool = Bool"));
+        assert!(driver.contains("typealias `LaterBool` = Swift::Bool"));
+    }
+
+    #[test]
+    fn current_owner_names_keep_colliding_paths_distinct() {
+        let mut host = swift_host_api_for_protocol(RunnerProtocol::HostStagedUnitCall);
+        let mut first = host.functions[0].clone();
+        let mut second = first.clone();
+        first.identity.module = "api/child".to_owned();
+        second.identity.module = "api_child".to_owned();
+        host.types.clear();
+        host.functions = vec![second, first];
+        let names = SwiftRunnerHostNames::new(&host, "Demo");
+        assert_eq!(names.name("getter", "api/child", ""), "`apiChild`");
+        assert_eq!(names.name("getter", "api_child", ""), "`apiChild_`");
+        assert_eq!(
+            names.name("associated", "api/child", ""),
+            "`ApiChildProvider`"
+        );
+        assert_eq!(
+            names.name("associated", "api_child", ""),
+            "`ApiChildProvider_`"
+        );
+    }
+
+    #[test]
+    fn provider_names_use_their_actual_swift_lexical_scope() {
+        let mut host = swift_host_api_for_protocol(RunnerProtocol::GeneratedControlMain);
+        let mut nested = host.functions[0].clone();
+        nested.identity.module = "prog/host".to_owned();
+        host.functions.push(nested);
+        for leaf in ["Prog", "Swift", "Root", "Type", "Protocol", "Prog_host"] {
+            let mut binding = host.types[0].clone();
+            binding.identity.module = "prog".to_owned();
+            binding.identity.leaf = leaf.to_owned();
+            host.types.push(binding);
+        }
+        let names = SwiftRunnerHostNames::new(&host, "Prog");
+
+        assert_eq!(names.name("module", "prog", ""), "`Prog`");
+        assert_eq!(names.name("module", "prog/host", ""), "`Host`");
+        assert_eq!(names.name("protocol", "prog", ""), "`Host_`");
+        assert_eq!(names.name("type", "prog", "Prog"), "`Prog`");
+        assert_eq!(names.name("type", "prog", "Swift"), "`Swift`");
+        assert_eq!(runner_provider_type("Int32", &host, &names), "Swift::Int32");
+        for reserved in ["Root", "Type", "Protocol", "Prog_host"] {
+            assert_eq!(
+                names.name("type", "prog", reserved),
+                format!("`{}_`", runner_type_stem(reserved)),
+            );
+        }
     }
 
     #[test]
@@ -2713,7 +3006,8 @@ mod tests {
     fn host_type_roundtrip_binds_exact_token_member() {
         let api = swift_host_api_for_protocol(RunnerProtocol::HostTypeRoundtrip);
         let driver = build_driver("Demo", &api, RunnerProtocol::HostTypeRoundtrip);
-        assert!(driver.contains("typealias testapi__Token = Int32"));
+        assert!(driver.contains("typealias `Token` = Swift::Int32"));
+        assert!(driver.contains("StubHost.`TestapiProvider`.`Token`"));
         let make_token = api
             .methods()
             .find(|method| method.name == "testapi_opaque__makeToken")
@@ -2733,18 +3027,8 @@ mod tests {
         let protocol = RunnerProtocol::NewtypeVisibilityFacade;
         let api = swift_host_api_for_protocol(protocol);
         let driver = build_driver("Demo", &api, protocol);
-        let unit = export_newtype_member_alias(
-            "testapi/types",
-            "Existential_unit",
-            "get",
-            "ret_typeRet_cbarg0",
-        );
-        let empty = export_newtype_member_alias(
-            "testapi/types",
-            "Existential_empty",
-            "get",
-            "ret_typeRet_cbarg0",
-        );
+        let unit = swift_existential_continuation("Existential_unit");
+        let empty = swift_existential_continuation("Existential_empty");
 
         assert!(
             driver.contains(&format!(
@@ -2758,10 +3042,11 @@ mod tests {
             )),
             "{driver}"
         );
-        assert!(driver.contains("get(existential).specialize("));
-        assert!(driver.contains("get(existentialEmpty).specialize("));
-        assert!(!driver.contains("get(existential, "));
-        assert!(driver.contains("typealias Outer0 = Exp_testapi_types____KioType_RecursiveExistentialFunction__KioItem_get_arg0<StubHost>"));
+        assert!(driver.contains("existential.value.specialize("));
+        assert!(driver.contains("existentialEmpty.value.specialize("));
+        assert!(driver.contains(
+            "typealias Outer0 = RunnerPackage.Testapi.Types.RecursiveExistentialFunction"
+        ));
     }
 
     #[test]
@@ -2774,13 +3059,13 @@ mod tests {
             .find(|binding| matches!(binding.body, HostFnBodyKind::ReturnedForallUnit))
             .expect("returned-forall binding");
         let method = swift_method(binding, contract.host_types);
-        assert_eq!(method.ret_type, "Env_testapi_main__produce_ret<StubHost>");
+        assert_eq!(method.ret_type, "RunnerPackage.Testapi.Main.ProduceResult");
 
         let api = swift_host_api_for_protocol(protocol);
         let driver = build_driver("Demo", &api, protocol);
         assert!(
             driver.contains(
-                "struct KioRunnerReturnedForall: Env_testapi_main__produce_retImplementation"
+                "struct KioRunnerReturnedForall: RunnerPackage.Testapi.Main.ProduceResultImplementation"
             ),
             "{driver}"
         );
@@ -2790,7 +3075,7 @@ mod tests {
         );
         assert!(
             driver.contains(
-                "return Env_testapi_main__produce_ret<StubHost>(KioRunnerReturnedForall())"
+                "return RunnerPackage.Testapi.Main.ProduceResult(KioRunnerReturnedForall())"
             ),
             "{driver}"
         );
@@ -2817,11 +3102,11 @@ mod tests {
 
         let driver = build_driver("Demo", &swift_host_api_for_protocol(protocol), protocol);
         assert!(
-            driver.contains("func testapi_arith__staged<A, B>(_ arg0: String, _ arg1: String, asKioType0 _: A.Type, asKioType1 _: B.Type) -> String"),
+            driver.contains("func `staged`<A, B>(_ arg0: Swift::String, _ arg1: Swift::String, asKioType0 _: A.Type, asKioType1 _: B.Type) -> Swift::String"),
             "{driver}"
         );
         assert!(
-            !driver.contains("func testapi_arith__staged(_ arg0: String, _ arg1: String)"),
+            !driver.contains("func `staged`(_ arg0: Swift::String, _ arg1: Swift::String)"),
             "{driver}"
         );
     }
@@ -2847,17 +3132,14 @@ mod tests {
 
         let driver = build_driver("Demo", &swift_host_api_for_protocol(protocol), protocol);
         assert!(
-            driver.contains("func testapi_main__staged<KioType_0, KioType_1>(_ arg0: KioType_0, asKioType1 _: KioType_1.Type)"),
+            driver.contains("func `staged`<KioType_0, KioType_1>(_ arg0: KioType_0, asKioType1 _: KioType_1.Type)"),
             "{driver}"
         );
-        assert!(
-            !driver.contains("func testapi_main__staged(_ arg0: Any)"),
-            "{driver}"
-        );
+        assert!(!driver.contains("func `staged`(_ arg0: Any)"), "{driver}");
     }
 
     #[test]
-    fn facade_aliases_keep_exact_host_and_callable_parameters() {
+    fn structural_slots_keep_exact_host_and_callable_parameters() {
         let text_contract = RunnerProtocol::TestApiTextRootInt.contract();
         let string_code_at_binding = text_contract
             .host_fns
@@ -2866,10 +3148,7 @@ mod tests {
             .expect("text protocol string_code_at");
         let string_code_at =
             swift_canonical_method(string_code_at_binding, text_contract.host_types);
-        assert_eq!(
-            string_code_at.ret_type,
-            "Env_testapi_text__stringCodeAt_ret<StubHost>"
-        );
+        assert_eq!(string_code_at.ret_type, "Sum<Int32, KioUnit>");
 
         let compute_contract = RunnerProtocol::TestApiComputeRoot.contract();
         let loop_binding = compute_contract
@@ -2878,11 +3157,7 @@ mod tests {
             .find(|binding| binding.leaf == "loop")
             .expect("compute protocol loop");
         let loop_method = swift_canonical_method(loop_binding, compute_contract.host_types);
-        assert!(loop_method.arg_types[0].contains("Env_testapi_iter__loop_arg0_cbret"));
-        assert_eq!(
-            loop_method.arg_types[0],
-            "(s) -> Env_testapi_iter__loop_arg0_cbret<s, r>"
-        );
+        assert_eq!(loop_method.arg_types[0], "(s) -> Sum<s, r>");
 
         let array_contract = RunnerProtocol::TestApiArray.contract();
         let array_pop_binding = array_contract
@@ -2899,13 +3174,11 @@ mod tests {
             })
             .expect("array pop protocol binding");
         let array_pop = swift_canonical_method(array_pop_binding, array_contract.host_types);
-        assert_eq!(array_pop.ret_type, "Env_testapi_array__arrayPopBack_ret<t>");
+        assert_eq!(array_pop.ret_type, "Sum<t, KioUnit>");
 
         let type_roundtrip = render_export_driver(ExportDriver::TypeRoundtrip, "pkg.testapi", true)
             .expect("type-roundtrip export driver");
-        let pair_arg = export_newtype_member_alias("testapi/types", "Pair", "mk", "arg0");
-        assert!(type_roundtrip.contains(&format!("{pair_arg}(")));
-        assert!(!type_roundtrip.contains(&format!("{pair_arg}<StubHost>")));
+        assert!(type_roundtrip.contains("Product("));
     }
 
     #[test]
@@ -2920,10 +3193,7 @@ mod tests {
         let member = swift_host_member(binding.module, binding.leaf);
         assert_eq!(method.name, member);
         assert!(method.where_clause.is_empty());
-        assert_eq!(
-            method.arg_types[0],
-            format!("(s) -> Env_{member}_arg0_cbret<s, r>")
-        );
+        assert_eq!(method.arg_types[0], "(s) -> Sum<s, r>");
     }
 
     #[test]
@@ -2950,7 +3220,7 @@ mod tests {
         let driver = build_driver("Demo", &api, RunnerProtocol::TestApiArray);
         assert!(driver.contains(KIO_ARRAY_DECL));
         assert!(!driver.contains("typealias testapi__Array"));
-        assert!(driver.contains("KioHostType_testapi__Array<t>"));
+        assert!(driver.contains("KioApply1<RunnerPackage.Testapi.ArrayConstructor, t>"));
         assert!(driver.contains("let a: KioArray<t> = arg0.value()"));
     }
 }

@@ -5,13 +5,12 @@ from consumer import Sum
 if TYPE_CHECKING:
     from opaque_substitution import (
         KioApply1,
-        KioHostMk_api__Box,
+        BoxConstructor,
         OpaqueSubstitution,
-        KioShape_M1_C3_apiR6_ExportN8_putRight_U4_left as Left,
-        KioShape_M1_C3_apiR6_ExportN8_putRight_U4_right as Right,
+        PutRightResultTypeArgument1,
     )
 
 
-def wrong(pkg: OpaqueSubstitution[int, str]) -> KioApply1[KioHostMk_api__Box, Sum[int, str]]:
-    selected: KioApply1[KioHostMk_api__Box, Left[int] | Right[bool]] = pkg.api.putRight(True)
+def wrong(pkg: OpaqueSubstitution[int, str]) -> KioApply1[BoxConstructor, Sum[int, str]]:
+    selected: KioApply1[BoxConstructor, PutRightResultTypeArgument1[int, bool]] = pkg.api.put_right(True)
     return selected

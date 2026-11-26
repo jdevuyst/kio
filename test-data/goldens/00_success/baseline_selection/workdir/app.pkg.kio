@@ -23,7 +23,7 @@ build {
 
   target go {
     out "out/go/";
-    baseline v1_26
+    baseline v1_27
   };
 
   target java {
@@ -33,7 +33,7 @@ build {
 
   target swift {
     out "out/swift/";
-    baseline v6_0
+    baseline v6_3
   };
 
   target haskell {

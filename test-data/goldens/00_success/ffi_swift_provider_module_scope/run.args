@@ -1,0 +1,4 @@
+--protocol
+testapi-print
+--artifact-namespace
+swift=Testapi

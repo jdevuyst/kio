@@ -1,6 +1,6 @@
 ---
 name: refresh-target-language-compatibility
-description: Review upstream target-language releases and refresh pinned compatibility environments and bounded witnesses for retained generation baselines, independently or during release preparation.
+description: Review upstream target-language releases and refresh pinned compatibility environments and bounded witnesses for supported generation baselines, independently or during release preparation.
 allowed-tools: Read, Grep, Glob, Bash, Skill, WebSearch, WebFetch
 ---
 
@@ -13,7 +13,7 @@ the native provisioning configuration before changing an endpoint.
 
 ## Review and choose
 
-- Inventory every retained baseline and its minimum/current-tested environment
+- Inventory every supported baseline and its minimum/current-tested environment
   IDs. Exact pins belong to the provisioning configuration and delegated
   toolchain manifests, never to a second version map in this skill or a test
   script. Resolve and report actual executable identities and required modes.
@@ -22,6 +22,18 @@ the native provisioning configuration before changing an endpoint.
   compatibility endpoint even without an ordinary dependency-upgrade reason;
   it does not require changing the development default. Keep ordinary default
   upgrades under [upgrade-deps](../upgrade-deps/SKILL.md).
+- Before proposing to add or replace a generation baseline, follow the
+  candidate-version comparison, add-versus-raise analysis and whole-backend
+  improvement review in
+  [Revisiting host-language workarounds](../../topics/emit.md#revisiting-host-language-workarounds) and review the affected
+  [host-language constraint records](../../../evidence/backend-decisions.md#host-language-constraints-and-reconsideration)
+  under [Revisiting host-language workarounds](../../topics/emit.md#revisiting-host-language-workarounds).
+  Check recorded reconsideration conditions against current upstream evidence,
+  including capabilities that could simplify the public API or remove obsolete
+  machinery. Record the outcome in that same inventory, distinguishing a
+  released capability from a proposal and identifying any remaining constraint.
+  A newer compiler alone neither removes a constraint nor authorizes a public
+  API change; retain concrete baseline contracts until a change is approved.
 - Freeze each candidate endpoint before running witnesses. Review installation
   provenance, native platform availability, and any EOL or vulnerable-tool
   exposure. Do not run a historical tool on untrusted contributions, install
@@ -31,8 +43,9 @@ the native provisioning configuration before changing an endpoint.
   call it proof of the old floor.
 - A baseline changes only for a meaningful language, runtime, or public-API
   compatibility distinction. A new upstream patch or minor release need not
-  create one. Concrete baselines retain their compatibility contract; `latest`
-  is the explicitly floating choice described by the package specification.
+  create one. A concrete baseline retains its contract while supported; the
+  current catalog has one per target, and adding or replacing one needs explicit
+  authority. `latest` floats as described by the package specification.
 
 ## Establish evidence
 

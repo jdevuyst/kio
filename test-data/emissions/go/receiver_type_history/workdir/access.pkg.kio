@@ -1,0 +1,15 @@
+pkg access;
+
+build {
+  target go {
+    out "out/go/";
+    baseline v1_27
+  }
+}
+
+bridge {
+  records;
+  clash;
+  late;
+  ticket_operations
+}

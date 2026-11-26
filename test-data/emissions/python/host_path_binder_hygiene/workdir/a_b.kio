@@ -1,0 +1,7 @@
+mod a_b;
+
+import shared { type Token }
+
+host fn put(value: Token);
+
+pub fn run(value: Token) { put(value) }

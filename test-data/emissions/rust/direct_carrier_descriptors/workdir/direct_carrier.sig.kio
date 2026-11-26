@@ -1,0 +1,24 @@
+sig direct_carrier v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod api {
+        host type Box[A];
+        pub type { Pair[A]: A & A { pub mk; pub get } };
+        pub type { Token[A]: A { pub mk; pub get } };
+        pub fn identity[A](value: A) -> A;
+        host fn old(value: Token[.])
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    remove {
+      api.Token;
+      api.old
+    }
+  }
+}

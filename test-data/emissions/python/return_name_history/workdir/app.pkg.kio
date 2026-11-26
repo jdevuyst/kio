@@ -1,0 +1,18 @@
+pkg app;
+
+build {
+  cache "out/.kio-cache/";
+
+  target python {
+    out "out/python/";
+    baseline v3_10;
+    namespace "app"
+  }
+}
+
+bridge {
+  api;
+  api/users;
+  api/kid;
+  unused
+}

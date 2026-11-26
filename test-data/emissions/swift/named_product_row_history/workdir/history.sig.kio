@@ -1,0 +1,28 @@
+sig history v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Name: Text { pub mk; pub get } };
+        pub type Older[T] = T & Name;
+        host type Text role(str)
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod api {
+        pub type Newer[T] = Name & T
+      };
+      mod other {
+        import api { type Text };
+        pub type Disjoint[T] = T & Name;
+        pub type { Name: Text { pub mk; pub get } }
+      }
+    }
+  }
+}

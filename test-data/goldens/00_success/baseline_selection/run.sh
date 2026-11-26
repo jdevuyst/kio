@@ -6,9 +6,9 @@ case "$KIO_TARGET" in
   ts) baseline=v5_0 ;;
   python) baseline=v3_10 ;;
   rust) baseline=v1_85 ;;
-  go) baseline=v1_26 ;;
+  go) baseline=v1_27 ;;
   java) baseline=v21 ;;
-  swift) baseline=v6_0 ;;
+  swift) baseline=v6_3 ;;
   haskell) baseline=ghc9_10 ;;
   *) exit 1 ;;
 esac

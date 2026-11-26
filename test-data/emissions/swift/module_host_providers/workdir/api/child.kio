@@ -1,0 +1,7 @@
+mod api/child;
+
+import api { type Number }
+
+host fn step(value: Number) -> Number;
+
+pub fn drive(value: Number) -> Number { step(value) }

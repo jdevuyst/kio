@@ -1,0 +1,3 @@
+mod a/u/b;
+
+pub fn second() { () }

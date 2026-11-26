@@ -27,6 +27,12 @@ delegated-toolchain handler. A manager's mise entry does not cover its child's
 version. Cargo, npm, mise, delegated toolchains/bootstrap, and GitHub Actions
 are handled; any other real kind needs a handler or a stated exemption.
 
+Inspect generated native package descriptors for pinned build-tool
+dependencies that tracked-manifest discovery cannot see. Confirm the Maven
+compiler plugin emitted by `kio-rs/src/cmd/build/native_package.rs` has an
+upgrade route and a generated-package verification step; report any other
+uncovered emitted dependency pin.
+
 ## 2. No dangling — every handler resolves
 
 The reverse: each ecosystem `upgrade-deps` claims to handle must still have at least one real manifest.

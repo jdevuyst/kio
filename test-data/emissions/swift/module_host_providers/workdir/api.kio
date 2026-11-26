@@ -1,0 +1,19 @@
+mod api;
+
+host type Number role(i32);
+
+host fn step(value: Number) -> Number;
+
+pub fn drive(value: Number) -> Number { step(value) }
+
+pub fn later() -> Number -> Number {
+  .(value: Number) { step(value) }
+}
+
+host fn echo[A](value: A) -> A;
+
+host fn host_callback() -> Number -> Number;
+
+pub fn relay[A](value: A) -> A { echo[A](value) }
+
+pub fn host_later() -> Number -> Number { host_callback() }

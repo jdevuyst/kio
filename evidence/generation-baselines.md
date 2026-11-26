@@ -250,9 +250,11 @@ sh ci/infra/check-retained-output.sh LANGUAGE BASELINE EXISTING_RUNNER
 ```
 
 Each row uses the concrete selector in the applicability table above and an
-already-built immutable `kio-test-runner-LANGUAGE`. The deterministic selftest
-also proves that a changed artifact hash or unrecorded artifact file rejects the
-fixture before runner execution. These results establish the retained-output /
+already-built immutable `kio-test-runner-LANGUAGE` that speaks the frozen host
+interface. The Python row uses `kio-test-runner-python` from the 0.2.2 release
+and checks the adjacent published stubs with current strict Pyright. The
+deterministic selftest also proves that a changed artifact hash or unrecorded
+artifact file rejects the fixture before runner execution. These results establish the retained-output /
 current-tool direction for this bounded public-interface subject, not every
 historical output or every native platform.
 

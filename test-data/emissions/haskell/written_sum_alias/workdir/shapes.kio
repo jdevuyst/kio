@@ -1,0 +1,7 @@
+mod shapes;
+
+host type Text role(str);
+
+pub type { Name: Text; Email: Text }
+
+pub type Contact = Name & Email;

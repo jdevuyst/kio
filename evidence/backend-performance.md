@@ -379,3 +379,36 @@ representations nor a runtime win.
 ## Backend-local prepared owner, reachability, and pending-work indexes
 
 (`kio-rs/src/backends/rust/emit.rs`, `kio-rs/src/backends/java/{skin,emit}.rs`, `kio-rs/src/backends/swift/{skin,emit}.rs`, `kio-rs/src/backends/ts/emit.rs`) — Rust threads the exact indexed newtype-payload owner into nested forall naming rather than rescanning nominal declarations by plan pointer, Java reverses exact prepared newtype-payload plan identity to its selected nominal owner, Swift collects the exact reached-nominal set once before selecting retained host bindings, and TypeScript consumes recursive structural declarations from a pending ordered set rather than rescanning the complete discovered set after every emission. These are perf-only. Discharge (deterministic semantic-operation counts, not wall time or a claim that the underlying ordered collections are O(1)): `nested_retained_payload_foralls_resolve_their_owner_in_bounded_steps` proves identical emitted owner identity with 0/32 unrelated declarations and measures 1/1 direct semantic lookups versus 1/33 former candidate visits; `payload_owner_reverse_index_bounds_structural_operations` proves selected owner and plan-pointer parity at widths 8/32 and measures 36/528 former candidate visits versus 16/64 index-construction-plus-lookup events; `reached_nominal_index_bounds_structural_operations` proves exact-QTN selected-binding parity and measures 100/1,552 former candidate visits versus 24/96 index-construction-plus-lookup events; `recursive_structural_worklist_eliminates_ordered_rescans` proves identical ordered selection for 128 declarations and measures 8,384 former candidate extractions versus 128 pending-set extractions. Restoring each former scan at its production selection seam makes its focused guard fail while leaving the parity oracle intact, so the four indexes have causal firing coverage rather than comparator-only measurements.
+
+## Swift private witness construction
+
+The Swift backend shares the code for constructing a compound type witness
+across uses in one routed module. The key is the resolved, alpha-equivalent
+type, including each nominal identity. A private factory receives the current
+lexical witnesses for its free type parameters, and constructs its result
+on every call. A single-expression witness can be returned directly.
+
+The following measurements used Swift 6.4 on Linux, the development profile
+(`-Onone`), fresh module caches, and the runner's separate static package
+and importing driver compilations. The module and driver compiled serially.
+The byte counts cover the emitted Swift files and the driver. Times are
+one paired observation per package.
+
+| Native workload | Swift source bytes, before → after | Package compile wall, s | Package compile peak RSS, KiB | Driver link wall, s | Execution wall, s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Two nested generic identity calls with 20,000 integer/string invocations | 15,586 → 14,404 | 0.67 → 0.58 | 125,280 → 124,652 | 0.24 → 0.25 | 0.11 → 0.10 |
+| Source-named and inline callbacks with invariant host storage | 34,498 → 34,247 | 0.74 → 0.74 | 127,800 → 127,084 | 0.28 → 0.31 | Below 0.01 in both |
+| Dynamic loader with exact host descriptors | 16,266,293 → 8,220,888 | 182.00 → 67.88 | 2,619,336 → 1,532,724 | 1.93 → 1.82 | 4.40 → 4.40 |
+
+All three drivers produced identical expected output. The loader used 2,838
+closed factories at 12,399 call sites and 184 factories with lexical
+witnesses at 809 call sites. Its external driver produced all 67 expected output lines,
+including private nominal visibility, descriptor identity, and staged host
+callbacks. The medium workload uses the [readable callback external
+client](../test-data/emissions/swift/readable_generic_callbacks/).
+
+The [artifact growth check](../test-data/emissions/swift/repeated_witness_growth/)
+increases a normal generic expression from 8 nested calls to 32. The additional
+24 calls grew the Swift package file by 16,368 bytes before sharing and by
+6,912 bytes with sharing. The check allows up to 9,600 additional bytes
+independently of private symbol spelling or declaration order.

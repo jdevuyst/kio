@@ -1,51 +1,9 @@
-//! Haskell adapter over the shared content-addressed build cache for
-//! `kio build haskell` artifacts.
+//! Content-addressed cache for the independent Haskell host executable.
 //!
-//! The generic keying / locking / publication / eviction machinery
-//! lives in [`crate::build_cache`]; this module is the **GHC compiler
-//! adapter** over it. It supplies the ghc-specific policy: the compiler
-//! identity ([`ghc_identity`]), the key-input field list ([`key`]), the
-//! one `ghc --make` invocation, the `meta.json` body, and the `bin`
-//! on-disk namespacing. The shared cache owns everything else.
-//!
-//! A build pays the `ghc --make` cost only once per
-//! `(build-tree-content, toolchain, flags)` tuple: racing processes
-//! lock-and-wait on the shared cache's per-key file lock, partial
-//! writes recover via its atomic-rename publication, and `meta.json`
-//! sidecars let `cat` / `jq` inspect entries.
-//!
-//! ## One-level caching
-//!
-//! Like the Go adapter, the Haskell runner compiles every `.hs` file in the
-//! assembled build tree in a single `ghc --make`. An ordinary run has one
-//! emitted facade plus `Main.hs`; coexistence also has its second facade and
-//! synthesized host modules. The cache is therefore **one-level**: one
-//! [`ArtifactRequest`], one namespace
-//! (`bin`), one key folding `{ghc identity, build flags, all `.hs`
-//! source files}`. No chained sub-key, no second namespace — see
-//! [`crate::build_cache`] for the contrast with the two-level Rust
-//! adapter.
-//!
-//! ## Path-neutral artifacts: GHC has no source-path remap
-//!
-//! Go's adapter adds `-trimpath` and the Rust adapter adds
-//! `--remap-path-prefix` to strip the build directory from the emitted
-//! binary, so the bytes are identical across worktrees. **GHC has no
-//! analogue** — no `--remap-path-prefix`, `-ffile-prefix-map`, or
-//! `-trimpath` flag exists (`-working-dir` changes the working
-//! directory but does not remap embedded paths). So the adapter adds no
-//! remap flag; faking path-neutrality is not an option.
-//!
-//! In practice this is a non-issue because the runner never asks for
-//! debug info: with no `-g`, GHC embeds no build-directory path in the
-//! linked executable at any `--profile` optimization level (`-O0` or
-//! `-O2`), and two compiles of the same sources from different
-//! directories produce byte-identical binaries. The cross-worktree
-//! reuse the cache relies on therefore holds. The residual is narrow:
-//! *were* a future change to enable debug info (`-g`) or profiling, GHC
-//! would embed source paths with no flag to strip them — a documented
-//! Haskell-backend limitation, distinct from go / rust where the
-//! toolchain offers a remap.
+//! A cache miss builds an isolated offline Cabal project containing the
+//! generated libraries and the host driver. Its source, manifests, GHC and
+//! Cabal identities, and optimization profile all participate in the key.
+//! Shared cache code owns locking, atomic publication, and eviction.
 
 use crate::build_cache::{ArtifactRequest, BuildCache, CompilerAdapter, ProduceCtx, ProduceError};
 use crate::compiler_admission::{CompilerAdmission, NativeCompileInput};
@@ -101,8 +59,10 @@ impl std::fmt::Display for CacheError {
         match self {
             CacheError::Io(e) => write!(f, "{e}"),
             CacheError::Admission(e) => write!(f, "{e}"),
-            CacheError::GhcFailed { diagnostic } => write!(f, "`ghc --make` failed: {diagnostic}"),
-            CacheError::GhcSpawn { source } => write!(f, "could not spawn ghc: {source}"),
+            CacheError::GhcFailed { diagnostic } => write!(f, "Cabal build failed: {diagnostic}"),
+            CacheError::GhcSpawn { source } => {
+                write!(f, "could not spawn Haskell compiler: {source}")
+            }
         }
     }
 }
@@ -128,7 +88,10 @@ fn ghc_opt_level(profile: OptProfile) -> &'static str {
 /// keeps a `-O0` binary from aliasing a `-O2` one. No path-remap flag —
 /// GHC has none (see the module docs).
 fn build_flags(profile: OptProfile) -> Vec<(String, String)> {
-    vec![("-O".to_owned(), ghc_opt_level(profile).to_owned())]
+    vec![
+        ("workflow".to_owned(), "isolated-cabal-v1".to_owned()),
+        ("-O".to_owned(), ghc_opt_level(profile).to_owned()),
+    ]
 }
 
 /// The cache's public handle. Construct via
@@ -179,29 +142,14 @@ fn unwrap_produce(e: ProduceError<CacheError>) -> CacheError {
     }
 }
 
-/// The assembled Haskell build tree the runner hands the cache: the
-/// toolchain identity and the full set of `(relative path, bytes)`
-/// `.hs` files `ghc --make` compiles. This includes every emitted facade and
-/// synthesized driver or host module in the assembled tree.
-///
-/// The runner builds this once. Its file set both *defines the cache
-/// key* (via [`BinInput`]) and *is what `produce` writes to disk* before
-/// invoking `ghc`, so the keyed content and the compiled content are the
-/// same bytes by construction.
+/// The complete offline Cabal project, including generated libraries,
+/// host driver and manifests. These exact bytes are keyed and materialized.
 #[derive(Debug, Clone)]
 pub struct HaskellBuildTree {
     pub ghc_identity: String,
-    /// Path-sorted `(relative path, bytes)` for the `.hs` build tree.
-    /// A facade keeps its path under the package namespace tree; for example,
-    /// namespace `Foo.Runtime` maps to `Foo/Runtime.hs`. GHC discovers `<Ns>`
-    /// from `Main` by its module-name = path rule.
+    /// Path-sorted `(relative path, bytes)` for source files and manifests.
     pub files: Vec<(PathBuf, Vec<u8>)>,
-    /// The driver's filename `ghc --make` is pointed at (`Main.hs`). GHC
-    /// follows its imports to compile the rest of the tree.
-    pub main_module: String,
-    /// The `--profile`-selected optimization level, mapped to ghc's
-    /// `-O<level>` (see [`ghc_opt_level`]). Folded into the cache key via
-    /// [`build_flags`] and applied to the `ghc --make` invocation.
+    /// The `--profile` optimization level, keyed and applied to Cabal.
     pub profile: OptProfile,
 }
 
@@ -215,9 +163,7 @@ impl HaskellBuildTree {
     }
 }
 
-/// The binary artifact adapter: builds the binary's
-/// [`ArtifactRequest`] and runs `ghc --make -O<level>` on a miss, where
-/// `<level>` is the tree's `--profile`-selected optimization level.
+/// Build the complete Cabal project on a binary-cache miss.
 struct BinArtifact<'a> {
     tree: &'a HaskellBuildTree,
     compiler_observer: &'a CompilerObserver,
@@ -253,9 +199,7 @@ impl CompilerAdapter for BinArtifact<'_> {
     }
 }
 
-/// Materialize the `.hs` build tree under `out_dir`, run `ghc --make
-/// -O<level>` (the tree's `--profile`-selected level) against it, and
-/// stage the binary as `out_dir/bin` for the shared cache to publish.
+/// Build and stage the host executable in an isolated offline Cabal project.
 fn do_ghc_build(
     tree: &HaskellBuildTree,
     out_dir: &Path,
@@ -264,22 +208,42 @@ fn do_ghc_build(
 ) -> Result<(), CacheError> {
     let build_root = out_dir.join("build");
     write_tree(&build_root, &tree.files)?;
-
-    let bin_path = out_dir.join(BIN_NAME);
-    // Confine GHC's `.hi` / `.o` intermediates to a subdir of the
-    // staging tempdir so they don't litter the build root and are
-    // discarded with the tempdir. (They're the toolchain's own
-    // intermediates, distinct from our content-addressed binary cache.)
-    let work = out_dir.join(".ghcwork");
-
+    let cabal_root = out_dir.join("cabal");
+    fs::create_dir_all(&cabal_root).map_err(|source| {
+        CacheError::Io(crate::build_cache::CacheError::Io {
+            path: cabal_root.clone(),
+            source,
+        })
+    })?;
+    let config = cabal_root.join("config");
+    let config_text = format!(
+        "remote-repo-cache: {}\nstore-dir: {}\n",
+        cabal_root.join("packages").display(),
+        cabal_root.join("store").display()
+    );
+    fs::write(&config, config_text).map_err(|source| {
+        CacheError::Io(crate::build_cache::CacheError::Io {
+            path: config.clone(),
+            source,
+        })
+    })?;
+    let build_dir = out_dir.join("dist");
+    let optimization = match tree.profile {
+        OptProfile::Unoptimized | OptProfile::Default => "--disable-optimization",
+        OptProfile::Optimized => "--enable-optimization=2",
+    };
     let mut cmd = ghc_compile_command(observer);
-    cmd.arg("--make")
-        .arg(format!("-O{}", ghc_opt_level(tree.profile)))
-        .arg(&tree.main_module)
-        .arg("-o")
-        .arg(&bin_path)
-        .arg("-outputdir")
-        .arg(&work)
+    cmd.arg(format!("--config-file={}", config.display()))
+        .arg("v2-build")
+        .arg("exe:kio-runner")
+        .arg("--offline")
+        .arg("-j1")
+        .arg(format!("--builddir={}", build_dir.display()))
+        .arg(optimization)
+        .env("CABAL_DIR", &cabal_root)
+        .env_remove("CABAL_CONFIG")
+        .env("GHC_ENVIRONMENT", "-")
+        .env_remove("GHC_PACKAGE_PATH")
         .current_dir(&build_root);
     let admitted = compiler_admission
         .acquire_native_for(
@@ -291,17 +255,45 @@ fn do_ghc_build(
         .map_err(CacheError::Admission)?;
     let out = admitted
         .output()
-        .map_err(|e| CacheError::GhcSpawn { source: e })?;
+        .map_err(|source| CacheError::GhcSpawn { source })?;
     if !out.status.success() {
         return Err(CacheError::GhcFailed {
             diagnostic: crate::compiler_failure::describe(&out),
         });
     }
+    let mut list = ghc_compile_command(observer);
+    list.arg(format!("--config-file={}", config.display()))
+        .arg("list-bin")
+        .arg("exe:kio-runner")
+        .arg("--offline")
+        .arg(format!("--builddir={}", build_dir.display()))
+        .arg(optimization)
+        .env("CABAL_DIR", &cabal_root)
+        .env_remove("CABAL_CONFIG")
+        .env("GHC_ENVIRONMENT", "-")
+        .env_remove("GHC_PACKAGE_PATH")
+        .current_dir(&build_root);
+    let out = list
+        .output()
+        .map_err(|source| CacheError::GhcSpawn { source })?;
+    if !out.status.success() {
+        return Err(CacheError::GhcFailed {
+            diagnostic: crate::compiler_failure::describe(&out),
+        });
+    }
+    let bin = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    let bin_path = PathBuf::from(bin);
+    fs::copy(&bin_path, out_dir.join(BIN_NAME)).map_err(|source| {
+        CacheError::Io(crate::build_cache::CacheError::Io {
+            path: bin_path,
+            source,
+        })
+    })?;
     Ok(())
 }
 
 fn ghc_compile_command(observer: &CompilerObserver) -> Command {
-    observer.command(std::ffi::OsStr::new("ghc"), None)
+    observer.command(std::ffi::OsStr::new("cabal"), None)
 }
 
 /// Write a `(relative path, bytes)` file set under `root`, creating
@@ -356,7 +348,17 @@ pub fn ghc_identity() -> Result<String, CacheError> {
     let info = String::from_utf8_lossy(&info.stdout);
     let platform = parse_ghc_target_platform(&info).unwrap_or_default();
 
-    Ok(format!("{version}\n{platform}"))
+    let cabal = Command::new("cabal")
+        .arg("--numeric-version")
+        .output()
+        .map_err(|source| CacheError::GhcSpawn { source })?;
+    if !cabal.status.success() {
+        return Err(CacheError::GhcFailed {
+            diagnostic: crate::compiler_failure::describe(&cabal),
+        });
+    }
+    let cabal = String::from_utf8_lossy(&cabal.stdout);
+    Ok(format!("ghc:{version}\n{platform}\ncabal:{}", cabal.trim()))
 }
 
 /// Pull the `Target platform` value out of `ghc --info`'s output. The

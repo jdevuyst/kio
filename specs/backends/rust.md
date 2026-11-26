@@ -57,43 +57,40 @@ build {
   `__kio_pkg_<escaped-source>`, with `_` escaped as `_u`),
   `edition = "2024"`, zero external dependencies.
 - `src/lib.rs` — the package's invocable surface. A single
-  `pub fn create_myKiopkg<H: MyKiopkgHost>(host: H) -> MyKiopkg<H>`
+  `pub fn create_my_kiopkg<H: MyKiopkgHost>(host: H) -> MyKiopkg<H>`
   factory returns the root handle. That handle exposes one field per bridged
   top-level module, and each `export` entry is a method on its generated module
-  namespace handle.
+  namespace handle. Packages with callable exports expose their receiver types
+  through the public `exports` module.
 - `src/shapes.rs` — the public representation-witness algebra and the exact
   facade values it names: sealed `KioType` markers, `KioNative<T>`, opaque
   `KioStoredValue` / typed `KioValue<A>`, canonical `KioProduct` / `KioSum`
-  markers and `Product` / `Sum` facade values, `KioFunctionN` / `KioFnN`, and
-  the `KioAppliedN` / `KioApplyN` application forms used by abstract type
-  constructors. Products and sums use the canonical right-nested facade
+  markers and `Product` / `Sum` facade values, `KioFn1` callback descriptors, and the `KioTypeConstructorN::Apply` relation. Products and sums use the canonical right-nested facade
   directly; Rust emits no second semantic-keyed structural wrapper. Nominal
   declarations live under
   `shapes::nominal::<declaring module path>::<TypeName>`. Both mappings are
   deterministic and independent.
-- `src/host.rs` — the `pub trait MyKiopkgHost` interface (one required method
-  per live bridged `host fn`, plus any optional deprecated retained defaults;
-  each name carries the declaring module's namespace —
-  see [§ Host record contract](#host-record-contract)).
+- `src/host.rs` — module-owned `Host` traits and the automatically implemented
+  `MyKiopkgHost` aggregate (see [§ Host record contract](#host-record-contract)).
 - `src/ffi.rs` — a generated convenience module naming each non-Unit,
   nameable Rust type at a host-`fn` / `export`-`fn` boundary slot via a type alias
-  (reached as `crate::ffi::env::<member>::<slot>` /
-  `crate::ffi::exp::<member>::<slot>`). The alias expands to the canonical
+  (reached as `crate::ffi::env::<source module>::<member>::<slot>` /
+  `crate::ffi::exp::<source module>::<member>::<slot>`). The alias expands to the canonical
   facade and introduces no new boundary type or host-trait constraint. Unit
   carries no shape and therefore has no alias. The complete slot grammar is
   described in [§ Higher-rank value parameters](#higher-rank-value-parameters). Like
   `src/__kio_runtime.rs`, this file is
   overwritten on every build; host code may use these aliases when a stable
   per-member spelling is more convenient than the underlying facade path.
-- `src/__kio_runtime.rs` — the internal implementation behind the opaque
-  `KioStoredValue` token. Its raw default `Rc<dyn Any>` operations, or
-  `Arc<dyn Any + Send + Sync>` operations under the thread-safe build option,
-  remain crate-private; public code crosses through a generated `KioType`
-  conversion, `KioValue<A>`, a declaration-owned constructor witness, or a
-  generated host carrier. The file is **not
+- `src/__kio_runtime.rs` — the private module that implements the opaque
+  token publicly available as `shapes::KioStoredValue`. Its raw default
+  `Rc<dyn Any>` operations, or `Arc<dyn Any + Send + Sync>` operations under
+  the thread-safe build option, remain crate-private. Public code crosses
+  through a generated `KioType` conversion, `KioValue<A>`, a declaration-owned
+  constructor witness, or a generated host carrier. The file is **not
   user-modifiable** — the emitter overwrites it on every build,
   and its content is the same byte-for-byte across packages built in the same
-  thread-safety mode. Host code should not import from it.
+  thread-safety mode.
 
 The rust backend accepts a `namespace` build-block key setting the
 crate name — see
@@ -106,16 +103,16 @@ The facade's branded public names derive from the effective namespace after
 Cargo's `-` → `_` crate-identifier mapping. An ordinary source-shaped name
 uses title word casing for the handle (`my_kiopkg` → `MyKiopkg`); the host
 contract is the handle + `Host` (`MyKiopkgHost`). The factory keeps the
-fixed `create_` prefix followed by the value brand (`create_myKiopkg`).
+fixed `create_` prefix followed by the value brand (`create_my_kiopkg`).
 Affixed source-shaped names and reserved defaults use `KioPkg_...` brands;
 other explicit namespaces use `KioNs_<hex-UTF-8>` as in
-[the shared brand encoding](README.md#branded-naming). Those framed brands keep their
-capitalization in factories (`create_KioPkg_Match` for default package
-`match`, whose crate is `__kio_pkg_match`). One derivation root means a host — which authored
+[the shared brand encoding](README.md#branded-naming). Factories instead use the snake value-brand classes: for default package
+`match`, whose crate is `__kio_pkg_match`, the factory is
+`create___kio_pkg_match`. One derivation root means a host — which authored
 the manifest, so it knows the crate name without reading build output —
-reconstructs the whole facade from the crate's published name alone. The
-internal `host` / `shapes` / `ffi` / `__kio_runtime` modules keep their
-fixed names (the trait lives at `crate::host::MyKiopkgHost`). Generic facade
+can derive these branded names from the crate's published name. The public
+`host`, `shapes`, `ffi`, and `exports` modules and the private
+`__kio_runtime` module keep fixed names. The trait lives at `crate::host::MyKiopkgHost`. Generic facade
 support names derive from their exact declaration or site identities, and
 export-namespace struct names derive from exact module paths; both remain
 scoped by the branded crate. Because no emitted type or factory carries a fixed
@@ -145,9 +142,9 @@ By default the emitted crate uses a **single-threaded** value
 representation: `KioStoredValue` owns an `Rc`-backed erased token, callable and
 existential carriers use that token, the host trait is bounded `Clone +
 'static`, host storage types are `Clone + PartialEq + 'static` plus any
-role-specific `From<primitive>` bound, and every generic Kio type parameter is
-a `KioType` marker whose `Facade` is `Clone + 'static`. `Rc` is not
-thread-safe, so an
+role-specific `From<primitive>` bound, and generic value types satisfy
+`Clone + 'static` directly or through a `KioType` marker's `Facade`.
+`Rc` is not thread-safe, so an
 emitted package value cannot cross a thread boundary. This is the
 behavior when the `thread_safety` build-block key is absent or explicitly
 `thread_safety ()`. The formatter preserves omission and explicit settings.
@@ -163,8 +160,9 @@ Sync` marker bounds throughout:
   `Rc<dyn Any>`, and `KioFnN::new` requires a `Send + Sync` closure;
 - the host trait header becomes `MyKiopkgHost: Clone + Send + Sync +
   'static`, associated types `Clone + PartialEq + Send + Sync +
-  'static` plus any unchanged `From<primitive>` bound, and every `KioType`
-  facade satisfies `Clone + Send + Sync + 'static`;
+  'static` plus any unchanged `From<primitive>` bound, and both direct
+  generic value types and `KioType` facades satisfy
+  `Clone + Send + Sync + 'static`;
 - marker-directed storage conversions and generated host carriers retain the
   same public shapes with the matching thread-safe bounds.
 
@@ -204,32 +202,21 @@ adding it by version like any ordinary crate.
 
 ### 2. Implement the host interface
 
-`my_kiopkg::host::MyKiopkgHost` is a trait listing one associated entry per
-live bridged `host type` and one required method per live bridged `host fn`,
-plus any optional deprecated retained defaults described below. A nullary
-declaration's entry is its exact selected facade type. A parameterized
-declaration's entry is its declaration-owned, arity-independent `Storage`
-type; its type arguments remain on the generated marker and facade carrier
-rather than on a GAT.
-Each method name carries the declaring module's namespace. A module path with
-no `_` keeps the established `/` → `_` spelling. A path containing `_` uses a
-reserved `__kio_host_` prefix, word-cases each source component, then encodes
-remaining `_` as `_u` and `/` as `_s`; `__` separates the module from the
-word-cased item leaf (see
-[§ Host record contract](#host-record-contract)). Thus a
-`host fn print` in module `app` becomes `app__print`. The host implements
-the trait with whatever backing logic it likes:
+Each bridged module with host declarations has its own trait at
+`my_kiopkg::host::<module path>::Host`. Implement each live owner trait on the
+same host context. The generated `MyKiopkgHost` aggregate is automatically
+implemented when all live owner traits are present.
 
 ```rust
-use my_kiopkg::host::MyKiopkgHost;
+use my_kiopkg::host::app;
 
 #[derive(Clone)]
 struct MyHost;
 
-impl MyKiopkgHost for MyHost {
-    type app__String = String;
+impl app::Host for MyHost {
+    type String = String;
 
-    fn app__print(&self, s: Self::app__String) {
+    fn print(&self, s: Self::String) {
         print!("{s}");
     }
 }
@@ -238,56 +225,37 @@ impl MyKiopkgHost for MyHost {
 ### 3. Instantiate and invoke
 
 ```rust
-let pkg = my_kiopkg::create_myKiopkg(MyHost);
+let pkg = my_kiopkg::create_my_kiopkg(MyHost);
 pkg.app.main.main();
 ```
 
-`create_myKiopkg` returns a `MyKiopkg<MyHost>` whose surface mirrors the
+`create_my_kiopkg` returns a `MyKiopkg<MyHost>` whose surface mirrors the
 bridged exports under their module namespace: an export `main` from module
 `app/main` is reached as `pkg.app.main.main()`. The host is moved into
 the package; the package owns the host for its lifetime.
 
 ## Host record contract
 
-The host record is the `pub trait MyKiopkgHost` in `src/host.rs`, rendered
-from the backend-agnostic host-trait descriptor (see
+The host record is described by module-owned `Host` traits in `src/host.rs`,
+rendered from the backend-agnostic host-trait descriptor (see
 [`README.md` § 8 Host-trait descriptor](README.md#8-host-trait-descriptor)).
-The trait declares:
+Each live owner trait declares one associated entry per `host type` and one
+required method per `host fn` in that module. Nullary declarations select their
+exact facade type; parameterized declarations select invariant storage.
+Methods use their source value name, and associated entries use the source type
+name. Module paths keep owners distinct: `data_api.do_work` belongs to
+`host::data_api::Host`, while `data/api.do_work` belongs to
+`host::data::api::Host`.
 
-1. One module-qualified associated entry per `host type`, across every bridged
-   module. A nullary declaration selects its exact Rust facade type. A
-   parameterized declaration selects one invariant `Storage` type used by the
-   declaration-owned carrier at every application.
-2. One required method per live `host fn`, across every bridged module, plus
-   any optional deprecated retained defaults described below. A live method's
-   signature mirrors the Kio `host fn` declaration, with Kio types mapped to
-   Rust per the FFI surface below.
+The aggregate `MyKiopkgHost` requires every live owner trait and is implemented
+automatically. It retains `Clone + 'static` even with no live owners.
+Retained-only owners remain available without adding a bound to the aggregate.
+A history-only owner trait and a module path used only by retained declarations
+are deprecated; a live declaration keeps its owner and ancestor paths live.
+Cross-owner type references use fully qualified associated projections.
 
-**Namespaced method names (rung 2).** The host boundary is
-module-qualified, so each method name carries its declaring module's
-namespace. A module path containing no `_` replaces `/` with `_`, appends
-`__`, then appends the word-cased item leaf. A path containing `_` instead
-uses the reserved prefix `__kio_host_`, word-casing each component before
-encoding remaining `_` as `_u` and `/` as `_s`
-before the same `__` separator. A `host fn print` in module `app`
-surfaces as `fn app__print(&self, …)`; the same leaf in module `util/io`
-surfaces as `fn util_io__print(&self, …)`. The reserved prefix is outside the
-image of ordinary module paths. For example, `data_api.do_work` becomes
-`__kio_host_dataApi__doWork`, while `data/api.do_work` becomes
-`data_api__doWork`. The Rust
-backend renders the namespaced boundary as one flat host trait
-(`MyKiopkgHost`) with mangled-but-injective method names (rung 2 of the
-namespaced-boundary scheme) rather than nested sub-traits (rung 1); this
-is a rendering choice — nullary host types and parameterized declarations'
-`Storage` entries live on that one trait, while declaration-owned marker/facade
-carriers name applications (see [§ Non-atomic host types](#non-atomic-host-types)).
-Splitting into nested sub-traits would force generic sub-trait bounds at every
-cross-module host-type reference. Identity is preserved either way, so it owes
-no per-backend carve-out (see [`README.md`](README.md)).
-
-Every nullary `host type` surfaces as its own associated type. Its name includes
-the declaring module, so `host type Text role(str);` in `app` becomes
-`type app__Text: Clone + PartialEq + 'static + From<String>;`. A role is a
+Every nullary `host type` surfaces as its own associated type. For `host type Text role(str);` in `app` the owner trait contains
+`type Text: Clone + PartialEq + 'static + From<String>;`. A role is a
 capability, not a representation choice: `role(i32)` requires the selected
 type to implement `From<i32>`, `role(bool)` requires `From<bool>`, and
 `role(str)` requires `From<String>`. Role-bearing host types are nullary. The
@@ -296,8 +264,8 @@ does not specialize a role type to the corresponding Rust primitive.
 
 A `role(str)` type has one canonical facade: the selected associated type by
 value. Direct parameters, returns, structural slots, stored values, generic
-substitutions, and callable legs all use `Self::app__String`, never
-`&Self::app__String`. This is required by the `KioType::Facade` equation: one
+substitutions, and callable legs all use `<Self as crate::host::app::Host>::String`, never
+`&<Self as crate::host::app::Host>::String`. This is required by the `KioType::Facade` equation: one
 Kio type cannot change Rust representation according to occurrence.
 
 The host may borrow that owned value inside its method implementation or write
@@ -323,7 +291,7 @@ the language level (see
 relation](../versioning.md#the-compatibility-relation)): the package no longer
 requires it, so the package still loads against an existing host. But the
 regenerated host trait no longer declares the method, while the host's
-hand-written `impl MyKiopkgHost` still defines it — an orphan method, a Rust
+hand-written `impl host::app::Host` still defines it — an orphan method, a Rust
 compile error (E0407). To keep the host's source compiling across the removal,
 the Rust backend **re-emits the removed `host fn` as a `#[deprecated]` trait
 method with a diverging default body**, its signature recovered from the
@@ -332,12 +300,12 @@ changelog history (the item's introducing `add` / `modify` block — see
 items](../versioning.md#deprecated-host-items)):
 
 ```rust
-pub trait MyKiopkgHost: Clone + 'static {
+pub trait Host: Clone + 'static {
     // … live methods …
 
-    #[deprecated(note = "host fn `app__log` removed at v(3)")]
-    fn app__log(&self, s: Self::app__String) -> Self::app__I32 {
-        unimplemented!("host fn `app__log` removed at v(3)")
+    #[deprecated(note = "host fn `log` removed at v(3)")]
+    fn log(&self, s: <Self as crate::host::app::Host>::String) -> <Self as crate::host::app::Host>::I32 {
+        unimplemented!("host fn `log` removed at v(3)")
     }
 }
 ```
@@ -388,12 +356,12 @@ zero-touch change.** Every host type contributes a host-trait associated
 entry: its exact facade type when nullary, or its invariant `Storage` type when
 parameterized (see [§ FFI surface](#ffi-surface)).
 
-A nullary `host type Foo;` emits as `type <module>__Foo: …;`; a parameterized
-`host type D[A];` emits `type <module>__DStorage: …;`. When either declaration
+A nullary `host type Foo;` emits as `type Foo: …;` in its owner trait; a
+parameterized `host type D[A];` emits its storage entry as `type D: …;`. When either declaration
 is removed, no retained method is emitted if its frozen signature still needs
 that associated entry; this spares a *new* host from declaring history. But the
 *existing* host's `impl MyKiopkgHost` still contains
-`type <module>__Foo = …;` for an associated type the trait no longer declares —
+`type Foo = …;` for an associated type the trait no longer declares —
 which is itself a Rust compile error (E0437, the orphan-associated-type
 direction). The host must delete that `type … = …;` line by hand. Rust has no
 stable `associated_type_defaults` that would let the trait retain a defaulted
@@ -451,18 +419,19 @@ Rust-specific instantiations.
   is permitted: a host method invoked from a package call may call
   back into `MyKiopkg<H>` methods.
 - **[§ 2 Type erasure.](README.md#2-type-erasure-at-the-ffi)**
-  Polymorphism maps to representation-marker generics. A `[A]`-quantified
+  Generic host methods use representation markers. A `[A]`-quantified
   `host fn` `host fn id[A](v: A) -> A;` in module `m` emits
-  `fn m__id<A: KioType>(&self, v: A::Facade) -> A::Facade;`. A unique Kio
+  `fn id<A: KioType>(&self, v: A::Facade) -> A::Facade;`. A unique Kio
   type-parameter name stays readable. When distinct source binders with the
   same spelling enter one Rust generic scope, later binders receive a
   deterministic backend-reserved spelling keyed by their semantic binder
   identity; their source order and references are unchanged. See
   [§ Item naming](#item-naming).
-  A rank-N value parameter uses a site-owned public callable whose generic
+  A rank-N value parameter uses a structurally shared public callable whose generic
   method retains the inner marker binder; only the package body's backing
   value is erased. Ordinary function values use the named
-  `KioFunctionN<...>` marker and `KioFnN<...>` facade at every occurrence.
+  `KioFn1<Domain, Result>` descriptor, with arity-specific views at ordinary declared callback leaves. See [Exports](#exports) for native
+  generic export arguments and results.
 - **[§ 3 FFI additivity.](README.md#3-ffi-additivity)**
   Adding `pub` items to a bridged module's source tree is strictly
   additive at the emitted crate: new methods appear on that module's generated
@@ -479,7 +448,7 @@ Rust-specific instantiations.
 - **§§ 4, 6, 7** (package isolation, well-foundedness inheritance,
   behavioral additivity) apply unchanged.
 - **Open-world compilation.** Each generated marker, nominal carrier,
-  constructor witness, rank-N site, parameterized-host carrier, and optional
+  constructor witness, rank-N scheme, parameterized-host carrier, and optional
   presentation helper is keyed only by its exact prepared type/declaration/site
   identity. `KioType` implementations are local and sealed; trait-implementation
   discovery, module occupancy, and unrelated declarations do not select an
@@ -528,7 +497,7 @@ with primitive `bool`.
 
 `role(str)` uses the selected associated type by value in every public
 occurrence. A direct parameter in module `app` is
-`Self::app__String`; a structural slot contains that same value; a callable
+`<Self as crate::host::app::Host>::String`; a structural slot contains that same value; a callable
 leg and `ffi.rs` alias name it without an added lifetime. This uniform owned
 facade is what lets `KioNative`, structural markers, and function markers
 compose without occurrence-sensitive exceptions.
@@ -538,9 +507,9 @@ compose without occurrence-sensitive exceptions.
 A nullary `host type Foo;` declaration without a `role(...)` annotation uses
 the same exact associated-type representation as a role-bearing host type, but
 adds no `From<primitive>` capability. A parameterized declaration instead has
-one declaration-owned storage entry and generated marker/facade types. Its
+one declaration-owned storage entry and a generated carrier type. Its
 storage is deliberately independent of the type arguments: the exact Kio
-application is carried by the local marker, and only that generated carrier
+application is carried by the local carrier, and only that generated carrier
 can translate the storage token at the public boundary.
 
 ```kio
@@ -552,40 +521,36 @@ host fn array_push[T](a: Array[T], v: T);
 emits
 
 ```rust
-pub trait MyKiopkgHost: Clone + 'static {
-    type app__ArrayStorage: Clone + PartialEq + 'static;
+pub trait Host: Clone + 'static {
+    type Array: Clone + PartialEq + 'static;
 
-    fn app__arrayPush<A: KioType>(
+    fn array_push<A: KioType>(
         &self,
-        a: KioHostType_app__Array<Self, A>,
+        a: crate::shapes::app::Array<Self, A>,
         v: A::Facade,
-    );
+    ) where Self: MyKiopkgHost;
 }
 
-pub struct KioHostTypeMarker_app__Array<H: MyKiopkgHost, A: KioType>(/* private */);
-pub struct KioHostType_app__Array<H: MyKiopkgHost, A: KioType>(/* private */);
+pub struct Array<H: MyKiopkgHost, A: KioType>(/* private */);
 
-impl<H: MyKiopkgHost, A: KioType> KioHostType_app__Array<H, A> {
-    pub fn from_storage(value: H::app__ArrayStorage) -> Self;
-    pub fn storage(&self) -> H::app__ArrayStorage;
-    pub fn into_storage(self) -> H::app__ArrayStorage;
+impl<H: MyKiopkgHost, A: KioType> Array<H, A> {
+    pub fn from_storage(value: <H as crate::host::app::Host>::Array) -> Self;
+    pub fn storage(&self) -> <H as crate::host::app::Host>::Array;
+    pub fn into_storage(self) -> <H as crate::host::app::Host>::Array;
 }
 ```
 
-The generated marker implements `KioType` with
-`Facade = KioHostType_app__Array<H, A>`. The facade privately carries a
+The generated carrier implements `KioType` with `Facade = Self`. The facade privately carries a
 `KioStoredValue`; its three storage methods are the only host integration
 surface. `storage()` recovers a clone of the selected storage.
 `into_storage()` additionally consumes the carrier, but it also recovers a
 clone because the opaque token may be shared. Both operations perform a
 constant-time token downcast followed by the host-selected `DStorage::clone`
 cost. The carrier's `Clone` clones the token and its `PartialEq` decodes and
-compares the selected `DStorage`. The constructor marker for the declaration
-implements `KioTypeConstructor1` with `Apply<A> =
-KioHostTypeMarker_app__Array<H, A>`. A direct application therefore selects
-that declaration-owned marker and facade. An abstract occurrence instead uses
-`KioApplied1` / `KioApply1`; the constructor marker's `lift` and `project`
-methods relate that opaque abstract carrier to the exact direct facade.
+compares the selected `DStorage`.
+`crate::shapes::app::ArrayConstructor<H>` implements `KioTypeConstructor1`
+with `Apply<A> = crate::shapes::app::Array<H, A>`. A direct application
+and application through the witness therefore use the same carrier.
 
 The host owns the invariant that every token it places under an applied
 carrier was encoded for that exact declaration-and-application marker.
@@ -614,12 +579,12 @@ impl PartialEq for ArrayStorage {
     fn eq(&self, other: &Self) -> bool { Rc::ptr_eq(&self.0, &other.0) }
 }
 
-impl MyKiopkgHost for MyHost {
-    type app__ArrayStorage = ArrayStorage;
+impl crate::host::app::Host for MyHost {
+    type Array = ArrayStorage;
 
-    fn app__arrayPush<A: KioType>(
+    fn array_push<A: KioType>(
         &self,
-        a: KioHostType_app__Array<Self, A>,
+        a: crate::shapes::app::Array<Self, A>,
         value: A::Facade,
     ) {
         let storage = a.storage();
@@ -629,8 +594,8 @@ impl MyKiopkgHost for MyHost {
 ```
 
 A matching read removes or clones the stored token, calls
-`KioValue::<A>::from_stored(token).unpack()`, and returns `A::Facade`. Using a
-different marker at that point always violates the host invariant. An
+`token.assume_type::<A>().unpack()`, and returns `A::Facade`. The slot must
+contain a value for `A` under the Kio application’s generic substitution. An
 incompatible representation deterministically panics; a compatible
 representation may decode, without guaranteeing that outcome for any marker
 pair.
@@ -677,34 +642,71 @@ an occurrence, but no semantic-keyed structural wrapper competes with the
 signature type. Adding another declaration therefore cannot change an
 existing facade or alias.
 
+An exported row alias with public component types has a Rust type alias under
+`shapes::<declaring module path>`. The alias names the canonical
+product and can be used in place of that product in APIs and generic
+applications. A source binder unused by the product has no Rust parameter.
+Value signatures use the written row name where the Rust alias names that
+occurrence. Distinct source names keep their own spellings even when they
+denote equal products. Exact storage and higher-kinded indices use the
+representation markers described below.
+
+A written public sum such as `Lookup_result = Contact | Not_found` also
+has a source-owned alias under `shapes::<declaring module path>`. It names
+the canonical `Sum` and preserves written component aliases such as
+`Contact`. Host and exported signatures use `LookupResult` where written.
+An equivalent anonymous sum still uses `Sum` and the usual boundary
+aliases. The sum supports the same `Left` and `Right` patterns and
+generic applications. It contributes no product field view.
+
+For a product, the corresponding `shapes::<declaring module path>` struct provides
+named fields and explicit `From` conversions in both directions. Each view
+belongs to its source declaration, so separate aliases with the same product
+type can each supply a view. Field names follow the selected row keys in
+snake case, with `_N` for positional slots. A view moves exact field carriers.
+A field can also use its native primitive payload when the nominal constructor and
+projector are both public and the host selects the exact primitive type for
+the payload binding. This conversion uses those members and has their usual
+cost. With a custom host binding or restricted nominal members, use the
+exact carrier in the fields struct. Converting a view works on a single
+product, leaving opaque constructor storage to the constructor's existing
+interface.
+
+The alias uses its Rust type spelling and the view appends `Fields`. Both
+compete in the same module's Rust type namespace. A collision uses the
+[shared allocation rules](README.md#public-name-allocation), with underscores
+appended to find an available spelling. A source module at the reserved
+`shapes::nominal` path uses the same allocation rule.
+
 The marker/facade leaves map as follows:
 
 - Canonical Unit and Bottom have generated local markers whose facades are
   `()` and `Infallible` respectively.
 - An exact nullary host atom has a generated marker whose facade is the host's
   module-qualified associated type. A parameterized host application uses its
-  generated marker and `KioHostType_<declaration><H, ...>` facade.
-- A quantified kind-`*` type is a surrounding `A: KioType` marker; the value
-  occurrence is `A::Facade`. At a host-authored concrete call,
+  generated source-owned carrier as its own descriptor.
+- Where the signature takes a representation marker, a quantified kind-`*`
+  type uses `A: KioType` and the value occurrence is `A::Facade`.
+  At a host-authored concrete call to such an interface,
   `KioNative<T>` supplies `Facade = T` for any `T: Clone + 'static` without
   requiring the host to implement the sealed trait.
-- A function uses `KioFunctionN<...>` as its marker and `KioFnN<...>` as its
-  facade at every occurrence.
-- An abstract constructor application uses `KioAppliedN<F, ...>` as its marker
-  and `KioApplyN<F, ...>` as its facade.
-- A public newtype has a declaration-owned marker whose facade is
-  `shapes::nominal::<declaring module path>::<Name><H, ...>`; its selected
-  constructor and projector are its only payload capabilities.
+- A function's descriptor and canonical value are `KioFn1<Domain, Result>`.
+  An ordinary declared callback argument or result can expose an arity-specific view.
+- A saturated constructor application uses `F::Apply<A, ...>` as its
+  descriptor and that descriptor's `Facade` as its Rust value.
+- A public newtype carrier `shapes::nominal::<declaring module path>::<Name><H, ...>`
+  is its own descriptor and facade; its selected constructor and projector
+  are its only payload capabilities.
 
 Examples (where `T1` and `T2` are public newtypes):
 
 | Kio type | Rust boundary type |
 | --- | --- |
-| `I32 & Str` | `Product<H::app__I32, H::app__Str>` |
-| `I32 \| Str` | `Sum<H::app__I32, H::app__Str>` |
+| `I32 & Str` | `Product<<H as crate::host::app::Host>::I32, <H as crate::host::app::Host>::Str>` |
+| `I32 \| Str` | `Sum<<H as crate::host::app::Host>::I32, <H as crate::host::app::Host>::Str>` |
 | `T1 & T2` | `Product<T1<H>, T2<H>>` |
 | `T1 \| T2` | `Sum<T1<H>, T2<H>>` |
-| `I32 & Str & Bool` | `Product<H::app__I32, Product<H::app__Str, H::app__Bool>>` |
+| `I32 & Str & Bool` | `Product<<H as crate::host::app::Host>::I32, Product<<H as crate::host::app::Host>::Str, <H as crate::host::app::Host>::Bool>>` |
 
 #### Conversion semantics
 
@@ -722,7 +724,7 @@ out and back on the way in:
   `KioType::into_stored` before the body sees it. Structural marker conversions
   recurse over the exact binary product/sum spine.
 - **Export return.** The body's stored result converts through
-  `KioType::from_stored` to the exact facade before crossing back to the host.
+  the selected descriptor to the exact facade before crossing back to the host.
 - **Host call.** Each value-arg whose declared slot type is a compound
   converts from erased to its exact typed facade before the host receives
   it; the host's returned compound converts from the typed facade
@@ -775,13 +777,10 @@ through the opaque token.
 
 ### Carve-outs
 
-There is no occurrence-sensitive `impl Fn` / `Rc<dyn Fn>` split in the public
-type translation. Every ordinary function type uses the same named marker and
-facade, including parameters, returns, structural slots, newtype payloads, and
-generic substitutions:
+A function type has one domain and a result. Its canonical Rust value is
+also its sealed descriptor:
 
 ```rust
-pub struct KioFunction1<A: KioType, R: KioType>(/* marker */);
 pub struct KioFn1<A: KioType, R: KioType>(/* private stored token */);
 
 impl<A: KioType, R: KioType> KioFn1<A, R> {
@@ -790,18 +789,17 @@ impl<A: KioType, R: KioType> KioFn1<A, R> {
 }
 ```
 
-An ordinary function keeps its declared ABI arity, so a product domain with
-arity one remains one product-valued Rust argument. An outer-`Forall`
-dictionary payload retains the staged structure described by
-[`README.md` § Function-type FFI canonicalization](README.md#function-type-ffi-canonicalization),
-but its final value-function stage is still a `KioFnN` facade.
-
-`N` comes from the prepared callable's source value-stage grouping, never from
-recursively flattening a parameter's type. Thus `A -> R` is
-`KioFunction1<A, R>`; substituting `A := KioProduct<B, C>` leaves
-`KioFunction1<KioProduct<B, C>, R>`, exactly the facade of a directly written
-single product parameter `(B & C) -> R`. A stage with independently grouped
-source parameters uses the corresponding larger `N`.
+Named Rust methods keep their source parameters. Calling a named nullary
+export uses `pkg.api.run()`. A callback that is the entire argument or
+result of an ordinary declaration uses its native arity view. A direct Unit
+callback takes `.call()` and accepts `KioFn0::new(|| ...)`. A substituted
+single argument retains its slot when its type becomes Unit. In a product,
+sum, type argument, or polymorphic result, a Unit-domain function uses
+`KioFn1<KioUnit, R>` and `.call(())`. A product domain takes one `Product`
+argument. The native view and the canonical function convert with `.into()`;
+these conversions move the same callable without running it.
+`KioFunctionN<..., R>` is a transparent type alias for the canonical
+`KioFn1<Domain, R>`, where the domain groups the indicated arguments.
 
 The unit value `()` flows as Rust `()` unchanged — no wrapping.
 
@@ -813,10 +811,13 @@ repeat the same contract):
 ```rust
 pub struct KioStoredValue(/* private */);
 
+impl KioStoredValue {
+    pub fn assume_type<A: KioType>(self) -> KioValue<A>;
+}
+
 pub trait KioType: __kio_type_private::Sealed + Clone + 'static {
     type Facade: Clone + 'static;
     fn into_stored(value: Self::Facade) -> KioStoredValue;
-    fn from_stored(value: KioStoredValue) -> Self::Facade;
 }
 
 pub struct KioNative<T: Clone + 'static>(/* marker */);
@@ -825,7 +826,6 @@ pub struct KioValue<A: KioType>(/* private stored token and marker */);
 impl<A: KioType> KioValue<A> {
     pub fn pack(value: A::Facade) -> Self;
     pub fn unpack(self) -> A::Facade;
-    pub fn from_stored(value: KioStoredValue) -> Self;
     pub fn into_stored(self) -> KioStoredValue;
     pub fn stored(&self) -> KioStoredValue;
 }
@@ -835,46 +835,44 @@ impl<A: KioType> KioValue<A> {
 host instantiate a Kio kind-`*` binder with an arbitrary `T: Clone + 'static`
 without implementing a foreign trait for a foreign type. `KioType` itself is
 sealed. Its public implementations are the generated/local unit, bottom,
-native, structural, function, application, nominal, and rank-N site marker
+native, codec-backed, structural, function, nominal, and rank-N marker
 classes; the generated crate also has one private erased ingress marker whose
 facade is `KioStoredValue`. That prevents
 overlapping blanket implementations and avoids Rust's orphan/coherence traps.
 It is compile-time machinery, not an object-safe interface, and emitted code
 never forms `dyn KioType`. `KioTypeConstructorN` is likewise used only as a
-generic bound; its generic `lift` / `project` methods need not be object-safe
-and no `dyn KioTypeConstructorN` is formed.
+generic bound and its associated type chooses the application descriptor.
 
 `KioStoredValue` is nameable and `Clone`, but its raw erased-token constructor,
-field, and downcast are crate-private. `KioType` and `KioValue<A>` deliberately
-expose opaque-token transfer so an external invariant `DStorage` can pack and
-unpack `A::Facade` values without knowing their native representation. A host
-can therefore re-tag a token under the wrong marker; every such re-tag violates
-the host storage contract. A representation-incompatible decode
+field, and downcast are crate-private. `KioValue<A>::pack` and `unpack` retain the element type
+throughout an ordinary typed round trip. Heterogeneous host storage may erase
+that association with `into_stored`; `KioStoredValue::assume_type::<A>()`
+restores it under the host's storage invariant. It moves the token into a
+typed wrapper without inspecting, allocating or decoding it. Only `unpack`
+runs the selected decoder. The host must establish that the slot represents
+the requested Kio element under generic substitution. A representation-incompatible decode
 deterministically panics. A representation-compatible decode may succeed, but
 that possibility guarantees nothing about any marker pair and does not make
 the re-tag valid. Generated safe Rust cannot cause undefined behavior. Values
 kept under the matching marker do not encounter a representation-mismatch
 panic; ordinary host operations such as `Clone` retain their own behavior.
-External `KioTypeConstructorN` implementations may select any public, well-formed
-`KioType` marker. An identity constructor can declare `Apply<A> = A`; a native
-container constructor can declare
-`Apply<A> = KioNative<Option<A::Facade>>`. `Apply` remains the exact public-
-facade authority. Identity can inherit the safe conversion defaults. A
-representation-varying container such as the native `Option` witness overrides
-`lift` and `project` as a pair so its abstract carrier stores the substitution-
-stable `Option<KioStoredValue>` representation. The conversion must be lossless,
-preserve the marker association in both directions, and use only the documented
-opaque-token API. The abstract `F[A]` occurrence remains `KioApplied1<F, A>`
-with facade `KioApply1<F, A>` regardless of that selection.
+The associated `Apply` descriptor determines both the exact facade of a
+constructor application and its substitution-stable representation. Storage
+under a generic argument uses the descriptor recursively. For example, the
+identity constructor selects `A` itself. A constructor presenting an
+`Option<A::Facade>` may select `KioEncoded<OptionalCodec<A>>`. Its
+`KioCodec` implementation declares `type Facade` and the two methods
+`into_stored(value: Self::Facade) -> KioStoredValue` and
+`from_stored(value: KioStoredValue) -> Self::Facade`. It packs each present
+element through `A`, so the stored option has the same representation at
+every instantiation.
 
 #### Cost and source compatibility
 
 Entering erased storage may allocate a reference-counted token; cloning a
 stored value increments its reference count. Structural conversion follows
 the binary spine. `KioValue<A>` lets a generated container retain the token
-rather than expose or repeatedly guess its native type. The default `KioApplyN`
-lift/project bridge invokes exactly one codec selected by the constructor's
-`Apply` marker. A lawful override may instead translate element-wise between
+and recover its typed facade at the public boundary. A constructor-selected codec may translate element-wise between
 the exact facade and substitution-stable opaque-token storage. This is typed
 boundary conversion, not an HKT-specific body walk; the
 `Option<KioStoredValue>` realization uses one explicit element-wise
@@ -884,37 +882,53 @@ existing token directly; a native marker may allocate on ingress and clone-
 recover its value on egress, while a structural marker traverses its structure.
 Host storage cloning costs whatever the selected `DStorage::clone` costs.
 
-This facade replaces the earlier Rust spellings that used bare generic values,
-`<F::Apply<...> as KioType>::Facade` as the value skin at an abstract
-application occurrence, parameterized host GATs, and an occurrence-sensitive
-`impl Fn` / `Rc<dyn Fn>` split. The current marker-valued `F::Apply<...>`
-relation is distinct and remains part of `KioTypeConstructorN`. The replaced
-spellings were emitted-crate APIs rather than Kio source semantics. A host
-regenerating an affected crate
-must update Rust source to pass marker arguments (`KioNative<T>` for an
-ordinary native instantiation), use `A::Facade` in generic implementations,
-wrap parameterized host storage through its declaration-owned carrier, and
-construct/call functions through `KioFnN`. A `role(str)` host method now
-receives its exact selected facade by value uniformly; an older implementation
-whose parameter was `&Self::<StringType>` removes that reference.
+Generic host implementations use `A::Facade`, and parameterized host storage
+uses its declaration-owned carrier. `KioTypeConstructorN` defines the
+marker-valued `F::Apply<...>` relation and the descriptor supplies the Rust facade. A `role(str)` host method takes its exact selected
+facade by value.
 
 ## Package API
 
-The `pub struct MyKiopkg<H: MyKiopkgHost>` returned from `create_myKiopkg`
+The `pub struct MyKiopkg<H: MyKiopkgHost>` returned from `create_my_kiopkg`
 exposes one field per bridged top-level module. Those fields lead to the
 generated namespace handles described below.
 
 ### Exports
 
 Each bridged module's `pub fn` becomes a method on that module's generated
-namespace handle. The method's signature mirrors the source function
-declaration, with Kio types mapped per the FFI surface above and any type
-parameters becoming `A: KioType` marker generics. A value occurrence of such a
-parameter is `A::Facade`; a native host call selects `KioNative<T>` when it
-wants the facade value to be `T`. Thus `pub fn id[A](v: A) -> A` becomes a
-namespace-handle method of the schematic form
-`pub fn id<A: KioType>(&self, v: A::Facade) -> A::Facade`, the same marker
-equation used by generic host-trait methods.
+namespace handle. Its parameter and result types follow the FFI mapping above.
+When a kind-`*` binder occurs only as a whole export parameter or result,
+the export has a descriptor parameter `A: KioType` and a Rust value parameter
+`AValue: KioRepresentation<A>`. All source descriptor parameters appear first,
+in source order. The corresponding value parameters follow in the same order.
+For `id[A](v: A) -> A`, the argument and return both have type `AValue`.
+Rust infers an ordinary native scalar, foreign type, or captured closure from
+the call. A native result annotation also participates in inference. A grouped
+product parameter keeps its source-declared grouping and can infer a direct
+value type for each of its exposed component slots.
+
+The sealed `KioRepresentation` relation uses the selected descriptor's storage
+conversion. A native Rust `T` represents `KioNative<T>`; a generated product,
+sum, nominal carrier, or polymorphic callable also represents its semantic
+descriptor. When both interpretations apply, the caller selects one. For
+`type Pair = KioProduct<KioNative<L>, KioNative<R>>`, `load_any::<Pair, _>()`
+produces a native `Product<L, R>` from a Kio-created pair, including two
+independently opened existential components. `id::<Pair, _>(pair)` selects the
+same structural interpretation on ingress and egress. `KioNative<Product<L, R>>`
+selects the entire Rust object as an opaque atom. Generic Rust forwarding code
+that preserves a caller's descriptor carries the same `KioRepresentation<A>`
+bound. For any descriptor `M`, including a host-defined codec, `KioValue<M>`
+can receive or supply its existing stored value. A result such as
+`load_any::<M, KioValue<_>>().unpack()` returns `M::Facade`.
+
+A binder nested in another type uses its exact representation marker.
+For example, in `pub fn preserve[A](value: A, boxed: Box[A]) -> Box[A]`,
+the generated host-type carrier for `Box[A]` uses `A: KioType` and the
+`value` parameter uses the same marker's `A::Facade`. When an explicit
+marker argument denotes an ordinary Rust `T`, use `KioNative<T>`.
+Higher-kinded binders use `KioTypeConstructorN`, and escaping polymorphic
+values retain the stage-specific interface described under
+[higher-rank value parameters](#higher-rank-value-parameters).
 
 A bridged module's `pub` type is exported under its exact declaration path,
 `shapes::nominal::<declaring module path>::<TypeName>`.
@@ -931,9 +945,16 @@ namespace is preserved, two `pub fn main`s in different bridged modules
 (`a/main` and `b/main`) are distinct entries (`pkg.a.main.main()` and
 `pkg.b.main.main()`); there is no leaf-name collision and no rename.
 
-Each namespace field is a backend-emitted handle parameterized by
-the same type `H`; its methods use the same FFI type mapping
-as explicit `fn` methods.
+Each namespace field is a receiver parameterized by the same host type
+`H`. Its public type lives in `exports`, with snake-case parent modules
+and a PascalCase leaf. For example, `pkg.pkg.util.text` has type
+`exports::pkg::util::Text<H>`, and `pkg.left.extra_leaf` has type
+`exports::left::ExtraLeaf<H>`. The spelling preserves outer underscore
+runs and applies the Rust keyword escapes. A receiver that holds only
+child namespaces follows the same rule. The package, its namespace handles,
+and callbacks bound to its host share the supplied host instance. Cloning one of these
+handles shares that instance, and a retained callback can still use it after
+the originating package handle is dropped.
 
 ### Newtype namespaces
 
@@ -961,26 +982,22 @@ let v = my_kiopkg::shapes::nominal::app::model::Foo::<MyHost>::get(f);
 Each selected method retains the exact declared Kio member scheme after the
 Rust boundary mapping, including universal generics and function-valued
 payloads. Every kind-`*` binder is a `KioType` marker. A kind-`*→…→*` binder
-uses `KioTypeConstructorN`; an occurrence `F[A₁]…[Aₙ]` is
-`KioAppliedN<F, A, …>` with facade `KioApplyN<F, A, …>`. The constructor
-witness's associated `Apply<A, …>: KioType` and public `lift` / `project`
-methods relate that abstract carrier to the exact declaration-owned marker;
-the public signature never relies on `F::Apply` being the facade value itself.
+uses `KioTypeConstructorN`. The Rust value for `F[A₁]…[Aₙ]` has type
+`<F::Apply<A₁, …, Aₙ> as KioType>::Facade`.
 An existential projector remains CPS-shaped;
 each hidden binder is represented by a declaration-and-slot-owned sealed
 `KioType` witness whose facade is opaque to the caller, so repeated uses retain
 one exact identity without exposing `KioStoredValue`. Canonical Unit contributes no runtime
-argument and uses a nullary continuation. No surface exposes a raw field or
+argument to the private payload operation. Its specialized continuation takes one `()` argument. No surface exposes a raw field or
 tuple-struct constructor.
 
 A parametric newtype threads each source kind-`*` parameter as a `KioType`
-marker, not as an unconstrained Rust value type. Its declaration-owned marker
-has `Facade = shapes::nominal::<path>::<Name><H, A, ...>`, and its public
-constructor/projector payload uses `A::Facade` recursively. This same nominal
-marker is used at direct, substituted, recursive, and retained exact
-occurrences. Under an abstract constructor binder, `KioAppliedN` / `KioApplyN`
-is used instead, and `lift` / `project` relates that carrier to this exact
-nominal marker. Member visibility changes capabilities, not identity.
+marker, not as an unconstrained Rust value type. Its declaration-owned carrier
+implements `KioType` with `Facade = Self`, and its public constructor/projector
+payload uses `A::Facade` recursively. This same nominal carrier is used at
+direct, substituted, recursive, and retained exact occurrences. A constructor witness
+selecting this nominal produces the same carrier. Member visibility controls
+its construction and projection capabilities.
 
 The carrier identity is the exact declaring module plus newtype name.
 Two same-leaf declarations in different modules therefore remain different
@@ -1009,61 +1026,86 @@ let v = Foo::get(f);
 A fn whose value-parameter type carries a `[T]` quantifier inside a
 function-typed slot — `fn if_c[A](b: [T](T & T) -> T, x: A, y: A) -> A {
 b[A](x, y) }` — is a *rank-N value parameter*. Rust has no closure type with
-a type-generic `Fn::call`; the generated exact facade therefore owns two
-site-specific items. `KioForall_<exact-site>` is the host implementation trait
-whose generic `specialize<T: KioType>(&self)` method selects exactly one type
-binder and returns its exact residual value, using `T::Facade` at value
-occurrences. A successive binder has its own implementation trait and value
-carrier, parameterized by the preceding selections. Selecting the final type
-of `[A][B] P -> R` returns `KioFnN`; it does not invoke that function.
-`KioForall_<exact-site>Value` is the public
-`Clone` carrier around one private stored body token and implements that trait
-by marker-directed conversion. An exact generated sealed `KioType` marker for
-the site has `Facade = KioForall_<exact-site>Value`, so the complete
-polymorphic scheme can itself occur inside a product, sum, function, newtype,
-type argument, recursive payload, or existential payload. Its final ordinary
-function stage uses `KioFnN`.
+a type-generic `Fn::call`. The generated cloneable `KioForallN<S>` carrier
+is its own sealed type descriptor. `N` is the kind arity of the next selected
+binder and `S` identifies its residual type. The implementation trait for a
+slot uses its source name and the `Impl` suffix. For a parameter `value`,
+this is `ValueImpl<Value>`, with type arguments on `Value` when it depends
+on the host or enclosing type binders. Its
+`specialize<A>(&self)` method selects exactly one binder. The result may
+itself be another rank-N value. The host constructs the slot with
+`<slot>::new(implementation)`.
 
-Construction ingress accepts the canonical named carrier at every occurrence.
-Host code turns `impl KioForall_<exact-site> + 'static` into that carrier with
-`KioForall_<exact-site>Value::new(implementation)` before passing a direct
-boundary slot or placing the value inside a product, sum, function, newtype,
-type argument, recursive payload, or existential payload. Construction and
+Public declarations use the contextual slot alias for a polymorphic value,
+including an anonymous product field or an existential continuation. A source
+row alias names the whole row when the signature uses that alias.
+
+The scheme takes its closed-over types and constructors as type parameters.
+Renaming a bound type or using the same scheme at another parameter, return,
+or source alias preserves its Rust identity. A source type alias and its
+independently written expansion can therefore share the same application
+inside an opaque host container. Within a rank-N specialization a saturated
+`F[A]` uses `F::Apply<A>` as its descriptor and that descriptor's `Facade`
+as its value. Selecting a generated nominal constructor produces the original
+nominal application, including when constructors are nested. For a constructor
+of arity `N` greater than one, `KioBindN<F, A>` supplies the first argument
+and forwards its remaining arguments to `F::Apply`. A generated partial
+nominal constructor names that same witness.
+
+A captured marker `X` retains its identity everywhere in the scheme,
+including inside a host-owned `Vault<X>`. An existential projector infers its
+result descriptor from its continuation. When that result is a Unit-domain
+function, `Packed::get(value, continuation).call(())` invokes it directly.
+A source-named callback alias can also be used as its explicit result type.
+
+A function returned by specialization takes its single semantic domain. A
+product domain is one `Product` argument. A Unit domain is one `()` argument,
+including when written directly or supplied through a type parameter. Its
+carrier is `KioFn1<KioUnit, R>` and its caller uses `.call(())`. Ordinary
+named declarations with a Unit domain retain their nullary host signature.
+Construction and
 cloning do not run `specialize`; each selection runs that stage afresh and
-propagates its effects or panic at that selection. Egress returns the same
-`Value` carrier. The stable `ffi::<env|exp>::<member>` namespace names each
-non-Unit, nameable ordinary parameter as `argN` and return as `ret`; public
-newtype members instead use `<member>_argN` for constructor inputs and
-`<member>_ret` for projector outputs. A function-stage alias additionally
-exposes `<slot>_cbarg` for one source parameter or `<slot>_cbarg0`,
-`<slot>_cbarg1`, ... for several, plus `<slot>_cbret`; Unit slots remain
-omitted. This applies to argument and result aliases, and again when a
-callback parameter or result is itself callable. A forall carrier pairs its
-slot alias with `<slot>_impl` and names the result of one specialization
-`<slot>_type_ret`, unless that result is Unit. These suffixes compose: a
-two-binder value has `<slot>_type_ret_impl` for its second implementation
-trait, and `<slot>_type_ret_type_ret` for its final residual. If that residual
-is a function, its parameter and result aliases extend this path with
-`_cbarg` and `_cbret`. Each type-result alias introduces the selected binder
-after the enclosing binders and retains the parameters referenced by its type.
-Callable descendants of structural slots extend the path with `_fieldN` for
-product fields, `_armN` for sum alternatives, and `_typeargN` for exposed type
-arguments. Indices are zero-based along the canonical right-nested product or
-sum spine and canonical type-argument order; a nested left child starts another
-path segment. Only callable descendants receive these additional aliases;
-opaque nominal payloads are not traversed. The descendant's `_impl` and callback
-aliases extend that same path.
-An existential projector instead exposes `<member>_continuation` and
-`<member>_continuation_impl`; one `_type_ret` per hidden binder reaches its
-payload function, whose callback suffixes name its parameter and result,
-including a polymorphic payload's carrier and `_impl`.
-Each alias retains the referenced host parameter first, then source-marker
-parameters in declaration order. Host code therefore does not reconstruct an
-exact-site spelling. The
-implementation trait is never made into `dyn KioForall_<exact-site>` — its
-generic method is intentionally not object-safe. Site ownership keeps the
-complete binder, structural, function, and result relation in the generated
-Rust type while the value carrier adapts it to the erased staged body.
+propagates its effects or panic at that selection. Egress returns that carrier. Helper namespaces follow the source owner:
+`ffi::env::<source module>::<function>` for host functions and
+`ffi::exp::<source module>::<function>` for exports. Newtype members use
+`ffi::exp::<source module>::<Type>::<member>`. Modules and functions use
+native snake_case; newtypes and helper types use PascalCase. Source names
+and generated names share [public-name allocation](README.md#public-name-allocation)
+in their actual Rust scopes.
+
+A non-Unit parameter alias uses its source name when it has a name without a
+leading underscore. Parameters with a leading underscore and anonymous
+parameters use `Input`, `Input2`, and successive one-based source slots.
+This convention applies to helper names on live and retained sites. An ordinary
+return alias uses `Output`. A function helper adds `Input` and `Output`
+aliases for its non-Unit domain and result, numbering multiple source domain
+slots as above. Callable descendants under a product, sum, or exposed type
+application add `FieldN`, `ArmN`, or `TypeArgN`, where `N` is one-based
+in the prepared layout. Opaque nominal payloads are exposed by their own
+members.
+
+A universal carrier pairs its type alias with an `Impl` trait alias. Its
+selected result uses `Stage2` or a successive stage number while binders
+remain, `Fn` for a terminal function, or `Value` for another non-Unit
+result. A stage number refers to the binder position, so renaming a Kio
+type variable preserves the helper name. For example, the callbacks of
+`relay(value: [X][A] X -> X)` use `Value`, `ValueImpl`,
+`ValueStage2<X>`, `ValueStage2Impl` and `ValueFn<X>`. The last alias
+expands to the canonical callable, with only the outer marker it references.
+An existential projector exposes the same role sequence starting from
+`Continuation`. A nested callback uses the name of its enclosing slot as
+context for its own helpers.
+
+When a checked occurrence uses an emitted source alias, the helper refers to
+that alias. Each helper retains the referenced host parameter first, then referenced
+marker parameters in declaration order. The generic
+implementation trait is used as a static bound.
+
+Sharing changes source compatibility for hosts that previously implemented
+separate site traits for the same Rust type. Distinct implementation types
+can supply different behavior for equal schemes. A host that named an
+opaque container indexed by an earlier native descriptor uses the
+constructor-selected `Apply` descriptor for that index.
 
 **Erased storage.** Erasing `T` does not flatten its `Forall` into the value
 parameter list. The body stores a staged callable: applying the type binder
@@ -1091,72 +1133,33 @@ or receives, or move computation between callable stages.
 The Rust backend is **type-erased internally** (§ Language families): Kio's
 higher-kinded application carries no additional *body* representation. The
 public facade nevertheless represents the complete type relation explicitly.
-Every saturated type is a `KioType` marker; each kind-`*→…→*` binder is a
-`KioTypeConstructorN` witness; and every abstract occurrence `F[A1]…[An]`
-uses `KioAppliedN<F, A1, …, An>` whose facade is
-`KioApplyN<F, A1, …, An>`. Rust never uses `F::Apply<...>` as the abstract
-facade at some occurrences and `KioApplyN` at others. An external witness may
-select any public, well-formed `KioType` marker for its exact `Apply` relation,
-including `KioNative<Option<A::Facade>>`; that selection changes neither the
-abstract marker nor its `KioApplyN` facade.
-
-For arity one, the public relation is schematic as follows:
+Every saturated type has a `KioType` descriptor. The constructor supplies
+one associated descriptor for each application, and its `Facade` is the value
+type at every occurrence, including nested applications in invariant storage.
 
 ```rust
 pub trait KioTypeConstructor1: Clone + 'static {
     type Apply<A: KioType>: KioType;
-
-    fn lift<A: KioType>(
-        value: <Self::Apply<A> as KioType>::Facade,
-    ) -> KioApply1<Self, A> {
-        /* generated default packs through Self::Apply<A> */
-    }
-
-    fn project<A: KioType>(
-        value: KioApply1<Self, A>,
-    ) -> <Self::Apply<A> as KioType>::Facade {
-        /* generated default projects through Self::Apply<A> */
-    }
 }
-
-pub struct KioApplied1<F: KioTypeConstructor1, A: KioType>(/* marker */);
-pub struct KioApply1<F: KioTypeConstructor1, A: KioType>(/* private token */);
 ```
 
-`KioApplied1<F, A>` implements `KioType<Facade = KioApply1<F, A>>`. A
-declaration-owned constructor marker chooses its exact generated marker in
-`Apply<A>`; an external witness may choose any public marker satisfying the
-same bound. The public trait supplies safe default `lift` / `project` methods
-derived from the selected marker's codec; they bridge between the
-exact facade and the abstract `KioApply1` carrier. The `KioApply1` field and
-raw `Any` construction/downcast stay private; external host storage may move
-the public opaque `KioStoredValue` only through the documented
-`KioType::{into_stored, from_stored}` codec or its typed `KioValue` wrapper.
-The default bridge invokes the exact `Apply` marker's codec once. An external
-constructor whose exact facade representation varies with its arguments may
-override both methods with a lossless, substitution-stable opaque-token
-representation. `Apply` and the method signatures remain the exact public-
-facade authority, and every abstract occurrence remains `KioApply1`. Such an
-override may perform element-wise typed boundary conversion without adding an
-HKT-specific body walk. Token-backed nominal and application markers transfer
-the existing token directly. In particular, body erasure is not a proof that
-Rust can recover an arbitrary native GAT equality.
-
-The two associated names have different jobs: `F::Apply<A>` is a `KioType`
-*marker* naming the concrete constructor's exact application, while
-`KioApply1<F, A>` is the Rust *value facade* used for every occurrence under
-the abstract binder `F`. `lift` and `project` are the codec bridge between
-them. Code never alternates between `F::Apply<A>::Facade` and `KioApply1` for
-the same abstract occurrence according to context.
+A generated declaration-owned witness chooses the same exact carrier as a
+direct nominal application. An external witness may select a native marker
+or `KioEncoded<C>`. Its codec implements the substitution-stable storage
+contract for the native facade. For example, an option codec packs each
+present value through the selected element descriptor. When only the
+associated facade appears in the arguments, a Rust caller supplies the
+constructor explicitly, as in `pkg.api.touch::<Optional>(Some(()))`.
+Different constructors may select the same facade.
 
 A host-nameable partial nominal whose remaining declaration parameters are all
 kind `*` uses a declaration-owned constructor witness for precisely its
 remaining arity. If a declaration of total arity `n` has an admissible prefix
 of `p < n` supplied arguments, the public witness has the schematic name
-`KioNewtypeConstructor_<declaration-identity>_P<p><H, captured...>` or
-`KioHostTypeConstructor_<declaration-identity>_P<p><H, captured...>` and
+`shapes::app::ArrayConstructor<H>` at the empty prefix or
+`shapes::app::PairConstructorAfter1<H, A>` after supplying one argument and
 implements `KioTypeConstructor{n-p}`. Its `Apply` relation appends the remaining
-markers and yields the same exact saturated declaration marker used by a direct
+markers and yields the same exact saturated declaration carrier used by a direct
 nominal application. Captured higher-kinded parameters retain their matching
 constructor bounds; a partial form whose *remaining* parameter is itself
 higher-kinded has no `KioTypeConstructorN` witness because that trait consumes
@@ -1180,10 +1183,9 @@ A newtype whose payload is itself a polymorphic function — the dictionary patt
 pub type { Monad[*F]: [A][B](F[A] & (A -> F[B])) -> F[B]; }
 ```
 
-The payload's public type uses `KioApplied1<F, A>` /
-`KioApplied1<F, B>` markers and their `KioApply1<F, ...>` facades throughout,
-plus a site-owned callable trait whose generic methods bind `A: KioType` and
-`B: KioType`. Its final value function is the corresponding `KioFnN` facade.
+The payload uses `F::Apply<A>` and `F::Apply<B>` recursively. Its shared
+callable trait binds `A: KioType` and `B: KioType`. Its final value function
+uses the canonical `KioFn1` facade.
 Its private value uses the erased body representation. The adjacent binder run
 remains an ordered pair of hidden callable stages, each returning the next
 callable when it has no work.
@@ -1210,26 +1212,20 @@ public callable trait at that boundary without flattening its stages:
 
 A `bind` call first performs the projected payload's type applications and
 then invokes its stored value function. The projector neither forces nor
-flattens those stages. The generated constructor witness's default lift/project
-invokes the selected application marker's codec once while preserving that
-exact marker, with no separate HKT body walk. A token-backed nominal or
-application codec transfers the existing private token directly; other codecs
-retain their declared
-allocation, clone, or structural-conversion cost.
+flattens those stages. Each application uses the codec selected by its
+constructor. A token-backed nominal transfers its existing storage token.
+Native and structural codecs retain their own allocation and conversion costs.
 
-**Multi-arity abstract type-constructor binders.** The scheme is uniform
-across arity: a dictionary that quantifies over `[**F]` uses
-`KioApplied2<F, A, C>` and `KioApplied2<F, B, D>` as the saturated markers,
-whose facades are the matching `KioApply2` carriers. The constructor witness's
-associated `Apply<A, C>: KioType` names only the exact declaration side of its
-lift/project seam. The body keeps the same staged erased representation. The
-emitter declares only the witness arities present in the frozen catalog.
+A dictionary that quantifies over `[**F]` uses `F::Apply<A, C>` for
+`F[A][C]`; its Rust value is that marker's `Facade`. The emitter declares the
+witness arities required by the package boundary.
 
 ## Item naming
 
 Source-derived public Rust identifiers use
-[shared word casing](README.md#source-derived-public-names) (`do_work` → `doWork`,
-`Native_token` → `NativeToken`). Rust-reserved words require escaping, and
+[host naming rules](README.md#source-derived-public-names): value and module
+components retain snake case (`do_work` → `do_work`), while type components
+use word casing (`Native_token` → `NativeToken`). Rust-reserved words require escaping, and
 several lexical type binders sharing one Rust generic scope require
 alpha-renaming. A keyword uses Rust's `r#`
 raw-identifier escape when legal; the strict reserved spellings that Rust
@@ -1251,34 +1247,27 @@ namespacing brings Rust in line with the JS backend's
 Every nominal declaration uses the same nested path regardless of member
 visibility or package occupancy:
 `shapes::nominal::<escaped module segment>…::<escaped TypeName>`.
-Each Kio module segment becomes one word-cased Rust module segment, followed
-by Rust-keyword escaping. The type leaf follows the same rule.
+Each Kio module segment retains its snake spelling before Rust-keyword
+escaping. The type leaf uses word casing before keyword escaping.
 There are no flat aliases, module-path concatenations, collision hashes, or
 visibility-dependent carrier spellings.
 
 Source-readable nominal constructor, type-marker, host-carrier, callable-site,
 and `forall` owner frames word-case each source component before escaping
-remaining `_` as `_u` and `/` as `_s`. Fixed role prefixes and indexed suffixes
-remain fixed: the `mk` member contributes `mk_arg0` / `mk_ret` slot
-aliases. Raw nominal identities and opaque structural identity encodings
-are not word-cased.
+remaining `_` as `_u` and `/` as `_s`. Callable helper namespaces and role
+names follow the source occurrence described under [Higher-rank value parameters](#higher-rank-value-parameters).
 
-Fixed algebra names are `KioUnit`, `KioBottom`, `Product`, `Sum`, `KioType`,
-`KioNative`, `KioValue`, `KioStoredValue`, `KioProduct`, `KioSum`, and the numeric
-`KioFunctionN` / `KioFnN`, `KioTypeConstructorN`, and
-`KioAppliedN` / `KioApplyN` families. Exact newtype and host-type markers,
-constructor witnesses, and parameterized-host facades encode the complete
-qualified declaration identity injectively. Word-case each source component
-of the module path and declaration leaf, then escape remaining `_` as `_u`
-and `/` as `_s`; the two encoded components are joined by
-`__`. If `q` is that joined encoding, their templates are `KioNewtypeMarker_<q>`,
-`KioHostTypeMarker_<q>`, `KioNewtypeConstructor_<q>_P<p>`,
-`KioHostTypeConstructor_<q>_P<p>`, and `KioHostType_<q>`. The `P<p>` suffix is
-the number of already supplied declaration parameters. Schematic names in
-this page such as `KioHostType_app__Array` stand for the corresponding encoded
-spelling. Marker, facade, constructor-witness, and storage roles use disjoint
-prefixes, so adding another declaration cannot capture an existing support
-name.
+Fixed algebra names include `KioUnit`, `KioBottom`, `Product`, `Sum`,
+`KioType`, `KioRepresentation`, `KioNative`, `KioValue`, `KioStoredValue`, `KioProduct`, `KioSum`,
+and the arity-indexed `KioFunctionN`, `KioFnN`, and `KioTypeConstructorN`.
+Parameterized host carriers and exact nullary host descriptors use the
+source-owned namespace, for example `shapes::app::Array<H, A>` and
+`shapes::app::Count<H>`. A direct nullary occurrence continues to use the
+host's native associated type. Constructor witnesses for host types and
+public newtypes use a `Constructor` suffix in the same source-owned
+namespace. A partial application with captured arguments adds `AfterN`,
+where `N` counts the captured declaration parameters. These names share
+the native scope and history-aware allocation of source row aliases.
 
 ## Worked example
 
@@ -1335,26 +1324,26 @@ edition = "2024"
 hello = { path = "./out/rust" }
 ```
 
-The generated `HelloHost` trait requires an exact associated type for each
-nullary host type. Roles add their standard `From` bounds; the host selects
-the representation. Here the host chooses `i32` and `String`. Save this as
+The generated `hello::host::hello::Host` trait requires an exact associated
+type for each nullary host type. Roles add their standard `From` bounds.
+The host selects the representation. Here the host chooses `i32` and `String`. Save this as
 `src/main.rs`:
 
 ```rust
-use hello::host::HelloHost;
+use hello::host::hello::Host;
 
 #[derive(Clone)]
 struct MyHost;
 
-impl HelloHost for MyHost {
-    type hello__I32 = i32;
-    type hello__String = String;
+impl Host for MyHost {
+    type I32 = i32;
+    type String = String;
 
-    fn hello__print(&self, value: String) {
+    fn print(&self, value: String) {
         print!("{value}");
     }
 
-    fn hello__intToString(&self, value: i32) -> String {
+    fn int_to_string(&self, value: i32) -> String {
         value.to_string()
     }
 }

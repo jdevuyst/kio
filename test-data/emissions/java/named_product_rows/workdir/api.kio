@@ -1,0 +1,34 @@
+mod api;
+
+import api/compact_row as older;
+import api/fresh_row as newer;
+
+host type Text role(str);
+
+host type Box[T];
+
+pub type {
+  Name: Text { pub mk; pub get };
+  Email[T]: T { pub mk; pub get };
+  Secret: Text { pub mk; get };
+  Protected: Text { mk; pub get };
+  Pack <T>: T { pub mk; pub get }
+}
+
+pub type Contact[T] = Name & Email[T];
+
+pub type With_secret = Name & Secret;
+
+pub type With_protected = Name & Protected;
+
+pub type Compact_row = Name & Secret;
+
+pub type Fresh_row = Name & Protected;
+
+pub type Companion_pair = older.Companion & newer.Companion;
+
+pub type With_pack = Name & Pack;
+
+pub fn keep[T](value: Box[Contact[T]]) -> Box[Contact[T]] { value }
+
+pub fn make_protected(value: Text) -> Protected { Protected.mk(value) }

@@ -743,8 +743,7 @@ pub(crate) fn check_normalized_package_with_timing(
     if let (Some(timing), Some(start)) = (timing.as_deref_mut(), check_start) {
         timing.check = start.elapsed();
     }
-    let (package, _) = normalized.into_parts();
-    let mut typed = package;
+    let (mut typed, _) = normalized.into_parts();
     #[cfg(feature = "cli")]
     let bake_start = timing.as_ref().map(|_| std::time::Instant::now());
     bake_prime_elaborations(&mut typed, &elaborations);

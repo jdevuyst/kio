@@ -1,6 +1,7 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE EmptyDataDecls #-}
 {-# LANGUAGE FlexibleInstances #-}
+{-# LANGUAGE MultiParamTypeClasses #-}
 {-# LANGUAGE ImpredicativeTypes #-}
 {-# LANGUAGE KindSignatures #-}
 {-# LANGUAGE PatternSynonyms #-}
@@ -15,76 +16,91 @@ module Host where
 import Data.Kind (Type)
 import Data.Type.Equality ((:~:) (Refl))
 import qualified SubstitutionStableHostShapes as P
-import SubstitutionStableHostShapes (type HostType__api__Box)
+import qualified SubstitutionStableHostShapes.Interface.Views.Host.Modules.Api.Scoped_application as V_scopedApplication
+import qualified SubstitutionStableHostShapes.Interface.Views.Host.Modules.Api.Newtype_rank_sum as V_newtypeRankSum
+import qualified SubstitutionStableHostShapes.Interface.Views.Host.Modules.Api.Newtype_rank_product as V_newtypeRankProduct
+import qualified SubstitutionStableHostShapes.Interface.Views.Host.Modules.Api.Alias_rank_sum as V_aliasRankSum
+import qualified SubstitutionStableHostShapes.Interface.Views.Host.Modules.Api.Alias_rank_product as V_aliasRankProduct
+import qualified SubstitutionStableHostShapes.Interface.Views.Host.Modules.Api.Rank_sum as V_rankSum
+import qualified SubstitutionStableHostShapes.Interface.Views.Host.Modules.Api.Rank_product as V_rankProduct
+import qualified SubstitutionStableHostShapes.Interface.Views.Host.Modules.Api.Direct_sum as V_directSum
+import qualified SubstitutionStableHostShapes.Interface.Views.Host.Modules.Api.Generic_sum as V_genericSum
+import qualified SubstitutionStableHostShapes.Interface.Views.Host.Modules.Api.Direct_product as V_directProduct
+import qualified SubstitutionStableHostShapes.Interface.Views.Host.Modules.Api.Generic_product as V_genericProduct
+import SubstitutionStableHostShapes.Host.Modules.Api (Types(..))
+import qualified SubstitutionStableHostShapes.Host.Modules.Api as H
+import qualified SubstitutionStableHostShapes.Interface as I
+import qualified SubstitutionStableHostShapes.Modules.Api as Api
+import qualified SubstitutionStableHostShapes.Types.Modules.Api.Wrapped_poly_id as Wrapped
 
-data HostTypes
+data HostTypes = HostTypes
 
-instance P.SubstitutionStableHostShapesHostTypes HostTypes where
-  type HostType__api__Box HostTypes = Maybe
+instance H.Types HostTypes where
+  type Box HostTypes = Maybe
 
 genericProduct
   :: forall (a :: Type) (t :: Type)
    . (a, t)
-  -> IO (P.Host_api__genericProduct_Result HostTypes IO a t)
+  -> IO (V_genericProduct.Result HostTypes IO a t)
 genericProduct (first, second) =
-  pure (P.Host_api__genericProduct_Result first second)
+  pure (V_genericProduct.Result first second)
 
 directProduct
   :: forall (a :: Type) (b :: Type) (c :: Type)
    . (a, (b, c))
-  -> IO (P.Host_api__directProduct_Result HostTypes IO a b c)
+  -> IO (V_directProduct.Result HostTypes IO a b c)
 directProduct (first, (second, third)) =
-  pure (P.Host_api__directProduct_Result first second third)
+  pure (V_directProduct.Result first second third)
 
 genericSum
   :: forall (a :: Type) (t :: Type)
-   . P.Host_api__genericSum_Arg0 HostTypes IO a t
-  -> IO (P.Host_api__genericSum_Result HostTypes IO a t)
+   . V_genericSum.Input HostTypes IO a t
+  -> IO (V_genericSum.Result HostTypes IO a t)
 genericSum = pure
 
 directSum
   :: forall (a :: Type) (b :: Type) (c :: Type)
-   . P.Host_api__directSum_Arg0 HostTypes IO a b c
-  -> IO (P.Host_api__directSum_Result HostTypes IO a b c)
+   . V_directSum.Input HostTypes IO a b c
+  -> IO (V_directSum.Result HostTypes IO a b c)
 directSum = pure
 
 rankProduct
   :: (PolyId, ())
-  -> IO (P.Host_api__rankProduct_Result HostTypes IO)
+  -> IO (V_rankProduct.Result HostTypes IO)
 rankProduct (identity, unit) =
-  pure (P.Host_api__rankProduct_Result identity unit)
+  pure (V_rankProduct.Result identity unit)
 
 rankSum
-  :: P.Host_api__rankSum_Arg0 HostTypes IO
-  -> IO (P.Host_api__rankSum_Result HostTypes IO)
+  :: V_rankSum.Input HostTypes IO
+  -> IO (V_rankSum.Result HostTypes IO)
 rankSum = pure
 
 aliasRankProduct
   :: (PolyId, PolyId)
-  -> IO (P.Host_api__aliasRankProduct_Result HostTypes IO)
+  -> IO (V_aliasRankProduct.Result HostTypes IO)
 aliasRankProduct (first, second) =
-  pure (P.Host_api__aliasRankProduct_Result first second)
+  pure (V_aliasRankProduct.Result first second)
 
 aliasRankSum
-  :: P.Host_api__aliasRankSum_Arg0 HostTypes IO
-  -> IO (P.Host_api__aliasRankSum_Result HostTypes IO)
+  :: V_aliasRankSum.Input HostTypes IO
+  -> IO (V_aliasRankSum.Result HostTypes IO)
 aliasRankSum = pure
 
 newtypeRankProduct
   :: (PolyId, PolyId)
-  -> IO (P.Host_api__newtypeRankProduct_Result HostTypes IO)
+  -> IO (V_newtypeRankProduct.Result HostTypes IO)
 newtypeRankProduct (first, second) =
-  pure (P.Host_api__newtypeRankProduct_Result first second)
+  pure (V_newtypeRankProduct.Result first second)
 
 newtypeRankSum
-  :: P.Host_api__newtypeRankSum_Arg0 HostTypes IO
-  -> IO (P.Host_api__newtypeRankSum_Result HostTypes IO)
+  :: V_newtypeRankSum.Input HostTypes IO
+  -> IO (V_newtypeRankSum.Result HostTypes IO)
 newtypeRankSum = pure
 
 scopedApplication
   :: forall (f :: Type -> Type) (a :: Type) (b :: Type)
-   . f (P.Host_api__scopedApplication_Arg0_App0 HostTypes IO a b)
-  -> IO (f (P.Host_api__scopedApplication_Result_App0 HostTypes IO a b))
+   . f (V_scopedApplication.Input'TypeArg1 HostTypes IO a b)
+  -> IO (f (V_scopedApplication.Result'TypeArg1 HostTypes IO a b))
 scopedApplication = pure
 
 stagedHost :: forall a. a -> IO (forall b. IO (forall c. IO ((b, c) -> IO c)))
@@ -96,39 +112,36 @@ stagedHost _ = pure second
         third :: forall c. IO ((b, c) -> IO c)
         third = pure $ \(_, value) -> pure value
 
-host :: P.SubstitutionStableHostShapesHost HostTypes IO
-host =
-  P.SubstitutionStableHostShapesHost
-    { P.host__api__pairSeed = pure Nothing,
-      P.host__api__choiceSeed = pure Nothing,
-      P.host__api__tie = \_ wrapped -> pure wrapped,
-      P.host__api__genericProduct = genericProduct,
-      P.host__api__directProduct = directProduct,
-      P.host__api__genericSum = genericSum,
-      P.host__api__directSum = directSum,
-      P.host__api__rankProduct = rankProduct,
-      P.host__api__rankSum = rankSum,
-      P.host__api__aliasRankProduct = aliasRankProduct,
-      P.host__api__aliasRankSum = aliasRankSum,
-      P.host__api__newtypeRankProduct = newtypeRankProduct,
-      P.host__api__newtypeRankSum = newtypeRankSum,
-      P.host__api__scopedApplication = scopedApplication,
-      P.host__api__stagedHost = stagedHost
-    }
+instance H.Host HostTypes IO where
+  pairSeed _ = pure Nothing
+  choiceSeed _ = pure Nothing
+  tie _ _ = pure
+  genericProduct _ = Host.genericProduct
+  directProduct _ = Host.directProduct
+  genericSum _ = Host.genericSum
+  directSum _ = Host.directSum
+  rankProduct _ = Host.rankProduct
+  rankSum _ = Host.rankSum
+  aliasRankProduct _ = Host.aliasRankProduct
+  aliasRankSum _ = Host.aliasRankSum
+  newtypeRankProduct _ = Host.newtypeRankProduct
+  newtypeRankSum _ = Host.newtypeRankSum
+  scopedApplication _ = Host.scopedApplication
+  stagedHost _ = Host.stagedHost
 
-package :: P.SubstitutionStableHostShapes HostTypes IO
-package = P.createSubstitutionStableHostShapes host
+package :: P.Package HostTypes IO
+package = P.create HostTypes
 
 productSubstitution
-  :: P.SubstitutionStableHostShapesProduct
-       '[Int, P.SubstitutionStableHostShapesProduct '[Bool, Char]]
-     :~: P.SubstitutionStableHostShapesProduct '[Int, Bool, Char]
+  :: I.Product
+       '[Int, I.Product '[Bool, Char]]
+     :~: I.Product '[Int, Bool, Char]
 productSubstitution = Refl
 
 sumSubstitution
-  :: P.SubstitutionStableHostShapesSum
-       '[Int, P.SubstitutionStableHostShapesSum '[Bool, Char]]
-     :~: P.SubstitutionStableHostShapesSum '[Int, Bool, Char]
+  :: I.Sum
+       '[Int, I.Sum '[Bool, Char]]
+     :~: I.Sum '[Int, Bool, Char]
 sumSubstitution = Refl
 
 type PolyId = forall a. IO (a -> IO a)
@@ -139,85 +152,85 @@ polyId = pure pure
 publicRankRoundTrip :: IO Bool
 publicRankRoundTrip = do
   wrapped <-
-    P.export__api__WrappedPolyId__mk
+    Wrapped.mk
       package
       polyId
   projected <-
-    P.export__api__WrappedPolyId__get
+    Wrapped.get
       package
       wrapped
   identity <- projected @Bool
   identity True
 
 aliasProductEquality
-  :: P.Host_api__aliasRankProduct_Result HostTypes IO
-     :~: P.SubstitutionStableHostShapesProduct '[PolyId, PolyId]
+  :: V_aliasRankProduct.Result HostTypes IO
+     :~: I.Product '[PolyId, PolyId]
 aliasProductEquality = Refl
 
 aliasSumEquality
-  :: P.Host_api__aliasRankSum_Arg0 HostTypes IO
-     :~: P.SubstitutionStableHostShapesSum '[PolyId, PolyId]
+  :: V_aliasRankSum.Input HostTypes IO
+     :~: I.Sum '[PolyId, PolyId]
 aliasSumEquality = Refl
 
 newtypeProductEquality
-  :: P.Host_api__newtypeRankProduct_Result HostTypes IO
-     :~: P.SubstitutionStableHostShapesProduct '[PolyId, PolyId]
+  :: V_newtypeRankProduct.Result HostTypes IO
+     :~: I.Product '[PolyId, PolyId]
 newtypeProductEquality = Refl
 
 newtypeSumEquality
-  :: P.Host_api__newtypeRankSum_Arg0 HostTypes IO
-     :~: P.SubstitutionStableHostShapesSum '[PolyId, PolyId]
+  :: V_newtypeRankSum.Input HostTypes IO
+     :~: I.Sum '[PolyId, PolyId]
 newtypeSumEquality = Refl
 
 directProductValue
-  :: P.Host_api__directProduct_Result HostTypes IO Int Bool Char
-directProductValue = P.Host_api__directProduct_Result 7 False 'x'
+  :: V_directProduct.Result HostTypes IO Int Bool Char
+directProductValue = V_directProduct.Result 7 False 'x'
 
 genericProductValue
-  :: P.Host_api__genericProduct_Result HostTypes IO Int (Bool, Char)
+  :: V_genericProduct.Result HostTypes IO Int (Bool, Char)
 genericProductValue = directProductValue
 
 productSelectors :: (Int, Bool, Char)
 productSelectors = case directProductValue of
-  P.Host_api__directProduct_Result first second third ->
+  V_directProduct.Result first second third ->
     (first, second, third)
 
-directSumValue :: P.Host_api__directSum_Arg0 HostTypes IO Int Bool Char
-directSumValue = P.Host_api__directSum_Arg0_Case2_Position2 'z'
+directSumValue :: V_directSum.Input HostTypes IO Int Bool Char
+directSumValue = V_directSum.Input'Third 'z'
 
 genericSumValue
-  :: P.Host_api__genericSum_Arg0 HostTypes IO Int (Either Bool Char)
+  :: V_genericSum.Input HostTypes IO Int (Either Bool Char)
 genericSumValue = directSumValue
 
-rankProductValue :: P.Host_api__rankProduct_Result HostTypes IO
-rankProductValue = P.Host_api__rankProduct_Result polyId ()
+rankProductValue :: V_rankProduct.Result HostTypes IO
+rankProductValue = V_rankProduct.Result polyId ()
 
 rankProductResult :: IO (Bool, Char)
 rankProductResult = case rankProductValue of
-  P.Host_api__rankProduct_Result apply () -> do
+  V_rankProduct.Result apply () -> do
     boolId <- apply @Bool
     bool <- boolId False
     charId <- apply @Char
     char <- charId 'q'
     pure (bool, char)
 
-rankSumValue :: P.Host_api__rankSum_Arg0 HostTypes IO
-rankSumValue = P.Host_api__rankSum_Arg0_Case0_Position0 polyId
+rankSumValue :: V_rankSum.Input HostTypes IO
+rankSumValue = V_rankSum.Input'First polyId
 
 rankSumResult :: IO Bool
 rankSumResult = case rankSumValue of
-  P.Host_api__rankSum_Arg0_Case0_Position0 apply -> apply @Bool >>= \identity -> identity True
-  P.Host_api__rankSum_Arg0_Case1_Position1 () -> pure False
+  V_rankSum.Input'First apply -> apply @Bool >>= \identity -> identity True
+  V_rankSum.Input'Second () -> pure False
 
-aliasRankProductValue :: P.Host_api__aliasRankProduct_Result HostTypes IO
-aliasRankProductValue = P.Host_api__aliasRankProduct_Result polyId polyId
+aliasRankProductValue :: V_aliasRankProduct.Result HostTypes IO
+aliasRankProductValue = V_aliasRankProduct.Result polyId polyId
 
-newtypeRankProductValue :: P.Host_api__newtypeRankProduct_Result HostTypes IO
-newtypeRankProductValue = P.Host_api__newtypeRankProduct_Result polyId polyId
+newtypeRankProductValue :: V_newtypeRankProduct.Result HostTypes IO
+newtypeRankProductValue = V_newtypeRankProduct.Result polyId polyId
 
 aliasRankResults :: IO (Bool, Char)
 aliasRankResults = case aliasRankProductValue of
-  P.Host_api__aliasRankProduct_Result aliasId expandedId -> do
+  V_aliasRankProduct.Result aliasId expandedId -> do
     boolId <- aliasId @Bool
     bool <- boolId False
     charId <- expandedId @Char
@@ -226,7 +239,7 @@ aliasRankResults = case aliasRankProductValue of
 
 newtypeRankResults :: IO (Bool, Char)
 newtypeRankResults = case newtypeRankProductValue of
-  P.Host_api__newtypeRankProduct_Result newtypeId expandedId -> do
+  V_newtypeRankProduct.Result newtypeId expandedId -> do
     boolId <- newtypeId @Bool
     bool <- boolId True
     charId <- expandedId @Char
@@ -236,7 +249,7 @@ newtypeRankResults = case newtypeRankProductValue of
 main :: IO ()
 main = do
   _ <-
-    P.export__api__runStagedCalls
+    Api.runStagedCalls
       package
   _ <- pure productSubstitution
   _ <- pure sumSubstitution

@@ -6,12 +6,14 @@ import {
 } from "../workdir/out/ts/type_only_exports.js";
 
 const host: TypeOnlyExportsHost = {
-  testapi_main: {
-    observe: () => null,
-    consume: () => null,
+  testapi: {
+    main: {
+      observe: () => null,
+      consume: () => null,
+    },
   },
 };
-const main = createTypeOnlyExports(host).testapi.KioModule_main;
+const main = createTypeOnlyExports(host).testapi.main;
 
 const direct: <A>() => TypeOnlyExportsCallable<A, A> = main.direct;
 const delayed: <A>() => TypeOnlyExportsCallable<A, A> = main.delayed;

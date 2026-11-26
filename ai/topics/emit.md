@@ -15,7 +15,7 @@ through a wider intermediate type.
 - [`kio-rs/src/backends/mod.rs`](../../kio-rs/src/backends/mod.rs) — the framework coordinator. Read its module docstring first: it defines the `Profile` descriptor (what the host language natively expresses — named records, sums-with-payload, pattern matching, GC, …), the `RuntimeSupport` convention (`None` vs `EmbeddedFile`), the **per-module `par_iter` fan-out** every `lower_package_*` entry point must follow (modules lower in parallel, concatenated in deterministic `BTreeMap`-order for byte-stable output), and the runtime-support-library convention.
 - `kio-rs/src/backends/<lang>/` — one submodule per shipping backend (`js/`, `ts/`, `rust/`, `go/`, `swift/`, `haskell/`, `java/`, `python/`); the backend-neutral structural machinery they share sits beside them in [`skin.rs`](../../kio-rs/src/backends/skin.rs), [`product_rebuild.rs`](../../kio-rs/src/backends/product_rebuild.rs), [`reconstruct.rs`](../../kio-rs/src/backends/reconstruct.rs) (see § Runtime model), and [`namespace.rs`](../../kio-rs/src/backends/namespace.rs) (the `namespace` build-block key's per-backend default derivation and validation). Each backend ships a `profile()` plus `lower_*` entry points; two worked examples:
   - [`js/`](../../kio-rs/src/backends/js/) — `emit::lower_package_to_factory_module(&Package<Routed>, ns)` fans out per module, emitting a single branded `create<Handle>(host)` factory ES module (`<Handle>` = PascalCase of the artifact stem `ns`; the ts arm reuses this with the same `ns`). `RuntimeSupport::None`: dynamic typing makes every helper a one-liner the per-variant emit inlines.
-  - [`rust/`](../../kio-rs/src/backends/rust/) — `emit::lower_package` / `lower_package_with_options(&Package<Routed>)` produces a `RustCrate` (file-name → content map). `runtime.rs` is the embedded `src/__kio_runtime.rs`; `thread_safety.rs` holds the send/sync classification. The body is **erased** behind opaque `KioStoredValue` tokens; the typed FFI skin consumes the prepared facade catalog to emit the sealed `KioType` marker algebra, exact nominal and application carriers, the host trait, and marker-directed conversions in `emit.rs`. `RuntimeSupport::EmbeddedFile` owns the raw default `Rc<dyn Any>` operations and their thread-safe `Arc<dyn Any + Send + Sync>` transform; public facade code never performs an unchecked downcast.
+  - [`rust/`](../../kio-rs/src/backends/rust/) — `emit::lower_package` / `lower_package_with_options(&Package<Routed>)` produces a `RustCrate` (file-name → content map). `runtime.rs` is the embedded `src/__kio_runtime.rs`; `thread_safety.rs` holds the send/sync classification. The body is **erased** behind opaque `KioStoredValue` tokens; the typed FFI skin consumes the prepared facade catalog to emit the sealed `KioType` marker algebra, exact nominal and application carriers, module-owned host traits with their aggregate, and marker-directed conversions in `emit.rs`. `RuntimeSupport::EmbeddedFile` owns the raw default `Rc<dyn Any>` operations and their thread-safe `Arc<dyn Any + Send + Sync>` transform; public facade code never performs an unchecked downcast.
 - [`kio-rs/src/backends/kio_prime.rs`](../../kio-rs/src/backends/kio_prime.rs) — the Kio' backend (`kio build` selects it via `kio_prime::emit_module` / `emit_package_file`): rebuilds `Module<Prime>` as surface and pretty-prints. Not an FFI backend — its emitted `.kio` is what `ci/infra/kio-prime-check-rs` verifies.
 - [`kio-rs/src/cmd/build.rs`](../../kio-rs/src/cmd/build.rs) — the build-side dispatcher that selects a target's lowering and writes its files (including the embedded runtime-support file) under the build target's output directory.
 
@@ -31,6 +31,12 @@ Emitters run at the **tail** of the pipeline (see [`kio-rs/src/pass/mod.rs`](../
 
 The Kio' emitter consumes validated, canonical `Prime` directly. A host emitter consumes `Routed`, whose computations came from that strict Kio' and have been structurally recovered, optimized, routed, and annotated. Consequences:
 
+- Public names, signatures and generated documentation must also be reproducible
+  from emitted Kio' and the same explicit package inputs, including signature
+  history and target configuration. When lowering synthesizes a public
+  declaration, preserve readable names on the declaration and its bound uses.
+  Exercise the [textual round trip](../../TESTING.md#test-layers) on a case
+  where lowering changes the declaration.
 - The surface-form boundary holds before the IR ever reaches an emitter — imported block calls such as `if`/`else`, `scope`, `do`, and `match`, tuple literals, other macro forms, and UFCS are all gone before Prime. Saturated, directly recoverable structural roots become `Enriched*` nodes. Residual applications — including partially applied and type-only application stages — and indirect uses remain generic through structural recovery and follow ordinary `Low*` routing. `__absurd__` has no structural form and receives its dedicated `LowAbsurdCall` route. An emitter never sees, and must never reintroduce, a surface-only form. (The headline rule is AGENTS.md § Universal rules — "Surface forms must not survive into Kio'"; the front-end side is [`ai/topics/surface-forms.md`](surface-forms.md), guarded by [`audit-surface-forms-survival`](../skills/audit-surface-forms-survival/SKILL.md).)
 - An emitter dispatches over the pre-classified `Expr::Low*` / `Expr::Enriched*` families rather than re-deriving call-site kinds or structural shape. Don't re-walk for shape the recovery passes already established.
 - `FnDef` / `FnExpr` canonical `Signature` groups are the sole authority for
@@ -136,6 +142,154 @@ host-authored call sites against the actual public facade. The owning audit is
 [`audit-backend-family-conformance`](../skills/audit-backend-family-conformance/SKILL.md)
 § Human-usable host facade.
 
+Start with the code a host programmer would want to write for a common task.
+Compare it with the same task using the generated interface. If callers would
+routinely write their own wrapper, consider putting that convenience directly
+on the generated API. Keep additional steps when they serve a concrete purpose,
+such as preserving a private constructor or passing a value through generic code.
+
+Write the host side of one realistic callback, including its signature. Use
+the supported static checker when the host API supplies types. Name a returned
+value in a local annotation and pass it back into the package. This exposes
+types that are easy to consume by inference but hard to spell, unnecessary
+generic parameters and inaccessible names in the generated signature. Where
+a host supplies generic storage, include direct use of a concrete application
+and the corresponding generic path through the same storage.
+
+When redesigning a host interface, identify which existing operations the
+replacement supersedes. If the authorized compatibility policy permits
+removal, retire the old entry points and the emitter, runner, fixtures and
+documentation used solely for them. Carry forward their behavioral coverage
+through the new public API. Keeping two paths requires a current contract or
+a concrete host use that benefits from both. Check that use in the host
+language, including visibility and generic calls where they matter.
+
+Open the generated package in the host’s standard documentation browser or
+editor with its normal visibility settings. Follow a module or value to a
+callable method and its signature. Check which names appear in a diagnostic
+when an ordinary caller supplies an argument of the wrong type.
+
+A short example can hide hundreds of public helpers generated for repeated uses of
+the same type. When the list grows with signature size, compare a small
+package with a representative generic one. Identify what each group lets
+the caller do and whether one declaration-owned operation can serve several
+uses. Check the distinctions that matter before sharing an operation, such
+as visibility, type identity or which package instance supplies a conversion.
+
+### Compare native representations
+
+Before selecting or substantially revising a public value representation,
+compare the host's relevant native alternatives through actual host code.
+Use the shared [host-interface example portfolio](../../specs/backends/README.md#host-interface-example-portfolio)
+and the corresponding independent host clients as concrete starting points.
+Start with the ordinary authoring workflow: a row with meaningful source field
+names should offer readable named construction and access, using the host's
+idioms. A readable type alias over positional fields does not establish that
+workflow. For products, compare named tuples where supported with records or
+structs; for sums, consider native variants and pattern matching alongside
+library carriers. Assess construction, field access, destructuring,
+matching, naming and diagnostics as well as passing the value through generics,
+callbacks and opaque host containers. Reuse representative evidence; an
+exhaustive cross-product of examples is not required.
+
+A private runtime protocol or converter that currently requires a wrapper is
+an implementation constraint, not proof that the public wrapper is necessary.
+Assess a bounded internal adaptation before rejecting a simpler native API.
+Conversely, labels, flattening and aliases may affect native generic identity;
+successful direct assignment alone does not prove substitution works inside an
+opaque container. Keep necessary nominal access and recursion boundaries.
+Use explicit typed views or conversions where appropriate, without assuming
+every host needs a helper or the same representation.
+
+Do not promote a convenient canonical carrier into the ordinary public API
+merely because its generic substitution is easy to prove. Named access is part
+of the row workflow, not an optional extra that can be omitted from the
+recommendation. Show how the named API composes with generic boundaries; if an
+opaque-container constraint prevents the proposed composition, present the
+precise conflicting calls and viable named alternatives. Neither silently
+weakening the semantic contract nor replacing named fields with positional
+access settles that design question. Existing public contracts retain their
+approval requirements.
+
+Record the native alternatives considered, the complete host workflow used
+to compare them, and the reason for the selected representation in the existing
+backend decision evidence. A recommendation based only on the current emitter
+or a general claim of idiomatic output is insufficient. Apply this comparison
+to analogous capabilities in other backends, recording justified differences.
+
+### Source names and interoperability
+
+Use meaningful source names actually used at the public boundary. Reuse a
+suitable existing nominal or host type directly: `foo(arg: A)` needs no extra
+argument alias or wrapper. Preserve a useful written alias such as `PrettyType`.
+For an anonymous shape that needs a name, derive one from its function and
+parameter or result context. Named parameters can produce names such as
+`BarAbc` and `BarXyz`; unnamed parameters can use positional names such as
+`BarArg1` and `BarArg2`, following the backend's documented conventions. Do not
+replace an anonymous boundary's contextual name with an unrelated source alias
+merely because their expanded types are equal. Avoid names mechanically
+assembled from all component types when the source context provides a clearer
+name.
+
+Use a meaningful source label in a callback helper when the backend exposes
+named parameters. For example, the specialized function for `relay`'s `value`
+parameter can be `relay::ValueFn`. In positional APIs, the argument number or
+application stage can identify exactly what the caller supplied. Follow the
+same label-eligibility rule across equivalent interfaces, including intentionally
+unnamed parameters. Keep internal traversal paths out of public names.
+Inspect parameter hints in the generated declarations as well as the calls.
+When two arguments share a host type, their names may be the caller's only
+way to distinguish them.
+
+Equal structural types can serve different roles. Judge per host whether to
+emit separate native declarations with explicit conversions, equivalent
+structural declarations, or aliases over shared storage. Readable declarations
+may justify code duplication and the loss of automatic native assignability.
+Do not arbitrarily make one public name the authoritative type and other peer
+names aliases to it. A neutral implementation type with peer public aliases
+can avoid that hierarchy, but check whether its artificial name dominates
+diagnostics, completion or generated documentation. Share implementation where
+it helps without making the host author reason about an artificial type name.
+
+Small interoperability helpers can make these choices easier to use: native
+conversion traits or type classes, checked casts between equivalent views,
+typed tuple decomposition and reconstruction, and `toEither`/`fromEither`-style
+conversions to or from the host's ordinary binary sum representation.
+Choose the host's idioms and demonstrate complete construction, access and
+matching examples before adding helpers. A helper should remove real friction;
+avoid redundant conversions where values already have the desired native type.
+Generate safe conversions from checked semantic relationships, preserving
+component and alternative positions, generic relationships, access restrictions
+and evaluation behavior. Type-safe conversion between two views does not imply
+conversion between arbitrary opaque containers of those views. Do not inspect
+or map such a container without its declared operation, or claim that a useful
+direct conversion alone establishes the complete generic interface.
+
+Extend the shared checked boundary planning for reusable decisions and their
+inputs: semantic shapes, source and contextual ownership, visibility,
+conversion eligibility, and preferred names. Keep signature-history replay and
+collision allocation shared, with native scope and name-equivalence adapters.
+Each backend realizes those decisions using its language's useful records,
+aliases, variants, generics and conversion mechanisms. Classify reusable
+representation choices by demonstrated capabilities; shared planning should
+support the distinct native workflows rather than impose one public layout.
+
+Choose these preferred names before applying the shared
+[public-name allocation](../../specs/backends/README.md#public-name-allocation)
+policy. Signature history resolves actual collisions under the host's native
+namespace rules, including conflicts between source declarations and generated
+argument types. Do not require encoded kind prefixes or extra namespace layers
+merely to prevent hypothetical cross-kind collisions. Use namespaces when they
+help people navigate the API or express a real native boundary.
+
+Carry each reference's owner through emission. A declaration and its uses
+read the spelling allocated for the same identity. When generating imports
+or splitting output across files, derive dependencies and qualifications from
+those references while their owners are known. A native library member, a
+generated declaration, and text in a user's documentation can all contain the
+same word. Preserve that distinction even when a native API takes a
+declaration's name as a string.
+
 Report material host-usability defects regardless of `Host API stability`.
 That field controls compatibility decisions, not quality assessment or
 permission to suppress a finding. Distinguish source-confirmed interface
@@ -149,10 +303,34 @@ making the host author reproduce an encoding. Judge the resulting call sites,
 not a language's reputation for expressive power: retain necessary ownership,
 effect and staging guarantees, and justify remaining wrappers from those
 requirements. Successful type-checking alone does not justify public ceremony.
-A compact, stable hash suffix can disambiguate a readable public name; a full
-hexadecimal serialization of its identity is not a short hash. Keep naming
-disambiguators short and handle collisions explicitly without silently merging
-distinct identities or renaming existing declarations when unrelated ones appear.
+Apply the [native generic identity contract](../../specs/backends/README.md#generic-substitution-and-opaque-constructors)
+with ordinary host-created values and closures, including admitted structural,
+nominal and opaque-application inputs. Compare the complete public scheme with
+the host's native capabilities; an inference failure in the current marker
+encoding does not establish a host-language limitation. Keep this consistent
+with the [Kio-to-Kio identity check](#kio-to-kio-identity-check).
+Reuse the [source declaration census](../../kio-rs/src/backends/name_candidates.rs)
+and the [public name allocator](../../kio-rs/src/backends/public_names.rs).
+They identify candidates and combine changes from the same sealed version
+before allocating names. Backend planners supply the native namespace,
+identifier equivalence, legal fallbacks and limits. Pass the checked signature
+history from the build. Native overload sets are not independent
+namespaces: do not introduce overload resolution that can redirect an existing
+host call when a distinct Kio declaration is added. Include past collisions and
+fallback-name chains; a surviving name must not change merely because its former
+competitor disappears. Reuse validated history instead of repeating signature
+typechecking for naming. Evidence must distinguish an algorithm model from an
+integrated backend and measured compilation cost.
+
+Shorten a source-derived public identifier or module path only when a genuine
+documented language, compiler or output constraint requires it. A cosmetic
+readability threshold is not such a constraint. Share constraint handling;
+record each backend's actual limit, encoding and generated filename/path
+overhead. Respect explicit configured namespaces. Environment-dependent path
+failures must not silently change the public API between machines. Keep public
+spellings separate from exact semantic identities and private generated names;
+neither a hash nor a per-artifact collision check alone proves cross-artifact
+identity safety.
 
 Roles govern whether a literal is admitted and which literal capability it
 uses; they never substitute a production host type. Runner fixtures may map an
@@ -162,6 +340,28 @@ leaf name, or the final segment of a qualified identity. Backend evidence must
 keep same-leaf declarations from different modules distinct and exercise a
 non-default exact host binding where the backend supports one; an enforced
 backend default instead cites the comparable-language override evidence.
+
+### Proportionate naming limits
+
+Distinguish ordinary source that generates excessive names from deliberately
+enormous supplied names reaching native limits. Diagnose generator amplification
+and reuse existing bounded-name mechanisms where applicable. An extreme-input
+failure alone does not justify new public options, identity registries, or
+elaborate fallback schemes. Establish the actual limit, realistic impact, and
+simplest contract-compatible response before expanding machinery. Keep failures
+clear and preserve collision safety; proportionality does not authorize silent
+truncation, identity merging, or an unapproved restriction on accepted inputs.
+Boundary tests remain useful without becoming requirements to support unlimited
+names. Where the existing contract is stronger, surface that conflict rather
+than silently weakening it.
+
+When a public name exceeds a native limit, first try shortening the
+offending component within its existing owner. Keep the result recognizable.
+Check the shortened spelling in the same native namespace as any other
+candidate, including against names already allocated in signature history.
+Change another component or move a declaration only when the actual
+constraint requires it. A potential collision alone does not justify an
+empty public namespace.
 
 ### Optional static typing and runtime erasure
 
@@ -216,6 +416,17 @@ does not make those operations unnecessary. The public guarantees and
 host-author obligations belong in the
 backend spec and matching host guide, per
 [the backend-spec requirements](specs.md#what-goes-into-a-backend-spec).
+
+When reorganizing host capabilities, trace lookup as well as invocation.
+Recording a provider once and rereading it on each call can observe different
+callbacks, adapters and effects. Compare the existing contract, actual lookup
+behavior and proposed host workflow; do not describe capture as a naming-only
+change. State any capture order relative to other providers and initializers.
+When a native method uses its receiver, acquiring it also establishes which
+object its body will observe. Exercise a stateful method on two independently
+created packages; a standalone function cannot reveal a lost receiver.
+The shared-data rule for Kio values does not make arbitrary host capability
+objects immutable or their getters pure.
 
 Trace concrete views recovered after generic specialization or opaque storage,
 including values that escape again before invocation. Do not inspect an opaque
@@ -336,6 +547,145 @@ planning at the universal or capability-cohort level; use a family helper only
 when all family members genuinely share its contract; keep rendering syntax
 and unique integration leaves in the backend.
 
+### Kio-to-Kio identity check
+
+Test a proposed backend policy with Kio itself as the target language. For the
+host-boundary types and values it governs, with the same package and host
+bindings, its public interface and value
+representations should remain Kio's own: source module ownership and names,
+nominal distinctions and visibility, products and sums, generic applications,
+and callable stages. `Name & Age` remains `Name & Age`; `F[T]` remains `F[T]`;
+`[A] A -> A` needs no foreign type witness or callable wrapper. Do not impose
+an extra record, brand, factory or flattened call merely because another
+target's integration requires it.
+
+This checks interface and representation identity, not byte-identical source.
+Formatting, elaboration to Kio' and lawful private optimization may change
+spelling or implementation without changing the public contract. A policy
+that fails this check needs a concrete host-capability or integration condition,
+not an exception based on the target's name. Existing per-backend contracts
+still govern their actual interfaces; this thought experiment does not grant
+authority to change them. The Kio' emitter is not a hosted-Kio backend, and its
+round-trip tests alone do not discharge this policy check.
+
+### Nominal values and structural host views
+
+Judge a public representation as a complete host workflow, not by counting
+wrappers. Distinguish Kio declaration identity, the host type checker's
+distinctions, constructor/projector capabilities, and the representation a
+person constructs or inspects. Those are related requirements, not synonyms.
+The owning contracts are [public newtype capabilities](../../specs/backends/README.md#public-newtype-capabilities),
+[structural shapes](../../specs/backends/README.md#the-right-spine-walk), and
+[generic substitution](../../specs/backends/README.md#generic-substitution-and-opaque-constructors).
+Check them together with the applicable backend contract before proposing a
+change. Kio nominality and a shared capability inventory do not by themselves
+require an injective native type mapping. Distinguish contradictory specific
+guarantees from ambiguous wording or a proposal for stronger native checking;
+retaining an explicitly documented transparent representation does not alone
+require a new decision. Conflicting promises require an explicit resolution;
+neither a blanket wrapper rule nor the existing emitter settles them.
+
+Separate these occurrences in the representation argument:
+
+- **Standalone nominal values.** For two declarations with the same payload,
+  show whether the native checker distinguishes their values, which operations
+  construct and project them, and the consequences of transparent payloads.
+  An exported type name or constructor name alone proves no static distinction.
+- **Row-typed records and sum views.** A nominal component can supply a field
+  or case name in a structural host view. Where the authorized representation
+  permits it, a row such as `Name & Age` can expose native payloads under named
+  fields without an extra wrapper around each field. Preserve grouping, arm
+  positions, repeated components and the specified key disambiguation. A label
+  in one record does not prove standalone nominal identity, nor distinguish
+  every other record with the same field spelling. Inspect same-leaf types
+  from different modules as well as collisions within one row.
+- **Restricted nominal values.** A field or pattern name does not grant access
+  to a hidden payload. Check construction and projection independently, in
+  both directions, including opaque, one-member and existential cases.
+- **Host-selected types.** Distinct `host type` declarations may deliberately
+  share one native binding. Preserve declaration-keyed operations without
+  inventing native value brands solely to make those bindings different.
+  This does not remove declaration, constructor or selection witnesses needed
+  to preserve exact type relationships in the documented interface.
+
+#### Preserve construction and inspection capabilities
+
+Language-appropriate nominal checking does not relax constructor or projector
+visibility. Check the two capabilities independently in every public view. If
+`A` has public construction and projection but `B` has public construction only,
+a view of `A & B` may expose A's payload and an opaque B value; it must not
+expose B's payload as an ordinary readable field. Conversely, a public
+projector with a private constructor permits inspection, not fabrication from
+the payload. An initializer, writable field, pattern, cast, tuple conversion,
+sum conversion or serialization helper must not introduce the missing
+operation. Passing, retaining or replacing an existing opaque value does not
+itself expose its payload or construct a new nominal value from that payload.
+
+Apply this law to standalone values, row fields, sum alternatives, recursive
+and existential values, and generic or callback boundaries. A convenient
+structural presentation must retain opaque components where their access
+restrictions require it. Check each direction of a conversion separately;
+the existence of a public constructor does not authorize its inverse.
+
+Use the host's ordinary encapsulation mechanisms. Do not promise protection
+against deliberate unsafe casts, reflection or intrusion into clearly private
+implementation details, but do not make such intrusion part of the ordinary
+API. A normal public field or payload alias is not an acceptable substitute
+for a hidden projector, nor is an ordinary public initializer a substitute
+for a hidden constructor. Document and test the actual boundary in dynamic
+hosts as well as statically typed ones.
+
+Trace each applicable occurrence through direct calls, generic substitution,
+callbacks and host-owned opaque containers. The ordinary named record API and
+any distinct canonical carrier must interoperate through the documented
+interface. Never repair incompatible concrete and generic representations by
+assuming an operation to map an opaque `F[T]`. Assess named construction,
+access and native patterns as part of the ordinary host workflow, separately
+from optional interoperability helpers. Justify conversions and their allocation
+and effect costs when a different presentation needs them.
+This also constrains any proposal to make only standalone values nominal.
+Check projection and reconstruction with a type parameter instantiated to a
+nominal row component, then use that component standalone and inside `F[T]`;
+round-tripping only the entire row can miss a component-level mismatch.
+
+Prefer ordinary host records, tuples, variants and nominal types where they
+express the required contract. Justify additional wrappers, brands and helper
+layers by the guarantee or capability they provide. Conversely, convenience
+does not authorize dropping a promised distinction or exposing hidden data.
+For static and optionally typed hosts, separate what the checker rejects from
+the host's documented responsibility; for dynamic hosts, do not claim static
+enforcement or introduce blanket runtime validation.
+
+Follow the [human-centered host-interface principle](../../DESIGN.md#human-centered-host-interfaces).
+Extra static distinctions must justify their cost to ordinary host
+authoring; maximal static checking is not an independent goal. When both
+members of a nominal type are public, compare a native wrapper with a
+transparent payload and, where useful, a readable type alias. Evaluate a
+type alias's naming and documentation value separately from static protection:
+it can help even when it introduces no additional native type distinction.
+Evaluate a singleton alongside the record containing it: a host may naturally
+represent `A` as `{ a: payload }` and `A & B` as
+`{ a: payloadA, b: payloadB }`, with
+ordinary field access. Neither this example nor a transparent singleton is a
+universal layout rule. Preserve constructor/projector access and coherent
+generic use, and make any loss of native checking explicit.
+
+For sums, show ordinary construction, inspection and matching of several
+alternatives. Compare native variants or tagged objects with convenient
+helpers over a binary sum representation. An internal nesting of `Either`
+does not itself justify requiring hosts to manipulate that nesting at every
+use, nor does it alone justify another public carrier and conversion API.
+Assess the complete workflow, generic compatibility and conversion cost.
+
+Review both valid workflows and attempted misuse. Include constructing and
+reading a row, interchanging same-payload standalone declarations, same-leaf
+declarations across modules, hidden-member access, and a structural value under
+an opaque generic constructor. Classify the expected result against the
+authorized contract before running the check. A green compiler probe proves
+neither usability nor that an unintended conversion is rejected. Apply the
+[propagation gate](#decision-record-and-propagation-gate) to every relevant
+backend and occurrence; share the semantic obligations, not identical wrappers.
+
 ### Backend quality and implementation cost
 
 Prefer trustworthy, maintainable backends and usable host APIs over maximal
@@ -449,6 +799,56 @@ older release cannot justify replacing it in the public facade with `Any`,
 each occurrence independently and place shared planning at that capability
 level rather than at a language-family label.
 
+### Revisiting host-language workarounds
+
+When a host-language constraint motivates an API compromise or implementation
+workaround, record it in
+[`evidence/backend-decisions.md` § Host-language constraints and reconsideration](../../evidence/backend-decisions.md#host-language-constraints-and-reconsideration).
+That section is the canonical inventory: give the exact constraint, the
+generation baselines it applies to, the chosen design, and the native alternative
+it prevents. Link existing detailed evidence rather than duplicating it.
+Verify current upstream specifications
+and stable releases before choosing or reaffirming that design. A restriction
+of the selected baseline is not necessarily a restriction of the current
+language; testing only the pinned toolchain cannot establish the latter. When
+native constraints affect a design, proactively inspect newer language releases
+and report relevant implemented features with primary sources and exact status.
+For any baseline proposal, distinguish **adding** a baseline while retaining the
+older one from **raising or replacing** the minimum and dropping older support.
+State the resulting supported selections, host compatibility and migration impact,
+and implementation, testing, and maintenance costs. Before adding a baseline or
+raising a minimum, review the entire affected backend for other improvements
+made possible by the newer native version, not only the motivating feature.
+Examine public API, type representation, generics and callbacks, module and
+package visibility, runtime and helper simplifications, and meaningful
+performance opportunities. Record what can be removed or improved, which
+changes are adopted, and why any remaining machinery is retained. Compare
+released candidate versions beyond the first one containing the motivating
+feature: record their exact versions, additional useful capabilities, support
+and tooling evidence, and compatibility and maintenance tradeoffs, then justify
+the proposed destination. Do not select the newest version solely because it is
+newer or rely on unimplemented proposals. The current catalog has one concrete
+baseline per target; another configuration requires explicit authority. Compiler
+test endpoints remain distinct from generation baselines.
+
+Record concrete reasons to revisit the decision when upstream evidence supports
+them: a documented language proposal, an accepted change, or an implemented
+capability that could remove the constraint. Cite the primary source, distinguish
+its status from released support, and state which relationship must become
+expressible. Do not invent possible language features or predict release dates.
+Keep current behavior in the backend contract. The canonical inventory records
+the rationale, primary-source evidence and reconsideration conditions; detailed
+unsettled design proposals remain in research notes. If there is no concrete
+upstream development to watch, say so rather than inventing one.
+
+During backend audits and compatibility refreshes, and before recommending a
+new generation baseline, read the affected inventory entries and check whether
+their conditions have been met or the upstream proposal has changed. Record
+the review outcome there, including remaining constraints. Report opportunities to
+simplify public APIs and remove obsolete machinery. A new capability prompts
+reassessment, not an automatic change to pinned baselines or approved host APIs;
+the normal authority and native-validation gates still apply.
+
 ### Decision record and propagation gate
 
 Authority comes first. An authorized host-observable law belongs in the
@@ -458,6 +858,24 @@ proposal or ambiguity still requires user authority before implementation.
 Emitter behavior, tests, audit findings, and similarities among peers are
 evidence; none can create or broaden a behavioral contract, and discovering a
 shared defect does not authorize fixing unrelated occurrences.
+
+Keep backend authoring practical across dozens of targets. Use
+[DESIGN.md](../../DESIGN.md) to judge the experience a caller should have and
+the [backend contracts](../../specs/backends/README.md) to determine what
+callers can rely on. The authoring guidance explains how to apply those
+principles. When several emitters need the same decision from the same facts,
+give it one implementation in the shared backend code. Start with the existing
+[boundary planner](../../kio-rs/src/backends/boundary_facade.rs) for decisions
+about public signatures and names. Consume its answer wherever the decision
+applies, including signature history. Keep native spelling and presentation
+in each emitter when host languages differ.
+
+A tested helper that implements a settled contract gives a new backend an
+established choice to reuse within that contract. Point authors to its owner
+and keep the detailed cases with the code and tests. A materially different
+host constraint or a proposed contract change reopens the decision. When the
+decision changes, trace its consumers and exercise the affected host interfaces.
+Write independent host tests using the name or operation a caller expects.
 
 For each settled reusable backend decision, preserve its rationale and
 evidence in the appropriate subject record under [evidence/](../../evidence/README.md).
@@ -506,7 +924,9 @@ The skin's **backend-neutral structural conventions** have one code home each. P
   backend renders that exact key against its identifier or object-key syntax.
   A canonical positional carrier such as Rust's binary `Product` / `Sum`
   consumes the prepared payload topology and site identity but has no keyed
-  presentation to render. A public emitter never repeats the candidate walk or
+  presentation to render. That describes its planner inputs, not a usability
+  exemption for ordinary row or variant APIs; apply the native-representation
+  comparison above. A public emitter never repeats the candidate walk or
   resolves a bare leaf from ambient package contents. The pure `skin` helpers
   remain available only to non-public/internal conversion code whose input is
   not a prepared facade occurrence.
@@ -563,6 +983,14 @@ between a direct canonical Unit domain and a generic value parameter later
 instantiated with Unit. Source grouping governs native presentation only; it
 does not change Kio call inference, type equality, or the dynamic loader's
 canonical descriptor protocol.
+
+For displayed value parameters, use
+[`CallablePresentationLayout::native_parameter_names`](../../kio-rs/src/backends/boundary_facade.rs)
+over the prepared native partition. Supply the target's casing, escaping and
+lexical constraints, then use each allocated name in its declaration and
+corresponding implementation operands. Context-helper labels describe source
+occurrences. They can still include an erased Unit parameter, so a flat list of
+those labels can attach the wrong name to the next native argument.
 
 Prove native grouping with independently authored host calls and actual values,
 not just equal normalized signatures or emitter/runner agreement. Include
@@ -634,7 +1062,12 @@ The **generic structural-shell identity** is backend-neutral
 payload types remain generic arguments at each use. Backends either render the
 shared reversible codec, apply a fixed target-path bounded spelling to that
 exact identity with collision rejection, or use an unnamed native structural
-form. None may derive public names from payload types or registry occupancy.
+form. Exact shell identity and its shared declaration spelling do not depend
+on payload types or registry occupancy. Source-owned and contextual public
+view names are separate: allocate those through the shared historical rules.
+Distinct native views may represent the same semantic type where the approved
+facade contract provides the required conversions; that does not change the
+identity of a shared shell.
 The per-signature boundary-wrapper *leaves* that resist sharing — a product as
 a JavaScript object versus a Rust struct, private binary-versus-flat body
 conversion, and per-backend sum values — remain each emitter's, per the shared
@@ -643,9 +1076,11 @@ spec's § Per-backend obligations.
 Readable-first budget selection lives in `skin::budgeted_mint_name`: at most
 64 UTF-8 bytes retain the existing spelling; longer names lazily render their
 complete owner's established digest spelling. Rust uses it for private body
-shapes; Java uses it for exact public structural shells and forall interfaces.
-The helper does not choose identity bytes or merge collision policies: Rust's
-private claim schedule and Java's public collision rejection stay separate.
+shapes and Python for private support-file locators. The helper does not choose
+identity bytes or merge collision policies. Java public structural shells and
+forall interfaces instead check the complete `Shapes$<name>.class` component;
+wide product shells also check `Shapes$<name>$Builder.class`. Only a component
+exceeding the native limit selects the identity digest, with collision rejection.
 Apply target limits to the complete emitted filesystem or linker identity,
 including enclosing names and fixed companion suffixes; bounding individual
 components does not bound the whole.
@@ -656,8 +1091,8 @@ iterative scope/kind traversal; full identities still drive the existing
 over-budget digest and collision checks. Python and Swift keep their exact
 internal stage symbols behind their ordinary host-facing views.
 Go and Swift's public shells use the reversible codec directly, Haskell uses
-its documented primary identities, and JS, TypeScript, and Python do not share
-this readable-first budget. Adding unrelated declarations cannot select a
+its documented primary identities, and JS, TypeScript, and Python public names
+do not use this private readable-first budget. Adding unrelated declarations cannot select a
 different public spelling. Keep boundary and collision guards in unit tests;
 [`exec_wide_product_mint_name`](../../test-data/goldens/00_success/exec_wide_product_mint_name/)
 exercises real native artifacts, and Java's
@@ -699,22 +1134,20 @@ another renderer. Violations of already-checked literal or conditional typing
 invariants panic as compiler bugs. Private universal carriers and boundary
 conversions remain implementation support.
 
-Haskell boundary aliases, patterns, selectors, exact host-type families and
-nominal heads use role-tagged readable paths. Shared
-`public_names::readable_public_identity` word-cases and escapes each source
-component before joining paths; `haskell/naming.rs` adds the existing typed
-owner, position, step and key roles. `KioType_…` and `KioExists_…` name actual
-nominal heads, not unsaturated synonyms. Fixed facade conflicts use the full
-namespace, role and preferred name in a reversible escape, without occupancy
-allocation or a digest. Host fields and entry wrappers retain their readable
-primary routes and exact typed-codec fallback for unsafe source boundaries.
-Private body and rank-N helper identifiers retain their separate codec.
-The independent Haskell runner in
-[`haskell/abi.rs`](../../ci/infra/kio-test-runner-rs/src/haskell/abi.rs)
-reconstructs public names from source declarations and fixed test vectors,
-without importing compiler output or naming code. The exact role grammar,
-escaping and namespace claims live in
-[`specs/backends/haskell.md` § Item naming](../../specs/backends/haskell.md#item-naming).
+Haskell exports functions, nominal heads and named row patterns from their
+source-owner modules. Host capability classes and nominal member operations
+have their own public modules. Anonymous compound positions use the
+declaration-local view modules and patterns specified in
+[Haskell item naming](../../specs/backends/haskell.md#item-naming).
+Public name allocation operates in each native scope and replays sealed
+signature history. Private core symbols and rank-N helpers have separate
+implementation names.
+
+The independent Haskell runner constructs public module paths and declaration
+names from the protocol's source identities and the configured package
+namespace. Its [ABI spelling rules](../../ci/infra/kio-test-runner-rs/src/haskell/abi.rs)
+and native host programs exercise qualified capability instances, ordinary
+tuples, and declaration-local patterns.
 
 The body targets one **universal erased value model**, the conformant floor every emitter reproduces:
 
@@ -756,28 +1189,14 @@ arbitrary native facade application equal to the universal value and does not
 remove the typed boundary conversion. Each public skin must state the exact
 constructor/application relation it can actually enforce.
 
-Rust does so with the sealed `KioType` marker algebra: a kind-`*` binder is a
-marker `A`, a value occurrence is `A::Facade`, abstract application is the
-marker `KioAppliedN<F, A, ...>` whose facade is `KioApplyN<F, A, ...>`, and
-the selected `KioTypeConstructorN` witness supplies the public `lift` /
-`project` seam. Generated declaration-owned witnesses name exact nominal
-applications; external witnesses may compose the same algebra by selecting
-any public, well-formed `KioType` marker. `Apply` remains the exact public-
-facade authority. Defaults use the selected marker codec; an external witness
-may override both methods with a lossless, substitution-stable opaque-token
-representation. Neither choice changes the abstract `KioAppliedN` /
-`KioApplyN` carrier. `KioStoredValue` stays opaque and raw construction/
-downcast stays crate-private. `KioValue<A>` performs typed pack/unpack for
-container storage. This means Rust performs no HKT-specific *body walk*, but
-it does perform the selected-marker default or a lawful constructor override
-at the typed boundary; never describe that as an abstract native `F::Apply`
-value skin or generic scalar downcast. Go, Swift, and Java keep their separately
+Rust uses the constructor's associated `Apply<A, ...>` marker uniformly across ordinary and rank-N signatures. Its `Facade` supplies the Rust value and its codec crosses the erased boundary. External constructor witnesses can select `KioEncoded<C>` to implement a substitution-stable native representation. Test both abstract and direct instantiations through an invariant host-owned container. A semantic function has one descriptor, including a Unit or product domain. Preserve native method arity and ordinary callback leaf views through typed conversions, exercising both directions across higher-rank and existential results.
+Go, Swift, and Java keep their separately
 documented public carrier mechanisms; a Rust proof is not family-wide
 realization evidence.
 Allocation, cloning, performance, debugging, and layout effects remain
 separate observable questions and require their own evidence.
 
-**Rust erased-mode body lowering at the construction site.** When a Kio lambda literal flows into a polymorphic-newtype-payload constructor — `Monad.mk[Box](.[A][B](m, k) { k(Box.get(m)) })` — the bound types and value parameters use the universal representation while the nested callable stages follow the payload type. The concrete constructor's generated adapter performs its marker-directed lift / project while the body retains the opaque token. This behaves identically to a typed-throughout version because the typer rejects any operation that depends on a specific instantiation of `[A]` or `[B]` (binder-uniformity).
+**Rust erased-mode body lowering at the construction site.** When a Kio lambda literal flows into a polymorphic-newtype-payload constructor — `Monad.mk[Box](.[A][B](m, k) { k(Box.get(m)) })` — the bound types and value parameters use the universal representation while the nested callable stages follow the payload type. The selected constructor application supplies its native facade and typed storage codec while the body retains the opaque token. This behaves identically to a typed-throughout version because the typer rejects any operation that depends on a specific instantiation of `[A]` or `[B]` (binder-uniformity).
 
 The `RuntimeSupport::EmbeddedFile` convention names shared body fragments once in an emitter-written file rather than inlining them at every call site. Rust uses it for the private storage operations behind `KioStoredValue`; generated `KioType` conversions are the typed seam and raw erased-token construction/downcast remains crate-private (default `Rc`, thread-safe `Arc + Send + Sync`). Go's erased body uses the same convention to name the canonical `Unit` (`struct{}` — Go has no built-in unit value) once in `kio_runtime.go`.
 
@@ -807,13 +1226,13 @@ that namespace. The implementation has one home per concern:
 
 - A public facade path preserves its semantic identity before target-language
   rendering: exact source module components and their boundaries, plus whether
-  each selector denotes a nested module, type, or value. Never flatten those
-  distinctions into one host namespace and then repair collisions with
-  declaration-order suffixes. The renderer must be deterministic and
-  injective under the host language's escaping and name-equivalence rules, so
-  adding an unrelated declaration cannot rename an existing public selector.
-  Prefer readable host idioms on the injective subset, but keep the fallback
-  usable by a human host author. Runtime host bindings likewise retain exact
+  each selector denotes a nested module, type, or value. Preserve these
+  semantic distinctions even where native lookup places different kinds in
+  one namespace. Resolve actual native collisions through the shared
+  historical allocator, with the host's escaping and name-equivalence rules;
+  never choose winners by incidental declaration traversal order. Surviving
+  entries retain their allocated names. Prefer readable host idioms and keep
+  collision fallbacks usable by a human host author. Runtime host bindings likewise retain exact
   `(module path, leaf)` identity until the backend renders the published host
   key; neither emitters nor runners recover ownership by splitting a flattened
   string.
@@ -861,7 +1280,7 @@ Backend work is governed by AGENTS.md § Universal rules and the audit suite. Be
 - **Spec-has-impl-doesn't is always a finding.** The emitter implements what the page documents. Swept by [`audit-spec-drift`](../skills/audit-spec-drift/SKILL.md) § 7.
 - **Bugs surface; goldens demonstrate behavior, not workarounds.** When a backend can't build / run a golden the spec admits, fix the emitter — don't omit `target=<lang>` from the `build { ... }` block, don't add a `|| exit 0`-style guard, don't reshape the `.kio` source (extra annotations, monomorphization, alias scaffolding) to dodge an emitter gap. Failing goldens stay in place. AGENTS.md § Universal rules; swept by [`audit-corpus`](../skills/audit-corpus/SKILL.md) §§ 1–3.
 - **No partial implementations.** A closed issue is fully fixed; a genuine slice is labeled and leaves the tracker open. AGENTS.md § Universal rules; swept by [`audit-partial-implementations`](../skills/audit-partial-implementations/SKILL.md) — § 6 is the emitter-specific one (a guard that narrows on a property of a spec-admitted shape and silently identity-passes the complement is a finding, not a limitation).
-- **Generated bindings are outside the user-reachable namespace.** Package/module helpers, locals and parameters, backend type parameters, generated aliases or nominal owners, and identities introduced by imports follow [`ai/topics/implementation.md`](implementation.md) § Generated binding hygiene. Reserve an identity class outside legal Kio mappings where possible; otherwise allocate private implementation bindings from the complete seed for the actual host value, type, module, package, or other namespace and render every declaration and use from the same identity. Classify imports into the namespace they really populate; do not presume an independent import namespace. Public facade identities retain the stable injective semantic mapping above and never use occupancy-dependent renaming. Property labels and structural-shape keys used only for lookup are not bindings. Compare identities under the host's post-render equivalence, not raw strings; a counter or conventional prefix alone is not a proof. [`audit-generated-binder-hygiene`](../skills/audit-generated-binder-hygiene/SKILL.md) sweeps compiler and backend binding sites.
+- **Generated bindings are outside the user-reachable namespace.** Package/module helpers, locals and parameters, backend type parameters, generated aliases or nominal owners, and identities introduced by imports follow [`ai/topics/implementation.md`](implementation.md) § Generated binding hygiene. Reserve an identity class outside legal Kio mappings where possible; otherwise allocate private implementation bindings from the complete seed for the actual host value, type, module, package, or other namespace and render every declaration and use from the same identity. Classify imports into the namespace they really populate; do not presume an independent import namespace. Public facade names use the shared [historical allocation policy](../../specs/backends/README.md#public-name-allocation), preserving surviving allocations while resolving new native collisions. Property labels and structural-shape keys used only for lookup are not bindings. Compare identities under the host's post-render equivalence, not raw strings; a counter or conventional prefix alone is not a proof. [`audit-generated-binder-hygiene`](../skills/audit-generated-binder-hygiene/SKILL.md) sweeps compiler and backend binding sites.
 - **IR family bias (informational).** An IR variant exercised by only one language family may have baked-in assumptions; [`audit-ir-family-coverage`](../skills/audit-ir-family-coverage/SKILL.md) reports per-family coverage so the shape can be refactored before more backends calcify it.
 
 The `allow(dead_code)` carve-out for *emitted* package source (runtime helpers an emitted package may not exercise) is the one exception to the no-dead-code rule — see [`ai/topics/implementation.md`](implementation.md) § No `allow(dead_code)`.

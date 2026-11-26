@@ -9,3 +9,7 @@ pub fn twice(value: [A] .) { value[.]; value[.] }
 pub fn relay(value: ([A][B] I32) & .) -> ([A][B] I32) & . { value }
 
 pub fn function_control(value: [A] A -> A) -> [A] A -> A { value }
+
+pub fn relay_unit(value: [A] . -> I32) -> [A] . -> I32 { value }
+
+pub fn run() -> I32 { 52 }

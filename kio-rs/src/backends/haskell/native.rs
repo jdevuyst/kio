@@ -40,6 +40,7 @@ use crate::pass::resolve::Package;
 
 use super::emit::{
     EmitError, export_newtype_wrapper_name, export_wrapper_name, host_field_name, module_fn_name,
+    raw_sum_type,
 };
 use super::facade::{HaskellCallableEntry, HaskellCallableHeadStage, HaskellFacadeCatalog};
 use super::naming::{BoundaryId, BoundaryStep};
@@ -60,6 +61,8 @@ struct Carrier {
     kio_name: String,
     /// The declaration-local minted Haskell type-constructor name.
     hs_name: String,
+    head_name: String,
+    helper_name: String,
     /// Every type param, in order — rendered as the decl's Haskell
     /// tyvars. A kind-`*→*` param becomes a `* -> *` type-constructor
     /// variable (the inner monad of a transformer carrier).
@@ -109,6 +112,8 @@ struct ExistentialCarrier {
     kio_name: String,
     /// The declaration-local minted Haskell type-constructor name.
     hs_name: String,
+    head_name: String,
+    helper_name: String,
     /// Whether the Kio newtype itself is part of the package facade.
     host_surface: Option<HaskellNewtypeHostSurface>,
     /// The universal type params (`[A]`) — the GADT head's tyvars. Empty
@@ -145,34 +150,192 @@ enum NewtypeMemberKind {
 /// export wrappers. Reconstruction and rendering failures propagate as
 /// emission errors. The caller assembles these pieces around the shared
 /// structural family API.
-pub(crate) fn render_native_body<'a>(
-    package: &'a Package<Routed>,
-    names: &'a super::emit::HaskellNames,
-    public_ffi_decls: &str,
-    prepared: &crate::backends::boundary_facade::PreparedBoundaryCallableSites,
-) -> Result<NativeRender, EmitError> {
-    let ctx = NativeCtx::build(package, names, prepared)?;
-    ctx.render(public_ffi_decls)
+pub(super) struct PreparedNative<'a> {
+    ctx: NativeCtx<'a>,
+    export_names: Vec<String>,
 }
 
-/// The native render's output pieces, slotted into the package module
-/// `<Ns>.hs` by the caller around the shared skin.
+impl<'a> PreparedNative<'a> {
+    pub(super) fn collect(
+        package: &'a Package<Routed>,
+        names: &'a super::emit::HaskellNames,
+        prepared: &'a crate::backends::boundary_facade::PreparedBoundaryCallableSites,
+    ) -> Result<Self, EmitError> {
+        let ctx = NativeCtx::build(package, names, prepared)?;
+        let export_names = ctx.public_carrier_export_names();
+        Ok(Self { ctx, export_names })
+    }
+
+    /// Owners for which rendering emits an internal nominal module. This
+    /// inventory comes from the already-collected native carrier tables.
+    pub(super) fn nominal_owners(&self) -> BTreeSet<String> {
+        let types = &self.ctx.types;
+        let mut owners = BTreeSet::new();
+        for (key, carrier) in &types.carriers {
+            if carrier.opaque {
+                let (owner, _) = key.rsplit_once('.').expect("qualified carrier identity");
+                owners.insert(owner.to_owned());
+            }
+        }
+        for key in types.existentials.keys() {
+            let (owner, _) = key
+                .rsplit_once('.')
+                .expect("qualified existential identity");
+            owners.insert(owner.to_owned());
+        }
+        for nominal in self.ctx.prepared.retained_public_newtypes() {
+            owners.insert(nominal.name().module_segments().join("/"));
+        }
+        owners
+    }
+
+    /// Owners whose nominal declarations make a public owner module visible.
+    pub(super) fn public_nominal_owners(&self) -> BTreeSet<String> {
+        let types = &self.ctx.types;
+        let mut owners = BTreeSet::new();
+        for (key, carrier) in &types.carriers {
+            if carrier.opaque && carrier.host_surface.is_some() {
+                let (owner, _) = key.rsplit_once('.').expect("qualified carrier identity");
+                owners.insert(owner.to_owned());
+            }
+        }
+        for (key, carrier) in &types.existentials {
+            if carrier.host_surface.is_some() {
+                let (owner, _) = key
+                    .rsplit_once('.')
+                    .expect("qualified existential identity");
+                owners.insert(owner.to_owned());
+            }
+        }
+        for nominal in self.ctx.prepared.retained_public_newtypes() {
+            owners.insert(nominal.name().module_segments().join("/"));
+        }
+        owners
+    }
+
+    /// Hidden modules that define nominal heads exposed by public types have
+    /// public identity even though the module file is not Cabal-exposed.
+    pub(super) fn exposed_nominal_owners(&self) -> BTreeSet<String> {
+        let mut owners = self.public_nominal_owners();
+        for (key, carrier) in &self.ctx.types.carriers {
+            if self.export_names.contains(&carrier.hs_name) {
+                let (owner, _) = key.rsplit_once('.').expect("qualified carrier identity");
+                owners.insert(owner.to_owned());
+            }
+        }
+        for (key, carrier) in &self.ctx.types.existentials {
+            if self.export_names.contains(&carrier.hs_name) {
+                let (owner, _) = key
+                    .rsplit_once('.')
+                    .expect("qualified existential identity");
+                owners.insert(owner.to_owned());
+            }
+        }
+        owners
+    }
+
+    /// Route nominal references through the same module-file allocation as
+    /// the owner module writer. Carrier identities remain the source keys.
+    pub(super) fn apply_module_paths(
+        &mut self,
+        plan: &super::path_plan::ModulePlan,
+        names: &super::row_names::RowNames,
+    ) {
+        self.ctx.types.apply_module_paths(plan, names);
+        self.ctx.shapes.apply_module_paths(plan, names);
+    }
+
+    pub(super) fn set_row_names(&mut self, names: BTreeMap<BoundaryId, String>) {
+        self.ctx.named_row_uses = names;
+    }
+    pub(super) fn row_names(&self) -> &BTreeMap<BoundaryId, String> {
+        &self.ctx.named_row_uses
+    }
+
+    pub(super) fn render(&self) -> Result<NativeRender, EmitError> {
+        self.ctx.render()
+    }
+}
+
+/// Native declarations consumed by core and owner modules.
 pub struct NativeRender {
     /// The host value record at exact native types. Generic host functions
     /// quantify their Kio type parameters directly.
     pub host_record: String,
-    /// Nominal `newtype` / `data` declarations and their helpers, in
-    /// deterministic order.
-    pub type_decls: String,
+    /// Live capability methods keyed by their resolved source owner.
+    pub host_methods: Vec<NativeHostMethod>,
+    /// Nominal declarations and helpers in deterministic source-owner order.
+    pub type_decls: Vec<NativeNominal>,
     /// The `mod_*` module-fn definitions, native-typed.
     pub module_fns: String,
     /// The `exp_*` export wrappers, matching the native `mod_*` sigs.
     pub export_wrappers: String,
-    /// Abstract carrier types that occur in public signatures and therefore
-    /// must be nameable by a host. Their raw constructors remain private.
-    pub export_names: Vec<String>,
+    /// Public functions and their exact native boundary signatures.
+    pub public_functions: Vec<NativePublicFunction>,
+    /// Public nominal constructor and projector entries.
+    pub public_members: Vec<NativePublicMember>,
     /// Extra `LANGUAGE` pragmas the native body needs beyond the base set.
     pub extra_pragmas: Vec<&'static str>,
+}
+
+/// A public function paired with its source and core identities.
+pub struct NativePublicFunction {
+    /// Resolved source module.
+    pub owner: String,
+    /// Exact source name.
+    pub name: String,
+    /// Existing native core entry.
+    pub core_name: String,
+    /// Boundary signature without a name.
+    pub ty: String,
+    /// Rendered public documentation.
+    pub doc: String,
+}
+
+/// A source-visible operation on an exact nominal declaration.
+pub struct NativePublicMember {
+    /// Resolved source module.
+    pub owner: String,
+    /// Exact source nominal name.
+    pub nominal: String,
+    /// Exact source member name.
+    pub member: String,
+    /// Existing native core entry.
+    pub core_name: String,
+    /// Boundary signature without a name.
+    pub ty: String,
+}
+
+/// A capability declaration before its host-language owner is rendered.
+pub struct NativeHostMethod {
+    /// Resolved Kio module that owns the method.
+    pub owner: String,
+    /// Exact source method name.
+    pub name: String,
+    /// Native function type, excluding its host context parameter.
+    pub ty: String,
+    /// Native method type including its host context parameter.
+    pub class_ty: String,
+    /// Documentation rendered for a class method.
+    pub doc: String,
+    /// Signature version at which this compatibility-only method was removed.
+    pub removed_at: Option<u32>,
+    /// The existing documented field declaration.
+    pub field: String,
+}
+
+/// A real nominal head and the helpers that may depend on the package handle.
+pub struct NativeNominal {
+    /// Resolved Kio module that owns this declaration.
+    pub owner: String,
+    /// Source-facing Haskell type head.
+    pub name: String,
+    /// Whether the nominal identity is exposed by the package bridge.
+    pub public: bool,
+    /// Native declaration including its constructor.
+    pub head: String,
+    /// Handle-dependent constructors or projectors.
+    pub helpers: String,
 }
 
 pub(super) struct NativeTypes<'p> {
@@ -181,6 +344,7 @@ pub(super) struct NativeTypes<'p> {
     standard_names: super::naming::StandardNames,
     carriers: BTreeMap<String, Carrier>,
     existentials: BTreeMap<String, ExistentialCarrier>,
+    retained_heads: BTreeMap<String, String>,
     resolution: super::skin::NewtypeResolution,
 }
 
@@ -191,6 +355,7 @@ impl<'p> NativeTypes<'p> {
         runtime_names: &super::naming::RuntimeNames,
         standard_names: &super::naming::StandardNames,
         structural_names: &super::naming::StructuralNames,
+        owner_naming: Option<(&str, &str)>,
     ) -> Self {
         let mut carriers = BTreeMap::new();
         let mut existentials = BTreeMap::new();
@@ -234,6 +399,7 @@ impl<'p> NativeTypes<'p> {
                                 host_surface,
                                 continuation_arity,
                                 structural_names,
+                                owner_naming,
                             ),
                         );
                     } else if super::skin::newtype_is_recursive_with_atomic_newtypes(
@@ -257,6 +423,7 @@ impl<'p> NativeTypes<'p> {
                                 true,
                                 host_surface,
                                 structural_names,
+                                owner_naming,
                             ),
                         );
                     } else {
@@ -271,6 +438,7 @@ impl<'p> NativeTypes<'p> {
                                 opaque,
                                 host_surface,
                                 structural_names,
+                                owner_naming,
                             ),
                         );
                     }
@@ -278,12 +446,23 @@ impl<'p> NativeTypes<'p> {
             }
         }
 
+        let mut retained_heads = BTreeMap::new();
+        if let Some(naming) = owner_naming {
+            for nominal in prepared.retained_public_newtypes() {
+                let owner = nominal.name().module_segments().join("/");
+                let name = nominal.name().name();
+                let key = super::skin::newtype_qual_key(&owner, name);
+                let (_, reference) = nominal_head_names(&owner, name, name, Some(naming));
+                retained_heads.insert(key, reference);
+            }
+        }
         NativeTypes {
             package,
             runtime_opaque: runtime_names.opaque.clone(),
             standard_names: standard_names.clone(),
             carriers,
             existentials,
+            retained_heads,
             resolution,
         }
     }
@@ -293,15 +472,100 @@ impl<'p> NativeTypes<'p> {
         ty: &Type<Routed>,
         referring_module: Option<&str>,
     ) -> bool {
-        let Some(key) = self.resolution.key_of(ty, referring_module) else {
-            return false;
-        };
-        self.has_nominal_boundary_carrier_key(&key)
+        self.resolution
+            .key_of(ty, referring_module)
+            .or_else(|| self.retained_key(ty, referring_module))
+            .is_some_and(|key| self.has_nominal_boundary_carrier_key(&key))
     }
 
     pub(super) fn has_nominal_boundary_carrier_key(&self, key: &str) -> bool {
         self.existentials.contains_key(key)
+            || self.retained_heads.contains_key(key)
             || self.carriers.get(key).is_some_and(|carrier| carrier.opaque)
+    }
+
+    pub(super) fn apply_module_paths(
+        &mut self,
+        plan: &super::path_plan::ModulePlan,
+        names: &super::row_names::RowNames,
+    ) {
+        for (key, carrier) in &mut self.carriers {
+            if carrier.opaque {
+                let (owner, source) = key.rsplit_once('.').expect("qualified carrier identity");
+                if carrier.host_surface.is_some()
+                    && let Some(name) = names.nominal(owner, source)
+                {
+                    carrier.head_name = name.to_owned();
+                }
+                let module = plan.module(&super::path_plan::identity("nominal", owner));
+                carrier.hs_name = format!("{module}.{}", carrier.head_name);
+            }
+        }
+        for (key, carrier) in &mut self.existentials {
+            let (owner, source) = key
+                .rsplit_once('.')
+                .expect("qualified existential identity");
+            if carrier.host_surface.is_some()
+                && let Some(name) = names.nominal(owner, source)
+            {
+                carrier.head_name = name.to_owned();
+            }
+            let module = plan.module(&super::path_plan::identity("nominal", owner));
+            carrier.hs_name = format!("{module}.{}", carrier.head_name);
+        }
+        for (key, reference) in &mut self.retained_heads {
+            let (owner, source) = key.rsplit_once('.').expect("qualified retained identity");
+            let module = plan.module(&super::path_plan::identity("nominal", owner));
+            let name = names
+                .nominal(owner, source)
+                .expect("a retained public nominal has an allocated source-owner name");
+            *reference = format!("{module}.{name}");
+        }
+    }
+
+    fn retained_key(&self, ty: &Type<Routed>, module: Option<&str>) -> Option<String> {
+        let Type::Path { segments, .. } = ty else {
+            return None;
+        };
+        let (leaf, prefix) = segments.split_last()?;
+        let owner = if prefix.is_empty() {
+            module?.to_owned()
+        } else {
+            prefix
+                .iter()
+                .map(|segment| segment.as_str())
+                .collect::<Vec<_>>()
+                .join("/")
+        };
+        let key = super::skin::newtype_qual_key(&owner, leaf.as_str());
+        self.retained_heads.contains_key(&key).then_some(key)
+    }
+
+    pub(super) fn render_retained_reference(
+        &self,
+        ty: &Type<Routed>,
+        scope: &HashSet<&str>,
+        module: Option<&str>,
+        host_types: &super::skin::HaskellHostTypes,
+    ) -> Option<String> {
+        if let Type::Path { segments, .. } = ty
+            && let [name] = segments.as_slice()
+            && scope.contains(name.as_str())
+        {
+            return None;
+        }
+        let key = self.retained_key(ty, module)?;
+        let Type::Path { args, .. } = ty else {
+            unreachable!()
+        };
+        let args = args
+            .iter()
+            .map(|arg| paren_ty(&self.render_type_scoped(arg, scope, module, host_types)))
+            .collect::<Vec<_>>();
+        Some(apply_hs_head(
+            &format!("{} h m", self.retained_heads[&key]),
+            &args,
+        ))
     }
 
     pub(super) fn render_type_scoped(
@@ -311,6 +575,9 @@ impl<'p> NativeTypes<'p> {
         module: Option<&str>,
         host_types: &super::skin::HaskellHostTypes,
     ) -> String {
+        if let Some(retained) = self.render_retained_reference(ty, scope, module, host_types) {
+            return retained;
+        }
         match ty {
             Type::Unit { .. } => "()".to_owned(),
             Type::Bottom { .. } => format!("{}.Void", self.standard_names.data_void),
@@ -526,7 +793,7 @@ impl<'p> NativeTypes<'p> {
             .iter()
             .map(|slot| self.render_type_scoped(slot, scope, module, host_types))
             .collect::<Vec<_>>();
-        nest_either_type(&rendered)
+        raw_sum_type(&rendered, &self.standard_names)
     }
 }
 
@@ -555,9 +822,10 @@ struct NativeCtx<'a> {
     /// Public slots and their private source adapters are paired here once;
     /// body emission never reconstructs either topology from raw declarations.
     facade: HaskellFacadeCatalog,
-    /// The branded package-handle name (`<Handle>`, the namespace's final
-    /// segment): native module-fn / export sigs thread `<Handle> h m`.
+    named_row_uses: BTreeMap<BoundaryId, String>,
+    /// Core's package-handle type threaded through native module and export functions.
     handle: &'a str,
+    host_record: &'a str,
     host_types: &'a str,
 }
 
@@ -575,6 +843,9 @@ impl<'a> NativeCtx<'a> {
             &names.runtime_names,
             &names.standard_names,
             &names.structural_names,
+            package
+                .package_file()
+                .map(|file| (names.ns.as_str(), file.package_name.as_str())),
         );
 
         let mut ctx = NativeCtx {
@@ -585,7 +856,9 @@ impl<'a> NativeCtx<'a> {
             exact_constraints: BTreeMap::new(),
             shapes,
             facade,
+            named_row_uses: BTreeMap::new(),
             handle: names.handle.as_str(),
+            host_record: names.host_ty.as_str(),
             host_types: names.host_types_ty.as_str(),
         };
         ctx.compute_effects();
@@ -789,8 +1062,9 @@ impl<'a> NativeCtx<'a> {
         None
     }
 
-    fn render(&self, _public_ffi_decls: &str) -> Result<NativeRender, EmitError> {
-        let host_record = self.render_host_record()?;
+    fn render(&self) -> Result<NativeRender, EmitError> {
+        let host_methods = self.render_host_methods()?;
+        let host_record = self.render_host_record(&host_methods);
         let type_decls = self.render_type_decls()?;
 
         // Module fns.
@@ -821,8 +1095,7 @@ impl<'a> NativeCtx<'a> {
             module_fns.push_str(&self.render_module_fn(name, module_key, f)?);
         }
 
-        let export_wrappers = self.render_export_wrappers()?;
-        let export_names = self.public_carrier_export_names();
+        let (export_wrappers, public_functions, public_members) = self.render_export_wrappers()?;
 
         // An existential carrier is a GADT (`data Box a = forall u. …`),
         // which the `ExistentialQuantification` pragma enables. Nominal
@@ -844,18 +1117,18 @@ impl<'a> NativeCtx<'a> {
 
         Ok(NativeRender {
             host_record,
+            host_methods,
             type_decls,
             module_fns,
             export_wrappers,
-            export_names,
+            public_functions,
+            public_members,
             extra_pragmas,
         })
     }
 
-    /// Exact nominal heads occurring in the typed package boundary. The
-    /// module header exports the heads, but not their raw constructors.
-    /// Walking the routed types keeps declaration identity and binder scope
-    /// intact; rendered Haskell source is deliberately not reparsed here.
+    /// Exact nominal heads occurring in the typed package boundary.
+    /// Their owner modules participate in public filename allocation.
     fn public_carrier_export_names(&self) -> Vec<String> {
         let mut names = BTreeSet::new();
 
@@ -978,25 +1251,32 @@ impl<'a> NativeCtx<'a> {
         }
     }
 
-    fn render_host_record(&self) -> Result<String, EmitError> {
-        // Per-backend limitation (`specs/backends/haskell.md` § Deprecated host
-        // items > Host-fn removal is not source-stable on Haskell): the native
-        // `Host h m` record is built from the live host-fn set only. Haskell has
-        // no per-field default that could keep a removed field optional, so
-        // host-fn removal is source-breaking.
+    fn render_host_methods(&self) -> Result<Vec<NativeHostMethod>, EmitError> {
         let mut fields = Vec::new();
         for site in self.facade.sites() {
             let BoundaryFacadeSiteOwner::HostFunction { name } = site.id().owner() else {
                 continue;
             };
             let entry = site.entry();
-            if !entry.is_live() {
-                continue;
-            }
+            let removed_at = self.prepared.site(site.id()).and_then(|site| match site.origin() {
+                crate::backends::boundary_facade::PreparedBoundaryCallableOriginRef::Live(_) => None,
+                crate::backends::boundary_facade::PreparedBoundaryCallableOriginRef::Retained(metadata) => Some(metadata.removed_at_version()),
+            });
             let module_path = site.id().module_segments().join("/");
             let mut scope = Vec::new();
             let mut rendered_params = Vec::new();
+            let mut public_params = Vec::new();
             let module = Some(module_path.as_str());
+            let converter = NativeExprEmitter {
+                ctx: self,
+                module_key: &module_path,
+                recon: TypeRecon::empty(self.package, &self.types.resolution, &module_path),
+                type_params: Vec::new(),
+                locals: Vec::new(),
+                projection_aliases: BTreeMap::new(),
+                projection_fresh: 0,
+                fresh: 0,
+            };
             for stage in entry.stages() {
                 match stage {
                     HaskellCallableHeadStage::Type(param) => {
@@ -1008,6 +1288,12 @@ impl<'a> NativeCtx<'a> {
                                 &self.facade,
                                 slot.boundary(),
                                 slot.ty(),
+                                &scope,
+                                module,
+                            )?);
+                            public_params.push(converter.render_public_boundary_type(
+                                slot.ty(),
+                                slot.boundary(),
                                 &scope,
                                 module,
                             )?);
@@ -1037,6 +1323,19 @@ impl<'a> NativeCtx<'a> {
                 );
                 ty.push_str(". ");
             }
+            let mut class_ty = ty.clone();
+            class_ty.push_str("h -> ");
+            for param in entry.public_source_parameters(&public_params, &self.named_row_uses) {
+                class_ty.push_str(&paren_ty(&param));
+                class_ty.push_str(" -> ");
+            }
+            let public_ret = converter.render_public_boundary_type(
+                entry.returned().ty(),
+                entry.returned().boundary(),
+                &scope,
+                module,
+            )?;
+            class_ty.push_str(&format!("m {}", paren_ty(&public_ret)));
             for param in entry.source_parameters(&rendered_params) {
                 ty.push_str(&paren_ty(&param));
                 ty.push_str(" -> ");
@@ -1046,17 +1345,30 @@ impl<'a> NativeCtx<'a> {
                 .prepared
                 .site(site.id())
                 .and_then(|site| crate::backends::boundary_docs::callable(self.package, site));
-            fields.push(super::emit::documented_field(
+            let field = super::emit::documented_field(
                 doc,
                 &format!(
                     "{} :: {ty}",
                     super::emit::host_field_name(&module_path, name)
                 ),
-            ));
+            );
+            let mut method_doc = String::new();
+            super::emit::push_doc(&mut method_doc, doc, "  ");
+            fields.push(NativeHostMethod {
+                owner: module_path,
+                name: name.clone(),
+                ty,
+                class_ty,
+                doc: method_doc,
+                removed_at,
+                field,
+            });
         }
+        Ok(fields)
+    }
 
-        let ty = self.handle;
-        let host_ty = format!("{ty}Host");
+    fn render_host_record(&self, methods: &[NativeHostMethod]) -> String {
+        let host_ty = self.host_record;
         let kind = &self.shapes.standard_names().data_kind;
         let mut out = String::new();
         out.push_str(
@@ -1069,19 +1381,29 @@ impl<'a> NativeCtx<'a> {
             "data {host_ty} (h :: {kind}.Type) (m :: {kind}.Type -> {kind}.Type) = {host_ty}\n"
         ));
         out.push_str("  {\n");
-        if !fields.is_empty() {
+        let live_methods: Vec<_> = methods
+            .iter()
+            .filter(|method| method.removed_at.is_none())
+            .collect();
+        if !live_methods.is_empty() {
             out.push_str("    ");
-            out.push_str(&fields.join("\n  , "));
+            out.push_str(
+                &live_methods
+                    .iter()
+                    .map(|method| method.field.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n  , "),
+            );
             out.push('\n');
         }
         out.push_str("  }\n");
-        Ok(out)
+        out
     }
 
     // --- nominal type declarations ----------------------------------------
 
-    fn render_type_decls(&self) -> Result<String, EmitError> {
-        let mut out = String::new();
+    fn render_type_decls(&self) -> Result<Vec<NativeNominal>, EmitError> {
+        let mut declarations = Vec::new();
         for (key, c) in &self.types.carriers {
             let module = key.rsplit_once('.').map(|(m, _)| m);
             // Only a nullary, nonrecursive, nonexistential source newtype is
@@ -1092,6 +1414,7 @@ impl<'a> NativeCtx<'a> {
             if !c.opaque {
                 continue;
             }
+            let mut out = String::new();
             out.push('\n');
             let tyvars = hs_tyvars(&c.type_params);
             let decl_tyvars = hs_kinded_tyvars(&c.type_params, self.shapes.standard_names());
@@ -1113,9 +1436,10 @@ impl<'a> NativeCtx<'a> {
             ));
             out.push_str(&format!(
                 "newtype {hs} (h :: {kind}.Type) (m :: {kind}.Type -> {kind}.Type){decl_tyvars_sp} = {hs} ({payload})\n",
-                hs = c.hs_name,
+                hs = c.head_name,
                 kind = self.shapes.standard_names().data_kind,
             ));
+            let head = std::mem::take(&mut out);
             // Exact host-type families are intentionally non-injective, so a
             // payload mentioning `HostType_* h` cannot recover `h`. The
             // already-in-scope package handle pins the helper calls to the
@@ -1123,23 +1447,70 @@ impl<'a> NativeCtx<'a> {
             // carrier representation.
             out.push_str(&format!(
                 "{ctor} :: {handle} h m -> ({payload}) -> {hs} h m{tyvars_sp}\n{ctor} _pkg = {hs}\n",
-                ctor = carrier_ctor_fn(&c.hs_name),
+                ctor = carrier_ctor_fn(&c.helper_name),
                 handle = self.handle,
                 hs = c.hs_name,
             ));
             out.push_str(&format!(
                 "{proj} :: {handle} h m -> {hs} h m{tyvars_sp} -> ({payload})\n{proj} _pkg ({hs} __x) = __x\n",
-                proj = carrier_proj_fn(&c.hs_name),
+                proj = carrier_proj_fn(&c.helper_name),
                 handle = self.handle,
                 hs = c.hs_name,
             ));
+            declarations.push(NativeNominal {
+                owner: module.unwrap_or_default().to_owned(),
+                name: c.head_name.clone(),
+                public: c.host_surface.is_some(),
+                head,
+                helpers: out,
+            });
         }
         for (key, e) in &self.types.existentials {
             let module = key.rsplit_once('.').map(|(m, _)| m);
-            out.push('\n');
-            out.push_str(&self.render_existential_decl(e, module)?);
+            let (head, helpers) = self.render_existential_decl(e, module)?;
+            declarations.push(NativeNominal {
+                owner: module.unwrap_or_default().to_owned(),
+                name: e.head_name.clone(),
+                public: e.host_surface.is_some(),
+                head: format!("\n{head}"),
+                helpers,
+            });
         }
-        Ok(out)
+        for nominal in self.prepared.retained_public_newtypes() {
+            let owner = nominal.name().module_segments().join("/");
+            let source_name = nominal.name().name();
+            let key = super::skin::newtype_qual_key(&owner, source_name);
+            let (_, name) = self.types.retained_heads[&key]
+                .rsplit_once('.')
+                .expect("retained nominal reference is owner-qualified");
+            let kind = &self.shapes.standard_names().data_kind;
+            let params = nominal
+                .type_params()
+                .iter()
+                .enumerate()
+                .map(|(index, param)| {
+                    format!(
+                        " (r{index} :: {})",
+                        super::skin::haskell_kind(param.kind(), self.shapes.standard_names())
+                    )
+                })
+                .collect::<String>();
+            let version = self
+                .prepared
+                .retained_public_newtype_removed_at(nominal.name())
+                .expect("a retained nominal has a removal version");
+            let head = format!(
+                "\ndata {name} (h :: {kind}.Type) (m :: {kind}.Type -> {kind}.Type){params}\n{{-# DEPRECATED type {name} \"retained for a removed host method at signature v{version}\" #-}}\n"
+            );
+            declarations.push(NativeNominal {
+                owner,
+                name: name.to_owned(),
+                public: true,
+                head,
+                helpers: String::new(),
+            });
+        }
+        Ok(declarations)
     }
 
     /// Render an existential carrier as a GADT
@@ -1153,7 +1524,7 @@ impl<'a> NativeCtx<'a> {
         &self,
         e: &ExistentialCarrier,
         module: Option<&str>,
-    ) -> Result<String, EmitError> {
+    ) -> Result<(String, String), EmitError> {
         let mut out = String::new();
         self.push_newtype_doc(&mut out, module, &e.kio_name);
         let head_tyvars = hs_tyvars(&e.type_params);
@@ -1193,10 +1564,11 @@ impl<'a> NativeCtx<'a> {
         ));
         out.push_str(&format!(
             "data {hs} (h :: {kind}.Type) (m :: {kind}.Type -> {kind}.Type){head_decl_sp} = {prefix}{hs} ({payload})\n",
-            hs = e.hs_name,
+            hs = e.head_name,
             prefix = forall_prefix,
             kind = self.shapes.standard_names().data_kind,
         ));
+        let head = std::mem::take(&mut out);
         // The CPS unpacker has the exact continuation ABI: canonical Unit
         // contributes no value argument; every other payload contributes one.
         // The universals are the head tyvars; `r` is the continuation result;
@@ -1218,17 +1590,7 @@ impl<'a> NativeCtx<'a> {
             continuation_leaf,
             self.shapes.standard_names(),
         );
-        let kind = &self.shapes.standard_names().data_kind;
-        let mut projector_outer = vec![
-            format!("(h :: {kind}.Type)"),
-            format!("(m :: {kind}.Type -> {kind}.Type)"),
-        ];
-        projector_outer.extend(
-            e.type_params.iter().map(|param| {
-                super::skin::kinded_haskell_binder(param, self.shapes.standard_names())
-            }),
-        );
-        projector_outer.push(format!("(r :: {kind}.Type)"));
+        let outer = hs_forall_params(&e.type_params, self.shapes.standard_names());
 
         // Constructor pattern type applications first skip the data head's
         // universal `h`, `m`, and source type parameters, then bind each
@@ -1269,14 +1631,13 @@ impl<'a> NativeCtx<'a> {
             format!("{continuation} __ex_payload")
         };
         out.push_str(&format!(
-            "{proj} :: forall {outer}. Monad m => {head} -> ({cont}) -> m r\n{proj} ({hs}{pattern_type_args} __ex_payload) __ex_k = {bind_prefix}{apply}\n",
-            proj = existential_proj_fn(&e.hs_name),
-            outer = projector_outer.join(" "),
+            "{proj} :: forall {outer} r. Monad m => {head} -> ({cont}) -> m r\n{proj} ({hs}{pattern_type_args} __ex_payload) __ex_k = {bind_prefix}{apply}\n",
+            proj = existential_proj_fn(&e.helper_name),
             head = paren_ty(&head_ty),
             cont = cont_ty,
             hs = e.hs_name,
         ));
-        Ok(out)
+        Ok((head, out))
     }
 
     /// The carrier payload rendered as a Haskell type with the carrier's
@@ -1351,7 +1712,7 @@ impl<'a> NativeCtx<'a> {
                     .into_iter()
                     .map(|slot| self.render_direct_generic_type(slot, scope, module))
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok(nest_either_type(&rendered))
+                Ok(raw_sum_type(&rendered, self.shapes.standard_names()))
             }
             Type::Path { segments, args, .. }
                 if segments.len() == 1 && scope_names.contains(segments[0].as_str()) =>
@@ -1608,9 +1969,8 @@ impl<'a> NativeCtx<'a> {
         }
         let handle = self.handle;
         let context = self.context_for(Some(name));
-        let kind = &self.shapes.standard_names().data_kind;
         Ok(format!(
-            "{name} :: forall (h :: {kind}.Type) (m :: {kind}.Type -> {kind}.Type). \
+            "{name} :: forall h m. \
              {context} => {handle} h m -> {tail}\n"
         ))
     }
@@ -1624,8 +1984,12 @@ impl<'a> NativeCtx<'a> {
     /// runtime-identity at the declaration's exact payload type. Parametric,
     /// recursive, and existential members cross through their abstract nominal
     /// carriers.
-    fn render_export_wrappers(&self) -> Result<String, EmitError> {
+    fn render_export_wrappers(
+        &self,
+    ) -> Result<(String, Vec<NativePublicFunction>, Vec<NativePublicMember>), EmitError> {
         let mut pieces = Vec::new();
+        let mut functions = Vec::new();
+        let mut members = Vec::new();
         for site in self.facade.sites() {
             let entry = site.entry();
             if !entry.is_live() {
@@ -1636,11 +2000,18 @@ impl<'a> NativeCtx<'a> {
                 BoundaryFacadeSiteOwner::HostFunction { .. } => continue,
                 BoundaryFacadeSiteOwner::ExportedFunction { name } => {
                     let function = self.exported_function_declaration(&module, name);
-                    (
-                        export_wrapper_name(&module, name),
-                        self.render_fn_export(&module, function)?,
-                        function.doc.as_ref(),
-                    )
+                    let core_name = export_wrapper_name(&module, name);
+                    let (declaration, ty) = self.render_fn_export(&module, function)?;
+                    let mut doc = String::new();
+                    super::emit::push_doc(&mut doc, function.doc.as_ref(), "");
+                    functions.push(NativePublicFunction {
+                        owner: module.clone(),
+                        name: name.clone(),
+                        core_name: core_name.clone(),
+                        ty,
+                        doc,
+                    });
+                    (core_name, declaration, function.doc.as_ref())
                 }
                 BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, member } => {
                     let declaration = self.types.newtype_declaration(&module, newtype);
@@ -1648,15 +2019,20 @@ impl<'a> NativeCtx<'a> {
                         declaration.constructor.name, *member,
                         "prepared Haskell constructor identity matches its exact declaration"
                     );
-                    (
-                        export_newtype_wrapper_name(&module, newtype, member),
-                        self.render_newtype_member_export(
-                            &module,
-                            declaration,
-                            &declaration.constructor,
-                        )?,
-                        None,
-                    )
+                    let core_name = export_newtype_wrapper_name(&module, newtype, member);
+                    let (rendered, ty) = self.render_newtype_member_export(
+                        &module,
+                        declaration,
+                        &declaration.constructor,
+                    )?;
+                    members.push(NativePublicMember {
+                        owner: module.clone(),
+                        nominal: newtype.clone(),
+                        member: member.clone(),
+                        core_name: core_name.clone(),
+                        ty,
+                    });
+                    (core_name, rendered, None)
                 }
                 BoundaryFacadeSiteOwner::NewtypeProjector { newtype, member } => {
                     let declaration = self.types.newtype_declaration(&module, newtype);
@@ -1664,22 +2040,98 @@ impl<'a> NativeCtx<'a> {
                         declaration.projector.name, *member,
                         "prepared Haskell projector identity matches its exact declaration"
                     );
-                    (
-                        export_newtype_wrapper_name(&module, newtype, member),
-                        self.render_newtype_member_export(
-                            &module,
-                            declaration,
-                            &declaration.projector,
-                        )?,
-                        None,
-                    )
+                    let core_name = export_newtype_wrapper_name(&module, newtype, member);
+                    let (rendered, ty) = self.render_newtype_member_export(
+                        &module,
+                        declaration,
+                        &declaration.projector,
+                    )?;
+                    members.push(NativePublicMember {
+                        owner: module.clone(),
+                        nominal: newtype.clone(),
+                        member: member.clone(),
+                        core_name: core_name.clone(),
+                        ty,
+                    });
+                    (core_name, rendered, None)
                 }
             };
             // Retain the facade unfolding so the host can specialize demand
             // sequencing to its concrete monad across the module boundary.
             pieces.push((format!("{{-# INLINABLE {wrapper} #-}}\n{declaration}"), doc));
         }
-        Ok(super::emit::render_documented_declarations(pieces))
+        Ok((
+            super::emit::render_documented_declarations(pieces),
+            functions,
+            members,
+        ))
+    }
+
+    fn public_member_signature(
+        &self,
+        module: &str,
+        entry: &HaskellCallableEntry,
+        ordinary: String,
+    ) -> Result<String, EmitError> {
+        let root = entry.returned().boundary();
+        let first = BoundaryId {
+            owner: root.owner.clone(),
+            root: super::naming::BoundaryRoot::Arg(0),
+            tail: Vec::new(),
+        };
+        if !self
+            .named_row_uses
+            .range(first..)
+            .next()
+            .is_some_and(|(id, _)| id.owner == root.owner)
+        {
+            return Ok(ordinary);
+        }
+        let converter = NativeExprEmitter {
+            ctx: self,
+            module_key: module,
+            recon: TypeRecon::empty(self.package, &self.types.resolution, module),
+            type_params: Vec::new(),
+            locals: Vec::new(),
+            projection_aliases: BTreeMap::new(),
+            projection_fresh: 0,
+            fresh: 0,
+        };
+        let mut scope = Vec::new();
+        let mut args = Vec::new();
+        for stage in entry.stages() {
+            match stage {
+                HaskellCallableHeadStage::Type(p) => scope.push(p.clone()),
+                HaskellCallableHeadStage::Value { slots, .. } => {
+                    for slot in slots {
+                        args.push(converter.render_public_boundary_type(
+                            slot.ty(),
+                            slot.boundary(),
+                            &scope,
+                            Some(module),
+                        )?);
+                    }
+                }
+            }
+        }
+        let args = entry
+            .public_source_parameters(&args, &self.named_row_uses)
+            .into_iter()
+            .map(|arg| format!(" -> {}", paren_ty(&arg)))
+            .collect::<String>();
+        let ret = converter.render_public_boundary_type(
+            entry.returned().ty(),
+            root,
+            &scope,
+            Some(module),
+        )?;
+        Ok(format!(
+            "forall {}. {} => {} h m{args} -> m {}",
+            hs_forall_params(&scope, self.shapes.standard_names()),
+            self.context_for(None),
+            self.handle,
+            paren_ty(&ret)
+        ))
     }
 
     fn exported_function_declaration(&self, module: &str, name: &str) -> &FnDef<Routed> {
@@ -1713,21 +2165,16 @@ impl<'a> NativeCtx<'a> {
         }
     }
 
-    fn render_fn_export(&self, module_key: &str, f: &FnDef<Routed>) -> Result<String, EmitError> {
+    fn render_fn_export(
+        &self,
+        module_key: &str,
+        f: &FnDef<Routed>,
+    ) -> Result<(String, String), EmitError> {
         let wrapper = export_wrapper_name(module_key, &f.name);
         let mangled = module_fn_mangled(module_key, &f.name);
         let effect = self.effect_of(&mangled);
-        // The export-surface is the host's typed FFI contract: a slot is
-        // spelled at its **boundary** type (the package's product / sum family
-        // application for a compound, the native scalar otherwise), per
-        // `specs/backends/haskell.md` § FFI surface, and the wrapper converts
-        // it to / from the native-internal tuple / `Either` the `mod_*` fn
-        // uses (`FfiDir::In` on a param, `FfiDir::Out` on the result). A
-        // `NativeExprEmitter` carries the boundary converters.
-        //
-        // Existential, recursive, and parametric newtypes keep
-        // their declaration-stable nominal heads. Generic structural slots
-        // use the stable parameterized Env/Exp aliases.
+        // A named row shares its structural representation through generic
+        // calls, while an abstract nominal keeps its declaration-owned head.
         let entry = self.facade.exported_fn_site(module_key, &f.name).entry();
         let type_params = entry
             .stages()
@@ -1778,6 +2225,18 @@ impl<'a> NativeCtx<'a> {
             projection_fresh: 0,
             fresh: 0,
         };
+        let public_param_tys = public_slots
+            .iter()
+            .map(|slot| {
+                conv.render_public_boundary_type(slot.ty(), slot.boundary(), &type_params, module)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let public_ret = conv.render_public_boundary_type(
+            entry.returned().ty(),
+            entry.returned().boundary(),
+            &type_params,
+            module,
+        )?;
         // Rebuild each native source parameter from the exact facade-slot
         // range paired with it by shared preparation. This is where a direct
         // Unit source parameter becomes no public argument. Product patterns
@@ -1790,6 +2249,7 @@ impl<'a> NativeCtx<'a> {
             let HaskellCallableHeadStage::Value {
                 slots,
                 execution: Some(layout),
+                ..
             } = stage
             else {
                 continue;
@@ -1911,15 +2371,33 @@ impl<'a> NativeCtx<'a> {
         let mut out = String::new();
         let handle = self.handle;
         let context = self.context_for(Some(&mangled));
+        let returned_type = if matches!(entry.returned().ty(), Type::Unit { .. }) {
+            "()".to_owned()
+        } else {
+            paren_ty(&ret_boundary)
+        };
+        let signature =
+            format!("forall {forall}. {context} => {handle} h m{params_sig} -> m {returned_type}");
+        let public_params_sig: String = entry
+            .public_source_parameters(&public_param_tys, &self.named_row_uses)
+            .iter()
+            .map(|param| format!(" -> {}", paren_ty(param)))
+            .collect();
+        let public_returned_type = if matches!(entry.returned().ty(), Type::Unit { .. }) {
+            "()".to_owned()
+        } else {
+            paren_ty(&public_ret)
+        };
+        let public_signature = format!(
+            "forall {forall}. {context} => {handle} h m{public_params_sig} -> m {public_returned_type}"
+        );
         if matches!(entry.returned().ty(), Type::Unit { .. }) {
             // A `()` return crosses unchanged; run for effects, return `m ()`.
             let call = match effect {
                 Effect::Effectful => call,
                 Effect::Pure => format!("kioPure ({call})"),
             };
-            out.push_str(&format!(
-                "{wrapper} :: forall {forall}. {context} => {handle} h m{params_sig} -> m ()\n"
-            ));
+            out.push_str(&format!("{wrapper} :: {signature}\n"));
             out.push_str(&format!("{wrapper} _pkg{params_bind} = {native_binds}do\n"));
             out.push_str(&format!("      _ <- {call}\n"));
             out.push_str("      pure ()\n");
@@ -1962,15 +2440,12 @@ impl<'a> NativeCtx<'a> {
                     format!("({call}) >>= \\__er -> {lifted}")
                 }
             };
-            out.push_str(&format!(
-                "{wrapper} :: forall {forall}. {context} => {handle} h m{params_sig} -> m {}\n",
-                paren_ty(&ret_boundary)
-            ));
+            out.push_str(&format!("{wrapper} :: {signature}\n"));
             out.push_str(&format!(
                 "{wrapper} _pkg{params_bind} = {native_binds}{body}\n"
             ));
         }
-        Ok(out)
+        Ok((out, public_signature))
     }
 
     /// Render and consume the sole source parameter of a newtype member's
@@ -1991,6 +2466,7 @@ impl<'a> NativeCtx<'a> {
                 HaskellCallableHeadStage::Value {
                     slots,
                     execution: Some(layout),
+                    ..
                 } => Some((slots.as_slice(), layout)),
                 HaskellCallableHeadStage::Type(_) => None,
                 HaskellCallableHeadStage::Value {
@@ -2065,7 +2541,7 @@ impl<'a> NativeCtx<'a> {
         module_key: &str,
         d: &Newtype<Routed>,
         member: &crate::ast::TypeMember<Routed>,
-    ) -> Result<String, EmitError> {
+    ) -> Result<(String, String), EmitError> {
         let wrapper = export_newtype_wrapper_name(module_key, &d.name, &member.name);
         let module = Some(module_key);
         let context = self.context_for(None);
@@ -2079,6 +2555,13 @@ impl<'a> NativeCtx<'a> {
                 .entry()
         } else {
             unreachable!("exported newtype member is neither constructor nor projector")
+        };
+
+        let direct_member = |rendered, signature| {
+            Ok((
+                rendered,
+                self.public_member_signature(module_key, entry, signature)?,
+            ))
         };
 
         if let Some(existential) = self
@@ -2130,27 +2613,21 @@ impl<'a> NativeCtx<'a> {
                 )?;
                 let bind =
                     render_native_pure_bind_prefix(&native_payload, "__ep", rank_n.as_deref());
-                return Ok(format!(
-                    "{wrapper} :: forall {forall}. {context} => {} h m{params_sig} -> m {}\n\
-                     {wrapper} _pkg{params_bind} = {bind}kioPure (({} (__ep)) :: {})\n",
+                let signature = format!(
+                    "forall {}. {context} => {} h m{params_sig} -> m {}",
+                    hs_forall_params(&all_params, self.shapes.standard_names()),
                     self.handle,
-                    paren_ty(&carrier),
-                    existential.hs_name,
-                    carrier,
-                    forall = hs_forall_params(&all_params, self.shapes.standard_names()),
-                ));
+                    paren_ty(&carrier)
+                );
+                let rendered = format!(
+                    "{wrapper} :: {signature}\n{wrapper} _pkg{params_bind} = {bind}kioPure (({} (__ep)) :: {})\n",
+                    existential.hs_name, carrier
+                );
+                return direct_member(rendered, signature);
             }
 
             if member.name == d.projector.name {
-                let kind = &self.shapes.standard_names().data_kind;
-                let mut outer = vec![
-                    format!("(h :: {kind}.Type)"),
-                    format!("(m :: {kind}.Type -> {kind}.Type)"),
-                ];
-                outer.extend(d.type_params.iter().map(|param| {
-                    super::skin::kinded_haskell_binder(param, self.shapes.standard_names())
-                }));
-                outer.push(format!("(r :: {kind}.Type)"));
+                let outer = hs_forall_params(&d.type_params, self.shapes.standard_names());
                 let returned_boundary = entry.returned().boundary();
                 let outer_layout = self
                     .facade
@@ -2183,7 +2660,6 @@ impl<'a> NativeCtx<'a> {
                 };
                 assert_eq!(payload_slots, 0..payload_layout.facade_slot_count());
 
-                let mut public_leaf = String::new();
                 let mut public_types = Vec::with_capacity(payload_slots.len());
                 let mut public_slot_types = Vec::with_capacity(payload_slots.len());
                 for index in payload_slots.clone() {
@@ -2206,15 +2682,18 @@ impl<'a> NativeCtx<'a> {
                     public_types.push(rendered);
                     public_slot_types.push((boundary, ty));
                 }
-                for rendered in super::facade::source_parameters(payload_layout, &public_types) {
-                    public_leaf.push_str(&format!("{} -> ", paren_ty(&rendered)));
-                }
-                public_leaf.push_str("m r");
-                let public_cont = render_staged_foralls(
-                    &d.existential_params,
-                    public_leaf.clone(),
-                    self.shapes.standard_names(),
-                );
+                let payload_leaf = |parameters: Vec<String>| {
+                    parameters
+                        .iter()
+                        .map(|ty| paren_ty(ty))
+                        .chain(["m r".to_owned()])
+                        .collect::<Vec<_>>()
+                        .join(" -> ")
+                };
+                let public_leaf = payload_leaf(super::facade::source_parameters(
+                    payload_layout,
+                    &public_types,
+                ));
 
                 let leaf_adapter = match payload_source.map(|source| source.adapter()) {
                     None => {
@@ -2329,15 +2808,44 @@ impl<'a> NativeCtx<'a> {
                     },
                 );
                 let adapter = format!("(({adapter}) :: {internal_cont})");
-                return Ok(format!(
-                    "{wrapper} :: forall {outer}. {context} => {} h m -> {} -> {} -> m r\n\
-                     {wrapper} _pkg arg0 arg1 = {} arg0 {adapter}\n",
-                    self.handle,
-                    paren_ty(&carrier),
-                    paren_ty(&public_cont),
-                    existential_proj_fn(&existential.hs_name),
-                    outer = outer.join(" "),
-                ));
+                // The result binder and continuation are direct projector parameters.
+                // A source row name changes only the continuation's payload type.
+                let projector_signature = |leaf| {
+                    let continuation = render_staged_foralls(
+                        &d.existential_params,
+                        leaf,
+                        self.shapes.standard_names(),
+                    );
+                    format!(
+                        "forall {outer} r. {context} => {} h m -> {} -> {} -> m r",
+                        self.handle,
+                        paren_ty(&carrier),
+                        paren_ty(&continuation)
+                    )
+                };
+                let signature = projector_signature(public_leaf);
+                let rendered = format!(
+                    "{wrapper} :: {signature}\n{wrapper} _pkg arg0 arg1 = {} arg0 {adapter}\n",
+                    existential_proj_fn(&existential.helper_name)
+                );
+                if !converter.has_named_row_at(&continuation_boundary) {
+                    return Ok((rendered, signature));
+                }
+                let named = self
+                    .named_row_uses
+                    .get(&continuation_boundary.nested(BoundaryStep::CallbackDomain));
+                let parameters = if let Some(domain) = named {
+                    vec![domain.clone()]
+                } else {
+                    let slots = public_slot_types
+                        .iter()
+                        .map(|(boundary, ty)| {
+                            converter.render_public_boundary_type(ty, boundary, &all_params, module)
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    super::facade::source_parameters(payload_layout, &slots)
+                };
+                return Ok((rendered, projector_signature(payload_leaf(parameters))));
             }
 
             unreachable!("exported newtype member is neither constructor nor projector")
@@ -2369,7 +2877,7 @@ impl<'a> NativeCtx<'a> {
             if member.name == d.constructor.name {
                 let (param_tys, arg_names, native_payload) = self
                     .render_newtype_source_facade(entry, &d.payload, &converter, &scope, module)?;
-                let wrapped = carrier_ctor_call(&carrier.hs_name, "_pkg", "__ep");
+                let wrapped = carrier_ctor_call(&carrier.helper_name, "_pkg", "__ep");
                 let rank_n = converter.boundary_rank_n_type(
                     &d.payload,
                     None,
@@ -2385,14 +2893,16 @@ impl<'a> NativeCtx<'a> {
                     .iter()
                     .map(|arg| format!(" {arg}"))
                     .collect::<String>();
-                return Ok(format!(
-                    "{wrapper} :: forall {forall}. {context} => {} h m{params_sig} -> m {}\n\
-                     {wrapper} _pkg{params_bind} = {bind}kioPure ({})\n",
+                let signature = format!(
+                    "forall {}. {context} => {} h m{params_sig} -> m {}",
+                    hs_forall_params(&scope, self.shapes.standard_names()),
                     self.handle,
-                    paren_ty(&carrier_ty),
-                    wrapped,
-                    forall = hs_forall_params(&scope, self.shapes.standard_names()),
-                ));
+                    paren_ty(&carrier_ty)
+                );
+                let rendered = format!(
+                    "{wrapper} :: {signature}\n{wrapper} _pkg{params_bind} = {bind}kioPure ({wrapped})\n"
+                );
+                return direct_member(rendered, signature);
             }
 
             if member.name == d.projector.name {
@@ -2403,7 +2913,7 @@ impl<'a> NativeCtx<'a> {
                     &scope,
                     module,
                 )?;
-                let native_payload = carrier_proj_call(&carrier.hs_name, "_pkg", "arg0");
+                let native_payload = carrier_proj_call(&carrier.helper_name, "_pkg", "arg0");
                 let converted = converter.convert_host_boundary_at(
                     &d.payload,
                     entry.returned().boundary(),
@@ -2416,14 +2926,15 @@ impl<'a> NativeCtx<'a> {
                     &converted,
                     HaskellHostConversionContext::root(FfiDir::Out, &scope, module),
                 )?;
-                return Ok(format!(
-                    "{wrapper} :: forall {forall}. {context} => {} h m -> {} -> m {}\n\
-                     {wrapper} _pkg arg0 = {body}\n",
+                let signature = format!(
+                    "forall {}. {context} => {} h m -> {} -> m {}",
+                    hs_forall_params(&scope, self.shapes.standard_names()),
                     self.handle,
                     paren_ty(&carrier_ty),
-                    paren_ty(&payload),
-                    forall = hs_forall_params(&scope, self.shapes.standard_names()),
-                ));
+                    paren_ty(&payload)
+                );
+                let rendered = format!("{wrapper} :: {signature}\n{wrapper} _pkg arg0 = {body}\n");
+                return direct_member(rendered, signature);
             }
 
             unreachable!("exported newtype member is neither constructor nor projector")
@@ -2472,13 +2983,14 @@ impl<'a> NativeCtx<'a> {
             .iter()
             .map(|arg| format!(" {arg}"))
             .collect::<String>();
-        Ok(format!(
-            "{wrapper} :: forall {forall}. {context} => {} h m{params_sig} -> m {}\n\
-             {wrapper} _pkg{params_bind} = {body}\n",
+        let signature = format!(
+            "forall {}. {context} => {} h m{params_sig} -> m {}",
+            hs_forall_params(&scope, self.shapes.standard_names()),
             self.handle,
-            paren_ty(&ret),
-            forall = hs_forall_params(&scope, self.shapes.standard_names()),
-        ))
+            paren_ty(&ret)
+        );
+        let rendered = format!("{wrapper} :: {signature}\n{wrapper} _pkg{params_bind} = {body}\n");
+        direct_member(rendered, signature)
     }
 }
 
@@ -3420,7 +3932,7 @@ impl NativeExprEmitter<'_> {
     ) -> Result<String, EmitError> {
         let residual = residual_module_call_stages(sig, type_args.len(), args.is_empty());
         if !residual.is_empty() {
-            // The public host record keeps all native `forall`s adjacent and
+            // The captured host method keeps all native `forall`s adjacent and
             // runs only after every declared value group is present. Adapt
             // that compact field to the ordinary first-class staged ABI,
             // then apply exactly the routed leading stages. This delays the
@@ -3464,6 +3976,7 @@ impl NativeExprEmitter<'_> {
             let HaskellCallableHeadStage::Value {
                 slots,
                 execution: Some(layout),
+                ..
             } = stage
             else {
                 continue;
@@ -3934,6 +4447,40 @@ impl NativeExprEmitter<'_> {
     /// impredicative compound is passed to an explicitly type-applied helper.
     /// Public signatures keep their stable aliases; this local type merely
     /// exposes the definitionally equal container shape to Quick Look.
+    fn render_public_boundary_type(
+        &self,
+        ty: &Type<Routed>,
+        boundary: &BoundaryId,
+        scope: &[crate::ast::TypeParam],
+        module: Option<&str>,
+    ) -> Result<String, EmitError> {
+        if self.has_named_row_at(boundary) {
+            return super::emit::rows::boundary_type(
+                ty,
+                boundary,
+                scope,
+                module,
+                &self.ctx.shapes,
+                &self.ctx.facade,
+                &self.ctx.named_row_uses,
+                false,
+            );
+        }
+        self.render_concrete_boundary_type_at(ty, boundary, scope, module)
+    }
+
+    fn has_named_row_at(&self, boundary: &BoundaryId) -> bool {
+        self.ctx
+            .named_row_uses
+            .range(boundary.clone()..)
+            .next()
+            .is_some_and(|(use_, _)| {
+                use_.owner == boundary.owner
+                    && use_.root == boundary.root
+                    && use_.tail.starts_with(&boundary.tail)
+            })
+    }
+
     fn render_concrete_boundary_type_at(
         &self,
         ty: &Type<Routed>,
@@ -3991,7 +4538,7 @@ impl NativeExprEmitter<'_> {
                         )
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok(nest_either_type(&slots))
+                Ok(raw_sum_type(&slots, self.ctx.shapes.standard_names()))
             }
             _ => self.ctx.shapes.boundary_alias_haskell_type_in(
                 &self.ctx.facade,
@@ -4198,28 +4745,25 @@ impl NativeExprEmitter<'_> {
         if rank_n {
             // Raw case patterns instantiate an impredicative arm too early.
             // Pin both source arms and the result, as the public sum views do.
+            let standard_names = self.ctx.shapes.standard_names();
             let mut mapped = converted[n - 1].clone();
             for index in (0..n - 1).rev() {
                 let target_pair = [
                     target_types[index].clone(),
-                    nest_either_type(&target_types[index + 1..]),
+                    raw_sum_type(&target_types[index + 1..], standard_names),
                 ];
                 let inject = |arm, value: &str| {
                     let id = format!("__hs{}_{}_{arm}", context.depth, index);
-                    let injected = super::emit::raw_sum_expr(
-                        &target_pair,
-                        arm,
-                        &id,
-                        self.ctx.shapes.standard_names(),
-                    );
+                    let injected =
+                        super::emit::raw_sum_expr(&target_pair, arm, &id, standard_names);
                     render_native_pure_let(&id, Some(&target_pair[arm]), value, &injected, false)
                 };
                 mapped = super::emit::typed_either(
                     (
                         &source_types[index],
-                        &nest_either_type(&source_types[index + 1..]),
+                        &raw_sum_type(&source_types[index + 1..], standard_names),
                     ),
-                    &nest_either_type(&target_pair),
+                    &raw_sum_type(&target_pair, standard_names),
                     (
                         &format!("\\{bound} -> {}", inject(0, &converted[index])),
                         &format!("\\{bound} -> {}", inject(1, &mapped)),
@@ -4644,7 +5188,7 @@ impl NativeExprEmitter<'_> {
             }
             return Ok(format!(
                 "({binds}{})",
-                carrier_ctor_call(&c.hs_name, "_pkg", &p)
+                carrier_ctor_call(&c.helper_name, "_pkg", &p)
             ));
         }
         if let Some(e) = self.ctx.existential_for(newtype, module_path) {
@@ -4684,7 +5228,7 @@ impl NativeExprEmitter<'_> {
             if !c.opaque {
                 return Ok(format!("({payload})"));
             }
-            return Ok(carrier_ctor_call(&c.hs_name, "_pkg", payload));
+            return Ok(carrier_ctor_call(&c.helper_name, "_pkg", payload));
         }
         if let Some(e) = self.ctx.existential_for(newtype, module_path) {
             return Ok(self.build_existential_ctor(e, type_args, payload));
@@ -4743,7 +5287,7 @@ impl NativeExprEmitter<'_> {
             if !c.opaque {
                 return Ok(format!("({target})"));
             }
-            return Ok(carrier_proj_call(&c.hs_name, "_pkg", target));
+            return Ok(carrier_proj_call(&c.helper_name, "_pkg", target));
         }
         Err(EmitError::unsupported(format!(
             "Haskell native body: projection on unknown newtype `{newtype}`"
@@ -4778,7 +5322,7 @@ impl NativeExprEmitter<'_> {
             .and_then(|key| self.ctx.types.carriers.get(&key))
             && carrier.opaque
         {
-            return Ok(carrier_proj_call(&carrier.hs_name, "_pkg", projected));
+            return Ok(carrier_proj_call(&carrier.helper_name, "_pkg", projected));
         }
         Ok(projected.to_owned())
     }
@@ -4887,6 +5431,7 @@ impl NativeExprEmitter<'_> {
             let HaskellCallableHeadStage::Value {
                 slots,
                 execution: Some(layout),
+                ..
             } = stage
             else {
                 continue;
@@ -5143,7 +5688,7 @@ impl NativeExprEmitter<'_> {
             *abi_arity <= 1,
             "a routed CPS projector continuation has zero or one ABI slot"
         );
-        let proj = existential_proj_fn(&e.hs_name);
+        let proj = existential_proj_fn(&e.helper_name);
         // Sequence receiver evaluation before continuation construction;
         // the GADT unpacker then owns the native rank-N application.
         let (receiver_binds, recv) = self.emit_value_binding(receiver)?;
@@ -5176,7 +5721,7 @@ impl NativeExprEmitter<'_> {
             // A nullary transparent carrier is runtime-identity: the
             // projection is the target itself (no unwrap).
             let out = if c.opaque {
-                carrier_proj_call(&c.hs_name, "_pkg", &t)
+                carrier_proj_call(&c.helper_name, "_pkg", &t)
             } else {
                 paren_expr(&t)
             };
@@ -5583,10 +6128,15 @@ fn carrier_from_decl(
     opaque: bool,
     host_surface: Option<HaskellNewtypeHostSurface>,
     structural_names: &super::naming::StructuralNames,
+    owner_naming: Option<(&str, &str)>,
 ) -> Carrier {
+    let helper_name = structural_names.nominal_name(&carrier_hs_name(module_path, &d.name));
+    let (head_name, hs_name) = nominal_head_names(module_path, &d.name, &helper_name, owner_naming);
     Carrier {
         kio_name: d.name.clone(),
-        hs_name: structural_names.nominal_name(&carrier_hs_name(module_path, &d.name)),
+        hs_name,
+        head_name,
+        helper_name,
         type_params: d.type_params.clone(),
         payload: d.payload.clone(),
         opaque,
@@ -5605,15 +6155,37 @@ fn existential_from_decl(
     host_surface: Option<HaskellNewtypeHostSurface>,
     continuation_arity: usize,
     structural_names: &super::naming::StructuralNames,
+    owner_naming: Option<(&str, &str)>,
 ) -> ExistentialCarrier {
+    let helper_name = structural_names.nominal_name(&existential_hs_name(module_path, &d.name));
+    let (head_name, hs_name) = nominal_head_names(module_path, &d.name, &helper_name, owner_naming);
     ExistentialCarrier {
         kio_name: d.name.clone(),
-        hs_name: structural_names.nominal_name(&existential_hs_name(module_path, &d.name)),
+        hs_name,
+        head_name,
+        helper_name,
         host_surface,
         type_params: d.type_params.clone(),
         existential_params: d.existential_params.clone(),
         payload: d.payload.clone(),
         continuation_arity,
+    }
+}
+
+fn nominal_head_names(
+    module_path: &str,
+    source_name: &str,
+    legacy_name: &str,
+    owner_naming: Option<(&str, &str)>,
+) -> (String, String) {
+    match owner_naming {
+        None => (legacy_name.to_owned(), legacy_name.to_owned()),
+        Some((namespace, package)) => {
+            let head = super::layout::type_name(source_name, &[]);
+            let owner = super::layout::owner_suffix(package, module_path).join(".");
+            let reference = format!("{namespace}.Internal.Nominal.{owner}.{head}");
+            (head, reference)
+        }
     }
 }
 
@@ -6288,11 +6860,8 @@ fn hs_forall_params(
     type_params: &[TypeParam],
     standard_names: &super::naming::StandardNames,
 ) -> String {
-    let kind = &standard_names.data_kind;
-    let mut vars = vec![
-        format!("(h :: {kind}.Type)"),
-        format!("(m :: {kind}.Type -> {kind}.Type)"),
-    ];
+    // The package or nominal argument fixes the kinds of h and m.
+    let mut vars = vec!["h".to_owned(), "m".to_owned()];
     vars.extend(
         type_params
             .iter()
@@ -6558,14 +7127,6 @@ fn nest_tuple_type(elems: &[String]) -> String {
         [] => "()".to_owned(),
         [only] => only.clone(),
         [head, rest @ ..] => format!("({head}, {})", nest_tuple_type(rest)),
-    }
-}
-
-fn nest_either_type(elems: &[String]) -> String {
-    match elems {
-        [] => "()".to_owned(),
-        [only] => only.clone(),
-        [head, rest @ ..] => format!("Either {} ({})", paren_ty(head), nest_either_type(rest)),
     }
 }
 

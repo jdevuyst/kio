@@ -71,12 +71,15 @@ use crate::pass::resolve::{ModuleEntry, Package, PackageFileEntry};
 /// **Parallelism.** Each module is annotated independently via
 /// rayon's `par_iter`; the pass has no cross-module state.
 pub fn annotate_escapes(package: Package<Routed>) -> Package<Routed> {
+    let presentation = package.boundary_presentation.clone();
     let (modules, package_file) = package.into_parts();
     let modules: std::collections::BTreeMap<_, _> = crate::maybe_into_par_iter!(modules)
         .map(|(path, entry)| (path, annotate_module_entry(entry)))
         .collect();
     let package_file = package_file.map(annotate_package_file_entry);
-    Package::<Routed>::from_parts(modules, package_file)
+    let mut package = Package::<Routed>::from_parts(modules, package_file);
+    package.boundary_presentation = presentation;
+    package
 }
 
 fn annotate_module_entry(entry: ModuleEntry<Routed>) -> ModuleEntry<Routed> {
@@ -129,12 +132,15 @@ fn annotate_package_file_entry(entry: PackageFileEntry<Routed>) -> PackageFileEn
 /// **Parallelism.** Each module is annotated independently via
 /// rayon's `par_iter`; the pass has no cross-module state.
 pub fn annotate_lifetime(package: Package<Routed>) -> Package<Routed> {
+    let presentation = package.boundary_presentation.clone();
     let (modules, package_file) = package.into_parts();
     let modules: std::collections::BTreeMap<_, _> = crate::maybe_into_par_iter!(modules)
         .map(|(path, entry)| (path, lifetime_annotate_module_entry(entry)))
         .collect();
     let package_file = package_file.map(lifetime_annotate_package_file_entry);
-    Package::<Routed>::from_parts(modules, package_file)
+    let mut package = Package::<Routed>::from_parts(modules, package_file);
+    package.boundary_presentation = presentation;
+    package
 }
 
 /// Pull value-param names off a signature in declaration order.

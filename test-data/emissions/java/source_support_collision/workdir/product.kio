@@ -1,0 +1,9 @@
+mod product;
+
+host type Text role(str);
+
+pub type { Pair: Text & Text { pub mk; pub get } }
+
+pub fn echo(value: Pair) -> Pair { value }
+
+pub fn text() -> Text { "Shapes.Product" }

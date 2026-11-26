@@ -1,0 +1,17 @@
+mod api;
+
+host fn from[A](value: A) -> A;
+
+host fn from_[A](callback: A -> A) -> A -> A;
+
+pub fn return[A](value: A) -> A { from(value) }
+
+pub fn return_[A](callback: A -> A) -> A -> A { from_(callback) }
+
+pub fn return__() { () }
+
+pub fn async() { () }
+
+pub fn _return() { () }
+
+pub fn match() { () }

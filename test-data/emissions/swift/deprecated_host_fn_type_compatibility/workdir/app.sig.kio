@@ -4,11 +4,19 @@ v(1) {
   nonbreaking {
     add {
       mod api {
+        host type Kio_unit;
         host type Live role(str);
         host type Retired role(str);
+        host type Swift;
+        host type Unknown;
         host fn archived(value: Retired) -> Retired;
+        host fn archived_unit(value: Unknown) -> Unknown;
         pub fn echo(value: Live) -> Live;
         host fn open() -> Live
+      };
+      mod retired {
+        host type F[A];
+        host fn old()
       }
     }
   }
@@ -18,7 +26,10 @@ v(2) {
   nonbreaking {
     remove {
       api.Retired;
-      api.archived
+      api.Unknown;
+      api.archived;
+      api.archived_unit;
+      retired.old
     }
   }
 }

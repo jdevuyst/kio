@@ -1,19 +1,16 @@
 #[derive(Clone)]
 struct Host;
 
-impl build_rust_module_alias_scope_collision::host::BuildRustModuleAliasScopeCollisionHost
-    for Host
-{
-}
+
 
 fn main() {
     let package =
-        build_rust_module_alias_scope_collision::create_buildRustModuleAliasScopeCollision(
+        build_rust_module_alias_scope_collision::create_build_rust_module_alias_scope_collision(
             Host,
         );
-    let a = &package.buildRustModuleAliasScopeCollision.a.main;
+    let a = &package.build_rust_module_alias_scope_collision.a.main;
     a.consume(a.make());
 
-    let b = &package.buildRustModuleAliasScopeCollision.b.main;
+    let b = &package.build_rust_module_alias_scope_collision.b.main;
     b.consume(b.make());
 }

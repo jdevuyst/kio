@@ -1,18 +1,15 @@
-{-# LANGUAGE KindSignatures #-}
-
-module Host where
-
+{-# LANGUAGE KindSignatures, PackageImports #-}
+module Main where
 import Data.Kind (Type)
-import qualified Type as P
+import qualified "kio-type" Type as P
+import qualified "kio-type" Type.Modules.Main as Api
+import qualified NominalHost
 
-instantiate
-  :: (P.TypeHostTypes h, Monad m)
-  => P.TypeHost h m
-  -> P.Type h m
-instantiate = P.createType
+type Identity (a :: Type) = a
 
-invokeMain
-  :: (P.TypeHostTypes h, Monad m)
-  => P.Type h m
-  -> m ()
-invokeMain = P.export__main__main
+main :: IO ()
+main = do
+  let context :: Identity ()
+      context = ()
+  Api.main (P.create context)
+  NominalHost.check

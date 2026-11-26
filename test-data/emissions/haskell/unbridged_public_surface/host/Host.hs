@@ -1,18 +1,7 @@
-{-# LANGUAGE KindSignatures #-}
+{-# LANGUAGE PackageImports #-}
+module Main where
+import qualified "kio-unbridged-public-surface" UnbridgedPublicSurface as Package
+import qualified "kio-unbridged-public-surface" UnbridgedPublicSurface.Modules.Api as Api
 
-module Host where
-
-import Data.Kind (Type)
-import qualified UnbridgedPublicSurface as P
-
-instantiate
-  :: (P.UnbridgedPublicSurfaceHostTypes h, Monad m)
-  => P.UnbridgedPublicSurfaceHost h m
-  -> P.UnbridgedPublicSurface h m
-instantiate = P.createUnbridgedPublicSurface
-
-invokeMain
-  :: (P.UnbridgedPublicSurfaceHostTypes h, Monad m)
-  => P.UnbridgedPublicSurface h m
-  -> m ()
-invokeMain = P.export__api__main
+main :: IO ()
+main = Api.main (Package.create ())

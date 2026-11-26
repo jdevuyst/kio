@@ -1,0 +1,51 @@
+sig contacts v(3);
+
+v(1) {
+  breaking {
+    add {
+      mod api {
+        import records { type Legacy; type Lookup_result };
+        import shapes { type Text };
+        host fn lookup(id: Text) -> Lookup_result[.];
+        host fn old(value: Legacy) -> Legacy
+      };
+      mod shapes {
+        host type Text role(str)
+      }
+    }
+  };
+  nonbreaking {
+    add {
+      mod records {
+        import shapes { type Contact };
+        pub type Legacy = Contact | .;
+        pub type Lookup_result[A] = Contact | A
+      };
+      mod shapes {
+        pub type Contact = Name & Email;
+        pub type { Email: Text { pub mk; pub get } };
+        pub type { Name: Text { pub mk; pub get } }
+      }
+    }
+  }
+}
+
+v(2) {
+  breaking {
+    modify {
+      mod records {
+        pub type Legacy = . | .
+      }
+    }
+  };
+  nonbreaking {
+    add {
+      mod contacts/modules/records {
+        pub fn ready()
+      }
+    };
+    remove {
+      api.old
+    }
+  }
+}

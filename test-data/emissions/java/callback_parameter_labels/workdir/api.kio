@@ -1,0 +1,11 @@
+mod api;
+
+pub fn ignored(_mapper: [A] A -> .) { () }
+
+pub fn selected(source: ., _callback: [A] A -> A) { () }
+
+pub fn named(mapper: [A] (A & A) -> A) { () }
+
+pub fn first(result: [A] A -> (A & A)) { () }
+
+pub fn second(result: [A] A -> (A & A)) { () }

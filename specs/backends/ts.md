@@ -59,7 +59,12 @@ build {
   `<ns>.js` surface. It exports `<Handle>HostTypes`, `<Handle>Host<B>`,
   `<Handle><B>`, `<Handle>Types<B>`, the structural `<Handle>TypeLambda` /
   `<Handle>Apply` / `<Handle>Bind` protocol, and the `create<Handle>` factory.
-  This is the only artifact the `ts` backend adds over `js`.
+  It provides the TypeScript boundary for the runtime artifact.
+
+- `package.json` — the private local npm package described by the
+  [JavaScript output contract](js.md#output-layout), with a `types` entry and
+  a conditional `types` export pointing to `<ns>.d.ts` alongside the runtime
+  import entry.
 
 These checker-only declarations remain package-local under the
 [shared static type declaration contract](README.md#shared-static-type-declarations).
@@ -112,13 +117,14 @@ above is type-only.
 
 ### 2. Build the host record
 
-The host argument is typed by `<Handle>Host<B>`: one member per
-`host fn` the bridged modules declare, **nested by module** the same way the JS
-host record is ([`js.md` § Build the host record](js.md#2-build-the-host-record)).
-A path without source `_` replaces `/` with `_`, keeping lowercase components;
-a path containing `_` uses `KioModule_<exact-path>`, with word casing before
-escaping remaining `_` as `_u` and `/` as `_s`. Callable leaves use word
-casing (`do_work` → `doWork`).
+The host argument is typed by `<Handle>Host<B>`: one callable per `host fn`
+under its source module's nested owner path, matching the JS host record
+([`js.md` § Build the host record](js.md#2-build-the-host-record)). Each owner
+allocates its child modules and functions together using sealed history.
+Callable leaves use word casing (`do_work` → `doWork`).
+The native receiver is the supplied module's provider object, as in the
+[JavaScript host record contract](js.md#host-record-contract). Class instances
+can implement the same structural interface.
 
 Roleless host types are selected separately by an interface `B` extending
 `<Handle>HostTypes`. Its outer keys apply word casing to each module component
@@ -156,7 +162,7 @@ witness or partial constructor can serve more than one artifact.
 
 ```ts
 const pkg = create<Handle>(host); // infers AppTypes from the annotated host
-pkg.app.KioModule_main.main();
+pkg.app.main.main();
 ```
 
 `create<Handle>(host)` returns `<Handle<AppTypes>>`; the runtime behavior is
@@ -165,25 +171,22 @@ the JS backend's ([`js.md` § Instantiate and invoke](js.md#3-instantiate-and-in
 ## Package API
 
 The value `create<Handle>` returns is typed by **`<Handle<B>>`**: the
-bridged modules' `pub` items under the same role-framed namespace as the JS
-package surface: the root module uses word casing, nested modules use
-`KioModule_<exact-component>`, and public newtype handles use
-`KioType_<exact-component>`
+bridged modules' `pub` items under the same word-cased namespaces and
+collision-directed selectors as the JS package surface
 ([`js.md` § Package API](js.md#package-api)). The `.d.ts` types this surface;
 it does not change which items are present.
 
 - One function-valued member per `pub fn`, typed from its full Kio scheme (see
   § FFI surface). Type arguments remain erased at runtime but surface as
   TypeScript generics: `pub fn id[T](x: T) -> T` presents as
-  `id: <T>(p0: T) => T`. The direct facade combines separate declaration-head
+  `id: <T>(x: T) => T`. The direct facade combines separate declaration-head
   value groups into one call while retaining the declaration's source-value
   parameter partition. Each runtime-bearing source parameter remains one
   TypeScript parameter; a product-typed parameter remains one object parameter
   with its binary structural keys, while a direct Unit-only domain is nullary.
   Callbacks, returns, and nested `forall`s remain first-class values and retain
   their own callable and generic layers.
-- One namespace per public nominal type, selected as
-  `KioType_<exact-component>` under its module namespace, whose typed
+- One namespace per public nominal type under its module namespace, whose typed
   members are the newtype's pub constructor and projector
   ([`js.md` § Public newtype namespaces](js.md#public-newtype-namespaces)).
   Each member is typed from its exact synthesized scheme. With both members
@@ -210,9 +213,9 @@ allocator hook, no ambient runtime; a package asks for a capability only by
 declaring a `host fn`, and the host supplies exactly that.
 
 For each `host fn <name>(p0: <args...>) -> <ret>;` declared in module `<m>`
-(whose runtime namespace key is `<NS>` — the module key described above):
+(whose allocated runtime owner path is `<NS>`):
 
-- `host.<NS>.<name>` is a property typed `<binders>(p0: <T0>, …) => <Ret>`,
+- `host.<NS>.<name>` is a property typed `<binders>(parameter: <T0>, …) => <Ret>`,
   with each parameter and the return at its exact boundary type (see § FFI
   surface). Making it a function-valued property rather than an interface
   method preserves strict parameter variance under `--strictFunctionTypes`.
@@ -237,6 +240,8 @@ slots exist in that hostless package, the host selects them explicitly with
 live selectable slots. Every factory, Host, Handle, and public type-catalog
 path rejects an inherited base slot, a partial selection, `any`, `unknown`,
 `never`, a wrong constructor arity, or a constructor with no concrete result.
+Selection also rejects a constructor whose result is `never` when probed
+with the declared kind and arity.
 
 ## Deprecated host items
 
@@ -272,6 +277,13 @@ alias, or catalogue entry — carries recognized `@deprecated` JSDoc as well.
 If a declaration is also reachable from the live facade, live provenance wins:
 it stays required where applicable and is not deprecated merely because
 history reaches it too.
+
+When an admitted frozen host signature names a public source alias, the
+type catalogue can keep that name as a deprecated type-only entry. Its body
+uses the alias declaration and imports from the frozen signature's origin.
+A live alias keeps its own catalogue entry. If incompatible frozen aliases
+need the same entry, the catalogue omits that historical name. Each retained
+host signature still uses its exact frozen expansion.
 
 ### Incompatible retained declaration epochs are not source-stable on TypeScript
 
@@ -448,10 +460,27 @@ types `T1`, `T2`; `I32`, `Str` are role-typed host types):
 
 A host narrows a sum by checking which property is present, exactly as on JS
 (`"_0" in v ? … : …`), and the discriminated union lets TypeScript narrow the
-type in each branch. Values follow the shared
+type in each branch. TypeScript structural assignability can accept an object
+with both properties, including under `--strict`. The host must supply exactly
+one branch. Values follow the shared
 [unchanged-data rule](README.md#10-shared-data-stays-unchanged) and
 [JS conversion semantics](js.md#conversion-semantics); static annotations do
 not promise fresh snapshots or make opaque host containers inspectable.
+
+#### Named product aliases
+
+The declarations type the JavaScript
+[named product alias adapters](js.md#named-product-aliases).
+`fromFields` accepts an object with the declared fields and returns the
+source alias's canonical type. `fields` accepts that canonical type and
+returns a readonly record of the field views. Generic aliases expose their
+type parameters on both operations. A direct public constructor determines the input
+type of its field, and a direct public projector determines its view type. Fields
+without those members use their canonical type in the corresponding direction.
+Field types preserve written public aliases, including arguments to host
+constructors and types reached through public nominal members. An indexed
+access on the source row can identify an opaque field without exposing its
+payload.
 
 ### Carve-outs
 
@@ -510,18 +539,22 @@ interface ArrayK extends <Handle>TypeLambda<readonly [unknown]> {
 
 Naming a positive-arity host type or higher-kinded binder by itself renders
 its witness. Applying all arguments renders
-`<Handle>Apply<F, readonly [A, ...]>`; supplying a nonempty,
-non-saturating prefix renders `<Handle>Bind<F, readonly [A, ...]>`. `Bind`
-records the root and accumulated prefix structurally, so nested partials
-compose across independently generated packages. Tuple recursion computes
-arity and remaining arguments without a fixed maximum, and each argument's
-constraint retains the Kio kind's complete arrow-domain shape.
+`<Handle>Apply<F, readonly [A, ...]>`. A checked partial source application
+carries the selected constructor, arguments supplied so far, and remaining
+parameter kinds. It can serve directly as a higher-kinded argument. Hosts can
+construct partial witnesses with `<Handle>Bind<F, readonly [A, ...]>`. Both
+forms record the root and prefix structurally, so nested partials compose
+across independently generated packages. Tuple recursion computes arity
+without a fixed maximum, and each argument's constraint retains the Kio
+kind's complete arrow-domain shape.
 
 `Apply` is fail-closed. It returns a branded, invariant, uninhabited diagnostic
 type for a bare base protocol, `any`, `unknown`, `never`, a non-witness, a
 non-tuple or wrong-arity argument list, or a witness whose result is missing,
-`any`, `unknown`, or `never`. It never turns any of those failures into
-`unknown` or `never`. This includes public Kio signatures abstract over
+`any`, or `unknown`. An explicitly declared result of `never` produces
+`never`, including when the result becomes empty after substituting type
+arguments. This applies to host-authored witnesses and generated alias
+witnesses. This includes public Kio signatures abstract over
 `*F`: selecting the bare generated base protocol for `F` is diagnosed even
 though factory binding validation does not govern a caller-chosen `F`.
 
@@ -529,8 +562,22 @@ Witnesses and partials use the same public structural property names in every
 artifact. A host may therefore author a witness independently, reuse it across
 packages, and deliberately select the same witness for distinct Kio
 declarations. The generated `<Handle>Types<B>` catalogue makes reachable role
-types, selected host types, and public Kio newtype constructors available by
-their readable declaration paths for generic host-side composition.
+types, selected host types, public Kio newtype constructors, and public aliases
+in bridged modules available by their readable declaration paths for generic
+host-side composition. An alias without type parameters names its mapped
+TypeScript type directly. A parameterized alias supplies a type-lambda witness
+for `<Handle>Apply`. Each alias has its own catalogue entry even when several
+aliases have the same expansion.
+Live callable signatures and alias definitions use the public alias named
+at the corresponding source occurrence, including inside structural values and
+type arguments. A type's own declaration name is preferred in the emitted
+signature. Native alias declarations occupy the module's type namespace and
+use the shared allocation rule when a spelling is already in use. Hosts may
+import these names with `import type`. An alias that uses the host binding
+map takes `B` first, followed by its declared type arguments. An alias whose
+definition and referenced types are independent of the binding map takes
+only its declared type arguments. The associated type-lambda witness follows
+the same binding rule.
 
 **Polymorphic newtype payloads.** The dictionary pattern
 (`pub type { Monad[*F]: [A][B](F[A] & (A -> F[B])) -> F[B]; }`) needs no special
@@ -549,20 +596,18 @@ hidden payload remains the same stored closure.
 ## Item naming
 
 Items appear on the `<Handle>Host<B>` type (`host.<NS>.<name>`) and on the
-`<Handle<B>>` type under their declaring module's role-framed namespace and
-their word-cased Kio leaf — the same naming as the JS backend
-([`js.md` § Item naming](js.md#item-naming)). The `<NS>` key is the module path
-formed with `/` replaced by `_` when the path contains no source
-underscore, and `KioModule_<exact-path>` otherwise. The package surface keeps
-the word-cased root module, uses `KioModule_<exact-component>` for nested
-modules, and `KioType_<exact-component>` for public newtype handles.
+`<Handle<B>>` type under their declaring module's namespace, using the same
+word-cased selectors and shared allocation rule as the JS backend
+([`js.md` § Item naming](js.md#item-naming)). Host-input and returned-object
+scopes allocate independently.
 
 TypeScript uses [shared word casing](README.md#source-derived-public-names)
 (`do_work` → `doWork`, `Native_token` → `NativeToken`).
-Exact components escape remaining `_` as `_u` after that conversion.
 Host-type binding maps and the type catalog retain `/` between word-cased
-module components and use word-cased type leaves; the nominal hexadecimal
-identity remains based on the raw declaration identity.
+module components and use word-cased type leaves. The type catalog allocates
+colliding module keys and same-module type keys using the
+[shared public-name rule](README.md#public-name-allocation), with additional
+trailing underscores as required to preserve earlier allocations.
 
 TypeScript, like JS, permits reserved words at
 property / member positions (`pkg.return`, `pkg.class`, `pkg.delete` are legal),
@@ -628,7 +673,7 @@ export type Greeter<
   B extends GreeterHostTypes = GreeterHostTypes,
 > = {
   greeter: {
-    KioModule_main: {
+    main: {
       main: () => null;
     };
   };
@@ -651,7 +696,7 @@ const host: GreeterHost = {
 };
 
 const pkg = createGreeter(host);
-pkg.greeter.KioModule_main.main();
+pkg.greeter.main.main();
 // → writes "hello from kio\n" to stdout
 ```
 
@@ -677,7 +722,7 @@ import { createPairSwap } from './out/ts/pair_swap.js';
 const pkg = createPairSwap();
 
 const p: { _0: number; _1: string } = { _0: 42, _1: "hello" };
-const q = pkg.pairSwap.KioModule_main.pairSwap(p); // typed { _0: string; _1: number }
+const q = pkg.pairSwap.main.pairSwap(p); // typed { _0: string; _1: number }
 console.log(q._0, q._1);                      // "hello" 42
 ```
 

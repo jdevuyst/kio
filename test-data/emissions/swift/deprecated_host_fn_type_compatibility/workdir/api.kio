@@ -2,6 +2,10 @@ mod api;
 
 host type Live role(str);
 
+host type Swift;
+
+host type Kio_unit;
+
 host fn open() -> Live;
 
 pub fn echo(value: Live) -> Live { value }

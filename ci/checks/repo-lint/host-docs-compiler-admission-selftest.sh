@@ -39,6 +39,7 @@ fake_repo=$scratch/repo
 mkdir -p \
   "$fake_repo/ci/checks/orchestrators/lib" \
   "$fake_repo/ci/infra" \
+  "$fake_repo/ci/fixtures/host-docs" \
   "$fake_repo/docs/hosts" \
   "$fake_repo/kio-rs" \
   "$scratch/bin"
@@ -48,6 +49,14 @@ cp "$REPO_ROOT/ci/checks/orchestrators/lib/common.sh" \
   "$fake_repo/ci/checks/orchestrators/lib/"
 cp "$REPO_ROOT/ci/schedule.sh" "$fake_repo/ci/"
 cp "$REPO_ROOT/ci/infra/sccache.sh" "$fake_repo/ci/infra/"
+cp "$REPO_ROOT/ci/fixtures/host-docs/contacts.kio" "$fake_repo/ci/fixtures/host-docs/"
+append_contacts() {
+  {
+    printf '\n%s\n' '<!-- contacts-source -->' '```kio {variant=module}'
+    cat "$fake_repo/ci/fixtures/host-docs/contacts.kio"
+    printf '%s\n' '```' '<!-- contacts-host -->' '```'"$2" "$3" '```'
+  } >> "$1"
+}
 
 cat >"$scratch/fake-kio" <<'EOF'
 #!/bin/sh
@@ -71,18 +80,27 @@ case "$2" in
     mkdir -p out/ts
     printf 'export {};\n' >out/ts/greeter.d.ts
     printf 'export {};\n' >out/ts/greeter.js
+    printf '%s\n' '{"type":"module"}' >out/ts/package.json
     ;;
   python)
-    mkdir -p out/python/greeter
-    printf 'class GreeterHost: ...\n' >out/python/greeter/__init__.pyi
-    cat >out/python/greeter.py <<'PY'
+    if [ -f callback_probe.pkg.kio ]; then
+      mkdir -p out/python/src/callback_probe
+      cat >out/python/src/callback_probe/__init__.py <<'PY'
+def kio_lift_stage(source):
+    return source
+PY
+      exit 0
+    fi
+    mkdir -p out/python/src/greeter
+    printf 'class GreeterHost: ...\n' >out/python/src/greeter/__init__.pyi
+    cat >out/python/src/greeter/__init__.py <<'PY'
 import os
 from types import SimpleNamespace
 
 def create_greeter(host):
     def main():
         host.greeter.print(os.environ.get("KIO_TEST_GREETING", "hello from kio\n"))
-    return SimpleNamespace(greeter=SimpleNamespace(KioModule_main=SimpleNamespace(main=main)))
+    return SimpleNamespace(greeter=SimpleNamespace(main=SimpleNamespace(main=main)))
 PY
     ;;
 esac
@@ -134,6 +152,15 @@ esac
 : >"$KIO_TEST_ADMITTED"
 EOF
 chmod +x "$scratch/bin/javac"
+# javac above records admission instead of producing a class file.
+cat >"$scratch/bin/java" <<'EOF'
+#!/bin/sh
+[ "$1" = -cp ] && [ "$3" = Host ] || exit 1
+printf '%s\n' 'Ada <ada@example.test>' 'Contact not found'
+EOF
+chmod +x "$scratch/bin/java"
+append_contacts "$fake_repo/docs/hosts/java.md" java 'public class Host {}'
+
 
 shell=$(command -v sh)
 preflight_bin=$scratch/preflight-bin
@@ -263,7 +290,7 @@ fi
 
 optional_bin=$scratch/optional-bin
 mkdir "$optional_bin"
-for tool in sh dirname cat cp mkdir mktemp rm awk grep sed find sort tr chmod head; do
+for tool in sh dirname cat cp mkdir mktemp rm awk grep sed find sort tr chmod head cmp; do
   ln -s "$(command -v "$tool")" "$optional_bin/$tool"
 done
 PATH="$optional_bin" \
@@ -288,6 +315,7 @@ export interface Greeter { missing: UndefinedType; }
 export function createGreeter(): Greeter;
 ```
 EOF
+append_contacts "$fake_repo/docs/hosts/ts.md" ts "console.log('Ada <ada@example.test>'); console.log('Contact not found');"
 if KIO_CI_SCHEDULE_DIR="$state" \
   RUSTC_WRAPPER='' RUSTC_WORKSPACE_WRAPPER='' \
   CARGO_BUILD_RUSTC_WRAPPER='' CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER='' \
@@ -304,10 +332,16 @@ grep -q "Cannot find name 'UndefinedType'" "$scratch/declaration.log" || {
 }
 [ -e "$scratch/ts-kio-admitted" ]
 
-# An always-green checker deliberately cannot detect the stub-only runtime
-# import: only execution of the selected complete host can reject that defect.
+# A green checker cannot detect the stub-only runtime import: execution of
+# the selected complete host must reject that defect.
 mkdir "$scratch/python-bin"
-printf '#!/bin/sh\nexit 0\n' >"$scratch/python-bin/pyright"
+cat >"$scratch/python-bin/pyright" <<'EOF'
+#!/bin/sh
+if [ "${KIO_TEST_CONTACTS_PYRIGHT_FAIL:-0}" = 1 ] && [ "${1:-}" = host.py ]; then
+  printf 'injected contacts type error\n' >&2
+  exit 1
+fi
+EOF
 printf '#!/bin/sh\nexit 1\n' >"$scratch/python-bin/mise"
 chmod +x "$scratch/python-bin/pyright" "$scratch/python-bin/mise"
 cat >"$scratch/python-good.md" <<'EOF'
@@ -333,10 +367,37 @@ class GreeterCapabilities:
 class Host:
     greeter = GreeterCapabilities()
 def run(host: GreeterHost[str]) -> None:
-    create_greeter(host).greeter.KioModule_main.main()
+    create_greeter(host).greeter.main.main()
 run(Host())
 ```
+
+```python
+import greeter as mod
+import sys
+import types
+host = types.SimpleNamespace(
+    greeter=types.SimpleNamespace(print=sys.stdout.write),
+)
+pkg = mod.create_greeter(host)
+pkg.greeter.main.main()
+```
+
+<!-- callback-source -->
+```kio {variant=module}
+mod api;
+pub type Identity = [T] T -> T;
+```
+
+```python
+from callback_probe import kio_lift_stage
+class Identity:
+    def advance(self):
+        return lambda value: value
+assert kio_lift_stage(Identity()).advance()(42) == 42
+```
 EOF
+cp "$scratch/python-good.md" "$scratch/python-missing-contacts.md"
+append_contacts "$scratch/python-good.md" python 'print("Ada <ada@example.test>"); print("Contact not found")'
 run_python_fixture() {
   PATH="$scratch/python-bin:$PATH" \
     KIO_CI_SCHEDULE_DIR="$state" \
@@ -347,12 +408,23 @@ run_python_fixture() {
     KIO_TEST_KIO_ADMITTED="$scratch/python-kio-admitted" \
     "$shell" "$fake_repo/ci/checks/orchestrators/host-docs-snippets.sh" python
 }
+cp "$scratch/python-missing-contacts.md" "$fake_repo/docs/hosts/python.md"
+if run_python_fixture >"$scratch/python-missing-contacts.log" 2>&1; then
+  printf 'host-docs-compiler-admission-selftest: missing row example passed\n' >&2
+  exit 1
+fi
+grep -q 'contacts example requires one host fence' "$scratch/python-missing-contacts.log"
 cp "$scratch/python-good.md" "$fake_repo/docs/hosts/python.md"
 run_python_fixture >"$scratch/python-good.log" 2>&1 || {
   cat "$scratch/python-good.log" >&2; exit 1;
 }
 grep -q 'typed host executed with output assertion' "$scratch/python-good.log"
 [ -e "$scratch/python-kio-admitted" ]
+if KIO_TEST_CONTACTS_PYRIGHT_FAIL=1 run_python_fixture >"$scratch/python-contacts-type.log" 2>&1; then
+  printf 'host-docs-compiler-admission-selftest: contacts checker failure passed\n' >&2
+  exit 1
+fi
+grep -q 'injected contacts type error' "$scratch/python-contacts-type.log"
 
 sed 's/from greeter import create_greeter/from greeter import GreeterHost, create_greeter/' \
   "$scratch/python-good.md" >"$fake_repo/docs/hosts/python.md"
@@ -377,5 +449,20 @@ if run_python_fixture >"$scratch/python-selection.log" 2>&1; then
   exit 1
 fi
 grep -q 'expected one executable typed host, found 0' "$scratch/python-selection.log"
+
+sed '/^pkg = mod.create_greeter(host)$/d' "$scratch/python-good.md" >"$fake_repo/docs/hosts/python.md"
+if run_python_fixture >"$scratch/python-dynamic-selection.log" 2>&1; then
+  printf 'host-docs-compiler-admission-selftest: unselected dynamic host passed\n' >&2
+  exit 1
+fi
+grep -q 'expected one executable dynamic host, found 0' "$scratch/python-dynamic-selection.log"
+
+sed 's/advance()(42) == 42/advance()(42) == 0/' \
+  "$scratch/python-good.md" >"$fake_repo/docs/hosts/python.md"
+if run_python_fixture >"$scratch/python-callback.log" 2>&1; then
+  printf 'host-docs-compiler-admission-selftest: incorrect callback result passed\n' >&2
+  exit 1
+fi
+grep -q 'AssertionError' "$scratch/python-callback.log"
 
 printf 'host-docs-compiler-admission-selftest: ok\n'

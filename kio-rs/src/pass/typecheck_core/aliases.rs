@@ -4707,6 +4707,109 @@ mod tests {
     use crate::ast::{Item, Lowered, Meta, Type, TypeParam};
     use std::path::PathBuf;
 
+    // A test-only upper-bound probe for display events. Production keeps the
+    // ordinary zero-storage sink; this deliberately records every output node
+    // so the binary ValuePlan join can be checked without guessing ranges.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum ProbeKind {
+        Unit,
+        Product,
+        Function,
+        Forall,
+        Other,
+    }
+
+    #[derive(Default)]
+    struct DisplayProbe {
+        recording: bool,
+        alias_transporting: bool,
+        nodes: Vec<(ProbeKind, Vec<(AliasTransportEdge, usize)>)>,
+        aliases: Vec<(String, usize, usize)>,
+        grafts: Vec<(String, usize)>,
+    }
+
+    impl AliasTransportSink<Lowered> for DisplayProbe {
+        type Node = Option<usize>;
+        type Children = Vec<(AliasTransportEdge, usize)>;
+        const RECORDS_TRANSPORT: bool = true;
+
+        fn replace_recording(&mut self, enabled: bool) -> bool {
+            std::mem::replace(&mut self.recording, enabled)
+        }
+        fn replace_alias_transporting(&mut self, enabled: bool) -> bool {
+            std::mem::replace(&mut self.alias_transporting, enabled)
+        }
+        fn push_child(
+            &mut self,
+            children: &mut Self::Children,
+            edge: AliasTransportEdge,
+            child: Self::Node,
+        ) {
+            if self.recording
+                && let Some(child) = child
+            {
+                children.push((edge, child));
+            }
+        }
+        fn append_children(&mut self, target: &mut Self::Children, source: Self::Children) {
+            if self.recording {
+                target.extend(source);
+            }
+        }
+        fn finish_node(
+            &mut self,
+            ty: &Type<Lowered>,
+            _scope: AliasNominalScope<'_, Lowered>,
+            _kind: AliasTransportNodeKind<'_>,
+            children: Self::Children,
+        ) -> Self::Node {
+            if !self.recording {
+                return None;
+            }
+            let id = self.nodes.len();
+            let kind = match ty {
+                Type::Unit { .. } => ProbeKind::Unit,
+                Type::Product { .. } => ProbeKind::Product,
+                Type::Function { .. } => ProbeKind::Function,
+                Type::Forall { .. } => ProbeKind::Forall,
+                _ => ProbeKind::Other,
+            };
+            self.nodes.push((kind, children));
+            Some(id)
+        }
+        fn graft(
+            &mut self,
+            _formal_ty: &Type<Lowered>,
+            formal: &str,
+            _scope: AliasNominalScope<'_, Lowered>,
+            selected: Self::Node,
+        ) -> Self::Node {
+            if self.recording
+                && let Some(selected) = selected
+            {
+                self.grafts.push((formal.to_owned(), selected));
+            }
+            selected
+        }
+        fn alias_root(
+            &mut self,
+            application: &Type<Lowered>,
+            _owner: AliasNominalScope<'_, Lowered>,
+            body_root: Self::Node,
+        ) -> Self::Node {
+            if self.recording
+                && let (Type::Path { segments, .. }, Some(root)) = (application, body_root)
+            {
+                self.aliases.push((
+                    segments.last().unwrap().name.clone(),
+                    application as *const _ as usize,
+                    root,
+                ));
+            }
+            body_root
+        }
+    }
+
     fn parse_module(src: &str) -> crate::ast::Module<Lowered> {
         let surface = crate::pass::parser::parse(src).expect("parse");
         let desugared = crate::pass::desugar::desugar_module(surface).expect("desugar");
@@ -4827,6 +4930,107 @@ mod tests {
             },
             false,
         )
+    }
+
+    fn display_probe<'a>(
+        source: &'a Type<Lowered>,
+        aliases: &'a HashMap<&'a str, AliasDef<'a, Lowered>>,
+    ) -> (Type<Lowered>, DisplayProbe, usize) {
+        let cross_module = HashMap::new();
+        let ctx = AliasCtx {
+            local: aliases,
+            cross_module: &cross_module,
+            type_interner: None,
+            source_module: None,
+            package: None,
+            binder_locals: None,
+        };
+        let provider = NominalProvider::new(None, None);
+        let sink = DisplayProbe {
+            recording: true,
+            ..Default::default()
+        };
+        let (mut materializer, root) = AliasMaterializer::for_caller_with_transport(
+            source,
+            ctx,
+            provider.root(),
+            &provider,
+            AliasAmbientProtected::None,
+            false,
+            sink,
+        );
+        let output = materializer.materialize(root);
+        (
+            output.ty,
+            materializer.transport,
+            output.transport.expect("probe records root"),
+        )
+    }
+
+    fn no_transport_materialization<'a>(
+        source: &'a Type<Lowered>,
+        aliases: &'a HashMap<&'a str, AliasDef<'a, Lowered>>,
+    ) -> Type<Lowered> {
+        let cross_module = HashMap::new();
+        let ctx = AliasCtx {
+            local: aliases,
+            cross_module: &cross_module,
+            type_interner: None,
+            source_module: None,
+            package: None,
+            binder_locals: None,
+        };
+        let provider = NominalProvider::new(None, None);
+        let (mut materializer, root) = AliasMaterializer::for_caller(
+            source,
+            ctx,
+            provider.root(),
+            &provider,
+            AliasAmbientProtected::None,
+            false,
+        );
+        materializer.materialize(root).ty
+    }
+
+    fn assert_display_probe_value_join(
+        materialized: &Type<Lowered>,
+        probe: &DisplayProbe,
+        root: usize,
+    ) {
+        use crate::backends::boundary_facade::{BoundaryFacadePlan, PreparedBoundaryScheme};
+        use crate::backends::value_plan::{ValuePlan, ValueUse};
+        let routed = crate::ast::convert_type::<Lowered, crate::ast::Routed>(materialized);
+        let nominals = std::collections::BTreeSet::new();
+        let facade = BoundaryFacadePlan::from_prepared_scheme(
+            PreparedBoundaryScheme::try_new(&routed, &nominals).unwrap(),
+        );
+        let values = ValuePlan::from_facade(&facade);
+        let mut pending = vec![(root, values.root())];
+        let mut joined = 0;
+        while let Some((probe_id, value_id)) = pending.pop() {
+            let (kind, children) = &probe.nodes[probe_id];
+            let find = |edge| {
+                children
+                    .iter()
+                    .find(|(candidate, _)| *candidate == edge)
+                    .unwrap()
+                    .1
+            };
+            match (kind, values.use_at(value_id)) {
+                (ProbeKind::Product, ValueUse::Product { left, right }) => {
+                    pending.push((find(AliasTransportEdge::ProductLeft), *left));
+                    pending.push((find(AliasTransportEdge::ProductRight), *right));
+                }
+                (ProbeKind::Function, ValueUse::Function { domain, result, .. }) => {
+                    pending.push((find(AliasTransportEdge::FunctionParam), *domain));
+                    pending.push((find(AliasTransportEdge::FunctionReturn), *result));
+                }
+                (ProbeKind::Unit, ValueUse::Unit) => assert!(children.is_empty()),
+                _ => panic!("materialized occurrence and semantic value shape differ"),
+            }
+            joined += 1;
+        }
+        assert_eq!(joined, probe.nodes.len());
     }
 
     fn classify_alias<'a>(
@@ -5248,6 +5452,220 @@ mod tests {
                 } if *parent == provider_output && *child == duplicated_outputs[1]
             )
         }));
+    }
+
+    #[test]
+    fn display_probe_joins_duplicated_equal_aliases_to_binary_value_plan() {
+        let t = TypeParam {
+            presentation: Default::default(),
+            name: "T".into(),
+            span: span(),
+            kind: None,
+        };
+        let pair_body = product(path("T"), path("T"));
+        let unit = Type::Unit {
+            meta: Meta::new(span()),
+        };
+        let a_body = product(unit.clone(), unit.clone());
+        let b_body = product(unit.clone(), unit.clone());
+        let params = vec![t];
+        let aliases = HashMap::from([
+            (
+                "Pair",
+                AliasDef {
+                    type_params: params.as_slice(),
+                    body: &pair_body,
+                    owner_module: None,
+                },
+            ),
+            (
+                "A",
+                AliasDef {
+                    type_params: &[],
+                    body: &a_body,
+                    owner_module: None,
+                },
+            ),
+            (
+                "B",
+                AliasDef {
+                    type_params: &[],
+                    body: &b_body,
+                    owner_module: None,
+                },
+            ),
+        ]);
+        let source = product(
+            path_args("Pair", vec![path("A")]),
+            path_args("Pair", vec![path("B")]),
+        );
+        let (materialized, probe, root) = display_probe(&source, &aliases);
+        assert_eq!(
+            materialized,
+            no_transport_materialization(&source, &aliases)
+        );
+        let pairs = probe
+            .aliases
+            .iter()
+            .filter(|(name, _, _)| name == "Pair")
+            .collect::<Vec<_>>();
+        let as_ = probe
+            .aliases
+            .iter()
+            .filter(|(name, _, _)| name == "A")
+            .collect::<Vec<_>>();
+        let bs = probe
+            .aliases
+            .iter()
+            .filter(|(name, _, _)| name == "B")
+            .collect::<Vec<_>>();
+        assert_eq!((pairs.len(), as_.len(), bs.len()), (2, 2, 2));
+        assert_eq!(
+            as_[0].1, as_[1].1,
+            "duplicated A retains one source occurrence"
+        );
+        assert_eq!(
+            bs[0].1, bs[1].1,
+            "duplicated B retains one source occurrence"
+        );
+        assert_ne!(
+            as_[0].1, bs[0].1,
+            "equal aliases retain distinct source occurrences"
+        );
+        assert_eq!(
+            probe.grafts.iter().filter(|(name, _)| name == "T").count(),
+            4
+        );
+
+        assert_display_probe_value_join(&materialized, &probe, root);
+
+        let grouped = func(
+            product(
+                path_args("Pair", vec![path("A")]),
+                path_args("Pair", vec![path("B")]),
+            ),
+            unit,
+        );
+        let (materialized, probe, root) = display_probe(&grouped, &aliases);
+        assert_eq!(
+            materialized,
+            no_transport_materialization(&grouped, &aliases)
+        );
+        assert_display_probe_value_join(&materialized, &probe, root);
+    }
+
+    #[test]
+    fn display_probe_drops_unused_arguments_and_honors_nested_shadowing() {
+        let parameter = |name: &str| TypeParam {
+            presentation: Default::default(),
+            name: name.into(),
+            span: span(),
+            kind: None,
+        };
+        let params = vec![parameter("T"), parameter("U")];
+        let keep_body = path("T");
+        let shadow_body = forall("T", path("T"));
+        let unit = Type::Unit {
+            meta: Meta::new(span()),
+        };
+        let aliases = HashMap::from([
+            (
+                "Keep",
+                AliasDef {
+                    type_params: params.as_slice(),
+                    body: &keep_body,
+                    owner_module: None,
+                },
+            ),
+            (
+                "Shadow",
+                AliasDef {
+                    type_params: &params[..1],
+                    body: &shadow_body,
+                    owner_module: None,
+                },
+            ),
+            (
+                "A",
+                AliasDef {
+                    type_params: &[],
+                    body: &unit,
+                    owner_module: None,
+                },
+            ),
+            (
+                "B",
+                AliasDef {
+                    type_params: &[],
+                    body: &unit,
+                    owner_module: None,
+                },
+            ),
+        ]);
+        let kept = path_args("Keep", vec![path("A"), path("B")]);
+        let (output, trace, _) = display_probe(&kept, &aliases);
+        assert!(matches!(output, Type::Unit { .. }));
+        assert!(trace.aliases.iter().any(|(name, _, _)| name == "A"));
+        assert!(!trace.aliases.iter().any(|(name, _, _)| name == "B"));
+        let shadowed = path_args("Shadow", vec![path("A")]);
+        let (output, trace, _) = display_probe(&shadowed, &aliases);
+        assert!(matches!(output, Type::Forall { .. }));
+        assert!(!trace.aliases.iter().any(|(name, _, _)| name == "A"));
+        assert!(
+            trace.grafts.is_empty(),
+            "a nested binder shadows the alias formal"
+        );
+    }
+
+    #[test]
+    fn display_probe_tracks_higher_kinded_alias_grafts_without_changing_output() {
+        let param = |name: &str, kind| TypeParam {
+            presentation: Default::default(),
+            name: name.into(),
+            span: span(),
+            kind,
+        };
+        let unary_params = [param("T", None)];
+        let unary_body = product(path("T"), path("T"));
+        let twice_params = [
+            param("F", Some(Box::new(crate::ast::Kind::arrow_chain(1)))),
+            param("A", None),
+        ];
+        let twice_body = path_args("F", vec![path_args("F", vec![path("A")])]);
+        let aliases = HashMap::from([
+            (
+                "Unary",
+                AliasDef {
+                    type_params: &unary_params,
+                    body: &unary_body,
+                    owner_module: None,
+                },
+            ),
+            (
+                "Twice",
+                AliasDef {
+                    type_params: &twice_params,
+                    body: &twice_body,
+                    owner_module: None,
+                },
+            ),
+        ]);
+        let source = path_args(
+            "Twice",
+            vec![
+                path("Unary"),
+                Type::Unit {
+                    meta: Meta::new(span()),
+                },
+            ],
+        );
+        let (output, trace, root) = display_probe(&source, &aliases);
+        assert_eq!(output, no_transport_materialization(&source, &aliases));
+        assert!(trace.aliases.iter().any(|(name, _, _)| name == "Twice"));
+        assert!(trace.grafts.iter().any(|(name, _)| name == "F"));
+        assert!(trace.grafts.iter().any(|(name, _)| name == "A"));
+        assert!(!trace.nodes.is_empty());
+        assert_display_probe_value_join(&output, &trace, root);
     }
 
     #[test]

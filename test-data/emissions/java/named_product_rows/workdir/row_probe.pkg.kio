@@ -1,0 +1,14 @@
+pkg row_probe;
+
+build {
+  target java {
+    out "out/java/";
+    baseline v21
+  }
+}
+
+bridge {
+  api;
+  api/compact_row;
+  api/fresh_row
+}

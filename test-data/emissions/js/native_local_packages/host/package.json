@@ -1,0 +1,1 @@
+{"private":true,"type":"module","dependencies":{"kio-fs":"file:../workdir/out/js","kio-beta":"file:./beta/out/js"}}

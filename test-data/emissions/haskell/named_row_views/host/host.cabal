@@ -1,0 +1,30 @@
+cabal-version: 2.4
+name: row-client
+version: 0.0.0
+build-type: Simple
+
+common client
+  other-modules: Context
+  build-depends: base, kio-row-views
+  default-language: Haskell2010
+  ghc-options: -Werror=incomplete-patterns
+
+executable row-client
+  import: client
+  main-is: Host.hs
+
+executable forge
+  import: client
+  main-is: Forge.hs
+
+executable reveal
+  import: client
+  main-is: Reveal.hs
+
+executable forge-secret
+  import: client
+  main-is: ForgeSecret.hs
+
+executable duplicate-view
+  import: client
+  main-is: Duplicate.hs

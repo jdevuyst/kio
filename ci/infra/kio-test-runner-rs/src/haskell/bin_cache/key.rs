@@ -1,19 +1,5 @@
-//! Haskell-specific inputs for the one-level binary cache, and their
-//! mapping to the shared cache's key-input field list + `meta.json`
-//! body.
-//!
-//! The generic keying — BLAKE3 over a framed [`InputField`] list — is
-//! [`crate::build_cache::key`]. This module supplies the Haskell
-//! *policy*: which fields the binary's key folds in ([`bin_fields`]),
-//! the toolchain subroot path ([`subroot_rel`]), and the readable
-//! sidecar body ([`bin_meta_json`]).
-//!
-//! Like the Go adapter (and unlike the two-level Rust rlib→bin split),
-//! the Haskell runner compiles the whole build tree — the emitted package
-//! facade `<Ns>.hs` plus the synthesized `Main.hs` driver — in one `ghc
-//! --make`. So the cache is **one-level**: a single
-//! binary keyed by `{ghc identity, build flags, all `.hs` source
-//! files}`. There is no chained sub-key and no second namespace.
+//! Haskell-specific cache inputs: compiler and Cabal identity, profile,
+//! and the complete offline project source and manifests.
 
 use crate::build_cache::{InputField, id_segment};
 use std::path::PathBuf;
@@ -23,10 +9,7 @@ use std::path::PathBuf;
 /// shared [`crate::build_cache::key::SCHEMA_TAG`]).
 #[derive(Debug, Clone)]
 pub struct BinInput {
-    /// The GHC toolchain identity — `ghc --numeric-version` plus the
-    /// `Target platform` field of `ghc --info` (e.g.
-    /// `9.10.3\nx86_64-unknown-linux`). Probed once per process by
-    /// [`super::ghc_identity`]. A toolchain bump rekeys every entry.
+    /// GHC version and target platform, plus cabal-install version.
     pub ghc_identity: String,
     /// Sorted, KV-rendered build flags that affect the emitted binary
     /// (the `--profile`-selected `-O<level>` optimization level).
@@ -34,13 +17,7 @@ pub struct BinInput {
     /// are never folded — they're derived per compile and have no
     /// bearing on the output bytes.
     pub build_flags: Vec<(String, String)>,
-    /// The path-sorted `(relative path, file bytes)` list for every `.hs` file
-    /// in the assembled build tree that `ghc --make` reads. An ordinary run
-    /// contains one emitted package facade plus synthesized `Main.hs`;
-    /// coexistence contains both facades and its synthesized host modules too.
-    /// The runner assembles this list before opening the cache. It is the
-    /// content hash that invalidates the cached binary when any compiled source
-    /// changes.
+    /// Sorted source and manifest bytes for the isolated Cabal project.
     pub build_files: Vec<(PathBuf, Vec<u8>)>,
 }
 

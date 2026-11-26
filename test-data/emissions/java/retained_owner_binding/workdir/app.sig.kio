@@ -1,0 +1,28 @@
+sig app v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod current {
+        host fn ping();
+        pub fn run()
+      };
+      mod retired {
+        host type Gone;
+        host type H[A];
+        host type Plain;
+        host fn gone(value: H[.], other: Gone)
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    remove {
+      retired.Gone;
+      retired.H;
+      retired.gone
+    }
+  }
+}

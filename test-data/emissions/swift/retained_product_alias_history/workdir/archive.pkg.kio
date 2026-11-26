@@ -1,0 +1,15 @@
+pkg archive;
+
+build {
+  target swift {
+    out "out/swift/";
+    baseline v6_3
+  }
+}
+
+bridge {
+  api;
+  atoms;
+  records;
+  records/**
+}

@@ -1,4 +1,4 @@
-const assert = require('node:assert/strict');
+const assert = require('assert').strict;
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -9,7 +9,7 @@ if (['--strip-source', '--edit-source'].includes(process.argv[2])) {
       if (entry.isDirectory() && entry.name !== 'out') strip(file);
       else if (entry.isFile() && entry.name.endsWith('.kio')) {
         const text = fs.readFileSync(file, 'utf8');
-        fs.writeFileSync(file, process.argv[2] === '--edit-source' ? text.replaceAll('EXPORT-DOC', 'EXPORT-EDIT-DOC') : text.split('\n').filter(line => !line.trimStart().startsWith('///')).join('\n'));
+        fs.writeFileSync(file, process.argv[2] === '--edit-source' ? text.replace(/EXPORT-DOC/g, 'EXPORT-EDIT-DOC') : text.split('\n').filter(line => !line.trimStart().startsWith('///')).join('\n'));
       }
     }
   }
@@ -55,7 +55,7 @@ function walk(node) {
     const type = checker.getTypeAtLocation(node), api = type.getProperty('testapi');
     if (api) {
       const nested = checker.getTypeOfSymbolAtLocation(api, api.valueDeclaration || api.declarations[0]);
-      if (nested.getProperty('KioModule_main') && nested.getProperty('KioModule_other')) candidates.push(type);
+      if (nested.getProperty('main') && nested.getProperty('other')) candidates.push(type);
     }
   }
   ts.forEachChild(node, walk);
@@ -68,18 +68,18 @@ function member(names) {
   return symbol;
 }
 for (const [names, yes, no] of [
-  [['testapi', 'KioModule_main', 'same'], 'FIRST-SAME-DOC', 'SECOND-SAME-DOC'],
-  [['testapi', 'KioModule_other', 'same'], 'SECOND-SAME-DOC', 'FIRST-SAME-DOC'],
-  [['testapi', 'KioModule_main', 'main'], exportMarker, 'PRIVATE-DOC'],
+  [['testapi', 'main', 'same'], 'FIRST-SAME-DOC', 'SECOND-SAME-DOC'],
+  [['testapi', 'other', 'same'], 'SECOND-SAME-DOC', 'FIRST-SAME-DOC'],
+  [['testapi', 'main', 'main'], exportMarker, 'PRIVATE-DOC'],
 ]) {
   const symbol = member(names);
   assert(has(docs(symbol), yes), names.join('.') + ': missing ' + yes);
   assert(!has(docs(symbol), no), names.join('.') + ': wrong identity ' + no);
   assert.deepEqual(symbol.getJsDocTags(checker), [], 'authored prose became native metadata');
 }
-const mainDoc = docs(member(['testapi', 'KioModule_main', 'main']));
+const mainDoc = docs(member(['testapi', 'main', 'main']));
 for (const [name, marker] of [['Token', 'NEWTYPE-DOC'], ['Opaque', 'OPAQUE-DOC'], ['Wrapper', 'GENERIC-DOC'], ['Packed', 'EXISTENTIAL-DOC']]) {
-  const symbol = member(['testapi', 'KioType_' + name]);
+  const symbol = member(['testapi', name]);
   assert(has(docs(symbol), marker), name + ': documentation attached to wrong nominal namespace');
   assert.deepEqual(symbol.getJsDocTags(checker), []);
 }
@@ -90,9 +90,11 @@ assert(mainDoc.includes('[' + tick + 'literal_code' + tick + ']') && mainDoc.inc
 for (const marker of markers) assert(has(source, marker), 'missing ' + marker);
 for (const marker of ['PRIVATE-DOC', 'MODULE-DOC', 'UNBRIDGED-DOC']) assert(!has(source, marker), 'leaked ' + marker);
 if (file.endsWith('.js')) {
-  const factory = root.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'createNativeDocs');
-  assert(factory);
-  const symbol = checker.getSymbolAtLocation(factory.name);
-  assert(has(docs(symbol), 'HOST-FN-DOC') && docs(symbol).includes('host.testapi_io.print'));
-  assert.deepEqual(symbol.getJsDocTags(checker), []);
+  const module = checker.getSymbolAtLocation(root);
+  assert(module);
+  const factory = checker.getExportsOfModule(module).find(symbol => symbol.name === 'createNativeDocs');
+  assert(factory, 'missing public factory');
+  const factoryDoc = docs(factory);
+  assert(has(factoryDoc, 'HOST-FN-DOC') && factoryDoc.includes(tick + 'host.testapi.io.print' + tick));
+  assert.deepEqual(factory.getJsDocTags(checker), []);
 }

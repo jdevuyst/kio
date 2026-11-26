@@ -1,0 +1,29 @@
+mod contacts;
+
+host type Text role(str);
+
+host type Box[X];
+
+host type Cell[X];
+
+pub type { Name: Text }
+
+pub type Both[*F] = Name & Box[F[.]];
+
+pub type Named = Name & Box[Cell[.]];
+
+pub fn pass[*F](row: Both[F]) -> Both[F] { row }
+
+pub fn named(row: Named) -> Both[Cell] { pass[Cell](row) }
+
+pub fn touch[*F](value: F[.]) -> F[.] { value }
+
+pub type { Higher[*F]: . }
+
+pub type Cell_constructor = Name & Box[Cell[.]];
+
+pub type Token_constructor = Name & Box[Cell[.]];
+
+pub fn colliding(value: Cell_constructor) -> Cell_constructor { value }
+
+pub fn keep(value: Token_constructor) -> Token_constructor { value }

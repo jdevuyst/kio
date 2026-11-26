@@ -66,6 +66,7 @@ setup; use `--portability-set` for the supported native target-tool subset alone
 Exact tool requests/download identities live in native mise config/lock files;
 delegated manager/child pins live under `tools/toolchains/`. Project language
 tools and manager stores use `.toolchains/`; helpers use ordinary mise storage.
+The Java selection includes both the JDK and Maven.
 For Swift's native archive/signature route and Linux GnuPG prerequisite, follow
 [INSTALL.md's ownership exception](../../../INSTALL.md#tool-ownership-and-storage).
 Use an explicitly selected absolute `KIO_TOOLCHAINS_ROOT` consistently when

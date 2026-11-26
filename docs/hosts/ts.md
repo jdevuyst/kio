@@ -49,11 +49,11 @@ bridge {
 ```text
 out/ts/greeter.js     # the runtime ES module — byte-identical to target=js
 out/ts/greeter.d.ts   # the typed FFI skin
+out/ts/package.json   # local npm package and type entry
 ```
 
 The `greeter.js` is the JavaScript backend's output verbatim — the body is
-shared with `target=js` and is drift-proof. The `greeter.d.ts` is the only
-artifact `ts` adds over `js`: it exports `GreeterHostTypes`,
+shared with `target=js` and is drift-proof. The `greeter.d.ts` provides the typed boundary: it exports `GreeterHostTypes`,
 `GreeterHost<B>`, `Greeter<B>`, `GreeterTypes<B>`, the structural
 `GreeterTypeLambda` / `GreeterApply` / `GreeterBind` protocol, and the
 `createGreeter` factory. Those names are branded from the package namespace
@@ -69,6 +69,57 @@ members, and named boundary types. Your editor can display them with the
 corresponding declaration. References remain written Kio names; at-signs and
 comment terminators are visibly escaped rather than interpreted as annotations.
 See [boundary documentation](../../specs/backends/ts.md#boundary-documentation).
+
+## Looking up a contact
+
+The package asks the host to look up a contact ID. A successful lookup returns a
+row-typed record with a name and email address. The other result is `Not_found`.
+
+<!-- contacts-source -->
+```kio {variant=module}
+mod contacts;
+
+host type Text role(str);
+
+pub type { Contact_id: Text; Name: Text; Email: Text; Not_found: . }
+
+pub type Contact = Name & Email;
+
+host fn lookup(id: Contact_id) -> Contact | Not_found;
+
+pub fn find_contact(id: Contact_id) -> Contact | Not_found { lookup(id) }
+```
+
+The generated package exports `Contact` for type-only imports. This row's
+fields have fixed TypeScript types, so `Contact` takes no host binding argument.
+`Contact.fromFields` checks the names and types used to construct a contact,
+and `Contact.fields` gives the caller typed access to its name and email.
+The `ContactsHost` interface checks both lookup results.
+
+<!-- contacts-host -->
+```ts
+import { createContacts, type Contact, type ContactsHost } from './out/ts/contacts.js';
+
+const host: ContactsHost = {
+  contacts: {
+    lookup: id => id.ContactId === '1'
+      ? { _0: api.Contact.fromFields({ name: 'Ada', email: 'ada@example.test' }) }
+      : { _1: api.NotFound.mk() }
+  }
+};
+const api = createContacts(host).contacts;
+
+for (const key of ['1', '0']) {
+  const result = api.findContact(api.ContactId.mk(key));
+  if ('_0' in result) {
+    const contact: Contact = result._0;
+    const { name, email } = api.Contact.fields(contact);
+    console.log(`${name} <${email}>`);
+  } else {
+    console.log('Contact not found');
+  }
+}
+```
 
 ## Loading the package
 
@@ -91,13 +142,11 @@ The artifact stem retains the effective namespace: `my_pkg.js` exports
 
 ### 2. Build the host record
 
-The host record is typed by `GreeterHost<B>`: one member per `host fn` the
-bridged modules declare, **nested by module**. A path without source `_` is
-formed with `/` replaced by `_`, keeping lowercase components; a path containing
-`_` uses `KioModule_...` after word casing and escaping remaining `_` as `_u`
-and `/` as `_s`. Thus `foo/bar` and `foo_bar` use distinct `foo_bar` and
-`KioModule_fooBar` properties. Callable leaves also use word casing
-(`do_work` → `doWork`). A
+The host record is typed by `GreeterHost<B>`: one callable per `host fn`
+under its source module's nested owner path. `foo/bar` uses `host.foo.bar`,
+while `foo_bar` uses `host.fooBar`. Each owner allocates child modules and
+functions together using sealed signature history. Callable leaves use word
+casing (`do_work` → `doWork`). A
 `host fn print` in module `greeter` is supplied as the readonly callable
 property `greeter.print`:
 
@@ -126,6 +175,9 @@ types carrying these roles with the primitives listed below (here `String` →
 `string`).
 Function-valued properties preserve strict parameter variance under
 `--strictFunctionTypes`.
+
+A class instance can supply a module's host methods. The package calls the
+methods with that instance as `this`, so methods can use instance fields.
 
 ### Selecting native host types
 
@@ -187,7 +239,13 @@ Compatibility declarations add no factory requirement, package entry,
 JavaScript validation, or dispatch path; the generated `.js` remains the
 current JavaScript backend output byte for byte.
 
-Two incompatible frozen declarations cannot share one exact generated type
+If the frozen host signature names a public alias, the type catalogue can
+retain it as a deprecated entry. Annotations can still use that entry when
+its name is available. If the same entry has an incompatible live or frozen
+alias, spell the old type in full. The optional method still has its exact
+frozen type.
+
+Two incompatible frozen nominal declarations cannot share one exact generated type
 path. In that case the declaration file omits every affected retained method
 and type rather than widening either signature or requiring a current host to
 select history. An old host deletes or rewrites those optional properties and
@@ -198,18 +256,17 @@ the caveat banner above.
 
 ```ts
 const pkg = createGreeter(host);
-pkg.greeter.KioModule_main.main();
+pkg.greeter.main.main();
 ```
 
 `createGreeter(host)` returns a value typed by `Greeter<B>`; `B` is inferred
 from an annotated host when the package has roleless types. Its runtime
-behavior is the JavaScript backend's. A root module uses word casing;
-nested modules use `KioModule_<exact-component>`, and public
-newtype handles use `KioType_<exact-component>`. Exact components word-case
-first, then escape remaining underscores as `_u`; outer underscore runs survive
-word casing. An export `main` from module
+behavior is the JavaScript backend's. Module segments, functions and public
+newtype handles use word casing and share their containing object's
+[allocation scope](../../specs/backends/README.md#public-name-allocation).
+An export `main` from module
 `greeter/main` is therefore reached as
-`pkg.greeter.KioModule_main.main`.
+`pkg.greeter.main.main`.
 
 A public nominal type adds a typed namespace containing only its public
 constructor and projector. A nonexistential newtype with both operations
@@ -245,7 +302,7 @@ shapes the `.js` produces while preserving Kio's type relations.
 
 - **Atomic role types** map to TypeScript primitives: `str` → `string`, `bool` → `boolean`, the `i8`…`i32` / `u8`…`u32` / float roles → `number`, and the wide-integer roles `i64` / `i128` / `u64` / `u128` → `bigint` (the `.js` carries those as `BigInt`).
 - **Products** `(A & B)` are binary objects `{ _0: shape(A); _1: shape(B) }`. Each child keeps its complete shape, including nested products and newtype wrappers.
-- **Sums** `(A | B)` are discriminated unions `{ _0: shape(A) } | { _1: shape(B) }`, exactly one property set — TypeScript narrows each branch by which property is present.
+- **Sums** `(A | B)` are discriminated unions `{ _0: shape(A) } | { _1: shape(B) }`. Set exactly one property when constructing a value. TypeScript narrows the branch with `"_0" in value`, but even a strict checker can accept an object with both properties.
 - **Newtypes** follow the visible/nominal rule above. Generic parameters remain
   visible in either representation. Existentials and uncut payload-visible
   recursive cycles stay nominal; recursion through an atomic hidden carrier
@@ -254,27 +311,31 @@ shapes the `.js` produces while preserving Kio's type relations.
   `GreeterCallable<A, R>`: one complete `A` argument, including `null` for
   Unit. Supply an ordinary function with that signature.
 - **Ordinary Kio type variables** are TypeScript generics. A public
-  `pub fn id[T](x: T) -> T` is `<T>(p0: T) => T`, and callbacks, returns, and
+  `pub fn id[T](x: T) -> T` is `<T>(x: T) => T`, and callbacks, returns, and
   nested polymorphic values instead use `GreeterPoly` with one generic
   `.advance<T>()` per type parameter. For example, an identity value is
   invoked as `identity.advance<string>()("hello")`. Supply an object with a
   generic `advance<T>()` method returning the next callable or polymorphic
   layer at each step.
 - **Roleless host types** use the selected `B["<module>"]["<name>"]` entry.
-  Applications of positive-arity host types and higher-kinded binders use
-  `GreeterApply`; non-saturating prefixes use `GreeterBind`.
+  Use `GreeterApply` to apply a constructor to all its arguments in host code.
+  Use `GreeterBind` to supply a prefix and keep the remaining arguments open.
+  A generated alias can also carry a partial constructor.
 
 `GreeterTypeLambda`, `GreeterApply`, and recursive `GreeterBind` are structural
 and have no arity cap. Independently authored witnesses and partial
-applications work across generated packages. The protocol diagnoses a bare
-base witness, wrong arity, and `any` / `unknown` / `never` results instead of
-leaking a universal type. Runtime type arguments remain erased: these exact
-relations add no JavaScript type arguments. The callable helpers preserve
+applications work across generated packages. `GreeterApply` diagnoses a bare
+base witness, wrong arity, and `any` or `unknown` results. An explicitly
+declared result of `never` remains `never` after application. Runtime type
+arguments remain erased. The callable helpers preserve
 the same value and type-stage boundaries when values cross the host boundary.
 
 `GreeterTypes<B>` provides a readable declaration-keyed catalogue of selected
-host types, fixed role types, and reachable public Kio newtype constructors for
-generic host-side composition.
+host types, fixed role types, public Kio newtype constructors, and
+public type aliases in bridged modules for generic host-side composition.
+Use a nullary alias directly through its catalogue path, for example
+`GreeterTypes<B>["api"]["Contact"]`. Apply a parameterized alias with
+`GreeterApply`.
 
 Catalog and type-selection paths word-case each module component while
 retaining `/`, and word-case the type leaf. Newtype wrapper keys use the
@@ -387,7 +448,7 @@ export type Greeter<
   B extends GreeterHostTypes = GreeterHostTypes,
 > = {
   greeter: {
-    KioModule_main: {
+    main: {
       main: () => null;
     };
   };
@@ -411,7 +472,7 @@ const host: GreeterHost = {
 };
 
 const pkg = createGreeter(host);
-pkg.greeter.KioModule_main.main();
+pkg.greeter.main.main();
 // → writes "hello from kio\n" to stdout
 ```
 

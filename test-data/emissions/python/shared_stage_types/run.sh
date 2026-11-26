@@ -50,6 +50,6 @@ for package in first second; do
     exit 1
   fi
 done
-PYTHONPATH=../workdir/out/python:../workdir/peer/out/python python3 consumer.py
-PYTHONPATH=../workdir/peer/out/python:../workdir/out/python python3 consumer.py
-PYTHONPATH=../workdir/out/python python3 dynamic.py
+PYTHONPATH=../workdir/out/python/src:../workdir/peer/out/python/src python3 consumer.py
+PYTHONPATH=../workdir/peer/out/python/src:../workdir/out/python/src python3 consumer.py
+PYTHONPATH=../workdir/out/python/src python3 dynamic.py

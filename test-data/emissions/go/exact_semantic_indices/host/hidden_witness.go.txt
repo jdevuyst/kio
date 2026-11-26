@@ -1,5 +1,5 @@
 package main
 
-import p "driver/out/go"
+import p "kio/pkg-realpack"
 
-var hiddenWitness p.Exp_Api__hide_ret[int, int, string, p.AtomIndex[bool]]
+var hiddenWitness p.Hidden[numberIndex, p.AtomIndex[bool]]

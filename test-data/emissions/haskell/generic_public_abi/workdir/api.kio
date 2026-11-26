@@ -44,3 +44,15 @@ pub fn run_pair_endo[*F][A][B](value: F[A & B]) -> F[A & B] {
   let dictionary = Pair_endo.mk[F][A][B](.(item) { item });
   Pair_endo.get[F][A][B](dictionary)(value)
 }
+
+pub type { Write_only: . { pub mk; get } }
+
+pub type { Read_only: . { mk; pub get } }
+
+pub fn make_read_only() -> Read_only { Read_only.mk(()) }
+
+pub fn read_write_only(value: Write_only) { Write_only.get(value) }
+
+pub fn keep_mixed(value: Write_only & Read_only) -> Write_only & Read_only { value }
+
+pub fn keep_choice(value: Write_only | Read_only) -> Write_only | Read_only { value }

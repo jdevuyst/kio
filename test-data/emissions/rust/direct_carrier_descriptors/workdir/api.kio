@@ -1,0 +1,7 @@
+mod api;
+
+host type Box[A];
+
+pub type { Pair[A]: A & A { pub mk; pub get } }
+
+pub fn identity[A](value: A) -> A { value }

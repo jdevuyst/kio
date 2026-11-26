@@ -1,0 +1,5 @@
+mod defs;
+
+host type Text role(str);
+
+pub type { Name: Text; Email: Text }

@@ -1,0 +1,9 @@
+mod api;
+
+host type Box[T];
+
+pub type { Wrap[A]: A { pub mk; pub get } }
+
+pub type { Box_constructor: . { pub mk; pub get }; Wrap_constructor: . { pub mk; pub get } }
+
+pub fn echo[A](value: Wrap[A]) -> Wrap[A] { value }

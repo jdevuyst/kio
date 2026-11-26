@@ -40,33 +40,30 @@ build {
 
 `kio build python` writes under the `out` directory:
 
-- `<ns>.py` — the package's invocable Python module. Always exactly one.
-- `<ns>/__init__.pyi` — the public entry point of a generated typed-stub
-  package declaring `<ns>.py`'s public surface for pyright / mypy hosts
-  (§ Typed stub).
-- `<ns>/_kio_stub_<index>.pyi` — deterministic private declaration shards
-  re-exported by `__init__.pyi`. Hosts import only `<ns>`; the shard modules
-  are supporting artifacts rather than a second public API.
-- `kio_static/*.pyi` — shared callable and application type
-  definitions. Each output contains its complete required definition closure;
-  hosts import these types through `<ns>`, not through this support namespace.
+- `src/<ns>/__init__.py` — the invocable runtime module.
+- `src/<ns>/__init__.pyi` and `src/<ns>/_kio_stub_<index>.pyi` — its public typed entry and private declaration shards.
+- `src/<ns>/py.typed` and `src/kio_static/py.typed` — typing markers.
+- `src/kio_static/*.pyi` — the complete shared static support closure.
+- `pyproject.toml`, `setup.py`, `MANIFEST.in`, and `kio-support.pth` — the local Python distribution build metadata.
 
-The stub package contains declarations only. With the output directory on the
-import path, type checkers select `<ns>/__init__.pyi` as `<ns>`'s typed view,
-while Python selects the sibling `<ns>.py` runtime module. Every build emits
-the runtime and complete typing support together. The shared directory has no
-`__init__.pyi`: independently generated output roots contribute compatible
-namespace portions, including disjoint callable types. Completeness, consistent
-support definitions and search-order composition follow the shared
-[static type declaration contract](README.md#shared-static-type-declarations).
-Bounded support filenames are
-locators only; imports retain exact definition identities and a locator
-collision fails rather than identifying distinct types. These files contain no runtime code,
-hold no shared state, and require no separate installation. Copy the complete
-output tree to retain type checking; the runtime `.py` alone remains usable
-by an untyped host.
+The runtime and stubs share the import namespace `<ns>`. The project uses setuptools
+78 or newer at build time, has local version `0.0.0`, and requires the selected
+Python baseline; it has no runtime dependency. Install the output directory
+with `python -m pip install ./out/python` and reinstall after rebuilding. A
+source distribution and wheel retain the same import and typing surface.
+Ordinary pip build isolation requires its build dependency to be available.
 
-The file stem `<ns>` is the package's **namespace**: the kio package name by
+Every installed distribution owns a separate physical support portion and a
+path file; all portions contribute to the shared `kio_static` namespace. Removing
+one distribution therefore does not remove another's support files. Matching
+and disjoint definitions follow the [shared static type declaration contract](README.md#shared-static-type-declarations).
+The `src` directory also retains the support namespace for direct source-path use.
+Distribution names use `kio-s-` and hyphen-separated words for lowercase
+single-underscore-separated namespaces; all other namespaces use `kio-x-`
+followed by their exact UTF-8 bytes in hexadecimal. The two classes are disjoint
+under Python distribution-name normalization.
+
+The directory name `<ns>` is the package's **namespace**: the kio package name by
 default (a collision with a Python keyword or the shared support name
 `kio_static` uses `__kio_pkg_<escaped-name>`,
 where source `_` is escaped as `_u`, so the default is
@@ -79,20 +76,18 @@ default package name. Other identifiers, such as `kio_static_tools`, are not
 reserved by this rule.
 This reservation governs newly emitted package names; it does not rename
 previously generated artifacts that used a support name.
-The package's public
-factory is `create_<value-brand>`, keeping the fixed `create_` prefix.
-An ordinary source-shaped namespace uses word casing with a lowercase
-initial (`hello` → `create_hello`, `my_pkg` → `create_myPkg`). The handle
-uses the corresponding title-cased brand, such as `MyPkg`.
-Affixed source-shaped namespaces use the exact `KioPkg_...` brand, and other
-explicit namespaces use `KioNs_<hex-UTF-8>` as on
-[the shared branded naming rule](README.md#branded-naming); these framed brands keep their case in the factory.
-The reserved default `__kio_pkg_...` namespace decodes to a `KioPkg_...`
-brand (`class` → module `__kio_pkg_class`, factory `create_KioPkg_Class`).
-The artifact stem remains the effective namespace, so two packages with
+The package's public factory is `create_<value-brand>`, keeping the fixed
+`create_` prefix. A source-shaped namespace retains its snake-case spelling
+(`hello` → `create_hello`, `my_pkg` → `create_my_pkg`). The handle remains
+PascalCase, such as `MyPkg`. A reserved default `__kio_pkg_...` retains that
+exact encoded component (`class` → module `__kio_pkg_class`, factory
+`create___kio_pkg_class`). Other explicit namespaces use `__kio_ns_<hex-UTF-8>`
+as the factory component. The source-shaped, reserved-default, and exact-byte
+classes are disjoint.
+The import name remains the effective namespace, so two packages with
 distinct namespaces load into one host program without a factory-name clash.
 
-A stem that shadows a standard-library module name (a package named `json`) is
+A namespace that shadows a standard-library module name (a package named `json`) is
 **not** mangled: which module the name resolves to is the host's to control
 through `sys.path` order, and a host that loads the artifact by file path
 (§ Loading protocol) bypasses the module namespace entirely, so a stdlib-name
@@ -104,8 +99,8 @@ The [shared documentation contract](README.md#doc-comments-on-the-emitted-surfac
 plain-text docstrings on typed-stub host and export methods, parameterized host
 type classes, and public newtype classes. Nullary host types represented only by
 generic type parameters have no declaration docstring slot.
-Names that are Python keywords are documented on their namespace's existing
-dynamic `__getattr__` accessor rather than emitted as invalid method names.
+Callable docstrings attach to their Python method names, including the
+keyword-stem spellings defined in § Item naming.
 
 Each documented runtime export callable exposes the same plain-text body as
 `__doc__`, usable by `help()` and `pydoc`. It is attached to fresh package-owned
@@ -121,36 +116,30 @@ A host that wants to call into the package performs three steps in order.
 ### 1. Import the module
 
 ```python
-import importlib.util
-
-spec = importlib.util.spec_from_file_location("hello_kio", "out/python/hello.py")
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
+import hello as mod
 ```
 
 The module exposes a single public factory, `create_<value-brand>` — branded from the
-module stem (§ Output layout), so `out/python/hello.py` exposes `create_hello`.
+namespace (§ Output layout), so importing `hello` exposes `create_hello`.
 Importing the module performs no package I/O and calls no host functions; the
 package comes online when the host invokes the factory.
 
 ### 2. Build the host record
 
-The host argument is a namespace-like value that supplies one callable per
-`host fn` the bridged modules declare. The record is **namespaced by module**:
-each module contributes a nested object. A path without source `_` is keyed by
-the module path with `/` replaced by `_`, keeping lowercase components. A path
-containing `_` instead uses `KioModule_<exact-path>`: apply word casing
-componentwise, then escape remaining `_` as `_u` and `/` as `_s`.
-Thus `foo/bar` uses `foo_bar`, while `foo_bar` uses `KioModule_fooBar`.
-Callable leaves use word casing (`do_work` → `doWork`). A `dict` with the same keys is also
-accepted.
+The host argument supplies one callable per `host fn` the bridged modules
+declare. Module components form nested objects: `foo/bar` is `host.foo.bar`,
+while `foo_bar` is `host.foo_bar`. Callable leaves retain source snake case.
+Each owner allocates child modules and host functions together using the shared
+public-name history rule. Hard keywords first gain an underscore; collisions use
+available underscore suffixes. A `dict` with the same keys is also accepted at
+any level.
 
 ```python
 import types
 
 host = types.SimpleNamespace(
-    KioHostIn_hello_String=lambda value: value,
-    KioHostOut_hello_String=lambda value: value,
+    string_to_kio=lambda value: value,
+    string_from_kio=lambda value: value,
     hello=types.SimpleNamespace(
         print=lambda s: (print(s, end=""), None)[1],
     ),
@@ -161,24 +150,24 @@ host = types.SimpleNamespace(
 
 ```python
 pkg = mod.create_hello(host)
-pkg.hello.KioModule_main.main()
+pkg.hello.main.main()
 ```
 
 ## Package API
 
 `create_<value-brand>(host=None)` — the branded factory (§ Output layout) — returns a
-namespace tree exposing the bridged modules' `pub` items under a role-framed
-form of their declaring module path. The root module uses word casing,
-each nested module uses `KioModule_<exact-component>`, and each public newtype
-handle uses `KioType_<exact-component>`. An exact component applies word casing
-before escaping remaining `_` as `_u`. Function leaves use word casing. A multi-value-group
+namespace tree exposing the bridged modules' `pub` items under their declaring
+module paths. Module and function selectors retain source snake case; public
+newtype handles use the word-cased type name. Selectors that share an object
+follow the [public-name allocation](README.md#public-name-allocation) rule,
+including keyword escapes. A multi-value-group
 export takes every group's parameters flat in one call — the exported callable
 applies the internal curried layers group by group
 ([`README.md` § Function-type FFI canonicalization](README.md#function-type-ffi-canonicalization)).
 
 ```python
 # module hello/main declares `pub fn main() -> .;`
-pkg.hello.KioModule_main.main()
+pkg.hello.main.main()
 ```
 
 Polymorphic exports erase type arguments at the FFI, per
@@ -186,7 +175,7 @@ Polymorphic exports erase type arguments at the FFI, per
 A `pub fn id[T](x: T) -> T` is called as `pkg.m.id(value)`.
 
 For each public nominal type in a bridged module, the package exposes a
-namespace object under `KioType_<exact-component>` whose attributes are the
+namespace object under its allocated type selector whose attributes are the
 newtype's public constructor and projector members. The constructor accepts the payload's
 FFI shape and returns the newtype's FFI shape; the projector accepts that
 newtype shape and returns the payload shape. An existential projector instead
@@ -214,8 +203,7 @@ conversions are the Python representation choice for a declared host type,
 not extra Kio `host fn` items; there is no allocator hook or ambient runtime.
 
 For each `host fn <name>(p0: <args...>) -> <ret>;` declared in module `<m>`
-(whose namespace key is `<NS>` — the readable or exact module key described
-above):
+(whose allocated owner path is `<NS>`):
 
 - `host.<NS>.<name>` or `host["<NS>"]["<name>"]` is called synchronously with
   positional arguments.
@@ -233,29 +221,29 @@ rule](README.md#declaration-keyed-conversion-adapters), for each nullary
 `host type T role(r)`, the host record additionally supplies two root-level
 methods:
 
-- `KioHostIn_<identity>(value: T) -> <role-type>` converts the exact public host
-  value to the runtime's private role representation.
-- `KioHostOut_<identity>(value: <role-type>) -> T` converts that private
-  representation back to the exact public host value.
+- `<type>_to_kio(value: T) -> <role-type>` converts the selected public value
+  to its private role representation.
+- `<type>_from_kio(value: <role-type>) -> T` converts the private representation
+  back to the selected public type.
 
-When every word-cased component is ASCII-alphanumeric, `<identity>` is those
-components joined by `_` (`api.Count` → `api_Count`,
-`data_api.Native_count` → `dataApi_NativeCount`). A remaining affix
-underscore or another unspellable component selects the exact
-qualified-type-name frame from § Item naming. This choice is
-per declaration and does not change when another declaration is added. A host
-that selects the ordinary Python role type may implement both operations as
-identity functions. A host may instead select a declaration-specific class,
-including selecting different classes for two declarations with the same
-role, without changing the runtime's primitive role operations.
+The stem is the Kio type name in Python snake case, including its source
+underscores. For example, `contacts.Text` supplies `text_to_kio` and
+`text_from_kio`. Each direction participates independently in the host root's
+[public-name allocation](README.md#public-name-allocation), together with module
+properties and adapters from other modules. Conflicts append underscores.
+If a root module already owns `text_to_kio`, a later `Text` binding uses
+`text_to_kio_` and `text_from_kio`. Declarations that share a role or a type
+name can use distinct Python classes. Each adapter receives the value of its
+own exact declaration. A host that selects the ordinary Python role type may
+implement both methods as identity functions.
 
 A parameterized declaration such as `host type Box[T];` in module `api`
-contributes the exact module-level storage helper `KioHostType_api__Box[T]`.
-`KioHostType_api__Box[T].from_native(object)` creates its canonical application
-value; `KioHostType_api__Box[T].to_native(value)` recovers the host-owned native
+contributes the exact module-level storage helper `BoxStorage[T]`.
+`BoxStorage[T].from_native(object)` creates its canonical application
+value; `BoxStorage[T].to_native(value)` recovers the host-owned native
 value and rejects a carrier from another declaration. These are deliberately
 opaque endpoints: callable signatures retain the exact applied index
-`KioApply1[KioHostMk_api__Box, T]`, not `object`. Runtime subscription erases
+`KioApply1[BoxConstructor, T]`, not `object`. Runtime subscription erases
 the type argument while the stub preserves it for the type checker. General
 `KioApply1` has no construction or storage access methods; it cannot bypass a
 newtype's public-member visibility.
@@ -263,7 +251,7 @@ newtype's public-member visibility.
 `create_<value-brand>` checks that every declared `host fn` and every live role
 conversion exists. A missing function raises
 `RuntimeError("missing host item: <NS>.<name>")`; a missing conversion reports
-its complete `KioHostIn_<identity>` or `KioHostOut_<identity>` name. A present but
+its allocated directional method name. A present but
 non-callable value fails at first call with Python's ordinary callable error.
 
 ## Deprecated host items
@@ -351,9 +339,9 @@ wrong-shaped private role values. A roleless nullary declaration uses its
 exact selected Python type unchanged.
 
 A parameterized host declaration `api.F[A][B]` uses the exact nested index
-`KioApply1[KioApply1[KioHostMk_api__F, A], B]`. The declaration and every
+`KioApply1[KioApply1[FConstructor, A], B]`. The declaration and every
 argument remain visible in the stub. Its private native value is accessible
-only through that declaration's `KioHostType_api__F` storage helper.
+only through that declaration's `FStorage` storage helper.
 
 Shared values follow the
 [unchanged-data rule](README.md#10-shared-data-stays-unchanged).
@@ -376,6 +364,22 @@ results use the same representation conversions as ordinary public functions,
 including conversions at returned callable stages. Abstract type variables and
 opaque host applications pass through without inspecting their contents.
 
+A public row alias with eligible named fields exposes a namespace on its
+module handle. Its `from_fields` method accepts a typed dictionary of the
+fields and constructs the canonical product. Its `fields` method projects
+the canonical product into a shallow typed dictionary. Dictionary keys use
+the field's source name in Python snake case. Qualified field names keep their
+module path before the dot, and positional fields use `_0`, `_1`, and so on.
+A named fields dictionary uses the row name followed by `Fields`, such as
+`ContactFields`. When construction and projection expose different field
+types, the constructor takes a separate dictionary named `ContactInput`.
+Construction accepts a nominal field's payload when its constructor is
+public and otherwise requires an existing nominal value. Projection yields
+the payload when its projector is public and otherwise returns the nominal
+value itself. Existential fields use the complete nominal value in both
+directions. Nested payloads and opaque host storage keep their existing
+representation.
+
 The carve-outs are:
 
 - Unit (`.`) crosses as `None`.
@@ -385,14 +389,15 @@ The carve-outs are:
   objects rather than subclassing this type alias.
   Its Unit domain takes `None`; a product domain takes one binary product.
   Named declaration calls retain their source parameter grouping, with a
-  directly written Unit parameter omitted.
+  directly written Unit parameter omitted. The typed interface displays
+  source parameter names with the positional-only marker `/`.
 - Bottom (`!`) has no value; an attempted absurd elimination raises a
   Python exception.
 
-Hosts turn a newly authored Python function into a first-class Kio callable
-with `kio_lift(function)`. The result uses the one-domain `KioFn` calling
-interface. Existing Kio callable values are forwarded directly, not lifted
-again. Independently implemented callables use that same calling interface.
+Hosts pass an ordinary Python function, bound method, or callable object
+directly as a first-class callback. It receives one complete domain value,
+including `None` for Unit. A returned Kio callable can likewise be passed
+directly.
 
 Each first-class type binder is one argument-free `advance()` on its generated
 `KioForall_<shape>` protocol. The result retains the type selected at that
@@ -404,14 +409,13 @@ still receive no runtime type arguments.
 
 ## Typed stub
 
-Beside the runtime `<ns>.py`, `kio build python` emits a `<ns>/` typed-stub
-package — the Python analogue of the TypeScript backend's `.d.ts`. Its public
+Alongside the runtime `src/<ns>/__init__.py`, `kio build python` emits typed stubs — the Python analogue of the TypeScript backend's `.d.ts`. Its public
 `__init__.pyi` re-exports declarations from private `.pyi` shards. Callable and
 application definitions are re-exported from the shared immutable support
 closure under the [shared static type declaration contract](README.md#shared-static-type-declarations),
 so independently generated packages retain the same static structural
 indices. Package handles, exact nominal declarations and their privacy remain
-package-owned. The package contains no runtime code and types exactly the
+package-owned. The stub files contain no runtime code and type exactly the
 public surface `create_<value-brand>` exposes, so a host that runs a static type checker
 (pyright or mypy) checks the embedding at author time. The generated stubs carry
 only targeted Pyright suppressions: `reportInvalidTypeVarUse` where Pyright
@@ -420,7 +424,7 @@ would otherwise widen an exact single-use Kio binder, and
 deliberately private shard module or support declaration between sibling
 shards. Pyright and mypy still check the transported type and the rest of the
 surface. Type checkers resolve the stub package as the module's typed view;
-a dynamic host that runs no checker selects and executes the sibling `.py`.
+a dynamic host that runs no checker selects and executes `__init__.py`.
 The stub is truthful to the runtime: exposed operations match values the `.py`
 actually produces; checker-only type aliases describe those values. Exact declaration bindings, generic applications, callable
 stages, and constructor relationships remain typed even though the evaluator
@@ -443,19 +447,19 @@ factory.
   `pkg: <Handle>[Token] = create_<value-brand>()`. A bare call has no evidence from
   which a type checker could infer that exact choice.
 - `<Handle>` is a class whose attribute tree mirrors the package surface
-  (§ Package API): role-framed nested module and public-type attributes, a
+  (§ Package API): nested module and public-type attributes, a
   method per `pub fn`, and a nested class per public nominal type carrying its
   public constructor / projector methods. The stub and runtime resolve the
   same selectors.
 - `<Handle>Host[...]` is a `typing.Protocol` parameterized by one exact
-  `KioHost_<frame>` binding per nullary host declaration. It has one read-only
+  type variable per exact nullary host declaration. It has one read-only
   property per declaring-module namespace `<NS>` (§ Host record contract),
   each typed as a nested `Protocol` whose methods are that module's `host fn`s,
   plus the exact role conversion methods. The property is read-only so a
   host's own concrete class structurally matches it.
 
 Each boundary value is typed at its § FFI surface Python shape: an exact
-nullary host declaration at its `KioHost_<frame>` type parameter; a parameterized
+nullary host declaration at its own type parameter; a parameterized
 declaration at nested `KioApply1` indices; a site type binder at its exact
 `typing.TypeVar`; unit as `None`; a function as its exact `KioFn` callable alias;
 a polymorphic stage as its exact protocol; a binary product as a two-field
@@ -468,59 +472,71 @@ CPS callable relationship.
 
 ### Readable type views
 
-Declaration-owned views also name exact classes and constructor indices:
-`KioHostType_<path>__<name>`, `KioHostMk_<path>__<name>`,
-`KioNewtype_<path>__<name>`, and `KioNewtypeMk_<path>__<name>`.
-Word-case and escape each source component's remaining `_` as `_u` before
-joining module components and the declaration leaf with `__`.
-Thus `a/b.Box` and `a_b.Box` remain `a__b__Box` and `aB__Box` respectively.
-These runtime-importable aliases point to the existing exact classes, not new
-nominal identities or storage capabilities. A newtype view takes the package's
-nullary host bindings followed by its declaration parameters; a constructor
-marker takes the package bindings alone. Host storage helpers take their
-declaration parameters, and host constructor markers have no parameters.
-Only authorized newtype members construct or project a value.
+A public nominal or structural type takes its word-cased source name in
+the generated package. For example, `ContactId[Text]` names a sealed
+nominal value and `Contact[Text]` describes a structural row. The
+module handle's `Contact.from_fields` and `Contact.fields` operate on
+that same row. A newtype exposes only its authorized members on the
+module handle. Its type annotation is independent of those permissions.
 
-Prepared callable parameters and results have declaration-owned aliases:
-`KioViewHost_<module>__<name>_Arg0`,
-`KioViewExport_<module>__<name>_Result`, and
-`KioViewCtor_<module>__<newtype>__<member>_Arg0` (or `KioViewProj` for a
-projector). `ArgN` counts Python parameters after named Unit omission, retaining
-each source parameter's product grouping. Components use the item-name word
-casing below, then encode `_` as `_u` and `/` as `_s`; `__` separates components.
-Roles remain distinct. Adding an unrelated declaration never changes a view.
-A slot consisting of a bare type parameter has no alias; use that parameter
-directly. Other aliases preserve their existing exact type; their free parameters
-occur in first-use order in the alias's displayed right-hand side.
+Callable signatures use the public alias written at the corresponding
+source occurrence. A directly exposed anonymous product, sum or function
+takes its callable and parameter name, or its callable name and `Result`.
+For instance, the unnamed sum returned by `lookup` is `LookupResult`.
+An unnamed parameter uses `Argument1`, `Argument2`, and so on. Anonymous
+shapes in a constructor application add `TypeArgument1`, `TypeArgument2`,
+and so on. A source parameter or alias that reduces to a single type variable
+uses the variable itself. Generic structural aliases take the free parameters
+of their Python right-hand side in order of first use.
 
-When the slot itself is a generic stage, its `Source` suffix names
-the corresponding implementation view. For example,
-`KioViewHost_api__applyPoly_Arg0Source` implements the callback argument of
-`api.apply_poly`. Nested generic templates also have `_StageN`
-and `_StageNSource` views. Numbering is local to the slot:
-follow generated annotation references left to right, then their structural
-fields and stage results, retaining each distinct stage template on first use.
-Nominal payloads are not expanded. A template's capture parameters follow
-left-to-right occurrence order of maximal subtrees with no free reference to a
-binder introduced within the template (including a partially applied
-constructor prefix). Equal capture
-occurrences remain separate parameters. The unsuffixed slot alias keeps the
-slot's actual selections.
+When a type checker expands a sum alias, the backing dictionary names
+identify its left and right alternatives. Package-local dictionaries use
+the source or callable context where available. A shared polymorphic
+stage names its alternatives independently of the packages that use it.
 
-Slot aliases are checker-only. Stage template and `Source` aliases are
-also runtime-importable aliases of the existing package-local classes; they
-preserve generic subscription and introduce no wrapper or stage execution.
-Hosts need not import or derive encoded structural identity names.
+A saturated host application `Box[T]` is an exact alias of
+`KioApply1[BoxConstructor, T]`. Use the class `BoxStorage[T]` to
+store and recover native data. `WrapperConstructor` identifies a
+parameterized newtype declaration, and `Wrapper` names its applied value.
+Newtype annotations take the package's nullary host bindings followed by
+the declaration parameters. A newtype constructor index takes the package
+bindings alone. Host storage helpers take their declaration parameters.
+Host constructor indices have no parameters. Nominal classes, storage
+classes, and constructor indices are runtime imports. Import structural
+annotations and host application aliases under `typing.TYPE_CHECKING`.
+The stub package lists its public names in `__all__`, including declarations
+with a source-leading underscore. At runtime the list contains the factory,
+the stage adapter and runtime classes. Exact identities
+used to implement the private declaration shards stay inside those shards.
 
-`object` occurs only at an explicit parameterized-host-carrier native endpoint
-and at the `__getattr__` escape for a Python hard keyword. A spellable exact
-callable position never widens a host declaration, generic application,
-newtype, structural shape, rank-N callable, or scoped binder to `object`.
+Generic callback stages use their public source alias at an exact written
+occurrence. For `pub type Identity = [T] T -> T`, import `Identity` to
+annotate values and subclass `IdentitySource` to implement the stage.
+An inline parameter named `callback` of `apply` uses `ApplyCallback` and
+`ApplyCallbackSource`; a generic return of `make` uses `MakeResult` and
+`MakeResultSource`. Unnamed parameters use their position. Nested names
+append their type-argument, field, callback argument, result, or next-stage
+context. Public nominal members also include their owning type name.
+A source alias is selected by the written declaration reference.
+Stage views and their authoring classes share the Python module namespace.
+The chronological allocator assigns a fallback only for an actual competing
+claim and preserves surviving sealed names. History-only stages follow the
+same omission rule as their removed callable. Nominal payloads remain
+opaque at application sites.
 
-A surface name that is a Python hard keyword cannot be a class-member
-spelling; per § Item naming it is reached with `getattr`, so the containing
-class carries a `__getattr__(self, name: str) -> object` and the member is
-not declared — the access stays typed `object` rather than misdeclared.
+A stage template's capture parameters follow left-to-right occurrence order
+of maximal subtrees with no free reference to a binder introduced within the
+template, including a partially applied constructor prefix. Equal capture
+occurrences remain separate parameters. Ordinary slot aliases are checker-only.
+Stage and `Source` aliases are runtime-importable names for the existing
+package-local stage classes and preserve generic subscription. Subclassing the
+source view gives the type checker the generic signature of `advance()`.
+`kio_lift_stage` accepts that instance and performs no stage execution.
+
+`object` occurs at an explicit parameterized-host-carrier native endpoint.
+Callable positions preserve host declarations, generic applications, newtypes,
+structural shapes, rank-N callables, and scoped binders. A namespace component
+that cannot be written as an attribute uses `__getattr__` with an `object` result.
 
 ## Higher-kinded types
 
@@ -530,9 +546,9 @@ identity therefore has no separate Python value representation. The
 skin preserves the constructor relationship described in
 [`README.md` § Higher-kinded types](README.md#higher-kinded-types).
 The typed stub preserves the exact type relation with declaration-owned
-markers such as `KioHostMk_api__Box` and `KioNewtypeMk_api__Wrapper`, and unary
+markers such as `BoxConstructor` and `WrapperConstructor`, and unary
 `KioApply1[Constructor, Argument]`. Known, partial, and abstract constructor
-applications use the same nested indices. A generated `KioNewtype_api__Wrapper`
+applications use the same nested indices. A generated `Wrapper`
 alias names the corresponding exact applied newtype; it grants no payload
 access. Constructor markers are static identities, not runtime type arguments.
 Polymorphic newtype payloads retain their complete staged callable, including
@@ -542,32 +558,28 @@ ordinary named calls, as required by
 
 ## Item naming
 
-Python uses the [shared source-component word casing](README.md#source-derived-public-names)
-(`do_work` → `doWork`, `Native_token` → `NativeToken`).
-Package exports use word casing for the root module and callable leaves, use
-`KioModule_<exact-component>` for nested modules, and use
-`KioType_<exact-component>` for public newtype handles. Exact components apply
-word casing before escaping remaining `_` as `_u`. Host-record namespace keys use module
-paths with `/` replaced by `_` when the path contains no source underscore,
-and `KioModule_<exact-path>` otherwise. When a Kio name cannot be written with
-Python dot syntax, hosts use `getattr` / mapping access:
+Python module and callable names retain their source snake case
+(`do_work` → `do_work`, `my_module` → `my_module`). Public newtype handles
+and named row alias handles use word-cased type names
+(`User_token` → `UserToken`). Each returned object
+allocates its module, function and type selectors together. Each host-input
+owner allocates its child modules and host functions together. The host root
+allocates its module properties and directional role adapters together.
+Exact hard keywords gain an underscore before collision allocation, and the
+shared allocation rule selects the first available underscore suffix. Soft
+keywords need no escape. The runtime looks up host functions at each call;
+replacing a host owner or callback after factory construction affects later
+calls.
 
-```python
-getattr(pkg.someModule, "class")
-```
-
-Exact host and nominal bindings use a complete qualified-type-name frame:
-`M<count>_C<len>_<segment>...N<len>_<leaf>`. `<count>` is the number of
-module components; each component is word-cased before its UTF-8 byte length
-is calculated. For example, `data_api.Native_count` is
-`M1_C7_dataApiN11_NativeCount`, and `testapi.Count` is
-`M1_C7_testapiN5_Count`. The frame appears in `KioHost_<frame>`,
-underlying declaration-class names, and fallback role-adapter names. The
-readable declaration views above alias those exact classes. Each spelling
-depends only on the exact declaration identity, not
-on source encounter order or which other declarations occupy the module.
-The readable frame conversion does not rewrite raw nominal identity or
-opaque structural identity encodings.
+Source type names, contextual helper names, package brands and common
+support names share Python's package-module namespace. A complete identifier
+that is a hard keyword gains an underscore before collision allocation. For a
+package named `none`, the handle is `None_`, its host protocol is `NoneHost`,
+and its factory is `create_none`. A collision in
+that namespace uses the first available underscore suffix. Sealed history
+preserves a surviving name when its original competitor is removed.
+Runtime handles have their own attribute scopes: a module-level `Contact`
+annotation and `api.Contact` row operations can share the source name.
 
 ## Worked example
 
@@ -611,18 +623,15 @@ pub fn main() { print("hello\n"[String]) }
 A Python host loads and calls it as:
 
 ```python
-import importlib.util
+import hello as mod
 import types
 
-spec = importlib.util.spec_from_file_location("hello_kio", "out/python/hello.py")
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
 
 host = types.SimpleNamespace(
-    KioHostIn_hello_String=lambda value: value,
-    KioHostOut_hello_String=lambda value: value,
+    string_to_kio=lambda value: value,
+    string_from_kio=lambda value: value,
     hello=types.SimpleNamespace(print=lambda s: (print(s, end=""), None)[1]),
 )
 pkg = mod.create_hello(host)
-pkg.hello.KioModule_main.main()
+pkg.hello.main.main()
 ```

@@ -1356,7 +1356,7 @@ fn normalized_frozen_items(items: &[sig::RemovedItem]) -> Vec<NormalizedFrozenIt
             frozen_with_imports: normalized_frozen_text(item),
             frozen_type_closure: item
                 .frozen_type_closure
-                .as_ref()
+                .as_deref()
                 .map(normalized_frozen_type_closure),
             removed_at_version: item.removed_at_version,
         })
@@ -1767,6 +1767,20 @@ pub fn warn_if_unrecorded_breaking_buffered(
     }
 }
 
+pub(crate) fn warn_if_unrecorded_breaking_with_prefix_buffered(
+    package: &Package<crate::ast::Prime>,
+    existing: &SignatureFile<Surface>,
+    prefix: &sig::ValidatedSignaturePrefix,
+    buf: &mut String,
+) {
+    use std::fmt::Write as _;
+    if let Some(lines) = unrecorded_breaking_for_existing(package, existing, Some(prefix)) {
+        for line in lines {
+            let _ = writeln!(buf, "{line}");
+        }
+    }
+}
+
 /// Compute the unrecorded-breaking advisory lines, or `None` when the
 /// package has no changelog, the drift is compatible, or the break is
 /// already recorded (open-world: silent). Shared by the printing and
@@ -1782,15 +1796,31 @@ fn unrecorded_breaking_advisory(
     let source = fs::read_to_string(&path).ok()?;
     let existing = crate::pass::parser::parse_signature_file(&source, Some(&package_name)).ok()?;
 
+    unrecorded_breaking_for_existing(package, &existing, None)
+}
+
+fn unrecorded_breaking_for_existing(
+    package: &Package<crate::ast::Prime>,
+    existing: &SignatureFile<Surface>,
+    prefix: Option<&sig::ValidatedSignaturePrefix>,
+) -> Option<Vec<String>> {
+    let package_name = package.package_file().map(|f| f.package_name.clone())?;
+
     let live = ContractSnapshot::from_package(package);
     let recorded = RecordedSurface::from_package(package);
-    let plan = sig::compute_draft(&package_name, Some(&existing), &recorded, &live).ok()?;
+    let plan = match prefix {
+        Some(prefix) => {
+            sig::compute_draft_with_prefix(&package_name, existing, &recorded, &live, prefix)
+        }
+        None => sig::compute_draft(&package_name, Some(existing), &recorded, &live),
+    }
+    .ok()?;
 
     // The advisory fires on the same condition as `kio sig status`'s 80
     // (an unrecorded incompatibility): a breaking delta vs the sealed
     // contract that the draft does not already record. A recorded break
     // (82) or a merely-compatible drift (81) does not warn here.
-    let break_recorded = breaking_recorded(Some(&existing), &plan.recomputed);
+    let break_recorded = breaking_recorded(Some(existing), &plan.recomputed);
     if !plan.report.is_breaking() || break_recorded {
         return None;
     }
@@ -2221,7 +2251,7 @@ host fn consume(value: Token) -> {result}
         let replayed = replay_src(src);
         frozen_item(&replayed.live_frozen, module_path, leaf)
             .frozen_type_closure
-            .as_ref()
+            .as_deref()
             .map(normalized_frozen_type_closure)
     }
 

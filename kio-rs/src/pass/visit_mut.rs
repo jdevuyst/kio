@@ -13,9 +13,9 @@ use crate::ast::{
 use crate::pass::resolve::Package;
 use crate::span::Span;
 
-/// TTG phases with the shared checker-boundary type-bearing shape.
+/// TTG phases with the shared type-bearing expression shape.
 #[doc(hidden)]
-pub trait TypecheckVisitPhase:
+pub trait ExpressionVisitPhase:
     crate::ast::Phase<
         ExprTuple = Never,
         ExprFnPlaceholder = Never,
@@ -25,11 +25,33 @@ pub trait TypecheckVisitPhase:
         ExprEnriched = Never,
         ExprEnrichedSynthTy = Never,
         ExprLow = Never,
+    > + Clone
+{
+}
+
+impl<P> ExpressionVisitPhase for P where
+    P: crate::ast::Phase<
+            ExprTuple = Never,
+            ExprFnPlaceholder = Never,
+            ExprOpChain = Never,
+            ExprBlockSyntax = Never,
+            ExprRecCall = Never,
+            ExprEnriched = Never,
+            ExprEnrichedSynthTy = Never,
+            ExprLow = Never,
+        > + Clone
+{
+}
+
+/// TTG phases with the shared checker-boundary item shape.
+#[doc(hidden)]
+pub trait TypecheckVisitPhase:
+    ExpressionVisitPhase<
         ItemLabels = Never,
         ItemOp = Never,
         ItemRecGroup = Never,
         ItemLiteralAlias = Never,
-    > + Clone
+    >
 {
 }
 
@@ -37,24 +59,24 @@ impl TypecheckVisitPhase for Lowered {}
 impl TypecheckVisitPhase for Prime {}
 
 /// A mutable, same-phase traversal of every type-bearing checker-input node.
-pub(crate) trait TypecheckVisitMut<P: TypecheckVisitPhase> {
+pub(crate) trait TypecheckVisitMut<P: ExpressionVisitPhase> {
     fn visit_package(&mut self, package: &mut Package<P>)
     where
-        P: Phase<FnBody = Expr<P>>,
+        P: TypecheckVisitPhase + Phase<FnBody = Expr<P>>,
     {
         walk_package(self, package);
     }
 
     fn visit_module(&mut self, module: &mut Module<P>)
     where
-        P: Phase<FnBody = Expr<P>>,
+        P: TypecheckVisitPhase + Phase<FnBody = Expr<P>>,
     {
         walk_module(self, module);
     }
 
     fn visit_item(&mut self, item: &mut Item<P>)
     where
-        P: Phase<FnBody = Expr<P>>,
+        P: TypecheckVisitPhase + Phase<FnBody = Expr<P>>,
     {
         walk_item(self, item);
     }
@@ -213,7 +235,7 @@ where
 
 fn enter_signature<P, V>(visitor: &mut V, sig: &mut Signature<P>, scope: Span)
 where
-    P: TypecheckVisitPhase,
+    P: ExpressionVisitPhase,
     V: TypecheckVisitMut<P> + ?Sized,
 {
     for param in &mut sig.params {
@@ -235,7 +257,7 @@ where
 
 fn exit_signature<P, V>(visitor: &mut V, sig: &mut Signature<P>, scope: Span)
 where
-    P: TypecheckVisitPhase,
+    P: ExpressionVisitPhase,
     V: TypecheckVisitMut<P> + ?Sized,
 {
     for param in sig.params.iter_mut().rev() {
@@ -252,7 +274,7 @@ where
 
 fn enter_binders<P, V>(visitor: &mut V, params: &mut [TypeParam], scope: Span)
 where
-    P: TypecheckVisitPhase,
+    P: ExpressionVisitPhase,
     V: TypecheckVisitMut<P> + ?Sized,
 {
     for param in params {
@@ -262,7 +284,7 @@ where
 
 fn exit_binders<P, V>(visitor: &mut V, params: &mut [TypeParam], scope: Span)
 where
-    P: TypecheckVisitPhase,
+    P: ExpressionVisitPhase,
     V: TypecheckVisitMut<P> + ?Sized,
 {
     for param in params.iter_mut().rev() {
@@ -272,7 +294,7 @@ where
 
 pub(crate) fn walk_type<P, V>(visitor: &mut V, ty: &mut Type<P>)
 where
-    P: TypecheckVisitPhase,
+    P: ExpressionVisitPhase,
     V: TypecheckVisitMut<P> + ?Sized,
 {
     match ty {
@@ -307,7 +329,7 @@ where
 
 pub(crate) fn walk_expr<P, V>(visitor: &mut V, expr: &mut Expr<P>)
 where
-    P: TypecheckVisitPhase,
+    P: ExpressionVisitPhase,
     V: TypecheckVisitMut<P> + ?Sized,
 {
     match expr {
@@ -442,7 +464,7 @@ where
 
 fn visit_call_args<P, V>(visitor: &mut V, args: &mut [CallArg<P>])
 where
-    P: TypecheckVisitPhase,
+    P: ExpressionVisitPhase,
     V: TypecheckVisitMut<P> + ?Sized,
 {
     for arg in args {

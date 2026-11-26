@@ -1,0 +1,20 @@
+mod testapi/main;
+
+import __intrinsics__;
+
+import testapi { type String }
+import testapi/io { fn print }
+import testapi/wrappers { type Monad }
+
+pub type { Either[A]: Monad[A] | A { pub mk; pub get } }
+
+pub fn round_trip(text: String) -> String {
+  let value = Either.mk[String](__left__[Monad[String]][String](Monad.mk(text)));
+  __either__[Monad[String]][String][String](
+  , Either.get(value)
+  , .(wrapped) { Monad.get(wrapped) }
+  , .(plain) { plain }
+  )
+}
+
+pub fn main() { print(round_trip("nominal value\n")) }

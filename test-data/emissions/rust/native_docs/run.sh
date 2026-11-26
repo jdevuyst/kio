@@ -34,12 +34,12 @@ for marker in ("MODULE-DOC", "PRIVATE-DOC", "UNBRIDGED-DOC", "REPLACEMENT-DOC"):
     assert marker not in source, marker
 assert "[`literal_indented`]" in source, "indented code payload was rewritten"
 assert "[`literal_nested`]" in source, "nested-list code payload was rewritten"
-assert "fn testapi_native__archived(" in files["host.rs"], "retained negative must execute"
+assert "fn archived(" in files["host.rs"], "retained negative must execute"
 for filename, marker, declaration in (
-    ("host.rs", "HOST-TYPE-DOC", r"    type testapi__String:"),
-    ("host.rs", "HOST-FN-DOC", r"    fn testapi_io__print\("),
-    ("lib.rs", "EXPORT-DOC", r"    pub fn main\("),
-    ("lib.rs", "NATIVE-DOC", r"    pub fn example\("),
+    ("host.rs", "HOST-TYPE-DOC", r"    type String:"),
+    ("host.rs", "HOST-FN-DOC", r"    fn print\("),
+    ("lib.rs", "EXPORT-DOC", r"\s+pub fn main\("),
+    ("lib.rs", "NATIVE-DOC", r"\s+pub fn example\("),
     ("shapes.rs", "NEWTYPE-DOC", r"        pub struct Token<"),
 ):
     assert re.search(r"(?m)^\s*/// " + marker + r"[^\n]*\n(?:\s*///[^\n]*\n)*(?:\s*#\[[^\n]*\n)*\n?" + declaration, files[filename]), marker
@@ -61,22 +61,17 @@ grep -q 'running 0 tests' "$scratch/rustdoc.log"
 python3 - <<'PY'
 from pathlib import Path
 import re
-source = Path("out/rust/src/lib.rs").read_text()
-pages = list(Path("out/rust/target/doc").rglob("*.html"))
+rustdoc = Path("out/rust/target/doc/NativeDocs")
+pages = list(rustdoc.rglob("*.html"))
 relative_anchor = '<a href="UnknownKioType"><strong>relative</strong> <code>resource</code></a>'
 assert any(relative_anchor in page.read_text() for page in pages), "relative resource link changed"
 assert any('href="https://example.invalid/guide"' in page.read_text()
            for page in pages), "external link changed"
-for field, marker, other in (("main", "FIRST-SAME-DOC", "SECOND-SAME-DOC"),
-                             ("other", "SECOND-SAME-DOC", "FIRST-SAME-DOC")):
-    # Discover the native type through its specified public namespace property.
-    owners = re.findall(r"pub " + field + r": ([A-Za-z_][A-Za-z_0-9]*)<", source)
-    assert len(owners) == 1, (field, owners)
-    pages = list(Path("out/rust/target/doc").rglob("struct." + owners[0] + ".html"))
-    assert len(pages) == 1, (field, pages)
-    page = pages[0].read_text()
+for owner, marker, other in (("Main", "FIRST-SAME-DOC", "SECOND-SAME-DOC"),
+                             ("Other", "SECOND-SAME-DOC", "FIRST-SAME-DOC")):
+    page = (rustdoc / "exports" / "testapi" / ("struct." + owner + ".html")).read_text()
     method = re.search(r'id="method.same".*?(?=<section id="method\.|$)', page, re.S)
-    assert method and marker in method[0] and other not in method[0], field
+    assert method and marker in method[0] and other not in method[0], owner
 PY
 
 # Only authored doc lines are removed from the second compiler input.

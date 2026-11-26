@@ -1,0 +1,22 @@
+sig stage_history v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod api {
+        host fn apply(callback: [T] T -> T);
+        pub fn call()
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod later {
+        pub type Apply_callback = [T] T -> .
+      }
+    }
+  }
+}

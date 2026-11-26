@@ -5,7 +5,7 @@ import sys
 
 from build_python_typed_stub_skin import (
     BuildPythonTypedStubSkinHost,
-    create_buildPythonTypedStubSkin,
+    create_build_python_typed_stub_skin,
 )
 
 
@@ -18,27 +18,27 @@ class Host:
     def __init__(self) -> None:
         self.api = ApiCapabilities()
 
-    def KioHostIn_api_I32(self, value: int) -> int:
+    def i32_to_kio(self, value: int) -> int:
         return value
 
-    def KioHostOut_api_I32(self, value: int) -> int:
+    def i32_from_kio(self, value: int) -> int:
         return value
 
-    def KioHostIn_api_String(self, value: str) -> str:
+    def string_to_kio(self, value: str) -> str:
         return value
 
-    def KioHostOut_api_String(self, value: str) -> str:
+    def string_from_kio(self, value: str) -> str:
         return value
 
 
 def check(host: BuildPythonTypedStubSkinHost[int, str]) -> None:
-    pkg = create_buildPythonTypedStubSkin(host)
-    labels = pkg.api.KioModule_labels
+    pkg = create_build_python_typed_stub_skin(host)
+    labels = pkg.api.labels
 
-    pkg.api.KioModule_main.echoPair({"left": labels.KioType_Name.mk("missing Count")})
-    pkg.api.KioModule_main.echoPair({"left": labels.KioType_Name.mk("wrong Count"), "right": "seven"})
-    pkg.api.KioModule_main.echoChoice({"tag": "unknown", "value": labels.KioType_Left.mk(1)})
-    pkg.api.KioModule_main.echoChoice({"tag": "right", "value": {"tag": "left", "value": 2}})
+    pkg.api.main.echo_pair({"left": labels.Name.mk("missing Count")})
+    pkg.api.main.echo_pair({"left": labels.Name.mk("wrong Count"), "right": "seven"})
+    pkg.api.main.echo_choice({"tag": "unknown", "value": labels.Left.mk(1)})
+    pkg.api.main.echo_choice({"tag": "right", "value": {"tag": "left", "value": 2}})
 
 
 check(Host())

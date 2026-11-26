@@ -1,0 +1,5 @@
+mod foo_capabilities;
+
+host fn ping();
+
+pub fn run() { ping() }

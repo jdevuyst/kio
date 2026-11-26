@@ -1,7 +1,7 @@
 package main
 
-import p "driver/out/go"
+import p "kio/pkg-realpack"
 
-func explicitDeclaration(list p.Exp_Api__readList_arg0[int, int, string]) {
-	_ = p.Exp_Api__readTree_arg0[int, int, string](list)
+func explicitDeclaration(list p.List[numberIndex]) {
+	_ = p.Tree[numberIndex](list)
 }

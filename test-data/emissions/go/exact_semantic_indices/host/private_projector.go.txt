@@ -1,7 +1,7 @@
 package main
 
-import p "driver/out/go"
+import p "kio/pkg-realpack"
 
 func privateProjector(pkg *p.Package[int, int, string]) {
-	_ = p.CallExp_Api__Box_get(pkg.Api.KioType_Box, pkg.Api.Number(11))
+	_ = pkg.Api.Box.Get(pkg.Api.Number(11))
 }

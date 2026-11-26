@@ -1,0 +1,9 @@
+mod records;
+
+import atoms { type Text }
+
+pub type { Former: Text { pub mk; get } }
+
+pub type { Former_: Text { pub mk; get } }
+
+pub fn describe(value: Former) -> Text { Former.get(value) }

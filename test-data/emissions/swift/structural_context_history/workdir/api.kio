@@ -1,0 +1,9 @@
+mod api;
+
+host type Number role(i32);
+
+host fn read() -> Number | .;
+
+pub type Read_result = Number & Number;
+
+pub fn dispatch() -> Number | . { read() }

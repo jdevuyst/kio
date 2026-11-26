@@ -1,0 +1,23 @@
+mod api;
+
+host type Clock;
+
+host type Text role(str);
+
+pub type { Name: Text; Email: Text; Missing: . }
+
+pub type Record = Name & Email;
+
+pub type Reply = Record | Missing;
+
+pub type Open[A] = Name & A;
+
+host fn lookup(id: Text) -> Reply;
+
+pub fn find(id: Text) -> Reply { lookup(id) }
+
+pub fn anonymous(id: Text) -> Record | Missing { lookup(id) }
+
+pub fn identity[T](value: T) -> T { value }
+
+pub fn keep_clock(value: Clock) -> Clock { value }

@@ -582,7 +582,7 @@ equiv kio_gen_bounded_chain_slots { @ 1[I32] <+> 2[I32] # !? 3[I32] $; 1[I32] }\
         bridge_glob_block(bridge_roots),
     );
     if prog.control_probe.is_some() {
-        package_file = package_file.replace("  target rust {", "  target go {\n    out \"out/go/\";\n    baseline v1_26\n  };\n\n  target swift {\n    out \"out/swift/\";\n    baseline v6_0\n  };\n\n  target haskell {\n    out \"out/haskell/\";\n    baseline ghc9_10\n  };\n\n  target rust {");
+        package_file = package_file.replace("  target rust {", "  target go {\n    out \"out/go/\";\n    baseline v1_27\n  };\n\n  target swift {\n    out \"out/swift/\";\n    baseline v6_3\n  };\n\n  target haskell {\n    out \"out/haskell/\";\n    baseline ghc9_10\n  };\n\n  target rust {");
     }
     let control_import = if prog.control_probe.is_some() {
         "import kio_gen_control as control_probe;\n"

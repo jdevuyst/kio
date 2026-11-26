@@ -9,9 +9,7 @@
 //! namespace (default derivation and the `namespace` key:
 //! [`crate::backends::namespace`]) — imposed at compile time via
 //! `-module-name` and published in the `pkg.swift` marker line, since
-//! Swift sources carry no module declaration — and which exposes a branded
-//! `create<Handle>(host:)` factory, `<Handle>` being the namespace's
-//! PascalCase.
+//! Swift sources carry no module declaration — and which exposes `<Ns>.create(host:)` and `<Ns>.Package<H>`.
 //!
 //! Swift's execution interfaces are **erased**: canonical native values flow
 //! inside `Any`. Private witnesses retain the types selected at each lexical
@@ -27,11 +25,19 @@
 use super::{FieldAccessStyle, Profile, RuntimeSupport};
 
 pub mod emit;
+#[cfg(feature = "cli")]
+mod history;
+mod rows;
 pub mod runtime;
 pub mod skin;
+mod stages;
 mod value;
 
+#[cfg(feature = "cli")]
+pub(crate) use emit::lower_package_with_history;
 pub use emit::{EmitError, SwiftPackage, lower_package, lower_package_with_signature};
+#[cfg(feature = "cli")]
+pub(crate) use history::SwiftHistoryIndex;
 pub use runtime::{RUNTIME_SUPPORT_FILE_CONTENT, RUNTIME_SUPPORT_FILE_PATH};
 
 /// The Swift backend's profile.

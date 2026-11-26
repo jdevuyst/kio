@@ -32,6 +32,7 @@ use crate::cmd::check;
 use crate::exit_code::ExitCode;
 use crate::pass::resolve::Package;
 
+mod native_package;
 mod output_guard;
 
 #[cfg(test)]
@@ -476,17 +477,6 @@ fn build_one_package(
         .as_ref()
         .expect("kio build passes skip_ok = false, so the root is always typechecked");
 
-    // Advisory: if a `*.sig.kio` changelog is present and the live
-    // surface breaks the last sealed contract (unrecorded), warn on
-    // stderr. This never changes the build's exit code — a package with
-    // no sig builds identically (open-world).
-    #[cfg(feature = "surface")]
-    crate::cmd::sig::warn_if_unrecorded_breaking_buffered(
-        root_pkg.package(),
-        pkg_dir,
-        &mut cap.stderr,
-    );
-
     // Reuse the manifest and target indices whose outputs passed preflight.
     let build_block = inputs
         .manifest
@@ -498,6 +488,103 @@ fn build_one_package(
         .iter()
         .map(|&index| &build_block.targets[index])
         .collect();
+
+    // Share one exact sealed prefix across signature-consuming targets and
+    // the advisory. A target still validates its draft at its usual point.
+    let prepared_build_signature = if selected.iter().any(|target| {
+        matches!(
+            BuildTarget::from_id(&target.backend),
+            Some(
+                BuildTarget::Js
+                    | BuildTarget::Ts
+                    | BuildTarget::Go
+                    | BuildTarget::Python
+                    | BuildTarget::Java
+                    | BuildTarget::Swift
+                    | BuildTarget::Haskell
+                    | BuildTarget::Rust
+            )
+        )
+    }) {
+        let package_name = &root_pkg
+            .package()
+            .package_file()
+            .expect("validated package")
+            .package_name;
+        let haskell_namespaces = selected
+            .iter()
+            .filter_map(|target| {
+                (BuildTarget::from_id(&target.backend) == Some(BuildTarget::Haskell))
+                    .then(|| BuildTarget::Haskell.namespace_override(target).ok())
+                    .flatten()
+                    .map(|namespace| {
+                        namespace
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| BuildTarget::Haskell.default_namespace(package_name))
+                    })
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        let swift_namespaces = selected
+            .iter()
+            .filter_map(|target| {
+                (BuildTarget::from_id(&target.backend) == Some(BuildTarget::Swift))
+                    .then(|| BuildTarget::Swift.namespace_override(target).ok())
+                    .flatten()
+                    .map(|namespace| {
+                        namespace
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| BuildTarget::Swift.default_namespace(package_name))
+                    })
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        let java_namespaces = selected
+            .iter()
+            .filter_map(|target| {
+                (BuildTarget::from_id(&target.backend) == Some(BuildTarget::Java))
+                    .then(|| BuildTarget::Java.namespace_override(target).ok())
+                    .flatten()
+                    .map(|namespace| {
+                        namespace
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| BuildTarget::Java.default_namespace(package_name))
+                    })
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        let backends = selected
+            .iter()
+            .filter_map(|target| BuildTarget::from_id(&target.backend))
+            .collect::<Vec<_>>();
+        prepare_build_signature_for_targets(
+            root_pkg.package(),
+            pkg_dir,
+            &haskell_namespaces,
+            &swift_namespaces,
+            &java_namespaces,
+            &backends,
+        )
+    } else {
+        None
+    };
+
+    // Advisory: if a `*.sig.kio` changelog is present and the live
+    // surface breaks the last sealed contract (unrecorded), warn on
+    // stderr. This never changes the build's exit code — a package with
+    // no sig builds identically (open-world).
+    #[cfg(feature = "surface")]
+    if let Some(prepared) = &prepared_build_signature {
+        crate::cmd::sig::warn_if_unrecorded_breaking_with_prefix_buffered(
+            root_pkg.package(),
+            &prepared.file,
+            &prepared.prefix,
+            &mut cap.stderr,
+        );
+    } else {
+        crate::cmd::sig::warn_if_unrecorded_breaking_buffered(
+            root_pkg.package(),
+            pkg_dir,
+            &mut cap.stderr,
+        );
+    }
 
     // Phase 4b: resolve the enriched-IR cache from the build block's
     // `cache` field. `cache "<path>";` activates every on-disk
@@ -534,7 +621,8 @@ fn build_one_package(
     // `SharedRoutedPackage`. Each
     // backend that recovers consumes this shared `Package<Routed>` instead
     // of recomputing the route + capability passes per target.
-    let routed = SharedRoutedPackage::new(root_pkg, &enriched_cache, &root_label);
+    let routed = SharedRoutedPackage::new(root_pkg, &enriched_cache, &root_label)
+        .with_signature(prepared_build_signature.as_ref());
 
     // Compute the shared routed package on this thread, up front,
     // whenever more than one target is selected — before the rayon
@@ -715,6 +803,7 @@ struct SharedRoutedPackage<'a> {
     enriched_cache: &'a crate::cache::enriched::EnrichedCache,
     package_label: &'a str,
     routed: std::sync::OnceLock<Package<crate::ast::Routed>>,
+    signature: Option<&'a PreparedBuildSignature>,
 }
 
 impl<'a> SharedRoutedPackage<'a> {
@@ -728,7 +817,13 @@ impl<'a> SharedRoutedPackage<'a> {
             enriched_cache,
             package_label,
             routed: std::sync::OnceLock::new(),
+            signature: None,
         }
+    }
+
+    fn with_signature(mut self, signature: Option<&'a PreparedBuildSignature>) -> Self {
+        self.signature = signature;
+        self
     }
 
     /// Borrow the shared `Package<Routed>`, computing it on first call.
@@ -811,7 +906,14 @@ fn dispatch_target(
             ts_backend(cwd, target, workspace, routed, emit_cache, artifact_cache)
         }
         Some(BuildTarget::Go) => go_backend(cwd, target, workspace, routed, artifact_cache),
-        Some(BuildTarget::Python) => python_backend(cwd, target, workspace, routed, artifact_cache),
+        Some(BuildTarget::Python) => python_backend(
+            cwd,
+            target,
+            workspace,
+            routed,
+            artifact_cache,
+            routed.signature,
+        ),
         Some(BuildTarget::Java) => java_backend(cwd, target, workspace, routed, artifact_cache),
         Some(BuildTarget::Swift) => swift_backend(cwd, target, workspace, routed, artifact_cache),
         Some(BuildTarget::Haskell) => {
@@ -885,12 +987,8 @@ fn js_backend(
         )));
     }
     let target_dir = cwd.join(out_path);
-    // The sig is a declared build input; folding its bytes into the
-    // cache key keeps a sealed sig change from serving a stale artifact.
-    // JS is removal-tolerant (a removed host item is simply absent from
-    // the emitted module — no re-emit), so the JS output is unchanged by
-    // a sig edit; the key still folds the bytes for uniformity (a
-    // spurious-but-sound miss). See `append_package_fingerprint`.
+    // The signature supplies historic name claims and participates in the
+    // artifact key even when a retired host property has no live reader.
     let sig_content = read_sig_content(
         cwd,
         &package
@@ -939,13 +1037,26 @@ fn js_backend(
     // so recovering backends share the same `Package<Routed>`.
     let recovered_routed = routed.get();
 
+    let names = replay_js_ts_history_for_build(
+        sig_content.as_deref(),
+        &pkg_name,
+        package.package(),
+        routed.signature,
+        BuildTarget::Js,
+    )?;
+    let sig = names.sealed.as_deref();
+    let history = &names.exports;
+    let host_history = &names.host;
     // A package build emits one factory module for the local package.
     let emit_start = Instant::now();
-    let js = backends::js::lower_package_to_factory_module_cached(
+    let js = backends::js::lower_package_to_factory_module_with_histories(
         recovered_routed,
         &ns,
         Some(emit_cache),
         javascript_runtime_baseline(target),
+        sig,
+        history,
+        host_history,
     )
     .map_err(|e| {
         BackendError::Build(format!(
@@ -958,6 +1069,10 @@ fn js_backend(
     let write_start = Instant::now();
     fs::write(&out_file, js).map_err(|e| {
         BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&out_file)))
+    })?;
+    let manifest = target_dir.join("package.json");
+    fs::write(&manifest, native_package::npm_manifest(&ns, false)).map_err(|e| {
+        BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&manifest)))
     })?;
     let write_ms = build_timing::elapsed_ms(write_start);
 
@@ -1035,10 +1150,8 @@ fn ts_backend(
         )));
     }
     let target_dir = cwd.join(out_path);
-    // The sig is a declared build input. TS reuses the removal-tolerant JS
-    // runtime verbatim; only the `.d.ts` reads sealed history, retaining
-    // optional deprecated host properties and their exact deprecated type
-    // dependencies.
+    // Both artifacts use the same historic names. The declaration file also
+    // retains optional deprecated host properties and their type dependencies.
     let sig_content = read_sig_content(
         cwd,
         &package
@@ -1084,10 +1197,16 @@ fn ts_backend(
 
     let recovered_routed = routed.get();
 
-    let sig = match &sig_content {
-        Some(content) => Some(replay_sig_for_build(content, &pkg_name)?),
-        None => None,
-    };
+    let names = replay_js_ts_history_for_build(
+        sig_content.as_deref(),
+        &pkg_name,
+        package.package(),
+        routed.signature,
+        BuildTarget::Ts,
+    )?;
+    let sig = names.sealed.as_deref();
+    let history = &names.exports;
+    let host_history = &names.host;
 
     // The `.js` is the JS backend's, byte-identical: the *same* emitter
     // entry point, same shared `Package<Routed>`, same emit cache, same
@@ -1096,11 +1215,14 @@ fn ts_backend(
     // plus the optional deprecated source facade prepared from sealed history,
     // all branded off the same `ns`.
     let emit_start = Instant::now();
-    let js = backends::js::lower_package_to_factory_module_cached(
+    let js = backends::js::lower_package_to_factory_module_with_histories(
         recovered_routed,
         &ns,
         Some(emit_cache),
         javascript_runtime_baseline(target),
+        sig,
+        history,
+        host_history,
     )
     .map_err(|e| {
         BackendError::Build(format!(
@@ -1108,14 +1230,20 @@ fn ts_backend(
             e.message
         ))
     })?;
-    let dts =
-        backends::ts::lower_package_to_dts_with_signature(recovered_routed, &ns, sig.as_ref())
-            .map_err(|e| {
-                BackendError::Build(format!(
-                    "cannot emit `.d.ts` skin for package `{pkg_name}`: {}",
-                    e.message
-                ))
-            })?;
+    let dts = backends::ts::lower_package_to_dts_with_histories(
+        recovered_routed,
+        &ns,
+        sig,
+        history,
+        host_history,
+        &names.catalog,
+    )
+    .map_err(|e| {
+        BackendError::Build(format!(
+            "cannot emit `.d.ts` skin for package `{pkg_name}`: {}",
+            e.message
+        ))
+    })?;
     let emit_ms = build_timing::elapsed_ms(emit_start);
 
     let write_start = Instant::now();
@@ -1126,6 +1254,10 @@ fn ts_backend(
     let dts_file = target_dir.join(format!("{ns}.d.ts"));
     fs::write(&dts_file, dts).map_err(|e| {
         BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&dts_file)))
+    })?;
+    let manifest = target_dir.join("package.json");
+    fs::write(&manifest, native_package::npm_manifest(&ns, true)).map_err(|e| {
+        BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&manifest)))
     })?;
     let write_ms = build_timing::elapsed_ms(write_start);
 
@@ -1246,13 +1378,24 @@ fn go_backend(
 
     let recovered_root = routed.get();
 
-    let sig = match &sig_content {
-        Some(content) => Some(replay_sig_for_build(content, &pkg_name)?),
-        None => None,
+    let (sig, history) = match &sig_content {
+        Some(content) => {
+            let (sig, history) = replay_go_history_for_build(
+                content,
+                &pkg_name,
+                package.package(),
+                routed.signature,
+            )?;
+            (Some(sig), history)
+        }
+        None => (None, std::borrow::Cow::Borrowed(&[][..])),
     };
     let emit_start = Instant::now();
-    let go_pkg = backends::go::lower_package_with_signature(recovered_root, &ns, sig.as_ref())
-        .map_err(|e| BackendError::Build(format!("cannot emit package for `{pkg_name}`: {e}")))?;
+    let go_pkg =
+        backends::go::lower_package_with_history(recovered_root, &ns, sig.as_deref(), &history)
+            .map_err(|e| {
+                BackendError::Build(format!("cannot emit package for `{pkg_name}`: {e}"))
+            })?;
     let emit_ms = build_timing::elapsed_ms(emit_start);
 
     let write_start = Instant::now();
@@ -1266,6 +1409,11 @@ fn go_backend(
     write("shapes.go", &go_pkg.shapes_go)?;
     write("ffi.go", &go_pkg.ffi_go)?;
     write(backends::go::RUNTIME_SUPPORT_FILE_PATH, &go_pkg.runtime_go)?;
+    let baseline = BuildTarget::Go
+        .resolve_baseline(target)
+        .map_err(BackendError::Build)?
+        .expect("Go has a generation baseline");
+    write("go.mod", &native_package::go_manifest(&ns, baseline))?;
     let write_ms = build_timing::elapsed_ms(write_start);
 
     let artifact_store_start = Instant::now();
@@ -1288,18 +1436,162 @@ fn go_backend(
     Ok(())
 }
 
+type PythonNameDeltas = (
+    Vec<crate::backends::public_names::PublicNameDelta>,
+    Vec<crate::backends::public_names::PublicNameDelta>,
+);
+
 /// Python backend. Validates target keys, creates the output directory,
-/// and emits an `<ns>.py` module exposing a branded `create_<ns>(host)`
-/// factory plus an `<ns>/` typed-stub package declaring the same public
-/// surface for pyright / mypy hosts. The namespace (the module
-/// stem) defaults to the kio package name; the `namespace` key overrides
-/// it. See `specs/backends/python.md` § Output layout and § Typed stub.
+/// and emits a local distribution with a branded `create_<ns>(host)` factory
+/// and typed stubs. The namespace defaults to the Kio package name; the
+/// `namespace` key overrides it. See `specs/backends/python.md` § Output layout.
+struct PreparedBuildSignature {
+    source: String,
+    file: crate::ast::SignatureFile<crate::ast::Surface>,
+    prefix: crate::sig::ValidatedSignaturePrefix,
+    sealed: (u32, crate::sig::ReplayedInterface),
+    js_ts_history: Option<Vec<crate::backends::public_names::PublicNameDelta>>,
+    ts_catalog_history: Option<Result<Vec<crate::backends::public_names::PublicNameDelta>, String>>,
+    js_ts_host_history: Option<Result<Vec<crate::backends::public_names::PublicNameDelta>, String>>,
+    go_history: Option<Result<Vec<crate::backends::public_names::PublicNameDelta>, String>>,
+    rust_name_history: Option<crate::backends::rust::RustNameHistories>,
+    python_history: Option<Result<PythonNameDeltas, String>>,
+    java_history: std::collections::BTreeMap<
+        String,
+        Result<Vec<crate::backends::public_names::PublicNameDelta>, String>,
+    >,
+    swift_history: std::collections::BTreeMap<
+        String,
+        Result<Vec<crate::backends::public_names::PublicNameDelta>, String>,
+    >,
+    haskell_history: std::collections::BTreeMap<
+        String,
+        Result<crate::backends::haskell::HaskellPublicHistory, String>,
+    >,
+}
+
+fn prepare_build_signature_for_targets(
+    package: &Package<crate::ast::Prime>,
+    cwd: &Path,
+    namespaces: &std::collections::BTreeSet<String>,
+    swift_namespaces: &std::collections::BTreeSet<String>,
+    java_namespaces: &std::collections::BTreeSet<String>,
+    backends: &[BuildTarget],
+) -> Option<PreparedBuildSignature> {
+    let package_name = &package.package_file()?.package_name;
+    let source = read_sig_content(cwd, package_name).ok()??;
+    let file = crate::pass::parser::parse_signature_file(&source, Some(package_name)).ok()?;
+    let mut indexes = namespaces
+        .iter()
+        .map(|namespace| {
+            (
+                namespace.clone(),
+                crate::backends::haskell::HaskellHistoryIndex::new(package, &file, namespace),
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut swift_indexes = swift_namespaces
+        .iter()
+        .map(|namespace| {
+            (
+                namespace.clone(),
+                crate::backends::swift::SwiftHistoryIndex::new(package, &file, namespace),
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut java_indexes = java_namespaces
+        .iter()
+        .map(|namespace| {
+            (
+                namespace.clone(),
+                crate::backends::java::JavaHistoryIndex::new(package, &file, namespace),
+            )
+        })
+        .collect::<Vec<_>>();
+    let ts = backends.contains(&BuildTarget::Ts);
+    let js_ts = ts || backends.contains(&BuildTarget::Js);
+    let go = backends.contains(&BuildTarget::Go);
+    let rust = backends.contains(&BuildTarget::Rust);
+    let python = backends.contains(&BuildTarget::Python);
+    let mut type_catalog =
+        ts.then(|| crate::backends::ts::TypeCatalogNameHistory::new(package, &file));
+    let mut js_ts_index =
+        js_ts.then(|| crate::backends::js::ReturnNameHistory::new(package, &file));
+    let mut js_ts_host_index =
+        js_ts.then(|| crate::backends::js::HostNameHistory::new(package, &file));
+    let mut go_index = go.then(|| crate::backends::go::GoHistoryIndex::new(package, &file));
+    let mut rust_name_index =
+        rust.then(|| crate::backends::rust::RustNameHistory::new(package, &file));
+    let mut python_index =
+        python.then(|| crate::backends::python::PythonNameHistory::new(package, &file));
+    let prefix = crate::sig::validate_signature_prefix_observed(&file, &mut |generation, epoch| {
+        for (_, index) in &mut indexes {
+            index.observe(generation, epoch);
+        }
+        for (_, index) in &mut swift_indexes {
+            index.observe(generation, epoch);
+        }
+        for (_, index) in &mut java_indexes {
+            index.observe(generation, epoch);
+        }
+        if let Some(index) = &mut js_ts_index {
+            index.observe(generation, epoch);
+        }
+        if let Some(index) = &mut type_catalog {
+            index.observe(generation, epoch);
+        }
+        if let Some(index) = &mut js_ts_host_index {
+            index.observe(generation, epoch);
+        }
+        if let Some(index) = &mut go_index {
+            index.observe(generation, epoch);
+        }
+        if let Some(index) = &mut rust_name_index {
+            index.observe(generation, epoch);
+        }
+        if let Some(index) = &mut python_index {
+            index.observe(generation, epoch);
+        }
+    })
+    .ok()?;
+    let sealed = (file.version.saturating_sub(1), prefix.sealed());
+    let haskell_history = indexes
+        .into_iter()
+        .map(|(namespace, index)| (namespace, index.finish()))
+        .collect();
+    Some(PreparedBuildSignature {
+        source,
+        file,
+        prefix,
+        sealed,
+        swift_history: swift_indexes
+            .into_iter()
+            .map(|(namespace, index)| (namespace, index.finish()))
+            .collect(),
+        java_history: java_indexes
+            .into_iter()
+            .map(|(namespace, index)| (namespace, index.finish()))
+            .collect(),
+        js_ts_history: js_ts_index.map(|index| index.finish()),
+        ts_catalog_history: type_catalog.map(|index| index.finish_checked()),
+        js_ts_host_history: js_ts_host_index.map(|index| index.finish_checked()),
+        go_history: go_index.map(|index| index.finish()),
+        rust_name_history: rust_name_index
+            .map(|index| index.finish())
+            .transpose()
+            .ok()?,
+        python_history: python_index.map(|index| index.finish()),
+        haskell_history,
+    })
+}
+
 fn python_backend(
     cwd: &Path,
     target: &TargetBlock,
     workspace: &check::TypedPackageCollection,
     routed: &SharedRoutedPackage,
     artifact_cache: &crate::cache::artifact::ArtifactCache,
+    prepared: Option<&PreparedBuildSignature>,
 ) -> Result<(), BackendError> {
     let build_start = Instant::now();
     let package = workspace
@@ -1345,14 +1637,24 @@ fn python_backend(
         .package_name
         .clone();
     let sig_content = read_sig_content(cwd, &pkg_name)?;
-    // Python's artifacts are live-only, so sealed history does not partition
-    // their cache identity. A present changelog remains an authoritative build
-    // input: validate its complete replay before accepting even a cache hit.
-    if let Some(content) = &sig_content {
-        replay_sig_for_build(content, &pkg_name)?;
-    }
-    let artifact_key =
-        artifact_key_for_workspace_if_enabled(artifact_cache, "python", target, workspace, None);
+    // Export spellings can depend on sealed history. Validate the complete
+    // changelog before cache lookup and include its bytes in the key.
+    let (export_history, host_history) = match &sig_content {
+        Some(content) => {
+            replay_python_export_history(content, &pkg_name, package.package(), prepared)?
+        }
+        None => (
+            std::borrow::Cow::Borrowed([].as_slice()),
+            std::borrow::Cow::Borrowed([].as_slice()),
+        ),
+    };
+    let artifact_key = artifact_key_for_workspace_if_enabled(
+        artifact_cache,
+        "python",
+        target,
+        workspace,
+        sig_content.as_deref(),
+    );
     let artifact_restore_start = Instant::now();
     let artifact_hit = restore_cached_artifact(artifact_cache, artifact_key.as_ref(), &target_dir);
     let artifact_restore_ms = build_timing::elapsed_ms(artifact_restore_start);
@@ -1377,7 +1679,13 @@ fn python_backend(
     let recovered_routed = routed.get();
 
     let emit_start = Instant::now();
-    let (py, stub) = backends::python::lower_package(recovered_routed, &ns).map_err(|e| {
+    let (py, stub) = backends::python::emit::lower_package_with_histories(
+        recovered_routed,
+        &ns,
+        &export_history,
+        &host_history,
+    )
+    .map_err(|e| {
         BackendError::Build(format!(
             "cannot emit Python artifacts for package `{pkg_name}`: {}",
             e.message
@@ -1386,13 +1694,14 @@ fn python_backend(
     let emit_ms = build_timing::elapsed_ms(emit_start);
 
     let write_start = Instant::now();
-    let py_file = target_dir.join(format!("{ns}.py"));
-    fs::write(&py_file, py).map_err(|e| {
-        BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&py_file)))
-    })?;
-    let stub_dir = target_dir.join(&ns);
+    let source_dir = target_dir.join("src");
+    let stub_dir = source_dir.join(&ns);
     fs::create_dir_all(&stub_dir).map_err(|e| {
         BackendError::Build(format!("cannot create `{}`: {e}", DisplayPath(&stub_dir)))
+    })?;
+    let py_file = stub_dir.join("__init__.py");
+    fs::write(&py_file, py).map_err(|e| {
+        BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&py_file)))
     })?;
     for (relative, content) in stub.files() {
         let stub_file = stub_dir.join(relative);
@@ -1401,7 +1710,7 @@ fn python_backend(
         })?;
     }
     for (relative, content) in stub.companion_files() {
-        let file = target_dir.join(relative);
+        let file = source_dir.join(relative);
         let parent = file
             .parent()
             .expect("a static companion has its support directory");
@@ -1412,6 +1721,30 @@ fn python_backend(
             BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&file)))
         })?;
     }
+    fs::create_dir_all(source_dir.join("kio_static")).map_err(|e| {
+        BackendError::Build(format!(
+            "cannot create Python static support directory: {e}"
+        ))
+    })?;
+    let baseline = BuildTarget::Python
+        .resolve_baseline(target)
+        .map_err(BackendError::Build)?
+        .expect("Python has a generation baseline");
+    let (manifest, setup, source_manifest, pth) = native_package::python_metadata(&ns, baseline);
+    for (relative, contents) in [
+        ("pyproject.toml", manifest.as_str()),
+        ("setup.py", setup.as_str()),
+        ("MANIFEST.in", source_manifest.as_str()),
+        ("kio-support.pth", pth.as_str()),
+        ("src/kio_static/py.typed", ""),
+    ] {
+        let path = target_dir.join(relative);
+        fs::write(&path, contents).map_err(|e| {
+            BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&path)))
+        })?;
+    }
+    fs::write(stub_dir.join("py.typed"), "")
+        .map_err(|e| BackendError::Build(format!("cannot write Python typing marker: {e}")))?;
     let write_ms = build_timing::elapsed_ms(write_start);
 
     let artifact_store_start = Instant::now();
@@ -1482,6 +1815,23 @@ fn java_backend(
         )));
     }
     let target_dir = cwd.join(out_path);
+    let pkg_name = package
+        .package_file()
+        .expect("kio build validates the root package file before backend dispatch")
+        .entry()
+        .package_name
+        .clone();
+    let namespace_str: String = namespace
+        .map(|s| s.to_owned())
+        .unwrap_or_else(|| BuildTarget::Java.default_namespace(&pkg_name));
+    let jar = native_package::java_archive_filename(&namespace_str);
+    if !crate::backends::skin::native_ascii_component_fits(&jar) {
+        return Err(BackendError::Build(format!(
+            "Java namespace `{namespace_str}` produces Maven JAR filename `{jar}` of {} bytes, exceeding the native filename component limit of {} bytes",
+            jar.len(),
+            crate::backends::skin::NATIVE_ASCII_COMPONENT_MAX
+        )));
+    }
     let sig_content = read_sig_content(
         cwd,
         &package
@@ -1515,29 +1865,34 @@ fn java_backend(
     prepare_target_dir(&target_dir)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
-    let pkg_name = package
-        .package_file()
-        .expect("kio build validates the root package file before backend dispatch")
-        .entry()
-        .package_name
-        .clone();
-    let namespace_str: String = namespace
-        .map(|s| s.to_owned())
-        .unwrap_or_else(|| BuildTarget::Java.default_namespace(&pkg_name));
     let recovered_routed = routed.get();
 
-    let sig = match &sig_content {
-        Some(content) => Some(replay_sig_for_build(content, &pkg_name)?),
-        None => None,
+    let (sig, history) = match &sig_content {
+        Some(content) => {
+            let (sig, history) = replay_java_history_for_build(
+                content,
+                &pkg_name,
+                &namespace_str,
+                package.package(),
+                routed.signature,
+            )?;
+            (Some(sig), history)
+        }
+        None => (None, std::borrow::Cow::Borrowed(&[][..])),
     };
     let emit_start = Instant::now();
-    let java = backends::java::lower_package(recovered_routed, &namespace_str, sig.as_ref())
-        .map_err(|e| {
-            BackendError::Build(format!(
-                "cannot emit Java source for package `{pkg_name}`: {}",
-                e.message
-            ))
-        })?;
+    let java = backends::java::lower_package_with_history(
+        recovered_routed,
+        &namespace_str,
+        sig.as_deref(),
+        &history,
+    )
+    .map_err(|e| {
+        BackendError::Build(format!(
+            "cannot emit Java source for package `{pkg_name}`: {}",
+            e.message
+        ))
+    })?;
     let emit_ms = build_timing::elapsed_ms(emit_start);
 
     let write_start = Instant::now();
@@ -1556,6 +1911,16 @@ fn java_backend(
     write(&format!("{}Host.java", java.handle), &java.host_java)?;
     write("Shapes.java", &java.shapes_java)?;
     write("KioRuntime.java", &java.runtime_java)?;
+    let baseline = BuildTarget::Java
+        .resolve_baseline(target)
+        .map_err(BackendError::Build)?
+        .expect("Java has a generation baseline");
+    let manifest = target_dir.join("pom.xml");
+    fs::write(
+        &manifest,
+        native_package::java_manifest(&namespace_str, baseline),
+    )
+    .map_err(|e| BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&manifest))))?;
     let write_ms = build_timing::elapsed_ms(write_start);
 
     let artifact_store_start = Instant::now();
@@ -1677,16 +2042,25 @@ fn swift_backend(
 
     let recovered_root = routed.get();
 
-    let sig = match &sig_content {
-        Some(content) => Some(replay_sig_for_build(content, &pkg_name)?),
-        None => None,
+    let (sig, history) = match &sig_content {
+        Some(content) => {
+            let (sig, history) = replay_swift_history_for_build(
+                content,
+                &pkg_name,
+                &ns,
+                package.package(),
+                routed.signature,
+            )?;
+            (Some(sig), history)
+        }
+        None => (None, std::borrow::Cow::Borrowed(&[][..])),
     };
-
     let emit_start = Instant::now();
     let swift_pkg =
-        backends::swift::lower_package_with_signature(recovered_root, &ns, sig.as_ref()).map_err(
-            |e| BackendError::Build(format!("cannot emit package for `{pkg_name}`: {e}")),
-        )?;
+        backends::swift::lower_package_with_history(recovered_root, &ns, sig.as_deref(), &history)
+            .map_err(|e| {
+                BackendError::Build(format!("cannot emit package for `{pkg_name}`: {e}"))
+            })?;
     let emit_ms = build_timing::elapsed_ms(emit_start);
 
     let write_start = Instant::now();
@@ -1702,6 +2076,14 @@ fn swift_backend(
     write(
         backends::swift::RUNTIME_SUPPORT_FILE_PATH,
         &swift_pkg.runtime_swift,
+    )?;
+    let baseline = BuildTarget::Swift
+        .resolve_baseline(target)
+        .map_err(BackendError::Build)?
+        .expect("Swift has a generation baseline");
+    write(
+        "Package.swift",
+        &native_package::swift_manifest(&ns, baseline),
     )?;
     let write_ms = build_timing::elapsed_ms(write_start);
 
@@ -1823,16 +2205,27 @@ fn haskell_backend(
 
     let recovered_root = routed.get();
 
-    let sig = match &sig_content {
-        Some(content) => Some(replay_sig_for_build(content, &pkg_name)?),
-        None => None,
+    let (sig, history) = match &sig_content {
+        Some(content) => {
+            let (sig, history) = replay_haskell_history_for_build(
+                content,
+                &pkg_name,
+                &ns,
+                package.package(),
+                routed.signature,
+            )?;
+            (Some(sig), history)
+        }
+        None => (None, std::borrow::Cow::Owned(Default::default())),
     };
     let emit_start = Instant::now();
-    let haskell_pkg =
-        backends::haskell::lower_package_with_signature(recovered_root, &ns, sig.as_ref())
-            .map_err(|e| {
-                BackendError::Build(format!("cannot emit package for `{pkg_name}`: {e}"))
-            })?;
+    let haskell_pkg = backends::haskell::lower_package_with_history(
+        recovered_root,
+        &ns,
+        sig.as_deref(),
+        &history,
+    )
+    .map_err(|e| BackendError::Build(format!("cannot emit package for `{pkg_name}`: {e}")))?;
     let emit_ms = build_timing::elapsed_ms(emit_start);
 
     let write_start = Instant::now();
@@ -1850,7 +2243,37 @@ fn haskell_backend(
         fs::write(&path, content)
             .map_err(|e| BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&path))))
     };
-    write(&ns_path.with_extension("hs"), &haskell_pkg.pkg_hs)?;
+    write(&ns_path.with_extension("hs"), &haskell_pkg.root_module)?;
+    for (module, content) in &haskell_pkg.owner_type_modules {
+        let relative: PathBuf = module.split('.').collect();
+        write(&relative.with_extension("hs"), content)?;
+    }
+    for (module, content) in &haskell_pkg.owner_host_modules {
+        let relative: PathBuf = module.split('.').collect();
+        write(&relative.with_extension("hs"), content)?;
+    }
+    for (module, content) in &haskell_pkg.public_modules {
+        let relative: PathBuf = module.split('.').collect();
+        write(&relative.with_extension("hs"), content)?;
+    }
+    for (module, content) in &haskell_pkg.internal_modules {
+        let relative: PathBuf = module.split('.').collect();
+        write(&relative.with_extension("hs"), content)?;
+    }
+    for (module, content) in &haskell_pkg.member_modules {
+        let relative: PathBuf = module.split('.').collect();
+        write(&relative.with_extension("hs"), content)?;
+    }
+    for (module, content) in &haskell_pkg.interface_modules {
+        let relative: PathBuf = module.split('.').collect();
+        write(&relative.with_extension("hs"), content)?;
+    }
+    let core_path: PathBuf = haskell_pkg.core_module.0.split('.').collect();
+    write(&core_path.with_extension("hs"), &haskell_pkg.core_module.1)?;
+    write(
+        Path::new(&haskell_pkg.cabal_manifest.0),
+        &haskell_pkg.cabal_manifest.1,
+    )?;
     let write_ms = build_timing::elapsed_ms(write_start);
 
     let artifact_store_start = Instant::now();
@@ -2069,10 +2492,9 @@ fn store_cached_artifact(
 /// different package artifact rather than serving a stale one. Folding the
 /// verbatim bytes (rather than the replayed interface) also busts the key on a
 /// draft-only edit — a spurious-but-sound miss, since build output
-/// tracks only the last sealed generation. A live-only backend may pass
-/// `None` after separately validating a present changelog; Python does this so
-/// history that cannot affect either emitted artifact also cannot partition
-/// their cache identity.
+/// tracks only the last sealed generation. A backend whose artifacts are
+/// independent of signature history may pass `None` after separately
+/// validating a present changelog.
 fn append_package_fingerprint(
     out: &mut String,
     package: &crate::prime::typer::ValidatedPrimePackage,
@@ -2156,6 +2578,397 @@ fn replay_sig_for_build(
         ))
     })?;
     Ok((version, replayed))
+}
+
+fn replay_sig_for_build_with_prepared<'a>(
+    sig_content: &str,
+    package_name: &str,
+    prepared: Option<&'a PreparedBuildSignature>,
+) -> Result<std::borrow::Cow<'a, (u32, crate::sig::ReplayedInterface)>, BackendError> {
+    if let Some(prepared) = prepared
+        .filter(|prepared| prepared.source == sig_content && prepared.file.pkg == package_name)
+    {
+        prepared.prefix.validate(&prepared.file).map_err(|e| {
+            BackendError::Build(format!(
+                "signature changelog `{package_name}.sig.kio` failed to replay: {}",
+                e.diag().1
+            ))
+        })?;
+        return Ok(std::borrow::Cow::Borrowed(&prepared.sealed));
+    }
+    replay_sig_for_build(sig_content, package_name).map(std::borrow::Cow::Owned)
+}
+
+#[derive(Default)]
+struct JsTsHistory<'a> {
+    sealed: Option<std::borrow::Cow<'a, (u32, crate::sig::ReplayedInterface)>>,
+    exports: std::borrow::Cow<'a, [crate::backends::public_names::PublicNameDelta]>,
+    host: std::borrow::Cow<'a, [crate::backends::public_names::PublicNameDelta]>,
+    catalog: std::borrow::Cow<'a, [crate::backends::public_names::PublicNameDelta]>,
+}
+
+fn replay_js_ts_history_for_build<'a>(
+    source: Option<&str>,
+    package_name: &str,
+    package: &Package<crate::ast::Prime>,
+    prepared: Option<&'a PreparedBuildSignature>,
+    target: BuildTarget,
+) -> Result<JsTsHistory<'a>, BackendError> {
+    let Some(source) = source else {
+        return Ok(JsTsHistory::default());
+    };
+    let typescript = target == BuildTarget::Ts;
+    let catalog_error = |error: &String| {
+        BackendError::Build(format!(
+            "cannot plan TypeScript catalog names for `{package_name}`: {error}"
+        ))
+    };
+    if let Some(prepared) = prepared.filter(|prepared| {
+        prepared.source == source
+            && prepared.file.pkg == package_name
+            && prepared.js_ts_history.is_some()
+            && prepared.js_ts_host_history.is_some()
+            && (!typescript || prepared.ts_catalog_history.is_some())
+    }) {
+        prepared.prefix.validate(&prepared.file).map_err(|e| {
+            BackendError::Build(format!(
+                "signature changelog `{package_name}.sig.kio` failed to replay: {}",
+                e.diag().1
+            ))
+        })?;
+        let host_history = prepared
+            .js_ts_host_history
+            .as_ref()
+            .expect("history checked above")
+            .as_ref()
+            .map_err(|error| {
+                BackendError::Build(format!(
+                    "cannot plan JS/TS host names for `{package_name}`: {error}"
+                ))
+            })?;
+        let catalog = if typescript {
+            prepared
+                .ts_catalog_history
+                .as_ref()
+                .expect("TypeScript history checked above")
+                .as_ref()
+                .map_err(catalog_error)?
+                .as_slice()
+        } else {
+            &[]
+        };
+        return Ok(JsTsHistory {
+            sealed: Some(std::borrow::Cow::Borrowed(&prepared.sealed)),
+            exports: std::borrow::Cow::Borrowed(
+                prepared
+                    .js_ts_history
+                    .as_deref()
+                    .expect("history checked above"),
+            ),
+            host: std::borrow::Cow::Borrowed(host_history),
+            catalog: std::borrow::Cow::Borrowed(catalog),
+        });
+    }
+    let file =
+        crate::pass::parser::parse_signature_file(source, Some(package_name)).map_err(|e| {
+            BackendError::Build(format!(
+                "signature changelog `{package_name}.sig.kio` failed to parse: {}",
+                e.diag().1
+            ))
+        })?;
+    let mut catalog =
+        typescript.then(|| crate::backends::ts::TypeCatalogNameHistory::new(package, &file));
+    let mut index = crate::backends::js::ReturnNameHistory::new(package, &file);
+    let mut host_index = crate::backends::js::HostNameHistory::new(package, &file);
+    let prefix = crate::sig::validate_signature_prefix_observed(&file, &mut |generation, epoch| {
+        if let Some(catalog) = &mut catalog {
+            catalog.observe(generation, epoch);
+        }
+        index.observe(generation, epoch);
+        host_index.observe(generation, epoch);
+    })
+    .map_err(|e| {
+        BackendError::Build(format!(
+            "signature changelog `{package_name}.sig.kio` failed to replay: {}",
+            e.diag().1
+        ))
+    })?;
+    prefix.validate(&file).map_err(|e| {
+        BackendError::Build(format!(
+            "signature changelog `{package_name}.sig.kio` failed to replay: {}",
+            e.diag().1
+        ))
+    })?;
+    Ok(JsTsHistory {
+        sealed: Some(std::borrow::Cow::Owned((
+            file.version.saturating_sub(1),
+            prefix.sealed(),
+        ))),
+        exports: std::borrow::Cow::Owned(index.finish()),
+        host: std::borrow::Cow::Owned(host_index.finish_checked().map_err(|error| {
+            BackendError::Build(format!(
+                "cannot plan JS/TS host names for `{package_name}`: {error}"
+            ))
+        })?),
+        catalog: std::borrow::Cow::Owned(
+            catalog
+                .map(|c| c.finish_checked())
+                .transpose()
+                .map_err(|e| catalog_error(&e))?
+                .unwrap_or_default(),
+        ),
+    })
+}
+
+type SealedBuildInterface = (u32, crate::sig::ReplayedInterface);
+type BuildNameDeltas = [crate::backends::public_names::PublicNameDelta];
+type BuildHistoryReplay<'a, H> = Result<
+    (
+        std::borrow::Cow<'a, SealedBuildInterface>,
+        std::borrow::Cow<'a, H>,
+    ),
+    BackendError,
+>;
+type PythonBuildHistory<'a> = (
+    std::borrow::Cow<'a, BuildNameDeltas>,
+    std::borrow::Cow<'a, BuildNameDeltas>,
+);
+
+fn parse_build_history_signature(
+    source: &str,
+    package_name: &str,
+) -> Result<crate::ast::SignatureFile<crate::ast::Surface>, BackendError> {
+    crate::pass::parser::parse_signature_file(source, Some(package_name)).map_err(|error| {
+        BackendError::Build(format!(
+            "signature changelog `{package_name}.sig.kio` failed to parse: {}",
+            error.diag().1
+        ))
+    })
+}
+
+fn check_build_signature_prefix(
+    file: &crate::ast::SignatureFile<crate::ast::Surface>,
+    prefix: &crate::sig::ValidatedSignaturePrefix,
+) -> Result<(), BackendError> {
+    prefix.validate(file).map_err(|error| {
+        BackendError::Build(format!(
+            "signature changelog `{}.sig.kio` failed to replay: {}",
+            file.pkg,
+            error.diag().1
+        ))
+    })
+}
+
+fn replay_build_signature_history(
+    file: &crate::ast::SignatureFile<crate::ast::Surface>,
+    mut observe: impl FnMut(u32, crate::sig::SignatureEpoch<'_>),
+) -> Result<crate::sig::ValidatedSignaturePrefix, BackendError> {
+    let prefix =
+        crate::sig::validate_signature_prefix_observed(file, &mut observe).map_err(|error| {
+            BackendError::Build(format!(
+                "signature changelog `{}.sig.kio` failed to replay: {}",
+                file.pkg,
+                error.diag().1
+            ))
+        })?;
+    check_build_signature_prefix(file, &prefix)?;
+    Ok(prefix)
+}
+
+fn replay_haskell_history_for_build<'a>(
+    source: &str,
+    package_name: &str,
+    namespace: &str,
+    package: &Package<crate::ast::Prime>,
+    prepared: Option<&'a PreparedBuildSignature>,
+) -> BuildHistoryReplay<'a, crate::backends::haskell::HaskellPublicHistory> {
+    if let Some(prepared) = prepared.filter(|prepared| {
+        prepared.source == source
+            && prepared.file.pkg == package_name
+            && prepared.haskell_history.contains_key(namespace)
+    }) {
+        check_build_signature_prefix(&prepared.file, &prepared.prefix)?;
+        let history = prepared.haskell_history[namespace]
+            .as_ref()
+            .map_err(|error| {
+                BackendError::Build(format!(
+                    "cannot plan Haskell names for `{package_name}`: {error}"
+                ))
+            })?;
+        return Ok((
+            std::borrow::Cow::Borrowed(&prepared.sealed),
+            std::borrow::Cow::Borrowed(history),
+        ));
+    }
+    let file = parse_build_history_signature(source, package_name)?;
+    let mut index = crate::backends::haskell::HaskellHistoryIndex::new(package, &file, namespace);
+    let prefix = replay_build_signature_history(&file, |generation, epoch| {
+        index.observe(generation, epoch);
+    })?;
+    let history = index.finish().map_err(|error| {
+        BackendError::Build(format!(
+            "cannot plan Haskell names for `{package_name}`: {error}"
+        ))
+    })?;
+    Ok((
+        std::borrow::Cow::Owned((file.version.saturating_sub(1), prefix.sealed())),
+        std::borrow::Cow::Owned(history),
+    ))
+}
+
+fn replay_go_history_for_build<'a>(
+    source: &str,
+    package_name: &str,
+    package: &Package<crate::ast::Prime>,
+    prepared: Option<&'a PreparedBuildSignature>,
+) -> BuildHistoryReplay<'a, BuildNameDeltas> {
+    if let Some(prepared) = prepared.filter(|prepared| {
+        prepared.source == source
+            && prepared.file.pkg == package_name
+            && prepared.go_history.is_some()
+    }) {
+        check_build_signature_prefix(&prepared.file, &prepared.prefix)?;
+        let history = prepared
+            .go_history
+            .as_ref()
+            .expect("history checked above")
+            .as_ref()
+            .map_err(|error| {
+                BackendError::Build(format!(
+                    "cannot plan Go names for `{package_name}`: {error}"
+                ))
+            })?;
+        return Ok((
+            std::borrow::Cow::Borrowed(&prepared.sealed),
+            std::borrow::Cow::Borrowed(history),
+        ));
+    }
+    let file = parse_build_history_signature(source, package_name)?;
+    let mut index = crate::backends::go::GoHistoryIndex::new(package, &file);
+    let prefix = replay_build_signature_history(&file, |generation, epoch| {
+        index.observe(generation, epoch);
+    })?;
+    let history = index.finish().map_err(|error| {
+        BackendError::Build(format!(
+            "cannot plan Go names for `{package_name}`: {error}"
+        ))
+    })?;
+    Ok((
+        std::borrow::Cow::Owned((file.version.saturating_sub(1), prefix.sealed())),
+        std::borrow::Cow::Owned(history),
+    ))
+}
+
+fn replay_swift_history_for_build<'a>(
+    source: &str,
+    package_name: &str,
+    namespace: &str,
+    package: &Package<crate::ast::Prime>,
+    prepared: Option<&'a PreparedBuildSignature>,
+) -> BuildHistoryReplay<'a, BuildNameDeltas> {
+    if let Some(prepared) = prepared.filter(|prepared| {
+        prepared.source == source
+            && prepared.file.pkg == package_name
+            && prepared.swift_history.contains_key(namespace)
+    }) {
+        check_build_signature_prefix(&prepared.file, &prepared.prefix)?;
+        let history = prepared.swift_history[namespace]
+            .as_ref()
+            .map_err(|error| {
+                BackendError::Build(format!(
+                    "cannot plan Swift names for `{package_name}`: {error}"
+                ))
+            })?;
+        return Ok((
+            std::borrow::Cow::Borrowed(&prepared.sealed),
+            std::borrow::Cow::Borrowed(history),
+        ));
+    }
+    let file = parse_build_history_signature(source, package_name)?;
+    let mut index = crate::backends::swift::SwiftHistoryIndex::new(package, &file, namespace);
+    let prefix = replay_build_signature_history(&file, |generation, epoch| {
+        index.observe(generation, epoch);
+    })?;
+    let history = index.finish().map_err(|error| {
+        BackendError::Build(format!(
+            "cannot plan Swift names for `{package_name}`: {error}"
+        ))
+    })?;
+    Ok((
+        std::borrow::Cow::Owned((file.version.saturating_sub(1), prefix.sealed())),
+        std::borrow::Cow::Owned(history),
+    ))
+}
+
+fn replay_java_history_for_build<'a>(
+    source: &str,
+    package_name: &str,
+    namespace: &str,
+    package: &Package<crate::ast::Prime>,
+    prepared: Option<&'a PreparedBuildSignature>,
+) -> BuildHistoryReplay<'a, BuildNameDeltas> {
+    if let Some(prepared) = prepared.filter(|prepared| {
+        prepared.source == source
+            && prepared.file.pkg == package_name
+            && prepared.java_history.contains_key(namespace)
+    }) {
+        check_build_signature_prefix(&prepared.file, &prepared.prefix)?;
+        let history = prepared.java_history[namespace].as_ref().map_err(|error| {
+            BackendError::Build(format!(
+                "cannot plan Java names for `{package_name}`: {error}"
+            ))
+        })?;
+        return Ok((
+            std::borrow::Cow::Borrowed(&prepared.sealed),
+            std::borrow::Cow::Borrowed(history),
+        ));
+    }
+    let file = parse_build_history_signature(source, package_name)?;
+    let mut index = crate::backends::java::JavaHistoryIndex::new(package, &file, namespace);
+    let prefix = replay_build_signature_history(&file, |generation, epoch| {
+        index.observe(generation, epoch);
+    })?;
+    let history = index.finish().map_err(|error| {
+        BackendError::Build(format!(
+            "cannot plan Java names for `{package_name}`: {error}"
+        ))
+    })?;
+    Ok((
+        std::borrow::Cow::Owned((file.version.saturating_sub(1), prefix.sealed())),
+        std::borrow::Cow::Owned(history),
+    ))
+}
+
+fn replay_python_export_history<'a>(
+    sig_content: &str,
+    package_name: &str,
+    package: &Package<crate::ast::Prime>,
+    prepared: Option<&'a PreparedBuildSignature>,
+) -> Result<PythonBuildHistory<'a>, BackendError> {
+    if let Some((prepared, history)) = prepared.and_then(|candidate| {
+        (candidate.source == sig_content && candidate.file.pkg == package_name)
+            .then_some(candidate)
+            .zip(candidate.python_history.as_ref())
+    }) {
+        check_build_signature_prefix(&prepared.file, &prepared.prefix)?;
+        let (exports, hosts) = history
+            .as_ref()
+            .map_err(|error| BackendError::Build(error.clone()))?;
+        return Ok((
+            std::borrow::Cow::Borrowed(exports),
+            std::borrow::Cow::Borrowed(hosts),
+        ));
+    }
+    let file = parse_build_history_signature(sig_content, package_name)?;
+    let mut history = crate::backends::python::PythonNameHistory::new(package, &file);
+    replay_build_signature_history(&file, |generation, epoch| {
+        history.observe(generation, epoch);
+    })?;
+    let (exports, hosts) = history.finish().map_err(BackendError::Build)?;
+    Ok((
+        std::borrow::Cow::Owned(exports),
+        std::borrow::Cow::Owned(hosts),
+    ))
 }
 
 fn kio_prime_backend(
@@ -2493,21 +3306,55 @@ fn rust_backend(
     // renderer re-emits the removed env-side host fns as deprecated
     // trait methods. The deprecation window is emitter policy; the Rust
     // backend re-emits every removed host fn the changelog records.
-    let sig = match &sig_content {
-        Some(content) => Some(replay_sig_for_build(content, &pkg_name)?),
-        None => None,
-    };
-    let root_opts = backends::rust::LowerOptions {
+    let mut root_opts = backends::rust::LowerOptions {
         crate_root_prefix: "crate".to_owned(),
         thread_safety,
-        sig,
+        sig: None,
     };
     let root_emit_start = Instant::now();
-    let root_krate =
-        backends::rust::lower_package_with_options(recovered_root, &crate_name, &root_opts)
-            .map_err(|e| {
-                BackendError::Build(format!("cannot emit crate for package `{pkg_name}`: {e}"))
-            })?;
+    let root_krate = match sig_content.as_deref() {
+        Some(content) => {
+            if let Some(prepared) = routed.signature.filter(|prepared| {
+                prepared.source == content
+                    && prepared.file.pkg == pkg_name
+                    && prepared.rust_name_history.is_some()
+            }) {
+                root_opts.sig = Some(
+                    replay_sig_for_build_with_prepared(content, &pkg_name, Some(prepared))?
+                        .into_owned(),
+                );
+                backends::rust::lower_package_with_history(
+                    recovered_root,
+                    &crate_name,
+                    &root_opts,
+                    prepared
+                        .rust_name_history
+                        .as_ref()
+                        .expect("checked Rust history"),
+                )
+            } else {
+                let file = crate::pass::parser::parse_signature_file(content, Some(&pkg_name))
+                    .map_err(|error| {
+                        BackendError::Build(format!(
+                            "signature changelog `{pkg_name}.sig.kio` failed to parse: {}",
+                            error.diag().1,
+                        ))
+                    })?;
+                backends::rust::lower_package_with_signature_file(
+                    recovered_root,
+                    &crate_name,
+                    &root_opts,
+                    &file,
+                )
+            }
+        }
+        None => backends::rust::lower_package_with_options(recovered_root, &crate_name, &root_opts),
+    }
+    .map_err(|error| {
+        BackendError::Build(format!(
+            "cannot emit crate for package `{pkg_name}`: {error}",
+        ))
+    })?;
 
     let root_emit_ms = build_timing::elapsed_ms(root_emit_start);
 
@@ -3122,6 +3969,9 @@ pub fn unit() -> . { () }
             entries.sort_by_key(|entry| entry.file_name());
             for entry in entries {
                 let path = entry.path();
+                if entry.file_name() == "cache_witness" {
+                    continue;
+                }
                 if entry.file_type().expect("stat Python artifact").is_dir() {
                     append_tree(root, &path, bytes);
                 } else {
@@ -3136,11 +3986,7 @@ pub fn unit() -> . { () }
 
         let root = dir.join("out/python");
         let mut bytes = Vec::new();
-        let runtime = root.join("app.py");
-        bytes.extend(b"app.py\0");
-        bytes.extend(fs::read(runtime).expect("read Python runtime artifact"));
-        bytes.push(0xff);
-        append_tree(&root, &root.join("app"), &mut bytes);
+        append_tree(&root, &root, &mut bytes);
         bytes
     }
 
@@ -3263,6 +4109,122 @@ pub fn unit() -> . { () }
 
     #[cfg(feature = "surface")]
     #[test]
+    fn multiple_targets_share_the_validated_signature_prefix() {
+        let dir = fresh_dir("shared-sig-prefix");
+        let (workspace, _) = typed_python_workspace(&dir);
+        let source = "sig app v(2);
+v(1) { nonbreaking { add { mod api { pub fn lost(); } } } }";
+        fs::write(dir.join("app.sig.kio"), source).expect("write signature");
+        let root = workspace.root_package.as_ref().expect("typed root");
+        let prepared = prepare_build_signature_for_targets(
+            root.package(),
+            &dir,
+            &Default::default(),
+            &Default::default(),
+            &Default::default(),
+            &[BuildTarget::Go, BuildTarget::Python],
+        )
+        .expect("validated prefix");
+        let first = replay_sig_for_build_with_prepared(source, "app", Some(&prepared))
+            .unwrap_or_else(|_| panic!("valid signature should replay"));
+        let second = replay_sig_for_build_with_prepared(source, "app", Some(&prepared))
+            .unwrap_or_else(|_| panic!("valid signature should replay"));
+        assert!(matches!(first, std::borrow::Cow::Borrowed(_)));
+        assert!(std::ptr::eq(first.as_ref(), second.as_ref()));
+        let changed = format!("{source}\nv(2) {{ breaking {{ remove {{ api.ghost; }} }} }}");
+        let error = replay_sig_for_build_with_prepared(&changed, "app", Some(&prepared));
+        assert!(
+            matches!(error, Err(BackendError::Build(message)) if message.contains("never added"))
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "surface")]
+    #[test]
+    fn go_history_reuses_checked_prefix_and_revalidates_changed_bytes() {
+        let dir = fresh_dir("go-history-prefix");
+        let (workspace, _) = typed_go_workspace(&dir);
+        let source = "sig app v(2);\nv(1) { nonbreaking { add { mod api { pub fn lost(); } } } }";
+        fs::write(dir.join("app.sig.kio"), source).expect("write signature");
+        let root = workspace.root_package.as_ref().expect("typed root");
+        let prepared = prepare_build_signature_for_targets(
+            root.package(),
+            &dir,
+            &Default::default(),
+            &Default::default(),
+            &Default::default(),
+            &[BuildTarget::Go],
+        )
+        .expect("checked Go prefix");
+        let (sealed, history) =
+            replay_go_history_for_build(source, "app", root.package(), Some(&prepared))
+                .unwrap_or_else(|_| panic!("reuse checked Go history"));
+        assert!(matches!(sealed, std::borrow::Cow::Borrowed(_)));
+        assert!(matches!(history, std::borrow::Cow::Borrowed(_)));
+        let changed = format!("{source}\nv(2) {{ breaking {{ remove {{ api.ghost; }} }} }}");
+        let error = replay_go_history_for_build(&changed, "app", root.package(), Some(&prepared));
+        assert!(
+            matches!(error, Err(BackendError::Build(message)) if message.contains("never added"))
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "surface")]
+    #[test]
+    fn python_prefix_reuse_preserves_advisory_and_invalid_draft_error() {
+        let dir = fresh_dir("python-sig-advisory-prefix");
+        let (workspace, target) = typed_python_workspace(&dir);
+        let source = "sig app v(2);
+v(1) { nonbreaking { add { mod api { pub fn lost(); } } } }
+v(2) { breaking { remove { api.ghost; } } }";
+        fs::write(dir.join("app.sig.kio"), source).expect("write invalid draft");
+        let root = workspace.root_package.as_ref().expect("typed root");
+        let prepared = prepare_build_signature_for_targets(
+            root.package(),
+            &dir,
+            &Default::default(),
+            &Default::default(),
+            &Default::default(),
+            &[BuildTarget::Python],
+        )
+        .expect("valid sealed prefix");
+        let mut old_advisory = String::new();
+        let mut reused_advisory = String::new();
+        crate::cmd::sig::warn_if_unrecorded_breaking_buffered(
+            root.package(),
+            &dir,
+            &mut old_advisory,
+        );
+        crate::cmd::sig::warn_if_unrecorded_breaking_with_prefix_buffered(
+            root.package(),
+            &prepared.file,
+            &prepared.prefix,
+            &mut reused_advisory,
+        );
+        assert!(
+            old_advisory.contains("warning:"),
+            "the advisory must actually fire"
+        );
+        assert_eq!(old_advisory, reused_advisory);
+        let cache = crate::cache::enriched::EnrichedCache::disabled();
+        let label = build_timing::package_label(root.package());
+        let routed = SharedRoutedPackage::new(root, &cache, &label);
+        let err = python_backend(
+            &dir,
+            &target,
+            &workspace,
+            &routed,
+            &crate::cache::artifact::ArtifactCache::disabled(),
+            Some(&prepared),
+        );
+        assert!(
+            matches!(err, Err(BackendError::Build(message)) if message.contains("never added"))
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "surface")]
+    #[test]
     fn python_build_omits_sealed_retained_history_after_artifact_miss() {
         let dir = fresh_dir("python-sig-replay");
         let (workspace, target) = typed_python_workspace(&dir);
@@ -3278,13 +4240,16 @@ pub fn unit() -> . { () }
             &workspace,
             &routed,
             &artifact_cache,
+            None,
         ));
-        assert!(dir.join("out/python/app.py").is_file());
-        assert!(dir.join("out/python/app/__init__.pyi").is_file());
-        assert!(dir.join("out/python/app/_kio_stub_0000.pyi").is_file());
-        assert!(!dir.join("out/python/app.pyi").exists());
+        assert!(dir.join("out/python/src/app/__init__.py").is_file());
+        assert!(dir.join("out/python/src/app/__init__.pyi").is_file());
+        assert!(dir.join("out/python/src/app/_kio_stub_0000.pyi").is_file());
+        assert!(!dir.join("out/python/app.py").exists());
+        assert!(dir.join("out/python/pyproject.toml").is_file());
+        assert!(dir.join("out/python/src/kio_static/py.typed").is_file());
         let without_signature = python_artifact_bytes(&dir);
-        let stale_shard = dir.join("out/python/app/_kio_stub_9999.pyi");
+        let stale_shard = dir.join("out/python/src/app/_kio_stub_9999.pyi");
         fs::write(&stale_shard, "obsolete shard\n").expect("write stale Python stub shard");
         let sibling_witness = dir.join("out/user-owned-witness");
         fs::write(&sibling_witness, "outside the Python target\n")
@@ -3298,6 +4263,7 @@ pub fn unit() -> . { () }
             &workspace,
             &routed,
             &artifact_cache,
+            None,
         ));
         assert!(
             !stale_shard.exists(),
@@ -3331,22 +4297,48 @@ pub fn unit() -> . { () }
             &workspace,
             &routed,
             &artifact_cache,
+            None,
         ));
         let with_retained_root = python_artifact_bytes(&dir);
         assert_eq!(
             without_signature, with_retained_root,
             "sealed retained history must not change live-only Python artifacts"
         );
+        assert!(
+            !dir.join("out/python/cache_witness").exists(),
+            "a different signature must not reuse a stale Python name map"
+        );
+        fs::write(
+            dir.join("out/python/cache_witness"),
+            "history-specific artifact\n",
+        )
+        .expect("write warm-cache witness");
+        let history_key = artifact_key_for_workspace(
+            "python",
+            &target,
+            &workspace,
+            Some(SEALED_RETAINED_HOST_SIG),
+        );
+        let warm_cache = crate::cache::artifact::ArtifactCache::open(dir.join("warm-cache"))
+            .expect("open fresh Python warm cache");
+        warm_cache.store(&history_key, &dir.join("out/python"));
+        expect_python_build(python_backend(
+            &dir,
+            &target,
+            &workspace,
+            &routed,
+            &warm_cache,
+            None,
+        ));
         assert_eq!(
             fs::read_to_string(dir.join("out/python/cache_witness"))
-                .expect("valid retained history reused the live-only artifact"),
-            "same live-only artifact\n",
-            "valid signature history unnecessarily partitioned Python's artifact cache"
+                .expect("unchanged validated history reuses its artifact"),
+            "history-specific artifact\n"
         );
 
         fs::write(dir.join("app.sig.kio"), "sig app v(1)\n")
             .expect("write malformed changed signature");
-        let err = match python_backend(&dir, &target, &workspace, &routed, &artifact_cache) {
+        let err = match python_backend(&dir, &target, &workspace, &routed, &artifact_cache, None) {
             Ok(()) => panic!("malformed signature incorrectly accepted a Python cache hit"),
             Err(BackendError::Build(message)) => message,
             Err(BackendError::UnknownBackend(message)) => {
@@ -3370,7 +4362,7 @@ v(1) {
 ",
         )
         .expect("write replay-incoherent changed signature");
-        let err = match python_backend(&dir, &target, &workspace, &routed, &artifact_cache) {
+        let err = match python_backend(&dir, &target, &workspace, &routed, &artifact_cache, None) {
             Ok(()) => panic!("incoherent signature incorrectly accepted a Python cache hit"),
             Err(BackendError::Build(message)) => message,
             Err(BackendError::UnknownBackend(message)) => {
@@ -3493,40 +4485,55 @@ v(1) {
         assert_eq!(without_signature.1, with_retained.1);
         assert_ne!(without_signature.2, with_retained.2);
         assert_ne!(without_signature.3, with_retained.3);
-        assert!(with_retained.3.contains(
-            "public typealias KioHostType_api__Box<T0> = KioApply1<KioHostTypeMk_api__Box, T0>"
+        assert!(with_retained.2.contains(
+            "public typealias Box<T0> = App::KioApply1<App::KioNative<App::AppTypeConstructors.Api.BoxConstructor>, T0>"
+        ));
+        assert!(with_retained.2.contains(
+            "public typealias BoxConstructor = App::KioNative<App::AppTypeConstructors.Api.BoxConstructor>"
+        ));
+        assert!(
+            with_retained
+                .3
+                .contains("public typealias Token<T0> = App::KioApply1<TokenConstructor, T0>")
+        );
+        assert!(with_retained.2.contains(
+            "@available(*, deprecated, message: \"Kio host type `api.Box` is retained only for removed host declarations from contract v2\")\n    public typealias Box<T0>"
         ));
         assert!(with_retained.3.contains(
-            "public typealias KioHostTypeMk_api__Box = KioNative<KioHostTypeIdentity_api__Box>"
+            "@available(*, deprecated, message: \"Kio newtype `api.Token` is retained only for removed host declarations from contract v2\")\n    public typealias Token<T0>"
         ));
-        assert!(with_retained.3.contains(
-            "public typealias KioNewtype_api__Token<H: AppHost, T0> = KioApply1<KioNewtypeMk_api__Token<H>, T0>"
-        ));
-        for (kind, name, declaration) in [
-            ("host type", "Box", "typealias KioHostType_api__Box<T0>"),
-            (
-                "newtype",
-                "Token",
-                "typealias KioNewtype_api__Token<H: AppHost, T0>",
-            ),
-        ] {
-            assert!(with_retained.3.contains(&format!(
-                "@available(*, deprecated, message: \"Kio {kind} `api.{name}` is retained only for removed host declarations from contract v2\")\npublic {declaration}"
-            )));
-        }
         assert!(!with_retained.3.contains("Unused"));
         let old_message = "Kio host fn `api.old` was removed at contract v2";
         let old_attribute = format!("@available(*, deprecated, message: \"{old_message}\")");
-        assert_eq!(with_retained.0.matches(&old_attribute).count(), 2);
-        assert!(with_retained.0.contains("\tfunc api__old("));
+        let host = &with_retained.0;
+        let pkg = &with_retained.1;
+        let ffi = &with_retained.2;
+        let shapes = &with_retained.3;
+        assert_eq!(host.matches(&old_attribute).count(), 2);
+        assert!(host.contains(&format!(
+            "public protocol Host {{\n\t\t\tassociatedtype Root: AppHost\n\t\t\t{old_attribute}\n\t\t\tfunc old(_ value:"
+        )));
+        assert!(host.contains(&format!(
+            "public extension AppCapabilities.Api.Host {{\n\t{old_attribute}\n\tfunc old(_ value:"
+        )));
+        assert!(host.contains(&format!("fatalError(\"{old_message}\")")));
+        assert!(!host.contains("func api__old("));
+        let packed = "App::Package<Root>.Api.Box<App::Package<Root>.Api.Token<App::KioUnit>>";
+        assert!(host.contains(&format!("func old(_ value: {packed}) -> {packed}")));
+        assert!(!ffi.contains("public typealias Old"));
+        assert!(!ffi.contains("public typealias Env_"));
+        assert!(!pkg.contains("func old("));
+        assert!(!pkg.contains("api__old"));
+        assert!(!pkg.contains("Token"));
         assert!(
-            with_retained
-                .0
-                .contains(&format!("fatalError(\"{old_message}\")"))
+            !ffi.lines()
+                .any(|line| line.contains("Exp_") && line.contains("Token"))
         );
-        assert!(with_retained.2.contains("Env_api__old_arg0"));
-        assert!(!with_retained.1.contains("api__old"));
-        assert!(!with_retained.1.contains("KioType_Token"));
+        assert!(!ffi.contains("extension Package.Api.TokenConstructor:"));
+        assert!(!shapes.lines().chain(ffi.lines()).any(|line| {
+            line.contains("TokenConstructor")
+                && (line.contains("public init") || line.contains("public func value"))
+        }));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -3805,6 +4812,64 @@ v(1) {
             "a different signature must not restore the first artifact"
         );
         assert!(cache.restore(&first, &dir.join("matching-signature")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "surface")]
+    #[test]
+    fn swift_artifact_labels_follow_checked_callable_binders() {
+        let dir = fresh_dir("swift-method-type-name-cache");
+        fs::write(
+            dir.join("app.pkg.kio"),
+            "pkg app; build { cache (); target (swift, \"apple\") { out \"out/swift/\"; } } bridge { api; }",
+        )
+        .expect("write package file");
+        let artifacts = crate::cache::artifact::ArtifactCache::open(dir.join("artifacts"))
+            .expect("open artifact cache");
+        let enriched = crate::cache::enriched::EnrichedCache::disabled();
+        let build = |source: &str, cache: &crate::cache::artifact::ArtifactCache| {
+            fs::write(dir.join("api.kio"), source).expect("write source module");
+            let mut diagnostics = String::new();
+            let workspace =
+                check::compile_workspace_at_buffered(&dir, false, false, &mut diagnostics)
+                    .unwrap_or_else(|code| panic!("typecheck failed with {code:?}: {diagnostics}"));
+            let root = workspace.root_package.as_ref().expect("typed root");
+            let build = root
+                .package_file()
+                .and_then(|file| file.package_file().build.as_ref())
+                .expect("Swift build settings");
+            let target = &build.targets[0];
+            let prime = kio_prime::emit_module(root.module("api").expect("typed API"));
+            let label = build_timing::package_label(root.package());
+            let routed = SharedRoutedPackage::new(root, &enriched, &label);
+            expect_backend_build(
+                "Swift",
+                swift_backend(&dir, target, &workspace, &routed, cache),
+            );
+            let (_, package, _, _) = swift_artifacts(&dir);
+            (prime, package)
+        };
+
+        let shadowed =
+            "mod api; pub fn last[Item](first: Item)[Item](second: Item) -> Item { second }";
+        let cold = crate::cache::artifact::ArtifactCache::disabled();
+        let (prime, direct) = build(shadowed, &cold);
+        assert!(
+            direct.contains("func last<Item, ItemN2>(_ first: Item, _ second: ItemN2) -> ItemN2")
+        );
+        let (reparsed, through_prime) = build(&prime, &cold);
+        assert_eq!(reparsed, prime);
+        assert_eq!(through_prime, direct);
+        assert_eq!(build(shadowed, &artifacts).1, direct);
+
+        let ordinary = "mod api; pub fn last[Item](first: Item)[Payload](second: Payload) -> Payload { second }";
+        let (ordinary_prime, renamed) = build(ordinary, &artifacts);
+        assert_ne!(ordinary_prime, prime);
+        assert!(
+            renamed
+                .contains("func last<Item, Payload>(_ first: Item, _ second: Payload) -> Payload")
+        );
+        assert_eq!(build(shadowed, &artifacts).1, direct);
         let _ = fs::remove_dir_all(&dir);
     }
 }

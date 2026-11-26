@@ -1,0 +1,5 @@
+mod a_/b;
+
+host fn first();
+
+pub fn run() { first() }

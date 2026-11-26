@@ -1,0 +1,21 @@
+sig history v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod api/history_ {
+        pub fn value()
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod api/history {
+        pub fn value()
+      }
+    }
+  }
+}

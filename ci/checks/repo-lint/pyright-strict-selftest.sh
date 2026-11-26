@@ -34,22 +34,22 @@ fi
 [ "$2" = python ]
 case ${KIO_FAKE_STUB_SCENARIO:-missing-beta} in
   missing-beta)
-    mkdir -p out/python/alpha
-    printf 'runtime = 1\n' >out/python/alpha.py
-    printf 'runtime = 2\n' >out/python/beta.py
-    printf 'from ._kio_stub_0000 import *\n' >out/python/alpha/__init__.pyi
-    printf 'runtime: int\n' >out/python/alpha/_kio_stub_0000.pyi
+    mkdir -p out/python/src/alpha out/python/src/beta
+    printf 'runtime = 1\n' >out/python/src/alpha/__init__.py
+    printf 'runtime = 2\n' >out/python/src/beta/__init__.py
+    printf 'from ._kio_stub_0000 import *\n' >out/python/src/alpha/__init__.pyi
+    printf 'runtime: int\n' >out/python/src/alpha/_kio_stub_0000.pyi
     ;;
   missing-shard)
-    mkdir -p out/python/alpha
-    printf 'runtime = 1\n' >out/python/alpha.py
-    printf 'from ._kio_stub_0000 import *\n' >out/python/alpha/__init__.pyi
+    mkdir -p out/python/src/alpha out/python/src/beta
+    printf 'runtime = 1\n' >out/python/src/alpha/__init__.py
+    printf 'from ._kio_stub_0000 import *\n' >out/python/src/alpha/__init__.pyi
     ;;
   missing-reexport)
-    mkdir -p out/python/alpha
-    printf 'runtime = 1\n' >out/python/alpha.py
-    : >out/python/alpha/__init__.pyi
-    printf 'runtime: int\n' >out/python/alpha/_kio_stub_0000.pyi
+    mkdir -p out/python/src/alpha out/python/src/beta
+    printf 'runtime = 1\n' >out/python/src/alpha/__init__.py
+    : >out/python/src/alpha/__init__.pyi
+    printf 'runtime: int\n' >out/python/src/alpha/_kio_stub_0000.pyi
     ;;
   *) exit 2 ;;
 esac
@@ -88,13 +88,13 @@ if (
   exit 1
 fi
 
-if ! grep -Fq 'out/python/beta.py` has no generated stub package' "$stderr"; then
+if ! grep -Fq 'out/python/src/beta/__init__.py` has no generated stub package' "$stderr"; then
   printf 'pyright-strict-selftest: missing per-runtime diagnostic\n' >&2
   cat "$stderr" >&2
   exit 1
 fi
 
-if [ "$(wc -l <"$calls")" -ne 1 ] || ! grep -Fq 'out/python/alpha' "$calls"; then
+if [ "$(wc -l <"$calls")" -ne 1 ] || ! grep -Fq 'out/python/src/alpha' "$calls"; then
   printf 'pyright-strict-selftest: complete alpha stub package was not checked exactly once\n' >&2
   cat "$calls" >&2
   exit 1
@@ -114,7 +114,7 @@ if (
   printf 'pyright-strict-selftest: missing declaration shard passed\n' >&2
   exit 1
 fi
-if ! grep -Fq 'out/python/alpha` has no generated declaration shard' \
+if ! grep -Fq 'out/python/src/alpha` has no generated declaration shard' \
     "$missing_shard_stderr"; then
   printf 'pyright-strict-selftest: missing declaration-shard diagnostic\n' >&2
   cat "$missing_shard_stderr" >&2
@@ -161,20 +161,20 @@ else
 fi
 
 layout=$fixture/layout
-mkdir -p "$layout/alpha" "$layout/beta"
-cat >"$layout/alpha.py" <<'PY'
+mkdir -p "$layout/src/alpha" "$layout/src/beta"
+cat >"$layout/src/alpha/__init__.py" <<'PY'
 RUNTIME_MARKER = "alpha-runtime"
 
 def make() -> str:
     return "alpha-runtime-value"
 PY
-cat >"$layout/beta.py" <<'PY'
+cat >"$layout/src/beta/__init__.py" <<'PY'
 RUNTIME_MARKER = "beta-runtime"
 
 def make() -> str:
     return "beta-runtime-value"
 PY
-cat >"$layout/alpha/__init__.pyi" <<'PYI'
+cat >"$layout/src/alpha/__init__.pyi" <<'PYI'
 from ._kio_stub_0000 import *
 from ._kio_stub_0001 import *
 PYI
@@ -193,8 +193,8 @@ class Left(typing.TypedDict, typing.Generic[_kio_stub_0001.RightVar], total=Fals
 
 _PrivateLeft: typing.TypeAlias = Left
 PYI
-} >"$layout/alpha/_kio_stub_0000.pyi"
-cat >"$layout/alpha/_kio_stub_0001.pyi" <<'PYI'
+} >"$layout/src/alpha/_kio_stub_0000.pyi"
+cat >"$layout/src/alpha/_kio_stub_0001.pyi" <<'PYI'
 from __future__ import annotations
 import typing
 from . import _kio_stub_0000 as _kio_stub_0000  # pyright: ignore[reportPrivateUsage]
@@ -207,10 +207,10 @@ class Right(typing.TypedDict, typing.Generic[RightVar], total=False):
 
 def make() -> _kio_stub_0000.Left[int]: ...
 PYI
-cat >"$layout/beta/__init__.pyi" <<'PYI'
+cat >"$layout/src/beta/__init__.pyi" <<'PYI'
 from ._kio_stub_0000 import *
 PYI
-cat >"$layout/beta/_kio_stub_0000.pyi" <<'PYI'
+cat >"$layout/src/beta/_kio_stub_0000.pyi" <<'PYI'
 import typing
 
 class Marker(typing.TypedDict):
@@ -243,7 +243,7 @@ assert alpha.make() == "alpha-runtime-value"
 assert beta.make() == "beta-runtime-value"
 PY
 cat >"$layout/pyrightconfig.json" <<'JSON'
-{ "typeCheckingMode": "strict", "pythonVersion": "3.10" }
+{ "typeCheckingMode": "strict", "pythonVersion": "3.10", "extraPaths": ["src"] }
 JSON
 cat >"$layout/huge_protocol.pyi" <<'PYI'
 import typing
@@ -270,11 +270,11 @@ done
 alpha_first_declarations=$(awk '
   /^[^[:space:]#]/ && $1 != "from" && $1 != "import" { count++ }
   END { print count + 0 }
-' "$layout/alpha/_kio_stub_0000.pyi")
+' "$layout/src/alpha/_kio_stub_0000.pyi")
 alpha_all_declarations=$(awk '
   /^[^[:space:]#]/ && $1 != "from" && $1 != "import" { count++ }
   END { print count + 0 }
-' "$layout/alpha"/_kio_stub_*.pyi)
+' "$layout/src/alpha"/_kio_stub_*.pyi)
 if [ "$alpha_first_declarations" -ne 256 ] || [ "$alpha_all_declarations" -le 256 ]; then
   printf 'pyright-strict-selftest: malformed cross-shard fixture (%s / %s declarations)\n' \
     "$alpha_first_declarations" "$alpha_all_declarations" >&2
@@ -317,14 +317,14 @@ case $("$MYPY" --version) in
     exit 2
     ;;
 esac
-(cd "$layout" && "$MYPY" --strict --python-version 3.10 --no-incremental \
+(cd "$layout" && MYPYPATH="$layout/src" "$MYPY" --strict --python-version 3.10 --no-incremental \
     --cache-dir="$fixture/mypy-cache" consumer.py) \
   >"$fixture/mypy-positive.log" 2>&1 || {
     printf 'pyright-strict-selftest: mypy cross-shard positive fixture failed\n' >&2
     cat "$fixture/mypy-positive.log" >&2
     exit 1
   }
-if (cd "$layout" && "$MYPY" --strict --python-version 3.10 --no-incremental \
+if (cd "$layout" && MYPYPATH="$layout/src" "$MYPY" --strict --python-version 3.10 --no-incremental \
     --cache-dir="$fixture/mypy-cache" consumer_negative.py) \
     >"$fixture/mypy-negative.log" 2>&1; then
   printf 'pyright-strict-selftest: mypy cross-shard identity mismatch passed\n' >&2
@@ -336,4 +336,4 @@ if ! grep -Fq 'Incompatible types in assignment' "$fixture/mypy-negative.log"; t
   exit 1
 fi
 
-PYTHONPATH=$layout python3 "$layout/runtime_probe.py"
+PYTHONPATH=$layout/src python3 "$layout/runtime_probe.py"

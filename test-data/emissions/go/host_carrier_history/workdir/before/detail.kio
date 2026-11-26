@@ -1,0 +1,3 @@
+mod before/detail;
+
+host type Cell;

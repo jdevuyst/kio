@@ -1,0 +1,13 @@
+pkg package_prelude_class;
+
+build {
+  target haskell {
+    out "out/haskell";
+    baseline ghc9_10;
+    namespace "Monad"
+  }
+}
+
+bridge {
+  api
+}

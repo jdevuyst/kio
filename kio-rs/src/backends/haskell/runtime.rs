@@ -1,49 +1,43 @@
-//! Haskell backend — runtime-support library.
+//! Runtime support for the generated Haskell library.
 //!
-//! The Haskell backend emits the package's exact host-type marker class plus
-//! its package-specific runtime support in the public `<Ns>` facade module.
-//! The marker class is exported; the runtime declarations are private helpers
-//! the emitter calls instead of inlining. Keeping them in the facade gives each
-//! artifact one self-contained Haskell source file while the namespace-derived
-//! private names keep distinct package artifacts isolated.
-//!
-//! The primary body renders Kio at native Haskell types. A namespace-derived
-//! private carrier remains the typed universal floor for phase-abstract shapes that cannot
-//! be named more precisely; a concrete Kio `host type` never enters it and
-//! stays the associated type selected by the host marker. Neither path uses
-//! `Data.Dynamic`, `unsafeCoerce`, or a carrier walk.
-//! Every emitted function is **monad-polymorphic** (`Monad m => …`); the
-//! host record is a value record of `m`-returning functions; the exported
-//! surface is `Monad m => …`. Kio is **strict**: host effects sequence
-//! through the monad (`>>=` / `do`) for effect order, and bound values are
-//! forced (the carrier's scalar fields and strictness helper are strict) for value
-//! strictness in a lazy host.
-//!
-//! What lives here:
-//!
-//! - the package-specific host marker class and its exact associated types;
-//! - the private carrier — the internal universal floor for abstract shapes;
-//! - the strictness helper — strict identity (`seq`), forcing a bound value to
-//!   weak-head normal form so a `let` / `Seq` binding's value is evaluated
-//!   when Kio's strict semantics says it is, not lazily on first use.
-//! - projection / sum-tag helpers — total accessors the body uses to read a
-//!   product slot / a sum's tag + payload, panicking with a clear message
-//!   on a malformed value (an emitter contract violation, never user
-//!   input).
-//! - the Boolean and scalar projectors used by that floor.
-//!
-//! The declarations live here as a canonical `&str` template so they ship with
-//! the kio-rs binary; [`runtime_declarations`] binds the package's host-type
-//! inventory and namespace-derived private names before the facade renderer
-//! selects its imports.
+//! Host modules expose the associated type families that the host
+//! implements. The hidden core module binds its runtime support to those
+//! families. It also owns the private representation of abstract values
+//! and the strictness helper that forces Kio bindings in a lazy host.
 
-/// Render the package-specific host-type class and private runtime support
-/// declarations that are appended to the generated facade module.
 pub(crate) fn runtime_declarations(
     package: &crate::pass::resolve::Package<crate::ast::Routed>,
     prepared: &crate::backends::boundary_facade::PreparedBoundaryCallableSites,
     host_types_class: &str,
     host_types: &super::skin::HaskellHostTypes,
+    runtime_names: &super::naming::RuntimeNames,
+    standard_names: &super::naming::StandardNames,
+) -> String {
+    let declarations: Vec<_> = host_types
+        .declarations_by_owner()
+        .into_values()
+        .flatten()
+        .collect();
+    let host_types = render_host_type_class(
+        package,
+        prepared,
+        host_types_class,
+        declarations,
+        runtime_names,
+        standard_names,
+    );
+    format!(
+        "{host_types}{}",
+        render_runtime_body(runtime_names, standard_names)
+    )
+}
+
+/// Render host-type completeness and associated families for one class.
+fn render_host_type_class(
+    package: &crate::pass::resolve::Package<crate::ast::Routed>,
+    prepared: &crate::backends::boundary_facade::PreparedBoundaryCallableSites,
+    host_types_class: &str,
+    declarations: Vec<&super::skin::HaskellHostType>,
     runtime_names: &super::naming::RuntimeNames,
     standard_names: &super::naming::StandardNames,
 ) -> String {
@@ -54,7 +48,6 @@ pub(crate) fn runtime_declarations(
     let mut private_defaults = String::new();
     let mut missing_instances = String::new();
     let mut required_constraints = Vec::new();
-    let declarations: Vec<_> = host_types.declarations().collect();
     if declarations.is_empty() {
         class_members.push_str("  -- This package declares no host types.\n");
     } else {
@@ -174,15 +167,69 @@ pub(crate) fn runtime_declarations(
             kind = standard_names.data_kind,
         )
     };
-    format!(
-        "{enforcement}{class_decl}{deprecation_pragmas}\n{}",
-        render_runtime_body(runtime_names, standard_names)
-    )
+    format!("{enforcement}{class_decl}{deprecation_pragmas}\n")
+}
+
+/// Render one owner's associated host-type class in its own module.
+pub(super) fn render_owner_types_module(
+    package: &crate::pass::resolve::Package<crate::ast::Routed>,
+    prepared: &crate::backends::boundary_facade::PreparedBoundaryCallableSites,
+    module_name: &str,
+    declarations: &[&super::skin::HaskellHostType],
+    runtime_names: &super::naming::RuntimeNames,
+    standard_names: &super::naming::StandardNames,
+) -> String {
+    let declarations: Vec<_> = declarations
+        .iter()
+        .map(|declaration| {
+            let mut declaration = (*declaration).clone();
+            declaration.assoc_name =
+                super::layout::type_name(&declaration.source_name, &["Types", "Host"]);
+            declaration
+        })
+        .collect();
+    let body = render_host_type_class(
+        package,
+        prepared,
+        "Types",
+        declarations.iter().collect(),
+        runtime_names,
+        standard_names,
+    );
+    let mut output = String::from("-- Generated by kio — do not edit by hand.\n");
+    for pragma in [
+        "ConstraintKinds",
+        "DataKinds",
+        "ExplicitNamespaces",
+        "FlexibleContexts",
+        "FlexibleInstances",
+        "KindSignatures",
+        "PackageImports",
+        "PolyKinds",
+        "TypeFamilies",
+        "TypeOperators",
+        "UndecidableInstances",
+        "UndecidableSuperClasses",
+    ] {
+        output.push_str(&format!("{{-# LANGUAGE {pragma} #-}}\n"));
+    }
+    output.push_str(&format!("module {module_name} (Types(..)) where\n"));
+    output.push_str("import qualified \"base\" Prelude\n");
+    for (package, module, alias) in standard_names.imports() {
+        if super::emit::references_standard(&body, alias) {
+            output.push_str(&format!(
+                "import qualified \"{package}\" {module} as {alias}\n"
+            ));
+        }
+    }
+    output.push('\n');
+    output.push_str(&body);
+    output
 }
 
 /// Renders an unbounded constraint set without GHC's flat-tuple arity cap,
 /// while balancing the tree keeps type-synonym expansion depth logarithmic.
-fn balanced_constraint_tree(constraints: &[String], indent: usize) -> String {
+pub(super) fn balanced_constraint_tree(constraints: &[String], indent: usize) -> String {
     debug_assert!(!constraints.is_empty());
     if let [constraint] = constraints {
         return constraint.clone();

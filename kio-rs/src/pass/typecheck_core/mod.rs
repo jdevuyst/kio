@@ -172,6 +172,8 @@ pub(crate) use memo::{
 };
 
 mod aliases;
+#[cfg(test)]
+pub(crate) use aliases::AliasTransportEdge;
 pub(crate) use aliases::canonicalize_deep_for_comparison;
 #[cfg(all(test, feature = "surface"))]
 pub(crate) use aliases::{

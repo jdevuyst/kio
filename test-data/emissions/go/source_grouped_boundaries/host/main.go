@@ -7,17 +7,17 @@ import (
 
 type host struct{ events *[]int32 }
 
-func (host) KioHostIn_api_Count(value int32) int32  { return value }
-func (host) KioHostOut_api_Count(value int32) int32 { return value }
-func (h host) Api__split(left, right int32) int32 {
+func (host) CountToKio(value int32) int32  { return value }
+func (host) CountFromKio(value int32) int32 { return value }
+func (h host) Split(left, right int32) int32 {
 	*h.events = append(*h.events, left, right)
 	return left
 }
-func (h host) Api__packed(pair artifact.Env_Api__packed_arg0[int32]) int32 {
+func (h host) Packed(pair artifact.Product[int32, int32]) int32 {
 	*h.events = append(*h.events, pair.F0, pair.F1)
 	return pair.F0
 }
-func (h host) Api__seed() int32 {
+func (h host) Seed() int32 {
 	value := int32(len(*h.events) + 1)
 	*h.events = append(*h.events, value)
 	return value
@@ -47,7 +47,7 @@ func main() {
 	if pkg.Api.Callback(step, pair) != 9 || pkg.Api.Substituted(step, pair) != 9 {
 		panic("product callback or substitution")
 	}
-	if pkg.Api.KioType_Pair.Get(pkg.Api.KioType_Pair.Mk(pair)) != pair {
+	if pkg.Api.Pair.Get(pkg.Api.Pair.Mk(pair)) != pair {
 		panic("newtype member grouping")
 	}
 	fmt.Println("source grouping and package roles ok")

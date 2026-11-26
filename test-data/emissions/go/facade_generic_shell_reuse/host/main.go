@@ -9,21 +9,21 @@ import (
 
 type host struct{}
 
-func (host) KioHostIn_api_Flag(value bool) bool { return value }
+func (host) FlagToKio(value bool) bool { return value }
 
-func (host) KioHostOut_api_Flag(value bool) bool { return value }
+func (host) FlagFromKio(value bool) bool { return value }
 
-func (host) KioHostIn_api_I32(value int32) int32 { return value }
+func (host) I32ToKio(value int32) int32 { return value }
 
-func (host) KioHostOut_api_I32(value int32) int32 { return value }
+func (host) I32FromKio(value int32) int32 { return value }
 
-func (host) KioHostIn_api_I64(value int64) int64 { return value }
+func (host) I64ToKio(value int64) int64 { return value }
 
-func (host) KioHostOut_api_I64(value int64) int64 { return value }
+func (host) I64FromKio(value int64) int64 { return value }
 
-func (host) KioHostIn_api_Text(value string) string { return value }
+func (host) TextToKio(value string) string { return value }
 
-func (host) KioHostOut_api_Text(value string) string { return value }
+func (host) TextFromKio(value string) string { return value }
 
 func main() {
 	alphaPackage := alpha.New[bool, int32, int64, string](host{})
@@ -41,20 +41,20 @@ func main() {
 	var pairBNumber int64 = pairBOut.F1
 	fmt.Printf("alpha product bool/i64: %t %d\n", pairBFlag, pairBNumber)
 
-	var sumA alpha.Sum[int32, string] = alpha.NewExp_Api__sumA_arg0_0[bool, int32, int64, string](11)
+	var sumA alpha.Sum[int32, string] = alpha.NewSumAArg0Case1[int32, string](11)
 	sumAOut := alphaPackage.Api.SumA(sumA)
 	switch arm := sumAOut.Case().(type) {
-	case alpha.Exp_Api__sumA_ret_0[bool, int32, int64, string]:
+	case alpha.SumAResultCase1[int32, string]:
 		var value int32 = arm.Value()
 		fmt.Printf("alpha sum i32/string: %d\n", value)
 	default:
 		panic("alpha sum_a returned the wrong arm")
 	}
 
-	var sumB alpha.Sum[bool, int64] = alpha.NewExp_Api__sumB_arg0_1[bool, int32, int64, string](12)
+	var sumB alpha.Sum[bool, int64] = alpha.NewSumBArg0Case2[bool, int64](12)
 	sumBOut := alphaPackage.Api.SumB(sumB)
 	switch arm := sumBOut.Case().(type) {
-	case alpha.Exp_Api__sumB_ret_1[bool, int32, int64, string]:
+	case alpha.SumBResultCase2[bool, int64]:
 		var value int64 = arm.Value()
 		fmt.Printf("alpha sum bool/i64: %d\n", value)
 	default:
@@ -64,17 +64,17 @@ func main() {
 	var zero alpha.Sum[int32, string]
 	zeroOut := alphaPackage.Api.SumA(zero)
 	switch arm := zeroOut.Case().(type) {
-	case alpha.Exp_Api__sumA_ret_0[bool, int32, int64, string]:
+	case alpha.SumAResultCase1[int32, string]:
 		var value int32 = arm.Value()
 		fmt.Printf("alpha sum zero: %d\n", value)
 	default:
 		panic("alpha zero sum did not select its first arm")
 	}
 
-	betaSum := beta.NewExp_Api__sumA_arg0_1[bool, int32, int64, string]("beta")
+	betaSum := beta.NewSumAArg0Case2[int32, string]("beta")
 	betaOut := betaPackage.Api.SumA(betaSum)
 	switch arm := betaOut.Case().(type) {
-	case beta.Exp_Api__sumA_ret_1[bool, int32, int64, string]:
+	case beta.SumAResultCase2[int32, string]:
 		var value string = arm.Value()
 		fmt.Printf("beta sum i32/string: %s\n", value)
 	default:

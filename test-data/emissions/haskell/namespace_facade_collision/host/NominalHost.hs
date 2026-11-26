@@ -1,23 +1,17 @@
-{-# LANGUAGE KindSignatures #-}
-
-module NominalHost where
-
+{-# LANGUAGE KindSignatures, PackageImports #-}
+module NominalHost (check) where
 import Data.Kind (Type)
-import qualified KioType_api__Box as P
+import qualified "kio-kio-type-under-lowerapi-under-under-box" KioType_api__Box as P
+import qualified "kio-kio-type-under-lowerapi-under-under-box" KioType_api__Box.Modules.Api as Api
+import qualified "kio-kio-type-under-lowerapi-under-under-box" KioType_api__Box.Types.Modules.Api.Box as Box
 
-type Box (h :: Type) (m :: Type -> Type) =
-  P.KioStructT_N19_KioType_uapi_u_uBox_Nominal_KioType_api__Box h m
+type ExportedBox (h :: Type) (m :: Type -> Type) = Api.Box h m
 
-wrap
-  :: (P.KioType_api__BoxHostTypes h, Monad m)
-  => P.KioType_api__Box h m
-  -> a
-  -> m (Box h m a)
-wrap = P.export__api__Box__mk
-
-unwrap
-  :: (P.KioType_api__BoxHostTypes h, Monad m)
-  => P.KioType_api__Box h m
-  -> Box h m a
-  -> m a
-unwrap = P.export__api__Box__get
+check :: IO ()
+check = do
+  let pkg = P.create ()
+  value <- Box.mk pkg (42 :: Int)
+  let typed :: ExportedBox () IO Int
+      typed = value
+  result <- Box.get pkg typed
+  if result == 42 then pure () else error "incorrect nominal roundtrip"

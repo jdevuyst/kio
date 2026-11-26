@@ -1,0 +1,36 @@
+mod contacts;
+
+host type Text role(str);
+
+host type Box[T];
+
+pub type {
+  Name: Text { pub mk; pub get };
+  Email: Text { pub mk; pub get };
+  Token: Text { pub mk; get };
+  Readable: Text { mk; pub get }
+}
+
+pub type Contact = Name & Email;
+
+pub type Contact_data[T] = Name & Email & T;
+
+pub type Permissions = Token & Readable;
+
+pub fn readable(value: Text) -> Readable { Readable.mk(value) }
+
+pub fn echo(value: Contact) -> Contact { value }
+
+pub fn direct_box(value: Box[Contact]) -> Box[Contact] { value }
+
+pub fn generic_box[T](value: Box[T]) -> Box[T] { value }
+
+pub type { Tagged[T]: T; Packed <T>: T }
+
+pub type Tagged_contact[T] = Name & Tagged[T];
+
+pub type Repeated = Name & Name & Name;
+
+pub type Left_nested = (Name & Email) & Name;
+
+pub type Packet = Name & Packed;

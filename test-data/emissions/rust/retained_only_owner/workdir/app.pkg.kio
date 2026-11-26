@@ -1,0 +1,13 @@
+pkg app;
+
+build {
+  target rust {
+    out "out/rust/";
+    baseline v1_85
+  }
+}
+
+bridge {
+  api;
+  live
+}

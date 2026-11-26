@@ -8,20 +8,20 @@ import (
 
 type host struct{}
 
-func (host) A___c() {
+func (host) C() {
 	fmt.Println("host a._c")
 }
 
-func (host) KioItem_a_u__c() {
+func (host) A_C() {
 	fmt.Println("host a_.c")
 }
 
 func main() {
 	pkg := artifact.New(host{})
 	pkg.A.CallHost()
-	pkg.KioItem_a_u.CallHost()
+	pkg.A_.CallHost()
 	pkg.A.BC()
 	fmt.Println("module a.b_c")
-	pkg.A.KioModule_b.C()
+	pkg.A.B.C()
 	fmt.Println("module a/b.c")
 }

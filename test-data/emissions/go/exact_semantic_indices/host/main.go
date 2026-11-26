@@ -1,8 +1,8 @@
 package main
 
 import (
-	p "driver/out/go"
 	"fmt"
+	p "kio/pkg-realpack"
 )
 
 type numberIndex = p.Index_api__Number[int]
@@ -11,10 +11,10 @@ type textIndex = p.Index_api__Text[string]
 
 type host struct{}
 
-func (host) KioHostIn_api_Number(value int) int32  { return int32(value + 100) }
-func (host) KioHostOut_api_Number(value int32) int { return int(value) - 100 }
-func (host) KioHostIn_api_Count(value int) int32   { return int32(value + 1000) }
-func (host) KioHostOut_api_Count(value int32) int  { return int(value) - 1000 }
+func (host) NumberToKio(value int) int32   { return int32(value + 100) }
+func (host) NumberFromKio(value int32) int { return int(value) - 100 }
+func (host) CountToKio(value int) int32    { return int32(value + 1000) }
+func (host) CountFromKio(value int32) int  { return int(value) - 1000 }
 
 type storage struct{ value p.Value }
 
@@ -26,19 +26,19 @@ func check(ok bool, subject string) {
 
 func main() {
 	pkg := p.New[int, int, string](host{})
-	box := p.CallExp_Api__Box_mk(pkg.Api.KioType_Box, p.PrepareHost_api_Number(pkg, 11))
+	var box p.Box[numberIndex] = pkg.Api.Box.Mk(pkg.Api.NumberView().Prepare(11))
 	check(pkg.Api.ReadNumber(box) == 11, "generic constructor binds its input index")
-	check(pkg.Api.ReadCount(p.CallExp_Api__Box_mk(pkg.Api.KioType_Box, p.PrepareHost_api_Count(pkg, 13))) == 13, "same Go type retains Count adapter")
+	check(pkg.Api.ReadCount(pkg.Api.Box.Mk(pkg.Api.CountView().Prepare(13))) == 13, "same Go type retains Count adapter")
 	check(pkg.Api.ReadNumber(pkg.Api.Number(17)) == 17, "Kio constructor preserves Number")
 	check(pkg.Api.ReadCount(pkg.Api.Count(19)) == 19, "Kio constructor preserves Count")
 
-	raw := &storage{p.ValueExp_Api__number_arg0(pkg, 23)}
-	vault := p.UnsafeKioHostType_api__VaultFromNative[numberIndex](raw)
-	crate := p.UnsafeKioHostType_api__CrateFromNative[numberIndex](raw)
-	partial := p.UnsafeKioHostType_api__BiFromNative[textIndex, numberIndex](raw)
-	fromVault := p.CallExp_Api__Applied_mk(pkg.Api.KioType_Applied, p.PrepareHost_api_Vault(pkg, vault))
-	fromCrate := p.CallExp_Api__Applied_mk(pkg.Api.KioType_Applied, p.PrepareHost_api_Crate(pkg, crate))
-	fromPartial := p.CallExp_Api__Applied_mk(pkg.Api.KioType_Applied, p.PrepareHost_api_Bi(pkg, partial))
+	raw := &storage{pkg.Api.NumberView().Prepare(23).Erase()}
+	vault := p.UnsafeVaultFromNative[int](raw)
+	crate := p.UnsafeCrateFromNative[int](raw)
+	partial := p.UnsafeBiFromNative[string, int](raw)
+	fromVault := pkg.Api.Applied.Mk(pkg.Api.VaultView[numberIndex]().Prepare(p.UnsafeVaultFromNative[numberIndex](raw)))
+	fromCrate := pkg.Api.Applied.Mk(pkg.Api.CrateView[numberIndex]().Prepare(p.UnsafeCrateFromNative[numberIndex](raw)))
+	fromPartial := pkg.Api.Applied.Mk(pkg.Api.BiView[textIndex, numberIndex]().Prepare(p.UnsafeBiFromNative[textIndex, numberIndex](raw)))
 	for _, recovered := range []any{
 		pkg.Api.ReadVault(fromVault).UnsafeNative(),
 		pkg.Api.ReadCrate(fromCrate).UnsafeNative(),
@@ -48,38 +48,38 @@ func main() {
 		pkg.Api.ReadPartial(pkg.Api.Partial(partial)).UnsafeNative(),
 	} {
 		check(recovered == raw, "opaque application storage identity")
-		check(p.NativeExp_Api__number_arg0(pkg, recovered.(*storage).value) == 23, "host-owned extraction preserves payload")
+		check(pkg.Api.NumberView().Native(recovered.(*storage).value) == 23, "host-owned extraction preserves payload")
 	}
 
-	empty := p.CallExp_Api__List_mk(pkg.Api.KioType_List, p.NewExp_Api__List_mk_arg0_0[int, int, string, numberIndex](p.Unit{}))
-	list := p.CallExp_Api__List_mk(pkg.Api.KioType_List, p.NewExp_Api__List_mk_arg0_1[int, int, string, numberIndex](p.Exp_Api__List_mk_arg0_1_value[int, int, string, numberIndex]{p.PrepareHost_api_Number(pkg, 31), empty}))
-	opened := p.CallExp_Api__List_get(pkg.Api.KioType_List, list)
-	cons := opened.Case().(p.Exp_Api__List_get_ret_1[int, int, string, numberIndex]).Value()
-	check(pkg.Api.ReadNumber(p.CallExp_Api__Box_mk(pkg.Api.KioType_Box, cons.F0)) == 31, "generic recursive projection preserves index")
-	_, nilTail := p.CallExp_Api__List_get(pkg.Api.KioType_List, cons.List).Case().(p.Exp_Api__List_get_ret_0[int, int, string, numberIndex])
+	empty := pkg.Api.List_.Mk(p.NewListMkArg0Case1[numberIndex](p.Unit{}))
+	var list p.List[numberIndex] = pkg.Api.List_.Mk(p.NewListMkArg0Case2[numberIndex](p.ListMkArg0Case2Value[numberIndex]{pkg.Api.NumberView().Prepare(31), empty}))
+	opened := pkg.Api.List_.Get(list)
+	cons := opened.Case().(p.ListGetResultCase2[numberIndex]).Value()
+	check(pkg.Api.ReadNumber(pkg.Api.Box.Mk(cons.F0)) == 31, "generic recursive projection preserves index")
+	_, nilTail := pkg.Api.List_.Get(cons.List).Case().(p.ListGetResultCase1[numberIndex])
 	check(nilTail, "generic recursive tail")
-	check(pkg.Api.ReadList(list).Case().(p.Exp_Api__readList_ret_1[int, int, string]).Value().F0 == 31, "generic recursive value reaches concrete Kio projector")
-	kioList := pkg.Api.List(p.NewExp_Api__list_arg0_1[int, int, string](p.Exp_Api__list_arg0_1_value[int, int, string]{37, empty}))
-	check(pkg.Api.ReadList(kioList).Case().(p.Exp_Api__readList_ret_1[int, int, string]).Value().F0 == 37, "Kio recursive constructor")
-	tree := pkg.Api.Tree(p.NewExp_Api__tree_arg0_0[int, int, string](p.Unit{}))
-	_, emptyTree := pkg.Api.ReadTree(tree).Case().(p.Exp_Api__readTree_ret_0[int, int, string])
+	check(pkg.Api.ReadList(list).Case().(p.ReadListResultCase2[int]).Value().F0 == 31, "generic recursive value reaches concrete Kio projector")
+	kioList := pkg.Api.List(p.NewListArg0Case2[int](p.ListArg0Case2Value[int]{37, empty}))
+	check(pkg.Api.ReadList(kioList).Case().(p.ReadListResultCase2[int]).Value().F0 == 37, "Kio recursive constructor")
+	var tree p.Tree[numberIndex] = pkg.Api.Tree(p.NewTreeArg0Case1[int](p.Unit{}))
+	_, emptyTree := pkg.Api.ReadTree(tree).Case().(p.ReadTreeResultCase1[int])
 	check(emptyTree, "distinct recursive declaration")
-	branch := pkg.Api.Branch(p.NewExp_Api__branch_arg0_0[int, int, string](39))
-	grove := pkg.Api.Grove(p.NewExp_Api__grove_arg0_1[int, int, string](branch))
-	recoveredBranch := pkg.Api.ReadGrove(grove).Case().(p.Exp_Api__readGrove_ret_1[int, int, string]).Value()
-	check(pkg.Api.ReadBranch(recoveredBranch).Case().(p.Exp_Api__readBranch_ret_0[int, int, string]).Value() == 39, "mutually recursive declarations execute through both roots")
+	var branch p.Branch[numberIndex] = pkg.Api.Branch(p.NewBranchArg0Case1[int](39))
+	var grove p.Grove[numberIndex] = pkg.Api.Grove(p.NewGroveArg0Branch[int](branch))
+	recoveredBranch := pkg.Api.ReadGrove(grove).Case().(p.ReadGroveResultBranch[int]).Value()
+	check(pkg.Api.ReadBranch(recoveredBranch).Case().(p.ReadBranchResultCase1[int]).Value() == 39, "mutually recursive declarations execute through both roots")
 
-	bottom := pkg.Api.NestQuad(p.NewExp_Api__nestQuad_arg0_0[int, int, string](p.Unit{}))
-	middle := pkg.Api.NestPair(p.NewExp_Api__nestPair_arg0_1[int, int, string](p.Exp_Api__nestPair_arg0_1_value[int, int, string]{p.Exp_Api__nestPair_arg0_1_value_field0[int, int, string]{43, 47}, bottom}))
-	nest := pkg.Api.Nest(p.NewExp_Api__nest_arg0_1[int, int, string](p.Exp_Api__nest_arg0_1_value[int, int, string]{41, middle}))
-	first := pkg.Api.ReadNest(nest).Case().(p.Exp_Api__readNest_ret_1[int, int, string]).Value()
+	bottom := pkg.Api.NestQuad(p.NewNestQuadArg0Case1[int](p.Unit{}))
+	middle := pkg.Api.NestPair(p.NewNestPairArg0Case2[int](p.NestPairArg0Case2Value[int]{p.Product[int, int]{43, 47}, bottom}))
+	var nest p.Nest[numberIndex] = pkg.Api.Nest(p.NewNestArg0Case2[int](p.NestArg0Case2Value[int]{41, middle}))
+	first := pkg.Api.ReadNest(nest).Case().(p.ReadNestResultCase2[int]).Value()
 	check(first.F0 == 41, "nonregular recursive first head")
-	second := pkg.Api.ReadNestPair(first.Nest).Case().(p.Exp_Api__readNestPair_ret_1[int, int, string]).Value()
+	second := pkg.Api.ReadNestPair(first.Nest).Case().(p.ReadNestPairResultCase2[int]).Value()
 	check(second.F0.F0 == 43 && second.F0.F1 == 47, "nonregular recursive changed argument")
-	regenerated := p.CallExp_Api__Nest_mk(pkg.Api.KioType_Nest, p.CallExp_Api__Nest_get(pkg.Api.KioType_Nest, nest))
-	check(pkg.Api.ReadNest(regenerated).Case().(p.Exp_Api__readNest_ret_1[int, int, string]).Value().F0 == 41, "generic nonregular public members")
+	regenerated := pkg.Api.Nest_.Mk(pkg.Api.Nest_.Get(nest))
+	check(pkg.Api.ReadNest(regenerated).Case().(p.ReadNestResultCase2[int]).Value().F0 == 41, "generic nonregular public members")
 	check(pkg.Api.ReadWrap(pkg.Api.Wrap(53)) == 53, "ignored Const argument is finite")
-	check(pkg.Api.ReadWrap(pkg.Api.KioType_Wrap.Mk(59)) == 59, "ignored Const argument keeps native constructor")
+	check(pkg.Api.ReadWrap(pkg.Api.Wrap_.Mk(59)) == 59, "ignored Const argument keeps native constructor")
 	check(pkg.Api.Reveal(pkg.Api.Hide(61)) == 61, "hidden existential stays behind public operations")
 	stages, projections := 0, 0
 	continuation := func() func(p.Product[p.Prepared[numberIndex], p.Value]) p.Value {
@@ -90,8 +90,8 @@ func main() {
 		}
 	}
 	for _, number := range []int{67, 71} {
-		projected := p.CallExp_Api__Hidden_get(pkg.Api.KioType_Hidden, pkg.Api.Hide(number), continuation)
-		check(p.NativeExp_Api__number_arg0(pkg, projected) == number, "native existential continuation retains public index")
+		projected := pkg.Api.Hidden.Get(pkg.Api.Hide(number), continuation)
+		check(pkg.Api.NumberView().Native(projected) == number, "native existential continuation retains public index")
 	}
 	check(stages == 2 && projections == 2, "existential projection executes exactly one hidden stage and continuation")
 

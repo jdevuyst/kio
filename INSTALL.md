@@ -41,7 +41,7 @@ backend checks. General helper CLIs stay in ordinary mise storage.
 Mise installs direct tools where suitable. Delegated managers have explicit
 owners under `tools/toolchains/`: `mise.version` and `mise.sha256` pin the
 bootstrap, `rustup.toml` pins Rustup and its bootstrap checksums, and
-`ghcup.toml` pins child GHC versions and verified upstream metadata. GHCup
+`ghcup.toml` pins child GHC and cabal-install versions and verified upstream metadata. GHCup
 itself is pinned in mise. A manager version alone does not pin its compiler.
 The scripts in that directory implement these routes; `ci/impl-toolchain.sh`
 owns language selection, setup, verification, and execution.
@@ -204,6 +204,9 @@ The modifier also works with `--portability-set` or explicit languages. It
 prepares the requested test pool; ordinary language/set installation retains
 its development-only scope.
 
+Selecting Java installs and verifies both the JDK and Maven, including when
+Java is selected through a supported set or test environment.
+
 Setup reuses verified installations and checks the selected executable origins
 and versions. Missing or mismatched tools fail; ambient account tools are not
 a substitute. On Linux, the shared owner installs needed distro libraries with
@@ -296,9 +299,9 @@ Python interpreter: `python3` on Linux/macOS, `python` on Windows.
 `mise.toml` pins Python. Core development and Python-backend execution reuse
 that project-owned installation through `toolchain-exec`.
 
-GHCup is an explicit delegated route: its child GHC version is pinned in
-`tools/toolchains/ghcup.toml`, and `toolchain-exec haskell -- COMMAND` supplies
-that compiler's bin directory. No `~/.ghcup/bin` profile edit is needed.
+GHCup is an explicit delegated route: GHC and cabal-install versions are pinned
+in `tools/toolchains/ghcup.toml`, and `toolchain-exec haskell -- COMMAND` supplies
+the selected compiler and Cabal CLI. No `~/.ghcup/bin` profile edit is needed.
 
 ## Warm caches
 

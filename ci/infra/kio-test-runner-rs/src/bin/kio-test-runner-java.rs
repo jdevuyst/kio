@@ -49,9 +49,7 @@ mod runner;
 use artifact_identity::{ArtifactIdentity, ArtifactIdentityArgs, pascal_case};
 use canonical::{ArrayOp, CanonicalKind};
 use compiler_observer::CompilerObserver;
-use host_api::{
-    AssocType, HostApi, TraitMethod, facade_module_selector, facade_type_selector, java_host_member,
-};
+use host_api::{AssocType, HostApi, TraitMethod, java_host_member};
 use protocol::{
     ExportDriver, HostFnBinding, HostFnBodyKind, HostRoleRef, HostTypeBinding, HostTypeFixture,
     NUMERIC_LITERAL_SAMPLES, NumericLiteralExpected, ProtocolExecution, RoleFixture,
@@ -327,10 +325,8 @@ fn render_coexist_host(
     let mut out = format!(
         "  static final class {class_name} implements {namespace}.{handle}Host{root_use} {{\n"
     );
-    for binding in contract.host_types {
-        out.push_str(&render_host_binding_adapters(binding));
-        out.push('\n');
-    }
+    let owners = java_callable_owners(contract);
+    let owner_names = java_owner_names(&owners, handle);
     let print = contract
         .host_fns
         .iter()
@@ -338,10 +334,25 @@ fn render_coexist_host(
         .unwrap_or_else(|| unreachable!("the coexist protocol has no print host function"));
     let method = java_method(print, contract.host_types);
     assert_eq!(method.arg_types.len(), 1, "coexist print has one argument");
-    out.push_str(&format!(
-        "  @Override\n  public void {}({} p0) {{\n    System.out.print({prefix:?} + p0);\n  }}\n",
-        method.name, method.arg_types[0]
-    ));
+    for owner in &owners {
+        let (getter, ty) = &owner_names[owner];
+        out.push_str(&format!("  @Override public {namespace}.{handle}Host.{ty}{root_use} {getter}() {{ return new {namespace}.{handle}Host.{ty}{root_use}() {{\n"));
+        for binding in contract
+            .host_types
+            .iter()
+            .filter(|binding| binding.module == owner.as_str())
+        {
+            out.push_str(&render_host_binding_adapters(binding));
+        }
+        if print.module == owner.as_str() {
+            out.push_str(&format!(
+                "  @Override public void {}({} p0) {{ System.out.print({prefix:?} + p0); }}\n",
+                host_api::host_name_core(print.leaf),
+                method.arg_types[0]
+            ));
+        }
+        out.push_str("  }; }\n");
+    }
     out.push_str("  }\n\n");
     out
 }
@@ -570,43 +581,112 @@ fn java_host_type_identity(module: &str, leaf: &str) -> String {
 }
 
 fn java_module_selector(source: &str, root: bool) -> String {
-    facade_module_selector(source, root && host_api::host_name_core(source) != "java")
+    let name = host_api::host_name_core(source);
+    if root && name == "java" {
+        return "java_".to_owned();
+    }
+    // The fixed public driver paths also admit Java keywords as Kio modules.
+    const RESTRICTED: &[&str] = &[
+        "_",
+        "abstract",
+        "assert",
+        "boolean",
+        "break",
+        "byte",
+        "case",
+        "catch",
+        "char",
+        "class",
+        "const",
+        "continue",
+        "default",
+        "do",
+        "double",
+        "else",
+        "enum",
+        "extends",
+        "false",
+        "final",
+        "finally",
+        "float",
+        "for",
+        "goto",
+        "if",
+        "implements",
+        "import",
+        "instanceof",
+        "int",
+        "interface",
+        "long",
+        "native",
+        "new",
+        "null",
+        "package",
+        "private",
+        "protected",
+        "public",
+        "return",
+        "short",
+        "static",
+        "strictfp",
+        "super",
+        "switch",
+        "synchronized",
+        "this",
+        "throw",
+        "throws",
+        "transient",
+        "true",
+        "try",
+        "void",
+        "volatile",
+        "while",
+    ];
+    if RESTRICTED.contains(&name.as_str()) {
+        format!("KioItem_{}", name.replace('_', "_u"))
+    } else {
+        name
+    }
 }
 
+/// The fixed typed fixture declarations use these source-owned paths. The
+/// collision protocols spell their competing entries in the individual driver.
 fn java_nominal_type(module: &str, leaf: &str, role: &str) -> String {
-    let mut path: Vec<String> = Vec::new();
-    for (depth, component) in module.split('/').enumerate() {
-        let exact = component.replace('_', "_u");
-        let readable = format!("KioModule_{exact}");
-        path.push(
-            if path.iter().any(|part| part.eq_ignore_ascii_case(&readable)) {
-                format!("KioModule_D{depth}_{exact}")
-            } else {
-                readable
-            },
-        );
+    let mut path = vec!["Shapes".to_owned()];
+    for segment in module.split('/') {
+        let mut holder = java_owner_type(segment);
+        while path.iter().any(|owner| owner.eq_ignore_ascii_case(&holder)) {
+            holder.push('_');
+        }
+        path.push(holder);
     }
-    let folded = leaf.to_ascii_lowercase();
-    path.push(
-        if folded == "shapes"
-            || path.iter().any(|part| part.eq_ignore_ascii_case(leaf))
-            || ["kiomodule_", "kiotype_", "kionominal_"]
-                .iter()
-                .any(|prefix| folded.starts_with(prefix))
-        {
-            format!("KioType_{}", leaf.replace('_', "_u"))
-        } else {
-            leaf.to_owned()
-        },
-    );
-    if format!("Shapes${}$KioStorage.class", path.join("$")).len() > 240 {
+    let mut ty = host_api::host_name_core(leaf);
+    while path.iter().any(|owner| owner.eq_ignore_ascii_case(&ty)) {
+        ty.push('_');
+    }
+    let storage = if role == "Host" {
+        java_storage_leaf(
+            path.iter()
+                .map(String::as_str)
+                .chain(std::iter::once(ty.as_str())),
+        )
+        .len()
+            + 1
+    } else {
+        0
+    };
+    let prefix = path.join("$").len() + "$.class".len() + storage;
+    let budget = 255usize.saturating_sub(prefix);
+    ty.truncate(budget);
+    if ty.is_empty() {
         let mut hash = 0xcbf2_9ce4_8422_2325_u64;
         for byte in format!("{role}:{module}/{leaf}").bytes() {
             hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
         }
         return format!("Shapes.KioNominal_{role}_H{hash:016x}");
     }
-    format!("Shapes.{}", path.join("."))
+    path.push(ty);
+    path.join(".")
 }
 
 fn java_host_marker(binding: &HostTypeBinding) -> String {
@@ -617,16 +697,25 @@ fn java_host_application(binding: &HostTypeBinding, argument: &str) -> String {
     format!("Shapes.Apply1<{}, {argument}>", java_host_marker(binding))
 }
 
+fn java_storage_leaf<'a>(ancestors: impl Iterator<Item = &'a str> + Clone) -> String {
+    let used = |name: &str| {
+        ancestors
+            .clone()
+            .any(|part| part.eq_ignore_ascii_case(name))
+    };
+    if !used("Storage") {
+        return "Storage".to_owned();
+    }
+    let mut helper = "KioStorage".to_owned();
+    while used(&helper) {
+        helper.push('_')
+    }
+    helper
+}
+
 fn java_host_storage(binding: &HostTypeBinding) -> String {
     let nominal = java_host_marker(binding);
-    let helper = if nominal
-        .split('.')
-        .any(|part| part.eq_ignore_ascii_case("Storage"))
-    {
-        "KioStorage"
-    } else {
-        "Storage"
-    };
+    let helper = java_storage_leaf(nominal.split('.'));
     format!("{nominal}.{helper}")
 }
 
@@ -704,6 +793,15 @@ fn java_newtype_type(
             .fold(marker, |index, argument| {
                 format!("Shapes.Apply1<{index}, {argument}>")
             })
+    }
+}
+
+fn java_newtype_constructor(module: &str, leaf: &str, host_types: &[HostTypeBinding]) -> String {
+    let carrier = java_nominal_type(module, leaf, "Newtype");
+    if host_types.iter().any(|binding| binding.type_arity == 0) {
+        format!("new {carrier}<>")
+    } else {
+        format!("new {carrier}")
     }
 }
 
@@ -820,39 +918,15 @@ fn java_function_type(params: &[&str], ret: &str) -> String {
     })
 }
 
-fn java_forall_stage(identity: &str) -> String {
-    // Fixed independent protocol schemes, not compiler-emitted declarations.
-    let mut name = match identity {
-        "e0;q*fb0;b0;" => "KioForall_Type_Fn_T0_T0",
-        "e0;q*b0;" => "KioForall_Type_T0",
-        "e2;**q*fpb0;fb0;b2;b1;" => "KioForall_Captures2_Type_Type_Type_Fn_Pair_T0_Fn_T0_T2_T1",
-        "e2;>**>**q*q*fpfb1;b0;a1;b3;b1;a1;b2;b0;" => "KioForall_Captures2_Arrow_Type_Type_Arrow_Type_Type_Type_Forall_Type_Fn_Pair_Fn_T1_T0_Apply1_T3_T1_Apply1_T2_T0",
-        "e3;**>**q*fpfb3;b0;b2;a1;b1;b0;" => "KioForall_Captures3_Type_Type_Arrow_Type_Type_Type_Fn_Pair_Fn_T3_T0_T2_Apply1_T1_T0",
-        "e1;*q*fb0;b1;" => "KioForall_Captures1_Type_Type_Fn_T0_T1",
-        "e1;*q*b1;" => "KioForall_Captures1_Type_Type_T1",
-        "e2;**q*fpb2;b0;b1;" => "KioForall_Captures2_Type_Type_Type_Fn_Pair_T2_T0_T1",
-        "e1;*q*fq*fpb1;b0;b1;b1;" => "KioForall_Captures1_Type_Type_Fn_Forall_Type_Fn_Pair_T1_T0_T1_T1",
-        "e2;**q*ffb0;b2;b1;" => "KioForall_Captures2_Type_Type_Type_Fn_Fn_T0_T2_T1",
-        _ => panic!("Java runner stage identity is not a declared protocol scheme: {identity}"),
-    }.to_owned();
-    if name.len() > 64 {
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for byte in identity.bytes() {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-        name = format!("KioForall_H{hash:016x}");
-    }
-    format!("Shapes.{name}")
-}
+const DIRECT_SUM_CALLBACK: &str = "Shapes.Callbacks.Callback";
 
-fn java_apply_poly_type(binding: &HostFnBinding, _host_types: &[HostTypeBinding]) -> String {
+fn java_apply_poly_type(binding: &HostFnBinding) -> String {
     assert_eq!(
         (binding.module, binding.leaf),
         ("testapi/arith", "apply_poly"),
         "the Java rank-N API oracle names its exact protocol site"
     );
-    java_forall_stage("e0;q*fb0;b0;")
+    "Shapes.Callbacks.ApplyPolyF".to_owned()
 }
 
 fn java_returned_forall_type(binding: &HostFnBinding) -> String {
@@ -861,7 +935,7 @@ fn java_returned_forall_type(binding: &HostFnBinding) -> String {
         ("testapi/main", "produce"),
         "the Java returned-forall oracle names its exact protocol site"
     );
-    format!("{}<Shapes.Unit>", java_forall_stage("e1;*q*b1;"))
+    "Shapes.Callbacks.ProduceResult<Shapes.Unit>".to_owned()
 }
 
 /// The protocol's exact [`HostApi`], rendered for Java. Member identity,
@@ -906,7 +980,7 @@ fn java_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> Trait
     match binding.body {
         HostFnBodyKind::DirectSumForallEcho { number } => {
             let value = format!(
-                "Shapes.Sum<{}, Shapes.KioForall_Type_Fn_T0_T0>",
+                "Shapes.Sum<{}, {DIRECT_SUM_CALLBACK}>",
                 java_function_type(&["Shapes.Unit"], &role(number))
             );
             method(vec![value.clone()], &value)
@@ -960,7 +1034,7 @@ fn java_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> Trait
         }
         HostFnBodyKind::ApplyPoly { string } => {
             let string = role(string);
-            method(vec![java_apply_poly_type(binding, host_types)], &string)
+            method(vec![java_apply_poly_type(binding)], &string)
         }
         HostFnBodyKind::MakeToken { value_i32, token } => {
             let token = java_host_ref_type(token, host_types);
@@ -1004,9 +1078,12 @@ fn java_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> Trait
         HostFnBodyKind::ReturnedForallUnit => {
             method(Vec::new(), &java_returned_forall_type(binding))
         }
-        HostFnBodyKind::ForallStageEffects => method(
+        HostFnBodyKind::ForallStageEffects => {
+            method(Vec::new(), &java_returned_forall_type(binding))
+        }
+        HostFnBodyKind::SupplyPacked => method(
             Vec::new(),
-            &format!("{}<Shapes.Unit>", java_forall_stage("e1;*q*b1;")),
+            &java_newtype_type("testapi/types", "Packed", host_types, &[]),
         ),
         HostFnBodyKind::ObservePacked { i32 } => method(
             vec![java_newtype_type(
@@ -1179,6 +1256,7 @@ fn java_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]
         | HostFnBodyKind::InvokeSubstitutedUnitCallback { .. }
         | HostFnBodyKind::ReturnedForallUnit
         | HostFnBodyKind::ForallStageEffects
+        | HostFnBodyKind::SupplyPacked
         | HostFnBodyKind::ObservePacked { .. }
         | HostFnBodyKind::TraceUnit { .. }
         | HostFnBodyKind::StagedUnitCall
@@ -1192,7 +1270,7 @@ fn java_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]
 }
 
 /// One `array_*` host fn's Java-typed method. The array slots use the exact
-/// declaration-owned `Apply1<Shapes.KioModule_module.Type, T>` index and retain the
+/// declaration-owned `Apply1<Shapes.Module.Type, T>` index and retain the
 /// element as a method type parameter; only the adapter's private body side
 /// is `Object`.
 fn java_array_method(
@@ -1327,17 +1405,32 @@ fn build_driver_source(
     if protocol == RunnerProtocol::HostExistentialRoundtrip {
         let packed = java_newtype_type("testapi/types", "Packed", contract.host_types, &[]);
         out.push_str(&format!(
-            "  java.util.function.Function<{packed}, Integer> observePacked;\n  int observations;\n"
+            "  java.util.function.Function<{packed}, Integer> observePacked;\n  int observations;\n  int supplies;\n  int reads;\n"
         ));
     }
-    for binding in contract.host_types {
-        out.push_str(&render_host_binding_adapters(binding));
-        out.push('\n');
-    }
-    for (m, binding) in host.methods().zip(contract.host_fns) {
-        let kind = canonical_kind(binding.body);
-        out.push_str(&render_method(m, &kind, binding, contract.host_types));
-        out.push('\n');
+    let owners = java_callable_owners(contract);
+    let owner_names = java_owner_names(&owners, handle);
+    for owner in &owners {
+        let (getter, ty) = &owner_names[owner];
+        out.push_str(&format!("  @Override public {handle}Host.{ty}{root_use} {getter}() {{\n    return new {handle}Host.{ty}{root_use}() {{\n"));
+        for binding in contract
+            .host_types
+            .iter()
+            .filter(|binding| binding.module == owner.as_str())
+        {
+            out.push_str(&render_host_binding_adapters(binding));
+        }
+        for (method, binding) in host
+            .methods()
+            .zip(contract.host_fns)
+            .filter(|(_, binding)| binding.module == owner.as_str())
+        {
+            let mut method = method.clone();
+            method.name = host_api::host_name_core(binding.leaf);
+            let kind = canonical_kind(binding.body);
+            out.push_str(&render_method(&method, &kind, binding, contract.host_types));
+        }
+        out.push_str("    };\n  }\n");
     }
     out.push_str("}\n\n");
 
@@ -1388,65 +1481,135 @@ fn java_root_binding_arguments(contract: protocol::ProtocolContract) -> Vec<Stri
         .collect()
 }
 
-fn render_host_binding_adapters(binding: &HostTypeBinding) -> String {
-    let identity = java_host_type_identity(binding.module, binding.leaf);
-    let from_body = format!("KioHostBinding_{identity}_fromBody");
-    let to_body = format!("KioHostBinding_{identity}_toBody");
-    let parameters = (0..binding.type_arity)
-        .map(|index| format!("T{index}"))
-        .collect::<Vec<_>>();
-    let method_generics = if parameters.is_empty() {
-        String::new()
-    } else {
-        format!("<{}> ", parameters.join(", "))
-    };
-    let public = if parameters.is_empty() {
-        java_nullary_host_selection(binding)
-    } else {
-        parameters
+fn java_owner_member(source: &str) -> String {
+    let mut stem = host_api::host_name_core(source);
+    if let Some((at, ch)) = stem.char_indices().find(|(_, ch)| ch.is_ascii_alphabetic()) {
+        stem.replace_range(at..at + 1, &ch.to_ascii_lowercase().to_string());
+    }
+    stem
+}
+
+fn java_owner_type(source: &str) -> String {
+    let mut stem = host_api::host_name_core(source);
+    if let Some((at, ch)) = stem.char_indices().find(|(_, ch)| ch.is_ascii_alphabetic()) {
+        stem.replace_range(at..at + 1, &ch.to_ascii_uppercase().to_string());
+    }
+    stem
+}
+
+fn java_owner_getter(path: &str) -> String {
+    let mut parts = path.split('/');
+    let mut stem = host_api::host_name_core(parts.next().unwrap_or_default());
+    for segment in parts {
+        stem.push_str(&java_owner_type(segment));
+    }
+    stem
+}
+
+fn java_callable_owners(
+    contract: protocol::ProtocolContract,
+) -> std::collections::BTreeSet<String> {
+    let mut owners = std::collections::BTreeSet::new();
+    owners.extend(
+        contract
+            .host_fns
             .iter()
-            .fold(java_host_marker(binding), |index, argument| {
-                format!("Shapes.Apply1<{index}, {argument}>")
+            .map(|binding| binding.module.to_owned()),
+    );
+    owners.extend(
+        contract
+            .host_types
+            .iter()
+            .filter(|binding| {
+                matches!(
+                    binding.fixture,
+                    HostTypeFixture::Role(_) | HostTypeFixture::SelectedRole(_)
+                )
             })
-    };
-    let body = match binding.fixture {
-        HostTypeFixture::Role(role) | HostTypeFixture::SelectedRole(role) => java_role_type(role),
-        HostTypeFixture::Array
-        | HostTypeFixture::Box
-        | HostTypeFixture::Token
-        | HostTypeFixture::Scalar => "Object",
-    };
-    let from_expression = match binding.fixture {
-        HostTypeFixture::Role(_) => "value".to_owned(),
-        HostTypeFixture::SelectedRole(_) => {
-            format!("new {}(value)", java_selected_role_type(binding))
+            .map(|binding| binding.module.to_owned()),
+    );
+    owners
+}
+
+// The protocol fixes the actual owner identities independently of generated
+// sources. Allocate all preferred spellings before suffixing collisions.
+fn java_owner_names(
+    owners: &std::collections::BTreeSet<String>,
+    handle: &str,
+) -> std::collections::BTreeMap<String, (String, String)> {
+    fn allocate(
+        owners: &std::collections::BTreeSet<String>,
+        preferred: impl Fn(&str) -> String,
+        mut used: std::collections::BTreeSet<String>,
+    ) -> std::collections::BTreeMap<String, String> {
+        let mut names = std::collections::BTreeMap::new();
+        let mut collisions = Vec::new();
+        for owner in owners {
+            let name = preferred(owner);
+            if used.insert(name.clone()) {
+                names.insert(owner.clone(), name);
+            } else {
+                collisions.push((owner, name));
+            }
         }
-        HostTypeFixture::Token => "(TokenValue) value".to_owned(),
-        HostTypeFixture::Scalar => "(java.util.Map<String, Object>) value".to_owned(),
-        HostTypeFixture::Array => format!(
-            "{}.fromNative(new KioRunnerArray<>((java.util.ArrayList<T0>) value))",
-            java_host_storage(binding)
+        for (owner, preferred) in collisions {
+            let mut name = preferred;
+            loop {
+                name.push('_');
+                if used.insert(name.clone()) {
+                    names.insert(owner.clone(), name);
+                    break;
+                }
+            }
+        }
+        names
+    }
+    let getters = allocate(
+        owners,
+        java_owner_getter,
+        [
+            "getClass",
+            "wait",
+            "notify",
+            "notifyAll",
+            "hashCode",
+            "toString",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+    );
+    let types = allocate(
+        owners,
+        |owner| java_owner_type(&java_owner_getter(owner)),
+        [format!("{handle}Host")].into_iter().collect(),
+    );
+    owners
+        .iter()
+        .map(|owner| {
+            (
+                owner.clone(),
+                (getters[owner].clone(), types[owner].clone()),
+            )
+        })
+        .collect()
+}
+
+fn render_host_binding_adapters(binding: &HostTypeBinding) -> String {
+    let (role, from_kio, to_kio) = match binding.fixture {
+        HostTypeFixture::Role(role) => (role, "value".to_owned(), "value"),
+        HostTypeFixture::SelectedRole(role) => (
+            role,
+            format!("new {}(value)", java_selected_role_type(binding)),
+            "value.value()",
         ),
-        HostTypeFixture::Box => format!(
-            "{}.fromNative(new KioRunnerBox<>((T0) value))",
-            java_host_storage(binding)
-        ),
+        _ => return String::new(),
     };
-    let to_expression = match binding.fixture {
-        HostTypeFixture::Role(_) => "value".to_owned(),
-        HostTypeFixture::SelectedRole(_) => "value.value()".to_owned(),
-        HostTypeFixture::Token | HostTypeFixture::Scalar => "value".to_owned(),
-        HostTypeFixture::Array => format!(
-            "((KioRunnerArray<T0>) {}.toNative(value)).value()",
-            java_host_storage(binding)
-        ),
-        HostTypeFixture::Box => format!(
-            "((KioRunnerBox<T0>) {}.toNative(value)).value()",
-            java_host_storage(binding)
-        ),
-    };
+    let stem = java_owner_member(binding.leaf);
+    let public = java_nullary_host_selection(binding);
+    let body = java_role_type(role);
     format!(
-        "  @Override\n  @SuppressWarnings(\"unchecked\")\n  public {method_generics}{public} {from_body}({body} value) {{\n    return {from_expression};\n  }}\n\n  @Override\n  @SuppressWarnings(\"unchecked\")\n  public {method_generics}{body} {to_body}({public} value) {{\n    return {to_expression};\n  }}\n"
+        "  @Override\n  public {public} {stem}FromKio({body} value) {{\n    return {from_kio};\n  }}\n\n  @Override\n  public {body} {stem}ToKio({public} value) {{\n    return {to_kio};\n  }}\n"
     )
 }
 
@@ -1500,38 +1663,8 @@ fn render_export_driver(
     let main_ns = module("main");
     let utils_ns = module("utils");
     let types_ns = module("types");
-    let left_ns = module("left");
-    let right_ns = module("right");
-    let constructor_only = facade_type_selector("Constructor_only");
-    let projector_only = facade_type_selector("Projector_only");
-    let both_public = facade_type_selector("Both_public");
-    let opaque_a = facade_type_selector("Opaque_a");
-    let opaque_b = facade_type_selector("Opaque_b");
-    let shared = facade_type_selector("Shared");
-    let constructor_pair = facade_type_selector("Constructor_pair");
-    let projector_pair = facade_type_selector("Projector_pair");
-    let constructor_generic = facade_type_selector("Constructor_generic");
-    let projector_generic = facade_type_selector("Projector_generic");
-    let packed_function = facade_type_selector("Packed_function");
-    let existential_unit = facade_type_selector("Existential_unit");
-    let existential_empty = facade_type_selector("Existential_empty");
-    let recursive_both = facade_type_selector("Recursive_both");
-    let recursive_constructor = facade_type_selector("Recursive_constructor");
-    let recursive_projector = facade_type_selector("Recursive_projector");
-    let constructor_spread = facade_type_selector("Constructor_spread");
-    let projector_spread = facade_type_selector("Projector_spread");
-    let existential_spread = facade_type_selector("Existential_spread");
-    let recursive_existential_function = facade_type_selector("Recursive_existential_function");
-    let recursive_existential_type = java_newtype_type(
-        "testapi/types",
-        "Recursive_existential_function",
-        host_types,
-        &[],
-    );
-    let pair = facade_type_selector("Pair");
-    let root = facade_type_selector("Root");
-    let a = facade_type_selector("A");
-    let b = facade_type_selector("B");
+    let nominal = |module, leaf| java_nominal_type(module, leaf, "Newtype");
+    let construct = |module, leaf| java_newtype_constructor(module, leaf, host_types);
     let selected_i32 = host_types
         .iter()
         .find(|binding| {
@@ -1565,19 +1698,20 @@ fn render_export_driver(
             "    var q = {main_ns}.makePair(7, \"hello\");\n    System.out.println(q.left() + \" \" + q.right());\n"
         ),
         ExportDriver::MultilabelRoundtrip => {
+            let a = construct("testapi/main", "A");
+            let b = construct("testapi/main", "B");
             format!(
-                "    {main_ns}.say(new Shapes.Product<>({main_ns}.{a}.mk(42), {main_ns}.{b}.mk(\"shown\\n\")));\n\
-                 \x20   var row = {main_ns}.echoPair(new Shapes.Product<>({main_ns}.{a}.mk(88), {main_ns}.{b}.mk(\"99\")));\n\
-                 \x20   System.out.println({main_ns}.{a}.get(row.left()));\n\
-                 \x20   System.out.println({main_ns}.{b}.get(row.right()));\n\
-                 \x20   System.out.println({main_ns}.{a}.get({main_ns}.echoA({main_ns}.{a}.mk(111))));\n"
+                "    {main_ns}.say(new Shapes.Product<>({a}(42), {b}(\"shown\\n\")));\n\
+                 \x20   var row = {main_ns}.echoPair(new Shapes.Product<>({a}(88), {b}(\"99\")));\n\
+                 \x20   System.out.println(row.left().value());\n\
+                 \x20   System.out.println(row.right().value());\n\
+                 \x20   System.out.println({main_ns}.echoA({a}(111)).value());\n"
             )
         }
         ExportDriver::HostExistentialRoundtrip => {
-            let packed = facade_type_selector("Packed");
-            let opener = java_forall_stage("e2;**q*fpb0;fb0;b2;b1;");
+            let opener = "Shapes.Callbacks.PackedOpeningInput";
             format!(r#"    int[] openings = {{0}};
-    host.observePacked = value -> {types_ns}.{packed}.get(value).<Integer>advance().apply(new {opener}<Integer, Integer>() {{
+    host.observePacked = value -> value.value().<Integer>advance().apply(new {opener}<Integer, Integer>() {{
       @Override public <U> Shapes.Fn1<Shapes.Product<U, Shapes.Fn1<U, Integer>>, Integer> advance() {{
         return pair -> {{ openings[0]++; return pair.right().apply(pair.left()); }};
       }}
@@ -1585,29 +1719,31 @@ fn render_export_driver(
     var result = {main_ns}.exercise();
     if (result.left() != 37 || result.right() != 83 || host.observations != 2 || openings[0] != 2) throw new AssertionError("existential host observations changed");
     System.out.println("existential host opening ok");
+    if ({main_ns}.readSupplied() != 97 || host.supplies != 1 || host.reads != 1) throw new AssertionError("existential host supply changed");
+    System.out.println("existential package opening ok");
 "#)
         }
         ExportDriver::FunctorDictRoundtrip => {
-            let box_handle = format!("{types_ns}.{}", facade_type_selector("Box"));
-            let functor_handle = format!("{types_ns}.{}", facade_type_selector("Functor"));
+            let box_type = nominal("testapi/types", "Box");
+            let functor = nominal("testapi/types", "Functor");
             let box_marker = java_newtype_constructor_marker("testapi/types", "Box", host_types);
-            let outer_stage = java_forall_stage("e2;>**>**q*q*fpfb1;b0;a1;b3;b1;a1;b2;b0;");
-            let inner_stage = java_forall_stage("e3;**>**q*fpfb3;b0;b2;a1;b1;b0;");
+            let outer_stage = "Shapes.Callbacks.FunctorPayload";
+            let inner_stage = "Shapes.Callbacks.FunctorPayloadStage2";
             format!(
                 r#"    var integers = new java.util.ArrayList<Integer>();
     var texts = new java.util.ArrayList<String>();
     Shapes.Fn1<Integer, String> toText = value -> {{ integers.add(value); return "v:" + value; }};
     Shapes.Fn1<String, Integer> toInteger = value -> {{ texts.add(value); return value.length(); }};
     var dict = {main_ns}.echoFunctor({main_ns}.boxFunctor());
-    var first = {main_ns}.applyFunctor(dict, toText, {box_handle}.mk(new Shapes.Product<>(42, new Shapes.Unit())));
-    if (!{box_handle}.get(first).left().equals("v:42")) throw new AssertionError("functor integer input");
-    var second = {main_ns}.applyFunctor(dict, toInteger, {box_handle}.mk(new Shapes.Product<>("apple", new Shapes.Unit())));
-    if ({box_handle}.get(second).left() != 5) throw new AssertionError("functor text input");
-    var map = {functor_handle}.get(dict);
-    var third = map.<Integer>advance().<String>advance().apply(new Shapes.Product<>(toText, {box_handle}.mk(new Shapes.Product<>(7, new Shapes.Unit()))));
-    if (!{box_handle}.get(third).left().equals("v:7")) throw new AssertionError("projected functor integer input");
-    var fourth = map.<String>advance().<Integer>advance().apply(new Shapes.Product<>(toInteger, {box_handle}.mk(new Shapes.Product<>("pear", new Shapes.Unit()))));
-    if ({box_handle}.get(fourth).left() != 4) throw new AssertionError("projected functor text input");
+    var first = {main_ns}.applyFunctor(dict, toText, {box_type}.of(new Shapes.Product<>(42, new Shapes.Unit())));
+    if (!{box_type}.value(first).left().equals("v:42")) throw new AssertionError("functor integer input");
+    var second = {main_ns}.applyFunctor(dict, toInteger, {box_type}.of(new Shapes.Product<>("apple", new Shapes.Unit())));
+    if ({box_type}.value(second).left() != 5) throw new AssertionError("functor text input");
+    var map = {functor}.value(dict);
+    var third = map.<Integer>advance().<String>advance().apply(new Shapes.Product<>(toText, {box_type}.of(new Shapes.Product<>(7, new Shapes.Unit()))));
+    if (!{box_type}.value(third).left().equals("v:7")) throw new AssertionError("projected functor integer input");
+    var fourth = map.<String>advance().<Integer>advance().apply(new Shapes.Product<>(toInteger, {box_type}.of(new Shapes.Product<>("pear", new Shapes.Unit()))));
+    if ({box_type}.value(fourth).left() != 4) throw new AssertionError("projected functor text input");
     var constructorMap = new {outer_stage}<{box_marker}, {box_marker}>() {{
       @Override public <A> {inner_stage}<A, Shapes.Apply1<{box_marker}, A>, {box_marker}> advance() {{
         return new {inner_stage}<A, Shapes.Apply1<{box_marker}, A>, {box_marker}>() {{
@@ -1617,9 +1753,8 @@ fn render_export_driver(
         }};
       }}
     }};
-    var reconstructed = {functor_handle}.mk(constructorMap);
-    var fifth = {main_ns}.applyFunctor(reconstructed, toText, {box_handle}.mk(new Shapes.Product<>(19, new Shapes.Unit())));
-    if (!{box_handle}.get(fifth).left().equals("v:19")) throw new AssertionError("reconstructed functor integer input");
+    var fifth = {main_ns}.applyFunctor({functor}.of(constructorMap), toText, {box_type}.of(new Shapes.Product<>(19, new Shapes.Unit())));
+    if (!{box_type}.value(fifth).left().equals("v:19")) throw new AssertionError("reconstructed functor integer input");
     if (!integers.equals(java.util.List.of(42, 7, 19)) || !texts.equals(java.util.List.of("apple", "pear"))) throw new AssertionError("functor callback events");
     System.out.println("functor dictionary ok");
 "#
@@ -1627,14 +1762,14 @@ fn render_export_driver(
         }
         ExportDriver::DirectSumForallBoundary => format!(r#"
     Shapes.Fn1<Shapes.Unit, Integer> thunk = unit -> {{ System.out.println("unit call"); return 17; }};
-    var identity = new Shapes.KioForall_Type_Fn_T0_T0() {{
+    var identity = new {DIRECT_SUM_CALLBACK}() {{
       @Override public <A> Shapes.Fn1<A, A> advance() {{
         return value -> {{ System.out.println("poly call"); return value; }};
       }}
     }};
-    Shapes.Sum<Shapes.Fn1<Shapes.Unit, Integer>, Shapes.KioForall_Type_Fn_T0_T0> unit = new Shapes.Left<>(thunk);
-    Shapes.Sum<Shapes.Fn1<Shapes.Unit, Integer>, Shapes.KioForall_Type_Fn_T0_T0> poly = new Shapes.Right<>(identity);
-    Shapes.Fn1<Shapes.Sum<Shapes.Fn1<Shapes.Unit, Integer>, Shapes.KioForall_Type_Fn_T0_T0>, Shapes.Sum<Shapes.Fn1<Shapes.Unit, Integer>, Shapes.KioForall_Type_Fn_T0_T0>> callback = value -> {{ System.out.println("callback"); return value; }};
+    Shapes.Sum<Shapes.Fn1<Shapes.Unit, Integer>, {DIRECT_SUM_CALLBACK}> unit = new Shapes.Left<>(thunk);
+    Shapes.Sum<Shapes.Fn1<Shapes.Unit, Integer>, {DIRECT_SUM_CALLBACK}> poly = new Shapes.Right<>(identity);
+    Shapes.Fn1<Shapes.Sum<Shapes.Fn1<Shapes.Unit, Integer>, {DIRECT_SUM_CALLBACK}>, Shapes.Sum<Shapes.Fn1<Shapes.Unit, Integer>, {DIRECT_SUM_CALLBACK}>> callback = value -> {{ System.out.println("callback"); return value; }};
     for (boolean viaCallback : new boolean[] {{false, true}}) {{
       var left = viaCallback ? {api_ns}.throughCallback(unit, callback) : {api_ns}.relay(unit);
       System.out.println("unit ready");
@@ -1728,10 +1863,10 @@ fn render_export_driver(
             let storage = host_types.iter()
                 .find(|binding| binding.module == "testapi" && binding.leaf == "Box")
                 .map(java_host_storage).expect("generic nominal protocol requires Box");
-            let wrapped = facade_type_selector("Wrapped");
+            let wrapped = nominal("testapi/main", "Wrapped");
             let nominal_type = java_newtype_type("testapi/main", "Wrapped", host_types, &[&selected_i32]);
             format!(r#"
-    var nominal = {main_ns}.{wrapped}.mk(new {selected_i32}(37));
+    {nominal_type} nominal = {wrapped}.of(new {selected_i32}(37));
     var host = {storage}.<{nominal_type}>fromNative(new KioRunnerBox<>(nominal));
     System.out.println({main_ns}.read(host).value());
     var kio = {main_ns}.make(new {selected_i32}(61));
@@ -1752,7 +1887,7 @@ fn render_export_driver(
     for (var value : java.util.List.of({main_ns}.direct(kio), {main_ns}.relayed(kio))) System.out.println(value.left() + " " + value.right());
 "#)
             } else {
-                let wrapped = facade_type_selector("Wrapped");
+                let wrapped = construct("testapi/main", "Wrapped");
                 let nominal_type = java_newtype_type("testapi/main", "Wrapped", host_types, &[]);
                 format!(r#"
     System.out.println({main_ns}.readSum({storage}.<Shapes.Sum<{selected_i32}, Shapes.Unit>>fromNative(new KioRunnerBox<>(new Shapes.Left<>(new {selected_i32}(19))))).value());
@@ -1767,7 +1902,7 @@ fn render_export_driver(
     System.out.println({main_ns}.call(host, new {selected_i32}(43)).value());
     if (calls[0] != 2) throw new AssertionError("opaque callback count changed");
     System.out.println({main_ns}.call({main_ns}.makeCallable(), new {selected_i32}(47)).value());
-    var nominal = {main_ns}.{wrapped}.mk(new Shapes.Product<>(new {selected_i32}(41), new {selected_i32}(43)));
+    var nominal = {wrapped}(new Shapes.Product<>(new {selected_i32}(41), new {selected_i32}(43)));
     var boxed = {storage}.<{nominal_type}>fromNative(new KioRunnerBox<>(nominal));
     for (var value : java.util.List.of({main_ns}.readNominal(boxed), {main_ns}.readNominal({main_ns}.makeNominal()))) System.out.println(value.left().value() + " " + value.right().value());
 "#)
@@ -1882,7 +2017,7 @@ fn render_export_driver(
         ),
         ExportDriver::FacadeSelectorCollisions => {
             let child_module = java_module_selector("child", false);
-            let child_type = facade_type_selector("Child");
+            let child_type = construct("testapi/api", "Child");
             let foo_module = module("foo");
             let foo_bar = module("foo_bar");
             let i = module("i");
@@ -1901,8 +2036,8 @@ fn render_export_driver(
                      System.out.println(\"api.child function\");\n\
                      {api_ns}.{child_module}.value();\n\
                      System.out.println(\"api/child module\");\n\
-                     var child = {api_ns}.{child_type}.mk(30);\n\
-                     {api_ns}.{child_type}.get(child);\n\
+                     var child = {child_type}(30);\n\
+                     child.value();\n\
                      System.out.println(\"api.Child type\");\n"
             )
         }
@@ -1937,83 +2072,103 @@ fn render_export_driver(
             "    System.out.println((String) {main_ns}.applyVia(v -> \"via: \" + (String) v, \"apply\"));\n    System.out.println((Integer) {main_ns}.applyVia(v -> (Integer) v + 8, 7));\n"
         ),
         ExportDriver::NewtypeScalarRoundtrip => format!(
-            "    var wrapped = {main_ns}.{wrap}.mk(7);\n    var bumped = {main_ns}.bump(wrapped);\n    System.out.println(bumped.value());\n",
-            wrap = facade_type_selector("Wrap"),
+            "    var wrapped = {wrap}(7);\n    var bumped = {main_ns}.bump(wrapped);\n    System.out.println(bumped.value());\n",
+            wrap = construct("testapi/main", "Wrap"),
         ),
         ExportDriver::NewtypeIgnoredArgumentRoundtrip => {
             format!("    System.out.println({main_ns}.toI32({main_ns}.fromI32(7)));\n")
         }
         ExportDriver::RecursiveNewtypeBoundary => format!(
             "    var payload = {main_ns}.basePayload();\n\
-             \x20   var root = {main_ns}.{root}.mk(payload);\n\
+             \x20   var root = {root}(payload);\n\
              \x20   var kept = {main_ns}.keep(root);\n\
-             \x20   var projected = {main_ns}.{root}.get(kept);\n\
-             \x20   System.out.println({main_ns}.acceptPayload(projected));\n"
+             \x20   var projected = kept.value();\n\
+             \x20   System.out.println({main_ns}.acceptPayload(projected));\n",
+            root = construct("main", "Root"),
         ),
         ExportDriver::NewtypeVisibilityFacade => {
-            let unit_opener = java_forall_stage("e1;*q*fb0;b1;");
-            let empty_opener = java_forall_stage("e1;*q*b1;");
-            let spread = java_forall_stage("e2;**q*fpb2;b0;b1;");
-            let spread_opener = java_forall_stage("e1;*q*fq*fpb1;b0;b1;b1;");
-            let recursive_opener = java_forall_stage("e2;**q*ffb0;b2;b1;");
+            let left_ns = module("left");
+            let right_ns = module("right");
+            let constructor_only = construct("testapi/types", "Constructor_only");
+            let both_public = construct("testapi/types", "Both_public");
+            let opaque_a = java_newtype_type("testapi/types", "Opaque_a", host_types, &[]);
+            let opaque_b = java_newtype_type("testapi/types", "Opaque_b", host_types, &[]);
+            let left_shared = construct("testapi/left", "Shared");
+            let right_shared = construct("testapi/right", "Shared");
+            let constructor_pair = construct("testapi/types", "Constructor_pair");
+            let constructor_generic = nominal("testapi/types", "Constructor_generic");
+            let projector_generic = nominal("testapi/types", "Projector_generic");
+            let packed_function = java_newtype_type("testapi/types", "Packed_function", host_types, &[]);
+            let recursive_both = construct("testapi/types", "Recursive_both");
+            let recursive_constructor = construct("testapi/types", "Recursive_constructor");
+            let constructor_spread = construct("testapi/types", "Constructor_spread");
+            let recursive_existential_type = java_newtype_type(
+                "testapi/types",
+                "Recursive_existential_function",
+                host_types,
+                &[],
+            );
+            let unit_opener = "Shapes.Callbacks.ExistentialUnitOpeningInput";
+            let empty_opener = "Shapes.Callbacks.ExistentialEmptyOpeningInput";
+            let spread = "Shapes.Callbacks.Callback";
+            let spread_opener = "Shapes.Callbacks.ExistentialSpreadOpeningInput";
+            let recursive_opener = "Shapes.Callbacks.RecursiveExistentialFunctionOpeningInput";
             format!(
-            "    var a = {types_ns}.makeA(new {selected_i32}(11));\n\
+            "    {opaque_a} a = {types_ns}.makeA(new {selected_i32}(11));\n\
              \x20   System.out.println({types_ns}.readA(a).value());\n\
-             \x20   var b = {types_ns}.makeB(new {selected_i32}(22));\n\
+             \x20   {opaque_b} b = {types_ns}.makeB(new {selected_i32}(22));\n\
              \x20   System.out.println({types_ns}.readB(b).value());\n\
-             \x20   var c = {types_ns}.{constructor_only}.mk(new {selected_i32}(33));\n\
+             \x20   var c = {constructor_only}(new {selected_i32}(33));\n\
              \x20   System.out.println({types_ns}.readConstructorOnlyValue(c).value());\n\
              \x20   var p = {types_ns}.makeProjectorOnlyValue(new {selected_i32}(44));\n\
-             \x20   System.out.println({types_ns}.{projector_only}.get(p).value());\n\
-             \x20   var d = {types_ns}.{both_public}.mk(new {selected_i32}(55));\n\
-             \x20   System.out.println({types_ns}.{both_public}.get(d).value());\n\
-             \x20   if ({types_ns}.{opaque_a} == null || {types_ns}.{opaque_b} == null) throw new AssertionError(\"opaque newtype handles must be nameable\");\n\
+             \x20   System.out.println(p.value().value());\n\
+             \x20   var d = {both_public}(new {selected_i32}(55));\n\
+             \x20   System.out.println(d.value().value());\n\
              \x20   var leftShared = {left_ns}.make(new {selected_i32}(66));\n\
-             \x20   var outL = {left_ns}.{shared}.get({left_ns}.{shared}.mk({left_ns}.read(leftShared)));\n\
+             \x20   var outL = {left_shared}({left_ns}.read(leftShared)).value();\n\
              \x20   System.out.println(outL.value());\n\
              \x20   var rightShared = {right_ns}.make(new {selected_i32}(77));\n\
-             \x20   var outR = {right_ns}.{shared}.get({right_ns}.{shared}.mk({right_ns}.read(rightShared)));\n\
+             \x20   var outR = {right_shared}({right_ns}.read(rightShared)).value();\n\
              \x20   System.out.println(outR.value());\n\
-             \x20   var cp = {types_ns}.{constructor_pair}.mk(new Shapes.Product<>(new {selected_i32}(81), new {selected_i32}(82)));\n\
+             \x20   var cp = {constructor_pair}(new Shapes.Product<>(new {selected_i32}(81), new {selected_i32}(82)));\n\
              \x20   var cpOut = {types_ns}.readConstructorPairValue(cp);\n\
              \x20   System.out.println(cpOut.left().value() + \" \" + cpOut.right().value());\n\
              \x20   var pp = {types_ns}.makeProjectorPairValue(cpOut);\n\
-             \x20   var ppOut = {types_ns}.{projector_pair}.get(pp);\n\
+             \x20   var ppOut = pp.value();\n\
              \x20   System.out.println(ppOut.left().value() + \" \" + ppOut.right().value());\n\
-             \x20   var cg = {types_ns}.{constructor_generic}.mk(85);\n\
-             \x20   System.out.println({types_ns}.readConstructorGenericValue(cg));\n\
+             \x20   System.out.println({types_ns}.readConstructorGenericValue({constructor_generic}.of(85)));\n\
              \x20   var pg = {types_ns}.makeProjectorGenericValue(86);\n\
-             \x20   System.out.println({types_ns}.{projector_generic}.get(pg));\n\
-             \x20   var packed = {types_ns}.{packed_function}.mk(pair -> new {selected_i32}(pair.left().value() + pair.right().value()));\n\
-             \x20   System.out.println({types_ns}.{packed_function}.get(packed).apply(cpOut).value());\n\
+             \x20   System.out.println({projector_generic}.value(pg));\n\
+             \x20   var packed = new {packed_function}(pair -> new {selected_i32}(pair.left().value() + pair.right().value()));\n\
+             \x20   System.out.println(packed.value().apply(cpOut).value());\n\
              \x20   var existentialUnit = {types_ns}.makeExistentialUnitValue();\n\
              \x20   // Java lambdas cannot implement these generic SAM methods.\n\
              \x20   var openUnit = new {unit_opener}<Object>() {{\n\
              \x20     @Override public <U> Shapes.Fn1<U, Object> advance() {{ return value -> 89; }}\n\
              \x20   }};\n\
-             \x20   Object openedUnit = {types_ns}.{existential_unit}.get(existentialUnit).<Object>advance().apply(openUnit);\n\
+             \x20   Object openedUnit = existentialUnit.value().<Object>advance().apply(openUnit);\n\
              \x20   System.out.println(openedUnit);\n\
              \x20   var existentialEmpty = {types_ns}.makeExistentialEmptyValue();\n\
              \x20   var openEmpty = new {empty_opener}<Shapes.Fn1<Shapes.Unit, Object>>() {{\n\
              \x20     @Override public <U> Shapes.Fn1<Shapes.Unit, Object> advance() {{ return _unit -> 90; }}\n\
              \x20   }};\n\
-             \x20   Object openedEmpty = {types_ns}.{existential_empty}.get(existentialEmpty).<Object>advance().apply(openEmpty);\n\
+             \x20   Object openedEmpty = existentialEmpty.value().<Object>advance().apply(openEmpty);\n\
              \x20   System.out.println(openedEmpty);\n\
              \x20   var rbPayload = {types_ns}.recursiveBothBasePayload();\n\
-             \x20   var rb = {types_ns}.{recursive_both}.mk(rbPayload);\n\
-             \x20   System.out.println({types_ns}.recursiveBothPayloadIsBase({types_ns}.{recursive_both}.get(rb)).value());\n\
+             \x20   var rb = {recursive_both}(rbPayload);\n\
+             \x20   System.out.println({types_ns}.recursiveBothPayloadIsBase(rb.value()).value());\n\
              \x20   var rcPayload = {types_ns}.recursiveConstructorBasePayload();\n\
-             \x20   var rc = {types_ns}.{recursive_constructor}.mk(rcPayload);\n\
+             \x20   var rc = {recursive_constructor}(rcPayload);\n\
              \x20   System.out.println({types_ns}.recursiveConstructorPayloadIsBase({types_ns}.readRecursiveConstructorValue(rc)).value());\n\
              \x20   var rp = {types_ns}.makeRecursiveProjectorBase();\n\
-             \x20   System.out.println({types_ns}.recursiveProjectorPayloadIsBase({types_ns}.{recursive_projector}.get(rp)).value());\n\
+             \x20   System.out.println({types_ns}.recursiveProjectorPayloadIsBase(rp.value()).value());\n\
              \x20   var inputs = new java.util.ArrayList<Integer>();\n\
              \x20   var spread = new {spread}<{selected_i32}, {selected_i32}>() {{\n\
              \x20     @Override public <A> Shapes.Fn1<Shapes.Product<{selected_i32}, A>, {selected_i32}> advance() {{ return pair -> {{ inputs.add(pair.left().value()); return new {selected_i32}(pair.left().value() + 3); }}; }}\n\
              \x20   }};\n\
-             \x20   var constructed = {types_ns}.{constructor_spread}.mk(spread);\n\
+             \x20   var constructed = {constructor_spread}(spread);\n\
              \x20   if ({types_ns}.invokeConstructorSpreadI32(constructed, new {selected_i32}(101)).value() != 104 || {types_ns}.invokeConstructorSpreadUnit(constructed, new {selected_i32}(102)).value() != 105 || !inputs.equals(java.util.List.of(101, 102))) throw new AssertionError(\"constructor callback changed\");\n\
-             \x20   var projected = {types_ns}.{projector_spread}.get({types_ns}.makeProjectorSpreadValue());\n\
+             \x20   var projected = {types_ns}.makeProjectorSpreadValue().value();\n\
              \x20   if (projected.<{selected_i32}>advance().apply(new Shapes.Product<>(new {selected_i32}(111), new {selected_i32}(1))).value() != 111 || projected.<Shapes.Unit>advance().apply(new Shapes.Product<>(new {selected_i32}(112), new Shapes.Unit())).value() != 112) throw new AssertionError(\"projector callback changed\");\n\
              \x20   int[] opens = {{0, 0}};\n\
              \x20   var openSpread = new {spread_opener}<Integer>() {{\n\
@@ -2022,7 +2177,7 @@ fn render_export_driver(
              \x20   var openRecursive = new {recursive_opener}<{recursive_existential_type}, Integer>() {{\n\
              \x20     @Override public <U> Shapes.Fn1<Shapes.Fn1<U, {recursive_existential_type}>, Integer> advance() {{ return payload -> {{ opens[1]++; return 92; }}; }}\n\
              \x20   }};\n\
-             \x20   if ({types_ns}.{existential_spread}.get({types_ns}.makeExistentialSpreadValue()).<Integer>advance().apply(openSpread) != 91 || {types_ns}.{recursive_existential_function}.get({types_ns}.makeRecursiveExistentialFunctionValue()).<Integer>advance().apply(openRecursive) != 92 || opens[0] != 1 || opens[1] != 1) throw new AssertionError(\"existential continuation count changed\");\n"
+             \x20   if ({types_ns}.makeExistentialSpreadValue().value().<Integer>advance().apply(openSpread) != 91 || {types_ns}.makeRecursiveExistentialFunctionValue().value().<Integer>advance().apply(openRecursive) != 92 || opens[0] != 1 || opens[1] != 1) throw new AssertionError(\"existential continuation count changed\");\n"
             )
         }
         // `make(String, I32, I32) -> Outer`, where the exact public
@@ -2039,12 +2194,17 @@ fn render_export_driver(
              \x20   System.out.println({root_ns}.wordApi.readWord_());\n\
              \x20   System.out.println({root_ns}.wordApi._readWord_());\n\
              \x20   System.out.println({root_ns}.wordApi.readWord__());\n\
-             \x20   var boxed = {root_ns}.wordApi.KioModule_wordNodes.KioType__uWordBox_u_u.mk(55);\n\
-             \x20   System.out.println({root_ns}.wordApi.KioModule_wordNodes.KioType__uWordBox_u_u.get(boxed));\n\
-             \x20   System.out.println({root_ns}.wordApi.KioModule_wordNodes.keepWord(66));\n\
-             \x20   var pair = {root_ns}.wordApi.keepPair(new Shapes.Product<>({root_ns}.wordApi.KioModule_wordNodes.KioType__uWordBox_u_u.mk(77), {root_ns}.wordApi.KioModule_otherNodes.KioType__uWordBox_u_u.mk(88)));\n\
-             \x20   System.out.println({root_ns}.wordApi.KioModule_wordNodes.KioType__uWordBox_u_u.get(pair.left()));\n\
-             \x20   System.out.println({root_ns}.wordApi.KioModule_otherNodes.KioType__uWordBox_u_u.get(pair.right()));\n"
+             \x20   var boxed = {word_nodes_type}.of(55);\n\
+             \x20   System.out.println({word_nodes_type}.value(boxed));\n\
+             \x20   var unitBox = {word_nodes_type}.of(new Shapes.Unit());\n\
+             \x20   Shapes.Unit projectedUnit = {word_nodes_type}.value(unitBox);\n\
+             \x20   if (projectedUnit == null) throw new AssertionError(\"missing generic Unit payload\");\n\
+             \x20   System.out.println({root_ns}.wordApi.wordNodes.keepWord(66));\n\
+             \x20   var pair = {root_ns}.wordApi.keepPair(new Shapes.Product<>({word_nodes_type}.of(77), {other_nodes_type}.of(88)));\n\
+             \x20   System.out.println({word_nodes_type}.value(pair.left()));\n\
+             \x20   System.out.println({other_nodes_type}.value(pair.right()));\n",
+            word_nodes_type = nominal("word_api/word_nodes", "_Word_box__"),
+            other_nodes_type = nominal("word_api/other_nodes", "_Word_box__"),
         ),
         ExportDriver::CompoundInputOnce => format!(
             r#"    var direct = {main_ns}.direct();
@@ -2083,7 +2243,8 @@ fn render_export_driver(
 "#
         ),
         ExportDriver::TypeRoundtrip => format!(
-            "    var boxed = {types_ns}.{pair}.mk(new Shapes.Product<>(\"export-type-left\", \"export-type-right\"));\n    var outp = {types_ns}.{pair}.get(boxed);\n    System.out.println(outp.left());\n    System.out.println(outp.right());\n"
+            "    var boxed = {pair}.of(new Shapes.Product<>(\"export-type-left\", \"export-type-right\"));\n    var outp = {pair}.value(boxed);\n    System.out.println(outp.left());\n    System.out.println(outp.right());\n",
+            pair = nominal("testapi/types", "Pair"),
         ),
         ExportDriver::Main { .. } | ExportDriver::Coexist => return None,
     };
@@ -2180,6 +2341,7 @@ fn canonical_kind(body: HostFnBodyKind) -> CanonicalKind {
         | HostFnBodyKind::InvokeSubstitutedUnitCallback { .. }
         | HostFnBodyKind::ReturnedForallUnit
         | HostFnBodyKind::ForallStageEffects
+        | HostFnBodyKind::SupplyPacked
         | HostFnBodyKind::ObservePacked { .. }
         | HostFnBodyKind::TraceUnit { .. }
         | HostFnBodyKind::StagedUnitCall
@@ -2248,6 +2410,17 @@ fn render_java_body_for_binding(
         | HostFnBodyKind::RoundPicker
         | HostFnBodyKind::RoundPolyThunk
         | HostFnBodyKind::RoundPolyUnitSlot => "return p0;".to_owned(),
+        HostFnBodyKind::SupplyPacked => {
+            let packed = java_nominal_type("testapi/types", "Packed", "Newtype");
+            format!(r#"supplies++;
+    var seed = new Object();
+    Shapes.Fn1<Object, Integer> reader = value -> {{
+      reads++;
+      if (value != seed) throw new AssertionError("hidden seed");
+      return 97;
+    }};
+    return new {packed}<>(new Shapes.Product<>(seed, reader));"#)
+        }
         HostFnBodyKind::ObservePacked { .. } => "observations++; return observePacked.apply(p0);".to_owned(),
         HostFnBodyKind::StagedSecond { .. } => "return p1;".to_owned(),
         HostFnBodyKind::NestedCurriedRoundtrip { .. } => {
@@ -2645,9 +2818,11 @@ mod tests {
                 let root = temp_dir("native-input").unwrap();
                 let identities = [
                     ArtifactIdentity {
+                        package_name: "first".to_owned(),
                         namespace: "first".into(),
                     },
                     ArtifactIdentity {
+                        package_name: "second".to_owned(),
                         namespace: "second".into(),
                     },
                 ];
@@ -2729,14 +2904,14 @@ mod tests {
         assert_eq!(java_main_call("main"), "    pkg.main.main();\n");
         assert_eq!(
             java_main_call("testapi/main"),
-            "    pkg.testapi.KioModule_main.main();\n"
+            "    pkg.testapi.main.main();\n"
         );
         assert_eq!(java_main_call("prog"), "    pkg.prog.main();\n");
         assert_eq!(java_main_call("api"), "    pkg.api.main();\n");
     }
 
     #[test]
-    fn export_driver_uses_role_framed_facade_selectors() {
+    fn export_driver_uses_source_owned_facade_selectors() {
         let body = render_export_driver(
             ExportDriver::NewtypeVisibilityFacade,
             "pkg.testapi",
@@ -2744,8 +2919,8 @@ mod tests {
             &[],
         )
         .expect("driver");
-        assert!(body.contains("pkg.testapi.KioModule_types.makeA"));
-        assert!(body.contains("pkg.testapi.KioModule_types.KioType_ConstructorOnly.mk"));
+        assert!(body.contains("pkg.testapi.types.makeA"));
+        assert!(body.contains("new Shapes.Testapi.Types.ConstructorOnly("));
         assert_eq!(
             java_structural_type("Product", &["A", "B", "C"]),
             "Shapes.Product<A, Shapes.Product<B, C>>"
@@ -2777,12 +2952,12 @@ mod tests {
             "pkg.wordApi.readWord_()",
             "pkg.wordApi._readWord_()",
             "pkg.wordApi.readWord__()",
-            "KioModule_wordNodes.KioType__uWordBox_u_u.mk(55)",
-            "KioModule_wordNodes.KioType__uWordBox_u_u.get(boxed)",
-            "KioModule_wordNodes.keepWord(66)",
+            "Shapes.WordApi.WordNodes._WordBox__.of(55)",
+            "Shapes.WordApi.WordNodes._WordBox__.value(boxed)",
+            "wordNodes.keepWord(66)",
             "wordApi.keepPair(",
-            "get(pair.left())",
-            "get(pair.right())",
+            "value(pair.left())",
+            "value(pair.right())",
         ] {
             assert!(body.contains(literal), "{body}");
         }
@@ -2798,8 +2973,8 @@ mod tests {
             contract.host_types,
         )
         .expect("newtype visibility driver");
-        let unit_opener = java_forall_stage("e1;*q*fb0;b1;");
-        let empty_opener = java_forall_stage("e1;*q*b1;");
+        let unit_opener = "Shapes.Callbacks.ExistentialUnitOpeningInput";
+        let empty_opener = "Shapes.Callbacks.ExistentialEmptyOpeningInput";
 
         assert!(
             body.contains(&format!("new {unit_opener}<Object>()")),
@@ -2844,36 +3019,36 @@ mod tests {
 
     #[test]
     fn nominal_paths_use_independent_readable_and_bounded_identities() {
-        assert_eq!(java_module_selector("java", true), "KioModule_java");
-        assert_eq!(java_module_selector("java", false), "KioModule_java");
+        assert_eq!(java_module_selector("java", true), "java_");
+        assert_eq!(java_module_selector("java", false), "java");
         assert_eq!(java_module_selector("testapi", true), "testapi");
         assert_eq!(
             java_nominal_type("api/types", "Pick_first", "Newtype"),
-            "Shapes.KioModule_api.KioModule_types.Pick_first"
+            "Shapes.Api.Types.PickFirst"
         );
         assert_eq!(
             java_nominal_type("api/api", "Storage", "Host"),
-            "Shapes.KioModule_api.KioModule_D1_api.Storage"
+            "Shapes.Api.Api_.Storage"
         );
         assert_eq!(
             java_nominal_type("java/class", "Shapes", "Newtype"),
-            "Shapes.KioModule_java.KioModule_class.KioType_Shapes"
+            "Shapes.Java.Class.Shapes_"
         );
         assert_eq!(
             java_nominal_type("foo_bar", "Foo_bar", "Newtype"),
-            "Shapes.KioModule_foo_ubar.Foo_bar"
+            "Shapes.FooBar.FooBar_"
         );
         assert_eq!(
             java_nominal_type("api", "Kiomodule_types", "Newtype"),
-            "Shapes.KioModule_api.KioType_Kiomodule_utypes"
-        );
-        assert_ne!(
-            java_nominal_type("foo_bar", "Foo_bar", "Newtype").to_ascii_lowercase(),
-            java_nominal_type("foobar", "Foobar", "Newtype").to_ascii_lowercase()
+            "Shapes.Api.KiomoduleTypes"
         );
         assert_eq!(
-            java_nominal_type(&["a"; 20].join("/"), "Box", "Host"),
-            "Shapes.KioNominal_Host_Hc0c1f3f1c3b4c370"
+            java_nominal_type("contacts", "Contact_id", "Newtype"),
+            "Shapes.Contacts.ContactId"
+        );
+        assert_eq!(
+            java_nominal_type(&"a".repeat(231), "Box", "Host"),
+            format!("Shapes.A{}.Bo", "a".repeat(230))
         );
     }
 
@@ -2886,19 +3061,11 @@ mod tests {
             .find(|binding| matches!(binding.body, HostFnBodyKind::RoundFunctor))
             .expect("round-functor binding");
         let method = java_method(binding, contract.host_types);
-        let expected = "Shapes.Apply1<Shapes.KioModule_testapi.KioModule_types.Functor<String>, Shapes.KioModule_testapi.KioModule_types.Box<String>>";
+        let expected =
+            "Shapes.Apply1<Shapes.Testapi.Types.Functor<String>, Shapes.Testapi.Types.Box<String>>";
 
         assert_eq!(method.arg_types, [expected]);
         assert_eq!(method.ret_type, expected);
-    }
-
-    #[test]
-    fn forall_stage_names_bound_only_long_full_identities() {
-        assert_eq!(java_forall_stage("e0;q*b0;"), "Shapes.KioForall_Type_T0");
-        assert_eq!(
-            java_forall_stage("e2;>**>**q*q*fpfb1;b0;a1;b3;b1;a1;b2;b0;"),
-            "Shapes.KioForall_Ha1eaea2c7cb55288"
-        );
     }
 
     #[test]
@@ -2911,7 +3078,7 @@ mod tests {
             .expect("apply-poly binding");
         let method = java_method(binding, contract.host_types);
 
-        assert_eq!(method.arg_types, [java_forall_stage("e0;q*fb0;b0;")]);
+        assert_eq!(method.arg_types, ["Shapes.Callbacks.ApplyPolyF"]);
         assert_eq!(method.ret_type, "String");
         assert!(!method.arg_types[0].contains("Object"));
     }
@@ -2925,7 +3092,7 @@ mod tests {
             .find(|binding| matches!(binding.body, HostFnBodyKind::ReturnedForallUnit))
             .expect("returned-forall binding");
         let method = java_method(binding, contract.host_types);
-        let expected = format!("{}<Shapes.Unit>", java_forall_stage("e1;*q*b1;"));
+        let expected = "Shapes.Callbacks.ProduceResult<Shapes.Unit>";
 
         assert_eq!(method.ret_type, expected);
         let body = render_java_body_for_binding(
@@ -2956,15 +3123,23 @@ mod tests {
             host.contains("implements pkg_alpha.PkgAlphaHost<Integer, String>"),
             "{host}"
         );
-        assert!(
-            host.contains("KioHostBinding_greeter__I32_fromBody"),
-            "{host}"
+        assert!(host.contains("i32FromKio"), "{host}");
+        assert!(host.contains("stringToKio"), "{host}");
+        assert!(host.contains("void print(String p0)"), "{host}");
+    }
+
+    #[test]
+    fn facade_selector_protocol_allocates_colliding_owner_names() {
+        let owners = java_callable_owners(RunnerProtocol::FacadeSelectorCollisions.contract());
+        let names = java_owner_names(&owners, "FfiFacadeSelectorCollisions");
+        assert_eq!(
+            names["testapi/foo/bar"],
+            ("testapiFooBar".into(), "TestapiFooBar".into())
         );
-        assert!(
-            host.contains("KioHostBinding_greeter__String_toBody"),
-            "{host}"
+        assert_eq!(
+            names["testapi/foo_bar"],
+            ("testapiFooBar_".into(), "TestapiFooBar_".into())
         );
-        assert!(host.contains("void greeter__print(String p0)"), "{host}");
     }
 
     #[test]

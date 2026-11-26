@@ -37,7 +37,7 @@ fn native_input_admission_counts_package_and_driver_and_skips_cache_hits() {
         .unwrap();
         let tree = super::GoBuildTree {
             go_identity: "fixture".into(),
-            go_directive: "go 1.26".into(),
+            go_directive: "go 1.27".into(),
             build_package: "driver".into(),
             files: vec![
                 (
@@ -70,7 +70,7 @@ fn bin_key(input: &BinInput) -> String {
 fn input(files: &[(&str, &[u8])]) -> BinInput {
     BinInput {
         go_identity: "go version go1.26.4 linux/amd64".into(),
-        build_flags: super::build_flags("go 1.26"),
+        build_flags: super::build_flags("go 1.27"),
         build_files: files
             .iter()
             .map(|(p, b)| (PathBuf::from(p), b.to_vec()))
@@ -171,7 +171,7 @@ fn bin_key_changes_without_local_toolchain_policy() {
 
 #[test]
 fn build_settings_pin_floor_and_compiler_selection_environment() {
-    let settings = super::build_flags("go 1.26");
+    let settings = super::build_flags("go 1.27");
     assert_eq!(
         settings,
         vec![
@@ -179,7 +179,7 @@ fn build_settings_pin_floor_and_compiler_selection_environment() {
             ("GOENV".to_owned(), "off".to_owned()),
             ("GOEXPERIMENT".to_owned(), String::new()),
             ("GOTOOLCHAIN".to_owned(), "local".to_owned()),
-            ("go-directive".to_owned(), "go 1.26".to_owned()),
+            ("go-directive".to_owned(), "go 1.27".to_owned()),
         ]
     );
     assert!(

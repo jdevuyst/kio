@@ -1,10 +1,6 @@
-{-# LANGUAGE PartialTypeSignatures #-}
-{-# OPTIONS_GHC -Wno-partial-type-signatures #-}
+{-# LANGUAGE PackageImports #-}
+module Main where
+import qualified "kio-unbridged-public-surface" UnbridgedPublicSurface.Modules.Hidden as Hidden
 
-module HiddenHost where
-
-import qualified UnbridgedPublicSurface as P
-
-hiddenPair :: _
-hiddenPair =
-  P.export__hidden__hiddenPair
+main :: IO ()
+main = Hidden.hiddenPair undefined ((), ()) >> pure ()

@@ -1,0 +1,15 @@
+pkg app;
+
+build {
+  target python {
+    out "out/python/";
+    baseline v3_10
+  }
+}
+
+bridge {
+  alpha;
+  zeta;
+  flag_to_kio;
+  flag_from_kio
+}

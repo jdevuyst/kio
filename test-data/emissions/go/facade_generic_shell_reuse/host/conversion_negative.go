@@ -8,6 +8,6 @@ import (
 )
 
 func conversionMustNotCompile() {
-	var value alpha.Exp_Api__sumA_arg0[bool, int32, int64, string]
-	_ = beta.Exp_Api__sumA_arg0[bool, int32, int64, string](value)
+	var value alpha.SumAArg0[int32, string]
+	_ = beta.SumAArg0[int32, string](value)
 }

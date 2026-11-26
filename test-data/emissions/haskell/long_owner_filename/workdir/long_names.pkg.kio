@@ -1,0 +1,15 @@
+pkg long_names;
+
+build {
+  cache "out/.kio-cache/";
+
+  target haskell {
+    out "out/haskell/";
+    baseline ghc9_10;
+    namespace "LongNames"
+  }
+}
+
+bridge {
+  long_names/**
+}

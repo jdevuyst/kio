@@ -1,0 +1,5 @@
+mod records;
+
+import atoms { type Email; type Name }
+
+pub type Former = Name & Email;

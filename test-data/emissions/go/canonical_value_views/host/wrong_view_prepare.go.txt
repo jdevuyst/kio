@@ -1,0 +1,9 @@
+package main
+
+import artifact "driver/artifact"
+
+func wrongViewPrepare(pkg *artifact.Package[int, int, any]) {
+	pkg.Api.UseCallbackValueCallbackView_().Prepare(func(value string) int {
+		return len(value)
+	})
+}

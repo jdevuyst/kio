@@ -1,0 +1,11 @@
+mod api;
+
+host type Box[T];
+
+pub type Identity = [T] T -> T;
+
+pub fn generic[T](value: T) -> T { value }
+
+pub fn keep(boxed: Box[Identity]) -> Box[Identity] { boxed }
+
+pub fn echo(callback: Identity) -> Identity { callback }

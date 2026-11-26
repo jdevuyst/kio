@@ -1,0 +1,11 @@
+mod api;
+
+host type Text role(str);
+
+host type Either[A][B];
+
+pub type Unary[E] = Either[E];
+
+pub type Apply_one[*F][T] = F[T];
+
+pub fn higher(value: Apply_one[Unary[Text]][Text]) -> Apply_one[Unary[Text]][Text] { value }

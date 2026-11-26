@@ -13,6 +13,10 @@ use crate::backends::public_names::{encode_source_identity, readable_public_iden
 pub(crate) struct ModuleId(Vec<String>);
 
 impl ModuleId {
+    pub(crate) fn segments(&self) -> &[String] {
+        &self.0
+    }
+
     pub(crate) fn from_path(path: &str) -> Self {
         if path.is_empty() {
             return Self(Vec::new());
@@ -67,6 +71,7 @@ impl ItemId {
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum BoundaryOwner {
+    Alias(ModuleItemId),
     Env(ModuleItemId),
     Exp(ItemId),
 }
@@ -82,6 +87,10 @@ pub(crate) enum BoundaryStep {
     App(u32),
     Slot(u32),
     CallbackArg(u32),
+    /// The complete semantic product of one grouped declaration parameter.
+    HeadDomain,
+    /// The complete semantic product domain of a first-class callback.
+    CallbackDomain,
     CallbackRet,
 }
 
@@ -170,6 +179,7 @@ pub(crate) enum HaskellNamespace {
 /// segments keep the compiler-owned import bindings disjoint from one another.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct StandardNames {
+    pub(crate) prelude: String,
     pub(crate) data_kind: String,
     pub(crate) data_text: String,
     pub(crate) data_string: String,
@@ -182,6 +192,7 @@ impl StandardNames {
     pub(crate) fn new(target_namespace: &str) -> Self {
         let alias = |role: &str| format!("{target_namespace}.KioStandard{role}");
         Self {
+            prelude: alias("Prelude"),
             data_kind: alias("DataKind"),
             data_text: alias("DataText"),
             data_string: alias("DataString"),
@@ -191,8 +202,9 @@ impl StandardNames {
         }
     }
 
-    pub(crate) fn imports(&self) -> [(&'static str, &'static str, &str); 6] {
+    pub(crate) fn imports(&self) -> [(&'static str, &'static str, &str); 7] {
         [
+            ("base", "Prelude", self.prelude.as_str()),
             ("base", "Data.Kind", self.data_kind.as_str()),
             ("text", "Data.Text", self.data_text.as_str()),
             ("base", "Data.String", self.data_string.as_str()),
@@ -202,6 +214,9 @@ impl StandardNames {
         ]
     }
 }
+
+/// The core handle's head and constructor live in the hidden Core module.
+pub(super) const PACKAGE_HANDLE: &str = "Package";
 
 /// Immutable naming context for the structural part of one emitted package.
 ///
@@ -356,28 +371,34 @@ enum StructuralIdentity {
 
 impl StructuralNames {
     pub(crate) fn new(target_namespace: &str) -> Self {
-        let handle = target_namespace
+        let stem = target_namespace
             .rsplit('.')
             .next()
             .unwrap_or(target_namespace);
         let mut names = Self {
             target_namespace: target_namespace.to_owned(),
             type_claims: BTreeSet::from([
-                handle.to_owned(),
-                format!("{handle}Host"),
-                format!("{handle}HostTypes"),
+                PACKAGE_HANDLE.to_owned(),
+                // Keep prior allocations when the namespace stem was also the core handle.
+                stem.to_owned(),
+                format!("{stem}Host"),
+                format!("{stem}HostTypes"),
                 // Public ABI tombstone: preserve structural-name escaping
                 // even though the private carrier no longer uses this spelling.
                 "KioOpaque".to_owned(),
                 "Type".to_owned(),
             ]),
-            constructor_claims: BTreeSet::from([handle.to_owned(), format!("{handle}Host")]),
-            value_claims: BTreeSet::from([format!("create{handle}"), "pkgHost".to_owned()]),
+            constructor_claims: BTreeSet::from([
+                PACKAGE_HANDLE.to_owned(),
+                stem.to_owned(),
+                format!("{stem}Host"),
+            ]),
+            value_claims: BTreeSet::from([format!("create{stem}"), "pkgHost".to_owned()]),
             product_family: String::new(),
             sum_family: String::new(),
         };
 
-        let product_preferred = format!("{handle}Product");
+        let product_preferred = format!("{stem}Product");
         names.product_family = names.resolve(
             HaskellNamespace::Type,
             &product_preferred,
@@ -385,7 +406,7 @@ impl StructuralNames {
         );
         assert!(names.type_claims.insert(names.product_family.clone()));
 
-        let sum_preferred = format!("{handle}Sum");
+        let sum_preferred = format!("{stem}Sum");
         names.sum_family = names.resolve(
             HaskellNamespace::Type,
             &sum_preferred,
@@ -673,7 +694,7 @@ impl HaskellName {
 fn boundary_owner_prefix<'a>(boundary: &BoundaryId, env: &'a str, exp: &'a str) -> &'a str {
     match &boundary.owner {
         BoundaryOwner::Env(_) => env,
-        BoundaryOwner::Exp(_) => exp,
+        BoundaryOwner::Exp(_) | BoundaryOwner::Alias(_) => exp,
     }
 }
 
@@ -717,6 +738,10 @@ fn encode_item(item: &ItemId, out: &mut Vec<u8>) {
 
 fn encode_boundary(boundary: &BoundaryId, out: &mut Vec<u8>) {
     match &boundary.owner {
+        BoundaryOwner::Alias(item) => {
+            out.push(0x03);
+            encode_module_item(item, out);
+        }
         BoundaryOwner::Env(item) => {
             out.push(0x01);
             encode_module_item(item, out);
@@ -756,6 +781,8 @@ fn encode_boundary(boundary: &BoundaryId, out: &mut Vec<u8>) {
                 push_u32(*index, out);
             }
             BoundaryStep::CallbackRet => out.push(0x04),
+            BoundaryStep::CallbackDomain => out.push(0x05),
+            BoundaryStep::HeadDomain => out.push(0x06),
         }
     }
 }
@@ -922,6 +949,7 @@ fn module_item_public(item: &ModuleItemId) -> String {
 
 fn boundary_public(boundary: &BoundaryId) -> String {
     let mut rendered = match &boundary.owner {
+        BoundaryOwner::Alias(item) => format!("Alias_{}", module_item_public(item)),
         BoundaryOwner::Env(item) => format!("Host_{}", module_item_public(item)),
         BoundaryOwner::Exp(ItemId::Item(item)) => {
             format!("Export_{}", module_item_public(item))
@@ -952,6 +980,8 @@ fn boundary_public(boundary: &BoundaryId) -> String {
             BoundaryStep::App(index) => rendered.push_str(&format!("_App{index}")),
             BoundaryStep::Slot(index) => rendered.push_str(&format!("_Slot{index}")),
             BoundaryStep::CallbackArg(index) => rendered.push_str(&format!("_CallbackArg{index}")),
+            BoundaryStep::CallbackDomain => rendered.push_str("_CallbackDomain"),
+            BoundaryStep::HeadDomain => rendered.push_str("_HeadDomain"),
             BoundaryStep::CallbackRet => rendered.push_str("_CallbackResult"),
         }
     }
@@ -979,7 +1009,7 @@ fn key_public(key: &StructuralKey) -> String {
 
 fn boundary_readable(boundary: &BoundaryId) -> String {
     let mut rendered = match &boundary.owner {
-        BoundaryOwner::Env(item) => module_item_readable(item),
+        BoundaryOwner::Alias(item) | BoundaryOwner::Env(item) => module_item_readable(item),
         BoundaryOwner::Exp(item) => item_readable(item),
     };
     match boundary.root {
@@ -991,6 +1021,8 @@ fn boundary_readable(boundary: &BoundaryId) -> String {
             BoundaryStep::App(index) => rendered.push_str(&format!("_app{index}")),
             BoundaryStep::Slot(index) => rendered.push_str(&format!("_slot{index}")),
             BoundaryStep::CallbackArg(index) => rendered.push_str(&format!("_cbarg{index}")),
+            BoundaryStep::CallbackDomain => rendered.push_str("_cbdomain"),
+            BoundaryStep::HeadDomain => rendered.push_str("_headdomain"),
             BoundaryStep::CallbackRet => rendered.push_str("_cbret"),
         }
     }
@@ -1114,7 +1146,7 @@ mod tests {
             .map(|(_, _, alias)| alias)
             .collect::<BTreeSet<_>>();
 
-        assert_eq!(aliases.len(), 6);
+        assert_eq!(aliases.len(), 7);
         assert!(
             aliases
                 .iter()

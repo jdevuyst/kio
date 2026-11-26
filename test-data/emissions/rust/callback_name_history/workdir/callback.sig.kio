@@ -1,0 +1,59 @@
+sig callback v(5);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod contacts {
+        host fn preserved(value: [X][A] X -> X) -> [X] X -> X;
+        pub fn refill(value: [X][A] X -> X) -> [X] X -> X;
+        pub fn relay(value: [X][A] X -> X) -> [X] X -> X
+      }
+    }
+  }
+}
+
+v(2) {
+  breaking {
+    modify {
+      mod contacts {
+        pub fn relay(value: [X][A] X -> X, value_fn: [X] X -> X) -> [X] X -> X
+      }
+    }
+  };
+  nonbreaking {
+    add {
+      mod contacts/preserved {
+        host fn another(value: [T] T -> T) -> [T] T -> T
+      };
+      mod contacts/refill {
+        pub fn another(value: [T] T -> T) -> [T] T -> T
+      };
+      mod contacts/relay {
+        pub fn another(value: [T] T -> T) -> [T] T -> T
+      }
+    }
+  }
+}
+
+v(3) {
+  breaking {
+    remove {
+      contacts.refill
+    }
+  };
+  nonbreaking {
+    remove {
+      contacts.preserved
+    }
+  }
+}
+
+v(4) {
+  nonbreaking {
+    add {
+      mod contacts {
+        pub fn refill(value: [X][A] X -> X, value_fn: [X] X -> X) -> [X] X -> X
+      }
+    }
+  }
+}

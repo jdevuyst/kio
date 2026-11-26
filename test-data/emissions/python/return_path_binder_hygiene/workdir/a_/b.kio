@@ -1,0 +1,3 @@
+mod a_/b;
+
+pub fn first() { () }

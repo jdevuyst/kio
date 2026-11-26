@@ -55,8 +55,8 @@ errors = [
 expected = {
     38: ('"right"', "required"),
     39: ("Count", "not assignable"),
-    40: ("echoChoice", "KioShape"),
-    41: ("echoChoice", "KioShape"),
+    40: ("echo_choice", "Choice[int, str]"),
+    41: ("echo_choice", "Choice[int, str]"),
 }
 lines = [diagnostic["range"]["start"]["line"] + 1 for diagnostic in errors]
 if len(errors) != len(expected):
@@ -78,5 +78,5 @@ PY
     exit 1
   fi
 
-  PYTHONPATH=../workdir/out/python python3 runtime_consumer.py
+  PYTHONPATH=../workdir/out/python/src python3 runtime_consumer.py
 )

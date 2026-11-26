@@ -64,7 +64,7 @@ use std::ops::Range;
 
 use crate::ast::{
     FnTypeCapabilities, Import, ImportKind, Item, Kind, NewtypeHostSurface, Role, Routed, SigItem,
-    Signature, SignatureGroupRef, Surface, Type,
+    Signature, SignatureGroupRef, SignatureParam, Surface, Type,
 };
 use crate::pass::resolve::Package;
 use crate::sig::{
@@ -955,6 +955,16 @@ impl BoundaryFacadePlan {
         &self.uses[id.0]
     }
 
+    pub(crate) fn nominal_head(&self, mut id: FacadeUseId) -> Option<&QualifiedTypeName> {
+        loop {
+            match self.use_at(id) {
+                FacadeUse::Apply { constructor, .. } => id = *constructor,
+                FacadeUse::Nominal { name, .. } => return Some(name),
+                _ => return None,
+            }
+        }
+    }
+
     pub fn binder(&self, id: FacadeBinderId) -> &FacadeBinder {
         &self.binders[id.0]
     }
@@ -1491,37 +1501,13 @@ fn select_semantic_keys(
     slots: &[&Type<Routed>],
     semantic_nominals: &BTreeSet<QualifiedTypeName>,
 ) -> Vec<SemanticKey> {
-    let mut claimed = BTreeSet::new();
-    let mut selected = Vec::with_capacity(slots.len());
-    for (index, slot) in slots.iter().enumerate() {
-        let nominal = match slot {
+    select_keys_by_nominal(slots.iter().map(|slot| {
+        match slot {
             Type::Path { segments, .. } => QualifiedTypeName::from_path_segments(segments)
                 .filter(|name| semantic_nominals.contains(name)),
             _ => None,
-        };
-        let candidates = nominal
-            .map(|name| {
-                vec![
-                    SemanticKey::Bare {
-                        name: name.name.clone(),
-                    },
-                    SemanticKey::Qualified {
-                        module_segments: name.module_segments.clone(),
-                        name: name.name,
-                    },
-                ]
-            })
-            .unwrap_or_default();
-        let key = candidates
-            .into_iter()
-            .find(|candidate| !claimed.contains(candidate))
-            .unwrap_or_else(|| SemanticKey::Positional {
-                index: usize_to_u64(index),
-            });
-        claimed.insert(key.clone());
-        selected.push(key);
-    }
-    selected
+        }
+    }))
 }
 
 fn select_semantic_keys_from_facade_slots(
@@ -1529,40 +1515,47 @@ fn select_semantic_keys_from_facade_slots(
     facade_uses: &[FacadeUse],
     semantic_nominals: &BTreeSet<QualifiedTypeName>,
 ) -> Vec<SemanticKey> {
-    let mut claimed = BTreeSet::new();
-    let mut selected = Vec::with_capacity(slots.len());
-    for (index, slot) in slots.iter().enumerate() {
+    select_keys_by_nominal(slots.iter().map(|slot| {
         let mut head = *slot;
         while let FacadeUse::Apply { constructor, .. } = &facade_uses[head.0] {
             head = *constructor;
         }
-        let nominal = match &facade_uses[head.0] {
-            FacadeUse::Nominal { name, .. } if semantic_nominals.contains(name) => Some(name),
+        match &facade_uses[head.0] {
+            FacadeUse::Nominal { name, .. } if semantic_nominals.contains(name) => {
+                Some(name.clone())
+            }
             _ => None,
-        };
-        let candidates = nominal
-            .map(|name| {
-                vec![
-                    SemanticKey::Bare {
-                        name: name.name.clone(),
-                    },
-                    SemanticKey::Qualified {
-                        module_segments: name.module_segments.clone(),
-                        name: name.name.clone(),
-                    },
-                ]
-            })
-            .unwrap_or_default();
-        let key = candidates
-            .into_iter()
-            .find(|candidate| !claimed.contains(candidate))
-            .unwrap_or_else(|| SemanticKey::Positional {
+        }
+    }))
+}
+
+fn select_keys_by_nominal(
+    names: impl Iterator<Item = Option<QualifiedTypeName>>,
+) -> Vec<SemanticKey> {
+    let mut claimed = BTreeSet::new();
+    names
+        .enumerate()
+        .map(|(index, nominal)| {
+            if let Some(nominal) = nominal {
+                let bare = SemanticKey::Bare {
+                    name: nominal.name.clone(),
+                };
+                if claimed.insert(bare.clone()) {
+                    return bare;
+                }
+                let qualified = SemanticKey::Qualified {
+                    module_segments: nominal.module_segments,
+                    name: nominal.name,
+                };
+                if claimed.insert(qualified.clone()) {
+                    return qualified;
+                }
+            }
+            SemanticKey::Positional {
                 index: usize_to_u64(index),
-            });
-        claimed.insert(key.clone());
-        selected.push(key);
-    }
-    selected
+            }
+        })
+        .collect()
 }
 
 /// Kind of one declaration-owned stage consumed before a callable boundary
@@ -1908,6 +1901,26 @@ pub(crate) enum BoundaryNewtypeSurface {
 }
 
 impl BoundaryNewtypeSurface {
+    fn member(&self, role: NewtypeMemberRole) -> Option<&str> {
+        match (self, role) {
+            (
+                Self::Constructor { member }
+                | Self::Both {
+                    constructor: member,
+                    ..
+                },
+                NewtypeMemberRole::Constructor,
+            )
+            | (
+                Self::Projector { member }
+                | Self::Both {
+                    projector: member, ..
+                },
+                NewtypeMemberRole::Projector,
+            ) => Some(member),
+            _ => None,
+        }
+    }
     fn from_host_surface<P: crate::ast::Phase>(
         surface: Option<&NewtypeHostSurface<'_, P>>,
     ) -> Self {
@@ -2487,7 +2500,716 @@ pub(crate) struct AuthoritativeBoundaryCallable {
     exact_scheme: Type<Routed>,
     semantic_scheme: Type<Routed>,
     source_head_stages: Vec<AuthoritativeBoundaryHeadStage>,
+    native_parameter_labels: Vec<Option<String>>,
     head_stage_kinds: Vec<BoundaryCallableHeadStageKind>,
+    represented: Option<RepresentedBoundarySite>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum RepresentedBoundarySite {
+    Callable(std::sync::Arc<crate::pass::route::RepresentedCallable>),
+    Nominal(std::sync::Arc<crate::pass::route::RepresentedNominal>),
+    Retained {
+        callable: std::sync::Arc<crate::pass::route::RepresentedCallable>,
+        aliases: std::sync::Arc<BTreeMap<(String, String), crate::pass::route::RepresentedAlias>>,
+        closure: std::sync::Arc<FrozenTypeClosure>,
+    },
+}
+
+/// Presentation of a named alias at one exact semantic value occurrence.
+pub(crate) struct BoundaryAliasUse {
+    pub(crate) name: QualifiedTypeName,
+    pub(crate) arguments: Vec<Type<Routed>>,
+    pub(crate) scope: Vec<(crate::ast::TypeParam, FacadeBinderId)>,
+}
+
+#[derive(Default)]
+pub(crate) struct BoundaryAliasUses {
+    pub(crate) parameters: Vec<Vec<super::value_plan::ValueUseId>>,
+    pub(crate) uses: std::collections::HashMap<super::value_plan::ValueUseId, BoundaryAliasUse>,
+    parameter_labels: std::collections::HashMap<super::value_plan::ValueUseId, String>,
+    frozen: Option<std::sync::Arc<FrozenTypeClosure>>,
+}
+
+impl BoundaryAliasUses {
+    pub(crate) fn parameter_label(&self, root: super::value_plan::ValueUseId) -> Option<&str> {
+        self.parameter_labels.get(&root).map(String::as_str)
+    }
+}
+
+/// A source parameter can lend its name to a public helper. Lowered patterns
+/// have underscore-prefixed binders, so their spelling cannot identify a
+/// written name for the whole argument.
+pub(crate) fn helper_parameter_label(name: Option<&str>) -> Option<&str> {
+    name.filter(|name| !name.starts_with('_') && crate::naming::is_value_name(name))
+}
+
+fn alias_display_path(segments: &[crate::ast::PathSegment]) -> Option<QualifiedTypeName> {
+    let (leaf, owner) = segments.split_last()?;
+    QualifiedTypeName::new(
+        owner.iter().map(|segment| segment.name.clone()).collect(),
+        &leaf.name,
+    )
+}
+
+pub(crate) fn collect_presented_alias_names<P: crate::ast::Phase<TypeGoal = crate::ast::Never>>(
+    ty: &Type<P>,
+    names: &mut BTreeSet<QualifiedTypeName>,
+) {
+    match ty {
+        Type::Path { segments, args, .. } => {
+            names.extend(alias_display_path(segments));
+            for arg in args {
+                collect_presented_alias_names(arg, names);
+            }
+        }
+        Type::Function { param, ret, .. } => {
+            collect_presented_alias_names(param, names);
+            collect_presented_alias_names(ret, names);
+        }
+        Type::Product { left, right, .. } | Type::Sum { left, right, .. } => {
+            collect_presented_alias_names(left, names);
+            collect_presented_alias_names(right, names);
+        }
+        Type::Forall { body, .. } => collect_presented_alias_names(body, names),
+        Type::Unit { .. } | Type::Bottom { .. } | Type::Infer { .. } => {}
+        Type::Goal { ext, .. } => match *ext {},
+    }
+}
+
+pub(crate) fn project_live_callable_aliases(
+    package: &Package<Routed>,
+    site: PreparedBoundaryCallableSite<'_>,
+    visible: impl Fn(&QualifiedTypeName) -> bool,
+) -> BoundaryAliasUses {
+    let project = |source: &Type<crate::ast::Enriched>,
+                   values: &super::value_plan::ValuePlan,
+                   root: super::value_plan::ValueUseId,
+                   scope: &[(crate::ast::TypeParam, FacadeBinderId)],
+                   output: &mut BoundaryAliasUses| {
+        project_live_alias_type(package, source, values, root, scope, &visible, output);
+    };
+    match site.presentation().represented() {
+        Some(RepresentedBoundarySite::Callable(source)) => {
+            project_callable_aliases(&source.signature, &source.result, site.plan(), project)
+        }
+        Some(RepresentedBoundarySite::Nominal(source)) => {
+            project_newtype_member_aliases(site.site(), site.plan(), source, project)
+        }
+        _ => BoundaryAliasUses::default(),
+    }
+}
+
+pub(crate) fn project_retained_callable_aliases(
+    plan: &BoundaryCallablePlan,
+    presentation: &CallablePresentationLayout,
+    visible: impl Fn(&QualifiedTypeName) -> bool,
+) -> BoundaryAliasUses {
+    let Some(RepresentedBoundarySite::Retained {
+        callable,
+        aliases,
+        closure,
+    }) = presentation.represented()
+    else {
+        unreachable!("retained callable aliases require frozen presentation");
+    };
+    let project = |source: &Type<crate::ast::Enriched>,
+                   values: &super::value_plan::ValuePlan,
+                   root: super::value_plan::ValueUseId,
+                   scope: &[(crate::ast::TypeParam, FacadeBinderId)],
+                   output: &mut BoundaryAliasUses| {
+        let display = erase_live_comptime_type_names(
+            crate::ast::convert_type(source),
+            scope
+                .iter()
+                .map(|(parameter, _)| parameter.name.clone())
+                .collect(),
+        );
+        let known = |name: &QualifiedTypeName| {
+            aliases.contains_key(&(name.module_segments().join("/"), name.name().to_owned()))
+        };
+        project_alias_type(display, values, root, scope, &known, &visible, output);
+    };
+    let mut display =
+        project_callable_aliases(&callable.signature, &callable.result, plan, project);
+    display.frozen = Some(closure.clone());
+    display
+}
+
+fn project_callable_aliases(
+    signature: &Signature<crate::ast::Enriched>,
+    result: &Type<crate::ast::Enriched>,
+    plan: &BoundaryCallablePlan,
+    project: impl Fn(
+        &Type<crate::ast::Enriched>,
+        &super::value_plan::ValuePlan,
+        super::value_plan::ValueUseId,
+        &[(crate::ast::TypeParam, FacadeBinderId)],
+        &mut BoundaryAliasUses,
+    ),
+) -> BoundaryAliasUses {
+    use super::value_plan::ValueUse;
+    use crate::ast::{SignatureGroupRef, SignatureParam};
+    let values = plan.value_plan();
+    let mut root = values.root();
+    let mut scope = Vec::new();
+    let mut projection = BoundaryAliasUses::default();
+    for group in signature.canonical_group_refs() {
+        match group {
+            SignatureGroupRef::Type(parameters) => {
+                for parameter in parameters {
+                    let SignatureParam::Type(parameter) = parameter else {
+                        unreachable!("a represented type group contains types");
+                    };
+                    let ValueUse::Forall { binder, result } = values.use_at(root) else {
+                        unreachable!("a represented type group has a checked semantic binder");
+                    };
+                    assert_eq!(parameter.effective_kind(), values.binder(*binder).kind);
+                    scope.push((parameter.clone(), *binder));
+                    root = *result;
+                }
+            }
+            SignatureGroupRef::Value(parameters) => {
+                let ValueUse::Function { domain, result, .. } = values.use_at(root) else {
+                    unreachable!("a represented value group has a checked semantic domain");
+                };
+                let mut roots = Vec::with_capacity(parameters.len());
+                let mut cursor = *domain;
+                for (index, parameter) in parameters.iter().enumerate() {
+                    let SignatureParam::Value(parameter) = parameter else {
+                        unreachable!("a represented value group contains values");
+                    };
+                    let parameter_root = if index + 1 == parameters.len() {
+                        cursor
+                    } else {
+                        let ValueUse::Product { left, right } = values.use_at(cursor) else {
+                            unreachable!(
+                                "a checked grouped domain has the source parameter partition"
+                            );
+                        };
+                        cursor = *right;
+                        *left
+                    };
+                    roots.push(parameter_root);
+                    if let Some(label) = helper_parameter_label(Some(&parameter.name)) {
+                        projection
+                            .parameter_labels
+                            .insert(parameter_root, label.to_owned());
+                    }
+                    project(
+                        parameter
+                            .ty
+                            .as_ref()
+                            .expect("represented parameter is typed"),
+                        values,
+                        parameter_root,
+                        &scope,
+                        &mut projection,
+                    );
+                }
+                projection.parameters.push(roots);
+                root = *result;
+            }
+        }
+    }
+    project(
+        result,
+        values,
+        values.source(plan.entry().returned),
+        &scope,
+        &mut projection,
+    );
+    projection
+}
+
+fn project_newtype_member_aliases(
+    site: &BoundaryFacadeSiteId,
+    plan: &BoundaryCallablePlan,
+    source: &crate::pass::route::RepresentedNominal,
+    project: impl Fn(
+        &Type<crate::ast::Enriched>,
+        &super::value_plan::ValuePlan,
+        super::value_plan::ValueUseId,
+        &[(crate::ast::TypeParam, FacadeBinderId)],
+        &mut BoundaryAliasUses,
+    ),
+) -> BoundaryAliasUses {
+    use super::value_plan::ValueUse;
+
+    let mut projection = BoundaryAliasUses::default();
+    let Some(payload) = source.payload.as_ref() else {
+        return projection;
+    };
+    let values = plan.value_plan();
+    let mut root = values.root();
+    let mut scope = Vec::new();
+    let mut bind = |root: &mut _, parameters: &[crate::ast::TypeParam]| {
+        for parameter in parameters {
+            let ValueUse::Forall { binder, result } = values.use_at(*root) else {
+                unreachable!("an exposed newtype member retains the checked payload binder");
+            };
+            assert_eq!(parameter.effective_kind(), values.binder(*binder).kind);
+            scope.push((parameter.clone(), *binder));
+            *root = *result;
+        }
+    };
+    bind(&mut root, &source.universals);
+    let payload_use = match site.owner() {
+        BoundaryFacadeSiteOwner::NewtypeConstructor { .. } => {
+            bind(&mut root, &source.existentials);
+            let ValueUse::Function { domain, .. } = values.use_at(root) else {
+                unreachable!("a public newtype constructor takes its payload");
+            };
+            projection.parameters.push(vec![*domain]);
+            *domain
+        }
+        BoundaryFacadeSiteOwner::NewtypeProjector { .. } if source.existentials.is_empty() => {
+            values.source(plan.entry().returned)
+        }
+        BoundaryFacadeSiteOwner::NewtypeProjector { .. } => {
+            let returned = values.source(plan.entry().returned);
+            let ValueUse::Forall { result: cps, .. } = values.use_at(returned) else {
+                unreachable!("an existential projector returns a polymorphic CPS function");
+            };
+            let ValueUse::Function { domain, .. } = values.use_at(*cps) else {
+                unreachable!("an existential projector takes a continuation");
+            };
+            let mut continuation = *domain;
+            bind(&mut continuation, &source.existentials);
+            let ValueUse::Function { domain, .. } = values.use_at(continuation) else {
+                unreachable!("an existential continuation takes the exposed payload");
+            };
+            *domain
+        }
+        _ => unreachable!("represented nominal belongs to a public member"),
+    };
+    project(payload, values, payload_use, &scope, &mut projection);
+    projection
+}
+
+pub(crate) fn project_live_declared_aliases(
+    package: &Package<Routed>,
+    name: &QualifiedTypeName,
+    alias: &PreparedBoundaryAlias,
+    visible: impl Fn(&QualifiedTypeName) -> bool,
+) -> BoundaryAliasUses {
+    let mut projection = BoundaryAliasUses::default();
+    let Some(source) = package
+        .boundary_presentation
+        .as_ref()
+        .and_then(|presentation| {
+            presentation
+                .aliases
+                .get(&(name.module_segments().join("/"), name.name().to_owned()))
+        })
+    else {
+        return projection;
+    };
+    let scope = source
+        .binders
+        .iter()
+        .cloned()
+        .zip(alias.binders())
+        .collect::<Vec<_>>();
+    project_live_alias_type(
+        package,
+        &source.body,
+        &alias.values,
+        alias.values.root(),
+        &scope,
+        &visible,
+        &mut projection,
+    );
+    projection
+}
+
+pub(crate) fn project_live_nominal_payload_aliases(
+    package: &Package<Routed>,
+    name: &QualifiedTypeName,
+    payload: &BoundaryNewtypePayloadPlan,
+    visible: impl Fn(&QualifiedTypeName) -> bool,
+) -> BoundaryAliasUses {
+    let mut projection = BoundaryAliasUses::default();
+    let Some(source) = package
+        .boundary_presentation
+        .as_ref()
+        .and_then(|presentation| {
+            presentation
+                .nominals
+                .get(&(name.module_segments().join("/"), name.name().to_owned()))
+        })
+    else {
+        return projection;
+    };
+    let Some(ty) = source.payload.as_ref() else {
+        return projection;
+    };
+    let scope = source
+        .universals
+        .iter()
+        .chain(&source.existentials)
+        .cloned()
+        .zip(payload.declaration_binders().iter().copied())
+        .collect::<Vec<_>>();
+    let values = payload.value_plan();
+    project_live_alias_type(
+        package,
+        ty,
+        values,
+        values.source(payload.payload_root()),
+        &scope,
+        &visible,
+        &mut projection,
+    );
+    projection
+}
+
+fn project_live_alias_type(
+    package: &Package<Routed>,
+    source: &Type<crate::ast::Enriched>,
+    values: &super::value_plan::ValuePlan,
+    root: super::value_plan::ValueUseId,
+    scope: &[(crate::ast::TypeParam, FacadeBinderId)],
+    visible: &impl Fn(&QualifiedTypeName) -> bool,
+    projection: &mut BoundaryAliasUses,
+) {
+    project_routed_alias_type(
+        package,
+        crate::ast::convert_type(source),
+        values,
+        root,
+        scope,
+        visible,
+        projection,
+    );
+}
+
+fn project_routed_alias_type(
+    package: &Package<Routed>,
+    source: Type<Routed>,
+    values: &super::value_plan::ValuePlan,
+    root: super::value_plan::ValueUseId,
+    scope: &[(crate::ast::TypeParam, FacadeBinderId)],
+    visible: &impl Fn(&QualifiedTypeName) -> bool,
+    projection: &mut BoundaryAliasUses,
+) {
+    let display = map_live_contract_type(
+        source,
+        scope.iter().map(|(param, _)| param.name.clone()).collect(),
+        |segments| *segments = crate::pass::resolve::follow_type_reexport(segments, package),
+    );
+    let known_alias = |name: &QualifiedTypeName| {
+        package
+            .boundary_presentation
+            .as_ref()
+            .is_some_and(|presentation| {
+                presentation
+                    .aliases
+                    .contains_key(&(name.module_segments().join("/"), name.name().to_owned()))
+            })
+    };
+    project_alias_type(
+        display,
+        values,
+        root,
+        scope,
+        &known_alias,
+        visible,
+        projection,
+    );
+}
+
+fn project_alias_type(
+    display: Type<Routed>,
+    values: &super::value_plan::ValuePlan,
+    root: super::value_plan::ValueUseId,
+    scope: &[(crate::ast::TypeParam, FacadeBinderId)],
+    known_alias: &impl Fn(&QualifiedTypeName) -> bool,
+    visible: &impl Fn(&QualifiedTypeName) -> bool,
+    projection: &mut BoundaryAliasUses,
+) {
+    use super::value_plan::{ValueUse, ValueUseId};
+
+    enum Task {
+        Enter(Type<Routed>, ValueUseId),
+        LeaveBinder,
+    }
+    let mut pending = vec![Task::Enter(display, root)];
+    let mut scope = scope.to_vec();
+    while let Some(task) = pending.pop() {
+        let (ty, id) = match task {
+            Task::Enter(ty, id) => (ty, id),
+            Task::LeaveBinder => {
+                scope.pop();
+                continue;
+            }
+        };
+        match ty {
+            Type::Path { segments, args, .. } => {
+                let name = alias_display_path(&segments);
+                if let Some(name) = name.as_ref().filter(|name| known_alias(name)) {
+                    if !visible(name) {
+                        continue;
+                    }
+                    let mut free = std::collections::HashSet::new();
+                    for argument in &args {
+                        crate::pass::typecheck_core::collect_free_type_vars(argument, &mut free);
+                    }
+                    let mut argument_scope = scope
+                        .iter()
+                        .rev()
+                        .filter(|(param, _)| free.remove(&param.name))
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    argument_scope.reverse();
+                    let previous = projection.uses.insert(
+                        id,
+                        BoundaryAliasUse {
+                            name: name.clone(),
+                            arguments: args,
+                            scope: argument_scope,
+                        },
+                    );
+                    assert!(
+                        previous.is_none(),
+                        "each semantic occurrence gets one written alias"
+                    );
+                    continue;
+                }
+                let use_ = values.use_at(id);
+                let head = match use_ {
+                    ValueUse::Apply {
+                        constructor,
+                        args: applied,
+                    } => {
+                        assert_eq!(args.len(), applied.len());
+                        pending.extend(
+                            args.into_iter()
+                                .zip(applied.iter().copied())
+                                .rev()
+                                .map(|(argument, use_id)| Task::Enter(argument, use_id)),
+                        );
+                        values.use_at(*constructor)
+                    }
+                    _ => {
+                        assert!(args.is_empty());
+                        use_
+                    }
+                };
+                match head {
+                    ValueUse::Nominal(nominal) => assert_eq!(name.as_ref(), Some(nominal)),
+                    ValueUse::Bound(binder) => {
+                        let [segment] = segments.as_slice() else {
+                            unreachable!("a represented bound reference is unqualified");
+                        };
+                        assert_eq!(
+                            scope
+                                .iter()
+                                .rev()
+                                .find(|(param, _)| param.name == segment.name)
+                                .map(|(_, id)| *id),
+                            Some(*binder),
+                        );
+                    }
+                    _ => unreachable!("a represented path has a semantic nominal or binder head"),
+                }
+            }
+            Type::Function { param, ret, .. } => {
+                let ValueUse::Function { domain, result, .. } = values.use_at(id) else {
+                    unreachable!("a represented function has a semantic function use");
+                };
+                pending.push(Task::Enter(*ret, *result));
+                pending.push(Task::Enter(*param, *domain));
+            }
+            Type::Forall { param, body, .. } => {
+                let ValueUse::Forall { binder, result } = values.use_at(id) else {
+                    unreachable!("a represented forall has a semantic forall use");
+                };
+                assert_eq!(param.effective_kind(), values.binder(*binder).kind);
+                scope.push((param, *binder));
+                pending.push(Task::LeaveBinder);
+                pending.push(Task::Enter(*body, *result));
+            }
+            Type::Product { left, right, .. } => {
+                let ValueUse::Product {
+                    left: first,
+                    right: second,
+                } = values.use_at(id)
+                else {
+                    unreachable!("a represented product has a semantic binary product use");
+                };
+                pending.push(Task::Enter(*right, *second));
+                pending.push(Task::Enter(*left, *first));
+            }
+            Type::Sum { left, right, .. } => {
+                let ValueUse::Sum {
+                    left: first,
+                    right: second,
+                } = values.use_at(id)
+                else {
+                    unreachable!("a represented sum has a semantic binary sum use");
+                };
+                pending.push(Task::Enter(*right, *second));
+                pending.push(Task::Enter(*left, *first));
+            }
+            Type::Unit { .. } => assert!(matches!(values.use_at(id), ValueUse::Unit)),
+            Type::Bottom { .. } => assert!(matches!(values.use_at(id), ValueUse::Bottom)),
+            Type::Infer { .. } | Type::Goal { .. } => {
+                unreachable!("represented boundary projection starts from checked types")
+            }
+        }
+    }
+}
+
+fn represented_boundary_site(
+    package: &Package<Routed>,
+    site: &BoundaryFacadeSiteId,
+) -> Option<RepresentedBoundarySite> {
+    let presentation = package.boundary_presentation.as_ref()?;
+    let module = site.module_segments().join("/");
+    match site.owner() {
+        BoundaryFacadeSiteOwner::ExportedFunction { name } => presentation
+            .functions
+            .get(&(module, name.clone()))
+            .cloned()
+            .map(RepresentedBoundarySite::Callable),
+        BoundaryFacadeSiteOwner::HostFunction { name } => presentation
+            .hosts
+            .get(&(module, name.clone()))
+            .cloned()
+            .map(RepresentedBoundarySite::Callable),
+        BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, .. }
+        | BoundaryFacadeSiteOwner::NewtypeProjector { newtype, .. } => presentation
+            .nominals
+            .get(&(module, newtype.clone()))
+            .cloned()
+            .map(RepresentedBoundarySite::Nominal),
+    }
+}
+
+fn validate_represented_boundary_site(
+    callable: &AuthoritativeBoundaryCallable,
+    package: &Package<Routed>,
+    declarations: &LiveNominalDeclarationIndex<'_>,
+) {
+    let Some(represented) = &callable.represented else {
+        return;
+    };
+    match represented {
+        RepresentedBoundarySite::Callable(source) => {
+            let signature =
+                crate::ast::convert_signature::<crate::ast::Enriched, Routed>(&source.signature);
+            assert_eq!(
+                source.named_parameters.len(),
+                source
+                    .signature
+                    .params
+                    .iter()
+                    .filter(|param| matches!(param, crate::ast::SignatureParam::Value(_)))
+                    .count()
+            );
+            let result = crate::ast::convert_type::<crate::ast::Enriched, Routed>(&source.result);
+            let scheme = signature.signature_ty(result, Span::new(0, 0));
+            let canonical = erase_live_comptime_type_names(
+                canonicalize_authoritative_scheme(&scheme, package, None),
+                Vec::new(),
+            );
+            assert_eq!(
+                crate::sig::canonical_type(&canonical, &|head| head.to_vec()),
+                crate::sig::canonical_type(&callable.semantic_scheme, &|head| head.to_vec()),
+                "represented callable presentation matches its checked semantic site",
+            );
+        }
+        RepresentedBoundarySite::Nominal(source) => {
+            let module_path = callable.site.module_segments().join("/");
+            let name = match callable.site.owner() {
+                BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, .. }
+                | BoundaryFacadeSiteOwner::NewtypeProjector { newtype, .. } => newtype,
+                _ => unreachable!("nominal presentation belongs to a nominal member"),
+            };
+            let entry = package
+                .module(&module_path)
+                .expect("represented module is routed");
+            let Some(IndexedLiveNominalDeclaration::Unique(LiveNominalDeclaration::Newtype {
+                declaration: routed,
+                ..
+            })) = declarations
+                .declarations
+                .get(&qualified_type_name(&module_path, name))
+            else {
+                unreachable!("represented nominal is a unique routed declaration");
+            };
+            assert_eq!(source.universals, routed.type_params);
+            assert_eq!(source.existentials, routed.existential_params);
+            if let Some(payload) = &source.payload {
+                let mut locals = std::collections::HashMap::new();
+                for binder in source.universals.iter().chain(&source.existentials) {
+                    locals.insert(binder.name.clone(), binder.effective_kind());
+                }
+                let bound = locals.keys().cloned().collect();
+                let source_ty = crate::ast::convert_type::<crate::ast::Enriched, Routed>(payload);
+                let routed_ty = crate::pass::resolve::qualify_routed_contract_type_in_entry(
+                    &routed.payload,
+                    entry,
+                    &locals,
+                );
+                let source_ty =
+                    canonicalize_authoritative_scheme(&source_ty, package, Some(&bound));
+                let routed_ty =
+                    canonicalize_authoritative_scheme(&routed_ty, package, Some(&bound));
+                assert_eq!(
+                    crate::sig::canonical_type(&source_ty, &|head| head.to_vec()),
+                    crate::sig::canonical_type(&routed_ty, &|head| head.to_vec()),
+                    "represented nominal presentation matches its checked payload"
+                );
+            }
+        }
+        RepresentedBoundarySite::Retained { .. } => {
+            unreachable!("retained presentation is validated against its frozen closure")
+        }
+    }
+}
+
+fn validate_represented_aliases(
+    package: &Package<Routed>,
+    presentation: &crate::pass::route::BoundaryPresentation,
+    declarations: &LiveNominalDeclarationIndex<'_>,
+) {
+    let bridged = crate::pass::resolve::bridged_module_paths(package);
+    for ((module_path, name), source) in &presentation.aliases {
+        let entry = package
+            .module(module_path)
+            .expect("represented alias module is routed");
+        let Some(IndexedLiveNominalDeclaration::Unique(LiveNominalDeclaration::TypeAlias(routed))) =
+            declarations
+                .declarations
+                .get(&qualified_type_name(module_path, name))
+        else {
+            unreachable!("represented alias is a unique routed declaration");
+        };
+        assert_eq!(source.binders, routed.type_params);
+        assert_eq!(
+            source.exported,
+            bridged.contains(module_path) && routed.vis.is_exported()
+        );
+        let locals = source
+            .binders
+            .iter()
+            .map(|binder| (binder.name.clone(), binder.effective_kind()))
+            .collect();
+        // Alias declarations retain their written body during routing.
+        let routed_ty =
+            crate::pass::resolve::qualify_contract_type_in_entry(&routed.body, entry, &locals);
+        assert_eq!(
+            crate::sig::canonical_declaration_type(&source.body, &source.binders, &[], &|head| {
+                head.to_vec()
+            }),
+            crate::sig::canonical_declaration_type(&routed_ty, &routed.type_params, &[], &|head| {
+                head.to_vec()
+            }),
+            "represented alias presentation matches its routed declaration",
+        );
+    }
 }
 
 impl AuthoritativeBoundaryCallable {
@@ -2499,6 +3221,7 @@ impl AuthoritativeBoundaryCallable {
     ) -> Self {
         let exact_scheme = signature.signature_ty(ret.clone(), ret.span());
         let source_head_stages = signature_source_head_stages(signature);
+        let represented = represented_boundary_site(package, &site);
         Self {
             site,
             semantic_scheme: erase_live_comptime_type_names(
@@ -2509,6 +3232,8 @@ impl AuthoritativeBoundaryCallable {
             exact_scheme,
             head_stage_kinds: source_head_stage_kinds(&source_head_stages),
             source_head_stages,
+            native_parameter_labels: native_signature_labels(signature),
+            represented,
         }
     }
 
@@ -2518,6 +3243,7 @@ impl AuthoritativeBoundaryCallable {
         source_head_stages: Vec<AuthoritativeBoundaryHeadStage>,
         package: &Package<Routed>,
     ) -> Self {
+        let represented = represented_boundary_site(package, &site);
         Self {
             site,
             semantic_scheme: erase_live_comptime_type_names(
@@ -2528,6 +3254,8 @@ impl AuthoritativeBoundaryCallable {
             exact_scheme,
             head_stage_kinds: source_head_stage_kinds(&source_head_stages),
             source_head_stages,
+            native_parameter_labels: Vec::new(),
+            represented,
         }
     }
 
@@ -2748,8 +3476,70 @@ impl CallableValueStageLayout {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct CallablePresentationLayout {
     head_stages: Vec<CallableExecutionStage>,
+    native_parameter_labels: Vec<Option<String>>,
+    type_parameter_labels: BTreeMap<FacadeBinderId, String>,
     root_uses: BoundaryFacadeExecutionPlan,
     transparent_payloads: BTreeMap<QualifiedTypeName, BoundaryFacadeExecutionPlan>,
+    represented: Option<RepresentedBoundarySite>,
+}
+
+fn presentation_head_stages(
+    canonical_scheme: &Type<Routed>,
+    source_head_stages: &[AuthoritativeBoundaryHeadStage],
+    plan: &BoundaryCallablePlan,
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+) -> Vec<CallableExecutionStage> {
+    let mut canonical = canonical_scheme;
+    let entry = plan.entry();
+    assert_eq!(source_head_stages.len(), entry.head_stages.len());
+    let mut head_stages = Vec::with_capacity(source_head_stages.len());
+    for (source, semantic) in source_head_stages.iter().zip(entry.head_stages) {
+        match (source, semantic) {
+            (
+                AuthoritativeBoundaryHeadStage::Type {
+                    param: source_param,
+                },
+                BoundaryCallableHeadStage::Type { binder, .. },
+            ) => {
+                let Type::Forall {
+                    param: canonical_param,
+                    body,
+                    ..
+                } = canonical
+                else {
+                    unreachable!("a canonical presentation type head retains its forall")
+                };
+                assert_eq!(source_param.name, canonical_param.name);
+                assert_eq!(source_param.name, binder.name);
+                assert_eq!(source_param.effective_kind(), binder.kind);
+                head_stages.push(CallableExecutionStage::Type {
+                    action: CallableTypeStageAction::InvokeNullary,
+                });
+                canonical = body;
+            }
+            (
+                AuthoritativeBoundaryHeadStage::Value { source_params },
+                BoundaryCallableHeadStage::Value { slots },
+            ) => {
+                let Type::Function { param, ret, .. } = canonical else {
+                    unreachable!("a canonical presentation value head retains its function")
+                };
+                let canonical_source_params = Type::right_spine_take(param, source_params.len());
+                assert_eq!(canonical_source_params.len(), source_params.len());
+                head_stages.push(CallableExecutionStage::Value(
+                    CallableValueStageLayout::from_canonical_source_params(
+                        &canonical_source_params,
+                        slots,
+                        plan.facade().uses(),
+                        semantic_nominals,
+                    ),
+                ));
+                canonical = ret;
+            }
+            _ => unreachable!("a callable presentation agrees on every head stage"),
+        }
+    }
+    head_stages
 }
 
 impl CallablePresentationLayout {
@@ -2767,61 +3557,44 @@ impl CallablePresentationLayout {
             })
             .map(|(name, _)| name.clone())
             .collect::<BTreeSet<_>>();
-        let mut canonical = &callable.semantic_scheme;
-        let entry = plan.entry();
-        assert_eq!(callable.source_head_stages.len(), entry.head_stages.len());
-        let mut head_stages = Vec::with_capacity(callable.source_head_stages.len());
-        for (source, semantic) in callable.source_head_stages.iter().zip(entry.head_stages) {
-            match (source, semantic) {
-                (
-                    AuthoritativeBoundaryHeadStage::Type {
-                        param: source_param,
-                    },
-                    BoundaryCallableHeadStage::Type { binder, .. },
-                ) => {
-                    let Type::Forall {
-                        param: canonical_param,
-                        body,
-                        ..
-                    } = canonical
-                    else {
-                        unreachable!("a canonical presentation type head retains its forall")
-                    };
-                    assert_eq!(source_param.name, canonical_param.name);
-                    assert_eq!(source_param.name, binder.name);
-                    assert_eq!(source_param.effective_kind(), binder.kind);
-                    head_stages.push(CallableExecutionStage::Type {
-                        action: CallableTypeStageAction::InvokeNullary,
-                    });
-                    canonical = body;
-                }
-                (
-                    AuthoritativeBoundaryHeadStage::Value { source_params },
-                    BoundaryCallableHeadStage::Value { slots },
-                ) => {
-                    let Type::Function { param, ret, .. } = canonical else {
-                        unreachable!("a canonical presentation value head retains its function")
-                    };
-                    let canonical_source_params =
-                        Type::right_spine_take(param, source_params.len());
-                    assert_eq!(canonical_source_params.len(), source_params.len());
-                    head_stages.push(CallableExecutionStage::Value(
-                        CallableValueStageLayout::from_canonical_source_params(
-                            &canonical_source_params,
-                            slots,
-                            plan.facade().uses(),
-                            &semantic_nominals,
-                        ),
-                    ));
-                    canonical = ret;
-                }
-                _ => unreachable!("a callable presentation agrees on every head stage"),
-            }
-        }
+        let head_stages = presentation_head_stages(
+            &callable.semantic_scheme,
+            &callable.source_head_stages,
+            plan,
+            &semantic_nominals,
+        );
         let presentation = Self {
             head_stages,
+            native_parameter_labels: callable.native_parameter_labels.clone(),
+            type_parameter_labels: match callable.represented.as_ref() {
+                Some(RepresentedBoundarySite::Callable(source))
+                | Some(RepresentedBoundarySite::Retained {
+                    callable: source, ..
+                }) => {
+                    let ids =
+                        plan.entry()
+                            .head_stages
+                            .into_iter()
+                            .filter_map(|stage| match stage {
+                                BoundaryCallableHeadStage::Type { id, .. } => Some(id),
+                                BoundaryCallableHeadStage::Value { .. } => None,
+                            });
+                    let labels = source
+                        .signature
+                        .params
+                        .iter()
+                        .filter_map(|param| match param {
+                            SignatureParam::Type(param) => Some(param.name.clone()),
+                            SignatureParam::Value(_) => None,
+                        });
+                    assert_eq!(ids.clone().count(), labels.clone().count());
+                    ids.zip(labels).collect()
+                }
+                _ => BTreeMap::new(),
+            },
             root_uses,
             transparent_payloads,
+            represented: callable.represented.clone(),
         };
         presentation.assert_alignment(plan, nominals);
         presentation
@@ -2829,6 +3602,73 @@ impl CallablePresentationLayout {
 
     pub(crate) fn head_stages(&self) -> &[CallableExecutionStage] {
         &self.head_stages
+    }
+
+    pub(crate) fn represented(&self) -> Option<&RepresentedBoundarySite> {
+        self.represented.as_ref()
+    }
+
+    /// The represented type parameter at this checked declaration-head binder.
+    pub(crate) fn type_parameter_label(&self, id: FacadeBinderId) -> Option<&str> {
+        self.type_parameter_labels.get(&id).map(String::as_str)
+    }
+
+    pub(crate) fn helper_parameter_labels(&self) -> Vec<Option<&str>> {
+        match self.represented() {
+            Some(RepresentedBoundarySite::Callable(callable))
+            | Some(RepresentedBoundarySite::Retained { callable, .. }) => callable
+                .signature
+                .value_param_names()
+                .map(|name| helper_parameter_label(Some(name)))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Allocate documentary binders over the existing native parameter partition.
+    /// Written names take precedence over generated names for anonymous slots.
+    pub(crate) fn native_parameter_names(
+        &self,
+        omit_unit: bool,
+        fallback_prefix: &str,
+        present: impl Fn(&str) -> Option<String>,
+    ) -> Vec<String> {
+        let mut labels = self.native_parameter_labels.iter().map(Option::as_deref);
+        let mut used = BTreeSet::new();
+        let selected = self
+            .head_stages
+            .iter()
+            .filter_map(|stage| match stage {
+                CallableExecutionStage::Value(layout) => Some(layout.source_params()),
+                CallableExecutionStage::Type { .. } => None,
+            })
+            .flatten()
+            .filter_map(|source| {
+                let label = labels.next().flatten();
+                if omit_unit && source.adapter() == CallableSourceParamAdapter::UnitValue {
+                    return None;
+                }
+                Some(
+                    label
+                        .and_then(&present)
+                        .filter(|name| used.insert(name.clone())),
+                )
+            })
+            .collect::<Vec<_>>();
+        selected
+            .into_iter()
+            .enumerate()
+            .map(|(index, label)| {
+                if let Some(label) = label {
+                    return label;
+                }
+                let mut fallback = format!("{fallback_prefix}{index}");
+                while !used.insert(fallback.clone()) {
+                    fallback.push('_');
+                }
+                fallback
+            })
+            .collect()
     }
 
     pub(crate) fn root_uses(&self) -> &BoundaryFacadeExecutionPlan {
@@ -2842,11 +3682,52 @@ impl CallablePresentationLayout {
         self.transparent_payloads.get(name)
     }
 
+    pub(crate) fn transparent_payloads(
+        &self,
+    ) -> &BTreeMap<QualifiedTypeName, BoundaryFacadeExecutionPlan> {
+        &self.transparent_payloads
+    }
+
     fn assert_alignment(
         &self,
         plan: &BoundaryCallablePlan,
         nominals: &BoundaryNominalDependencies,
     ) {
+        if let Some(
+            RepresentedBoundarySite::Callable(source)
+            | RepresentedBoundarySite::Retained {
+                callable: source, ..
+            },
+        ) = self.represented()
+        {
+            assert_eq!(
+                source.named_parameters.len(),
+                source
+                    .signature
+                    .params
+                    .iter()
+                    .filter(|param| matches!(param, crate::ast::SignatureParam::Value(_)))
+                    .count()
+            );
+            assert!(
+                source.signature.params.iter().all(|param| match param {
+                    crate::ast::SignatureParam::Type(_) => true,
+                    crate::ast::SignatureParam::Value(param) => param.ty.is_some(),
+                }),
+                "a represented boundary parameter has a checked type"
+            );
+        }
+        if let Some(RepresentedBoundarySite::Retained { aliases, .. }) = self.represented() {
+            assert!(
+                aliases.iter().all(|((module, name), alias)| {
+                    !module.is_empty()
+                        && !name.is_empty()
+                        && alias.exported
+                        && alias.binders.iter().all(|binder| !binder.name.is_empty())
+                }),
+                "frozen presentation aliases have exact retained identities"
+            );
+        }
         assert_stage_alignment_with(plan, &self.head_stages);
         self.root_uses
             .validate_alignment(plan.facade())
@@ -3299,11 +4180,11 @@ struct BoundaryFacadeCatalog {
     sites: BTreeMap<BoundaryFacadeSiteId, PreparedBoundaryCallable>,
     shells: BTreeMap<FacadeShellId, BoundaryFacadeSupportOrigin>,
     public_newtypes: BTreeMap<QualifiedTypeName, BoundaryPublicNewtypeInventoryEntry>,
-    retained_public_newtypes: BTreeMap<QualifiedTypeName, BoundaryPublicNewtypeInventoryEntry>,
-    retained_public_newtype_versions: BTreeMap<QualifiedTypeName, u32>,
+    retained_public_newtypes: RetainedNewtypes,
     host_bindings: BTreeMap<QualifiedTypeName, BoundaryHostBinding>,
     suppressed_retained_nominals: BTreeSet<QualifiedTypeName>,
     retained_live_nominals: BTreeMap<QualifiedTypeName, NominalCompatibilitySnapshot>,
+    represented: Option<std::sync::Arc<crate::pass::route::BoundaryPresentation>>,
 }
 
 impl BoundaryFacadeCatalog {
@@ -3313,10 +4194,10 @@ impl BoundaryFacadeCatalog {
             shells: BTreeMap::new(),
             public_newtypes: BTreeMap::new(),
             retained_public_newtypes: BTreeMap::new(),
-            retained_public_newtype_versions: BTreeMap::new(),
             host_bindings: BTreeMap::new(),
             suppressed_retained_nominals: BTreeSet::new(),
             retained_live_nominals: BTreeMap::new(),
+            represented: None,
         }
     }
 }
@@ -3454,6 +4335,10 @@ impl PreparedBoundaryCallableSites {
             .collect::<BTreeMap<_, _>>();
         let live_semantic_nominals = inventory.keys().cloned().collect();
         let mut collector = PreparedBoundaryCallableSitesCollector::with_public_newtypes(inventory);
+        if let Some(represented) = &package.boundary_presentation {
+            validate_represented_aliases(package, represented, &live_nominal_declarations);
+            collector.catalog.represented = Some(represented.clone());
+        }
         collector.catalog.host_bindings = collect_root_host_bindings(
             package,
             replayed,
@@ -3625,20 +4510,101 @@ impl PreparedBoundaryCallableSites {
         self.catalog.public_newtypes.get(name)
     }
 
+    /// Prepare named aliases for targets that expose a host type catalogue.
+    /// Each declaration owns its name even when several bodies expand alike.
+    pub(crate) fn public_aliases(
+        &self,
+        package: &Package<Routed>,
+        replayed: Option<&ReplayedInterface>,
+    ) -> Result<BTreeMap<QualifiedTypeName, PreparedBoundaryAlias>, BoundaryFacadeCollectionError>
+    {
+        let semantic_nominals = self.catalog.public_newtypes.keys().cloned().collect();
+        let bridged = crate::pass::resolve::bridged_module_paths(package);
+        let mut aliases = BTreeMap::new();
+        for module_path in bridged {
+            let entry = package.module(&module_path).expect("bridged module exists");
+            let mut exported = Vec::new();
+            for item in &entry.module.items {
+                crate::pass::resolve::for_each_item_declaration(item, |declaration| {
+                    if let Some(alias) = declaration.type_alias().filter(|a| a.vis.is_exported()) {
+                        exported.push(alias);
+                    }
+                });
+            }
+            for alias in exported {
+                let kinds = alias
+                    .type_params
+                    .iter()
+                    .map(|param| (param.name.clone(), param.effective_kind()))
+                    .collect();
+                let locals = alias
+                    .type_params
+                    .iter()
+                    .map(|param| param.name.clone())
+                    .collect();
+                let qualified = crate::pass::resolve::qualify_contract_type_in_entry(
+                    &alias.body,
+                    entry,
+                    &kinds,
+                );
+                let canonical =
+                    canonicalize_authoritative_scheme(&qualified, package, Some(&locals));
+                let (ty, binders) = prepare_scoped_facade(
+                    package,
+                    &alias.type_params,
+                    &canonical,
+                    self,
+                    &semantic_nominals,
+                    |_| false,
+                )?;
+                let values = super::value_plan::ValuePlan::from_facade(&ty.semantic);
+                aliases.insert(
+                    qualified_type_name(&module_path, &alias.name),
+                    PreparedBoundaryAlias {
+                        plan: ty.semantic,
+                        values,
+                        nominals: ty.nominals,
+                        execution: ty.execution,
+                        transparent_payloads: ty.transparent_payloads,
+                        binders,
+                        removed_at_version: None,
+                    },
+                );
+            }
+        }
+        let retained = prepare_retained_public_aliases(
+            replayed.into_iter().flat_map(|replayed| &replayed.removed),
+            |id| {
+                self.site(id)
+                    .filter(|site| site.retained().is_some())
+                    .map(|site| (site.presentation(), site.nominals()))
+            },
+            |name| !aliases.contains_key(name),
+        )?;
+        aliases.extend(retained);
+        Ok(aliases)
+    }
+
     /// Frozen nominal carriers needed only by retained host-source signatures.
     /// These entries never imply a live constructor or projector site.
     pub(crate) fn retained_public_newtypes(
         &self,
     ) -> impl DoubleEndedIterator<Item = &BoundaryPublicNewtypeInventoryEntry> + ExactSizeIterator
     {
-        self.catalog.retained_public_newtypes.values()
+        self.catalog
+            .retained_public_newtypes
+            .values()
+            .map(|(entry, _)| entry)
     }
 
     pub(crate) fn retained_public_newtype(
         &self,
         name: &QualifiedTypeName,
     ) -> Option<&BoundaryPublicNewtypeInventoryEntry> {
-        self.catalog.retained_public_newtypes.get(name)
+        self.catalog
+            .retained_public_newtypes
+            .get(name)
+            .map(|(entry, _)| entry)
     }
 
     pub(crate) fn retained_public_newtype_removed_at(
@@ -3646,9 +4612,9 @@ impl PreparedBoundaryCallableSites {
         name: &QualifiedTypeName,
     ) -> Option<u32> {
         self.catalog
-            .retained_public_newtype_versions
+            .retained_public_newtypes
             .get(name)
-            .copied()
+            .map(|(_, version)| *version)
     }
 
     /// Canonically ordered package-root host-type bindings. Live and retained
@@ -3663,6 +4629,172 @@ impl PreparedBoundaryCallableSites {
     pub(crate) fn host_binding(&self, name: &QualifiedTypeName) -> Option<&BoundaryHostBinding> {
         self.catalog.host_bindings.get(name)
     }
+}
+
+fn prepare_retained_public_aliases<'a>(
+    retired: impl Iterator<Item = &'a RemovedItem>,
+    admitted: impl Fn(
+        &BoundaryFacadeSiteId,
+    ) -> Option<(
+        &'a CallablePresentationLayout,
+        &'a BoundaryNominalDependencies,
+    )>,
+    available: impl Fn(&QualifiedTypeName) -> bool,
+) -> Result<BTreeMap<QualifiedTypeName, PreparedBoundaryAlias>, BoundaryFacadeCollectionError> {
+    let mut aliases = BTreeMap::<QualifiedTypeName, PreparedBoundaryAlias>::new();
+    let mut conflicts = BTreeSet::new();
+    for removed in retired {
+        if removed.entry.side != ContractSide::Env || !matches!(&removed.frozen, SigItem::HostFn(_))
+        {
+            continue;
+        }
+        let site_id = BoundaryFacadeSiteId::new(
+            removed
+                .entry
+                .name
+                .module_path
+                .split('/')
+                .map(str::to_owned)
+                .collect(),
+            BoundaryFacadeSiteOwner::HostFunction {
+                name: removed.entry.name.leaf.clone(),
+            },
+        )
+        .ok_or_else(|| inconsistent_retained_root(removed, "invalid retained alias owner"))?;
+        let Some((presentation, admitted_nominals)) = admitted(&site_id) else {
+            continue;
+        };
+        let Some(RepresentedBoundarySite::Retained {
+            callable,
+            aliases: represented,
+            ..
+        }) = presentation.represented()
+        else {
+            unreachable!("an admitted retained host has frozen presentation");
+        };
+        let mut names = BTreeSet::new();
+        for param in &callable.signature.params {
+            if let crate::ast::SignatureParam::Value(param) = param {
+                collect_presented_alias_names(
+                    param.ty.as_ref().expect("typed retained parameter"),
+                    &mut names,
+                );
+            }
+        }
+        collect_presented_alias_names(&callable.result, &mut names);
+        names.retain(|name| {
+            represented.contains_key(&(name.module_segments().join("/"), name.name().to_owned()))
+                && !conflicts.contains(name)
+                && available(name)
+        });
+        if names.is_empty() {
+            continue;
+        }
+        let closure = removed
+            .frozen_type_closure
+            .as_ref()
+            .expect("an admitted retained host has a frozen closure");
+        let resolver = FrozenRootTypeResolver { closure };
+        let frozen_nominals = resolver.semantic_nominals()?;
+        for name in names {
+            let frozen = prepare_frozen_alias(
+                &resolver,
+                &frozen_nominals,
+                &site_id,
+                &name,
+                Some(removed.removed_at_version),
+            )?;
+            if frozen.nominals.declarations().any(|(name, declaration)| {
+                !admitted_nominals.declaration(name).is_some_and(|admitted| {
+                    semantically_equal_nominal_declarations(admitted, declaration)
+                })
+            }) {
+                // An erased occurrence cannot make its alias-only dependencies
+                // live or add bindings to a retained shim.
+                continue;
+            }
+            if let Some(prior) = aliases.get_mut(&name) {
+                if matches_frozen_alias(prior, &frozen) {
+                    prior.removed_at_version = prior
+                        .removed_at_version
+                        .min(Some(removed.removed_at_version));
+                } else {
+                    aliases.remove(&name);
+                    conflicts.insert(name);
+                }
+                continue;
+            }
+            aliases.insert(name, frozen);
+        }
+    }
+    Ok(aliases)
+}
+
+fn prepare_frozen_alias(
+    resolver: &FrozenRootTypeResolver<'_>,
+    frozen_nominals: &BTreeSet<QualifiedTypeName>,
+    site: &BoundaryFacadeSiteId,
+    name: &QualifiedTypeName,
+    removed_at_version: Option<u32>,
+) -> Result<PreparedBoundaryAlias, BoundaryFacadeCollectionError> {
+    let qualified = QualifiedName::new(name.module_segments().join("/"), name.name());
+    let frozen = &resolver.closure.declarations[&qualified];
+    let FrozenTypeItem::TypeAlias(alias) = &frozen.declaration else {
+        unreachable!("represented retained aliases are frozen aliases");
+    };
+    let bound = alias
+        .type_params
+        .iter()
+        .map(|param| (param.name.clone(), param.effective_kind()))
+        .collect();
+    let canonical = resolver
+        .resolve_type(
+            &alias.body,
+            &qualified.module_path,
+            &frozen.imports,
+            &bound,
+            &mut Vec::new(),
+        )?
+        .ty;
+    let (plan, execution, binders) =
+        prepare_scoped_value_plan(&alias.type_params, &canonical, frozen_nominals)?;
+    let deps = retained_nominal_dependencies(resolver, frozen_nominals, site, &plan)?;
+    Ok(PreparedBoundaryAlias {
+        values: super::value_plan::ValuePlan::from_facade(&plan),
+        plan,
+        execution,
+        binders,
+        nominals: deps.semantic,
+        transparent_payloads: deps.transparent_payloads,
+        removed_at_version,
+    })
+}
+
+fn matches_frozen_alias(candidate: &PreparedBoundaryAlias, frozen: &PreparedBoundaryAlias) -> bool {
+    semantically_equal_facade_plans_alpha(&candidate.plan, &frozen.plan)
+        && frozen.nominals.declarations().all(|(name, declaration)| {
+            candidate
+                .nominals
+                .declaration(name)
+                .is_some_and(|other| semantically_equal_nominal_declarations(other, declaration))
+        })
+}
+
+/// A live source alias can spell a retained row only if the frozen declaration
+/// has the same parameterized type and the same nominal dependencies.
+pub(crate) fn retained_alias_matches(
+    display: &BoundaryAliasUses,
+    site: &BoundaryFacadeSiteId,
+    name: &QualifiedTypeName,
+    candidate: &PreparedBoundaryAlias,
+) -> Result<bool, BoundaryFacadeCollectionError> {
+    let closure = display
+        .frozen
+        .as_ref()
+        .expect("retained alias presentation has its checked closure");
+    let resolver = FrozenRootTypeResolver { closure };
+    let frozen = prepare_frozen_alias(&resolver, &resolver.semantic_nominals()?, site, name, None)?;
+    Ok(matches_frozen_alias(candidate, &frozen))
 }
 
 fn collect_root_host_bindings(
@@ -3964,52 +5096,13 @@ impl PreparedBoundaryCallableSitesCollector {
             if !matches!(callable.origin, PreparedBoundaryCallableOrigin::Live(_)) {
                 continue;
             }
-            for (name, declaration) in callable.nominals.declarations() {
-                if let Some(snapshot) = live_snapshots.get_mut(name) {
-                    if !snapshot.payload_known {
-                        snapshot.declaration = declaration.clone();
-                        snapshot.payload_known = true;
-                    } else if !semantically_equal_nominal_declarations(
-                        &snapshot.declaration,
-                        declaration,
-                    ) {
-                        unreachable!(
-                            "live prepared sites disagree on one exact nominal declaration"
-                        );
-                    }
-                } else {
-                    live_snapshots.insert(
-                        name.clone(),
-                        NominalCompatibilitySnapshot {
-                            declaration: declaration.clone(),
-                            payload_known: true,
-                        },
-                    );
-                }
-            }
+            merge_live_nominal_snapshots(&mut live_snapshots, &callable.nominals);
         }
-        let mut retained_snapshots =
-            BTreeMap::<QualifiedTypeName, BoundaryNominalDeclaration>::new();
-        for callable in callables {
-            for (name, declaration) in callable.nominals.declarations() {
-                if live_snapshots.contains_key(name) {
-                    continue;
-                }
-                match retained_snapshots.get(name) {
-                    Some(previous)
-                        if !semantically_equal_nominal_declarations(previous, declaration) =>
-                    {
-                        self.catalog
-                            .suppressed_retained_nominals
-                            .insert(name.clone());
-                    }
-                    None => {
-                        retained_snapshots.insert(name.clone(), declaration.clone());
-                    }
-                    Some(_) => {}
-                }
-            }
-        }
+        record_retained_nominal_conflicts(
+            &live_snapshots,
+            callables,
+            &mut self.catalog.suppressed_retained_nominals,
+        );
         for name in &self.catalog.suppressed_retained_nominals {
             if self.catalog.host_bindings.get(name).is_some_and(|binding| {
                 matches!(binding.origin(), BoundaryHostBindingOrigin::Retained { .. })
@@ -4027,6 +5120,7 @@ impl PreparedBoundaryCallableSitesCollector {
         package: &Package<Routed>,
         nominal_declarations: &LiveNominalDeclarationIndex<'_>,
     ) -> Result<(), BoundaryFacadeCollectionError> {
+        validate_represented_boundary_site(&callable, package, nominal_declarations);
         let site = callable.site.clone();
         let (plan, root_uses) = callable.semantic_plan(semantic_nominals)?;
         let live_nominals = live_nominal_dependencies(
@@ -4034,7 +5128,7 @@ impl PreparedBoundaryCallableSitesCollector {
             nominal_declarations,
             semantic_nominals,
             &site,
-            &plan,
+            plan.facade(),
         )?;
         let execution = CallableExecutionLayout::from_authoritative(
             &callable,
@@ -4072,82 +5166,18 @@ impl PreparedBoundaryCallableSitesCollector {
             // the superseded signature.
             return Ok(());
         }
-        let removed_at_version = callable.metadata.removed_at_version();
-        if callable.nominals.declarations().any(|(name, declaration)| {
-            self.catalog.suppressed_retained_nominals.contains(name)
-                || self
-                    .catalog
-                    .retained_live_nominals
-                    .get(name)
-                    .is_some_and(|live| {
-                        !semantically_compatible_nominal_declarations(
-                            &live.declaration,
-                            live.payload_known,
-                            declaration,
-                            true,
-                        )
-                    })
-        }) {
+        if !retained_callable_nominals_are_compatible(
+            &callable,
+            &self.catalog.retained_live_nominals,
+            &self.catalog.suppressed_retained_nominals,
+        ) {
             return Ok(());
         }
-        for (name, declaration) in callable.nominals.declarations() {
-            let BoundaryNominalDeclaration::Newtype {
-                type_params,
-                existential_params,
-                surface,
-                ..
-            } = declaration
-            else {
-                continue;
-            };
-            // A frozen signature may mention a transparent generic newtype
-            // unsaturated, so retained support inventories every exposed
-            // constructor identity, not only declarations whose saturated
-            // values use a nominal carrier. Backends need that exact entry
-            // to render the history-only type-constructor witness without
-            // re-walking signature history. A live declaration still wins.
-            if matches!(surface, BoundaryNewtypeSurface::Unexposed)
-                || self.catalog.public_newtypes.contains_key(name)
-            {
-                continue;
-            }
-            let entry = BoundaryPublicNewtypeInventoryEntry {
-                name: name.clone(),
-                type_params: type_params.clone(),
-                existential_params: existential_params.clone(),
-                surface: surface.clone(),
-            };
-            if let Some(previous) = self.catalog.retained_public_newtypes.get(name) {
-                let same_params =
-                    |left: &[BoundaryNominalTypeParam], right: &[BoundaryNominalTypeParam]| {
-                        left.len() == right.len()
-                            && left
-                                .iter()
-                                .zip(right)
-                                .all(|(left, right)| left.kind == right.kind)
-                    };
-                if !same_params(previous.type_params(), entry.type_params())
-                    || !same_params(previous.existential_params(), entry.existential_params())
-                    || previous.surface() != entry.surface()
-                {
-                    self.catalog.retained_public_newtypes.remove(name);
-                    self.catalog.retained_public_newtype_versions.remove(name);
-                    self.catalog
-                        .suppressed_retained_nominals
-                        .insert(name.clone());
-                    continue;
-                }
-            } else {
-                self.catalog
-                    .retained_public_newtypes
-                    .insert(name.clone(), entry);
-            }
-            self.catalog
-                .retained_public_newtype_versions
-                .entry(name.clone())
-                .and_modify(|version| *version = (*version).min(removed_at_version))
-                .or_insert(removed_at_version);
-        }
+        merge_retained_newtypes(
+            &mut self.catalog.retained_public_newtypes,
+            &callable,
+            |name| self.catalog.public_newtypes.contains_key(name),
+        );
         self.insert_prepared(
             callable.site,
             PreparedBoundaryCallable {
@@ -4214,30 +5244,16 @@ impl PreparedBoundaryCallableSitesCollector {
                 ));
             }
 
-            let members = match entry.surface() {
-                BoundaryNewtypeSurface::Unexposed => {
-                    return Err(invalid_public_newtype_inventory(
-                        name,
-                        "an unexposed declaration cannot occur in the live public inventory",
-                    ));
-                }
-                BoundaryNewtypeSurface::Opaque => Vec::new(),
-                BoundaryNewtypeSurface::Constructor { member } => {
-                    vec![(NewtypeMemberRole::Constructor, member.as_str())]
-                }
-                BoundaryNewtypeSurface::Projector { member } => {
-                    vec![(NewtypeMemberRole::Projector, member.as_str())]
-                }
-                BoundaryNewtypeSurface::Both {
-                    constructor,
-                    projector,
-                } => vec![
-                    (NewtypeMemberRole::Constructor, constructor.as_str()),
-                    (NewtypeMemberRole::Projector, projector.as_str()),
-                ],
-            };
-
-            for (role, member) in members {
+            if matches!(entry.surface(), BoundaryNewtypeSurface::Unexposed) {
+                return Err(invalid_public_newtype_inventory(
+                    name,
+                    "an unexposed declaration cannot occur in the live public inventory",
+                ));
+            }
+            for role in [NewtypeMemberRole::Constructor, NewtypeMemberRole::Projector] {
+                let Some(member) = entry.surface().member(role) else {
+                    continue;
+                };
                 let site = public_newtype_member_site(name, member, role);
                 let replaced = expected_members.insert(site, name);
                 if replaced.is_some() {
@@ -4301,6 +5317,74 @@ impl PreparedBoundaryCallableSitesCollector {
 struct NominalCompatibilitySnapshot {
     declaration: BoundaryNominalDeclaration,
     payload_known: bool,
+}
+
+fn merge_live_nominal_snapshots(
+    live: &mut BTreeMap<QualifiedTypeName, NominalCompatibilitySnapshot>,
+    dependencies: &BoundaryNominalDependencies,
+) {
+    for (name, declaration) in dependencies.declarations() {
+        if let Some(snapshot) = live.get_mut(name) {
+            if !snapshot.payload_known {
+                snapshot.declaration = declaration.clone();
+                snapshot.payload_known = true;
+            } else if !semantically_equal_nominal_declarations(&snapshot.declaration, declaration) {
+                unreachable!("live prepared sites disagree on one exact nominal declaration");
+            }
+        } else {
+            live.insert(
+                name.clone(),
+                NominalCompatibilitySnapshot {
+                    declaration: declaration.clone(),
+                    payload_known: true,
+                },
+            );
+        }
+    }
+}
+
+fn record_retained_nominal_conflicts(
+    live: &BTreeMap<QualifiedTypeName, NominalCompatibilitySnapshot>,
+    callables: &[PreparedRetainedBoundaryCallable],
+    suppressed: &mut BTreeSet<QualifiedTypeName>,
+) {
+    let mut retained = BTreeMap::<QualifiedTypeName, BoundaryNominalDeclaration>::new();
+    for callable in callables {
+        for (name, declaration) in callable.nominals.declarations() {
+            if live.contains_key(name) {
+                continue;
+            }
+            match retained.get(name) {
+                Some(previous)
+                    if !semantically_equal_nominal_declarations(previous, declaration) =>
+                {
+                    suppressed.insert(name.clone());
+                }
+                None => {
+                    retained.insert(name.clone(), declaration.clone());
+                }
+                Some(_) => {}
+            }
+        }
+    }
+}
+
+fn retained_callable_nominals_are_compatible(
+    callable: &PreparedRetainedBoundaryCallable,
+    live: &BTreeMap<QualifiedTypeName, NominalCompatibilitySnapshot>,
+    suppressed: &BTreeSet<QualifiedTypeName>,
+) -> bool {
+    !callable.nominals.declarations().any(|(name, declaration)| {
+        suppressed.contains(name)
+            || live.get(name).is_some_and(|snapshot| {
+                !semantically_compatible_nominal_declarations(
+                    &snapshot.declaration,
+                    snapshot.payload_known,
+                    declaration,
+                    true,
+                )
+            })
+    })
 }
 
 fn semantically_compatible_nominal_declarations(
@@ -4370,7 +5454,7 @@ fn qualified_type_name(module_path: &str, name: &str) -> QualifiedTypeName {
 #[derive(Clone)]
 enum LiveNominalDeclaration<'a> {
     HostType(&'a crate::ast::HostType<Routed>),
-    TypeAlias,
+    TypeAlias(&'a crate::ast::TypeAlias<Routed>),
     Newtype {
         declaration: &'a crate::ast::Newtype<Routed>,
         surface: BoundaryNewtypeSurface,
@@ -4406,9 +5490,10 @@ impl<'a> LiveNominalDeclarationIndex<'a> {
                 if let Item::TypeRecGroup(group) = item {
                     for member in &group.members {
                         let (name, declaration) = match member {
-                            crate::ast::TypeRecMember::TypeAlias(declaration) => {
-                                (declaration.name.as_str(), LiveNominalDeclaration::TypeAlias)
-                            }
+                            crate::ast::TypeRecMember::TypeAlias(declaration) => (
+                                declaration.name.as_str(),
+                                LiveNominalDeclaration::TypeAlias(declaration),
+                            ),
                             crate::ast::TypeRecMember::Newtype(declaration) => {
                                 let name = qualified_type_name(module_path, &declaration.name);
                                 let surface = BoundaryNewtypeSurface::from_host_surface(
@@ -4451,9 +5536,10 @@ impl<'a> LiveNominalDeclarationIndex<'a> {
                         declaration.name.as_str(),
                         LiveNominalDeclaration::HostType(declaration),
                     ),
-                    Item::TypeAlias(declaration) => {
-                        (declaration.name.as_str(), LiveNominalDeclaration::TypeAlias)
-                    }
+                    Item::TypeAlias(declaration) => (
+                        declaration.name.as_str(),
+                        LiveNominalDeclaration::TypeAlias(declaration),
+                    ),
                     Item::Newtype(declaration) => {
                         let name = qualified_type_name(module_path, &declaration.name);
                         let surface = BoundaryNewtypeSurface::from_host_surface(
@@ -4506,15 +5592,619 @@ struct PreparedNominalDependencies {
     transparent_payloads: BTreeMap<QualifiedTypeName, BoundaryFacadeExecutionPlan>,
 }
 
+/// A resolved body type and its own live conversion dependencies. This has no
+/// callable head or public-site authority.
+pub(crate) struct PreparedBodyFacade {
+    pub(crate) semantic: BoundaryFacadePlan,
+    pub(crate) execution: BoundaryFacadeExecutionPlan,
+    pub(crate) nominals: BoundaryNominalDependencies,
+    pub(crate) transparent_payloads: BTreeMap<QualifiedTypeName, BoundaryFacadeExecutionPlan>,
+}
+
+/// A type-only declaration. Its binders parameterize the public alias itself.
+pub(crate) struct PreparedBoundaryAlias {
+    pub(crate) plan: BoundaryFacadePlan,
+    pub(crate) values: super::value_plan::ValuePlan,
+    pub(crate) execution: BoundaryFacadeExecutionPlan,
+    pub(crate) nominals: BoundaryNominalDependencies,
+    pub(crate) transparent_payloads: BTreeMap<QualifiedTypeName, BoundaryFacadeExecutionPlan>,
+    pub(crate) removed_at_version: Option<u32>,
+    binders: std::ops::Range<usize>,
+}
+
+impl PreparedBoundaryAlias {
+    pub(crate) fn binders(&self) -> impl ExactSizeIterator<Item = FacadeBinderId> + '_ {
+        self.binders.clone().map(FacadeBinderId)
+    }
+
+    /// Plan the named view of a live product. Unnamed slots still carry their
+    /// exact values, including open generic tails.
+    pub(crate) fn row_fields(
+        &self,
+        sites: &PreparedBoundaryCallableSites,
+    ) -> Option<Vec<BoundaryRowField<'_>>> {
+        self.prepare_row_fields(sites, false)
+    }
+
+    pub(crate) fn row_fields_with_existentials(
+        &self,
+        sites: &PreparedBoundaryCallableSites,
+    ) -> Option<Vec<BoundaryRowField<'_>>> {
+        self.prepare_row_fields(sites, true)
+    }
+
+    fn prepare_row_fields(
+        &self,
+        sites: &PreparedBoundaryCallableSites,
+        opens_existentials: bool,
+    ) -> Option<Vec<BoundaryRowField<'_>>> {
+        let FacadeUse::Product { shell, args, .. } = self.plan.use_at(self.plan.root()) else {
+            return None;
+        };
+        let keys = shell.ordered_keys();
+        if self.removed_at_version.is_some()
+            || keys
+                .iter()
+                .all(|key| matches!(key, SemanticKey::Positional { .. }))
+        {
+            return None;
+        }
+        Some(
+            keys.iter()
+                .zip(args)
+                .map(|(key, &facade)| {
+                    let nominal = self.plan.nominal_head(facade).filter(|name| {
+                        matches!(
+                            self.nominals.declaration(name),
+                            Some(BoundaryNominalDeclaration::Newtype { .. })
+                        )
+                    });
+                    let member = |role| {
+                        let name = nominal?;
+                        let entry = sites.public_newtype(name)?;
+                        if !opens_existentials && !entry.existential_params().is_empty() {
+                            return None;
+                        }
+                        Some(public_newtype_member_site(
+                            name,
+                            entry.surface().member(role)?,
+                            role,
+                        ))
+                    };
+                    BoundaryRowField {
+                        key,
+                        facade,
+                        value: self.values.source(facade),
+                        nominal,
+                        constructor: member(NewtypeMemberRole::Constructor),
+                        projector: member(NewtypeMemberRole::Projector),
+                    }
+                })
+                .collect(),
+        )
+    }
+}
+
+/// A field's direct payload operations and its exact type in the containing alias.
+pub(crate) struct BoundaryRowField<'a> {
+    pub(crate) key: &'a SemanticKey,
+    pub(crate) facade: FacadeUseId,
+    pub(crate) value: super::value_plan::ValueUseId,
+    pub(crate) nominal: Option<&'a QualifiedTypeName>,
+    pub(crate) constructor: Option<BoundaryFacadeSiteId>,
+    pub(crate) projector: Option<BoundaryFacadeSiteId>,
+}
+
+/// Project only live named product aliases that can collide in an epoch's
+/// returned namespace. The checked contract package owns exact type lookup.
+pub(crate) fn checked_epoch_named_row_aliases(
+    epoch: crate::sig::SignatureEpoch<'_>,
+    candidates: &BTreeSet<QualifiedName>,
+) -> BTreeSet<QualifiedName> {
+    let mut result = BTreeSet::new();
+    for_each_epoch_product_alias(epoch, candidates, |name, canonical| {
+        if Type::right_spine_product(canonical)
+            .into_iter()
+            .any(|field| epoch_row_nominal(epoch, field).is_some())
+        {
+            result.insert(name.clone());
+        }
+    });
+    result
+}
+
+fn epoch_row_nominal(
+    epoch: crate::sig::SignatureEpoch<'_>,
+    field: &Type<crate::pass::contract::Contract>,
+) -> Option<QualifiedTypeName> {
+    let Type::Path { segments, .. } = field else {
+        return None;
+    };
+    QualifiedTypeName::from_path_segments(segments).filter(|name| {
+        let qualified = QualifiedName::new(name.module_segments().join("/"), name.name());
+        epoch.get(&qualified).is_some_and(|entry| {
+            entry.side == ContractSide::Export
+                && matches!(entry.kind, crate::sig::ContractKind::Newtype { .. })
+        })
+    })
+}
+
+/// Produce the same ordered field identities as the live facade from a sealed interface.
+#[cfg(feature = "cli")]
+pub(crate) fn checked_epoch_row_keys(
+    epoch: crate::sig::SignatureEpoch<'_>,
+    candidates: &BTreeSet<QualifiedName>,
+) -> BTreeMap<QualifiedName, Vec<SemanticKey>> {
+    let mut result = BTreeMap::new();
+    for_each_epoch_product_alias(epoch, candidates, |name, canonical| {
+        let keys = select_keys_by_nominal(
+            Type::right_spine_product(canonical)
+                .into_iter()
+                .map(|field| epoch_row_nominal(epoch, field)),
+        );
+        if keys
+            .iter()
+            .any(|key| !matches!(key, SemanticKey::Positional { .. }))
+        {
+            result.insert(name.clone(), keys);
+        }
+    });
+    result
+}
+
+fn for_each_epoch_product_alias(
+    epoch: crate::sig::SignatureEpoch<'_>,
+    candidates: &BTreeSet<QualifiedName>,
+    mut visit: impl FnMut(&QualifiedName, &Type<crate::pass::contract::Contract>),
+) {
+    let Some(package) = epoch.package else { return };
+    for name in candidates {
+        if !epoch.get(name).is_some_and(|entry| {
+            entry.side == ContractSide::Export
+                && matches!(entry.kind, crate::sig::ContractKind::Alias { .. })
+        }) {
+            continue;
+        }
+        let entry = package
+            .module(&name.module_path)
+            .expect("checked alias module");
+        let alias = entry
+            .scope
+            .lookup(&name.leaf)
+            .and_then(|id| crate::pass::resolve::declaration_by_id(&entry.module, id))
+            .and_then(|declaration| declaration.type_alias())
+            .expect("checked export alias declaration");
+        let bound = alias
+            .type_params
+            .iter()
+            .map(|param| (param.name.clone(), param.effective_kind()))
+            .collect::<std::collections::HashMap<_, _>>();
+        let binders = bound.keys().cloned().collect();
+        let qualified =
+            crate::pass::resolve::qualify_contract_type_in_entry(&alias.body, entry, &bound);
+        let canonical = canonicalize_authoritative_scheme(&qualified, package, Some(&binders));
+        if matches!(canonical, Type::Product { .. }) {
+            visit(name, &canonical);
+        }
+    }
+}
+
+pub(crate) fn prepare_body_facade(
+    package: &Package<Routed>,
+    module: &crate::ast::Module<Routed>,
+    ambient: &[crate::ast::TypeParam],
+    ty: &Type<Routed>,
+    sites: &PreparedBoundaryCallableSites,
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+) -> Result<PreparedBodyFacade, BoundaryFacadeCollectionError> {
+    let canonical = canonical_routed_type(package, module, ambient, ty);
+    prepare_scoped_facade(
+        package,
+        ambient,
+        &canonical,
+        sites,
+        semantic_nominals,
+        |_| false,
+    )
+    .map(|(facade, _)| facade)
+}
+
+pub(crate) fn prepare_live_alias_display_argument(
+    package: &Package<Routed>,
+    ambient: &[crate::ast::TypeParam],
+    exact_display_type: &Type<Routed>,
+    sites: &PreparedBoundaryCallableSites,
+    visible_alias: impl Fn(&QualifiedTypeName) -> bool,
+) -> Result<(PreparedBodyFacade, Vec<FacadeBinderId>), BoundaryFacadeCollectionError> {
+    let semantic_nominals = sites.catalog.public_newtypes.keys().cloned().collect();
+    prepare_scoped_facade(
+        package,
+        ambient,
+        exact_display_type,
+        sites,
+        &semantic_nominals,
+        visible_alias,
+    )
+    .map(|(plan, binders)| (plan, binders.map(FacadeBinderId).collect()))
+}
+
+/// Render a filtered source catalogue against the canonical shape. The
+/// checked join retains eligible aliases outside omitted alias frontiers.
+pub(crate) fn prepare_canonical_alias_argument(
+    package: &Package<Routed>,
+    ambient: &[crate::ast::TypeParam],
+    exact_display_type: &Type<Routed>,
+    sites: &PreparedBoundaryCallableSites,
+    visible: impl Fn(&QualifiedTypeName) -> bool,
+) -> Result<CanonicalAliasArgument, BoundaryFacadeCollectionError> {
+    let locals = ambient.iter().map(|param| param.name.clone()).collect();
+    let canonical = canonicalize_authoritative_scheme(exact_display_type, package, Some(&locals));
+    let (prepared, binders) =
+        prepare_live_alias_display_argument(package, ambient, &canonical, sites, |_| false)?;
+    let values = super::value_plan::ValuePlan::from_facade(&prepared.semantic);
+    let scope = ambient
+        .iter()
+        .cloned()
+        .zip(binders.iter().copied())
+        .collect::<Vec<_>>();
+    let mut display = BoundaryAliasUses::default();
+    project_routed_alias_type(
+        package,
+        exact_display_type.clone(),
+        &values,
+        values.root(),
+        &scope,
+        &visible,
+        &mut display,
+    );
+    Ok(CanonicalAliasArgument {
+        facade: prepared.semantic,
+        execution: prepared.execution,
+        values,
+        nominals: prepared.nominals,
+        transparent_payloads: prepared.transparent_payloads,
+        binders,
+        display,
+    })
+}
+
+/// Prepare a written argument against its originating retained host root.
+/// Declared paths are already qualified by frozen presentation. The resolver
+/// expands aliases using their own frozen imports. Argument-only dependencies
+/// erased by the outer alias cannot introduce native types into the shim.
+pub(crate) fn prepare_retained_alias_argument(
+    display: &BoundaryAliasUses,
+    site: &BoundaryFacadeSiteId,
+    ambient: &[crate::ast::TypeParam],
+    exact_display_type: &Type<Routed>,
+    admitted: &BoundaryNominalDependencies,
+) -> Result<Option<CanonicalAliasArgument>, BoundaryFacadeCollectionError> {
+    let closure = display
+        .frozen
+        .as_deref()
+        .expect("retained alias arguments have their frozen source closure");
+    let resolver = FrozenRootTypeResolver { closure };
+    let bound = ambient
+        .iter()
+        .map(|param| (param.name.clone(), param.effective_kind()))
+        .collect();
+    let canonical = resolver
+        .resolve_type(
+            &crate::ast::convert_type::<_, Surface>(exact_display_type),
+            &site.module_segments().join("/"),
+            &[],
+            &bound,
+            &mut Vec::new(),
+        )?
+        .ty;
+    let semantic_nominals = resolver.semantic_nominals()?;
+    let (facade, execution, binders) =
+        prepare_scoped_value_plan(ambient, &canonical, &semantic_nominals)?;
+    let deps = retained_nominal_dependencies(&resolver, &semantic_nominals, site, &facade)?;
+    if deps.semantic.declarations().any(|(name, declaration)| {
+        !admitted
+            .declaration(name)
+            .is_some_and(|existing| semantically_equal_nominal_declarations(existing, declaration))
+    }) {
+        return Ok(None);
+    }
+    let values = super::value_plan::ValuePlan::from_facade(&facade);
+    Ok(Some(CanonicalAliasArgument {
+        facade,
+        execution,
+        values,
+        nominals: deps.semantic,
+        transparent_payloads: deps.transparent_payloads,
+        binders: binders.map(FacadeBinderId).collect(),
+        // The flattened argument remains tied to its frozen types. A live
+        // same-name alias cannot stand for a historical argument's spelling.
+        display: BoundaryAliasUses::default(),
+    }))
+}
+
+pub(crate) struct CanonicalAliasArgument {
+    pub(crate) facade: BoundaryFacadePlan,
+    pub(crate) execution: BoundaryFacadeExecutionPlan,
+    pub(crate) values: super::value_plan::ValuePlan,
+    pub(crate) nominals: BoundaryNominalDependencies,
+    pub(crate) transparent_payloads: BTreeMap<QualifiedTypeName, BoundaryFacadeExecutionPlan>,
+    pub(crate) binders: Vec<FacadeBinderId>,
+    pub(crate) display: BoundaryAliasUses,
+}
+
+fn prepare_scoped_facade(
+    package: &Package<Routed>,
+    ambient: &[crate::ast::TypeParam],
+    canonical: &Type<Routed>,
+    sites: &PreparedBoundaryCallableSites,
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+    visible_alias: impl Fn(&QualifiedTypeName) -> bool,
+) -> Result<(PreparedBodyFacade, std::ops::Range<usize>), BoundaryFacadeCollectionError> {
+    let (semantic, execution, ambient_binders) =
+        prepare_scoped_value_plan(ambient, canonical, semantic_nominals)?;
+    let mut transparent_payloads = BTreeMap::new();
+    let nominals = build_named_nominal_dependencies(
+        facade_nominal_names(&semantic)
+            .into_iter()
+            .filter(|name| !visible_alias(name))
+            .collect(),
+        |name| match super::value_plan::nominal_declaration(package, name) {
+            Some(super::value_plan::ValueNominalDeclaration::Host(host)) => Ok(project_host_type(
+                &host.type_params,
+                host.role.map(|role| role.role),
+            )),
+            Some(super::value_plan::ValueNominalDeclaration::Newtype(newtype)) => {
+                let surface = sites
+                    .public_newtype(name)
+                    .map_or(BoundaryNewtypeSurface::Unexposed, |entry| {
+                        entry.surface.clone()
+                    });
+                project_live_newtype(
+                    package,
+                    semantic_nominals,
+                    name,
+                    newtype,
+                    &surface,
+                    &mut transparent_payloads,
+                )
+            }
+            None => unreachable!("resolved body nominal has an exact declaration"),
+        },
+    )?;
+    Ok((
+        PreparedBodyFacade {
+            semantic,
+            execution,
+            nominals,
+            transparent_payloads,
+        },
+        ambient_binders,
+    ))
+}
+
+fn prepare_scoped_value_plan(
+    ambient: &[crate::ast::TypeParam],
+    canonical: &Type<Routed>,
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+) -> Result<
+    (
+        BoundaryFacadePlan,
+        BoundaryFacadeExecutionPlan,
+        std::ops::Range<usize>,
+    ),
+    BoundaryFacadeCollectionError,
+> {
+    validate_scoped_prepared_scheme(
+        canonical,
+        ambient.iter().map(|param| param.name.clone()).collect(),
+    )?;
+    let mut builder = PlanBuilder::new(semantic_nominals, 0, true);
+    for param in ambient {
+        let id = FacadeBinderId(builder.binders.len());
+        builder.binders.push(FacadeBinder {
+            name: param.name.clone(),
+            kind: param.effective_kind(),
+            span: param.span,
+        });
+        builder.scope.push((param.name.clone(), id));
+    }
+    let ambient_binders = 0..builder.binders.len();
+    let (semantic, execution) = builder.build(canonical);
+    let execution = execution.expect("body facade planning records execution uses");
+    Ok((semantic, execution, ambient_binders))
+}
+
+/// The callback is invoked only for declarations reachable from this site.
+/// Historical aliases are already unfolded against the checked epoch.
+pub(crate) fn checked_epoch_nominal_dependencies(
+    package: &Package<crate::pass::contract::Contract>,
+    site: &BoundaryFacadeSiteId,
+    plan: &BoundaryCallablePlan,
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+) -> Result<BoundaryNominalDependencies, BoundaryFacadeCollectionError> {
+    checked_epoch_nominal_dependencies_with_presentation(
+        package,
+        site,
+        plan,
+        semantic_nominals,
+        None,
+    )
+}
+
+fn checked_epoch_nominal_dependencies_with_presentation(
+    package: &Package<crate::pass::contract::Contract>,
+    site: &BoundaryFacadeSiteId,
+    plan: &BoundaryCallablePlan,
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+    transparent_payloads: Option<&mut BTreeMap<QualifiedTypeName, BoundaryFacadeExecutionPlan>>,
+) -> Result<BoundaryNominalDependencies, BoundaryFacadeCollectionError> {
+    checked_epoch_facade_dependencies(
+        package,
+        plan.facade(),
+        semantic_nominals,
+        transparent_payloads,
+        |name| missing_nominal_dependency(site, name),
+    )
+}
+
+/// Resolve the nominal dependencies of a checked, published type alias in its epoch.
+#[cfg(feature = "cli")]
+pub(crate) fn checked_epoch_alias_nominals(
+    package: &Package<crate::pass::contract::Contract>,
+    plan: &BoundaryFacadePlan,
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+) -> Result<BoundaryNominalDependencies, BoundaryFacadeCollectionError> {
+    checked_epoch_facade_dependencies(package, plan, semantic_nominals, None, |name| {
+        BoundaryFacadeCollectionError::MissingDeclaration {
+            module_path: name.module_segments().join("/"),
+            selector: name.name().to_owned(),
+        }
+    })
+}
+
+fn checked_epoch_facade_dependencies(
+    package: &Package<crate::pass::contract::Contract>,
+    plan: &BoundaryFacadePlan,
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+    mut transparent_payloads: Option<&mut BTreeMap<QualifiedTypeName, BoundaryFacadeExecutionPlan>>,
+    missing: impl Fn(&QualifiedTypeName) -> BoundaryFacadeCollectionError,
+) -> Result<BoundaryNominalDependencies, BoundaryFacadeCollectionError> {
+    build_nominal_dependencies(plan, |name| {
+        let path = name.module_segments().join("/");
+        let entry = package.module(&path).ok_or_else(|| missing(name))?;
+        let mut result = None;
+        for item in &entry.module.items {
+            crate::pass::resolve::for_each_item_declaration(item, |declaration| {
+                if let Some(host) = declaration
+                    .host_type()
+                    .filter(|host| host.name == name.name())
+                {
+                    result = Some(Ok(project_host_type(
+                        &host.type_params,
+                        host.role.map(|role| role.role),
+                    )));
+                } else if let Some(newtype) = declaration
+                    .newtype()
+                    .filter(|newtype| newtype.name == name.name())
+                {
+                    let surface =
+                        BoundaryNewtypeSurface::from_host_surface(newtype.host_surface().as_ref());
+                    let payload = if surface.uses_nominal_carrier() {
+                        None
+                    } else {
+                        let binders = newtype
+                            .type_params
+                            .iter()
+                            .chain(&newtype.existential_params)
+                            .map(|param| param.name.clone())
+                            .collect::<Vec<_>>();
+                        let binder_locals = binders.iter().cloned().collect();
+                        let local = std::collections::HashMap::new();
+                        let cross_module = std::collections::HashMap::new();
+                        let aliases = crate::pass::typecheck_core::AliasCtx {
+                            local: &local,
+                            cross_module: &cross_module,
+                            type_interner: None,
+                            source_module: None,
+                            package: Some(package),
+                            binder_locals: Some(&binder_locals),
+                        };
+                        let (canonical, ok) =
+                            crate::pass::typecheck_core::canonicalize_deep_for_comparison(
+                                &newtype.payload,
+                                &aliases,
+                                true,
+                            );
+                        assert!(
+                            ok,
+                            "validated canonical payload preserves nominal identities"
+                        );
+                        let payload = erase_live_comptime_type_names(
+                            crate::ast::convert_type(&canonical),
+                            binders,
+                        );
+                        match prepare_newtype_payload_plan_with_presentation(
+                            payload,
+                            newtype
+                                .type_params
+                                .iter()
+                                .chain(&newtype.existential_params),
+                            semantic_nominals,
+                        ) {
+                            Ok((plan, presentation)) => {
+                                if let Some(payloads) = transparent_payloads.as_deref_mut() {
+                                    payloads.insert(name.clone(), presentation);
+                                }
+                                Some(plan)
+                            }
+                            Err(error) => {
+                                result = Some(Err(error));
+                                return;
+                            }
+                        }
+                    };
+                    result = Some(Ok(project_newtype(newtype, surface, payload)));
+                }
+            });
+        }
+        result.unwrap_or_else(|| Err(missing(name)))
+    })
+}
+
+fn project_live_newtype(
+    package: &Package<Routed>,
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+    name: &QualifiedTypeName,
+    declaration: &crate::ast::Newtype<Routed>,
+    surface: &BoundaryNewtypeSurface,
+    transparent_payloads: &mut BTreeMap<QualifiedTypeName, BoundaryFacadeExecutionPlan>,
+) -> Result<BoundaryNominalDeclaration, BoundaryFacadeCollectionError> {
+    let transparent_payload = if surface.uses_nominal_carrier() {
+        None
+    } else {
+        let module_path = name.module_segments().join("/");
+        let binder_names = declaration
+            .type_params
+            .iter()
+            .chain(&declaration.existential_params)
+            .map(|param| param.name.clone())
+            .collect::<Vec<_>>();
+        let binder_locals = binder_names.iter().cloned().collect();
+        let payload = crate::backends::skin::qualify_newtype_declaration_payload(
+            declaration,
+            &module_path,
+            package,
+        );
+        let payload = canonicalize_authoritative_scheme(&payload, package, Some(&binder_locals));
+        let payload = erase_live_comptime_type_names(payload, binder_names);
+        let (payload, execution) = prepare_newtype_payload_plan_with_presentation(
+            payload,
+            declaration
+                .type_params
+                .iter()
+                .chain(&declaration.existential_params),
+            semantic_nominals,
+        )?;
+        let replaced = transparent_payloads.insert(name.clone(), execution);
+        assert!(replaced.is_none());
+        Some(payload)
+    };
+    Ok(project_newtype(
+        declaration,
+        surface.clone(),
+        transparent_payload,
+    ))
+}
+
 fn live_nominal_dependencies(
     package: &Package<Routed>,
     nominal_declarations: &LiveNominalDeclarationIndex<'_>,
     semantic_nominals: &BTreeSet<QualifiedTypeName>,
     site: &BoundaryFacadeSiteId,
-    plan: &BoundaryCallablePlan,
+    plan: &BoundaryFacadePlan,
 ) -> Result<PreparedNominalDependencies, BoundaryFacadeCollectionError> {
     let mut transparent_payloads = BTreeMap::new();
-    let semantic = build_nominal_dependencies(site, plan, |name| {
+    let semantic = build_nominal_dependencies(plan, |name| {
         let module_path = name.module_segments().join("/");
         let Some(indexed) = nominal_declarations.get(name) else {
             return Err(missing_nominal_dependency(site, name));
@@ -4534,44 +6224,15 @@ fn live_nominal_dependencies(
             LiveNominalDeclaration::Newtype {
                 declaration,
                 surface,
-            } => {
-                let transparent_payload = if surface.uses_nominal_carrier() {
-                    None
-                } else {
-                    let binder_names = declaration
-                        .type_params
-                        .iter()
-                        .chain(&declaration.existential_params)
-                        .map(|param| param.name.clone())
-                        .collect::<Vec<_>>();
-                    let binder_locals = binder_names.iter().cloned().collect();
-                    let payload = crate::backends::skin::qualify_newtype_declaration_payload(
-                        declaration,
-                        &module_path,
-                        package,
-                    );
-                    let payload =
-                        canonicalize_authoritative_scheme(&payload, package, Some(&binder_locals));
-                    let payload = erase_live_comptime_type_names(payload, binder_names);
-                    let (payload, execution) = prepare_newtype_payload_plan_with_presentation(
-                        payload,
-                        declaration
-                            .type_params
-                            .iter()
-                            .chain(&declaration.existential_params),
-                        semantic_nominals,
-                    )?;
-                    let replaced = transparent_payloads.insert(name.clone(), execution);
-                    assert!(replaced.is_none());
-                    Some(payload)
-                };
-                Ok(project_newtype(
-                    declaration,
-                    surface.clone(),
-                    transparent_payload,
-                ))
-            }
-            LiveNominalDeclaration::TypeAlias => {
+            } => project_live_newtype(
+                package,
+                semantic_nominals,
+                name,
+                declaration,
+                surface,
+                &mut transparent_payloads,
+            ),
+            LiveNominalDeclaration::TypeAlias(_) => {
                 Err(BoundaryFacadeCollectionError::UnexpectedAliasDependency {
                     site: Box::new(site.clone()),
                     name: name.clone(),
@@ -4625,11 +6286,23 @@ fn live_nominal_dependencies(
     })
 }
 
-fn erase_live_comptime_type_names(ty: Type<Routed>, mut scope: Vec<String>) -> Type<Routed> {
-    fn erase(ty: Type<Routed>, scope: &mut Vec<String>) -> Type<Routed> {
+fn erase_live_comptime_type_names(ty: Type<Routed>, scope: Vec<String>) -> Type<Routed> {
+    map_live_contract_type(ty, scope, |_| {})
+}
+
+fn map_live_contract_type(
+    ty: Type<Routed>,
+    mut scope: Vec<String>,
+    mut map_qualified_head: impl FnMut(&mut Vec<crate::ast::PathSegment>),
+) -> Type<Routed> {
+    fn map(
+        ty: Type<Routed>,
+        scope: &mut Vec<String>,
+        map_qualified_head: &mut impl FnMut(&mut Vec<crate::ast::PathSegment>),
+    ) -> Type<Routed> {
         match ty {
             Type::Path {
-                segments,
+                mut segments,
                 args,
                 meta,
             } => {
@@ -4645,9 +6318,15 @@ fn erase_live_comptime_type_names(ty: Type<Routed>, mut scope: Vec<String>) -> T
                         crate::comptime::ComptimeRuntimeErasure::Bottom => Type::Bottom { meta },
                     };
                 }
+                if segments.len() > 1 {
+                    map_qualified_head(&mut segments);
+                }
                 Type::Path {
                     segments,
-                    args: args.into_iter().map(|arg| erase(arg, scope)).collect(),
+                    args: args
+                        .into_iter()
+                        .map(|arg| map(arg, scope, map_qualified_head))
+                        .collect(),
                     meta,
                 }
             }
@@ -4660,25 +6339,25 @@ fn erase_live_comptime_type_names(ty: Type<Routed>, mut scope: Vec<String>) -> T
                 abi_arity,
                 caps,
             } => Type::Function {
-                param: Box::new(erase(*param, scope)),
-                ret: Box::new(erase(*ret, scope)),
+                param: Box::new(map(*param, scope, map_qualified_head)),
+                ret: Box::new(map(*ret, scope, map_qualified_head)),
                 meta,
                 abi_arity,
                 caps,
             },
             Type::Product { left, right, meta } => Type::Product {
-                left: Box::new(erase(*left, scope)),
-                right: Box::new(erase(*right, scope)),
+                left: Box::new(map(*left, scope, map_qualified_head)),
+                right: Box::new(map(*right, scope, map_qualified_head)),
                 meta,
             },
             Type::Sum { left, right, meta } => Type::Sum {
-                left: Box::new(erase(*left, scope)),
-                right: Box::new(erase(*right, scope)),
+                left: Box::new(map(*left, scope, map_qualified_head)),
+                right: Box::new(map(*right, scope, map_qualified_head)),
                 meta,
             },
             Type::Forall { param, body, meta } => {
                 scope.push(param.name.clone());
-                let body = erase(*body, scope);
+                let body = map(*body, scope, map_qualified_head);
                 scope.pop();
                 Type::Forall {
                     param,
@@ -4691,17 +6370,20 @@ fn erase_live_comptime_type_names(ty: Type<Routed>, mut scope: Vec<String>) -> T
         }
     }
 
-    erase(ty, &mut scope)
+    map(ty, &mut scope, &mut map_qualified_head)
 }
 
-fn build_nominal_dependencies(
-    site: &BoundaryFacadeSiteId,
-    plan: &BoundaryCallablePlan,
-    mut project: impl FnMut(
-        &QualifiedTypeName,
-    ) -> Result<BoundaryNominalDeclaration, BoundaryFacadeCollectionError>,
-) -> Result<BoundaryNominalDependencies, BoundaryFacadeCollectionError> {
-    let plan_names = plan_nominal_names(plan);
+fn build_nominal_dependencies<E>(
+    plan: &BoundaryFacadePlan,
+    project: impl FnMut(&QualifiedTypeName) -> Result<BoundaryNominalDeclaration, E>,
+) -> Result<BoundaryNominalDependencies, E> {
+    build_named_nominal_dependencies(facade_nominal_names(plan), project)
+}
+
+fn build_named_nominal_dependencies<E>(
+    plan_names: BTreeSet<QualifiedTypeName>,
+    mut project: impl FnMut(&QualifiedTypeName) -> Result<BoundaryNominalDeclaration, E>,
+) -> Result<BoundaryNominalDependencies, E> {
     let mut pending = plan_names.clone();
     let mut declarations = BTreeMap::new();
 
@@ -4732,9 +6414,10 @@ fn build_nominal_dependencies(
 
     let dependencies = BoundaryNominalDependencies { declarations };
     for name in plan_names {
-        if dependencies.declaration(&name).is_none() {
-            return Err(missing_nominal_dependency(site, &name));
-        }
+        assert!(
+            dependencies.declaration(&name).is_some(),
+            "root nominal dependency was not collected"
+        );
     }
     for declaration in dependencies.declarations.values() {
         let BoundaryNominalDeclaration::Newtype {
@@ -4745,16 +6428,13 @@ fn build_nominal_dependencies(
             continue;
         };
         for name in facade_nominal_names(payload.facade()) {
-            if dependencies.declaration(&name).is_none() {
-                return Err(missing_nominal_dependency(site, &name));
-            }
+            assert!(
+                dependencies.declaration(&name).is_some(),
+                "payload nominal dependency was not collected"
+            );
         }
     }
     Ok(dependencies)
-}
-
-fn plan_nominal_names(plan: &BoundaryCallablePlan) -> BTreeSet<QualifiedTypeName> {
-    facade_nominal_names(plan.facade())
 }
 
 fn facade_nominal_names(plan: &BoundaryFacadePlan) -> BTreeSet<QualifiedTypeName> {
@@ -4899,6 +6579,431 @@ struct PreparedRetainedBoundaryCallable {
     metadata: RetainedBoundaryCallableMetadata,
 }
 
+type RetainedNewtypes = BTreeMap<QualifiedTypeName, (BoundaryPublicNewtypeInventoryEntry, u32)>;
+
+/// Both inventories receive only roots that survived the same nominal compatibility
+/// check. Include transparent types too: an unsaturated use can name their constructor.
+fn merge_retained_newtypes(
+    entries: &mut RetainedNewtypes,
+    callable: &PreparedRetainedBoundaryCallable,
+    is_live: impl Fn(&QualifiedTypeName) -> bool,
+) {
+    let version = callable.metadata.removed_at_version();
+    for (name, declaration) in callable.nominals.declarations() {
+        let BoundaryNominalDeclaration::Newtype {
+            type_params,
+            existential_params,
+            surface,
+            ..
+        } = declaration
+        else {
+            continue;
+        };
+        if matches!(surface, BoundaryNewtypeSurface::Unexposed) || is_live(name) {
+            continue;
+        }
+        entries
+            .entry(name.clone())
+            .and_modify(|(_, earliest)| *earliest = (*earliest).min(version))
+            .or_insert_with(|| {
+                (
+                    BoundaryPublicNewtypeInventoryEntry {
+                        name: name.clone(),
+                        type_params: type_params.clone(),
+                        existential_params: existential_params.clone(),
+                        surface: surface.clone(),
+                    },
+                    version,
+                )
+            });
+    }
+}
+
+// A checked-epoch retained catalog, built only for a naming collision.
+pub(crate) struct CheckedRetainedCatalog {
+    pub(crate) retained_public_newtypes: RetainedNewtypes,
+    pub(crate) sites: Vec<CheckedRetainedSite>,
+    pub(crate) bindings: BTreeMap<QualifiedTypeName, BoundaryHostBinding>,
+    #[cfg(feature = "cli")]
+    pub(crate) reached: BTreeSet<QualifiedTypeName>,
+    #[cfg(feature = "cli")]
+    pub(crate) live_reached: BTreeSet<QualifiedTypeName>,
+}
+
+pub(crate) struct CheckedRetainedSite {
+    pub(crate) site: BoundaryFacadeSiteId,
+    pub(crate) plan: BoundaryCallablePlan,
+    pub(crate) nominals: BoundaryNominalDependencies,
+    pub(crate) metadata: RetainedBoundaryCallableMetadata,
+}
+
+impl CheckedRetainedCatalog {
+    /// Apply the same source-stability eligibility used by final emission to
+    /// the exact frozen roots of a sealed epoch, only for candidate collisions.
+    pub(crate) fn retained_alias_names(
+        &self,
+        epoch: crate::sig::SignatureEpoch<'_>,
+        candidate: impl Fn(&QualifiedTypeName) -> bool,
+    ) -> Result<impl Iterator<Item = QualifiedTypeName>, BoundaryFacadeCollectionError> {
+        self.retained_aliases(epoch, candidate)
+            .map(BTreeMap::into_keys)
+    }
+
+    pub(crate) fn retained_aliases(
+        &self,
+        epoch: crate::sig::SignatureEpoch<'_>,
+        candidate: impl Fn(&QualifiedTypeName) -> bool,
+    ) -> Result<BTreeMap<QualifiedTypeName, PreparedBoundaryAlias>, BoundaryFacadeCollectionError>
+    {
+        let sites = self
+            .sites
+            .iter()
+            .map(|site| (&site.site, site))
+            .collect::<BTreeMap<_, _>>();
+        prepare_retained_public_aliases(
+            epoch.retired(),
+            |id| {
+                sites
+                    .get(id)
+                    .map(|site| (&site.metadata.presentation, &site.nominals))
+            },
+            |name| {
+                candidate(name)
+                    && !epoch
+                        .get(&QualifiedName::new(
+                            name.module_segments().join("/"),
+                            name.name(),
+                        ))
+                        .is_some_and(|entry| {
+                            entry.side == ContractSide::Export
+                                && matches!(entry.kind, crate::sig::ContractKind::Alias { .. })
+                        })
+            },
+        )
+    }
+}
+
+pub(crate) fn checked_epoch_retained_catalog(
+    epoch: crate::sig::SignatureEpoch<'_>,
+) -> Result<CheckedRetainedCatalog, BoundaryFacadeCollectionError> {
+    let package = epoch.package;
+    let retired = epoch.retired().collect::<Vec<_>>();
+    enum CheckedKind {
+        HostType,
+        Function,
+        Newtype,
+    }
+    let is_live = |module: &str, leaf: &str, side: ContractSide, kind: CheckedKind| {
+        epoch
+            .get(&crate::sig::QualifiedName::new(module, leaf))
+            .is_some_and(|entry| {
+                entry.side == side
+                    && match kind {
+                        CheckedKind::HostType => {
+                            matches!(entry.kind, crate::sig::ContractKind::HostType { .. })
+                        }
+                        CheckedKind::Function => {
+                            matches!(entry.kind, crate::sig::ContractKind::Fn { .. })
+                        }
+                        CheckedKind::Newtype => {
+                            matches!(entry.kind, crate::sig::ContractKind::Newtype { .. })
+                        }
+                    }
+            })
+    };
+    let mut reached = BTreeSet::new();
+    let mut live = BTreeMap::<QualifiedTypeName, NominalCompatibilitySnapshot>::new();
+    let mut bindings = BTreeMap::new();
+    let mut suppressed = BTreeSet::new();
+    let mut live_host_sites = BTreeSet::new();
+    let semantic_nominals = package.map_or_else(BTreeSet::new, |package| {
+        checked_epoch_semantic_nominals(epoch, package)
+    });
+    if let Some(package) = package {
+        for (module, entry) in package.modules() {
+            for item in &entry.module.items {
+                let mut failure = None;
+                crate::pass::resolve::for_each_item_declaration(item, |declaration| {
+                    if failure.is_some() {
+                        return;
+                    }
+                    if let Some(host) = declaration.host_type().filter(|h| {
+                        is_live(module, &h.name, ContractSide::Env, CheckedKind::HostType)
+                    }) {
+                        let name = qualified_type_name(module, &host.name);
+                        let binding = BoundaryHostBinding {
+                            name: name.clone(),
+                            type_params: host
+                                .type_params
+                                .iter()
+                                .map(BoundaryNominalTypeParam::from_source)
+                                .collect(),
+                            binding: host.role.map_or(BoundaryHostTypeBinding::Roleless, |role| {
+                                BoundaryHostTypeBinding::Role(role.role)
+                            }),
+                            origin: BoundaryHostBindingOrigin::Live,
+                        };
+                        if let Err(error) =
+                            insert_host_binding(&mut bindings, &mut suppressed, binding.clone())
+                        {
+                            failure = Some(error);
+                            return;
+                        }
+                        live.insert(
+                            name,
+                            NominalCompatibilitySnapshot {
+                                declaration: BoundaryNominalDeclaration::HostType {
+                                    type_params: binding.type_params,
+                                    binding: binding.binding,
+                                },
+                                payload_known: true,
+                            },
+                        );
+                    }
+                    if let Some(newtype) = declaration.newtype().filter(|n| {
+                        is_live(module, &n.name, ContractSide::Export, CheckedKind::Newtype)
+                    }) && let Some(host_surface) = newtype.host_surface()
+                    {
+                        let name = qualified_type_name(module, &newtype.name);
+                        let surface =
+                            BoundaryNewtypeSurface::from_host_surface(Some(&host_surface));
+                        live.insert(
+                            name,
+                            NominalCompatibilitySnapshot {
+                                declaration: BoundaryNominalDeclaration::Newtype {
+                                    type_params: newtype
+                                        .type_params
+                                        .iter()
+                                        .map(BoundaryNominalTypeParam::from_source)
+                                        .collect(),
+                                    existential_params: newtype
+                                        .existential_params
+                                        .iter()
+                                        .map(BoundaryNominalTypeParam::from_source)
+                                        .collect(),
+                                    transparent_payload: None,
+                                    surface: surface.clone(),
+                                },
+                                payload_known: matches!(surface, BoundaryNewtypeSurface::Opaque),
+                            },
+                        );
+                    }
+                });
+                if let Some(error) = failure {
+                    return Err(error);
+                }
+            }
+        }
+        for (module, entry) in package.modules() {
+            for item in &entry.module.items {
+                let mut failure = None;
+                crate::pass::resolve::for_each_item_declaration(item, |declaration| {
+                    if failure.is_some() {
+                        return;
+                    }
+                    let mut plans = Vec::new();
+                    if let Some(host) = declaration.host_fn().filter(|h| {
+                        is_live(module, &h.name, ContractSide::Env, CheckedKind::Function)
+                    }) {
+                        let site = BoundaryFacadeSiteId::new(
+                            module.split('/').map(str::to_owned).collect(),
+                            BoundaryFacadeSiteOwner::HostFunction {
+                                name: host.name.clone(),
+                            },
+                        )
+                        .expect("validated host identity");
+                        live_host_sites.insert(site.clone());
+                        plans.push((
+                            site,
+                            plan_checked_epoch_host(package, host, &semantic_nominals)
+                                .map_err(BoundaryFacadeCollectionError::from),
+                        ));
+                    }
+                    if let Some(function) = declaration.fn_def().filter(|f| {
+                        f.vis.is_exported()
+                            && is_live(module, &f.name, ContractSide::Export, CheckedKind::Function)
+                    }) {
+                        let site = BoundaryFacadeSiteId::new(
+                            module.split('/').map(str::to_owned).collect(),
+                            BoundaryFacadeSiteOwner::ExportedFunction {
+                                name: function.name.clone(),
+                            },
+                        )
+                        .expect("validated export identity");
+                        plans.push((
+                            site,
+                            plan_checked_epoch_export(package, function, &semantic_nominals)
+                                .map_err(BoundaryFacadeCollectionError::from),
+                        ));
+                    }
+                    if let Some(newtype) = declaration.newtype().filter(|n| {
+                        n.host_surface().is_some()
+                            && is_live(module, &n.name, ContractSide::Export, CheckedKind::Newtype)
+                    }) {
+                        for constructor in [true, false] {
+                            let member = if constructor {
+                                &newtype.constructor
+                            } else {
+                                &newtype.projector
+                            };
+                            if !member.vis.is_exported() {
+                                continue;
+                            }
+                            let owner = if constructor {
+                                BoundaryFacadeSiteOwner::NewtypeConstructor {
+                                    newtype: newtype.name.clone(),
+                                    member: member.name.clone(),
+                                }
+                            } else {
+                                BoundaryFacadeSiteOwner::NewtypeProjector {
+                                    newtype: newtype.name.clone(),
+                                    member: member.name.clone(),
+                                }
+                            };
+                            let site = BoundaryFacadeSiteId::new(
+                                module.split('/').map(str::to_owned).collect(),
+                                owner,
+                            )
+                            .expect("validated member identity");
+                            let plan = plan_checked_epoch_member(
+                                package,
+                                module,
+                                newtype,
+                                constructor,
+                                &semantic_nominals,
+                            );
+                            match plan {
+                                Ok(plan) => plans.push((site, Ok(plan))),
+                                Err(error) => unreachable!(
+                                    "validated checked member plan must succeed: {error}"
+                                ),
+                            }
+                        }
+                    }
+                    for (site, plan) in plans {
+                        match plan.and_then(|plan| {
+                            checked_epoch_nominal_dependencies(
+                                package,
+                                &site,
+                                plan.plan(),
+                                &semantic_nominals,
+                            )
+                        }) {
+                            Ok(dependencies) => {
+                                reached.extend(
+                                    dependencies.declarations().map(|(name, _)| name.clone()),
+                                );
+                                merge_live_nominal_snapshots(&mut live, &dependencies)
+                            }
+                            Err(error) => {
+                                failure = Some(error);
+                                return;
+                            }
+                        }
+                    }
+                });
+                if let Some(error) = failure {
+                    return Err(error);
+                }
+            }
+        }
+    }
+    let mut prepared = Vec::new();
+    for removed in &retired {
+        if let Some(callable) = prepare_retained_boundary_callable(removed)? {
+            prepared.push(callable);
+        }
+        if removed.entry.side != ContractSide::Env {
+            continue;
+        }
+        if let SigItem::HostType(host) = &removed.frozen {
+            insert_host_binding(
+                &mut bindings,
+                &mut suppressed,
+                BoundaryHostBinding {
+                    name: qualified_type_name(
+                        &removed.entry.name.module_path,
+                        &removed.entry.name.leaf,
+                    ),
+                    type_params: host
+                        .type_params
+                        .iter()
+                        .map(BoundaryNominalTypeParam::from_source)
+                        .collect(),
+                    binding: host.role.map_or(BoundaryHostTypeBinding::Roleless, |role| {
+                        BoundaryHostTypeBinding::Role(role.role)
+                    }),
+                    origin: BoundaryHostBindingOrigin::Retained {
+                        removed_at_version: removed.removed_at_version,
+                    },
+                },
+            )?;
+        }
+        if let Some(closure) = &removed.frozen_type_closure {
+            for (name, declaration) in &closure.declarations {
+                let FrozenTypeItem::HostType(host) = &declaration.declaration else {
+                    continue;
+                };
+                insert_host_binding(
+                    &mut bindings,
+                    &mut suppressed,
+                    BoundaryHostBinding {
+                        name: qualified_type_name(&name.module_path, &name.leaf),
+                        type_params: host
+                            .type_params
+                            .iter()
+                            .map(BoundaryNominalTypeParam::from_source)
+                            .collect(),
+                        binding: host.role.map_or(BoundaryHostTypeBinding::Roleless, |role| {
+                            BoundaryHostTypeBinding::Role(role.role)
+                        }),
+                        origin: BoundaryHostBindingOrigin::Retained {
+                            removed_at_version: removed.removed_at_version,
+                        },
+                    },
+                )?;
+            }
+        }
+    }
+    record_retained_nominal_conflicts(&live, &prepared, &mut suppressed);
+    bindings.retain(|name, binding| {
+        !suppressed.contains(name) || matches!(binding.origin(), BoundaryHostBindingOrigin::Live)
+    });
+    let mut retained_public_newtypes = RetainedNewtypes::new();
+    let sites = prepared
+        .into_iter()
+        .filter(|callable| {
+            !live_host_sites.contains(&callable.site)
+                && retained_callable_nominals_are_compatible(callable, &live, &suppressed)
+        })
+        .map(|callable| {
+            merge_retained_newtypes(&mut retained_public_newtypes, &callable, |name| {
+                semantic_nominals.contains(name)
+            });
+            CheckedRetainedSite {
+                site: callable.site,
+                plan: callable.plan,
+                nominals: callable.nominals,
+                metadata: callable.metadata,
+            }
+        })
+        .collect::<Vec<_>>();
+    #[cfg(feature = "cli")]
+    let live_reached = reached.clone();
+    for site in &sites {
+        reached.extend(site.nominals.declarations().map(|(name, _)| name.clone()));
+    }
+    Ok(CheckedRetainedCatalog {
+        retained_public_newtypes,
+        sites,
+        bindings,
+        #[cfg(feature = "cli")]
+        reached,
+        #[cfg(feature = "cli")]
+        live_reached,
+    })
+}
+
 fn prepare_retained_boundary_callable(
     removed: &RemovedItem,
 ) -> Result<Option<PreparedRetainedBoundaryCallable>, BoundaryFacadeCollectionError> {
@@ -5031,17 +7136,95 @@ fn prepare_exact_retained_host_callable(
         &BTreeMap::new(),
         &removed.entry.name.module_path,
     )?;
+    let mut source_bound = BTreeSet::new();
+    let source_params = host
+        .params
+        .iter()
+        .map(|param| match param {
+            crate::ast::HostFnParam::Type(param) => {
+                source_bound.insert(param.name.clone());
+                crate::ast::SignatureParam::Type(param.clone())
+            }
+            crate::ast::HostFnParam::Value(param) => {
+                let ty = resolver.presentation_type(
+                    &param.ty,
+                    &removed.entry.name.module_path,
+                    &removed.imports,
+                    &source_bound,
+                );
+                crate::ast::SignatureParam::Value(crate::ast::Param {
+                    name: param.name.clone().unwrap_or_default(),
+                    ty: Some(crate::ast::convert_type::<Surface, crate::ast::Enriched>(
+                        &ty,
+                    )),
+                    pattern: (),
+                    meta: crate::ast::convert_meta(&param.meta),
+                })
+            }
+        })
+        .collect();
+    let source_result = resolver.presentation_type(
+        &host.ret,
+        &removed.entry.name.module_path,
+        &removed.imports,
+        &source_bound,
+    );
+    let mut represented_aliases = BTreeMap::new();
+    for (name, declaration) in &closure.declarations {
+        let FrozenTypeItem::TypeAlias(alias) = &declaration.declaration else {
+            continue;
+        };
+        let bound = alias
+            .type_params
+            .iter()
+            .map(|param| param.name.clone())
+            .collect();
+        let body = resolver.presentation_type(
+            &alias.body,
+            &name.module_path,
+            &declaration.imports,
+            &bound,
+        );
+        represented_aliases.insert(
+            (name.module_path.clone(), name.leaf.clone()),
+            crate::pass::route::RepresentedAlias {
+                binders: alias.type_params.clone(),
+                body: crate::ast::convert_type::<Surface, crate::ast::Enriched>(&body),
+                // In a validated signature an alias is a named export. A
+                // supporting declaration in `with` must already be live.
+                exported: true,
+            },
+        );
+    }
+    let represented = RepresentedBoundarySite::Retained {
+        callable: std::sync::Arc::new(crate::pass::route::RepresentedCallable {
+            signature: Signature::from_parts(source_params, host.param_groups.clone()),
+            result: crate::ast::convert_type::<Surface, crate::ast::Enriched>(&source_result),
+            named_parameters: host
+                .params
+                .iter()
+                .filter_map(|param| match param {
+                    crate::ast::HostFnParam::Value(param) => Some(param.name.is_some()),
+                    crate::ast::HostFnParam::Type(_) => None,
+                })
+                .collect(),
+        }),
+        aliases: std::sync::Arc::new(represented_aliases),
+        closure: closure.clone(),
+    };
     let authoritative = AuthoritativeBoundaryCallable {
         site: site.clone(),
         #[cfg(test)]
         exact_scheme: scheme.clone(),
         semantic_scheme: scheme,
         source_head_stages: signature_source_head_stages(&signature),
+        native_parameter_labels: native_signature_labels(&signature),
         head_stage_kinds: signature_head_stage_kinds(&signature),
+        represented: Some(represented),
     };
     let (plan, root_presentation) = authoritative.semantic_plan(&semantic_nominals)?;
     let retained_nominals =
-        retained_nominal_dependencies(&resolver, &semantic_nominals, &site, &plan)?;
+        retained_nominal_dependencies(&resolver, &semantic_nominals, &site, plan.facade())?;
     let presentation = CallablePresentationLayout::from_authoritative(
         &authoritative,
         &plan,
@@ -5078,6 +7261,16 @@ fn retained_module_segments(module_path: &str) -> Option<Vec<String>> {
 
 struct FrozenRootTypeResolver<'a> {
     closure: &'a FrozenTypeClosure,
+}
+
+#[cfg(test)]
+type FrozenAliasSubstitution = (String, Vec<crate::pass::typecheck_core::AliasTransportEdge>);
+
+#[cfg(test)]
+thread_local! {
+    static FROZEN_ALIAS_REDIRECT_PROBE: std::cell::RefCell<Option<Vec<QualifiedName>>> = const { std::cell::RefCell::new(None) };
+    static FROZEN_SUBSTITUTION_GRAFT_PROBE: std::cell::RefCell<Option<Vec<FrozenAliasSubstitution>>> = const { std::cell::RefCell::new(None) };
+    static FROZEN_SUBSTITUTION_PATH: std::cell::RefCell<Vec<crate::pass::typecheck_core::AliasTransportEdge>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 struct ResolvedRetainedType {
@@ -5122,6 +7315,63 @@ fn retained_host_groups_match(host: &crate::ast::HostFn<Surface>) -> bool {
 }
 
 impl FrozenRootTypeResolver<'_> {
+    fn presentation_type(
+        &self,
+        ty: &Type<Surface>,
+        module_path: &str,
+        imports: &[Import],
+        bound: &BTreeSet<String>,
+    ) -> Type<Surface> {
+        let mut result = ty.clone();
+        self.qualify_presentation_type(&mut result, module_path, imports, bound);
+        result
+    }
+
+    fn qualify_presentation_type(
+        &self,
+        ty: &mut Type<Surface>,
+        module_path: &str,
+        imports: &[Import],
+        bound: &BTreeSet<String>,
+    ) {
+        match ty {
+            Type::Path { segments, args, .. } => {
+                if !(segments.len() == 1 && bound.contains(&segments[0].name)) {
+                    let written = segments
+                        .iter()
+                        .map(|part| part.name.clone())
+                        .collect::<Vec<_>>();
+                    let qualified = self.canonical_qualified_head(module_path, imports, &written);
+                    let span = segments
+                        .first()
+                        .map(|part| part.span)
+                        .unwrap_or(Span::new(0, 0));
+                    *segments = qualified
+                        .into_iter()
+                        .map(|name| crate::ast::PathSegment { name, span })
+                        .collect();
+                }
+                for arg in args {
+                    self.qualify_presentation_type(arg, module_path, imports, bound);
+                }
+            }
+            Type::Function { param, ret, .. } => {
+                self.qualify_presentation_type(param, module_path, imports, bound);
+                self.qualify_presentation_type(ret, module_path, imports, bound);
+            }
+            Type::Product { left, right, .. } | Type::Sum { left, right, .. } => {
+                self.qualify_presentation_type(left, module_path, imports, bound);
+                self.qualify_presentation_type(right, module_path, imports, bound);
+            }
+            Type::Forall { param, body, .. } => {
+                let mut nested = bound.clone();
+                nested.insert(param.name.clone());
+                self.qualify_presentation_type(body, module_path, imports, &nested);
+            }
+            Type::Unit { .. } | Type::Bottom { .. } | Type::Infer { .. } | Type::Goal { .. } => {}
+        }
+    }
+
     fn semantic_nominals(
         &self,
     ) -> Result<BTreeSet<QualifiedTypeName>, BoundaryFacadeCollectionError> {
@@ -5340,6 +7590,12 @@ impl FrozenRootTypeResolver<'_> {
                         })
                     }
                     FrozenTypeItem::TypeAlias(alias) => {
+                        #[cfg(test)]
+                        FROZEN_ALIAS_REDIRECT_PROBE.with(|probe| {
+                            if let Some(events) = probe.borrow_mut().as_mut() {
+                                events.push(name.clone());
+                            }
+                        });
                         if alias.type_params.len() != args.len() {
                             return Err(BoundaryFacadeCollectionError::RetainedAliasArity {
                                 name,
@@ -5790,10 +8046,10 @@ fn retained_nominal_dependencies(
     resolver: &FrozenRootTypeResolver<'_>,
     semantic_nominals: &BTreeSet<QualifiedTypeName>,
     site: &BoundaryFacadeSiteId,
-    plan: &BoundaryCallablePlan,
+    plan: &BoundaryFacadePlan,
 ) -> Result<PreparedNominalDependencies, BoundaryFacadeCollectionError> {
     let mut transparent_payloads = BTreeMap::new();
-    let semantic = build_nominal_dependencies(site, plan, |name| {
+    let semantic = build_nominal_dependencies(plan, |name| {
         let qualified =
             QualifiedName::new(name.module_segments().join("/"), name.name().to_owned());
         let Some(frozen) = resolver.closure.declarations.get(&qualified) else {
@@ -5877,6 +8133,18 @@ fn substitute_retained_type(
     substitution: &HashMap<String, Type<Routed>>,
     module_path: &str,
 ) -> Result<Type<Routed>, BoundaryFacadeCollectionError> {
+    macro_rules! substitute_child {
+        ($child:expr, $map:expr, $edge:expr) => {{
+            #[cfg(test)]
+            FROZEN_SUBSTITUTION_PATH.with(|path| path.borrow_mut().push($edge));
+            let result = substitute_retained_type($child, $map, module_path);
+            #[cfg(test)]
+            FROZEN_SUBSTITUTION_PATH.with(|path| {
+                path.borrow_mut().pop();
+            });
+            result
+        }};
+    }
     if substitution.is_empty() {
         return Ok(ty.clone());
     }
@@ -5889,20 +8157,44 @@ fn substitute_retained_type(
             abi_arity,
             caps,
         } => Ok(Type::Function {
-            param: Box::new(substitute_retained_type(param, substitution, module_path)?),
-            ret: Box::new(substitute_retained_type(ret, substitution, module_path)?),
+            param: Box::new(substitute_child!(
+                param,
+                substitution,
+                crate::pass::typecheck_core::AliasTransportEdge::FunctionParam
+            )?),
+            ret: Box::new(substitute_child!(
+                ret,
+                substitution,
+                crate::pass::typecheck_core::AliasTransportEdge::FunctionReturn
+            )?),
             meta: crate::ast::Meta::new(meta.span),
             abi_arity: *abi_arity,
             caps: caps.clone(),
         }),
         Type::Product { left, right, meta } => Ok(Type::Product {
-            left: Box::new(substitute_retained_type(left, substitution, module_path)?),
-            right: Box::new(substitute_retained_type(right, substitution, module_path)?),
+            left: Box::new(substitute_child!(
+                left,
+                substitution,
+                crate::pass::typecheck_core::AliasTransportEdge::ProductLeft
+            )?),
+            right: Box::new(substitute_child!(
+                right,
+                substitution,
+                crate::pass::typecheck_core::AliasTransportEdge::ProductRight
+            )?),
             meta: crate::ast::Meta::new(meta.span),
         }),
         Type::Sum { left, right, meta } => Ok(Type::Sum {
-            left: Box::new(substitute_retained_type(left, substitution, module_path)?),
-            right: Box::new(substitute_retained_type(right, substitution, module_path)?),
+            left: Box::new(substitute_child!(
+                left,
+                substitution,
+                crate::pass::typecheck_core::AliasTransportEdge::SumLeft
+            )?),
+            right: Box::new(substitute_child!(
+                right,
+                substitution,
+                crate::pass::typecheck_core::AliasTransportEdge::SumRight
+            )?),
             meta: crate::ast::Meta::new(meta.span),
         }),
         Type::Path {
@@ -5912,11 +8204,27 @@ fn substitute_retained_type(
         } => {
             let args = args
                 .iter()
-                .map(|arg| substitute_retained_type(arg, substitution, module_path))
+                .enumerate()
+                .map(|(index, arg)| {
+                    #[cfg(not(test))]
+                    let _ = index;
+                    substitute_child!(
+                        arg,
+                        substitution,
+                        crate::pass::typecheck_core::AliasTransportEdge::TypeArgument(index)
+                    )
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             if segments.len() == 1
                 && let Some(replacement) = substitution.get(segments[0].as_str())
             {
+                #[cfg(test)]
+                FROZEN_SUBSTITUTION_GRAFT_PROBE.with(|probe| {
+                    if let Some(events) = probe.borrow_mut().as_mut() {
+                        let path = FROZEN_SUBSTITUTION_PATH.with(|path| path.borrow().clone());
+                        events.push((segments[0].name.clone(), path));
+                    }
+                });
                 return crate::pass::typecheck_core::append_type_args(
                     replacement.clone(),
                     args,
@@ -5962,7 +8270,11 @@ fn substitute_retained_type(
             };
             Ok(Type::Forall {
                 param: new_param,
-                body: Box::new(substitute_retained_type(body, &combined, module_path)?),
+                body: Box::new(substitute_child!(
+                    body,
+                    &combined,
+                    crate::pass::typecheck_core::AliasTransportEdge::ForallBody
+                )?),
                 meta: crate::ast::Meta::new(meta.span),
             })
         }
@@ -6347,11 +8659,599 @@ fn host_function_signature(
     )
 }
 
-fn canonicalize_authoritative_scheme(
+pub(crate) struct CheckedEpochCallablePlan {
+    plan: BoundaryCallablePlan,
+    head_stages: Vec<CallableExecutionStage>,
+}
+
+impl CheckedEpochCallablePlan {
+    pub(crate) fn plan(&self) -> &BoundaryCallablePlan {
+        &self.plan
+    }
+    #[cfg(feature = "cli")]
+    pub(crate) fn head_stages(&self) -> &[CallableExecutionStage] {
+        &self.head_stages
+    }
+}
+
+pub(crate) fn plan_checked_epoch_alias(
+    package: &Package<crate::pass::contract::Contract>,
+    module: &crate::pass::resolve::ModuleEntry<crate::pass::contract::Contract>,
+    alias: &crate::ast::TypeAlias<crate::pass::contract::Contract>,
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+) -> Result<BoundaryFacadePlan, BoundaryFacadeCollectionError> {
+    checked_epoch_alias_value_plan(package, module, alias, semantic_nominals)
+        .map(|(plan, _, _)| plan)
+}
+
+fn checked_epoch_alias_value_plan(
+    package: &Package<crate::pass::contract::Contract>,
+    module: &crate::pass::resolve::ModuleEntry<crate::pass::contract::Contract>,
+    alias: &crate::ast::TypeAlias<crate::pass::contract::Contract>,
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+) -> Result<
+    (
+        BoundaryFacadePlan,
+        BoundaryFacadeExecutionPlan,
+        std::ops::Range<usize>,
+    ),
+    BoundaryFacadeCollectionError,
+> {
+    let kinds = alias
+        .type_params
+        .iter()
+        .map(|param| (param.name.clone(), param.effective_kind()))
+        .collect();
+    let locals = alias
+        .type_params
+        .iter()
+        .map(|param| param.name.clone())
+        .collect();
+    let qualified =
+        crate::pass::resolve::qualify_contract_type_in_entry(&alias.body, module, &kinds);
+    let canonical = canonicalize_authoritative_scheme(&qualified, package, Some(&locals));
+    let routed = crate::ast::convert_type::<_, Routed>(&canonical);
+    prepare_scoped_value_plan(&alias.type_params, &routed, semantic_nominals)
+}
+
+#[cfg(feature = "cli")]
+pub(crate) fn prepare_checked_epoch_alias(
+    package: &Package<crate::pass::contract::Contract>,
+    module: &crate::pass::resolve::ModuleEntry<crate::pass::contract::Contract>,
+    alias: &crate::ast::TypeAlias<crate::pass::contract::Contract>,
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+) -> Result<PreparedBoundaryAlias, BoundaryFacadeCollectionError> {
+    let (plan, execution, binders) =
+        checked_epoch_alias_value_plan(package, module, alias, semantic_nominals)?;
+    let mut transparent_payloads = BTreeMap::new();
+    let nominals = checked_epoch_facade_dependencies(
+        package,
+        &plan,
+        semantic_nominals,
+        Some(&mut transparent_payloads),
+        |name| BoundaryFacadeCollectionError::MissingDeclaration {
+            module_path: name.module_segments().join("/"),
+            selector: name.name().to_owned(),
+        },
+    )?;
+    let values = super::value_plan::ValuePlan::from_facade(&plan);
+    Ok(PreparedBoundaryAlias {
+        plan,
+        values,
+        execution,
+        nominals,
+        transparent_payloads,
+        removed_at_version: None,
+        binders,
+    })
+}
+
+#[cfg(feature = "cli")]
+pub(crate) fn prepare_checked_epoch_alias_argument(
+    package: &Package<crate::pass::contract::Contract>,
+    ambient: &[crate::ast::TypeParam],
+    argument: &Type<Routed>,
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+) -> Result<CanonicalAliasArgument, BoundaryFacadeCollectionError> {
+    let locals = ambient.iter().map(|param| param.name.clone()).collect();
+    let arg = crate::ast::convert_type(argument);
+    let canonical = canonicalize_authoritative_scheme(&arg, package, Some(&locals));
+    let canonical = crate::ast::convert_type(&canonical);
+    let (facade, execution, binders) =
+        prepare_scoped_value_plan(ambient, &canonical, semantic_nominals)?;
+    let mut transparent_payloads = BTreeMap::new();
+    let nominals = checked_epoch_facade_dependencies(
+        package,
+        &facade,
+        semantic_nominals,
+        Some(&mut transparent_payloads),
+        |name| BoundaryFacadeCollectionError::MissingDeclaration {
+            module_path: name.module_segments().join("/"),
+            selector: name.name().to_owned(),
+        },
+    )?;
+    let values = super::value_plan::ValuePlan::from_facade(&facade);
+    Ok(CanonicalAliasArgument {
+        facade,
+        execution,
+        values,
+        nominals,
+        transparent_payloads,
+        binders: binders.map(FacadeBinderId).collect(),
+        display: BoundaryAliasUses::default(),
+    })
+}
+
+fn checked_epoch_has_alias(
+    package: &Package<crate::pass::contract::Contract>,
+    name: &QualifiedTypeName,
+) -> bool {
+    package
+        .module(&name.module_segments().join("/"))
+        .and_then(|entry| {
+            let id = entry.scope.lookup(name.name())?;
+            crate::pass::resolve::declaration_by_id(&entry.module, id)?.type_alias()
+        })
+        .is_some()
+}
+
+#[cfg(feature = "cli")]
+pub(crate) fn project_checked_epoch_declared_aliases(
+    package: &Package<crate::pass::contract::Contract>,
+    module: &crate::pass::resolve::ModuleEntry<crate::pass::contract::Contract>,
+    alias: &crate::ast::TypeAlias<crate::pass::contract::Contract>,
+    values: &super::value_plan::ValuePlan,
+    visible: impl Fn(&QualifiedTypeName) -> bool,
+) -> BoundaryAliasUses {
+    let scope = alias
+        .type_params
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(index, parameter)| (parameter, FacadeBinderId(index)))
+        .collect::<Vec<_>>();
+    let locals = alias
+        .type_params
+        .iter()
+        .map(|parameter| (parameter.name.clone(), parameter.effective_kind()))
+        .collect();
+    let written =
+        crate::pass::resolve::qualify_contract_type_in_entry(&alias.body, module, &locals);
+    let written = map_live_contract_type(
+        crate::ast::convert_type(&written),
+        alias
+            .type_params
+            .iter()
+            .map(|param| param.name.clone())
+            .collect(),
+        |segments| *segments = crate::pass::resolve::follow_type_reexport(segments, package),
+    );
+    let mut projection = BoundaryAliasUses::default();
+    project_alias_type(
+        written,
+        values,
+        values.root(),
+        &scope,
+        &|name| checked_epoch_has_alias(package, name),
+        &visible,
+        &mut projection,
+    );
+    projection
+}
+
+/// Plan an already validated signature-epoch export without routing bodies.
+pub(crate) fn plan_checked_epoch_export(
+    package: &Package<crate::pass::contract::Contract>,
+    function: &crate::ast::FnDef<crate::pass::contract::Contract>,
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+) -> Result<CheckedEpochCallablePlan, PreparedSchemeError> {
+    plan_checked_epoch_signature(package, &function.sig, &function.ret, semantic_nominals)
+}
+
+/// Plan an already validated host declaration using its exact head groups.
+pub(crate) fn plan_checked_epoch_host(
+    package: &Package<crate::pass::contract::Contract>,
+    function: &crate::ast::HostFn<crate::pass::contract::Contract>,
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+) -> Result<CheckedEpochCallablePlan, PreparedSchemeError> {
+    let signature = checked_host_signature(function);
+    plan_checked_epoch_signature(package, &signature, &function.ret, semantic_nominals)
+}
+
+fn checked_host_signature(
+    function: &crate::ast::HostFn<crate::pass::contract::Contract>,
+) -> Signature<crate::pass::contract::Contract> {
+    let params = function
+        .params
+        .iter()
+        .map(|param| match param {
+            crate::ast::HostFnParam::Type(param) => crate::ast::SignatureParam::Type(param.clone()),
+            crate::ast::HostFnParam::Value(param) => {
+                crate::ast::SignatureParam::Value(crate::ast::Param {
+                    name: param.name.clone().unwrap_or_default(),
+                    ty: Some(param.ty.clone()),
+                    pattern: Default::default(),
+                    meta: param.meta.clone(),
+                })
+            }
+        })
+        .collect();
+    Signature::from_parts(params, function.param_groups.clone())
+}
+
+/// Match checked written signature occurrences to an epoch's semantic plan.
+pub(crate) fn project_checked_epoch_callable_aliases(
+    package: &Package<crate::pass::contract::Contract>,
+    site: &BoundaryFacadeSiteId,
+    plan: &BoundaryCallablePlan,
+    visible: impl Fn(&QualifiedTypeName) -> bool,
+) -> BoundaryAliasUses {
+    let module = package
+        .module(&site.module_segments().join("/"))
+        .expect("checked callable owner");
+    let lookup = |name| {
+        let id = module
+            .scope
+            .lookup(name)
+            .expect("checked callable source name");
+        crate::pass::resolve::declaration_by_id(&module.module, id)
+            .expect("checked callable declaration")
+    };
+    let known_alias = |name: &QualifiedTypeName| checked_epoch_has_alias(package, name);
+    let project = |source: &Type<crate::ast::Enriched>,
+                   values: &super::value_plan::ValuePlan,
+                   root: super::value_plan::ValueUseId,
+                   scope: &[(crate::ast::TypeParam, FacadeBinderId)],
+                   output: &mut BoundaryAliasUses| {
+        let display = map_live_contract_type(
+            crate::ast::convert_type(source),
+            scope.iter().map(|(param, _)| param.name.clone()).collect(),
+            |segments| *segments = crate::pass::resolve::follow_type_reexport(segments, package),
+        );
+        project_alias_type(display, values, root, scope, &known_alias, &visible, output);
+    };
+    let (signature, result) = match site.owner() {
+        BoundaryFacadeSiteOwner::HostFunction { name } => {
+            let function = lookup(name).host_fn().expect("checked host function");
+            crate::pass::resolve::qualify_contract_fn_signature_and_ret_in_entry(
+                &checked_host_signature(function),
+                &function.ret,
+                module,
+            )
+        }
+        BoundaryFacadeSiteOwner::ExportedFunction { name } => {
+            let function = lookup(name).fn_def().expect("checked export function");
+            crate::pass::resolve::qualify_contract_fn_signature_and_ret_in_entry(
+                &function.sig,
+                &function.ret,
+                module,
+            )
+        }
+        BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, .. }
+        | BoundaryFacadeSiteOwner::NewtypeProjector { newtype, .. } => {
+            let declaration = lookup(newtype).newtype().expect("checked public nominal");
+            let locals = declaration
+                .type_params
+                .iter()
+                .chain(&declaration.existential_params)
+                .map(|param| (param.name.clone(), param.effective_kind()))
+                .collect();
+            let payload = declaration.host_surface().and_then(|surface| {
+                surface.payload().map(|ty| {
+                    crate::ast::convert_type(&crate::pass::resolve::qualify_contract_type_in_entry(
+                        ty, module, &locals,
+                    ))
+                })
+            });
+            return project_newtype_member_aliases(
+                site,
+                plan,
+                &crate::pass::route::RepresentedNominal {
+                    universals: declaration.type_params.clone(),
+                    existentials: declaration.existential_params.clone(),
+                    payload,
+                },
+                project,
+            );
+        }
+    };
+    project_callable_aliases(
+        &crate::ast::convert_signature(&signature),
+        &crate::ast::convert_type(&result),
+        plan,
+        project,
+    )
+}
+
+/// Plan a validated nominal member using its exact owner-derived head cut.
+pub(crate) fn plan_checked_epoch_member(
+    package: &Package<crate::pass::contract::Contract>,
+    owner: &str,
+    declaration: &crate::ast::Newtype<crate::pass::contract::Contract>,
+    constructor: bool,
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+) -> Result<CheckedEpochCallablePlan, String> {
+    plan_checked_epoch_member_impl(
+        package,
+        owner,
+        declaration,
+        constructor,
+        semantic_nominals,
+        false,
+    )
+    .map(|(plan, _)| plan)
+}
+
+fn plan_checked_epoch_member_impl(
+    package: &Package<crate::pass::contract::Contract>,
+    owner: &str,
+    declaration: &crate::ast::Newtype<crate::pass::contract::Contract>,
+    constructor: bool,
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+    presentation: bool,
+) -> Result<
+    (
+        CheckedEpochCallablePlan,
+        Option<BoundaryFacadeExecutionPlan>,
+    ),
+    String,
+> {
+    let member = if constructor {
+        &declaration.constructor
+    } else {
+        &declaration.projector
+    };
+    let role = if constructor {
+        NewtypeMemberRole::Constructor
+    } else {
+        NewtypeMemberRole::Projector
+    };
+    let segments = owner
+        .split('/')
+        .chain(std::iter::once(declaration.name.as_str()))
+        .map(|part| crate::ast::PathSegment::synth(part.to_owned(), declaration.meta.span))
+        .collect::<Vec<_>>();
+    let scheme = crate::pass::typecheck_core::newtype_member_scheme(
+        declaration,
+        &member.name,
+        &segments,
+        declaration.meta.span,
+    )
+    .map_err(|error| error.diag().1.to_owned())?;
+    let local = std::collections::HashMap::new();
+    let cross_module = std::collections::HashMap::new();
+    let aliases = crate::pass::typecheck_core::AliasCtx {
+        local: &local,
+        cross_module: &cross_module,
+        type_interner: None,
+        source_module: None,
+        package: Some(package),
+        binder_locals: None,
+    };
+    let (canonical, identity_canonical) =
+        crate::pass::typecheck_core::canonicalize_deep_for_comparison(
+            scheme.ty.as_type(),
+            &aliases,
+            true,
+        );
+    if !identity_canonical {
+        unreachable!("validated canonical member scheme preserves nominal identities");
+    }
+    let routed = crate::ast::convert_type::<_, Routed>(&canonical);
+    let declaration = crate::ast::convert_newtype::<_, Routed>(declaration);
+    let stages = newtype_member_source_head_stages(&routed, &declaration, role);
+    finish_checked_epoch_callable(&routed, &stages, semantic_nominals, presentation)
+        .map_err(|error| error.to_string())
+}
+
+fn plan_checked_epoch_signature(
+    package: &Package<crate::pass::contract::Contract>,
+    signature: &Signature<crate::pass::contract::Contract>,
+    ret: &Type<crate::pass::contract::Contract>,
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+) -> Result<CheckedEpochCallablePlan, PreparedSchemeError> {
+    plan_checked_epoch_signature_impl(package, signature, ret, semantic_nominals, false)
+        .map(|(plan, _)| plan)
+}
+
+fn plan_checked_epoch_signature_impl(
+    package: &Package<crate::pass::contract::Contract>,
+    signature: &Signature<crate::pass::contract::Contract>,
+    ret: &Type<crate::pass::contract::Contract>,
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+    presentation: bool,
+) -> Result<
+    (
+        CheckedEpochCallablePlan,
+        Option<BoundaryFacadeExecutionPlan>,
+    ),
+    PreparedSchemeError,
+> {
+    let scheme = signature.signature_ty(ret.clone(), ret.span());
+    let local = std::collections::HashMap::new();
+    let cross_module = std::collections::HashMap::new();
+    let aliases = crate::pass::typecheck_core::AliasCtx {
+        local: &local,
+        cross_module: &cross_module,
+        type_interner: None,
+        source_module: None,
+        package: Some(package),
+        binder_locals: None,
+    };
+    let (canonical, identity_canonical) =
+        crate::pass::typecheck_core::canonicalize_deep_for_comparison(&scheme, &aliases, true);
+    if !identity_canonical {
+        unreachable!("validated canonical signature epoch must preserve nominal identities");
+    }
+    let routed = crate::ast::convert_type::<_, Routed>(&canonical);
+    let head = crate::ast::convert_signature::<_, Routed>(signature);
+    let stages = signature_source_head_stages(&head);
+    finish_checked_epoch_callable(&routed, &stages, semantic_nominals, presentation)
+}
+
+fn finish_checked_epoch_callable(
     scheme: &Type<Routed>,
-    package: &Package<Routed>,
+    stages: &[AuthoritativeBoundaryHeadStage],
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+    presentation: bool,
+) -> Result<
+    (
+        CheckedEpochCallablePlan,
+        Option<BoundaryFacadeExecutionPlan>,
+    ),
+    PreparedSchemeError,
+> {
+    let (plan, uses) = if presentation {
+        let (plan, uses) = BoundaryCallablePlan::from_authoritative_scheme_with_execution(
+            scheme,
+            source_head_stage_kinds(stages),
+            semantic_nominals,
+        )?;
+        (plan, Some(uses))
+    } else {
+        let prepared = PreparedBoundaryScheme::try_new(scheme, semantic_nominals)?;
+        let plan = BoundaryCallablePlan::with_facade(
+            BoundaryFacadePlan::from_prepared_scheme(prepared),
+            source_head_stage_kinds(stages),
+            semantic_nominals,
+        );
+        (plan, None)
+    };
+    let head_stages = presentation_head_stages(scheme, stages, &plan, semantic_nominals);
+    Ok((CheckedEpochCallablePlan { plan, head_stages }, uses))
+}
+
+pub(crate) fn checked_epoch_semantic_nominals(
+    epoch: crate::sig::SignatureEpoch<'_>,
+    package: &Package<crate::pass::contract::Contract>,
+) -> BTreeSet<QualifiedTypeName> {
+    let mut nominals = BTreeSet::new();
+    for (module, entry) in package.modules() {
+        for item in &entry.module.items {
+            crate::pass::resolve::for_each_item_declaration(item, |item| {
+                if let Some(newtype) = item.newtype().filter(|newtype| {
+                    newtype.host_surface().is_some()
+                        && epoch
+                            .get(&crate::sig::QualifiedName::new(module, &newtype.name))
+                            .is_some_and(|entry| {
+                                entry.side == crate::sig::ContractSide::Export
+                                    && matches!(
+                                        entry.kind,
+                                        crate::sig::ContractKind::Newtype { .. }
+                                    )
+                            })
+                }) {
+                    nominals.insert(qualified_type_name(module, &newtype.name));
+                }
+            });
+        }
+    }
+    nominals
+}
+
+/// A checked signature needs only presentation to make native-name claims.
+pub(crate) struct CheckedEpochCallablePresentation {
+    pub(crate) plan: BoundaryCallablePlan,
+    pub(crate) presentation: CallablePresentationLayout,
+    pub(crate) nominals: BoundaryNominalDependencies,
+}
+
+#[cfg(feature = "cli")]
+impl CheckedEpochCallablePresentation {
+    pub(crate) fn retained(site: &CheckedRetainedSite) -> Self {
+        Self {
+            plan: site.plan.clone(),
+            presentation: site.metadata.presentation().clone(),
+            nominals: site.nominals.clone(),
+        }
+    }
+}
+
+pub(crate) fn checked_epoch_callable_presentation(
+    package: &Package<crate::pass::contract::Contract>,
+    site: &BoundaryFacadeSiteId,
+    semantic_nominals: &BTreeSet<QualifiedTypeName>,
+) -> Result<CheckedEpochCallablePresentation, String> {
+    let owner = site.module_segments().join("/");
+    let module = package.module(&owner).expect("checked callable owner");
+    let lookup = |name| {
+        let id = module
+            .scope
+            .lookup(name)
+            .expect("checked callable source name");
+        crate::pass::resolve::declaration_by_id(&module.module, id)
+            .expect("checked callable declaration")
+    };
+    let (checked, root_uses) = match site.owner() {
+        BoundaryFacadeSiteOwner::HostFunction { name } => {
+            let host = lookup(name).host_fn().expect("checked host function");
+            plan_checked_epoch_signature_impl(
+                package,
+                &checked_host_signature(host),
+                &host.ret,
+                semantic_nominals,
+                true,
+            )
+            .map_err(|error| error.to_string())?
+        }
+        BoundaryFacadeSiteOwner::ExportedFunction { name } => {
+            let export = lookup(name).fn_def().expect("checked export function");
+            plan_checked_epoch_signature_impl(
+                package,
+                &export.sig,
+                &export.ret,
+                semantic_nominals,
+                true,
+            )
+            .map_err(|error| error.to_string())?
+        }
+        BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, .. }
+        | BoundaryFacadeSiteOwner::NewtypeProjector { newtype, .. } => {
+            let declaration = lookup(newtype).newtype().expect("checked public nominal");
+            plan_checked_epoch_member_impl(
+                package,
+                &owner,
+                declaration,
+                matches!(
+                    site.owner(),
+                    BoundaryFacadeSiteOwner::NewtypeConstructor { .. }
+                ),
+                semantic_nominals,
+                true,
+            )?
+        }
+    };
+    let mut transparent_payloads = BTreeMap::new();
+    let nominals = checked_epoch_nominal_dependencies_with_presentation(
+        package,
+        site,
+        &checked.plan,
+        semantic_nominals,
+        Some(&mut transparent_payloads),
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(CheckedEpochCallablePresentation {
+        plan: checked.plan,
+        presentation: CallablePresentationLayout {
+            head_stages: checked.head_stages,
+            native_parameter_labels: Vec::new(),
+            type_parameter_labels: BTreeMap::new(),
+            root_uses: root_uses.expect("checked presentation requested"),
+            transparent_payloads,
+            represented: None,
+        },
+        nominals,
+    })
+}
+
+fn canonicalize_authoritative_scheme<P>(
+    scheme: &Type<P>,
+    package: &Package<P>,
     binder_locals: Option<&std::collections::HashSet<String>>,
-) -> Type<Routed> {
+) -> Type<P>
+where
+    P: crate::pass::resolve::ExportContractPhase + Clone,
+{
     let local = std::collections::HashMap::new();
     let cross_module = std::collections::HashMap::new();
     let aliases = crate::pass::typecheck_core::AliasCtx {
@@ -6386,6 +9286,13 @@ fn signature_head_stage_kinds(signature: &Signature<Routed>) -> Vec<BoundaryCall
         head_stage_kinds.push(BoundaryCallableHeadStageKind::Value);
     }
     head_stage_kinds
+}
+
+fn native_signature_labels(signature: &Signature<Routed>) -> Vec<Option<String>> {
+    signature
+        .value_param_names()
+        .map(|name| helper_parameter_label(Some(name)).map(str::to_owned))
+        .collect()
 }
 
 fn signature_source_head_stages(
@@ -6487,6 +9394,15 @@ mod tests {
         TypeParam, Visibility,
     };
     use crate::pass::resolve::{ModuleEntry, PackageFileEntry, TopLevelScope};
+
+    #[test]
+    fn helper_names_use_only_meaningful_whole_parameter_labels() {
+        assert_eq!(helper_parameter_label(Some("pair")), Some("pair"));
+        assert_eq!(helper_parameter_label(Some("key_")), Some("key_"));
+        for label in [None, Some(""), Some("_"), Some("_kg0"), Some("_pair")] {
+            assert_eq!(helper_parameter_label(label), None);
+        }
+    }
 
     fn span() -> Span {
         Span::new(0, 0)
@@ -7738,9 +10654,7 @@ mod tests {
                                 rec_span: group.rec_span,
                                 open_brace_span: group.open_brace_span,
                                 close_brace_span: group.close_brace_span,
-                                deferred_rec_labels_diagnostic: group
-                                    .deferred_rec_labels_diagnostic
-                                    .clone(),
+                                deferred_rec_labels_diagnostic: None,
                                 meta: Meta::new(group.meta.span),
                             });
                         }
@@ -9344,7 +12258,7 @@ v(2) {
                 &alias_nominal_declarations,
                 &live_semantic_nominals(&alias_package),
                 &export_site("api", "synthetic"),
-                &alias_plan,
+                alias_plan.facade(),
             ),
             Err(BoundaryFacadeCollectionError::UnexpectedAliasDependency { name, .. })
                 if name == semantic_name("api", "Alias")
@@ -9864,6 +12778,79 @@ v(2) {
     }
 
     #[test]
+    fn retained_epoch_and_final_newtype_inventory_agree() {
+        fn check(source: &str, items: Vec<Item<Routed>>, expected: &[(&str, u32)]) {
+            let file = crate::pass::parser::parse_signature_file(source, None).unwrap();
+            let mut observed = None;
+            crate::sig::validate_signature_prefix_observed(&file, &mut |version, epoch| {
+                if version + 1 == file.version {
+                    observed = Some(
+                        epoch
+                            .retained_catalog()
+                            .unwrap()
+                            .retained_public_newtypes
+                            .clone(),
+                    );
+                }
+            })
+            .unwrap();
+            let replay = replayed_interface(source);
+            let package = package_with_items("api", items);
+            let prepared = PreparedBoundaryCallableSites::collect(&package, Some(&replay)).unwrap();
+            let observed = observed.expect("last sealed version");
+            assert_eq!(&observed, &prepared.catalog.retained_public_newtypes);
+            assert_eq!(
+                observed
+                    .iter()
+                    .map(|(name, (_, version))| (name.name(), *version))
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+
+        check(
+            r#"sig fixture v(3);
+v(1) { nonbreaking { add { mod api {
+  type { Box: . { pub mk; pub get; }; };
+  host fn old(value: Box) -> .;
+} } } }
+v(2) { nonbreaking { remove { api.Box; api.old; } } }"#,
+            vec![],
+            &[("Box", 2)],
+        );
+        check(
+            r#"sig fixture v(4);
+v(1) { nonbreaking { add { mod api {
+  type { Epoch: . { pub mk; pub get; }; };
+  host fn first(value: Epoch) -> .;
+} } } }
+v(2) { breaking {
+  add { mod api { host fn second(value: Epoch) -> .; } };
+  modify { mod api { type { Epoch: (. & .) { pub mk; pub get; }; }; } };
+  remove { api.first; }
+} }
+v(3) { breaking { remove { api.Epoch; api.second; } } }"#,
+            vec![],
+            &[],
+        );
+        let Item::Newtype(mut live_box) = public_newtype("Box", unit()) else {
+            unreachable!()
+        };
+        live_box.constructor.name = "mk".into();
+        live_box.projector.name = "get".into();
+        check(
+            r#"sig fixture v(3);
+v(1) { nonbreaking { add { mod api {
+  type { Box: . { pub mk; pub get; }; };
+  host fn old(value: Box) -> .;
+} } } }
+v(2) { nonbreaking { remove { api.old; } } }"#,
+            vec![Item::Newtype(live_box)],
+            &[],
+        );
+    }
+
+    #[test]
     fn retained_projection_fails_when_a_transitive_frozen_leaf_is_missing() {
         let mut replayed = replayed_interface(
             r#"sig fixture v(2);
@@ -9891,12 +12878,14 @@ v(2) {
 }
 "#,
         );
-        removed_host_mut(&mut replayed, "api", "old")
-            .frozen_type_closure
-            .as_mut()
-            .expect("old root closure")
-            .declarations
-            .remove(&QualifiedName::new("api", "Raw"));
+        std::sync::Arc::make_mut(
+            removed_host_mut(&mut replayed, "api", "old")
+                .frozen_type_closure
+                .as_mut()
+                .expect("old root closure"),
+        )
+        .declarations
+        .remove(&QualifiedName::new("api", "Raw"));
         let package = package_with_items("api", Vec::new());
         assert!(matches!(
             PreparedBoundaryCallableSites::collect(&package, Some(&replayed)),
@@ -10691,6 +13680,248 @@ v(2) {
             retained.plan().facade().use_at(slots[0]),
             FacadeUse::Nominal { name, .. } if name == &semantic_name("types", "Payload")
         ));
+        let Some(RepresentedBoundarySite::Retained {
+            callable, aliases, ..
+        }) = &retained.presentation().represented
+        else {
+            panic!("retained presentation keeps its recorded source origin");
+        };
+        let crate::ast::SignatureParam::Value(parameter) = &callable.signature.params[0] else {
+            panic!("retained source value parameter");
+        };
+        assert_eq!(parameter.name, "value");
+        assert!(matches!(&parameter.ty, Some(Type::Path { segments, .. })
+            if segments.iter().map(|part| part.name.as_str()).collect::<Vec<_>>() == ["defs", "Wrapped"]));
+        let alias = aliases
+            .get(&("defs".into(), "Wrapped".into()))
+            .expect("frozen source alias");
+        assert!(
+            alias.exported,
+            "Wrapped is a named export in the frozen signature"
+        );
+        assert!(matches!(&alias.body, Type::Path { segments, .. }
+            if segments.iter().map(|part| part.name.as_str()).collect::<Vec<_>>() == ["types", "Payload"]));
+    }
+
+    #[test]
+    fn public_aliases_keep_only_compatible_frozen_names() {
+        let replayed = replayed_interface(
+            r#"sig fixture v(3);
+v(1) {
+  nonbreaking {
+    add {
+      mod api {
+        type Shape = (. & .);
+        type Spare = (. & .);
+        host fn first(value: Shape) -> Shape;
+        host fn single(value: Spare) -> Spare;
+      }
+    }
+  }
+}
+v(2) {
+  breaking {
+    modify {
+      mod api {
+        type Shape = (. | .);
+      }
+    }
+  };
+  nonbreaking {
+    add {
+      mod api {
+        host fn second(value: Shape) -> Shape;
+      }
+    };
+    remove {
+      api.first;
+      api.single;
+    }
+  }
+}
+v(3) {
+  nonbreaking {
+    remove {
+      api.second;
+    }
+  }
+}
+"#,
+        );
+        let package = package_with_items("api", Vec::new());
+        let prepared = PreparedBoundaryCallableSites::collect(&package, Some(&replayed))
+            .expect("transparent aliases do not add nominal conflicts");
+        let aliases = prepared
+            .public_aliases(&package, Some(&replayed))
+            .expect("prepare retained aliases");
+        assert!(!aliases.contains_key(&semantic_name("api", "Shape")));
+        let spare = &aliases[&semantic_name("api", "Spare")];
+        assert_eq!(spare.removed_at_version, Some(2));
+        assert!(matches!(
+            spare.plan.use_at(spare.plan.root()),
+            FacadeUse::Product { .. }
+        ));
+        assert!(prepared.site(&host_site("api", "first")).is_some());
+        assert!(prepared.site(&host_site("api", "second")).is_some());
+
+        let package = package_with_items("api", vec![public_alias("Spare", Vec::new(), unit())]);
+        let prepared = PreparedBoundaryCallableSites::collect(&package, Some(&replayed))
+            .expect("live alias does not change the frozen signature");
+        let aliases = prepared
+            .public_aliases(&package, Some(&replayed))
+            .expect("prepare live-dominant aliases");
+        let spare = &aliases[&semantic_name("api", "Spare")];
+        assert_eq!(spare.removed_at_version, None);
+        assert!(matches!(
+            spare.plan.use_at(spare.plan.root()),
+            FacadeUse::Unit { .. }
+        ));
+        assert!(prepared.site(&host_site("api", "single")).is_some());
+    }
+
+    #[test]
+    fn retained_alias_redirect_trace_alone_does_not_prove_argument_survival() {
+        let replayed = replayed_interface(
+            r#"sig fixture v(2);
+v(1) { nonbreaking { add { mod api {
+  host type X;
+  host type Y;
+  type A = X;
+  type B = Y;
+  type Keep[T][U] = T;
+  host fn consume(value: Keep[A][B]) -> .;
+} } } }
+v(2) { nonbreaking { remove { api.consume; } } }
+"#,
+        );
+        let package = package_with_items("api", Vec::new());
+        FROZEN_ALIAS_REDIRECT_PROBE.with(|probe| *probe.borrow_mut() = Some(Vec::new()));
+        FROZEN_SUBSTITUTION_GRAFT_PROBE.with(|probe| *probe.borrow_mut() = Some(Vec::new()));
+        let prepared = PreparedBoundaryCallableSites::collect(&package, Some(&replayed))
+            .expect("frozen alias root");
+        let events = FROZEN_ALIAS_REDIRECT_PROBE.with(|probe| probe.borrow_mut().take().unwrap());
+        let grafts =
+            FROZEN_SUBSTITUTION_GRAFT_PROBE.with(|probe| probe.borrow_mut().take().unwrap());
+        assert!(
+            events.iter().any(|name| name.leaf == "B"),
+            "eager resolution visits the unused actual"
+        );
+        assert_eq!(grafts.iter().filter(|(name, _)| name == "T").count(), 1);
+        assert!(
+            !grafts.iter().any(|(name, _)| name == "U"),
+            "substitution drops the unused formal"
+        );
+        let retained = prepared
+            .site(&host_site("api", "consume"))
+            .expect("retained root");
+        let BoundaryCallableHeadStage::Value { slots } = retained.plan().entry().head_stages[0]
+        else {
+            panic!("retained value parameter");
+        };
+        assert!(matches!(retained.plan().facade().use_at(slots[0]),
+            FacadeUse::Nominal { name, .. } if name == &semantic_name("api", "X")));
+        assert!(
+            retained
+                .nominals()
+                .declarations()
+                .all(|(name, _)| name != &semantic_name("api", "Y")),
+            "the dropped B argument does not reach the prepared semantic facade"
+        );
+    }
+
+    #[test]
+    fn retained_alias_substitution_records_duplicated_formal_grafts() {
+        let replayed = replayed_interface(
+            r#"sig fixture v(2);
+v(1) { nonbreaking { add { mod api {
+  host type X;
+  type A = X;
+  type Pair[T] = T & T;
+  host fn old(value: Pair[A]) -> .;
+} } } }
+v(2) { nonbreaking { remove { api.old; } } }
+"#,
+        );
+        let package = package_with_items("api", Vec::new());
+        FROZEN_SUBSTITUTION_GRAFT_PROBE.with(|probe| *probe.borrow_mut() = Some(Vec::new()));
+        let prepared = PreparedBoundaryCallableSites::collect(&package, Some(&replayed))
+            .expect("retained pair root");
+        let grafts =
+            FROZEN_SUBSTITUTION_GRAFT_PROBE.with(|probe| probe.borrow_mut().take().unwrap());
+        use crate::pass::typecheck_core::AliasTransportEdge;
+        let paths = grafts
+            .iter()
+            .filter(|(name, _)| name == "T")
+            .map(|(_, path)| path.as_slice())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            paths,
+            vec![
+                &[AliasTransportEdge::ProductLeft][..],
+                &[AliasTransportEdge::ProductRight][..]
+            ]
+        );
+        let retained = prepared
+            .site(&host_site("api", "old"))
+            .expect("retained root");
+        let CallableExecutionStage::Value(stage) = &retained.presentation().head_stages()[0] else {
+            panic!("retained value stage");
+        };
+        assert_eq!(stage.source_params().len(), 1);
+        assert_eq!(stage.source_params()[0].facade_slots(), 0..2);
+    }
+
+    #[test]
+    fn retained_alias_arguments_use_frozen_binders_and_admitted_dependencies() {
+        let replayed = replayed_interface(
+            r#"sig fixture v(3);
+v(1) { nonbreaking { add { mod api {
+    host type Hidden;
+    type Reused[A] = A;
+    type Archived[A] = A & .;
+    type Ignored[A] = . & .;
+    host fn old[A](value: Archived[Reused[A]], ignored: Ignored[Hidden]) -> Archived[Reused[A]];
+} } } }
+v(2) { breaking {
+    modify { mod api { type Reused[A] = .; } };
+    remove { api.old; api.Hidden; }
+} }
+"#,
+        );
+        let package = package_with_items("api", Vec::new());
+        let prepared = PreparedBoundaryCallableSites::collect(&package, Some(&replayed))
+            .expect("retained generic alias root");
+        let site = prepared
+            .site(&host_site("api", "old"))
+            .expect("retained root");
+        let display = project_retained_callable_aliases(site.plan(), site.presentation(), |_| true);
+        let materialize = |name| {
+            let alias = display
+                .uses
+                .values()
+                .find(|alias| alias.name.name() == name)
+                .expect("written alias occurrence");
+            let ambient: Vec<_> = alias.scope.iter().map(|(param, _)| param.clone()).collect();
+            prepare_retained_alias_argument(
+                &display,
+                site.site(),
+                &ambient,
+                &alias.arguments[0],
+                site.nominals(),
+            )
+            .expect("the exact frozen argument resolves")
+        };
+
+        let argument = materialize("Archived").expect("the retired argument is available");
+        assert!(matches!(
+            argument.values.use_at(argument.values.root()),
+            super::super::value_plan::ValueUse::Bound(binder) if argument.binders == [*binder]
+        ));
+        assert!(argument.display.uses.is_empty());
+        assert!(
+            materialize("Ignored").is_none(),
+            "an erased nominal cannot enter a retained shim"
+        );
     }
 
     #[test]
@@ -10748,6 +13979,25 @@ v(2) {
                 FacadeUse::Bound { binder: actual, .. } if actual == &binder
             ));
         }
+
+        let Some(RepresentedBoundarySite::Retained {
+            callable, aliases, ..
+        }) = &retained.presentation().represented
+        else {
+            panic!("retained generic source presentation");
+        };
+        assert_eq!(callable.named_parameters, vec![true]);
+        let crate::ast::SignatureParam::Value(value) = &callable.signature.params[1] else {
+            panic!("source generic value parameter");
+        };
+        assert!(matches!(&value.ty, Some(Type::Path { segments, args, .. })
+            if segments.iter().map(|part| part.name.as_str()).collect::<Vec<_>>() == ["api", "Wrapped"]
+                && matches!(args.as_slice(), [Type::Path { segments, .. }] if segments.len() == 1 && segments[0].name == "A")));
+        let alias = &aliases[&("api".to_owned(), "Wrapped".to_owned())];
+        assert_eq!(alias.binders[0].name, "A");
+        assert!(matches!(&alias.body, Type::Path { segments, args, .. }
+            if segments.iter().map(|part| part.name.as_str()).collect::<Vec<_>>() == ["api", "Box"]
+                && matches!(args.as_slice(), [Type::Path { segments, .. }] if segments.len() == 1 && segments[0].name == "A")));
 
         let mut unsaturated = replayed.clone();
         let SigItem::HostFn(host) =
@@ -11325,12 +14575,14 @@ v(2) {
 }
 "#,
         );
-        removed_host_mut(&mut forward, "api", "second")
-            .frozen_type_closure
-            .as_mut()
-            .expect("second frozen root")
-            .declarations
-            .clear();
+        std::sync::Arc::make_mut(
+            removed_host_mut(&mut forward, "api", "second")
+                .frozen_type_closure
+                .as_mut()
+                .expect("second frozen root"),
+        )
+        .declarations
+        .clear();
         let mut reverse = forward.clone();
         reverse.removed.reverse();
         let package = package_with_items("api", Vec::new());

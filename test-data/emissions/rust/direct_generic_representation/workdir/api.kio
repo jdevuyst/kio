@@ -1,0 +1,39 @@
+mod api;
+
+host fn save[A](value: A);
+
+host fn load[A]() -> A;
+
+pub type { Packet <E>: E { pub mk; pub get } }
+
+pub fn save_hidden(left: Packet, right: Packet) {
+  Packet.get(left)(.[L](a: L) {
+    Packet.get(right)(.[R](b: R) { save[L & R]((a, b)) })
+  })
+}
+
+pub fn load_any[A]() -> A { load[A]() }
+
+pub fn load_like[A](example: A) -> A { load[A]() }
+
+pub fn relay[A](value: A) -> A { value }
+
+pub fn first[A][A_value](left: A, right: A_value) -> A { left }
+
+pub type { Receipt: . { pub mk; get } }
+
+pub fn receipt() -> Receipt { Receipt.mk() }
+
+pub fn read_receipt(value: Receipt) { Receipt.get(value) }
+
+pub rec type { Node: . | Node { pub mk; pub get } }
+
+pub type Named[X] = Node & X;
+
+pub fn accept_row[X](row: Named[X]) { () }
+
+pub fn identity_stage() -> [A] A -> A {
+  .[A](value: A) { value }
+}
+
+pub fn application[*F](value: F[.]) -> F[.] { value }

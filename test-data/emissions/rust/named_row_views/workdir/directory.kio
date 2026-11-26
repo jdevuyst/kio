@@ -1,0 +1,5 @@
+mod directory;
+
+import contacts as source;
+
+pub type Copy = source.Name & source.Email;

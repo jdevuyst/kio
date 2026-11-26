@@ -148,7 +148,7 @@ language/version table in a facade, workflow, or documentation.
 
 `tools/toolchains/mise.version` and `mise.sha256` pin and verify the provisioning
 bootstrap. `rustup.toml` owns the exact Rustup bootstrap; the mise Rust request
-owns compiler version/options. `ghcup.toml` owns exact child GHC requests plus a
+owns compiler version/options. `ghcup.toml` owns exact child GHC and cabal-install requests plus a
 commit-pinned, checksummed upstream metadata document; mise owns GHCup itself.
 Pinning a manager alone is insufficient. Native SDKs and system libraries are
 explicit external prerequisites, with the same selected compiler version locally

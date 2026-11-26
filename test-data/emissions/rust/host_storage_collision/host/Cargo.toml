@@ -1,0 +1,8 @@
+[package]
+name = "host-storage-collision-host"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+collision = { path = "../workdir/out/rust" }

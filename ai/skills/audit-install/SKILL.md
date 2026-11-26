@@ -96,7 +96,9 @@ that makes concurrent jobs change each other's tools.
 Execution verifies versions and origins before launching, rejects missing or
 mismatched tools, and disables install-on-execution. General mise activation or
 an account `~/.ghcup/bin` directory cannot substitute for owned child selection.
-An ambient executable with the expected spelling is insufficient evidence.
+For Haskell, verify both the selected GHC and cabal-install CLI, including
+their owned origins and versions; an ambient executable with the expected
+spelling is insufficient evidence.
 With existing installations, non-mutating verification can provide local evidence:
 
 ```sh

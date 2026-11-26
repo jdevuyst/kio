@@ -21,8 +21,18 @@ if go build -o "$scratch/negative" . >"$scratch/negative.log" 2>&1; then
   printf '%s\n' 'explicit stage host conversion unexpectedly compiled' >&2
   exit 1
 fi
-if ! grep -E 'cannot convert closed.*Exp_Api__outer_ret' "$scratch/negative.log" >/dev/null; then
+if ! grep -E 'cannot convert closed.*OuterResult' "$scratch/negative.log" >/dev/null; then
   cat "$scratch/negative.log" >&2
   exit 1
 fi
 printf '%s\n' 'changing the captured native host binding is rejected'
+
+cp "$scratch/host/wrong_stage_view.go.txt" negative.go
+if go build -o "$scratch/negative" . >"$scratch/negative.log" 2>&1; then
+  printf '%s\n' 'opaque atom unexpectedly satisfied the nominal stage index' >&2
+  exit 1
+fi
+if ! grep -E 'cannot use .* in argument to .*Unprepare' "$scratch/negative.log" >/dev/null; then
+  cat "$scratch/negative.log" >&2
+  exit 1
+fi

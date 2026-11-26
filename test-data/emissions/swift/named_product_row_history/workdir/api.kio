@@ -1,0 +1,9 @@
+mod api;
+
+host type Text role(str);
+
+pub type { Name: Text }
+
+pub type Older[T] = T & Name;
+
+pub type Newer[T] = Name & T;

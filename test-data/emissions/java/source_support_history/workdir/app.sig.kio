@@ -1,0 +1,32 @@
+sig app v(4);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod other {
+        pub fn old()
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod product {
+        pub type { Pair: Text & Text { pub mk; pub get } };
+        host type Text role(str);
+        pub fn echo(value: Pair) -> Pair;
+        pub fn text() -> Text
+      }
+    }
+  }
+}
+
+v(3) {
+  nonbreaking {
+    remove {
+      other.old
+    }
+  }
+}

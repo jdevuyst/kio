@@ -64,9 +64,6 @@
 //! protocol's testapi-ness is part of its fixed contract — `testapi`
 //! signals a test-corpus convention, not a language concept.
 
-#[cfg(feature = "rust")]
-use crate::host_api::TraitMethod;
-
 /// What the runner does after locating the selected backend artifact.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProtocolExecution {
@@ -593,6 +590,7 @@ pub enum HostFnBodyKind {
         string: HostRoleRef,
     },
     RoundFunctor,
+    SupplyPacked,
     ObservePacked {
         i32: HostRoleRef,
     },
@@ -816,6 +814,7 @@ impl HostFnBodyKind {
             | Self::LoopReentry
             | Self::BoxGet { .. }
             | Self::BoxMake { .. }
+            | Self::SupplyPacked
             | Self::RoundFunctor
             | Self::RoundPicker
             | Self::RoundPolyThunk
@@ -1008,6 +1007,7 @@ impl HostFnBodyKind {
             Self::RoundFunctor => "(n{testapi/types.Functor}(n{testapi/types.Box})) -> \
                  n{testapi/types.Functor}(n{testapi/types.Box})"
                 .to_owned(),
+            Self::SupplyPacked => "() -> n{testapi/types.Packed}".to_owned(),
             Self::ObservePacked { i32 } => format!("(n{{testapi/types.Packed}}) -> {}", role(i32)),
             Self::RoundPicker => {
                 "(n{testapi/types.Pick_first}) -> n{testapi/types.Pick_first}".to_owned()
@@ -1044,7 +1044,7 @@ impl HostFnBodyKind {
     #[allow(dead_code)] // Consumed only by the dyn-load-prime runner binary.
     pub fn canonical_prime_group_slots(self) -> &'static [u8] {
         match self {
-            Self::ReadAsciiLine { .. } | Self::ProducePair { .. } => &[0],
+            Self::ReadAsciiLine { .. } | Self::ProducePair { .. } | Self::SupplyPacked => &[0],
             Self::StringConcat { .. }
             | Self::StringEq { .. }
             | Self::StringCodeAt { .. }
@@ -1366,7 +1366,6 @@ pub const DYN_LOAD_PRIME_UNSUPPORTED_PROTOCOL_NAMES: &[&str] = &[
     INCOMING_CALLABLE_STAGES_PROTOCOL_NAME,
     RUST_CALLBACK_ALIASES_PROTOCOL_NAME,
     EXPORT_FUNCTOR_DICT_ROUNDTRIP_PROTOCOL_NAME,
-    HOST_EXISTENTIAL_ROUNDTRIP_PROTOCOL_NAME,
     EXPORT_POSITIONAL_PRODUCT_ROUNDTRIP_PROTOCOL_NAME,
     EXPORT_WIDE_CALLABLE_PROTOCOL_NAME,
     NEWTYPE_VISIBILITY_FACADE_PROTOCOL_NAME,
@@ -3853,13 +3852,16 @@ const FNS_TYPE_ONLY_STAGE_TRACE: &[HostFnBinding] = &[
         HostFnBodyKind::TraceUnit { text: "consume" },
     ),
 ];
-const FNS_HOST_EXISTENTIAL: &[HostFnBinding] = &[host_fn(
-    "testapi/arith",
-    "observe",
-    HostFnBodyKind::ObservePacked {
-        i32: TESTAPI_I32_ROLE,
-    },
-)];
+const FNS_HOST_EXISTENTIAL: &[HostFnBinding] = &[
+    host_fn(
+        "testapi/arith",
+        "observe",
+        HostFnBodyKind::ObservePacked {
+            i32: TESTAPI_I32_ROLE,
+        },
+    ),
+    host_fn("testapi/arith", "supply", HostFnBodyKind::SupplyPacked),
+];
 const FNS_FACADE_SELECTOR_COLLISIONS: &[HostFnBinding] = &[
     host_fn(
         "testapi/foo/bar",
@@ -4954,387 +4956,20 @@ impl RunnerProtocol {
     }
 }
 
-/// Spell one protocol-owned canonical host fn's trait method the way the
-/// emitted Rust trait spells it. Shaped slots reference the `ffi` aliases of
-/// the emitted crate; the crate-name prefix is rewritten by the runner when it
-/// drops the signature into the driver crate.
-///
-/// The namespaced host boundary prefixes both the trait method name
-/// and the matching `ffi::env` submodule with the declaring module:
-/// `print` in module `testapi/io` is `testapi_io__print`, and `loop`
-/// in module `testapi/iter` is `testapi_iter__loop` with its sum alias at
-/// `crate::ffi::env::testapi_iter__loop::arg0_cbret`. The declaring
-/// module is baked into the protocol contract, never read from an emitted
-/// file. `host_module` is `None` only for flat-name unit calls, where names
-/// stay bare (keyword-escaped where needed, `r#loop`).
-///
-/// `TraitMethod.name` carries the **emitted** (namespaced) spelling so
-/// the synthesized `impl Host` matches the trait. Function behavior and
-/// signature shape come only from [`HostFnBinding::body`]; the leaf is used
-/// only to spell the member and matching `ffi` namespace.
-///
-/// `binding` supplies the exact function identity. `host_types` supplies the
-/// exact associated-type identities used by Array and Scalar functions; the
-/// translator never reconstructs their modules from a capability name.
-///
-/// Shared between standard exact protocols and bespoke roundtrips that mix
-/// these standard functions with custom host functions.
+/// Convert an exact host role to the native Rust type selected by the runner.
 #[cfg(feature = "rust")]
 #[allow(dead_code)]
-pub fn rust_native_role_type(
-    role: HostRoleRef,
-    host_types: &[HostTypeBinding],
-    borrow_string: bool,
-) -> &'static str {
+pub fn rust_native_role_type(role: HostRoleRef, host_types: &[HostTypeBinding]) -> &'static str {
     let binding = role.resolve(host_types);
     match binding.fixture {
         HostTypeFixture::SelectedRole(RoleFixture::I32) => "SelectedI32",
-        HostTypeFixture::SelectedRole(RoleFixture::String) if borrow_string => "&SelectedString",
         HostTypeFixture::SelectedRole(RoleFixture::String) => "SelectedString",
         HostTypeFixture::SelectedRole(other) => {
             unreachable!("Rust runner lacks a distinct selected-role fixture for {other:?}")
         }
-        HostTypeFixture::Role(RoleFixture::String) if borrow_string => "&String",
         HostTypeFixture::Role(RoleFixture::String) => "String",
         HostTypeFixture::Role(role) => role.role(),
         other => unreachable!("role reference resolved to non-role fixture {other:?}"),
-    }
-}
-
-#[cfg(feature = "rust")]
-#[allow(dead_code)]
-pub fn canonical_host_method(
-    binding: &HostFnBinding,
-    host_types: &[HostTypeBinding],
-) -> TraitMethod {
-    let host_module = (!binding.module.is_empty()).then_some(binding.module);
-    // The emitted trait member name: `<module>__<leaf>`
-    // when namespaced, else the keyword-escaped bare leaf.
-    let member = match host_module {
-        Some(module) => crate::host_api::rust_host_member(module, binding.leaf),
-        None => escape_rust_keyword_runner(binding.leaf),
-    };
-    let m = |args: &[&str], ret: &str| TraitMethod {
-        name: member.clone(),
-        type_params: Vec::new(),
-        arg_types: args.iter().map(|s| (*s).to_owned()).collect(),
-        ret_type: ret.to_owned(),
-        where_clause: String::new(),
-    };
-    // The `ffi` alias for the env member of leaf `leaf`, sub-leaf `sub`,
-    // in the emitted crate. The env submodule carries the same
-    // `<module>__<leaf>` name the trait method does. The runner
-    // rewrites the `crate::` prefix to the emitted library crate name
-    // when rendering the driver.
-    let ffi = |sub: &str| format!("crate::ffi::env::{member}::{sub}");
-    let ffi_for_host = |sub: &str| format!("{}<Self>", ffi(sub));
-    let assoc_member = |identity: HostTypeIdentity| {
-        let type_binding = host_types
-            .iter()
-            .find(|candidate| {
-                candidate.module == identity.module && candidate.leaf == identity.leaf
-            })
-            .unwrap_or_else(|| {
-                unreachable!(
-                    "protocol host fn `{}` references undeclared host type `{}/{}`",
-                    binding.leaf, identity.module, identity.leaf
-                )
-            });
-        if type_binding.module.is_empty() {
-            escape_rust_keyword_runner(type_binding.leaf)
-        } else {
-            crate::host_api::rust_host_member(type_binding.module, type_binding.leaf)
-        }
-    };
-    let qualify_array = |method: TraitMethod| -> TraitMethod {
-        let HostFnBodyKind::Array { array, .. } = binding.body else {
-            unreachable!("array host method `{}` lacks an Array body", binding.leaf);
-        };
-        let array_assoc = assoc_member(array);
-        let fix = |s: String| s.replace("Self::Array", &format!("Self::{array_assoc}"));
-        TraitMethod {
-            arg_types: method.arg_types.into_iter().map(fix).collect(),
-            ret_type: fix(method.ret_type),
-            ..method
-        }
-    };
-    let qualify_scalar = |method: TraitMethod| -> TraitMethod {
-        let scalar = match binding.body {
-            HostFnBodyKind::MakeScalar { scalar, .. }
-            | HostFnBodyKind::ScalarOf { scalar, .. }
-            | HostFnBodyKind::ScalarAs { scalar, .. }
-            | HostFnBodyKind::ScalarIsTrue { scalar, .. } => scalar,
-            _ => unreachable!("scalar host method `{}` lacks a Scalar body", binding.leaf),
-        };
-        let scalar_assoc = assoc_member(scalar);
-        let fix = |s: String| s.replace("Self::Scalar", &format!("Self::{scalar_assoc}"));
-        TraitMethod {
-            arg_types: method.arg_types.into_iter().map(fix).collect(),
-            ret_type: fix(method.ret_type),
-            ..method
-        }
-    };
-    let native_role = |role, borrow_string| rust_native_role_type(role, host_types, borrow_string);
-
-    match binding.body {
-        HostFnBodyKind::Print { string } => m(&[native_role(string, true)], "()"),
-        HostFnBodyKind::Eprint { string } => m(&[native_role(string, true)], "()"),
-        // The emitter renders a `-> !` host fn as
-        // `-> ::std::convert::Infallible` (the Rust trait method's
-        // never-type stand-in); the runner's body is a `process::exit`
-        // whose `!` coerces to it.
-        HostFnBodyKind::Exit { status_i32 } => m(
-            &[native_role(status_i32, false)],
-            "::std::convert::Infallible",
-        ),
-        HostFnBodyKind::PrintI32 { value } | HostFnBodyKind::InstanceMark { value } => {
-            m(&[native_role(value, false)], "()")
-        }
-        HostFnBodyKind::NumericToString { value, string } => {
-            m(&[native_role(value, false)], native_role(string, false))
-        }
-        HostFnBodyKind::BoolToString { bool_, string } => {
-            m(&[native_role(bool_, false)], native_role(string, false))
-        }
-        HostFnBodyKind::StringConcat { string } => m(
-            &[native_role(string, true), native_role(string, true)],
-            native_role(string, false),
-        ),
-        HostFnBodyKind::StringEq { string, bool_ } => m(
-            &[native_role(string, true), native_role(string, true)],
-            native_role(bool_, false),
-        ),
-        HostFnBodyKind::StringLen { string, index } => {
-            m(&[native_role(string, true)], native_role(index, false))
-        }
-        HostFnBodyKind::StringSlice { string, index } => m(
-            &[
-                native_role(string, true),
-                native_role(index, false),
-                native_role(index, false),
-            ],
-            native_role(string, false),
-        ),
-        HostFnBodyKind::StringCodeAt { string, index } => TraitMethod {
-            ret_type: ffi_for_host("ret"),
-            ..m(&[native_role(string, true), native_role(index, false)], "")
-        },
-        HostFnBodyKind::StringToInt { string, .. } => TraitMethod {
-            ret_type: ffi_for_host("ret"),
-            ..m(&[native_role(string, true)], "")
-        },
-        HostFnBodyKind::ReadAsciiLine { .. } => TraitMethod {
-            ret_type: ffi_for_host("ret"),
-            ..m(&[], "")
-        },
-        // `dyn_load_prime`'s opaque-scalar surface. `make_scalar` / `scalar_of_*`
-        // build the `Self::Scalar` box; `scalar_as_*` project a `. | <Kind>`
-        // sum (named via the ffi `ret` alias); `scalar_is_true` tests a bool.
-        HostFnBodyKind::MakeScalar { string, .. } => {
-            let string = native_role(string, true);
-            qualify_scalar(m(&[string, string], "Self::Scalar"))
-        }
-        HostFnBodyKind::ScalarOf { value, .. } => {
-            let borrow_string = value.fixture == RoleFixture::String;
-            qualify_scalar(m(&[native_role(value, borrow_string)], "Self::Scalar"))
-        }
-        HostFnBodyKind::ScalarAs { .. } => qualify_scalar(TraitMethod {
-            ret_type: ffi_for_host("ret"),
-            ..m(&["Self::Scalar"], "")
-        }),
-        HostFnBodyKind::ScalarIsTrue { bool_, .. } => {
-            qualify_scalar(m(&["Self::Scalar"], native_role(bool_, false)))
-        }
-        HostFnBodyKind::Arithmetic { number, .. } => {
-            let ty = native_role(number, false);
-            m(&[ty, ty], ty)
-        }
-        HostFnBodyKind::FloatArithmetic { number, .. } => {
-            let ty = native_role(number, false);
-            m(&[ty, ty], ty)
-        }
-        HostFnBodyKind::Compare { number, bool_, .. } => {
-            let ty = native_role(number, false);
-            m(&[ty, ty], native_role(bool_, false))
-        }
-        HostFnBodyKind::LoopReentry => TraitMethod {
-            name: member.clone(),
-            type_params: vec!["s".to_owned(), "r".to_owned()],
-            arg_types: vec![
-                format!("{}<s, r>", ffi("arg0")),
-                "<s as crate::shapes::KioType>::Facade".to_owned(),
-            ],
-            ret_type: "<r as crate::shapes::KioType>::Facade".to_owned(),
-            where_clause: String::new(),
-        },
-        HostFnBodyKind::Loop => {
-            // `fn loop[S][R](step: S -> (S | R), state: S) -> R;`
-            // The Rust trait emits a synthesized `__F0` fn-typed
-            // tparam for the step closure; the step's return shape is
-            // a `S | R` sum, named via the ffi alias for the step
-            // param's callback return (`arg0_cbret`).
-            // The alias is `arg0_cbret<S, R> = Sum_<hash><S, R>`, so the
-            // step's `S | R` return — `Sum<s, r>` with this method's
-            // lowercase `s` / `r` params — is `arg0_cbret<s, r>`. Under
-            // the namespaced boundary the env submodule is
-            // `<module>__loop` (the module prefix already makes the name
-            // keyword-safe, so no `r#` escape).
-            let cbret = ffi("arg0_cbret");
-            TraitMethod {
-                name: member,
-                type_params: vec!["s".to_owned(), "r".to_owned(), "__F0".to_owned()],
-                arg_types: vec!["__F0".to_owned(), "s".to_owned()],
-                ret_type: "r".to_owned(),
-                where_clause: format!("__F0: Fn(s) -> {cbret}<s, r>"),
-            }
-        }
-        HostFnBodyKind::Array {
-            operation, index, ..
-        } => {
-            let index = index.map(|index| native_role(index, false));
-            match operation {
-                "make-empty" => qualify_array(TraitMethod {
-                    type_params: vec!["t".to_owned()],
-                    ..m(&[], "Self::Array<t>")
-                }),
-                "make-filled" => qualify_array(TraitMethod {
-                    type_params: vec!["t".to_owned()],
-                    ..m(
-                        &[index.expect("make-filled index role"), "t"],
-                        "Self::Array<t>",
-                    )
-                }),
-                "len" => qualify_array(TraitMethod {
-                    type_params: vec!["t".to_owned()],
-                    ..m(&["Self::Array<t>"], index.expect("len index role"))
-                }),
-                "get" => qualify_array(TraitMethod {
-                    type_params: vec!["t".to_owned()],
-                    ..m(&["Self::Array<t>", index.expect("get index role")], "t")
-                }),
-                "set" => qualify_array(TraitMethod {
-                    type_params: vec!["t".to_owned()],
-                    ..m(
-                        &["Self::Array<t>", index.expect("set index role"), "t"],
-                        "()",
-                    )
-                }),
-                "push" => qualify_array(TraitMethod {
-                    type_params: vec!["t".to_owned()],
-                    ..m(&["Self::Array<t>", "t"], "()")
-                }),
-                "pop-back" => qualify_array(TraitMethod {
-                    type_params: vec!["t".to_owned()],
-                    // The return alias is generic in the element type.
-                    ret_type: format!("{}<t>", ffi("ret")),
-                    ..m(&["Self::Array<t>"], "")
-                }),
-                "swap" => qualify_array(TraitMethod {
-                    type_params: vec!["t".to_owned()],
-                    ..m(
-                        &[
-                            "Self::Array<t>",
-                            index.expect("swap index role"),
-                            index.expect("swap index role"),
-                        ],
-                        "()",
-                    )
-                }),
-                "clear" => qualify_array(TraitMethod {
-                    type_params: vec!["t".to_owned()],
-                    ..m(&["Self::Array<t>"], "()")
-                }),
-                "clone" => qualify_array(TraitMethod {
-                    type_params: vec!["t".to_owned()],
-                    ..m(&["Self::Array<t>"], "Self::Array<t>")
-                }),
-                other => unreachable!("unknown protocol array operation `{other}`"),
-            }
-        }
-        HostFnBodyKind::MakeToken { .. }
-        | HostFnBodyKind::TokenValue { .. }
-        | HostFnBodyKind::BoxGet { .. }
-        | HostFnBodyKind::BoxMake { .. }
-        | HostFnBodyKind::CallStep { .. }
-        | HostFnBodyKind::DirectSumForallEcho { .. }
-        | HostFnBodyKind::MakePairCallback { .. }
-        | HostFnBodyKind::MakeStep { .. }
-        | HostFnBodyKind::ApplyPoly { .. }
-        | HostFnBodyKind::MakePairStructural { .. }
-        | HostFnBodyKind::ProducePair { .. }
-        | HostFnBodyKind::SumToString { .. }
-        | HostFnBodyKind::RoundFunctor
-        | HostFnBodyKind::ObservePacked { .. }
-        | HostFnBodyKind::RoundPicker
-        | HostFnBodyKind::RoundPolyThunk
-        | HostFnBodyKind::RoundPolyUnitSlot
-        | HostFnBodyKind::StagedSecond { .. }
-        | HostFnBodyKind::NestedCurriedRoundtrip { .. }
-        | HostFnBodyKind::InvokeSubstitutedUnitCallback { .. }
-        | HostFnBodyKind::ReturnedForallUnit
-        | HostFnBodyKind::ForallStageEffects
-        | HostFnBodyKind::TraceUnit { .. }
-        | HostFnBodyKind::StagedUnitCall
-        | HostFnBodyKind::UnreachableI32Print { .. } => unreachable!(
-            "bespoke protocol host body reached canonical Rust signature rendering for `{}`",
-            binding.leaf
-        ),
-    }
-}
-
-/// The canonical Rust-runner fixture for a fixed-width integer role, or
-/// `None` if `kind` is not one. Production traits keep the exact associated
-/// type in each host-fn slot; the runner chooses the corresponding primitive
-/// as its own associated-type alias, so its normalized impl signature uses
-/// that primitive too.
-#[cfg(feature = "rust")]
-#[allow(dead_code)]
-fn rust_integer_kind(kind: &str) -> Option<&'static str> {
-    match kind {
-        "i8" => Some("i8"),
-        "i16" => Some("i16"),
-        "i32" => Some("i32"),
-        "i64" => Some("i64"),
-        "i128" => Some("i128"),
-        "u8" => Some("u8"),
-        "u16" => Some("u16"),
-        "u32" => Some("u32"),
-        "u64" => Some("u64"),
-        "u128" => Some("u128"),
-        _ => None,
-    }
-}
-
-/// The canonical Rust-runner fixture for a float role (`f32` / `f64`), or
-/// `None` otherwise. Production traits retain the exact associated type; this
-/// primitive is only the runner's selected alias for it.
-#[cfg(feature = "rust")]
-#[allow(dead_code)]
-fn rust_float_kind(kind: &str) -> Option<&'static str> {
-    match kind {
-        "f32" => Some("f32"),
-        "f64" => Some("f64"),
-        _ => None,
-    }
-}
-
-/// Apply the Rust-keyword escape the emitter applies to host-fn names
-/// (`loop` → `r#loop`, `mod` → `r#mod`). The runner replicates the
-/// small subset it needs so a protocol method name matches the emitted
-/// trait method name.
-#[cfg(feature = "rust")]
-#[allow(dead_code)]
-fn escape_rust_keyword_runner(name: &str) -> String {
-    match name {
-        "as" | "break" | "const" | "continue" | "crate" | "else" | "enum" | "extern" | "false"
-        | "fn" | "for" | "if" | "impl" | "in" | "let" | "loop" | "match" | "mod" | "move"
-        | "mut" | "pub" | "ref" | "return" | "self" | "Self" | "static" | "struct" | "super"
-        | "trait" | "true" | "type" | "unsafe" | "use" | "where" | "while" | "async" | "await"
-        | "dyn" | "abstract" | "become" | "box" | "do" | "final" | "macro" | "override"
-        | "priv" | "typeof" | "unsized" | "virtual" | "yield" | "try" | "gen" => {
-            format!("r#{name}")
-        }
-        _ => name.to_owned(),
     }
 }
 
@@ -5788,9 +5423,10 @@ mod tests {
     }
 
     #[test]
-    fn host_existential_has_one_exact_nominal_observer() {
+    fn host_existential_pins_both_nominal_crossings() {
         let protocol = RunnerProtocol::parse(HOST_EXISTENTIAL_ROUNDTRIP_PROTOCOL_NAME).unwrap();
         assert_eq!(protocol, RunnerProtocol::HostExistentialRoundtrip);
+        assert!(protocol.supports_dyn_load_prime());
         let contract = protocol.contract();
         assert_eq!(
             contract.execution,
@@ -5801,6 +5437,10 @@ mod tests {
         assert_eq!(
             contract.host_fns[0].body.canonical_prime_signature(),
             "(n{testapi/types.Packed}) -> h{testapi.I32}"
+        );
+        assert_eq!(
+            contract.host_fns[1].body.canonical_prime_signature(),
+            "() -> n{testapi/types.Packed}"
         );
         assert!(contract.testapi_conformed);
     }
@@ -6509,105 +6149,6 @@ mod tests {
         ] {
             assert_eq!(RunnerProtocol::parse(name), Ok(want));
         }
-    }
-
-    #[cfg(feature = "rust")]
-    fn rust_method(protocol: RunnerProtocol, module: &str, leaf: &str) -> TraitMethod {
-        let contract = protocol.contract();
-        let binding = contract
-            .host_fns
-            .iter()
-            .find(|binding| binding.module == module && binding.leaf == leaf)
-            .unwrap_or_else(|| panic!("protocol method `{module}/{leaf}` missing"));
-        canonical_host_method(binding, contract.host_types)
-    }
-
-    #[cfg(feature = "rust")]
-    #[test]
-    fn exact_testapi_contract_preserves_each_declaring_module() {
-        // The testapi bare-collection protocol roots each host function under
-        // the exact module carried by each binding.
-        let contract = RunnerProtocol::TestApiBareCollection.contract();
-        let methods: Vec<_> = contract
-            .host_fns
-            .iter()
-            .map(|binding| canonical_host_method(binding, contract.host_types))
-            .collect();
-        // `print` → `testapi/io`, `loop` → `testapi/iter` (no `r#`
-        // escape — the module prefix makes the name keyword-safe),
-        // `add` → `testapi/arith`, `string_concat` → `testapi/text`,
-        // `int_to_string` → `testapi/fmt`.
-        let names: Vec<&str> = methods.iter().map(|m| m.name.as_str()).collect();
-        assert!(names.contains(&"testapi_io__print"));
-        assert!(names.contains(&"testapi_iter__loop"));
-        assert!(names.contains(&"testapi_arith__add"));
-        assert!(names.contains(&"testapi_text__stringConcat"));
-        assert!(names.contains(&"testapi_fmt__intToString"));
-    }
-
-    #[cfg(feature = "rust")]
-    #[test]
-    fn testapi_array_contract_qualifies_assoc_at_type_root() {
-        // The testapi array protocol declares `Array` at the `testapi` type
-        // root, while the `array_*` host fns live in `testapi/array`. The
-        // array methods must reference the type-root spelling
-        // `Self::testapi__Array`, NOT the function's declaring-module spelling
-        // `Self::testapi_array__Array` — the emitted trait names the assoc
-        // type after its declaring (type) module.
-        let array_method = rust_method(RunnerProtocol::TestApiArray, "testapi/array", "array_get");
-        assert!(
-            array_method
-                .arg_types
-                .iter()
-                .any(|t| t.contains("Self::testapi__Array")),
-            "array method must reference Self::testapi__Array, got {:?}",
-            array_method.arg_types
-        );
-        assert!(
-            !array_method
-                .arg_types
-                .iter()
-                .any(|t| t.contains("testapi_array__Array"))
-        );
-        assert!(!array_method.ret_type.contains("testapi_array__Array"));
-    }
-
-    #[cfg(feature = "rust")]
-    #[test]
-    fn testapi_bigint_contract_renders_runner_alias_wide_int_signatures() {
-        // The runner aliases each exact wide-integer associated type to its
-        // canonical primitive, so its normalized impl signatures use `i64`,
-        // `u64`, and `i128`. The emitted trait itself retains the exact
-        // associated types.
-        let by_leaf =
-            |module: &str, leaf: &str| rust_method(RunnerProtocol::TestApiBigint, module, leaf);
-        let add_i64 = by_leaf("testapi/arith", "add_i64");
-        assert_eq!(add_i64.arg_types, vec!["i64".to_owned(), "i64".to_owned()]);
-        assert_eq!(add_i64.ret_type, "i64");
-        let mul_u64 = by_leaf("testapi/arith", "mul_u64");
-        assert_eq!(mul_u64.arg_types, vec!["u64".to_owned(), "u64".to_owned()]);
-        assert_eq!(mul_u64.ret_type, "u64");
-        let i128_to_string = by_leaf("testapi/fmt", "i128_to_string");
-        assert_eq!(i128_to_string.arg_types, vec!["i128".to_owned()]);
-        assert_eq!(i128_to_string.ret_type, "String");
-    }
-
-    #[cfg(feature = "rust")]
-    #[test]
-    fn rust_signature_semantics_come_from_the_structured_body_not_the_leaf() {
-        let binding = HostFnBinding {
-            module: "unexpected/module",
-            leaf: "looks_like_a_bool_helper",
-            body: HostFnBodyKind::numeric_to_string(TESTAPI_I64_ROLE, TESTAPI_STRING_ROLE),
-        };
-        let method = canonical_host_method(&binding, TYPES_BIGINT);
-
-        assert_eq!(
-            method.name,
-            crate::host_api::rust_host_member(binding.module, binding.leaf)
-        );
-        assert_eq!(method.arg_types, vec!["i64".to_owned()]);
-        assert_eq!(method.ret_type, "String");
     }
 
     #[test]

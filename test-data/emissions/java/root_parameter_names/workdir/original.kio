@@ -1,0 +1,5 @@
+mod original;
+
+host type Text;
+
+pub fn keep(value: Text) -> Text { value }

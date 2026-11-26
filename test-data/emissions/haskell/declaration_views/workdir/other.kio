@@ -1,0 +1,5 @@
+mod other;
+
+host type Other_token;
+
+pub type { Item: Other_token { pub mk; pub get } }

@@ -1,0 +1,15 @@
+pkg collision;
+
+build {
+  cache "out/.kio-cache/";
+
+  target haskell {
+    out "out/haskell/";
+    baseline ghc9_10;
+    namespace "Collision"
+  }
+}
+
+bridge {
+  collision/**
+}

@@ -173,6 +173,8 @@ struct ArtifactInput {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ArtifactIdentity {
+    /// The exact source package name supplied by the harness.
+    pub(crate) package_name: String,
     /// The backend namespace in the spelling its runner uses. For Rust this
     /// is the rustc crate identifier, after Cargo's `-` → `_` mapping.
     pub(crate) namespace: String,
@@ -278,7 +280,10 @@ impl ArtifactIdentityArgs {
                     &artifact.package_name,
                     artifact.namespace_override.as_deref(),
                 )
-                .map(|namespace| ArtifactIdentity { namespace })
+                .map(|namespace| ArtifactIdentity {
+                    package_name: artifact.package_name.clone(),
+                    namespace,
+                })
             })
             .collect()
     }
@@ -537,6 +542,31 @@ pub(crate) fn value_brand(namespace: &str) -> String {
     }
 }
 
+#[cfg(any(feature = "rust", feature = "python", test))]
+#[allow(dead_code)]
+pub(crate) fn snake_value_brand(namespace: &str) -> String {
+    if let Some(encoded) = namespace.strip_prefix("__kio_pkg_") {
+        let decoded = encoded.replace("_u", "_");
+        if kio_package_name(&decoded)
+            && !decoded.starts_with('_')
+            && !decoded.ends_with('_')
+            && escape_default(&decoded) == namespace
+        {
+            return format!("__kio_pkg_{}", decoded.replace('_', "_u"));
+        }
+    }
+    if kio_package_name(namespace) {
+        return namespace.to_owned();
+    }
+    format!(
+        "__kio_ns_{}",
+        namespace
+            .bytes()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    )
+}
+
 fn python_static_namespace(name: &str) -> bool {
     name == "kio_static"
 }
@@ -669,9 +699,11 @@ mod tests {
             args.resolve("haskell", 2).unwrap(),
             [
                 ArtifactIdentity {
+                    package_name: "same".to_owned(),
                     namespace: "PkgA".to_owned(),
                 },
                 ArtifactIdentity {
+                    package_name: "same".to_owned(),
                     namespace: "PkgB".to_owned(),
                 },
             ]

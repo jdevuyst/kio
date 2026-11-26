@@ -32,8 +32,8 @@
 //!     Rust trait members and associated-type fixtures. Shaped slots (sum
 //!     returns, the `loop` step callback, and roundtrip payload shapes)
 //!     are named through the emitted
-//!     crate's `ffi` boundary aliases (`crate::ffi::env::<member>::<leaf>`
-//!     / `crate::ffi::exp::<member>::<leaf>`), never by scraping the
+//!     crate's `ffi` boundary aliases (`crate::ffi::env::<source module>::<member>::<leaf>`
+//!     / `crate::ffi::exp::<source module>::<member>::<leaf>`), never by scraping the
 //!     emitted source for signatures or shapes.
 //!  2. `execute_artifact` — synthesize a `StubHost` whose
 //!     `impl <Handle>Host for StubHost` maps each method to a canonical
@@ -206,11 +206,12 @@ fn run_coexist(
         ("A", "first", name_a.as_str()),
         ("B", "second", name_b.as_str()),
     ] {
-        let mut host_impl = String::new();
+        let mut host_impls = std::collections::BTreeMap::<&str, String>::new();
         for (assoc, binding) in coexist_host.assoc_types().zip(contract.host_types) {
             let HostTypeFixture::Role(role) = binding.fixture else {
                 unreachable!("coexist contract contains a non-role host type")
             };
+            let host_impl = host_impls.entry(binding.module).or_default();
             host_impl.push_str(&format!(
                 "    type {} = {};\n",
                 assoc
@@ -220,8 +221,8 @@ fn run_coexist(
                 rust_native_for_fixture(role)
             ));
         }
-        host_impl.push('\n');
         for (method, binding) in coexist_host.methods().zip(contract.host_fns) {
+            let host_impl = host_impls.entry(binding.module).or_default();
             let body = match binding.body {
                 HostFnBodyKind::Print { .. } => format!("print!(\"{prefix}: {{arg0}}\");"),
                 _ => rewrite_crate_paths(&render_rust_body_for_binding(binding, method), name),
@@ -231,10 +232,13 @@ fn run_coexist(
                 render_method_sig(method, name)
             ));
         }
-        driver.push_str(&format!(
-            "#[derive(Clone)]\nstruct Host{tag};\nimpl {name}::host::{h}Host for Host{tag} {{\n{host_impl}}}\n\n",
-            h = pascal_case(name),
-        ));
+        driver.push_str(&format!("#[derive(Clone)]\nstruct Host{tag};\n"));
+        for (owner, body) in host_impls {
+            driver.push_str(&format!(
+                "impl {name}::host::{}::Host for Host{tag} {{\n{body}}}\n",
+                rust_owner(owner)
+            ));
+        }
     }
     // The facade-shell half of the witness: both packages export the same
     // `pair() -> (I32 & String)`, so both crates expose the same canonical
@@ -242,8 +246,8 @@ fn run_coexist(
     // program proves the independent crates coexist.
     driver.push_str(&format!(
         "fn main() {{\n    let pa = {name_a}::create_{factory_a}(HostA);\n    let pb = {name_b}::create_{factory_b}(HostB);\n    pa.greeter.main.main();\n    pb.greeter.main.main();\n    pa.greeter.main.main();\n    let qa = pa.greeter.main.pair();\n    println!(\"first pair: {{}} {{}}\", qa._0, qa._1);\n    let qb = pb.greeter.main.pair();\n    println!(\"second pair: {{}} {{}}\", qb._0, qb._1);\n    let qa = pa.greeter.main.pair();\n    println!(\"first pair: {{}} {{}}\", qa._0, qa._1);\n}}\n",
-        factory_a = artifact_identity::value_brand(name_a),
-        factory_b = artifact_identity::value_brand(name_b),
+        factory_a = artifact_identity::snake_value_brand(name_a),
+        factory_b = artifact_identity::snake_value_brand(name_b),
     ));
     linked_input = linked_input.with_bytes(driver.len() as u64);
     fs::write(build.path().join("driver.rs"), driver)
@@ -790,7 +794,7 @@ fn host_api_for_contract(contract: ProtocolContract) -> HostApi {
         contract,
         |binding| AssocType {
             name: binding.leaf.to_owned(),
-            boundary_name: Some(host_api::rust_host_member(binding.module, binding.leaf)),
+            boundary_name: Some(rust_host_assoc(binding.leaf)),
             role: match binding.fixture {
                 HostTypeFixture::Role(role) | HostTypeFixture::SelectedRole(role) => {
                     role.role().to_owned()
@@ -810,8 +814,79 @@ fn host_api_for_contract(contract: ProtocolContract) -> HostApi {
     )
 }
 
+fn rust_ident(source: &str) -> String {
+    match source {
+        "self" | "super" | "crate" | "extern" | "Self" => format!("__kio_kw_{source}"),
+        "as" | "async" | "await" | "break" | "const" | "continue" | "dyn" | "else" | "enum"
+        | "false" | "fn" | "for" | "if" | "impl" | "in" | "let" | "loop" | "match" | "mod"
+        | "move" | "mut" | "pub" | "ref" | "return" | "static" | "struct" | "trait" | "true"
+        | "type" | "unsafe" | "use" | "where" | "while" | "do" | "gen" | "macro" | "try"
+        | "typeof" | "unsized" | "virtual" | "yield" | "abstract" | "become" | "box" | "final"
+        | "override" | "priv" | "union" => format!("r#{source}"),
+        _ => source.to_owned(),
+    }
+}
+
+fn rust_owner(module: &str) -> String {
+    module
+        .split('/')
+        .map(rust_ident)
+        .collect::<Vec<_>>()
+        .join("::")
+}
+
+fn rust_host_assoc(leaf: &str) -> String {
+    rust_ident(&host_api::host_name_core(leaf))
+}
+
+fn rust_host_projection(crate_name: &str, binding: &HostTypeBinding) -> String {
+    format!(
+        "<Self as {crate_name}::host::{}::Host>::{}",
+        rust_owner(binding.module),
+        rust_host_assoc(binding.leaf),
+    )
+}
+
+fn replace_rust_identifier(text: &str, old: &str, new: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    let mut copied = 0;
+    let ident = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    for (start, _) in text.match_indices(old) {
+        let end = start + old.len();
+        if start
+            .checked_sub(1)
+            .is_some_and(|i| ident(text.as_bytes()[i]))
+            || text.as_bytes().get(end).is_some_and(|byte| ident(*byte))
+        {
+            continue;
+        }
+        result.push_str(&text[copied..start]);
+        result.push_str(new);
+        copied = end;
+    }
+    result.push_str(&text[copied..]);
+    result
+}
+
+fn qualify_rust_host_projections(
+    text: &str,
+    types: &[HostTypeBinding],
+    crate_name: &str,
+) -> String {
+    let mut result = text.to_owned();
+    for ty in types {
+        let old = format!("Self::{}", host_api::rust_host_member(ty.module, ty.leaf));
+        result = replace_rust_identifier(&result, &old, &rust_host_projection(crate_name, ty));
+    }
+    result
+}
+
+fn rust_ffi_member(module: &str, leaf: &str) -> String {
+    format!("{}::{}", rust_owner(module), rust_ident(leaf))
+}
+
 fn rust_host_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> TraitMethod {
-    let member = host_api::rust_host_member(binding.module, binding.leaf);
+    let member = rust_ffi_member(binding.module, binding.leaf);
     let ffi = |leaf: &str| format!("crate::ffi::env::{member}::{leaf}");
     let ffi_for_host = |leaf: &str| format!("{}<Self>", ffi(leaf));
     let assoc = |identity: HostTypeIdentity, expected_fixture: HostTypeFixture| {
@@ -835,15 +910,19 @@ fn rust_host_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> 
         )
     };
     let method = |args: &[&str], ret: &str| TraitMethod {
-        name: member.clone(),
+        name: rust_ident(binding.leaf),
         type_params: Vec::new(),
         arg_types: args.iter().map(|arg| (*arg).to_owned()).collect(),
         ret_type: ret.to_owned(),
         where_clause: String::new(),
     };
-    let role =
-        |role, borrow_string| protocol::rust_native_role_type(role, host_types, borrow_string);
+    let role = |role| protocol::rust_native_role_type(role, host_types);
     let marker_facade = |marker: &str| format!("<{marker} as crate::shapes::KioType>::Facade");
+    let native_container = |ty: HostTypeIdentity| {
+        let owner = rust_owner(ty.module);
+        let leaf = rust_host_assoc(ty.leaf);
+        format!("crate::shapes::{owner}::{leaf}<Self, t>")
+    };
     let ffi_use = |leaf: &str, arguments: &[&str]| {
         if arguments.is_empty() {
             ffi(leaf)
@@ -853,111 +932,121 @@ fn rust_host_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> 
     };
 
     match binding.body {
-        HostFnBodyKind::UnreachableI32Print { i32 } => method(&[role(i32, false)], "()"),
-        HostFnBodyKind::MakeToken { value_i32, token } => method(
-            &[role(value_i32, false)],
-            &assoc(token, HostTypeFixture::Token),
-        ),
-        HostFnBodyKind::TokenValue { token, value_i32 } => method(
-            &[&assoc(token, HostTypeFixture::Token)],
-            role(value_i32, false),
-        ),
-        HostFnBodyKind::BoxGet { box_type: _ } => TraitMethod {
+        HostFnBodyKind::UnreachableI32Print { i32 } => method(&[role(i32)], "()"),
+        HostFnBodyKind::MakeToken { value_i32, token } => {
+            method(&[role(value_i32)], &assoc(token, HostTypeFixture::Token))
+        }
+        HostFnBodyKind::TokenValue { token, value_i32 } => {
+            method(&[&assoc(token, HostTypeFixture::Token)], role(value_i32))
+        }
+        HostFnBodyKind::BoxGet { box_type } => TraitMethod {
             type_params: vec!["t".to_owned()],
-            arg_types: vec![ffi_use("arg0", &["Self", "t"])],
+            arg_types: vec![native_container(box_type)],
             ret_type: marker_facade("t"),
             ..method(&[], "")
         },
         HostFnBodyKind::BoxMake { box_type: _ } => TraitMethod {
             type_params: vec!["t".to_owned()],
             arg_types: vec![marker_facade("t")],
-            ret_type: ffi_use("ret", &["Self", "t"]),
+            ret_type: ffi_use("Output", &["Self", "t"]),
             ..method(&[], "")
         },
         HostFnBodyKind::CallStep { i32, .. } => TraitMethod {
-            arg_types: vec![ffi_for_host("arg0"), role(i32, false).to_owned()],
-            ret_type: role(i32, false).to_owned(),
+            arg_types: vec![ffi_for_host("Step"), role(i32).to_owned()],
+            ret_type: role(i32).to_owned(),
             ..method(&[], "")
         },
         HostFnBodyKind::DirectSumForallEcho { .. } => {
-            method(&[&ffi_for_host("arg0")], &ffi_for_host("ret"))
+            method(&[&ffi_for_host("Value")], &ffi_for_host("Output"))
         }
         HostFnBodyKind::MakePairCallback { i32, .. } => TraitMethod {
-            arg_types: vec![ffi_for_host("arg0"), role(i32, false).to_owned()],
-            ret_type: role(i32, false).to_owned(),
+            arg_types: vec![ffi_for_host("Build"), role(i32).to_owned()],
+            ret_type: role(i32).to_owned(),
             ..method(&[], "")
         },
-        HostFnBodyKind::MakeStep { i32 } => method(&[role(i32, false)], &ffi_for_host("ret")),
+        HostFnBodyKind::MakeStep { i32 } => method(&[role(i32)], &ffi_for_host("Output")),
         HostFnBodyKind::ApplyPoly { string } => TraitMethod {
-            arg_types: vec![ffi_for_host("arg0")],
-            ret_type: role(string, false).to_owned(),
+            arg_types: vec![ffi("F")],
+            ret_type: role(string).to_owned(),
             ..method(&[], "")
         },
-        HostFnBodyKind::MakePairStructural { i32, string } => method(
-            &[role(i32, false), role(string, false)],
-            &ffi_for_host("ret"),
-        ),
-        HostFnBodyKind::ProducePair { .. } => method(&[], &ffi_for_host("ret")),
-        HostFnBodyKind::SumToString { string, .. } => {
-            method(&[&ffi_for_host("arg0")], role(string, false))
+        HostFnBodyKind::MakePairStructural { i32, string } => {
+            method(&[role(i32), role(string)], &ffi_for_host("Output"))
         }
-        HostFnBodyKind::RoundFunctor
-        | HostFnBodyKind::RoundPicker
-        | HostFnBodyKind::RoundPolyThunk
-        | HostFnBodyKind::RoundPolyUnitSlot => {
-            method(&[&ffi_for_host("arg0")], &ffi_for_host("ret"))
+        HostFnBodyKind::ProducePair { .. } => method(&[], &ffi_for_host("Output")),
+        HostFnBodyKind::SumToString { i32, string } => method(
+            &[&format!(
+                "crate::shapes::Sum<{}, {}>",
+                role(i32),
+                role(string)
+            )],
+            role(string),
+        ),
+        HostFnBodyKind::RoundFunctor => method(&[&ffi_for_host("D")], &ffi_for_host("Output")),
+        HostFnBodyKind::RoundPicker => method(&[&ffi_for_host("Picker")], &ffi_for_host("Output")),
+        HostFnBodyKind::RoundPolyThunk => {
+            method(&[&ffi_for_host("Thunk")], &ffi_for_host("Output"))
+        }
+        HostFnBodyKind::RoundPolyUnitSlot => {
+            method(&[&ffi_for_host("Step")], &ffi_for_host("Output"))
         }
         HostFnBodyKind::NestedCurriedRoundtrip { string: _ } => {
-            method(&[&ffi_for_host("arg0")], &ffi_for_host("ret"))
+            method(&[&ffi_for_host("F")], &ffi_for_host("Output"))
         }
         HostFnBodyKind::InvokeSubstitutedUnitCallback { text } => TraitMethod {
-            arg_types: vec![ffi_for_host("arg0")],
-            ret_type: role(text, false).to_owned(),
+            arg_types: vec![ffi_for_host("Callback")],
+            ret_type: role(text).to_owned(),
             ..method(&[], "")
         },
         HostFnBodyKind::ReturnedForallUnit | HostFnBodyKind::ForallStageEffects => {
-            method(&[], &ffi_for_host("ret"))
+            method(&[], &ffi("Output"))
         }
-        HostFnBodyKind::ObservePacked { i32 } => method(&[&ffi_for_host("arg0")], role(i32, false)),
+        HostFnBodyKind::ObservePacked { i32 } => method(&[&ffi_for_host("Value")], role(i32)),
+        HostFnBodyKind::SupplyPacked => {
+            method(&[], "crate::shapes::nominal::testapi::types::Packed<Self>")
+        }
         HostFnBodyKind::TraceUnit { .. } => method(&[], "()"),
         HostFnBodyKind::StagedUnitCall => TraitMethod {
             type_params: vec!["A".to_owned(), "B".to_owned()],
             arg_types: vec![marker_facade("A")],
             ret_type: "()".to_owned(),
             where_clause: String::new(),
-            name: member,
+            name: rust_ident(binding.leaf),
         },
         HostFnBodyKind::StagedSecond { string } => TraitMethod {
             type_params: vec!["A".to_owned(), "B".to_owned()],
-            ..method(
-                &[role(string, false), role(string, false)],
-                role(string, false),
-            )
+            ..method(&[role(string), role(string)], role(string))
         },
         HostFnBodyKind::Loop | HostFnBodyKind::LoopReentry => TraitMethod {
             type_params: vec!["s".to_owned(), "r".to_owned()],
-            arg_types: vec![ffi_use("arg0", &["s", "r"]), marker_facade("s")],
+            arg_types: vec![
+                loop_step_type(binding.body == HostFnBodyKind::LoopReentry, "s", "r"),
+                marker_facade("s"),
+            ],
             ret_type: marker_facade("r"),
             where_clause: String::new(),
-            name: member,
+            name: rust_ident(binding.leaf),
         },
         HostFnBodyKind::Array {
-            operation, index, ..
+            operation,
+            index,
+            array,
+            ..
         } => {
-            let array = ffi_use("arg0", &["Self", "t"]);
+            let array = native_container(array);
             let element = marker_facade("t");
-            let index = index.map(|index| role(index, false));
+            let index = index.map(role);
             let mut rendered = match operation {
-                "make-empty" => method(&[], &ffi_use("ret", &["Self", "t"])),
+                "make-empty" => method(&[], &ffi_use("Output", &["Self", "t"])),
                 "make-filled" => method(
                     &[index.expect("make-filled index role"), &element],
-                    &ffi_use("ret", &["Self", "t"]),
+                    &ffi_use("Output", &["Self", "t"]),
                 ),
                 "len" => method(&[&array], index.expect("len index role")),
                 "get" => method(&[&array, index.expect("get index role")], &element),
                 "set" => method(&[&array, index.expect("set index role"), &element], "()"),
                 "push" => method(&[&array, &element], "()"),
-                "pop-back" => method(&[&array], &ffi_use("ret", &["t"])),
+                "pop-back" => method(&[&array], &ffi_use("Output", &["t"])),
                 "swap" => method(
                     &[
                         &array,
@@ -967,22 +1056,73 @@ fn rust_host_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> 
                     "()",
                 ),
                 "clear" => method(&[&array], "()"),
-                "clone" => method(&[&array], &ffi_use("ret", &["Self", "t"])),
+                "clone" => method(&[&array], &ffi_use("Output", &["Self", "t"])),
                 other => unreachable!("unknown protocol array operation `{other}`"),
             };
             rendered.type_params.push("t".to_owned());
             rendered
         }
-        _ => {
-            let mut rendered = protocol::canonical_host_method(binding, host_types);
-            let own_strings = |ty: String| {
-                ty.replace("&SelectedString", "SelectedString")
-                    .replace("&String", "String")
-            };
-            rendered.arg_types = rendered.arg_types.into_iter().map(own_strings).collect();
-            rendered.ret_type = own_strings(rendered.ret_type);
-            rendered.where_clause = own_strings(rendered.where_clause);
-            rendered
+        HostFnBodyKind::Print { string } => method(&[role(string)], "()"),
+        HostFnBodyKind::Eprint { string } => method(&[role(string)], "()"),
+        // The emitter renders a `-> !` host fn as
+        // `-> ::std::convert::Infallible` (the Rust trait method's
+        // never-type stand-in); the runner's body is a `process::exit`
+        // whose `!` coerces to it.
+        HostFnBodyKind::Exit { status_i32 } => {
+            method(&[role(status_i32)], "::std::convert::Infallible")
+        }
+        HostFnBodyKind::PrintI32 { value } | HostFnBodyKind::InstanceMark { value } => {
+            method(&[role(value)], "()")
+        }
+        HostFnBodyKind::NumericToString { value, string } => method(&[role(value)], role(string)),
+        HostFnBodyKind::BoolToString { bool_, string } => method(&[role(bool_)], role(string)),
+        HostFnBodyKind::StringConcat { string } => {
+            method(&[role(string), role(string)], role(string))
+        }
+        HostFnBodyKind::StringEq { string, bool_ } => {
+            method(&[role(string), role(string)], role(bool_))
+        }
+        HostFnBodyKind::StringLen { string, index } => method(&[role(string)], role(index)),
+        HostFnBodyKind::StringSlice { string, index } => {
+            method(&[role(string), role(index), role(index)], role(string))
+        }
+        HostFnBodyKind::StringCodeAt { string, index } => TraitMethod {
+            ret_type: ffi_for_host("Output"),
+            ..method(&[role(string), role(index)], "")
+        },
+        HostFnBodyKind::StringToInt { string, .. } => TraitMethod {
+            ret_type: ffi_for_host("Output"),
+            ..method(&[role(string)], "")
+        },
+        HostFnBodyKind::ReadAsciiLine { .. } => TraitMethod {
+            ret_type: ffi_for_host("Output"),
+            ..method(&[], "")
+        },
+        HostFnBodyKind::MakeScalar { string, scalar } => {
+            let string = role(string);
+            method(&[string, string], &assoc(scalar, HostTypeFixture::Scalar))
+        }
+        HostFnBodyKind::ScalarOf { value, scalar } => {
+            method(&[role(value)], &assoc(scalar, HostTypeFixture::Scalar))
+        }
+        HostFnBodyKind::ScalarAs { scalar, .. } => method(
+            &[&assoc(scalar, HostTypeFixture::Scalar)],
+            &ffi_for_host("Output"),
+        ),
+        HostFnBodyKind::ScalarIsTrue { scalar, bool_ } => {
+            method(&[&assoc(scalar, HostTypeFixture::Scalar)], role(bool_))
+        }
+        HostFnBodyKind::Arithmetic { number, .. } => {
+            let ty = role(number);
+            method(&[ty, ty], ty)
+        }
+        HostFnBodyKind::FloatArithmetic { number, .. } => {
+            let ty = role(number);
+            method(&[ty, ty], ty)
+        }
+        HostFnBodyKind::Compare { number, bool_, .. } => {
+            let ty = role(number);
+            method(&[ty, ty], role(bool_))
         }
     }
 }
@@ -990,8 +1130,8 @@ fn rust_host_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> 
 /// The two canonical variant paths for a binary sum-typed FFI alias.
 ///
 /// `alias` is an `ffi` type-alias path such as
-/// `crate::ffi::env::string_code_at::ret` or
-/// `crate::ffi::env::r#loop::arg0_cbret`. Exact facade-shell identity keeps
+/// `crate::ffi::env::testapi::text::string_code_at::Output` or
+/// `crate::ffi::env::testapi::arith::call_step::StepOutput`. Exact facade-shell identity keeps
 /// an anonymous structural sum distinct from a label-bearing sum, so the
 /// alias expands to the canonical `Sum` facade and therefore exposes `Left`
 /// and `Right`.
@@ -1089,9 +1229,9 @@ fn build_driver_for_protocol(
                         None => "pkg".to_owned(),
                     };
                     format!(
-                        "    let callback = {crate_name}::ffi::exp::testapi_main__applyTwice::arg0::<StubHost>::new(|n| n + 3);\n    \
-                 println!(\"{{}}\", {main_ns}.applyTwice(callback, 10));\n    \
-                 let step = {main_ns}.makeStep(4);\n    \
+                        "    let callback = {crate_name}::ffi::exp::testapi::main::apply_twice::Step::<StubHost>::new(|n| n + 3);\n    \
+                 println!(\"{{}}\", {main_ns}.apply_twice(callback, 10));\n    \
+                 let step = {main_ns}.make_step(4);\n    \
                  println!(\"{{}}\", step.call(5));\n"
                     )
                 }
@@ -1111,7 +1251,7 @@ fn build_driver_for_protocol(
                 ExportDriver::MultilabelRoundtrip => {
                     // `say` is exported in `testapi/main`, reached at
                     // `pkg.testapi.main.say`. It takes the multi-label product
-                    // `(a: A, b: B)`; the `exp::testapi_main__say::arg0<H>` alias
+                    // `(a: A, b: B)`; the `exp::testapi::main::say::P<H>` alias
                     // names its exact generic shell. The source labels select
                     // the leaf newtypes, while the public structural product
                     // keeps its canonical positional `_0` / `_1` fields.
@@ -1120,20 +1260,20 @@ fn build_driver_for_protocol(
                         None => "pkg".to_owned(),
                     };
                     format!(
-                        "    let payload = {crate_name}::ffi::exp::testapi_main__say::arg0::<StubHost> {{\n\
+                        "    let payload = {crate_name}::ffi::exp::testapi::main::say::P::<StubHost> {{\n\
                  \x20       _0: {crate_name}::shapes::nominal::testapi::main::A::<StubHost>::mk(42),\n\
                  \x20       _1: {crate_name}::shapes::nominal::testapi::main::B::<StubHost>::mk(\"shown\\n\".to_string()),\n\
                  \x20   }};\n\
                  \x20   {main_ns}.say(payload);\n\
-                 \x20   let row: {crate_name}::ffi::exp::testapi_main__echoPair::arg0<StubHost> = {crate_name}::ffi::exp::testapi_main__echoPair::arg0::<StubHost> {{\n\
+                 \x20   let row: {crate_name}::ffi::exp::testapi::main::echo_pair::P<StubHost> = {crate_name}::ffi::exp::testapi::main::echo_pair::P::<StubHost> {{\n\
                  \x20       _0: {crate_name}::shapes::nominal::testapi::main::A::<StubHost>::mk(88),\n\
                  \x20       _1: {crate_name}::shapes::nominal::testapi::main::B::<StubHost>::mk(\"99\".to_string()),\n\
                  \x20   }};\n\
-                 \x20   let row = {main_ns}.echoPair(row);\n\
+                 \x20   let row = {main_ns}.echo_pair(row);\n\
                  \x20   println!(\"{{}}\", {crate_name}::shapes::nominal::testapi::main::A::<StubHost>::get(row._0));\n\
                  \x20   println!(\"{{}}\", {crate_name}::shapes::nominal::testapi::main::B::<StubHost>::get(row._1));\n\
                  \x20   let a = {crate_name}::shapes::nominal::testapi::main::A::<StubHost>::mk(111);\n\
-                 \x20   let a = {main_ns}.echoA(a);\n\
+                 \x20   let a = {main_ns}.echo_a(a);\n\
                  \x20   println!(\"{{}}\", {crate_name}::shapes::nominal::testapi::main::A::<StubHost>::get(a));\n"
                     )
                 }
@@ -1145,16 +1285,14 @@ fn build_driver_for_protocol(
                         None => "pkg".to_owned(),
                     };
                     format!(
-                        "    println!(\"{{}}\", {root}.polyEcho::<{crate_name}::shapes::KioNative<String>>(\"poly-string\".to_string()));\n    \
-                 println!(\"{{}}\", {root}.polyEcho::<{crate_name}::shapes::KioNative<i32>>(42));\n    \
-                 println!(\"{{}}\", {root}.keepLeft::<{crate_name}::shapes::KioNative<String>, {crate_name}::shapes::KioNative<i32>>(\"left\".to_string(), 99));\n"
+                        "    println!(\"{{}}\", {root}.poly_echo(\"poly-string\".to_string()));\n    \
+                 println!(\"{{}}\", {root}.poly_echo(42));\n    \
+                 println!(\"{{}}\", {root}.keep_left(\"left\".to_string(), 99));\n"
                     )
                 }
                 ExportDriver::FunctorDictRoundtrip => format!(
-                    r#"    use {crate_name}::shapes::{{KioNative, KioFn1, KioTypeConstructor1, Product}};
-    use {crate_name}::ffi::exp::testapi_types__Functor::get_ret_impl as _;
-    use {crate_name}::ffi::exp::testapi_types__Functor::get_ret_type_ret_impl as _;
-    type BoxHead = {crate_name}::shapes::KioNewtypeConstructor_testapi_stypes__Box_P0<StubHost>;
+                    r#"    use {crate_name}::shapes::{{KioNative, KioFn1, Product}};
+    type BoxHead = {crate_name}::shapes::testapi::types::BoxConstructor<StubHost>;
     type IntegerBox = {crate_name}::shapes::nominal::testapi::types::Box<StubHost, KioNative<i32>>;
     type TextBox = {crate_name}::shapes::nominal::testapi::types::Box<StubHost, KioNative<String>>;
     type Functor = {crate_name}::shapes::nominal::testapi::types::Functor<StubHost, BoxHead>;
@@ -1164,16 +1302,16 @@ fn build_driver_for_protocol(
     let to_text = KioFn1::<KioNative<i32>, KioNative<String>>::new(move |value| {{ events.borrow_mut().push(value); format!("v:{{value}}") }});
     let events = texts.clone();
     let to_integer = KioFn1::<KioNative<String>, KioNative<i32>>::new(move |value| {{ events.borrow_mut().push(value.clone()); value.len() as i32 }});
-    let dict = pkg.testapi.main.echoFunctor(pkg.testapi.main.boxFunctor());
-    let first = pkg.testapi.main.applyFunctor::<KioNative<i32>, KioNative<String>>(dict.clone(), to_text.clone(), IntegerBox::mk(Product {{ _0: 42, _1: () }}));
+    let dict = pkg.testapi.main.echo_functor(pkg.testapi.main.box_functor());
+    let first = pkg.testapi.main.apply_functor::<KioNative<i32>, KioNative<String>>(dict.clone(), to_text.clone(), IntegerBox::mk(Product {{ _0: 42, _1: () }}));
     assert_eq!(TextBox::get(first)._0, "v:42");
-    let second = pkg.testapi.main.applyFunctor::<KioNative<String>, KioNative<i32>>(dict.clone(), to_integer.clone(), TextBox::mk(Product {{ _0: "apple".to_owned(), _1: () }}));
+    let second = pkg.testapi.main.apply_functor::<KioNative<String>, KioNative<i32>>(dict.clone(), to_integer.clone(), TextBox::mk(Product {{ _0: "apple".to_owned(), _1: () }}));
     assert_eq!(IntegerBox::get(second)._0, 5);
     let map = Functor::get(dict);
-    let third = map.specialize::<KioNative<i32>>().specialize::<KioNative<String>>().call(Product {{ _0: to_text, _1: BoxHead::lift::<KioNative<i32>>(IntegerBox::mk(Product {{ _0: 7, _1: () }})) }});
-    assert_eq!(TextBox::get(BoxHead::project::<KioNative<String>>(third))._0, "v:7");
-    let fourth = map.specialize::<KioNative<String>>().specialize::<KioNative<i32>>().call(Product {{ _0: to_integer, _1: BoxHead::lift::<KioNative<String>>(TextBox::mk(Product {{ _0: "pear".to_owned(), _1: () }})) }});
-    assert_eq!(IntegerBox::get(BoxHead::project::<KioNative<i32>>(fourth))._0, 4);
+    let third = map.specialize::<KioNative<i32>>().specialize::<KioNative<String>>().call(Product {{ _0: to_text, _1: IntegerBox::mk(Product {{ _0: 7, _1: () }}) }});
+    assert_eq!(TextBox::get(third)._0, "v:7");
+    let fourth = map.specialize::<KioNative<String>>().specialize::<KioNative<i32>>().call(Product {{ _0: to_integer, _1: TextBox::mk(Product {{ _0: "pear".to_owned(), _1: () }}) }});
+    assert_eq!(IntegerBox::get(fourth)._0, 4);
     assert_eq!(*integers.borrow(), [42, 7]);
     assert_eq!(*texts.borrow(), ["apple", "pear"]);
     println!("functor dictionary ok");
@@ -1188,44 +1326,42 @@ fn build_driver_for_protocol(
                 ExportDriver::RustCallbackAliases => {
                     format!(
                         r#"    use {crate_name}::shapes::{{KioFn1, KioNative, KioType}};
-    use {crate_name}::ffi::exp::{{testapi_main__Packed as packed, testapi_main__accept as accept, testapi_main__callback as callback}};
-    use accept::ret_impl as _;
-    use callback::ret_cbret_impl as _;
+    use {crate_name}::ffi::exp::testapi::main::{{Packed, accept, callback}};
+    use Packed::get as packed;
     struct Open(::std::rc::Rc<::std::cell::Cell<usize>>);
-    impl packed::get_continuation_impl<StubHost, KioNative<i32>> for Open {{
-        fn specialize<U: KioType>(&self) -> packed::get_continuation_type_ret<StubHost, KioNative<i32>, U> {{
+    impl packed::ContinuationImpl<packed::Continuation<KioNative<i32>>> for Open {{
+        fn specialize<U: KioType>(&self) -> packed::ContinuationFn<KioNative<i32>, U> {{
             let count = self.0.clone();
-            packed::get_continuation_type_ret::<StubHost, KioNative<i32>, U>::new(move |value| {{
-            fn accepts_payload<U: KioType, V: packed::get_continuation_type_ret_cbarg_impl<StubHost, KioNative<i32>, U>>(_value: &V) {{}}
-            accepts_payload::<U, _>(&value);
+            packed::ContinuationFn::<KioNative<i32>, U>::new(move |value| {{
+            let _value: packed::ContinuationFnInput<U> = value;
             count.set(count.get() + 1);
             91
             }})
         }}
     }}
     let opens = ::std::rc::Rc::new(::std::cell::Cell::new(0));
-    let continuation = packed::get_continuation::<StubHost, KioNative<i32>>::new(Open(opens.clone()));
-    let opened = {crate_name}::shapes::nominal::testapi::main::Packed::<StubHost>::get(pkg.testapi.main.makePacked(), continuation);
+    let continuation = packed::Continuation::<KioNative<i32>>::new(Open(opens.clone()));
+    let opened = {crate_name}::shapes::nominal::testapi::main::Packed::<StubHost>::get(pkg.testapi.main.make_packed(), continuation);
     assert_eq!(opened, 91);
     assert_eq!(opens.get(), 1);
     struct Identity;
-    impl accept::arg0_impl<StubHost> for Identity {{
-        fn specialize<A: KioType>(&self) -> accept::arg0_type_ret<A> {{ KioFn1::new(|value| value) }}
+    impl accept::StepImpl<accept::Step> for Identity {{
+        fn specialize<A: KioType>(&self) -> accept::StepFn<A> {{ KioFn1::new(|value| value) }}
     }}
-    let echoed = pkg.testapi.main.accept(accept::arg0::<StubHost>::new(Identity));
-    let integer: accept::ret_type_ret_cbarg<KioNative<i32>> = 37;
-    let integer: accept::ret_type_ret_cbret<KioNative<i32>> = echoed.specialize::<KioNative<i32>>().call(integer);
+    let echoed = pkg.testapi.main.accept(accept::Step::new(Identity));
+    let integer: accept::OutputFnInput<KioNative<i32>> = 37;
+    let integer: accept::OutputFnOutput<KioNative<i32>> = echoed.specialize::<KioNative<i32>>().call(integer);
     assert_eq!(integer, 37);
-    let text: accept::ret_type_ret_cbarg<KioNative<String>> = "alias".to_owned();
-    let text: accept::ret_type_ret_cbret<KioNative<String>> = echoed.specialize::<KioNative<String>>().call(text);
+    let text: accept::OutputFnInput<KioNative<String>> = "alias".to_owned();
+    let text: accept::OutputFnOutput<KioNative<String>> = echoed.specialize::<KioNative<String>>().call(text);
     assert_eq!(text, "alias");
     struct ReturnedIdentity;
-    impl callback::ret_cbret_impl<StubHost> for ReturnedIdentity {{
-        fn specialize<A: KioType>(&self) -> callback::ret_cbret_type_ret<A> {{ KioFn1::new(|value| value) }}
+    impl callback::OutputOutputImpl<callback::OutputOutput> for ReturnedIdentity {{
+        fn specialize<A: KioType>(&self) -> callback::OutputOutputFn<A> {{ KioFn1::new(|value| value) }}
     }}
-    let constructed = callback::ret_cbret::<StubHost>::new(ReturnedIdentity);
+    let constructed = callback::OutputOutput::new(ReturnedIdentity);
     assert_eq!(constructed.specialize::<KioNative<i32>>().call(83), 83);
-    let produced: callback::ret_cbret<StubHost> = pkg.testapi.main.callback().call();
+    let produced: callback::OutputOutput = pkg.testapi.main.callback().call();
     assert_eq!(produced.specialize::<KioNative<i32>>().call(83), 83);
     println!("callback aliases ok");
 "#
@@ -1233,50 +1369,47 @@ fn build_driver_for_protocol(
                 }
                 ExportDriver::DirectSumForallBoundary => {
                     let mut body = format!(r#"
-    use {crate_name}::ffi::exp::{{testapi_api__relay as relay, testapi_api__throughCallback as through}};
-    use {crate_name}::shapes::{{KioNative, KioType, KioFn0, KioFn1, Sum}};
+    use {crate_name}::ffi::exp::testapi::api::{{relay, through_callback as through}};
+    use {crate_name}::shapes::{{KioNative, KioType, KioUnit, KioFn1, Sum}};
     struct Identity;
-    impl relay::arg0_arm1_impl<StubHost> for Identity {{
+    impl relay::ValueArm2Impl<relay::ValueArm2> for Identity {{
         fn specialize<T: KioType>(&self) -> KioFn1<T, T> {{ KioFn1::new(|value| {{ println!("poly call"); value }}) }}
     }}
-    impl through::arg0_arm1_impl<StubHost> for Identity {{
-        fn specialize<T: KioType>(&self) -> KioFn1<T, T> {{ KioFn1::new(|value| {{ println!("poly call"); value }}) }}
-    }}
-    struct CallbackForward(through::arg1_cbarg_arm1<StubHost>);
-    impl through::arg1_cbret_arm1_impl<StubHost> for CallbackForward {{
+    struct CallbackForward(through::CallbackInputArm2);
+    impl through::CallbackOutputArm2Impl<through::CallbackOutputArm2> for CallbackForward {{
         fn specialize<T: KioType>(&self) -> KioFn1<T, T> {{
-            <_ as through::arg1_cbarg_arm1_impl<StubHost>>::specialize::<T>(&self.0)
+            self.0.specialize::<T>()
         }}
     }}
-    let callback = through::arg1::<StubHost>::new(|value| {{
+    let callback = through::Callback::<StubHost>::new(|value| {{
         println!("callback");
         match value {{
             Sum::Left(step) => Sum::Left(step),
-            Sum::Right(identity) => Sum::Right(through::arg1_cbret_arm1::<StubHost>::new(CallbackForward(identity))),
+            Sum::Right(identity) => Sum::Right(through::CallbackOutputArm2::new(CallbackForward(identity))),
         }}
     }});
 "#);
                     for (alias, method, callback_arg) in [
                         ("relay", "relay", ""),
-                        ("through", "throughCallback", ", callback.clone()"),
+                        ("through", "through_callback", ", callback.clone()"),
                     ] {
                         body.push_str(&format!(r#"
-    let unit: {alias}::arg0<StubHost> = Sum::Left(KioFn0::new(|| {{ println!("unit call"); 17 }}));
+    let unit: {alias}::Value<StubHost> = Sum::Left(KioFn1::<KioUnit, _>::new(|()| {{ println!("unit call"); 17 }}));
     let returned = pkg.testapi.api.{method}(unit{callback_arg});
     println!("unit ready");
     match returned {{
-        Sum::Left(step) => {{ let number = step.call(); assert_eq!(number, 17); println!("{{}}", number); }}
+        Sum::Left(step) => {{ let number = step.call(()); assert_eq!(number, 17); println!("{{}}", number); }}
         _ => panic!("Unit arm changed"),
     }}
-    let poly: {alias}::arg0<StubHost> = Sum::Right({alias}::arg0_arm1::<StubHost>::new(Identity));
+    let poly: {alias}::Value<StubHost> = Sum::Right({alias}::ValueArm2::new(Identity));
     let returned = pkg.testapi.api.{method}(poly{callback_arg});
     println!("poly ready");
     match returned {{
         Sum::Right(identity) => {{
-            let integer = <_ as {alias}::ret_arm1_impl<StubHost>>::specialize::<KioNative<i32>>(&identity).call(23);
+            let integer = identity.specialize::<KioNative<i32>>().call(23);
             assert_eq!(integer, 23);
             println!("{{}}", integer);
-            let text = <_ as {alias}::ret_arm1_impl<StubHost>>::specialize::<KioNative<String>>(&identity).call("identity".to_owned());
+            let text = identity.specialize::<KioNative<String>>().call("identity".to_owned());
             assert_eq!(text, "identity");
             println!("{{}}", text);
         }}
@@ -1291,29 +1424,29 @@ fn build_driver_for_protocol(
                         Some(r) => format!("pkg.{r}.main"),
                         None => "pkg".to_owned(),
                     };
-                    let exp = format!("{crate_name}::ffi::exp::testapi_main");
+                    let exp = format!("{crate_name}::ffi::exp::testapi::main");
                     let shapes = format!("{crate_name}::shapes");
                     format!(
                         "    let product_calls = ::std::rc::Rc::new(::std::cell::Cell::new(0));\n\
                          \x20   let count = product_calls.clone();\n\
-                         \x20   let product: {exp}__applyProduct::arg0<StubHost> = {exp}__applyProduct::arg0::<StubHost> {{ _0: {shapes}::KioFn1::new(move |value| {{ count.set(count.get() + 1); value + 5 }}), _1: 11 }};\n\
-                         \x20   assert_eq!({main}.applyProduct(product.clone()), 16);\n\
-                         \x20   let echoed_product = {main}.echoProduct({exp}__echoProduct::arg0::<StubHost> {{ _0: product._0, _1: 17 }});\n\
+                         \x20   let product: {exp}::apply_product::Input<StubHost> = {exp}::apply_product::Input::<StubHost> {{ _0: {shapes}::KioFn1::new(move |value| {{ count.set(count.get() + 1); value + 5 }}), _1: 11 }};\n\
+                         \x20   assert_eq!({main}.apply_product(product.clone()), 16);\n\
+                         \x20   let echoed_product = {main}.echo_product({exp}::echo_product::Value::<StubHost> {{ _0: product._0, _1: 17 }});\n\
                          \x20   assert_eq!(echoed_product._1, 17);\n\
                          \x20   assert_eq!(echoed_product._0.call(echoed_product._1), 22);\n\
-                         \x20   let made_product = {main}.makeProduct(23);\n\
+                         \x20   let made_product = {main}.make_product(23);\n\
                          \x20   assert_eq!(made_product._1, 23);\n\
                          \x20   assert_eq!(made_product._0.call(29), 29);\n\
                          \x20   let sum_calls = ::std::rc::Rc::new(::std::cell::Cell::new(0));\n\
                          \x20   let count = sum_calls.clone();\n\
-                         \x20   let sum: {exp}__applySum::arg0<StubHost> = {exp}__applySum::arg0::<StubHost>::Left({shapes}::KioFn1::new(move |value| {{ count.set(count.get() + 1); value + 7 }}));\n\
-                         \x20   assert_eq!({main}.applySum(sum.clone(), 31), 38);\n\
-                         \x20   match {main}.echoSum(sum) {{ {shapes}::Sum::Left(step) => assert_eq!(step.call(37), 44), _ => panic!(\"callable sum arm changed\") }}\n\
-                         \x20   match {main}.makeCallableSum() {{ {shapes}::Sum::Left(step) => assert_eq!(step.call(41), 41), _ => panic!(\"callable sum arm changed\") }}\n\
-                         \x20   let scalar = {main}.makeScalarSum(97);\n\
+                         \x20   let sum: {exp}::apply_sum::Value<StubHost> = {exp}::apply_sum::Value::<StubHost>::Left({shapes}::KioFn1::new(move |value| {{ count.set(count.get() + 1); value + 7 }}));\n\
+                         \x20   assert_eq!({main}.apply_sum(sum.clone(), 31), 38);\n\
+                         \x20   match {main}.echo_sum(sum) {{ {shapes}::Sum::Left(step) => assert_eq!(step.call(37), 44), _ => panic!(\"callable sum arm changed\") }}\n\
+                         \x20   match {main}.make_callable_sum() {{ {shapes}::Sum::Left(step) => assert_eq!(step.call(41), 41), _ => panic!(\"callable sum arm changed\") }}\n\
+                         \x20   let scalar = {main}.make_scalar_sum(97);\n\
                          \x20   match &scalar {{ {shapes}::Sum::Right(value) => assert_eq!(*value, 97), _ => panic!(\"scalar sum arm changed\") }}\n\
-                         \x20   assert_eq!({main}.applySum(scalar.clone(), 43), 97);\n\
-                         \x20   match {main}.echoSum(scalar) {{ {shapes}::Sum::Right(value) => assert_eq!(value, 97), _ => panic!(\"scalar sum arm changed\") }}\n\
+                         \x20   assert_eq!({main}.apply_sum(scalar.clone(), 43), 97);\n\
+                         \x20   match {main}.echo_sum(scalar) {{ {shapes}::Sum::Right(value) => assert_eq!(value, 97), _ => panic!(\"scalar sum arm changed\") }}\n\
                          \x20   assert_eq!(product_calls.get(), 2);\n\
                          \x20   assert_eq!(sum_calls.get(), 2);\n\
                          \x20   println!(\"callable slots ok\");\n"
@@ -1326,7 +1459,7 @@ fn build_driver_for_protocol(
                     };
                     let mut script = String::new();
                     for (leaf, expected) in NUMERIC_LITERAL_SAMPLES {
-                        let member = host_api::host_name_core(leaf);
+                        let member = rust_ident(leaf);
                         let check = match expected {
                             NumericLiteralExpected::Integer(role, value) => format!(
                                 "assert_eq!({main}.{member}(), {value}_{});", role.role()),
@@ -1348,30 +1481,30 @@ fn build_driver_for_protocol(
                     format!(
                         "    let signed = -1208925819614629174706299_i128;\n\
                          \x20   let unsigned = 2417851639229258349412391_u128;\n\
-                         \x20   assert_eq!({main}.echoI128(signed), signed);\n\
-                         \x20   assert_eq!({main}.echoU128(unsigned), unsigned);\n\
-                         \x20   for value in [1.5_f32, -2.25_f32] {{ assert_eq!({main}.echoF32(value), value); }}\n\
-                         \x20   for value in [1.0000000000000002_f64, -3.125_f64] {{ assert_eq!({main}.echoF64(value), value); }}\n\
+                         \x20   assert_eq!({main}.echo_i128(signed), signed);\n\
+                         \x20   assert_eq!({main}.echo_u128(unsigned), unsigned);\n\
+                         \x20   for value in [1.5_f32, -2.25_f32] {{ assert_eq!({main}.echo_f32(value), value); }}\n\
+                         \x20   for value in [1.0000000000000002_f64, -3.125_f64] {{ assert_eq!({main}.echo_f64(value), value); }}\n\
                          \x20   println!(\"scalar payloads ok\");\n"
                     )
                 }
-                ExportDriver::SameArtifactExchange => ("let api_first = &pkg.testapi.api;\nlet api_second = &pkgSecond.testapi.api;\nlet result0 = api_second.readHidden(api_first.makeHidden(17));\nassert_eq!(result0, 17);\nprintln!(\"direct: {}\", result0);\nlet result1 = api_first.readHidden(api_second.makeHidden(29));\nassert_eq!(result1, 29);\nprintln!(\"direct: {}\", result1);\nlet result2 = api_second.readBox(api_first.boxed(api_first.makeHidden(17)));\nassert_eq!(result2, 17);\nprintln!(\"box: {}\", result2);\nlet result3 = api_first.readBox(api_second.boxed(api_second.makeHidden(29)));\nassert_eq!(result3, 29);\nprintln!(\"box: {}\", result3);\nlet result4 = api_second.readPacked(api_first.makePacked(23));\nassert_eq!(result4, 23);\nprintln!(\"packed: {}\", result4);\nlet result5 = api_first.readPacked(api_second.makePacked(31));\nassert_eq!(result5, 31);\nprintln!(\"packed: {}\", result5);\nlet result6 = api_second.runBox(api_first.boxedLater(api_first.makeHidden(17)));\nassert_eq!(result6, 17);\nprintln!(\"callback: {}\", result6);\nlet result7 = api_first.runBox(api_second.boxedLater(api_second.makeHidden(29)));\nassert_eq!(result7, 29);\nprintln!(\"callback: {}\", result7);\n").to_owned(),
+                ExportDriver::SameArtifactExchange => ("let api_first = &pkg.testapi.api;\nlet api_second = &pkgSecond.testapi.api;\nlet result0 = api_second.read_hidden(api_first.make_hidden(17));\nassert_eq!(result0, 17);\nprintln!(\"direct: {}\", result0);\nlet result1 = api_first.read_hidden(api_second.make_hidden(29));\nassert_eq!(result1, 29);\nprintln!(\"direct: {}\", result1);\nlet result2 = api_second.read_box(api_first.boxed(api_first.make_hidden(17)));\nassert_eq!(result2, 17);\nprintln!(\"box: {}\", result2);\nlet result3 = api_first.read_box(api_second.boxed(api_second.make_hidden(29)));\nassert_eq!(result3, 29);\nprintln!(\"box: {}\", result3);\nlet result4 = api_second.read_packed(api_first.make_packed(23));\nassert_eq!(result4, 23);\nprintln!(\"packed: {}\", result4);\nlet result5 = api_first.read_packed(api_second.make_packed(31));\nassert_eq!(result5, 31);\nprintln!(\"packed: {}\", result5);\nlet result6 = api_second.run_box(api_first.boxed_later(api_first.make_hidden(17)));\nassert_eq!(result6, 17);\nprintln!(\"callback: {}\", result6);\nlet result7 = api_first.run_box(api_second.boxed_later(api_second.make_hidden(29)));\nassert_eq!(result7, 29);\nprintln!(\"callback: {}\", result7);\n").to_owned(),
                 ExportDriver::HostOwnedRoundtrip => {
                     let main = match &export_root {
                         Some(r) => format!("pkg.{r}.main"),
                         None => "pkg".to_owned(),
                     };
-                    let box_type = format!("{crate_name}::shapes::KioHostType_testapi__Box");
+                    let box_type = format!("{crate_name}::shapes::testapi::Box");
                     let native = format!("{crate_name}::shapes::KioNative");
                     let value = format!("{crate_name}::shapes::KioValue");
                     format!(
-                        "    for token in [7_i32, 19_i32] {{ assert_eq!({main}.echoToken(token), token); }}\n\
+                        "    for token in [7_i32, 19_i32] {{ assert_eq!({main}.echo_token(token), token); }}\n\
                          \x20   let integer = {box_type}::<StubHost, {native}<i32>>::from_storage(__BoxStorage(::std::rc::Rc::new({value}::<{native}<i32>>::pack(42).into_stored())));\n\
-                         \x20   let integer = {main}.echoBox::<{native}<i32>>(integer).into_storage();\n\
-                         \x20   assert_eq!({value}::<{native}<i32>>::from_stored(integer.0.as_ref().clone()).unpack(), 42);\n\
+                         \x20   let integer = {main}.echo_box::<{native}<i32>>(integer).into_storage();\n\
+                         \x20   assert_eq!(integer.0.as_ref().clone().assume_type::<{native}<i32>>().unpack(), 42);\n\
                          \x20   let text = {box_type}::<StubHost, {native}<String>>::from_storage(__BoxStorage(::std::rc::Rc::new({value}::<{native}<String>>::pack(\"box-value\".to_owned()).into_stored())));\n\
-                         \x20   let text = {main}.echoBox::<{native}<String>>(text).into_storage();\n\
-                         \x20   assert_eq!({value}::<{native}<String>>::from_stored(text.0.as_ref().clone()).unpack(), \"box-value\");\n\
+                         \x20   let text = {main}.echo_box::<{native}<String>>(text).into_storage();\n\
+                         \x20   assert_eq!(text.0.as_ref().clone().assume_type::<{native}<String>>().unpack(), \"box-value\");\n\
                          \x20   println!(\"host-owned payloads ok\");\n"
                     )
                 }
@@ -1379,16 +1512,16 @@ fn build_driver_for_protocol(
                     let shapes = format!("{crate_name}::shapes");
                     format!(r#"
     use {shapes}::KioValue;
-    type Number = {shapes}::KioHostTypeMarker_testapi__I32<StubHost>;
+    type Number = {shapes}::testapi::I32<StubHost>;
     type Wrapped = {shapes}::nominal::testapi::main::Wrapped<StubHost, Number>;
-    type WrappedMarker = {shapes}::KioNewtypeMarker_testapi_smain__Wrapped<StubHost, Number>;
+    type WrappedMarker = Wrapped;
     let nominal = Wrapped::mk(SelectedI32(37));
-    let host = {shapes}::KioHostType_testapi__Box::<StubHost, WrappedMarker>::from_storage(__BoxStorage(::std::rc::Rc::new(KioValue::<WrappedMarker>::pack(nominal).into_stored())));
+    let host = {shapes}::testapi::Box::<StubHost, WrappedMarker>::from_storage(__BoxStorage(::std::rc::Rc::new(KioValue::<WrappedMarker>::pack(nominal).into_stored())));
     let main = &pkg.testapi.main;
     println!("{{}}", main.read(host));
     let kio = main.make(SelectedI32(61));
     println!("{{}}", main.read(kio.clone()));
-    let native = KioValue::<WrappedMarker>::from_stored(kio.into_storage().0.as_ref().clone()).unpack();
+    let native = kio.into_storage().0.as_ref().clone().assume_type::<WrappedMarker>().unpack();
     println!("{{}}", main.unwrap(native));
 "#)
                 }
@@ -1396,9 +1529,9 @@ fn build_driver_for_protocol(
                     let shapes = format!("{crate_name}::shapes");
                     let prefix = format!(r#"
     use {shapes}::{{KioType, KioValue, Product, Sum}};
-    type Number = {shapes}::KioHostTypeMarker_testapi__I32<StubHost>;
-    fn boxed<T: KioType>(value: T::Facade) -> {shapes}::KioHostType_testapi__Box<StubHost, T> {{
-        {shapes}::KioHostType_testapi__Box::from_storage(__BoxStorage(::std::rc::Rc::new(KioValue::<T>::pack(value).into_stored())))
+    type Number = {shapes}::testapi::I32<StubHost>;
+    fn boxed<T: KioType>(value: T::Facade) -> {shapes}::testapi::Box<StubHost, T> {{
+        {shapes}::testapi::Box::from_storage(__BoxStorage(::std::rc::Rc::new(KioValue::<T>::pack(value).into_stored())))
     }}
     let main = &pkg.testapi.main;
 "#);
@@ -1412,22 +1545,22 @@ fn build_driver_for_protocol(
                     } else {
                         format!(r#"
     type Choice = {shapes}::KioSum<Number, {shapes}::KioUnit>;
-    println!("{{}}", main.readSum(boxed::<Choice>(Sum::Left(SelectedI32(19)))));
-    println!("{{}}", main.readSum(boxed::<Choice>(Sum::Right(()))));
-    println!("{{}}", main.readSum(main.makeSum()));
-    println!("{{}}", main.readSum(main.makeEmpty()));
+    println!("{{}}", main.read_sum(boxed::<Choice>(Sum::Left(SelectedI32(19)))));
+    println!("{{}}", main.read_sum(boxed::<Choice>(Sum::Right(()))));
+    println!("{{}}", main.read_sum(main.make_sum()));
+    println!("{{}}", main.read_sum(main.make_empty()));
     let calls = ::std::rc::Rc::new(::std::cell::Cell::new(0));
     let observed = calls.clone();
     let step = {shapes}::KioFn1::<Number, Number>::new(move |value| {{ observed.set(observed.get() + 1); println!("call"); SelectedI32(value.0 + 1) }});
-    let host = boxed::<{shapes}::KioFunction1<Number, Number>>(step);
+    let host = boxed::<{shapes}::KioFn1<Number, Number>>(step);
     assert_eq!(calls.get(), 0);
     println!("{{}}", main.call(host.clone(), SelectedI32(31)));
     println!("{{}}", main.call(host, SelectedI32(43)));
     assert_eq!(calls.get(), 2);
-    println!("{{}}", main.call(main.makeCallable(), SelectedI32(47)));
+    println!("{{}}", main.call(main.make_callable(), SelectedI32(47)));
     let nominal = {shapes}::nominal::testapi::main::Wrapped::<StubHost>::mk(Product {{ _0: SelectedI32(41), _1: SelectedI32(43) }});
-    let host = boxed::<{shapes}::KioNewtypeMarker_testapi_smain__Wrapped<StubHost>>(nominal);
-    for value in [main.readNominal(host), main.readNominal(main.makeNominal())] {{ println!("{{}} {{}}", value._0, value._1); }}
+    let host = boxed::<{shapes}::nominal::testapi::main::Wrapped<StubHost>>(nominal);
+    for value in [main.read_nominal(host), main.read_nominal(main.make_nominal())] {{ println!("{{}} {{}}", value._0, value._1); }}
 "#)
                     };
                     prefix + &body
@@ -1446,7 +1579,7 @@ fn build_driver_for_protocol(
                         None => "pkg".to_owned(),
                     };
                     let wide_alias =
-                        format!("{crate_name}::ffi::exp::testapi_main__rotate::arg0::<StubHost>");
+                        format!("{crate_name}::ffi::exp::testapi::main::rotate::Input::<StubHost>");
                     let product = format!("{crate_name}::shapes::Product");
                     let wide = right_nested_product_literal(
                         &wide_alias,
@@ -1457,7 +1590,7 @@ fn build_driver_for_protocol(
                     let rotated_1 = right_nested_product_access("rotated", 1, 12);
                     let rotated_11 = right_nested_product_access("rotated", 11, 12);
                     let classify_alias =
-                        format!("{crate_name}::ffi::exp::testapi_main__classify::arg0::<StubHost>");
+                        format!("{crate_name}::ffi::exp::testapi::main::classify::Value::<StubHost>");
                     let sum = format!("{crate_name}::shapes::Sum");
                     let classify_0 = right_nested_sum_literal(&classify_alias, &sum, 0, 10, "1i8");
                     let classify_4 = right_nested_sum_literal(&classify_alias, &sum, 4, 10, "5u8");
@@ -1495,25 +1628,25 @@ fn build_driver_for_protocol(
                         })
                         .collect::<String>();
                     format!(
-                        "    let p = {crate_name}::ffi::exp::testapi_main__pairSwap::arg0::<StubHost> {{ _0: 42, _1: \"hello\".to_string() }};\n\
-                 \x20   let q = {main_ns}.pairSwap(p);\n\
+                        "    let p = {crate_name}::ffi::exp::testapi::main::pair_swap::Input::<StubHost> {{ _0: 42, _1: \"hello\".to_string() }};\n\
+                 \x20   let q = {main_ns}.pair_swap(p);\n\
                  \x20   println!(\"{{}} {{}}\", q._0, q._1);\n\
-                 \x20   println!(\"{{}}\", {main_ns}.dispatchLeft({crate_name}::ffi::exp::testapi_main__dispatchLeft::arg0::<StubHost>::Left(7)));\n\
-                 \x20   println!(\"{{}}\", {main_ns}.dispatchLeft({crate_name}::ffi::exp::testapi_main__dispatchLeft::arg0::<StubHost>::Right(\"from-sum\".to_string())));\n\
+                 \x20   println!(\"{{}}\", {main_ns}.dispatch_left({crate_name}::ffi::exp::testapi::main::dispatch_left::S::<StubHost>::Left(7)));\n\
+                 \x20   println!(\"{{}}\", {main_ns}.dispatch_left({crate_name}::ffi::exp::testapi::main::dispatch_left::S::<StubHost>::Right(\"from-sum\".to_string())));\n\
                  \x20   let wide = {wide};\n\
                  \x20   let rotated = {main_ns}.rotate(wide);\n\
                  \x20   println!(\"{{}} {{}} {{}}\", {rotated_0}, {rotated_1}, {rotated_11});\n\
                  \x20   println!(\"{{}}\", {main_ns}.classify({classify_0}));\n\
                  \x20   println!(\"{{}}\", {main_ns}.classify({classify_4}));\n\
                  \x20   println!(\"{{}}\", {main_ns}.classify({classify_9}));\n\
-                 \x20   let first = {main_ns}.chooseFirst();\n\
+                 \x20   let first = {main_ns}.choose_first();\n\
                  \x20   println!(\"{{}}\", {main_ns}.classify(first));\n\
-                 \x20   let middle = {main_ns}.chooseMiddle();\n\
+                 \x20   let middle = {main_ns}.choose_middle();\n\
                  \x20   println!(\"{{}}\", {main_ns}.classify(middle));\n\
-                 \x20   let last = {main_ns}.chooseLast();\n\
+                 \x20   let last = {main_ns}.choose_last();\n\
                  \x20   println!(\"{{}}\", {main_ns}.classify(last));\n\
                  \x20   for sample in [{samples}] {{\n\
-                 \x20       let returned = {main_ns}.echoSum(sample);\n\
+                 \x20       let returned = {main_ns}.echo_sum(sample);\n\
                  \x20       let payload = match &returned {{\n{payload_arms}\
                  \x20       }};\n\
                  \x20       println!(\"{{}} {{}}\", {main_ns}.classify(returned), payload);\n\
@@ -1526,7 +1659,7 @@ fn build_driver_for_protocol(
                     // `pkg.main`. Call it and read the returned product back
                     // through its positional `_0` / `_1` fields — the
                     // spec-mandated structural-product FFI field names. The
-                    // return type is named through the `exp::main__make_pair::ret`
+                    // return type is named through the `exp::main::make_pair::Output`
                     // alias so the runner references the exact generic shell
                     // without re-deriving its semantic identity.
                     let main_ns = match &export_root {
@@ -1534,7 +1667,7 @@ fn build_driver_for_protocol(
                         None => "pkg.main".to_owned(),
                     };
                     format!(
-                        "    let q: {crate_name}::ffi::exp::main__makePair::ret<StubHost> = {main_ns}.makePair(7, \"hello\".to_string());\n\
+                        "    let q: {crate_name}::ffi::exp::main::make_pair::Output<StubHost> = {main_ns}.make_pair(7, \"hello\".to_string());\n\
                  \x20   println!(\"{{}} {{}}\", q._0, q._1);\n"
                     )
                 }
@@ -1549,7 +1682,7 @@ fn build_driver_for_protocol(
                         None => "pkg.main".to_owned(),
                     };
                     format!(
-                        "    println!(\"{{}}\", {main_ns}.firstOr(0, {main_ns}.pack(7, \"hi\".to_string())));\n"
+                        "    println!(\"{{}}\", {main_ns}.first_or(0, {main_ns}.pack(7, \"hi\".to_string())));\n"
                     )
                 }
                 ExportDriver::CurriedFacade => {
@@ -1573,9 +1706,9 @@ fn build_driver_for_protocol(
                     };
                     format!(
                         "    let string_step = {crate_name}::shapes::KioFn1::<{crate_name}::shapes::KioNative<String>, {crate_name}::shapes::KioNative<String>>::new(|s| format!(\"via: {{s}}\"));\n\
-                 \x20   println!(\"{{}}\", {main_ns}.applyVia::<{crate_name}::shapes::KioNative<String>, {crate_name}::shapes::KioNative<String>>(string_step, \"apply\".to_string()));\n\
+                 \x20   println!(\"{{}}\", {main_ns}.apply_via::<{crate_name}::shapes::KioNative<String>, {crate_name}::shapes::KioNative<String>>(string_step, \"apply\".to_string()));\n\
                  \x20   let int_step = {crate_name}::shapes::KioFn1::<{crate_name}::shapes::KioNative<i32>, {crate_name}::shapes::KioNative<i32>>::new(|n| n + 8);\n\
-                 \x20   println!(\"{{}}\", {main_ns}.applyVia::<{crate_name}::shapes::KioNative<i32>, {crate_name}::shapes::KioNative<i32>>(int_step, 7));\n"
+                 \x20   println!(\"{{}}\", {main_ns}.apply_via::<{crate_name}::shapes::KioNative<i32>, {crate_name}::shapes::KioNative<i32>>(int_step, 7));\n"
                     )
                 }
                 ExportDriver::NestedCurriedRoundtrip => {
@@ -1584,13 +1717,13 @@ fn build_driver_for_protocol(
                         None => "pkg.api".to_owned(),
                     };
                     format!(
-                        "    let join = {crate_name}::ffi::exp::testapi_api__viaHost::arg0::<StubHost>::new(|left| {{\n\
-                                 {crate_name}::ffi::exp::testapi_api__viaHost::arg0_cbret::<StubHost>::new(move |right| format!(\"{{left}}/{{right}}\"))\n\
+                        "    let join = {crate_name}::ffi::exp::testapi::api::via_host::F::<StubHost>::new(|left| {{\n\
+                                 {crate_name}::ffi::exp::testapi::api::via_host::FOutput::<StubHost>::new(move |right| format!(\"{{left}}/{{right}}\"))\n\
                              }});\n\
-                             let via_host = {api}.viaHost(join.clone());\n\
+                             let via_host = {api}.via_host(join.clone());\n\
                              let via_host_second = via_host.call(\"env-left\".to_string());\n\
                              println!(\"via host: {{}}\", via_host_second.call(\"env-right\".to_string()));\n\
-                             let round_export = {api}.roundExport(join);\n\
+                             let round_export = {api}.round_export(join);\n\
                              let round_export_second = round_export.call(\"export-left\".to_string());\n\
                              println!(\"round export: {{}}\", round_export_second.call(\"export-right\".to_string()));\n"
                     )
@@ -1611,12 +1744,12 @@ fn build_driver_for_protocol(
     let delayed = {main}.delayed::<{crate_name}::shapes::KioNative<String>>();
     println!("unit-called");
     println!("{{}}", delayed.call("unit-string".to_owned()));
-    println!("{{}}", {main}.ordinary::<{crate_name}::shapes::KioNative<String>>("ordinary-string".to_owned()));
+    println!("{{}}", {main}.ordinary("ordinary-string".to_owned()));
     {main}.phantom::<{crate_name}::shapes::KioNative<()>>();
     println!("phantom-called");
-    {main}.phantomUnit::<{crate_name}::shapes::KioNative<()>>();
+    {main}.phantom_unit::<{crate_name}::shapes::KioNative<()>>();
     println!("phantom-unit-called");
-    use {crate_name}::ffi::exp::testapi_main__poly::ret_impl as _;
+    use {crate_name}::ffi::exp::testapi::main::poly::OutputImpl as _;
     let poly = {main}.poly::<{crate_name}::shapes::KioNative<()>>();
     println!("poly-returned");
     println!("{{}}", poly.specialize::<{crate_name}::shapes::KioNative<String>>().call("poly-string".to_owned()));
@@ -1630,8 +1763,8 @@ fn build_driver_for_protocol(
                         None => "pkg.api".to_owned(),
                     };
                     format!(
-                        "    let callback = {crate_name}::ffi::exp::testapi_api__viaHost::arg0::<StubHost>::new(|()| \"callback\".to_string());\n\
-                         \x20   println!(\"{{}}\", {api}.viaHost(callback));\n"
+                        "    let callback = {crate_name}::ffi::exp::testapi::api::via_host::Callback::<StubHost>::new(|()| \"callback\".to_string());\n\
+                         \x20   println!(\"{{}}\", {api}.via_host(callback));\n"
                     )
                 }
                 ExportDriver::ReturnedForallCallByValue => {
@@ -1665,9 +1798,9 @@ fn build_driver_for_protocol(
                         "    {api}.pkg();\n\
                              {api}.value();\n\
                              {root}.host.value();\n\
-                             {root}.modApiValue.value();\n\
+                             {root}.mod_api_value.value();\n\
                              println!(\"{{}}\", {root}.foo.bar.value(9, 1));\n\
-                             println!(\"{{}}\", {root}.fooBar.value(10, 2));\n\
+                             println!(\"{{}}\", {root}.foo_bar.value(10, 2));\n\
                              println!(\"{{}}\", {root}.i.value(41, 1));\n\
                              {api}.child();\n\
                              println!(\"api.child function\");\n\
@@ -1719,7 +1852,7 @@ fn build_driver_for_protocol(
                         Some(r) => format!("pkg.{r}.main"),
                         None => "pkg.main".to_owned(),
                     };
-                    format!("    println!(\"{{}}\", {main_ns}.toI32({main_ns}.fromI32(7)));\n")
+                    format!("    println!(\"{{}}\", {main_ns}.to_i32({main_ns}.from_i32(7)));\n")
                 }
                 ExportDriver::RecursiveNewtypeBoundary => {
                     let main_ns = match &export_root {
@@ -1728,27 +1861,27 @@ fn build_driver_for_protocol(
                     };
                     let root = format!("{crate_name}::shapes::nominal::main::Root::<StubHost>");
                     format!(
-                        "    let payload = {main_ns}.basePayload();\n\
+                        "    let payload = {main_ns}.base_payload();\n\
                          \x20   let root = {root}::mk(payload);\n\
                          \x20   let kept = {main_ns}.keep(root);\n\
                          \x20   let projected = {root}::get(kept);\n\
-                         \x20   println!(\"{{}}\", {main_ns}.acceptPayload(projected));\n"
+                         \x20   println!(\"{{}}\", {main_ns}.accept_payload(projected));\n"
                     )
                 }
                 ExportDriver::NewtypeVisibilityFacade => {
                     let mut body = format!(
                         "    let input_a: SelectedI32 = SelectedI32(11);\n    \
-             let a: {crate_name}::shapes::nominal::testapi::types::OpaqueA<StubHost> = pkg.testapi.types.makeA(input_a);\n    \
-             let out_a: SelectedI32 = pkg.testapi.types.readA(a);\n    \
+             let a: {crate_name}::shapes::nominal::testapi::types::OpaqueA<StubHost> = pkg.testapi.types.make_a(input_a);\n    \
+             let out_a: SelectedI32 = pkg.testapi.types.read_a(a);\n    \
              println!(\"{{}}\", out_a.0);\n    \
              let input_b: SelectedI32 = SelectedI32(22);\n    \
-             let b: {crate_name}::shapes::nominal::testapi::types::OpaqueB<StubHost> = pkg.testapi.types.makeB(input_b);\n    \
-             let out_b: SelectedI32 = pkg.testapi.types.readB(b);\n    \
+             let b: {crate_name}::shapes::nominal::testapi::types::OpaqueB<StubHost> = pkg.testapi.types.make_b(input_b);\n    \
+             let out_b: SelectedI32 = pkg.testapi.types.read_b(b);\n    \
              println!(\"{{}}\", out_b.0);\n    \
              let c: {crate_name}::shapes::nominal::testapi::types::ConstructorOnly<StubHost> = {crate_name}::shapes::nominal::testapi::types::ConstructorOnly::<StubHost>::mk(SelectedI32(33));\n    \
-             let out_c: SelectedI32 = pkg.testapi.types.readConstructorOnlyValue(c);\n    \
+             let out_c: SelectedI32 = pkg.testapi.types.read_constructor_only_value(c);\n    \
              println!(\"{{}}\", out_c.0);\n    \
-             let p: {crate_name}::shapes::nominal::testapi::types::ProjectorOnly<StubHost> = pkg.testapi.types.makeProjectorOnlyValue(SelectedI32(44));\n    \
+             let p: {crate_name}::shapes::nominal::testapi::types::ProjectorOnly<StubHost> = pkg.testapi.types.make_projector_only_value(SelectedI32(44));\n    \
              let out_p: SelectedI32 = {crate_name}::shapes::nominal::testapi::types::ProjectorOnly::<StubHost>::get(p);\n    \
              println!(\"{{}}\", out_p.0);\n    \
              let both: {crate_name}::shapes::nominal::testapi::types::BothPublic<StubHost> = {crate_name}::shapes::nominal::testapi::types::BothPublic::<StubHost>::mk(SelectedI32(55));\n    \
@@ -1765,83 +1898,82 @@ fn build_driver_for_protocol(
              let out_right: SelectedI32 = {crate_name}::shapes::nominal::testapi::right::Shared::<StubHost>::get(right_reboxed);\n    \
              println!(\"{{}}\", out_right.0);\n    \
              let constructor_pair = {crate_name}::shapes::nominal::testapi::types::ConstructorPair::<StubHost>::mk({crate_name}::shapes::Product {{ _0: SelectedI32(81), _1: SelectedI32(82) }});\n    \
-             let constructor_pair_out = pkg.testapi.types.readConstructorPairValue(constructor_pair);\n    \
+             let constructor_pair_out = pkg.testapi.types.read_constructor_pair_value(constructor_pair);\n    \
              println!(\"{{}} {{}}\", constructor_pair_out._0.0, constructor_pair_out._1.0);\n    \
-             let projector_pair = pkg.testapi.types.makeProjectorPairValue({crate_name}::shapes::Product {{ _0: constructor_pair_out._0.clone(), _1: constructor_pair_out._1.clone() }});\n    \
+             let projector_pair = pkg.testapi.types.make_projector_pair_value({crate_name}::shapes::Product {{ _0: constructor_pair_out._0.clone(), _1: constructor_pair_out._1.clone() }});\n    \
              let projector_pair_out = {crate_name}::shapes::nominal::testapi::types::ProjectorPair::<StubHost>::get(projector_pair);\n    \
              println!(\"{{}} {{}}\", projector_pair_out._0.0, projector_pair_out._1.0);\n    \
              let constructor_generic = {crate_name}::shapes::nominal::testapi::types::ConstructorGeneric::<StubHost, {crate_name}::shapes::KioNative<SelectedI32>>::mk(SelectedI32(85));\n    \
-             let constructor_generic_out: SelectedI32 = pkg.testapi.types.readConstructorGenericValue(constructor_generic);\n    \
+             let constructor_generic_out: SelectedI32 = pkg.testapi.types.read_constructor_generic_value(constructor_generic);\n    \
              println!(\"{{}}\", constructor_generic_out.0);\n    \
-             let projector_generic = pkg.testapi.types.makeProjectorGenericValue(SelectedI32(86));\n    \
+             let projector_generic = pkg.testapi.types.make_projector_generic_value(SelectedI32(86));\n    \
              let projector_generic_out: SelectedI32 = {crate_name}::shapes::nominal::testapi::types::ProjectorGeneric::<StubHost, {crate_name}::shapes::KioNative<SelectedI32>>::get(projector_generic);\n    \
              println!(\"{{}}\", projector_generic_out.0);\n    \
-             let packed_fn = {crate_name}::ffi::exp::testapi_types__PackedFunction::mk_arg0::<StubHost>::new(|args| SelectedI32(args._0.0 + args._1.0));\n    \
+             let packed_fn = {crate_name}::ffi::exp::testapi::types::PackedFunction::mk::Input::<StubHost>::new(|args| SelectedI32(args._0.0 + args._1.0));\n    \
              let packed = {crate_name}::shapes::nominal::testapi::types::PackedFunction::<StubHost>::mk(packed_fn);\n    \
              let unpacked = {crate_name}::shapes::nominal::testapi::types::PackedFunction::<StubHost>::get(packed);\n    \
              println!(\"{{}}\", unpacked.call({crate_name}::shapes::Product {{ _0: constructor_pair_out._0, _1: constructor_pair_out._1 }}).0);\n    \
              struct Select89;\n    \
-             impl {crate_name}::ffi::exp::testapi_types__ExistentialUnit::get_continuation_impl<StubHost, {crate_name}::shapes::KioNative<i32>> for Select89 {{\n    \
+             impl {crate_name}::ffi::exp::testapi::types::ExistentialUnit::get::ContinuationImpl<{crate_name}::ffi::exp::testapi::types::ExistentialUnit::get::Continuation<{crate_name}::shapes::KioNative<i32>>> for Select89 {{\n    \
                  fn specialize<__KioHidden: {crate_name}::shapes::KioType>(&self) -> {crate_name}::shapes::KioFn1<__KioHidden, {crate_name}::shapes::KioNative<i32>> {{ {crate_name}::shapes::KioFn1::new(|_value| 89) }}\n    \
              }}\n    \
-             let existential = pkg.testapi.types.makeExistentialUnitValue();\n    \
-             let select89 = {crate_name}::ffi::exp::testapi_types__ExistentialUnit::get_continuation::<StubHost, {crate_name}::shapes::KioNative<i32>>::new(Select89);\n    \
+             let existential = pkg.testapi.types.make_existential_unit_value();\n    \
+             let select89 = {crate_name}::ffi::exp::testapi::types::ExistentialUnit::get::Continuation::<{crate_name}::shapes::KioNative<i32>>::new(Select89);\n    \
              let existential_out: i32 = {crate_name}::shapes::nominal::testapi::types::ExistentialUnit::<StubHost>::get(existential, select89);\n    \
              println!(\"{{}}\", existential_out);\n    \
              struct Select90;\n    \
-             impl {crate_name}::ffi::exp::testapi_types__ExistentialEmpty::get_continuation_impl<StubHost, {crate_name}::shapes::KioNative<i32>> for Select90 {{\n    \
-                 fn specialize<__KioHidden: {crate_name}::shapes::KioType>(&self) -> {crate_name}::shapes::KioFn0<{crate_name}::shapes::KioNative<i32>> {{ {crate_name}::shapes::KioFn0::new(|| 90) }}\n    \
+             impl {crate_name}::ffi::exp::testapi::types::ExistentialEmpty::get::ContinuationImpl<{crate_name}::ffi::exp::testapi::types::ExistentialEmpty::get::Continuation<{crate_name}::shapes::KioNative<i32>>> for Select90 {{\n    \
+                 fn specialize<__KioHidden: {crate_name}::shapes::KioType>(&self) -> {crate_name}::shapes::KioFn1<{crate_name}::shapes::KioUnit, {crate_name}::shapes::KioNative<i32>> {{ {crate_name}::shapes::KioFn1::new(|()| 90) }}\n    \
              }}\n    \
-             let existential_empty = pkg.testapi.types.makeExistentialEmptyValue();\n    \
-             let select90 = {crate_name}::ffi::exp::testapi_types__ExistentialEmpty::get_continuation::<StubHost, {crate_name}::shapes::KioNative<i32>>::new(Select90);\n    \
+             let existential_empty = pkg.testapi.types.make_existential_empty_value();\n    \
+             let select90 = {crate_name}::ffi::exp::testapi::types::ExistentialEmpty::get::Continuation::<{crate_name}::shapes::KioNative<i32>>::new(Select90);\n    \
              let existential_empty_out: i32 = {crate_name}::shapes::nominal::testapi::types::ExistentialEmpty::<StubHost>::get(existential_empty, select90);\n    \
              println!(\"{{}}\", existential_empty_out);\n    \
-             let recursive_both = {crate_name}::shapes::nominal::testapi::types::RecursiveBoth::<StubHost>::mk(pkg.testapi.types.recursiveBothBasePayload());\n    \
-             println!(\"{{}}\", pkg.testapi.types.recursiveBothPayloadIsBase({crate_name}::shapes::nominal::testapi::types::RecursiveBoth::<StubHost>::get(recursive_both)).0);\n    \
-             let recursive_constructor = {crate_name}::shapes::nominal::testapi::types::RecursiveConstructor::<StubHost>::mk(pkg.testapi.types.recursiveConstructorBasePayload());\n    \
-             println!(\"{{}}\", pkg.testapi.types.recursiveConstructorPayloadIsBase(pkg.testapi.types.readRecursiveConstructorValue(recursive_constructor)).0);\n    \
-             let recursive_projector = pkg.testapi.types.makeRecursiveProjectorBase();\n    \
-             println!(\"{{}}\", pkg.testapi.types.recursiveProjectorPayloadIsBase({crate_name}::shapes::nominal::testapi::types::RecursiveProjector::<StubHost>::get(recursive_projector)).0);\n"
+             let recursive_both = {crate_name}::shapes::nominal::testapi::types::RecursiveBoth::<StubHost>::mk(pkg.testapi.types.recursive_both_base_payload());\n    \
+             println!(\"{{}}\", pkg.testapi.types.recursive_both_payload_is_base({crate_name}::shapes::nominal::testapi::types::RecursiveBoth::<StubHost>::get(recursive_both)).0);\n    \
+             let recursive_constructor = {crate_name}::shapes::nominal::testapi::types::RecursiveConstructor::<StubHost>::mk(pkg.testapi.types.recursive_constructor_base_payload());\n    \
+             println!(\"{{}}\", pkg.testapi.types.recursive_constructor_payload_is_base(pkg.testapi.types.read_recursive_constructor_value(recursive_constructor)).0);\n    \
+             let recursive_projector = pkg.testapi.types.make_recursive_projector_base();\n    \
+             println!(\"{{}}\", pkg.testapi.types.recursive_projector_payload_is_base({crate_name}::shapes::nominal::testapi::types::RecursiveProjector::<StubHost>::get(recursive_projector)).0);\n"
                     );
                     body.push_str(&format!(
                         r#"    use {crate_name}::shapes::{{KioNative, KioType, KioUnit, Product}};
-    use {crate_name}::ffi::exp::testapi_types__ProjectorSpread::get_ret_impl as _;
     struct Spread(::std::rc::Rc<::std::cell::RefCell<Vec<i32>>>);
-    impl {crate_name}::ffi::exp::testapi_types__ConstructorSpread::mk_arg0_impl<StubHost> for Spread {{
-        fn specialize<A: KioType>(&self) -> {crate_name}::ffi::exp::testapi_types__ConstructorSpread::mk_arg0_type_ret<StubHost, A> {{
+    impl {crate_name}::ffi::exp::testapi::types::ConstructorSpread::mk::InputImpl<{crate_name}::ffi::exp::testapi::types::ConstructorSpread::mk::Input<StubHost>> for Spread {{
+        fn specialize<A: KioType>(&self) -> {crate_name}::ffi::exp::testapi::types::ConstructorSpread::mk::InputFn<StubHost, A> {{
             let values = self.0.clone();
-            {crate_name}::ffi::exp::testapi_types__ConstructorSpread::mk_arg0_type_ret::<StubHost, A>::new(move |value| {{ values.borrow_mut().push(value._0.0); SelectedI32(value._0.0 + 3) }})
+            {crate_name}::ffi::exp::testapi::types::ConstructorSpread::mk::InputFn::<StubHost, A>::new(move |value| {{ values.borrow_mut().push(value._0.0); SelectedI32(value._0.0 + 3) }})
         }}
     }}
     let inputs = ::std::rc::Rc::new(::std::cell::RefCell::new(Vec::new()));
-    let callback = {crate_name}::ffi::exp::testapi_types__ConstructorSpread::mk_arg0::<StubHost>::new(Spread(inputs.clone()));
+    let callback = {crate_name}::ffi::exp::testapi::types::ConstructorSpread::mk::Input::<StubHost>::new(Spread(inputs.clone()));
     let constructed = {crate_name}::shapes::nominal::testapi::types::ConstructorSpread::<StubHost>::mk(callback);
-    assert_eq!(pkg.testapi.types.invokeConstructorSpreadI32(constructed.clone(), SelectedI32(101)).0, 104);
-    assert_eq!(pkg.testapi.types.invokeConstructorSpreadUnit(constructed, SelectedI32(102)).0, 105);
+    assert_eq!(pkg.testapi.types.invoke_constructor_spread_i32(constructed.clone(), SelectedI32(101)).0, 104);
+    assert_eq!(pkg.testapi.types.invoke_constructor_spread_unit(constructed, SelectedI32(102)).0, 105);
     assert_eq!(*inputs.borrow(), [101, 102]);
-    let projected = {crate_name}::shapes::nominal::testapi::types::ProjectorSpread::<StubHost>::get(pkg.testapi.types.makeProjectorSpreadValue());
+    let projected = {crate_name}::shapes::nominal::testapi::types::ProjectorSpread::<StubHost>::get(pkg.testapi.types.make_projector_spread_value());
     assert_eq!(projected.specialize::<KioNative<SelectedI32>>().call(Product {{ _0: SelectedI32(111), _1: SelectedI32(1) }}).0, 111);
     assert_eq!(projected.specialize::<KioUnit>().call(Product {{ _0: SelectedI32(112), _1: () }}).0, 112);
     struct OpenSpread(::std::rc::Rc<::std::cell::Cell<usize>>);
-    impl {crate_name}::ffi::exp::testapi_types__ExistentialSpread::get_continuation_impl<StubHost, KioNative<i32>> for OpenSpread {{
-        fn specialize<U: KioType>(&self) -> {crate_name}::ffi::exp::testapi_types__ExistentialSpread::get_continuation_type_ret<StubHost, KioNative<i32>, U> {{
+    impl {crate_name}::ffi::exp::testapi::types::ExistentialSpread::get::ContinuationImpl<{crate_name}::ffi::exp::testapi::types::ExistentialSpread::get::Continuation<KioNative<i32>>> for OpenSpread {{
+        fn specialize<U: KioType>(&self) -> {crate_name}::ffi::exp::testapi::types::ExistentialSpread::get::ContinuationFn<KioNative<i32>, U> {{
             let count = self.0.clone();
-            {crate_name}::ffi::exp::testapi_types__ExistentialSpread::get_continuation_type_ret::<StubHost, KioNative<i32>, U>::new(move |_value| {{ count.set(count.get() + 1); 91 }})
+            {crate_name}::ffi::exp::testapi::types::ExistentialSpread::get::ContinuationFn::<KioNative<i32>, U>::new(move |_value| {{ count.set(count.get() + 1); 91 }})
         }}
     }}
     struct OpenRecursive(::std::rc::Rc<::std::cell::Cell<usize>>);
-    impl {crate_name}::ffi::exp::testapi_types__RecursiveExistentialFunction::get_continuation_impl<StubHost, KioNative<i32>> for OpenRecursive {{
-        fn specialize<U: KioType>(&self) -> {crate_name}::ffi::exp::testapi_types__RecursiveExistentialFunction::get_continuation_type_ret<StubHost, KioNative<i32>, U> {{
+    impl {crate_name}::ffi::exp::testapi::types::RecursiveExistentialFunction::get::ContinuationImpl<{crate_name}::ffi::exp::testapi::types::RecursiveExistentialFunction::get::Continuation<StubHost, KioNative<i32>>> for OpenRecursive {{
+        fn specialize<U: KioType>(&self) -> {crate_name}::ffi::exp::testapi::types::RecursiveExistentialFunction::get::ContinuationFn<StubHost, KioNative<i32>, U> {{
             let count = self.0.clone();
-            {crate_name}::ffi::exp::testapi_types__RecursiveExistentialFunction::get_continuation_type_ret::<StubHost, KioNative<i32>, U>::new(move |_value| {{ count.set(count.get() + 1); 92 }})
+            {crate_name}::ffi::exp::testapi::types::RecursiveExistentialFunction::get::ContinuationFn::<StubHost, KioNative<i32>, U>::new(move |_value| {{ count.set(count.get() + 1); 92 }})
         }}
     }}
     let spread_opens = ::std::rc::Rc::new(::std::cell::Cell::new(0));
     let recursive_opens = ::std::rc::Rc::new(::std::cell::Cell::new(0));
-    let spread_continuation = {crate_name}::ffi::exp::testapi_types__ExistentialSpread::get_continuation::<StubHost, KioNative<i32>>::new(OpenSpread(spread_opens.clone()));
-    let recursive_continuation = {crate_name}::ffi::exp::testapi_types__RecursiveExistentialFunction::get_continuation::<StubHost, KioNative<i32>>::new(OpenRecursive(recursive_opens.clone()));
-    assert_eq!({crate_name}::shapes::nominal::testapi::types::ExistentialSpread::<StubHost>::get(pkg.testapi.types.makeExistentialSpreadValue(), spread_continuation), 91);
-    assert_eq!({crate_name}::shapes::nominal::testapi::types::RecursiveExistentialFunction::<StubHost>::get(pkg.testapi.types.makeRecursiveExistentialFunctionValue(), recursive_continuation), 92);
+    let spread_continuation = {crate_name}::ffi::exp::testapi::types::ExistentialSpread::get::Continuation::<KioNative<i32>>::new(OpenSpread(spread_opens.clone()));
+    let recursive_continuation = {crate_name}::ffi::exp::testapi::types::RecursiveExistentialFunction::get::Continuation::<StubHost, KioNative<i32>>::new(OpenRecursive(recursive_opens.clone()));
+    assert_eq!({crate_name}::shapes::nominal::testapi::types::ExistentialSpread::<StubHost>::get(pkg.testapi.types.make_existential_spread_value(), spread_continuation), 91);
+    assert_eq!({crate_name}::shapes::nominal::testapi::types::RecursiveExistentialFunction::<StubHost>::get(pkg.testapi.types.make_recursive_existential_function_value(), recursive_continuation), 92);
     assert_eq!(spread_opens.get(), 1);
     assert_eq!(recursive_opens.get(), 1);
 "#
@@ -1849,37 +1981,37 @@ fn build_driver_for_protocol(
                     body
                 }
                 ExportDriver::HostExistentialRoundtrip =>
-                    "    let result = pkg.testapi.main.exercise();\n    assert_eq!((result._0, result._1), (37, 83));\n    EXISTENTIAL_COUNTS.with(|counts| assert_eq!(counts.get(), (2, 2)));\n    println!(\"existential host opening ok\");\n"
+                    "    let result = pkg.testapi.main.exercise();\n    assert_eq!((result._0, result._1), (37, 83));\n    EXISTENTIAL_COUNTS.with(|counts| assert_eq!(counts.get(), (2, 2)));\n    println!(\"existential host opening ok\");\n    assert_eq!(pkg.testapi.main.read_supplied(), 97);\n    SUPPLIED_COUNTS.with(|counts| assert_eq!(counts.get(), (1, 1)));\n    println!(\"existential package opening ok\");\n"
                 .to_owned(),
                 ExportDriver::PublicWordNames => format!(
-                    "    println!(\"{{}}\", pkg.wordApi.readWord());\n    \
-             println!(\"{{}}\", pkg.wordApi._readWord());\n    \
-             println!(\"{{}}\", pkg.wordApi.readWord_());\n    \
-             println!(\"{{}}\", pkg.wordApi._readWord_());\n    \
-             println!(\"{{}}\", pkg.wordApi.readWord__());\n    \
-             let boxed = {crate_name}::shapes::nominal::wordApi::wordNodes::_WordBox__::<StubHost, {crate_name}::shapes::KioNative<i32>>::mk(55);\n    \
-             println!(\"{{}}\", {crate_name}::shapes::nominal::wordApi::wordNodes::_WordBox__::<StubHost, {crate_name}::shapes::KioNative<i32>>::get(boxed));\n    \
-             println!(\"{{}}\", pkg.wordApi.wordNodes.keepWord::<{crate_name}::shapes::KioNative<i32>>(66));\n    \
-             type CountValue = {crate_name}::shapes::KioHostTypeMarker_wordApi__CountValue<StubHost>;\n    \
-             let pair = pkg.wordApi.keepPair({crate_name}::shapes::Product {{ _0: {crate_name}::shapes::nominal::wordApi::wordNodes::_WordBox__::<StubHost, CountValue>::mk(77), _1: {crate_name}::shapes::nominal::wordApi::otherNodes::_WordBox__::<StubHost, CountValue>::mk(88) }});\n    \
-             println!(\"{{}}\", {crate_name}::shapes::nominal::wordApi::wordNodes::_WordBox__::<StubHost, CountValue>::get(pair._0));\n    \
-             println!(\"{{}}\", {crate_name}::shapes::nominal::wordApi::otherNodes::_WordBox__::<StubHost, CountValue>::get(pair._1));\n"
+                    "    println!(\"{{}}\", pkg.word_api.read_word());\n    \
+             println!(\"{{}}\", pkg.word_api._read_word());\n    \
+             println!(\"{{}}\", pkg.word_api.read_word_());\n    \
+             println!(\"{{}}\", pkg.word_api._read_word_());\n    \
+             println!(\"{{}}\", pkg.word_api.read_word__());\n    \
+             let boxed = {crate_name}::shapes::nominal::word_api::word_nodes::_WordBox__::<StubHost, {crate_name}::shapes::KioNative<i32>>::mk(55);\n    \
+             println!(\"{{}}\", {crate_name}::shapes::nominal::word_api::word_nodes::_WordBox__::<StubHost, {crate_name}::shapes::KioNative<i32>>::get(boxed));\n    \
+             println!(\"{{}}\", pkg.word_api.word_nodes.keep_word(66));\n    \
+             type CountValue = {crate_name}::shapes::word_api::CountValue<StubHost>;\n    \
+             let pair = pkg.word_api.keep_pair({crate_name}::shapes::Product {{ _0: {crate_name}::shapes::nominal::word_api::word_nodes::_WordBox__::<StubHost, CountValue>::mk(77), _1: {crate_name}::shapes::nominal::word_api::other_nodes::_WordBox__::<StubHost, CountValue>::mk(88) }});\n    \
+             println!(\"{{}}\", {crate_name}::shapes::nominal::word_api::word_nodes::_WordBox__::<StubHost, CountValue>::get(pair._0));\n    \
+             println!(\"{{}}\", {crate_name}::shapes::nominal::word_api::other_nodes::_WordBox__::<StubHost, CountValue>::get(pair._1));\n"
                 ),
                 ExportDriver::CompoundInputOnce => format!(
                     r#"    let direct = pkg.testapi.main.direct();
     println!("{{}}\n{{}}", direct._0, direct._1);
-    let callback = {crate_name}::ffi::exp::testapi_main__callback::arg0::<StubHost>::new(|| {{
+    let callback = {crate_name}::ffi::exp::testapi::main::callback::F::<StubHost>::new(|| {{
         println!("callback");
         {crate_name}::shapes::Product {{ _0: 9, _1: "callback-value".to_string() }}
     }});
     let result = pkg.testapi.main.callback(callback);
     println!("{{}}\n{{}}", result._0, result._1);
-    let outer = pkg.testapi.main.echoOuter(pkg.testapi.main.makeOuter("nest".to_string(), 11, 13));
+    let outer = pkg.testapi.main.echo_outer(pkg.testapi.main.make_outer("nest".to_string(), 11, 13));
     let outer = {crate_name}::shapes::nominal::testapi::main::Outer::<StubHost>::get(outer);
     let inner = {crate_name}::shapes::nominal::testapi::main::Inner::<StubHost>::get(outer._1);
     println!("{{}}\n{{}}\n{{}}", outer._0, inner._0, inner._1);
     for choice in [pkg.testapi.main.first(17), pkg.testapi.main.middle(19, 23), pkg.testapi.main.last("choice".to_string(), 29, 31)] {{
-        let choice = {crate_name}::shapes::nominal::testapi::main::Choice::<StubHost>::get(pkg.testapi.main.echoChoice(choice));
+        let choice = {crate_name}::shapes::nominal::testapi::main::Choice::<StubHost>::get(pkg.testapi.main.echo_choice(choice));
         match choice {{
             {crate_name}::shapes::Sum::Left(value) => println!("{{}}", value),
             {crate_name}::shapes::Sum::Right({crate_name}::shapes::Sum::Left(value)) => {{
@@ -1893,14 +2025,14 @@ fn build_driver_for_protocol(
             }}
         }}
     }}
-    println!("{{}}", pkg.testapi.main.echoText("atomic".to_string()));
+    println!("{{}}", pkg.testapi.main.echo_text("atomic".to_string()));
 "#
                 ),
                 ExportDriver::NestedProductRoundtrip => {
                     // `make(String, I32, I32) -> Outer` exported in
                     // `testapi/main`, where the label-minted `Inner` wraps
                     // `(I32 & I32)` and `Outer` wraps `(String & Inner)`. The
-                    // return is named through the `exp::testapi_main__make::ret`
+                    // return is named through the `exp::testapi::main::make::Output`
                     // alias; each newtype's payload product is recovered through
                     // its emitted `get` projector and read off the canonical
                     // `Product` facade's `_0` / `_1` fields. Each product nesting
@@ -1911,7 +2043,7 @@ fn build_driver_for_protocol(
                         None => "pkg.main".to_owned(),
                     };
                     format!(
-                        "    let o: {crate_name}::ffi::exp::testapi_main__make::ret<StubHost> = {main_ns}.make(\"nest\".to_string(), 7, 9);\n\
+                        "    let o: {crate_name}::ffi::exp::testapi::main::make::Output<StubHost> = {main_ns}.make(\"nest\".to_string(), 7, 9);\n\
                  \x20   let p = {crate_name}::shapes::nominal::testapi::main::Outer::<StubHost>::get(o);\n\
                  \x20   println!(\"{{}}\", p._0);\n\
                  \x20   let q = {crate_name}::shapes::nominal::testapi::main::Inner::<StubHost>::get(p._1);\n\
@@ -1928,7 +2060,7 @@ fn build_driver_for_protocol(
                     // lives in `testapi/types`.
                     format!(
                         "    type Pair = {crate_name}::shapes::nominal::testapi::types::Pair<StubHost, {crate_name}::shapes::KioNative<String>, {crate_name}::shapes::KioNative<String>>;\n\
-                 \x20   let boxed = Pair::mk({crate_name}::ffi::exp::testapi_types__Pair::mk_arg0::<{crate_name}::shapes::KioNative<String>, {crate_name}::shapes::KioNative<String>> {{ _0: \"export-type-left\".to_string(), _1: \"export-type-right\".to_string() }});\n\
+                 \x20   let boxed = Pair::mk({crate_name}::ffi::exp::testapi::types::Pair::mk::Input::<{crate_name}::shapes::KioNative<String>, {crate_name}::shapes::KioNative<String>> {{ _0: \"export-type-left\".to_string(), _1: \"export-type-right\".to_string() }});\n\
                  \x20   let out = Pair::get(boxed);\n\
                  \x20   println!(\"{{}}\", out._0);\n\
                  \x20   println!(\"{{}}\", out._1);\n"
@@ -1951,7 +2083,7 @@ fn build_driver_for_protocol(
                          \x20   println!(\"{{}}\", selected._0);\n\
                          \x20   println!(\"{{}}\", selected._1._0);\n\
                          \x20   println!(\"{{}}\", selected._1._1);\n\
-                         \x20   let callback_selected = {main_ns}.makeSelect().call({callback_argument});\n\
+                         \x20   let callback_selected = {main_ns}.make_select().call({callback_argument});\n\
                          \x20   println!(\"{{}}\", callback_selected._0);\n\
                          \x20   println!(\"{{}}\", callback_selected._1._0);\n\
                          \x20   println!(\"{{}}\", callback_selected._1._1);\n"
@@ -1984,8 +2116,11 @@ fn build_driver(
     // layout): the host contract is the handle + `Host`, the factory is
     // `create_<ident>`. The `host` module keeps its fixed name.
     let host_trait = format!("{}Host", pascal_case(crate_name));
-    let factory = format!("create_{}", artifact_identity::value_brand(crate_name));
-    let mut impl_body = String::new();
+    let factory = format!(
+        "create_{}",
+        artifact_identity::snake_value_brand(crate_name)
+    );
+    let mut impl_bodies = std::collections::BTreeMap::<&str, String>::new();
     // Track whether the runner's declaration-owned invariant storage needs to
     // be emitted (only when the package declares `host type Array[T]`).
     let mut needs_array_storage = false;
@@ -1998,6 +2133,7 @@ fn build_driver(
             .boundary_name
             .as_deref()
             .expect("exact protocol host type must carry its Rust member");
+        let impl_body = impl_bodies.entry(binding.module).or_default();
         match binding.fixture {
             HostTypeFixture::Role(role) => {
                 impl_body.push_str(&format!(
@@ -2024,7 +2160,7 @@ fn build_driver(
                     "Array protocol fixture must be unary"
                 );
                 needs_array_storage = true;
-                impl_body.push_str(&format!("    type {decl_name}Storage = __ArrayStorage;\n",));
+                impl_body.push_str(&format!("    type {decl_name} = __ArrayStorage;\n",));
             }
             HostTypeFixture::Box => {
                 assert_eq!(
@@ -2033,7 +2169,7 @@ fn build_driver(
                     "Box protocol fixture must be unary"
                 );
                 needs_box_storage = true;
-                impl_body.push_str(&format!("    type {decl_name}Storage = __BoxStorage;\n",));
+                impl_body.push_str(&format!("    type {decl_name} = __BoxStorage;\n",));
             }
             HostTypeFixture::Token => {
                 assert!(
@@ -2055,13 +2191,13 @@ fn build_driver(
             }
         }
     }
-    if !host.types.is_empty() && !host.functions.is_empty() {
-        impl_body.push('\n');
-    }
     debug_assert_eq!(host.functions.len(), contract.host_fns.len());
     for (i, (m, binding)) in host.methods().zip(contract.host_fns).enumerate() {
-        let sig = render_method_sig(m, crate_name);
-        let body = rewrite_crate_paths(&render_rust_body_for_binding(binding, m), crate_name);
+        let impl_body = impl_bodies.entry(binding.module).or_default();
+        let mut sig = render_method_sig(m, crate_name);
+        let mut body = rewrite_crate_paths(&render_rust_body_for_binding(binding, m), crate_name);
+        sig = qualify_rust_host_projections(&sig, contract.host_types, crate_name);
+        body = qualify_rust_host_projections(&body, contract.host_types, crate_name);
         impl_body.push_str(&format!("    {sig} {{\n        {body}\n    }}\n"));
         if i + 1 < host.functions.len() {
             impl_body.push('\n');
@@ -2241,7 +2377,7 @@ fn build_driver(
         ("struct StubHost;", "StubHost")
     };
     let existential_state = if protocol == RunnerProtocol::HostExistentialRoundtrip {
-        "thread_local! { static EXISTENTIAL_COUNTS: ::std::cell::Cell<(usize, usize)> = const { ::std::cell::Cell::new((0, 0)) }; }\n"
+        "thread_local! { static EXISTENTIAL_COUNTS: ::std::cell::Cell<(usize, usize)> = const { ::std::cell::Cell::new((0, 0)) }; static SUPPLIED_COUNTS: ::std::cell::Cell<(usize, usize)> = const { ::std::cell::Cell::new((0, 0)) }; }\n"
     } else {
         ""
     };
@@ -2251,6 +2387,15 @@ fn build_driver(
         ""
     };
 
+    let impl_body = impl_bodies
+        .into_iter()
+        .map(|(owner, body)| {
+            format!(
+                "impl {crate_name}::host::{}::Host for StubHost {{\n{body}}}\n",
+                rust_owner(owner)
+            )
+        })
+        .collect::<String>();
     format!(
         "// Generated by kio-test-runner-rust — do not edit by hand.\n\
          //\n\
@@ -2274,9 +2419,7 @@ fn build_driver(
          {stub_host_decl}\n\
          {existential_state}\n\
          \n\
-         impl {host_trait} for StubHost {{\n\
          {impl_body}\
-         }}\n\
          \n\
          fn main() {{\n\
          \x20   let pkg = {crate_name}::{factory}({stub_host_ctor});\n\
@@ -2394,6 +2537,15 @@ fn struct_literal_expr_path(type_path: &str) -> String {
     }
 }
 
+fn loop_step_type(reentry: bool, state: &str, result: &str) -> String {
+    let domain = if reentry {
+        format!("crate::shapes::KioProduct<crate::shapes::KioFn1<{state}, {result}>, {state}>")
+    } else {
+        state.to_owned()
+    };
+    format!("crate::shapes::KioFn1<{domain}, crate::shapes::KioSum<{state}, {result}>>")
+}
+
 /// Render a Rust expression body for one exact protocol binding.
 ///
 /// Standard protocol bodies map directly to the shared [`CanonicalKind`]
@@ -2405,10 +2557,10 @@ fn struct_literal_expr_path(type_path: &str) -> String {
 /// whose expression needs one of its types —
 fn render_rust_body_for_binding(binding: &HostFnBinding, m: &TraitMethod) -> String {
     if matches!(binding.body, HostFnBodyKind::LoopReentry) {
-        let member = host_api::rust_host_member(binding.module, binding.leaf);
+        let step = loop_step_type(true, "S", "R");
         return format!(
             "fn run<S: crate::shapes::KioType, R: crate::shapes::KioType>(\
-             step: crate::ffi::env::{member}::arg0<S, R>, mut state: S::Facade) -> R::Facade {{ \
+             step: {step}, mut state: S::Facade) -> R::Facade {{ \
              let captured_step = step.clone(); \
              let reenter = crate::shapes::KioFn1::<S, R>::new(move |next| run::<S, R>(captured_step.clone(), next)); \
              loop {{ match step.call(crate::shapes::Product {{ _0: reenter.clone(), _1: state }}) {{ \
@@ -2418,15 +2570,11 @@ fn render_rust_body_for_binding(binding: &HostFnBinding, m: &TraitMethod) -> Str
         );
     }
     if matches!(binding.body, HostFnBodyKind::Loop) {
-        let member = host_api::rust_host_member(binding.module, binding.leaf);
-        let sum_path = format!("crate::ffi::env::{member}::arg0_cbret<s, r>");
-        let (v0, v1) = sum_variant_ctors(&sum_path);
-        return format!(
-            "let mut __s = arg1; loop {{ match arg0.call(__s) {{ \
-             {v0}(v) => {{ __s = v; }} \
-             {v1}(v) => return v, \
-             }} }}"
-        );
+        return "let mut __s = arg1; loop { match arg0.call(__s) { \
+                crate::shapes::Sum::Left(next) => { __s = next; } \
+                crate::shapes::Sum::Right(result) => return result, \
+                } }"
+        .to_owned();
     }
     let kind = match binding.body {
         HostFnBodyKind::Print { .. } => CanonicalKind::Print,
@@ -2515,12 +2663,12 @@ fn render_rust_body_for_binding(binding: &HostFnBinding, m: &TraitMethod) -> Str
                 .first()
                 .expect("Box.get fixture has one marker binder");
             return format!(
-                "{{ let storage = arg0.storage(); crate::shapes::KioValue::<{marker}>::from_stored(storage.0.as_ref().clone()).unpack() }}"
+                "{{ let storage = arg0.storage(); storage.0.as_ref().clone().assume_type::<{marker}>().unpack() }}"
             );
         }
         HostFnBodyKind::CallStep { .. } => {
-            let member = host_api::rust_host_member(binding.module, binding.leaf);
-            let payload_ty = format!("crate::ffi::env::{member}::arg0_cbarg<Self>");
+            let member = rust_ffi_member(binding.module, binding.leaf);
+            let payload_ty = format!("crate::ffi::env::{member}::StepInput<Self>");
             let payload_expr_path = struct_literal_expr_path(&payload_ty);
             let payload = right_nested_product_literal(
                 &payload_expr_path,
@@ -2534,18 +2682,18 @@ fn render_rust_body_for_binding(binding: &HostFnBinding, m: &TraitMethod) -> Str
             return format!("{{ let payload = {payload}; arg0.call(payload) }}");
         }
         HostFnBodyKind::DirectSumForallEcho { .. } => {
-            let member = host_api::rust_host_member(binding.module, binding.leaf);
+            let member = rust_ffi_member(binding.module, binding.leaf);
             return format!(r#"{{
-                struct Forward(crate::ffi::env::{member}::arg0_arm1<StubHost>);
-                impl crate::ffi::env::{member}::ret_arm1_impl<StubHost> for Forward {{
+                struct Forward(crate::ffi::env::{member}::ValueArm2);
+                impl crate::ffi::env::{member}::OutputArm2Impl<crate::ffi::env::{member}::OutputArm2> for Forward {{
                     fn specialize<T: crate::shapes::KioType>(&self) -> crate::shapes::KioFn1<T, T> {{
-                        <_ as crate::ffi::env::{member}::arg0_arm1_impl<StubHost>>::specialize::<T>(&self.0)
+                        self.0.specialize::<T>()
                     }}
                 }}
                 println!("echo");
                 match arg0 {{
                     crate::shapes::Sum::Left(step) => crate::shapes::Sum::Left(step),
-                    crate::shapes::Sum::Right(identity) => crate::shapes::Sum::Right(crate::ffi::env::{member}::ret_arm1::<StubHost>::new(Forward(identity))),
+                    crate::shapes::Sum::Right(identity) => crate::shapes::Sum::Right(crate::ffi::env::{member}::OutputArm2::new(Forward(identity))),
                 }}
             }}"#);
         }
@@ -2557,10 +2705,7 @@ fn render_rust_body_for_binding(binding: &HostFnBinding, m: &TraitMethod) -> Str
             return format!("{carrier}::new(move |n| n.wrapping_add(arg0))");
         }
         HostFnBodyKind::ApplyPoly { .. } => {
-            let member = host_api::rust_host_member(binding.module, binding.leaf);
-            return format!(
-                "<_ as crate::ffi::env::{member}::arg0_impl<Self>>::specialize::<crate::shapes::KioNative<String>>(&arg0).call(\"rank-n\\n\".to_string())"
-            );
+            return "arg0.specialize::<crate::shapes::KioNative<String>>().call(\"rank-n\\n\".to_string())".to_owned();
         }
         HostFnBodyKind::MakePairStructural { .. } => {
             return render_make_pair_structural_body(m);
@@ -2571,19 +2716,42 @@ fn render_rust_body_for_binding(binding: &HostFnBinding, m: &TraitMethod) -> Str
                 rust_struct_literal_path(&m.ret_type)
             );
         }
-        HostFnBodyKind::SumToString { .. } => return render_sum_to_string_body(m),
+        HostFnBodyKind::SumToString { .. } => {
+            return "match arg0 { crate::shapes::Sum::Left(n) => n.to_string(), crate::shapes::Sum::Right(s) => s }".to_owned();
+        }
+        HostFnBodyKind::SupplyPacked => return r#"{
+            #[derive(Clone)]
+            struct Seed(&'static str);
+            SUPPLIED_COUNTS.with(|counts| {
+                let (supplies, reads) = counts.get();
+                counts.set((supplies + 1, reads));
+            });
+            crate::shapes::nominal::testapi::types::Packed::<StubHost>::mk::<crate::shapes::KioNative<Seed>>(
+                crate::shapes::Product {
+                    _0: Seed("host-only seed"),
+                    _1: crate::shapes::KioFn1::new(|seed: Seed| {
+                        assert_eq!(seed.0, "host-only seed");
+                        SUPPLIED_COUNTS.with(|counts| {
+                            let (supplies, reads) = counts.get();
+                            counts.set((supplies, reads + 1));
+                        });
+                        97
+                    }),
+                },
+            )
+        }"#.to_owned(),
         HostFnBodyKind::ObservePacked { .. } => return "{
             EXISTENTIAL_COUNTS.with(|counts| { let (observations, openings) = counts.get(); counts.set((observations + 1, openings)); });
             struct Open;
-            impl crate::ffi::exp::testapi_types__Packed::get_continuation_impl<StubHost, crate::shapes::KioNative<i32>> for Open {
-                fn specialize<U: crate::shapes::KioType>(&self) -> crate::ffi::exp::testapi_types__Packed::get_continuation_type_ret<StubHost, crate::shapes::KioNative<i32>, U> {
-                    crate::ffi::exp::testapi_types__Packed::get_continuation_type_ret::<StubHost, crate::shapes::KioNative<i32>, U>::new(|payload| {
+            impl crate::ffi::exp::testapi::types::Packed::get::ContinuationImpl<crate::ffi::exp::testapi::types::Packed::get::Continuation<StubHost, crate::shapes::KioNative<i32>>> for Open {
+                fn specialize<U: crate::shapes::KioType>(&self) -> crate::ffi::exp::testapi::types::Packed::get::ContinuationFn<StubHost, crate::shapes::KioNative<i32>, U> {
+                    crate::ffi::exp::testapi::types::Packed::get::ContinuationFn::<StubHost, crate::shapes::KioNative<i32>, U>::new(|payload| {
                     EXISTENTIAL_COUNTS.with(|counts| { let (observations, openings) = counts.get(); counts.set((observations, openings + 1)); });
                     payload._1.call(payload._0)
                     })
                 }
             }
-            let continuation = crate::ffi::exp::testapi_types__Packed::get_continuation::<StubHost, crate::shapes::KioNative<i32>>::new(Open);
+            let continuation = crate::ffi::exp::testapi::types::Packed::get::Continuation::<StubHost, crate::shapes::KioNative<i32>>::new(Open);
             crate::shapes::nominal::testapi::types::Packed::<StubHost>::get(arg0, continuation)
         }".to_owned(),
         HostFnBodyKind::RoundFunctor
@@ -2600,7 +2768,7 @@ fn render_rust_body_for_binding(binding: &HostFnBinding, m: &TraitMethod) -> Str
             return "format!(\"host/{}\", arg0.call(()))".to_owned();
         }
         HostFnBodyKind::ReturnedForallUnit => {
-            let member = host_api::rust_host_member(binding.module, binding.leaf);
+            let member = rust_ffi_member(binding.module, binding.leaf);
             return format!(
                 "{{ \
                  if self.returned_forall_produced.replace(true) {{ \
@@ -2609,21 +2777,21 @@ fn render_rust_body_for_binding(binding: &HostFnBinding, m: &TraitMethod) -> Str
                  }} \
                  println!(\"produce\"); \
                  struct Impl; \
-                 impl crate::ffi::env::{member}::ret_impl<StubHost> for Impl {{ \
+                 impl crate::ffi::env::{member}::OutputImpl<crate::ffi::env::{member}::Output> for Impl {{ \
                      fn specialize<A: crate::shapes::KioType>(&self) {{}} \
                  }} \
-                 crate::ffi::env::{member}::ret::<StubHost>::new(Impl) \
+                 crate::ffi::env::{member}::Output::new(Impl) \
                  }}"
             );
         }
         HostFnBodyKind::ForallStageEffects => {
-            let member = host_api::rust_host_member(binding.module, binding.leaf);
+            let member = rust_ffi_member(binding.module, binding.leaf);
             return format!(
                 "{{ println!(\"create\"); struct Impl; \
-                 impl crate::ffi::env::{member}::ret_impl<StubHost> for Impl {{ \
+                 impl crate::ffi::env::{member}::OutputImpl<crate::ffi::env::{member}::Output> for Impl {{ \
                      fn specialize<A: crate::shapes::KioType>(&self) {{ println!(\"apply\"); }} \
                  }} \
-                 crate::ffi::env::{member}::ret::<StubHost>::new(Impl) }}"
+                 crate::ffi::env::{member}::Output::new(Impl) }}"
             );
         }
         HostFnBodyKind::TraceUnit { text } => {
@@ -2640,20 +2808,6 @@ fn render_make_pair_structural_body(m: &TraitMethod) -> String {
     format!(
         "{} {{ _0: arg0, _1: arg1.to_string() }}",
         rust_struct_literal_path(&m.ret_type)
-    )
-}
-
-fn render_sum_to_string_body(m: &TraitMethod) -> String {
-    let (v0, v1) = sum_variant_ctors(
-        m.arg_types
-            .first()
-            .expect("sum-to-string fixture must have an argument"),
-    );
-    format!(
-        "match arg0 {{ \
-         {v0}(n) => n.to_string(), \
-         {v1}(s) => s, \
-         }}"
     )
 }
 
@@ -2856,8 +3010,7 @@ fn render_array_body_rust(op: &ArrayOp, m: &TraitMethod) -> String {
         .expect("every Array operation has one marker binder");
     let pack =
         |value: &str| format!("crate::shapes::KioValue::<{marker}>::pack({value}).into_stored()");
-    let unpack =
-        |value: &str| format!("crate::shapes::KioValue::<{marker}>::from_stored({value}).unpack()");
+    let unpack = |value: &str| format!("{value}.assume_type::<{marker}>().unpack()");
     let carrier = || struct_literal_expr_path(&m.ret_type);
     match op {
         ArrayOp::MakeEmpty => {
@@ -2953,10 +3106,12 @@ mod tests {
                     RunnerProtocol::Coexist.contract(),
                     &a,
                     &ArtifactIdentity {
+                        package_name: "first".to_owned(),
                         namespace: "first".into()
                     },
                     &b,
                     &ArtifactIdentity {
+                        package_name: "second".to_owned(),
                         namespace: "second".into()
                     },
                     &observer,
@@ -3002,6 +3157,7 @@ mod tests {
             compiler_admission: compiler_admission::CompilerAdmission::disabled(),
             protocol: RunnerProtocol::CompileOnly,
             identity: ArtifactIdentity {
+                package_name: "observer_fixture".to_owned(),
                 namespace: "observer_fixture".to_owned(),
             },
             profile: OptProfile::Unoptimized,
@@ -3071,7 +3227,7 @@ mod tests {
                 assert_eq!(assoc.name, binding.leaf, "{protocol:?}");
                 assert_eq!(
                     assoc.boundary_name.as_deref(),
-                    Some(host_api::rust_host_member(binding.module, binding.leaf).as_str()),
+                    Some(rust_host_assoc(binding.leaf).as_str()),
                     "{protocol:?}"
                 );
                 assert_eq!(
@@ -3088,14 +3244,98 @@ mod tests {
             }
 
             for (method, binding) in api.methods().zip(contract.host_fns) {
-                assert_eq!(
-                    method.name,
-                    host_api::rust_host_member(binding.module, binding.leaf),
-                    "{protocol:?}"
-                );
+                assert_eq!(method.name, rust_ident(binding.leaf), "{protocol:?}");
                 let _ = render_rust_body_for_binding(binding, method);
             }
         }
+    }
+
+    #[test]
+    fn owner_and_method_keywords_use_rust_identifier_escapes() {
+        assert_eq!(rust_owner("extern/try"), "__kio_kw_extern::r#try");
+        assert_eq!(rust_ident("loop"), "r#loop");
+        assert_eq!(rust_ident("ordinary_name"), "ordinary_name");
+    }
+
+    #[test]
+    fn rust_ffi_sites_preserve_raw_owner_identity_and_value_names() {
+        assert_eq!(
+            rust_ffi_member("data_api/inner", "apply_step"),
+            "data_api::inner::apply_step"
+        );
+        assert_eq!(
+            rust_ffi_member("data/api/inner", "apply_step"),
+            "data::api::inner::apply_step"
+        );
+        assert_eq!(
+            rust_ffi_member("data/api", "apply_step"),
+            "data::api::apply_step"
+        );
+        assert_ne!(
+            rust_ffi_member("data_api/inner", "apply_step"),
+            rust_ffi_member("data/api/inner", "apply_step")
+        );
+    }
+
+    #[test]
+    fn rust_host_type_keywords_keep_semantic_identity_and_escaped_member() {
+        const TYPES: &[HostTypeBinding] = &[
+            HostTypeBinding::role("data_api/inner", "Self", RoleFixture::I32),
+            HostTypeBinding::role("data_api/inner", "Self_", RoleFixture::I32),
+        ];
+        let api = host_api_for_contract(ProtocolContract {
+            execution: ProtocolExecution::ConstructOnly,
+            host_types: TYPES,
+            host_fns: &[],
+            testapi_conformed: false,
+        });
+        assert_eq!(api.types[0].identity.leaf, "Self");
+        assert_eq!(api.types[0].rendered.name, "Self");
+        assert_eq!(
+            api.types[0].rendered.boundary_name.as_deref(),
+            Some("__kio_kw_Self")
+        );
+        assert_eq!(
+            api.types[1].rendered.boundary_name.as_deref(),
+            Some("Self_")
+        );
+        assert_eq!(
+            rust_host_projection("test_pkg", &TYPES[0]),
+            "<Self as test_pkg::host::data_api::inner::Host>::__kio_kw_Self"
+        );
+        assert_eq!(
+            rust_host_projection("test_pkg", &TYPES[1]),
+            "<Self as test_pkg::host::data_api::inner::Host>::Self_"
+        );
+        let input =
+            "Self::__kio_host_dataApi_sinner__Self + Self::__kio_host_dataApi_sinner__Self_";
+        assert_eq!(
+            qualify_rust_host_projections(input, TYPES, "test_pkg"),
+            "<Self as test_pkg::host::data_api::inner::Host>::__kio_kw_Self + <Self as test_pkg::host::data_api::inner::Host>::Self_"
+        );
+        let longer = "Self::__kio_host_dataApi_sinner__Self_Extra + OtherSelf::__kio_host_dataApi_sinner__Self";
+        assert_eq!(
+            qualify_rust_host_projections(longer, TYPES, "test_pkg"),
+            longer
+        );
+    }
+
+    #[test]
+    fn same_leaf_host_types_are_implemented_in_their_owners() {
+        let protocol = RunnerProtocol::SameLeafHostLiteralRoles;
+        let driver =
+            build_driver_for_protocol("test_pkg", &host_api_for_protocol(protocol), protocol)
+                .expect("same-leaf protocol has a Rust driver");
+        assert!(
+            driver
+                .contains("impl test_pkg::host::left::Host for StubHost {\n    type Shared = i64;")
+        );
+        assert!(
+            driver.contains(
+                "impl test_pkg::host::right::Host for StubHost {\n    type Shared = i32;"
+            )
+        );
+        assert!(!driver.contains("impl TestPkgHost for StubHost"));
     }
 
     #[test]
@@ -3112,15 +3352,15 @@ mod tests {
         assert!(call_step.where_clause.is_empty());
         assert_eq!(
             call_step.arg_types[0],
-            "crate::ffi::env::testapi_arith__callStep::arg0<Self>"
+            "crate::ffi::env::testapi::arith::call_step::Step<Self>"
         );
         let body = render_rust_body_for_binding(binding, call_step);
-        assert!(body.contains("testapi_arith__callStep::arg0_cbarg::<Self>"));
+        assert!(body.contains("testapi::arith::call_step::StepInput::<Self>"));
         assert!(body.contains("_0: arg1"));
         assert!(body.contains("arg0.call(payload)"));
         assert!(!body.contains("arg0(payload)"));
         let signature = render_method_sig(call_step, "test_pkg");
-        assert!(signature.contains("testapi_arith__callStep::arg0<Self>"));
+        assert!(signature.contains("testapi::arith::call_step::Step<Self>"));
         assert!(!signature.contains("impl Fn"));
         assert!(!signature.contains("Rc<dyn Fn"));
         assert!(!signature.contains(" where "));
@@ -3140,17 +3380,17 @@ mod tests {
 
         assert_eq!(
             apply_poly.arg_types,
-            ["crate::ffi::env::testapi_arith__applyPoly::arg0<Self>"]
+            ["crate::ffi::env::testapi::arith::apply_poly::F"]
         );
         let signature = render_method_sig(apply_poly, "test_pkg");
-        assert!(signature.contains("testapi_arith__applyPoly::arg0<Self>"));
+        assert!(signature.contains("testapi::arith::apply_poly::F"));
         assert!(!signature.contains("impl "));
-        assert!(!signature.contains("KioForall_"));
+        assert!(!signature.contains("KioForall"));
 
         let body = render_rust_body_for_binding(binding, apply_poly);
-        assert!(body.contains("testapi_arith__applyPoly::arg0_impl<Self>"));
+        assert!(body.contains("arg0.specialize"));
         assert!(body.contains("KioNative<String>"));
-        assert!(!body.contains("KioForall_"));
+        assert!(!body.contains("KioForall"));
     }
 
     #[test]
@@ -3167,14 +3407,16 @@ mod tests {
 
         assert_eq!(
             produce.ret_type,
-            "crate::ffi::env::testapi_main__produce::ret<Self>"
+            "crate::ffi::env::testapi::main::produce::Output"
         );
         let body = render_rust_body_for_binding(binding, produce);
-        assert!(body.contains("testapi_main__produce::ret_impl<StubHost>"));
-        assert!(body.contains("testapi_main__produce::ret::<StubHost>::new(Impl)"));
+        assert!(body.contains(
+            "testapi::main::produce::OutputImpl<crate::ffi::env::testapi::main::produce::Output>"
+        ));
+        assert!(body.contains("testapi::main::produce::Output::new(Impl)"));
         assert!(body.contains("fn specialize<A: crate::shapes::KioType>(&self) {}"));
         assert!(!body.contains("TypeId"));
-        assert!(!body.contains("from_stored"));
+        assert!(!body.contains("assume_type"));
         assert!(!body.contains("__KioErasedType"));
         assert!(!body.contains("Rc::new(())"));
         assert!(!body.contains("dyn ::std::any::Any"));
@@ -3188,17 +3430,17 @@ mod tests {
         let produce = api.methods().next().expect("produce method");
         assert_eq!(
             produce.ret_type,
-            "crate::ffi::env::testapi_main__produce::ret<Self>"
+            "crate::ffi::env::testapi::main::produce::Output"
         );
         let body = render_rust_body_for_binding(&contract.host_fns[0], produce);
-        assert!(body.contains("ret_impl<StubHost>"));
+        assert!(body.contains("OutputImpl<crate::ffi::env::testapi::main::produce::Output>"));
         assert!(
             body.contains(
                 "fn specialize<A: crate::shapes::KioType>(&self) { println!(\"apply\"); }"
             )
         );
-        assert!(body.contains("ret::<StubHost>::new(Impl)"));
-        assert!(!body.contains("from_stored"));
+        assert!(body.contains("Output::new(Impl)"));
+        assert!(!body.contains("assume_type"));
         assert!(!body.contains("TypeId"));
     }
 
@@ -3217,17 +3459,28 @@ mod tests {
         assert!(round_host.where_clause.is_empty());
         assert_eq!(
             round_host.arg_types,
-            ["crate::ffi::env::testapi_api__roundHost::arg0<Self>"]
+            ["crate::ffi::env::testapi::api::round_host::F<Self>"]
         );
         assert_eq!(
             round_host.ret_type,
-            "crate::ffi::env::testapi_api__roundHost::ret<Self>"
+            "crate::ffi::env::testapi::api::round_host::Output<Self>"
         );
         let body = render_rust_body_for_binding(binding, round_host);
         assert!(body.contains("arg0.call(left)"));
         assert!(body.contains("step.call(right)"));
         assert!(body.ends_with("arg0 }"));
         assert!(!body.contains("arg0("));
+    }
+
+    #[test]
+    fn numeric_literal_driver_calls_each_rust_export() {
+        let protocol = RunnerProtocol::NumericLiteralValues;
+        let driver =
+            build_driver_for_protocol("test_pkg", &host_api_for_protocol(protocol), protocol)
+                .expect("numeric literals protocol has an invocable Rust driver");
+        for (name, _) in NUMERIC_LITERAL_SAMPLES {
+            assert!(driver.contains(&format!(".main.{name}()")), "{name}");
+        }
     }
 
     #[test]
@@ -3239,12 +3492,12 @@ mod tests {
 
         assert!(
             driver
-                .contains("test_pkg::ffi::exp::testapi_api__viaHost::arg0::<StubHost>::new(|left|"),
+                .contains("test_pkg::ffi::exp::testapi::api::via_host::F::<StubHost>::new(|left|"),
             "{driver}"
         );
         assert!(
             driver.contains(
-                "test_pkg::ffi::exp::testapi_api__viaHost::arg0_cbret::<StubHost>::new(move |right|"
+                "test_pkg::ffi::exp::testapi::api::via_host::FOutput::<StubHost>::new(move |right|"
             ),
             "{driver}"
         );
@@ -3259,7 +3512,9 @@ mod tests {
             .expect("host-substituted Unit protocol has an invocable Rust driver");
 
         assert!(
-            driver.contains("test_pkg::ffi::exp::testapi_api__viaHost::arg0::<StubHost>::new(|()|"),
+            driver.contains(
+                "test_pkg::ffi::exp::testapi::api::via_host::Callback::<StubHost>::new(|()|"
+            ),
             "{driver}"
         );
         assert!(!driver.contains("KioNative<String>"), "{driver}");
@@ -3305,7 +3560,7 @@ mod tests {
             .expect("type-roundtrip protocol has an invocable Rust driver");
         assert!(
             driver.contains(
-                "Pair::mk(test_pkg::ffi::exp::testapi_types__Pair::mk_arg0::<test_pkg::shapes::KioNative<String>, test_pkg::shapes::KioNative<String>> { _0: \"export-type-left\".to_string(), _1: \"export-type-right\".to_string() })"
+                "Pair::mk(test_pkg::ffi::exp::testapi::types::Pair::mk::Input::<test_pkg::shapes::KioNative<String>, test_pkg::shapes::KioNative<String>> { _0: \"export-type-left\".to_string(), _1: \"export-type-right\".to_string() })"
             ),
             "{driver}"
         );
@@ -3326,7 +3581,7 @@ mod tests {
         );
         assert!(
             driver.contains(
-                "makeProjectorPairValue(test_pkg::shapes::Product { _0: constructor_pair_out._0.clone(), _1: constructor_pair_out._1.clone() })"
+                "make_projector_pair_value(test_pkg::shapes::Product { _0: constructor_pair_out._0.clone(), _1: constructor_pair_out._1.clone() })"
             ),
             "{driver}"
         );
@@ -3336,7 +3591,7 @@ mod tests {
         );
         assert!(
             !driver.contains(
-                "makeProjectorPairValue(constructor_pair_out._0.clone(), constructor_pair_out._1.clone())"
+                "make_projector_pair_value(constructor_pair_out._0.clone(), constructor_pair_out._1.clone())"
             ),
             "{driver}"
         );
@@ -3359,7 +3614,7 @@ mod tests {
         assert_eq!(staged.type_params, ["A", "B"]);
         assert_eq!(
             render_method_sig(staged, "test_pkg"),
-            "fn testapi_arith__staged<A: test_pkg::shapes::KioType, B: test_pkg::shapes::KioType>(&self, arg0: String, arg1: String) -> String"
+            "fn staged<A: test_pkg::shapes::KioType, B: test_pkg::shapes::KioType>(&self, arg0: String, arg1: String) -> String"
         );
     }
 
@@ -3372,21 +3627,21 @@ mod tests {
             driver
                 .contains("struct __BoxStorage(::std::rc::Rc<test_pkg::shapes::KioStoredValue>);")
         );
-        assert!(driver.contains("type testapi__BoxStorage = __BoxStorage;"));
+        assert!(driver.contains("type Box = __BoxStorage;"));
         assert!(driver.contains("t: test_pkg::shapes::KioType"));
         assert!(driver.contains("test_pkg::shapes::KioValue::<t>::pack(arg0).into_stored()"));
-        assert!(driver.contains("test_pkg::shapes::KioValue::<t>::from_stored"));
+        assert!(driver.contains(".assume_type::<t>().unpack()"));
         assert!(!driver.contains("type testapi__Box<"));
         assert!(!driver.contains("__BoxCell"));
 
         let protocol = RunnerProtocol::TestApiArray;
         let host = host_api_for_protocol(protocol);
         let driver = build_driver("test_pkg", &host, "    let _ = pkg;\n", protocol);
-        assert!(driver.contains("type testapi__ArrayStorage = __ArrayStorage;"));
+        assert!(driver.contains("type Array = __ArrayStorage;"));
         assert!(driver.contains("Vec<test_pkg::shapes::KioStoredValue>"));
         assert!(driver.contains("t: test_pkg::shapes::KioType"));
         assert!(driver.contains("test_pkg::shapes::KioValue::<t>::pack"));
-        assert!(driver.contains("test_pkg::shapes::KioValue::<t>::from_stored"));
+        assert!(driver.contains(".assume_type::<t>().unpack()"));
         assert!(!driver.contains("type testapi__Array<"));
         assert!(!driver.contains("Clone + 'static"));
     }
@@ -3401,21 +3656,21 @@ mod tests {
         let driver = build_driver_for_protocol("test_pkg", &host, protocol)
             .expect("NewtypeVisibilityFacade has an executable Rust driver");
         assert!(driver.contains("struct SelectedI32(i32);"));
-        assert!(driver.contains("type testapi__I32 = SelectedI32;"));
-        assert!(driver.contains("get_continuation_impl<"));
-        assert!(driver.contains("get_continuation::<"));
+        assert!(driver.contains("type I32 = SelectedI32;"));
+        assert!(driver.contains("ContinuationImpl<"));
+        assert!(driver.contains("Continuation::<"));
         assert!(driver.contains("::new(Select89)"));
-        assert!(driver.contains("get_continuation_impl<"));
-        assert!(driver.contains("get_continuation::<"));
+        assert!(driver.contains("ContinuationImpl<"));
+        assert!(driver.contains("Continuation::<"));
         assert!(driver.contains("::new(Select90)"));
 
         let protocol = RunnerProtocol::HostTypeRoundtrip;
         let host = host_api_for_protocol(protocol);
         let driver = build_driver("test_pkg", &host, "    let _ = pkg;\n", protocol);
         assert!(driver.contains("struct SelectedString(String);"));
-        assert!(driver.contains("type testapi__Count = SelectedI32;"));
-        assert!(driver.contains("type testapi__I32 = SelectedI32;"));
-        assert!(driver.contains("type testapi__String = SelectedString;"));
+        assert!(driver.contains("type Count = SelectedI32;"));
+        assert!(driver.contains("type I32 = SelectedI32;"));
+        assert!(driver.contains("type String = SelectedString;"));
         assert!(driver.contains("fn wrapping_add(self, other: Self) -> Self"));
         assert!(driver.contains("arg0.to_string().into()"));
         assert!(driver.contains("arg0.0"));
@@ -3443,7 +3698,7 @@ mod tests {
         assert_eq!(arguments[0], "0");
         assert_eq!(arguments[127], "127");
         assert_eq!(arguments[254], "254");
-        let callback_prefix = ".makeSelect().call(";
+        let callback_prefix = ".make_select().call(";
         assert_eq!(driver.matches(callback_prefix).count(), 1);
         let callback_argument = driver
             .split_once(callback_prefix)
@@ -3500,7 +3755,6 @@ mod tests {
             protocol::rust_native_role_type(
                 HostRoleRef::new("testapi", "Int", RoleFixture::I32),
                 &host_types,
-                false,
             ),
             "i32"
         );
@@ -3557,6 +3811,55 @@ mod tests {
         );
     }
 
+    fn rust_method(protocol: RunnerProtocol, module: &str, leaf: &str) -> TraitMethod {
+        let contract = protocol.contract();
+        let binding = contract
+            .host_fns
+            .iter()
+            .find(|binding| binding.module == module && binding.leaf == leaf)
+            .unwrap_or_else(|| panic!("protocol method `{module}/{leaf}` missing"));
+        rust_host_method(binding, contract.host_types)
+    }
+
+    #[test]
+    fn testapi_bigint_contract_renders_runner_alias_wide_int_signatures() {
+        // The runner aliases each exact wide-integer associated type to its
+        // canonical primitive, so its normalized impl signatures use `i64`,
+        // `u64`, and `i128`. The emitted trait itself retains the exact
+        // associated types.
+        let by_leaf =
+            |module: &str, leaf: &str| rust_method(RunnerProtocol::TestApiBigint, module, leaf);
+        let add_i64 = by_leaf("testapi/arith", "add_i64");
+        assert_eq!(add_i64.arg_types, vec!["i64".to_owned(), "i64".to_owned()]);
+        assert_eq!(add_i64.ret_type, "i64");
+        let mul_u64 = by_leaf("testapi/arith", "mul_u64");
+        assert_eq!(mul_u64.arg_types, vec!["u64".to_owned(), "u64".to_owned()]);
+        assert_eq!(mul_u64.ret_type, "u64");
+        let i128_to_string = by_leaf("testapi/fmt", "i128_to_string");
+        assert_eq!(i128_to_string.arg_types, vec!["i128".to_owned()]);
+        assert_eq!(i128_to_string.ret_type, "String");
+    }
+
+    #[test]
+    fn rust_signature_semantics_come_from_the_structured_body_not_the_leaf() {
+        let binding = HostFnBinding {
+            module: "unexpected/module",
+            leaf: "looks_like_a_bool_helper",
+            body: HostFnBodyKind::NumericToString {
+                value: HostRoleRef::new("testapi", "I64", RoleFixture::I64),
+                string: HostRoleRef::new("testapi", "String", RoleFixture::String),
+            },
+        };
+        let method = rust_host_method(
+            &binding,
+            RunnerProtocol::TestApiBigint.contract().host_types,
+        );
+
+        assert_eq!(method.name, "looks_like_a_bool_helper");
+        assert_eq!(method.arg_types, vec!["i64".to_owned()]);
+        assert_eq!(method.ret_type, "String");
+    }
+
     #[test]
     fn opaque_methods_keep_exact_qualified_type_members_distinct() {
         let host_types = [
@@ -3574,7 +3877,7 @@ mod tests {
         let method = rust_host_method(&binding, &host_types);
         assert_eq!(
             method.ret_type,
-            "crate::ffi::env::testapi_box__make::ret<Self, t>"
+            "crate::ffi::env::testapi::r#box::make::Output<Self, t>"
         );
         assert_ne!(
             host_api::rust_host_member("wrong", "Shared"),
@@ -3608,32 +3911,31 @@ mod tests {
             leaf: "not_sum_to_string",
             body: HostFnBodyKind::SumToString { i32, string },
         };
-        let sum_method = TraitMethod {
-            name: host_api::rust_host_member(sum.module, sum.leaf),
-            type_params: Vec::new(),
-            arg_types: vec!["crate::ffi::env::renamed__not_sum_to_string::arg0<Self>".to_owned()],
-            ret_type: String::new(),
-            where_clause: String::new(),
-        };
+        let types = [
+            HostTypeBinding::role("testapi", "I32", RoleFixture::I32),
+            HostTypeBinding::role("testapi", "String", RoleFixture::String),
+        ];
+        let sum_method = rust_host_method(&sum, &types);
+        assert_eq!(sum_method.arg_types, ["crate::shapes::Sum<i32, String>"]);
         let body = render_rust_body_for_binding(&sum, &sum_method);
-        assert!(body.contains("renamed__not_sum_to_string::arg0::<Self>::Left"));
-        assert!(body.contains("renamed__not_sum_to_string::arg0::<Self>::Right"));
+        assert!(body.contains("crate::shapes::Sum::Left"));
+        assert!(body.contains("crate::shapes::Sum::Right"));
     }
 
     #[test]
     fn sum_variant_paths_preserve_the_complete_alias_instantiation() {
         assert_eq!(
-            sum_variant_ctors("crate::ffi::env::member::ret<Self>"),
+            sum_variant_ctors("crate::ffi::env::member::Output<Self>"),
             (
-                "crate::ffi::env::member::ret::<Self>::Left".to_owned(),
-                "crate::ffi::env::member::ret::<Self>::Right".to_owned(),
+                "crate::ffi::env::member::Output::<Self>::Left".to_owned(),
+                "crate::ffi::env::member::Output::<Self>::Right".to_owned(),
             )
         );
         assert_eq!(
-            sum_variant_ctors("crate::ffi::env::member::ret::<s, r>"),
+            sum_variant_ctors("crate::ffi::env::member::Output::<s, r>"),
             (
-                "crate::ffi::env::member::ret::<s, r>::Left".to_owned(),
-                "crate::ffi::env::member::ret::<s, r>::Right".to_owned(),
+                "crate::ffi::env::member::Output::<s, r>::Left".to_owned(),
+                "crate::ffi::env::member::Output::<s, r>::Right".to_owned(),
             )
         );
     }
@@ -3645,15 +3947,15 @@ mod tests {
         let driver = build_driver_for_protocol("test_pkg", &host, protocol)
             .expect("facade-selector-collisions driver");
         assert!(
-            driver.contains("pkg.testapi.modApiValue.value()"),
+            driver.contains("pkg.testapi.mod_api_value.value()"),
             "{driver}"
         );
         assert!(
-            driver.contains("pkg.testapi.fooBar.value(10, 2)"),
+            driver.contains("pkg.testapi.foo_bar.value(10, 2)"),
             "{driver}"
         );
-        assert!(!driver.contains("pkg.testapi.mod_api_value"), "{driver}");
-        assert!(!driver.contains("pkg.testapi.foo_bar"), "{driver}");
+        assert!(!driver.contains("pkg.testapi.modApiValue"), "{driver}");
+        assert!(!driver.contains("pkg.testapi.fooBar"), "{driver}");
     }
 
     #[test]
@@ -3663,24 +3965,24 @@ mod tests {
         let driver = build_driver_for_protocol("test_pkg", &host, protocol)
             .expect("public word names protocol has an invocable Rust driver");
         for literal in [
-            "pkg.wordApi.readWord()",
-            "pkg.wordApi._readWord()",
-            "pkg.wordApi.readWord_()",
-            "pkg.wordApi._readWord_()",
-            "pkg.wordApi.readWord__()",
-            "nominal::wordApi::wordNodes::_WordBox__::<StubHost, test_pkg::shapes::KioNative<i32>>::mk(55)",
-            "nominal::wordApi::wordNodes::_WordBox__::<StubHost, test_pkg::shapes::KioNative<i32>>::get(boxed)",
-            "pkg.wordApi.wordNodes.keepWord::<test_pkg::shapes::KioNative<i32>>(66)",
-            "pkg.wordApi.keepPair(test_pkg::shapes::Product { _0:",
-            "type CountValue = test_pkg::shapes::KioHostTypeMarker_wordApi__CountValue<StubHost>;",
-            "nominal::wordApi::otherNodes::_WordBox__::<StubHost, CountValue>::get(pair._1)",
+            "pkg.word_api.read_word()",
+            "pkg.word_api._read_word()",
+            "pkg.word_api.read_word_()",
+            "pkg.word_api._read_word_()",
+            "pkg.word_api.read_word__()",
+            "nominal::word_api::word_nodes::_WordBox__::<StubHost, test_pkg::shapes::KioNative<i32>>::mk(55)",
+            "nominal::word_api::word_nodes::_WordBox__::<StubHost, test_pkg::shapes::KioNative<i32>>::get(boxed)",
+            "pkg.word_api.word_nodes.keep_word(66)",
+            "pkg.word_api.keep_pair(test_pkg::shapes::Product { _0:",
+            "type CountValue = test_pkg::shapes::word_api::CountValue<StubHost>;",
+            "nominal::word_api::other_nodes::_WordBox__::<StubHost, CountValue>::get(pair._1)",
         ] {
             assert!(driver.contains(literal), "{driver}");
         }
     }
 
     #[test]
-    fn loop_body_reads_ffi_alias_sum_path() {
+    fn loop_uses_the_canonical_callback_and_sum() {
         let protocol = RunnerProtocol::TestApiComputeLoop;
         let contract = protocol.contract();
         let host = host_api_for_protocol(protocol);
@@ -3692,7 +3994,11 @@ mod tests {
             .expect("compute-loop contract declares loop");
         let body = render_rust_body_for_binding(binding, method);
         assert!(body.contains("loop {"));
-        assert!(body.contains("testapi_iter__loop::arg0_cbret::<s, r>::Left"));
-        assert!(body.contains("testapi_iter__loop::arg0_cbret::<s, r>::Right"));
+        assert_eq!(
+            method.arg_types[0],
+            "crate::shapes::KioFn1<s, crate::shapes::KioSum<s, r>>"
+        );
+        assert!(body.contains("crate::shapes::Sum::Left"));
+        assert!(body.contains("crate::shapes::Sum::Right"));
     }
 }

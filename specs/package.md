@@ -745,9 +745,9 @@ category.
   | `ts` | `v5_0` |
   | `python` | `v3_10` |
   | `rust` | `v1_85` |
-  | `go` | `v1_26` |
+  | `go` | `v1_27` |
   | `java` | `v21` |
-  | `swift` | `v6_0` |
+  | `swift` | `v6_3` |
   | `haskell` | `ghc9_10` |
 
   Every host backend also accepts `latest`. Omission, `baseline ()`, and

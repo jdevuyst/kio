@@ -1,0 +1,5 @@
+mod api;
+
+host fn equals[A](value: A);
+
+host fn get_class[A](value: A);

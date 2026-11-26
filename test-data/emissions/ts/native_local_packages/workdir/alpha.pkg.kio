@@ -1,0 +1,13 @@
+pkg alpha;
+
+build {
+  target ts {
+    out "out/ts/";
+    baseline v5_0;
+    namespace "fs"
+  }
+}
+
+bridge {
+  api
+}

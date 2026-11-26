@@ -1,0 +1,72 @@
+sig realpack v(5);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod old {
+        host type Cell[A];
+        pub type Choice = Record | Missing;
+        pub type Contact[T] = Name & T;
+        pub type { Email: . { pub mk; pub get } };
+        pub type { First: . { pub mk; pub get } };
+        pub type Ledger = Name & Cell[First];
+        pub type { Missing: . { pub mk; pub get } };
+        pub type { Name: . { pub mk; pub get } };
+        pub type Record = Name & .;
+        pub type { Second: . { pub mk; pub get } };
+        host fn archive() -> Contact[.];
+        pub fn boxed(value: Cell[Contact[.]]) -> Cell[Contact[.]];
+        host fn choose() -> Choice;
+        pub fn choose_contact() -> Choice;
+        pub fn find() -> Contact[.];
+        pub fn find_tagged() -> Contact[Email];
+        host fn ledger() -> Ledger;
+        host fn lookup() -> Contact[.];
+        host fn tagged() -> Contact[Email]
+      }
+    }
+  }
+}
+
+v(2) {
+  breaking {
+    remove {
+      old.Ledger
+    }
+  };
+  nonbreaking {
+    remove {
+      old.archive;
+      old.ledger
+    }
+  }
+}
+
+v(3) {
+  nonbreaking {
+    add {
+      mod api {
+        pub type Archive_result = Phone & Title;
+        pub type Choose_result_case1_value = Title & Phone;
+        pub type Lookup_result = Title & Phone;
+        pub type { Phone: . { pub mk; pub get } };
+        pub type Tagged_result = Title & Phone;
+        pub type { Title: . { pub mk; pub get } }
+      };
+      mod old {
+        pub type Ledger = Name & Cell[Second]
+      }
+    }
+  }
+}
+
+v(4) {
+  nonbreaking {
+    add {
+      mod api {
+        pub type Boxed_result = Title & Phone;
+        pub type Ledger_result = Phone & Title
+      }
+    }
+  }
+}

@@ -1,0 +1,9 @@
+mod records;
+
+import shapes { type Contact }
+
+pub type Lookup_result[A] = Contact | A;
+
+pub type Legacy = . | .;
+
+type Private_lookup = . | .;

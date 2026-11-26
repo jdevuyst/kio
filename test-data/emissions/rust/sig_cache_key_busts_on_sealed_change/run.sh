@@ -52,7 +52,7 @@ SIG
 # trait method.
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 # shellcheck disable=SC2016
-grep -qF '#[deprecated(note = "host fn `api__log` removed at v(2)")]' \
+grep -qF '#[deprecated(note = "host fn `log` removed at v(2)")]' \
   out/rust/src/host.rs || {
   printf 'build 2: sealed sig change did not bust the artifact cache\n' >&2
   printf '(the regenerated crate is missing the deprecated re-emit)\n' >&2

@@ -446,7 +446,7 @@ build {
   target rust { out "out/rust"; baseline latest; thread_safety sync };
   target python { out "out/python" };
   target go { out "out/go"; baseline () };
-  target swift { out "out/swift"; baseline v6_0 }
+  target swift { out "out/swift"; baseline v6_3 }
 }"#;
         let rendered = prepare_baseline_package(source, Some("app"), "ts", "v5_0")
             .unwrap()
@@ -499,14 +499,14 @@ build {
                 .find(|entry| entry.key == "baseline")
                 .unwrap()
                 .value,
-            crate::ast::BlockFieldValue::Word("v6_0".to_owned())
+            crate::ast::BlockFieldValue::Word("v6_3".to_owned())
         );
         assert!(
             prepare_baseline_package(source, Some("app"), "js", "es2020")
                 .unwrap()
                 .is_none()
         );
-        for baseline in ["latest", "unknown", "v6_0"] {
+        for baseline in ["latest", "unknown", "v6_3"] {
             assert!(prepare_baseline_package(source, Some("app"), "ts", baseline).is_err());
         }
         for invalid in ["baseline unknown", "baseline (); baseline latest"] {

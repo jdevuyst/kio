@@ -1,7 +1,7 @@
 module Wrong where
 
 import Host (package)
-import qualified PublicAbi as P
+import qualified PublicAbi.Types.Modules.Api.Pair as Pair
 
 wrong :: IO Bool
-wrong = P.export__api__Pair__mk package True
+wrong = Pair.mk package True

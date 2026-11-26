@@ -1,0 +1,9 @@
+mod api;
+
+pub type { Flag: . }
+
+pub type Entry = Flag & ([A] A -> A);
+
+pub fn select(callback: [A] A -> A) { callback[.](()) }
+
+pub fn discard(callback: [A] A -> .) { callback[.](()) }

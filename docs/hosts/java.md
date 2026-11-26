@@ -65,6 +65,13 @@ out/java/greeter/
 └── KioRuntime.java    — internal runtime (not part of the contract)
 ```
 
+It also writes `out/java/pom.xml`. Run `mvn -f out/java/pom.xml package`
+to build `out/java/target/greeter-0.0.0.jar` for the host's classpath.
+The Maven group ID is the full namespace and the artifact ID is its final
+segment; `$` becomes `-` in these coordinates. The local version is `0.0.0`.
+When the first namespace segment is `target` ignoring ASCII case, Maven writes its build into
+`.kio-maven/` so cleaning it preserves the generated source.
+
 The emitted source targets Java 21+ and uses only the standard library.
 Because every top-level name lives under the package namespace, two Kio
 packages load side by side in one host program without conflict.
@@ -81,20 +88,17 @@ A Java host brings the package online in three steps.
 ### 1. Compile the generated source
 
 ```sh
-javac out/java/greeter/*.java
+javac -parameters out/java/greeter/*.java
 ```
 
-Compiling loads nothing and calls no host functions.
+The Maven build and the direct `-parameters` option preserve callable parameter
+names in the compiled API. Compiling loads nothing and calls no host functions.
 
 ### 2. Implement the host contract
 
-`GreeterHost` declares one typed method per `host fn` and one exact adapter
-pair per `host type` the bridged modules declare. A host-function module path
-without source `_` uses
-`<module, / → _>__<leaf>`; a path containing `_` uses the exact
-`KioItem_<encoded-path>__<leaf>` form. Apply word casing per source component
-before escaping remaining `_` as `_u` and `/` as `_s`; callable leaves also
-word-case (`data_api.do_work` → `KioItem_dataApi__doWork`). For a module
+`GreeterHost` exposes a typed provider for each callable source module. Its
+provider interface declares that module's host methods and role adapters. The
+host returns the provider from the corresponding getter. For a module
 `greeter` declaring `print`:
 
 ```kio {variant=module}
@@ -108,22 +112,25 @@ host fn print(p0: String);
 ```java
 import greeter.GreeterHost;
 
-final class Stdout implements GreeterHost<String> {
-  @Override public String KioHostBinding_greeter__String_fromBody(String value) {
+final class Stdout implements GreeterHost<String>, GreeterHost.Greeter<String> {
+  @Override public GreeterHost.Greeter<String> greeter() { return this; }
+  @Override public String stringFromKio(String value) {
     return value;
   }
 
-  @Override public String KioHostBinding_greeter__String_toBody(String value) {
+  @Override public String stringToKio(String value) {
     return value;
   }
 
-  @Override public void greeter__print(String text) {
+  @Override public void print(String text) {
     System.out.print(text);
   }
 }
 ```
 
-The `String` argument is this host's selection for the exact
+The factory reads each callable owner getter once in source-module order
+before package initialization and retains the returned provider for calls and
+callbacks. The `String` argument is this host's selection for the exact
 `greeter.String` declaration. The two declaration-keyed adapters translate
 that selected type to and from the runtime's private role value. The compiler
 checks the whole contract: a missing or mistyped function or adapter is a
@@ -136,17 +143,82 @@ checking applies equally to host functions and declaration adapters.
 import greeter.Greeter;
 
 Greeter<String> pkg = Greeter.create(new Stdout());
-pkg.greeter.KioModule_main.main();
+pkg.greeter.main.main();
 ```
 
-The returned handle is a typed namespace tree. A root module uses word casing
-and Java identifier escaping; nested modules use
-`KioModule_<exact-component>`, and public newtype handles use
-`KioType_<exact-component>`. Exact components word-case before escaping
-remaining underscores (`Native_token` → `KioType_NativeToken`). Word casing
-preserves initial case and outer underscores; function and member leaves
-follow it too (`mk_pair` → `mkPair`). An export `main` from module `greeter/main` is
-reached through `pkg.greeter.KioModule_main.main()`.
+The returned handle follows the source module tree. For example,
+`pkg.greeter.main.main()` calls the exported function `main` in
+`greeter/main`. A public newtype named `Native_token` in that module is
+`Shapes.Greeter.Main.NativeToken`. Its Java type owns its public operations.
+
+## Looking up a contact
+
+The package accepts a contact ID and returns a contact or `Not_found`.
+The contact's name and email cross the Java boundary together as a
+`Product`. Each field retains its own nominal type.
+
+<!-- contacts-source -->
+```kio {variant=module}
+mod contacts;
+
+host type Text role(str);
+
+pub type { Contact_id: Text; Name: Text; Email: Text; Not_found: . }
+
+pub type Contact = Name & Email;
+
+host fn lookup(id: Contact_id) -> Contact | Not_found;
+
+pub fn find_contact(id: Contact_id) -> Contact | Not_found { lookup(id) }
+```
+
+The host chooses `String` for `Text`. Importing the generated contact types
+makes the exact lookup signature visible. The `Contact` view constructs the
+product and reads its named fields. A Java record pattern selects each result arm.
+
+<!-- contacts-host -->
+```java
+import contacts.ContactsHost;
+import contacts.Shapes.Contacts.Contact;
+import contacts.Shapes.Contacts.ContactId;
+import contacts.Shapes.Contacts.Email;
+import contacts.Shapes.Contacts.Name;
+import contacts.Shapes.Contacts.NotFound;
+import contacts.Shapes.Left;
+import contacts.Shapes.Product;
+import contacts.Shapes.Right;
+import contacts.Shapes.Sum;
+
+public final class Host implements ContactsHost<String>, ContactsHost.Contacts<String> {
+  public ContactsHost.Contacts<String> contacts() { return this; }
+  public String textFromKio(String value) { return value; }
+  public String textToKio(String value) { return value; }
+
+  public Sum<Product<Name<String>, Email<String>>, NotFound<String>> lookup(ContactId<String> id) {
+    if (id.value().equals("1")) {
+      return new Left<>(Contact.of("Ada", "ada@example.test"));
+    }
+    return new Right<>(new NotFound<>());
+  }
+
+  public static void main(String[] args) {
+    var api = contacts.Contacts.create(new Host()).contacts;
+    for (var key : new String[] {"1", "0"}) {
+      var contact = api.findContact(new ContactId<>(key));
+      var message = switch (contact) {
+        case Left(var row) -> {
+          var person = new Contact<>(row);
+          yield person.name() + " <" + person.email() + ">";
+        }
+        case Right(var missing) -> "Contact not found";
+      };
+      System.out.println(message);
+    }
+  }
+}
+```
+
+In the generated Java source, `Contact.of(name, email)` uses the same names as the row accessors. An IDE can show these names beside the two string arguments.
 
 ## Worked example
 
@@ -220,16 +292,17 @@ Java host (`Main.java`):
 import greeter.Greeter;
 import greeter.GreeterHost;
 
-final class Stdout implements GreeterHost<String> {
-  @Override public String KioHostBinding_greeter__String_fromBody(String value) {
+final class Stdout implements GreeterHost<String>, GreeterHost.Greeter<String> {
+  @Override public GreeterHost.Greeter<String> greeter() { return this; }
+  @Override public String stringFromKio(String value) {
     return value;
   }
 
-  @Override public String KioHostBinding_greeter__String_toBody(String value) {
+  @Override public String stringToKio(String value) {
     return value;
   }
 
-  @Override public void greeter__print(String text) {
+  @Override public void print(String text) {
     System.out.print(text);
   }
 }
@@ -237,13 +310,13 @@ final class Stdout implements GreeterHost<String> {
 public final class Main {
   public static void main(String[] args) {
     Greeter<String> pkg = Greeter.create(new Stdout());
-    pkg.greeter.KioModule_main.main();
+    pkg.greeter.main.main();
   }
 }
 ```
 
 ```sh
-javac -d classes out/java/greeter/*.java Main.java
+javac -parameters -d classes out/java/greeter/*.java Main.java
 java -cp classes Main
 ```
 
@@ -257,9 +330,9 @@ When a sealed package signature removes a host function whose frozen type
 closure is representable, its Java method stays as a deprecated throwing
 default for source compatibility but is absent from
 live dispatch. A removed host type instead leaves the package's current generic
-parameter list: deprecated declaration-owned `Shapes` types and throwing
-default adapters keep frozen method signatures nameable without making the
-binding mandatory. Source that explicitly supplied the removed generic type
+parameter list: deprecated declaration-owned `Shapes` types keep frozen
+method signatures nameable without making the binding mandatory. Removed
+role-bearing declarations also retain throwing default role adapters. Source that explicitly supplied the removed generic type
 argument must drop it; an old method or adapter override using the selected
 Java type must be deleted or rewritten against the declaration-owned carrier.
 Every history-only public support declaration and member is deprecated too,
@@ -287,9 +360,16 @@ not a recursive runtime validation guarantee. See
 
 Each nullary host-type declaration is an independent generic parameter on the
 generated host, package handle, factory, namespaces, shapes, callbacks, and
-newtype carriers that use it. You select the concrete Java type and implement
-that declaration's exact `KioHostBinding_..._fromBody` / `_toBody` pair. The
-role fixes only the private adapter-side value (`String`, `Boolean`, boxed
+newtype carriers that use it. The generated declaration shows the source
+type name, such as `Text`. When a name would shadow a native Java type,
+the declaration includes its owner, such as `ContactsString` for a Kio
+type named `contacts.String`. You select the concrete Java type. For a
+role-bearing declaration such as `Text`, implement `textFromKio` on its
+provider to turn the canonical Kio role value into your selected Java value.
+Implement `textToKio` for the reverse direction. Roleless and parameterized
+host declarations have no such adapter obligations. Parameterized storage
+uses its declaration-owned helper.
+The role fixes only the private adapter-side value (`String`, `Boolean`, boxed
 numeric types, or `java.math.BigInteger`); it does not merge declarations.
 Two declarations may select the same Java class and still remain separate
 generic positions.
@@ -317,47 +397,55 @@ as Unit still takes a value. A named method wider than 254 reference
 parameters uses one prepared argument container with typed accessors and a
 builder.
 
-Declaration-owned types follow their source module paths under `Shapes`:
-`api/types.Pick_first` becomes `Shapes.KioModule_api.KioModule_types.Pick_first`.
-Module holder classes have a fixed `KioModule_` prefix; type leaves retain
-their Kio spelling. Keeping word boundaries makes names such as `Foo_bar`
-and `Foobar` distinct even on case-insensitive filesystems. Import a leaf
-directly when it improves readability.
+Declaration-owned types follow their source modules under `Shapes`.
+For example, import `yourpackage.Shapes.Contacts.ContactId` to refer to
+`contacts.Contact_id` as `ContactId` in Java. Construct an ID with
+`new ContactId<>("1")` and read its text with `id.value()`.
 A nullary newtype owns its carrier class; a parameterized declaration owns
 its constructor-marker interface at that same readable path.
 
 An unsaturated nominal constructor therefore uses a marker such as
-`Shapes.KioModule_api.Box`.
+`Shapes.Api.Box`.
 Applying it uses `Shapes.Apply1<F, A>`; additional arguments nest another
 `Apply1` around that index. Concrete and generic uses have the same type,
 so passing a product, sum or callable through your opaque host container
 does not require a payload conversion. A host declaration's own
-`Shapes.KioModule_api.Box.Storage.fromNative` and `toNative` helpers store and
+`Shapes.Api.Box.Storage.fromNative` and `toNative` helpers store and
 retrieve host-owned storage at that exact index. There is no general
 `Apply1` payload operation.
 
-Repeated enclosing names and type leaves entering the generated naming
-frames have fixed role-bearing escapes. A host type named `Storage` uses `KioStorage` for its
-storage helper. Exceptionally long or deep nominal paths use a bounded
-root-level identity name; adding unrelated declarations never changes an
-existing path. The exported root module `java` is reached through
-`pkg.KioModule_java`, protecting Java's package qualifier; functions named
-`java` remain ordinary `java()` methods. The precise escape and whole-classfile bounds are specified
-in [Item naming](../../specs/backends/java.md#item-naming).
+Classes competing for the same spelling receive distinct names even on
+case-insensitive filesystems. A module named `product` can own `Shapes.Product`
+with the structural carrier at `Shapes.Product_`, or an earlier structural
+carrier can keep `Shapes.Product` with the module at `Shapes.Product_`.
+The compiler shortens a long leaf within its source owner when the native
+classfile limit permits. A host type named `Storage` uses `KioStorage` for
+its storage helper. The usual spelling for the root module `java` is `pkg.java_`.
+See [Item naming](../../specs/backends/java.md#item-naming) for name
+allocation and classfile limits. Provider interface
+names also account for case-insensitive classfile collisions and the complete
+classfile filename limit; getter and method names remain case-sensitive.
 
-A public newtype always has its per-type handle under the module namespace.
-Nullary declarations have an exact declaration-owned Java class;
-parameterized declarations use their marker's nested `Apply1` index.
-Visibility controls the operations available in either form:
+A public nullary newtype owns a Java class. Construct it with
+`new ContactId<>(key)` when its constructor is public. Read its payload
+with `id.value()` when its projector is public. An opaque type can still
+be passed to the package and returned to the host.
 
-- With neither member public, values are opaque.
-- With only the constructor public, you can create values but not inspect
-  their payloads.
-- With only the projector public, you can inspect values received from Kio
-  but cannot create them.
-- With both public and no existential, the ordinary members expose the
-  prepared payload. A nullary class also has a typed payload constructor and
-  `value()` accessor, including for recursive payloads.
+A statically Unit payload uses a zero-argument constructor, as in
+`new NotFound<>()`. A type parameter instantiated with Unit still takes the
+explicit Unit value.
+
+A parameterized declaration owns a marker with typed static operations.
+For a declaration `Box[A]` with both members public, `Box.of(payload)`
+creates an exact `Shapes.Apply1` value and `Box.value(box)` reads it.
+An existential projector returns a typed callable. Advance its result type
+and apply a polymorphic continuation to open the hidden payload.
+
+For `pub fn id[Payload](value: Payload) -> Payload`, the package method is
+`<Payload> Payload id(Payload value)`. Java can infer the argument in
+`api.id(value)`, or you can specify it in `api.<String>id(value)`. When a
+source name conflicts with an enclosing type parameter or a required Java
+name, the method's parameter takes an underscore suffix.
 
 A first-class callable with its own type binder implements a generated
 interface with one generic `advance()` method. Select the binder with
@@ -367,14 +455,21 @@ with an anonymous class, since Java lambdas cannot implement generic methods.
 Advancing a type stage and calling a returned function are distinct
 operations, so keep each stage's host effects at the operation that owns them.
 
-For a polymorphic identity `[A] A -> A`, the interface is
-`Shapes.KioForall_Type_Fn_T0_T0`. Its anonymous class overrides
+For a function `relay(value: [A] A -> A)` that first exposes this callback,
+implement `Shapes.Callbacks.RelayValue`. Its anonymous class overrides
 `public <A> Shapes.Fn1<A, A> advance()` and returns `value -> value`.
 Calling `identity.<String>advance().apply("hello")` selects the binder and
-then invokes that returned function. The readable shape name is independent
-of the declaration supplying the value; captured types become ordinary
-interface type arguments. The [item-naming reference](../../specs/backends/java.md#item-naming)
-explains nested binders, captured types and the bounded spelling for large shapes.
+then invokes the returned function. Another operation using the same shape
+accepts the same interface, even inside an opaque host container. Captured
+types are ordinary Java type arguments. The naming reference covers shared
+contexts and sealed names. [Java item naming](../../specs/backends/java.md#item-naming)
+
+For a `Dictionary[*F]` whose payload is `[A] (A -> A) -> [B] B -> B`,
+the outer callback is `Shapes.Callbacks.DictionaryPayload<R>` and its
+independent result callback is `Shapes.Callbacks.DictionaryPayloadResult`.
+Implement `DictionaryPayload<DictionaryPayloadResult>`, pass it to
+`Dictionary.<Box>of(callback)`, and read it with `Dictionary.value(dict)`.
+Both directions preserve the same callback instance.
 
 An existential projector returns the declared type stages and continuation
 stage after accepting its receiver. Its continuation receives the hidden

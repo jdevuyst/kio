@@ -1,0 +1,51 @@
+sig contacts v(3);
+
+/// Initial constructor contract
+v(1) {
+  breaking {
+    add {
+      mod contacts {
+        host type Box[X];
+        host type Cell[X];
+        host type Text role(str);
+        host fn old(value: Higher[Token])
+      }
+    }
+  };
+  nonbreaking {
+    add {
+      mod contacts {
+        pub type Both[*F] = Name & Box[F[.]];
+        pub type { Higher[*F]: . { pub mk; pub get } };
+        pub type { Name: Text { pub mk; pub get } };
+        pub type Named = Name & Box[Cell[.]];
+        pub type { Token[A]: A { pub mk; pub get } };
+        pub fn named(row: Named) -> Both[Cell];
+        pub fn pass[*F](row: Both[F]) -> Both[F];
+        pub fn touch[*F](value: F[.]) -> F[.]
+      }
+    }
+  }
+}
+
+/// Add colliding row aliases
+v(2) {
+  breaking {
+    remove {
+      contacts.Token
+    }
+  };
+  nonbreaking {
+    add {
+      mod contacts {
+        pub type Cell_constructor = Name & Box[Cell[.]];
+        pub type Token_constructor = Name & Box[Cell[.]];
+        pub fn colliding(value: Cell_constructor) -> Cell_constructor;
+        pub fn keep(value: Token_constructor) -> Token_constructor
+      }
+    };
+    remove {
+      contacts.old
+    }
+  }
+}

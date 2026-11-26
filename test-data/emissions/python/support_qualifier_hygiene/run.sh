@@ -39,7 +39,7 @@ if (len(errors) != 1
     raise SystemExit(f"unexpected bottom-callback diagnostics: {errors}")
 PY
 
-export MYPYPATH=../workdir/out/python
+export MYPYPATH=../workdir/out/python/src
 if ! mypy --strict --python-version 3.10 --no-incremental \
     --cache-dir="$scratch/mypy-cache" --show-error-codes \
     consumer.py >mypy-positive.log 2>&1; then
@@ -66,4 +66,4 @@ if (len(errors) != 1
     raise SystemExit(f"unexpected bottom-callback diagnostics:\n{text}")
 PY
 
-PYTHONPATH=../workdir/out/python python3 consumer.py
+PYTHONPATH=../workdir/out/python/src python3 consumer.py

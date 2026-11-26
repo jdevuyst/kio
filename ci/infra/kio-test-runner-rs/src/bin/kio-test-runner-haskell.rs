@@ -1,71 +1,10 @@
-//! `kio-test-runner-haskell` — pointed at a `kio build haskell` output
-//! directory, compiles the emitted Haskell module together with a
-//! synthesized driver and reports the exit code.
+//! Independent Haskell host for a generated Kio library.
 //!
-//! The package layout the emitter produces (see
-//! `specs/backends/haskell.md` § Output layout) is the package module
-//! `<Ns>.hs` (the invocable surface: the `<Handle>HostTypes h` class, the
-//! `<Handle>Host h m` value record, the structural families and boundary
-//! patterns, the
-//! `<Handle> h m` handle, the `create<Handle>` factory, every exported
-//! boundary wrapper, every module fn as a monad-polymorphic top-level
-//! function, and unexported private runtime support), where `<Ns>` is the
-//! package's namespace. The runner assembles that facade at its relative path
-//! under the namespace tree alongside a synthesized `Main.hs` driver that imports the package
-//! qualified (`import qualified <Ns> as Pkg`) through its documented public
-//! facade, then resolves the binary through the shared
-//! content-addressed build cache ([`haskell_cache`], a one-level adapter
-//! over [`build_cache`]): a warm run returns the cached binary, a miss
-//! runs `ghc --make Main.hs` (GHC discovers `<Ns>` by its module-name = path
-//! rule, compiles it, and links a binary) into a staging tempdir. Compiling the driver
-//! as a separate module that imports the emitted package exercises the
-//! package's exported surface as a real cross-module boundary: an emitter
-//! export-list slip surfaces as a GHC "not in scope" error in the driver.
-//!
-//! The binary is keyed by `{ghc identity, build flags, all `.hs` source
-//! bytes}` — the build flags include the `--profile`-selected `-O<level>`
-//! so an `-O0` binary never aliases an `-O2` one. Unlike go
-//! (`-trimpath`) and rust (`--remap-path-prefix`), **GHC offers no
-//! source-path remap flag**, so the adapter strips no path. Since the
-//! runner asks for no debug info, this is moot at every `-O` level — GHC
-//! embeds no build path and produces byte-identical binaries across
-//! build directories, so the cache reuses across worktrees regardless.
-//! See [`haskell_cache`]'s module docs for the residual.
-//!
-//! ## The protocol is the sole semantic authority
-//!
-//! The host API this runner implements comes from the **protocol**
-//! (`--protocol <name>`): one complete contract whose host types, host
-//! functions, native fixtures and bodies, exports, and execution are baked
-//! in. The corpus harness supplies the
-//! source package name and target-local effective namespace from which every branded facade
-//! name (`<Handle>`, `<Handle>Host`, `create<Handle>`) derives per
-//! `specs/backends/haskell.md` § Output layout. The runner derives those
-//! names independently and reads emitted `.hs` files only as compiler input.
-//! Every host type, host fn, native
-//! fixture, host body, and export invocation comes exclusively from the
-//! selected protocol contract. Exact associated-family, record-field, and
-//! boundary-alias spellings are independently reconstructed from the public
-//! Haskell ABI using the contract's module/item identities and the supplied
-//! artifact namespace. The runner never inspects emitted source to discover
-//! or filter semantic members. It builds a
-//! `stubHost` value of the emitted `<Handle>Host h m` record type; Haskell
-//! type-checks the record construction at compile time, so if the emitted
-//! FFI drifts, the `stubHost` stops type-checking and `ghc` fails — the
-//! regression surfaces at compile time.
-//!
-//! ## Native-typed host bodies
-//!
-//! The Haskell backend emits a **native-typed** boundary through exact host
-//! associated families. For a `role(str)` family, this runner's marker
-//! instance chooses `Data.Text.Text`; its `print` stub can therefore use the
-//! native `\s -> Data.Text.IO.putStr s` body in `IO`. Production hosts choose
-//! their own family equations and monad.
-//!
-//! Exits 0 on success, 1 on a `ghc` / runtime error; the CLI tier is 2 per
-//! `specs/exit-codes.md`. A module call to host `exit(n)` propagates `n`
-//! through the spawned process's exit code (clamped to 0..=125 per
-//! `specs/exit-codes.md`).
+//! The protocol supplies exact source identities and native host behavior.
+//! The runner derives public owner names independently, implements capability
+//! classes, and invokes the generated package through exposed Cabal modules.
+//! Its isolated offline project, manifests, GHC and Cabal identities, and
+//! optimization profile feed the shared executable cache.
 
 use std::env;
 use std::fs;
@@ -103,7 +42,6 @@ mod runner_cache_env;
 use artifact_identity::{ArtifactIdentity, ArtifactIdentityArgs};
 use canonical::{ArrayOp, CanonicalKind};
 use compiler_observer::CompilerObserver;
-use haskell_abi::{BoundaryId, BoundaryRoot, BoundaryStep, ItemId, ModuleItemId, StructuralKey};
 use haskell_cache::{HaskellBuildTree, HaskellCache, ghc_identity};
 use host_api::{AssocType, HostApi, TraitMethod};
 use opt_profile::OptProfile;
@@ -123,8 +61,7 @@ report the exit code.
 
 Arguments:
   <output-dir>      Directory containing the emitted Haskell package
-                    facade (`<Ns>.hs`, where dotted namespace components map
-                    to directories and `<Ns>` is supplied independently).
+                    library source and Cabal package manifest.
 
 Environment:
   KIO_TEST_RUNNER_BUILD_CACHE_DIR
@@ -143,7 +80,7 @@ Environment:
 
   KIO_DEBUG_TEST_RUNNER_COMPILER_OBSERVER
                     Optional internal debug executable placed outermost
-                    around each actual `ghc --make`. The value is one
+                    around each actual Cabal command. The value is one
                     opaque executable, not shell syntax.
 
   KIO_TEST_RUNNER_CACHE_DISABLE
@@ -378,7 +315,10 @@ struct ContractHostType {
 impl TestRunner for HaskellRunner {
     fn host_api(&self) -> HostApi {
         let ns = self.identities[0].namespace.as_str();
-        haskell_host_api_for_protocol(self.protocol, ns)
+        haskell_host_api_for_protocol(
+            self.protocol,
+            &PublicOwners::new(ns, &self.identities[0].package_name),
+        )
     }
 
     fn execute_artifact(
@@ -388,36 +328,33 @@ impl TestRunner for HaskellRunner {
         protocol: RunnerProtocol,
     ) -> Result<i32, String> {
         let ns = self.identities[0].namespace.as_str();
-        let host_types = contract_host_types(protocol, ns);
-        let driver = build_driver(host, protocol, ns, &host_types)?;
+        let host_types = contract_host_types(protocol);
+        let driver = build_driver(
+            host,
+            protocol,
+            ns,
+            &self.identities[0].package_name,
+            &host_types,
+        )?;
 
-        // Assemble the build tree's `.hs` file set in memory: the emitted
-        // package facade `<Ns>.hs` at its relative namespace path plus the
-        // synthesized `Main.hs` driver. This same set both defines the cache
-        // key and is what `produce` writes to disk before `ghc --make` — so
-        // the keyed and compiled bytes coincide.
+        // Key and compile the same emitted source and manifest bytes.
         let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
         collect_haskell_files(output_dir, &mut files)?;
-        files.push((PathBuf::from("Main.hs"), driver.into_bytes()));
+        for (path, _) in &mut files {
+            *path = PathBuf::from("package0").join(&*path);
+        }
+        files.push((PathBuf::from("host/Main.hs"), driver.into_bytes()));
+        add_host_project(&mut files, &[ns]);
         files.sort_by(|a, b| a.0.cmp(&b.0));
 
         let ghc_id = ghc_identity().map_err(|e| format!("probing ghc identity: {e}"))?;
         let tree = HaskellBuildTree {
             ghc_identity: ghc_id,
             files,
-            main_module: "Main.hs".to_owned(),
             profile: self.profile,
         };
 
-        // Resolve the binary through the shared cache. A warm hit skips
-        // `ghc --make` entirely; a miss compiles into a staging tempdir
-        // and atomic-renames into place.
-        //
-        // `compiler_wrapper` (typically `sccache`) is deliberately
-        // *not* threaded into the `ghc` invocation: sccache wraps
-        // C/C++/rustc-shaped compilers and rejects `ghc`. Like the JS
-        // runner, the haskell runner ignores the wrapper. The shared
-        // build cache is the runner's acceleration layer here.
+        // The cache builds an isolated Cabal project on a miss.
         let (cache, _disabled_cache_temp) = self.open_cache()?;
 
         let bin_path = cache
@@ -460,13 +397,7 @@ impl HaskellRunner {
         .map_err(|e| format!("cannot open {cache_label} at {}: {e}", cache_dir.display()))?;
         Ok((cache, disabled_cache_temp))
     }
-    /// The `coexist` protocol's two-artifact execution
-    /// (`shared/protocol.rs` § The coexist protocol): both packages'
-    /// namespace trees land in one build root — the maximal-collision
-    /// shape the namespace rule exists for — and one `Main.hs`
-    /// imports both qualified, hosting each behind a positional
-    /// prefixing host record. The whole two-package file set rides the
-    /// same content-addressed build cache as the one-package path.
+    /// Build two isolated libraries into one host project and run both.
     fn run_coexist(&self, dir_a: &Path, dir_b: &Path) -> Result<i32, String> {
         let ns_a = self.identities[0].namespace.as_str();
         let ns_b = self.identities[1].namespace.as_str();
@@ -475,42 +406,53 @@ impl HaskellRunner {
                 "coexist requires two distinct package namespaces; both artifacts are `{ns_a}`"
             ));
         }
-        let host_types_a: Vec<_> = contract_host_types(self.protocol, ns_a)
-            .into_iter()
-            .map(|binding| binding.assoc)
-            .collect();
-        let host_types_b: Vec<_> = contract_host_types(self.protocol, ns_b)
-            .into_iter()
-            .map(|binding| binding.assoc)
-            .collect();
-        let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
-        collect_haskell_files(dir_a, &mut files)?;
-        collect_haskell_files(dir_b, &mut files)?;
-        let (host_module_a, host_module_b) = coexist_host_module_names(&files);
+        let host_types_a = contract_host_types(self.protocol);
+        let host_types_b = contract_host_types(self.protocol);
+        let mut package_a = Vec::new();
+        let mut package_b = Vec::new();
+        collect_haskell_files(dir_a, &mut package_a)?;
+        collect_haskell_files(dir_b, &mut package_b)?;
+        let all_source_files: Vec<_> = package_a.iter().chain(&package_b).cloned().collect();
+        let (host_module_a, host_module_b) = coexist_host_module_names(&all_source_files);
         let driver = coexist_driver_source(
-            ns_a,
-            ns_b,
-            &host_module_a,
-            &host_module_b,
-            &host_types_a,
-            &host_types_b,
+            (
+                ns_a,
+                &self.identities[0].package_name,
+                &host_module_a,
+                &host_types_a,
+            ),
+            (
+                ns_b,
+                &self.identities[1].package_name,
+                &host_module_b,
+                &host_types_b,
+            ),
         )?;
-        files.push((PathBuf::from("Main.hs"), driver.main.into_bytes()));
+        let mut files: Vec<(PathBuf, Vec<u8>)> = package_a
+            .into_iter()
+            .map(|(path, bytes)| (PathBuf::from("package0").join(path), bytes))
+            .chain(
+                package_b
+                    .into_iter()
+                    .map(|(path, bytes)| (PathBuf::from("package1").join(path), bytes)),
+            )
+            .collect();
+        files.push((PathBuf::from("host/Main.hs"), driver.main.into_bytes()));
         files.push((
-            PathBuf::from(format!("{host_module_a}.hs")),
+            PathBuf::from(format!("host/{host_module_a}.hs")),
             driver.host_a.into_bytes(),
         ));
         files.push((
-            PathBuf::from(format!("{host_module_b}.hs")),
+            PathBuf::from(format!("host/{host_module_b}.hs")),
             driver.host_b.into_bytes(),
         ));
+        add_host_project(&mut files, &[ns_a, ns_b]);
         files.sort_by(|a, b| a.0.cmp(&b.0));
 
         let ghc_id = ghc_identity().map_err(|e| format!("probing ghc identity: {e}"))?;
         let tree = HaskellBuildTree {
             ghc_identity: ghc_id,
             files,
-            main_module: "Main.hs".to_owned(),
             profile: self.profile,
         };
         let (cache, _disabled_cache_temp) = self.open_cache()?;
@@ -524,12 +466,51 @@ impl HaskellRunner {
     }
 }
 
-/// Collect the emitted Haskell package's `*.hs` files into `files`, each
-/// keyed by its path **relative to `src`** so the namespace tree
-/// is preserved when the cache writes the build tree. A dotted facade such as
-/// `Foo.Runtime` lives at `Foo/Runtime.hs`, so the walk remains recursive even
-/// though each artifact now contains one source file. The runner reads files
-/// only as opaque bytes to compile.
+/// Assemble an isolated native Cabal host project around emitted libraries.
+/// Its manifest and project bytes participate in the binary cache key.
+fn add_host_project(files: &mut Vec<(PathBuf, Vec<u8>)>, namespaces: &[&str]) {
+    let packages = (0..namespaces.len())
+        .map(|index| format!("package{index}"))
+        .chain(std::iter::once("host".to_owned()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let project = format!("packages: {packages}\nactive-repositories: :none\n");
+    let dependencies = namespaces
+        .iter()
+        .map(|ns| haskell_abi::cabal_package_name(ns))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let other_modules = files
+        .iter()
+        .filter_map(|(path, _)| {
+            let relative = path.strip_prefix("host").ok()?;
+            if relative == Path::new("Main.hs") || relative.extension()? != "hs" {
+                return None;
+            }
+            Some(
+                relative
+                    .with_extension("")
+                    .to_string_lossy()
+                    .replace(std::path::MAIN_SEPARATOR, "."),
+            )
+        })
+        .collect::<Vec<_>>();
+    let modules = if other_modules.is_empty() {
+        String::new()
+    } else {
+        format!("  other-modules: {}\n", other_modules.join(", "))
+    };
+    let manifest = format!(
+        "cabal-version: 2.4\nname: kio-runner\nversion: 0.0.0\nbuild-type: Simple\nexecutable kio-runner\n  main-is: Main.hs\n  hs-source-dirs: .\n{modules}  build-depends: base, text, {dependencies}\n  default-language: Haskell2010\n"
+    );
+    files.push((PathBuf::from("cabal.project"), project.into_bytes()));
+    files.push((
+        PathBuf::from("host/kio-runner.cabal"),
+        manifest.into_bytes(),
+    ));
+}
+
+/// Collect emitted source and Cabal metadata as opaque compiler inputs.
 fn collect_haskell_files(src: &Path, files: &mut Vec<(PathBuf, Vec<u8>)>) -> Result<(), String> {
     collect_haskell_files_under(src, src, files)?;
     if files.is_empty() {
@@ -538,8 +519,7 @@ fn collect_haskell_files(src: &Path, files: &mut Vec<(PathBuf, Vec<u8>)>) -> Res
     Ok(())
 }
 
-/// Recurse `dir` (a subtree of `root`), pushing each `.hs` file at its
-/// path relative to `root`.
+/// Collect source and manifest files relative to the emitted package root.
 fn collect_haskell_files_under(
     root: &Path,
     dir: &Path,
@@ -551,7 +531,7 @@ fn collect_haskell_files_under(
         let path = entry.path();
         if path.is_dir() {
             collect_haskell_files_under(root, &path, files)?;
-        } else if path.extension().is_some_and(|x| x == "hs") {
+        } else if path.extension().is_some_and(|x| x == "hs" || x == "cabal") {
             let rel = path
                 .strip_prefix(root)
                 .map_err(|e| e.to_string())?
@@ -566,19 +546,19 @@ fn collect_haskell_files_under(
 /// Reconstruct the exact Haskell associated-family inventory from the
 /// protocol's source identities. This mirrors the public Haskell name ABI;
 /// it does not inspect emitted source.
-fn contract_host_types(protocol: RunnerProtocol, target_namespace: &str) -> Vec<ContractHostType> {
+fn contract_host_types(protocol: RunnerProtocol) -> Vec<ContractHostType> {
     protocol
         .contract()
         .host_types
         .iter()
-        .map(|binding| contract_host_type(binding, target_namespace))
+        .map(contract_host_type)
         .collect()
 }
 
-fn contract_host_type(binding: &HostTypeBinding, target_namespace: &str) -> ContractHostType {
+fn contract_host_type(binding: &HostTypeBinding) -> ContractHostType {
     ContractHostType {
         assoc: AssocType {
-            name: haskell_abi::host_assoc(target_namespace, binding.module, binding.leaf),
+            name: haskell_abi::public_type_name(binding.leaf),
             boundary_name: None,
             role: match binding.fixture {
                 HostTypeFixture::Role(role) | HostTypeFixture::SelectedRole(role) => {
@@ -598,40 +578,25 @@ fn contract_host_type(binding: &HostTypeBinding, target_namespace: &str) -> Cont
 }
 
 fn haskell_assoc_ref(
-    target_namespace: &str,
+    owners: &PublicOwners<'_>,
     identity: HostTypeIdentity,
     type_args: &[&str],
 ) -> String {
-    let member = haskell_abi::host_assoc(target_namespace, identity.module, identity.leaf);
-    if type_args.is_empty() {
-        format!("Self::{member}")
-    } else {
-        format!("Self::{member}<{}>", type_args.join(", "))
+    let module =
+        haskell_abi::public_owner_module(owners.namespace, owners.package, identity.module);
+    let suffix = module
+        .strip_prefix(owners.namespace)
+        .expect("namespace prefix");
+    let name = haskell_abi::public_type_name(identity.leaf);
+    let mut reference = format!("{}.Host.Types{suffix}.{name} h", owners.namespace);
+    for argument in type_args {
+        reference.push(' ');
+        reference.push_str(argument);
     }
+    reference
 }
 
-/// The branded package handle for a namespace: its final `.`-separated
-/// segment (`Com.Acme.Greeter` → `Greeter`), matching the emitter's
-/// derivation so the driver's `Pkg.create<Handle>` / `Pkg.<Handle>Host`
-/// spellings agree with the emitted names.
-fn handle_of(ns: &str) -> &str {
-    ns.rsplit('.').next().unwrap_or(ns)
-}
-
-/// The coexist driver's Haskell source. The branded record / factory
-/// names derive from each namespace's **final segment** ([`handle_of`],
-/// the emitter's `HaskellNames` derivation): a dotted `Com.Acme.Alpha`
-/// brands as `AlphaHost` / `createAlpha`, while module qualification
-/// keeps the full dotted path (`Com.Acme.Alpha.createAlpha`). Branding
-/// from the whole namespace would only coincide for the single-segment
-/// case (`create<Ns>` with `handle == ns`) and is not even a valid
-/// Haskell identifier for a dotted one.
-///
-/// The driver interleaves the greeting calls first → second → first,
-/// then reads the same-shaped `pair()` export from both packages. Each
-/// package exposes its own flat boundary pattern for the structurally
-/// identical positional product, so the witness also exercises package
-/// isolation for structural presentation names.
+/// Independent host programs for two concurrently loaded generated packages.
 struct CoexistDriverSources {
     main: String,
     host_a: String,
@@ -661,89 +626,83 @@ fn coexist_host_module_names(files: &[(PathBuf, Vec<u8>)]) -> (String, String) {
 }
 
 fn coexist_driver_source(
-    ns_a: &str,
-    ns_b: &str,
-    host_module_a: &str,
-    host_module_b: &str,
-    host_types_a: &[AssocType],
-    host_types_b: &[AssocType],
+    a: (&str, &str, &str, &[ContractHostType]),
+    b: (&str, &str, &str, &[ContractHostType]),
 ) -> Result<CoexistDriverSources, String> {
-    let ha = handle_of(ns_a);
-    let hb = handle_of(ns_b);
-    let print = haskell_abi::host_field(&ModuleItemId::new("greeter", "print"));
-    let main = haskell_abi::export_wrapper(&ItemId::item("greeter/main", "main"));
-    let pair = haskell_abi::export_wrapper(&ItemId::item("greeter/main", "pair"));
-    let pair_pattern_a = haskell_abi::product_pattern(
-        ns_a,
-        &BoundaryId::exp(ItemId::item("greeter/main", "pair"), BoundaryRoot::Ret),
+    let (ns_a, package_a, host_module_a, host_types_a) = a;
+    let (ns_b, package_b, host_module_b, host_types_b) = b;
+    let ca = haskell_abi::cabal_package_name(ns_a);
+    let cb = haskell_abi::cabal_package_name(ns_b);
+    let api_a = haskell_abi::public_owner_module(ns_a, package_a, "greeter/main");
+    let api_b = haskell_abi::public_owner_module(ns_b, package_b, "greeter/main");
+    let main = format!(
+        r#"{{-# LANGUAGE PackageImports #-}}
+module Main (main) where
+import qualified "text" Data.Text as T
+import qualified {host_module_a} as HostA
+import qualified {host_module_b} as HostB
+import qualified "{ca}" {ns_a} as PkgA
+import qualified "{cb}" {ns_b} as PkgB
+import qualified "{ca}" {api_a} as ApiA
+import qualified "{cb}" {api_b} as ApiB
+main :: IO ()
+main = do
+  let pa = PkgA.create (HostA.KioRunnerHostTypes "first")
+      pb = PkgB.create (HostB.KioRunnerHostTypes "second")
+  ApiA.main pa
+  ApiB.main pb
+  ApiA.main pa
+  ApiA.pair pa >>= \(n, s) -> putStrLn ("first pair: " ++ show n ++ " " ++ T.unpack s)
+  ApiB.pair pb >>= \(n, s) -> putStrLn ("second pair: " ++ show n ++ " " ++ T.unpack s)
+  ApiA.pair pa >>= \(n, s) -> putStrLn ("first pair: " ++ show n ++ " " ++ T.unpack s)
+"#
     );
-    let pair_pattern_b = haskell_abi::product_pattern(
-        ns_b,
-        &BoundaryId::exp(ItemId::item("greeter/main", "pair"), BoundaryRoot::Ret),
-    );
-    let mut driver = format!(
-        "{{-# LANGUAGE PackageImports #-}}\n\nmodule Main (main) where\n\nimport qualified \"text\" Data.Text as T\nimport qualified \"text\" Data.Text.IO as TIO\nimport qualified {host_module_a} as HostA\nimport qualified {host_module_b} as HostB\n",
-    );
-    driver.push_str(&format!(
-        "import qualified {ns_a} as PkgA\nimport qualified {ns_b} as PkgB\n\n"
-    ));
-    driver.push_str("main :: IO ()\nmain = do\n");
-    driver.push_str(&format!(
-        "  let hostA :: PkgA.{ha}Host HostA.KioRunnerHostTypes IO\n      hostA = PkgA.{ha}Host {{ PkgA.{print} = \\s -> TIO.putStr (T.pack \"first: \" <> s) }}\n"
-    ));
-    driver.push_str(&format!(
-        "  let hostB :: PkgB.{hb}Host HostB.KioRunnerHostTypes IO\n      hostB = PkgB.{hb}Host {{ PkgB.{print} = \\s -> TIO.putStr (T.pack \"second: \" <> s) }}\n"
-    ));
-    driver.push_str(&format!("  let pa = PkgA.create{ha} hostA\n"));
-    driver.push_str(&format!("  let pb = PkgB.create{hb} hostB\n"));
-    driver.push_str(&format!(
-        "  PkgA.{main} pa\n  PkgB.{main} pb\n  PkgA.{main} pa\n"
-    ));
-    driver.push_str(&format!(
-        "  PkgA.{pair} pa >>= \\(PkgA.{pair_pattern_a} n s) -> putStrLn (\"first pair: \" ++ show n ++ \" \" ++ T.unpack s)\n"
-    ));
-    driver.push_str(&format!(
-        "  PkgB.{pair} pb >>= \\(PkgB.{pair_pattern_b} n s) -> putStrLn (\"second pair: \" ++ show n ++ \" \" ++ T.unpack s)\n"
-    ));
-    driver.push_str(&format!(
-        "  PkgA.{pair} pa >>= \\(PkgA.{pair_pattern_a} n s) -> putStrLn (\"first pair: \" ++ show n ++ \" \" ++ T.unpack s)\n"
-    ));
     Ok(CoexistDriverSources {
-        main: driver,
-        host_a: coexist_host_type_module(host_module_a, ns_a, ha, host_types_a)?,
-        host_b: coexist_host_type_module(host_module_b, ns_b, hb, host_types_b)?,
+        main,
+        host_a: coexist_host_type_module(host_module_a, ns_a, package_a, host_types_a)?,
+        host_b: coexist_host_type_module(host_module_b, ns_b, package_b, host_types_b)?,
     })
 }
 
 fn coexist_host_type_module(
     module: &str,
     namespace: &str,
-    handle: &str,
-    host_types: &[AssocType],
+    package: &str,
+    host_types: &[ContractHostType],
 ) -> Result<String, String> {
-    let marker = "KioRunnerHostTypes";
+    let owner = haskell_abi::public_owner_module(namespace, package, "greeter");
+    let suffix = owner.strip_prefix(namespace).expect("namespace prefix");
+    let capability = format!("{namespace}.Host{suffix}");
+    let cabal = haskell_abi::cabal_package_name(namespace);
     let mut out = format!(
-        "{{-# LANGUAGE FlexibleInstances #-}}\n{{-# LANGUAGE PackageImports #-}}\n{{-# LANGUAGE TypeFamilies #-}}\n\nmodule {module} ({marker}) where\n\nimport qualified \"base\" Data.Int\nimport qualified \"text\" Data.Text\nimport qualified \"base\" Data.Word\nimport {namespace} as PkgTypes ({handle}HostTypes(..))\n\ndata {marker} = {marker}\n\ninstance {handle}HostTypes {marker}"
+        r#"{{-# LANGUAGE FlexibleInstances, MultiParamTypeClasses, PackageImports, TypeFamilies #-}}
+module {module} (KioRunnerHostTypes(..)) where
+import qualified "base" Data.Int
+import qualified "text" Data.Text
+import qualified "text" Data.Text as T
+import qualified "text" Data.Text.IO as TIO
+import qualified "base" Data.Word
+import qualified "{cabal}" {capability} as H
+
+data KioRunnerHostTypes = KioRunnerHostTypes String
+instance H.Types KioRunnerHostTypes where
+"#
     );
-    if host_types.is_empty() {
-        out.push_str("\n\n");
-        return Ok(out);
-    }
-    out.push_str(" where\n");
-    for assoc in host_types {
+    for binding in host_types {
+        let assoc = &binding.assoc;
         if assoc.role.is_empty() || !assoc.type_params.is_empty() {
             return Err(format!(
                 "coexist host type `{}` must be a role-bearing scalar",
                 assoc.name
             ));
         }
+        let leaf = haskell_abi::public_type_name(&binding.source_name);
         out.push_str(&format!(
-            "  type {} {marker} = {}\n",
-            assoc.name,
+            "  type {leaf} KioRunnerHostTypes = {}\n",
             haskell_role_type(&assoc.role)
         ));
     }
-    out.push('\n');
+    out.push_str("\ninstance H.Host KioRunnerHostTypes IO where\n  print (KioRunnerHostTypes prefix) s = TIO.putStr (T.pack (prefix ++ \": \") <> s)\n");
     Ok(out)
 }
 
@@ -753,21 +712,21 @@ fn coexist_host_type_module(
 
 /// The protocol's exact [`HostApi`], independently rendered against the
 /// public Haskell ABI.
-fn haskell_host_api_for_protocol(protocol: RunnerProtocol, target_namespace: &str) -> HostApi {
+fn haskell_host_api_for_protocol(protocol: RunnerProtocol, owners: &PublicOwners<'_>) -> HostApi {
     let contract = protocol.contract();
     host_api::project_host_api(
         contract,
-        |binding| contract_host_type(binding, target_namespace).assoc,
-        |binding| haskell_method(binding, contract.host_types, target_namespace),
+        |binding| contract_host_type(binding).assoc,
+        |binding| haskell_method(binding, contract.host_types, owners),
     )
 }
 
 fn haskell_method(
     binding: &HostFnBinding,
     host_types: &[HostTypeBinding],
-    target_namespace: &str,
+    owners: &PublicOwners<'_>,
 ) -> TraitMethod {
-    let member = haskell_abi::host_field(&ModuleItemId::new(binding.module, binding.leaf));
+    let member = haskell_abi::public_value_name(binding.leaf);
     let method = |args: Vec<String>, ret: String| TraitMethod {
         name: member.clone(),
         type_params: Vec::new(),
@@ -775,12 +734,11 @@ fn haskell_method(
         ret_type: ret,
         where_clause: String::new(),
     };
-    let boundary = |root| BoundaryId::env(binding.module, binding.leaf, root);
-    let alias = |root| format!("({} m)", env_alias(target_namespace, &boundary(root)));
-    let role = |role| haskell_role_ref_type(role, host_types, target_namespace);
+    let role = |role| haskell_role_ref_type(role, host_types, owners.namespace);
     match binding.body {
-        HostFnBodyKind::DirectSumForallEcho { .. } => {
-            method(vec![alias(BoundaryRoot::Arg(0))], alias(BoundaryRoot::Ret))
+        HostFnBodyKind::DirectSumForallEcho { number } => {
+            let sum = format!("Either (m ({})) (forall a. m (a -> m a))", role(number));
+            method(vec![sum.clone()], sum)
         }
         HostFnBodyKind::CallStep { i32, string, bool_ } => method(
             vec![
@@ -795,25 +753,18 @@ fn haskell_method(
             ],
             role(i32),
         ),
-        HostFnBodyKind::MakePairCallback { i32, .. } => {
-            let callback_ret = boundary(BoundaryRoot::Arg(0)).nested(BoundaryStep::CallbackRet);
-            method(
-                vec![
-                    format!(
-                        "({} -> m ({} m))",
-                        role(i32),
-                        env_alias(target_namespace, &callback_ret)
-                    ),
-                    role(i32),
-                ],
+        HostFnBodyKind::MakePairCallback { i32, string } => method(
+            vec![
+                format!("({0} -> m ({0}, {1}))", role(i32), role(string)),
                 role(i32),
-            )
-        }
+            ],
+            role(i32),
+        ),
         HostFnBodyKind::MakeStep { i32 } => {
             method(vec![role(i32)], format!("({0} -> m {0})", role(i32)))
         }
         HostFnBodyKind::BoxMake { box_type } => {
-            let boxed = haskell_assoc_ref(target_namespace, box_type, &["t"]);
+            let boxed = haskell_assoc_ref(owners, box_type, &["t"]);
             TraitMethod {
                 name: member.clone(),
                 type_params: vec!["t".to_owned()],
@@ -823,7 +774,7 @@ fn haskell_method(
             }
         }
         HostFnBodyKind::BoxGet { box_type } => {
-            let boxed = haskell_assoc_ref(target_namespace, box_type, &["t"]);
+            let boxed = haskell_assoc_ref(owners, box_type, &["t"]);
             TraitMethod {
                 name: member.clone(),
                 type_params: vec!["t".to_owned()],
@@ -836,27 +787,37 @@ fn haskell_method(
             vec!["(forall (t :: Data.Kind.Type). m (t -> m t))".to_owned()],
             role(string),
         ),
-        HostFnBodyKind::MakeToken { value_i32, token } => method(
-            vec![role(value_i32)],
-            haskell_assoc_ref(target_namespace, token, &[]),
-        ),
-        HostFnBodyKind::TokenValue { token, value_i32 } => method(
-            vec![haskell_assoc_ref(target_namespace, token, &[])],
-            role(value_i32),
-        ),
+        HostFnBodyKind::MakeToken { value_i32, token } => {
+            method(vec![role(value_i32)], haskell_assoc_ref(owners, token, &[]))
+        }
+        HostFnBodyKind::TokenValue { token, value_i32 } => {
+            method(vec![haskell_assoc_ref(owners, token, &[])], role(value_i32))
+        }
         HostFnBodyKind::RoundFunctor
         | HostFnBodyKind::RoundPicker
         | HostFnBodyKind::RoundPolyThunk
         | HostFnBodyKind::RoundPolyUnitSlot => {
-            method(vec![alias(BoundaryRoot::Arg(0))], alias(BoundaryRoot::Ret))
+            let module =
+                haskell_abi::public_owner_module(owners.namespace, owners.package, "testapi/types");
+            let ty = match binding.body {
+                HostFnBodyKind::RoundFunctor => format!("{module}.Functor h m ({module}.Box h m)"),
+                HostFnBodyKind::RoundPicker => "(forall a. m ((a, a) -> m a))".to_owned(),
+                HostFnBodyKind::RoundPolyThunk => "(forall a. m (m ()))".to_owned(),
+                HostFnBodyKind::RoundPolyUnitSlot => format!("{module}.UnitSlot h m ()"),
+                _ => unreachable!(),
+            };
+            method(vec![ty.clone()], ty)
         }
         HostFnBodyKind::StagedSecond { string } => {
             method(vec![role(string), role(string)], role(string))
         }
-        HostFnBodyKind::MakePairStructural { i32, string } => {
-            method(vec![role(i32), role(string)], alias(BoundaryRoot::Ret))
+        HostFnBodyKind::MakePairStructural { i32, string } => method(
+            vec![role(i32), role(string)],
+            format!("({}, {})", role(i32), role(string)),
+        ),
+        HostFnBodyKind::ProducePair { i32, string } => {
+            method(Vec::new(), format!("({}, {})", role(i32), role(string)))
         }
-        HostFnBodyKind::ProducePair { .. } => method(Vec::new(), alias(BoundaryRoot::Ret)),
         HostFnBodyKind::NestedCurriedRoundtrip { string } => {
             let string = role(string);
             let callback = format!("({string} -> m ({string} -> m {string}))");
@@ -869,8 +830,15 @@ fn haskell_method(
             Vec::new(),
             "(forall (t :: Data.Kind.Type). m ())".to_owned(),
         ),
+        HostFnBodyKind::SupplyPacked => {
+            let module =
+                haskell_abi::public_owner_module(owners.namespace, owners.package, "testapi/types");
+            method(Vec::new(), format!("{module}.Packed h m"))
+        }
         HostFnBodyKind::ObservePacked { i32 } => {
-            method(vec![alias(BoundaryRoot::Arg(0))], role(i32))
+            let module =
+                haskell_abi::public_owner_module(owners.namespace, owners.package, "testapi/types");
+            method(vec![format!("{module}.Packed h m")], role(i32))
         }
         HostFnBodyKind::TraceUnit { .. } => method(Vec::new(), "()".to_owned()),
         HostFnBodyKind::StagedUnitCall => TraitMethod {
@@ -880,38 +848,21 @@ fn haskell_method(
             ret_type: "()".to_owned(),
             where_clause: String::new(),
         },
-        HostFnBodyKind::SumToString { string, .. } => {
-            method(vec![alias(BoundaryRoot::Arg(0))], role(string))
-        }
+        HostFnBodyKind::SumToString { i32, string } => method(
+            vec![format!("Either {} {}", role(i32), role(string))],
+            role(string),
+        ),
         HostFnBodyKind::UnreachableI32Print { i32 } => method(vec![role(i32)], "()".to_owned()),
-        _ => haskell_canonical_method(binding, host_types, target_namespace),
+        _ => haskell_canonical_method(binding, host_types, owners),
     }
 }
 
-/// A package-qualified boundary alias produced from its typed source
-/// identity. The exact hexadecimal component is reconstructed independently
-/// from the public ABI contract; no emitted identifier is reverse-parsed.
-fn env_alias(target_namespace: &str, boundary: &BoundaryId) -> String {
-    format!(
-        "Pkg.{}",
-        haskell_abi::boundary_alias(target_namespace, boundary)
-    )
-}
-
-/// Build one canonical host fn's Haskell-typed [`TraitMethod`]. The arg /
-/// return types are spelled in Haskell so the driver can render the host
-/// record field. A structural return names its boundary family application
-/// through the emitted package's stable typed boundary alias (qualified by
-/// the driver's `Pkg` import alias).
 fn haskell_canonical_method(
     binding: &HostFnBinding,
     host_types: &[HostTypeBinding],
-    target_namespace: &str,
+    owners: &PublicOwners<'_>,
 ) -> TraitMethod {
-    let member = haskell_abi::host_field(&ModuleItemId::new(binding.module, binding.leaf));
-    // The typed boundary alias for this leaf's sub-slot `slot`.
-    let boundary = |root| BoundaryId::env(binding.module, binding.leaf, root);
-    let alias = |root| env_alias(target_namespace, &boundary(root));
+    let member = haskell_abi::public_value_name(binding.leaf);
     let m = |args: Vec<String>, ret: String| TraitMethod {
         name: member.clone(),
         type_params: Vec::new(),
@@ -919,7 +870,7 @@ fn haskell_canonical_method(
         ret_type: ret,
         where_clause: String::new(),
     };
-    let role = |role| haskell_role_ref_type(role, host_types, target_namespace);
+    let role = |role| haskell_role_ref_type(role, host_types, owners.namespace);
     match binding.body {
         HostFnBodyKind::Print { string } | HostFnBodyKind::Eprint { string } => {
             m(vec![role(string)], "()".to_owned())
@@ -942,16 +893,16 @@ fn haskell_canonical_method(
         HostFnBodyKind::StringSlice { string, index } => {
             m(vec![role(string), role(index), role(index)], role(string))
         }
-        // `Int | .` / `String | .` sum returns, named through the `_ret`
-        // alias. The structured protocol body supplies the operation, while
-        // the alias preserves its exact return shape.
-        HostFnBodyKind::StringCodeAt { string, index } => {
-            m(vec![role(string), role(index)], alias(BoundaryRoot::Ret))
+        HostFnBodyKind::StringCodeAt { string, index } => m(
+            vec![role(string), role(index)],
+            format!("Either {} ()", role(index)),
+        ),
+        HostFnBodyKind::StringToInt { string, int } => {
+            m(vec![role(string)], format!("Either {} ()", role(int)))
         }
-        HostFnBodyKind::StringToInt { string, .. } => {
-            m(vec![role(string)], alias(BoundaryRoot::Ret))
+        HostFnBodyKind::ReadAsciiLine { string } => {
+            m(Vec::new(), format!("Either {} ()", role(string)))
         }
-        HostFnBodyKind::ReadAsciiLine { .. } => m(Vec::new(), alias(BoundaryRoot::Ret)),
         HostFnBodyKind::Arithmetic { number, .. }
         | HostFnBodyKind::FloatArithmetic { number, .. } => {
             let native = role(number);
@@ -961,58 +912,38 @@ fn haskell_canonical_method(
             let native = role(number);
             m(vec![native.clone(), native], role(bool_))
         }
-        HostFnBodyKind::Loop | HostFnBodyKind::LoopReentry => {
-            // `loop[s][r](step: s -> (s | r), state: s) -> r`. The host
-            // record retains both native type variables. The step's `s | r`
-            // return is the `arg0_cbret` sum, named through its public alias.
-            // The structured protocol body supplies the `loop` operation; the
-            // body reads the cbret alias off the where-clause.
-            let cbret = env_alias(
-                target_namespace,
-                &boundary(BoundaryRoot::Arg(0)).nested(BoundaryStep::CallbackRet),
-            );
-            TraitMethod {
-                name: member.clone(),
-                type_params: vec!["s".to_owned(), "r".to_owned()],
-                arg_types: vec![
-                    if matches!(binding.body, HostFnBodyKind::LoopReentry) {
-                        format!("((s -> m r, s) -> m ({cbret} h m s r))")
-                    } else {
-                        format!("(s -> m ({cbret} h m s r))")
-                    },
-                    "s".to_owned(),
-                ],
-                ret_type: "r".to_owned(),
-                where_clause: format!("__cbret={cbret}"),
-            }
-        }
+        HostFnBodyKind::Loop | HostFnBodyKind::LoopReentry => TraitMethod {
+            name: member.clone(),
+            type_params: vec!["s".to_owned(), "r".to_owned()],
+            arg_types: vec![
+                if matches!(binding.body, HostFnBodyKind::LoopReentry) {
+                    "((s -> m r, s) -> m (Either s r))".to_owned()
+                } else {
+                    "(s -> m (Either s r))".to_owned()
+                },
+                "s".to_owned(),
+            ],
+            ret_type: "r".to_owned(),
+            where_clause: String::new(),
+        },
         HostFnBodyKind::Array {
             operation,
             array,
             index,
-        } => haskell_array_method(
-            operation,
-            array,
-            index,
-            host_types,
-            target_namespace,
-            &member,
-            &alias,
-        ),
+        } => haskell_array_method(operation, array, index, host_types, owners, &member),
         HostFnBodyKind::MakeScalar { string, scalar } => m(
             vec![role(string), role(string)],
-            haskell_assoc_ref(target_namespace, scalar, &[]),
+            haskell_assoc_ref(owners, scalar, &[]),
         ),
-        HostFnBodyKind::ScalarOf { value, scalar } => m(
-            vec![role(value)],
-            haskell_assoc_ref(target_namespace, scalar, &[]),
-        ),
-        HostFnBodyKind::ScalarAs { scalar, .. } => {
-            let scalar = haskell_assoc_ref(target_namespace, scalar, &[]);
-            m(vec![scalar], alias(BoundaryRoot::Ret))
+        HostFnBodyKind::ScalarOf { value, scalar } => {
+            m(vec![role(value)], haskell_assoc_ref(owners, scalar, &[]))
+        }
+        HostFnBodyKind::ScalarAs { scalar, value } => {
+            let scalar = haskell_assoc_ref(owners, scalar, &[]);
+            m(vec![scalar], format!("Either () {}", role(value)))
         }
         HostFnBodyKind::ScalarIsTrue { scalar, bool_ } => {
-            let scalar = haskell_assoc_ref(target_namespace, scalar, &[]);
+            let scalar = haskell_assoc_ref(owners, scalar, &[]);
             m(vec![scalar], role(bool_))
         }
         HostFnBodyKind::MakeToken { .. }
@@ -1036,6 +967,7 @@ fn haskell_canonical_method(
         | HostFnBodyKind::InvokeSubstitutedUnitCallback { .. }
         | HostFnBodyKind::ReturnedForallUnit
         | HostFnBodyKind::ForallStageEffects
+        | HostFnBodyKind::SupplyPacked
         | HostFnBodyKind::ObservePacked { .. }
         | HostFnBodyKind::TraceUnit { .. }
         | HostFnBodyKind::StagedUnitCall
@@ -1048,19 +980,14 @@ fn haskell_canonical_method(
     }
 }
 
-/// One `array_*` host fn's Haskell-typed method. The polymorphic
-/// `Array(T)` host type is represented by the runner's `KioArray`, retaining
-/// `T` in every public slot. The array slots are spelled `Self::Array<t>` to
-/// preserve the structured protocol body's exact association.
-/// `array_pop_back` returns a `T | .` sum, named through its `_ret` alias.
+/// Public native signature of an operation on a host-selected array type.
 fn haskell_array_method(
     operation: &str,
     array: HostTypeIdentity,
     index: Option<HostRoleRef>,
     host_types: &[HostTypeBinding],
-    target_namespace: &str,
+    owners: &PublicOwners<'_>,
     member: &str,
-    alias: &dyn Fn(BoundaryRoot) -> String,
 ) -> TraitMethod {
     let m = |args: Vec<String>, ret: String| TraitMethod {
         name: member.to_owned(),
@@ -1069,8 +996,8 @@ fn haskell_array_method(
         ret_type: ret,
         where_clause: String::new(),
     };
-    let arr = haskell_assoc_ref(target_namespace, array, &["t"]);
-    let index = index.map(|index| haskell_role_ref_type(index, host_types, target_namespace));
+    let arr = haskell_assoc_ref(owners, array, &["t"]);
+    let index = index.map(|index| haskell_role_ref_type(index, host_types, owners.namespace));
     match operation {
         "make-empty" => m(Vec::new(), arr.clone()),
         "make-filled" => m(
@@ -1087,7 +1014,7 @@ fn haskell_array_method(
             "()".to_owned(),
         ),
         "push" => m(vec![arr.clone(), "t".to_owned()], "()".to_owned()),
-        "pop-back" => m(vec![arr.clone()], alias(BoundaryRoot::Ret)),
+        "pop-back" => m(vec![arr.clone()], "Either t ()".to_owned()),
         "swap" => {
             let index = index.expect("swap index role");
             m(vec![arr.clone(), index.clone(), index], "()".to_owned())
@@ -1135,10 +1062,15 @@ fn haskell_role_ref_type(
 }
 
 fn haskell_selected_role_type(target_namespace: &str, module: &str, leaf: &str) -> String {
-    format!(
-        "KioRunnerSelected_{}",
-        haskell_abi::host_assoc(target_namespace, module, leaf)
-    )
+    let mut name = String::from("KioRunnerSelected");
+    for segment in target_namespace
+        .split('.')
+        .chain(module.split('/'))
+        .chain(std::iter::once(leaf))
+    {
+        name.push_str(&format!("_{}_{segment}", segment.len()));
+    }
+    name
 }
 
 fn haskell_role_into_native(
@@ -1269,20 +1201,17 @@ fn render_runner_host_types(
     Ok((decls, equations))
 }
 
-/// Build the Haskell `Main.hs` driver: a `stubHost` value of the emitted
-/// `<Handle>Host` record plus a `main` that instantiates the package and
-/// runs the protocol. The driver imports the emitted package qualified as
-/// `Pkg` (`import qualified <Ns> as Pkg`) and uses only that public facade.
-/// Every package name is therefore spelled `Pkg.<name>`; only the import line
-/// and the branded `Pkg.create<Handle>` / `Pkg.<Handle>Host` spellings depend
-/// on `ns`, whose final segment is the handle.
+/// Render the host instances and the protocol's executable against the
+/// library's source-owner, nominal-member and declaration-local view modules.
 fn build_driver(
     host: &HostApi,
     protocol: RunnerProtocol,
     ns: &str,
+    package: &str,
     host_types: &[ContractHostType],
 ) -> Result<String, String> {
     let contract = protocol.contract();
+    let mut owners = PublicOwners::new(ns, package);
     let needs_polymorphic_unit = contract
         .host_fns
         .iter()
@@ -1290,21 +1219,14 @@ fn build_driver(
     let needs_impredicative_identity = protocol == RunnerProtocol::HostPolyUnitPayloadRoundtrip;
     if contract.execution == ProtocolExecution::CompileOnly {
         return Ok(format!(
-            "module Main (main) where\n\nimport qualified {ns} as Pkg\n\nmain :: IO ()\nmain = pure ()\n"
+            "{{-# LANGUAGE PackageImports #-}}\nmodule Main (main) where\n\nimport qualified \"{}\" {ns} as Pkg\n\nmain :: IO ()\nmain = pure ()\n",
+            haskell_abi::cabal_package_name(ns)
         ));
     }
-    let handle = handle_of(ns);
-    let classified: Vec<(TraitMethod, HostFnBinding, ModuleItemId, CanonicalKind)> = host
+    let classified: Vec<_> = host
         .methods()
         .zip(contract.host_fns)
-        .map(|(method, binding)| {
-            (
-                method.clone(),
-                *binding,
-                ModuleItemId::new(binding.module, binding.leaf),
-                canonical_kind(binding.body),
-            )
-        })
+        .map(|(method, binding)| (method.clone(), *binding, canonical_kind(binding.body)))
         .collect();
 
     let mut out = String::new();
@@ -1317,16 +1239,23 @@ fn build_driver(
     out.push_str("{-# LANGUAGE TypeApplications #-}\n");
     out.push_str("{-# LANGUAGE TypeFamilies #-}\n");
     out.push_str("{-# LANGUAGE FlexibleInstances #-}\n");
+    out.push_str("{-# LANGUAGE MultiParamTypeClasses #-}\n");
     out.push_str("module Main (main) where\n\n");
-    out.push_str(&format!("import qualified {ns} as Pkg\n"));
-    if !host.types.is_empty() {
-        out.push_str(&format!(
-            "import {ns} as PkgTypes ({})\n",
-            host.assoc_types()
-                .map(|assoc| assoc.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
+    let cabal_name = haskell_abi::cabal_package_name(ns);
+    out.push_str(&format!("import qualified \"{cabal_name}\" {ns} as Pkg\n"));
+    let owner_names: std::collections::BTreeSet<&str> = contract
+        .host_types
+        .iter()
+        .map(|b| b.module)
+        .chain(contract.host_fns.iter().map(|b| b.module))
+        .collect();
+    let mut host_modules = std::collections::BTreeMap::new();
+    for owner in owner_names {
+        let public = haskell_abi::public_owner_module(ns, package, owner);
+        let suffix = public.strip_prefix(ns).expect("namespace prefix");
+        let module = format!("{ns}.Host{suffix}");
+        out.push_str(&format!("import qualified \"{cabal_name}\" {module}\n"));
+        host_modules.insert(owner, module);
     }
     out.push_str("import qualified \"text\" Data.Text\n");
     out.push_str("import qualified \"text\" Data.Text as T\n");
@@ -1358,18 +1287,38 @@ fn build_driver(
 
     let (host_type_decls, host_type_equations) = render_runner_host_types(host_types, ns)?;
     out.push_str(&host_type_decls);
-    out.push_str("data KioRunnerHostTypes = KioRunnerHostTypes\n\n");
-    if host_type_equations.is_empty() {
-        out.push_str(&format!(
-            "instance Pkg.{handle}HostTypes KioRunnerHostTypes\n"
-        ));
+    let context_shape = if protocol == RunnerProtocol::SameArtifactExchange {
+        "String"
+    } else if protocol == RunnerProtocol::HostExistentialRoundtrip {
+        "(Pkg.Package KioRunnerHostTypes IO) (Data.IORef.IORef (Int, Int)) (Data.IORef.IORef (Int, Int))"
+    } else if needs_polymorphic_unit {
+        "(Data.IORef.IORef Bool)"
     } else {
-        out.push_str(&format!(
-            "instance Pkg.{handle}HostTypes KioRunnerHostTypes where\n"
-        ));
-        out.push_str(&host_type_equations);
+        ""
+    };
+    out.push_str(&format!(
+        "data KioRunnerHostTypes = KioRunnerHostTypes {context_shape}\n\n"
+    ));
+    let equations: Vec<_> = host_type_equations.lines().collect();
+    assert_eq!(equations.len(), host_types.len());
+    for (owner, module) in &host_modules {
+        out.push_str(&format!("instance {module}.Types KioRunnerHostTypes"));
+        let matching: Vec<_> = host_types
+            .iter()
+            .zip(&equations)
+            .filter(|(binding, _)| binding.module_path == *owner)
+            .collect();
+        if matching.is_empty() {
+            out.push_str("\n\n");
+        } else {
+            out.push_str(" where\n");
+            for (_, equation) in matching {
+                out.push_str(equation);
+                out.push('\n');
+            }
+            out.push('\n');
+        }
     }
-    out.push('\n');
 
     if needs_impredicative_identity {
         out.push_str("kioPure :: forall a. a -> IO a\nkioPure = pure\n\n");
@@ -1382,156 +1331,187 @@ fn build_driver(
         );
     }
 
-    // The stub host record: one field per env method, a native-typed body.
-    // The record type / constructor / field labels are all spelled through
-    // the `Pkg` import alias; the `host__…` field names are the emitted
-    // record's, so a drifted FFI surfaces as a GHC error here.
-    if protocol == RunnerProtocol::SameArtifactExchange {
-        out.push_str(&format!(
-            "stubHost :: String -> Pkg.{handle}Host KioRunnerHostTypes IO\n"
-        ));
-    } else if protocol == RunnerProtocol::HostExistentialRoundtrip {
-        out.push_str(&format!("stubHost :: Pkg.{handle} KioRunnerHostTypes IO -> Data.IORef.IORef (Int, Int) -> Pkg.{handle}Host KioRunnerHostTypes IO\n"));
-    } else if needs_polymorphic_unit {
-        out.push_str(&format!(
-            "stubHost :: Data.IORef.IORef Bool -> Pkg.{handle}Host KioRunnerHostTypes IO\n"
-        ));
-    } else {
-        out.push_str(&format!(
-            "stubHost :: Pkg.{handle}Host KioRunnerHostTypes IO\n"
-        ));
-    }
-    let stub_host_lhs = if protocol == RunnerProtocol::SameArtifactExchange {
-        "stubHost exchangeLabel"
-    } else if protocol == RunnerProtocol::HostExistentialRoundtrip {
-        "stubHost pkg existentialCounts"
-    } else if needs_polymorphic_unit {
-        "stubHost returnedForallProduced"
-    } else {
-        "stubHost"
-    };
-    if classified.is_empty() {
-        out.push_str(&format!("{stub_host_lhs} = Pkg.{handle}Host {{}}\n\n"));
-    } else {
-        out.push_str(&format!("{stub_host_lhs} = Pkg.{handle}Host\n"));
-        for (i, (m, binding, source, kind)) in classified.iter().enumerate() {
-            let lead = if i == 0 { "  { " } else { "  , " };
-            let field = m.name.as_str();
-            let body =
-                render_haskell_body_for_binding(binding, kind, source, ns, contract.host_types);
-            out.push_str(&format!("{lead}Pkg.{field} = {body}\n"));
+    for (owner, module) in &host_modules {
+        let methods: Vec<_> = classified
+            .iter()
+            .filter(|(_, binding, _)| binding.module == *owner)
+            .collect();
+        if methods.is_empty() {
+            continue;
         }
-        out.push_str("  }\n\n");
+        out.push_str(&format!(
+            "instance {module}.Host KioRunnerHostTypes IO where\n"
+        ));
+        for (method, binding, kind) in methods {
+            let pattern = if protocol == RunnerProtocol::SameArtifactExchange {
+                "(KioRunnerHostTypes exchangeLabel)"
+            } else if protocol == RunnerProtocol::HostExistentialRoundtrip {
+                "(KioRunnerHostTypes pkg existentialCounts suppliedCounts)"
+            } else if needs_polymorphic_unit {
+                "(KioRunnerHostTypes returnedForallProduced)"
+            } else {
+                "KioRunnerHostTypes"
+            };
+            let method = &method.name;
+            let body = render_haskell_body_for_binding(
+                &mut owners,
+                binding,
+                kind,
+                ns,
+                contract.host_types,
+            );
+            out.push_str(&format!("  {method} {pattern} = {body}\n"));
+        }
+        out.push('\n');
     }
 
     out.push_str("main :: IO ()\n");
     out.push_str("main = do\n");
     out.push_str("  hSetBuffering stdout NoBuffering\n");
     if protocol == RunnerProtocol::SameArtifactExchange {
-        out.push_str(&format!("  let pkg = Pkg.create{handle} (stubHost \"first\")\n  let pkgSecond = Pkg.create{handle} (stubHost \"second\")\n"));
+        out.push_str("  let pkg = Pkg.create (KioRunnerHostTypes \"first\")\n  let pkgSecond = Pkg.create (KioRunnerHostTypes \"second\")\n");
     } else if protocol == RunnerProtocol::HostExistentialRoundtrip {
         out.push_str("  existentialCounts <- Data.IORef.newIORef (0, 0)\n");
-        out.push_str(&format!(
-            "  let pkg = Pkg.create{handle} (stubHost pkg existentialCounts)\n"
-        ));
+        out.push_str("  suppliedCounts <- Data.IORef.newIORef (0, 0)\n");
+        out.push_str(
+            "  let pkg = Pkg.create (KioRunnerHostTypes pkg existentialCounts suppliedCounts)\n",
+        );
     } else if needs_polymorphic_unit {
         out.push_str("  returnedForallProduced <- Data.IORef.newIORef False\n");
-        out.push_str(&format!(
-            "  let pkg = Pkg.create{handle} (stubHost returnedForallProduced)\n"
-        ));
+        out.push_str("  let pkg = Pkg.create (KioRunnerHostTypes returnedForallProduced)\n");
     } else {
-        out.push_str(&format!("  let pkg = Pkg.create{handle} stubHost\n"));
+        out.push_str("  let pkg = Pkg.create KioRunnerHostTypes\n");
     }
-    out.push_str(&render_main_call(contract, ns));
+    let call = render_main_call(&mut owners, contract, ns);
+    let imports = owners
+        .imports
+        .iter()
+        .map(|module| format!("import qualified \"{cabal_name}\" {module}\n"))
+        .collect::<String>();
+    out = out.replacen(
+        &format!("import qualified \"{cabal_name}\" {ns} as Pkg\n"),
+        &format!("import qualified \"{cabal_name}\" {ns} as Pkg\n{imports}"),
+        1,
+    );
+    out.push_str(&call);
     Ok(out)
 }
 
 /// Render the `main` body line that invokes the package for `protocol`.
-fn render_main_call(contract: protocol::ProtocolContract, target_namespace: &str) -> String {
+fn render_main_call(
+    owners: &mut PublicOwners<'_>,
+    contract: protocol::ProtocolContract,
+    target_namespace: &str,
+) -> String {
     match contract.execution {
         ProtocolExecution::CompileOnly => {
             unreachable!("compile-only returns before host synthesis")
         }
-        ProtocolExecution::ConstructOnly => "  pkg `seq` pure ()\n".to_owned(),
+        ProtocolExecution::ConstructOnly => {
+            "  (pkg :: Pkg.Package KioRunnerHostTypes IO) `seq` pure ()\n".to_owned()
+        }
         ProtocolExecution::Invoke(ExportDriver::Main { module }) => {
-            format!("  {} pkg\n", main_wrapper_name(module))
+            format!("  {} pkg\n", main_wrapper_name(owners, module))
         }
         ProtocolExecution::Invoke(ExportDriver::Coexist) => {
             unreachable!("--protocol coexist dispatches through run_coexist")
         }
         ProtocolExecution::Invoke(driver) => {
-            render_export_driver(driver, target_namespace, contract.host_types)
+            render_export_driver(owners, driver, target_namespace, contract.host_types)
                 .unwrap_or_else(|| unreachable!("non-main Haskell export driver has no renderer"))
         }
     }
 }
 
-/// The export-surface roundtrip drivers: each calls the package's exported
-/// items through their typed `export__…` wrappers and
-/// prints the results, matching the golden's `expected.stdout`. A compound
-/// arg / result is built / destructured through the emitter's stable
-/// `Export_…` product pattern synonym or its `_CaseN_…` sum arm, keeping
-/// the driver independent of the nested pair / `Either` representation.
-/// Mirrors the Go runner's `render_export_driver`. Returns
-/// `None` for a non-export protocol (the caller falls back to the `main`
-/// call).
-fn pkg_export(module: &str, item: &str) -> String {
+/// Qualified public modules imported by a host program.
+struct PublicOwners<'a> {
+    namespace: &'a str,
+    package: &'a str,
+    imports: std::collections::BTreeSet<String>,
+}
+
+impl<'a> PublicOwners<'a> {
+    fn new(namespace: &'a str, package: &'a str) -> Self {
+        Self {
+            namespace,
+            package,
+            imports: std::collections::BTreeSet::new(),
+        }
+    }
+
+    fn owner(&mut self, source: &str) -> String {
+        let module = haskell_abi::public_owner_module(self.namespace, self.package, source);
+        self.imports.insert(module.clone());
+        module
+    }
+
+    fn member_owner(&mut self, source: &str, ty: &str) -> String {
+        let leaf = haskell_abi::public_type_module_segment(ty);
+        self.scoped_module("Types", source, &leaf)
+    }
+
+    fn host_view(&mut self, owner: &str, function: &str) -> String {
+        self.scoped_module(
+            "Interface.Views.Host",
+            owner,
+            &haskell_abi::public_module_segment(function),
+        )
+    }
+
+    fn export_view(&mut self, owner: &str, function: &str) -> String {
+        self.scoped_module(
+            "Interface.Views.Exports",
+            owner,
+            &haskell_abi::public_module_segment(function),
+        )
+    }
+
+    fn member_view(&mut self, owner: &str, ty: &str, member: &str) -> String {
+        let ty = haskell_abi::public_type_module_segment(ty);
+        let member = haskell_abi::public_module_segment(member);
+        self.scoped_module("Interface.Views.Members", owner, &format!("{ty}.{member}"))
+    }
+
+    fn scoped_module(&mut self, role: &str, source: &str, leaf: &str) -> String {
+        let owner = haskell_abi::public_owner_module(self.namespace, self.package, source);
+        let suffix = owner
+            .strip_prefix(self.namespace)
+            .expect("namespace prefix");
+        let module = format!("{}.{role}{suffix}.{leaf}", self.namespace);
+        self.imports.insert(module.clone());
+        module
+    }
+}
+
+fn pkg_export(owners: &mut PublicOwners<'_>, module: &str, item: &str) -> String {
     format!(
-        "Pkg.{}",
-        haskell_abi::export_wrapper(&ItemId::item(module, item))
+        "{}.{}",
+        owners.owner(module),
+        haskell_abi::public_value_name(item)
     )
 }
 
-fn pkg_newtype_export(module: &str, newtype: &str, member: &str) -> String {
-    format!(
-        "Pkg.{}",
-        haskell_abi::export_wrapper(&ItemId::newtype_member(module, newtype, member))
-    )
-}
-
-fn export_boundary(module: &str, item: &str, root: BoundaryRoot) -> BoundaryId {
-    BoundaryId::exp(ItemId::item(module, item), root)
-}
-
-fn newtype_export_boundary(
+fn pkg_newtype_export(
+    owners: &mut PublicOwners<'_>,
     module: &str,
     newtype: &str,
     member: &str,
-    root: BoundaryRoot,
-) -> BoundaryId {
-    BoundaryId::exp(ItemId::newtype_member(module, newtype, member), root)
-}
-
-fn pkg_product_pattern(target_namespace: &str, boundary: &BoundaryId) -> String {
-    format!(
-        "Pkg.{}",
-        haskell_abi::product_pattern(target_namespace, boundary)
-    )
-}
-
-fn pkg_sum_pattern(
-    target_namespace: &str,
-    boundary: &BoundaryId,
-    key: StructuralKey,
-    index: u32,
 ) -> String {
     format!(
-        "Pkg.{}",
-        haskell_abi::sum_pattern(target_namespace, boundary, key, index)
+        "{}.{}",
+        owners.member_owner(module, newtype),
+        haskell_abi::public_value_name(member)
     )
 }
 
 fn render_export_driver(
+    owners: &mut PublicOwners<'_>,
     driver: ExportDriver,
     target_namespace: &str,
     host_types: &[HostTypeBinding],
 ) -> Option<String> {
     // A `Data.Text` show that drops the surrounding quotes a derived `Show`
     // would add — the runner prints raw payloads.
-    // Every exported wrapper and per-slot pattern synonym is rendered from
-    // its typed public identity through the driver's `Pkg` import alias
-    // (`import qualified <Ns> as Pkg`), so these bodies stay
-    // namespace-independent.
     let body = match driver {
         ExportDriver::IncomingCallableViews => {
             "  fail \"this runner has no incoming-callable-views driver\"\n".to_owned()
@@ -1546,47 +1526,40 @@ fn render_export_driver(
         // `tag()` / `value()` / `echo` exported in `testapi/api`.
         ExportDriver::ModuleRoundtrip => format!(
             "  {} pkg >>= TIO.putStrLn\n  {} pkg >>= (putStrLn . show)\n  {} pkg (T.pack \"module-echo\") >>= TIO.putStrLn\n",
-            pkg_export("testapi/api", "tag"),
-            pkg_export("testapi/api", "value"),
-            pkg_export("testapi/api", "echo"),
+            pkg_export(owners, "testapi/api", "tag"),
+            pkg_export(owners, "testapi/api", "value"),
+            pkg_export(owners, "testapi/api", "echo"),
         ),
         // `answer()` in `testapi/main`, `echo` in `testapi/utils`.
         ExportDriver::NamespaceRoundtrip => format!(
             "  {} pkg >>= (putStrLn . show)\n  {} pkg (T.pack \"namespace-utils\") >>= TIO.putStrLn\n",
-            pkg_export("testapi/main", "answer"),
-            pkg_export("testapi/utils", "echo"),
+            pkg_export(owners, "testapi/main", "answer"),
+            pkg_export(owners, "testapi/utils", "echo"),
         ),
         // Polymorphic fns exported at the testapi root. Instantiate their
         // native `forall` binders at ordinary Haskell types.
         ExportDriver::PolyRoundtrip => format!(
             "  {echo} pkg (T.pack \"poly-string\") >>= TIO.putStrLn\n  {echo} pkg (42 :: Integer) >>= (putStrLn . show)\n  {keep_left} pkg (T.pack \"left\") (99 :: Integer) >>= TIO.putStrLn\n",
-            echo = pkg_export("testapi", "poly_echo"),
-            keep_left = pkg_export("testapi", "keep_left"),
+            echo = pkg_export(owners, "testapi", "poly_echo"),
+            keep_left = pkg_export(owners, "testapi", "keep_left"),
         ),
         // `apply_twice(step, seed)` and `make_step(delta)` in `testapi/main`;
         // the callback / returned closure are native `Int32 -> m Int32`.
         ExportDriver::CallbackRoundtrip => format!(
             "  {} pkg (\\n -> pure (n + 3)) 10 >>= (putStrLn . show)\n  step <- {} pkg 4\n  step 5 >>= (putStrLn . show)\n",
-            pkg_export("testapi/main", "apply_twice"),
-            pkg_export("testapi/main", "make_step"),
+            pkg_export(owners, "testapi/main", "apply_twice"),
+            pkg_export(owners, "testapi/main", "make_step"),
         ),
-        // `make_pair(I32, String) -> (I32 & String)` exported in the flat
-        // package's `main`; read the returned product's
-        // positional slots off the `_P` pattern synonym.
+        // The declaration-local Result pattern exposes the two positional slots.
         ExportDriver::PositionalProductRoundtrip => format!(
-            "  {} pkg 7 (T.pack \"hello\") >>= \\({} a b) -> putStrLn (show a ++ \" \" ++ T.unpack b)\n",
-            pkg_export("main", "make_pair"),
-            pkg_product_pattern(
-                target_namespace,
-                &export_boundary("main", "make_pair", BoundaryRoot::Ret),
-            ),
+            "  {} pkg 7 (T.pack \"hello\") >>= \\({}.Result a b) -> putStrLn (show a ++ \" \" ++ T.unpack b)\n",
+            pkg_export(owners, "main", "make_pair"),
+            owners.export_view("main", "make_pair"),
         ),
         // A written product parameter crosses as one Haskell pair.
         ExportDriver::MultilabelRoundtrip => {
-            let echo_pair_ret = pkg_product_pattern(
-                target_namespace,
-                &export_boundary("testapi/main", "echo_pair", BoundaryRoot::Ret),
-            );
+            let echo_pair_ret =
+                format!("{}.Result", owners.export_view("testapi/main", "echo_pair"));
             format!(
                 "  {say} pkg (42, T.pack \"shown\\n\")\n\
                  \x20 {echo_pair} pkg (88, T.pack \"99\") >>= \\({echo_pair_ret} outA outB) -> do\n\
@@ -1595,27 +1568,31 @@ fn render_export_driver(
                  \x20 a <- {make_a} pkg 111\n\
                  \x20 a <- {echo_a} pkg a\n\
                  \x20 {read_a} pkg a >>= (putStrLn . show)\n",
-                say = pkg_export("testapi/main", "say"),
-                echo_pair = pkg_export("testapi/main", "echo_pair"),
-                make_a = pkg_newtype_export("testapi/main", "A", "mk"),
-                echo_a = pkg_export("testapi/main", "echo_a"),
-                read_a = pkg_newtype_export("testapi/main", "A", "get"),
+                say = pkg_export(owners, "testapi/main", "say"),
+                echo_pair = pkg_export(owners, "testapi/main", "echo_pair"),
+                make_a = pkg_newtype_export(owners, "testapi/main", "A", "mk"),
+                echo_a = pkg_export(owners, "testapi/main", "echo_a"),
+                read_a = pkg_newtype_export(owners, "testapi/main", "A", "get"),
             )
         }
         ExportDriver::HostExistentialRoundtrip => {
-            let exercise = pkg_export("testapi/main", "exercise");
-            let result = pkg_product_pattern(
-                target_namespace,
-                &export_boundary("testapi/main", "exercise", BoundaryRoot::Ret),
-            );
+            let exercise = pkg_export(owners, "testapi/main", "exercise");
+            let read_supplied = pkg_export(owners, "testapi/main", "read_supplied");
             format!(
-                "  {result} first second <- {exercise} pkg\n  counts <- Data.IORef.readIORef existentialCounts\n  if first == 37 && second == 83 && counts == (2, 2) then putStrLn \"existential host opening ok\" else fail \"existential host observations changed\"\n"
+                r#"  (first, second) <- {exercise} pkg
+  counts <- Data.IORef.readIORef existentialCounts
+  if first == 37 && second == 83 && counts == (2, 2) then putStrLn "existential host opening ok" else fail "existential host observations changed"
+  beforeSupply <- Data.IORef.readIORef suppliedCounts
+  result <- {read_supplied} pkg
+  afterSupply <- Data.IORef.readIORef suppliedCounts
+  if beforeSupply == (0, 0) && result == 97 && afterSupply == (1, 1) then putStrLn "existential package opening ok" else fail "supplied existential observations changed"
+"#
             )
         }
         ExportDriver::FunctorDictRoundtrip => {
-            let unbox_pattern = pkg_product_pattern(
-                target_namespace,
-                &newtype_export_boundary("testapi/types", "Box", "get", BoundaryRoot::Ret),
+            let unbox_pattern = format!(
+                "{}.Result",
+                owners.member_view("testapi/types", "Box", "get")
             );
             format!(
                 r#"  integers <- Data.IORef.newIORef ([] :: [Data.Int.Int32])
@@ -1645,63 +1622,53 @@ fn render_export_driver(
   fourth <- mapText (toInteger, input4)
   {unbox_pattern} fourthValue () <- {un_box} pkg fourth
   check fourthValue 4
-  Data.IORef.readIORef integers >>= flip check [42, 7]
+  starts <- Data.IORef.newIORef (0 :: Int)
+  rebuilt <- {mk_functor} pkg (Data.IORef.modifyIORef' starts (+ 1) >> mapping)
+  Data.IORef.readIORef starts >>= flip check 0
+  input5 <- {mk_box} pkg (19 :: Data.Int.Int32, ())
+  fifth <- {apply} pkg rebuilt toText input5
+  {unbox_pattern} fifthValue () <- {un_box} pkg fifth
+  check fifthValue (T.pack "v:19")
+  Data.IORef.readIORef starts >>= flip check 1
+  Data.IORef.readIORef integers >>= flip check [42, 7, 19]
   Data.IORef.readIORef texts >>= flip check [T.pack "apple", T.pack "pear"]
   putStrLn "functor dictionary ok"
 "#,
-                make = pkg_export("testapi/main", "box_functor"),
-                echo = pkg_export("testapi/main", "echo_functor"),
-                apply = pkg_export("testapi/main", "apply_functor"),
-                mk_box = pkg_newtype_export("testapi/types", "Box", "mk"),
-                un_box = pkg_newtype_export("testapi/types", "Box", "get"),
-                fmap = pkg_newtype_export("testapi/types", "Functor", "get"),
+                make = pkg_export(owners, "testapi/main", "box_functor"),
+                echo = pkg_export(owners, "testapi/main", "echo_functor"),
+                apply = pkg_export(owners, "testapi/main", "apply_functor"),
+                mk_box = pkg_newtype_export(owners, "testapi/types", "Box", "mk"),
+                un_box = pkg_newtype_export(owners, "testapi/types", "Box", "get"),
+                mk_functor = pkg_newtype_export(owners, "testapi/types", "Functor", "mk"),
+                fmap = pkg_newtype_export(owners, "testapi/types", "Functor", "get"),
             )
         }
         ExportDriver::DirectSumForallBoundary => {
-            let boundary = |leaf, root| export_boundary("testapi/api", leaf, root);
-            let sum = |leaf, root, arm| {
-                pkg_sum_pattern(
-                    target_namespace,
-                    &boundary(leaf, root),
-                    StructuralKey::positional(arm),
-                    arm,
-                )
-            };
-            let arg = env_alias(target_namespace, &boundary("relay", BoundaryRoot::Arg(0)));
-            let ret = env_alias(target_namespace, &boundary("relay", BoundaryRoot::Ret));
-            let callback_arg = env_alias(
-                target_namespace,
-                &boundary("through_callback", BoundaryRoot::Arg(1))
-                    .nested(BoundaryStep::CallbackArg(0)),
-            );
-            let callback_ret = env_alias(
-                target_namespace,
-                &boundary("through_callback", BoundaryRoot::Arg(1))
-                    .nested(BoundaryStep::CallbackRet),
-            );
+            let relay_view = owners.export_view("testapi/api", "relay");
+            let callback_view = owners.export_view("testapi/api", "through_callback");
             format!(
                 r#"
   let identity :: forall a. IO (a -> IO a)
       identity = pure (\value -> putStrLn "poly call" >> pure value)
-      unit :: {arg} KioRunnerHostTypes IO
-      unit = {input_left} (putStrLn "unit call" >> pure 17)
-      poly :: {arg} KioRunnerHostTypes IO
-      poly = {input_right} identity
-      callback :: {callback_arg} KioRunnerHostTypes IO -> IO ({callback_ret} KioRunnerHostTypes IO)
+      unit :: {relay_view}.Input KioRunnerHostTypes IO
+      unit = {relay_view}.Input'First (putStrLn "unit call" >> pure 17)
+      poly :: {relay_view}.Input KioRunnerHostTypes IO
+      poly = {relay_view}.Input'Second identity
+      callback :: {callback_view}.CallbackInput KioRunnerHostTypes IO -> IO ({callback_view}.Arg2'CallbackResult KioRunnerHostTypes IO)
       callback value = putStrLn "callback" >> pure value
-      exercise :: ({arg} KioRunnerHostTypes IO -> IO ({ret} KioRunnerHostTypes IO)) -> IO ()
+      exercise :: ({relay_view}.Input KioRunnerHostTypes IO -> IO ({relay_view}.Result KioRunnerHostTypes IO)) -> IO ()
       exercise transport = do
         left <- transport unit
         putStrLn "unit ready"
         case left of
-          {output_left} step -> do
+          {relay_view}.First step -> do
             number <- step
             if number /= 17 then error "Unit callback result changed" else print number
           _ -> error "Unit arm changed"
         right <- transport poly
         putStrLn "poly ready"
         case right of
-          {output_right} step -> do
+          {relay_view}.Second step -> do
             integerIdentity <- step @Data.Int.Int32
             integer <- integerIdentity 23
             if integer /= 23 then error "polymorphic Number result changed" else print integer
@@ -1712,84 +1679,65 @@ fn render_export_driver(
   exercise ({relay} pkg)
   exercise (\value -> {through_callback} pkg value callback)
 "#,
-                input_left = sum("relay", BoundaryRoot::Arg(0), 0),
-                input_right = sum("relay", BoundaryRoot::Arg(0), 1),
-                output_left = sum("relay", BoundaryRoot::Ret, 0),
-                output_right = sum("relay", BoundaryRoot::Ret, 1),
-                relay = pkg_export("testapi/api", "relay"),
-                through_callback = pkg_export("testapi/api", "through_callback"),
+                relay = pkg_export(owners, "testapi/api", "relay"),
+                through_callback = pkg_export(owners, "testapi/api", "through_callback"),
             )
         }
         ExportDriver::CallableSlotsRoundtrip => {
-            let product_ret = |leaf| {
-                pkg_product_pattern(
-                    target_namespace,
-                    &export_boundary("testapi/main", leaf, BoundaryRoot::Ret),
-                )
-            };
-            let sum_pattern = |leaf, root, arm| {
-                pkg_sum_pattern(
-                    target_namespace,
-                    &export_boundary("testapi/main", leaf, root),
-                    StructuralKey::positional(arm),
-                    arm,
-                )
-            };
             format!(
                 "  let check :: Eq a => a -> a -> IO (); check actual expected = if actual == expected then pure () else error \"callable slot payload changed\"\n\
                  \x20 productCalls <- Data.IORef.newIORef (0 :: Int)\n\
                  \x20 let productStep value = Data.IORef.modifyIORef' productCalls (+ 1) >> pure (value + 5)\n\
                  \x20 {apply_product} pkg (productStep, 11) >>= (\\value -> check value 16)\n\
-                 \x20 {echo_product_ret} echoedStep echoedSeed <- {echo_product} pkg (productStep, 17)\n\
+                 \x20 {echo_product_view}.Result echoedStep echoedSeed <- {echo_product} pkg (productStep, 17)\n\
                  \x20 check echoedSeed 17\n\
                  \x20 echoedStep echoedSeed >>= (\\value -> check value 22)\n\
-                 \x20 {make_product_ret} madeStep madeSeed <- {make_product} pkg 23\n\
+                 \x20 {make_product_view}.Result madeStep madeSeed <- {make_product} pkg 23\n\
                  \x20 check madeSeed 23\n\
                  \x20 madeStep 29 >>= (\\value -> check value 29)\n\
                  \x20 sumCalls <- Data.IORef.newIORef (0 :: Int)\n\
                  \x20 let sumStep value = Data.IORef.modifyIORef' sumCalls (+ 1) >> pure (value + 7)\n\
-                 \x20 let suppliedSum = {input_sum} sumStep\n\
+                 \x20 let suppliedSum = {apply_sum_view}.First sumStep\n\
                  \x20 {apply_sum} pkg suppliedSum 31 >>= (\\value -> check value 38)\n\
                  \x20 echoedSum <- {echo_sum} pkg suppliedSum\n\
                  \x20 case echoedSum of\n\
-                 \x20   {echo_sum_0} step -> step 37 >>= (\\value -> check value 44)\n\
+                 \x20   {echo_sum_view}.First step -> step 37 >>= (\\value -> check value 44)\n\
                  \x20   _ -> error \"callable sum arm changed\"\n\
                  \x20 madeSum <- {make_callable_sum} pkg\n\
                  \x20 case madeSum of\n\
-                 \x20   {make_sum_0} step -> step 41 >>= (\\value -> check value 41)\n\
+                 \x20   {make_callable_sum_view}.First step -> step 41 >>= (\\value -> check value 41)\n\
                  \x20   _ -> error \"callable sum arm changed\"\n\
                  \x20 scalar <- {make_scalar_sum} pkg 97\n\
                  \x20 case scalar of\n\
-                 \x20   {make_sum_1} value -> check value 97\n\
+                 \x20   {make_scalar_sum_view}.Second value -> check value 97\n\
                  \x20   _ -> error \"scalar sum arm changed\"\n\
                  \x20 {apply_sum} pkg scalar 43 >>= (\\value -> check value 97)\n\
                  \x20 echoedScalar <- {echo_sum} pkg scalar\n\
                  \x20 case echoedScalar of\n\
-                 \x20   {echo_sum_1} value -> check value 97\n\
+                 \x20   {echo_sum_view}.Second value -> check value 97\n\
                  \x20   _ -> error \"scalar sum arm changed\"\n\
                  \x20 Data.IORef.readIORef productCalls >>= (\\value -> check value 2)\n\
                  \x20 Data.IORef.readIORef sumCalls >>= (\\value -> check value 2)\n\
                  \x20 putStrLn \"callable slots ok\"\n",
-                apply_product = pkg_export("testapi/main", "apply_product"),
-                echo_product = pkg_export("testapi/main", "echo_product"),
-                make_product = pkg_export("testapi/main", "make_product"),
-                apply_sum = pkg_export("testapi/main", "apply_sum"),
-                echo_sum = pkg_export("testapi/main", "echo_sum"),
-                make_callable_sum = pkg_export("testapi/main", "make_callable_sum"),
-                make_scalar_sum = pkg_export("testapi/main", "make_scalar_sum"),
-                echo_product_ret = product_ret("echo_product"),
-                make_product_ret = product_ret("make_product"),
-                input_sum = sum_pattern("apply_sum", BoundaryRoot::Arg(0), 0),
-                echo_sum_0 = sum_pattern("echo_sum", BoundaryRoot::Ret, 0),
-                echo_sum_1 = sum_pattern("echo_sum", BoundaryRoot::Ret, 1),
-                make_sum_0 = sum_pattern("make_callable_sum", BoundaryRoot::Ret, 0),
-                make_sum_1 = sum_pattern("make_scalar_sum", BoundaryRoot::Ret, 1),
+                apply_product = pkg_export(owners, "testapi/main", "apply_product"),
+                echo_product = pkg_export(owners, "testapi/main", "echo_product"),
+                make_product = pkg_export(owners, "testapi/main", "make_product"),
+                apply_sum = pkg_export(owners, "testapi/main", "apply_sum"),
+                echo_sum = pkg_export(owners, "testapi/main", "echo_sum"),
+                make_callable_sum = pkg_export(owners, "testapi/main", "make_callable_sum"),
+                make_scalar_sum = pkg_export(owners, "testapi/main", "make_scalar_sum"),
+                echo_product_view = owners.export_view("testapi/main", "echo_product"),
+                make_product_view = owners.export_view("testapi/main", "make_product"),
+                apply_sum_view = owners.export_view("testapi/main", "apply_sum"),
+                echo_sum_view = owners.export_view("testapi/main", "echo_sum"),
+                make_callable_sum_view = owners.export_view("testapi/main", "make_callable_sum"),
+                make_scalar_sum_view = owners.export_view("testapi/main", "make_scalar_sum"),
             )
         }
         ExportDriver::NumericLiteralValues => {
             let mut script = String::new();
             for (index, (leaf, expected)) in NUMERIC_LITERAL_SAMPLES.iter().enumerate() {
-                let function = pkg_export("testapi/main", leaf);
+                let function = pkg_export(owners, "testapi/main", leaf);
                 let value = format!("numeric{index}");
                 let check = match expected {
                     NumericLiteralExpected::Integer(_, expected) => {
@@ -1820,7 +1768,7 @@ fn render_export_driver(
             ];
             let mut script = String::new();
             for (index, (leaf, value)) in scalar_samples.into_iter().enumerate() {
-                let echo = pkg_export("testapi/main", leaf);
+                let echo = pkg_export(owners, "testapi/main", leaf);
                 script.push_str(&format!(
                     "  scalar{index} <- {echo} pkg {value}\n  if scalar{index} == {value} then pure () else error \"scalar payload changed\"\n"
                 ));
@@ -1830,14 +1778,14 @@ fn render_export_driver(
         }
         ExportDriver::SameArtifactExchange => format!(
             "  input0 <- {make_hidden} pkg 17\n  result0 <- {read_hidden} pkgSecond input0\n  if result0 /= 17 then error \"exchange payload changed\" else putStrLn (\"direct: \" ++ show result0)\n  input1 <- {make_hidden} pkgSecond 29\n  result1 <- {read_hidden} pkg input1\n  if result1 /= 29 then error \"exchange payload changed\" else putStrLn (\"direct: \" ++ show result1)\n  hidden2 <- {make_hidden} pkg 17\n  input2 <- {boxed} pkg hidden2\n  result2 <- {read_box} pkgSecond input2\n  if result2 /= 17 then error \"exchange payload changed\" else putStrLn (\"box: \" ++ show result2)\n  hidden3 <- {make_hidden} pkgSecond 29\n  input3 <- {boxed} pkgSecond hidden3\n  result3 <- {read_box} pkg input3\n  if result3 /= 29 then error \"exchange payload changed\" else putStrLn (\"box: \" ++ show result3)\n  input4 <- {make_packed} pkg 23\n  result4 <- {read_packed} pkgSecond input4\n  if result4 /= 23 then error \"exchange payload changed\" else putStrLn (\"packed: \" ++ show result4)\n  input5 <- {make_packed} pkgSecond 31\n  result5 <- {read_packed} pkg input5\n  if result5 /= 31 then error \"exchange payload changed\" else putStrLn (\"packed: \" ++ show result5)\n  hidden6 <- {make_hidden} pkg 17\n  input6 <- {boxed_later} pkg hidden6\n  result6 <- {run_box} pkgSecond input6\n  if result6 /= 17 then error \"exchange payload changed\" else putStrLn (\"callback: \" ++ show result6)\n  hidden7 <- {make_hidden} pkgSecond 29\n  input7 <- {boxed_later} pkgSecond hidden7\n  result7 <- {run_box} pkg input7\n  if result7 /= 29 then error \"exchange payload changed\" else putStrLn (\"callback: \" ++ show result7)\n",
-            make_hidden = pkg_export("testapi/api", "make_hidden"),
-            read_hidden = pkg_export("testapi/api", "read_hidden"),
-            boxed = pkg_export("testapi/api", "boxed"),
-            read_box = pkg_export("testapi/api", "read_box"),
-            make_packed = pkg_export("testapi/api", "make_packed"),
-            read_packed = pkg_export("testapi/api", "read_packed"),
-            boxed_later = pkg_export("testapi/api", "boxed_later"),
-            run_box = pkg_export("testapi/api", "run_box"),
+            make_hidden = pkg_export(owners, "testapi/api", "make_hidden"),
+            read_hidden = pkg_export(owners, "testapi/api", "read_hidden"),
+            boxed = pkg_export(owners, "testapi/api", "boxed"),
+            read_box = pkg_export(owners, "testapi/api", "read_box"),
+            make_packed = pkg_export(owners, "testapi/api", "make_packed"),
+            read_packed = pkg_export(owners, "testapi/api", "read_packed"),
+            boxed_later = pkg_export(owners, "testapi/api", "boxed_later"),
+            run_box = pkg_export(owners, "testapi/api", "run_box"),
         ),
         ExportDriver::OpaqueProductRoundtrip => format!(
             r#"
@@ -1849,9 +1797,9 @@ fn render_export_driver(
   {direct} pkg kio >>= printPair
   {relayed} pkg kio >>= printPair
 "#,
-            direct = pkg_export("testapi/main", "direct"),
-            relayed = pkg_export("testapi/main", "relayed"),
-            make = pkg_export("testapi/main", "make"),
+            direct = pkg_export(owners, "testapi/main", "direct"),
+            relayed = pkg_export(owners, "testapi/main", "relayed"),
+            make = pkg_export(owners, "testapi/main", "make"),
         ),
         ExportDriver::GenericNominalOpaqueRoundtrip => {
             let selected = haskell_selected_role_type(target_namespace, "testapi", "I32");
@@ -1865,10 +1813,10 @@ fn render_export_driver(
   let KioRunnerBox native = kio
   {unwrap} pkg native >>= printNumber
 "#,
-                mk_wrapped = pkg_newtype_export("testapi/main", "Wrapped", "mk"),
-                read = pkg_export("testapi/main", "read"),
-                make = pkg_export("testapi/main", "make"),
-                unwrap = pkg_export("testapi/main", "unwrap"),
+                mk_wrapped = pkg_newtype_export(owners, "testapi/main", "Wrapped", "mk"),
+                read = pkg_export(owners, "testapi/main", "read"),
+                make = pkg_export(owners, "testapi/main", "make"),
+                unwrap = pkg_export(owners, "testapi/main", "unwrap"),
             )
         }
         ExportDriver::OpaqueCompoundRoundtrip => {
@@ -1894,14 +1842,14 @@ fn render_export_driver(
   {read_nominal} pkg (KioRunnerBox nominal) >>= printPair
   {make_nominal} pkg >>= {read_nominal} pkg >>= printPair
 "#,
-                read_sum = pkg_export("testapi/main", "read_sum"),
-                make_sum = pkg_export("testapi/main", "make_sum"),
-                make_empty = pkg_export("testapi/main", "make_empty"),
-                call = pkg_export("testapi/main", "call"),
-                make_callable = pkg_export("testapi/main", "make_callable"),
-                mk_wrapped = pkg_newtype_export("testapi/main", "Wrapped", "mk"),
-                read_nominal = pkg_export("testapi/main", "read_nominal"),
-                make_nominal = pkg_export("testapi/main", "make_nominal"),
+                read_sum = pkg_export(owners, "testapi/main", "read_sum"),
+                make_sum = pkg_export(owners, "testapi/main", "make_sum"),
+                make_empty = pkg_export(owners, "testapi/main", "make_empty"),
+                call = pkg_export(owners, "testapi/main", "call"),
+                make_callable = pkg_export(owners, "testapi/main", "make_callable"),
+                mk_wrapped = pkg_newtype_export(owners, "testapi/main", "Wrapped", "mk"),
+                read_nominal = pkg_export(owners, "testapi/main", "read_nominal"),
+                make_nominal = pkg_export(owners, "testapi/main", "make_nominal"),
             )
         }
         ExportDriver::HostOwnedRoundtrip => format!(
@@ -1913,63 +1861,30 @@ fn render_export_driver(
              \x20 KioRunnerBox text <- {echo_box} pkg (KioRunnerBox (T.pack \"box-value\"))\n\
              \x20 if text == T.pack \"box-value\" then pure () else error \"string box payload changed\"\n\
              \x20 putStrLn \"host-owned payloads ok\"\n",
-            echo_token = pkg_export("testapi/main", "echo_token"),
-            echo_box = pkg_export("testapi/main", "echo_box"),
+            echo_token = pkg_export(owners, "testapi/main", "echo_token"),
+            echo_box = pkg_export(owners, "testapi/main", "echo_box"),
         ),
-        // `pair_swap((I32, String)) -> (String & I32)` and
-        // `dispatch_left(I32 | String) -> String`, exported in `testapi/main`.
-        // Product parameters use one tuple; returns read through `_P` synonyms. The sum
-        // param is built through the arm synonyms (`arg0_0` = I32, `arg0_1` =
-        // String).
+        // Exercise each declaration's flat view of the binary and wide native shapes.
         ExportDriver::StructuralRoundtrip => {
-            let pair_swap = pkg_export("testapi/main", "pair_swap");
-            let pair_ret = pkg_product_pattern(
-                target_namespace,
-                &export_boundary("testapi/main", "pair_swap", BoundaryRoot::Ret),
-            );
-            let dispatch = pkg_export("testapi/main", "dispatch_left");
-            let dispatch_boundary =
-                export_boundary("testapi/main", "dispatch_left", BoundaryRoot::Arg(0));
-            let dispatch_0 = pkg_sum_pattern(
-                target_namespace,
-                &dispatch_boundary,
-                StructuralKey::positional(0),
-                0,
-            );
-            let dispatch_1 = pkg_sum_pattern(
-                target_namespace,
-                &dispatch_boundary,
-                StructuralKey::positional(1),
-                1,
-            );
-            let rotate = pkg_export("testapi/main", "rotate");
-            let rotate_ret = pkg_product_pattern(
-                target_namespace,
-                &export_boundary("testapi/main", "rotate", BoundaryRoot::Ret),
-            );
-            let classify = pkg_export("testapi/main", "classify");
-            let classify_boundary =
-                export_boundary("testapi/main", "classify", BoundaryRoot::Arg(0));
-            let classify_0 = pkg_sum_pattern(
-                target_namespace,
-                &classify_boundary,
-                StructuralKey::positional(0),
-                0,
-            );
-            let classify_4 = pkg_sum_pattern(
-                target_namespace,
-                &classify_boundary,
-                StructuralKey::positional(4),
-                4,
-            );
-            let classify_9 = pkg_sum_pattern(
-                target_namespace,
-                &classify_boundary,
-                StructuralKey::positional(9),
-                9,
-            );
-            let echo_sum = pkg_export("testapi/main", "echo_sum");
-            let echo_boundary = export_boundary("testapi/main", "echo_sum", BoundaryRoot::Ret);
+            let pair_swap = pkg_export(owners, "testapi/main", "pair_swap");
+            let pair_ret = format!("{}.Result", owners.export_view("testapi/main", "pair_swap"));
+            let dispatch = pkg_export(owners, "testapi/main", "dispatch_left");
+            let dispatch_view = owners.export_view("testapi/main", "dispatch_left");
+            let dispatch_0 = format!("{dispatch_view}.First");
+            let dispatch_1 = format!("{dispatch_view}.Second");
+            let rotate = pkg_export(owners, "testapi/main", "rotate");
+            let rotate_ret = format!("{}.Result", owners.export_view("testapi/main", "rotate"));
+            let classify = pkg_export(owners, "testapi/main", "classify");
+            let classify_view = owners.export_view("testapi/main", "classify");
+            let classify_0 = format!("{classify_view}.First");
+            let classify_4 = format!("{classify_view}.Fifth");
+            let classify_9 = format!("{classify_view}.Tenth");
+            let echo_sum = pkg_export(owners, "testapi/main", "echo_sum");
+            let echo_view = owners.export_view("testapi/main", "echo_sum");
+            let arm_names = [
+                "First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth",
+                "Ninth", "Tenth",
+            ];
             let samples = [
                 (0, "(-101)"),
                 (1, "(-12345)"),
@@ -1985,24 +1900,14 @@ fn render_export_driver(
             ]
             .into_iter()
             .map(|(arm, value)| {
-                let pattern = pkg_sum_pattern(
-                    target_namespace,
-                    &classify_boundary,
-                    StructuralKey::positional(arm),
-                    arm,
-                );
+                let pattern = format!("{classify_view}.{}", arm_names[arm]);
                 format!("{pattern} {value}")
             })
             .collect::<Vec<_>>()
             .join(", ");
             let payload_arms = (0..10)
                 .map(|arm| {
-                    let pattern = pkg_sum_pattern(
-                        target_namespace,
-                        &echo_boundary,
-                        StructuralKey::positional(arm),
-                        arm,
-                    );
+                    let pattern = format!("{echo_view}.{}", arm_names[arm]);
                     let render = match arm {
                         8 => "if value then \"true\" else \"false\"",
                         9 => "T.unpack value",
@@ -2020,9 +1925,9 @@ fn render_export_driver(
             );
             let script = format!(
                 "  {pair_swap} pkg (42, T.pack \"hello\") >>= \\({pair_ret} s i) -> putStrLn (T.unpack s ++ \" \" ++ show i)\n  {dispatch} pkg ({dispatch_0} 7) >>= TIO.putStrLn\n  {dispatch} pkg ({dispatch_1} (T.pack \"from-sum\")) >>= TIO.putStrLn\n  {rotate} pkg (1, (2, (3, (4, (5, (6, (7, (8, (9, (10, (11, 12))))))))))) >>= \\({rotate_ret} a b _ _ _ _ _ _ _ _ _ l) -> putStrLn (show a ++ \" \" ++ show b ++ \" \" ++ show l)\n  {classify} pkg ({classify_0} 1) >>= (putStrLn . show)\n  {classify} pkg ({classify_4} 5) >>= (putStrLn . show)\n  {classify} pkg ({classify_9} (T.pack \"ten\")) >>= (putStrLn . show)\n  {choose_first} pkg >>= {classify} pkg >>= (putStrLn . show)\n  {choose_middle} pkg >>= {classify} pkg >>= (putStrLn . show)\n  {choose_last} pkg >>= {classify} pkg >>= (putStrLn . show)\n",
-                choose_first = pkg_export("testapi/main", "choose_first"),
-                choose_middle = pkg_export("testapi/main", "choose_middle"),
-                choose_last = pkg_export("testapi/main", "choose_last"),
+                choose_first = pkg_export(owners, "testapi/main", "choose_first"),
+                choose_middle = pkg_export(owners, "testapi/main", "choose_middle"),
+                choose_last = pkg_export(owners, "testapi/main", "choose_last"),
             );
             script + &roundtrip
         }
@@ -2032,8 +1937,8 @@ fn render_export_driver(
         // recovers the first field, printed as `7`.
         ExportDriver::NewtypeSumRoundtrip => format!(
             "  packed <- {} pkg 7 (T.pack \"hi\")\n  {} pkg 0 packed >>= (putStrLn . show)\n",
-            pkg_export("testapi/main", "pack"),
-            pkg_export("testapi/main", "first_or"),
+            pkg_export(owners, "testapi/main", "pack"),
+            pkg_export(owners, "testapi/main", "first_or"),
         ),
         // `bump(Wrap) -> Wrap` exported in `testapi/main`, where `Wrap` is
         // a bare scalar-payload newtype (`type { Wrap: I32 }`). The
@@ -2042,12 +1947,12 @@ fn render_export_driver(
         // (`Int32 -> m Int32`). Round-trip `7` through it; it prints as `7`.
         ExportDriver::NewtypeScalarRoundtrip => format!(
             "  {} pkg 7 >>= (putStrLn . show)\n",
-            pkg_export("testapi/main", "bump"),
+            pkg_export(owners, "testapi/main", "bump"),
         ),
         ExportDriver::NewtypeIgnoredArgumentRoundtrip => format!(
             "  wrapped <- {} pkg 7\n  {} pkg wrapped >>= (putStrLn . show)\n",
-            pkg_export("testapi/main", "from_i32"),
-            pkg_export("testapi/main", "to_i32"),
+            pkg_export(owners, "testapi/main", "from_i32"),
+            pkg_export(owners, "testapi/main", "to_i32"),
         ),
         ExportDriver::RecursiveNewtypeBoundary => format!(
             "  payload <- {base_payload} pkg\n\
@@ -2055,11 +1960,11 @@ fn render_export_driver(
              \x20\x20kept <- {keep} pkg root\n\
              \x20\x20projected <- {get_root} pkg kept\n\
              \x20\x20{accept_payload} pkg projected >>= (putStrLn . show)\n",
-            base_payload = pkg_export("main", "base_payload"),
-            mk_root = pkg_newtype_export("main", "Root", "mk"),
-            keep = pkg_export("main", "keep"),
-            get_root = pkg_newtype_export("main", "Root", "get"),
-            accept_payload = pkg_export("main", "accept_payload"),
+            base_payload = pkg_export(owners, "main", "base_payload"),
+            mk_root = pkg_newtype_export(owners, "main", "Root", "mk"),
+            keep = pkg_export(owners, "main", "keep"),
+            get_root = pkg_newtype_export(owners, "main", "Root", "get"),
+            accept_payload = pkg_export(owners, "main", "accept_payload"),
         ),
         ExportDriver::NewtypeVisibilityFacade => {
             let selected = host_types
@@ -2096,10 +2001,10 @@ fn render_export_driver(
              \x20 KioRunnerSelectedI32 outRight <- {read_shared_right} pkg rightReboxed\n\
              \x20 print outRight\n\
              \x20 constructorPair <- {make_constructor_pair} pkg (KioRunnerSelectedI32 81, KioRunnerSelectedI32 82)\n\
-             \x20 {constructor_pair_ret} (KioRunnerSelectedI32 constructorPairLeft) (KioRunnerSelectedI32 constructorPairRight) <- {read_constructor_pair} pkg constructorPair\n\
+             \x20 (KioRunnerSelectedI32 constructorPairLeft, KioRunnerSelectedI32 constructorPairRight) <- {read_constructor_pair} pkg constructorPair\n\
              \x20 putStrLn (show constructorPairLeft ++ \" \" ++ show constructorPairRight)\n\
              \x20 projectorPair <- {make_projector_pair} pkg (KioRunnerSelectedI32 constructorPairLeft, KioRunnerSelectedI32 constructorPairRight)\n\
-             \x20 {projector_pair_ret} (KioRunnerSelectedI32 projectorPairLeft) (KioRunnerSelectedI32 projectorPairRight) <- {read_projector_pair} pkg projectorPair\n\
+             \x20 (KioRunnerSelectedI32 projectorPairLeft, KioRunnerSelectedI32 projectorPairRight) <- {read_projector_pair} pkg projectorPair\n\
              \x20 putStrLn (show projectorPairLeft ++ \" \" ++ show projectorPairRight)\n\
              \x20 constructorGeneric <- {make_constructor_generic} pkg (KioRunnerSelectedI32 85)\n\
              \x20 KioRunnerSelectedI32 constructorGenericOut <- {read_constructor_generic} pkg constructorGeneric\n\
@@ -2147,114 +2052,97 @@ fn render_export_driver(
              \x20 spreadOpenCount <- Data.IORef.readIORef spreadOpens\n\
              \x20 recursiveOpenCount <- Data.IORef.readIORef recursiveOpens\n\
              \x20 if spreadResult == 91 && recursiveResult == 92 && spreadOpenCount == 1 && recursiveOpenCount == 1 then pure () else fail \"existential continuation count changed\"\n",
-            make_constructor_spread = pkg_newtype_export("testapi/types", "Constructor_spread", "mk"),
-            invoke_constructor_i32 = pkg_export("testapi/types", "invoke_constructor_spread_i32"),
-            invoke_constructor_unit = pkg_export("testapi/types", "invoke_constructor_spread_unit"),
-            make_projector_spread = pkg_export("testapi/types", "make_projector_spread_value"),
-            read_projector_spread = pkg_newtype_export("testapi/types", "Projector_spread", "get"),
-            make_existential_spread = pkg_export("testapi/types", "make_existential_spread_value"),
-            read_existential_spread = pkg_newtype_export("testapi/types", "Existential_spread", "get"),
-            make_recursive_existential = pkg_export("testapi/types", "make_recursive_existential_function_value"),
-            read_recursive_existential = pkg_newtype_export("testapi/types", "Recursive_existential_function", "get"),
-            make_a = pkg_export("testapi/types", "make_a"),
-            read_a = pkg_export("testapi/types", "read_a"),
-            make_b = pkg_export("testapi/types", "make_b"),
-            read_b = pkg_export("testapi/types", "read_b"),
+            make_constructor_spread = pkg_newtype_export(owners, "testapi/types", "Constructor_spread", "mk"),
+            invoke_constructor_i32 = pkg_export(owners, "testapi/types", "invoke_constructor_spread_i32"),
+            invoke_constructor_unit = pkg_export(owners, "testapi/types", "invoke_constructor_spread_unit"),
+            make_projector_spread = pkg_export(owners, "testapi/types", "make_projector_spread_value"),
+            read_projector_spread = pkg_newtype_export(owners, "testapi/types", "Projector_spread", "get"),
+            make_existential_spread = pkg_export(owners, "testapi/types", "make_existential_spread_value"),
+            read_existential_spread = pkg_newtype_export(owners, "testapi/types", "Existential_spread", "get"),
+            make_recursive_existential = pkg_export(owners, "testapi/types", "make_recursive_existential_function_value"),
+            read_recursive_existential = pkg_newtype_export(owners, "testapi/types", "Recursive_existential_function", "get"),
+            make_a = pkg_export(owners, "testapi/types", "make_a"),
+            read_a = pkg_export(owners, "testapi/types", "read_a"),
+            make_b = pkg_export(owners, "testapi/types", "make_b"),
+            read_b = pkg_export(owners, "testapi/types", "read_b"),
             make_constructor_only =
-                pkg_newtype_export("testapi/types", "Constructor_only", "mk",),
-            read_constructor_only = pkg_export("testapi/types", "read_constructor_only_value",),
-            make_projector_only = pkg_export("testapi/types", "make_projector_only_value",),
+                pkg_newtype_export(owners, "testapi/types", "Constructor_only", "mk",),
+            read_constructor_only = pkg_export(owners, "testapi/types", "read_constructor_only_value",),
+            make_projector_only = pkg_export(owners, "testapi/types", "make_projector_only_value",),
             read_projector_only =
-                pkg_newtype_export("testapi/types", "Projector_only", "get",),
+                pkg_newtype_export(owners, "testapi/types", "Projector_only", "get",),
             make_both_public =
-                pkg_newtype_export("testapi/types", "Both_public", "mk",),
+                pkg_newtype_export(owners, "testapi/types", "Both_public", "mk",),
             read_both_public =
-                pkg_newtype_export("testapi/types", "Both_public", "get",),
-            make_left = pkg_export("testapi/left", "make"),
-            read_left = pkg_export("testapi/left", "read"),
-            make_shared_left = pkg_newtype_export("testapi/left", "Shared", "mk"),
-            read_shared_left = pkg_newtype_export("testapi/left", "Shared", "get"),
-            make_right = pkg_export("testapi/right", "make"),
-            read_right = pkg_export("testapi/right", "read"),
-            make_shared_right = pkg_newtype_export("testapi/right", "Shared", "mk"),
-            read_shared_right = pkg_newtype_export("testapi/right", "Shared", "get"),
+                pkg_newtype_export(owners, "testapi/types", "Both_public", "get",),
+            make_left = pkg_export(owners, "testapi/left", "make"),
+            read_left = pkg_export(owners, "testapi/left", "read"),
+            make_shared_left = pkg_newtype_export(owners, "testapi/left", "Shared", "mk"),
+            read_shared_left = pkg_newtype_export(owners, "testapi/left", "Shared", "get"),
+            make_right = pkg_export(owners, "testapi/right", "make"),
+            read_right = pkg_export(owners, "testapi/right", "read"),
+            make_shared_right = pkg_newtype_export(owners, "testapi/right", "Shared", "mk"),
+            read_shared_right = pkg_newtype_export(owners, "testapi/right", "Shared", "get"),
             make_constructor_pair =
-                pkg_newtype_export("testapi/types", "Constructor_pair", "mk",),
-            constructor_pair_ret = pkg_product_pattern(
-                target_namespace,
-                &export_boundary(
-                    "testapi/types",
-                    "read_constructor_pair_value",
-                    BoundaryRoot::Ret,
-                ),
-            ),
-            read_constructor_pair = pkg_export("testapi/types", "read_constructor_pair_value"),
-            make_projector_pair = pkg_export("testapi/types", "make_projector_pair_value"),
-            projector_pair_ret = pkg_product_pattern(
-                target_namespace,
-                &newtype_export_boundary(
-                    "testapi/types",
-                    "Projector_pair",
-                    "get",
-                    BoundaryRoot::Ret,
-                ),
-            ),
+                pkg_newtype_export(owners, "testapi/types", "Constructor_pair", "mk",),
+            read_constructor_pair = pkg_export(owners, "testapi/types", "read_constructor_pair_value"),
+            make_projector_pair = pkg_export(owners, "testapi/types", "make_projector_pair_value"),
             read_projector_pair =
-                pkg_newtype_export("testapi/types", "Projector_pair", "get",),
-            make_constructor_generic = pkg_newtype_export(
+                pkg_newtype_export(owners, "testapi/types", "Projector_pair", "get",),
+            make_constructor_generic = pkg_newtype_export(owners,
                 "testapi/types",
                 "Constructor_generic",
                 "mk",
             ),
             read_constructor_generic =
-                pkg_export("testapi/types", "read_constructor_generic_value"),
-            make_projector_generic = pkg_export("testapi/types", "make_projector_generic_value"),
-            read_projector_generic = pkg_newtype_export(
+                pkg_export(owners, "testapi/types", "read_constructor_generic_value"),
+            make_projector_generic = pkg_export(owners, "testapi/types", "make_projector_generic_value"),
+            read_projector_generic = pkg_newtype_export(owners,
                 "testapi/types",
                 "Projector_generic",
                 "get",
             ),
             make_packed_function =
-                pkg_newtype_export("testapi/types", "Packed_function", "mk",),
+                pkg_newtype_export(owners, "testapi/types", "Packed_function", "mk",),
             read_packed_function =
-                pkg_newtype_export("testapi/types", "Packed_function", "get",),
-            make_existential_unit = pkg_export("testapi/types", "make_existential_unit_value"),
+                pkg_newtype_export(owners, "testapi/types", "Packed_function", "get",),
+            make_existential_unit = pkg_export(owners, "testapi/types", "make_existential_unit_value"),
             read_existential_unit =
-                pkg_newtype_export("testapi/types", "Existential_unit", "get",),
-            make_existential_empty = pkg_export("testapi/types", "make_existential_empty_value"),
-            read_existential_empty = pkg_newtype_export(
+                pkg_newtype_export(owners, "testapi/types", "Existential_unit", "get",),
+            make_existential_empty = pkg_export(owners, "testapi/types", "make_existential_empty_value"),
+            read_existential_empty = pkg_newtype_export(owners,
                 "testapi/types",
                 "Existential_empty",
                 "get",
             ),
             recursive_both_base_payload =
-                pkg_export("testapi/types", "recursive_both_base_payload"),
+                pkg_export(owners, "testapi/types", "recursive_both_base_payload"),
             make_recursive_both =
-                pkg_newtype_export("testapi/types", "Recursive_both", "mk",),
+                pkg_newtype_export(owners, "testapi/types", "Recursive_both", "mk",),
             read_recursive_both =
-                pkg_newtype_export("testapi/types", "Recursive_both", "get",),
+                pkg_newtype_export(owners, "testapi/types", "Recursive_both", "get",),
             recursive_both_payload_is_base =
-                pkg_export("testapi/types", "recursive_both_payload_is_base"),
+                pkg_export(owners, "testapi/types", "recursive_both_payload_is_base"),
             recursive_constructor_base_payload =
-                pkg_export("testapi/types", "recursive_constructor_base_payload"),
-            make_recursive_constructor = pkg_newtype_export(
+                pkg_export(owners, "testapi/types", "recursive_constructor_base_payload"),
+            make_recursive_constructor = pkg_newtype_export(owners,
                 "testapi/types",
                 "Recursive_constructor",
                 "mk",
             ),
             read_recursive_constructor =
-                pkg_export("testapi/types", "read_recursive_constructor_value"),
+                pkg_export(owners, "testapi/types", "read_recursive_constructor_value"),
             recursive_constructor_payload_is_base =
-                pkg_export("testapi/types", "recursive_constructor_payload_is_base",),
+                pkg_export(owners, "testapi/types", "recursive_constructor_payload_is_base",),
             make_recursive_projector_base =
-                pkg_export("testapi/types", "make_recursive_projector_base"),
-            read_recursive_projector = pkg_newtype_export(
+                pkg_export(owners, "testapi/types", "make_recursive_projector_base"),
+            read_recursive_projector = pkg_newtype_export(owners,
                 "testapi/types",
                 "Recursive_projector",
                 "get",
             ),
             recursive_projector_payload_is_base =
-                pkg_export("testapi/types", "recursive_projector_payload_is_base"),
+                pkg_export(owners, "testapi/types", "recursive_projector_payload_is_base"),
         )
             .replace("KioRunnerSelectedI32", &selected)
         }
@@ -2267,77 +2155,49 @@ fn render_export_driver(
         // nested-named-product return is the nested-binder regression
         // shape.
         ExportDriver::CompoundInputOnce => {
-            let product = |item| {
-                pkg_product_pattern(
-                    target_namespace,
-                    &export_boundary("testapi/main", item, BoundaryRoot::Ret),
-                )
-            };
-            let direct = product("direct");
-            let callback = product("callback");
-            let callback_input = pkg_product_pattern(
-                target_namespace,
-                &export_boundary("testapi/main", "callback", BoundaryRoot::Arg(0))
-                    .nested(BoundaryStep::CallbackRet),
-            );
-            let inner = pkg_product_pattern(
-                target_namespace,
-                &newtype_export_boundary("testapi/main", "Inner", "get", BoundaryRoot::Ret),
-            );
-            let outer = pkg_product_pattern(
-                target_namespace,
-                &newtype_export_boundary("testapi/main", "Outer", "get", BoundaryRoot::Ret),
-            );
-            let choice =
-                newtype_export_boundary("testapi/main", "Choice", "get", BoundaryRoot::Ret);
-            let first = pkg_sum_pattern(target_namespace, &choice, StructuralKey::positional(0), 0);
-            let middle =
-                pkg_sum_pattern(target_namespace, &choice, StructuralKey::bare("Inner"), 1);
-            let last = pkg_sum_pattern(target_namespace, &choice, StructuralKey::bare("Outer"), 2);
+            let direct_view = owners.export_view("testapi/main", "direct");
+            let callback_view = owners.export_view("testapi/main", "callback");
+            let inner_view = owners.member_view("testapi/main", "Inner", "get");
+            let outer_view = owners.member_view("testapi/main", "Outer", "get");
+            let choice = owners.member_view("testapi/main", "Choice", "get");
             format!(
-                r#"  {call_direct} pkg >>= \({direct} number text) -> print number >> TIO.putStrLn text
-  {call_callback} pkg (putStrLn "callback" >> pure ({callback_input} 9 (T.pack "callback-value"))) >>= \({callback} number text) -> print number >> TIO.putStrLn text
-  {make_outer} pkg (T.pack "nest") 11 13 >>= {echo_outer} pkg >>= \({outer} text ({inner} left right)) -> TIO.putStrLn text >> print left >> print right
+                r#"  {call_direct} pkg >>= \({direct_view}.Result number text) -> print number >> TIO.putStrLn text
+  {call_callback} pkg (putStrLn "callback" >> pure ({callback_view}.Input'CallbackResult 9 (T.pack "callback-value"))) >>= \({callback_view}.Result number text) -> print number >> TIO.putStrLn text
+  {make_outer} pkg (T.pack "nest") 11 13 >>= {echo_outer} pkg >>= \({outer_view}.Result text ({inner_view}.Result left right)) -> TIO.putStrLn text >> print left >> print right
   let printChoice value = {echo_choice} pkg value >>= \result -> case result of
-        {first} number -> print number
-        {middle} ({inner} left right) -> print left >> print right
-        {last} ({outer} text ({inner} left right)) -> TIO.putStrLn text >> print left >> print right
+        {choice}.First number -> print number
+        {choice}.IsInner ({inner_view}.Result left right) -> print left >> print right
+        {choice}.IsOuter ({outer_view}.Result text ({inner_view}.Result left right)) -> TIO.putStrLn text >> print left >> print right
   {make_first} pkg 17 >>= printChoice
   {make_middle} pkg 19 23 >>= printChoice
   {make_last} pkg (T.pack "choice") 29 31 >>= printChoice
   {echo_text} pkg (T.pack "atomic") >>= TIO.putStrLn
 "#,
-                call_direct = pkg_export("testapi/main", "direct"),
-                call_callback = pkg_export("testapi/main", "callback"),
-                make_outer = pkg_export("testapi/main", "make_outer"),
-                echo_outer = pkg_export("testapi/main", "echo_outer"),
-                echo_choice = pkg_export("testapi/main", "echo_choice"),
-                make_first = pkg_export("testapi/main", "first"),
-                make_middle = pkg_export("testapi/main", "middle"),
-                make_last = pkg_export("testapi/main", "last"),
-                echo_text = pkg_export("testapi/main", "echo_text"),
+                call_direct = pkg_export(owners, "testapi/main", "direct"),
+                call_callback = pkg_export(owners, "testapi/main", "callback"),
+                make_outer = pkg_export(owners, "testapi/main", "make_outer"),
+                echo_outer = pkg_export(owners, "testapi/main", "echo_outer"),
+                echo_choice = pkg_export(owners, "testapi/main", "echo_choice"),
+                make_first = pkg_export(owners, "testapi/main", "first"),
+                make_middle = pkg_export(owners, "testapi/main", "middle"),
+                make_last = pkg_export(owners, "testapi/main", "last"),
+                echo_text = pkg_export(owners, "testapi/main", "echo_text"),
             )
         }
         ExportDriver::NestedProductRoundtrip => format!(
-            "  {} pkg (T.pack \"nest\") 7 9 >>= \\({} s ({} a b)) -> do\n    TIO.putStrLn s\n    putStrLn (show a)\n    putStrLn (show b)\n",
-            pkg_export("testapi/main", "make"),
-            pkg_product_pattern(
-                target_namespace,
-                &newtype_export_boundary("testapi/main", "Outer", "get", BoundaryRoot::Ret,)
-            ),
-            pkg_product_pattern(
-                target_namespace,
-                &newtype_export_boundary("testapi/main", "Inner", "get", BoundaryRoot::Ret,)
-            ),
+            "  {} pkg (T.pack \"nest\") 7 9 >>= \\({}.Result s ({}.Result a b)) -> do\n    TIO.putStrLn s\n    putStrLn (show a)\n    putStrLn (show b)\n",
+            pkg_export(owners, "testapi/main", "make"),
+            owners.member_view("testapi/main", "Outer", "get"),
+            owners.member_view("testapi/main", "Inner", "get"),
         ),
         ExportDriver::CurriedFacade => format!(
             "  {} pkg (T.pack \"ku\") (T.pack \"rz\") >>= TIO.putStrLn\n  {} pkg 1 2 3 >>= (putStrLn . show)\n",
-            pkg_export("testapi/main", "pick"),
-            pkg_export("testapi/main", "last"),
+            pkg_export(owners, "testapi/main", "pick"),
+            pkg_export(owners, "testapi/main", "last"),
         ),
         ExportDriver::NestedCurriedRoundtrip => {
-            let via_host = pkg_export("testapi/api", "via_host");
-            let round_export = pkg_export("testapi/api", "round_export");
+            let via_host = pkg_export(owners, "testapi/api", "via_host");
+            let round_export = pkg_export(owners, "testapi/api", "round_export");
             format!(
                 "  let join left = pure (\\right -> pure (left <> T.pack \"/\" <> right))\n\
                  \x20\x20viaHost <- {via_host} pkg join\n\
@@ -2371,19 +2231,19 @@ fn render_export_driver(
   integerIdentity <- poly @Integer
   integerIdentity 73 >>= print
 "#,
-            direct = pkg_export("testapi/main", "direct"),
-            delayed = pkg_export("testapi/main", "delayed"),
-            ordinary = pkg_export("testapi/main", "ordinary"),
-            phantom = pkg_export("testapi/main", "phantom"),
-            phantom_unit = pkg_export("testapi/main", "phantom_unit"),
-            poly = pkg_export("testapi/main", "poly"),
+            direct = pkg_export(owners, "testapi/main", "direct"),
+            delayed = pkg_export(owners, "testapi/main", "delayed"),
+            ordinary = pkg_export(owners, "testapi/main", "ordinary"),
+            phantom = pkg_export(owners, "testapi/main", "phantom"),
+            phantom_unit = pkg_export(owners, "testapi/main", "phantom_unit"),
+            poly = pkg_export(owners, "testapi/main", "poly"),
         ),
         ExportDriver::HostSubstitutedUnitCallback => format!(
             "  {} pkg (\\() -> pure (T.pack \"callback\")) >>= TIO.putStrLn\n",
-            pkg_export("testapi/api", "via_host"),
+            pkg_export(owners, "testapi/api", "via_host"),
         ),
         ExportDriver::ReturnedForallCallByValue => {
-            format!("  {} pkg\n", pkg_export("testapi/main", "main"))
+            format!("  {} pkg\n", pkg_export(owners, "testapi/main", "main"))
         }
         ExportDriver::ReturnedForallHostFailure => format!(
             "  {main} pkg\n\
@@ -2393,7 +2253,7 @@ fn render_export_driver(
              \x20\x20    | System.IO.Error.ioeGetErrorString err == \"produce failed\" -> putStrLn \"caught\"\n\
              \x20\x20    | otherwise -> Control.Exception.throwIO err\n\
              \x20\x20  Right () -> error \"produce did not throw\"\n",
-            main = pkg_export("testapi/main", "main"),
+            main = pkg_export(owners, "testapi/main", "main"),
         ),
         ExportDriver::FacadeSelectorCollisions => format!(
             "  {pkg_fn} pkg\n\
@@ -2410,17 +2270,17 @@ fn render_export_driver(
              \x20\x20child <- {make_child} pkg 30\n\
              \x20\x20_ <- {read_child} pkg child\n\
              \x20\x20putStrLn \"api.Child type\"\n",
-            pkg_fn = pkg_export("testapi/api", "pkg"),
-            value_fn = pkg_export("testapi/api", "value"),
-            host_value = pkg_export("testapi/host", "value"),
-            mod_api_value = pkg_export("testapi/mod_api_value", "value"),
-            foo_bar_value = pkg_export("testapi/foo/bar", "value"),
-            foo_ubar_value = pkg_export("testapi/foo_bar", "value"),
-            i_value = pkg_export("testapi/i", "value"),
-            child_fn = pkg_export("testapi/api", "child"),
-            child_module = pkg_export("testapi/api/child", "value"),
-            make_child = pkg_newtype_export("testapi/api", "Child", "mk"),
-            read_child = pkg_newtype_export("testapi/api", "Child", "get"),
+            pkg_fn = pkg_export(owners, "testapi/api", "pkg"),
+            value_fn = pkg_export(owners, "testapi/api", "value"),
+            host_value = pkg_export(owners, "testapi/host", "value"),
+            mod_api_value = pkg_export(owners, "testapi/mod_api_value", "value"),
+            foo_bar_value = pkg_export(owners, "testapi/foo/bar", "value"),
+            foo_ubar_value = pkg_export(owners, "testapi/foo_bar", "value"),
+            i_value = pkg_export(owners, "testapi/i", "value"),
+            child_fn = pkg_export(owners, "testapi/api", "child"),
+            child_module = pkg_export(owners, "testapi/api/child", "value"),
+            make_child = pkg_newtype_export(owners, "testapi/api", "Child", "mk"),
+            read_child = pkg_newtype_export(owners, "testapi/api", "Child", "get"),
         ),
         ExportDriver::PublicWordNames => format!(
             "  {plain} pkg >>= print\n\
@@ -2433,42 +2293,32 @@ fn render_export_driver(
              \x20\x20{keep} pkg (66 :: Data.Int.Int32) >>= print\n\
              \x20\x20firstBox <- {wrap} pkg (77 :: Data.Int.Int32)\n\
              \x20\x20secondBox <- {other_wrap} pkg (88 :: Data.Int.Int32)\n\
-             \x20\x20{keep_pair} pkg (firstBox, secondBox) >>= \\({pair_ret} firstWord secondWord) -> do\n\
+             \x20\x20{keep_pair} pkg (firstBox, secondBox) >>= \\(firstWord, secondWord) -> do\n\
              \x20\x20\x20\x20{unwrap} pkg firstWord >>= print\n\
              \x20\x20\x20\x20{other_unwrap} pkg secondWord >>= print\n",
-            plain = pkg_export("word_api", "read_word"),
-            leading = pkg_export("word_api", "_read_word"),
-            trailing = pkg_export("word_api", "read_word_"),
-            both = pkg_export("word_api", "_read_word_"),
-            double = pkg_export("word_api", "read_word__"),
-            wrap = pkg_newtype_export("word_api/word_nodes", "_Word_box__", "mk"),
-            unwrap = pkg_newtype_export("word_api/word_nodes", "_Word_box__", "get"),
-            other_wrap = pkg_newtype_export("word_api/other_nodes", "_Word_box__", "mk"),
-            other_unwrap = pkg_newtype_export("word_api/other_nodes", "_Word_box__", "get"),
-            keep = pkg_export("word_api/word_nodes", "keep_word"),
-            keep_pair = pkg_export("word_api", "keep_pair"),
-            pair_ret = pkg_product_pattern(
-                target_namespace,
-                &export_boundary("word_api", "keep_pair", BoundaryRoot::Ret),
-            ),
+            plain = pkg_export(owners, "word_api", "read_word"),
+            leading = pkg_export(owners, "word_api", "_read_word"),
+            trailing = pkg_export(owners, "word_api", "read_word_"),
+            both = pkg_export(owners, "word_api", "_read_word_"),
+            double = pkg_export(owners, "word_api", "read_word__"),
+            wrap = pkg_newtype_export(owners, "word_api/word_nodes", "_Word_box__", "mk"),
+            unwrap = pkg_newtype_export(owners, "word_api/word_nodes", "_Word_box__", "get"),
+            other_wrap = pkg_newtype_export(owners, "word_api/other_nodes", "_Word_box__", "mk"),
+            other_unwrap = pkg_newtype_export(owners, "word_api/other_nodes", "_Word_box__", "get"),
+            keep = pkg_export(owners, "word_api/word_nodes", "keep_word"),
+            keep_pair = pkg_export(owners, "word_api", "keep_pair"),
         ),
         ExportDriver::ModuleAliasScopeCollision => {
-            let a_ret = pkg_product_pattern(
-                target_namespace,
-                &export_boundary("testapi/a", "make", BoundaryRoot::Ret),
-            );
-            let b_ret = pkg_product_pattern(
-                target_namespace,
-                &export_boundary("testapi/b", "make", BoundaryRoot::Ret),
-            );
+            let a_ret = format!("{}.Result", owners.export_view("testapi/a", "make"));
+            let b_ret = format!("{}.Result", owners.export_view("testapi/b", "make"));
             format!(
                 "  _ <- {make_a} pkg >>= \\({a_ret} a0 a1) -> {consume_a} pkg (a0, a1)\n\
                  \x20\x20_ <- {make_b} pkg >>= \\({b_ret} b0 b1 b2) -> {consume_b} pkg (b0, (b1, b2))\n\
                  \x20\x20pure ()\n",
-                make_a = pkg_export("testapi/a", "make"),
-                consume_a = pkg_export("testapi/a", "consume"),
-                make_b = pkg_export("testapi/b", "make"),
-                consume_b = pkg_export("testapi/b", "consume"),
+                make_a = pkg_export(owners, "testapi/a", "make"),
+                consume_a = pkg_export(owners, "testapi/a", "consume"),
+                make_b = pkg_export(owners, "testapi/b", "make"),
+                consume_b = pkg_export(owners, "testapi/b", "consume"),
             )
         }
         ExportDriver::WideCallable => {
@@ -2481,19 +2331,15 @@ fn render_export_driver(
                 .fold((WIDE_CALLABLE_SLOT_COUNT - 1).to_string(), |tail, head| {
                     format!("({head}, {tail})")
                 });
-            let ret = pkg_product_pattern(
-                target_namespace,
-                &export_boundary("testapi/main", "select", BoundaryRoot::Ret),
-            );
-            let callback_ret = pkg_product_pattern(
-                target_namespace,
-                &export_boundary("testapi/main", "make_select", BoundaryRoot::Ret)
-                    .nested(BoundaryStep::CallbackRet),
+            let ret = format!("{}.Result", owners.export_view("testapi/main", "select"));
+            let callback_ret = format!(
+                "{}.Result'CallbackResult",
+                owners.export_view("testapi/main", "make_select")
             );
             format!(
                 "  {select} pkg {arguments} >>= \\({ret} first middle last) -> do\n    print first\n    print middle\n    print last\n    callback <- {make_select} pkg\n    callback {callback_argument} >>= \\({callback_ret} callbackFirst callbackMiddle callbackLast) -> do\n      print callbackFirst\n      print callbackMiddle\n      print callbackLast\n",
-                select = pkg_export("testapi/main", "select"),
-                make_select = pkg_export("testapi/main", "make_select"),
+                select = pkg_export(owners, "testapi/main", "select"),
+                make_select = pkg_export(owners, "testapi/main", "make_select"),
             )
         }
         // `apply_via[K][R](f: K -> R, x: K) -> R` stays natively
@@ -2501,7 +2347,7 @@ fn render_export_driver(
         // (`(t_k -> m t_r) -> t_k -> m t_r`), so the driver instantiates it
         // at two ordinary Haskell types.
         ExportDriver::PolyCallbackRoundtrip => {
-            let apply_via = pkg_export("testapi/main", "apply_via");
+            let apply_via = pkg_export(owners, "testapi/main", "apply_via");
             format!(
                 "  {apply_via} pkg (\\s -> pure (T.pack \"via: \" <> s)) (T.pack \"apply\") >>= TIO.putStrLn\n  {apply_via} pkg (\\n -> pure (n + 8)) (7 :: Int) >>= (putStrLn . show)\n"
             )
@@ -2510,13 +2356,10 @@ fn render_export_driver(
         // from one tuple parameter; `get` projects
         // the product return through its boundary pattern.
         ExportDriver::TypeRoundtrip => format!(
-            "  boxed <- {} pkg (T.pack \"export-type-left\", T.pack \"export-type-right\")\n  {} pkg boxed >>= \\({} l r) -> do\n    TIO.putStrLn l\n    TIO.putStrLn r\n",
-            pkg_newtype_export("testapi/types", "Pair", "mk"),
-            pkg_newtype_export("testapi/types", "Pair", "get"),
-            pkg_product_pattern(
-                target_namespace,
-                &newtype_export_boundary("testapi/types", "Pair", "get", BoundaryRoot::Ret,)
-            ),
+            "  boxed <- {} pkg (T.pack \"export-type-left\", T.pack \"export-type-right\")\n  {} pkg boxed >>= \\({}.Result l r) -> do\n    TIO.putStrLn l\n    TIO.putStrLn r\n",
+            pkg_newtype_export(owners, "testapi/types", "Pair", "mk"),
+            pkg_newtype_export(owners, "testapi/types", "Pair", "get"),
+            owners.member_view("testapi/types", "Pair", "get"),
         ),
         ExportDriver::Main { .. } | ExportDriver::Coexist => return None,
     };
@@ -2524,8 +2367,8 @@ fn render_export_driver(
 }
 
 /// The exported `main` boundary-wrapper name for its exact declaring module.
-fn main_wrapper_name(module: &str) -> String {
-    pkg_export(module, "main")
+fn main_wrapper_name(owners: &mut PublicOwners<'_>, module: &str) -> String {
+    pkg_export(owners, module, "main")
 }
 
 fn canonical_kind(body: HostFnBodyKind) -> CanonicalKind {
@@ -2604,6 +2447,7 @@ fn canonical_kind(body: HostFnBodyKind) -> CanonicalKind {
         | HostFnBodyKind::InvokeSubstitutedUnitCallback { .. }
         | HostFnBodyKind::ReturnedForallUnit
         | HostFnBodyKind::ForallStageEffects
+        | HostFnBodyKind::SupplyPacked
         | HostFnBodyKind::ObservePacked { .. }
         | HostFnBodyKind::TraceUnit { .. }
         | HostFnBodyKind::StagedUnitCall
@@ -2611,23 +2455,15 @@ fn canonical_kind(body: HostFnBodyKind) -> CanonicalKind {
     }
 }
 
-/// Render a host fn body, honoring the host-* roundtrip protocols' bespoke
-/// shaped host fns (`make_token` / `token_value`, `box_make` / `box_get`,
-/// `apply_poly`, `make_step`, `make_pair`, `call_step`, `sum_to_string`)
-/// before the canonical-kind dispatch. The bespoke bodies key on the
-/// binding's structured body and mirror the Go runner's semantics, building /
-/// destructuring shaped values through the emitted `Host_…` product and
-/// `_CaseN_…` sum arm boundary patterns. Exact host types use the ordinary
-/// fixture types selected by
-/// `KioRunnerHostTypes`.
+/// Render each protocol method in its public owner class. The fixture supplies
+/// the concrete host types and GHC checks the body at the class signature.
 fn render_haskell_body_for_binding(
+    owners: &mut PublicOwners<'_>,
     binding: &HostFnBinding,
     kind: &CanonicalKind,
-    source: &ModuleItemId,
     target_namespace: &str,
     host_types: &[HostTypeBinding],
 ) -> String {
-    let boundary = |root| BoundaryId::env_item(source, root);
     match binding.body {
         HostFnBodyKind::InstanceMark { .. } => "\\arg0 -> putStrLn (exchangeLabel ++ \": \" ++ show arg0)".to_owned(),
         // `make_token(I32) -> Token` using the runner's exact Token newtype.
@@ -2653,8 +2489,20 @@ fn render_haskell_body_for_binding(
             "\\arg0 -> kioPure @(forall (t :: Data.Kind.Type). IO (IO ())) arg0".to_owned()
         }
         HostFnBodyKind::RoundPolyUnitSlot => "\\arg0 -> pure arg0".to_owned(),
+        HostFnBodyKind::SupplyPacked => {
+            let mk = pkg_newtype_export(owners, "testapi/types", "Packed", "mk");
+            format!(
+                r#"do
+    Data.IORef.modifyIORef' suppliedCounts (\(supplies, reads) -> (supplies + 1, reads))
+    seed <- Data.IORef.newIORef ()
+    let readSeed candidate = do
+          Data.IORef.modifyIORef' suppliedCounts (\(supplies, reads) -> (supplies, reads + 1))
+          if candidate == seed then pure 97 else fail "unexpected existential seed"
+    {mk} pkg (seed, readSeed)"#
+            )
+        }
         HostFnBodyKind::ObservePacked { .. } => {
-            let read = pkg_newtype_export("testapi/types", "Packed", "get");
+            let read = pkg_newtype_export(owners, "testapi/types", "Packed", "get");
             format!("\\arg0 -> do {{ Data.IORef.modifyIORef' existentialCounts (\\(observations, openings) -> (observations + 1, openings)); {read} pkg arg0 (pure (\\(seed, step) -> do {{ Data.IORef.modifyIORef' existentialCounts (\\(observations, openings) -> (observations, openings + 1)); step seed }})) }}")
         }
         HostFnBodyKind::StagedSecond { .. } => "\\_arg0 arg1 -> pure arg1".to_owned(),
@@ -2685,50 +2533,19 @@ fn render_haskell_body_for_binding(
         }
         // `make_step(delta) -> I32 -> I32`: return a native step closure.
         HostFnBodyKind::MakeStep { .. } => "\\arg0 -> pure (\\n -> pure (n + arg0))".to_owned(),
-        // `make_pair(n, s) -> (I32 & String)`: build the product through its
-        // `_ret_P` synonym.
-        HostFnBodyKind::MakePairStructural { .. } => {
-            let pat = format!(
-                "Pkg.{}",
-                haskell_abi::product_pattern(target_namespace, &boundary(BoundaryRoot::Ret))
-            );
-            format!("\\arg0 arg1 -> pure ({pat} arg0 arg1)")
-        }
-        HostFnBodyKind::ProducePair { .. } => {
-            let pat = format!("Pkg.{}", haskell_abi::product_pattern(target_namespace, &boundary(BoundaryRoot::Ret)));
-            format!("putStrLn \"direct\" >> pure ({pat} 7 (T.pack \"direct-value\"))")
-        }
-        // `sum_to_string(v) -> String`: match the `(I32 | String)` sum through
-        // its per-arm synonyms; arm 0 stringifies the I32, arm 1 is the String.
-        HostFnBodyKind::SumToString { .. } => {
-            let sum = boundary(BoundaryRoot::Arg(0));
-            let arm0 = format!(
-                "Pkg.{}",
-                haskell_abi::sum_pattern(target_namespace, &sum, StructuralKey::positional(0), 0,)
-            );
-            let arm1 = format!(
-                "Pkg.{}",
-                haskell_abi::sum_pattern(target_namespace, &sum, StructuralKey::positional(1), 1,)
-            );
-            format!(
-                "\\arg0 -> pure (case arg0 of {{ {arm0} n -> T.pack (show n); {arm1} s -> s }})"
-            )
-        }
+        HostFnBodyKind::MakePairStructural { .. } =>
+            "\\arg0 arg1 -> pure (arg0, arg1)".to_owned(),
+        HostFnBodyKind::ProducePair { .. } =>
+            "putStrLn \"direct\" >> pure (7, T.pack \"direct-value\")".to_owned(),
+        HostFnBodyKind::SumToString { .. } =>
+            "\\arg0 -> pure (case arg0 of { Left n -> T.pack (show n); Right s -> s })".to_owned(),
         HostFnBodyKind::DirectSumForallEcho { .. } => "\\arg0 -> putStrLn \"echo\" >> pure arg0".to_owned(),
         // `call_step(step, seed) -> I32`: the callback takes one nested tuple.
         HostFnBodyKind::CallStep { .. } => {
             "\\arg0 arg1 -> arg0 (arg1, (T.pack \"compound-callback\", True))".to_owned()
         }
-        // `make_pair(build, seed) -> I32`: apply the callback (returns `(I32 &
-        // String)` through its `_cbret_P` synonym) and take the first field.
-        HostFnBodyKind::MakePairCallback { .. } => {
-            let shaped = boundary(BoundaryRoot::Arg(0)).nested(BoundaryStep::CallbackRet);
-            let pat = format!(
-                "Pkg.{}",
-                haskell_abi::product_pattern(target_namespace, &shaped)
-            );
-            format!("\\arg0 arg1 -> arg0 arg1 >>= \\p -> case p of {{ {pat} f0 _ -> pure f0 }}")
-        }
+        HostFnBodyKind::MakePairCallback { .. } =>
+            "\\arg0 arg1 -> fst <$> arg0 arg1".to_owned(),
         HostFnBodyKind::UnreachableI32Print { .. } => {
             "\\_ -> error \"unreachable host fixture\"".to_owned()
         }
@@ -2778,7 +2595,7 @@ fn render_haskell_body_for_binding(
                 haskell_role_from_native(number, host_types, target_namespace, &value);
             format!("\\arg0 arg1 -> pure ({result})")
         }
-        _ => render_haskell_body(kind, source, target_namespace),
+        _ => render_haskell_body(kind, binding, owners),
     }
 }
 
@@ -2787,11 +2604,17 @@ fn render_haskell_body_for_binding(
 /// `arg1`, …); the body returns `IO <native ret>`.
 fn render_haskell_body(
     kind: &CanonicalKind,
-    source: &ModuleItemId,
-    target_namespace: &str,
+    binding: &HostFnBinding,
+    owners: &mut PublicOwners<'_>,
 ) -> String {
-    let source_leaf = source.leaf();
-    let ret_boundary = || BoundaryId::env_item(source, BoundaryRoot::Ret);
+    let source_leaf = binding.leaf;
+    let mut sum_arms = |prefix: &str| {
+        let module = owners.host_view(binding.module, binding.leaf);
+        (
+            format!("{module}.{prefix}First"),
+            format!("{module}.{prefix}Second"),
+        )
+    };
     match kind {
         CanonicalKind::Print => "\\arg0 -> TIO.putStr arg0".to_owned(),
         CanonicalKind::Eprint => "\\arg0 -> hPutStr stderr (T.unpack arg0)".to_owned(),
@@ -2817,26 +2640,20 @@ fn render_haskell_body(
         CanonicalKind::FloatArith { op, .. } => float_arith_body(op),
         CanonicalKind::Cmp { cmp, kind } => cmp_body(cmp, kind),
         // Sum-returning host fns build their result through the emitted
-        // package's per-arm boundary patterns (`<ret-alias>_<k>`), keeping
+        // declaration-local sum patterns, keeping
         // the bodies independent of the nested `Either` representation.
-        CanonicalKind::StringCodeAt => render_string_code_at(target_namespace, &ret_boundary()),
-        CanonicalKind::StringToInt => render_string_to_int(target_namespace, &ret_boundary()),
-        CanonicalKind::ReadAsciiLine => render_read_ascii_line(target_namespace, &ret_boundary()),
-        CanonicalKind::Loop => {
-            let callback_ret = BoundaryId::env_item(source, BoundaryRoot::Arg(0))
-                .nested(BoundaryStep::CallbackRet);
-            render_loop_body(target_namespace, &callback_ret)
-        }
+        CanonicalKind::StringCodeAt => render_string_code_at(sum_arms("")),
+        CanonicalKind::StringToInt => render_string_to_int(sum_arms("")),
+        CanonicalKind::ReadAsciiLine => render_read_ascii_line(sum_arms("")),
+        CanonicalKind::Loop => render_loop_body(sum_arms("Arg1'CallbackResult'")),
         CanonicalKind::LoopReentry => {
-            let callback_ret = BoundaryId::env_item(source, BoundaryRoot::Arg(0))
-                .nested(BoundaryStep::CallbackRet);
-            let (v0, v1) = sum_arm_patterns(target_namespace, &callback_ret);
+            let (v0, v1) = sum_arms("Arg1'CallbackResult'");
             format!(
                 "\\arg0 arg1 -> let {{ run state = arg0 (run, state) >>= \\next -> case next of \
                  {{ {v0} state' -> run state'; {v1} result -> pure result }} }} in run arg1"
             )
         }
-        CanonicalKind::Array(op) => render_array_body(op, target_namespace, &ret_boundary()),
+        CanonicalKind::Array(op) => render_array_body(op, || sum_arms("")),
         // The runner chooses one ordinary tagged host type for the package's
         // exact non-role `Scalar` declaration.
         CanonicalKind::MakeScalar => render_make_scalar_body(),
@@ -2846,9 +2663,7 @@ fn render_haskell_body(
         // `scalar_as_<kind>(Scalar) -> . | <Kind>`: inspect the tagged
         // scalar; arm `_1` is the typed value when it holds that kind,
         // arm `_0` is unit otherwise.
-        CanonicalKind::ScalarAs { kind } => {
-            render_scalar_as_body(kind, target_namespace, &ret_boundary())
-        }
+        CanonicalKind::ScalarAs { kind } => render_scalar_as_body(kind, sum_arms("")),
         // `scalar_is_true(Scalar) -> Bool`: a bool-shaped scalar yields its
         // truth; any other shape is not true (a well-typed guest never asks).
         CanonicalKind::ScalarIsTrue => {
@@ -2887,8 +2702,7 @@ fn render_scalar_of_body(kind: &str) -> String {
 
 /// `scalar_as_<kind>(Scalar) -> . | <Kind>`: project the erased scalar. Arm
 /// `_1` is the typed value when the box holds that kind; arm `_0` is unit.
-fn render_scalar_as_body(kind: &str, target_namespace: &str, boundary: &BoundaryId) -> String {
-    let (v0, v1) = sum_arm_patterns(target_namespace, boundary);
+fn render_scalar_as_body(kind: &str, (v0, v1): (String, String)) -> String {
     match kind {
         "i32" => format!(
             "\\arg0 -> pure (case arg0 of {{ KioRunnerScalarI32 n -> {v1} n; _ -> {v0} () }})"
@@ -2917,18 +2731,9 @@ fn render_string_slice() -> String {
         .to_owned()
 }
 
-/// The two public per-arm pattern synonyms for a positional binary sum.
-fn sum_arm_patterns(target_namespace: &str, boundary: &BoundaryId) -> (String, String) {
-    (
-        pkg_sum_pattern(target_namespace, boundary, StructuralKey::positional(0), 0),
-        pkg_sum_pattern(target_namespace, boundary, StructuralKey::positional(1), 1),
-    )
-}
-
 /// `string_code_at(s, i) -> Int | .`: arm `_0` is the byte value, arm `_1`
 /// is unit. Build through the emitted per-arm pattern synonyms.
-fn render_string_code_at(target_namespace: &str, boundary: &BoundaryId) -> String {
-    let (v0, v1) = sum_arm_patterns(target_namespace, boundary);
+fn render_string_code_at((v0, v1): (String, String)) -> String {
     format!(
         "\\arg0 arg1 -> let {{ n = fromIntegral arg1 :: Int }} in \
          if n < 0 || n >= T.length arg0 then pure ({v1} ()) \
@@ -2938,8 +2743,7 @@ fn render_string_code_at(target_namespace: &str, boundary: &BoundaryId) -> Strin
 
 /// `string_to_int(s) -> Int | .`: arm `_0` is the parsed i32, arm `_1` is
 /// unit when the text is not a valid signed base-10 i32.
-fn render_string_to_int(target_namespace: &str, boundary: &BoundaryId) -> String {
-    let (v0, v1) = sum_arm_patterns(target_namespace, boundary);
+fn render_string_to_int((v0, v1): (String, String)) -> String {
     // `Text.Read.readMaybe` over the unpacked String, narrowed to Int32 so
     // out-of-range input yields the `()` arm (matching the JS / Go / Swift
     // runners' i32 parse).
@@ -2952,8 +2756,7 @@ fn render_string_to_int(target_namespace: &str, boundary: &BoundaryId) -> String
 
 /// `read_ascii_line() -> Str | .`: arm `_0` is the next ASCII line from
 /// stdin, arm `_1` is unit at EOF. Non-ASCII input is a runner error.
-fn render_read_ascii_line(target_namespace: &str, boundary: &BoundaryId) -> String {
-    let (v0, v1) = sum_arm_patterns(target_namespace, boundary);
+fn render_read_ascii_line((v0, v1): (String, String)) -> String {
     format!(
         "do {{ eof <- isEOF; \
          if eof then pure ({v1} ()) else do {{ \
@@ -2965,11 +2768,8 @@ fn render_read_ascii_line(target_namespace: &str, boundary: &BoundaryId) -> Stri
 }
 
 /// `loop[s][r](step, state) -> r`: drive the step callback until it returns
-/// the exit arm. The step's `s | r` return is the `arg0_cbret` sum; arm
-/// `_0` continues (the next state), `_1` exits (the result). The per-arm
-/// pattern synonyms are rendered from the callback-return boundary identity.
-fn render_loop_body(target_namespace: &str, boundary: &BoundaryId) -> String {
-    let (v0, v1) = sum_arm_patterns(target_namespace, boundary);
+/// the exit arm. Its callback-result patterns distinguish continuation from exit.
+fn render_loop_body((v0, v1): (String, String)) -> String {
     format!(
         "\\arg0 arg1 -> let {{ go st = arg0 st >>= \\res -> case res of \
          {{ {v0} next -> go next; {v1} result -> pure result }} }} in go arg1"
@@ -2979,7 +2779,7 @@ fn render_loop_body(target_namespace: &str, boundary: &BoundaryId) -> String {
 /// Render an `array_*` host body. The runner's exact `Array(T)` type wraps an
 /// `IORef [T]`; `array_pop_back` returns a `T | .` sum through its per-arm
 /// pattern synonyms.
-fn render_array_body(op: &ArrayOp, target_namespace: &str, ret_boundary: &BoundaryId) -> String {
+fn render_array_body(op: &ArrayOp, sum_arms: impl FnOnce() -> (String, String)) -> String {
     // The receiver array handle is `arg0`; bind its `IORef` once.
     let recv = "let KioRunnerArray r = arg0 in ";
     match op {
@@ -3013,7 +2813,7 @@ fn render_array_body(op: &ArrayOp, target_namespace: &str, ret_boundary: &Bounda
             format!("\\arg0 arg1 -> {recv} Data.IORef.modifyIORef' r (++ [arg1])")
         }
         ArrayOp::PopBack => {
-            let (v0, v1) = sum_arm_patterns(target_namespace, ret_boundary);
+            let (v0, v1) = sum_arms();
             format!(
                 "\\arg0 -> {recv} do {{ xs <- Data.IORef.readIORef r; \
                  if null xs then pure ({v1} ()) \
@@ -3153,13 +2953,16 @@ mod tests {
 
     #[test]
     fn main_wrapper_uses_the_exact_declaring_module() {
-        assert_eq!(main_wrapper_name("main"), pkg_export("main", "main"));
+        let mut owners = PublicOwners::new("Pkg", "testapi");
         assert_eq!(
-            main_wrapper_name("testapi/main"),
-            pkg_export("testapi/main", "main")
+            main_wrapper_name(&mut owners, "testapi/main"),
+            "Pkg.Main.main"
         );
-        assert_eq!(main_wrapper_name("prog"), pkg_export("prog", "main"));
-        assert_eq!(main_wrapper_name("api"), pkg_export("api", "main"));
+        assert_eq!(main_wrapper_name(&mut owners, "testapi"), "Pkg.Source.main");
+        assert_eq!(
+            main_wrapper_name(&mut owners, "other/main"),
+            "Pkg.Modules.Other.Main.main"
+        );
     }
 
     #[test]
@@ -3169,9 +2972,10 @@ mod tests {
                 continue;
             }
             let namespace = "RunnerFixture";
-            let host = haskell_host_api_for_protocol(protocol, namespace);
-            let host_types = contract_host_types(protocol, namespace);
-            let driver = build_driver(&host, protocol, namespace, &host_types)
+            let host =
+                haskell_host_api_for_protocol(protocol, &PublicOwners::new(namespace, "testapi"));
+            let host_types = contract_host_types(protocol);
+            let driver = build_driver(&host, protocol, namespace, "testapi", &host_types)
                 .unwrap_or_else(|error| panic!("{protocol:?}: {error}"));
 
             for private_name in ["RunnerFixture.Runtime", "KioRuntime", "KioOpaque"] {
@@ -3207,11 +3011,18 @@ mod tests {
             .iter()
             .find(|binding| matches!(binding.body, HostFnBodyKind::Exit { .. }))
             .expect("exit binding");
-        let method = haskell_canonical_method(binding, contract.host_types, "Pkg");
+        let method = haskell_canonical_method(
+            binding,
+            contract.host_types,
+            &PublicOwners::new("Pkg", "testapi"),
+        );
         assert_eq!(method.ret_type, "Data.Void.Void");
 
-        let source = ModuleItemId::new("testapi/io", "exit");
-        let body = render_haskell_body(&CanonicalKind::Exit, &source, "Pkg");
+        let body = render_haskell_body(
+            &CanonicalKind::Exit,
+            binding,
+            &mut PublicOwners::new("Pkg", "testapi"),
+        );
         assert!(body.contains("exitWith"));
         assert!(!body.contains("pure"));
     }
@@ -3220,19 +3031,15 @@ mod tests {
     fn module_alias_driver_matches_exact_products_before_grouped_calls() {
         let contract = RunnerProtocol::ModuleAliasScopeCollision.contract();
         let driver = render_export_driver(
+            &mut PublicOwners::new("Fixture", "testapi"),
             ExportDriver::ModuleAliasScopeCollision,
             "Fixture",
             contract.host_types,
         )
         .expect("module-alias driver");
-        let a_ret = pkg_product_pattern(
-            "Fixture",
-            &export_boundary("testapi/a", "make", BoundaryRoot::Ret),
-        );
-        let b_ret = pkg_product_pattern(
-            "Fixture",
-            &export_boundary("testapi/b", "make", BoundaryRoot::Ret),
-        );
+        let mut owners = PublicOwners::new("Fixture", "testapi");
+        let a_ret = format!("{}.Result", owners.export_view("testapi/a", "make"));
+        let b_ret = format!("{}.Result", owners.export_view("testapi/b", "make"));
 
         assert!(driver.contains(&format!("\\({a_ret} a0 a1)")), "{driver}");
         assert!(
@@ -3247,15 +3054,36 @@ mod tests {
     fn public_word_names_driver_constructs_and_projects_generic_nominals() {
         let contract = RunnerProtocol::PublicWordNames.contract();
         let driver = render_export_driver(
+            &mut PublicOwners::new("Fixture", "word_api"),
             ExportDriver::PublicWordNames,
             "Fixture",
             contract.host_types,
         )
         .expect("public-word-names driver");
-        let first_wrap = pkg_newtype_export("word_api/word_nodes", "_Word_box__", "mk");
-        let second_wrap = pkg_newtype_export("word_api/other_nodes", "_Word_box__", "mk");
-        let first_unwrap = pkg_newtype_export("word_api/word_nodes", "_Word_box__", "get");
-        let second_unwrap = pkg_newtype_export("word_api/other_nodes", "_Word_box__", "get");
+        let first_wrap = pkg_newtype_export(
+            &mut PublicOwners::new("Fixture", "word_api"),
+            "word_api/word_nodes",
+            "_Word_box__",
+            "mk",
+        );
+        let second_wrap = pkg_newtype_export(
+            &mut PublicOwners::new("Fixture", "word_api"),
+            "word_api/other_nodes",
+            "_Word_box__",
+            "mk",
+        );
+        let first_unwrap = pkg_newtype_export(
+            &mut PublicOwners::new("Fixture", "word_api"),
+            "word_api/word_nodes",
+            "_Word_box__",
+            "get",
+        );
+        let second_unwrap = pkg_newtype_export(
+            &mut PublicOwners::new("Fixture", "word_api"),
+            "word_api/other_nodes",
+            "_Word_box__",
+            "get",
+        );
         for literal in [
             format!("firstBox <- {first_wrap} pkg (77 :: Data.Int.Int32)"),
             format!("secondBox <- {second_wrap} pkg (88 :: Data.Int.Int32)"),
@@ -3267,117 +3095,54 @@ mod tests {
         }
     }
 
-    // The coexist driver must brand the emitted record / factory names
-    // from the namespace's **final segment** (`handle_of`), matching the
-    // emitter's `HaskellNames` derivation (`specs/backends/haskell.md`
-    // § Output layout). A whole-namespace brand only coincides for a
-    // single-segment namespace; for a dotted one, `create<Ns>` is not
-    // even a valid Haskell identifier. The single-package driver path
-    // already brands through `handle_of`; these pin the coexist driver
-    // to the same derivation.
     #[test]
-    fn coexist_driver_brands_from_final_segment_for_dotted_namespace() {
+    fn coexist_driver_uses_owner_modules_and_distinct_contexts() {
+        let types = contract_host_types(RunnerProtocol::Coexist);
         let src = coexist_driver_source(
-            "Com.Acme.Alpha",
-            "Com.Acme.Beta",
-            "KioRunnerHostA",
-            "KioRunnerHostB",
-            &[],
-            &[],
+            ("Com.Acme.Alpha", "greeter", "HostA", &types),
+            ("Com.Acme.Beta", "greeter", "HostB", &types),
         )
-        .expect("empty host-type surfaces are valid");
-        assert!(src.main.contains("PkgA.createAlpha hostA"));
-        assert!(src.main.contains("PkgB.createBeta hostB"));
-        assert!(src.main.contains("PkgA.AlphaHost {"));
-        assert!(src.main.contains("PkgB.BetaHost {"));
-        assert!(!src.main.contains("createCom.Acme.Alpha"));
-        assert!(!src.main.contains("createCom.Acme.Beta"));
+        .unwrap();
+        assert!(
+            src.main
+                .contains("PkgA.create (HostA.KioRunnerHostTypes \"first\")")
+        );
+        assert!(
+            src.main
+                .contains("PkgB.create (HostB.KioRunnerHostTypes \"second\")")
+        );
+        assert!(src.main.contains("Com.Acme.Alpha.Main as ApiA"));
+        assert!(src.main.contains("Com.Acme.Beta.Main as ApiB"));
+        assert!(
+            src.host_a
+                .contains("instance H.Types KioRunnerHostTypes where")
+        );
+        assert!(
+            src.host_a
+                .contains("type String KioRunnerHostTypes = Data.Text.Text")
+        );
+        assert!(src.host_a.contains("instance H.Host KioRunnerHostTypes IO"));
     }
 
     #[test]
-    fn coexist_driver_single_segment_brand_equals_namespace() {
+    fn coexist_driver_disambiguates_standard_package_modules() {
+        let types = contract_host_types(RunnerProtocol::Coexist);
         let src = coexist_driver_source(
-            "PkgAlpha",
-            "PkgBeta",
-            "KioRunnerHostA",
-            "KioRunnerHostB",
-            &[],
-            &[],
+            ("Data.Text", "greeter", "HostA", &types),
+            ("Data.Text.Runtime", "greeter", "HostB", &types),
         )
-        .expect("empty host-type surfaces are valid");
-        assert!(src.main.contains("PkgA.createPkgAlpha hostA"));
-        assert!(src.main.contains("PkgB.createPkgBeta hostB"));
-        assert!(src.main.contains("PkgA.PkgAlphaHost {"));
-    }
-
-    #[test]
-    fn coexist_driver_disambiguates_artifacts_from_standard_package_imports() {
-        let src = coexist_driver_source(
-            "Data.Text",
-            "Data.Text.Runtime",
-            "KioRunnerHostA",
-            "KioRunnerHostB",
-            &[],
-            &[],
-        )
-        .expect("standard-module-shaped package namespaces are valid");
-
+        .unwrap();
         assert!(
             src.main
-                .contains("import qualified \"text\" Data.Text as T\n")
-        );
-        assert!(src.main.contains("import qualified Data.Text as PkgA\n"));
-        assert!(
-            src.main
-                .contains("import qualified Data.Text.Runtime as PkgB\n")
-        );
-        assert!(
-            src.host_a
-                .contains("import Data.Text as PkgTypes (TextHostTypes(..))")
-        );
-    }
-
-    #[test]
-    fn coexist_driver_binds_each_packages_host_types_to_its_own_marker() {
-        let host_types = vec![AssocType {
-            name: "HostType__greeter__String".to_owned(),
-            boundary_name: None,
-            role: "str".to_owned(),
-            type_params: Vec::new(),
-        }];
-        let src = coexist_driver_source(
-            "PkgAlpha",
-            "PkgBeta",
-            "KioRunnerHostA",
-            "KioRunnerHostB",
-            &host_types,
-            &host_types,
-        )
-        .expect("role-bearing scalar host types are supported");
-        assert!(
-            src.host_a
-                .contains("instance PkgAlphaHostTypes KioRunnerHostTypes where")
-        );
-        assert!(
-            src.host_a
-                .contains("type HostType__greeter__String KioRunnerHostTypes = Data.Text.Text")
-        );
-        assert!(
-            src.host_a
-                .contains("import PkgAlpha as PkgTypes (PkgAlphaHostTypes(..))")
-        );
-        assert!(
-            src.host_b
-                .contains("instance PkgBetaHostTypes KioRunnerHostTypes where")
+                .contains("import qualified \"text\" Data.Text as T")
         );
         assert!(
             src.main
-                .contains("hostA :: PkgA.PkgAlphaHost HostA.KioRunnerHostTypes IO")
+                .contains("import qualified \"kio-data-dot-text\" Data.Text as PkgA")
         );
-        assert!(
-            src.main
-                .contains("hostB :: PkgB.PkgBetaHost HostB.KioRunnerHostTypes IO")
-        );
+        assert!(src.main.contains(
+            "import qualified \"kio-data-dot-text-dot-runtime\" Data.Text.Runtime as PkgB"
+        ));
     }
 
     #[test]
@@ -3386,13 +3151,12 @@ mod tests {
         let (host_a, host_b) = coexist_host_module_names(&files);
         assert_eq!(host_a, "KioRunnerHostA1");
         assert_eq!(host_b, "KioRunnerHostB");
-
-        let src = coexist_driver_source("KioRunnerHostA", "PkgBeta", &host_a, &host_b, &[], &[])
-            .expect("a package namespace may share the helper's preferred stem");
-        assert!(
-            src.main
-                .contains("import qualified KioRunnerHostA as PkgA\n")
-        );
+        let types = contract_host_types(RunnerProtocol::Coexist);
+        let src = coexist_driver_source(
+            ("KioRunnerHostA", "greeter", &host_a, &types),
+            ("PkgBeta", "greeter", &host_b, &types),
+        )
+        .unwrap();
         assert!(
             src.main
                 .contains("import qualified KioRunnerHostA1 as HostA")
@@ -3402,7 +3166,7 @@ mod tests {
 
     #[test]
     fn contract_host_types_reconstruct_exact_family_names_and_fixtures() {
-        let host_types = contract_host_types(RunnerProtocol::HostGenericTypeRoundtrip, "Pkg");
+        let host_types = contract_host_types(RunnerProtocol::HostGenericTypeRoundtrip);
         let box_type = host_types
             .iter()
             .find(|host_type| host_type.source_name == "Box")
@@ -3410,19 +3174,17 @@ mod tests {
         assert_eq!(box_type.module_path, "testapi");
         assert_eq!(box_type.fixture, HostTypeFixture::Box);
         assert_eq!(box_type.param_kind_arities, vec![0]);
-        assert_eq!(box_type.assoc.name, "HostType__testapi__Box");
+        assert_eq!(box_type.assoc.name, "Box");
 
         let (decls, equations) = render_runner_host_types(&host_types, "Pkg")
             .expect("contract Box declaration is renderable");
         assert!(decls.contains("newtype KioRunnerBox a = KioRunnerBox a"));
-        assert!(
-            equations.contains("type HostType__testapi__Box KioRunnerHostTypes = KioRunnerBox")
-        );
+        assert!(equations.contains("type Box KioRunnerHostTypes = KioRunnerBox"));
     }
 
     #[test]
     fn selected_role_fixture_drives_the_distinct_i32_host_type() {
-        let host_types = contract_host_types(RunnerProtocol::NewtypeVisibilityFacade, "Pkg");
+        let host_types = contract_host_types(RunnerProtocol::NewtypeVisibilityFacade);
         assert_eq!(host_types.len(), 1);
         assert_eq!(
             host_types[0].fixture,
@@ -3455,14 +3217,14 @@ mod tests {
             body: HostFnBodyKind::PrintI32 { value: selected },
         };
         assert_eq!(
-            haskell_method(&binding, &exact_types, "Pkg").arg_types,
+            haskell_method(&binding, &exact_types, &PublicOwners::new("Pkg", "testapi")).arg_types,
             [haskell_selected_role_type("Pkg", "testapi", "I32")]
         );
     }
 
     #[test]
     fn selected_role_markers_preserve_each_exact_host_type_identity() {
-        let host_types = contract_host_types(RunnerProtocol::HostTypeRoundtrip, "Pkg");
+        let host_types = contract_host_types(RunnerProtocol::HostTypeRoundtrip);
         let (decls, equations) = render_runner_host_types(&host_types, "Pkg")
             .expect("host-type roundtrip markers are renderable");
         let count = haskell_selected_role_type("Pkg", "testapi", "Count");
@@ -3479,14 +3241,26 @@ mod tests {
 
     #[test]
     fn same_leaf_contract_types_keep_distinct_module_identity() {
-        let host_types = contract_host_types(RunnerProtocol::SameLeafHostLiteralRoles, "Pkg");
+        let host_types = contract_host_types(RunnerProtocol::SameLeafHostLiteralRoles);
         let shared: Vec<_> = host_types
             .iter()
             .filter(|host_type| host_type.source_name == "Shared")
             .collect();
         assert_eq!(shared.len(), 2);
         assert_ne!(shared[0].module_path, shared[1].module_path);
-        assert_ne!(shared[0].assoc.name, shared[1].assoc.name);
+        let protocol = RunnerProtocol::SameLeafHostLiteralRoles;
+        let owners = PublicOwners::new("Fixture", "same_leaf");
+        let host = haskell_host_api_for_protocol(protocol, &owners);
+        let driver = build_driver(
+            &host,
+            protocol,
+            owners.namespace,
+            owners.package,
+            &host_types,
+        )
+        .unwrap();
+        assert!(driver.contains("instance Fixture.Host.Modules.Left.Types KioRunnerHostTypes where\n  type Shared KioRunnerHostTypes = Data.Int.Int64"));
+        assert!(driver.contains("instance Fixture.Host.Modules.Right.Types KioRunnerHostTypes where\n  type Shared KioRunnerHostTypes = Data.Int.Int32"));
     }
 
     #[test]
@@ -3502,8 +3276,13 @@ mod tests {
         };
         let token_contract = RunnerProtocol::HostTypeRoundtrip.contract();
         assert_eq!(
-            haskell_method(token_binding, token_contract.host_types, "Pkg").ret_type,
-            haskell_assoc_ref("Pkg", token, &[])
+            haskell_method(
+                token_binding,
+                token_contract.host_types,
+                &PublicOwners::new("Pkg", "testapi")
+            )
+            .ret_type,
+            haskell_assoc_ref(&PublicOwners::new("Pkg", "testapi"), token, &[])
         );
 
         let box_contract = RunnerProtocol::HostGenericTypeRoundtrip.contract();
@@ -3516,8 +3295,13 @@ mod tests {
             unreachable!()
         };
         assert_eq!(
-            haskell_method(box_binding, box_contract.host_types, "Pkg").ret_type,
-            haskell_assoc_ref("Pkg", box_type, &["t"])
+            haskell_method(
+                box_binding,
+                box_contract.host_types,
+                &PublicOwners::new("Pkg", "testapi")
+            )
+            .ret_type,
+            haskell_assoc_ref(&PublicOwners::new("Pkg", "testapi"), box_type, &["t"])
         );
 
         let array_contract = RunnerProtocol::TestApiArray.contract();
@@ -3538,8 +3322,13 @@ mod tests {
             unreachable!()
         };
         assert_eq!(
-            haskell_method(array_binding, array_contract.host_types, "Pkg").ret_type,
-            haskell_assoc_ref("Pkg", array, &["t"])
+            haskell_method(
+                array_binding,
+                array_contract.host_types,
+                &PublicOwners::new("Pkg", "testapi")
+            )
+            .ret_type,
+            haskell_assoc_ref(&PublicOwners::new("Pkg", "testapi"), array, &["t"])
         );
 
         let scalar_contract = RunnerProtocol::TestApiDynLoad.contract();
@@ -3552,8 +3341,13 @@ mod tests {
             unreachable!()
         };
         assert_eq!(
-            haskell_method(scalar_binding, scalar_contract.host_types, "Pkg").ret_type,
-            haskell_assoc_ref("Pkg", scalar, &[])
+            haskell_method(
+                scalar_binding,
+                scalar_contract.host_types,
+                &PublicOwners::new("Pkg", "testapi")
+            )
+            .ret_type,
+            haskell_assoc_ref(&PublicOwners::new("Pkg", "testapi"), scalar, &[])
         );
     }
 
@@ -3565,12 +3359,11 @@ mod tests {
             .iter()
             .find(|binding| binding.body == HostFnBodyKind::RoundFunctor)
             .expect("round-functor contract binding");
-        let source = ModuleItemId::new("testapi/arith", "round_functor");
 
         let body = render_haskell_body_for_binding(
+            &mut PublicOwners::new("Pkg", "testapi"),
             binding,
             &CanonicalKind::Custom,
-            &source,
             "Pkg",
             contract.host_types,
         );
@@ -3586,16 +3379,19 @@ mod tests {
             .iter()
             .find(|binding| matches!(binding.body, HostFnBodyKind::ApplyPoly { .. }))
             .expect("rank-N host binding");
-        let method = haskell_method(binding, contract.host_types, "Pkg");
+        let method = haskell_method(
+            binding,
+            contract.host_types,
+            &PublicOwners::new("Pkg", "testapi"),
+        );
         assert_eq!(
             method.arg_types,
             ["(forall (t :: Data.Kind.Type). m (t -> m t))"]
         );
-        let source = ModuleItemId::new(binding.module, binding.leaf);
         let body = render_haskell_body_for_binding(
+            &mut PublicOwners::new("Pkg", "testapi"),
             binding,
             &CanonicalKind::Custom,
-            &source,
             "Pkg",
             contract.host_types,
         );
@@ -3605,25 +3401,39 @@ mod tests {
 
     #[test]
     fn loop_body_uses_the_emitted_callback_sum_patterns() {
-        let source = ModuleItemId::new("testapi/iter", "loop");
-        let boundary =
-            BoundaryId::env_item(&source, BoundaryRoot::Arg(0)).nested(BoundaryStep::CallbackRet);
-        let (arm0, arm1) = sum_arm_patterns("Pkg", &boundary);
-        let body = render_loop_body("Pkg", &boundary);
-        assert!(body.contains(&format!("{arm0} next")));
-        assert!(body.contains(&format!("{arm1} result")));
+        let binding = HostFnBinding {
+            module: "testapi/iter",
+            leaf: "loop",
+            body: HostFnBodyKind::Loop,
+        };
+        let body = render_haskell_body(
+            &CanonicalKind::Loop,
+            &binding,
+            &mut PublicOwners::new("Pkg", "testapi"),
+        );
+        assert!(body.contains("Pkg.Interface.Views.Host.Iter.Loop.Arg1'CallbackResult'First next"));
+        assert!(
+            body.contains("Pkg.Interface.Views.Host.Iter.Loop.Arg1'CallbackResult'Second result")
+        );
         assert!(!body.contains("Left next"));
         assert!(!body.contains("Right result"));
     }
 
     #[test]
     fn array_pop_back_body_uses_the_emitted_return_sum_patterns() {
-        let source = ModuleItemId::new("testapi/array", "array_pop_back");
-        let boundary = BoundaryId::env_item(&source, BoundaryRoot::Ret);
-        let (arm0, arm1) = sum_arm_patterns("Pkg", &boundary);
-        let body = render_array_body(&ArrayOp::PopBack, "Pkg", &boundary);
-        assert!(body.contains(&format!("{arm0} (last xs)")));
-        assert!(body.contains(&format!("{arm1} ()")));
+        let contract = RunnerProtocol::TestApiArray.contract();
+        let binding = contract
+            .host_fns
+            .iter()
+            .find(|binding| binding.leaf == "array_pop_back")
+            .expect("array pop protocol binding");
+        let body = render_haskell_body(
+            &CanonicalKind::Array(ArrayOp::PopBack),
+            binding,
+            &mut PublicOwners::new("Pkg", "testapi"),
+        );
+        assert!(body.contains("Pkg.Interface.Views.Host.Array.Array_pop_back.First (last xs)"));
+        assert!(body.contains("Pkg.Interface.Views.Host.Array.Array_pop_back.Second ()"));
         assert!(!body.contains("Left (last xs)"));
         assert!(!body.contains("Right ()"));
     }

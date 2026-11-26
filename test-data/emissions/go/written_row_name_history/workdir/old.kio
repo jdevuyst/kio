@@ -1,0 +1,27 @@
+mod old;
+
+pub type { Name: .; Email: .; Missing: .; First: .; Second: . }
+
+host type Cell[A];
+
+pub type Ledger = Name & Cell[Second];
+
+pub type Contact[T] = Name & T;
+
+pub type Record = Name & .;
+
+pub type Choice = Record | Missing;
+
+host fn choose() -> Choice;
+
+host fn lookup() -> Contact[.];
+
+host fn tagged() -> Contact[Email];
+
+pub fn find() -> Contact[.] { lookup() }
+
+pub fn find_tagged() -> Contact[Email] { tagged() }
+
+pub fn choose_contact() -> Choice { choose() }
+
+pub fn boxed(value: Cell[Contact[.]]) -> Cell[Contact[.]] { value }

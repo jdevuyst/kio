@@ -22,9 +22,7 @@ PY
 
 (
   cd out/go
-  GO111MODULE=on GOWORK=off go mod init example.com/kio-native-docs
-  GO111MODULE=on GOWORK=off go mod edit -go=1.26
-  GO111MODULE=on GOWORK=off go doc -all -u . >"$scratch/native-docs.txt"
+  GO111MODULE=on GOWORK=off go doc -all . >"$scratch/native-docs.txt"
 )
 
 python3 - "$scratch" <<'PY'
@@ -46,18 +44,18 @@ assert "NEWTYPE-DOC" not in documentation
 assert not has_marker("GENERIC-DOC")
 assert not has_marker("EXISTENTIAL-DOC")
 def doc(symbol):
-    return subprocess.check_output(["go", "doc", "-u", ".", symbol], cwd="out/go",
+    return subprocess.check_output(["go", "doc", ".", symbol], cwd="out/go",
                                    env={**os.environ, "GO111MODULE": "on", "GOWORK": "off"}, text=True)
 def field_type(owner, field):
     match = re.search(r"(?m)^\s*" + re.escape(field) + r"\s+([A-Za-z0-9_]+)", doc(owner))
     assert match, (owner, field)
     return match.group(1)
 testapi = field_type("Package", "Testapi")
-for field, marker, other in (("KioModule_main", "FIRST-SAME-DOC", "SECOND-SAME-DOC"),
-                            ("KioModule_other", "SECOND-SAME-DOC", "FIRST-SAME-DOC")):
+for field, marker, other in (("Main", "FIRST-SAME-DOC", "SECOND-SAME-DOC"),
+                            ("Other", "SECOND-SAME-DOC", "FIRST-SAME-DOC")):
     selected = doc(field_type(testapi, field) + ".Same")
     assert marker in selected and other not in selected, (field, selected)
-assert "HOST-FN-DOC" in doc("Host.Testapi_io__print")
+assert "HOST-FN-DOC" in doc("Host.Print")
 PY
 
 cp -R . "$scratch/plain"

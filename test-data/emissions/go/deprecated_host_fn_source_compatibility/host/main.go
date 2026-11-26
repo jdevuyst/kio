@@ -4,23 +4,23 @@ import app "retained_host/app"
 
 type host struct{}
 
-func (host) Api__open() string { return "live" }
+func (host) Open() string { return "live" }
 
-func (host) KioHostIn_api_Str(value string) string { return value }
+func (host) StrToKio(value string) string { return value }
 
-func (host) KioHostOut_api_Str(value string) string { return value }
+func (host) StrFromKio(value string) string { return value }
 
 // oldHost is the unchanged pre-removal structural host: its extra methods use
 // the frozen source aliases, while the current Host interface requires only
 // the live method and adapters embedded from host.
 type oldHost struct{ host }
 
-func (oldHost) Api__log(value string) { panic("removed log method dispatched") }
+func (oldHost) Log(value string) { panic("removed log method dispatched") }
 
-func (oldHost) Api__archived(
+func (oldHost) Archived(
 	head string,
-	value app.Env_Api__archived_arg1[string],
-) app.Env_Api__archived_ret[string] {
+	value app.ArchivedArg1[string],
+) app.ArchivedResult[string] {
 	panic("removed archived method dispatched")
 }
 
@@ -35,8 +35,8 @@ func main() {
 	}
 
 	var head string = "head"
-	var input app.Env_Api__archived_arg1[string] = app.NewEnv_Api__archived_arg1_0[string]("left")
-	var nested app.Env_Api__archived_ret_0_value[string] = app.NewEnv_Api__archived_ret_0_value_1[string]("right")
-	var output app.Env_Api__archived_ret[string] = app.NewEnv_Api__archived_ret_0[string](nested)
+	var input app.ArchivedArg1[string] = app.NewArchivedArg1Case1[string]("left")
+	var nested app.ArchivedResultCase1Value[string] = app.NewArchivedResultCase1ValueCase2[string]("right")
+	var output app.ArchivedResult[string] = app.NewArchivedResultCase1[string](nested)
 	_, _, _ = head, input, output
 }

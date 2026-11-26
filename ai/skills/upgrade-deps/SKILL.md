@@ -65,10 +65,15 @@ Don't trust a baked-in list; *discover* the surface each run, so a newly-added c
 
 Discover with e.g. `git ls-files '*Cargo.toml' '*package.json' 'mise*.toml' 'tools/toolchains/*'`, each mise `[tools]` table, delegated handlers' manifest reads, and the workflows' `uses:` lines — never a hard-coded path list. Include exact native environment overlays and their locks. The handler set above is all that's fixed, and [`audit-upgrade-deps`](../audit-upgrade-deps/SKILL.md) pins it against reality: every real manifest *kind* has a handler, and every handler still resolves to a real manifest.
 
-Mise's manager pin does not cover delegated child compilers: discover those
-requests and their metadata/checksum owners separately, including GHCup/GHC and
+Mise's manager pin does not cover delegated child tools: discover those
+requests and their metadata/checksum owners separately, including GHCup/GHC/cabal-install and
 Rustup bootstrap. Reinstall/verify affected environments through the shared
 owner, retaining side-by-side selection and configuration/default nonmutation.
+Also review build-tool dependencies pinned in generated native package
+descriptors: the Maven compiler plugin version is emitted by
+`kio-rs/src/cmd/build/native_package.rs`, not a tracked `pom.xml`. When a
+reason calls for changing it, update that owner and verify an emitted Java
+package with the selected Maven and JDK, including its configured release.
 The [compatibility refresh](../refresh-target-language-compatibility/SKILL.md)
 maintains minimum/current-tested endpoint evidence; that distinct task does not
 relax this skill's reason-driven upgrade policy or authorize raising a generation

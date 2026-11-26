@@ -31,3 +31,15 @@ pub fn read_name(value: Name) -> Str { Name.get(value) }
 pub fn make_value(value: I32) -> Value { Value.mk(value) }
 
 pub fn read_value(value: Value) -> I32 { Value.get(value) }
+
+pub type { Write_only: I32 { pub mk; get } }
+
+pub type { Read_only: I32 { mk; pub get } }
+
+pub fn make_read_only(value: I32) -> Read_only { Read_only.mk(value) }
+
+pub fn read_write_only(value: Write_only) -> I32 { Write_only.get(value) }
+
+pub fn keep_mixed(value: Write_only & Read_only) -> Write_only & Read_only { value }
+
+pub fn keep_choice(value: Write_only | Read_only) -> Write_only | Read_only { value }

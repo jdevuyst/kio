@@ -2,18 +2,18 @@ import FfiSwiftExactHostBindings
 
 private func requireExactHostContract<H: FfiSwiftExactHostBindingsHost>(
     _: H.Type,
-    flag: H.main__Flag,
-    unused: H.unused__Unused,
-    token: H.main__Token
+    flag: H.MainProvider.Flag,
+    unused: H.UnusedProvider.Unused,
+    token: H.MainProvider.Token
 ) {
-    let left: H.left__Shared = 0
-    let right: H.right__Shared = 0
-    let text: H.main__Text = ""
-    let signed: H.main__WideSigned = 0
-    let unsigned: H.main__WideUnsigned = 0
-    let float: H.main__FloatBox = 0.0
-    let falseFlag: H.main__Flag = false
-    let falseUnused: H.unused__Unused = false
+    let left: H.LeftProvider.Shared = 0
+    let right: H.RightProvider.Shared = 0
+    let text: H.MainProvider.Text = ""
+    let signed: H.MainProvider.WideSigned = 0
+    let unsigned: H.MainProvider.WideUnsigned = 0
+    let float: H.MainProvider.FloatBox = 0.0
+    let falseFlag: H.MainProvider.Flag = false
+    let falseUnused: H.UnusedProvider.Unused = false
 
     precondition(flag == falseFlag)
     precondition(unused == falseUnused)
@@ -51,11 +51,11 @@ struct TextValue: ExpressibleByStringLiteral, Equatable {
     }
 }
 
-struct Token: Equatable {
+struct TokenValue: Equatable {
     let raw: UInt8
 }
 
-struct Flag: ExpressibleByBooleanLiteral, Equatable {
+struct FlagValue: ExpressibleByBooleanLiteral, Equatable {
     typealias BooleanLiteralType = Bool
     let raw: Bool
     let tag: UInt8
@@ -70,12 +70,12 @@ struct Flag: ExpressibleByBooleanLiteral, Equatable {
         self.tag = tag
     }
 
-    static func == (left: Flag, right: Flag) -> Bool {
+    static func == (left: FlagValue, right: FlagValue) -> Bool {
         left.raw == right.raw
     }
 }
 
-struct WideSigned: ExpressibleByIntegerLiteral, Equatable {
+struct WideSignedValue: ExpressibleByIntegerLiteral, Equatable {
     typealias IntegerLiteralType = Int128
     let raw: Int128
 
@@ -84,7 +84,7 @@ struct WideSigned: ExpressibleByIntegerLiteral, Equatable {
     }
 }
 
-struct WideUnsigned: ExpressibleByIntegerLiteral, Equatable {
+struct WideUnsignedValue: ExpressibleByIntegerLiteral, Equatable {
     typealias IntegerLiteralType = UInt128
     let raw: UInt128
 
@@ -93,7 +93,7 @@ struct WideUnsigned: ExpressibleByIntegerLiteral, Equatable {
     }
 }
 
-struct FloatBox: ExpressibleByFloatLiteral {
+struct FloatBoxValue: ExpressibleByFloatLiteral {
     typealias FloatLiteralType = Double
     let raw: Double
 
@@ -102,53 +102,70 @@ struct FloatBox: ExpressibleByFloatLiteral {
     }
 }
 
-struct ExactHost: FfiSwiftExactHostBindingsHost {
-    typealias left__Shared = LeftShared
-    typealias right__Shared = RightShared
-    typealias main__Text = TextValue
-    typealias main__Token = Token
-    typealias main__Flag = Flag
-    typealias main__WideSigned = WideSigned
-    typealias main__WideUnsigned = WideUnsigned
-    typealias main__FloatBox = FloatBox
-    typealias unused__Unused = Bool
-
-    func main__echoText(_ arg0: TextValue) -> TextValue {
+struct SwiftLeftProvider: FfiSwiftExactHostBindingsCapabilities.Left.Host {
+    typealias Root = ExactHost
+    typealias Shared = LeftShared
+}
+struct SwiftRightProvider: FfiSwiftExactHostBindingsCapabilities.Right.Host {
+    typealias Root = ExactHost
+    typealias Shared = RightShared
+}
+struct SwiftUnusedProvider: FfiSwiftExactHostBindingsCapabilities.Unused.Host {
+    typealias Root = ExactHost
+    typealias Unused = Bool
+}
+struct MainProvider: FfiSwiftExactHostBindingsCapabilities.Main.Host {
+    typealias Root = ExactHost
+    typealias Text = TextValue
+    typealias Token = TokenValue
+    typealias Flag = FlagValue
+    typealias WideSigned = WideSignedValue
+    typealias WideUnsigned = WideUnsignedValue
+    typealias FloatBox = FloatBoxValue
+    func echoText(_ arg0: TextValue) -> TextValue {
         arg0
     }
 
-    func main__echoToken(_ arg0: Token) -> Token {
+    func echoToken(_ arg0: TokenValue) -> TokenValue {
         arg0
     }
 
-    func main__echoFlag(_ arg0: Flag) -> Flag {
+    func echoFlag(_ arg0: FlagValue) -> FlagValue {
         arg0
     }
 
-    func main__makeChoice(_ arg0: TextValue) -> Env_main__makeChoice_ret<ExactHost> {
+    func makeChoice(_ arg0: TextValue) -> Api.MakeChoiceResult {
         ._0(arg0)
     }
 }
 
-let package = createFfiSwiftExactHostBindings(host: ExactHost())
-let atomInput: Env_main__echoToken_arg0<ExactHost> = Token(raw: 9)
-let atomOutput: Env_main__echoToken_ret<ExactHost> = ExactHost().main__echoToken(atomInput)
-let exportedAtomInput: Exp_main__keepToken_arg0<ExactHost> = atomOutput
-let exportedAtomOutput: Exp_main__keepToken_ret<ExactHost> = package.main.keepToken(exportedAtomInput)
-precondition(exportedAtomOutput == Token(raw: 9))
-let unitResult: Exp_main__discard_ret = package.main.discard(exportedAtomOutput)
+struct ExactHost: FfiSwiftExactHostBindingsHost {
+    typealias LeftProvider = SwiftLeftProvider
+    typealias RightProvider = SwiftRightProvider
+    typealias UnusedProvider = SwiftUnusedProvider
+    var main: MainProvider { MainProvider() }
+}
+
+let package = FfiSwiftExactHostBindings.create(host: ExactHost())
+typealias Api = FfiSwiftExactHostBindings.Package<ExactHost>.Main
+let atomInput: TokenValue = TokenValue(raw: 9)
+let atomOutput: TokenValue = ExactHost().main.echoToken(atomInput)
+let exportedAtomInput: TokenValue = atomOutput
+let exportedAtomOutput: TokenValue = package.main.keepToken(exportedAtomInput)
+precondition(exportedAtomOutput == TokenValue(raw: 9))
+let unitResult: KioUnit = package.main.discard(exportedAtomOutput)
 _ = unitResult
-let aliasCallback: Exp_main__applyText_arg0<ExactHost> = {
-    (value: Exp_main__applyText_arg0_cbarg0<ExactHost>) -> Exp_main__applyText_arg0_cbret<ExactHost> in
+let aliasCallback: (TextValue) -> TextValue = {
+    (value: TextValue) -> TextValue in
     TextValue(raw: value.raw + " aliased")
 }
-let callbackResult: Exp_main__applyText_ret<ExactHost> = package.main.applyText(aliasCallback, "callback")
+let callbackResult: TextValue = package.main.applyText(aliasCallback, "callback")
 precondition(callbackResult.raw == "callback aliased")
-let collisionPair = package.main.pair("alias", Token(raw: 10))
-let memberOne: Exp_main____KioType_AB__KioItem_mk_ret<ExactHost> = package.main.KioType_AB.mk(collisionPair)
-let memberTwo: Exp_main____KioType_A__KioItem_mk_ret<ExactHost> = package.main.KioType_A.mk(collisionPair)
+let collisionPair = package.main.pair("alias", TokenValue(raw: 10))
+let memberOne: Api.AB = Api.AB(collisionPair)
+let memberTwo: Api.A = Api.A(collisionPair)
 _ = (memberOne, memberTwo)
-requireExactHostContract(ExactHost.self, flag: false, unused: false, token: Token(raw: 0))
+requireExactHostContract(ExactHost.self, flag: false, unused: false, token: TokenValue(raw: 0))
 
 precondition(package.left.keep(41).raw == 41)
 precondition(package.left.literal().raw == 41)
@@ -161,21 +178,21 @@ precondition(duplicated._1.raw == 43)
 
 precondition(package.main.roundtripText("borrowed").raw == "borrowed")
 precondition(package.main.roundtripTextLiteral().raw == "direct literal")
-precondition(package.main.keepToken(Token(raw: 7)) == Token(raw: 7))
+precondition(package.main.keepToken(TokenValue(raw: 7)) == TokenValue(raw: 7))
 precondition(package.main.applyText(
     { value in TextValue(raw: value.raw + " callback") },
     "direct"
 ).raw == "direct callback")
 
-let pair = package.main.pair("pair", Token(raw: 8))
+let pair = package.main.pair("pair", TokenValue(raw: 8))
 precondition(pair._0.raw == "pair")
-precondition(pair._1 == Token(raw: 8))
-let bundled = package.main.KioType_Bundle.mk(pair)
-let unbundled = package.main.KioType_Bundle.get(bundled)
+precondition(pair._1 == TokenValue(raw: 8))
+let bundled = Api.Bundle(pair)
+let unbundled = bundled.value
 precondition(unbundled._0.raw == "pair")
-precondition(unbundled._1 == Token(raw: 8))
-_ = package.main.KioType_AB.mk(pair)
-_ = package.main.KioType_A.mk(pair)
+precondition(unbundled._1 == TokenValue(raw: 8))
+_ = Api.AB(pair)
+_ = Api.A(pair)
 
 switch package.main.textOrToken("sum") {
 case ._0(let value):
@@ -190,20 +207,20 @@ precondition(package.main.floatRounded().raw.bitPattern == Double(Float(bitPatte
 precondition(package.main.floatLiteral().raw == 1.25)
 precondition(package.main.flagLiteral().raw)
 
-precondition(package.main.choose(true, Token(raw: 1), Token(raw: 2)) == Token(raw: 1))
-precondition(package.main.choose(false, Token(raw: 1), Token(raw: 2)) == Token(raw: 2))
-precondition(package.main.chooseCall(true, Token(raw: 3), Token(raw: 4)) == Token(raw: 3))
-precondition(package.main.chooseHostCall(false, Token(raw: 5), Token(raw: 6)) == Token(raw: 6))
-precondition(package.main.chooseLet(false, Token(raw: 7), Token(raw: 8)) == Token(raw: 8))
-precondition(package.main.chooseLiteral(Token(raw: 9), Token(raw: 10)) == Token(raw: 9))
-precondition(package.main.chooseClosure(false, Token(raw: 11), Token(raw: 12)) == Token(raw: 12))
-precondition(package.main.chooseInferredClosure(true, Token(raw: 15), Token(raw: 16)) == Token(raw: 15))
-let destructured = package.main.flagPair(true, Token(raw: 13))
-precondition(package.main.chooseDestructured(destructured, Token(raw: 14)) == Token(raw: 13))
+precondition(package.main.choose(true, TokenValue(raw: 1), TokenValue(raw: 2)) == TokenValue(raw: 1))
+precondition(package.main.choose(false, TokenValue(raw: 1), TokenValue(raw: 2)) == TokenValue(raw: 2))
+precondition(package.main.chooseCall(true, TokenValue(raw: 3), TokenValue(raw: 4)) == TokenValue(raw: 3))
+precondition(package.main.chooseHostCall(false, TokenValue(raw: 5), TokenValue(raw: 6)) == TokenValue(raw: 6))
+precondition(package.main.chooseLet(false, TokenValue(raw: 7), TokenValue(raw: 8)) == TokenValue(raw: 8))
+precondition(package.main.chooseLiteral(TokenValue(raw: 9), TokenValue(raw: 10)) == TokenValue(raw: 9))
+precondition(package.main.chooseClosure(false, TokenValue(raw: 11), TokenValue(raw: 12)) == TokenValue(raw: 12))
+precondition(package.main.chooseInferredClosure(true, TokenValue(raw: 15), TokenValue(raw: 16)) == TokenValue(raw: 15))
+let destructured = package.main.flagPair(true, TokenValue(raw: 13))
+precondition(package.main.chooseDestructured(destructured, TokenValue(raw: 14)) == TokenValue(raw: 13))
 
 for truth in [false, true] {
-    let left = Flag(raw: truth, tag: 41)
-    let right = Flag(raw: !truth, tag: 73)
+    let left = FlagValue(raw: truth, tag: 41)
+    let right = FlagValue(raw: !truth, tag: 73)
     precondition(package.main.andInline(left, right).tag == (truth ? 73 : 41))
     precondition(package.main.orInline(left, right).tag == (truth ? 41 : 73))
     var invoked = 0

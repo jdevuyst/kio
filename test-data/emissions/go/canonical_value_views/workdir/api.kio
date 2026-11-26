@@ -55,9 +55,15 @@ pub fn stage() -> [A] . {
 
 pub fn relay_box[*F][A](value: F[A]) -> F[A] { value }
 
+pub fn box_number(number: Number) -> Box[Number] { store(number) }
+
+pub fn unbox_count(box: Box[Count]) -> Count { extract(box) }
+
 pub fn use_callback(value: Box[Number -> Count], number: Number) -> Count {
   inspect(extract(value)(number))
 }
+
+pub fn use_reversed(value: Box[Count -> Number], count: Count) -> Number { extract(value)(count) }
 
 pub fn own_callback() -> Box[Number -> Count] {
   store(.(number: Number) { 7[Count] })
@@ -66,3 +72,9 @@ pub fn own_callback() -> Box[Number -> Count] {
 pub fn echo_token(value: Token) -> Token { value }
 
 pub fn unit() { () }
+
+pub fn use_callback_value_callback_view() { () }
+
+host fn number_to_kio();
+
+pub fn call_preferred_hook() { number_to_kio() }

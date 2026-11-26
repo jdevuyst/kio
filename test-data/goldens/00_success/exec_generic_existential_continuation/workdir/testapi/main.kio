@@ -1,0 +1,13 @@
+mod testapi/main;
+
+import testapi { type I32; type String }
+import testapi/fmt { fn print_i32 }
+import testapi/io { fn print }
+
+type { Packed[A] <Hidden>: A & Hidden { mk; get } }
+
+fn read[A](packed: Packed[A]) -> A {
+  Packed.get[A](packed)[A](.[T](value: A, _other: T) { value })
+}
+
+pub fn main() { print_i32(read[I32](Packed.mk[I32][.]((37[I32], ())))); print("\n"[String]) }

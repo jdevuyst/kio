@@ -1,0 +1,8 @@
+[package]
+name = "native-generic-storage-host"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+identity = { path = "../workdir/out/rust" }

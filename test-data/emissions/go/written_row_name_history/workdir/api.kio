@@ -1,0 +1,15 @@
+mod api;
+
+pub type { Title: .; Phone: . }
+
+pub type Lookup_result = Title & Phone;
+
+pub type Archive_result = Phone & Title;
+
+pub type Tagged_result = Title & Phone;
+
+pub type Choose_result_case1_value = Title & Phone;
+
+pub type Ledger_result = Phone & Title;
+
+pub type Boxed_result = Title & Phone;

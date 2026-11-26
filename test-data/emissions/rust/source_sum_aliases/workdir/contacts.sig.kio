@@ -1,0 +1,30 @@
+sig contacts v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod contacts {
+        pub type Contact = Name & Email;
+        pub type { Contact_id: Text { pub mk; pub get } };
+        pub type { Email: Text { pub mk; pub get } };
+        pub type Lookup = Name & Email;
+        pub type Lookup_result = Contact | Not_found;
+        pub type { Name: Text { pub mk; pub get } };
+        pub type { Not_found: . { pub mk; pub get } };
+        host type Text role(str);
+        host fn lookup(id: Contact_id) -> Lookup_result
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod contacts {
+        pub type Lookup_fields = Name | Not_found;
+        pub type Lookup_result_fields = Contact | Not_found
+      }
+    }
+  }
+}

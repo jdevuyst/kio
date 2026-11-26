@@ -48,20 +48,22 @@
 
 use crate::ast::{Kind, Role, Routed};
 use crate::backends::boundary_facade::{
-    BoundaryCallableHeadStage, BoundaryFacadeExecutionPlan, BoundaryFacadePlan,
-    BoundaryFacadeSiteOwner, BoundaryHostBinding, BoundaryHostBindingOrigin,
+    BoundaryAliasUse, BoundaryAliasUses, BoundaryCallableHeadStage, BoundaryFacadeExecutionPlan,
+    BoundaryFacadePlan, BoundaryFacadeSiteOwner, BoundaryHostBinding, BoundaryHostBindingOrigin,
     BoundaryHostTypeBinding, BoundaryNewtypePayloadPlan, BoundaryNominalDeclaration,
     BoundaryNominalDependencies, BoundaryPublicNewtypeInventoryEntry, CallableExecutionStage,
     CallablePresentationLayout, CallableValueStageLayout, FacadeBinderId, FacadeUse, FacadeUseId,
-    PreparedBoundaryCallableSite, PreparedBoundaryCallableSites, QualifiedTypeName,
+    PreparedBoundaryAlias, PreparedBoundaryCallableSite, PreparedBoundaryCallableSites,
+    QualifiedTypeName, prepare_live_alias_display_argument, project_live_callable_aliases,
+    project_live_declared_aliases, project_live_nominal_payload_aliases,
 };
 use crate::backends::js::emit as js;
-use crate::backends::public_names::{
-    FacadeSelector, host_module_key, host_name_core, module_facade_path,
-};
+use crate::backends::public_names::host_name_core;
 use crate::backends::value_plan::{ValueDomainStep, ValuePlan, ValueUse, ValueUseId};
 use crate::pass::resolve::Package;
 use std::collections::{BTreeMap, BTreeSet};
+
+use super::catalog_names::{CatalogKind, TypeCatalogNameHistory, TypeCatalogNames};
 
 #[cfg(all(test, feature = "surface"))]
 use crate::host_descriptor::exact_host_type_role;
@@ -79,7 +81,28 @@ struct OpaqueTsTypes {
     structural_stack: Vec<String>,
     host_binding_origins: BTreeMap<QualifiedTypeName, BoundaryHostBindingOrigin>,
     live_semantic_nominals: BTreeSet<QualifiedTypeName>,
+    source_aliases: BTreeMap<QualifiedTypeName, TsSourceAlias>,
+    aliases_using_bindings: BTreeSet<QualifiedTypeName>,
+    collect_alias_bindings: Option<TsAliasBindingUses>,
+    alias_payloads: BTreeMap<QualifiedTypeName, std::sync::Arc<BoundaryAliasUses>>,
     active_retained_at: Option<u32>,
+}
+
+struct TsSourceAlias {
+    declaration: String,
+    arity: usize,
+}
+
+#[derive(Default)]
+struct TsAliasBindingUses {
+    direct: bool,
+    aliases: BTreeSet<QualifiedTypeName>,
+}
+
+struct TsAliasBody {
+    text: String,
+    binders: Vec<String>,
+    constraints: Vec<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -90,6 +113,12 @@ struct TsNominalPresentation<'a> {
 }
 
 impl OpaqueTsTypes {
+    fn use_bindings(&mut self) {
+        if let Some(uses) = &mut self.collect_alias_bindings {
+            uses.direct = true;
+        }
+    }
+
     fn insert(&mut self, rendered: String, kinds: Vec<Kind>, semantic: &QualifiedTypeName) {
         self.nominal
             .insert(rendered.clone(), (kinds, semantic.clone()));
@@ -148,6 +177,7 @@ struct TsNames {
     bind: String,
     type_error: String,
     types: String,
+    source_alias_names: BTreeSet<String>,
 }
 
 impl TsNames {
@@ -163,10 +193,11 @@ impl TsNames {
             bind: format!("{}Bind", brand.handle),
             type_error: format!("{}TypeError", brand.handle),
             types: format!("{}Types", brand.handle),
+            source_alias_names: BTreeSet::new(),
         }
     }
 
-    fn is_support_type(&self, name: &str) -> bool {
+    fn support_types(&self) -> [&str; 10] {
         [
             &self.handle,
             &self.callable,
@@ -179,9 +210,20 @@ impl TsNames {
             &self.type_error,
             &self.types,
         ]
-        .into_iter()
-        .any(|support| support == name)
+    }
+
+    fn alias_reserved(&self) -> BTreeSet<String> {
+        self.support_types()
+            .into_iter()
+            .map(str::to_owned)
+            .chain([format!("{}Host", self.handle), "B".to_owned()])
+            .collect()
+    }
+
+    fn is_support_type(&self, name: &str) -> bool {
+        self.support_types().contains(&name)
             || name.strip_suffix("Host") == Some(self.handle.as_str())
+            || self.source_alias_names.contains(name)
     }
 }
 
@@ -215,6 +257,52 @@ pub fn lower_package_to_dts(package: &Package<Routed>, ns: &str) -> Result<Strin
     lower_package_to_dts_with_signature(package, ns, None)
 }
 
+/// Render the declaration skin using validated signature chronology.
+pub fn lower_package_to_dts_with_changelog(
+    package: &Package<Routed>,
+    ns: &str,
+    source: &str,
+) -> Result<String, EmitError> {
+    let package_name = package
+        .package_file()
+        .map(|file| file.package_name.as_str());
+    let file =
+        crate::pass::parser::parse_signature_file(source, package_name).map_err(|error| {
+            EmitError {
+                message: format!("cannot parse signature changelog: {}", error.diag().1),
+            }
+        })?;
+    let policy = crate::backends::js::return_names::POLICY;
+    let mut exports = crate::backends::js::return_names::export_history(package, &file);
+    let mut hosts =
+        crate::backends::return_names::ReturnNameHistory::host_retained(package, &file, policy);
+    let mut catalog = TypeCatalogNameHistory::new(package, &file);
+    let prefix = crate::sig::validate_signature_prefix_observed(&file, &mut |generation, epoch| {
+        exports.observe(generation, epoch);
+        hosts.observe(generation, epoch);
+        catalog.observe(generation, epoch);
+    })
+    .map_err(|error| EmitError {
+        message: format!("cannot replay signature changelog: {}", error.diag().1),
+    })?;
+    prefix.validate(&file).map_err(|error| EmitError {
+        message: format!("cannot replay signature changelog: {}", error.diag().1),
+    })?;
+    let sealed = (file.version.saturating_sub(1), prefix.sealed());
+    lower_package_to_dts_with_histories(
+        package,
+        ns,
+        Some(&sealed),
+        &exports.finish(),
+        &hosts
+            .finish_checked()
+            .map_err(|message| EmitError { message })?,
+        &catalog
+            .finish_checked()
+            .map_err(|message| EmitError { message })?,
+    )
+}
+
 /// Render a declaration skin whose sealed removals remain as optional,
 /// deprecated Host properties with their exact frozen type dependencies.
 /// Retained sites never contribute a package member or JavaScript dispatch
@@ -224,8 +312,28 @@ pub fn lower_package_to_dts_with_signature(
     ns: &str,
     sig: Option<&(u32, crate::sig::ReplayedInterface)>,
 ) -> Result<String, EmitError> {
+    lower_package_to_dts_with_history(package, ns, sig, &[])
+}
+
+pub(crate) fn lower_package_to_dts_with_history(
+    package: &Package<Routed>,
+    ns: &str,
+    sig: Option<&(u32, crate::sig::ReplayedInterface)>,
+    history: &[crate::backends::public_names::PublicNameDelta],
+) -> Result<String, EmitError> {
+    lower_package_to_dts_with_histories(package, ns, sig, history, &[], &[])
+}
+
+pub(crate) fn lower_package_to_dts_with_histories(
+    package: &Package<Routed>,
+    ns: &str,
+    sig: Option<&(u32, crate::sig::ReplayedInterface)>,
+    history: &[crate::backends::public_names::PublicNameDelta],
+    host_history: &[crate::backends::public_names::PublicNameDelta],
+    type_catalog_history: &[crate::backends::public_names::PublicNameDelta],
+) -> Result<String, EmitError> {
     let brand = js::Brand::derive(ns);
-    let names = TsNames::from_brand(&brand);
+    let mut names = TsNames::from_brand(&brand);
     let mut out = String::new();
     out.push_str("// Generated by kio — do not edit by hand.\n");
 
@@ -234,6 +342,48 @@ pub fn lower_package_to_dts_with_signature(
             .map_err(|error| {
                 internal_type_error(&format!("TypeScript facade collection failed: {error}"))
             })?;
+    let aliases = prepared
+        .public_aliases(package, sig.map(|(_, replayed)| replayed))
+        .map_err(|error| {
+            internal_type_error(&format!(
+                "TypeScript type alias preparation failed: {error}"
+            ))
+        })?;
+    let source_stable_host_types = source_stable_host_types(&prepared);
+    let catalog_names = TypeCatalogNames::new(
+        source_stable_host_types
+            .iter()
+            .map(|binding| (binding.name(), CatalogKind::Host))
+            .chain(
+                prepared
+                    .public_newtypes()
+                    .chain(prepared.retained_public_newtypes())
+                    .map(|newtype| (newtype.name(), CatalogKind::Newtype)),
+            )
+            .chain(aliases.keys().map(|name| (name, CatalogKind::Alias))),
+        type_catalog_history,
+        names.alias_reserved(),
+    )
+    .map_err(|message| internal_type_error(&message))?;
+    names.source_alias_names.extend(
+        aliases
+            .keys()
+            .map(|name| catalog_names.alias_name(name).to_owned()),
+    );
+    let rows = crate::backends::js::rows::prepare(&aliases, &prepared);
+    let return_names = crate::backends::js::return_names::ReturnNames::with_aliases(
+        &prepared,
+        rows.iter().map(|row| row.name),
+        history,
+        crate::backends::js::return_names::POLICY,
+    )
+    .map_err(|message| internal_type_error(&message))?;
+    let host_names = crate::backends::js::return_names::ReturnNames::host_with_retained(
+        &prepared,
+        host_history,
+        crate::backends::js::return_names::POLICY,
+    )
+    .map_err(|message| internal_type_error(&message))?;
     let mut opaque_types = OpaqueTsTypes {
         host_binding_origins: prepared
             .host_bindings()
@@ -248,11 +398,35 @@ pub fn lower_package_to_dts_with_signature(
                     .filter(|site| site.execution().is_some())
                     .flat_map(|site| site.nominals().declarations().map(|(name, _)| name.clone())),
             )
+            .chain(
+                aliases
+                    .values()
+                    .filter(|alias| alias.removed_at_version.is_none())
+                    .flat_map(|alias| alias.nominals.declarations().map(|(name, _)| name.clone())),
+            )
+            .collect(),
+        source_aliases: aliases
+            .iter()
+            .filter(|(_, alias)| alias.removed_at_version.is_none())
+            .map(|(name, alias)| {
+                (
+                    name.clone(),
+                    TsSourceAlias {
+                        declaration: catalog_names.alias_name(name).to_owned(),
+                        arity: alias.binders().len(),
+                    },
+                )
+            })
             .collect(),
         ..OpaqueTsTypes::default()
     };
-    let source_stable_host_types = source_stable_host_types(&prepared);
     let nominal_presentations = index_nominal_presentations(&prepared);
+    let context = TsDeclarationContext {
+        package,
+        prepared: &prepared,
+        names: &names,
+    };
+    collect_alias_binding_dependencies(&context, &aliases, &mut opaque_types)?;
 
     render_type_lambda_protocol(&brand, &names, &mut out);
     render_callable_protocol(&names, &mut out);
@@ -260,25 +434,26 @@ pub fn lower_package_to_dts_with_signature(
     render_host_interface(
         package,
         &prepared,
+        &host_names,
         &brand,
         &names,
         &mut opaque_types,
         &mut out,
     )?;
     render_package_interface(
-        package,
-        &prepared,
+        &context,
+        &rows,
+        &return_names,
         &brand,
-        &names,
         &mut opaque_types,
         &mut out,
     )?;
     render_type_catalog(
-        package,
-        &prepared,
+        &context,
         &source_stable_host_types,
         &nominal_presentations,
-        &names,
+        &aliases,
+        &catalog_names,
         &mut opaque_types,
         &mut out,
     )?;
@@ -323,13 +498,19 @@ interface {private}TypeLambdaLike {{
   readonly arguments: readonly unknown[];
 }}
 
-export interface {partial}<
-  Root extends {private}TypeLambdaLike,
+interface {private}CheckedPartial<
+  Root,
   Prefix extends readonly unknown[],
   Remaining extends readonly unknown[],
 > extends {lambda}<Remaining> {{
   readonly __kio_type_lambda_partial: readonly [Root, Prefix];
 }}
+
+export interface {partial}<
+  Root extends {private}TypeLambdaLike,
+  Prefix extends readonly unknown[],
+  Remaining extends readonly unknown[],
+> extends {private}CheckedPartial<Root, Prefix, Remaining> {{}}
 
 interface {private}MissingTypeLambdaResult {{
   readonly {private}MissingTypeLambdaResult: unique symbol;
@@ -408,15 +589,13 @@ type {private}ArgumentsSatisfy<
 
 type {private}CheckedApplyResult<Result> = {private}IsAny<Result> extends true
   ? {error}<"type-lambda application resolved to any">
-  : {private}IsNever<Result> extends true
-    ? {error}<"type-lambda application resolved to never">
-    : {private}IsUnknown<Result> extends true
-      ? {error}<"type-lambda application resolved to unknown">
-      : Result extends {private}WrongArityTypeLambdaResult
-        ? {error}<"type-lambda application has the wrong argument arity">
-        : Result extends {private}MissingTypeLambdaResult
-          ? {error}<"type lambda has no concrete result">
-          : Result;
+  : {private}IsUnknown<Result> extends true
+    ? {error}<"type-lambda application resolved to unknown">
+    : Result extends {private}WrongArityTypeLambdaResult
+      ? {error}<"type-lambda application has the wrong argument arity">
+      : Result extends {private}MissingTypeLambdaResult
+        ? {error}<"type lambda has no concrete result">
+        : Result;
 
 export type {apply}<
   F,
@@ -713,7 +892,7 @@ fn render_host_types(
         names.type_error, names.type_error, names.type_error
     ));
     out.push_str(&format!(
-        "\ntype {private}RejectConstructor<Value, Args extends readonly unknown[], Name extends string> =\n  {private}RejectBinding<Value, Name> extends never\n    ? Value extends {}<Args>\n      ? {private}FlattenedConstraintsEqual<Value, Args> extends true\n        ? {private}RawApply<Value, {{ [Index in keyof Args]: Index extends `${{infer N extends number}}` ? {private}BindingArgument<N> : Args[Index] }}> extends infer Result\n          ? Result extends {private}WrongArityTypeLambdaResult\n            ? {}<`binding ${{Name}} has the wrong constructor arity`>\n            : Result extends {private}MissingTypeLambdaResult\n              ? {}<`binding ${{Name}} has no concrete result`>\n              : {private}IsAny<Result> extends true\n                ? {}<`binding ${{Name}} resolves to any`>\n                : {private}IsNever<Result> extends true\n                  ? {}<`binding ${{Name}} resolves to never`>\n                  : {private}IsUnknown<Result> extends true\n                    ? {}<`binding ${{Name}} resolves to unknown`>\n                    : never\n          : never\n        : {}<`binding ${{Name}} has incompatible constructor constraints`>\n      : {}<`binding ${{Name}} has the wrong constructor arity`>\n    : {private}RejectBinding<Value, Name>;\n",
+        "\ntype {private}RejectConstructor<Value, Args extends readonly unknown[], Name extends string> =\n  {private}RejectBinding<Value, Name> extends never\n    ? Value extends {}<Args>\n      ? {private}FlattenedConstraintsEqual<Value, Args> extends true\n        ? {private}RawApply<Value, {{ [Index in keyof Args]: Index extends `${{infer N extends number}}` ? {private}BindingArgument<N> : Args[Index] }}> extends infer Result\n          ? {private}IsNever<Result> extends true\n            ? {}<`binding ${{Name}} resolves to never`>\n            : Result extends {private}WrongArityTypeLambdaResult\n              ? {}<`binding ${{Name}} has the wrong constructor arity`>\n              : Result extends {private}MissingTypeLambdaResult\n                ? {}<`binding ${{Name}} has no concrete result`>\n                : {private}IsAny<Result> extends true\n                  ? {}<`binding ${{Name}} resolves to any`>\n                  : {private}IsUnknown<Result> extends true\n                    ? {}<`binding ${{Name}} resolves to unknown`>\n                    : never\n          : never\n        : {}<`binding ${{Name}} has incompatible constructor constraints`>\n      : {}<`binding ${{Name}} has the wrong constructor arity`>\n    : {private}RejectBinding<Value, Name>;\n",
         names.type_lambda,
         names.type_error,
         names.type_error,
@@ -789,15 +968,26 @@ fn render_host_types(
     }
 }
 
+struct TsDeclarationContext<'a> {
+    package: &'a Package<Routed>,
+    prepared: &'a PreparedBoundaryCallableSites,
+    names: &'a TsNames,
+}
+
 fn render_type_catalog(
-    package: &Package<Routed>,
-    prepared: &PreparedBoundaryCallableSites,
+    context: &TsDeclarationContext<'_>,
     source_stable: &[&BoundaryHostBinding],
     nominal_presentations: &BTreeMap<QualifiedTypeName, TsNominalPresentation<'_>>,
-    names: &TsNames,
+    aliases: &BTreeMap<QualifiedTypeName, PreparedBoundaryAlias>,
+    catalog_names: &TypeCatalogNames,
     opaque_types: &mut OpaqueTsTypes,
     out: &mut String,
 ) -> Result<(), EmitError> {
+    let TsDeclarationContext {
+        package,
+        prepared,
+        names,
+    } = *context;
     let private = format!("__{}", names.handle);
     type CatalogEntry<'a> = (String, Option<u32>, Option<&'a crate::ast::DocComment>);
     let mut by_module: BTreeMap<String, BTreeMap<String, CatalogEntry<'_>>> = BTreeMap::new();
@@ -817,17 +1007,15 @@ fn render_type_catalog(
                 ts_string_literal(&host_name_core(declaration.name().name()))
             ),
         };
-        by_module
-            .entry(ts_host_module_path(&module))
-            .or_default()
-            .insert(
-                host_name_core(declaration.name().name()),
-                (
-                    ty,
-                    retained_at,
-                    super::super::boundary_docs::host_type(package, declaration),
-                ),
-            );
+        let (module_key, name_key) = catalog_names.name(declaration.name(), CatalogKind::Host);
+        by_module.entry(module_key).or_default().insert(
+            name_key,
+            (
+                ty,
+                retained_at,
+                super::super::boundary_docs::host_type(package, declaration),
+            ),
+        );
     }
 
     let catalog_newtypes = prepared
@@ -851,11 +1039,11 @@ fn render_type_catalog(
         let module = declaration.name().module_segments().join("/");
         let ty = if declaration.type_params().is_empty() {
             render_catalog_newtype(
+                context,
                 declaration,
                 &[],
                 retained_at,
                 nominal_presentations,
-                names,
                 opaque_types,
             )?
         } else {
@@ -866,14 +1054,14 @@ fn render_type_catalog(
                 js::encoded_newtype_identity(&module, declaration.name().name())
             );
             let args = (0..declaration.type_params().len())
-                .map(|index| format!("T{index}"))
+                .map(|index| catalog_binder(index, names))
                 .collect::<Vec<_>>();
             let result = render_catalog_newtype(
+                context,
                 declaration,
                 &args,
                 retained_at,
                 nominal_presentations,
-                names,
                 opaque_types,
             )?;
             let constraints = declaration
@@ -887,7 +1075,7 @@ fn render_type_catalog(
                 .iter()
                 .enumerate()
                 .map(|(index, parameter)| {
-                    let binder = format!("T{index}");
+                    let binder = args[index].clone();
                     if matches!(parameter.kind(), Kind::Star) {
                         binder
                     } else {
@@ -940,13 +1128,26 @@ fn render_type_catalog(
             ));
             format!("{witness}<B>")
         };
+        let (module_key, name_key) = catalog_names.name(declaration.name(), CatalogKind::Newtype);
         by_module
-            .entry(ts_host_module_path(&module))
+            .entry(module_key)
             .or_default()
-            .insert(
-                host_name_core(declaration.name().name()),
-                (ty, retained_at, doc),
-            );
+            .insert(name_key, (ty, retained_at, doc));
+    }
+    for (name, alias) in aliases {
+        let ty = render_catalog_alias(
+            context,
+            name,
+            catalog_names.alias_name(name),
+            alias,
+            opaque_types,
+            out,
+        )?;
+        let (module_key, name_key) = catalog_names.name(name, CatalogKind::Alias);
+        by_module
+            .entry(module_key)
+            .or_default()
+            .insert(name_key, (ty, alias.removed_at_version, None));
     }
 
     out.push_str(&format!(
@@ -993,14 +1194,173 @@ fn render_type_catalog(
     Ok(())
 }
 
+fn source_alias_witness_name(names: &TsNames, name: &QualifiedTypeName) -> String {
+    let module = name.module_segments().join("/");
+    let exact = js::encoded_newtype_identity(&module, name.name());
+    format!("__{}SourceAliasWitness_H{exact}", names.handle)
+}
+
+fn render_catalog_alias(
+    context: &TsDeclarationContext<'_>,
+    name: &QualifiedTypeName,
+    declaration: &str,
+    alias: &PreparedBoundaryAlias,
+    opaque_types: &mut OpaqueTsTypes,
+    out: &mut String,
+) -> Result<String, EmitError> {
+    let names = context.names;
+    let uses_bindings = opaque_types.aliases_using_bindings.contains(name);
+    let TsAliasBody {
+        text,
+        binders,
+        constraints,
+    } = render_declared_alias_body(context, name, alias, opaque_types)?;
+    let parameters = uses_bindings
+        .then(|| format!("B extends {}", names.host_types))
+        .into_iter()
+        .chain(binders)
+        .collect::<Vec<_>>();
+    out.push('\n');
+    if alias.removed_at_version.is_some() {
+        render_deprecated_jsdoc(out, "", "Retained only for removed host signatures.");
+    }
+    out.push_str(&format!(
+        "export type {} = {text};\n",
+        ts_type_application(declaration, &parameters)
+    ));
+    if constraints.is_empty() {
+        return Ok(ts_type_application(
+            declaration,
+            &binding_argument(uses_bindings),
+        ));
+    }
+    let witness = source_alias_witness_name(names, name);
+    let mut arguments = binding_argument(uses_bindings);
+    arguments.extend((0..constraints.len()).map(|index| format!("this[\"arguments\"][{index}]")));
+    if alias.removed_at_version.is_some() {
+        render_deprecated_jsdoc(out, "", "Retained only for removed host signatures.");
+    }
+    let witness_parameters = uses_bindings.then(|| format!("B extends {}", names.host_types));
+    out.push_str(&format!(
+        "interface {} extends {}<readonly [{}]> {{\n  readonly type: {};\n}}\n",
+        ts_type_application(&witness, witness_parameters.as_slice()),
+        names.type_lambda,
+        constraints.join(", "),
+        ts_type_application(declaration, &arguments),
+    ));
+    Ok(ts_type_application(
+        &witness,
+        &binding_argument(uses_bindings),
+    ))
+}
+
+fn binding_argument(uses_bindings: bool) -> Vec<String> {
+    uses_bindings.then(|| "B".to_owned()).into_iter().collect()
+}
+
+fn ts_type_application(name: &str, args: &[String]) -> String {
+    if args.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name}<{}>", args.join(", "))
+    }
+}
+
+fn collect_alias_binding_dependencies(
+    context: &TsDeclarationContext<'_>,
+    aliases: &BTreeMap<QualifiedTypeName, PreparedBoundaryAlias>,
+    opaque_types: &mut OpaqueTsTypes,
+) -> Result<(), EmitError> {
+    // Follow the displayed references. An exact source argument can remain
+    // visible even when expansion erases it from the canonical value plan.
+    let mut dependents = BTreeMap::<_, Vec<_>>::new();
+    let mut pending = Vec::new();
+    for (name, alias) in aliases {
+        opaque_types.collect_alias_bindings = Some(TsAliasBindingUses::default());
+        render_declared_alias_body(context, name, alias, opaque_types)?;
+        let uses = opaque_types
+            .collect_alias_bindings
+            .take()
+            .expect("collecting alias uses");
+        if uses.direct {
+            pending.push(name.clone());
+        }
+        for dependency in uses.aliases {
+            dependents.entry(dependency).or_default().push(name.clone());
+        }
+    }
+    while let Some(name) = pending.pop() {
+        if opaque_types.aliases_using_bindings.insert(name.clone()) {
+            pending.extend(dependents.remove(&name).into_iter().flatten());
+        }
+    }
+    Ok(())
+}
+
+fn render_declared_alias_body(
+    context: &TsDeclarationContext<'_>,
+    name: &QualifiedTypeName,
+    alias: &PreparedBoundaryAlias,
+    opaque_types: &mut OpaqueTsTypes,
+) -> Result<TsAliasBody, EmitError> {
+    let TsDeclarationContext {
+        package,
+        prepared,
+        names,
+    } = *context;
+    let mut scope = TsFacadeScope::default();
+    let mut parameters = Vec::new();
+    let mut constraints = Vec::new();
+    for id in alias.binders() {
+        let binder = alias.values.binder(id);
+        parameters.push(scope.bind(id, &binder.name, &binder.kind, names));
+        constraints.push(type_lambda_argument_constraint(&binder.kind, names));
+    }
+    let projection = if alias.removed_at_version.is_none() {
+        project_live_declared_aliases(package, name, alias, |name| {
+            opaque_types.source_aliases.contains_key(name)
+        })
+    } else {
+        BoundaryAliasUses::default()
+    };
+    let context = TsFacadeRenderContext {
+        plan: &alias.plan,
+        values: &alias.values,
+        execution: &alias.execution,
+        transparent_payloads: &alias.transparent_payloads,
+        nominals: &alias.nominals,
+        names,
+        scope: &scope,
+        alias_display: if alias.removed_at_version.is_none() {
+            TsAliasDisplay::Occurrences {
+                aliases: &projection,
+                package,
+                prepared,
+            }
+        } else {
+            TsAliasDisplay::None
+        },
+    };
+    Ok(TsAliasBody {
+        text: render_value_use(context, alias.values.root(), opaque_types)?,
+        binders: parameters,
+        constraints,
+    })
+}
+
 fn render_catalog_newtype(
+    context: &TsDeclarationContext<'_>,
     inventory: &BoundaryPublicNewtypeInventoryEntry,
     args: &[String],
     retained_at: Option<u32>,
     nominal_presentations: &BTreeMap<QualifiedTypeName, TsNominalPresentation<'_>>,
-    names: &TsNames,
     opaque_types: &mut OpaqueTsTypes,
 ) -> Result<String, EmitError> {
+    let TsDeclarationContext {
+        package,
+        prepared,
+        names,
+    } = *context;
     let name = inventory.name();
     if args.len() != inventory.type_params().len() {
         return Err(internal_type_error(
@@ -1066,13 +1426,24 @@ fn render_catalog_newtype(
         plan: payload.facade(),
         values: payload.value_plan(),
         execution: payload_presentation,
-        execution_layout: presentation_layout,
+        transparent_payloads: presentation_layout.transparent_payloads(),
         nominals: dependencies,
         names,
         scope: &scope,
+        alias_display: if retained_at.is_some() {
+            TsAliasDisplay::None
+        } else {
+            TsAliasDisplay::Package { package, prepared }
+        },
     };
-    let rendered =
-        render_newtype_payload(context, payload, args, payload_presentation, opaque_types);
+    let rendered = render_newtype_payload(
+        context,
+        name,
+        payload,
+        args,
+        payload_presentation,
+        opaque_types,
+    );
     let popped = opaque_types.structural_stack.pop();
     debug_assert_eq!(popped.as_deref(), Some(carrier.as_str()));
     Ok(format!(
@@ -1272,13 +1643,7 @@ fn ts_string_literal(value: &str) -> String {
     )
 }
 
-/// Render a member name in a property position. An item whose Kio name is not
-/// a legal bare TypeScript identifier is quoted.
-fn ts_member_name(name: &str) -> String {
-    ts_property_key(&host_name_core(name))
-}
-
-fn ts_host_module_path(source: &str) -> String {
+pub(super) fn ts_host_module_path(source: &str) -> String {
     source
         .split('/')
         .map(host_name_core)
@@ -1608,6 +1973,177 @@ v(2) {
     }
 
     #[test]
+    fn exported_callable_uses_its_written_public_alias() {
+        let package = build_package(
+            &["mod api;
+                 host type Text role(str);
+                 pub type A = Text & Text;
+                 pub type B = Text & Text;
+                 pub type Empty = .;
+                 pub fn echo(value: B) -> B { value }
+                 pub fn staged(seed: Empty)[T](value: B) -> B { value }
+                 pub fn raw(value: Text & Text) -> Text & Text { value }"],
+            "bridge { api; }",
+        );
+        let declarations = lower_package_to_dts(&package, "app").expect("render public aliases");
+        let catalog_type = |name| {
+            let property = format!("readonly {name}: ");
+            declarations
+                .lines()
+                .find_map(|line| line.trim().strip_prefix(&property))
+                .and_then(|ty| ty.strip_suffix(';'))
+                .unwrap_or_else(|| panic!("missing catalog entry {name}\n{declarations}"))
+        };
+        let left = catalog_type("A");
+        let right = catalog_type("B");
+        assert_ne!(left, right, "catalog aliases lost their independent names");
+        let (parameter, result) = declarations
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("echo: ("))
+            .and_then(|signature| signature.strip_suffix(';'))
+            .and_then(|signature| signature.split_once(") => "))
+            .unwrap_or_else(|| panic!("missing echo signature\n{declarations}"));
+        let (_, parameter_type) = parameter.split_once(": ").expect("echo parameter type");
+        assert_eq!(parameter_type, right);
+        assert_eq!(result, right);
+        assert!(
+            declarations.contains(&format!("staged: <T>(value: {right}) => {right};")),
+            "{declarations}"
+        );
+        assert!(
+            declarations.contains(
+                "raw: (value: { _0: string; _1: string }) => { _0: string; _1: string };"
+            ),
+            "{declarations}"
+        );
+    }
+
+    #[test]
+    fn alias_use_projection_preserves_nested_live_applications() {
+        let package = build_package(
+            &[
+                "mod api;
+                 host type Text role(str);
+                 host type Either[A][B];
+                 host type Hidden;
+                 pub type Left = Text & Text;
+                 pub type Right = Text & Text;
+                 pub type Pair[T] = T & T;
+                 pub type Unary[E] = Either[E];
+                 pub type Swap[A][B] = B & A;
+                 pub type Drop[A][B] = A;
+                 pub type Erased = Drop[Text][Hidden];
+                 pub type Twice[A] = A & A;
+                 pub type Scoped[A] = [T] A -> T;
+                 pub type Apply_one[*F][T] = F[T];
+                 pub fn swap(value: Swap[Left][Right]) -> Swap[Left][Right] { value }
+                 pub fn drop(value: Drop[Left][Right]) -> Drop[Left][Right] { value }
+                 pub fn erased(value: Erased) -> Erased { value }
+                 pub fn twice(value: Twice[Right]) -> Twice[Right] { value }
+                 pub fn nested(value: Left | Right) -> Left | Right { value }
+                 pub fn wrap[T](value: Pair[Pair[T]]) -> Pair[Pair[T]] { value }
+                 pub fn shadow[T](value: Scoped[Pair[T]]) -> Scoped[Pair[T]] { value }
+                 pub fn higher(value: Apply_one[Unary[Text]][Text]) -> Apply_one[Unary[Text]][Text] { value }",
+            ],
+            "bridge { api; }",
+        );
+        let declarations = lower_package_to_dts(&package, "app").expect("render alias grafts");
+        let alias = host_name_core;
+        let signature = |name| {
+            let prefix = format!("{name}: ");
+            declarations
+                .lines()
+                .find_map(|line| line.trim().strip_prefix(&prefix))
+                .unwrap_or_else(|| panic!("missing signature for {name}\n{declarations}"))
+        };
+        let left = alias("Left");
+        let right = alias("Right");
+        let swapped = format!("{}<{left}, {right}>", alias("Swap"));
+        let dropped = format!("{}<{left}, {right}>", alias("Drop"));
+        let doubled = format!("{}<{right}>", alias("Twice"));
+        let nested = format!("({{ _0: {left} }} | {{ _1: {right} }})");
+        assert_eq!(
+            signature("swap"),
+            format!("(value: {swapped}) => {swapped};")
+        );
+        assert_eq!(
+            signature("drop"),
+            format!("(value: {dropped}) => {dropped};")
+        );
+        assert_eq!(signature("erased"), "(value: Erased<B>) => Erased<B>;");
+        assert!(
+            declarations.contains(
+                "export type Erased<B extends AppHostTypes> = Drop<string, B[\"api\"][\"Hidden\"]>;"
+            ),
+            "{declarations}"
+        );
+        assert_eq!(
+            signature("twice"),
+            format!("(value: {doubled}) => {doubled};")
+        );
+        assert_eq!(
+            signature("nested"),
+            format!("(value: {nested}) => {nested};")
+        );
+        let pair = alias("Pair");
+        let wrapped = format!("{pair}<{pair}<T>>");
+        assert_eq!(
+            signature("wrap"),
+            format!("<T>(value: {wrapped}) => {wrapped};")
+        );
+        assert_eq!(
+            signature("shadow").matches(&format!("{pair}<T>")).count(),
+            2
+        );
+        let higher = format!(
+            "{}<{}<B, string>, string>",
+            alias("Apply_one"),
+            alias("Unary")
+        );
+        assert_eq!(
+            signature("higher"),
+            format!("(value: {higher}) => {higher};")
+        );
+    }
+
+    #[test]
+    fn alias_declaration_names_are_readable_and_keep_their_sealed_allocation() {
+        let package = build_package(
+            &[
+                "mod newer; pub type Contact = . & .; pub fn echo(value: Contact) -> Contact { value }",
+                "mod older; pub type Contact = . | .; pub fn echo(value: Contact) -> Contact { value }",
+            ],
+            "bridge { newer; older; }",
+        );
+        let history = r#"sig x v(3);
+v(1) {
+  nonbreaking { add { mod older { type Contact = . | .; } } }
+}
+v(2) {
+  nonbreaking { add { mod newer { type Contact = . & .; } } }
+}
+"#;
+        let declarations = lower_package_to_dts_with_changelog(&package, "app", history)
+            .expect("render history-allocated aliases");
+        assert!(
+            declarations.contains("type Contact = ({ _0: null } | { _1: null });"),
+            "{declarations}"
+        );
+        assert!(
+            declarations.contains("type Contact_ = { _0: null; _1: null };"),
+            "{declarations}"
+        );
+        assert!(
+            declarations.contains("echo: (value: Contact) => Contact;"),
+            "{declarations}"
+        );
+        assert!(
+            declarations.contains("echo: (value: Contact_) => Contact_;"),
+            "{declarations}"
+        );
+    }
+
+    #[test]
     fn retained_signature_uses_frozen_transparent_payload_presentation() {
         let pkg = build_package(
             &["mod api; host type Str role(str); pub fn unit() -> . { () }"],
@@ -1618,7 +2154,7 @@ v(2) {
             .expect("render retained transparent skin");
 
         assert!(
-            dts.contains("readonly old?: (p0: { Token: string }) => { Token: string };"),
+            dts.contains("readonly old?: (value: { Token: string }) => { Token: string };"),
             "{dts}"
         );
         assert!(
@@ -1669,7 +2205,7 @@ v(2) {
             .expect("render live-dominant skin");
 
         assert!(
-            dts.contains("readonly old: (p0: string) => string;"),
+            dts.contains("readonly old: (value: string) => string;"),
             "{dts}"
         );
         assert!(dts.contains("readonly api: {"), "{dts}");
@@ -1785,11 +2321,12 @@ v(2) {
                 && !host_types.contains("KioModule_"),
             "{base_dts}"
         );
-        // Type-only selection cases each canonical path component while the
-        // runtime Host retains the collision-proof JS ABI key.
+        // The type selection map retains its exact slash-qualified keys;
+        // the runtime Host follows the allocated nested owner path.
         assert!(
             base_dts.contains("readonly plain: {")
-                && base_dts.contains("readonly KioModule_nested_swithKey: {")
+                && base_dts.contains("readonly nested: {")
+                && base_dts.contains("readonly withKey: {")
                 && base_dts.contains("B[\"plain\"][\"Token\"]")
                 && base_dts.contains("B[\"nested/withKey\"][\"Token\"]"),
             "{base_dts}"
@@ -1831,15 +2368,15 @@ v(2) {
         assert!(
             dts.contains("export type FacadeHost<B extends FacadeHostTypes")
                 && dts.contains(
-                    "readonly roundToken: (p0: B[\"api\"][\"Token\"]) => B[\"api\"][\"Token\"];"
+                    "readonly roundToken: (value: B[\"api\"][\"Token\"]) => B[\"api\"][\"Token\"];"
                 )
                 && dts.contains(
-                    "readonly box: <A>(p0: A) => FacadeApply<B[\"api\"][\"Box\"], readonly [A]>;"
+                    "readonly box: <A>(value: A) => FacadeApply<B[\"api\"][\"Box\"], readonly [A]>;"
                 ),
             "{dts}"
         );
         assert!(
-            dts.contains("keep: <A>(p0: A) => A;")
+            dts.contains("keep: <A>(value: A) => A;")
                 && dts
                     .contains("export function createFacade<__KioBindings extends FacadeHostTypes"),
             "{dts}"
@@ -1908,11 +2445,11 @@ v(2) {
 
         let dts = lower_package_to_dts(&pkg, "facade").expect("render");
         assert!(
-            dts.contains("readonly keepLeft: (p0: number) => number;"),
+            dts.contains("readonly keepLeft: (value: number) => number;"),
             "{dts}"
         );
         assert!(
-            dts.contains("readonly keepRight: (p0: string) => string;"),
+            dts.contains("readonly keepRight: (value: string) => string;"),
             "{dts}"
         );
     }
@@ -1929,15 +2466,17 @@ v(2) {
 
         assert!(
             dts.contains(
-                "roundNominal: (p0: { ComptimeBool: number }) => { ComptimeBool: number };"
+                "roundNominal: (value: { ComptimeBool: number }) => { ComptimeBool: number };"
             ),
             "{dts}"
         );
         assert!(
-            dts.contains("roundHost: (p0: number) => number;")
-                && dts.contains("roundWrapped: (p0: { Wrapped: number }) => { Wrapped: number };")
-                && dts.contains("roundAlias: (p0: number) => number;")
-                && dts.contains("keep: <ComptimeStrN2>(p0: ComptimeStrN2) => ComptimeStrN2;"),
+            dts.contains("roundHost: (value: number) => number;")
+                && dts
+                    .contains("roundWrapped: (value: { Wrapped: number }) => { Wrapped: number };")
+                && dts.contains("export type ComptimeAlias = number;")
+                && dts.contains("roundAlias: (value: ComptimeAlias) => ComptimeAlias;")
+                && dts.contains("keep: <ComptimeStrN2>(value: ComptimeStrN2) => ComptimeStrN2;"),
             "{dts}"
         );
     }
@@ -1982,7 +2521,7 @@ v(2) {
         );
         assert!(
             dts.contains(
-                "round: (p0: { Outer: { Nested: number } }) => { Outer: { Nested: number } };"
+                "round: (value: { Outer: { Nested: number } }) => { Outer: { Nested: number } };"
             ) && !dts.contains(&unrelated),
             "{dts}"
         );
@@ -2076,10 +2615,10 @@ v(2) {
         let pkg = build_package(&[source], "bridge { api; }");
         let dts = lower_package_to_dts(&pkg, "demo").expect("render");
         for signature in [
-            "readonly use: <__KioType0>(p0: __KioType0, p1: DemoCallable<null, null>) => __KioType0;",
-            "readonly higher: <__KioType0 extends DemoTypeLambda<readonly [unknown]>, __KioType1>(p0: DemoApply<__KioType0, readonly [__KioType1]>) => DemoApply<__KioType0, readonly [__KioType1]>;",
-            "readonly nested: <__KioType0>(p0: __KioType0, p1: DemoPoly<<__KioType1>() => DemoCallable<__KioType1, __KioType0>>) => __KioType0;",
-            "readonly primitive: <String>(p0: String, p1: string) => String;",
+            "readonly use: <__KioType0>(value: __KioType0, callback: DemoCallable<null, null>) => __KioType0;",
+            "readonly higher: <__KioType0 extends DemoTypeLambda<readonly [unknown]>, __KioType1>(value: DemoApply<__KioType0, readonly [__KioType1]>) => DemoApply<__KioType0, readonly [__KioType1]>;",
+            "readonly nested: <__KioType0>(value: __KioType0, callback: DemoPoly<<__KioType1>() => DemoCallable<__KioType1, __KioType0>>) => __KioType0;",
+            "readonly primitive: <String>(value: String, text: string) => String;",
         ] {
             assert!(dts.contains(signature), "{dts}");
         }
@@ -2132,7 +2671,7 @@ v(2) {
 
         assert!(
             dts.contains(
-                "readonly applyPoly: (p0: GreeterPoly<<T>() => GreeterCallable<T, T>>) => string;"
+                "readonly applyPoly: (f: GreeterPoly<<T>() => GreeterCallable<T, T>>) => string;"
             ),
             "{dts}"
         );
@@ -2140,7 +2679,7 @@ v(2) {
         // shadows only its own source occurrences. The shared presentation layout
         // combines the declaration-head groups into one host call.
         assert!(
-            dts.contains("ordered: <T>(p0: { T: string }, p1: T) => T;"),
+            dts.contains("ordered: <T>(value: { T: string }, later: T) => T;"),
             "{dts}"
         );
         // A declaration binder wins before slot-level nominal resolution,
@@ -2153,12 +2692,12 @@ v(2) {
         );
         assert!(
             dts.contains(
-                "readonly roundShadow: (p0: { Shadow: { _0: { Box: string }; _1: GreeterPoly<<TN2>() => GreeterCallable<TN2, TN2>> } }) => { Shadow: { _0: { Box: string }; _1: GreeterPoly<<TN2>() => GreeterCallable<TN2, TN2>> } };"
+                "readonly roundShadow: (value: { Shadow: { _0: { Box: string }; _1: GreeterPoly<<TN2>() => GreeterCallable<TN2, TN2>> } }) => { Shadow: { _0: { Box: string }; _1: GreeterPoly<<TN2>() => GreeterCallable<TN2, TN2>> } };"
             ),
             "{dts}"
         );
         assert!(
-            dts.contains("readonly roundPack: (p0: __KioOpaque_H6d61696e005061636b<B>) => __KioOpaque_H6d61696e005061636b<B>;"),
+            dts.contains("readonly roundPack: (value: __KioOpaque_H6d61696e005061636b<B>) => __KioOpaque_H6d61696e005061636b<B>;"),
             "{dts}"
         );
     }
@@ -2225,7 +2764,7 @@ v(2) {
         let dts = lower_package_to_dts(&pkg, "greeter").expect("render");
         assert!(
             dts.contains(
-                "split: (p0: { _0: number; _1: string }) => ({ _0: number } | { _1: string });"
+                "split: (p: { _0: number; _1: string }) => ({ _0: number } | { _1: string });"
             ),
             "{dts}"
         );
@@ -2249,11 +2788,11 @@ v(2) {
             "{dts}"
         );
         assert!(
-            dts.contains("makeOpaque: (p0: number) => __KioOpaque_H6d61696e004f7061717565<B>;"),
+            dts.contains("makeOpaque: (value: number) => __KioOpaque_H6d61696e004f7061717565<B>;"),
             "{dts}"
         );
         assert!(
-            dts.contains("readOpaque: (p0: __KioOpaque_H6d61696e004f7061717565<B>) => number;"),
+            dts.contains("readOpaque: (value: __KioOpaque_H6d61696e004f7061717565<B>) => number;"),
             "{dts}"
         );
         let namespace = |name: &str| {
@@ -2264,7 +2803,7 @@ v(2) {
                 .expect("namespace end")
                 .0
         };
-        let counter = namespace("KioType_Counter");
+        let counter = namespace("Counter");
         assert!(
             counter.contains("mk: (p0: number) => { Counter: number };"),
             "{dts}"
@@ -2275,13 +2814,13 @@ v(2) {
         );
         let constructor_only = "__KioOpaque_H6d61696e00436f6e7374727563746f725f6f6e6c79";
         let projector_only = "__KioOpaque_H6d61696e0050726f6a6563746f725f6f6e6c79";
-        let constructor = namespace("KioType_ConstructorOnly");
+        let constructor = namespace("ConstructorOnly");
         assert!(
             constructor.contains(&format!("mk: (p0: number) => {constructor_only}<B>;")),
             "{dts}"
         );
         assert!(!constructor.contains("get:"), "{dts}");
-        let projector = namespace("KioType_ProjectorOnly");
+        let projector = namespace("ProjectorOnly");
         assert!(
             projector.contains(&format!("get: (p0: {projector_only}<B>) => number;")),
             "{dts}"
@@ -2311,7 +2850,7 @@ v(2) {
             "{dts}"
         );
         assert!(dts.contains("readonly _WordBox__:"), "{dts}");
-        assert!(dts.contains("keepWord: (p0: { _RootWord_:"), "{dts}");
+        assert!(dts.contains("keepWord: (value: { _RootWord_:"), "{dts}");
         assert!(dts.contains("\n  _RootWord_:"), "{dts}");
         assert!(!dts.contains("_Word_box__:"), "{dts}");
         assert!(!dts.contains("_Root_word_:"), "{dts}");
@@ -2385,16 +2924,16 @@ v(2) {
         assert!(dts.contains(&format!("declare class {left}")), "{dts}");
         assert!(dts.contains(&format!("declare class {right}")), "{dts}");
         assert!(
-            dts.contains(&format!("echoToken: (p0: {left}<B>) => {left}<B>;")),
+            dts.contains(&format!("echoToken: (value: {left}<B>) => {left}<B>;")),
             "{dts}"
         );
         assert!(
-            dts.contains(&format!("echoToken: (p0: {right}<B>) => {right}<B>;")),
+            dts.contains(&format!("echoToken: (value: {right}<B>) => {right}<B>;")),
             "{dts}"
         );
         assert!(
             dts.contains(&format!(
-                "echoPair: (p0: {{ _0: {left}<B>; _1: null }}) => {{ _0: {left}<B>; _1: null }};"
+                "echoPair: (value: {{ _0: {left}<B>; _1: null }}) => {{ _0: {left}<B>; _1: null }};"
             )),
             "{dts}"
         );
@@ -2417,8 +2956,8 @@ v(2) {
         );
         let dts = lower_package_to_dts(&pkg, "facade").expect("render");
 
-        assert!(dts.contains("keep: (p0: { Root:"), "{dts}");
-        assert!(!dts.contains("keep: (p0: unknown) => unknown;"), "{dts}");
+        assert!(dts.contains("keep: (value: { Root:"), "{dts}");
+        assert!(!dts.contains("keep: (value: unknown) => unknown;"), "{dts}");
         let structural = "__KioStructural_H6d61696e00526f6f74";
         let hidden = "__KioOpaque_H6d61696e0048696464656e";
         assert!(
@@ -2445,87 +2984,168 @@ v(2) {
         );
         assert!(dts.contains("export function createGreeter"), "{dts}");
     }
+
+    #[test]
+    fn public_changelog_entries_report_invalid_input_without_internal_error() {
+        let pkg = build_package(&["mod main; pub fn run() { () }"], "bridge { main; }");
+        let invalid = "sig x v(2); v(1) { breaking { remove { main.missing; } } }";
+        let js = crate::backends::js::lower_package_to_factory_module_with_changelog(
+            &pkg, "greeter", invalid,
+        )
+        .expect_err("invalid signature must be rejected");
+        let ts = lower_package_to_dts_with_changelog(&pkg, "greeter", invalid)
+            .expect_err("invalid signature must be rejected");
+        for message in [&js.message, &ts.message] {
+            assert!(message.contains("signature changelog"), "{message}");
+            assert!(!message.contains("internal"), "{message}");
+        }
+    }
+
+    #[test]
+    fn public_changelog_entries_share_retained_host_names() {
+        let pkg = build_package(
+            &[
+                "mod api;",
+                "mod api/users; host fn echo(); pub fn run() { echo(); }",
+            ],
+            "bridge { api; api/users; }",
+        );
+        let sig = "sig x v(4);
+v(1) { breaking { add { mod api { host fn users(); } } } }
+v(2) { breaking { add { mod api/users { host fn echo(); } } }; nonbreaking { add { mod api/users { pub fn run(); } } } }
+v(3) { nonbreaking { remove { api.users; } } }";
+        let js =
+            crate::backends::js::lower_package_to_factory_module_with_changelog(&pkg, "app", sig)
+                .expect("render JS with host history");
+        let ts = lower_package_to_dts_with_changelog(&pkg, "app", sig)
+            .expect("render TS with host history");
+        assert!(
+            js.contains(concat!(
+                r#"const owner = __kioHostOwner(["api","users_"]); "#,
+                r#"return Object.freeze({ echo: __kioHostItem(owner, "echo", "api.users_.echo")"#,
+            )),
+            "{js}"
+        );
+        assert!(
+            ts.contains("readonly users?:")
+                && ts
+                    .split_once("readonly users_: {")
+                    .and_then(|(_, users)| users.lines().nth(1))
+                    .is_some_and(|method| method.trim_start().starts_with("readonly echo:")),
+            "{ts}"
+        );
+    }
 }
 
 // Host type
 // =========================================================================
 
-/// Render the internal `<Handle>Host<B>` object from the descriptor's host
-/// fns, nested by each fn's declaring-module runtime namespace (the JS
-/// `__host__.<NS>.<fn>` rung-1 nesting). A `host type` carries no runtime
-/// property; roleless types resolve through `B`, while a role fixes the
-/// TypeScript primitive of every value-position use.
-///
-/// A prepared surface with no live or retained host fns produces an empty
-/// internal host object. Retained members and retained-only module paths are
-/// optional and deprecated. The exported conditional alias withholds all
-/// members when `B` fails validation.
-fn render_host_interface(
+/// Allocated host-owner tree. Retained-only subtrees and methods remain
+/// optional and deprecated; live descendants make their owners required.
+#[derive(Default)]
+struct HostTree<'a> {
+    owner: String,
+    entries: BTreeMap<String, HostTreeEntry<'a>>,
+}
+
+enum HostTreeEntry<'a> {
+    Child(HostTree<'a>),
+    Function(PreparedBoundaryCallableSite<'a>),
+}
+
+impl<'a> HostTree<'a> {
+    fn insert(
+        &mut self,
+        path: &[String],
+        source: &[String],
+        site: PreparedBoundaryCallableSite<'a>,
+    ) {
+        if path.len() == 1 {
+            assert!(
+                self.entries
+                    .insert(path[0].clone(), HostTreeEntry::Function(site))
+                    .is_none()
+            );
+            return;
+        }
+        let owner = if self.owner.is_empty() {
+            source[0].clone()
+        } else {
+            format!("{}/{}", self.owner, source[0])
+        };
+        let entry = self.entries.entry(path[0].clone()).or_insert_with(|| {
+            HostTreeEntry::Child(HostTree {
+                owner,
+                entries: BTreeMap::new(),
+            })
+        });
+        let HostTreeEntry::Child(child) = entry else {
+            unreachable!("host path crosses a callable")
+        };
+        child.insert(&path[1..], &source[1..], site);
+    }
+
+    fn retained_only(&self) -> bool {
+        self.entries.values().all(|entry| match entry {
+            HostTreeEntry::Child(child) => child.retained_only(),
+            HostTreeEntry::Function(site) => site.retained().is_some(),
+        })
+    }
+}
+
+fn render_host_tree(
+    tree: &HostTree<'_>,
     package: &Package<Routed>,
     prepared: &PreparedBoundaryCallableSites,
-    brand: &js::Brand,
     names: &TsNames,
     opaque_types: &mut OpaqueTsTypes,
     out: &mut String,
+    depth: usize,
 ) -> Result<(), EmitError> {
-    let private = format!("__{}", brand.handle);
-    out.push_str(&format!(
-        "\ninterface {private}Host<B extends {}> {{",
-        names.host_types
-    ));
-
-    // Group host fns by their declaring module's JS namespace, in the
-    // descriptor's module-path-sorted order for byte-stable output —
-    // the same grouping `render_js_host_factory_prelude` uses.
-    let mut by_namespace: BTreeMap<String, Vec<PreparedBoundaryCallableSite<'_>>> = BTreeMap::new();
-    for site in prepared.sites() {
-        if matches!(
-            site.site().owner(),
-            BoundaryFacadeSiteOwner::HostFunction { .. }
-        ) {
-            let module_path = site.site().module_segments().join("/");
-            by_namespace
-                .entry(host_module_key(&module_path))
-                .or_default()
-                .push(site);
-        }
-    }
-
-    if by_namespace.is_empty() {
-        out.push_str("}\n");
-    } else {
-        out.push('\n');
-        for (ns, fns) in &by_namespace {
-            let module_is_retained = fns.iter().all(|site| site.retained().is_some());
-            if module_is_retained {
-                let module = fns
-                    .first()
-                    .map(|site| site.site().module_segments().join("/"))
-                    .unwrap_or_default();
-                render_deprecated_jsdoc(
-                    out,
-                    "  ",
-                    &format!("Host module `{module}` is retained for removed host functions."),
-                );
-            }
-            out.push_str(&format!(
-                "  readonly {}{}: {{\n",
-                ts_property_key(ns),
-                if module_is_retained { "?" } else { "" }
-            ));
-            for site in fns {
-                render_doc(
-                    out,
-                    "    ",
-                    super::super::boundary_docs::callable(package, *site),
-                );
-                let BoundaryFacadeSiteOwner::HostFunction { name } = site.site().owner() else {
-                    unreachable!("host namespace catalog contains only host functions")
-                };
-                if let Some(metadata) = site.retained() {
+    let indent = "  ".repeat(depth);
+    for (key, entry) in &tree.entries {
+        match entry {
+            HostTreeEntry::Child(child) => {
+                let retained = child.retained_only();
+                if retained {
                     render_deprecated_jsdoc(
                         out,
-                        "    ",
+                        &indent,
+                        &format!(
+                            "Host module `{}` is retained for removed host functions.",
+                            child.owner
+                        ),
+                    );
+                }
+                out.push_str(&format!(
+                    "{indent}readonly {}{}: {{\n",
+                    ts_property_key(key),
+                    if retained { "?" } else { "" }
+                ));
+                render_host_tree(
+                    child,
+                    package,
+                    prepared,
+                    names,
+                    opaque_types,
+                    out,
+                    depth + 1,
+                )?;
+                out.push_str(&format!("{indent}}};\n"));
+            }
+            HostTreeEntry::Function(site) => {
+                render_doc(
+                    out,
+                    &indent,
+                    super::super::boundary_docs::callable(package, *site),
+                );
+                if let Some(metadata) = site.retained() {
+                    let BoundaryFacadeSiteOwner::HostFunction { name } = site.site().owner() else {
+                        unreachable!()
+                    };
+                    render_deprecated_jsdoc(
+                        out,
+                        &indent,
                         &format!(
                             "Host fn `{}.{name}` was removed at v({}).",
                             site.site().module_segments().join("/"),
@@ -2534,21 +3154,47 @@ fn render_host_interface(
                     );
                 }
                 out.push_str(&format!(
-                    "    readonly {}{}: {};",
-                    ts_member_name(name),
+                    "{indent}readonly {}{}: {};\n",
+                    ts_property_key(key),
                     if site.retained().is_some() { "?" } else { "" },
-                    render_prepared_callable(*site, names, opaque_types)?
+                    render_prepared_callable(*site, package, prepared, names, opaque_types)?
                 ));
-                out.push('\n');
             }
-            out.push_str("  };\n");
         }
-        out.push_str("}\n");
+    }
+    Ok(())
+}
+
+fn render_host_interface(
+    package: &Package<Routed>,
+    prepared: &PreparedBoundaryCallableSites,
+    host_names: &crate::backends::js::return_names::ReturnNames,
+    brand: &js::Brand,
+    names: &TsNames,
+    opaque_types: &mut OpaqueTsTypes,
+    out: &mut String,
+) -> Result<(), EmitError> {
+    let private = format!("__{}", brand.handle);
+    let mut tree = HostTree::default();
+    for site in prepared.sites() {
+        let BoundaryFacadeSiteOwner::HostFunction { name } = site.site().owner() else {
+            continue;
+        };
+        let owner = site.site().module_segments().join("/");
+        let mut path = host_names.module_path(&owner);
+        path.push(host_names.function(&owner, name).to_owned());
+        tree.insert(&path, site.site().module_segments(), site);
     }
     out.push_str(&format!(
-        "\nexport type {}<B extends {} = {}> =\n  {private}Errors<B> extends never ? {private}Host<B> : {private}Errors<B>;\n",
-        brand.host_ty, names.host_types, names.host_types
+        "\ninterface {private}Host<B extends {}> {{",
+        names.host_types
     ));
+    if !tree.entries.is_empty() {
+        out.push('\n');
+        render_host_tree(&tree, package, prepared, names, opaque_types, out, 1)?;
+    }
+    out.push_str("}\n");
+    out.push_str(&format!("\nexport type {}<B extends {} = {}> =\n  {private}Errors<B> extends never ? {private}Host<B> : {private}Errors<B>;\n", brand.host_ty, names.host_types, names.host_types));
     Ok(())
 }
 
@@ -2564,13 +3210,18 @@ fn render_host_interface(
 /// the internal handle is empty. The exported conditional alias withholds all
 /// members when `B` fails validation.
 fn render_package_interface(
-    package: &Package<Routed>,
-    prepared: &PreparedBoundaryCallableSites,
+    context: &TsDeclarationContext<'_>,
+    rows: &[crate::backends::js::rows::RowView<'_>],
+    return_names: &crate::backends::js::return_names::ReturnNames,
     brand: &js::Brand,
-    names: &TsNames,
     opaque_types: &mut OpaqueTsTypes,
     out: &mut String,
 ) -> Result<(), EmitError> {
+    let TsDeclarationContext {
+        package,
+        prepared,
+        names,
+    } = *context;
     let mut tree = SurfaceTree::default();
     let mut newtype_members = BTreeMap::new();
 
@@ -2578,8 +3229,12 @@ fn render_package_interface(
     // public member scheme. Neither branch scans Routed declarations again.
     for declaration in prepared.public_newtypes() {
         let module_path = declaration.name().module_segments().join("/");
-        let mut path = ts_facade_module_path(&module_path);
-        path.push(FacadeSelector::Type(declaration.name().name().to_owned()).facade_name(false));
+        let mut path = return_names.module_path(&module_path);
+        path.push(
+            return_names
+                .nominal(&module_path, declaration.name().name())
+                .to_owned(),
+        );
         newtype_members.insert(
             path,
             (
@@ -2589,27 +3244,44 @@ fn render_package_interface(
         );
     }
     for site in prepared.sites().filter(|site| site.execution().is_some()) {
+        if matches!(
+            site.site().owner(),
+            BoundaryFacadeSiteOwner::HostFunction { .. }
+        ) {
+            continue;
+        }
         let module_path = site.site().module_segments().join("/");
-        let mut path = ts_facade_module_path(&module_path);
+        let mut path = return_names.module_path(&module_path);
         match site.site().owner() {
             BoundaryFacadeSiteOwner::ExportedFunction { name } => {
-                path.push(host_name_core(name));
+                path.push(return_names.function(&module_path, name).to_owned());
                 tree.insert(
                     &path,
-                    SurfaceLeaf::Fn(render_prepared_callable(site, names, opaque_types)?),
+                    SurfaceLeaf::Fn(render_prepared_callable(
+                        site,
+                        package,
+                        prepared,
+                        names,
+                        opaque_types,
+                    )?),
                     super::super::boundary_docs::callable(package, site),
                 );
             }
             BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, member }
             | BoundaryFacadeSiteOwner::NewtypeProjector { newtype, member } => {
-                path.push(FacadeSelector::Type(newtype.clone()).facade_name(false));
+                path.push(return_names.nominal(&module_path, newtype).to_owned());
+                let role = match site.site().owner() {
+                    BoundaryFacadeSiteOwner::NewtypeConstructor { .. } => "ctor",
+                    BoundaryFacadeSiteOwner::NewtypeProjector { .. } => "projector",
+                    _ => unreachable!("newtype member has its semantic role"),
+                };
                 newtype_members
                     .get_mut(&path)
                     .expect("a public newtype member has a live inventory entry")
                     .0
                     .insert(
-                        ts_member_name(member),
-                        render_prepared_callable(site, names, opaque_types)?,
+                        ts_property_key(return_names.member(&module_path, newtype, role, member)),
+                        render_prepared_callable(site, package, prepared, names, opaque_types)?,
                     );
             }
             BoundaryFacadeSiteOwner::HostFunction { .. } => {}
@@ -2617,6 +3289,13 @@ fn render_package_interface(
     }
     for (path, (members, doc)) in newtype_members {
         tree.insert(&path, SurfaceLeaf::Namespace(members), doc);
+    }
+    for row in rows {
+        let module = row.name.module_segments().join("/");
+        let mut path = return_names.module_path(&module);
+        path.push(return_names.alias(&module, row.name.name()).to_owned());
+        let members = render_named_product_row(row, context, opaque_types)?;
+        tree.insert(&path, SurfaceLeaf::Namespace(members), None);
     }
 
     let private = format!("__{}", brand.handle);
@@ -2633,12 +3312,175 @@ fn render_package_interface(
     Ok(())
 }
 
-fn ts_facade_module_path(module_path: &str) -> Vec<String> {
-    module_facade_path(module_path)
-        .iter()
-        .enumerate()
-        .map(|(index, selector)| selector.facade_name(index == 0))
-        .collect()
+fn render_named_product_row(
+    row: &crate::backends::js::rows::RowView<'_>,
+    declarations: &TsDeclarationContext<'_>,
+    types: &mut OpaqueTsTypes,
+) -> Result<BTreeMap<String, String>, EmitError> {
+    let TsDeclarationContext {
+        package,
+        prepared,
+        names,
+    } = *declarations;
+    let mut scope = TsFacadeScope::default();
+    let mut binders = Vec::new();
+    let mut arguments = Vec::new();
+    for id in row.alias.binders() {
+        let binder = row.alias.values.binder(id);
+        binders.push(scope.bind(id, &binder.name, &binder.kind, names));
+        arguments.push(scope.lookup(id)?.to_owned());
+    }
+    let canonical = render_source_alias(row.name, &arguments, types)?;
+    let projection = project_live_declared_aliases(package, row.name, row.alias, |name| {
+        types.source_aliases.contains_key(name)
+    });
+    let context = TsFacadeRenderContext {
+        plan: &row.alias.plan,
+        values: &row.alias.values,
+        execution: &row.alias.execution,
+        transparent_payloads: &row.alias.transparent_payloads,
+        nominals: &row.alias.nominals,
+        names,
+        scope: &scope,
+        alias_display: TsAliasDisplay::Occurrences {
+            aliases: &projection,
+            package,
+            prepared,
+        },
+    };
+    let mut inputs = Vec::new();
+    let mut outputs = Vec::new();
+    let mut tail = context.values.root();
+    let mut enclosing_alias = None;
+    for (index, field) in row.fields.iter().enumerate() {
+        let key = ts_property_key(&crate::backends::js::rows::field_name(field.key));
+        let last = index + 1 == row.fields.len();
+        if !last {
+            if projection.uses.contains_key(&tail) {
+                enclosing_alias = Some((index, render_value_use(context, tail, types)?));
+            }
+            let ValueUse::Product { right, .. } = context.values.use_at(tail) else {
+                unreachable!("a prepared product row follows its binary right spine");
+            };
+            tail = *right;
+        }
+        let raw_field = (field.constructor.is_none() || field.projector.is_none())
+            .then(|| {
+                if !projection.uses.contains_key(&field.value)
+                    && (enclosing_alias.is_some()
+                        || field.nominal.is_some_and(|name| {
+                            row.alias
+                                .nominals
+                                .declaration(name)
+                                .is_some_and(|declaration| {
+                                    declaration.public_structural_payload().is_none()
+                                })
+                        }))
+                {
+                    let (start, base) = enclosing_alias
+                        .as_ref()
+                        .map_or((0, &canonical), |(start, base)| (*start, base));
+                    let right = r#"["_1"]"#.repeat(index - start);
+                    let left = if last { "" } else { r#"["_0"]"# };
+                    Ok(format!("{base}{right}{left}"))
+                } else {
+                    render_value_use(context, field.value, types)
+                }
+            })
+            .transpose()?;
+        let mut operation =
+            |member: Option<&crate::backends::boundary_facade::BoundaryFacadeSiteId>,
+             constructor| {
+                let Some(member) = member else {
+                    return Ok(raw_field
+                        .as_ref()
+                        .expect("a canonical field needs its type")
+                        .clone());
+                };
+                let site = prepared
+                    .site(member)
+                    .expect("a named field refers to a public member");
+                let arguments = match context.values.use_at(field.value) {
+                    ValueUse::Apply { args, .. } => args.as_slice(),
+                    _ => &[],
+                };
+                render_named_row_member(declarations, context, site, arguments, constructor, types)
+            };
+        let input = operation(field.constructor.as_ref(), true)?;
+        let output = operation(field.projector.as_ref(), false)?;
+        inputs.push(format!("readonly {key}: {input}"));
+        outputs.push(format!("readonly {key}: {output}"));
+    }
+    let generic = |binders: &[String]| {
+        if binders.is_empty() {
+            String::new()
+        } else {
+            format!("<{}>", binders.join(", "))
+        }
+    };
+    Ok(BTreeMap::from([
+        (
+            "fromFields".to_owned(),
+            format!(
+                "{}(fields: {{ {} }}) => {canonical}",
+                generic(&binders),
+                inputs.join("; ")
+            ),
+        ),
+        (
+            "fields".to_owned(),
+            format!(
+                "{}(value: {canonical}) => {{ {} }}",
+                generic(&binders),
+                outputs.join("; ")
+            ),
+        ),
+    ]))
+}
+
+fn render_named_row_member(
+    declarations: &TsDeclarationContext<'_>,
+    parent: TsFacadeRenderContext<'_>,
+    site: PreparedBoundaryCallableSite<'_>,
+    arguments: &[ValueUseId],
+    constructor: bool,
+    types: &mut OpaqueTsTypes,
+) -> Result<String, EmitError> {
+    let plan = site.plan();
+    let values = plan.value_plan();
+    let mut scope = parent.scope.clone();
+    scope.rendered.clear();
+    let mut root = values.root();
+    for argument in arguments {
+        let ValueUse::Forall { binder, result } = values.use_at(root) else {
+            unreachable!("a direct field operation binds its nominal universals");
+        };
+        let name = render_value_use(parent, *argument, types)?;
+        scope.occupied.insert(name.clone());
+        scope.rendered.insert(*binder, name);
+        root = *result;
+    }
+    let ValueUse::Function { domain, result, .. } = values.use_at(root) else {
+        unreachable!("a public nominal field member has a checked value stage");
+    };
+    let projection = project_live_callable_aliases(declarations.package, site, |name| {
+        types.source_aliases.contains_key(name)
+    });
+    let context = TsFacadeRenderContext {
+        plan: plan.facade(),
+        values,
+        execution: site.presentation().root_uses(),
+        transparent_payloads: site.presentation().transparent_payloads(),
+        nominals: site.nominals(),
+        names: parent.names,
+        scope: &scope,
+        alias_display: TsAliasDisplay::Occurrences {
+            aliases: &projection,
+            package: declarations.package,
+            prepared: declarations.prepared,
+        },
+    };
+    render_value_use(context, if constructor { *domain } else { *result }, types)
 }
 
 fn opaque_ts_type_name(module_path: &str, name: &str) -> String {
@@ -2685,7 +3527,7 @@ fn render_recursive_structural_interfaces(
         let dependencies = dependency.dependencies;
         let presentation_layout = dependency.layout;
         let arguments = (0..type_params.len())
-            .map(|index| format!("T{index}"))
+            .map(|index| catalog_binder(index, names))
             .collect::<Vec<_>>();
         let carrier = opaque_ts_type_name(&name.module_segments().join("/"), name.name());
         let payload_presentation =
@@ -2702,19 +3544,30 @@ fn render_recursive_structural_interfaces(
             plan: payload.facade(),
             values: payload.value_plan(),
             execution: payload_presentation,
-            execution_layout: presentation_layout,
+            transparent_payloads: presentation_layout.transparent_payloads(),
             nominals: dependencies,
             names,
             scope: &scope,
+            alias_display: if prepared.public_newtype(&name).is_some() {
+                TsAliasDisplay::Package { package, prepared }
+            } else {
+                TsAliasDisplay::None
+            },
         };
-        let payload =
-            render_newtype_payload(context, payload, &arguments, payload_presentation, types);
+        let payload = render_newtype_payload(
+            context,
+            &name,
+            payload,
+            &arguments,
+            payload_presentation,
+            types,
+        );
         let popped = types.structural_stack.pop();
         debug_assert_eq!(popped.as_deref(), Some(carrier.as_str()));
 
         let mut binders = vec![format!("B extends {}", names.host_types)];
         binders.extend(type_params.iter().enumerate().map(|(index, parameter)| {
-            let binder = format!("T{index}");
+            let binder = arguments[index].clone();
             if matches!(parameter.kind(), Kind::Star) {
                 binder
             } else {
@@ -2855,14 +3708,46 @@ impl TsFacadeScope {
 }
 
 #[derive(Clone, Copy)]
+enum TsAliasDisplay<'a> {
+    None,
+    Package {
+        package: &'a Package<Routed>,
+        prepared: &'a PreparedBoundaryCallableSites,
+    },
+    Occurrences {
+        aliases: &'a BoundaryAliasUses,
+        package: &'a Package<Routed>,
+        prepared: &'a PreparedBoundaryCallableSites,
+    },
+    Arguments {
+        package: &'a Package<Routed>,
+        prepared: &'a PreparedBoundaryCallableSites,
+    },
+}
+
+impl<'a> TsAliasDisplay<'a> {
+    fn live_package(self) -> Option<(&'a Package<Routed>, &'a PreparedBoundaryCallableSites)> {
+        match self {
+            Self::None => None,
+            Self::Package { package, prepared }
+            | Self::Occurrences {
+                package, prepared, ..
+            }
+            | Self::Arguments { package, prepared } => Some((package, prepared)),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 struct TsFacadeRenderContext<'a> {
     plan: &'a BoundaryFacadePlan,
     values: &'a ValuePlan,
     execution: &'a BoundaryFacadeExecutionPlan,
-    execution_layout: &'a CallablePresentationLayout,
+    transparent_payloads: &'a BTreeMap<QualifiedTypeName, BoundaryFacadeExecutionPlan>,
     nominals: &'a BoundaryNominalDependencies,
     names: &'a TsNames,
     scope: &'a TsFacadeScope,
+    alias_display: TsAliasDisplay<'a>,
 }
 
 impl<'a> TsFacadeRenderContext<'a> {
@@ -2874,16 +3759,19 @@ impl<'a> TsFacadeRenderContext<'a> {
             plan: self.plan,
             values: self.values,
             execution: self.execution,
-            execution_layout: self.execution_layout,
+            transparent_payloads: self.transparent_payloads,
             nominals: self.nominals,
             names: self.names,
             scope,
+            alias_display: self.alias_display,
         }
     }
 }
 
 fn render_prepared_callable(
     site: PreparedBoundaryCallableSite<'_>,
+    package: &Package<Routed>,
+    prepared: &PreparedBoundaryCallableSites,
     names: &TsNames,
     opaque_types: &mut OpaqueTsTypes,
 ) -> Result<String, EmitError> {
@@ -2892,19 +3780,37 @@ fn render_prepared_callable(
         site.retained()
             .map(|metadata| metadata.removed_at_version()),
     );
-    let rendered = render_prepared_callable_inner(site, names, opaque_types);
+    let projection = if opaque_types.source_aliases.is_empty() {
+        BoundaryAliasUses::default()
+    } else {
+        project_live_callable_aliases(package, site, |name| {
+            opaque_types.source_aliases.contains_key(name)
+        })
+    };
+    let rendered = render_prepared_callable_inner(
+        site,
+        TsAliasDisplay::Occurrences {
+            aliases: &projection,
+            package,
+            prepared,
+        },
+        names,
+        opaque_types,
+    );
     opaque_types.active_retained_at = previous;
     rendered
 }
 
 fn render_prepared_callable_inner(
     site: PreparedBoundaryCallableSite<'_>,
+    alias_display: TsAliasDisplay<'_>,
     names: &TsNames,
     opaque_types: &mut OpaqueTsTypes,
 ) -> Result<String, EmitError> {
     let plan = site.plan();
     let entry = plan.entry();
     let presentation = site.presentation();
+    let mut value_stage = 0;
     let mut scope = TsFacadeScope::default();
     let mut binders = Vec::new();
     let mut params = Vec::new();
@@ -2923,15 +3829,24 @@ fn render_prepared_callable_inner(
                     plan: plan.facade(),
                     values: plan.value_plan(),
                     execution: presentation.root_uses(),
-                    execution_layout: presentation,
+                    transparent_payloads: presentation.transparent_payloads(),
                     nominals: site.nominals(),
                     names,
                     scope: &scope,
+                    alias_display,
                 };
+                let roots = match alias_display {
+                    TsAliasDisplay::Occurrences { aliases, .. } => {
+                        aliases.parameters.get(value_stage)
+                    }
+                    _ => None,
+                };
+                value_stage += 1;
                 params.extend(render_callable_value_params(
                     context,
                     slots,
                     layout,
+                    roots.map_or(&[], Vec::as_slice),
                     opaque_types,
                 )?)
             }
@@ -2946,10 +3861,11 @@ fn render_prepared_callable_inner(
         plan: plan.facade(),
         values: plan.value_plan(),
         execution: presentation.root_uses(),
-        execution_layout: presentation,
+        transparent_payloads: presentation.transparent_payloads(),
         nominals: site.nominals(),
         names,
         scope: &scope,
+        alias_display,
     };
     let result = render_facade_use(context, entry.returned, opaque_types)?;
     let generics = if binders.is_empty() {
@@ -2957,10 +3873,65 @@ fn render_prepared_callable_inner(
     } else {
         format!("<{}>", binders.join(", "))
     };
+    let parameter_names = presentation.native_parameter_names(true, "p", |name| {
+        let name = host_name_core(name);
+        (!matches!(
+            name.as_str(),
+            "arguments"
+                | "await"
+                | "break"
+                | "case"
+                | "catch"
+                | "class"
+                | "const"
+                | "continue"
+                | "debugger"
+                | "default"
+                | "delete"
+                | "do"
+                | "else"
+                | "enum"
+                | "eval"
+                | "export"
+                | "extends"
+                | "false"
+                | "finally"
+                | "for"
+                | "function"
+                | "if"
+                | "implements"
+                | "import"
+                | "in"
+                | "instanceof"
+                | "interface"
+                | "let"
+                | "new"
+                | "null"
+                | "package"
+                | "private"
+                | "protected"
+                | "public"
+                | "return"
+                | "static"
+                | "super"
+                | "switch"
+                | "this"
+                | "throw"
+                | "true"
+                | "try"
+                | "typeof"
+                | "var"
+                | "void"
+                | "while"
+                | "with"
+                | "yield"
+        ))
+        .then_some(name)
+    });
     let params = params
         .into_iter()
         .enumerate()
-        .map(|(index, ty)| format!("p{index}: {ty}"))
+        .map(|(index, ty)| format!("{}: {ty}", parameter_names[index]))
         .collect::<Vec<_>>();
     Ok(format!("{generics}({}) => {result}", params.join(", ")))
 }
@@ -2969,10 +3940,18 @@ fn render_callable_value_params(
     context: TsFacadeRenderContext<'_>,
     slots: &[FacadeUseId],
     layout: &CallableValueStageLayout,
+    parameter_roots: &[ValueUseId],
     opaque_types: &mut OpaqueTsTypes,
 ) -> Result<Vec<String>, EmitError> {
     let mut params = Vec::with_capacity(layout.source_param_count());
-    for source in layout.source_params() {
+    for (index, source) in layout.source_params().iter().enumerate() {
+        if source.adapter()
+            != crate::backends::boundary_facade::CallableSourceParamAdapter::UnitValue
+            && let Some(&root) = parameter_roots.get(index)
+        {
+            params.push(render_value_use(context, root, opaque_types)?);
+            continue;
+        }
         if let Some(ty) =
             context
                 .values
@@ -2987,6 +3966,68 @@ fn render_callable_value_params(
         }
     }
     Ok(params)
+}
+
+fn render_source_alias(
+    name: &QualifiedTypeName,
+    args: &[String],
+    opaque_types: &mut OpaqueTsTypes,
+) -> Result<String, EmitError> {
+    let alias = &opaque_types.source_aliases[name];
+    if args.len() != alias.arity {
+        return Err(internal_type_error(
+            "display alias argument count disagrees with its declaration",
+        ));
+    }
+    if let Some(uses) = &mut opaque_types.collect_alias_bindings {
+        uses.aliases.insert(name.clone());
+    }
+    let mut arguments = binding_argument(opaque_types.aliases_using_bindings.contains(name));
+    arguments.extend_from_slice(args);
+    Ok(ts_type_application(&alias.declaration, &arguments))
+}
+
+fn render_projected_alias(
+    alias: &BoundaryAliasUse,
+    package: &Package<Routed>,
+    prepared: &PreparedBoundaryCallableSites,
+    scope: &TsFacadeScope,
+    names: &TsNames,
+    opaque_types: &mut OpaqueTsTypes,
+) -> Result<String, EmitError> {
+    let ambient = alias
+        .scope
+        .iter()
+        .map(|(param, _)| param.clone())
+        .collect::<Vec<_>>();
+    let mut args = Vec::with_capacity(alias.arguments.len());
+    for argument in &alias.arguments {
+        let (prepared_argument, binders) =
+            prepare_live_alias_display_argument(package, &ambient, argument, prepared, |name| {
+                opaque_types.source_aliases.contains_key(name)
+            })
+            .map_err(|error| internal_type_error(&format!("TypeScript alias argument: {error}")))?;
+        let mut argument_scope = scope.clone();
+        argument_scope.rendered.clear();
+        for (local, (_, parent)) in binders.into_iter().zip(&alias.scope) {
+            argument_scope
+                .rendered
+                .insert(local, scope.lookup(*parent)?.to_owned());
+        }
+        let values = ValuePlan::from_facade(&prepared_argument.semantic);
+        let context = TsFacadeRenderContext {
+            plan: &prepared_argument.semantic,
+            values: &values,
+            execution: &prepared_argument.execution,
+            transparent_payloads: &prepared_argument.transparent_payloads,
+            nominals: &prepared_argument.nominals,
+            names,
+            scope: &argument_scope,
+            alias_display: TsAliasDisplay::Arguments { package, prepared },
+        };
+        args.push(render_value_use(context, values.root(), opaque_types)?);
+    }
+    render_source_alias(&alias.name, &args, opaque_types)
 }
 
 fn render_facade_use(
@@ -3021,50 +4062,70 @@ fn render_value_use(
     let mut rendered = Vec::new();
     while let Some(task) = tasks.pop() {
         match task {
-            Task::Enter(id) => match context.values.use_at(id) {
-                ValueUse::Unit => rendered.push("null".to_owned()),
-                ValueUse::Bottom => rendered.push("never".to_owned()),
-                ValueUse::Bound(binder) => rendered.push(scope.lookup(*binder)?.to_owned()),
-                ValueUse::Nominal(name) => rendered.push(render_facade_nominal(
-                    context.with_scope(&scope),
-                    name,
-                    Vec::new(),
-                    opaque_types,
-                )?),
-                ValueUse::Apply { constructor, args } => {
-                    let nominal =
-                        matches!(context.values.use_at(*constructor), ValueUse::Nominal(_));
-                    tasks.push(Task::Apply {
-                        constructor: *constructor,
-                        len: args.len(),
-                        nominal,
-                    });
-                    tasks.extend(args.iter().rev().copied().map(Task::Enter));
-                    if !nominal {
-                        tasks.push(Task::Enter(*constructor));
+            Task::Enter(id) => {
+                if let TsAliasDisplay::Occurrences {
+                    aliases,
+                    package,
+                    prepared,
+                } = context.alias_display
+                    && let Some(alias) = aliases.uses.get(&id)
+                {
+                    rendered.push(render_projected_alias(
+                        alias,
+                        package,
+                        prepared,
+                        &scope,
+                        context.names,
+                        opaque_types,
+                    )?);
+                    continue;
+                }
+                match context.values.use_at(id) {
+                    ValueUse::Unit => rendered.push("null".to_owned()),
+                    ValueUse::Bottom => rendered.push("never".to_owned()),
+                    ValueUse::Bound(binder) => rendered.push(scope.lookup(*binder)?.to_owned()),
+                    ValueUse::Nominal(name) => rendered.push(render_facade_nominal(
+                        context.with_scope(&scope),
+                        name,
+                        Vec::new(),
+                        opaque_types,
+                    )?),
+                    ValueUse::Apply { constructor, args } => {
+                        let nominal =
+                            matches!(context.values.use_at(*constructor), ValueUse::Nominal(_));
+                        tasks.push(Task::Apply {
+                            constructor: *constructor,
+                            len: args.len(),
+                            nominal,
+                        });
+                        tasks.extend(args.iter().rev().copied().map(Task::Enter));
+                        if !nominal {
+                            tasks.push(Task::Enter(*constructor));
+                        }
+                    }
+                    ValueUse::Product { left, right } | ValueUse::Sum { left, right } => {
+                        tasks.push(Task::Binary(matches!(
+                            context.values.use_at(id),
+                            ValueUse::Sum { .. }
+                        )));
+                        tasks.push(Task::Enter(*right));
+                        tasks.push(Task::Enter(*left));
+                    }
+                    ValueUse::Function { domain, result, .. } => {
+                        tasks.push(Task::Function);
+                        tasks.push(Task::Enter(*result));
+                        tasks.push(Task::Enter(*domain));
+                    }
+                    ValueUse::Forall { binder, result } => {
+                        let metadata = context.values.binder(*binder);
+                        let prior = scope.clone();
+                        let binder =
+                            scope.bind(*binder, &metadata.name, &metadata.kind, context.names);
+                        tasks.push(Task::Forall { binder, prior });
+                        tasks.push(Task::Enter(*result));
                     }
                 }
-                ValueUse::Product { left, right } | ValueUse::Sum { left, right } => {
-                    tasks.push(Task::Binary(matches!(
-                        context.values.use_at(id),
-                        ValueUse::Sum { .. }
-                    )));
-                    tasks.push(Task::Enter(*right));
-                    tasks.push(Task::Enter(*left));
-                }
-                ValueUse::Function { domain, result, .. } => {
-                    tasks.push(Task::Function);
-                    tasks.push(Task::Enter(*result));
-                    tasks.push(Task::Enter(*domain));
-                }
-                ValueUse::Forall { binder, result } => {
-                    let metadata = context.values.binder(*binder);
-                    let prior = scope.clone();
-                    let binder = scope.bind(*binder, &metadata.name, &metadata.kind, context.names);
-                    tasks.push(Task::Forall { binder, prior });
-                    tasks.push(Task::Enter(*result));
-                }
-            },
+            }
             Task::Binary(sum) => {
                 let right = rendered.pop().expect("binary value has a right child");
                 let left = rendered.pop().expect("binary value has a left child");
@@ -3108,7 +4169,12 @@ fn render_value_use(
                                 )
                             })
                     })?;
-                    render_facade_application(&head, kind.arity(), &args, context.names)?
+                    render_facade_application(
+                        &head,
+                        kind_argument_domains(&kind).into_iter(),
+                        &args,
+                        context.names,
+                    )?
                 };
                 rendered.push(result);
             }
@@ -3230,6 +4296,11 @@ fn render_facade_nominal(
     rendered_args: Vec<String>,
     opaque_types: &mut OpaqueTsTypes,
 ) -> Result<String, EmitError> {
+    if matches!(context.alias_display, TsAliasDisplay::Arguments { .. })
+        && opaque_types.source_aliases.contains_key(name)
+    {
+        return render_source_alias(name, &rendered_args, opaque_types);
+    }
     let declaration = context.nominals.declaration(name).ok_or_else(|| {
         internal_type_error(&format!(
             "prepared facade omitted nominal dependency `{}.{}`",
@@ -3251,6 +4322,7 @@ fn render_facade_nominal(
                 Ok(role_to_ts_type(*role).to_owned())
             }
             BoundaryHostTypeBinding::Roleless => {
+                opaque_types.use_bindings();
                 let module = name.module_segments().join("/");
                 let head = if matches!(
                     opaque_types.host_binding_origins.get(name),
@@ -3269,7 +4341,12 @@ fn render_facade_nominal(
                         ts_string_literal(&host_name_core(name.name()))
                     )
                 };
-                render_facade_application(&head, type_params.len(), &rendered_args, context.names)
+                render_facade_application(
+                    &head,
+                    type_params.iter().map(|parameter| parameter.kind()),
+                    &rendered_args,
+                    context.names,
+                )
             }
         },
         BoundaryNominalDeclaration::Newtype { type_params, .. } => {
@@ -3279,10 +4356,11 @@ fn render_facade_nominal(
                 ));
             }
             if rendered_args.len() < type_params.len() {
+                opaque_types.use_bindings();
                 let witness = newtype_witness_name(context.names, name);
                 return render_facade_application(
                     &format!("{witness}<B>"),
-                    type_params.len(),
+                    type_params.iter().map(|parameter| parameter.kind()),
                     &rendered_args,
                     context.names,
                 );
@@ -3294,6 +4372,7 @@ fn render_facade_nominal(
                 });
             let carrier = opaque_ts_type_name(&name.module_segments().join("/"), name.name());
             if nominal {
+                opaque_types.use_bindings();
                 opaque_types.insert(
                     carrier.clone(),
                     type_params
@@ -3307,6 +4386,7 @@ fn render_facade_nominal(
                 return Ok(format!("{carrier}<{}>", all.join(", ")));
             }
             if opaque_types.structural_stack.contains(&carrier) {
+                opaque_types.use_bindings();
                 opaque_types.insert_recursive_structural(name);
                 let mut all = vec!["B".to_owned()];
                 all.extend(rendered_args);
@@ -3318,18 +4398,15 @@ fn render_facade_nominal(
             }
             let payload =
                 transparent_payload.expect("a transparent declaration owns a prepared payload");
-            let payload_presentation =
-                context
-                    .execution_layout
-                    .transparent_payload(name)
-                    .ok_or_else(|| {
-                        internal_type_error(
-                            "prepared transparent TypeScript nominal has no payload presentation layout",
-                        )
-                    })?;
+            let payload_presentation = context.transparent_payloads.get(name).ok_or_else(|| {
+                internal_type_error(
+                    "prepared transparent TypeScript nominal has no payload presentation layout",
+                )
+            })?;
             opaque_types.structural_stack.push(carrier.clone());
             let rendered_payload = render_newtype_payload(
                 context,
+                name,
                 payload,
                 &rendered_args,
                 payload_presentation,
@@ -3348,6 +4425,7 @@ fn render_facade_nominal(
 
 fn render_newtype_payload(
     context: TsFacadeRenderContext<'_>,
+    name: &QualifiedTypeName,
     payload: &BoundaryNewtypePayloadPlan,
     args: &[String],
     payload_execution: &BoundaryFacadeExecutionPlan,
@@ -3363,42 +4441,86 @@ fn render_newtype_payload(
         nested.occupied.insert(argument.clone());
         nested.rendered.insert(*binder, argument.clone());
     }
+    let live_package = context
+        .alias_display
+        .live_package()
+        .filter(|_| opaque_types.active_retained_at.is_none());
+    let projection = live_package
+        .filter(|_| !opaque_types.source_aliases.is_empty())
+        .map(|(package, _)| {
+            opaque_types
+                .alias_payloads
+                .entry(name.clone())
+                .or_insert_with(|| {
+                    std::sync::Arc::new(project_live_nominal_payload_aliases(
+                        package,
+                        name,
+                        payload,
+                        |name| opaque_types.source_aliases.contains_key(name),
+                    ))
+                })
+                .clone()
+        });
     let payload_context = TsFacadeRenderContext {
         plan: payload.facade(),
         values: payload.value_plan(),
         execution: payload_execution,
-        execution_layout: context.execution_layout,
+        transparent_payloads: context.transparent_payloads,
         nominals: context.nominals,
         names: context.names,
         scope: context.scope,
+        alias_display: match (projection.as_deref(), live_package) {
+            (Some(aliases), Some((package, prepared))) => TsAliasDisplay::Occurrences {
+                aliases,
+                package,
+                prepared,
+            },
+            _ => TsAliasDisplay::None,
+        },
     }
     .with_scope(&nested);
     render_facade_use(payload_context, payload.payload_root(), opaque_types)
 }
 
-fn render_facade_application(
+fn catalog_binder(index: usize, names: &TsNames) -> String {
+    let preferred = format!("T{index}");
+    if names.source_alias_names.contains(&preferred) {
+        format!("__KioTypeArg{index}")
+    } else {
+        preferred
+    }
+}
+
+fn render_facade_application<'a>(
     head: &str,
-    arity: usize,
+    domains: impl ExactSizeIterator<Item = &'a Kind>,
     args: &[String],
     names: &TsNames,
 ) -> Result<String, EmitError> {
+    let arity = domains.len();
     if args.len() > arity {
         return Err(internal_type_error(
             "prepared type application exceeds constructor arity",
         ));
     }
-    if arity == 0 {
-        return Ok(head.to_owned());
-    }
     if args.is_empty() {
         return Ok(head.to_owned());
     }
-    let op = if args.len() == arity {
-        &names.apply
-    } else {
-        &names.bind
-    };
-    Ok(format!("{op}<{head}, readonly [{}]>", args.join(", ")))
+    let arguments = args.join(", ");
+    if args.len() == arity {
+        return Ok(format!("{}<{head}, readonly [{arguments}]>", names.apply));
+    }
+    // The checked residual kind is already known. A public Bind over a generic
+    // host witness still has error branches and cannot satisfy a kind bound.
+    let remaining = domains
+        .skip(args.len())
+        .map(|kind| type_lambda_argument_constraint(kind, names))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok(format!(
+        "__{}CheckedPartial<{head}, readonly [{arguments}], readonly [{remaining}]>",
+        names.handle
+    ))
 }
 
 fn newtype_witness_name(names: &TsNames, name: &QualifiedTypeName) -> String {

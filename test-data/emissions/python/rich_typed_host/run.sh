@@ -77,7 +77,7 @@ if len(errors) != len(expected) or actual != expected or any(
         Path(item["file"]).name != "consumer_callable_negative.py" for item in errors):
     raise SystemExit(f"unexpected callable diagnostics: {errors}")
 PY
-  export MYPYPATH=../workdir/out/python
+  export MYPYPATH=../workdir/out/python/src
   if ! "$MYPY" --strict --python-version 3.10 --no-incremental \
       --cache-dir="$scratch/mypy-cache" --show-error-codes \
       consumer.py consumer_callable.py >mypy-positive.log 2>&1; then
@@ -114,5 +114,5 @@ if sorted(actual) != sorted(expected):
     raise SystemExit(f"unexpected mypy negative diagnostics:\n{text}")
 PY
   done
-  PYTHONPATH=../workdir/out/python python3 consumer.py
+  PYTHONPATH=../workdir/out/python/src python3 consumer.py
 )

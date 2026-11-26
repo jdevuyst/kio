@@ -1,0 +1,3 @@
+mod after;
+
+pub type { Ticket: . { pub mk; get }; Pass: . { pub mk; get } }

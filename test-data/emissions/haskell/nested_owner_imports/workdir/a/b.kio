@@ -1,0 +1,5 @@
+mod a/b;
+
+pub type { One: .; Two: . }
+
+pub type Pair = One & Two;

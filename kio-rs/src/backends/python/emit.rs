@@ -79,7 +79,7 @@ impl EmitError {
 }
 
 /// Lower a typed (post-recovery) Kio package to a single Python module.
-/// `namespace` is the effective module stem (`<namespace>.py`), from which
+/// `namespace` is the effective package namespace (`src/<namespace>/__init__.py`), from which
 /// the public factory's value brand derives. The default namespace derives
 /// from the package name via `default_python_namespace`; the `namespace`
 /// build-block key supplies an explicit override.
@@ -90,9 +90,9 @@ pub fn lower_package_to_module(
     lower_package_to_module_with_signature(package, namespace, None)
 }
 
-/// Lower a package with sealed signature history available to shared boundary
-/// preparation. Python emits only live declarations; history-only sites and
-/// their dependencies have no runtime representation or execution path.
+/// Lower using a replayed interface for boundary preparation. A replayed
+/// interface does not carry name chronology; use `lower_package_with_changelog`
+/// when the original changelog is available.
 pub fn lower_package_to_module_with_signature(
     package: &crate::pass::resolve::Package<Routed>,
     namespace: &str,
@@ -100,13 +100,7 @@ pub fn lower_package_to_module_with_signature(
 ) -> Result<String, EmitError> {
     let stub = super::stub::render_stub_artifact(package, namespace, sig)
         .map_err(|error| EmitError::internal(error.message))?;
-    lower_module_with_stage_bases(
-        package,
-        namespace,
-        sig,
-        &stub.stage_bases,
-        &stub.public_aliases,
-    )
+    lower_runtime_module(package, namespace, sig, &stub)
 }
 
 /// Render runtime and checker views together. The stub records the exact stage
@@ -116,27 +110,74 @@ pub fn lower_package(
     package: &crate::pass::resolve::Package<Routed>,
     namespace: &str,
 ) -> Result<(String, super::stub::PythonStubPackage), EmitError> {
-    let stub = super::stub::render_stub_artifact(package, namespace, None)
-        .map_err(|error| EmitError::internal(error.message))?;
-    let module = lower_module_with_stage_bases(
+    lower_package_with_export_history(package, namespace, &[])
+}
+
+/// Render both Python artifacts using a validated signature changelog for
+/// export-name chronology. The entire changelog, including its draft, is
+/// parsed and checked before the sealed history is used.
+pub fn lower_package_with_changelog(
+    package: &crate::pass::resolve::Package<Routed>,
+    namespace: &str,
+    source: &str,
+) -> Result<(String, super::stub::PythonStubPackage), EmitError> {
+    let package_name = package
+        .package_file()
+        .map(|file| file.package_name.as_str());
+    let file =
+        crate::pass::parser::parse_signature_file(source, package_name).map_err(|error| {
+            EmitError {
+                message: format!("cannot parse signature changelog: {}", error.diag().1),
+            }
+        })?;
+    let mut names = super::PythonNameHistory::new(package, &file);
+    let prefix = crate::sig::validate_signature_prefix_observed(&file, &mut |generation, epoch| {
+        names.observe(generation, epoch);
+    })
+    .map_err(|error| EmitError {
+        message: format!("cannot replay signature changelog: {}", error.diag().1),
+    })?;
+    prefix.validate(&file).map_err(|error| EmitError {
+        message: format!("cannot replay signature changelog: {}", error.diag().1),
+    })?;
+    let (output, host) = names.finish().map_err(EmitError::internal)?;
+    lower_package_with_histories(package, namespace, &output, &host)
+}
+
+pub(crate) fn lower_package_with_export_history(
+    package: &crate::pass::resolve::Package<Routed>,
+    namespace: &str,
+    history: &[crate::backends::public_names::PublicNameDelta],
+) -> Result<(String, super::stub::PythonStubPackage), EmitError> {
+    lower_package_with_histories(package, namespace, history, &[])
+}
+
+pub(crate) fn lower_package_with_histories(
+    package: &crate::pass::resolve::Package<Routed>,
+    namespace: &str,
+    history: &[crate::backends::public_names::PublicNameDelta],
+    host_history: &[crate::backends::public_names::PublicNameDelta],
+) -> Result<(String, super::stub::PythonStubPackage), EmitError> {
+    let stub = super::stub::render_stub_artifact_with_histories(
         package,
         namespace,
         None,
-        &stub.stage_bases,
-        &stub.public_aliases,
-    )?;
+        history,
+        host_history,
+    )
+    .map_err(|error| EmitError::internal(error.message))?;
+    let module = lower_runtime_module(package, namespace, None, &stub)?;
     let stub = stub
         .into_package()
         .map_err(|error| EmitError::internal(error.message))?;
     Ok((module, stub))
 }
 
-fn lower_module_with_stage_bases(
+fn lower_runtime_module(
     package: &crate::pass::resolve::Package<Routed>,
     namespace: &str,
     sig: Option<&(u32, crate::sig::ReplayedInterface)>,
-    stage_bases: &[String],
-    public_aliases: &std::collections::BTreeMap<String, String>,
+    stub: &super::stub::RenderedPythonStub,
 ) -> Result<String, EmitError> {
     let ir = crate::backends::serialized_runtime_ir::python_package_ir(
         package,
@@ -150,26 +191,55 @@ fn lower_module_with_stage_bases(
     out.push_str("# Generated by kio - do not edit by hand.\n");
     out.push_str("import json\n\n");
     out.push_str(RUNTIME);
-    for name in stage_bases {
+    let return_paths = serde_json::to_string(&stub.return_paths)
+        .map_err(|e| EmitError::internal(format!("cannot encode Python return paths: {e}")))?;
+    out.push_str("\n_KIO_RETURN_PATHS = json.loads(");
+    out.push_str(&python_chunked_string_literal(&return_paths));
+    out.push_str(")\n");
+    let host_paths = serde_json::to_string(&stub.host_paths)
+        .map_err(|e| EmitError::internal(format!("cannot encode Python host paths: {e}")))?;
+    out.push_str("_KIO_HOST_PATHS = json.loads(");
+    out.push_str(&python_chunked_string_literal(&host_paths));
+    out.push_str(")\n");
+    let role_adapters = serde_json::to_string(&stub.role_adapters)
+        .map_err(|e| EmitError::internal(format!("cannot encode Python role adapters: {e}")))?;
+    out.push_str("_KIO_ROLE_ADAPTERS = json.loads(");
+    out.push_str(&python_chunked_string_literal(&role_adapters));
+    out.push_str(")\n");
+    let row_views = serde_json::to_string(&stub.row_views)
+        .map_err(|e| EmitError::internal(format!("cannot encode Python row views: {e}")))?;
+    out.push_str("_KIO_ROW_VIEWS = json.loads(");
+    out.push_str(&python_chunked_string_literal(&row_views));
+    out.push_str(")\n");
+    out.push_str("\n_KIO_DECLARATIONS = {}\n");
+    for name in &stub.stage_bases {
         out.push_str(&format!(
-            "\n{name} = type({}, (_KioTypeStage,), {{}})\n{name}Source = {name}\n",
-            python_string_literal(name),
+            "_KIO_DECLARATIONS[{key}] = type({key}, (_KioTypeStage,), {{}})\n_KIO_DECLARATIONS[{source}] = _KIO_DECLARATIONS[{key}]\n",
+            key=python_string_literal(name), source=python_string_literal(&format!("{name}Source")),
         ));
     }
     out.push_str("\n\n_KIO_IR = json.loads(");
     out.push_str(&python_chunked_string_literal(&ir_json));
     out.push_str(")\n");
     out.push_str("_KIO_PACKAGE = _CompiledPackage(_KIO_IR)\n\n");
-    out.push_str("_KIO_PACKAGE.install_declarations(globals())\n\n");
-    for (alias, target) in public_aliases {
-        out.push_str(&format!("{alias} = {target}\n"));
+    out.push_str("_KIO_PACKAGE.install_declarations(_KIO_DECLARATIONS)\n\n");
+    for (alias, target) in &stub.public_aliases {
+        out.push_str(&format!(
+            "{alias} = _KIO_DECLARATIONS[{}]\n",
+            python_string_literal(target)
+        ));
     }
     out.push('\n');
-    out.push_str(&format!(
-        "def create_{}(host=None):\n",
-        crate::backends::namespace::value_brand(namespace)
-    ));
-    out.push_str("    return _KIO_PACKAGE.create(host)\n");
+    let factory = format!(
+        "create_{}",
+        crate::backends::namespace::snake_value_brand(namespace)
+    );
+    out.push_str(&format!("def {factory}(host=None):\n"));
+    out.push_str("    return _KIO_PACKAGE.create(host)\n\n");
+    let exports = [factory.as_str(), "KioApply1", "KioFn", "kio_lift_stage"]
+        .into_iter()
+        .chain(stub.public_aliases.keys().map(String::as_str));
+    super::write_public_exports(&mut out, exports);
     Ok(out)
 }
 

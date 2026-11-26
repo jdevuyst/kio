@@ -1,0 +1,15 @@
+mod contacts;
+
+host type Contacts;
+
+host type String role(str);
+
+pub fn literal() -> String { "Ada" }
+
+pub fn generic[Text](value: Text) -> Text { value }
+
+host fn inspect[Payload](value: Payload) -> Payload;
+
+pub fn echo[Payload](value: Payload) -> Payload { inspect(value) }
+
+pub fn native[String][String_](first: String, second: String_) -> String { first }

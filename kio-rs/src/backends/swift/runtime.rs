@@ -105,7 +105,7 @@ struct __KioExistential {
 
 public struct KioApply1<F, T>: __KioNominalValue {
     let __kioValue: Any
-    init(_ value: Any) { self.__kioValue = value }
+    init(__kioPayload value: Any) { self.__kioValue = value }
 }
 
 public enum KioNative<Root> {
@@ -115,7 +115,7 @@ public enum KioNative<Root> {
 public struct KioNativeConstructor<F> {
     fileprivate init() {}
     public func applying<A>(_: A.Type) -> KioNativeConstructor<KioApply1<F, A>> { .init() }
-    public func lift<A, Storage>(_ value: Storage) -> KioApply1<F, A> { .init(value) }
+    public func lift<A, Storage>(_ value: Storage) -> KioApply1<F, A> { .init(__kioPayload: value) }
     public func project<A, Storage>(_ value: KioApply1<F, A>, as _: Storage.Type = Storage.self) -> Storage {
         __kioChecked(value.__kioValue, as: Storage.self)
     }
@@ -123,7 +123,7 @@ public struct KioNativeConstructor<F> {
 
 private struct __KioApplyType<F: __KioTypeWitness, A: __KioTypeWitness>: __KioNominalWitness {
     typealias Native = KioApply1<F.Native, A.Native>
-    func construct(_ payload: Any) -> Any { Native(payload) }
+    func construct(_ payload: Any) -> Any { Native(__kioPayload: payload) }
 }
 
 func __kioApplyType<F: __KioTypeWitness, A: __KioTypeWitness>(

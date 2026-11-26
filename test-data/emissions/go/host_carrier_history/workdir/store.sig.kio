@@ -1,0 +1,32 @@
+sig store v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod before {
+        host type Box[T];
+        pub type Unsafe_box_from_native = . & .;
+        pub fn consume(ready: .)(lookup: Box[. -> .]);
+        pub fn detail();
+        pub fn keep[T](ready: .)(value: Box[T]) -> Box[T]
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod after {
+        host type Box[T];
+        pub fn keep[T](value: Box[T]) -> Box[T]
+      };
+      mod before {
+        pub fn consume_lookup_callback_view()
+      };
+      mod before/detail {
+        host type Cell
+      }
+    }
+  }
+}

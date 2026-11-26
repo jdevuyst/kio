@@ -1,0 +1,26 @@
+sig realpack v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod old {
+        pub type { Email: . { pub mk; pub get } };
+        pub type { Name: . { pub mk; pub get } };
+        pub fn find() -> Name & Email;
+        host fn lookup() -> Name & Email
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod api {
+        pub type Lookup_result = Title & Phone;
+        pub type { Phone: . { pub mk; pub get } };
+        pub type { Title: . { pub mk; pub get } }
+      }
+    }
+  }
+}

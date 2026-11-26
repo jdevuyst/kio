@@ -1,0 +1,9 @@
+mod address;
+
+pub type { Number: .; Street: . }
+
+pub type Address = Number & Street;
+
+pub fn street() { () }
+
+pub fn number() { () }

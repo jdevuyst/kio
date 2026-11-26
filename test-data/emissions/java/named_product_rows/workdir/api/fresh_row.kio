@@ -1,0 +1,3 @@
+mod api/fresh_row;
+
+pub type { Companion: . { pub mk; pub get } }

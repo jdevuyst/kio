@@ -1,0 +1,18 @@
+pkg app;
+
+build {
+  cache "out/.kio-cache/";
+
+  target js {
+    out "out/js/";
+    baseline es2020;
+    namespace "app"
+  }
+}
+
+bridge {
+  api;
+  api/users;
+  api/kid;
+  unused
+}

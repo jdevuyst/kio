@@ -1,0 +1,10 @@
+package client_test
+
+import k "kio/pkg-stages"
+
+var _ = k.NewRelayValueF1Stage
+var _ = k.NewRoundValueF1Stage
+var _ = k.NewParcelMkResultF1Stage
+var _ = k.NewParcelGetF1Stage
+var _ = k.NewMirrorMkResultF1Stage
+var _ = k.NewMirrorGetF1Stage

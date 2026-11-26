@@ -1,6 +1,6 @@
 ---
 name: audit-generated-binder-hygiene
-description: Verify compiler passes, Kio' emission, and host backends keep generated value, type, and import bindings capture-proof through reserved identities, stable public semantic mappings, or namespace-complete private allocation.
+description: Verify compiler passes, Kio' emission, and host backends keep generated value, type, and import bindings capture-proof through reserved identities, historical public-name allocation, or namespace-complete private allocation.
 allowed-tools: Read, Grep, Glob, Bash
 ---
 
@@ -50,9 +50,10 @@ For each generated family, record:
 
 1. construction site and lexical owner;
 2. declaration site and every reference site;
-3. reserved spelling, stable public semantic mapping, or private allocator;
-4. proof for that route: user-unreachability, public injectivity and occupancy
-   independence, or why no reserved class exists and allocation is necessary;
+3. reserved spelling, historical public-name allocation, or private allocator;
+4. proof for that route: user-unreachability, public collision freedom and
+   historical stability, or why no reserved class exists and private allocation
+   is necessary;
 5. collision proof;
 6. focused tests that distinguish capture from correct binding.
 
@@ -89,7 +90,7 @@ A generated binding passes through exactly one of these routes. A private
 implementation binding uses the reserved route whenever the consuming
 representation provides one; collision allocation is a constrained fallback,
 not an interchangeable style choice. A host-visible facade identity follows
-the stable public semantic-mapping route instead of occupancy.
+the historical public-name allocation route.
 
 ### Syntactically reserved
 
@@ -97,24 +98,38 @@ Prove that the identity is unavailable at every user declaration site that
 can share its namespace. For a Kio binding, cite the grammar rule and parser
 rejection. For an emitted host binding, prove that no legal Kio identifier can
 reach the spelling through that backend's identifier mapping and that the
-spelling is legal in the host language.
+spelling is legal in the host language. Include configured native namespaces
+and host-supplied import names in that proof: a spelling unavailable to Kio
+declarations may still be selected through those inputs.
 
 A comment saying "reserved," a conventional leading underscore, or a prefix
 that users merely tend not to write is not proof. Check the parser and the
 mapping code.
 
-### Stable public semantic mapping
+### Historical public-name allocation
 
 Trace each public facade identity from its semantic package/module/declaration
-coordinate through a deterministic injective renderer under the host's name
-equivalence. The mapping is independent of declaration occupancy: adding an
-unrelated declaration cannot rename an existing public selector. Prove the
-mapping with host-compiling facade evidence, including semantic coordinates
-whose readable candidate spellings collide.
+coordinate through the shared
+[historical allocator](../../../specs/backends/README.md#public-name-allocation),
+using the host's actual namespaces and name equivalence. Adding a new collision
+must not rename a surviving public entry; retirement and reintroduction follow
+the shared allocation-episode rules. Prove this with host-compiling evidence,
+including collisions between different declaration kinds and between source
+declarations and generated argument types. Distinct semantic identities must
+remain distinguishable where native lookup requires it; pervasive encoded
+public names are not a substitute for historical allocation.
+
+Follow an allocated reference through any later qualification, import
+generation, or splitting into files. Check a source declaration sharing a
+spelling with a native library member and with literal or documentation text.
+Verify the emitted reference still reaches its owner and the text keeps its
+contents. Where either of two bindings would compile, use an observation
+that distinguishes them, such as different callback results.
 
 ### Collision-allocated
 
-First establish why neither the textual artifact's grammar nor its identifier
+For a private implementation binding, first establish why neither the textual
+artifact's grammar nor its identifier
 mapping can provide a usable identity outside the relevant user-reachable
 namespace. A backend controls its mapping: show why escaping or mangling all
 user-derived names cannot reserve a generated-binding class there. An
@@ -166,8 +181,9 @@ For every rewrite that moves or renames a binding:
 - state the open-world argument: a declaration outside the lexical owner
   cannot perturb a private generated spelling, while a same-owner collision
   may change only that private spelling without changing binding or program
-  meaning; a public facade identity is stable under unrelated declaration
-  growth rather than occupancy-allocated.
+  meaning; public allocation preserves surviving entries' names under
+  declaration growth, using the shared historical collision rules rather
+  than recomputing winners from the current declaration set.
 
 For type substitution, explicitly inspect every `forall` descent. If a
 replacement has the binder name free, the binder and all of its bound

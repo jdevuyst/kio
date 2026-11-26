@@ -1,0 +1,15 @@
+mod api;
+
+host type I32 role(i32);
+
+pub type { Users: I32 { pub mk; pub get } }
+
+pub fn kid() { () }
+
+pub type {
+  _Box: I32 { pub mk; pub get };
+  Foo_bar: I32 { pub mk; pub get };
+  Foo_: I32 { pub mk; pub get };
+  True: I32 { pub mk; pub get };
+  True_: I32 { pub mk; pub get }
+}

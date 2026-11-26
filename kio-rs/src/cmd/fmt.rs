@@ -38,8 +38,8 @@
 //! produces it.
 //!
 //! **Atomic writes.** When rewriting a file, the formatter writes the
-//! canonical form to a sibling `<name>.kio.tmp-<pid>` file first and
-//! then renames it over the original. A `kio fmt` killed mid-run
+//! canonical form to an exclusively created sibling temporary file first
+//! and then renames it over the original. A `kio fmt` killed mid-run
 //! never leaves a half-written file.
 //!
 //! **Encoding.** Source must be valid UTF-8. CRLF / mixed line
@@ -208,7 +208,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
     // Per-file work is read + parse + format + (rewrite-only) write.
     // Each file is independent — stable deduplication above guarantees no
     // two workers race on the same path, and `atomic_write` uses a
-    // pid-based temp name that's safe across concurrent processes.
+    // uniquely created sibling file for each write.
     // `par_iter().collect()` preserves input order so the dirty-path
     // listing on stdout and the first reported error are deterministic
     // (the first selected path, not the first to lose the race).

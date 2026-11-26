@@ -1,0 +1,12 @@
+pkg stages;
+
+build {
+  target go {
+    out "out/go/";
+    baseline v1_27
+  }
+}
+
+bridge {
+  api
+}

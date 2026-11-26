@@ -78,9 +78,13 @@ pub(crate) fn admission_probe(root: &std::path::Path) -> CompilerObserver {
         &path,
         br#"#!/bin/sh
 set -eu
+case " $* " in
+    *" list-bin "*) printf '%s\n' "$0.bin"; exit 0 ;;
+esac
 printf '%s\n' "$KIO_CI_SCHEDULE_COMPILER_CLASS" >> "$0.classes"
 printf '%s\n' "$PWD" >> "$0.dirs"
 artifact= out_dir= crate_name=
+case " $* " in *" v2-build "*) artifact="$0.bin" ;; esac
 while [ "$#" -gt 0 ]; do
     case "$1" in
         -o) artifact=$2; shift ;;

@@ -25,24 +25,21 @@ for path in classes:
     assert key not in physical, (physical.get(key), relative)
     physical[key] = relative
     if path.name.startswith("Shapes$"):
-        assert len(path.name.encode("ascii")) <= 240, path.name
-    if path.name.startswith(("PortableNames$Ns_", "PortableNames$NtH_")):
-        identifier = path.stem.split("$")[1]
-        assert len(identifier.encode("ascii")) <= 64, identifier
+        assert len(path.name.encode("ascii")) <= 255, path.name
+    if path.name.startswith("PortableNames$Ns_"):
+        assert len(path.name.encode("ascii")) <= 255, path.name
 expected = {
-    "Shapes$KioModule_api$Types.class",
-    "Shapes$KioModule_api$KioModule_types$Token.class",
-    "Shapes$KioModule_api$Foo_bar.class",
-    "Shapes$KioModule_api$Foobar.class",
-    "Shapes$KioModule_api$KioModule_foo_ubar$Token.class",
-    "Shapes$KioModule_api$KioModule_foobar$Token.class",
-    "Shapes$KioModule_api$KioType_Kiomodule_utypes.class",
-    "Shapes$KioModule_api$KioType_Kiotype_ushapes.class",
-    "Shapes$KioModule_api$KioType_Kionominal_uhost.class",
+    "Shapes$Api$Types_.class",
+    "Shapes$Api$Types$Token.class",
+    "Shapes$Api$FooBar__.class",
+    "Shapes$Api$Foobar___.class",
+    "Shapes$Api$FooBar$Token.class",
+    "Shapes$Api$Foobar_$Token.class",
+    "Shapes$Api$KiomoduleTypes.class",
+    "Shapes$Api$KiotypeShapes.class",
+    "Shapes$Api$KionominalHost.class",
     "PortableNames$Ns_M_api__M_foo_ubar.class",
     "PortableNames$Ns_M_api__M_foobar.class",
-    "PortableNames$NtH_M_api__T_Foo_ubar.class",
-    "PortableNames$NtH_M_api__T_Foobar.class",
 }
 actual = {path.name for path in classes}
 def digest(identity):
@@ -53,9 +50,11 @@ def digest(identity):
 
 long_module = "_".join(["a"] * 80)
 exact_module = long_module.replace("_", "_u")
-expected.add("PortableNames$Ns_H" + digest("Ns_M_" + exact_module) + ".class")
-expected.add("PortableNames$NtH_H" + digest("NtH_M_" + exact_module + "__T_Token") + ".class")
-expected.add("Shapes$KioNominal_Newtype_H" + digest("Newtype:" + long_module + "/Token") + ".class")
+namespace_handle = "Ns_M_" + exact_module
+if len("PortableNames$" + namespace_handle + ".class") > 255:
+    namespace_handle = "Ns_H" + digest(namespace_handle)
+expected.add("PortableNames$" + namespace_handle + ".class")
+expected.add("Shapes$" + "A" * 80 + "$Token.class")
 assert expected <= actual, ("missing public classfiles", sorted(expected - actual))
 PY
 printf 'Java classfile identities remain distinct under case folding\n'

@@ -8,12 +8,12 @@ fn require_exact_host_contract<H: FfiRustExactHostBindingsHost>() {
     fn require_bool_role<T: Clone + PartialEq + 'static + From<bool>>() {}
     fn require_plain<T: Clone + PartialEq + 'static>() {}
 
-    require_i32_role::<H::left__Shared>();
-    require_i32_role::<H::right__Shared>();
-    require_string_role::<H::main__Text>();
-    require_string_role::<H::main__OwnedText>();
-    require_plain::<H::main__Token>();
-    require_bool_role::<H::main__Unused>();
+    require_i32_role::<<H as ffi_rust_exact_host_bindings::host::left::Host>::Shared>();
+    require_i32_role::<<H as ffi_rust_exact_host_bindings::host::right::Host>::Shared>();
+    require_string_role::<<H as ffi_rust_exact_host_bindings::host::main::Host>::Text>();
+    require_string_role::<<H as ffi_rust_exact_host_bindings::host::main::Host>::OwnedText>();
+    require_plain::<<H as ffi_rust_exact_host_bindings::host::main::Host>::Token>();
+    require_bool_role::<<H as ffi_rust_exact_host_bindings::host::main::Host>::Unused>();
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -67,35 +67,38 @@ struct ExactHost {
 }
 
 fn assert_text_callback_alias(
-    _: &ffi_rust_exact_host_bindings::ffi::exp::main__applyText::arg0<ExactHost>,
+    _: &ffi_rust_exact_host_bindings::ffi::exp::main::apply_text::Step<ExactHost>,
 ) {
 }
 
-impl FfiRustExactHostBindingsHost for ExactHost {
-    type left__Shared = i64;
-    type main__OwnedText = OwnedText;
-    type main__Text = Text;
-    type main__Token = Token;
-    type main__Unused = Unused;
-    type right__Shared = RightShared;
-
-    fn a___c(&self) {
+impl ffi_rust_exact_host_bindings::host::left::Host for ExactHost {
+    type Shared = i64;
+}
+impl ffi_rust_exact_host_bindings::host::right::Host for ExactHost {
+    type Shared = RightShared;
+}
+impl ffi_rust_exact_host_bindings::host::a::Host for ExactHost {
+    fn _c(&self) {
         self.calls.borrow_mut().push("a._c");
     }
-
-    fn __kio_host_a_u__c(&self) {
+}
+impl ffi_rust_exact_host_bindings::host::a_::Host for ExactHost {
+    fn c(&self) {
         self.calls.borrow_mut().push("a_.c");
     }
-
-    fn main__borrowText(&self, value: Self::main__Text) -> Self::main__Text {
+}
+impl ffi_rust_exact_host_bindings::host::main::Host for ExactHost {
+    type OwnedText = OwnedText;
+    type Text = Text;
+    type Token = Token;
+    type Unused = Unused;
+    fn borrow_text(&self, value: Self::Text) -> Self::Text {
         value
     }
-
-    fn main__ownText(&self, value: Self::main__OwnedText) -> Self::main__OwnedText {
+    fn own_text(&self, value: Self::OwnedText) -> Self::OwnedText {
         value
     }
-
-    fn main__hostIdentityFlag(&self, flag: Self::main__Unused) -> Self::main__Unused {
+    fn host_identity_flag(&self, flag: Self::Unused) -> Self::Unused {
         flag
     }
 }
@@ -104,12 +107,12 @@ fn main() {
     require_exact_host_contract::<ExactHost>();
     let host = ExactHost::default();
     let calls = Rc::clone(&host.calls);
-    let package = ffi_rust_exact_host_bindings::create_ffiRustExactHostBindings(host);
+    let package = ffi_rust_exact_host_bindings::create_ffi_rust_exact_host_bindings(host);
 
     assert_eq!(package.left.keep(41_i64), 41_i64);
     assert_eq!(package.left.literal(), 41_i64);
     let left_step =
-        ffi_rust_exact_host_bindings::ffi::exp::left__apply::arg0::<ExactHost>::new(|value| {
+        ffi_rust_exact_host_bindings::ffi::exp::left::apply::Step::<ExactHost>::new(|value| {
             value + 1
         });
     assert_eq!(package.left.apply(left_step, 41_i64), 42_i64);
@@ -119,53 +122,54 @@ fn main() {
     assert_eq!(duplicated._0, RightShared(43));
     assert_eq!(duplicated._1, RightShared(43));
     assert_eq!(
-        package.main.roundtripText(Text("owned".to_owned())),
+        package.main.roundtrip_text(Text("owned".to_owned())),
         Text("owned".to_owned()),
     );
     assert_eq!(
-        package.main.roundtripTextLiteral(),
+        package.main.roundtrip_text_literal(),
         Text("direct literal".to_owned()),
     );
     assert_eq!(
         package
             .main
-            .roundtripOwnedText(OwnedText("owned".to_owned())),
+            .roundtrip_owned_text(OwnedText("owned".to_owned())),
         OwnedText("owned".to_owned()),
     );
     assert_eq!(
-        package.main.roundtripOwnedTextLiteral(),
+        package.main.roundtrip_owned_text_literal(),
         OwnedText("direct owned literal".to_owned()),
     );
-    assert_eq!(package.main.keepToken(Token(7)), Token(7));
+    assert_eq!(package.main.keep_token(Token(7)), Token(7));
     let direct_step =
-        ffi_rust_exact_host_bindings::ffi::exp::main__applyText::arg0::<ExactHost>::new(
+        ffi_rust_exact_host_bindings::ffi::exp::main::apply_text::Step::<ExactHost>::new(
             |value: Text| Text(format!("{} callback", value.0)),
         );
     assert_text_callback_alias(&direct_step);
     assert_eq!(
         package
             .main
-            .applyText(direct_step, Text("direct".to_owned())),
+            .apply_text(direct_step, Text("direct".to_owned())),
         Text("direct callback".to_owned()),
     );
-    let stored = ffi_rust_exact_host_bindings::ffi::exp::main__applyStoredText::arg0::<ExactHost> {
-        _0: ffi_rust_exact_host_bindings::ffi::exp::main__applyText::arg0::<ExactHost>::new(
-            |value: Text| Text(format!("{} stored", value.0)),
-        ),
-        _1: Text("structural".to_owned()),
-    };
+    let stored =
+        ffi_rust_exact_host_bindings::ffi::exp::main::apply_stored_text::Input::<ExactHost> {
+            _0: ffi_rust_exact_host_bindings::ffi::exp::main::apply_text::Step::<ExactHost>::new(
+                |value: Text| Text(format!("{} stored", value.0)),
+            ),
+            _1: Text("structural".to_owned()),
+        };
     assert_eq!(
-        package.main.applyStoredText(stored),
+        package.main.apply_stored_text(stored),
         Text("structural stored".to_owned()),
     );
-    let identity = package.main.textIdentity();
+    let identity = package.main.text_identity();
     assert_eq!(
         identity.call(Text("returned callback".to_owned())),
         Text("returned callback".to_owned()),
     );
-    assert_eq!(package.main.textLiteral(), Text("literal".to_owned()));
+    assert_eq!(package.main.text_literal(), Text("literal".to_owned()));
     assert_eq!(
-        package.main.ownedTextLiteral(),
+        package.main.owned_text_literal(),
         OwnedText("owned literal".to_owned()),
     );
     assert_eq!(
@@ -177,51 +181,58 @@ fn main() {
         Token(2),
     );
     assert_eq!(
-        package.main.chooseCall(Unused(true, 0), Token(3), Token(4)),
+        package
+            .main
+            .choose_call(Unused(true, 0), Token(3), Token(4)),
         Token(3),
     );
     assert_eq!(
         package
             .main
-            .chooseHostCall(Unused(true, 0), Token(11), Token(12)),
+            .choose_host_call(Unused(true, 0), Token(11), Token(12)),
         Token(11),
     );
     assert_eq!(
         package
             .main
-            .chooseHostCall(Unused(false, 0), Token(13), Token(14)),
+            .choose_host_call(Unused(false, 0), Token(13), Token(14)),
         Token(14),
     );
     assert_eq!(
-        package.main.chooseLet(Unused(false, 0), Token(3), Token(4)),
+        package
+            .main
+            .choose_let(Unused(false, 0), Token(3), Token(4)),
         Token(4),
     );
-    assert_eq!(package.main.chooseLiteral(Token(5), Token(6)), Token(5));
+    assert_eq!(package.main.choose_literal(Token(5), Token(6)), Token(5));
     assert_eq!(
         package
             .main
-            .chooseClosure(Unused(false, 0), Token(7), Token(8)),
+            .choose_closure(Unused(false, 0), Token(7), Token(8)),
         Token(8),
     );
     let choice =
-        ffi_rust_exact_host_bindings::ffi::exp::main__chooseDestructured::arg0::<ExactHost> {
+        ffi_rust_exact_host_bindings::ffi::exp::main::choose_destructured::Input::<ExactHost> {
             _0: Unused(true, 0),
             _1: Token(9),
         };
-    assert_eq!(package.main.chooseDestructured(choice, Token(10)), Token(9),);
+    assert_eq!(
+        package.main.choose_destructured(choice, Token(10)),
+        Token(9),
+    );
 
     for (truth, expected_and, expected_or) in [(false, 41, 73), (true, 73, 41)] {
         assert_eq!(
             package
                 .main
-                .andInline(Unused(truth, 41), Unused(!truth, 73))
+                .and_inline(Unused(truth, 41), Unused(!truth, 73))
                 .1,
             expected_and
         );
         assert_eq!(
             package
                 .main
-                .orInline(Unused(truth, 41), Unused(!truth, 73))
+                .or_inline(Unused(truth, 41), Unused(!truth, 73))
                 .1,
             expected_or
         );
@@ -229,27 +240,27 @@ fn main() {
         let invoked = Rc::new(std::cell::Cell::new(0));
         let and_calls = Rc::clone(&invoked);
         let and_rhs =
-            ffi_rust_exact_host_bindings::ffi::exp::main__andCallback::arg1::<ExactHost>::new(
+            ffi_rust_exact_host_bindings::ffi::exp::main::and_callback::Right::<ExactHost>::new(
                 move || {
                     and_calls.set(and_calls.get() + 1);
                     Unused(!truth, 73)
                 },
             );
         assert_eq!(
-            package.main.andCallback(Unused(truth, 41), and_rhs).1,
+            package.main.and_callback(Unused(truth, 41), and_rhs).1,
             expected_and
         );
         assert_eq!(invoked.get(), usize::from(truth));
         let or_calls = Rc::clone(&invoked);
         let or_rhs =
-            ffi_rust_exact_host_bindings::ffi::exp::main__orCallback::arg1::<ExactHost>::new(
+            ffi_rust_exact_host_bindings::ffi::exp::main::or_callback::Right::<ExactHost>::new(
                 move || {
                     or_calls.set(or_calls.get() + 1);
                     Unused(!truth, 73)
                 },
             );
         assert_eq!(
-            package.main.orCallback(Unused(truth, 41), or_rhs).1,
+            package.main.or_callback(Unused(truth, 41), or_rhs).1,
             expected_or
         );
         assert_eq!(invoked.get(), 1);

@@ -13,7 +13,7 @@
 //! use the canonical recursive binary marker/facade algebra, while exact
 //! newtypes live under their declaring-module paths. Polymorphic host-fn
 //! signatures and exported-fn wrappers retain `KioType` marker generics,
-//! site-neutral `KioApplyN` values, and site-owned higher-rank callable traits;
+//! associated constructor applications, and structurally shared higher-rank callables;
 //! erasure is confined to the package body and private carrier storage.
 //!
 //! ## Crate layout
@@ -45,25 +45,38 @@ use crate::backends::boundary_facade::{
     BoundaryCallableHeadStage, BoundaryFacadeExecutionPlan, BoundaryFacadeExecutionUse,
     BoundaryFacadePlan, BoundaryFacadeSiteId, BoundaryFacadeSiteOwner, BoundaryFacadeSupportOrigin,
     BoundaryHostBinding, BoundaryHostBindingOrigin, BoundaryHostTypeBinding,
-    BoundaryNewtypeSurface, BoundaryNominalDeclaration, BoundaryPublicNewtypeInventoryEntry,
-    CallableExecutionLayout, CallableExecutionStage, CallableSourceParamAdapter,
-    CallableValueStageLayout, FacadeBinderId, FacadeShellId, FacadeUse, FacadeUseId,
+    BoundaryNewtypeSurface, BoundaryNominalDeclaration, BoundaryNominalDependencies,
+    BoundaryPublicNewtypeInventoryEntry, CallableExecutionLayout, CallableExecutionStage,
+    CallablePresentationLayout, CallableSourceParamAdapter, CallableValueStageLayout,
+    FacadeBinderId, FacadeShellId, FacadeUse, FacadeUseId, PreparedBoundaryAlias,
     PreparedBoundaryCallableOriginRef, PreparedBoundaryCallableSite, PreparedBoundaryCallableSites,
-    QualifiedTypeName,
+    QualifiedTypeName, helper_parameter_label,
 };
 use crate::backends::product_rebuild::{
     NominalValueRepresentation, ProductRebuildPlan, bound_product_rebuild_plan,
     render_cached_product_rebuild,
 };
-use crate::backends::public_names::{encode_host_identity, encode_source_identity, host_name_core};
+use crate::backends::public_names::{encode_source_identity, host_name_core};
 use crate::backends::reconstruct::{ReconProfile, apply_subst, build_typearg_subst_from_sig};
 use crate::backends::skin::{function_boundary_arity, runtime_param_name_groups};
+use crate::backends::value_plan::{ValuePlan, ValueUse};
 use crate::backends::{boundary_docs, doc};
 use crate::host_descriptor::{self, BoundRequirement, HostDescriptor, HostTypeDecl};
 use crate::pass::resolve::{
     ModuleEntry, Package, exported_routed_contract_fn_signature_and_ret,
     exported_routed_contract_type,
 };
+
+#[path = "rank_n.rs"]
+mod rank_n;
+#[path = "row_names.rs"]
+mod row_names;
+#[path = "row_views.rs"]
+mod row_views;
+use row_names::RowNameHistory;
+#[path = "name_history.rs"]
+mod name_history;
+pub(crate) use name_history::{RustNameHistories, RustNameHistory};
 
 /// Generated host-marker parameter used by every public Rust facade scope.
 /// Kio rejects user identifiers beginning with `__`, so this spelling cannot
@@ -306,8 +319,8 @@ pub struct RustCrate {
     pub runtime_rs: String,
     /// The `src/ffi.rs` module: per-member aliases for the nameable
     /// value and shape types at the package's env-fn and export-fn
-    /// boundaries. Reached as `crate::ffi::env::<member>::<slot>` /
-    /// `crate::ffi::exp::<member>::<slot>`. The test runner names shape
+    /// boundaries. Reached as `crate::ffi::env::<owner>::<member>::<slot>` /
+    /// `crate::ffi::exp::<owner>::<member>::<slot>`. The test runner names shape
     /// types through these aliases so its hardcoded `impl Host for
     /// StubHost` tracks emitted-FFI drift rather than re-deriving shape
     /// spellings. See `emit_prepared_ffi_rs`.
@@ -317,12 +330,9 @@ pub struct RustCrate {
 /// The branded facade names for one emitted crate, all derived from the
 /// effective namespace (the Cargo crate name): the PascalCase package
 /// handle, the `<Handle>Host` contract trait, and the `create_<value-brand>`
-/// factory. One derivation root means a consumer can reconstruct the
-/// whole facade from the crate's `Cargo.toml` `name` alone. The
-/// `host` / `shapes` / `ffi` / `__kio_runtime` modules and the minted
-/// shape / export-namespace struct names remain scoped beneath the branded
-/// crate and keep their fixed or identity-derived spellings. Body-shape mints
-/// remain crate-private; export namespace structs are public facade items.
+/// factory. Public `host`, `shapes`, and `ffi` modules and export-namespace types
+/// remain scoped beneath the branded crate. The runtime module and body-shape
+/// types stay crate-private.
 pub(crate) struct RustNames {
     /// The package-handle struct name — `pascal_case(crate_name)`
     /// (`greeter` → `Greeter`).
@@ -341,7 +351,7 @@ impl RustNames {
             host_trait: format!("{handle}Host"),
             factory: format!(
                 "create_{}",
-                crate::backends::namespace::value_brand(crate_name)
+                crate::backends::namespace::snake_value_brand(crate_name)
             ),
             handle,
         }
@@ -399,6 +409,48 @@ pub fn lower_package_with_options(
     package: &Package<Routed>,
     crate_name: &str,
     opts: &LowerOptions,
+) -> Result<RustCrate, EmitError> {
+    lower_package_with_history(package, crate_name, opts, &RustNameHistories::default())
+}
+
+/// Emit a crate with the source names from a validated signature history.
+pub fn lower_package_with_signature_file(
+    package: &Package<Routed>,
+    crate_name: &str,
+    opts: &LowerOptions,
+    file: &crate::ast::SignatureFile<crate::ast::Surface>,
+) -> Result<RustCrate, EmitError> {
+    if !package
+        .package_file()
+        .is_some_and(|package| package.package_name == file.pkg)
+    {
+        return Err(EmitError::unsupported(
+            "signature changelog belongs to a different package",
+        ));
+    }
+    let mut index = RustNameHistory::new(package, file);
+    let prefix = crate::sig::validate_signature_prefix_observed(file, &mut |generation, epoch| {
+        index.observe(generation, epoch);
+    })
+    .map_err(|error| EmitError::unsupported(error.diag().1))?;
+    prefix
+        .validate(file)
+        .map_err(|error| EmitError::unsupported(error.diag().1))?;
+    let mut opts = opts.clone();
+    opts.sig = Some((file.version.saturating_sub(1), prefix.sealed()));
+    lower_package_with_history(
+        package,
+        crate_name,
+        &opts,
+        &index.finish().map_err(EmitError::unsupported)?,
+    )
+}
+
+pub(crate) fn lower_package_with_history(
+    package: &Package<Routed>,
+    crate_name: &str,
+    opts: &LowerOptions,
+    history: &RustNameHistories,
 ) -> Result<RustCrate, EmitError> {
     let package_file_entry = package.package_file().ok_or_else(|| {
         EmitError::unsupported(
@@ -497,17 +549,49 @@ pub fn lower_package_with_options(
 
     let cargo_toml = emit_cargo_toml(crate_name);
     let mut shapes_rs = emit_shapes_rs(package, &mut shapes)?;
-    let facade =
-        PreparedRustRenderContext::new(&prepared, &opts.crate_root_prefix, &names.host_trait);
+    let aliases = prepared.public_aliases(package, None).map_err(|error| {
+        EmitError::unsupported(format!("Rust row alias preparation failed: {error}"))
+    })?;
+    let row_aliases = row_views::aliases(&aliases, &prepared);
+    let rows = row_views::Display::new(
+        package,
+        &prepared,
+        &row_aliases,
+        &history.rows,
+        &facade_index,
+    )?;
+    let facade = PreparedRustRenderContext {
+        rows: Some(&rows),
+        ..PreparedRustRenderContext::new(&prepared, &opts.crate_root_prefix, &names.host_trait)
+    };
+    let (ffi_rs, callable_aliases) = emit_prepared_ffi_rs(&prepared, facade, &history.ffi)?;
+    let facade = PreparedRustRenderContext {
+        callable_aliases: Some(&callable_aliases),
+        ..facade
+    };
     let host_rs = render_rust_host_trait(package, &host_descriptor, &prepared, facade, &names)?;
-    let ffi_rs = emit_prepared_ffi_rs(&prepared, facade)?;
-    let facade_support = render_prepared_facade_support(package, &prepared, &facade_index, facade)?;
+    let mut shape_modules = row_views::Namespace::default();
+    let facade_support = render_prepared_facade_support(
+        package,
+        &prepared,
+        &facade_index,
+        facade,
+        &row_aliases,
+        &mut shape_modules,
+    )?;
     if !facade_support.is_empty() {
         if !shapes_rs.ends_with('\n') {
             shapes_rs.push('\n');
         }
         shapes_rs.push_str(&facade_support);
     }
+    shapes_rs.push_str(&row_views::render(
+        &row_aliases,
+        facade,
+        &rows,
+        &mut shape_modules,
+    )?);
+    shape_modules.render(&mut shapes_rs);
     let lib_rs = emit_lib_rs(
         &module_fns,
         &export_block_namespaces,
@@ -544,28 +628,6 @@ pub fn lower_package_with_options(
 }
 
 // ---- collection helpers ---------------------------------------------------
-
-/// Rung-2 host-boundary name for one host item: a module-qualified,
-/// flat-but-injective spelling keyed on the declaring module's path.
-/// A module path without source underscores keeps the established `/` → `_`
-/// spelling. A path that does contain `_` uses the reserved
-/// `__kio_host_` form, with `_` encoded as `_u` and `/` as `_s`. One `__`
-/// then separates the module from the word-cased leaf. The reserved prefix is
-/// outside the image of ordinary Kio module names, and the encoded suffix
-/// contains no `__`, so affixes cannot erase module/leaf boundaries.
-///
-/// The Rust backend uses rung 2 (not rung 1 sub-traits) for the host
-/// boundary because the host-type associated types are entangled with
-/// the brand / carrier machinery — see the module-level note on
-/// [`render_rust_host_trait`].
-fn mangle_host_name(module_path: &str, leaf: &str) -> String {
-    let leaf = host_name_core(leaf);
-    if !module_path.contains('_') {
-        return format!("{}__{leaf}", module_path.replace('/', "_"));
-    }
-    let module = format!("__kio_host_{}", encode_host_identity(module_path));
-    format!("{module}__{leaf}")
-}
 
 struct CollectedNewtype<'a> {
     module_path: String,
@@ -1023,7 +1085,7 @@ fn type_is_function(ty: &Type<Routed>) -> bool {
 ///
 /// Rust has no HRTB over type-params, so the private body/stored function
 /// shape is the concrete binder-erased `Rc<dyn Fn(…Rc<dyn Any>…) ->
-/// Rc<dyn Any>>`. The public facade is the exact site-owned forall value and
+/// Rc<dyn Any>>`. The public facade is the exact structural forall value and
 /// callable trait. Only a recursive private body field erases the callable
 /// carrier further to `Rc<dyn Any>`; its members bridge that storage through
 /// the marker-directed conversion.
@@ -1744,15 +1806,115 @@ enum PreparedRustTypePosition {
 #[derive(Clone, Default)]
 struct PreparedRustScope {
     binders: BTreeMap<FacadeBinderId, String>,
+    direct_views: BTreeMap<FacadeBinderId, String>,
 }
 
 #[derive(Clone, Copy)]
 struct PreparedRustUseRenderContext<'a> {
-    site: PreparedBoundaryCallableSite<'a>,
+    owner: PreparedRustUseOwner<'a>,
     plan: &'a BoundaryFacadePlan,
     scope: &'a PreparedRustScope,
     shapes: PreparedRustRenderContext<'a>,
     type_ctx: TypeCtx,
+}
+
+impl PreparedRustUseRenderContext<'_> {
+    fn for_signature(mut self) -> Self {
+        self.shapes.signature = true;
+        self
+    }
+
+    fn forall_alias(
+        self,
+        id: FacadeUseId,
+        nominal_owner: Option<&QualifiedTypeName>,
+    ) -> Option<String> {
+        if !self.shapes.signature || nominal_owner.is_some() {
+            return None;
+        }
+        let PreparedRustUseOwner::Callable(site) = self.owner else {
+            return None;
+        };
+        if !std::ptr::eq(self.plan, site.plan().facade()) {
+            return None;
+        }
+        let alias = self.shapes.callable_aliases?.get(site.site(), id)?;
+        let mut args = Vec::new();
+        if alias.host {
+            args.push(self.type_ctx.host_param().to_owned());
+        }
+        args.extend(
+            alias
+                .binders
+                .iter()
+                .map(|binder| self.scope.binders[binder].clone()),
+        );
+        let path = format!("{}::{}", self.shapes.crate_root(), alias.path);
+        Some(if args.is_empty() {
+            path
+        } else {
+            format!("{path}<{}>", args.join(", "))
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum PreparedRustUseOwner<'a> {
+    Callable(PreparedBoundaryCallableSite<'a>),
+    Standalone {
+        nominals: &'a crate::backends::boundary_facade::BoundaryNominalDependencies,
+        presentation: &'a BoundaryFacadeExecutionPlan,
+        values: &'a ValuePlan,
+        native_binders: &'a BTreeSet<FacadeBinderId>,
+    },
+}
+
+impl<'a> PreparedRustUseOwner<'a> {
+    fn callable(self) -> PreparedBoundaryCallableSite<'a> {
+        let Self::Callable(site) = self else {
+            unreachable!("rank-N declarations have an exact Rust callable owner");
+        };
+        site
+    }
+
+    fn nominals(self) -> &'a crate::backends::boundary_facade::BoundaryNominalDependencies {
+        match self {
+            Self::Callable(site) => site.nominals(),
+            Self::Standalone { nominals, .. } => nominals,
+        }
+    }
+
+    fn values(self, nominal: Option<&QualifiedTypeName>) -> &'a ValuePlan {
+        match self {
+            Self::Standalone { values, .. } => values,
+            Self::Callable(site) => match nominal {
+                None => site.plan().value_plan(),
+                Some(name) => {
+                    let Some(BoundaryNominalDeclaration::Newtype {
+                        transparent_payload: Some(payload),
+                        ..
+                    }) = site.nominals().declaration(name)
+                    else {
+                        unreachable!(
+                            "a prepared rank-N nominal payload belongs to its retained declaration snapshot"
+                        )
+                    };
+                    payload.value_plan()
+                }
+            },
+        }
+    }
+
+    fn presentation(
+        self,
+        plan: &'a BoundaryFacadePlan,
+        nominal_owner: Option<&QualifiedTypeName>,
+    ) -> &'a BoundaryFacadeExecutionPlan {
+        match self {
+            Self::Callable(site) => prepared_presentation_for_plan(site, plan, nominal_owner),
+            Self::Standalone { presentation, .. } => presentation,
+        }
+    }
 }
 
 fn boundary_site_id(module_path: &str, owner: BoundaryFacadeSiteOwner) -> BoundaryFacadeSiteId {
@@ -1786,60 +1948,27 @@ fn prepared_newtype_rust_path(name: &QualifiedTypeName, crate_root: &str) -> Str
     )
 }
 
+fn rust_host_owner(module: &str) -> String {
+    format!(
+        "crate::host::{}::Host",
+        module
+            .split('/')
+            .map(rust_public_ident)
+            .collect::<Vec<_>>()
+            .join("::")
+    )
+}
+
 fn prepared_host_assoc_name(name: &QualifiedTypeName) -> String {
-    mangle_host_name(&name.module_segments().join("/"), name.name())
+    rust_public_ident(name.name())
 }
 
-fn rust_nominal_constructor_name(
-    name: &QualifiedTypeName,
-    host_type: bool,
-    provided: usize,
-) -> String {
-    let category = if host_type { "HostType" } else { "Newtype" };
+fn prepared_host_projection(name: &QualifiedTypeName, host: &str) -> String {
     format!(
-        "Kio{category}Constructor_{}__{}_P{provided}",
-        encode_host_identity(&name.module_segments().join("/")),
-        encode_host_identity(name.name())
+        "<{host} as {}>::{}",
+        rust_host_owner(&name.module_segments().join("/")),
+        prepared_host_assoc_name(name)
     )
-}
-
-fn rust_nominal_type_marker_name(name: &QualifiedTypeName, host_type: bool) -> String {
-    let category = if host_type { "HostType" } else { "Newtype" };
-    format!(
-        "Kio{category}Marker_{}__{}",
-        encode_host_identity(&name.module_segments().join("/")),
-        encode_host_identity(name.name())
-    )
-}
-
-fn rust_host_type_facade_name(name: &QualifiedTypeName) -> String {
-    format!(
-        "KioHostType_{}__{}",
-        encode_host_identity(&name.module_segments().join("/")),
-        encode_host_identity(name.name())
-    )
-}
-
-fn rust_boundary_site_identity(site: &BoundaryFacadeSiteId) -> String {
-    let module = encode_host_identity(&site.module_segments().join("/"));
-    match site.owner() {
-        BoundaryFacadeSiteOwner::HostFunction { name } => {
-            format!("M_{module}__H_{}", encode_host_identity(name))
-        }
-        BoundaryFacadeSiteOwner::ExportedFunction { name } => {
-            format!("M_{module}__E_{}", encode_host_identity(name))
-        }
-        BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, member } => format!(
-            "M_{module}__NC_{}__{}",
-            encode_host_identity(newtype),
-            encode_host_identity(member)
-        ),
-        BoundaryFacadeSiteOwner::NewtypeProjector { newtype, member } => format!(
-            "M_{module}__NP_{}__{}",
-            encode_host_identity(newtype),
-            encode_host_identity(member)
-        ),
-    }
 }
 
 #[cfg(all(test, feature = "surface"))]
@@ -1943,92 +2072,6 @@ fn former_rust_forall_plan_owner<'a>(
             };
             std::ptr::eq(plan, payload.facade()).then_some(name)
         })
-}
-
-fn rust_forall_plan_identity(
-    site: PreparedBoundaryCallableSite<'_>,
-    plan: &BoundaryFacadePlan,
-) -> Result<String, EmitError> {
-    if !std::ptr::eq(plan, site.plan().facade()) {
-        unreachable!("a root Rust forall identity has the wrong prepared plan");
-    }
-    Ok(format!("Site_{}", rust_boundary_site_identity(site.site())))
-}
-
-fn rust_forall_name(
-    site: PreparedBoundaryCallableSite<'_>,
-    plan: &BoundaryFacadePlan,
-    root: FacadeUseId,
-) -> Result<String, EmitError> {
-    rust_forall_name_with_owner(site, plan, root, None)
-}
-
-fn rust_forall_name_with_owner(
-    site: PreparedBoundaryCallableSite<'_>,
-    plan: &BoundaryFacadePlan,
-    root: FacadeUseId,
-    nominal_owner: Option<&QualifiedTypeName>,
-) -> Result<String, EmitError> {
-    let mut current = root;
-    let mut binders = Vec::new();
-    while let FacadeUse::Forall { binder, result, .. } = plan.use_at(current) {
-        binders.push(format!(
-            "B{}_A{}",
-            binder.index(),
-            plan.binder(*binder).kind.arity()
-        ));
-        current = *result;
-    }
-    if binders.is_empty() {
-        unreachable!("Rust forall identity starts at a non-forall use");
-    }
-    Ok(format!(
-        "KioForall_{}_U{}_K{}_{}",
-        match nominal_owner {
-            Some(name) => format!(
-                "Newtype_{}__{}",
-                encode_host_identity(&name.module_segments().join("/")),
-                encode_host_identity(name.name())
-            ),
-            None => rust_forall_plan_identity(site, plan)?,
-        },
-        root.index(),
-        binders.len(),
-        binders.join("_")
-    ))
-}
-
-fn rust_forall_public_type(
-    context: PreparedRustUseRenderContext<'_>,
-    root: FacadeUseId,
-    position: PreparedRustTypePosition,
-    nominal_owner: Option<&QualifiedTypeName>,
-) -> Result<String, EmitError> {
-    let name = rust_forall_name_with_owner(context.site, context.plan, root, nominal_owner)?;
-    let parameters = rust_forall_generic_arguments(context.scope, context.type_ctx);
-    let generic_use = format!("<{}>", parameters.join(", "));
-    Ok(match position {
-        PreparedRustTypePosition::Marker => {
-            format!(
-                "{}::shapes::{name}Marker{generic_use}",
-                context.shapes.crate_root()
-            )
-        }
-        PreparedRustTypePosition::Value
-        | PreparedRustTypePosition::Parameter
-        | PreparedRustTypePosition::Storage => {
-            format!(
-                "{}::shapes::{name}Value{generic_use}",
-                context.shapes.crate_root()
-            )
-        }
-    })
-}
-
-fn rust_forall_generic_arguments(scope: &PreparedRustScope, ctx: TypeCtx) -> Vec<String> {
-    std::iter::once(ctx.host_param().to_owned())
-        .chain(scope.binders.values().cloned())
-        .collect()
 }
 
 fn rust_invariant_phantom(arguments: &[String]) -> String {
@@ -2172,6 +2215,33 @@ fn render_prepared_source_facade(
     }
 }
 
+fn render_public_source_facade(
+    context: PreparedRustUseRenderContext<'_>,
+    slots: &[FacadeUseId],
+    source: &crate::backends::boundary_facade::CallableSourceParamLayout,
+    value_stage: usize,
+    parameter: usize,
+) -> Result<String, EmitError> {
+    let context = context.for_signature();
+    let range = source.facade_slots();
+    if source.adapter() == CallableSourceParamAdapter::Identity
+        && matches!(
+            context.plan.use_at(slots[range.start]),
+            FacadeUse::Function { .. }
+        )
+    {
+        return render_prepared_param(context, slots[range.start]);
+    }
+    if !range.is_empty()
+        && let Some(rows) = context.shapes.rows
+        && let Some(root) = rows.parameter_root(context.owner.callable(), value_stage, parameter)
+    {
+        rows.render_parameter(context, root, &slots[range])
+    } else {
+        render_prepared_source_facade(context, slots, source, None)
+    }
+}
+
 fn render_prepared_function_source_markers(
     context: PreparedRustUseRenderContext<'_>,
     slots: &[FacadeUseId],
@@ -2192,7 +2262,6 @@ fn render_prepared_function_source_markers(
 
 struct PreparedRustForallMethod {
     public_scope: PreparedRustScope,
-    erased_scope: PreparedRustScope,
     type_parameters: Vec<PreparedRustBinderParameter>,
     body: FacadeUseId,
 }
@@ -2201,27 +2270,20 @@ fn prepare_rust_forall_method(
     plan: &BoundaryFacadePlan,
     root: FacadeUseId,
     outer: &PreparedRustScope,
-    crate_root: &str,
 ) -> PreparedRustForallMethod {
     let mut public_scope = outer.clone();
-    let mut erased_scope = outer.clone();
     let FacadeUse::Forall { binder, result, .. } = plan.use_at(root) else {
         unreachable!("a Rust forall method prepares exactly one forall stage")
     };
     let kind_arity = plan.binder(*binder).kind.arity();
     let name = format!("__KioPolyType_{}", binder.index());
     public_scope.binders.insert(*binder, name.clone());
-    erased_scope.binders.insert(
-        *binder,
-        erased_prepared_type_argument(kind_arity, crate_root),
-    );
     let type_parameters = vec![PreparedRustBinderParameter {
         binder: *binder,
         parameter: PreparedRustTypeParameter { name, kind_arity },
     }];
     PreparedRustForallMethod {
         public_scope,
-        erased_scope,
         type_parameters,
         body: *result,
     }
@@ -2235,7 +2297,7 @@ fn render_prepared_nominal(
     nominal_owner: Option<&QualifiedTypeName>,
 ) -> Result<String, EmitError> {
     let declaration = context
-        .site
+        .owner
         .nominals()
         .declaration(name)
         .unwrap_or_else(|| {
@@ -2290,7 +2352,7 @@ fn render_prepared_nominal(
                 return Ok(format!(
                     "{}::shapes::{}<{}>",
                     context.shapes.crate_root(),
-                    rust_nominal_constructor_name(name, true, args.len()),
+                    context.shapes.nominal_shape_path(name, Some(args.len())),
                     rendered.join(", ")
                 ));
             }
@@ -2311,23 +2373,19 @@ fn render_prepared_nominal(
                 PreparedRustTypePosition::Marker => format!(
                     "{}::shapes::{}<{}>",
                     context.shapes.crate_root(),
-                    rust_nominal_type_marker_name(name, true),
+                    context.shapes.nominal_shape_path(name, None),
                     rendered.join(", ")
                 ),
                 PreparedRustTypePosition::Value
                 | PreparedRustTypePosition::Parameter
                 | PreparedRustTypePosition::Storage => {
                     if type_params.is_empty() {
-                        format!(
-                            "{}::{}",
-                            context.type_ctx.host_param(),
-                            prepared_host_assoc_name(name)
-                        )
+                        prepared_host_projection(name, context.type_ctx.host_param())
                     } else {
                         format!(
                             "{}::shapes::{}<{}>",
                             context.shapes.crate_root(),
-                            rust_host_type_facade_name(name),
+                            context.shapes.nominal_shape_path(name, None),
                             rendered.join(", ")
                         )
                     }
@@ -2378,7 +2436,7 @@ fn render_prepared_nominal(
                 return Ok(format!(
                     "{}::shapes::{}<{}>",
                     context.shapes.crate_root(),
-                    rust_nominal_constructor_name(name, false, args.len()),
+                    context.shapes.nominal_shape_path(name, Some(args.len())),
                     rendered.join(", ")
                 ));
             }
@@ -2396,13 +2454,8 @@ fn render_prepared_nominal(
                     .collect::<Result<Vec<_>, _>>()?,
             );
             Ok(match position {
-                PreparedRustTypePosition::Marker => format!(
-                    "{}::shapes::{}<{}>",
-                    context.shapes.crate_root(),
-                    rust_nominal_type_marker_name(name, false),
-                    rendered.join(", ")
-                ),
-                PreparedRustTypePosition::Value
+                PreparedRustTypePosition::Marker
+                | PreparedRustTypePosition::Value
                 | PreparedRustTypePosition::Parameter
                 | PreparedRustTypePosition::Storage => format!(
                     "{}<{}>",
@@ -2420,6 +2473,20 @@ fn render_prepared_use(
     position: PreparedRustTypePosition,
 ) -> Result<String, EmitError> {
     render_prepared_use_with_owner(context, id, position, None)
+}
+
+fn render_prepared_public_value(
+    context: PreparedRustUseRenderContext<'_>,
+    id: FacadeUseId,
+) -> Result<String, EmitError> {
+    let context = context.for_signature();
+    if matches!(context.plan.use_at(id), FacadeUse::Function { .. }) {
+        return render_prepared_param(context, id);
+    }
+    match context.shapes.rows {
+        Some(rows) => rows.render_value(context, id),
+        None => render_prepared_use(context, id, PreparedRustTypePosition::Value),
+    }
 }
 
 fn render_prepared_use_with_owner(
@@ -2457,8 +2524,22 @@ fn render_prepared_use_with_owner(
                         binder.index()
                     )
                 });
+            if position != PreparedRustTypePosition::Marker
+                && nominal_owner.is_none()
+                && let Some(view) = context.scope.direct_views.get(binder)
+            {
+                return Ok(view.clone());
+            }
+            let native = matches!(context.owner, PreparedRustUseOwner::Standalone { native_binders, .. } if native_binders.contains(binder));
             match position {
+                PreparedRustTypePosition::Marker if native => {
+                    format!(
+                        "{}::shapes::KioNative<{marker}>",
+                        context.shapes.crate_root()
+                    )
+                }
                 PreparedRustTypePosition::Marker => marker,
+                _ if native => marker,
                 PreparedRustTypePosition::Value
                 | PreparedRustTypePosition::Parameter
                 | PreparedRustTypePosition::Storage => format!(
@@ -2481,7 +2562,7 @@ fn render_prepared_use_with_owner(
                     unreachable!("Rust emitter: higher-kinded facade binder is out of scope")
                 });
                 let arity = context.plan.binder(*binder).kind.arity();
-                if arity == 0 || arity != args.len() {
+                if arity == 0 || arity < args.len() {
                     unreachable!(
                         "Rust emitter: prepared higher-kinded binder `{}` expects {arity} argument(s), got {}",
                         context.plan.binder(*binder).name,
@@ -2499,17 +2580,32 @@ fn render_prepared_use_with_owner(
                         )
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let application = match position {
-                    PreparedRustTypePosition::Marker => "KioApplied",
-                    PreparedRustTypePosition::Value
-                    | PreparedRustTypePosition::Parameter
-                    | PreparedRustTypePosition::Storage => "KioApply",
-                };
-                format!(
-                    "{}::shapes::{application}{arity}<{witness}, {}>",
-                    context.shapes.crate_root(),
+                if rendered.len() < arity {
+                    assert_eq!(
+                        position,
+                        PreparedRustTypePosition::Marker,
+                        "an unapplied type constructor occurs only as a type argument"
+                    );
+                    let mut partial = witness.clone();
+                    for (index, argument) in rendered.iter().enumerate() {
+                        partial = format!(
+                            "{}::shapes::KioBind{}<{partial}, {argument}>",
+                            context.shapes.crate_root(),
+                            arity - index
+                        );
+                    }
+                    return Ok(partial);
+                }
+                let root = context.shapes.crate_root();
+                let marker = format!(
+                    "<{witness} as {root}::shapes::KioTypeConstructor{arity}>::Apply<{}>",
                     rendered.join(", ")
-                )
+                );
+                if position == PreparedRustTypePosition::Marker {
+                    marker
+                } else {
+                    format!("<{marker} as {root}::shapes::KioType>::Facade")
+                }
             }
             _ => {
                 unreachable!("Rust emitter: prepared type application has a non-nominal head");
@@ -2548,37 +2644,46 @@ fn render_prepared_use_with_owner(
             nested
         }
         FacadeUse::Function { slots, result, .. } => {
-            let presentation =
-                prepared_presentation_for_plan(context.site, context.plan, nominal_owner);
-            let layout = match presentation.use_at(id) {
-                BoundaryFacadeExecutionUse::Function(layout) => layout,
-                _ => unreachable!("a prepared Rust function has no source presentation"),
-            };
-            let mut marker_args =
-                render_prepared_function_source_markers(context, slots, layout, nominal_owner)?;
             let result = render_prepared_use_with_owner(
                 context,
                 *result,
                 PreparedRustTypePosition::Marker,
                 nominal_owner,
             )?;
-            marker_args.push(result);
-            let type_name = if position == PreparedRustTypePosition::Marker {
-                "KioFunction"
+            let root = context.shapes.crate_root();
+            if position == PreparedRustTypePosition::Parameter {
+                let presentation = context.owner.presentation(context.plan, nominal_owner);
+                let layout = match presentation.use_at(id) {
+                    BoundaryFacadeExecutionUse::Function(layout) => layout,
+                    _ => unreachable!("a prepared Rust function has no source presentation"),
+                };
+                let mut marker_args =
+                    render_prepared_function_source_markers(context, slots, layout, nominal_owner)?;
+                let arity = marker_args.len();
+                marker_args.push(result);
+                format!("{root}::shapes::KioFn{arity}<{}>", marker_args.join(", "))
             } else {
-                "KioFn"
-            };
-            format!(
-                "{}::shapes::{type_name}{}<{}>",
-                context.shapes.crate_root(),
-                layout.body_abi_arity(),
-                marker_args.join(", ")
-            )
+                let domain = slots
+                    .iter()
+                    .map(|slot| {
+                        render_prepared_use_with_owner(
+                            context,
+                            *slot,
+                            PreparedRustTypePosition::Marker,
+                            nominal_owner,
+                        )
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into_iter()
+                    .rev()
+                    .reduce(|tail, head| format!("{root}::shapes::KioProduct<{head}, {tail}>"))
+                    .unwrap_or_else(|| format!("{root}::shapes::KioUnit"));
+                format!("{root}::shapes::KioFn1<{domain}, {result}>")
+            }
         }
-        FacadeUse::Forall { binder, result, .. } => {
-            let _ = (binder, result);
-            return rust_forall_public_type(context, id, position, nominal_owner);
-        }
+        FacadeUse::Forall { .. } => context
+            .forall_alias(id, nominal_owner)
+            .unwrap_or_else(|| rank_n::marker(context, id, nominal_owner)),
     };
     Ok(rendered)
 }
@@ -2587,7 +2692,7 @@ fn render_prepared_param(
     context: PreparedRustUseRenderContext<'_>,
     id: FacadeUseId,
 ) -> Result<String, EmitError> {
-    render_prepared_param_with_owner(context, id, None)
+    render_prepared_param_with_owner(context.for_signature(), id, None)
 }
 
 fn render_prepared_param_with_owner(
@@ -2740,6 +2845,59 @@ fn prepare_rust_callable(site: PreparedBoundaryCallableSite<'_>) -> PreparedRust
     }
 }
 
+/// Select binders whose entire visible occurrence is a direct value slot.
+/// A binder nested in any carrier must keep its exact marker: the carrier can
+/// own opaque storage whose interpretation depends on that marker.
+fn direct_native_export_binders(
+    site: PreparedBoundaryCallableSite<'_>,
+    callable: &PreparedRustCallable,
+) -> BTreeSet<FacadeBinderId> {
+    let plan = site.plan().facade();
+    let mut direct = BTreeSet::new();
+    let mut nested = BTreeSet::new();
+    let mut pending = callable
+        .value_slots
+        .iter()
+        .copied()
+        .chain(std::iter::once(callable.returned))
+        .map(|id| (id, false))
+        .collect::<Vec<_>>();
+    while let Some((id, inside)) = pending.pop() {
+        match plan.use_at(id) {
+            FacadeUse::Bound { binder, .. } => {
+                if inside {
+                    nested.insert(*binder);
+                } else {
+                    direct.insert(*binder);
+                }
+            }
+            FacadeUse::Apply {
+                constructor, args, ..
+            } => {
+                pending.push((*constructor, true));
+                pending.extend(args.iter().copied().map(|arg| (arg, true)));
+            }
+            FacadeUse::Product { args, .. } | FacadeUse::Sum { args, .. } => {
+                pending.extend(args.iter().copied().map(|arg| (arg, true)));
+            }
+            FacadeUse::Function { slots, result, .. } => {
+                pending.extend(slots.iter().copied().map(|slot| (slot, true)));
+                pending.push((*result, true));
+            }
+            FacadeUse::Forall { result, .. } => pending.push((*result, true)),
+            FacadeUse::Unit { .. } | FacadeUse::Bottom { .. } | FacadeUse::Nominal { .. } => {}
+        }
+    }
+    direct.retain(|binder| {
+        !nested.contains(binder)
+            && callable
+                .type_parameters
+                .iter()
+                .any(|parameter| parameter.binder == *binder && parameter.kind_arity() == 0)
+    });
+    direct
+}
+
 fn prepared_host_method_turbofish(
     _site: PreparedBoundaryCallableSite<'_>,
     callable: &PreparedRustCallable,
@@ -2854,6 +3012,9 @@ struct PreparedRustRenderContext<'a> {
     crate_root: &'a str,
     host_trait: &'a str,
     prepared: &'a PreparedBoundaryCallableSites,
+    rows: Option<&'a row_views::Display<'a>>,
+    callable_aliases: Option<&'a RustCallableAliasIndex>,
+    signature: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -2905,6 +3066,9 @@ impl<'a> PreparedRustRenderContext<'a> {
             crate_root,
             host_trait,
             prepared,
+            rows: None,
+            callable_aliases: None,
+            signature: false,
         }
     }
 
@@ -2914,6 +3078,19 @@ impl<'a> PreparedRustRenderContext<'a> {
 
     fn host_trait(self) -> &'a str {
         self.host_trait
+    }
+
+    fn shape_names(self) -> &'a row_names::RowNames {
+        &self
+            .rows
+            .expect("Rust public shape names are allocated before rendering")
+            .names
+    }
+
+    fn nominal_shape_path(self, name: &QualifiedTypeName, provided: Option<usize>) -> String {
+        let names = self.shape_names();
+        let owner = names.path(name).join("::");
+        format!("{owner}::{}", names.nominal(name, provided))
     }
 
     fn has_public_newtype(self, name: &QualifiedTypeName) -> bool {
@@ -3209,7 +3386,11 @@ impl BodyShapeRegistry {
                 name.as_str()
             );
         }
-        Ok(mangle_host_name(&module, name.as_str()))
+        Ok(format!(
+            "{}>::{}",
+            rust_host_owner(&module),
+            rust_public_ident(name.as_str())
+        ))
     }
 
     /// Returns the higher-kinded parameter slots the named newtype's payload
@@ -4083,10 +4264,8 @@ impl BodyShapeRegistry {
                     // context the type reaches through `Self::<name>`;
                     // inside a shape struct it reaches through the
                     // struct's `H::<name>` generic. The associated type
-                    // is rung-2 module-qualified (`<module>__<leaf>`),
-                    // so two bridged modules' same-leaf host types no
-                    // longer collide; `host_assoc_name` reads the
-                    // declaring module from this canonical path.
+                    // is projected through its declaring module's owner
+                    // trait, so same-leaf host types remain distinct.
                     // A nullary host atom reaches through its exact associated
                     // type. A parameterized host declaration instead owns one
                     // substitution-stable `DStorage`; its public typed carrier
@@ -4095,7 +4274,7 @@ impl BodyShapeRegistry {
                     // native GAT may survive in a body-side Rust type.
                     let assoc = self.host_assoc_name(segments)?;
                     if args.is_empty() {
-                        Ok(format!("{host_param}::{assoc}"))
+                        Ok(format!("<{host_param} as {assoc}"))
                     } else {
                         Ok("::std::rc::Rc<dyn ::std::any::Any>".to_owned())
                     }
@@ -5676,7 +5855,7 @@ impl<'a> PreparedRustConverter<'a> {
         }
         render_prepared_use_with_owner(
             PreparedRustUseRenderContext {
-                site: self.site,
+                owner: PreparedRustUseOwner::Callable(self.site),
                 plan: cursor.plan,
                 scope: &self.scope,
                 shapes: self.shapes,
@@ -5757,58 +5936,6 @@ impl<'a> PreparedRustConverter<'a> {
         }
     }
 
-    fn convert_forall_implementation_in(
-        &self,
-        cursor: &PreparedRustUseCursor<'a>,
-        expression: &str,
-    ) -> Result<String, EmitError> {
-        let method =
-            prepare_rust_forall_method(cursor.plan, cursor.id, &self.scope, self.crate_root());
-        if method.type_parameters.is_empty() {
-            unreachable!("Rust emitter: prepared forall conversion starts at a non-forall use");
-        }
-        let erased_converter = Self {
-            site: self.site,
-            shapes: self.shapes,
-            scope: method.erased_scope.clone(),
-            ctx: self.ctx,
-            nominal_owner: self.nominal_owner.clone(),
-        };
-        let body_cursor = PreparedRustUseCursor {
-            plan: cursor.plan,
-            execution: cursor.execution,
-            id: method.body,
-            substitutions: cursor.substitutions.clone(),
-        };
-        let type_arguments = method
-            .type_parameters
-            .iter()
-            .map(|parameter| {
-                erased_prepared_type_argument(parameter.kind_arity(), self.crate_root())
-            })
-            .collect::<Vec<_>>();
-        let turbofish = format!("::<{}>", type_arguments.join(", "));
-        let trait_name = rust_forall_name_with_owner(
-            self.site,
-            cursor.plan,
-            cursor.id,
-            self.nominal_owner.as_ref(),
-        )?;
-        let trait_arguments = rust_forall_generic_arguments(&self.scope, self.ctx).join(", ");
-        let applied = format!(
-            "<_ as {}::shapes::{trait_name}<{trait_arguments}>>::specialize{turbofish}(&*__poly)",
-            self.crate_root()
-        );
-        let body = erased_converter.convert(&body_cursor, &applied, FfiDir::In)?;
-        let stage_type = rc_fn_type(0);
-        // Constructing a carrier is inert; each selection computes a fresh
-        // residual without entering its next type or value stage.
-        Ok(format!(
-            "{{ let __poly = ::std::rc::Rc::new({expression}); let __stage: {stage_type} = ::std::rc::Rc::new(move || {{ let __poly = __poly.clone(); {body} }}); {}::__kio_runtime::as_any(__stage) }}",
-            self.crate_root()
-        ))
-    }
-
     fn convert_scalar(
         &self,
         cursor: &PreparedRustUseCursor<'a>,
@@ -5816,15 +5943,19 @@ impl<'a> PreparedRustConverter<'a> {
         direction: FfiDir,
     ) -> Result<String, EmitError> {
         let marker = self.render(cursor, PreparedRustTypePosition::Marker)?;
+        let root = self.crate_root();
+        let codec = if std::ptr::eq(cursor.plan, self.site.plan().facade())
+            && let FacadeUse::Bound { binder, .. } = cursor.plan.use_at(cursor.id)
+            && let Some(view) = self.scope.direct_views.get(binder)
+        {
+            format!("{view} as {root}::shapes::__kio_type_private::Representation<{marker}>")
+        } else {
+            format!("{marker} as {root}::shapes::KioType")
+        };
         Ok(match direction {
-            FfiDir::In => format!(
-                "<{marker} as {}::shapes::KioType>::into_stored({expression}).into_raw()",
-                self.crate_root()
-            ),
+            FfiDir::In => format!("<{codec}>::into_stored({expression}).into_raw()"),
             FfiDir::Out => format!(
-                "<{marker} as {}::shapes::KioType>::from_stored({}::shapes::KioStoredValue::from_raw({expression}))",
-                self.crate_root(),
-                self.crate_root()
+                "<{codec}>::unpack_value({root}::shapes::KioStoredValue::from_raw({expression}).assume_type())"
             ),
         })
     }
@@ -5888,7 +6019,7 @@ impl<'a> PreparedRustConverter<'a> {
                 let _ = args;
                 let marker = self.render(cursor, PreparedRustTypePosition::Marker)?;
                 Ok(format!(
-                    "<{marker} as {crate_root}::shapes::KioType>::from_stored({crate_root}::shapes::KioStoredValue::from_raw({expression}))"
+                    "<{marker} as {crate_root}::shapes::KioType>::unpack_value({crate_root}::shapes::KioStoredValue::from_raw({expression}).assume_type())"
                 ))
             }
         }
@@ -5914,7 +6045,7 @@ impl<'a> PreparedRustConverter<'a> {
                 let _ = args;
                 let marker = self.render(cursor, PreparedRustTypePosition::Marker)?;
                 Ok(format!(
-                    "<{marker} as {crate_root}::shapes::KioType>::from_stored({crate_root}::shapes::KioStoredValue::from_raw({expression}))"
+                    "<{marker} as {crate_root}::shapes::KioType>::unpack_value({crate_root}::shapes::KioStoredValue::from_raw({expression}).assume_type())"
                 ))
             }
         }
@@ -5933,13 +6064,24 @@ impl<'a> PreparedRustConverter<'a> {
         }
         let crate_root = self.crate_root();
         let marker = self.render(cursor, PreparedRustTypePosition::Marker)?;
+        let leaf = layout.body_abi_arity() != 1;
         match direction {
-            FfiDir::Out => Ok(format!(
-                "<{marker} as {crate_root}::shapes::KioType>::from_stored({crate_root}::shapes::KioStoredValue::from_raw({expression}))"
-            )),
-            FfiDir::In => Ok(format!(
-                "<{marker} as {crate_root}::shapes::KioType>::into_stored({expression}).into_raw()"
-            )),
+            FfiDir::Out => {
+                let native = if leaf { ".into()" } else { "" };
+                Ok(format!(
+                    "<{marker} as {crate_root}::shapes::KioType>::unpack_value({crate_root}::shapes::KioStoredValue::from_raw({expression}).assume_type()){native}"
+                ))
+            }
+            FfiDir::In => {
+                let value = if leaf {
+                    format!("::std::convert::Into::into({expression})")
+                } else {
+                    expression.to_owned()
+                };
+                Ok(format!(
+                    "<{marker} as {crate_root}::shapes::KioType>::into_stored({value}).into_raw()"
+                ))
+            }
         }
     }
 }
@@ -6060,6 +6202,13 @@ fn unpack_prepared_public_source_arguments<'a>(
     Ok(facade)
 }
 
+fn rust_parameter_names(site: PreparedBoundaryCallableSite<'_>) -> Vec<String> {
+    site.presentation()
+        .native_parameter_names(false, "arg", |name| {
+            (!RUST_STRICT_RESERVED.contains(&name)).then(|| rust_public_ident(name))
+        })
+}
+
 fn render_prepared_callable_source_parameters(
     site: PreparedBoundaryCallableSite<'_>,
     callable: &PreparedRustCallable,
@@ -6068,6 +6217,8 @@ fn render_prepared_callable_source_parameters(
 ) -> Result<Vec<String>, EmitError> {
     let entry = site.plan().entry();
     let mut source_index = 0usize;
+    let mut value_stage = 0usize;
+    let names = rust_parameter_names(site);
     let mut parameters = Vec::new();
     for ((semantic, presentation), stage_scope) in entry
         .head_stages
@@ -6078,22 +6229,20 @@ fn render_prepared_callable_source_parameters(
         match (semantic, presentation) {
             (BoundaryCallableHeadStage::Type { .. }, CallableExecutionStage::Type { .. }) => {}
             (BoundaryCallableHeadStage::Value { slots }, CallableExecutionStage::Value(layout)) => {
-                for source in layout.source_params() {
-                    let rendered = render_prepared_source_facade(
-                        PreparedRustUseRenderContext {
-                            site,
-                            plan: site.plan().facade(),
-                            scope: stage_scope,
-                            shapes,
-                            type_ctx: ctx,
-                        },
-                        slots,
-                        source,
-                        None,
-                    )?;
-                    parameters.push(format!("arg{source_index}: {rendered}"));
+                for (index, source) in layout.source_params().iter().enumerate() {
+                    let context = PreparedRustUseRenderContext {
+                        owner: PreparedRustUseOwner::Callable(site),
+                        plan: site.plan().facade(),
+                        scope: stage_scope,
+                        shapes,
+                        type_ctx: ctx,
+                    };
+                    let rendered =
+                        render_public_source_facade(context, slots, source, value_stage, index)?;
+                    parameters.push(format!("{}: {rendered}", names[source_index]));
                     source_index += 1;
                 }
+                value_stage += 1;
             }
             _ => unreachable!("a prepared Rust source presentation disagrees with its plan"),
         }
@@ -6108,6 +6257,7 @@ fn unpack_prepared_callable_public_arguments<'a>(
 ) -> Result<Vec<String>, EmitError> {
     let entry = site.plan().entry();
     let mut source_index = 0usize;
+    let names = rust_parameter_names(site);
     let mut facade = Vec::with_capacity(callable.value_slots.len());
     for ((semantic, presentation), stage_scope) in entry
         .head_stages
@@ -6119,9 +6269,7 @@ fn unpack_prepared_callable_public_arguments<'a>(
             (BoundaryCallableHeadStage::Type { .. }, CallableExecutionStage::Type { .. }) => {}
             (BoundaryCallableHeadStage::Value { slots }, CallableExecutionStage::Value(layout)) => {
                 let end = source_index + layout.source_param_count();
-                let expressions = (source_index..end)
-                    .map(|index| format!("arg{index}"))
-                    .collect::<Vec<_>>();
+                let expressions = &names[source_index..end];
                 let cursor = PreparedRustUseCursor::root(
                     site,
                     slots
@@ -6141,7 +6289,7 @@ fn unpack_prepared_callable_public_arguments<'a>(
                     &cursor,
                     slots,
                     layout,
-                    &expressions,
+                    expressions,
                     FfiDir::In,
                 )?);
                 source_index = end;
@@ -6255,8 +6403,7 @@ fn emit_lib_rs(
     // like `Event_stream`, so suppress it at the crate level
     // since user-source naming is the source of truth.
     out.push_str("#![allow(non_camel_case_types)]\n");
-    // Public word casing and namespace brands intentionally differ from
-    // Rust's snake case across factories, methods, fields, and nominal modules.
+    // Generated type and internal identity frames can contain capitals.
     out.push_str("#![allow(non_snake_case)]\n");
     // The `__absurd__` lowering emits `{ let _ = <arg>; unreachable!() }`
     // so the kio-bottom-typed argument's side effects fire (a
@@ -6271,13 +6418,7 @@ fn emit_lib_rs(
     out.push_str("#![allow(unreachable_code)]\n");
     out.push_str("pub mod host;\n");
     out.push_str("pub mod shapes;\n");
-    // FFI boundary type aliases. One submodule per env-fn / export-fn,
-    // each naming its nameable value and shape types (`arg0`, `arg1`, …,
-    // `ret`, and a callback arg's `arg{i}_cbarg` / `arg{i}_cbret`).
-    // The test runner reaches these as `crate::ffi::env::<member>::<slot>`
-    // / `crate::ffi::exp::<member>::<slot>` so its hardcoded host impl
-    // names shape types by alias and tracks emitted-FFI drift. See
-    // `emit_prepared_ffi_rs`.
+    // Exact boundary type aliases are grouped by their source owner and member.
     out.push_str("pub mod ffi;\n");
     // The runtime-support file. Always declared at the root
     // crate; the per-variant emit calls into
@@ -6287,7 +6428,7 @@ fn emit_lib_rs(
     // `src/__kio_runtime.rs`, written verbatim by
     // `build.rs::write_rust_crate`. See
     // `kio-rs/src/backends/rust/runtime.rs`.
-    out.push_str(&format!("pub mod {};\n", super::RUNTIME_SUPPORT_MODULE));
+    out.push_str(&format!("mod {};\n", super::RUNTIME_SUPPORT_MODULE));
     out.push('\n');
     let namespace_structs = render_export_block_namespace_structs(
         package,
@@ -6319,7 +6460,7 @@ fn emit_lib_rs(
         out.push_str(&format!(
             "    pub {}: {}<{RUST_HOST_PARAMETER}>,\n",
             rust_public_ident(name),
-            export_block_namespace_struct_name(std::slice::from_ref(name)),
+            rust_export_receiver_path(std::slice::from_ref(name)),
         ));
     }
     // The host field is unread when no exported fn calls back into
@@ -6327,7 +6468,9 @@ fn emit_lib_rs(
     // structural rearrangements). Allow dead_code unconditionally
     // so emit output is warning-free across either shape.
     out.push_str("    #[allow(dead_code)]\n");
-    out.push_str(&format!("    __host: {RUST_HOST_PARAMETER},\n"));
+    out.push_str(&format!(
+        "    __host: ::std::rc::Rc<{RUST_HOST_PARAMETER}>,\n"
+    ));
     out.push_str("}\n");
     out.push('\n');
     out.push_str(&format!(
@@ -6336,6 +6479,15 @@ fn emit_lib_rs(
     ));
     out.push_str(&format!(
         "pub fn {}<{RUST_HOST_PARAMETER}: host::{}>(host: {RUST_HOST_PARAMETER}) -> {}<{RUST_HOST_PARAMETER}> {{\n",
+        names.factory, names.host_trait, names.handle
+    ));
+    out.push_str(&format!(
+        "    __kio_from_shared_{}(::std::rc::Rc::new(host))\n",
+        names.factory
+    ));
+    out.push_str("}\n\n");
+    out.push_str(&format!(
+        "fn __kio_from_shared_{}<{RUST_HOST_PARAMETER}: host::{}>(host: ::std::rc::Rc<{RUST_HOST_PARAMETER}>) -> {}<{RUST_HOST_PARAMETER}> {{\n",
         names.factory, names.host_trait, names.handle
     ));
     out.push_str(&format!("    {} {{\n", names.handle));
@@ -6421,7 +6573,7 @@ fn emit_lib_rs(
             module_shapes.current_module = Some((*module_path).to_owned());
             let method_context = RustInternalFnMethodContext {
                 package,
-                prepared,
+                facade,
                 shapes: &module_shapes,
                 selective_imports: &selective_imports,
                 qualified_imports: &qualified_imports,
@@ -6482,16 +6634,58 @@ fn render_export_block_namespace_structs(
     facade: PreparedRustRenderContext<'_>,
     names: &RustNames,
 ) -> Result<String, EmitError> {
-    let mut out = String::new();
-    let mut path = Vec::new();
-    for (name, child) in &root.children {
+    if root.children.is_empty() {
+        return Ok(String::new());
+    }
+    let mut out =
+        String::from("/// Receivers for the package's exported modules.\npub mod exports {\n");
+    render_export_block_namespace_scope(
+        package,
+        root,
+        &mut Vec::new(),
+        prepared,
+        facade,
+        names,
+        &mut out,
+    )?;
+    out.push_str("}\n\n");
+    Ok(out)
+}
+
+fn render_export_block_namespace_scope(
+    package: &Package<Routed>,
+    tree: &ExportBlockNamespaceTree,
+    path: &mut Vec<String>,
+    prepared: &PreparedBoundaryCallableSites,
+    facade: PreparedRustRenderContext<'_>,
+    names: &RustNames,
+    out: &mut String,
+) -> Result<(), EmitError> {
+    let indent = "    ".repeat(path.len() + 1);
+    for (name, child) in &tree.children {
         path.push(name.clone());
+        let mut item = String::new();
         render_export_block_namespace_struct(
-            package, child, &path, prepared, facade, names, &mut out,
+            package, child, path, prepared, facade, names, &mut item,
         )?;
+        for line in item.lines() {
+            if !line.is_empty() {
+                out.push_str(&indent);
+                out.push_str(line);
+            }
+            out.push('\n');
+        }
+        if !child.children.is_empty() {
+            let module = rust_public_ident(name);
+            out.push_str(&format!("{indent}pub mod {module} {{\n"));
+            render_export_block_namespace_scope(
+                package, child, path, prepared, facade, names, out,
+            )?;
+            out.push_str(&format!("{indent}}}\n"));
+        }
         path.pop();
     }
-    Ok(out)
+    Ok(())
 }
 
 fn render_export_block_namespace_struct(
@@ -6503,45 +6697,35 @@ fn render_export_block_namespace_struct(
     names: &RustNames,
     out: &mut String,
 ) -> Result<(), EmitError> {
-    for (name, child) in &tree.children {
-        let mut child_path = path.to_vec();
-        child_path.push(name.clone());
-        render_export_block_namespace_struct(
-            package,
-            child,
-            &child_path,
-            prepared,
-            facade,
-            names,
-            out,
-        )?;
-    }
-
-    let struct_name = export_block_namespace_struct_name(path);
+    let struct_name = rust_export_receiver_name(path.last().expect("receiver module has a leaf"));
+    let owner = path.join("/");
+    out.push_str(&format!("/// Exports of the Kio module `{owner}`.\n"));
     out.push_str("#[derive(Clone)]\n");
     out.push_str(&format!(
-        "pub struct {struct_name}<{RUST_HOST_PARAMETER}: host::{}> {{\n",
+        "pub struct {struct_name}<{RUST_HOST_PARAMETER}: crate::host::{}> {{\n",
         names.host_trait
     ));
-    out.push_str(&format!("    __host: {RUST_HOST_PARAMETER},\n"));
+    out.push_str(&format!(
+        "    pub(crate) __host: ::std::rc::Rc<{RUST_HOST_PARAMETER}>,\n"
+    ));
     for name in tree.children.keys() {
         let mut child_path = path.to_vec();
         child_path.push(name.clone());
         out.push_str(&format!(
             "    pub {}: {}<{RUST_HOST_PARAMETER}>,\n",
             rust_public_ident(name),
-            export_block_namespace_struct_name(&child_path),
+            rust_export_receiver_path(&child_path),
         ));
     }
     out.push_str("}\n\n");
 
     if !tree.methods.is_empty() {
         out.push_str(&format!(
-            "impl<{RUST_HOST_PARAMETER}: host::{}> {struct_name}<{RUST_HOST_PARAMETER}> {{\n",
+            "impl<{RUST_HOST_PARAMETER}: crate::host::{}> {struct_name}<{RUST_HOST_PARAMETER}> {{\n",
             names.host_trait
         ));
         let prelude = format!(
-            "        let pkg = {}(self.__host.clone());\n",
+            "        let __kio_pkg = crate::__kio_from_shared_{}(self.__host.clone());\n",
             names.factory
         );
         for site_id in tree.methods.values() {
@@ -6555,7 +6739,7 @@ fn render_export_block_namespace_struct(
                 PublicMethodCtx {
                     module_path: &module_path,
                     public_name: name,
-                    receiver: "pkg",
+                    receiver: "__kio_pkg",
                     prelude: &prelude,
                 },
                 site,
@@ -6592,7 +6776,7 @@ fn render_export_block_namespace_initializers_at(
         out.push_str(&format!(
             "{indent}{}: {} {{\n",
             rust_public_ident(name),
-            export_block_namespace_struct_name(&child_path),
+            rust_export_receiver_path(&child_path),
         ));
         out.push_str(&format!("{indent}    __host: {host_expr}.clone(),\n"));
         render_export_block_namespace_initializers_at(
@@ -6606,24 +6790,25 @@ fn render_export_block_namespace_initializers_at(
     }
 }
 
-fn export_block_namespace_struct_name(path: &[String]) -> String {
-    if path.iter().any(|segment| segment.contains('_')) {
-        let components = path
-            .iter()
-            .map(|segment| {
-                let encoded = encode_host_identity(segment);
-                format!("{}_{}", encoded.len(), encoded)
-            })
-            .collect::<Vec<_>>()
-            .join("_");
-        return format!("ExportBlockNsExact_{components}");
+fn rust_export_receiver_path(path: &[String]) -> String {
+    let (leaf, ancestors) = path.split_last().expect("receiver module has a leaf");
+    let mut rendered = String::from("crate::exports");
+    for ancestor in ancestors {
+        rendered.push_str("::");
+        rendered.push_str(&rust_public_ident(ancestor));
     }
-    let mut out = String::from("ExportBlockNs");
-    for segment in path {
-        out.push('_');
-        out.push_str(segment);
-    }
-    out
+    rendered.push_str("::");
+    rendered.push_str(&rust_export_receiver_name(leaf));
+    rendered
+}
+
+fn rust_export_receiver_name(leaf: &str) -> String {
+    let mut title = host_name_core(leaf);
+    let initial = title
+        .find(|ch: char| ch.is_ascii_alphabetic())
+        .expect("checked module names contain an ASCII letter");
+    title[initial..initial + 1].make_ascii_uppercase();
+    escape_rust_keyword(&title)
 }
 
 struct PublicMethodCtx<'a> {
@@ -6648,7 +6833,34 @@ fn emit_prepared_module_fn_public_method(
     let execution = site
         .execution()
         .unwrap_or_else(|| unreachable!("Rust emitter: a live export has no execution layout"));
-    let callable = prepare_rust_callable(site);
+    let mut callable = prepare_rust_callable(site);
+    let direct = direct_native_export_binders(site, &callable);
+    let mut occupied = callable
+        .scope
+        .binders
+        .values()
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    for parameter in &callable.type_parameters {
+        if direct.contains(&parameter.binder) {
+            let preferred = format!("{}Value", parameter.name());
+            let view = if occupied.contains(&preferred) {
+                format!("__KioValue_{}", parameter.binder.index())
+            } else {
+                preferred
+            };
+            occupied.insert(view.clone());
+            callable
+                .scope
+                .direct_views
+                .insert(parameter.binder, view.clone());
+            for scope in &mut callable.head_scopes {
+                if scope.binders.contains_key(&parameter.binder) {
+                    scope.direct_views.insert(parameter.binder, view.clone());
+                }
+            }
+        }
+    }
     let converter = PreparedRustConverter {
         site,
         shapes,
@@ -6661,8 +6873,16 @@ fn emit_prepared_module_fn_public_method(
     let parameter_declarations =
         render_prepared_callable_source_parameters(site, &callable, shapes, TypeCtx::Shape)?;
     let converted_values = unpack_prepared_callable_public_arguments(site, &callable, &converter)?;
-    let returned_cursor = PreparedRustUseCursor::root(site, callable.returned);
-    let returned = converter.render(&returned_cursor, PreparedRustTypePosition::Value)?;
+    let returned = render_prepared_public_value(
+        PreparedRustUseRenderContext {
+            owner: PreparedRustUseOwner::Callable(site),
+            plan,
+            scope: &callable.scope,
+            shapes,
+            type_ctx: TypeCtx::Shape,
+        },
+        callable.returned,
+    )?;
     let return_clause = if matches!(plan.use_at(callable.returned), FacadeUse::Unit { .. }) {
         String::new()
     } else {
@@ -6682,6 +6902,14 @@ fn emit_prepared_module_fn_public_method(
                 .type_parameters
                 .iter()
                 .map(|parameter| parameter.declaration(shapes.crate_root()))
+                .chain(callable.type_parameters.iter().filter_map(|parameter| {
+                    let view = callable.scope.direct_views.get(&parameter.binder)?;
+                    Some(format!(
+                        "{view}: {}::shapes::KioRepresentation<{}>",
+                        shapes.crate_root(),
+                        parameter.name()
+                    ))
+                }))
                 .collect::<Vec<_>>()
                 .join(", ")
         )
@@ -6736,6 +6964,7 @@ fn emit_prepared_module_fn_public_method(
     let internal = current.unwrap_or_else(|| {
         unreachable!("Rust emitter: exported callable has no declaration-head stage")
     });
+    let returned_cursor = PreparedRustUseCursor::root(site, callable.returned);
     let result = converter.convert(&returned_cursor, &internal, FfiDir::Out)?;
     out.push_str(&format!("        {result}\n"));
     out.push_str("    }\n");
@@ -6747,7 +6976,7 @@ fn emit_prepared_module_fn_public_method(
 #[derive(Clone, Copy)]
 struct RustInternalFnMethodContext<'a> {
     package: &'a Package<Routed>,
-    prepared: &'a PreparedBoundaryCallableSites,
+    facade: PreparedRustRenderContext<'a>,
     shapes: &'a BodyShapeRegistry,
     selective_imports: &'a std::collections::HashMap<String, String>,
     qualified_imports: &'a std::collections::HashMap<String, String>,
@@ -6829,7 +7058,8 @@ fn emit_internal_fn_method(
         .collect();
     let mut emit = BodyEmitter {
         package: context.package,
-        prepared: context.prepared,
+        prepared: context.facade.prepared,
+        facade: context.facade,
         shapes: context.shapes,
         selective_imports: context.selective_imports,
         qualified_imports: context.qualified_imports,
@@ -6922,6 +7152,7 @@ struct BodyEmitter<'a> {
     /// function values resolve their exact site here and consume the semantic
     /// plan paired with its private execution layout.
     prepared: &'a PreparedBoundaryCallableSites,
+    facade: PreparedRustRenderContext<'a>,
     /// Body-private storage registry plus exact host-type metadata. Public
     /// host call topology and conversion come from `prepared`; literals use
     /// this field only to recover the already-selected declaration's role.
@@ -7149,6 +7380,30 @@ fn rc_fn_type(arity: usize) -> String {
     format!("::std::rc::Rc<dyn Fn({params}) -> ::std::rc::Rc<dyn ::std::any::Any>>")
 }
 
+fn rust_value_call(root: &str, callee: &str, arguments: &[String]) -> String {
+    match arguments {
+        [] => format!("{root}::__kio_runtime::call_nullary({callee})"),
+        [argument] => format!("{root}::__kio_runtime::call_unary({callee}, {argument})"),
+        _ => {
+            let names = (0..arguments.len())
+                .map(|i| format!("__kio_arg{i}"))
+                .collect::<Vec<_>>();
+            let packed = names
+                .iter()
+                .rev()
+                .cloned()
+                .reduce(|tail, head| format!("{root}::__kio_runtime::as_any(({head}, {tail}))"))
+                .expect("a split call has two or more arguments");
+            let raw = rc_fn_type(arguments.len());
+            let names = names.join(", ");
+            let values = arguments.join(", ");
+            format!(
+                "{{ let (__callee, {names}) = ({callee}, {values}); match __callee.downcast_ref::<{raw}>() {{ Some(__split) => __split({names}), None => {root}::__kio_runtime::call_unary(__callee, {packed}) }} }}"
+            )
+        }
+    }
+}
+
 /// The value param names of a signature, grouped by value group (one
 /// inner `Vec` per group). A type-binder param carries no runtime arg
 /// and is dropped. A nullary fn yields a single empty group. Mirrors the
@@ -7337,6 +7592,112 @@ fn projected_product_tail(items: &[Expr<Routed>], source: &str) -> Option<usize>
 }
 
 impl<'a> BodyEmitter<'a> {
+    /// Render the exact marker for a concrete body-owned product or public
+    /// nominal use. The routed value plan supplies declaration identities;
+    /// source names and representation guesses never select a marker.
+    fn concrete_native_marker(&self, ty: &Type<Routed>) -> Option<String> {
+        // Check lexical binders before qualification can resolve a same-named
+        // module declaration. Dependent types need their own representation.
+        if !self.tparams.is_empty() {
+            let mut free = std::collections::HashSet::new();
+            crate::pass::typecheck_core::collect_free_type_vars(ty, &mut free);
+            if !free.is_disjoint(&self.tparams) {
+                return None;
+            }
+        }
+        let module = self
+            .package
+            .module(self.shapes.current_module.as_deref()?)?;
+        let plan = ValuePlan::from_routed_type(self.package, &module.module, &[], ty).ok()?;
+        let root = plan.root();
+        if !matches!(
+            plan.use_at(root),
+            ValueUse::Nominal(_) | ValueUse::Apply { .. } | ValueUse::Product { .. }
+        ) {
+            return None;
+        }
+        let nominal = |name: &QualifiedTypeName, args: &[String]| -> Option<String> {
+            let binding = self.prepared.host_bindings().find(|binding| {
+                binding.name() == name
+                    && matches!(binding.origin(), BoundaryHostBindingOrigin::Live)
+            });
+            let (host, type_params) = if let Some(binding) = binding {
+                (true, binding.type_params())
+            } else {
+                let key = newtype_key(&name.module_segments().join("/"), name.name());
+                (
+                    false,
+                    self.shapes.prepared_newtypes.get(&key)?.type_params(),
+                )
+            };
+            let remaining = type_params.get(args.len()..)?;
+            // This plan also visits the unsaturated head of every application.
+            // Only a suffix of kind-* parameters has a Rust constructor witness.
+            if remaining
+                .iter()
+                .any(|parameter| parameter.kind().arity() != 0)
+            {
+                return None;
+            }
+            let mut parameters = vec![RUST_HOST_PARAMETER.to_owned()];
+            parameters.extend_from_slice(args);
+            let path = if !remaining.is_empty() {
+                format!(
+                    "{}::shapes::{}",
+                    self.crate_root(),
+                    self.facade.nominal_shape_path(name, Some(args.len()))
+                )
+            } else if host {
+                format!(
+                    "{}::shapes::{}",
+                    self.crate_root(),
+                    self.facade.nominal_shape_path(name, None)
+                )
+            } else {
+                prepared_newtype_rust_path(name, self.crate_root())
+            };
+            Some(format!("{path}<{}>", parameters.join(", ")))
+        };
+        let mut rendered: Vec<Option<String>> = Vec::with_capacity(plan.uses().len());
+        for use_ in plan.uses() {
+            let marker = match use_ {
+                ValueUse::Unit => Some(format!("{}::shapes::KioUnit", self.crate_root())),
+                ValueUse::Bottom => Some(format!("{}::shapes::KioBottom", self.crate_root())),
+                ValueUse::Nominal(name) => nominal(name, &[]),
+                ValueUse::Apply { constructor, args } => {
+                    let ValueUse::Nominal(name) = plan.use_at(*constructor) else {
+                        rendered.push(None);
+                        continue;
+                    };
+                    let args = args
+                        .iter()
+                        .map(|arg| rendered[arg.index()].clone())
+                        .collect::<Option<Vec<_>>>();
+                    args.and_then(|args| nominal(name, &args))
+                }
+                ValueUse::Product { left, right } => rendered[left.index()]
+                    .as_ref()
+                    .zip(rendered[right.index()].as_ref())
+                    .map(|(left, right)| {
+                        format!("{}::shapes::KioProduct<{left}, {right}>", self.crate_root())
+                    }),
+                _ => None,
+            };
+            rendered.push(marker);
+        }
+        rendered[root.index()].clone()
+    }
+
+    fn normalize_native_at_use(&self, value: String, ty: &Type<Routed>) -> String {
+        let Some(marker) = self.concrete_native_marker(ty) else {
+            return value;
+        };
+        let root = self.crate_root();
+        format!(
+            "{{ let __kio_value = {value}; match __kio_value.downcast::<{root}::__kio_runtime::NativeValue<<{marker} as {root}::shapes::KioType>::Facade>>() {{ Ok(__kio_native) => <{marker} as {root}::shapes::KioType>::into_stored(__kio_native.0.clone()).into_raw(), Err(__kio_value) => __kio_value }} }}"
+        )
+    }
+
     fn fresh_name(&mut self, class: &str) -> String {
         let index = self.fresh;
         self.fresh += 1;
@@ -7460,7 +7821,11 @@ impl<'a> BodyEmitter<'a> {
                 if let Expr::EnrichedTuple { items, .. } = body.as_ref()
                     && let Some(start) = projected_product_tail(items, name)
                 {
+                    let ty = self.expr_type(value);
                     let value = self.emit_expr(value)?;
+                    let value = ty.as_ref().map_or(value.clone(), |ty| {
+                        self.normalize_native_at_use(value.clone(), ty)
+                    });
                     return Ok(product_slot_access(
                         self.crate_root(),
                         &value,
@@ -7507,14 +7872,16 @@ impl<'a> BodyEmitter<'a> {
                 target,
                 index,
                 arity,
+                target_ty,
                 ..
-            } => self.emit_project(target, *index, *arity),
+            } => self.emit_project(target, *index, *arity, target_ty),
             Expr::EnrichedFieldGet {
                 target,
                 index,
                 arity,
+                target_ty,
                 ..
-            } => self.emit_project(target, *index, *arity),
+            } => self.emit_project(target, *index, *arity, target_ty),
             Expr::EnrichedInject {
                 payload,
                 variant,
@@ -7573,7 +7940,13 @@ impl<'a> BodyEmitter<'a> {
             // Rust type at the host boundary). So `mk_X(p)` ⇒ `p`,
             // `un_X(v)` ⇒ `v`, and a qualified member likewise.
             Expr::LowNewtypeCtor { payload, .. } => self.emit_expr(payload),
-            Expr::LowNewtypeProj { target, .. } => self.emit_expr(target),
+            Expr::LowNewtypeProj { target, .. } => {
+                let ty = self.expr_type(target);
+                let value = self.emit_expr(target)?;
+                Ok(ty.as_ref().map_or(value.clone(), |ty| {
+                    self.normalize_native_at_use(value.clone(), ty)
+                }))
+            }
             Expr::LowQualifiedNewtypeMember { payload, .. } => self.emit_expr(payload),
             Expr::LowClosureCall {
                 name,
@@ -7819,9 +8192,7 @@ impl<'a> BodyEmitter<'a> {
             };
             emitted.push(rendered);
         }
-        let fn_ty = rc_fn_type(args.len());
-        let recovered = self.unbox_any(&fn_ty, callee);
-        Ok(format!("({recovered})({})", emitted.join(", ")))
+        Ok(rust_value_call(self.crate_root(), callee, &emitted))
     }
 
     /// Adapt a fn-valued expression `rendered` (source `source`) to the
@@ -7980,8 +8351,10 @@ impl<'a> BodyEmitter<'a> {
         target: &Expr<Routed>,
         index: usize,
         arity: usize,
+        target_ty: &Type<Routed>,
     ) -> Result<String, EmitError> {
         let t = self.emit_expr(target)?;
+        let t = self.normalize_native_at_use(t, target_ty);
         Ok(product_slot_access(self.crate_root(), &t, index, arity))
     }
 
@@ -8118,11 +8491,14 @@ impl<'a> BodyEmitter<'a> {
         let callable = prepare_rust_callable(site);
         let converter = PreparedRustConverter {
             site,
-            shapes: PreparedRustRenderContext::new(
-                self.prepared,
-                &self.shapes.crate_root,
-                &self.shapes.host_trait,
-            ),
+            shapes: PreparedRustRenderContext {
+                rows: self.facade.rows,
+                ..PreparedRustRenderContext::new(
+                    self.prepared,
+                    &self.shapes.crate_root,
+                    &self.shapes.host_trait,
+                )
+            },
             scope: erased_prepared_scope(site, &callable.scope, self.crate_root()),
             ctx: TypeCtx::Shape,
             nominal_owner: None,
@@ -8185,10 +8561,17 @@ impl<'a> BodyEmitter<'a> {
 
         let method = format!(
             "{}{}",
-            mangle_host_name(module_path, name),
+            rust_public_ident(name),
             prepared_host_method_turbofish(site, &callable, self.crate_root())
         );
-        let call = render_host_method_call("__host", &method, &host_arguments);
+        let call = format!(
+            "<{} as {}>::{}(__host.as_ref(){}{})",
+            RUST_HOST_PARAMETER,
+            rust_host_owner(module_path),
+            method,
+            if host_arguments.is_empty() { "" } else { ", " },
+            host_arguments.join(", ")
+        );
         let mut acc = converter.convert(
             &PreparedRustUseCursor::root(site, callable.returned),
             &call,
@@ -8300,11 +8683,14 @@ impl<'a> BodyEmitter<'a> {
             .collect::<Result<Vec<_>, _>>()?;
         let converter = PreparedRustConverter {
             site,
-            shapes: PreparedRustRenderContext::new(
-                self.prepared,
-                &self.shapes.crate_root,
-                &self.shapes.host_trait,
-            ),
+            shapes: PreparedRustRenderContext {
+                rows: self.facade.rows,
+                ..PreparedRustRenderContext::new(
+                    self.prepared,
+                    &self.shapes.crate_root,
+                    &self.shapes.host_trait,
+                )
+            },
             scope: erased_prepared_scope(site, &callable.scope, self.crate_root()),
             ctx: TypeCtx::Shape,
             nominal_owner: None,
@@ -8357,9 +8743,21 @@ impl<'a> BodyEmitter<'a> {
         }
 
         let turbofish = prepared_host_method_turbofish(site, &callable, self.crate_root());
-        let method = format!("{}{turbofish}", mangle_host_name(module_path, name));
+        let method = format!("{}{turbofish}", rust_public_ident(name));
         let receiver = format!("{}.__host", self.self_ref_str());
-        let call = render_host_method_call(&receiver, &method, &public_arguments);
+        let call = format!(
+            "<{} as {}>::{}({}.as_ref(){}{})",
+            RUST_HOST_PARAMETER,
+            rust_host_owner(module_path),
+            method,
+            receiver,
+            if public_arguments.is_empty() {
+                ""
+            } else {
+                ", "
+            },
+            public_arguments.join(", ")
+        );
         let call = if erased_arguments.is_empty() {
             call
         } else {
@@ -8564,15 +8962,14 @@ impl<'a> BodyEmitter<'a> {
         );
         let advanced =
             self.emit_erased_type_applications(format!("{continuation_name}.clone()"), type_stages);
-        let fn_ty = rc_fn_type(*abi_arity);
-        let recovered = self.unbox_any(&fn_ty, &advanced);
-        let args = if *abi_arity == 0 {
-            String::new()
+        let arguments = if *abi_arity == 0 {
+            vec![]
         } else {
-            format!("{receiver_name}.clone()")
+            vec![format!("{receiver_name}.clone()")]
         };
+        let call = rust_value_call(self.crate_root(), &advanced, &arguments);
         Ok(format!(
-            "{{ let {receiver_name}: ::std::rc::Rc<dyn ::std::any::Any> = {recv}; let {continuation_name}: ::std::rc::Rc<dyn ::std::any::Any> = {cont}; ({recovered})({args}) }}"
+            "{{ let {receiver_name}: ::std::rc::Rc<dyn ::std::any::Any> = {recv}; let {continuation_name}: ::std::rc::Rc<dyn ::std::any::Any> = {cont}; {call} }}"
         ))
     }
 
@@ -8646,8 +9043,45 @@ pub(crate) fn __kio_load_native<T: Clone + 'static>(value: KioStoredValue) -> T 
     crate::__kio_runtime::from_any(value.into_raw())
 }
 
-mod __kio_type_private {
+pub(crate) mod __kio_type_private {
+    use super::{KioStoredValue, KioType, KioValue};
+
     pub trait Sealed {}
+
+    pub trait Representation<M: KioType>: Clone + 'static {
+        fn into_stored(value: Self) -> KioStoredValue;
+        fn unpack_value(value: KioValue<M>) -> Self;
+    }
+}
+
+/// A Rust value type that can represent the selected Kio descriptor at a direct generic export slot.
+pub trait KioRepresentation<M: KioType>: __kio_type_private::Representation<M> {}
+impl<M: KioType, V: __kio_type_private::Representation<M>> KioRepresentation<M> for V {}
+
+// Each facade uses the codec its descriptor already supplies. The explicit heads
+// let Rust infer an ordinary native value without guessing an associated type.
+macro_rules! __kio_facade_representation {
+    ([$($generics:tt)*] $marker:ty, $value:ty) => {
+        impl<$($generics)*> __kio_type_private::Representation<$marker> for $value {
+            fn into_stored(value: Self) -> KioStoredValue {
+                <$marker as KioType>::into_stored(value)
+            }
+
+            fn unpack_value(value: KioValue<$marker>) -> Self {
+                value.unpack()
+            }
+        }
+    };
+}
+
+__kio_facade_representation!([T: Clone + 'static] KioNative<T>, T);
+__kio_facade_representation!([M: KioType<Facade = M>] M, M);
+__kio_facade_representation!([A: KioType, B: KioType] KioProduct<A, B>, Product<A::Facade, B::Facade>);
+__kio_facade_representation!([A: KioType, B: KioType] KioSum<A, B>, Sum<A::Facade, B::Facade>);
+
+impl<M: KioType> __kio_type_private::Representation<M> for KioValue<M> {
+    fn into_stored(value: Self) -> KioStoredValue { value.into_stored() }
+    fn unpack_value(value: KioValue<M>) -> Self { value }
 }
 
 /// A source kind-`*` type. `Facade` is its canonical public Rust value type;
@@ -8666,16 +9100,31 @@ pub trait KioType: __kio_type_private::Sealed + Clone + 'static {
     /// crate-private.
     fn into_stored(value: Self::Facade) -> KioStoredValue;
 
-    /// Decode an opaque stored value using this marker's representation.
-    ///
-    /// Decoding a stored value through a marker whose storage contract it does
-    /// not satisfy violates the host invariant. An incompatible stored
-    /// representation deterministically
-    /// panics. A representation-compatible token may decode successfully, but
-    /// that possibility is not a compatibility guarantee for any marker pair.
-    /// Generated conversions are safe Rust, so neither outcome can cause
-    /// undefined behavior.
+    #[doc(hidden)]
+    fn unpack_value(value: KioValue<Self>) -> Self::Facade;
+}
+
+/// Storage for a host-selected application whose native representation varies with its arguments.
+pub trait KioCodec: 'static {
+    type Facade: Clone + 'static;
+
+    fn into_stored(value: Self::Facade) -> KioStoredValue;
     fn from_stored(value: KioStoredValue) -> Self::Facade;
+}
+
+pub struct KioEncoded<C: KioCodec>(::std::marker::PhantomData<fn(C) -> C>);
+
+impl<C: KioCodec> Clone for KioEncoded<C> {
+    fn clone(&self) -> Self { Self(::std::marker::PhantomData) }
+}
+
+impl<C: KioCodec> __kio_type_private::Sealed for KioEncoded<C> {}
+
+impl<C: KioCodec> KioType for KioEncoded<C> {
+    type Facade = C::Facade;
+
+    fn into_stored(value: Self::Facade) -> KioStoredValue { C::into_stored(value) }
+    fn unpack_value(KioValue(value, _): KioValue<Self>) -> Self::Facade { C::from_stored(value) }
 }
 
 /// Select an otherwise-native Rust type as a source kind-`*` argument.
@@ -8693,10 +9142,10 @@ impl<T: Clone + 'static> KioType for KioNative<T> {
     type Facade = T;
 
     fn into_stored(value: T) -> KioStoredValue {
-        __kio_store_native(value)
+        __kio_store_native(crate::__kio_runtime::NativeValue(value))
     }
 
-    fn from_stored(value: KioStoredValue) -> T {
+    fn unpack_value(KioValue(value, _): KioValue<Self>) -> T {
         __kio_load_native(value)
     }
 }
@@ -8719,8 +9168,16 @@ impl KioType for __KioErasedType {
         value
     }
 
-    fn from_stored(value: KioStoredValue) -> KioStoredValue {
+    fn unpack_value(KioValue(value, _): KioValue<Self>) -> KioStoredValue {
         value
+    }
+}
+
+impl KioStoredValue {
+    /// Attach the Kio element type established by the host's storage contract.
+    /// This transfers the token without inspecting or decoding its payload.
+    pub fn assume_type<A: KioType>(self) -> KioValue<A> {
+        KioValue(self, ::std::marker::PhantomData)
     }
 }
 
@@ -8742,11 +9199,7 @@ impl<A: KioType> KioValue<A> {
     }
 
     pub fn unpack(self) -> A::Facade {
-        A::from_stored(self.0)
-    }
-
-    pub fn from_stored(value: KioStoredValue) -> Self {
-        Self(value, ::std::marker::PhantomData)
+        A::unpack_value(self)
     }
 
     pub fn into_stored(self) -> KioStoredValue {
@@ -8785,7 +9238,7 @@ impl KioType for KioUnit {
         __kio_store_native(value)
     }
 
-    fn from_stored(value: KioStoredValue) -> () {
+    fn unpack_value(KioValue(value, _): KioValue<Self>) -> () {
         __kio_load_native(value)
     }
 }
@@ -8805,7 +9258,7 @@ impl KioType for KioBottom {
         match value {}
     }
 
-    fn from_stored(value: KioStoredValue) -> Self::Facade {
+    fn unpack_value(KioValue(value, _): KioValue<Self>) -> Self::Facade {
         __kio_load_native(value)
     }
 }
@@ -8829,14 +9282,17 @@ impl<A: KioType, B: KioType> KioType for KioProduct<A, B> {
         KioStoredValue::from_raw(crate::__kio_runtime::as_any((left, right)))
     }
 
-    fn from_stored(value: KioStoredValue) -> Self::Facade {
+    fn unpack_value(KioValue(value, _): KioValue<Self>) -> Self::Facade {
+        if let Some(native) = value.raw().downcast_ref::<crate::__kio_runtime::NativeValue<Self::Facade>>() {
+            return native.0.clone();
+        }
         let (left, right): (
             ::std::rc::Rc<dyn ::std::any::Any>,
             ::std::rc::Rc<dyn ::std::any::Any>,
         ) = crate::__kio_runtime::from_any(value.into_raw());
         Product {
-            _0: A::from_stored(KioStoredValue::from_raw(left)),
-            _1: B::from_stored(KioStoredValue::from_raw(right)),
+            _0: A::unpack_value(KioStoredValue::from_raw(left).assume_type()),
+            _1: B::unpack_value(KioStoredValue::from_raw(right).assume_type()),
         }
     }
 }
@@ -8867,12 +9323,12 @@ impl<A: KioType, B: KioType> KioType for KioSum<A, B> {
         }
     }
 
-    fn from_stored(value: KioStoredValue) -> Self::Facade {
+    fn unpack_value(KioValue(value, _): KioValue<Self>) -> Self::Facade {
         let (tag, payload): (usize, ::std::rc::Rc<dyn ::std::any::Any>) =
             crate::__kio_runtime::from_any(value.into_raw());
         match tag {
-            0 => Sum::Left(A::from_stored(KioStoredValue::from_raw(payload))),
-            1 => Sum::Right(B::from_stored(KioStoredValue::from_raw(payload))),
+            0 => Sum::Left(A::unpack_value(KioStoredValue::from_raw(payload).assume_type())),
+            1 => Sum::Right(B::unpack_value(KioStoredValue::from_raw(payload).assume_type())),
             _ => panic!("kio stored sum: invalid binary tag"),
         }
     }
@@ -8893,56 +9349,24 @@ fn render_rust_type_constructor_support(
         .map(|argument| format!("{argument}: KioType"))
         .collect::<Vec<_>>()
         .join(", ");
-    let tuple = if arity == 1 {
-        format!("{},", arguments[0])
-    } else {
-        arguments.join(", ")
-    };
-    let mut out = String::new();
-    out.push_str("#[allow(non_camel_case_types)]\n");
-    push_rust_deprecation(&mut out, origin, "");
-    out.push_str(
-        "/// A source type constructor whose application selects a Kio type marker.\n\
-         ///\n\
-         /// `Apply` must be a substitution-stable marker relation and may select\n\
-         /// any public, well-formed `KioType` marker, including a native-container\n\
-         /// marker over argument facades. `Apply` is the exact public-facade\n\
-         /// authority; every abstract application still uses the generated\n\
-         /// application marker and facade.\n\
-         ///\n\
-         /// The default `lift` and `project` use the selected marker's codec. An\n\
-         /// external constructor may override them as a pair with a different\n\
-         /// stored representation only when the conversion is lossless and\n\
-         /// substitution-stable. Both round trips must preserve the semantic value\n\
-         /// and marker association; `Apply` and the method signatures remain the\n\
-         /// exact public-facade authority. Overrides use only the documented\n\
-         /// opaque-token API.\n\
-         /// Attaching a stored value to a marker whose storage contract it does not\n\
-         /// satisfy violates the host invariant. Incompatible decoding\n\
-         /// deterministically panics; compatible decoding may succeed without\n\
-         /// guaranteeing any marker pair. Generated safe Rust cannot cause\n\
-         /// undefined behavior.\n",
-    );
-    out.push_str(&format!(
-        "pub trait KioTypeConstructor{arity}: Clone + 'static {{\n    type Apply<{declarations}>: KioType;\n\n    fn lift<{declarations}>(value: <Self::Apply<{}> as KioType>::Facade) -> KioApply{arity}<Self, {}>\n    where\n        Self: Sized,\n    {{\n        KioApply{arity}(\n            <Self::Apply<{}> as KioType>::into_stored(value),\n            ::std::marker::PhantomData,\n        )\n    }}\n\n    fn project<{declarations}>(value: KioApply{arity}<Self, {}>) -> <Self::Apply<{}> as KioType>::Facade\n    where\n        Self: Sized,\n    {{\n        <Self::Apply<{}> as KioType>::from_stored(value.0)\n    }}\n}}\n\n",
-        arguments.join(", "),
-        arguments.join(", "),
-        arguments.join(", "),
-        arguments.join(", "),
-        arguments.join(", "),
-        arguments.join(", "),
-    ));
     let deprecation = rust_deprecation_attribute(origin)
         .map(|attribute| format!("{attribute}\n"))
         .unwrap_or_default();
-    out.push_str(&format!(
-        "{deprecation}pub struct KioApply{arity}<F: KioTypeConstructor{arity}, {declarations}>(\n    pub(crate) KioStoredValue,\n    pub(crate) ::std::marker::PhantomData<fn(F, {tuple}) -> (F, {tuple})>,\n);\n\nimpl<F: KioTypeConstructor{arity}, {declarations}> Clone for KioApply{arity}<F, {}> {{\n    fn clone(&self) -> Self {{ Self(self.0.clone(), ::std::marker::PhantomData) }}\n}}\n\n{deprecation}pub struct KioApplied{arity}<F: KioTypeConstructor{arity}, {declarations}>(\n    ::std::marker::PhantomData<fn(F, {tuple}) -> (F, {tuple})>,\n);\n\nimpl<F: KioTypeConstructor{arity}, {declarations}> Clone for KioApplied{arity}<F, {}> {{\n    fn clone(&self) -> Self {{ Self(::std::marker::PhantomData) }}\n}}\n\nimpl<F: KioTypeConstructor{arity}, {declarations}> __kio_type_private::Sealed for KioApplied{arity}<F, {}> {{}}\n\nimpl<F: KioTypeConstructor{arity}, {declarations}> KioType for KioApplied{arity}<F, {}> {{\n    type Facade = KioApply{arity}<F, {}>;\n\n    fn into_stored(value: Self::Facade) -> KioStoredValue {{ value.0 }}\n    fn from_stored(value: KioStoredValue) -> Self::Facade {{\n        KioApply{arity}(value, ::std::marker::PhantomData)\n    }}\n}}\n\n#[derive(Clone)]\npub(crate) struct __KioErasedTypeConstructor{arity};\n\nimpl KioTypeConstructor{arity} for __KioErasedTypeConstructor{arity} {{\n    type Apply<{declarations}> = __KioErasedType;\n}}\n\n",
-        arguments.join(", "),
-        arguments.join(", "),
-        arguments.join(", "),
-        arguments.join(", "),
-        arguments.join(", "),
-    ));
+    let mut out = format!(
+        "#[allow(non_camel_case_types)]\n{deprecation}/// A source type constructor. Its selected marker's codec preserves stored values under substitution.\npub trait KioTypeConstructor{arity}: Clone + 'static {{\n    type Apply<{declarations}>: KioType;\n}}\n\n#[derive(Clone)]\npub(crate) struct __KioErasedTypeConstructor{arity};\nimpl KioTypeConstructor{arity} for __KioErasedTypeConstructor{arity} {{\n    type Apply<{declarations}> = __KioErasedType;\n}}\n"
+    );
+    if arity > 1 {
+        let remaining = arity - 1;
+        let tail = arguments[1..].join(", ");
+        let declarations = arguments[1..]
+            .iter()
+            .map(|name| format!("{name}: KioType"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!(
+            "{deprecation}#[derive(Clone)]\npub struct KioBind{arity}<F: KioTypeConstructor{arity}, A: KioType>(::std::marker::PhantomData<fn(F, A) -> (F, A)>);\nimpl<F: KioTypeConstructor{arity}, A: KioType> KioTypeConstructor{remaining} for KioBind{arity}<F, A> {{\n    type Apply<{declarations}> = F::Apply<A, {tail}>;\n}}\n"
+        ));
+    }
     out
 }
 
@@ -8958,11 +9382,6 @@ fn render_rust_function_support(arity: usize, origin: BoundaryFacadeSupportOrigi
         .collect::<Vec<_>>()
         .join(", ");
     let uses = all.join(", ");
-    let phantom_tuple = if all.len() == 1 {
-        format!("{},", all[0])
-    } else {
-        uses.clone()
-    };
     let facade_parameters = arguments
         .iter()
         .enumerate()
@@ -8979,46 +9398,102 @@ fn render_rust_function_support(arity: usize, origin: BoundaryFacadeSupportOrigi
         .map(|argument| format!("{argument}::Facade"))
         .collect::<Vec<_>>()
         .join(", ");
-    let raw_parameters = arguments
-        .iter()
-        .enumerate()
-        .map(|(index, _)| format!("__arg{index}: ::std::rc::Rc<dyn ::std::any::Any>"))
-        .collect::<Vec<_>>();
-    let decode_parameters = arguments
-        .iter()
-        .enumerate()
-        .map(|(index, argument)| {
-            format!(
-                "let arg{index} = {argument}::from_stored(KioStoredValue::from_raw(__arg{index}));"
-            )
-        })
-        .collect::<Vec<_>>();
-    let encode_arguments = arguments
-        .iter()
-        .enumerate()
-        .map(|(index, argument)| format!("{argument}::into_stored(arg{index}).into_raw()"))
-        .collect::<Vec<_>>();
-    let raw_fn = format!(
-        "::std::rc::Rc<dyn Fn({}) -> ::std::rc::Rc<dyn ::std::any::Any>>",
-        std::iter::repeat_n("::std::rc::Rc<dyn ::std::any::Any>", arity)
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-    let mut out = String::new();
-    out.push_str("#[allow(non_camel_case_types)]\n");
-    push_rust_deprecation(&mut out, origin, "");
     let deprecation = rust_deprecation_attribute(origin)
         .map(|attribute| format!("{attribute}\n"))
         .unwrap_or_default();
-    out.push_str(&format!(
-        "pub struct KioFn{arity}<{declarations}>(\n    KioStoredValue,\n    ::std::marker::PhantomData<fn({phantom_tuple}) -> ({phantom_tuple})>,\n);\n\nimpl<{declarations}> Clone for KioFn{arity}<{uses}> {{\n    fn clone(&self) -> Self {{ Self(self.0.clone(), ::std::marker::PhantomData) }}\n}}\n\nimpl<{declarations}> KioFn{arity}<{uses}> {{\n    pub fn new(__function: impl Fn({}) -> KioResult::Facade + 'static) -> Self {{\n        let __erased: {raw_fn} = ::std::rc::Rc::new(move |{}| {{\n            {}\n            KioResult::into_stored(__function({})).into_raw()\n        }});\n        Self(\n            KioStoredValue::from_raw(crate::__kio_runtime::as_any(__erased)),\n            ::std::marker::PhantomData,\n        )\n    }}\n\n    pub fn call(&self{call_parameters}) -> KioResult::Facade {{\n        let __erased: {raw_fn} = crate::__kio_runtime::from_any(self.0.raw());\n        KioResult::from_stored(KioStoredValue::from_raw(__erased({})))\n    }}\n}}\n\n{deprecation}pub struct KioFunction{arity}<{declarations}>(\n    ::std::marker::PhantomData<fn({phantom_tuple}) -> ({phantom_tuple})>,\n);\n\nimpl<{declarations}> Clone for KioFunction{arity}<{uses}> {{\n    fn clone(&self) -> Self {{ Self(::std::marker::PhantomData) }}\n}}\n\nimpl<{declarations}> __kio_type_private::Sealed for KioFunction{arity}<{uses}> {{}}\n\nimpl<{declarations}> KioType for KioFunction{arity}<{uses}> {{\n    type Facade = KioFn{arity}<{uses}>;\n    fn into_stored(value: Self::Facade) -> KioStoredValue {{ value.0 }}\n    fn from_stored(value: KioStoredValue) -> Self::Facade {{\n        KioFn{arity}(value, ::std::marker::PhantomData)\n    }}\n}}\n\n",
-        closure_types,
-        raw_parameters.join(", "),
-        decode_parameters.join(" "),
-        (0..arity).map(|index| format!("arg{index}")).collect::<Vec<_>>().join(", "),
-        encode_arguments.join(", "),
-    ));
-    out
+    if arity == 1 {
+        return format!(
+            r#"
+#[allow(non_camel_case_types)]
+{deprecation}pub struct KioFn1<KioArg_0: KioType, KioResult: KioType>(
+    KioStoredValue,
+    ::std::marker::PhantomData<fn(KioArg_0, KioResult) -> (KioArg_0, KioResult)>,
+);
+
+impl<{declarations}> Clone for KioFn1<{uses}> {{
+    fn clone(&self) -> Self {{ Self(self.0.clone(), ::std::marker::PhantomData) }}
+}}
+
+impl<{declarations}> KioFn1<{uses}> {{
+    pub fn new(__function: impl Fn(KioArg_0::Facade) -> KioResult::Facade + 'static) -> Self {{
+        let erased: ::std::rc::Rc<dyn Fn(::std::rc::Rc<dyn ::std::any::Any>) -> ::std::rc::Rc<dyn ::std::any::Any>> =
+            ::std::rc::Rc::new(move |raw| {{
+                let argument = KioArg_0::unpack_value(KioStoredValue::from_raw(raw).assume_type());
+                KioResult::into_stored(__function(argument)).into_raw()
+            }});
+        Self(KioStoredValue::from_raw(crate::__kio_runtime::as_any(erased)), ::std::marker::PhantomData)
+    }}
+
+    pub fn call(&self, arg0: KioArg_0::Facade) -> KioResult::Facade {{
+        let result = crate::__kio_runtime::call_unary(self.0.raw(), KioArg_0::into_stored(arg0).into_raw());
+        KioResult::unpack_value(KioStoredValue::from_raw(result).assume_type())
+    }}
+}}
+
+impl<{declarations}> __kio_type_private::Sealed for KioFn1<{uses}> {{}}
+impl<{declarations}> KioType for KioFn1<{uses}> {{
+    type Facade = Self;
+    fn into_stored(value: Self) -> KioStoredValue {{ value.0 }}
+    fn unpack_value(KioValue(value, _): KioValue<Self>) -> Self {{ Self(value, ::std::marker::PhantomData) }}
+}}
+
+{deprecation}pub type KioFunction1<{uses}> = KioFn1<{uses}>;
+"#
+        );
+    }
+    let domain = arguments
+        .iter()
+        .rev()
+        .cloned()
+        .reduce(|tail, arg| format!("KioProduct<{arg}, {tail}>"))
+        .unwrap_or_else(|| "KioUnit".to_owned());
+    let canonical = format!("KioFn1<{domain}, KioResult>");
+    let args = (0..arity).map(|i| format!("arg{i}")).collect::<Vec<_>>();
+    let packed = args
+        .iter()
+        .rev()
+        .cloned()
+        .reduce(|tail, arg| format!("Product {{ _0: {arg}, _1: {tail} }}"))
+        .unwrap_or_else(|| "()".to_owned());
+    let mut unpack = "domain".to_owned();
+    let mut unpacked = Vec::new();
+    for _ in 1..arity {
+        unpacked.push(format!("{unpack}._0"));
+        unpack.push_str("._1");
+    }
+    if arity != 0 {
+        unpacked.push(unpack);
+    }
+    let pattern = if arity == 0 { "()" } else { "domain" };
+    let invoke = unpacked.join(", ");
+    format!(
+        r#"
+#[allow(non_camel_case_types)]
+{deprecation}pub struct KioFn{arity}<{declarations}>({canonical});
+
+impl<{declarations}> Clone for KioFn{arity}<{uses}> {{
+    fn clone(&self) -> Self {{ Self(self.0.clone()) }}
+}}
+
+impl<{declarations}> KioFn{arity}<{uses}> {{
+    pub fn new(__function: impl Fn({closure_types}) -> KioResult::Facade + 'static) -> Self {{
+        Self(KioFn1::<{domain}, KioResult>::new(move |{pattern}| __function({invoke})))
+    }}
+
+    pub fn call(&self{call_parameters}) -> KioResult::Facade {{
+        self.0.call({packed})
+    }}
+}}
+
+impl<{declarations}> From<KioFn{arity}<{uses}>> for {canonical} {{
+    fn from(value: KioFn{arity}<{uses}>) -> Self {{ value.0 }}
+}}
+impl<{declarations}> From<{canonical}> for KioFn{arity}<{uses}> {{
+    fn from(value: {canonical}) -> Self {{ Self(value) }}
+}}
+{deprecation}pub type KioFunction{arity}<{uses}> = {canonical};
+"#
+    )
 }
 
 /// Render the package-complete marker/facade support selected by the shared
@@ -9029,10 +9504,21 @@ fn render_prepared_facade_support(
     prepared: &PreparedBoundaryCallableSites,
     facade_index: &PreparedRustFacadeIndex,
     shapes: PreparedRustRenderContext<'_>,
+    row_aliases: &row_views::Aliases<'_>,
+    shape_modules: &mut row_views::Namespace,
 ) -> Result<String, EmitError> {
     let mut out = String::from(render_rust_marker_core());
     let mut constructor_arities = BTreeMap::new();
     let mut function_arities = BTreeMap::new();
+    for (_, alias, _) in row_aliases {
+        collect_rust_marker_support(
+            &alias.plan,
+            &alias.execution,
+            BoundaryFacadeSupportOrigin::Live,
+            &mut constructor_arities,
+            &mut function_arities,
+        );
+    }
     for site in prepared.sites() {
         if rust_site_depends_on_retained_host_binding(site, shapes) {
             continue;
@@ -9116,19 +9602,35 @@ fn render_prepared_facade_support(
             insert_rust_support_origin(&mut constructor_arities, arity, origin);
         }
     }
+    // Each partially applied constructor forwards to the next smaller arity.
+    let maximum = constructor_arities.keys().next_back().copied().unwrap_or(0);
+    for higher in (2..=maximum).rev() {
+        let origin = constructor_arities[&higher];
+        insert_rust_support_origin(&mut constructor_arities, higher - 1, origin);
+    }
     for (arity, origin) in constructor_arities {
         out.push_str(&render_rust_type_constructor_support(arity, origin));
+    }
+    if let Some(canonical_origin) = function_arities
+        .values()
+        .copied()
+        .reduce(join_rust_support_origin)
+    {
+        insert_rust_support_origin(&mut function_arities, 1, canonical_origin);
     }
     for (arity, origin) in function_arities {
         out.push_str(&render_rust_function_support(arity, origin));
     }
-    out.push_str(&render_prepared_nominal_constructors(
+    render_prepared_nominal_constructors(
         package,
         prepared,
         facade_index,
         shapes,
-    )?);
+        &mut out,
+        shape_modules,
+    )?;
     out.push_str(&render_prepared_forall_declarations(
+        row_aliases,
         prepared,
         facade_index,
         shapes,
@@ -9191,24 +9693,25 @@ fn render_prepared_nominal_constructors(
     prepared: &PreparedBoundaryCallableSites,
     facade_index: &PreparedRustFacadeIndex,
     shapes: PreparedRustRenderContext<'_>,
-) -> Result<String, EmitError> {
-    let mut out = String::new();
+    out: &mut String,
+    shape_modules: &mut row_views::Namespace,
+) -> Result<(), EmitError> {
     for binding in prepared
         .host_bindings()
         .filter(|binding| matches!(binding.origin(), BoundaryHostBindingOrigin::Live))
     {
         render_prepared_parameterized_host_carrier(
             package,
-            &mut out,
+            shape_modules.at(&shapes.shape_names().path(binding.name())),
             binding,
             BoundaryFacadeSupportOrigin::Live,
             shapes,
         );
         render_prepared_nominal_constructor(
-            &mut out,
+            out,
+            shape_modules.at(&shapes.shape_names().path(binding.name())),
             binding.name(),
             binding.type_params(),
-            true,
             None,
             BoundaryFacadeSupportOrigin::Live,
             shapes,
@@ -9238,11 +9741,12 @@ fn render_prepared_nominal_constructors(
                 }),
         )
     {
+        let mut items = String::new();
         render_prepared_nominal_constructor(
-            &mut out,
+            out,
+            &mut items,
             entry.name(),
             entry.type_params(),
-            false,
             Some(prepared_newtype_rust_path(
                 entry.name(),
                 shapes.crate_root(),
@@ -9250,8 +9754,13 @@ fn render_prepared_nominal_constructors(
             origin,
             shapes,
         )?;
+        if !items.is_empty() {
+            shape_modules
+                .at(&shapes.shape_names().path(entry.name()))
+                .push_str(&items);
+        }
     }
-    Ok(out)
+    Ok(())
 }
 
 fn render_prepared_parameterized_host_carrier(
@@ -9264,8 +9773,7 @@ fn render_prepared_parameterized_host_carrier(
     if binding.type_params().is_empty() {
         return;
     }
-    let name = rust_host_type_facade_name(binding.name());
-    let assoc = prepared_host_assoc_name(binding.name());
+    let name = shapes.shape_names().nominal(binding.name(), None);
     let mut declarations = vec![format!(
         "__KioHost: {}::host::{}",
         shapes.crate_root(),
@@ -9284,11 +9792,7 @@ fn render_prepared_parameterized_host_carrier(
     let use_ = format!("<{}>", arguments.join(", "));
     let phantom_arguments = arguments.join(", ");
     let phantom = format!("fn({phantom_arguments}) -> ({phantom_arguments})");
-    let storage = format!(
-        "<__KioHost as {}::host::{}>::{assoc}Storage",
-        shapes.crate_root(),
-        shapes.host_trait()
-    );
+    let storage = prepared_host_projection(binding.name(), "__KioHost");
     let shapes_path = format!("{}::shapes", shapes.crate_root());
     push_doc(out, boundary_docs::host_type(package, binding), "");
     out.push_str("#[allow(non_camel_case_types)]\n");
@@ -9297,26 +9801,34 @@ fn render_prepared_parameterized_host_carrier(
         "pub struct {name}{declaration}(pub(crate) {shapes_path}::KioStoredValue, pub(crate) ::std::marker::PhantomData<{phantom}>);\n"
     ));
     out.push_str(&format!(
-        "impl{declaration} Clone for {name}{use_} {{\n    fn clone(&self) -> Self {{ Self(self.0.clone(), ::std::marker::PhantomData) }}\n}}\n"
+        "impl{declaration} ::std::clone::Clone for {name}{use_} {{\n    fn clone(&self) -> Self {{ Self(self.0.clone(), ::std::marker::PhantomData) }}\n}}\n"
     ));
     out.push_str(&format!(
         "impl{declaration} {name}{use_} {{\n    pub fn from_storage(value: {storage}) -> Self {{\n        Self({shapes_path}::__kio_store_native(value), ::std::marker::PhantomData)\n    }}\n\n    pub fn storage(&self) -> {storage} {{\n        {shapes_path}::__kio_load_native(self.0.clone())\n    }}\n\n    pub fn into_storage(self) -> {storage} {{\n        {shapes_path}::__kio_load_native(self.0)\n    }}\n}}\n"
     ));
     out.push_str(&format!(
-        "impl{declaration} PartialEq for {name}{use_} {{\n    fn eq(&self, other: &Self) -> bool {{\n        self.storage() == other.storage()\n    }}\n}}\n\n"
+        "impl{declaration} ::std::cmp::PartialEq for {name}{use_} {{\n    fn eq(&self, other: &Self) -> bool {{\n        self.storage() == other.storage()\n    }}\n}}\n\n"
     ));
 }
 
 fn render_prepared_nominal_constructor(
     out: &mut String,
+    items: &mut String,
     name: &QualifiedTypeName,
     parameters: &[crate::backends::boundary_facade::BoundaryNominalTypeParam],
-    host_type: bool,
     newtype_path: Option<String>,
     origin: BoundaryFacadeSupportOrigin,
     shapes: PreparedRustRenderContext<'_>,
 ) -> Result<(), EmitError> {
-    let exact_marker = rust_nominal_type_marker_name(name, host_type);
+    let host_type = newtype_path.is_none();
+    let nullary_host = host_type && parameters.is_empty();
+    let exact_marker = newtype_path.unwrap_or_else(|| {
+        format!(
+            "{}::shapes::{}",
+            shapes.crate_root(),
+            shapes.nominal_shape_path(name, None)
+        )
+    });
     let mut exact_declarations = vec![format!(
         "__KioHost: {}::host::{}",
         shapes.crate_root(),
@@ -9334,60 +9846,35 @@ fn render_prepared_nominal_constructor(
     let exact_declaration = format!("<{}>", exact_declarations.join(", "));
     let exact_use = format!("<{}>", exact_uses.join(", "));
     let exact_phantom = rust_invariant_phantom(&exact_uses);
-    let facade = if host_type && !parameters.is_empty() {
-        format!(
-            "{}::shapes::{}{}",
-            shapes.crate_root(),
-            rust_host_type_facade_name(name),
-            exact_use
-        )
-    } else if host_type {
-        let assoc = prepared_host_assoc_name(name);
-        format!(
-            "<__KioHost as {}::host::{}>::{assoc}",
-            shapes.crate_root(),
-            shapes.host_trait()
-        )
+    let facade = if nullary_host {
+        prepared_host_projection(name, "__KioHost")
     } else {
-        let path = newtype_path.as_deref().unwrap_or_else(|| {
-            unreachable!("Rust emitter: a nominal newtype marker has no exact carrier path")
-        });
-        format!("{path}{exact_use}")
+        format!("{exact_marker}{exact_use}")
     };
-    let facade_constructor = if host_type && !parameters.is_empty() {
-        Some(format!(
-            "{}::shapes::{}::<{}>",
-            shapes.crate_root(),
-            rust_host_type_facade_name(name),
-            exact_uses.join(", ")
-        ))
-    } else if host_type {
-        None
-    } else {
-        let path = newtype_path.as_deref().unwrap_or_else(|| {
-            unreachable!("Rust emitter: a nominal newtype marker has no exact carrier path")
-        });
-        Some(format!("{path}::<{}>", exact_uses.join(", ")))
-    };
-    out.push_str("#[allow(non_camel_case_types)]\n");
-    push_rust_deprecation(out, origin, "");
-    out.push_str(&format!(
-        "pub struct {exact_marker}{exact_declaration}(::std::marker::PhantomData<{exact_phantom}>);\n"
-    ));
-    out.push_str(&format!(
-        "impl{exact_declaration} Clone for {exact_marker}{exact_use} {{\n    fn clone(&self) -> Self {{ Self(::std::marker::PhantomData) }}\n}}\n"
-    ));
+    if nullary_host {
+        let local = shapes.shape_names().nominal(name, None);
+        push_rust_deprecation(items, origin, "");
+        items.push_str(&format!(
+            "pub struct {local}{exact_declaration}(pub(crate) ::std::marker::PhantomData<{exact_phantom}>);\n"
+        ));
+        out.push_str(&format!(
+            "impl{exact_declaration} Clone for {exact_marker}{exact_use} {{\n    fn clone(&self) -> Self {{ Self(::std::marker::PhantomData) }}\n}}\n"
+        ));
+    }
     out.push_str(&format!(
         "impl{exact_declaration} __kio_type_private::Sealed for {exact_marker}{exact_use} {{}}\n"
     ));
-    let conversions = if host_type && parameters.is_empty() {
-        "    fn into_stored(value: Self::Facade) -> KioStoredValue { __kio_store_native(value) }\n    fn from_stored(value: KioStoredValue) -> Self::Facade { __kio_load_native(value) }\n".to_owned()
+    let conversions = if nullary_host {
+        "    fn into_stored(value: Self::Facade) -> KioStoredValue { __kio_store_native(value) }\n    fn unpack_value(KioValue(value, _): KioValue<Self>) -> Self::Facade { __kio_load_native(value) }\n".to_owned()
     } else {
-        let facade_constructor = facade_constructor.as_deref().unwrap_or_else(|| {
-            unreachable!("an opaque nominal facade must have a tuple-struct constructor")
-        });
+        let facade_constructor = format!("{exact_marker}::<{}>", exact_uses.join(", "));
+        let native = if host_type {
+            String::new()
+        } else {
+            "if let Some(native) = value.raw().downcast_ref::<crate::__kio_runtime::NativeValue<Self::Facade>>() { return native.0.clone(); } ".to_owned()
+        };
         format!(
-            "    fn into_stored(value: Self::Facade) -> KioStoredValue {{ value.0 }}\n    fn from_stored(value: KioStoredValue) -> Self::Facade {{ {facade_constructor}(value, ::std::marker::PhantomData) }}\n"
+            "    fn into_stored(value: Self::Facade) -> KioStoredValue {{ value.0 }}\n    fn unpack_value(KioValue(value, _): KioValue<Self>) -> Self::Facade {{ {native}{facade_constructor}(value, ::std::marker::PhantomData) }}\n"
         )
     };
     out.push_str(&format!(
@@ -9405,7 +9892,12 @@ fn render_prepared_nominal_constructor(
             continue;
         }
         let remaining = parameters.len() - provided;
-        let marker = rust_nominal_constructor_name(name, host_type, provided);
+        let local = shapes.shape_names().nominal(name, Some(provided));
+        let marker = format!(
+            "{}::shapes::{}",
+            shapes.crate_root(),
+            shapes.nominal_shape_path(name, Some(provided))
+        );
         let mut generic_declarations = vec![format!(
             "__KioHost: {}::host::{}",
             shapes.crate_root(),
@@ -9422,6 +9914,20 @@ fn render_prepared_nominal_constructor(
         }
         let declaration = format!("<{}>", generic_declarations.join(", "));
         let use_ = format!("<{}>", generic_uses.join(", "));
+        if provided > 0 && parameters[provided - 1].kind().arity() == 0 {
+            let previous = shapes.nominal_shape_path(name, Some(provided - 1));
+            let root = shapes.crate_root();
+            let (captured, prefix) = generic_uses
+                .split_last()
+                .expect("partial nominal has at least one argument");
+            push_rust_deprecation(items, origin, "");
+            items.push_str(&format!(
+                "pub type {local}{use_} = {root}::shapes::KioBind{}<{root}::shapes::{previous}<{}>, {captured}>;\n",
+                remaining + 1,
+                prefix.join(", ")
+            ));
+            continue;
+        }
         let phantom = rust_invariant_phantom(&generic_uses);
         let apply_parameters = (0..remaining)
             .map(|index| format!("__KioArg_{index}: KioType"))
@@ -9431,10 +9937,9 @@ fn render_prepared_nominal_constructor(
         let mut target_arguments = vec!["__KioHost".to_owned()];
         target_arguments.extend(applied);
         let target = format!("{exact_marker}<{}>", target_arguments.join(", "));
-        out.push_str("#[allow(non_camel_case_types)]\n");
-        push_rust_deprecation(out, origin, "");
-        out.push_str(&format!(
-            "pub struct {marker}{declaration}(::std::marker::PhantomData<{phantom}>);\n"
+        push_rust_deprecation(items, origin, "");
+        items.push_str(&format!(
+            "pub struct {local}{declaration}(pub(crate) ::std::marker::PhantomData<{phantom}>);\n"
         ));
         out.push_str(&format!(
             "impl{declaration} Clone for {marker}{use_} {{\n    fn clone(&self) -> Self {{ Self(::std::marker::PhantomData) }}\n}}\n"
@@ -9451,11 +9956,12 @@ fn render_prepared_nominal_constructor(
 }
 
 fn render_prepared_forall_declarations(
+    row_aliases: &row_views::Aliases<'_>,
     prepared: &PreparedBoundaryCallableSites,
     facade_index: &PreparedRustFacadeIndex,
     shapes: PreparedRustRenderContext<'_>,
 ) -> Result<String, EmitError> {
-    let mut declarations = BTreeMap::<String, (String, BoundaryFacadeSupportOrigin)>::new();
+    let mut declarations = rank_n::Declarations::default();
     for site in prepared.sites() {
         if rust_site_depends_on_retained_host_binding(site, shapes) {
             continue;
@@ -9577,32 +10083,37 @@ fn render_prepared_forall_declarations(
         )?;
     }
 
-    Ok(declarations
-        .into_values()
-        .map(|(declaration, origin)| mark_rust_forall_declaration(declaration, origin))
-        .collect())
-}
-
-fn mark_rust_forall_declaration(
-    mut declaration: String,
-    origin: BoundaryFacadeSupportOrigin,
-) -> String {
-    if origin.removed_at_version().is_none() {
-        return declaration;
+    for (_, alias, _) in row_aliases {
+        if !alias
+            .plan
+            .uses()
+            .iter()
+            .any(|node| matches!(node, FacadeUse::Forall { .. }))
+        {
+            continue;
+        }
+        let scope = PreparedRustScope::default();
+        let native = BTreeSet::new();
+        let context = PreparedRustUseRenderContext {
+            owner: PreparedRustUseOwner::Standalone {
+                nominals: &alias.nominals,
+                presentation: &alias.execution,
+                values: &alias.values,
+                native_binders: &native,
+            },
+            plan: &alias.plan,
+            scope: &scope,
+            type_ctx: TypeCtx::Shape,
+            shapes,
+        };
+        declarations.collect(
+            context,
+            alias.plan.root(),
+            None,
+            BoundaryFacadeSupportOrigin::Live,
+        );
     }
-    let attribute = rust_deprecation_attribute(origin)
-        .unwrap_or_else(|| unreachable!("a retained Rust forall declaration has provenance"));
-    declaration = declaration.replacen("pub trait ", &format!("{attribute}\npub trait "), 1);
-    declaration = declaration.replacen(
-        "\n    fn specialize",
-        &format!("\n    {attribute}\n    fn specialize"),
-        1,
-    );
-    declaration = declaration.replace(
-        "\n    pub fn new",
-        &format!("\n    {attribute}\n    pub fn new"),
-    );
-    declaration.replace("pub struct ", &format!("{attribute}\npub struct "))
+    Ok(declarations.render(shapes))
 }
 
 #[derive(Clone, Copy)]
@@ -9615,7 +10126,7 @@ struct PreparedRustForallCollectionContext<'a> {
 }
 
 fn collect_prepared_forall_declarations(
-    declarations: &mut BTreeMap<String, (String, BoundaryFacadeSupportOrigin)>,
+    declarations: &mut rank_n::Declarations,
     context: PreparedRustForallCollectionContext<'_>,
     id: FacadeUseId,
     scope: &PreparedRustScope,
@@ -9645,205 +10156,17 @@ fn collect_prepared_forall_declarations(
             collect_prepared_forall_declarations(declarations, context, *result, scope)?;
         }
         FacadeUse::Forall { .. } => {
-            let name =
-                rust_forall_name_with_owner(context.site, context.plan, id, context.nominal_owner)?;
-            let (declaration, nested_scope, body) = render_prepared_forall_declaration(
-                context.site,
-                context.plan,
-                id,
+            let render = PreparedRustUseRenderContext {
+                owner: PreparedRustUseOwner::Callable(context.site),
+                plan: context.plan,
                 scope,
-                context.nominal_owner,
-                context.shapes,
-            )?;
-            match declarations.entry(name.clone()) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert((declaration, context.origin));
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    if entry.get().0 != declaration {
-                        unreachable!(
-                            "Rust emitter: distinct exact forall declarations collide at `{name}`"
-                        );
-                    }
-                    let joined = join_rust_support_origin(entry.get().1, context.origin);
-                    entry.get_mut().1 = joined;
-                }
-            }
-            match context.plan.use_at(body) {
-                FacadeUse::Function { slots, result, .. } => {
-                    for slot in slots {
-                        collect_prepared_forall_declarations(
-                            declarations,
-                            context,
-                            *slot,
-                            &nested_scope,
-                        )?;
-                    }
-                    collect_prepared_forall_declarations(
-                        declarations,
-                        context,
-                        *result,
-                        &nested_scope,
-                    )?;
-                }
-                _ => collect_prepared_forall_declarations(
-                    declarations,
-                    context,
-                    body,
-                    &nested_scope,
-                )?,
-            }
+                type_ctx: TypeCtx::Shape,
+                shapes: context.shapes,
+            };
+            declarations.collect(render, id, context.nominal_owner, context.origin);
         }
     }
     Ok(())
-}
-
-fn render_prepared_forall_declaration(
-    site: PreparedBoundaryCallableSite<'_>,
-    plan: &BoundaryFacadePlan,
-    root: FacadeUseId,
-    outer_scope: &PreparedRustScope,
-    nominal_owner: Option<&QualifiedTypeName>,
-    shapes: PreparedRustRenderContext<'_>,
-) -> Result<(String, PreparedRustScope, FacadeUseId), EmitError> {
-    const HOST: &str = "__KioHost";
-    let name = rust_forall_name_with_owner(site, plan, root, nominal_owner)?;
-    let method = prepare_rust_forall_method(plan, root, outer_scope, shapes.crate_root());
-    let mut declaration_parameters = vec![format!(
-        "{HOST}: {}::host::{}",
-        shapes.crate_root(),
-        shapes.host_trait()
-    )];
-    declaration_parameters.extend(outer_scope.binders.iter().map(|(binder, rendered)| {
-        PreparedRustTypeParameter {
-            name: rendered.clone(),
-            kind_arity: plan.binder(*binder).kind.arity(),
-        }
-        .declaration(shapes.crate_root())
-    }));
-    let declaration = format!("<{}>", declaration_parameters.join(", "));
-    let generic_arguments = std::iter::once(HOST.to_owned())
-        .chain(outer_scope.binders.values().cloned())
-        .collect::<Vec<_>>();
-    let generic_use = format!("<{}>", generic_arguments.join(", "));
-    let method_declaration = if method.type_parameters.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "<{}>",
-            method
-                .type_parameters
-                .iter()
-                .map(|parameter| parameter.declaration(shapes.crate_root()))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    };
-    let ctx = TypeCtx::Shape.with_host_param(HOST);
-    let presentation = prepared_presentation_for_plan(site, plan, nominal_owner);
-    let public_context = PreparedRustUseRenderContext {
-        site,
-        plan,
-        scope: &method.public_scope,
-        shapes,
-        type_ctx: ctx,
-    };
-    let returned = render_prepared_use_with_owner(
-        public_context,
-        method.body,
-        PreparedRustTypePosition::Value,
-        nominal_owner,
-    )?;
-    let phantom = rust_invariant_phantom(&generic_arguments);
-
-    let mut out = String::new();
-    out.push_str("#[allow(non_camel_case_types)]\n");
-    out.push_str(&format!(
-        "pub trait {name}{declaration}: 'static {{\n    fn specialize{method_declaration}(&self) -> {returned};\n}}\n\n",
-    ));
-    out.push_str("#[allow(non_camel_case_types)]\n");
-    out.push_str(&format!(
-        "pub struct {name}Value{declaration}(pub(crate) KioStoredValue, pub(crate) ::std::marker::PhantomData<{phantom}>);\n"
-    ));
-    out.push_str(&format!(
-        "impl{declaration} Clone for {name}Value{generic_use} {{\n    fn clone(&self) -> Self {{ Self(self.0.clone(), ::std::marker::PhantomData) }}\n}}\n"
-    ));
-    let ingress_converter = PreparedRustConverter {
-        site,
-        shapes,
-        scope: outer_scope.clone(),
-        ctx,
-        nominal_owner: nominal_owner.cloned(),
-    };
-    let ingress_cursor = PreparedRustUseCursor {
-        plan,
-        execution: Some(presentation),
-        id: root,
-        substitutions: BTreeMap::new(),
-    };
-    let ingress =
-        ingress_converter.convert_forall_implementation_in(&ingress_cursor, "__implementation")?;
-    out.push_str(&format!(
-        "impl{declaration} {name}Value{generic_use} {{\n    pub fn new(__implementation: impl {name}{generic_use} + 'static) -> Self {{\n        Self(KioStoredValue::from_raw({ingress}), ::std::marker::PhantomData)\n    }}\n}}\n"
-    ));
-    out.push_str("#[allow(non_camel_case_types)]\n");
-    out.push_str(&format!(
-        "pub struct {name}Marker{declaration}(::std::marker::PhantomData<{phantom}>);\n"
-    ));
-    out.push_str(&format!(
-        "impl{declaration} Clone for {name}Marker{generic_use} {{\n    fn clone(&self) -> Self {{ Self(::std::marker::PhantomData) }}\n}}\n"
-    ));
-    out.push_str(&format!(
-        "impl{declaration} __kio_type_private::Sealed for {name}Marker{generic_use} {{}}\n"
-    ));
-    out.push_str(&format!(
-        "impl{declaration} KioType for {name}Marker{generic_use} {{\n    type Facade = {name}Value{generic_use};\n\n    fn into_stored(value: Self::Facade) -> KioStoredValue {{ value.0 }}\n\n    fn from_stored(value: KioStoredValue) -> Self::Facade {{\n        {name}Value(value, ::std::marker::PhantomData)\n    }}\n}}\n"
-    ));
-
-    {
-        let execution = presentation;
-        let converter = PreparedRustConverter {
-            site,
-            shapes,
-            scope: method.public_scope.clone(),
-            ctx,
-            nominal_owner: nominal_owner.cloned(),
-        };
-        let mut internal = format!(
-            "{}::__kio_runtime::KioStoredValue::raw(&self.0)",
-            shapes.crate_root()
-        );
-        let mut current = root;
-        for _ in &method.type_parameters {
-            if !matches!(
-                execution.use_at(current),
-                BoundaryFacadeExecutionUse::InvokeForall
-            ) {
-                unreachable!("Rust emitter: public forall has no paired invocation stage");
-            }
-            let FacadeUse::Forall { result, .. } = plan.use_at(current) else {
-                unreachable!("prepared forall method consumes only forall stages")
-            };
-            internal = format!(
-                "({}::__kio_runtime::from_any::<{}>({internal}))()",
-                shapes.crate_root(),
-                rc_fn_type(0)
-            );
-            current = *result;
-        }
-        let body_cursor = PreparedRustUseCursor {
-            plan,
-            execution: Some(execution),
-            id: method.body,
-            substitutions: BTreeMap::new(),
-        };
-        let body = converter.convert(&body_cursor, &internal, FfiDir::Out)?;
-        out.push_str(&format!(
-            "impl{declaration} {name}{generic_use} for {name}Value{generic_use} {{\n    fn specialize{method_declaration}(&self) -> {returned} {{\n        {body}\n    }}\n}}\n",
-        ));
-    }
-    out.push('\n');
-    Ok((out, method.public_scope, method.body))
 }
 
 /// Emit every exposed newtype member from its exact prepared callable site.
@@ -10093,7 +10416,16 @@ fn render_prepared_newtype_projector_body(
         unreachable!("Rust emitter: a prepared ordinary projector must consume one body value");
     };
     let returned_cursor = PreparedRustUseCursor::root(site, callable.returned);
-    let returned = converter.render(&returned_cursor, PreparedRustTypePosition::Value)?;
+    let returned = render_prepared_public_value(
+        PreparedRustUseRenderContext {
+            owner: PreparedRustUseOwner::Callable(site),
+            plan: site.plan().facade(),
+            scope: &callable.scope,
+            shapes: converter.shapes,
+            type_ctx: converter.ctx,
+        },
+        callable.returned,
+    )?;
     let projected = converter.convert(&returned_cursor, payload, FfiDir::Out)?;
     Ok(format!(
         "    pub fn {}(value: Self) -> {returned} {{\n        {projected}\n    }}\n",
@@ -10115,12 +10447,7 @@ fn render_prepared_existential_projector_body(
     if !compactable.contains(&callable.returned) {
         unreachable!("Rust emitter: an existential projector lacks its compaction proof");
     }
-    let result_method = prepare_rust_forall_method(
-        plan,
-        callable.returned,
-        &callable.scope,
-        shapes.crate_root(),
-    );
+    let result_method = prepare_rust_forall_method(plan, callable.returned, &callable.scope);
     if result_method.type_parameters.len() != 1 {
         unreachable!("Rust emitter: an existential projector must bind one selected result type");
     }
@@ -10159,7 +10486,7 @@ fn render_prepared_existential_projector_body(
         unreachable!("Rust emitter: an existential projector must consume one sealed body value");
     };
     let result_context = PreparedRustUseRenderContext {
-        site,
+        owner: PreparedRustUseOwner::Callable(site),
         plan,
         scope: &result_method.public_scope,
         shapes,
@@ -10220,68 +10547,319 @@ fn render_prepared_existential_projector_body(
             shapes.crate_root()
         ));
     }
-    let function = rc_fn_type(layout.body_abi_arity());
     let arguments = (0..layout.body_abi_arity())
         .map(|index| format!("__source_{index}.clone()"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    invoke.push_str(&format!(
-        "let __function: {function} = {}::__kio_runtime::from_any(__continuation);\n        let __returned = __function({arguments});\n        <{selected_marker} as {}::shapes::KioType>::from_stored({}::shapes::KioStoredValue::from_raw(__returned))",
-        shapes.crate_root(),
-        shapes.crate_root(),
-        shapes.crate_root(),
-    ));
+        .collect::<Vec<_>>();
+    let call = rust_value_call(shapes.crate_root(), "__continuation", &arguments);
+    invoke.push_str(&format!("let __returned = {call};\n        <{selected_marker} as {}::shapes::KioType>::unpack_value({}::shapes::KioStoredValue::from_raw(__returned).assume_type())", shapes.crate_root(), shapes.crate_root()));
     Ok(format!(
         "    pub fn {}{generic_declaration}(value: Self, continuation: {continuation_type}) -> {returned} {{\n        {source_binding}\n        {invoke}\n    }}\n",
         rust_public_ident(member),
     ))
 }
 
+#[derive(Default)]
+struct RustCallableAliasIndex(
+    BTreeMap<BoundaryFacadeSiteId, BTreeMap<FacadeUseId, RustCallableAlias>>,
+);
+
+impl RustCallableAliasIndex {
+    fn get(&self, site: &BoundaryFacadeSiteId, id: FacadeUseId) -> Option<&RustCallableAlias> {
+        self.0.get(site)?.get(&id)
+    }
+}
+
+struct RustCallableAlias {
+    path: String,
+    host: bool,
+    binders: Vec<FacadeBinderId>,
+}
+
 fn emit_prepared_ffi_rs(
     prepared: &PreparedBoundaryCallableSites,
     shapes: PreparedRustRenderContext<'_>,
-) -> Result<String, EmitError> {
-    let mut env = String::new();
-    let mut exp = String::new();
+    history: &[crate::backends::public_names::PublicNameDelta],
+) -> Result<(String, RustCallableAliasIndex), EmitError> {
+    let mut out = String::from(
+        "// Generated by kio — do not edit by hand.\n\n\
+         #![allow(unused_imports, non_snake_case, non_camel_case_types, type_alias_bounds)]\n\n",
+    );
+    let mut members = Vec::new();
     for site in prepared.sites() {
         if rust_site_depends_on_retained_host_binding(site, shapes) {
             continue;
         }
-        let (namespace, member, prefix) = match site.site().owner() {
-            BoundaryFacadeSiteOwner::HostFunction { name } => (
-                &mut env,
-                mangle_host_name(&site.site().module_segments().join("/"), name),
-                None,
-            ),
-            BoundaryFacadeSiteOwner::ExportedFunction { name } => (
-                &mut exp,
-                mangle_host_name(&site.site().module_segments().join("/"), name),
-                None,
-            ),
-            BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, member } => (
-                &mut exp,
-                mangle_host_name(&site.site().module_segments().join("/"), newtype),
-                Some((member.as_str(), true)),
-            ),
-            BoundaryFacadeSiteOwner::NewtypeProjector { newtype, member } => (
-                &mut exp,
-                mangle_host_name(&site.site().module_segments().join("/"), newtype),
-                Some((member.as_str(), false)),
-            ),
-        };
-        push_prepared_ffi_member(namespace, &member, prefix, site, shapes)?;
+        let aliases = prepare_ffi_aliases(site, shapes)?;
+        if !aliases.0.is_empty() {
+            members.push((
+                site.site(),
+                ffi_owner_claims(site.site()),
+                rust_site_support_origin(site),
+                aliases,
+            ));
+        }
+    }
+    let claims: BTreeMap<_, _> = members
+        .iter()
+        .flat_map(|(_, path, _, aliases)| {
+            let scope = &path.last().expect("a callable owns a module").id;
+            path.iter()
+                .cloned()
+                .chain(aliases.0.iter().map(move |item| item.name.claim(scope)))
+        })
+        .map(|claim| (claim.id.clone(), claim))
+        .collect();
+    let names = allocate_ffi_claims(claims.into_values().collect(), history);
+    let mut tree = FfiModule::default();
+    tree.children.insert("env".to_owned(), FfiModule::default());
+    tree.children.insert("exp".to_owned(), FfiModule::default());
+    let mut index = RustCallableAliasIndex::default();
+    for (site, path, origin, aliases) in members {
+        let mut node = &mut tree;
+        let mut module = String::from("ffi");
+        for claim in &path {
+            let name = &names[&claim.id];
+            node = node.children.entry(name.clone()).or_default();
+            module.push_str("::");
+            module.push_str(name);
+        }
+        node.attribute = rust_deprecation_attribute(origin);
+        let scope = &path.last().expect("a callable owns a module").id;
+        node.body = aliases.render(scope, origin, &names);
+        for item in aliases.0 {
+            if let Some((id, host, binders)) = item.forall {
+                let leaf = &names[&item.name.claim(scope).id];
+                index
+                    .0
+                    .entry(site.clone())
+                    .or_default()
+                    .entry(id)
+                    .or_insert_with(|| RustCallableAlias {
+                        path: format!("{module}::{leaf}"),
+                        host,
+                        binders,
+                    });
+            }
+        }
+    }
+    tree.render(&mut out, 0);
+    Ok((out, index))
+}
+
+#[derive(Default)]
+struct FfiModule {
+    children: BTreeMap<String, Self>,
+    attribute: Option<String>,
+    body: String,
+}
+
+impl FfiModule {
+    fn render(&self, out: &mut String, depth: usize) {
+        let indent = "    ".repeat(depth);
+        for line in self.body.lines() {
+            out.push_str(&format!("{indent}{line}\n"));
+        }
+        for (name, child) in &self.children {
+            if let Some(attribute) = &child.attribute {
+                out.push_str(&format!("{indent}{attribute}\n"));
+            }
+            out.push_str(&format!("{indent}pub mod {name} {{\n"));
+            child.render(out, depth + 1);
+            out.push_str(&format!("{indent}}}\n"));
+        }
+    }
+}
+
+pub(crate) fn ffi_owner_claims(
+    site: &BoundaryFacadeSiteId,
+) -> Vec<crate::backends::public_names::PublicNameClaim> {
+    let (side, owner, member) = match site.owner() {
+        BoundaryFacadeSiteOwner::HostFunction { name } => ("env", name, None),
+        BoundaryFacadeSiteOwner::ExportedFunction { name } => ("exp", name, None),
+        BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, member }
+        | BoundaryFacadeSiteOwner::NewtypeProjector { newtype, member } => {
+            ("exp", newtype, Some(member))
+        }
+    };
+    let mut scope = side.to_owned();
+    let mut path = vec![ffi_claim(
+        String::new(),
+        side.to_owned(),
+        side.to_owned(),
+        true,
+        true,
+    )];
+    for segment in site.module_segments() {
+        let id = format!("{scope}/module:{segment}");
+        path.push(ffi_claim(
+            scope,
+            id.clone(),
+            rust_public_ident(segment),
+            true,
+            true,
+        ));
+        scope = id;
+    }
+    let id = format!("{scope}/owner:{owner}");
+    path.push(ffi_claim(
+        scope,
+        id.clone(),
+        rust_public_ident(owner),
+        false,
+        true,
+    ));
+    if let Some(member) = member {
+        path.push(ffi_claim(
+            id.clone(),
+            format!("{id}/member:{member}"),
+            rust_public_ident(member),
+            false,
+            true,
+        ));
+    }
+    path
+}
+
+fn ffi_claim(
+    scope: String,
+    id: String,
+    preferred: String,
+    is_module: bool,
+    is_source: bool,
+) -> crate::backends::public_names::PublicNameClaim {
+    crate::backends::public_names::PublicNameClaim {
+        id,
+        scope,
+        preferred,
+        is_module,
+        is_source,
+        forbidden_keys: BTreeSet::new(),
+    }
+}
+
+fn allocate_ffi_claims(
+    claims: Vec<crate::backends::public_names::PublicNameClaim>,
+    history: &[crate::backends::public_names::PublicNameDelta],
+) -> BTreeMap<String, String> {
+    crate::backends::public_names::allocate_public_names(
+        &claims,
+        history,
+        &BTreeMap::new(),
+        |name| {
+            name.trim_start_matches("r#")
+                .trim_end_matches('_')
+                .to_owned()
+        },
+        |name| name.trim_start_matches("r#").to_owned(),
+        |name, index| {
+            Some(format!(
+                "{}{}",
+                name.trim_start_matches("r#"),
+                "_".repeat(index + 1)
+            ))
+        },
+    )
+    .expect("Rust public FFI claims have an unbounded native spelling fallback")
+}
+
+#[derive(Clone)]
+struct FfiAliasName {
+    id: String,
+    preferred: String,
+    forall_base: Option<(String, usize)>,
+    source: bool,
+}
+
+impl FfiAliasName {
+    fn root(id: String, preferred: String, source: bool) -> Self {
+        Self {
+            id,
+            preferred,
+            forall_base: None,
+            source,
+        }
     }
 
-    let mut out = String::new();
-    out.push_str("// Generated by kio — do not edit by hand.\n");
-    out.push_str("//\n");
-    out.push_str("// Exact aliases for the prepared package-boundary facade.\n");
-    out.push_str(
-        "#![allow(unused_imports, non_snake_case, non_camel_case_types, type_alias_bounds)]\n\n",
-    );
-    emit_ffi_namespace(&mut out, "env", &env);
-    emit_ffi_namespace(&mut out, "exp", &exp);
-    Ok(out)
+    fn nested(&self, suffix: &str, role: &str) -> Self {
+        Self::root(
+            format!("{}/{role}", self.id),
+            format!("{}{suffix}", self.preferred),
+            false,
+        )
+    }
+
+    fn specialization(&self, result: &FacadeUse) -> Self {
+        let (base, selected) = self
+            .forall_base
+            .as_ref()
+            .map_or((self.preferred.as_str(), 1), |(base, selected)| {
+                (base.as_str(), selected + 1)
+            });
+        let suffix = match result {
+            FacadeUse::Forall { .. } => format!("Stage{}", selected + 1),
+            FacadeUse::Function { .. } => "Fn".to_owned(),
+            _ => "Value".to_owned(),
+        };
+        let mut next = Self::root(
+            format!("{}/specialize:{suffix}", self.id),
+            format!("{base}{suffix}"),
+            false,
+        );
+        next.forall_base = Some((base.to_owned(), selected));
+        next
+    }
+
+    fn claim(&self, scope: &str) -> crate::backends::public_names::PublicNameClaim {
+        ffi_claim(
+            scope.to_owned(),
+            format!("{scope}/alias:{}", self.id),
+            self.preferred.clone(),
+            false,
+            self.source,
+        )
+    }
+}
+
+struct FfiAliasItem {
+    name: FfiAliasName,
+    prefix: String,
+    suffix: String,
+    forall: Option<(FacadeUseId, bool, Vec<FacadeBinderId>)>,
+}
+
+#[derive(Default)]
+struct FfiAliases(Vec<FfiAliasItem>);
+
+impl FfiAliases {
+    fn render(
+        &self,
+        scope: &str,
+        origin: BoundaryFacadeSupportOrigin,
+        names: &BTreeMap<String, String>,
+    ) -> String {
+        let mut out = String::new();
+        for item in &self.0 {
+            let claim = item.name.claim(scope);
+            push_rust_deprecation(&mut out, origin, "");
+            out.push_str(&format!(
+                "{}{}{}\n",
+                item.prefix, names[&claim.id], item.suffix
+            ));
+        }
+        out
+    }
+}
+
+fn ffi_preferred_parameter(name: Option<&str>, index: usize) -> String {
+    match helper_parameter_label(name) {
+        Some(name) => {
+            let mut name = host_name_core(name);
+            name[..1].make_ascii_uppercase();
+            escape_rust_keyword(&name)
+        }
+        None if index == 0 => "Input".to_owned(),
+        None => format!("Input{}", index + 1),
+    }
 }
 
 #[derive(Default)]
@@ -10297,7 +10875,6 @@ struct PreparedRustAliasDependencies {
 fn collect_prepared_alias_dependencies(
     plan: &BoundaryFacadePlan,
     id: FacadeUseId,
-    scope: &PreparedRustScope,
     dependencies: &mut PreparedRustAliasDependencies,
 ) {
     match plan.use_at(id) {
@@ -10309,25 +10886,25 @@ fn collect_prepared_alias_dependencies(
         FacadeUse::Apply {
             constructor, args, ..
         } => {
-            collect_prepared_alias_dependencies(plan, *constructor, scope, dependencies);
+            collect_prepared_alias_dependencies(plan, *constructor, dependencies);
             for arg in args {
-                collect_prepared_alias_dependencies(plan, *arg, scope, dependencies);
+                collect_prepared_alias_dependencies(plan, *arg, dependencies);
             }
         }
         FacadeUse::Product { args, .. } | FacadeUse::Sum { args, .. } => {
             for arg in args {
-                collect_prepared_alias_dependencies(plan, *arg, scope, dependencies);
+                collect_prepared_alias_dependencies(plan, *arg, dependencies);
             }
         }
         FacadeUse::Function { slots, result, .. } => {
             for slot in slots {
-                collect_prepared_alias_dependencies(plan, *slot, scope, dependencies);
+                collect_prepared_alias_dependencies(plan, *slot, dependencies);
             }
-            collect_prepared_alias_dependencies(plan, *result, scope, dependencies);
+            collect_prepared_alias_dependencies(plan, *result, dependencies);
         }
-        FacadeUse::Forall { .. } => {
-            dependencies.host = true;
-            dependencies.binders.extend(scope.binders.keys().copied());
+        FacadeUse::Forall { binder, result, .. } => {
+            collect_prepared_alias_dependencies(plan, *result, dependencies);
+            dependencies.binders.remove(binder);
         }
     }
 }
@@ -10336,7 +10913,6 @@ fn collect_prepared_source_alias_dependencies(
     plan: &BoundaryFacadePlan,
     slots: &[FacadeUseId],
     source: &crate::backends::boundary_facade::CallableSourceParamLayout,
-    scope: &PreparedRustScope,
 ) -> PreparedRustAliasDependencies {
     let mut dependencies = PreparedRustAliasDependencies::default();
     let range = source.facade_slots();
@@ -10344,7 +10920,7 @@ fn collect_prepared_source_alias_dependencies(
         CallableSourceParamAdapter::UnitValue => {}
         CallableSourceParamAdapter::Identity | CallableSourceParamAdapter::RightNest => {
             for slot in &slots[range] {
-                collect_prepared_alias_dependencies(plan, *slot, scope, &mut dependencies);
+                collect_prepared_alias_dependencies(plan, *slot, &mut dependencies);
             }
         }
     }
@@ -10354,407 +10930,365 @@ fn collect_prepared_source_alias_dependencies(
 fn prepared_alias_dependencies(
     plan: &BoundaryFacadePlan,
     id: FacadeUseId,
-    scope: &PreparedRustScope,
 ) -> PreparedRustAliasDependencies {
     let mut dependencies = PreparedRustAliasDependencies::default();
-    collect_prepared_alias_dependencies(plan, id, scope, &mut dependencies);
+    collect_prepared_alias_dependencies(plan, id, &mut dependencies);
     dependencies
 }
 
-fn push_prepared_structural_callable_aliases(
-    body: &mut String,
-    leaf: &str,
-    children: &[FacadeUseId],
-    step: &str,
-    parameters: &[PreparedRustBinderParameter],
-    context: PreparedRustUseRenderContext<'_>,
-) -> Result<(), EmitError> {
-    for (index, child) in children.iter().enumerate() {
-        let leaf = format!("{leaf}_{step}{index}");
-        if matches!(
-            context.plan.use_at(*child),
-            FacadeUse::Function { .. } | FacadeUse::Forall { .. }
-        ) {
-            let rhs = render_prepared_use(context, *child, PreparedRustTypePosition::Storage)?;
-            let dependencies = prepared_alias_dependencies(context.plan, *child, context.scope);
-            push_ffi_alias(body, &leaf, &rhs, &dependencies, parameters, context.shapes);
-        }
-        push_prepared_callback_aliases(body, &leaf, *child, parameters, context)?;
-    }
-    Ok(())
+enum FfiAliasUse<'a> {
+    Facade(FacadeUseId),
+    PublicResult(FacadeUseId),
+    Source {
+        slots: &'a [FacadeUseId],
+        layout: &'a crate::backends::boundary_facade::CallableSourceParamLayout,
+        public_position: Option<(usize, usize)>,
+    },
+    Impl(usize),
 }
 
-fn push_prepared_source_callable_aliases(
-    body: &mut String,
-    leaf: &str,
-    slots: &[FacadeUseId],
-    source: &crate::backends::boundary_facade::CallableSourceParamLayout,
-    parameters: &[PreparedRustBinderParameter],
-    context: PreparedRustUseRenderContext<'_>,
-) -> Result<(), EmitError> {
-    let slots = &slots[source.facade_slots()];
-    match source.adapter() {
-        CallableSourceParamAdapter::UnitValue => Ok(()),
-        CallableSourceParamAdapter::Identity => {
-            let [slot] = slots else {
-                unreachable!("an identity source alias owns exactly one facade slot");
-            };
-            push_prepared_callback_aliases(body, leaf, *slot, parameters, context)
-        }
-        CallableSourceParamAdapter::RightNest => push_prepared_structural_callable_aliases(
-            body, leaf, slots, "field", parameters, context,
-        ),
-    }
+struct FfiAlias<'a> {
+    name: FfiAliasName,
+    shape: FfiAliasUse<'a>,
+    scope: usize,
 }
 
-fn push_prepared_callback_aliases(
-    body: &mut String,
-    leaf: &str,
-    root: FacadeUseId,
-    parameters: &[PreparedRustBinderParameter],
-    context: PreparedRustUseRenderContext<'_>,
-) -> Result<(), EmitError> {
-    let plan = context.plan;
-    match plan.use_at(root) {
-        FacadeUse::Product { args, .. } => {
-            return push_prepared_structural_callable_aliases(
-                body, leaf, args, "field", parameters, context,
-            );
-        }
-        FacadeUse::Sum { args, .. } => {
-            return push_prepared_structural_callable_aliases(
-                body, leaf, args, "arm", parameters, context,
-            );
-        }
-        FacadeUse::Apply { args, .. } => {
-            return push_prepared_structural_callable_aliases(
-                body, leaf, args, "typearg", parameters, context,
-            );
-        }
-        FacadeUse::Function { .. } | FacadeUse::Forall { .. } => {}
-        _ => return Ok(()),
-    }
-    if matches!(plan.use_at(root), FacadeUse::Forall { .. }) {
-        let forall = rust_forall_name(context.site, plan, root)?;
-        body.push_str(&format!(
-            "pub use {}::shapes::{forall} as {leaf}_impl;\n",
-            context.shapes.crate_root(),
-        ));
-        let method =
-            prepare_rust_forall_method(plan, root, context.scope, context.shapes.crate_root());
-        let mut parameters = parameters.to_vec();
-        parameters.extend(method.type_parameters);
-        let context = PreparedRustUseRenderContext {
-            scope: &method.public_scope,
-            ..context
+enum FfiAliasScope {
+    Result,
+    Parameter(usize),
+    Specialized { parent: usize, carrier: FacadeUseId },
+}
+
+struct FfiAliasPlanner<'a> {
+    plan: &'a BoundaryFacadePlan,
+    presentation: &'a CallablePresentationLayout,
+    aliases: Vec<FfiAlias<'a>>,
+    scopes: Vec<FfiAliasScope>,
+    scope: usize,
+}
+
+impl<'a> FfiAliasPlanner<'a> {
+    fn push(&mut self, name: &FfiAliasName, shape: FfiAliasUse<'a>) {
+        let is_unit = |id| matches!(self.plan.use_at(id), FacadeUse::Unit { .. });
+        let unit = match shape {
+            FfiAliasUse::Facade(id) | FfiAliasUse::PublicResult(id) => is_unit(id),
+            FfiAliasUse::Source { slots, layout, .. } => match layout.adapter() {
+                CallableSourceParamAdapter::UnitValue => true,
+                CallableSourceParamAdapter::Identity => is_unit(slots[layout.facade_slots().start]),
+                CallableSourceParamAdapter::RightNest => false,
+            },
+            FfiAliasUse::Impl(_) => false,
         };
-        let leaf = format!("{leaf}_type_ret");
-        let rhs = render_prepared_use(context, method.body, PreparedRustTypePosition::Storage)?;
-        let dependencies = prepared_alias_dependencies(plan, method.body, context.scope);
-        push_ffi_alias(
-            body,
-            &leaf,
-            &rhs,
-            &dependencies,
-            &parameters,
-            context.shapes,
-        );
-        return push_prepared_callback_aliases(body, &leaf, method.body, &parameters, context);
-    }
-    let returned = match plan.use_at(root) {
-        FacadeUse::Function { slots, result, .. } => {
-            let layout = match prepared_presentation_for_plan(context.site, plan, None).use_at(root)
-            {
-                BoundaryFacadeExecutionUse::Function(layout) => layout,
-                _ => unreachable!("an FFI callable alias has no source presentation"),
-            };
-            for (index, source) in layout.source_params().iter().enumerate() {
-                let leaf = if layout.source_param_count() == 1 {
-                    format!("{leaf}_cbarg")
-                } else {
-                    format!("{leaf}_cbarg{index}")
-                };
-                let rhs = render_prepared_source_facade(context, slots, source, None)?;
-                let dependencies =
-                    collect_prepared_source_alias_dependencies(plan, slots, source, context.scope);
-                push_ffi_alias(body, &leaf, &rhs, &dependencies, parameters, context.shapes);
-                push_prepared_source_callable_aliases(
-                    body, &leaf, slots, source, parameters, context,
-                )?;
-            }
-            *result
+        if !unit {
+            self.aliases.push(FfiAlias {
+                name: name.clone(),
+                shape,
+                scope: self.scope,
+            });
         }
-        _ => unreachable!("a prepared callback alias must describe a function stage"),
-    };
-    let leaf = format!("{leaf}_cbret");
-    let rhs = render_prepared_use(context, returned, PreparedRustTypePosition::Storage)?;
-    let dependencies = prepared_alias_dependencies(plan, returned, context.scope);
-    push_ffi_alias(body, &leaf, &rhs, &dependencies, parameters, context.shapes);
-    push_prepared_callback_aliases(body, &leaf, returned, parameters, context)
+    }
+
+    fn structural(&mut self, name: &FfiAliasName, children: &'a [FacadeUseId], role: &str) {
+        for (index, child) in children.iter().copied().enumerate() {
+            let leaf = name.nested(&format!("{role}{}", index + 1), &format!("{role}:{index}"));
+            if matches!(
+                self.plan.use_at(child),
+                FacadeUse::Forall { .. } | FacadeUse::Function { .. }
+            ) {
+                self.push(&leaf, FfiAliasUse::Facade(child));
+            }
+            self.callable(&leaf, child);
+        }
+    }
+
+    fn source(
+        &mut self,
+        name: &FfiAliasName,
+        slots: &'a [FacadeUseId],
+        layout: &'a crate::backends::boundary_facade::CallableSourceParamLayout,
+        public_position: Option<(usize, usize)>,
+    ) {
+        self.push(
+            name,
+            FfiAliasUse::Source {
+                slots,
+                layout,
+                public_position,
+            },
+        );
+        let source = &slots[layout.facade_slots()];
+        match layout.adapter() {
+            CallableSourceParamAdapter::UnitValue => {}
+            CallableSourceParamAdapter::Identity => self.callable(name, source[0]),
+            CallableSourceParamAdapter::RightNest => self.structural(name, source, "Field"),
+        }
+    }
+
+    fn callable(&mut self, name: &FfiAliasName, id: FacadeUseId) {
+        match self.plan.use_at(id) {
+            FacadeUse::Product { args, .. } => self.structural(name, args, "Field"),
+            FacadeUse::Sum { args, .. } => self.structural(name, args, "Arm"),
+            FacadeUse::Apply { args, .. } => self.structural(name, args, "TypeArg"),
+            FacadeUse::Forall { binder, result, .. } => {
+                self.push(
+                    &name.nested("Impl", "impl"),
+                    FfiAliasUse::Impl(self.plan.binder(*binder).kind.arity()),
+                );
+                let result = *result;
+                let name = name.specialization(self.plan.use_at(result));
+                let parent = self.scope;
+                self.scope = self.scopes.len();
+                self.scopes.push(FfiAliasScope::Specialized {
+                    parent,
+                    carrier: id,
+                });
+                self.push(&name, FfiAliasUse::Facade(result));
+                self.callable(&name, result);
+                self.scope = parent;
+            }
+            FacadeUse::Function { slots, result, .. } => {
+                let BoundaryFacadeExecutionUse::Function(layout) =
+                    self.presentation.root_uses().use_at(id)
+                else {
+                    unreachable!("a callable helper has a prepared source layout");
+                };
+                for (index, layout) in layout.source_params().iter().enumerate() {
+                    let name = name.nested(
+                        &ffi_preferred_parameter(None, index),
+                        &format!("input:{index}"),
+                    );
+                    self.source(&name, slots, layout, None);
+                }
+                let result = *result;
+                let name = name.nested("Output", "output");
+                self.push(&name, FfiAliasUse::Facade(result));
+                self.callable(&name, result);
+            }
+            _ => {}
+        }
+    }
 }
 
-fn push_prepared_ffi_member(
-    namespace: &mut String,
-    member_module: &str,
-    newtype_member: Option<(&str, bool)>,
+fn ffi_alias_plan<'a>(
+    site: &BoundaryFacadeSiteId,
+    plan: &'a crate::backends::boundary_facade::BoundaryCallablePlan,
+    presentation: &'a CallablePresentationLayout,
+    labels: &[Option<&str>],
+    existential_projector: bool,
+) -> FfiAliasPlanner<'a> {
+    let entry = plan.entry();
+    let plan = plan.facade();
+    let mut walk = FfiAliasPlanner {
+        plan,
+        presentation,
+        aliases: Vec::new(),
+        scopes: vec![FfiAliasScope::Result],
+        scope: 0,
+    };
+    let mut source_index = 0;
+    let mut source_name_occurrences = BTreeMap::<&str, usize>::new();
+    let mut value_stage = 0;
+    if !matches!(
+        site.owner(),
+        BoundaryFacadeSiteOwner::NewtypeProjector { .. }
+    ) {
+        for (head, (semantic, presented)) in entry
+            .head_stages
+            .into_iter()
+            .zip(presentation.head_stages())
+            .enumerate()
+        {
+            if let (
+                BoundaryCallableHeadStage::Value { slots },
+                CallableExecutionStage::Value(layout),
+            ) = (semantic, presented)
+            {
+                walk.scope = walk.scopes.len();
+                walk.scopes.push(FfiAliasScope::Parameter(head));
+                for (index, layout) in layout.source_params().iter().enumerate() {
+                    let label = labels.get(source_index).copied().flatten();
+                    let source_name = helper_parameter_label(label);
+                    let identity = match source_name {
+                        Some(source_name) => {
+                            let occurrence =
+                                source_name_occurrences.entry(source_name).or_default();
+                            let identity = format!("input:{source_name}:{occurrence}");
+                            *occurrence += 1;
+                            identity
+                        }
+                        None => format!("input:{source_index}"),
+                    };
+                    let name = FfiAliasName::root(
+                        identity,
+                        ffi_preferred_parameter(source_name, source_index),
+                        source_name.is_some(),
+                    );
+                    source_index += 1;
+                    walk.source(&name, slots, layout, Some((value_stage, index)));
+                }
+                value_stage += 1;
+            }
+        }
+    }
+    walk.scope = 0;
+    if existential_projector {
+        let root = entry.returned;
+        let FacadeUse::Forall { result, .. } = plan.use_at(root) else {
+            unreachable!("an existential projector FFI root has a result binder");
+        };
+        let FacadeUse::Function { slots, .. } = plan.use_at(*result) else {
+            unreachable!("an existential projector FFI root has a continuation");
+        };
+        let [continuation] = slots.as_slice() else {
+            unreachable!("an existential projector FFI root takes one continuation");
+        };
+        let name = FfiAliasName::root("continuation".to_owned(), "Continuation".to_owned(), false);
+        walk.scope = walk.scopes.len();
+        walk.scopes.push(FfiAliasScope::Specialized {
+            parent: 0,
+            carrier: root,
+        });
+        walk.push(&name, FfiAliasUse::Facade(*continuation));
+        walk.callable(&name, *continuation);
+    } else if !matches!(
+        site.owner(),
+        BoundaryFacadeSiteOwner::NewtypeConstructor { .. }
+    ) {
+        let name = FfiAliasName::root("output".to_owned(), "Output".to_owned(), false);
+        walk.push(&name, FfiAliasUse::PublicResult(entry.returned));
+        walk.callable(&name, entry.returned);
+    }
+    walk
+}
+
+pub(crate) fn ffi_site_claims(
+    site: &BoundaryFacadeSiteId,
+    plan: &crate::backends::boundary_facade::BoundaryCallablePlan,
+    presentation: &CallablePresentationLayout,
+    labels: &[Option<&str>],
+    existential_projector: bool,
+) -> Vec<crate::backends::public_names::PublicNameClaim> {
+    let projected = ffi_alias_plan(site, plan, presentation, labels, existential_projector).aliases;
+    if projected.is_empty() {
+        return Vec::new();
+    }
+    let mut claims = ffi_owner_claims(site);
+    let scope = claims.last().expect("a callable owns a module").id.clone();
+    claims.extend(projected.into_iter().map(|alias| alias.name.claim(&scope)));
+    claims
+}
+
+fn prepare_ffi_aliases(
     site: PreparedBoundaryCallableSite<'_>,
     shapes: PreparedRustRenderContext<'_>,
-) -> Result<(), EmitError> {
-    let origin = rust_site_support_origin(site);
+) -> Result<FfiAliases, EmitError> {
     let callable = prepare_rust_callable(site);
-    let alias_parameters = callable.type_parameters.clone();
     let plan = site.plan().facade();
-    let existential_projector_continuation = match site.site().owner() {
+    let existential_projector = match site.site().owner() {
         BoundaryFacadeSiteOwner::NewtypeProjector { newtype, .. } => {
             let name =
                 QualifiedTypeName::new(site.site().module_segments().to_vec(), newtype.to_owned())
-                    .unwrap_or_else(|| unreachable!("a prepared projector has a qualified owner"));
-            let Some(BoundaryNominalDeclaration::Newtype {
-                existential_params, ..
-            }) = site.nominals().declaration(&name)
-            else {
-                unreachable!("Rust emitter: prepared projector lost its newtype declaration");
-            };
-            if existential_params.is_empty() {
-                None
-            } else {
-                let execution = site.execution().unwrap_or_else(|| {
-                    unreachable!("Rust emitter: existential projector has no execution layout")
-                });
-                let root = callable.returned;
-                if !execution
-                    .direct_projector_compactable_foralls()
-                    .contains(&root)
-                {
-                    unreachable!("Rust emitter: existential FFI alias lacks its compaction proof");
-                }
-                let FacadeUse::Forall { result, .. } = plan.use_at(root) else {
-                    unreachable!("Rust emitter: existential FFI root is not result-polymorphic");
-                };
-                let FacadeUse::Function { slots, .. } = plan.use_at(*result) else {
-                    unreachable!("Rust emitter: existential FFI root has no continuation");
-                };
-                let [continuation] = slots.as_slice() else {
-                    unreachable!(
-                        "Rust emitter: existential FFI root has other than one continuation"
-                    );
-                };
-                if !execution
-                    .direct_projector_compactable_foralls()
-                    .contains(continuation)
-                {
-                    unreachable!(
-                        "Rust emitter: existential continuation lacks its compaction proof"
-                    );
-                }
-                let result_method =
-                    prepare_rust_forall_method(plan, root, &callable.scope, shapes.crate_root());
-                Some((
-                    *continuation,
-                    result_method.public_scope,
-                    result_method.type_parameters,
-                ))
-            }
+                    .expect("a prepared projector has a qualified owner");
+            matches!(site.nominals().declaration(&name), Some(BoundaryNominalDeclaration::Newtype { existential_params, .. })
+                if !existential_params.is_empty())
         }
-        _ => None,
+        _ => false,
     };
-    let mut body = String::new();
-    let semantic_stages = site.plan().entry().head_stages;
-    let presentation_stages = site.presentation().head_stages();
-    if semantic_stages.len() != presentation_stages.len() {
-        unreachable!("a prepared FFI source presentation disagrees with its semantic plan");
-    }
-    let mut source_index = 0usize;
-    for ((semantic, presentation), stage_scope) in semantic_stages
-        .iter()
-        .zip(presentation_stages)
-        .zip(&callable.head_scopes)
-    {
-        match (semantic, presentation) {
-            (BoundaryCallableHeadStage::Type { .. }, CallableExecutionStage::Type { .. }) => {}
-            (BoundaryCallableHeadStage::Value { slots }, CallableExecutionStage::Value(layout)) => {
-                for source in layout.source_params() {
-                    let leaf = match newtype_member {
-                        Some((member, true)) => Some(escape_rust_keyword(&format!(
-                            "{}_arg{source_index}",
-                            host_name_core(member)
-                        ))),
-                        Some((_, false)) => None,
-                        None => Some(format!("arg{source_index}")),
-                    };
-                    source_index += 1;
-                    let Some(leaf) = leaf else {
-                        continue;
-                    };
-                    let stage_context = PreparedRustUseRenderContext {
-                        site,
-                        plan,
-                        scope: stage_scope,
-                        shapes,
-                        type_ctx: TypeCtx::Shape,
-                    };
-                    let rhs = render_prepared_source_facade(stage_context, slots, source, None)?;
-                    let dependencies = collect_prepared_source_alias_dependencies(
-                        plan,
-                        slots,
-                        source,
-                        stage_scope,
-                    );
-                    push_ffi_alias(
-                        &mut body,
-                        &leaf,
-                        &rhs,
-                        &dependencies,
-                        &alias_parameters,
-                        shapes,
-                    );
-
-                    push_prepared_source_callable_aliases(
-                        &mut body,
-                        &leaf,
-                        slots,
-                        source,
-                        &alias_parameters,
-                        stage_context,
-                    )?;
-                }
+    let aliases = ffi_alias_plan(
+        site.site(),
+        site.plan(),
+        site.presentation(),
+        &site.presentation().helper_parameter_labels(),
+        existential_projector,
+    );
+    let mut scopes: Vec<(PreparedRustScope, Vec<PreparedRustBinderParameter>)> =
+        Vec::with_capacity(aliases.scopes.len());
+    for scope in aliases.scopes {
+        let context = match scope {
+            FfiAliasScope::Result => (callable.scope.clone(), callable.type_parameters.clone()),
+            FfiAliasScope::Parameter(head) => (
+                callable.head_scopes[head].clone(),
+                callable.type_parameters.clone(),
+            ),
+            FfiAliasScope::Specialized { parent, carrier } => {
+                let (scope, parameters) = &scopes[parent];
+                let method = prepare_rust_forall_method(plan, carrier, scope);
+                let mut parameters = parameters.clone();
+                parameters.extend(method.type_parameters);
+                (method.public_scope, parameters)
             }
-            _ => unreachable!("a prepared FFI source presentation disagrees with its plan"),
+        };
+        scopes.push(context);
+    }
+    let mut output = FfiAliases::default();
+    for alias in aliases.aliases {
+        if let FfiAliasUse::Impl(kind) = alias.shape {
+            output.0.push(FfiAliasItem {
+                name: alias.name,
+                prefix: format!(
+                    "pub use {}::shapes::KioForallImpl{kind} as ",
+                    shapes.crate_root()
+                ),
+                suffix: ";".to_owned(),
+                forall: None,
+            });
+            continue;
         }
-    }
-    if let Some((continuation, continuation_scope, continuation_parameters)) =
-        &existential_projector_continuation
-    {
-        let member = newtype_member
-            .map(|(member, _)| member)
-            .expect("an existential projector FFI entry is a newtype member");
-        let leaf = escape_rust_keyword(&format!("{}_continuation", host_name_core(member)));
-        let rhs = render_prepared_use(
-            PreparedRustUseRenderContext {
-                site,
-                plan,
-                scope: continuation_scope,
-                shapes,
-                type_ctx: TypeCtx::Shape,
-            },
-            *continuation,
-            PreparedRustTypePosition::Storage,
-        )?;
-        let mut continuation_alias_parameters = alias_parameters.clone();
-        continuation_alias_parameters.extend(continuation_parameters.iter().cloned());
-        let dependencies = prepared_alias_dependencies(plan, *continuation, continuation_scope);
-        push_ffi_alias(
-            &mut body,
-            &leaf,
-            &rhs,
-            &dependencies,
-            &continuation_alias_parameters,
-            shapes,
-        );
-        push_prepared_callback_aliases(
-            &mut body,
-            &leaf,
-            *continuation,
-            &continuation_alias_parameters,
-            PreparedRustUseRenderContext {
-                site,
-                plan,
-                scope: continuation_scope,
-                shapes,
-                type_ctx: TypeCtx::Shape,
-            },
-        )?;
-    }
-    let ret_leaf = match newtype_member {
-        Some((_member, false)) if existential_projector_continuation.is_some() => String::new(),
-        Some((member, false)) => escape_rust_keyword(&format!("{}_ret", host_name_core(member))),
-        Some((_, true)) => String::new(),
-        None => "ret".to_owned(),
-    };
-    if !ret_leaf.is_empty() {
+        let (scope, parameters) = &scopes[alias.scope];
         let context = PreparedRustUseRenderContext {
-            site,
+            owner: PreparedRustUseOwner::Callable(site),
             plan,
-            scope: &callable.scope,
+            scope,
             shapes,
             type_ctx: TypeCtx::Shape,
         };
-        let rhs = render_prepared_use(
-            context,
-            callable.returned,
-            PreparedRustTypePosition::Storage,
-        )?;
-        let dependencies = prepared_alias_dependencies(plan, callable.returned, &callable.scope);
+        let callable_use = match alias.shape {
+            FfiAliasUse::Facade(id) | FfiAliasUse::PublicResult(id) => Some(id),
+            FfiAliasUse::Source { slots, layout, .. }
+                if matches!(layout.adapter(), CallableSourceParamAdapter::Identity) =>
+            {
+                Some(slots[layout.facade_slots().start])
+            }
+            _ => None,
+        }
+        .filter(|id| matches!(plan.use_at(*id), FacadeUse::Forall { .. }));
+        let (rhs, dependencies) = match alias.shape {
+            FfiAliasUse::Facade(id) => (
+                render_prepared_use(context, id, PreparedRustTypePosition::Storage)?,
+                prepared_alias_dependencies(plan, id),
+            ),
+            FfiAliasUse::PublicResult(id) => (
+                render_prepared_public_value(context, id)?,
+                prepared_alias_dependencies(plan, id),
+            ),
+            FfiAliasUse::Source {
+                slots,
+                layout,
+                public_position,
+            } => {
+                let rhs = if let Some((stage, index)) = public_position {
+                    render_public_source_facade(context, slots, layout, stage, index)?
+                } else {
+                    render_prepared_source_facade(context, slots, layout, None)?
+                };
+                (
+                    rhs,
+                    collect_prepared_source_alias_dependencies(plan, slots, layout),
+                )
+            }
+            FfiAliasUse::Impl(_) => unreachable!("trait aliases do not render facade values"),
+        };
         push_ffi_alias(
-            &mut body,
-            &ret_leaf,
+            &mut output,
+            alias.name,
+            callable_use,
             &rhs,
             &dependencies,
-            &alias_parameters,
+            parameters,
             shapes,
         );
-        push_prepared_callback_aliases(
-            &mut body,
-            &ret_leaf,
-            callable.returned,
-            &alias_parameters,
-            context,
-        )?;
     }
-    if body.is_empty() {
-        return Ok(());
-    }
-
-    if let Some(attribute) = rust_deprecation_attribute(origin) {
-        body = body
-            .lines()
-            .map(|line| {
-                if line.starts_with("pub type ") || line.starts_with("pub use ") {
-                    format!("{attribute}\n{line}\n")
-                } else {
-                    format!("{line}\n")
-                }
-            })
-            .collect();
-    }
-
-    let module = escape_rust_keyword(member_module);
-    if let Some(existing_start) = namespace.find(&format!("pub mod {module} {{\n")) {
-        let closing = namespace[existing_start..]
-            .find("}\n")
-            .map(|offset| existing_start + offset)
-            .unwrap_or_else(|| unreachable!("malformed prepared FFI namespace"));
-        let indented = body
-            .lines()
-            .map(|line| format!("    {line}\n"))
-            .collect::<String>();
-        namespace.insert_str(closing, &indented);
-    } else {
-        push_rust_deprecation(namespace, origin, "");
-        namespace.push_str(&format!("pub mod {module} {{\n"));
-        for line in body.lines() {
-            namespace.push_str(&format!("    {line}\n"));
-        }
-        namespace.push_str("}\n");
-    }
-    Ok(())
-}
-
-/// Wrap a member-submodule body in its `pub mod <ns> { … }` shell.
-/// An empty namespace still emits its (empty) module so the path
-/// `crate::ffi::env` / `crate::ffi::exp` always resolves.
-fn emit_ffi_namespace(out: &mut String, ns: &str, body: &str) {
-    out.push_str(&format!("pub mod {ns} {{\n"));
-    if !body.is_empty() {
-        for line in body.lines() {
-            if line.is_empty() {
-                out.push('\n');
-            } else {
-                out.push_str(&format!("    {line}\n"));
-            }
-        }
-    }
-    out.push_str("}\n");
+    Ok(output)
 }
 
 /// Push one `pub type <leaf><generics> = <rhs>;` alias into `body`,
@@ -10769,8 +11303,9 @@ fn emit_ffi_namespace(out: &mut String, ns: &str, body: &str) {
 /// remains source-declaration order because consumers instantiate it
 /// positionally.
 fn push_ffi_alias(
-    body: &mut String,
-    leaf: &str,
+    body: &mut FfiAliases,
+    name: FfiAliasName,
+    callable_use: Option<FacadeUseId>,
     rhs: &str,
     dependencies: &PreparedRustAliasDependencies,
     parameters: &[PreparedRustBinderParameter],
@@ -10779,8 +11314,7 @@ fn push_ffi_alias(
     if rhs == "()" {
         return;
     }
-    let qualified = qualify_host_assoc(rhs, RUST_HOST_PARAMETER, shapes.host_trait());
-    let rhs = qualified.as_str();
+
     let mut header: Vec<String> = Vec::new();
     if dependencies.host {
         header.push(format!(
@@ -10803,37 +11337,19 @@ fn push_ffi_alias(
     } else {
         format!("<{}>", header.join(", "))
     };
-    body.push_str(&format!("pub type {leaf}{generics} = {rhs};\n"));
-}
-
-/// Rewrite each generated host-associated projection to its unambiguous
-/// fully-qualified form. The dependency itself was selected semantically by
-/// [`collect_prepared_alias_dependencies`]; this pass only renders Rust
-/// projection syntax.
-fn qualify_host_assoc(rhs: &str, host_parameter: &str, host_trait: &str) -> String {
-    let projection = format!("{host_parameter}::");
-    let mut out = String::with_capacity(rhs.len());
-    let mut copied = 0usize;
-    let mut search = 0usize;
-    while let Some(relative) = rhs[search..].find(&projection) {
-        let start = search + relative;
-        let before_is_ident = rhs[..start]
-            .chars()
-            .next_back()
-            .is_some_and(|before| before.is_alphanumeric() || before == '_');
-        if !before_is_ident {
-            out.push_str(&rhs[copied..start]);
-            out.push_str(&format!(
-                "<{host_parameter} as crate::host::{host_trait}>::"
-            ));
-            search = start + projection.len();
-            copied = search;
-        } else {
-            search = start + 1;
-        }
-    }
-    out.push_str(&rhs[copied..]);
-    out
+    body.0.push(FfiAliasItem {
+        name,
+        prefix: "pub type ".to_owned(),
+        suffix: format!("{generics} = {rhs};"),
+        forall: callable_use.map(|id| {
+            let binders = parameters
+                .iter()
+                .map(|param| param.binder)
+                .filter(|binder| dependencies.binders.contains(binder))
+                .collect();
+            (id, dependencies.host, binders)
+        }),
+    });
 }
 
 /// Render the Rust host-contract trait (`pub trait <Handle>Host`) from the
@@ -10843,6 +11359,48 @@ fn qualify_host_assoc(rhs: &str, host_parameter: &str, host_trait: &str) -> Stri
 /// host-type bound intents. Each exact prepared binding or callable supplies
 /// only the marker/facade rendering and retained-nameability proof for the
 /// descriptor item at the same structured identity.
+#[derive(Default)]
+struct RustHostOwnerTree {
+    children: BTreeMap<String, RustHostOwnerTree>,
+    declarations: String,
+    module_origin: Option<BoundaryFacadeSupportOrigin>,
+    trait_origin: Option<BoundaryFacadeSupportOrigin>,
+}
+
+impl RustHostOwnerTree {
+    fn owner_mut(&mut self, module: &str, origin: BoundaryFacadeSupportOrigin) -> &mut Self {
+        let mut node = self;
+        for segment in module.split('/') {
+            node = node.children.entry(segment.to_owned()).or_default();
+            node.module_origin = Some(node.module_origin.map_or(origin, |previous| {
+                join_rust_support_origin(previous, origin)
+            }));
+        }
+        node.trait_origin = Some(node.trait_origin.map_or(origin, |previous| {
+            join_rust_support_origin(previous, origin)
+        }));
+        node
+    }
+    fn render(&self, out: &mut String) {
+        for (name, child) in &self.children {
+            if let Some(origin) = child.module_origin {
+                push_rust_deprecation(out, origin, "");
+            }
+            out.push_str(&format!("pub mod {} {{\n", rust_public_ident(name)));
+            if !child.declarations.is_empty() {
+                if let Some(origin) = child.trait_origin {
+                    push_rust_deprecation(out, origin, "");
+                }
+                out.push_str("#[allow(non_camel_case_types, non_snake_case)]\npub trait Host: Clone + 'static {\n");
+                out.push_str(&child.declarations);
+                out.push_str("}\n");
+            }
+            child.render(out);
+            out.push_str("}\n");
+        }
+    }
+}
+
 fn render_rust_host_trait(
     package: &Package<Routed>,
     descriptor: &HostDescriptor<'_>,
@@ -10850,57 +11408,64 @@ fn render_rust_host_trait(
     shapes: PreparedRustRenderContext<'_>,
     names: &RustNames,
 ) -> Result<String, EmitError> {
-    let mut out = String::new();
-    out.push_str("// Generated by kio — do not edit by hand.\n");
-    out.push('\n');
-
-    out.push_str(&format!(
-        "/// {} — the host record contract. Implement this trait to invoke\n\
-         /// the package. See `specs/backends/rust.md` § Host record contract.\n",
-        names.host_trait
-    ));
-    // Public identifiers follow word casing and Rust escaping
-    // (`specs/backends/rust.md` § Item naming). The trait naming
-    // allowances cover those public spellings and source-derived
-    // generic parameter names.
-    //
-    // Trait methods are module-qualified at the host boundary
-    // (`main__print`, via `mangle_host_name`) so two bridged modules'
-    // same-leaf host fns don't collide; the mid-identifier `__`
-    // separator trips Rust's `non_snake_case` lint, so silence it at
-    // the trait level rather than mangling the boundary name (a
-    // single-underscore scheme would risk cross-module collisions).
-    out.push_str("#[allow(non_camel_case_types, non_snake_case)]\n");
-    // `Clone + 'static` bounds on the host trait let module-fn methods
-    // capture a host-clone inside a `Rc<dyn Fn(...) -> ...> + 'static`
-    // closure when a fn flows through value position (a newtype
-    // payload like `Show[A] : (A) -> String`, an optics function
-    // pair, etc.). Hosts that wouldn't otherwise be `Clone` can wrap
-    // their state in `Rc` / `Arc` to satisfy the bound cheaply.
-    out.push_str(&format!(
-        "pub trait {}: Clone + 'static {{\n",
-        names.host_trait
-    ));
+    let mut out = String::from("// Generated by kio — do not edit by hand.\n\n");
+    let mut owners = RustHostOwnerTree::default();
+    let mut live = BTreeSet::new();
     for declaration in &descriptor.host_types {
         let binding = prepared_live_host_binding(prepared, declaration);
-        let before = out.len();
-        push_doc(&mut out, boundary_docs::host_type(package, binding), "    ");
-        if out.len() != before {
-            out.push_str("    ///\n");
-        }
-        emit_prepared_host_type_section(declaration, binding, &mut out);
-    }
-    if !descriptor.host_types.is_empty() && !descriptor.host_fns.is_empty() {
-        out.push('\n');
+        let output = &mut owners
+            .owner_mut(declaration.module_path, BoundaryFacadeSupportOrigin::Live)
+            .declarations;
+        push_doc(output, boundary_docs::host_type(package, binding), "    ");
+        emit_prepared_host_type_section(declaration, binding, output);
+        live.insert(declaration.module_path.to_owned());
     }
     for declaration in &descriptor.host_fns {
         let site =
             prepared_live_host_function_site(prepared, declaration.module_path, declaration.name);
-        push_doc(&mut out, boundary_docs::callable(package, site), "    ");
-        emit_prepared_host_fn_method(site, shapes, HostFnMethodBody::Required, &mut out)?;
+        let output = &mut owners
+            .owner_mut(declaration.module_path, BoundaryFacadeSupportOrigin::Live)
+            .declarations;
+        push_doc(output, boundary_docs::callable(package, site), "    ");
+        emit_prepared_host_fn_method(site, shapes, HostFnMethodBody::Required, output)?;
+        live.insert(declaration.module_path.to_owned());
     }
-    emit_deprecated_host_items(descriptor, prepared, shapes, &mut out)?;
-    out.push_str("}\n");
+    // Retained-only owners remain available without becoming live bounds.
+    for module in descriptor
+        .deprecated_host_items
+        .iter()
+        .map(|item| item.module_path.as_str())
+        .collect::<BTreeSet<_>>()
+    {
+        let mut retired = descriptor.clone();
+        retired.host_types.clear();
+        retired.host_fns.clear();
+        retired
+            .deprecated_host_items
+            .retain(|item| item.module_path == module);
+        let mut declarations = String::new();
+        if let Some(origin) =
+            emit_deprecated_host_items(&retired, prepared, shapes, &mut declarations)?
+        {
+            owners
+                .owner_mut(module, origin)
+                .declarations
+                .push_str(&declarations);
+        }
+    }
+    owners.render(&mut out);
+    let supertraits = live
+        .iter()
+        .map(|owner| format!(" + {}", rust_host_owner(owner)))
+        .collect::<String>();
+    out.push_str(&format!(
+        "pub trait {}: Clone + 'static{} {{}}\n",
+        names.host_trait, supertraits
+    ));
+    out.push_str(&format!(
+        "impl<T: Clone + 'static{}> {} for T {{}}\n",
+        supertraits, names.host_trait
+    ));
     Ok(out)
 }
 
@@ -10987,7 +11552,7 @@ fn prepared_live_host_function_site<'a>(
 /// **Removed `host type` (env, kind=Type)** is **not source-stable on
 /// Rust** — a genuine per-backend limitation. Every host type renders as a
 /// trait associated type; dropping it leaves an
-/// existing host's `impl Host { type <module>__Foo = …; }` an orphan
+/// existing host's `impl Host { type Foo = …; }` an orphan
 /// associated-type definition (E0437, confirmed against stable rustc),
 /// and Rust has no stable `associated_type_defaults` that would let the
 /// trait retain a *defaulted* associated type so the host's line stays
@@ -11006,7 +11571,7 @@ fn emit_deprecated_host_items(
     prepared: &PreparedBoundaryCallableSites,
     shapes: PreparedRustRenderContext<'_>,
     out: &mut String,
-) -> Result<(), EmitError> {
+) -> Result<Option<BoundaryFacadeSupportOrigin>, EmitError> {
     let retained_fns = descriptor
         .deprecated_host_items
         .iter()
@@ -11032,9 +11597,9 @@ fn emit_deprecated_host_items(
         })
         .filter(|(site, _)| !rust_site_depends_on_retained_host_binding(*site, shapes))
         .collect::<Vec<_>>();
-    if retained_fns.is_empty() {
-        return Ok(());
-    }
+    let Some(removed_at_version) = retained_fns.iter().map(|(_, version)| *version).min() else {
+        return Ok(None);
+    };
     let has_live_items = !descriptor.host_types.is_empty() || !descriptor.host_fns.is_empty();
     if has_live_items {
         out.push('\n');
@@ -11047,7 +11612,9 @@ fn emit_deprecated_host_items(
             out,
         )?;
     }
-    Ok(())
+    Ok(Some(BoundaryFacadeSupportOrigin::Retained {
+        removed_at_version,
+    }))
 }
 
 fn rust_site_depends_on_retained_host_binding(
@@ -11061,9 +11628,16 @@ fn rust_site_depends_on_retained_host_binding_prepared(
     site: PreparedBoundaryCallableSite<'_>,
     prepared: &PreparedBoundaryCallableSites,
 ) -> bool {
-    site.nominals().declarations().any(|(name, declaration)| {
+    rust_depends_on_retained_host_binding(site.nominals(), |name| prepared.host_binding(name))
+}
+
+fn rust_depends_on_retained_host_binding<'a>(
+    nominals: &BoundaryNominalDependencies,
+    binding: impl Fn(&QualifiedTypeName) -> Option<&'a BoundaryHostBinding>,
+) -> bool {
+    nominals.declarations().any(|(name, declaration)| {
         matches!(declaration, BoundaryNominalDeclaration::HostType { .. })
-            && prepared.host_binding(name).is_some_and(|binding| {
+            && binding(name).is_some_and(|binding| {
                 matches!(binding.origin(), BoundaryHostBindingOrigin::Retained { .. })
             })
     })
@@ -11072,32 +11646,29 @@ fn rust_site_depends_on_retained_host_binding_prepared(
 fn rust_eligible_retained_newtypes(
     prepared: &PreparedBoundaryCallableSites,
 ) -> BTreeSet<QualifiedTypeName> {
-    let retained_bindings = prepared
-        .host_bindings()
-        .filter(|binding| matches!(binding.origin(), BoundaryHostBindingOrigin::Retained { .. }))
-        .map(|binding| binding.name())
-        .collect::<BTreeSet<_>>();
-    let mut eligible = BTreeSet::new();
-    for site in prepared.sites() {
-        if !matches!(
-            site.origin(),
-            PreparedBoundaryCallableOriginRef::Retained(_)
-        ) || site.nominals().declarations().any(|(name, declaration)| {
-            matches!(declaration, BoundaryNominalDeclaration::HostType { .. })
-                && retained_bindings.contains(name)
-        }) {
-            continue;
-        }
-        eligible.extend(
-            site.nominals()
-                .declarations()
-                .filter(|(_, declaration)| {
-                    matches!(declaration, BoundaryNominalDeclaration::Newtype { .. })
-                })
-                .map(|(name, _)| name.clone()),
-        );
-    }
-    eligible
+    prepared
+        .sites()
+        .filter(|site| {
+            matches!(
+                site.origin(),
+                PreparedBoundaryCallableOriginRef::Retained(_)
+            )
+        })
+        .filter(|site| !rust_site_depends_on_retained_host_binding_prepared(*site, prepared))
+        .flat_map(|site| rust_newtype_dependencies(site.nominals()))
+        .cloned()
+        .collect()
+}
+
+fn rust_newtype_dependencies(
+    nominals: &BoundaryNominalDependencies,
+) -> impl Iterator<Item = &QualifiedTypeName> {
+    nominals
+        .declarations()
+        .filter(|(_, declaration)| {
+            matches!(declaration, BoundaryNominalDeclaration::Newtype { .. })
+        })
+        .map(|(name, _)| name)
 }
 
 /// Emit one descriptor-selected live host binding through its exact prepared
@@ -11108,8 +11679,7 @@ fn emit_prepared_host_type_section(
     binding: &BoundaryHostBinding,
     out: &mut String,
 ) {
-    let module_path = binding.name().module_segments().join("/");
-    let assoc = mangle_host_name(&module_path, binding.name().name());
+    let assoc = rust_public_ident(binding.name().name());
     let role = match binding.binding() {
         BoundaryHostTypeBinding::Role(role) => Some(role),
         BoundaryHostTypeBinding::Roleless => None,
@@ -11123,11 +11693,7 @@ fn emit_prepared_host_type_section(
         role_note
     ));
     let bounds = render_rust_host_type_bounds(&declaration.bounds, role);
-    if binding.type_params().is_empty() {
-        out.push_str(&format!("    type {assoc}: {bounds};\n"));
-    } else {
-        out.push_str(&format!("    type {assoc}Storage: {bounds};\n"));
-    }
+    out.push_str(&format!("    type {assoc}: {bounds};\n"));
 }
 
 /// Translate the descriptor's bound intents to the Rust associated-entry
@@ -11178,8 +11744,7 @@ fn emit_prepared_host_fn_method(
             "Rust emitter: a host method requires a prepared host-function site (compiler bug)",
         );
     };
-    let module_path = site.site().module_segments().join("/");
-    let method_name = mangle_host_name(&module_path, name);
+    let method_name = rust_public_ident(name);
     let callable = prepare_rust_callable(site);
     let plan = site.plan().facade();
 
@@ -11214,19 +11779,22 @@ fn emit_prepared_host_fn_method(
     }
     out.push(')');
     if !matches!(plan.use_at(callable.returned), FacadeUse::Unit { .. }) {
-        let returned = render_prepared_use(
+        let returned = render_prepared_public_value(
             PreparedRustUseRenderContext {
-                site,
+                owner: PreparedRustUseOwner::Callable(site),
                 plan,
                 scope: &callable.scope,
                 shapes,
                 type_ctx: TypeCtx::Trait,
             },
             callable.returned,
-            PreparedRustTypePosition::Value,
         )?;
         out.push_str(&format!(" -> {returned}"));
     }
+    out.push_str(&format!(
+        " where Self: crate::host::{}",
+        shapes.host_trait()
+    ));
     match trap_note {
         Some(note) => out.push_str(&format!(
             " {{\n        unimplemented!(\"{note}\")\n    }}\n"
@@ -11273,13 +11841,12 @@ fn rust_shape_key_from_ffi_key(key: &str) -> String {
         .join("_")
 }
 
-fn render_host_method_call(receiver: &str, name: &str, args: &[String]) -> String {
-    let method = escape_rust_keyword(name);
-    format!("{receiver}.{method}({})", args.join(", "))
-}
-
 fn rust_public_ident(source: &str) -> String {
-    escape_rust_keyword(&host_name_core(source))
+    escape_rust_keyword(&if crate::naming::starts_like_type_name(source) {
+        host_name_core(source)
+    } else {
+        source.to_owned()
+    })
 }
 
 fn escape_rust_keyword(name: &str) -> String {
@@ -11335,11 +11902,38 @@ mod tests {
         let names = RustNames::derive("two-part");
         assert_eq!(names.handle, "KioNs_74776f2d70617274");
         assert_eq!(names.host_trait, "KioNs_74776f2d70617274Host");
-        assert_eq!(names.factory, "create_KioNs_74776f2d70617274");
+        assert_eq!(names.factory, "create___kio_ns_74776f2d70617274");
         let plain = RustNames::derive("greeter");
         assert_eq!(plain.handle, "Greeter");
         assert_eq!(plain.host_trait, "GreeterHost");
         assert_eq!(plain.factory, "create_greeter");
+    }
+
+    #[test]
+    fn named_row_library_preserves_the_sealed_view_before_the_colliding_alias() {
+        let package = build_package(
+            include_str!(
+                "../../../../test-data/emissions/rust/named_row_views/workdir/contacts.kio"
+            ),
+            Some("bridge { contacts; }"),
+        );
+        let package_name = &package.package_file().unwrap().package_name;
+        let source = include_str!(
+            "../../../../test-data/emissions/rust/named_row_views/workdir/contacts.sig.kio"
+        )
+        .replacen("sig contacts", &format!("sig {package_name}"), 1);
+        let signature =
+            crate::pass::parser::parse_signature_file(&source, Some(package_name)).unwrap();
+        let output = lower_package_with_signature_file(
+            &package,
+            "contacts",
+            &LowerOptions::default(),
+            &signature,
+        )
+        .unwrap();
+        assert!(output.shapes_rs.contains("pub struct ContactFields<"));
+        assert!(output.shapes_rs.contains("pub type ContactFields_<"));
+        assert!(!output.shapes_rs.contains("pub struct ContactFields_<"));
     }
 
     #[test]
@@ -11392,13 +11986,13 @@ mod tests {
         );
         let krate = lower_package(&pkg, "word_names").expect("word-cased Rust emission");
         for name in [
-            "pub fn create_wordNames",
-            "pub wordApi:",
-            "pub fn roundTrip",
+            "pub fn create_word_names",
+            "pub word_api:",
+            "pub fn round_trip",
         ] {
             assert!(krate.lib_rs.contains(name), "{name}:\n{}", krate.lib_rs);
         }
-        for name in ["pub mod wordApi", "pub fn mk", "pub fn get"] {
+        for name in ["pub mod word_api", "pub fn mk", "pub fn get"] {
             assert!(
                 krate.shapes_rs.contains(name),
                 "{name}:\n{}",
@@ -11460,19 +12054,6 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
     }
 
     #[test]
-    fn host_boundary_mangling_is_injective_for_legal_names() {
-        assert_eq!(mangle_host_name("app", "print"), "app__print");
-        assert_eq!(mangle_host_name("util/io", "print"), "util_io__print");
-        assert_eq!(mangle_host_name("a_b_", "c"), "__kio_host_aB_u__c");
-        assert_eq!(mangle_host_name("a", "b_c_"), "a__bC_");
-        assert_ne!(mangle_host_name("a_b_", "c"), mangle_host_name("a", "b_c_"));
-        assert_ne!(
-            mangle_host_name("a_b/c", "X"),
-            mangle_host_name("a/b_c", "X")
-        );
-    }
-
-    #[test]
     fn private_module_fn_mangling_distinguishes_slashes_from_underscores() {
         assert_eq!(mangle_module_fn("foo/bar", "value"), "__mod_foo_bar_value");
         assert_eq!(
@@ -11490,18 +12071,22 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
     }
 
     #[test]
-    fn export_namespace_struct_names_preserve_path_segmentation() {
+    fn export_receiver_names_preserve_source_paths() {
         assert_eq!(
-            export_block_namespace_struct_name(&["foo".to_owned(), "bar".to_owned()]),
-            "ExportBlockNs_foo_bar"
+            rust_export_receiver_path(&["foo".to_owned(), "bar".to_owned()]),
+            "crate::exports::foo::Bar"
         );
         assert_eq!(
-            export_block_namespace_struct_name(&["foo_bar".to_owned()]),
-            "ExportBlockNsExact_6_fooBar"
+            rust_export_receiver_path(&["foo_bar".to_owned()]),
+            "crate::exports::FooBar"
         );
-        assert_ne!(
-            export_block_namespace_struct_name(&["foo".to_owned(), "bar".to_owned()]),
-            export_block_namespace_struct_name(&["foo_bar".to_owned()])
+        assert_eq!(
+            rust_export_receiver_path(&["type".to_owned(), "_extra_leaf_".to_owned()]),
+            "crate::exports::r#type::_ExtraLeaf_"
+        );
+        assert_eq!(
+            rust_export_receiver_path(&["self".to_owned(), "self".to_owned()]),
+            "crate::exports::__kio_kw_self::__kio_kw_Self"
         );
     }
 
@@ -11544,9 +12129,17 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             "TestHost".into(),
         );
         let imports = std::collections::HashMap::new();
+        let facade_index = PreparedRustFacadeIndex::new(&prepared);
+        let rows = row_views::Display::new(&package, &prepared, &Vec::new(), &[], &facade_index)
+            .expect("allocate source-owned shape names");
+        let facade = PreparedRustRenderContext {
+            rows: Some(&rows),
+            ..PreparedRustRenderContext::new(&prepared, "crate", "TestHost")
+        };
         let mut emitter = BodyEmitter {
             package: &package,
             prepared: &prepared,
+            facade,
             shapes: &shapes,
             selective_imports: &imports,
             qualified_imports: &imports,
@@ -11565,6 +12158,62 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             .emit_bool(&function.body)
             .expect("checked Boolean condition emits");
         test(&mut emitter);
+    }
+
+    #[test]
+    fn concrete_marker_respects_shadowed_body_type_binder() {
+        let package = build_package(
+            "mod main; host type Flag role(bool); pub fn flag() -> Flag { .t }",
+            Some("bridge { main; }"),
+        );
+        let prepared = PreparedBoundaryCallableSites::collect_live(&package).unwrap();
+        let mut shapes = BodyShapeRegistry::new(
+            BTreeMap::from([(
+                ("main".into(), "Flag".into()),
+                HostTypeInfo {
+                    role: Some(Role::Bool),
+                },
+            )]),
+            BTreeMap::new(),
+            BTreeMap::new(),
+            "crate".into(),
+            "TestHost".into(),
+        );
+        shapes.current_module = Some("main".into());
+        let imports = std::collections::HashMap::new();
+        let facade_index = PreparedRustFacadeIndex::new(&prepared);
+        let rows = row_views::Display::new(&package, &prepared, &Vec::new(), &[], &facade_index)
+            .expect("allocate source-owned shape names");
+        let facade = PreparedRustRenderContext {
+            rows: Some(&rows),
+            ..PreparedRustRenderContext::new(&prepared, "crate", "TestHost")
+        };
+        let mut emitter = BodyEmitter {
+            package: &package,
+            prepared: &prepared,
+            facade,
+            shapes: &shapes,
+            selective_imports: &imports,
+            qualified_imports: &imports,
+            self_ref: None,
+            tparams: ["Other".to_owned()].into_iter().collect(),
+            locals: Vec::new(),
+            local_types: Default::default(),
+            fresh: 0,
+        };
+        let span = crate::span::Span::new(0, 0);
+        let flag = Type::synth_path(vec!["Flag".into()], Vec::new(), span);
+        let product = Type::Product {
+            left: Box::new(flag.clone()),
+            right: Box::new(flag),
+            meta: crate::ast::Meta::new(span),
+        };
+        assert!(emitter.concrete_native_marker(&product).is_some());
+        emitter.tparams.insert("Flag".into());
+        assert!(
+            emitter.concrete_native_marker(&product).is_none(),
+            "the binder must not resolve to the same-named host type"
+        );
     }
 
     #[test]
@@ -11849,7 +12498,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             "the constructor facade must expose the named canonical function carrier:\n{packed_constructor_signature}"
         );
         assert!(
-            packed_constructor.contains("crate::shapes::KioFunction1<crate::shapes::KioProduct<")
+            packed_constructor.contains("crate::shapes::KioFn1<crate::shapes::KioProduct<")
                 && packed_constructor
                     .contains("as crate::shapes::KioType>::into_stored(arg0).into_raw()")
                 && packed_constructor.contains("crate::shapes::KioStoredValue::from_raw(")
@@ -11868,9 +12517,9 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             "the projector facade must expose the same named function carrier:\n{packed_projector_signature}"
         );
         assert!(
-            packed_projector.contains("crate::shapes::KioFunction1<crate::shapes::KioProduct<")
+            packed_projector.contains("crate::shapes::KioFn1<crate::shapes::KioProduct<")
                 && packed_projector.contains(
-                    "as crate::shapes::KioType>::from_stored(crate::shapes::KioStoredValue::from_raw("
+                    "as crate::shapes::KioType>::unpack_value(crate::shapes::KioStoredValue::from_raw("
                 )
                 && !packed_projector.contains("product_slot(")
                 && !packed_projector.contains("as_any(__p0)")
@@ -11881,13 +12530,15 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let polymorphic_constructor = method("Polymorphic", "pub fn mk");
         let polymorphic_constructor_signature = signature(polymorphic_constructor);
         assert!(
-            polymorphic_constructor_signature.contains("arg0: crate::shapes::KioForall_")
-                && polymorphic_constructor_signature.contains("Value<__KioHost, F>")
+            polymorphic_constructor_signature
+                .contains("arg0: crate::ffi::exp::api::Polymorphic::mk::Input<F>")
                 && !polymorphic_constructor_signature.contains("dyn ::std::any::Any")
                 && krate
                     .shapes_rs
                     .contains("F: crate::shapes::KioTypeConstructor1")
-                && krate.shapes_rs.contains("crate::shapes::KioApplied1<F,"),
+                && krate
+                    .shapes_rs
+                    .contains("as crate::shapes::KioTypeConstructor1>::Apply<"),
             "the polymorphic constructor must expose a rank-N trait whose slots are site-neutral applications:\n{polymorphic_constructor_signature}\n{}",
             krate.shapes_rs
         );
@@ -11901,24 +12552,16 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let polymorphic_projector = method("Polymorphic", "pub fn get");
         let polymorphic_projector_signature = signature(polymorphic_projector);
         assert!(
-            polymorphic_projector_signature.contains("-> crate::shapes::KioForall_")
+            polymorphic_projector_signature
+                .contains("-> crate::ffi::exp::api::Polymorphic::get::Output<F>")
                 && !polymorphic_projector_signature.contains("dyn ::std::any::Any"),
             "the polymorphic projector must return the exact rank-N marker carrier:\n{polymorphic_projector_signature}"
         );
-        let polymorphic_site_name = polymorphic_projector_signature
-            .split_once("-> crate::shapes::")
-            .expect("polymorphic projector return path")
-            .1
-            .split_once("Value<")
-            .expect("polymorphic projector Value carrier")
-            .0;
-        let polymorphic_site_marker = format!(
-            "crate::shapes::{polymorphic_site_name}Marker<__KioHost, F> as crate::shapes::KioType>::from_stored("
-        );
         assert!(
-            polymorphic_projector.contains(&polymorphic_site_marker)
+            polymorphic_projector.contains("<crate::shapes::KioForall0<")
+                && polymorphic_projector.contains("as crate::shapes::KioType>::unpack_value(")
                 && polymorphic_projector.contains(
-                    "<crate::shapes::KioNewtypeMarker_api__Polymorphic<__KioHost, F> as crate::shapes::KioType>::into_stored(value).into_raw()"
+                    "<crate::shapes::nominal::api::Polymorphic<__KioHost, F> as crate::shapes::KioType>::into_stored(value).into_raw()"
                 )
                 && !polymorphic_projector.contains("Value::<__KioHost, F>")
                 && !polymorphic_projector.contains("(value).0.clone()")
@@ -11929,8 +12572,8 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let higher_parameter = method("Higher_order_parameter", "pub fn mk");
         let higher_parameter_signature = signature(higher_parameter);
         assert!(
-            higher_parameter_signature.contains("arg0: crate::shapes::KioFn1<")
-                && higher_parameter_signature.contains("crate::shapes::KioFn1<")
+            higher_parameter_signature
+                .contains("arg0: crate::shapes::KioFn1<crate::shapes::KioFn1<")
                 && !higher_parameter_signature.contains("dyn ::std::any::Any"),
             "a function-valued parameter must use nested named carriers:\n{higher_parameter_signature}"
         );
@@ -11939,8 +12582,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let higher_return_signature = signature(higher_return);
         assert!(
             higher_return_signature.contains("arg0: crate::shapes::KioFn1<")
-                && higher_return_signature.matches("KioFn1<").count() == 1
-                && higher_return_signature.contains("crate::shapes::KioFunction1<")
+                && higher_return_signature.matches("KioFn1<").count() == 2
                 && !higher_return_signature.contains("dyn ::std::any::Any"),
             "a function-valued return must expose one public function facade over its exact nested function marker:\n{higher_return_signature}"
         );
@@ -11969,8 +12611,8 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let recursive_constructor = method("Recursive_poly", "pub fn mk");
         let recursive_constructor_signature = signature(recursive_constructor);
         assert!(
-            recursive_constructor_signature.contains("arg0: crate::shapes::KioForall_")
-                && recursive_constructor_signature.contains("Value<__KioHost>")
+            recursive_constructor_signature
+                .contains("arg0: crate::ffi::exp::api::RecursivePoly::mk::Input<__KioHost>")
                 && !recursive_constructor_signature.contains("dyn ::std::any::Any"),
             "a recursive polymorphic function must expose an exact rank-N carrier:\n{recursive_constructor_signature}"
         );
@@ -11978,7 +12620,8 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let recursive_projector = method("Recursive_poly", "pub fn get");
         let recursive_projector_signature = signature(recursive_projector);
         assert!(
-            recursive_projector_signature.contains("-> crate::shapes::KioForall_")
+            recursive_projector_signature
+                .contains("-> crate::ffi::exp::api::RecursivePoly::get::Output<__KioHost>")
                 && !recursive_projector_signature.contains("dyn ::std::any::Any"),
             "a recursive polymorphic function must return an exact rank-N carrier:\n{recursive_projector_signature}"
         );
@@ -12005,24 +12648,24 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             krate.ffi_rs
         );
         assert!(
-            krate.ffi_rs.contains("pub mod api__keepStr {")
+            krate.ffi_rs.contains("pub mod keep_str {")
                 && krate
                     .ffi_rs
-                    .contains("pub type arg0<__KioHost: crate::host::TestPkgHost> = crate::shapes::nominal::api::ComptimeStr<__KioHost>;")
+                    .contains("pub type Value<__KioHost: crate::host::TestPkgHost> = crate::shapes::nominal::api::ComptimeStr<__KioHost>;")
                 && krate
                     .ffi_rs
-                    .contains("pub type ret<__KioHost: crate::host::TestPkgHost> = crate::shapes::nominal::api::ComptimeStr<__KioHost>;"),
+                    .contains("pub type Output<__KioHost: crate::host::TestPkgHost> = crate::shapes::nominal::api::ComptimeStr<__KioHost>;"),
             "{}",
             krate.ffi_rs
         );
         assert!(
-            krate.ffi_rs.contains("pub mod api__keepBinder {")
+            krate.ffi_rs.contains("pub mod keep_binder {")
                 && krate
                     .ffi_rs
-                    .contains("pub type arg0<ComptimeBoolN2: crate::shapes::KioType> = <ComptimeBoolN2 as crate::shapes::KioType>::Facade;")
+                    .contains("pub type Value<ComptimeBoolN2: crate::shapes::KioType> = <ComptimeBoolN2 as crate::shapes::KioType>::Facade;")
                 && krate
                     .ffi_rs
-                    .contains("pub type ret<ComptimeBoolN2: crate::shapes::KioType> = <ComptimeBoolN2 as crate::shapes::KioType>::Facade;"),
+                    .contains("pub type Output<ComptimeBoolN2: crate::shapes::KioType> = <ComptimeBoolN2 as crate::shapes::KioType>::Facade;"),
             "{}",
             krate.ffi_rs
         );
@@ -12046,17 +12689,18 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             .expect("existential projector body delimiter");
         let signature = &signature_tail[..signature_end];
         assert!(
-            signature.contains("continuation: crate::shapes::KioForall_")
-                && signature.contains("Value<__KioHost, __KioPolyType_0>")
+            signature.contains(
+                "continuation: crate::ffi::exp::api::ExistentialFunction::get::Continuation<"
+            ) && signature.contains("-> <__KioPolyType_0 as crate::shapes::KioType>::Facade")
                 && !signature.contains("dyn ::std::any::Any"),
             "the existential projector must expose an exact rank-N continuation without erased public slots:\n{signature}"
         );
         assert!(
-            krate.shapes_rs.contains("fn specialize<__KioPolyType_1: crate::shapes::KioType>(&self) -> crate::shapes::KioFn1<crate::shapes::KioFunction1<__KioPolyType_1, crate::shapes::KioHostTypeMarker_api__Text<__KioHost>>, __KioPolyType_0>")
-                && krate.shapes_rs.contains("::specialize::<crate::shapes::__KioErasedType>")
+            krate.shapes_rs.contains("crate::shapes::KioFn1<crate::shapes::KioFn1<KioSelected, KioCapture0>, KioCapture1>")
+                && krate.shapes_rs.contains("specialize::<crate::shapes::__KioErasedType>")
                 && krate
                     .shapes_rs
-                    .contains("let __continuation = <crate::shapes::KioForall_")
+                    .contains("let __continuation = <crate::shapes::KioForall0<")
                 && krate
                     .shapes_rs
                     .contains("let __stage: ::std::rc::Rc<dyn Fn()"),
@@ -12064,8 +12708,8 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             krate.shapes_rs
         );
         assert!(
-            krate.ffi_rs.contains("pub type get_continuation<")
-                && krate.ffi_rs.contains(" as get_continuation_impl;"),
+            krate.ffi_rs.contains("pub type Continuation<")
+                && krate.ffi_rs.contains(" as ContinuationImpl;"),
             "the exact continuation carrier and its implementation trait need stable FFI names:\n{}",
             krate.ffi_rs
         );
@@ -12095,15 +12739,52 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             .expect("existential projector body delimiter");
         let signature = &signature_tail[..signature_end];
         assert!(
-            signature.contains("continuation: crate::shapes::KioForall_")
-                && signature.contains("Value<__KioHost, __KioPolyType_0>")
+            signature.contains(
+                "continuation: crate::ffi::exp::api::ExistentialSpread::get::Continuation<"
+            ) && signature.contains("-> <__KioPolyType_0 as crate::shapes::KioType>::Facade")
                 && !signature.contains("dyn ::std::any::Any"),
             "the hidden existential and outer forall must remain exact in the public rank-N continuation:\n{signature}"
         );
         assert!(
-            signature_tail.contains("let __continuation = <crate::shapes::KioForall_")
+            signature_tail.contains("let __continuation = <crate::shapes::KioForall0<")
                 && signature_tail.contains("let __stage: ::std::rc::Rc<dyn Fn()"),
             "the existential witness may erase only in the projector's private execution body:\n{signature_tail}"
+        );
+    }
+
+    #[test]
+    fn owner_support_tracks_retained_and_live_provenance_separately() {
+        let retained = BoundaryFacadeSupportOrigin::Retained {
+            removed_at_version: 2,
+        };
+        let mut tree = RustHostOwnerTree::default();
+        tree.owner_mut("shared", retained)
+            .declarations
+            .push_str("fn old(&self);\n");
+        tree.owner_mut("shared/live", BoundaryFacadeSupportOrigin::Live)
+            .declarations
+            .push_str("fn live(&self);\n");
+        tree.owner_mut("old", retained)
+            .declarations
+            .push_str("fn old(&self);\n");
+        let mut output = String::new();
+        tree.render(&mut output);
+        let marker = "#[deprecated(note = \"retained only for source compatibility after removal at contract v2\")]";
+        assert!(
+            output.contains(&format!("{marker}\npub mod old {{\n{marker}\n")),
+            "{output}"
+        );
+        assert!(
+            output.contains(&format!("pub mod shared {{\n{marker}\n")),
+            "{output}"
+        );
+        assert!(
+            !output.contains(&format!("{marker}\npub mod shared {{")),
+            "{output}"
+        );
+        assert!(
+            !output.contains(&format!("{marker}\npub mod live {{")),
+            "{output}"
         );
     }
 
@@ -12116,19 +12797,19 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let krate = lower_package(&pkg, "test_pkg").expect("lower_package");
         let zed_type = krate
             .host_rs
-            .find("type api__Zed:")
+            .find("type Zed:")
             .expect("descriptor-first host type");
         let alpha_type = krate
             .host_rs
-            .find("type api__Alpha:")
+            .find("type Alpha:")
             .expect("descriptor-second host type");
         let zed_fn = krate
             .host_rs
-            .find("fn api__zed(")
+            .find("fn zed(")
             .expect("descriptor-first host fn");
         let alpha_fn = krate
             .host_rs
-            .find("fn api__alpha(")
+            .find("fn alpha(")
             .expect("descriptor-second host fn");
 
         assert!(
@@ -12158,18 +12839,18 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             .expect("render descriptor-selected host trait");
 
         assert!(
-            host_rs.contains("type api__Value: 'static + From<i32>;"),
+            host_rs.contains("type Value: 'static + From<i32>;"),
             "Rust must translate exactly the descriptor's bound intents while preserving the prepared role facade:\n{host_rs}"
         );
         assert!(
-            host_rs.contains("type api__BoxStorage: 'static;"),
+            host_rs.contains("type Box: 'static;"),
             "the descriptor's bound intents must also govern a parametric host type's storage entry:\n{host_rs}"
         );
         assert!(
-            !host_rs.contains("type api__Value: Clone")
-                && !host_rs.contains("type api__Value: PartialEq")
-                && !host_rs.contains("type api__BoxStorage: Clone")
-                && !host_rs.contains("type api__BoxStorage: PartialEq"),
+            !host_rs.contains("type Value: Clone")
+                && !host_rs.contains("type Value: PartialEq")
+                && !host_rs.contains("type Box: Clone")
+                && !host_rs.contains("type Box: PartialEq"),
             "bounds absent from the descriptor must not reappear from prepared facade defaults:\n{host_rs}"
         );
     }
@@ -12193,14 +12874,14 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         assert!(
             krate
                 .host_rs
-                .contains("pub trait TestPkgHost: Clone + 'static {"),
+                .contains("pub trait TestPkgHost: Clone + 'static + crate::host::main::Host {"),
             "host_rs: {}",
             krate.host_rs
         );
         assert!(
             krate
                 .host_rs
-                .contains("type main__Int: Clone + PartialEq + 'static + From<i32>;"),
+                .contains("type Int: Clone + PartialEq + 'static + From<i32>;"),
             "host_rs is missing the exact role-bearing associated type:\n{}",
             krate.host_rs,
         );
@@ -12220,7 +12901,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         assert!(
             krate
                 .host_rs
-                .contains("fn main__print(&self, arg0: Self::main__Int);"),
+                .contains("fn print(&self, p0: <Self as crate::host::main::Host>::Int) where Self: crate::host::TestPkgHost;"),
             "host_rs print signature is missing the exact associated type:\n{}",
             krate.host_rs,
         );
@@ -12279,14 +12960,14 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         assert!(
             krate
                 .lib_rs
-                .contains("<__KioHost::left__Shared as ::std::convert::From<i32>>::from(1_i32)"),
+                .contains("<<__KioHost as crate::host::left::Host>::Shared as ::std::convert::From<i32>>::from(1_i32)"),
             "lib_rs left literal did not construct the exact type through its role:\n{}",
             krate.lib_rs,
         );
         assert!(
             krate
                 .lib_rs
-                .contains("<__KioHost::right__Shared as ::std::convert::From<i64>>::from(2_i64)"),
+                .contains("<<__KioHost as crate::host::right::Host>::Shared as ::std::convert::From<i64>>::from(2_i64)"),
             "lib_rs right literal did not construct the exact type through its role:\n{}",
             krate.lib_rs,
         );
@@ -12345,7 +13026,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let extended = lower_package(&extended, "test_pkg").expect("lower extended");
         let target_signature = |host: &str| {
             host.lines()
-                .find(|line| line.contains("zed__roundToken"))
+                .find(|line| line.contains("fn round_token"))
                 .expect("zed host method")
                 .trim()
                 .to_owned()
@@ -12364,18 +13045,8 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
     }
 
     #[test]
-    fn same_leaf_host_types_across_modules_get_rung2_qualified_assoc_types() {
-        // Two bridged modules each declare `host type Box[T];` — distinct,
-        // module-qualified host types that happen to share a leaf. The
-        // Rust host boundary is rung 2 (module-qualified, flat-but-
-        // injective), so each emits a *distinct* associated type
-        // (`app__Box` / `lib__Box`) rather than colliding on a single
-        // `type Box`. A reference resolves to its declaring module's
-        // associated type: a bare reference in a host fn's own signature
-        // resolves to that fn's module; a contract-qualified reference
-        // (`lib.Box` in `app`'s exported fn) resolves to the qualifier's
-        // module. Regression for the rung-2 host-type
-        // collision the emitter previously produced.
+    fn same_leaf_host_types_across_modules_keep_owner_scoped_assoc_types() {
+        // Each module owns a separate Box binding and its uses retain that owner.
         let pkg = build_multi_module_package(
             &[
                 "mod app; import lib as lib; host type String role(str); host type Box[T]; host fn read_string(x: Box[String]) -> String; pub fn relay(x: lib.Box[lib.String]) -> lib.String { lib.read_string(x) }",
@@ -12384,68 +13055,90 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             Some("bridge { app; lib; }"),
         );
         let krate = lower_package(&pkg, "test_pkg").expect("lower_package");
-        // Distinct declaration-owned storage types — no bare `type Box`.
+        // The same associated leaf belongs to two distinct owner traits.
         assert!(
             krate
                 .host_rs
-                .contains("type app__BoxStorage: Clone + PartialEq + 'static;"),
-            "host_rs missing `app__BoxStorage` associated type:\n{}",
-            krate.host_rs,
-        );
-        assert!(
-            krate
-                .host_rs
-                .contains("type lib__BoxStorage: Clone + PartialEq + 'static;"),
-            "host_rs missing `lib__BoxStorage` associated type:\n{}",
-            krate.host_rs,
-        );
-        assert!(
-            !krate.host_rs.contains("    type Box<"),
-            "host_rs still emits an unqualified `type Box` (collision):\n{}",
+                .matches("type Box: Clone + PartialEq + 'static;")
+                .count()
+                == 2
+                && krate.host_rs.contains("pub mod app {")
+                && krate.host_rs.contains("pub mod lib {")
+                && krate.host_rs.contains("crate::host::app::Host")
+                && krate.host_rs.contains("crate::host::lib::Host"),
+            "both host type declarations must retain their owner identity:\n{}",
             krate.host_rs,
         );
         // Each host fn references its own module's generated Box carrier.
         assert!(
-            krate.host_rs.contains("fn app__readString")
-                && krate.host_rs.contains("KioHostType_app__Box"),
-            "host_rs `app__readString` does not reference its Box carrier:\n{}",
+            krate.host_rs.contains("fn read_string") && krate.host_rs.contains("app::Box"),
+            "host_rs `app__read_string` does not reference its Box carrier:\n{}",
             krate.host_rs,
         );
         assert!(
-            krate.host_rs.contains("fn lib__readString")
-                && krate.host_rs.contains("KioHostType_lib__Box"),
-            "host_rs `lib__readString` does not reference its Box carrier:\n{}",
+            krate.host_rs.contains("fn read_string") && krate.host_rs.contains("lib::Box"),
+            "host_rs `lib__read_string` does not reference its Box carrier:\n{}",
             krate.host_rs,
         );
         // The env FFI submodules are rung-2 named (no `Box` collision on
         // the bare `readString` leaf) and reference the qualified
         // declaration-owned carrier fully.
         assert!(
-            krate.ffi_rs.contains("pub mod app__readString {"),
-            "ffi_rs missing `app__readString` env submodule:\n{}",
+            krate.ffi_rs.contains("pub mod app {")
+                && krate.ffi_rs.contains("pub mod read_string {"),
+            "ffi_rs missing `app__read_string` env submodule:\n{}",
             krate.ffi_rs,
         );
         assert!(
-            krate.ffi_rs.contains("pub mod lib__readString {"),
-            "ffi_rs missing `lib__readString` env submodule:\n{}",
+            krate.ffi_rs.contains("pub mod lib {")
+                && krate.ffi_rs.matches("pub mod read_string {").count() == 2,
+            "ffi_rs missing `lib__read_string` env submodule:\n{}",
             krate.ffi_rs,
         );
         assert!(
-            krate.ffi_rs.contains("KioHostType_app__Box"),
+            krate.ffi_rs.contains("app::Box"),
             "ffi_rs `app` env submodule does not reference its carrier:\n{}",
             krate.ffi_rs,
         );
         assert!(
-            krate.ffi_rs.contains("KioHostType_lib__Box"),
+            krate.ffi_rs.contains("lib::Box"),
             "ffi_rs `lib` env submodule does not reference its carrier:\n{}",
             krate.ffi_rs,
         );
         // `app`'s exported `relay` qualifies `Box` through `lib`, so its
         // contract reference resolves to `lib__Box`.
         assert!(
-            krate.lib_rs.contains("pub fn relay") && krate.lib_rs.contains("KioHostType_lib__Box"),
+            krate.lib_rs.contains("pub fn relay") && krate.lib_rs.contains("lib::Box"),
             "lib_rs `relay` does not resolve the imported `Box` to `lib__Box`:\n{}",
             krate.lib_rs,
+        );
+    }
+
+    #[test]
+    fn direct_generic_export_uses_native_values_but_carrier_anchors_keep_markers() {
+        let pkg = build_package(
+            "mod api; host type Box[T]; pub fn relay[T](value: T) -> T { value } pub fn preserve[T](value: T, boxed: Box[T]) -> Box[T] { boxed }",
+            Some("bridge { api; }"),
+        );
+        let krate = lower_package(&pkg, "test_pkg").expect("emit generic exports");
+        let relay = krate
+            .lib_rs
+            .lines()
+            .find(|line| line.contains("pub fn relay"))
+            .expect("relay signature");
+        let preserve = krate
+            .lib_rs
+            .lines()
+            .find(|line| line.contains("pub fn preserve"))
+            .expect("preserve signature");
+        assert!(
+            relay.contains("TValue: crate::shapes::KioRepresentation<T>")
+                && relay.contains("value: TValue) -> TValue"),
+            "{relay}"
+        );
+        assert!(
+            preserve.contains("T: crate::shapes::KioType") && !preserve.contains("KioNative<T>"),
+            "{preserve}"
         );
     }
 
@@ -12456,19 +13149,18 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             Some("bridge { api; }"),
         );
         let krate = lower_package(&pkg, "test_pkg").expect("lower parameterized host storage");
-        let carrier = "KioHostType_api__Box";
+        let carrier = "Box";
 
         assert!(
             krate
                 .host_rs
-                .contains("type api__BoxStorage: Clone + PartialEq + 'static;"),
+                .contains("type Box: Clone + PartialEq + 'static;"),
             "the host declaration must own one substitution-stable storage type:\n{}",
             krate.host_rs,
         );
         assert!(
-            !krate.host_rs.contains("type api__Box<")
-                && !krate.host_rs.contains("type Box<")
-                && !krate.host_rs.contains("::api__Box<"),
+            !krate.host_rs.contains("type Box<")
+                && !krate.host_rs.contains("crate::host::api::Host>::Box<"),
             "a parameterized native associated GAT survived the host rebaseline:\n{}",
             krate.host_rs,
         );
@@ -12478,16 +13170,16 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             )) && krate.shapes_rs.contains(
                 "PhantomData<fn(__KioHost, __KioArg_0) -> (__KioHost, __KioArg_0)>"
             ) && krate.shapes_rs.contains(
-                "pub fn from_storage(value: <__KioHost as crate::host::TestPkgHost>::api__BoxStorage)"
+                "pub fn from_storage(value: <__KioHost as crate::host::api::Host>::Box)"
             ),
             "the declaration-owned carrier/storage seam is missing or variant:\n{}",
             krate.shapes_rs,
         );
         assert!(
             krate.shapes_rs.contains(
-                "crate::shapes::KioHostType_api__Box::<__KioHost, __KioArg_0>(value, ::std::marker::PhantomData)"
+                "crate::shapes::api::Box::<__KioHost, __KioArg_0>(value, ::std::marker::PhantomData)"
             ) && !krate.shapes_rs.contains(
-                "crate::shapes::KioHostType_api__Box<__KioHost, __KioArg_0>(value"
+                "crate::shapes::api::Box<__KioHost, __KioArg_0>(value"
             ),
             "the parameterized-host marker decoder must use a valid generic tuple-struct constructor expression:\n{}",
             krate.shapes_rs,
@@ -12496,20 +13188,20 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let direct = krate
             .host_rs
             .lines()
-            .find(|line| line.contains("fn api__direct"))
+            .find(|line| line.contains("fn direct"))
             .expect("direct generic host signature");
         let alias = krate
             .host_rs
             .lines()
-            .find(|line| line.contains("fn api__throughAlias"))
+            .find(|line| line.contains("fn through_alias"))
             .expect("aliased generic host signature");
         let compound = krate
             .host_rs
             .lines()
-            .find(|line| line.contains("fn api__compound"))
+            .find(|line| line.contains("fn compound"))
             .expect("compound generic host signature");
         assert!(
-            direct.contains("arg0: <T as crate::shapes::KioType>::Facade")
+            direct.contains("value: <T as crate::shapes::KioType>::Facade")
                 && direct.matches(carrier).count() == 2,
             "direct generic use did not pair the marker facade with one carrier identity:\n{direct}",
         );
@@ -12576,7 +13268,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             krate.host_rs
         );
         assert!(
-            krate.shapes_rs.contains("pub struct KioFunction2<"),
+            krate.shapes_rs.contains("pub type KioFunction2<"),
             "two written source parameters must retain KioFunction2 support:\n{}",
             krate.shapes_rs
         );
@@ -12622,10 +13314,10 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             krate.shapes_rs
         );
         assert!(
-            krate.ffi_rs.contains("pub mod main__Pair {")
-                && krate.ffi_rs.contains("pub type mk_arg0<A: crate::shapes::KioType, B: crate::shapes::KioType> = crate::shapes::Product<")
-                && !krate.ffi_rs.contains("pub type mk_arg1")
-                && krate.ffi_rs.contains("pub type get_ret"),
+            krate.ffi_rs.contains("pub mod Pair {")
+                && krate.ffi_rs.contains("pub type Input<A: crate::shapes::KioType, B: crate::shapes::KioType> = crate::shapes::Product<")
+                && !krate.ffi_rs.contains("pub type Input2")
+                && krate.ffi_rs.contains("pub type Output"),
             "exported newtype FFI surface missing in ffi_rs:\n{}",
             krate.ffi_rs
         );
@@ -12648,12 +13340,11 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         );
         let krate = lower_package(&pkg, "test_pkg").expect("polymorphic host fn lowers");
         // User type-params are representation markers; bare occurrences use
-        // their canonical associated facade. The method name remains the
-        // rung-2 module-qualified `main__id`.
+        // their canonical associated facade in the declaring owner trait.
         assert!(
             krate
                 .host_rs
-                .contains("fn main__id<A: crate::shapes::KioType>(&self, arg0: <A as crate::shapes::KioType>::Facade) -> <A as crate::shapes::KioType>::Facade;"),
+                .contains("fn id<A: crate::shapes::KioType>(&self, v: <A as crate::shapes::KioType>::Facade) -> <A as crate::shapes::KioType>::Facade where Self: crate::host::TestPkgHost;"),
             "polymorphic host fn signature missing in:\n{}",
             krate.host_rs,
         );
@@ -12693,53 +13384,27 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             Some("bridge { main; }"),
         );
         let krate = lower_package(&pkg, "test_pkg").expect("rank-N host fn lowers");
-        assert!(
-            krate
-                .host_rs
-                .contains("fn main__applyPoly(&self, arg0: crate::shapes::KioForall_")
-                && krate.host_rs.contains("Value<Self>")
-                && krate.host_rs.contains(") -> Self::main__String;")
-                && !krate.host_rs.contains("dyn ::std::any::Any"),
-            "rank-N host fn signature missing in:\n{}",
-            krate.host_rs,
-        );
-        assert!(
-            krate.ffi_rs.contains(
-                "pub type arg0<__KioHost: crate::host::TestPkgHost> = crate::shapes::KioForall_"
-            ) && krate.ffi_rs.contains("Value<__KioHost>;")
-                && krate.ffi_rs.contains(" as arg0_impl;"),
-            "rank-N FFI aliases must pair the uniform Value with its typed implementation trait:\n{}",
-            krate.ffi_rs,
-        );
+        let slot = krate
+            .ffi_rs
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("pub type F = ")?.strip_suffix(';'))
+            .expect("closed rank-N slot");
+        assert!(slot.starts_with("crate::shapes::KioForall0<"));
+        assert!(krate.host_rs.contains(
+            "fn apply_poly(&self, f: crate::ffi::env::main::apply_poly::F) -> <Self as crate::host::main::Host>::String"
+        ));
+        assert!(krate.ffi_rs.contains("KioForallImpl0 as FImpl;"));
         assert!(
             krate
                 .shapes_rs
-                .contains("pub fn new(__implementation: impl KioForall_")
-                && !krate
-                    .host_rs
-                    .contains("arg0: impl crate::shapes::KioForall_"),
-            "only Value::new may use impl Trait ingress:\nshapes:\n{}\nhost:\n{}",
-            krate.shapes_rs,
-            krate.host_rs,
+                .contains("pub fn new(implementation: impl KioForallImpl0<Self>")
         );
-        // The public trait carries the exact per-call type while the paired
-        // execution adapter instantiates it at the private erased body type.
+        assert!(krate.shapes_rs.contains("type Result<KioSelected: crate::shapes::KioType> = crate::shapes::KioFn1<KioSelected, KioSelected>"));
+        assert!(krate.lib_rs.contains(&format!("<{slot} as crate::shapes::KioType>::unpack_value(crate::shapes::KioStoredValue::from_raw(")));
         assert!(
             krate
                 .shapes_rs
-                .contains("fn specialize<__KioPolyType_0: crate::shapes::KioType>(")
-                && krate
-                    .shapes_rs
-                    .contains("(&self) -> crate::shapes::KioFn1<__KioPolyType_0, __KioPolyType_0>")
-                && krate
-                    .lib_rs
-                    .contains("<crate::shapes::KioForall_Site_M_main__H_applyPoly_U3_K1_B0_A0Marker<__KioHost> as crate::shapes::KioType>::from_stored(crate::shapes::KioStoredValue::from_raw(")
-                && krate
-                    .shapes_rs
-                    .contains("::std::rc::Rc<dyn Fn() -> ::std::rc::Rc<dyn ::std::any::Any>>"),
-            "rank-N adapter does not pair the exact trait and marker codec with private erased execution:\nshapes:\n{}\nlib:\n{}",
-            krate.shapes_rs,
-            krate.lib_rs,
+                .contains("implementation.specialize::<crate::shapes::__KioErasedType>()")
         );
     }
 
@@ -12750,49 +13415,25 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             Some("bridge { main; }"),
         );
         let krate = lower_package(&pkg, "test_pkg").expect("emit staged forall facade");
-        let trait_for = |alias: &str| {
-            let name = krate
-                .ffi_rs
-                .lines()
-                .find(|line| line.ends_with(&format!(" as {alias};")))
-                .and_then(|line| line.split("::shapes::").nth(1))
-                .and_then(|line| line.split_whitespace().next())
-                .unwrap_or_else(|| panic!("missing {alias}:\n{}", krate.ffi_rs));
+        assert!(krate.ffi_rs.contains("KioForallImpl0 as ValueImpl;"));
+        assert!(krate.ffi_rs.contains("KioForallImpl0 as ValueStage2Impl;"));
+        assert!(
             krate
-                .shapes_rs
-                .split_once(&format!("pub trait {name}<"))
-                .expect("public forall trait")
-                .1
-                .split_once("\n}\n")
-                .expect("trait terminator")
-                .0
-        };
-        let first = trait_for("arg0_impl");
-        let second = trait_for("arg0_type_ret_impl");
-        assert!(
-            first.contains("fn specialize<__KioPolyType_0: crate::shapes::KioType>(&self)"),
-            "{first}"
+                .ffi_rs
+                .contains("pub type Value = crate::shapes::KioForall0<")
         );
-        assert!(
-            first.contains("Value<__KioHost, __KioPolyType_0>"),
-            "{first}"
-        );
-        assert!(
-            !first.contains("__KioPolyType_1"),
-            "a later binder escaped its stage:\n{first}"
-        );
-        assert!(
-            second.contains("__KioPolyType_0: crate::shapes::KioType>"),
-            "{second}"
-        );
-        assert!(second.contains("fn specialize<__KioPolyType_1: crate::shapes::KioType>(&self) -> crate::shapes::KioFn1<crate::shapes::KioFunction1<__KioPolyType_0, __KioPolyType_1>, crate::shapes::KioFunction1<__KioPolyType_0, __KioPolyType_1>>"), "{second}");
+        assert!(krate.ffi_rs.contains("pub type ValueStage2<__KioPolyType_0: crate::shapes::KioType> = crate::shapes::KioForall0<"));
+        assert!(krate.shapes_rs.contains(
+            "type Result<KioSelected: crate::shapes::KioType> = crate::shapes::KioForall0<"
+        ));
+        assert!(krate.shapes_rs.contains("crate::shapes::KioFn1<crate::shapes::KioFn1<KioCapture0, KioSelected>, crate::shapes::KioFn1<KioCapture1, KioSelected>>"));
         for alias in [
-            "arg0_type_ret",
-            "arg0_type_ret_type_ret",
-            "arg0_type_ret_type_ret_cbarg",
-            "arg0_type_ret_type_ret_cbret",
-            "arg0_type_ret_type_ret_cbarg_cbarg",
-            "arg0_type_ret_type_ret_cbarg_cbret",
+            "ValueStage2",
+            "ValueFn",
+            "ValueFnInput",
+            "ValueFnOutput",
+            "ValueFnInputInput",
+            "ValueFnInputOutput",
         ] {
             assert!(
                 krate.ffi_rs.contains(&format!("pub type {alias}<")),
@@ -12800,13 +13441,15 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
                 krate.ffi_rs
             );
         }
-        assert_eq!(krate.shapes_rs.matches("pub trait KioForall_").count(), 2);
-        assert!(!krate.shapes_rs.contains("fn apply<"));
-        assert!(
-            krate
-                .shapes_rs
-                .contains("move || { let __poly = __poly.clone();")
+        assert_eq!(
+            krate.shapes_rs.matches("pub trait KioForallImpl0<").count(),
+            1
         );
+        assert_eq!(
+            krate.shapes_rs.matches("type Result<KioSelected:").count(),
+            2
+        );
+        assert!(krate.shapes_rs.contains("move || {"));
     }
 
     #[test]
@@ -12819,61 +13462,60 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let signature = krate
             .host_rs
             .lines()
-            .find(|line| line.contains("fn main__produce"))
+            .find(|line| line.contains("fn produce"))
             .expect("returned rank-N host signature");
-        assert!(
-            signature.contains("-> crate::shapes::KioForall_")
-                && signature.contains("Value<Self>")
-                && !signature.contains("impl crate::shapes::KioForall_")
-                && !signature.contains("dyn ::std::any::Any"),
-            "a returned forall must use the same nameable Value facade as every other occurrence:\n{signature}",
-        );
-        assert!(
-            krate.ffi_rs.contains(
-                "pub type ret<__KioHost: crate::host::TestPkgHost> = crate::shapes::KioForall_"
-            ) && krate.ffi_rs.contains("Value<__KioHost>;")
-                && krate.ffi_rs.contains(" as ret_impl;"),
-            "the returned Value and its implementation trait need stable paired FFI names:\n{}",
-            krate.ffi_rs,
-        );
+        let carrier = krate
+            .ffi_rs
+            .lines()
+            .find_map(|line| {
+                line.trim()
+                    .strip_prefix("pub type Output = ")?
+                    .strip_suffix(';')
+            })
+            .expect("closed result alias");
+        assert!(carrier.starts_with("crate::shapes::KioForall0<"));
+        assert!(signature.contains(" -> crate::ffi::env::main::produce::Output"));
+        assert!(krate.ffi_rs.contains("KioForallImpl0 as OutputImpl;"));
         assert!(
             krate
                 .shapes_rs
-                .contains("pub fn new(__implementation: impl KioForall_")
-                && krate.shapes_rs.contains("Value<__KioHost>"),
-            "the site-owned Value must provide typed construction without exposing stored Any:\n{}",
-            krate.shapes_rs,
+                .contains("pub fn new(implementation: impl KioForallImpl0<Self>")
         );
     }
 
     #[test]
-    fn rank_n_direct_unit_function_is_nullary_in_public_and_private_forms() {
+    fn rank_n_unit_function_keeps_a_single_semantic_argument() {
         let pkg = build_package(
             "mod main; host fn consume(poly: [A](.) -> .) -> .; pub fn forward(poly: [A](.) -> .) -> . { consume(poly) }",
             Some("bridge { main; }"),
         );
         let krate = lower_package(&pkg, "test_pkg").expect("emit rank-N Unit function");
+        assert!(krate.ffi_rs.lines().any(|line| {
+            line.contains("pub type PolyFn = crate::shapes::KioFn1<crate::shapes::KioUnit, crate::shapes::KioUnit>")
+        }));
         assert!(
             krate
-                .shapes_rs
-                .contains("let __stage: ::std::rc::Rc<dyn Fn()")
-                && krate.shapes_rs.contains("(&*__poly)")
-                && !krate.shapes_rs.contains("(&*__poly, ())"),
-            "rank-N implementation ingress must defer its nullary specialization without synthesizing a Unit argument:\n{}",
-            krate.shapes_rs,
+                .ffi_rs
+                .lines()
+                .any(|line| line.contains("pub type Poly =")
+                    && line.contains(
+                        "crate::shapes::KioFn1<crate::shapes::KioUnit, crate::shapes::KioUnit>"
+                    ))
         );
         assert!(
             krate
                 .shapes_rs
-                .contains("::__kio_runtime::from_any::<::std::rc::Rc<dyn Fn()")
-                && krate
-                    .shapes_rs
-                    .lines()
-                    .any(|line| line.contains("fn specialize")
-                        && line.contains("(&self) -> crate::shapes::KioFn0<"))
-                && !krate.shapes_rs.contains("let _ = arg0;"),
-            "rank-N specialization must return Function0 without invoking it or adding a synthetic Unit argument:\n{}",
-            krate.shapes_rs,
+                .contains("type Result<KioSelected: crate::shapes::KioType> = KioCapture0;")
+        );
+        assert!(
+            krate
+                .shapes_rs
+                .contains("let stage: ::std::rc::Rc<dyn Fn()")
+        );
+        assert!(
+            krate
+                .shapes_rs
+                .contains("unpack_value(KioStoredValue::from_raw(stage()).assume_type())")
         );
     }
 
@@ -12888,17 +13530,17 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
 
         let staged_start = krate
             .lib_rs
-            .find("pub fn stagedUnit")
+            .find("pub fn staged_unit")
             .expect("staged Unit export method");
         let staged_tail = &krate.lib_rs[staged_start..];
         let staged_end = staged_tail
-            .find("\n    }\n")
+            .find("\n        }\n")
             .expect("staged Unit export method end");
         let staged = &staged_tail[..staged_end];
         assert!(
-            staged.contains("arg0: <A as crate::shapes::KioType>::Facade")
-                && !staged.contains("arg0: ()")
-                && !staged.contains("arg1:")
+            staged.contains("(&self, result: AValue) -> AValue")
+                && staged.contains("into_stored(result)")
+                && !staged.contains("value: ()")
                 && staged.contains("::__kio_runtime::from_any::<::std::rc::Rc<dyn Fn()")
                 && staged.contains(")()")
                 && !staged.contains("as_any(())"),
@@ -12909,7 +13551,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
     #[test]
     fn public_host_and_source_binders_are_collision_free_and_well_formed() {
         let pkg = build_package(
-            "mod main; host type Box[A]; host fn boxed[H](value: Box[H]) -> Box[H]; host fn hkt[*F](value: F[.]) -> F[.]; host fn staged[A](poly: [X](X) -> X)[B](second: B) -> A; host fn repeated[A](first: A)[A](second: A) -> A; pub type { Shadow[A][A]: A { pub mk; pub get; }; }; pub type { Witness[A][A] <Self>: A & Self { pub mk; pub get; }; }; type { Keyword[Self]: Self { mk; get; }; }; fn hold_keyword(value: .) -> Keyword[.] { Keyword.mk[.]( value) } pub fn call_staged[A](poly: [X](X) -> X)[B](second: B) -> A { staged[A]( poly)[ B]( second) } pub fn identity[H](value: H) -> H { value }",
+            "mod main; host type Box[A]; host fn boxed[H](value: Box[H]) -> Box[H]; host fn hkt[*F](value: F[.]) -> F[.]; host fn staged[A](poly: [X](X) -> A)[B](second: B) -> A; host fn repeated[A](first: A)[A](second: A) -> A; pub type { Shadow[A][A]: A { pub mk; pub get; }; }; pub type { Witness[A][A] <Self>: A & Self { pub mk; pub get; }; }; type { Keyword[Self]: Self { mk; get; }; }; fn hold_keyword(value: .) -> Keyword[.] { Keyword.mk[.]( value) } pub fn call_staged[A](poly: [X](X) -> A)[B](second: B) -> A { staged[A]( poly)[ B]( second) } pub fn identity[H](value: H) -> H { value }",
             Some("bridge { main; }"),
         );
         let krate = lower_package(&pkg, "test_pkg").expect("emit hygienic Rust binders");
@@ -12918,18 +13560,17 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             krate
                 .lib_rs
                 .contains("impl<__KioHost: host::TestPkgHost> TestPkg<__KioHost>")
-                && krate
-                    .lib_rs
-                    .contains("pub fn identity<H: crate::shapes::KioType>"),
+                && krate.lib_rs.contains("pub fn identity<H: crate::shapes::KioType, HValue: crate::shapes::KioRepresentation<H>>"),
             "the reserved host marker must not rename a source binder named H:\n{}",
             krate.lib_rs,
         );
         assert!(
-            krate.host_rs.contains(
-                "fn main__repeated<A: crate::shapes::KioType, AN2: crate::shapes::KioType>",
-            ) && !krate.host_rs.contains(
-                "fn main__repeated<A: crate::shapes::KioType, A: crate::shapes::KioType>",
-            ),
+            krate
+                .host_rs
+                .contains("fn repeated<A: crate::shapes::KioType, AN2: crate::shapes::KioType>",)
+                && !krate
+                    .host_rs
+                    .contains("fn repeated<A: crate::shapes::KioType, A: crate::shapes::KioType>",),
             "later shadowing binders must retain the frontend's canonical alpha spelling:\n{}",
             krate.host_rs,
         );
@@ -12960,59 +13601,40 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let staged_host = krate
             .host_rs
             .lines()
-            .find(|line| line.contains("fn main__staged"))
+            .find(|line| line.contains("fn staged"))
             .expect("staged host method");
         assert!(
-            staged_host.contains("Value<Self, A>")
-                && !staged_host.contains("Value<Self, A, B>")
-                && staged_host.contains("arg1: <B as crate::shapes::KioType>::Facade"),
+            staged_host.contains("::staged::Poly<A>, second:")
+                && !staged_host.contains("<A, B>>")
+                && staged_host.contains("second: <B as crate::shapes::KioType>::Facade"),
             "an earlier forall occurrence must not acquire a later head binder:\n{staged_host}",
         );
         let staged_export = krate
             .lib_rs
             .lines()
-            .find(|line| line.contains("pub fn callStaged"))
+            .find(|line| line.contains("pub fn call_staged"))
             .expect("staged export method");
         assert!(
-            staged_export.contains("Value<__KioHost, A>")
-                && !staged_export.contains("Value<__KioHost, A, B>")
-                && !krate.lib_rs.contains(
-                    "Value<__KioHost, crate::shapes::__KioErasedType, crate::shapes::__KioErasedType>",
-                ),
+            staged_export.contains("::call_staged::Poly<A>, second:")
+                && !staged_export.contains("KioNative<A>, crate::shapes::KioNative<B>>"),
             "export and erased host-value adapters must render the same earlier occurrence scope:\n{}",
             krate.lib_rs,
         );
         let staged_ffi = krate
             .ffi_rs
-            .split_once("pub mod main__staged {\n")
+            .split_once("pub mod staged {\n")
             .expect("staged FFI module")
             .1
             .split_once("\n    }")
             .expect("staged FFI module end")
             .0;
         assert!(
-            staged_ffi.contains(
-                "pub type arg0<__KioHost: crate::host::TestPkgHost, A: crate::shapes::KioType>"
-            ) && staged_ffi.contains("Value<__KioHost, A>;")
-                && !staged_ffi.contains("Value<__KioHost, A, B>"),
+            staged_ffi
+                .contains("pub type Poly<A: crate::shapes::KioType> = crate::shapes::KioForall0<")
+                && staged_ffi.contains("<A>>;"),
             "FFI aliases must use the lexical scope at the value occurrence:\n{staged_ffi}",
         );
-        let staged_forall = staged_ffi
-            .lines()
-            .find(|line| line.ends_with(" as arg0_impl;"))
-            .and_then(|line| line.split("::shapes::").nth(1))
-            .and_then(|tail| tail.split_whitespace().next())
-            .expect("staged forall support name");
-        let staged_forall_declaration = krate
-            .shapes_rs
-            .lines()
-            .find(|line| line.contains(&format!("pub trait {staged_forall}<")))
-            .expect("staged forall declaration");
-        assert!(
-            staged_forall_declaration.contains("A: crate::shapes::KioType")
-                && !staged_forall_declaration.contains("B: crate::shapes::KioType"),
-            "site-owned forall support must declare its exact occurrence scope:\n{staged_forall_declaration}",
-        );
+        assert!(staged_ffi.contains("KioForallImpl0 as PolyImpl;"));
         assert!(
             krate.shapes_rs.contains(
                 "pub struct Shadow<__KioHost: crate::host::TestPkgHost, A: crate::shapes::KioType, AN2: crate::shapes::KioType>",
@@ -13047,7 +13669,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         );
         assert!(
             krate.ffi_rs.contains(
-                "pub type arg0<__KioHost: crate::host::TestPkgHost, H: crate::shapes::KioType> = crate::shapes::KioHostType_main__Box<__KioHost, H>;",
+                "pub type Value<__KioHost: crate::host::TestPkgHost, H: crate::shapes::KioType> = crate::shapes::main::Box<__KioHost, H>;",
             ),
             "FFI aliases must distinguish the host marker from source H and declare both WF bounds:\n{}",
             krate.ffi_rs,
@@ -13057,7 +13679,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
                 && krate.ffi_rs.contains("type_alias_bounds")
                 && krate
                     .ffi_rs
-                    .contains("pub type arg0<F: crate::shapes::KioTypeConstructor1> = crate::shapes::KioApply1<F,"),
+                    .contains("pub type Value<F: crate::shapes::KioTypeConstructor1> = <<F as crate::shapes::KioTypeConstructor1>::Apply<"),
             "shadowed and higher-kinded source dependencies need their exact alias bounds:\n{}",
             krate.ffi_rs,
         );
@@ -13074,22 +13696,22 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         assert!(
             krate
                 .host_rs
-                .contains("fn main__packed(&self, arg0: crate::shapes::Product<"),
+                .contains("fn packed(&self, value: crate::shapes::Product<"),
             "a written product is one public host argument:\n{}",
             krate.host_rs,
         );
         let packed_host = krate
             .host_rs
             .lines()
-            .find(|line| line.contains("fn main__packed"))
+            .find(|line| line.contains("fn packed"))
             .expect("packed host signature");
         assert!(
             !packed_host.contains("arg1:")
                 && krate.host_rs.contains(
-                    "fn main__split(&self, arg0: Self::main__Int, arg1: Self::main__Int)"
+                    "fn split(&self, left: <Self as crate::host::main::Host>::Int, right: <Self as crate::host::main::Host>::Int)"
                 )
-                && krate.host_rs.contains("fn main__unit(&self)")
-                && krate.host_rs.contains("fn main__nullary(&self)"),
+                && krate.host_rs.contains("fn unit(&self)")
+                && krate.host_rs.contains("fn nullary(&self)"),
             "product and independent source arities remain distinct while direct Unit and nullary declarations are both nullary:\n{}",
             krate.host_rs,
         );
@@ -13099,19 +13721,15 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
                 .contains("pub fn mk(arg0: crate::shapes::Product<")
                 && krate
                     .lib_rs
-                    .contains("pub fn keepPair(&self, arg0: crate::shapes::Product<")
-                && krate
-                    .lib_rs
-                    .matches(".main__packed(crate::shapes::Product { _0:")
-                    .count()
-                    >= 2,
+                    .contains("pub fn keep_pair(&self, value: crate::shapes::Product<")
+                && krate.lib_rs.matches("::packed(").count() >= 2,
             "newtype/export/direct/value-ref adapters must pack the same grouped facade:\nshapes:\n{}\nlib:\n{}",
             krate.shapes_rs,
             krate.lib_rs,
         );
         let packed_ffi = krate
             .ffi_rs
-            .split_once("pub mod main__packed {\n")
+            .split_once("pub mod packed {\n")
             .expect("packed FFI module")
             .1
             .split_once("\n    }")
@@ -13119,33 +13737,33 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             .0;
         assert!(
             packed_ffi.contains(
-                "pub type arg0<__KioHost: crate::host::TestPkgHost> = crate::shapes::Product<"
-            ) && !packed_ffi.contains("pub type arg1"),
+                "pub type Value<__KioHost: crate::host::TestPkgHost> = crate::shapes::Product<"
+            ) && !packed_ffi.contains("pub type Input2"),
             "ordinary FFI aliases must name source parameters rather than flattened slots:\n{packed_ffi}",
         );
         let split_ffi = krate
             .ffi_rs
-            .split_once("pub mod main__split {\n")
+            .split_once("pub mod split {\n")
             .expect("split FFI module")
             .1
             .split_once("\n    }")
             .expect("split FFI module end")
             .0;
         assert!(
-            split_ffi.contains("pub type arg0<__KioHost: crate::host::TestPkgHost>")
-                && split_ffi.contains("pub type arg1<__KioHost: crate::host::TestPkgHost>"),
+            split_ffi.contains("pub type Left<__KioHost: crate::host::TestPkgHost>")
+                && split_ffi.contains("pub type Right<__KioHost: crate::host::TestPkgHost>"),
             "independent source parameters must keep independent FFI aliases:\n{split_ffi}",
         );
         assert!(
-            !krate.ffi_rs.contains("pub mod main__unit {")
-                && !krate.ffi_rs.contains("pub mod main__nullary {")
-                && krate.lib_rs.contains("pub fn callUnit(&self)")
-                && krate.lib_rs.matches(".main__unit()").count() >= 2
+            !krate.ffi_rs.contains("pub mod unit {")
+                && !krate.ffi_rs.contains("pub mod nullary {")
+                && krate.lib_rs.contains("pub fn call_unit(&self)")
+                && krate.lib_rs.matches("::unit(").count() >= 2
                 && krate.lib_rs.contains("pkg.___mod_4_main_call_uunit()")
                 && !krate
                     .lib_rs
-                    .contains("self.main__callUnit(crate::__kio_runtime::as_any(()))")
-                && krate.lib_rs.contains("pub fn callNullary(&self)"),
+                    .contains("self.main__call_unit(crate::__kio_runtime::as_any(()))")
+                && krate.lib_rs.contains("pub fn call_nullary(&self)"),
             "direct Unit and nullary declarations both have no public argument or FFI alias:\nffi:\n{}\nlib:\n{}",
             krate.ffi_rs,
             krate.lib_rs,
@@ -13153,12 +13771,12 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let round_unit_host = krate
             .host_rs
             .lines()
-            .find(|line| line.contains("fn main__roundUnit"))
+            .find(|line| line.contains("fn round_unit"))
             .expect("round_unit host method");
         let call_round_unit_export = krate
             .lib_rs
             .lines()
-            .find(|line| line.contains("pub fn callRoundUnit"))
+            .find(|line| line.contains("pub fn call_round_unit"))
             .expect("call_round_unit export method");
         assert!(
             round_unit_host.matches("KioFn0<").count() == 2
@@ -13167,7 +13785,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
                 && !call_round_unit_export.contains("KioFn1<")
                 && !krate.lib_rs.contains("__kio_private_unit_function")
                 && !krate.lib_rs.contains("__kio_public_unit_function"),
-            "a direct Unit-domain function has one semantic Fn0 representation at every occurrence:\nhost:\n{round_unit_host}\nexport:\n{call_round_unit_export}\nlib:\n{}",
+            "ordinary callback parameters and results use their nullary leaf view:\nhost:\n{round_unit_host}\nexport:\n{call_round_unit_export}\nlib:\n{}",
             krate.lib_rs,
         );
     }
@@ -13188,14 +13806,13 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
                 .unwrap_or_else(|| panic!("missing host method `{needle}`:\n{}", krate.host_rs))
                 .to_owned()
         };
-        let product = host_method("fn main__nestedProduct");
-        let sum = host_method("fn main__nestedSum");
+        let product = host_method("fn nested_product");
+        let sum = host_method("fn nested_sum");
         assert!(
-            product.contains("crate::shapes::Product<crate::shapes::KioFn0<")
-                && !product.contains("KioFn1<")
-                && sum.contains("crate::shapes::Sum<crate::shapes::KioFn0<")
-                && !sum.contains("KioFn1<"),
-            "direct Unit-domain functions nested in products and sums remain Fn0:\nproduct:\n{product}\nsum:\n{sum}",
+            product
+                .contains("crate::shapes::Product<crate::shapes::KioFn1<crate::shapes::KioUnit,")
+                && sum.contains("crate::shapes::Sum<crate::shapes::KioFn1<crate::shapes::KioUnit,"),
+            "direct Unit-domain functions nested in products and sums have one semantic argument:\nproduct:\n{product}\nsum:\n{sum}",
         );
 
         let member = |name: &str| {
@@ -13219,87 +13836,58 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let projector = member("get");
         assert!(
             constructor.contains("arg0: crate::shapes::KioFn0<")
-                && !constructor.contains("KioFn1<")
+                && !constructor.lines().next().unwrap().contains("KioFn1<")
                 && projector.contains("-> crate::shapes::KioFn0<")
-                && !projector.contains("KioFn1<"),
+                && !projector.lines().next().unwrap().contains("KioFn1<"),
             "a direct Unit-domain newtype payload has one Fn0 carrier:\nconstructor:\n{constructor}\nprojector:\n{projector}",
         );
 
         let ffi_module = |member: &str| {
-            let start = format!("pub mod main__{member} {{\n");
+            let start = format!("pub mod {member} {{\n");
             krate
                 .ffi_rs
                 .split_once(&start)
                 .unwrap_or_else(|| panic!("missing FFI module `{member}`:\n{}", krate.ffi_rs))
                 .1
-                .split_once("\n    }")
+                .split_once("\n        }")
                 .expect("FFI module terminator")
                 .0
                 .to_owned()
         };
-        let direct = ffi_module("directCallback");
-        let substituted = ffi_module("substitutedCallback");
+        let direct = ffi_module("direct_callback");
+        let substituted = ffi_module("substituted_callback");
         assert!(
             direct.contains(" = crate::shapes::KioFn0<")
-                && direct.contains("pub type arg0_cbret<")
-                && !direct.contains("arg0_cbarg")
+                && direct.contains("pub type CallbackOutput<")
+                && !direct.contains("CallbackInput")
                 && !direct.contains("KioFn1<"),
             "a direct Unit callback has a KioFn0 carrier and no callback-argument alias:\n{direct}",
         );
         assert!(
             substituted.contains(" = crate::shapes::KioFn1<crate::shapes::KioUnit,")
-                && !substituted.contains("arg0_cbarg")
-                && substituted.contains("pub type arg0_cbret<")
+                && !substituted.contains("CallbackInput")
+                && substituted.contains("pub type CallbackOutput<")
                 && !substituted.contains("KioFn0<"),
             "substituting Unit for a generic callback parameter retains its one-slot KioFn1 ABI while the redundant Unit callback-argument alias stays omitted:\n{substituted}",
         );
 
-        let hkt = ffi_module("nestedHkt");
+        let hkt = ffi_module("nested_hkt");
         assert!(
-            hkt.matches("KioFunction0<").count() == 2 && !hkt.contains("KioFunction1<"),
-            "a direct Unit-domain function used as an HKT argument retains its Fn0 marker:\n{hkt}",
+            hkt.contains(">::Apply<crate::shapes::KioFn1<crate::shapes::KioUnit,")
+                && !hkt.contains("KioFn0<"),
+            "a direct Unit-domain function used as an HKT argument uses its canonical Unit domain:\n{hkt}",
         );
 
-        let ffi_impl_name = |alias: &str| {
-            let suffix = format!(" as {alias};");
-            krate
-                .ffi_rs
-                .lines()
-                .find(|line| line.ends_with(&suffix))
-                .and_then(|line| line.split("::shapes::").nth(1))
-                .and_then(|tail| tail.split_whitespace().next())
-                .unwrap_or_else(|| {
-                    panic!(
-                        "missing FFI implementation alias `{alias}`:\n{}",
-                        krate.ffi_rs
-                    )
-                })
-                .to_owned()
-        };
-        let trait_body = |name: &str| {
-            let start = format!("pub trait {name}");
-            krate
-                .shapes_rs
-                .split_once(&start)
-                .unwrap_or_else(|| panic!("missing forall trait `{name}`:\n{}", krate.shapes_rs))
-                .1
-                .split_once("\n}\n")
-                .expect("forall trait terminator")
-                .0
-                .to_owned()
-        };
-        let forall = trait_body(&ffi_impl_name("arg0_impl"));
-        let existential = trait_body(&ffi_impl_name("get_continuation_impl"));
-        assert!(
-            forall.contains("crate::shapes::KioProduct<crate::shapes::KioFunction0<")
-                && !forall.contains("KioFunction1<"),
-            "a direct Unit-domain function nested below forall retains its Fn0 facade:\n{forall}",
-        );
-        assert!(
-            existential.contains("crate::shapes::KioProduct<crate::shapes::KioFunction0<")
-                && !existential.contains("KioFunction1<"),
-            "a direct Unit-domain function nested below an existential retains its Fn0 facade:\n{existential}",
-        );
+        let forall = ffi_module("nested_forall");
+        let existential = ffi_module("ExistentialCallback");
+        for (module, prefix) in [(&forall, "Poly"), (&existential, "Continuation")] {
+            assert!(
+                module.contains(&format!("as {prefix}Impl;"))
+                    && module.lines().any(|line| line.contains(&format!("pub type {prefix}Fn<"))
+                        && line.contains("crate::shapes::KioProduct<crate::shapes::KioFn1<crate::shapes::KioUnit,")),
+                "a callback nested below specialization exposes a unary Unit domain:\n{module}",
+            );
+        }
         assert!(
             krate
                 .shapes_rs
@@ -13312,8 +13900,10 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
                     .contains("pub fn call(&self) -> KioResult::Facade")
                 && krate
                     .shapes_rs
-                    .contains("pub struct KioFunction0<KioResult: KioType>")
-                && krate.shapes_rs.contains("type Facade = KioFn0<KioResult>;"),
+                    .contains("pub type KioFunction0<KioResult> = KioFn1<KioUnit, KioResult>;")
+                && krate
+                    .shapes_rs
+                    .contains("From<KioFn0<KioResult>> for KioFn1<KioUnit, KioResult>"),
             "Function0 support keeps its result marker and nullary constructor/call ABI:\n{}",
             krate.shapes_rs,
         );
@@ -13326,7 +13916,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         // (`id[A]` → well-formed `<A: KioType>`), a structural sum
         // (`pick`'s `(Cell | Str)` → `crate::shapes::Sum`), and an
         // exported fn (the `exp` submodule). The env submodules are
-        // themselves rung-2 module-qualified (`main__wrap` etc.).
+        // themselves rung-2 module-qualified (`wrap` etc.).
         let pkg = build_package(
             "mod main; host type Cell; host type Str role(str); host fn wrap(s: Str) -> Cell; host fn id[A](v: A) -> A; host fn pick(p: (Cell | Str)) -> Str; pub fn run(s: Str) -> Cell { id(wrap(s)) }",
             Some("bridge { main; }"),
@@ -13344,28 +13934,28 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         assert!(ffi.contains("pub mod exp {"), "ffi_rs:\n{ffi}");
         // A role-bearing atomic arg keeps its exact associated type.
         assert!(
-            ffi.contains("pub mod main__wrap {")
-                && ffi.contains("pub type arg0<__KioHost: crate::host::TestPkgHost> = <__KioHost as crate::host::TestPkgHost>::main__Str;"),
-            "main__wrap arg0 alias missing:\n{ffi}",
+            ffi.contains("pub mod wrap {")
+                && ffi.contains("pub type S<__KioHost: crate::host::TestPkgHost> = <__KioHost as crate::host::main::Host>::Str;"),
+            "wrap arg0 alias missing:\n{ffi}",
         );
         // A roleless host type uses the same declaration-keyed spelling.
         assert!(
-            ffi.contains("pub type ret<__KioHost: crate::host::TestPkgHost> = <__KioHost as crate::host::TestPkgHost>::main__Cell;"),
+            ffi.contains("pub type Output<__KioHost: crate::host::TestPkgHost> = <__KioHost as crate::host::main::Host>::Cell;"),
             "wrap ret alias missing fully-qualified host assoc:\n{ffi}",
         );
         // Polymorphic tparam aliases name the marker's canonical facade.
         assert!(
-            ffi.contains("pub mod main__id {")
-                && ffi.contains("pub type arg0<A: crate::shapes::KioType> = <A as crate::shapes::KioType>::Facade;")
-                && ffi.contains("pub type ret<A: crate::shapes::KioType> = <A as crate::shapes::KioType>::Facade;"),
+            ffi.contains("pub mod id {")
+                && ffi.contains("pub type V<A: crate::shapes::KioType> = <A as crate::shapes::KioType>::Facade;")
+                && ffi.contains("pub type Output<A: crate::shapes::KioType> = <A as crate::shapes::KioType>::Facade;"),
             "id tparam aliases missing:\n{ffi}",
         );
         // Structural sum → the site-independent recursive binary facade with host
         // leaves fully qualified and rung-2 module-qualified.
         assert!(
-            ffi.contains("pub type arg0<__KioHost: crate::host::TestPkgHost> = crate::shapes::Sum<")
+            ffi.contains("pub type P<__KioHost: crate::host::TestPkgHost> = crate::shapes::Sum<")
                 && ffi.contains(
-                    "<__KioHost as crate::host::TestPkgHost>::main__Cell, <__KioHost as crate::host::TestPkgHost>::main__Str>;"
+                    "<__KioHost as crate::host::main::Host>::Cell, <__KioHost as crate::host::main::Host>::Str>;"
                 ),
             "pick structural arg0 alias missing:\n{ffi}",
         );
@@ -13376,13 +13966,22 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             "pick unexpectedly exposes occurrence-local positional aliases:\n{ffi}",
         );
         // Exported fn surfaces under `exp`, module-qualified
-        // (`exp::main__run`) like the env side — so two bridged modules
+        // (`exp::main::run`) like the env side — so two bridged modules
         // exporting a same-named `pub fn` don't collide.
         assert!(
-            ffi.contains("pub mod main__run {")
-                && ffi.contains("pub type arg0<__KioHost: crate::host::TestPkgHost> = <__KioHost as crate::host::TestPkgHost>::main__Str;"),
-            "exp::main__run alias missing:\n{ffi}",
+            ffi.contains("pub mod run {")
+                && ffi.contains("pub type S<__KioHost: crate::host::TestPkgHost> = <__KioHost as crate::host::main::Host>::Str;"),
+            "exp::main::run alias missing:\n{ffi}",
         );
+    }
+
+    fn ffi_type_alias<'a>(source: &'a str, name: &str) -> Option<&'a str> {
+        let prefix = format!("pub type {name}");
+        source.lines().find(|line| {
+            line.trim_start()
+                .strip_prefix(&prefix)
+                .is_some_and(|suffix| suffix.starts_with('<') || suffix.starts_with(" ="))
+        })
     }
 
     #[test]
@@ -13394,39 +13993,33 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let krate = lower_package(&pkg, "test_pkg").expect("emit structural callable aliases");
         let ffi = &krate.ffi_rs;
         for alias in [
-            "arg0_arm0",
-            "arg0_arm1",
-            "arg1_field0",
-            "arg1_field1",
-            "arg2_typearg0",
-            "arg3_cbarg_arm1",
-            "arg3_cbret_arm1",
-            "ret_typearg0",
-            "arg0_field0_field0",
-            "arg0_field1",
-            "arg0_cbarg_field0",
-            "arg0_cbarg_field1",
+            "ChoiceArm1",
+            "ChoiceArm2",
+            "ProductField1",
+            "ProductField2",
+            "WrappedTypeArg1",
+            "CallbackInputArm2",
+            "CallbackOutputArm2",
+            "OutputTypeArg1",
+            "ValueField1Field1",
+            "ValueField2",
+            "CallbackInputField1",
+            "CallbackInputField2",
         ] {
-            assert!(
-                ffi.contains(&format!("pub type {alias}<")),
-                "{alias}:\n{ffi}"
-            );
+            assert!(ffi_type_alias(ffi, alias).is_some(), "{alias}:\n{ffi}");
         }
         for alias in [
-            "arg0_arm1",
-            "arg1_field1",
-            "arg2_typearg0",
-            "arg3_cbarg_arm1",
-            "arg3_cbret_arm1",
-            "ret_typearg0",
+            "ChoiceArm2",
+            "ProductField2",
+            "WrappedTypeArg1",
+            "CallbackInputArm2",
+            "CallbackOutputArm2",
+            "OutputTypeArg1",
         ] {
-            let carrier = ffi
-                .lines()
-                .find(|line| line.contains(&format!("pub type {alias}<")))
-                .unwrap();
+            let carrier = ffi_type_alias(ffi, alias).expect("callable alias");
             let implementation = ffi
                 .lines()
-                .find(|line| line.ends_with(&format!(" as {alias}_impl;")))
+                .find(|line| line.ends_with(&format!(" as {alias}Impl;")))
                 .unwrap();
             let name = implementation
                 .split("::shapes::")
@@ -13435,21 +14028,22 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
                 .split(" as ")
                 .next()
                 .unwrap();
-            assert!(carrier.contains(&format!("::{name}Value<")), "{carrier}");
+            assert_eq!(name, "KioForallImpl0", "{implementation}");
+            assert!(carrier.contains("::KioForall0<"), "{carrier}");
         }
         assert!(
-            ffi.contains("pub type arg1_field0<Outer: crate::shapes::KioType, More: crate::shapes::KioType> = crate::shapes::KioFn1<Outer, More>;"),
+            ffi.contains("pub type ProductField1<Outer: crate::shapes::KioType, More: crate::shapes::KioType> = crate::shapes::KioFn1<Outer, More>;"),
             "{ffi}",
         );
         let opaque = ffi
-            .split("pub mod main__opaque {")
+            .split("pub mod opaque {")
             .nth(1)
             .unwrap()
             .split('}')
             .next()
             .unwrap();
         assert!(
-            !opaque.contains("_impl") && !opaque.contains("_field"),
+            !opaque.contains("Impl") && !opaque.contains("Field"),
             "{opaque}"
         );
     }
@@ -13462,17 +14056,15 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             "sig pkg v(3); v(1) { nonbreaking { add { mod api { host fn old_field0[H](value: ([A] A -> H) | (. -> H)) -> .; } } } } v(2) { nonbreaking { remove {  api.old_field0;  } } }",
         );
         let ffi = &krate.ffi_rs;
-        assert!(ffi.contains("pub mod api__oldField0 {"), "{ffi}");
+        assert!(ffi.contains("pub mod old_field0 {"), "{ffi}");
         assert!(
-            ffi.contains(
-                "pub type arg0_arm0<__KioHost: crate::host::TestPkgHost, H: crate::shapes::KioType>"
-            ),
+            ffi.contains("pub type ValueArm1<H: crate::shapes::KioType>"),
             "{ffi}"
         );
-        assert!(ffi.contains(" as arg0_arm0_impl;"), "{ffi}");
+        assert!(ffi.contains(" as ValueArm1Impl;"), "{ffi}");
         let lines = ffi.lines().collect::<Vec<_>>();
         for (index, line) in lines.iter().enumerate().filter(|(_, line)| {
-            line.contains("pub type arg0_arm") || line.ends_with(" as arg0_arm0_impl;")
+            line.contains("pub type ValueArm") || line.ends_with(" as ValueArm1Impl;")
         }) {
             assert!(
                 index > 0 && lines[index - 1].contains("#[deprecated(note = "),
@@ -13490,12 +14082,16 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         );
         let krate = lower_package(&pkg, "test_pkg").expect("emit higher-kinded alias paths");
         let ffi = &krate.ffi_rs;
-        for alias in ["arg0_typearg1", "arg1_typearg1", "arg2_typearg0_typearg0"] {
-            assert!(ffi.contains(&format!("pub type {alias}<")), "{ffi}");
-            assert!(ffi.contains(&format!(" as {alias}_impl;")), "{ffi}");
+        for alias in [
+            "BoundTypeArg2",
+            "NominalTypeArg2",
+            "PartialTypeArg1TypeArg1",
+        ] {
+            assert!(ffi_type_alias(ffi, alias).is_some(), "{ffi}");
+            assert!(ffi.contains(&format!(" as {alias}Impl;")), "{ffi}");
         }
-        for alias in ["arg0_typearg0", "arg1_typearg0", "arg2_typearg0"] {
-            assert!(!ffi.contains(&format!("pub type {alias}<")), "{ffi}");
+        for alias in ["BoundTypeArg1", "NominalTypeArg1", "PartialTypeArg1"] {
+            assert!(ffi_type_alias(ffi, alias).is_none(), "{ffi}");
         }
     }
 
@@ -13506,13 +14102,13 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             let source = format!("mod main; host fn many(value: ({arms})) -> .;");
             let pkg = build_package(&source, Some("bridge { main; }"));
             let krate = lower_package(&pkg, "test_pkg").expect("emit wide aliases");
-            assert_eq!(krate.ffi_rs.matches("_impl;").count(), width);
+            assert_eq!(krate.ffi_rs.matches("Impl;").count(), width);
             assert_eq!(
                 krate
                     .ffi_rs
                     .lines()
-                    .filter(|line| line.contains("pub type arg0_arm")
-                        && line.contains(" = crate::shapes::KioForall_"))
+                    .filter(|line| line.contains("pub type ValueArm")
+                        && line.contains(" = crate::shapes::KioForall0<"))
                     .count(),
                 width,
             );
@@ -13530,52 +14126,52 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let krate = lower_package(&pkg, "test_pkg").expect("lower_package");
         let ffi = &krate.ffi_rs;
         // The env-fn FFI submodule is rung-2 module-qualified
-        // (`main__callStep`), matching the trait method name.
+        // (`call_step`), matching the trait method name.
         assert!(
-            ffi.contains("pub mod main__callStep {"),
-            "main__callStep submodule missing:\n{ffi}",
+            ffi.contains("pub mod call_step {"),
+            "call_step submodule missing:\n{ffi}",
         );
         assert!(
             ffi.contains(
-                "pub type arg0<__KioHost: crate::host::TestPkgHost> = crate::shapes::KioFn1<"
+                "pub type Step<__KioHost: crate::host::TestPkgHost> = crate::shapes::KioFn1<"
             ),
             "callback main carrier alias is missing:\n{ffi}",
         );
         assert!(
-            ffi.contains("pub type arg0_cbret<__KioHost: crate::host::TestPkgHost> = <__KioHost as crate::host::TestPkgHost>::main__Int;"),
+            ffi.contains("pub type StepOutput<__KioHost: crate::host::TestPkgHost> = <__KioHost as crate::host::main::Host>::Int;"),
             "callback return alias missing:\n{ffi}",
         );
         // The trailing non-callback arg keeps its positional index.
         assert!(
-            ffi.contains("pub type arg1<__KioHost: crate::host::TestPkgHost> = <__KioHost as crate::host::TestPkgHost>::main__Int;"),
+            ffi.contains("pub type Seed<__KioHost: crate::host::TestPkgHost> = <__KioHost as crate::host::main::Host>::Int;"),
             "second (non-callback) arg alias missing:\n{ffi}",
         );
         assert!(
-            ffi.contains("pub type ret<__KioHost: crate::host::TestPkgHost> = <__KioHost as crate::host::TestPkgHost>::main__Int;"),
+            ffi.contains("pub type Output<__KioHost: crate::host::TestPkgHost> = <__KioHost as crate::host::main::Host>::Int;"),
             "ret alias missing:\n{ffi}",
         );
-        // The callback's grouped source type surfaces as `arg0_cbarg`.
+        // The callback's grouped source type surfaces as `StepInput`.
         assert!(
-            ffi.contains("pub type arg0_cbarg<__KioHost: crate::host::TestPkgHost> = <__KioHost as crate::host::TestPkgHost>::main__Int;"),
+            ffi.contains("pub type StepInput<__KioHost: crate::host::TestPkgHost> = <__KioHost as crate::host::main::Host>::Int;"),
             "callback argument alias missing:\n{ffi}",
         );
         assert!(
-            ffi.contains("pub type arg0_cbarg<__KioHost: crate::host::TestPkgHost> = <__KioHost as crate::host::TestPkgHost>::main__Text;"),
+            ffi.contains("pub type StepInput<__KioHost: crate::host::TestPkgHost> = <__KioHost as crate::host::main::Host>::Text;"),
             "owned callback argument alias is missing:\n{ffi}",
         );
         let pair = ffi
-            .split_once("pub mod main__callPair {\n")
-            .expect("main__call_pair FFI module")
+            .split_once("pub mod call_pair {\n")
+            .expect("call_pair FFI module")
             .1
             .split_once("    }\n")
-            .expect("main__call_pair FFI module end")
+            .expect("call_pair FFI module end")
             .0;
         assert!(
-            pair.contains("pub type arg0<__KioHost: crate::host::TestPkgHost> = crate::shapes::KioFn1<crate::shapes::KioProduct<")
-                && pair.contains("pub type arg0_cbarg<__KioHost: crate::host::TestPkgHost> = crate::shapes::Product<")
+            pair.contains("pub type Step<__KioHost: crate::host::TestPkgHost> = crate::shapes::KioFn1<crate::shapes::KioProduct<")
+                && pair.contains("pub type StepInput<__KioHost: crate::host::TestPkgHost> = crate::shapes::Product<")
                 && !pair.contains("KioFn2<")
-                && !pair.contains("arg0_cbarg0")
-                && !pair.contains("arg0_cbarg1"),
+                && !pair.contains("StepInput1")
+                && !pair.contains("StepInput2"),
             "one written product parameter must stay one grouped KioFn1/cbarg facade:\n{pair}",
         );
     }
@@ -13590,17 +14186,17 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let ffi = &krate.ffi_rs;
         let payload = ffi
             .lines()
-            .find(|line| line.contains("pub type get_continuation_type_ret_cbarg<"))
+            .find(|line| line.contains("pub type ContinuationFnInput<"))
             .unwrap_or_else(|| panic!("missing public continuation payload alias:\n{ffi}"));
         assert!(
-            payload.contains("<__KioHost: crate::host::TestPkgHost, __KioPolyType_0: crate::shapes::KioType, __KioPolyType_1: crate::shapes::KioType>")
-                && payload.ends_with("Value<__KioHost, __KioPolyType_0, __KioPolyType_1>;"),
-            "continuation payload must preserve result and hidden witness markers:\n{payload}",
+            payload.contains("ContinuationFnInput<__KioPolyType_1: crate::shapes::KioType> = crate::shapes::KioForall0<")
+                && payload.ends_with("<__KioPolyType_1, __KioPolyType_1>>;"),
+            "continuation payload must retain only the hidden witness used by its function:\n{payload}",
         );
-        assert!(ffi.contains(" as get_continuation_type_ret_cbarg_impl;"));
-        assert!(ffi.contains("pub type get_continuation_type_ret_cbret<__KioPolyType_0: crate::shapes::KioType> = <__KioPolyType_0 as crate::shapes::KioType>::Facade;"));
-        assert!(ffi.contains("pub type get_continuation_type_ret_cbarg_type_ret_cbarg<__KioPolyType_1: crate::shapes::KioType, __KioPolyType_2: crate::shapes::KioType> = crate::shapes::Product<<__KioPolyType_1 as crate::shapes::KioType>::Facade, <__KioPolyType_2 as crate::shapes::KioType>::Facade>;"));
-        assert!(ffi.contains("pub type get_continuation_type_ret_cbarg_type_ret_cbret<__KioPolyType_1: crate::shapes::KioType> = <__KioPolyType_1 as crate::shapes::KioType>::Facade;"));
+        assert!(ffi.contains(" as ContinuationFnInputImpl;"));
+        assert!(ffi.contains("pub type ContinuationFnOutput<__KioPolyType_0: crate::shapes::KioType> = <__KioPolyType_0 as crate::shapes::KioType>::Facade;"));
+        assert!(ffi.contains("pub type ContinuationFnInputFnInput<__KioPolyType_1: crate::shapes::KioType, __KioPolyType_2: crate::shapes::KioType> = crate::shapes::Product<<__KioPolyType_1 as crate::shapes::KioType>::Facade, <__KioPolyType_2 as crate::shapes::KioType>::Facade>;"));
+        assert!(ffi.contains("pub type ContinuationFnInputFnOutput<__KioPolyType_1: crate::shapes::KioType> = <__KioPolyType_1 as crate::shapes::KioType>::Facade;"));
     }
 
     #[test]
@@ -13612,20 +14208,20 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let krate = lower_package(&pkg, "test_pkg").expect("lower_package");
         let ffi = &krate.ffi_rs;
         for leaf in [
-            "arg0_type_ret_cbarg",
-            "arg0_type_ret_cbret",
-            "ret_type_ret_cbarg",
-            "ret_type_ret_cbret",
+            "StepFnInput",
+            "StepFnOutput",
+            "OutputFnInput",
+            "OutputFnOutput",
         ] {
             assert!(
                 ffi.contains(&format!("pub type {leaf}<")),
                 "missing callable slot {leaf}:\n{ffi}"
             );
         }
-        assert!(ffi.contains(" as ret_cbret_impl;"));
-        assert!(ffi.contains("pub type ret_cbret_type_ret_cbarg<"));
-        assert!(ffi.contains("pub type ret_cbret_type_ret_cbret<"));
-        assert!(ffi.contains("pub type arg0_type_ret_type_ret_type_ret_cbret<__KioPolyType_0: crate::shapes::KioTypeConstructor1, __KioPolyType_2: crate::shapes::KioType> = crate::shapes::KioApply1<__KioPolyType_0, __KioPolyType_2>;"));
+        assert!(ffi.contains(" as OutputOutputImpl;"));
+        assert!(ffi.contains("pub type OutputOutputFnInput<"));
+        assert!(ffi.contains("pub type OutputOutputFnOutput<"));
+        assert!(ffi.contains("pub type StepFnOutput<__KioPolyType_0: crate::shapes::KioTypeConstructor1, __KioPolyType_2: crate::shapes::KioType> = <<__KioPolyType_0 as crate::shapes::KioTypeConstructor1>::Apply<__KioPolyType_2> as crate::shapes::KioType>::Facade;"));
     }
 
     #[test]
@@ -13638,13 +14234,13 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let ffi = &krate.ffi_rs;
         for (member, declarations, left, right) in [
             (
-                "main__loopSr",
+                "loop_sr",
                 "S: crate::shapes::KioType, R: crate::shapes::KioType",
                 "S",
                 "R",
             ),
             (
-                "main__loopAb",
+                "loop_ab",
                 "A: crate::shapes::KioType, B: crate::shapes::KioType",
                 "A",
                 "B",
@@ -13659,13 +14255,13 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
                 .0;
             let alias = module
                 .lines()
-                .find(|line| line.contains("pub type arg0_cbret"))
+                .find(|line| line.contains("pub type StepOutput"))
                 .expect("callback-return alias is emitted")
                 .trim_start();
             assert!(
                 alias
                     == format!(
-                        "pub type arg0_cbret<{declarations}> = crate::shapes::Sum<<{left} as crate::shapes::KioType>::Facade, <{right} as crate::shapes::KioType>::Facade>;"
+                        "pub type StepOutput<{declarations}> = crate::shapes::Sum<<{left} as crate::shapes::KioType>::Facade, <{right} as crate::shapes::KioType>::Facade>;"
                     ),
                 "{member} callback-return alias does not preserve declaration order:\n{alias}",
             );
@@ -13858,32 +14454,6 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         );
     }
 
-    #[test]
-    fn ffi_qualify_host_assoc_word_boundary() {
-        // `qualify_host_assoc` rewrites the reserved generated host head but
-        // not that spelling when it is the tail of a longer identifier.
-        assert_eq!(
-            qualify_host_assoc("__KioHost::Cell", "__KioHost", "GreeterHost"),
-            "<__KioHost as crate::host::GreeterHost>::Cell"
-        );
-        assert_eq!(
-            qualify_host_assoc(
-                "crate::shapes::Prod_ab<__KioHost::Cell, String>",
-                "__KioHost",
-                "GreeterHost",
-            ),
-            "crate::shapes::Prod_ab<<__KioHost as crate::host::GreeterHost>::Cell, String>"
-        );
-        assert_eq!(
-            qualify_host_assoc("Prefix__KioHost", "__KioHost", "GreeterHost"),
-            "Prefix__KioHost"
-        );
-        assert_eq!(
-            qualify_host_assoc("Foo<H>", "__KioHost", "GreeterHost"),
-            "Foo<H>"
-        );
-    }
-
     /// Lower `pkg` with a replayed sig folded in, returning the emitted
     /// crate. The sig source is parsed + replayed exactly as the build
     /// does: validate the whole changelog, then emit from its last sealed
@@ -13967,11 +14537,11 @@ v(2) {
             .expect("render descriptor-gated retained host trait");
 
         assert!(
-            host_rs.contains("fn api__keep(&self)"),
+            host_rs.contains("fn keep(&self)"),
             "descriptor-selected retained method is missing:\n{host_rs}"
         );
         assert!(
-            !host_rs.contains("fn api__omit(&self)"),
+            !host_rs.contains("fn omit(&self)"),
             "a prepared retained method absent from the descriptor must not render:\n{host_rs}"
         );
     }
@@ -13984,8 +14554,8 @@ v(2) {
         );
         let live = lower_package(&pkg, "test_pkg").expect("emit live partial constructors");
         for marker in [
-            "KioHostTypeConstructor_api__HostPair_P1<Self, crate::shapes::KioUnit>",
-            "KioNewtypeConstructor_api__Pair_P1<Self, crate::shapes::KioUnit>",
+            "api::HostPairConstructorAfter1<Self, crate::shapes::KioUnit>",
+            "api::PairConstructorAfter1<Self, crate::shapes::KioUnit>",
         ] {
             assert!(
                 live.host_rs.contains(marker),
@@ -14024,12 +14594,12 @@ v(2) {
         );
         for (method, marker) in [
             (
-                "fn api__oldHost",
-                "KioHostTypeConstructor_api__HostPair_P1<Self, crate::shapes::KioUnit>",
+                "fn old_host",
+                "api::HostPairConstructorAfter1<Self, crate::shapes::KioUnit>",
             ),
             (
-                "fn api__oldNew",
-                "KioNewtypeConstructor_api__Pair_P1<Self, crate::shapes::KioUnit>",
+                "fn old_new",
+                "api::PairConstructorAfter1<Self, crate::shapes::KioUnit>",
             ),
         ] {
             let signature = retained
@@ -14103,24 +14673,24 @@ v(2) {
         let host_rs = &krate.host_rs;
         // The live `open` is a body-less requirement.
         assert!(
-            host_rs.contains("fn main__open(&self)"),
+            host_rs.contains("fn open(&self)"),
             "live host fn `open` should be present:\n{host_rs}"
         );
         // The removed `log` is re-emitted deprecated with a diverging
         // default body. The note names the mangled method + version.
         assert!(
-            host_rs.contains("#[deprecated(note = \"host fn `main__log` removed at v(2)\")]"),
+            host_rs.contains("#[deprecated(note = \"host fn `log` removed at v(2)\")]"),
             "removed host fn `log` should re-emit with #[deprecated]:\n{host_rs}"
         );
         assert!(
-            host_rs.contains("unimplemented!(\"host fn `main__log` removed at v(2)\")"),
+            host_rs.contains("unimplemented!(\"host fn `log` removed at v(2)\")"),
             "removed host fn `log` should have a diverging default body:\n{host_rs}"
         );
         // The deprecated method takes a body (`{ … }`), not `;` — it is a
         // defaulted method, so a host that dropped its override still
         // compiles.
         assert!(
-            host_rs.contains("fn main__log(&self, arg0: Self::types__Str) {"),
+            host_rs.contains("fn log(&self, p0: <Self as crate::host::types::Host>::Str) where Self: crate::host::TestPkgHost {"),
             "deprecated `log` should be a defaulted method with the frozen signature:\n{host_rs}"
         );
     }
@@ -14167,14 +14737,14 @@ v(2) {
             krate.shapes_rs
         );
         assert!(
-            krate.ffi_rs.contains("#[deprecated(note = \"retained only for source compatibility after removal at contract v2\")]\n    pub mod api__old"),
+            krate.ffi_rs.contains("#[deprecated(note = \"retained only for source compatibility after removal at contract v2\")]\n        pub mod old"),
             "retained FFI namespace is not visibly deprecated:\n{}",
             krate.ffi_rs
         );
         assert!(
             krate
                 .host_rs
-                .contains("fn api__old(&self, arg0: crate::shapes::nominal::api::Token<Self, crate::shapes::KioUnit, crate::shapes::KioUnit>)"),
+                .contains("fn old(&self, value: crate::shapes::nominal::api::Token<Self, crate::shapes::KioUnit, crate::shapes::KioUnit>)"),
             "deprecated host method lost its exact retained nominal type:\n{}",
             krate.host_rs
         );
@@ -14219,69 +14789,41 @@ v(2) {
         );
 
         assert!(
-            !krate.host_rs.contains("api__aBad") && krate.host_rs.contains("api__zGood"),
+            !krate.host_rs.contains("fn a_bad") && krate.host_rs.contains("fn z_good"),
             "only the retained method independent of the removed host type is nameable:\n{}",
             krate.host_rs
         );
-        assert!(
-            krate.shapes_rs.contains("pub struct Poly")
-                && krate.shapes_rs.contains("pub trait KioForall_"),
-            "the eligible retained owner must keep its nominal and forall support:\n{}",
-            krate.shapes_rs
-        );
+        assert!(krate.shapes_rs.contains("pub struct Poly"));
         let retained = "#[deprecated(note = \"retained only for source compatibility after removal at contract v2\")]";
-        let retained_forall_structs = krate
-            .shapes_rs
-            .lines()
-            .zip(krate.shapes_rs.lines().skip(1))
-            .filter(|(attribute, item)| {
-                *attribute == retained && item.starts_with("pub struct KioForall_")
-            })
-            .count();
-        assert!(
-            krate
-                .shapes_rs
-                .contains(&format!("{retained}\npub trait KioForall_"))
-                && retained_forall_structs >= 2
-                && krate
+        for header in [
+            "pub struct KioScheme_",
+            "pub struct KioForall0<",
+            "pub trait KioForallImpl0<",
+            "pub trait KioScheme0:",
+            "pub trait KioSelection0:",
+        ] {
+            assert!(
+                krate.shapes_rs.contains(&format!("{retained}\n{header}")),
+                "{header}"
+            );
+        }
+        for method in ["pub fn new", "pub fn specialize", "fn specialize"] {
+            assert!(
+                krate
                     .shapes_rs
-                    .contains(&format!("    {retained}\n    pub fn new")),
-            "retained forall trait, Value, Marker, and typed ingress must all remain visibly deprecated:\n{}",
-            krate.shapes_rs,
-        );
-        let retained_forall_trait = krate
+                    .contains(&format!("    {retained}\n    {method}")),
+                "{method}"
+            );
+        }
+        let implementation = krate
             .shapes_rs
-            .lines()
-            .find(|line| line.starts_with("pub trait KioForall_"))
-            .expect("retained forall trait declaration");
-        let retained_forall_name = retained_forall_trait
-            .strip_prefix("pub trait ")
-            .expect("retained forall trait prefix")
-            .split('<')
-            .next()
-            .expect("retained forall trait name");
-        let trait_body = krate
-            .shapes_rs
-            .split_once(&format!("pub trait {retained_forall_name}"))
-            .expect("retained forall trait body")
+            .split_once("KioForallImpl0<Self> for KioForall0<S>")
+            .unwrap()
             .1
-            .split_once("\n}\n")
-            .expect("retained forall trait end")
+            .split_once("\n}")
+            .unwrap()
             .0;
-        let value_impl = krate
-            .shapes_rs
-            .rsplit_once(&format!(" for {retained_forall_name}Value"))
-            .expect("retained forall Value implementation")
-            .1
-            .split_once("\n}\n")
-            .expect("retained forall Value implementation end")
-            .0;
-        assert!(
-            trait_body.contains(&format!("    {retained}\n    fn specialize"))
-                && value_impl.contains("\n    fn specialize")
-                && !value_impl.contains(retained),
-            "only the retained trait declaration method may carry deprecation; its Value implementation method must remain unannotated:\ntrait:\n{trait_body}\nimpl:\n{value_impl}",
-        );
+        assert!(implementation.contains("fn specialize") && !implementation.contains(retained));
     }
 
     #[test]
@@ -14360,25 +14902,22 @@ v(2) {{
             else {
                 panic!("retained target has a transparent payload");
             };
-            let direct_name = rust_forall_name_with_owner(
-                site,
-                payload.facade(),
-                payload.payload_root(),
-                Some(&target),
-            )
-            .expect("explicit target owner names its payload forall");
+            let scope = PreparedRustScope::default();
+            let context = PreparedRustUseRenderContext {
+                owner: PreparedRustUseOwner::Callable(site),
+                plan: payload.facade(),
+                scope: &scope,
+                shapes: PreparedRustRenderContext::new(&prepared, "crate", "TestPkgHost"),
+                type_ctx: TypeCtx::Shape,
+            };
+            let direct_name = rank_n::marker(context, payload.payload_root(), Some(&target));
             let ((former_owner, former_name), measurement) =
                 measure_rust_forall_owner_resolution_during(target.clone(), || {
                     let former_owner = former_rust_forall_plan_owner(site, payload.facade())
                         .expect("former plan-pointer scan finds the payload owner")
                         .clone();
-                    let former_name = rust_forall_name_with_owner(
-                        site,
-                        payload.facade(),
-                        payload.payload_root(),
-                        Some(&former_owner),
-                    )
-                    .expect("former selected owner names its payload forall");
+                    let former_name =
+                        rank_n::marker(context, payload.payload_root(), Some(&former_owner));
                     (former_owner, former_name)
                 });
             assert_eq!(former_owner, target);
@@ -14392,7 +14931,7 @@ v(2) {{
         let (name, former_resolution) = former_scan(&signature);
 
         assert!(
-            krate.shapes_rs.matches("pub trait KioForall_").count() >= 2,
+            krate.shapes_rs.matches("pub struct KioScheme_").count() >= 2,
             "nested retained payload forall support was not emitted:\n{}",
             krate.shapes_rs
         );
@@ -14422,8 +14961,16 @@ v(2) {{
             }
         );
         assert_eq!(name, baseline_name);
-        assert!(baseline_krate.shapes_rs.contains(&baseline_name));
-        assert!(krate.shapes_rs.contains(&name));
+        let family = name
+            .split("::")
+            .find_map(|part| part.strip_prefix("KioScheme_"))
+            .expect("a rank-N descriptor names its scheme")
+            .split(['<', '>'])
+            .next()
+            .unwrap();
+        let declaration = format!("pub struct KioScheme_{family}");
+        assert!(baseline_krate.shapes_rs.contains(&declaration));
+        assert!(krate.shapes_rs.contains(&declaration));
     }
 
     #[test]
@@ -14476,13 +15023,13 @@ v(2) {
         // No associated type re-emitted for the removed `Gone`, and no
         // deprecated method (a host type is not a fn).
         assert!(
-            !host_rs.contains("main__Gone"),
+            !host_rs.contains("type Gone:"),
             "removed host type must be dropped, not re-emitted:\n{host_rs}"
         );
         assert!(
-            !host_rs.contains("main__old")
-                && !host_rs.contains("main__oldBox")
-                && !host_rs.contains("main__oldToken"),
+            !host_rs.contains("fn old(")
+                && !host_rs.contains("fn old_box(")
+                && !host_rs.contains("fn old_token("),
             "retained methods that depend on removed associated types must be omitted:\n{host_rs}"
         );
         assert!(
@@ -14496,9 +15043,9 @@ v(2) {
             krate.shapes_rs
         );
         assert!(
-            !krate.ffi_rs.contains("main__old")
-                && !krate.ffi_rs.contains("main__oldBox")
-                && !krate.ffi_rs.contains("main__oldToken"),
+            !krate.ffi_rs.contains("pub mod old {")
+                && !krate.ffi_rs.contains("pub mod old_box {")
+                && !krate.ffi_rs.contains("pub mod old_token {"),
             "omitted retained methods must not leave unnameable FFI aliases:\n{}",
             krate.ffi_rs
         );
@@ -14570,17 +15117,8 @@ v(2) {
         assert!(
             core.contains("does not satisfy violates the host invariant even when that marker")
         );
-        assert!(
-            core.contains(
-                "Decoding a stored value through a marker whose storage contract it does"
-            )
-        );
-        assert!(core.contains("not satisfy violates the host invariant."));
-        assert!(core.contains(
-            "An incompatible stored\n    /// representation deterministically\n    /// panics."
-        ));
-        assert!(core.contains("A representation-compatible token may decode successfully"));
-        assert!(core.contains("neither outcome can cause"));
+        assert!(core.contains("pub fn assume_type<A: KioType>(self) -> KioValue<A>"));
+        assert!(core.contains("fn unpack_value(value: KioValue<Self>) -> Self::Facade;"));
         assert!(core.contains("type Facade = Product<A::Facade, B::Facade>;"));
         assert!(core.contains("type Facade = Sum<A::Facade, B::Facade>;"));
         assert!(core.contains("Sum::Left(value) => KioStoredValue::from_raw"));
@@ -14620,52 +15158,10 @@ v(2) {
 
         let unary = render_rust_type_constructor_support(1, BoundaryFacadeSupportOrigin::Live);
         assert!(unary.contains("type Apply<KioArg_0: KioType>: KioType;"));
-        assert!(unary.contains("pub struct KioApply1<"));
-        assert!(unary.contains("pub struct KioApplied1<"));
-        assert!(unary.contains("fn lift<KioArg_0: KioType>"));
-        assert!(unary.contains("fn project<KioArg_0: KioType>"));
-        assert_eq!(
-            unary
-                .matches("<Self::Apply<KioArg_0> as KioType>::into_stored(value)")
-                .count(),
-            1,
-            "default lift must invoke the selected marker encoder exactly once:\n{unary}",
-        );
-        assert_eq!(
-            unary
-                .matches("<Self::Apply<KioArg_0> as KioType>::from_stored(value.0)")
-                .count(),
-            1,
-            "default project must invoke the selected marker decoder exactly once:\n{unary}",
-        );
-        assert!(unary.contains("`Apply` is the exact public-facade"));
-        assert!(
-            unary.contains("The default `lift` and `project` use the selected marker's codec.")
-        );
-        assert!(unary.contains("external constructor may override them as a pair"));
-        assert!(unary.contains("conversion is lossless and"));
-        assert!(
-            unary
-                .contains("substitution-stable. Both round trips must preserve the semantic value")
-        );
-        assert!(unary.contains("and marker association;"));
-        assert!(unary.contains("Overrides use only the documented"));
-        assert!(
-            unary.contains(
-                "Attaching a stored value to a marker whose storage contract it does not"
-            )
-        );
-        assert!(unary.contains("satisfy violates the host invariant."));
-        let abstract_application = unary
-            .split_once("pub struct KioApply1<")
-            .expect("unary abstract-application facade")
-            .1
-            .split_once(");\n\nimpl")
-            .expect("unary abstract-application facade fields")
-            .0;
-        assert!(abstract_application.contains("pub(crate) KioStoredValue"));
-        assert!(unary.contains("type Facade = KioApply1<F, KioArg_0>;"));
-        assert!(unary.contains("any public, well-formed `KioType` marker"));
+        assert!(unary.contains("type Apply<KioArg_0: KioType> = __KioErasedType"));
+        assert!(!unary.contains("pub struct KioApply") && !unary.contains("fn lift"));
+        let binary = render_rust_type_constructor_support(2, BoundaryFacadeSupportOrigin::Live);
+        assert!(binary.contains("type Apply<KioArg_1: KioType> = F::Apply<A, KioArg_1>"));
 
         let function = render_rust_function_support(2, BoundaryFacadeSupportOrigin::Live);
         assert!(
@@ -14683,13 +15179,13 @@ v(2) {
             retained_constructor
                 .matches("#[deprecated(note = \"retained only for source compatibility after removal at contract v2\")]")
                 .count(),
-            3,
-            "constructor trait, KioApply, and KioApplied must all carry retained provenance",
+            1,
+            "the retained public constructor trait carries its source provenance",
         );
 
         let callable = render_rust_function_support(1, BoundaryFacadeSupportOrigin::Live);
         assert!(callable.contains("pub struct KioFn1<"));
-        assert!(callable.contains("pub struct KioFunction1<"));
+        assert!(callable.contains("pub type KioFunction1<"));
         assert!(callable.contains("arg0: KioArg_0::Facade"));
         let retained_callable = render_rust_function_support(
             1,

@@ -1,0 +1,15 @@
+mod contacts;
+
+host type Text role(str);
+
+pub type { Packed <U>: U { pub mk; pub get } }
+
+pub fn reuse[R](continuation: [A] A -> R) -> [A] A -> R { continuation }
+
+pub fn run() -> Text { "native" }
+
+pub fn offer() -> . -> Text {
+  .() { run() }
+}
+
+pub fn invoke(callback: . -> Text) -> Text { callback() }

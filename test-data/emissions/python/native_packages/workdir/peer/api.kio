@@ -1,0 +1,36 @@
+mod api;
+
+host fn mark();
+
+host type Box[T];
+
+pub type { Token: . { pub mk; pub get } }
+
+pub fn box_id[T](value: Box[T]) -> Box[T] { value }
+
+pub fn poly() -> [T] T -> T {
+  .[T] {
+    mark();
+    .(value: T) { value }
+  }
+}
+
+pub fn nested() -> [A][B] A -> B -> A {
+  .[A] {
+    mark();
+    .[B] {
+      mark();
+      .(a: A) {
+        .(b: B) { a }
+      }
+    }
+  }
+}
+
+pub fn applied[*F]() -> [T] F[T] -> F[T] {
+  .[T](value: F[T]) { value }
+}
+
+pub fn choice() -> [A] (A | .) -> (A | .) {
+  .[A](value: A | .) { value }
+}

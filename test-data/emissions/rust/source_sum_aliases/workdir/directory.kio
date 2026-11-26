@@ -1,0 +1,5 @@
+mod directory;
+
+import contacts { type Lookup_result }
+
+pub fn roundtrip(value: Lookup_result) -> Lookup_result { value }

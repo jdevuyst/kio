@@ -71,29 +71,18 @@ impl GoIndexDeclarations {
         native: Option<&GoType>,
         provenance: GoDeclarationProvenance,
     ) -> Result<GoIndexType, GoFacadeError> {
-        let marker = self.marker(
-            format!("KioIndexNominal_{}", encode_qualified_type_frame(name)),
-            &native.map(|_| vec![None]).unwrap_or_default(),
-            &kind,
-        )?;
-        record_declaration_provenance(&mut self.nominal_provenance, &marker, provenance);
         let readable = crate::backends::public_names::readable_public_identity(
             name.module_segments()
                 .iter()
                 .map(String::as_str)
                 .chain([name.name()]),
         );
-        let alias = go_identifier(format!("Index_{readable}"))?;
-        let (parameters, arguments) = if native.is_some() {
-            ("[Native any]", "[Native]")
-        } else {
-            ("", "")
-        };
-        self.insert(
-            alias.clone(),
-            format!("type {alias}{parameters} = {marker}{arguments}\n\n"),
+        let marker = self.marker(
+            format!("Index_{readable}"),
+            &native.map(|_| vec![None]).unwrap_or_default(),
+            &kind,
         )?;
-        record_declaration_provenance(&mut self.nominal_provenance, &alias, provenance);
+        record_declaration_provenance(&mut self.nominal_provenance, &marker, provenance);
         Ok(GoIndexType {
             ty: GoType::new(match native {
                 Some(native) => format!("{marker}[{native}]"),
@@ -146,26 +135,26 @@ impl GoIndexDeclarations {
         let mut declaration = Vec::new();
         let mut arguments = Vec::new();
         for (index, kind) in parameters.iter().enumerate() {
-            let constraint = match kind {
-                Some(kind) => self.kind(kind)?,
-                None => "any".to_owned(),
+            let (parameter, constraint) = match kind {
+                Some(kind) => (format!("I{index}"), self.kind(kind)?),
+                None => ("Native".to_owned(), "any".to_owned()),
             };
-            declaration.push(format!("I{index} {constraint}"));
-            arguments.push(format!("I{index}"));
+            declaration.push(format!("{parameter} {constraint}"));
+            arguments.push(parameter);
         }
         self.kind(result)?;
         let declaration = bracketed(&declaration);
-        let arguments = bracketed(&arguments);
         let mut source = format!("type {name}{declaration} struct {{\n");
         if parameters.is_empty() {
             writeln!(source, "\tkioIndexIdentity_{name} [0]struct{{}}")
                 .expect("writing to String cannot fail");
         } else {
-            for index in 0..parameters.len() {
-                writeln!(source, "\tkioIndexIdentity_{name}_{index} [0]*I{index}")
+            for (index, parameter) in arguments.iter().enumerate() {
+                writeln!(source, "\tkioIndexIdentity_{name}_{index} [0]*{parameter}")
                     .expect("writing to String cannot fail");
             }
         }
+        let arguments = bracketed(&arguments);
         writeln!(
             source,
             "}}\nfunc ({name}{arguments}) kioIndexKind_{}() {{}}\n",
@@ -242,7 +231,7 @@ impl GoFacadeSite<'_> {
                     .insert(index.ty.clone(), index.clone());
                 return Ok(Some(index.clone()));
             }
-            GoFacadeTerm::Erased(_) => return Ok(None),
+            GoFacadeTerm::Erased(_) | GoFacadeTerm::Native(_) => return Ok(None),
         };
         let node = self.use_at(&traversal.context)?;
         let (name, arguments) = match node {
@@ -254,7 +243,7 @@ impl GoFacadeSite<'_> {
                 return self.index_context(&resolved, declarations, binders);
             }
             FacadeUse::Nominal { name, .. } => {
-                let declaration = self.prepared.nominals().declaration(name).ok_or_else(|| {
+                let declaration = self.nominal_dependencies.declaration(name).ok_or_else(|| {
                     GoFacadeError::new("index nominal is absent from its exact snapshot")
                 })?;
                 let kind = declaration.kind();
@@ -289,7 +278,13 @@ impl GoFacadeSite<'_> {
                 }
                 return Ok(constructor);
             }
-            FacadeUse::Unit { .. } => ("KioIndexUnit".to_owned(), Vec::new()),
+            FacadeUse::Unit { .. } => {
+                return Ok(Some(GoIndexType {
+                    ty: GoType::new("KioIndexUnit"),
+                    kind: Kind::Star,
+                }));
+            }
+
             FacadeUse::Bottom { .. } => ("KioIndexBottom".to_owned(), Vec::new()),
             FacadeUse::Product { shell, args, .. } | FacadeUse::Sum { shell, args, .. } => (
                 format!("KioIndex_{}", GoFacadeShell::new(shell)?.name),

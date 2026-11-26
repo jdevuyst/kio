@@ -8,6 +8,7 @@ node = "24.22.3"
 go = "1.27.4"
 swift = "6.4.0"
 java = "temurin-21.0.13+9.0.LTS"
+maven = "3.10.1"
 ghcup = "0.2.6.2"
 rust = { version = "1.99.0", profile = "minimal", components = "rustfmt,clippy", targets = "wasm32-unknown-unknown" }
 actionlint = "1.7.7"

@@ -1,0 +1,9 @@
+mod api;
+
+pub type { Wrap[A]: A { pub mk; pub get } }
+
+pub type { Pack <U>: U { pub mk; pub get } }
+
+pub fn keep[A](input: Wrap[A]) -> Wrap[A] { input }
+
+pub fn keep_pack(input: Pack) -> Pack { input }

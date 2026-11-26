@@ -1,0 +1,21 @@
+sig app v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod api {
+        host fn first(value: . & . & .);
+        host fn legacy(value: . & . & .);
+        pub fn take(value: . & . & .)
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    remove {
+      api.legacy
+    }
+  }
+}

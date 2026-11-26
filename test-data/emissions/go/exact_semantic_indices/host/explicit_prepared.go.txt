@@ -1,7 +1,7 @@
 package main
 
-import p "driver/out/go"
+import p "kio/pkg-realpack"
 
 func explicitPrepared(pkg *p.Package[int, int, string]) {
-	_ = p.Prepared[countIndex](p.PrepareHost_api_Number(pkg, 11))
+	_ = p.Prepared[countIndex](pkg.Api.NumberView().Prepare(11))
 }

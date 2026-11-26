@@ -4,7 +4,7 @@
 
 module ParametricHost where
 
-import App (AppHostTypes(..))
+import App.Host.Modules.Api (Types(..))
 import Data.Kind (Type)
 
 data ParametricTypes
@@ -12,7 +12,7 @@ data ParametricTypes
   (array :: Type -> Type)
   (transformer :: Type -> Type -> Type)
 
-instance AppHostTypes (ParametricTypes scalar array transformer) where
-  type HostType__api__Scalar (ParametricTypes scalar array transformer) = scalar
-  type HostType__api__Array (ParametricTypes scalar array transformer) = array
-  type HostType__api__Transformer (ParametricTypes scalar array transformer) = transformer
+instance Types (ParametricTypes scalar array transformer) where
+  type Scalar (ParametricTypes scalar array transformer) = scalar
+  type Array (ParametricTypes scalar array transformer) = array
+  type Transformer (ParametricTypes scalar array transformer) = transformer

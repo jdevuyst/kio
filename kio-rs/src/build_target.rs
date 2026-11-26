@@ -75,7 +75,7 @@ impl BuildTarget {
                     &[
                         OUT,
                         NAMESPACE,
-                        BASELINE.with_named_choices(&["latest", "v1_26"]),
+                        BASELINE.with_named_choices(&["latest", "v1_27"]),
                     ]
                 }
             }
@@ -102,7 +102,7 @@ impl BuildTarget {
                     &[
                         OUT,
                         NAMESPACE,
-                        BASELINE.with_named_choices(&["latest", "v6_0"]),
+                        BASELINE.with_named_choices(&["latest", "v6_3"]),
                     ]
                 }
             }
@@ -309,6 +309,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn each_host_target_has_one_concrete_generation_baseline() {
+        for target in BuildTarget::ALL
+            .iter()
+            .copied()
+            .filter(|target| *target != BuildTarget::KioPrime)
+        {
+            let choices = target
+                .field("baseline")
+                .expect("host target has a baseline")
+                .named_choices;
+            assert_eq!(choices.len(), 2, "{}", target.id());
+            assert_eq!(choices[0], "latest");
+        }
+        assert!(
+            !BuildTarget::Go
+                .field("baseline")
+                .unwrap()
+                .named_choices
+                .contains(&"v1_26")
+        );
+        assert!(
+            !BuildTarget::Swift
+                .field("baseline")
+                .unwrap()
+                .named_choices
+                .contains(&"v6_0")
+        );
+    }
+
     #[cfg(all(feature = "cli", feature = "surface"))]
     #[test]
     fn baselines_resolve_from_the_fixed_backend_catalog() {
@@ -318,9 +348,9 @@ mod tests {
             (BuildTarget::Ts, "v5_0"),
             (BuildTarget::Python, "v3_10"),
             (BuildTarget::Rust, "v1_85"),
-            (BuildTarget::Go, "v1_26"),
+            (BuildTarget::Go, "v1_27"),
             (BuildTarget::Java, "v21"),
-            (BuildTarget::Swift, "v6_0"),
+            (BuildTarget::Swift, "v6_3"),
             (BuildTarget::Haskell, "ghc9_10"),
         ] {
             for setting in [

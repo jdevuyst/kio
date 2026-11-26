@@ -1,0 +1,7 @@
+mod beta;
+
+import alpha as alpha;
+
+host fn ping() -> alpha.Number;
+
+pub fn direct() -> alpha.Number { ping() }

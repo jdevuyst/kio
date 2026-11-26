@@ -1,0 +1,39 @@
+sig app v(4);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod api_child {
+        import types { type H };
+        host fn old(value: H)
+      };
+      mod types {
+        host type H role(str)
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod api/child {
+        host fn ping();
+        pub fn run()
+      }
+    }
+  }
+}
+
+v(3) {
+  breaking {
+    modify {
+      mod types {
+        host type H role(i32)
+      }
+    };
+    remove {
+      api_child.old
+    }
+  }
+}

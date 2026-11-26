@@ -1,0 +1,24 @@
+sig realpack v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod printer {
+        host fn print()
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod audit {
+        host fn print()
+      };
+      mod main {
+        pub fn run()
+      }
+    }
+  }
+}

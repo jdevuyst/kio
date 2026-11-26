@@ -1,0 +1,29 @@
+sig collision v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod collision/interface/views/exports/api/foo {
+        pub fn marker(value: .)
+      }
+    }
+  }
+}
+
+v(2) {
+  breaking {
+    remove {
+      collision/interface/views/exports/api/foo.marker
+    }
+  };
+  nonbreaking {
+    add {
+      mod collision/api {
+        pub fn foo(value: . & . & .) -> . & . & .
+      };
+      mod collision/interface/views/exports/api/foo {
+        pub fn marker(value: .)
+      }
+    }
+  }
+}

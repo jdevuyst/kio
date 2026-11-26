@@ -30,6 +30,13 @@ backend whose page is missing, is a finding. The script's own no-silent-skip
 rule — a page contributing **zero** validated host fences fails the run —
 must still be present in the script; its removal is a finding.
 
+Check the second worked example on every host page. Its displayed Kio source
+must match the shared contacts fixture. Run the displayed host code against
+that package and assert both the found and missing results. For a typed
+example, check that same client against the generated public declarations
+with the host compiler or the documented static checker. The greeting example
+and a host-language syntax check alone cannot detect an incorrect field access or a swapped sum arm.
+
 ## 2. Every fence is validated or exempt-with-reason
 
 For each page, enumerate its host-language fences and confirm each is either
@@ -50,11 +57,14 @@ and must exercise static facade consumers, the JS worked host, and the Python
 typed host against the
 **current** facade shape. JS's other fences receive syntax checks; Python's
 facade-importing fences receive strict Pyright checks in addition to syntax
-checks. Its complete typed-host fence also executes with an exact greeting
-assertion; selection must require exactly one executable fence and fail closed
-if it disappears or is renamed. Import/load fragments are not standalone
+checks, except the one complete dynamic SimpleNamespace worked host. That
+fence receives syntax checking and executes with an exact greeting assertion;
+it must be selected explicitly, not inferred from SimpleNamespace alone. The
+complete typed-host fence also executes with an exact greeting assertion;
+both selections require exactly one executable fence and fail closed if one
+disappears or is renamed. Import/load fragments are not standalone
 runtime examples and must not be executed indiscriminately. The gate selftest
-must reject a stub-only runtime import, wrong output, and a missing selection.
+must reject a stub-only runtime import, wrong output, and a missing typed or dynamic selection.
 Python's other fences receive syntax checks only. Declaration
 illustrations must receive semantic checking, not `skipLibCheck` suppression.
 Summaries must distinguish these validation levels without claiming runtime

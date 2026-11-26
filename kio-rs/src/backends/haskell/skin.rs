@@ -1,20 +1,9 @@
-//! Haskell backend — the typed FFI skin.
+//! Haskell types at the host boundary.
 //!
-//! Haskell's public contract is **typed** and **native**: products and sums
-//! cross through package-branded closed families that reduce to right-nested
-//! pairs and `Either`, a host type is the exact associated type selected by
-//! the host, and a function is a native `arg -> m ret`. This module owns the
-//! boundary renderer ([`HaskellShapes`]) used by native emission. The
-//! prepared facade owns public callable topology; [`super::native`] renders
-//! conversions between those boundary shapes and native body values.
-//!
-//! ## Monad-polymorphic boundary
-//!
-//! The host record is a **value** record of `m`-returning functions, and
-//! every exported signature is `Monad m => …`. Structural family values are
-//! plain pairs / `Either`; function results and first-class `forall`
-//! application stages carry `m`, per
-//! `specs/backends/haskell.md` § Host record contract.
+//! [`HaskellShapes`] renders the native type for each prepared boundary
+//! position. Products and sums use pairs and `Either`. Host type bindings
+//! use the source module's associated type families. Calls and first-class
+//! polymorphic application stages carry the host monad.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -227,8 +216,16 @@ impl HaskellHostTypes {
         HaskellHostTypes { by_key, scopes }
     }
 
-    pub(crate) fn declarations(&self) -> impl Iterator<Item = &HaskellHostType> {
-        self.by_key.values()
+    /// Exact source owners and their independently declared host types.
+    pub(crate) fn declarations_by_owner(&self) -> BTreeMap<&str, Vec<&HaskellHostType>> {
+        let mut owners: BTreeMap<&str, Vec<&HaskellHostType>> = BTreeMap::new();
+        for declaration in self.by_key.values() {
+            owners
+                .entry(&declaration.module_path)
+                .or_default()
+                .push(declaration);
+        }
+        owners
     }
 
     pub(crate) fn resolve(
@@ -441,12 +438,23 @@ impl<'p> HaskellShapes<'p> {
                 &names.runtime_names,
                 &names.standard_names,
                 &names.structural_names,
+                package
+                    .package_file()
+                    .map(|file| (names.ns.as_str(), file.package_name.as_str())),
             ),
             resolution: NewtypeResolution::build(package),
             structural_names: names.structural_names.clone(),
             runtime_names: names.runtime_names.clone(),
             standard_names: names.standard_names.clone(),
         }
+    }
+
+    pub(super) fn apply_module_paths(
+        &mut self,
+        plan: &super::path_plan::ModulePlan,
+        names: &super::row_names::RowNames,
+    ) {
+        self.native_types.apply_module_paths(plan, names);
     }
 
     pub(crate) fn host_types(&self) -> &HaskellHostTypes {
@@ -815,6 +823,15 @@ impl<'p> HaskellShapes<'p> {
         module: Option<&str>,
         scope: &[TypeParam],
     ) -> Result<String, EmitError> {
+        let retained_scope = scope.iter().map(|param| param.name.as_str()).collect();
+        if let Some(retained) = self.native_types.render_retained_reference(
+            ty,
+            &retained_scope,
+            module,
+            &self.host_types,
+        ) {
+            return Ok(retained);
+        }
         if let Type::Path { segments, args, .. } = ty
             && let [name] = segments.as_slice()
             && scope.iter().any(|param| param.name == name.as_str())
@@ -971,7 +988,7 @@ impl<'p> HaskellShapes<'p> {
 
     /// An opaque application is transported unchanged, so its arguments keep
     /// their native representation rather than a direct boundary-call layout.
-    fn opaque_argument_haskell_type_in(
+    pub(super) fn opaque_argument_haskell_type_in(
         &self,
         ty: &Type<Routed>,
         scope: &[TypeParam],
@@ -1342,11 +1359,42 @@ pub(super) fn newtype_is_recursive_with_atomic_newtypes(
     resolution: &NewtypeResolution,
     is_atomic: impl Fn(&str, &Newtype<Routed>) -> bool,
 ) -> bool {
+    newtype_is_recursive_with_resolver(
+        d,
+        module_path,
+        &|ty, module| {
+            resolve_newtype_in(ty, package, resolution, module)
+                .map(|(declaration, owner)| (std::borrow::Cow::Borrowed(declaration), owner))
+        },
+        &|declaration, ty, owner, module, bound| {
+            instantiate_newtype_payload_in(declaration, ty, package, owner, module, bound)
+        },
+        &is_atomic,
+    )
+}
+
+/// Share the exact recursion walk with validated signature epochs. The
+/// resolver may borrow a live declaration or materialize one canonical
+/// checked declaration; no package-wide routing is needed.
+pub(super) fn newtype_is_recursive_with_resolver<'a>(
+    d: &Newtype<Routed>,
+    module_path: &str,
+    resolve: &impl Fn(
+        &Type<Routed>,
+        Option<&str>,
+    ) -> Option<(std::borrow::Cow<'a, Newtype<Routed>>, String)>,
+    instantiate: &impl Fn(
+        &Newtype<Routed>,
+        &Type<Routed>,
+        &str,
+        Option<&str>,
+        &BTreeSet<String>,
+    ) -> Option<Type<Routed>>,
+    is_atomic: &impl Fn(&str, &Newtype<Routed>) -> bool,
+) -> bool {
     let root = format!("{module_path}.{}", d.name);
     type_reaches_newtype(
         &d.payload,
-        package,
-        resolution,
         RecursionReachContext {
             module: Some(module_path.to_owned()),
             type_vars: d
@@ -1358,7 +1406,9 @@ pub(super) fn newtype_is_recursive_with_atomic_newtypes(
             newtype_path: BTreeSet::from([root.clone()]),
         },
         &root,
-        &is_atomic,
+        resolve,
+        instantiate,
+        is_atomic,
     )
 }
 
@@ -1369,12 +1419,21 @@ struct RecursionReachContext {
     newtype_path: BTreeSet<String>,
 }
 
-fn type_reaches_newtype(
+fn type_reaches_newtype<'a>(
     t: &Type<Routed>,
-    package: &Package<Routed>,
-    resolution: &NewtypeResolution,
     context: RecursionReachContext,
     root: &str,
+    resolve: &impl Fn(
+        &Type<Routed>,
+        Option<&str>,
+    ) -> Option<(std::borrow::Cow<'a, Newtype<Routed>>, String)>,
+    instantiate: &impl Fn(
+        &Newtype<Routed>,
+        &Type<Routed>,
+        &str,
+        Option<&str>,
+        &BTreeSet<String>,
+    ) -> Option<Type<Routed>>,
     is_atomic: &impl Fn(&str, &Newtype<Routed>) -> bool,
 ) -> bool {
     crate::backends::skin::type_reaches_with(
@@ -1392,14 +1451,12 @@ fn type_reaches_newtype(
             {
                 return TypeReachAction::TraverseArguments;
             }
-            if let Some((d, module_path)) =
-                resolve_newtype_in(ty, package, resolution, context.module.as_deref())
-            {
+            if let Some((d, module_path)) = resolve(ty, context.module.as_deref()) {
                 let key = format!("{module_path}.{}", d.name);
                 if key == root {
                     return TypeReachAction::Found;
                 }
-                if is_atomic(&module_path, d) {
+                if is_atomic(&module_path, &d) {
                     return TypeReachAction::IgnoreSubtree;
                 }
                 if context.newtype_path.contains(&key) {
@@ -1414,10 +1471,9 @@ fn type_reaches_newtype(
                     .map(|p| p.name.clone())
                     .collect();
                 type_vars.extend(skin::type_vars_referenced_in_args(args, &context.type_vars));
-                let Some(payload) = instantiate_newtype_payload_in(
-                    d,
+                let Some(payload) = instantiate(
+                    &d,
                     ty,
-                    package,
                     &module_path,
                     context.module.as_deref(),
                     &context.type_vars,

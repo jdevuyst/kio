@@ -9,4 +9,4 @@ cp -R workdir "$scratch/workdir"
 cp inspect.py "$scratch/inspect.py"
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
-python3 "$scratch/inspect.py" out/haskell/BooleanControl.hs
+python3 "$scratch/inspect.py" out/haskell/BooleanControl/Internal/Core.hs

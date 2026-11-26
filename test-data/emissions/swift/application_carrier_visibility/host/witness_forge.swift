@@ -1,4 +1,4 @@
 import CarrierControls
 
 struct One: CarrierControlsHost {}
-let forged = KioNativeConstructor<KioNewtypeMk_api__Opaque<One>>()
+let forged = KioNativeConstructor<Package<One>.Api.OpaqueConstructor>()

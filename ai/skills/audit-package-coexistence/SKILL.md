@@ -60,14 +60,27 @@ instantiated, one instance reused for both, output replayed rather than
 produced, a namespace ignored, or an arm routing to a single-artifact path.
 `kio-test-runner-dyn-load-prime` is exempt (documented in the runner README).
 
+For a package-managed backend, check that a separate native client component
+consumes both emitted artifacts as ordinary dependencies. Where packaging
+enforces privacy, inspect the package manager's public module or entry-point
+list and cite a companion test that rejects importing a private module from
+a dependent component. Compiler progress can list private modules that a
+client cannot import.
+
+Record whether the client consumes locally generated dependencies or the
+distribution form promised by the backend. A local dependency test proves
+local coexistence. If the contract also covers a distributed artifact, cite
+a client test using that form separately.
+
 ## 4. Spec ↔ witness agreement
 
-Confirm § The package facade § Coexistence's claims match what the two goldens
-jointly exercise: symbol-level distinctness (no fixed top-level names, runtime
-support included), same-package disambiguation through the configured
-namespace, and interleaved liveness. If the spec text promises something the
-goldens do not exercise (or vice versa), flag the gap rather than assuming
-either side.
+Compare the two goldens with the [coexistence contract](../../../specs/backends/README.md#coexistence).
+Check that package-owned names resolve to their respective packages, including
+when the same package is built under two namespaces. Follow the interleaved
+calls through both live instances. Where packages deliberately share static
+support, check that both resolve the same compatible definitions and keep
+their own nominal identities and runtime state. Cite companion evidence for
+properties the two goldens do not exercise, and report any coverage gap.
 
 ## How to report
 

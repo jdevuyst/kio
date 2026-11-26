@@ -1,19 +1,17 @@
 #!/bin/sh
-# SUBJECT: Haskell exposes polymorphic nominal carriers through its documented public facade.
+# SUBJECT: Polymorphic nominal heads retain their identity through public boundaries.
+# CONTRACT: specs/backends/haskell.md, public nominal types.
 set -eu
-
-case_dir=$(pwd)
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir/. "$scratch/"
-cp -R "$case_dir/host" "$scratch/host"
-rm -rf "$scratch/out"
-mkdir -p "$scratch/ghc"
-
-cd "$scratch"
+scratch=$(mktemp -d "${TMPDIR:?}/emissions.nominal-generic-carrier.XXXXXX")
+trap 'rm -rf "$scratch"' 0 HUP INT TERM
+CABAL_DIR="$scratch/cabal"
+export CABAL_DIR
+unset CABAL_CONFIG
+cp -R workdir "$scratch/workdir"
+cp -R host "$scratch/host"
+rm -rf "$scratch/workdir/out"
+cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
-ghc -v0 -fforce-recomp -fno-code \
-  -odir "$scratch/ghc" \
-  -hidir "$scratch/ghc" \
-  -iout/haskell \
-  "$scratch/host/Host.hs"
+printf 'packages: out/haskell ../host\nactive-repositories: :none\n' > cabal.project
+cabal v2-build --offline exe:nominal-host-test >"$scratch/build.log" 2>&1 || { cat "$scratch/build.log" >&2; exit 1; }
+"$(cabal list-bin --offline exe:nominal-host-test)"

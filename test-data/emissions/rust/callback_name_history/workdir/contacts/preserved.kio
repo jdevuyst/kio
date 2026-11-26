@@ -1,0 +1,3 @@
+mod contacts/preserved;
+
+host fn another(value: [T] T -> T) -> [T] T -> T;

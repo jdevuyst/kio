@@ -3,14 +3,14 @@
 
 module NewHost where
 
-import App (AppHostTypes(..))
+import App.Host.Modules.Api (Types(..))
 
 data NewTypes
 data NewScalar
 data NewArray a
 data NewTransformer a b
 
-instance AppHostTypes NewTypes where
-  type HostType__api__Scalar NewTypes = NewScalar
-  type HostType__api__Array NewTypes = NewArray
-  type HostType__api__Transformer NewTypes = NewTransformer
+instance Types NewTypes where
+  type Scalar NewTypes = NewScalar
+  type Array NewTypes = NewArray
+  type Transformer NewTypes = NewTransformer

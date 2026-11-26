@@ -1,0 +1,15 @@
+pkg app;
+
+build {
+  cache "out/.kio-cache/";
+
+  target haskell {
+    out "out/haskell/";
+    baseline ghc9_10;
+    namespace "App"
+  }
+}
+
+bridge {
+  api
+}

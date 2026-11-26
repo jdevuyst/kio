@@ -1,0 +1,88 @@
+mod contacts;
+
+host type Text role(str);
+
+host type Vault[A];
+
+pub type { Name: Text }
+
+pub type Deep[*G][*F] = Name & ([A] G[F[A]] -> G[F[A]]);
+
+pub type Deep_vault = Name & ([B] Vault[Vault[B]] -> Vault[Vault[B]]);
+
+pub fn open_deep[*G][*F](x: Deep[G][F]) -> Deep[G][F] { x }
+
+pub fn named(x: Deep_vault) -> Deep[Vault][Vault] { open_deep[Vault][Vault](x) }
+
+pub fn open_box[*G][*F](x: Vault[Deep[G][F]]) -> Vault[Deep[G][F]] { x }
+
+pub fn named_box(x: Vault[Deep_vault]) -> Vault[Deep_vault] { open_box[Vault][Vault](x) }
+
+pub fn select[*G][*F][T](row: Deep[G][F], input: G[F[T]]) -> G[F[T]] {
+  let .(name: Name, apply: [A] G[F[A]] -> G[F[A]]) = row;
+  apply[T](input)
+}
+
+pub fn named_select[T](row: Deep_vault, input: Vault[Vault[T]]) -> Vault[Vault[T]] {
+  select[Vault][Vault][T](row, input)
+}
+
+pub type With_poly = Name & ([A] A -> A);
+
+pub type Returns[X] = Name & ([A] A -> X);
+
+pub type Returns_name = Name & ([T] T -> Name);
+
+pub fn pass_one(row: With_poly) -> With_poly { row }
+
+pub fn pass_two(row: With_poly) -> With_poly { row }
+
+pub fn open_row[X](row: Returns[X]) -> Returns[X] { row }
+
+pub fn named_row(row: Returns_name) -> Returns_name { open_row[Name](row) }
+
+pub fn split[A](x: A, y: A) -> A { x }
+
+pub fn grouped[A](pair: A & A) -> A { let .(x: A, y: A) = pair; y }
+
+pub fn pick_split() -> [A] (A & A) -> A { split }
+
+pub fn pick_grouped() -> [A] (A & A) -> A { grouped }
+
+host type Pair[X][Y];
+
+pub type Through[*F] = Name & ([A] F[A] -> F[A]);
+
+pub type Pair_tail = Name & ([A] Pair[Name][A] -> Pair[Name][A]);
+
+pub fn through[*F](row: Through[F]) -> Through[F] { row }
+
+pub fn pair_tail(row: Pair_tail) -> Pair_tail { through[Pair[Name]](row) }
+
+pub fn open_tail[**F][X](row: Through[F[X]]) -> Through[F[X]] { through[F[X]](row) }
+
+pub type Domain[X] = Name & ([A] X -> Name);
+
+pub type Unit_domain = Name & ([A] . -> Name);
+
+pub fn open_domain[X](row: Domain[X]) -> Domain[X] { row }
+
+pub fn unit_domain(row: Unit_domain) -> Unit_domain { open_domain[.](row) }
+
+pub fn open_domain_box[X](row: Vault[Domain[X]]) -> Vault[Domain[X]] { row }
+
+pub fn unit_domain_box(row: Vault[Unit_domain]) -> Vault[Unit_domain] { open_domain_box[.](row) }
+
+pub fn apply_domain[X](row: Domain[X], value: X) -> Name {
+  let .(label: Name, action: [A] X -> Name) = row;
+  action[Name](value)
+}
+
+pub fn apply_unit(row: Unit_domain) -> Name {
+  let .(label: Name, action: [A] . -> Name) = row;
+  action[Name]()
+}
+
+pub fn make_unit() -> Unit_domain {
+  (Name.mk("label"), .[A]() { Name.mk("from Kio") })
+}

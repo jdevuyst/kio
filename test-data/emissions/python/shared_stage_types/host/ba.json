@@ -1,1 +1,1 @@
-{"pythonVersion":"3.10","typeCheckingMode":"strict","reportMissingTypeStubs":"error","extraPaths":["../workdir/peer/out/python","../workdir/out/python"]}
+{"pythonVersion":"3.10","typeCheckingMode":"strict","reportMissingTypeStubs":"error","extraPaths":["../workdir/peer/out/python/src","../workdir/out/python/src"]}

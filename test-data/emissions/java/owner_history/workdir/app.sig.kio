@@ -1,0 +1,30 @@
+sig app v(4);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod api_child {
+        host fn old()
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod api/child {
+        host fn ping();
+        pub fn run()
+      }
+    }
+  }
+}
+
+v(3) {
+  nonbreaking {
+    remove {
+      api_child.old
+    }
+  }
+}

@@ -146,6 +146,34 @@ pub fn three_step_candidates(resolved: Option<(String, String)>, index: usize) -
 // already prepared before these helpers run.
 // =========================================================================
 
+/// Maximum ASCII filename component supported by the native output profile.
+/// The bound includes every generated prefix, separator, and extension.
+pub(crate) const NATIVE_ASCII_COMPONENT_MAX: usize = 255;
+
+/// Check a complete filename component, not an identifier or a whole path.
+pub(crate) fn native_ascii_component_fits(component: &str) -> bool {
+    component.is_ascii() && component.len() <= NATIVE_ASCII_COMPONENT_MAX
+}
+
+/// Allocate a readable ASCII leaf with repeated separators while it fits,
+/// otherwise retain a bounded stem and append the separator and ordinal.
+pub(crate) fn bounded_stem_ordinal(
+    leaf: &str,
+    limit: usize,
+    separator: char,
+    count: usize,
+) -> Option<String> {
+    if leaf.len().checked_add(count)? <= limit {
+        return Some(format!("{leaf}{}", separator.to_string().repeat(count)));
+    }
+    let suffix = format!("{separator}{count}");
+    let stem_len = limit.checked_sub(suffix.len())?.min(leaf.len());
+    if stem_len == 0 {
+        return None;
+    }
+    Some(format!("{}{suffix}", &leaf[..stem_len]))
+}
+
 /// FNV-1a 64-bit hash of `s`, as 16 lowercase hex digits.
 ///
 /// The caller supplies the complete identity being bounded or disambiguated;
@@ -1005,7 +1033,65 @@ mod tests {
     }
 
     #[cfg(feature = "surface")]
+    #[test]
+    fn routed_boundary_presentation_keeps_written_alias_and_parameter_identity() {
+        let package = build_package_with_modules(&[
+            "mod main; host type Text role(str); pub type A = Text & Text; pub type B = Text & Text; pub fn read(contact: B) -> B { contact }",
+            "mod unused; pub type Unused = .;",
+        ]);
+        let presentation = package
+            .boundary_presentation
+            .as_ref()
+            .expect("routed presentation")
+            .clone();
+        let function = &presentation.functions[&("main".into(), "read".into())];
+        let crate::ast::SignatureParam::Value(parameter) = &function.signature.params[0] else {
+            panic!("written parameter");
+        };
+        assert_eq!(parameter.name, "contact");
+        assert_eq!(function.named_parameters, vec![true]);
+        assert!(matches!(&parameter.ty, Some(Type::Path { segments, .. })
+            if segments.iter().map(|segment| segment.name.as_str()).collect::<Vec<_>>() == ["main", "B"]));
+        assert!(
+            presentation
+                .aliases
+                .contains_key(&("main".into(), "A".into()))
+        );
+        assert!(
+            presentation
+                .aliases
+                .contains_key(&("main".into(), "B".into()))
+        );
+        assert_eq!(presentation.functions.len(), 1);
+        assert_eq!(presentation.aliases.len(), 2);
+        let entry = package.module("main").expect("main module");
+        let raw_alias = path("B");
+        let locals = HashMap::new();
+        assert_eq!(
+            crate::pass::resolve::qualify_contract_type_in_entry(&raw_alias, entry, &locals),
+            crate::pass::resolve::qualify_contract_type_in_module(
+                &raw_alias,
+                &entry.module,
+                &locals
+            ),
+        );
+        crate::backends::boundary_facade::PreparedBoundaryCallableSites::collect_live(&package)
+            .expect("represented presentation agrees with the routed boundary");
+        let after_escapes = crate::pass::capabilities::annotate_escapes(package);
+        let after_lifetime = crate::pass::capabilities::annotate_lifetime(after_escapes);
+        assert_eq!(
+            after_lifetime.boundary_presentation.as_ref(),
+            Some(&presentation)
+        );
+    }
+
+    #[cfg(feature = "surface")]
     fn build_package_with_modules(sources: &[&str]) -> Package<Routed> {
+        crate::pass::route::route_package(&build_enriched_with_modules(sources))
+    }
+
+    #[cfg(feature = "surface")]
+    fn build_enriched_with_modules(sources: &[&str]) -> Package<crate::ast::Enriched> {
         use crate::pass::full::FullPipeline;
         use crate::pass::typecheck_full::check_package;
         use crate::pipeline::Pipeline;
@@ -1031,8 +1117,34 @@ mod tests {
         package.resolve_imports().expect("resolve imports");
         package.check_in_body_resolution().expect("body resolution");
         let prime = check_package(&package).expect("typecheck");
-        let enriched = crate::pass::structural_recovery::recover_package(&prime);
-        crate::pass::route::route_package(&enriched)
+        crate::pass::structural_recovery::recover_package(&prime)
+    }
+
+    #[cfg(feature = "surface")]
+    #[test]
+    fn routed_presentation_preserves_unnamed_host_parameter() {
+        let mut enriched =
+            build_enriched_with_modules(&["mod main; host fn consume(value: .) -> .;"]);
+        for entry in enriched.modules_mut() {
+            for item in &mut entry.module.items {
+                if let crate::ast::Item::HostFn(host) = item {
+                    let crate::ast::HostFnParam::Value(param) = &mut host.params[0] else {
+                        panic!("host value parameter");
+                    };
+                    param.name = None;
+                }
+            }
+        }
+        let routed = crate::pass::route::route_package(&enriched);
+        let source = &routed.boundary_presentation.as_ref().unwrap().hosts
+            [&("main".into(), "consume".into())];
+        let crate::ast::SignatureParam::Value(param) = &source.signature.params[0] else {
+            panic!("represented host value parameter");
+        };
+        assert!(param.name.is_empty());
+        assert_eq!(source.named_parameters, vec![false]);
+        crate::backends::boundary_facade::PreparedBoundaryCallableSites::collect_live(&routed)
+            .expect("unnamed host source remains aligned with its semantic site");
     }
 
     #[cfg(feature = "surface")]
@@ -1090,7 +1202,7 @@ mod tests {
         for name in added_internal_carriers {
             let carrier = format!("KioNewtype_{name}");
             let added = format!(
-                "struct {carrier}<H: ScopecheckHost>: __KioNominalValue {{\n    let __kioValue: Any\n    init(_ value: Any) {{ self.__kioValue = value }}\n}}\nprivate struct __KioWitness_{carrier}<H: ScopecheckHost>: __KioNominalWitness {{\n    typealias Native = {carrier}<H>\n    func construct(_ payload: Any) -> Any {{ Native(payload) }}\n}}\nfunc __kioWitness_{carrier}<H: ScopecheckHost>(_: H.Type) -> any __KioTypeWitness {{ __KioWitness_{carrier}<H>() }}\n"
+                "struct {carrier}<H: ScopecheckHost>: __KioNominalValue {{\n    let __kioValue: Any\n    init(__kioPayload value: Any) {{ self.__kioValue = value }}\n}}\nprivate struct __KioWitness_{carrier}<H: ScopecheckHost>: __KioNominalWitness {{\n    typealias Native = {carrier}<H>\n    func construct(_ payload: Any) -> Any {{ Native(__kioPayload: payload) }}\n}}\nfunc __kioWitness_{carrier}<H: ScopecheckHost>(_: H.Type) -> any __KioTypeWitness {{ __KioWitness_{carrier}<H>() }}\n"
             );
             assert_eq!(shapes.matches(&added).count(), 1, "{shapes}");
             shapes = shapes.replacen(&added, "", 1);
@@ -1109,6 +1221,19 @@ mod tests {
         ]);
 
         assert_swift_facade_unchanged(&base, &with_unbridged, &["extra__Noise"]);
+    }
+
+    #[cfg(feature = "surface")]
+    #[test]
+    fn unbridged_host_calls_do_not_change_bridged_shape_claims() {
+        let main = "mod main; host type Number role(i32); pub fn keep(value: (Number & Number)) -> (Number & Number) { value }";
+        let base = build_package_with_modules(&[main]);
+        let extended = build_package_with_modules(&[
+            main,
+            "mod extra; host type Text role(str); host fn consume(value: Text) -> .; pub fn distract() -> . { consume(\"x\"[Text]) }",
+        ]);
+
+        assert_swift_facade_unchanged(&base, &extended, &[]);
     }
 
     #[cfg(feature = "surface")]
@@ -1267,39 +1392,49 @@ mod tests {
         assert!(
             swift
                 .host_swift
-                .contains("associatedtype main__Str: ExpressibleByStringLiteral"),
+                .contains("MainProvider.Str: Swift::ExpressibleByStringLiteral"),
             "{}",
             swift.host_swift
         );
         assert!(
-            swift.host_swift.contains(
-                "main__nested(_ arg0: KioForall_65303b712a6662303b62303b<Self>) -> Self.main__Str"
-            ),
+            swift
+                .host_swift
+                .contains("nested(_ f: Scopecheck::Package<Root>.Main.NestedF) -> Self.Str"),
             "{}",
             swift.host_swift
+        );
+        assert!(
+            swift
+                .ffi_swift
+                .contains("public typealias NestedF = Scopecheck::KioForall_")
+                && swift
+                    .ffi_swift
+                    .contains("public typealias NestedFSpecialized<T0> = (T0) -> T0")
+                && !swift.ffi_swift.contains("Env_main__nested_arg0"),
+            "{}",
+            swift.ffi_swift
         );
         let swift_ordered = swift
             .host_swift
             .lines()
-            .find(|line| line.contains("main__ordered<"))
+            .find(|line| line.contains("ordered<"))
             .expect("Swift ordered host member");
         assert!(
-            swift_ordered.contains(
-                "<KioType_0>(_ arg0: KioNewtype_main__T<Self>, _ arg1: KioType_0) -> KioType_0"
-            ),
+            swift_ordered
+                .contains("<T>(_ value: Scopecheck::Package<Root>.Main.T, _ later: T) -> T"),
             "{swift_ordered}\n\n{}",
             swift.host_swift
         );
         assert!(
             swift.host_swift.contains(
-                "main__packed(_ arg0: KioNewtype_main__Pack<Self>) -> KioNewtype_main__Pack<Self>"
+                "packed(_ value: Scopecheck::Package<Root>.Main.Pack) -> Scopecheck::Package<Root>.Main.Pack"
             ),
             "{}",
             swift.host_swift
         );
         assert!(
             swift.host_swift.contains(
-                "main__poly(_ arg0: KioNewtype_main__Poly<Self>) -> KioNewtype_main__Poly<Self>"
+                "poly(_ value: Scopecheck::Package<Root>.Main.Poly) -> Scopecheck::Package<Root>.Main.Poly"
             ),
             "{}",
             swift.host_swift
@@ -1307,52 +1442,60 @@ mod tests {
         assert!(
             swift
                 .host_swift
-                .contains("main__capture(_ arg0: KioApply1<KioNewtypeMk_main__Capture<Self>, KioNewtype_main__T<Self>>) -> KioApply1<KioNewtypeMk_main__Capture<Self>, KioNewtype_main__T<Self>>"),
+                .contains("capture(_ value: Scopecheck::Package<Root>.Main.Capture<Scopecheck::Package<Root>.Main.T>) -> Scopecheck::Package<Root>.Main.Capture<Scopecheck::Package<Root>.Main.T>"),
             "{}",
             swift.host_swift
         );
 
         let haskell = crate::backends::haskell::emit::lower_package(&package, "Scopecheck")
             .expect("emit Haskell");
+        let (_, host) = haskell
+            .owner_host_modules
+            .iter()
+            .find(|(name, _)| name == "Scopecheck.Host.Modules.Main")
+            .expect("Haskell owner host module");
         assert!(
-            haskell.pkg_hs.contains(
-                "host__main__nested :: (forall (t_t :: Scopecheck.KioStandardDataKind.Type). m (t_t -> m t_t)) -> m (HostType__main__Str h)"
+            host.contains("import qualified Scopecheck.Host.Types.Modules.Main as OwnerTypes"),
+            "{host}"
+        );
+        assert!(
+            host.contains(
+                "nested :: h -> (forall (t_t :: Scopecheck.KioStandardDataKind.Type). m (t_t -> m t_t)) -> m (OwnerTypes.Str h)"
             ),
             "{}",
-            haskell.pkg_hs
+            host
         );
-        let haskell_ordered = haskell
-            .pkg_hs
+        let haskell_ordered = host
             .lines()
-            .find(|line| line.contains("host__main__ordered ::"))
+            .find(|line| line.contains("ordered ::"))
             .expect("Haskell ordered host member");
         assert!(
             haskell_ordered.contains(
-                "forall (t_t :: Scopecheck.KioStandardDataKind.Type). (HostType__main__Str h) -> t_t -> m t_t"
+                "forall (t_t :: Scopecheck.KioStandardDataKind.Type). h -> (OwnerTypes.Str h) -> t_t -> m t_t"
             ),
             "{haskell_ordered}\n\n{}",
-            haskell.pkg_hs
+            host
         );
         assert!(
-            haskell.pkg_hs.contains(
-                "host__main__packed :: (KioExists_main__Pack h m) -> m (KioExists_main__Pack h m)"
+            host.contains(
+                "packed :: h -> (Scopecheck.Modules.Main.Pack h m) -> m (Scopecheck.Modules.Main.Pack h m)"
             ),
             "{}",
-            haskell.pkg_hs
+            host
         );
         assert!(
-            haskell.pkg_hs.contains(
-                "host__main__poly :: (forall (t_t :: Scopecheck.KioStandardDataKind.Type). m (t_t -> m t_t)) -> m (forall (t_t :: Scopecheck.KioStandardDataKind.Type). m (t_t -> m t_t))"
+            host.contains(
+                "poly :: h -> (forall (t_t :: Scopecheck.KioStandardDataKind.Type). m (t_t -> m t_t)) -> m (forall (t_t :: Scopecheck.KioStandardDataKind.Type). m (t_t -> m t_t))"
             ),
             "{}",
-            haskell.pkg_hs
+            host
         );
         assert!(
-            haskell.pkg_hs.contains(
-                "host__main__capture :: (KioType_main__Capture h m (HostType__main__Str h)) -> m (KioType_main__Capture h m (HostType__main__Str h))"
+            host.contains(
+                "capture :: h -> (Scopecheck.Modules.Main.Capture h m (OwnerTypes.Str h)) -> m (Scopecheck.Modules.Main.Capture h m (OwnerTypes.Str h))"
             ),
             "{}",
-            haskell.pkg_hs
+            host
         );
     }
 

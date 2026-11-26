@@ -4,7 +4,7 @@
 
 module HigherKindedHost where
 
-import App (AppHostTypes(..))
+import App.Host.Modules.Api (Types(..))
 import Data.Kind (Type)
 
 data HigherKindedTypes (a :: Type)
@@ -12,7 +12,7 @@ data HigherScalar
 data HigherArray a
 data HigherTransformer a b
 
-instance AppHostTypes HigherKindedTypes where
-  type HostType__api__Scalar HigherKindedTypes = HigherScalar
-  type HostType__api__Array HigherKindedTypes = HigherArray
-  type HostType__api__Transformer HigherKindedTypes = HigherTransformer
+instance Types HigherKindedTypes where
+  type Scalar HigherKindedTypes = HigherScalar
+  type Array HigherKindedTypes = HigherArray
+  type Transformer HigherKindedTypes = HigherTransformer

@@ -1,0 +1,13 @@
+pkg history;
+
+build {
+  target swift {
+    out "out/swift/";
+    baseline v6_3;
+    namespace "Exp_api__run_arg0"
+  }
+}
+
+bridge {
+  api
+}

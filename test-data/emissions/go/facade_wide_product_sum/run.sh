@@ -62,7 +62,7 @@ cp "$package_dir"/out/go/*.go "$stage/artifact/"
 
 {
   printf 'module driver\n\n'
-  printf 'go 1.26\n'
+  printf 'go 1.27\n'
 } >"$stage/go.mod"
 
 {
@@ -72,10 +72,10 @@ cp "$package_dir"/out/go/*.go "$stage/artifact/"
   printf '\tartifact "driver/artifact"\n'
   printf ')\n\n'
   printf 'type host struct{}\n\n'
-  printf 'func (host) KioHostIn_api_I32(value int32) int32 { return value }\n\n'
-  printf 'func (host) KioHostOut_api_I32(value int32) int32 { return value }\n\n'
-  printf 'func (host) Api__supplyProduct() artifact.Env_Api__supplyProduct_ret[int32] {\n'
-  printf '\treturn artifact.Env_Api__supplyProduct_ret[int32]{\n'
+  printf 'func (host) I32ToKio(value int32) int32 { return value }\n\n'
+  printf 'func (host) I32FromKio(value int32) int32 { return value }\n\n'
+  printf 'func (host) SupplyProduct() artifact.Product%s[int32] {\n' "$product_arity"
+  printf '\treturn artifact.Product%s[int32]{\n' "$product_arity"
   field=0
   while [ "$field" -lt "$product_arity" ]; do
     printf '\t\tF%s: int32(%s),\n' "$field" "$field"
@@ -98,10 +98,10 @@ cp "$package_dir"/out/go/*.go "$stage/artifact/"
   arm=0
   while [ "$arm" -lt "$sum_arity" ]; do
     printf '\t{\n'
-    printf '\t\tvalue := pkg.Api.Sum(artifact.NewExp_Api__sum_arg0_%s[int32](int32(%s)))\n' \
-      "$arm" "$arm"
+    printf '\t\tvalue := pkg.Api.Sum(artifact.NewSum%sCase%s[int32](int32(%s)))\n' \
+      "$sum_arity" "$((arm + 1))" "$arm"
     printf '\t\tswitch selected := value.Case().(type) {\n'
-    printf '\t\tcase artifact.Exp_Api__sum_ret_%s[int32]:\n' "$arm"
+    printf '\t\tcase artifact.Sum%sCase%s[int32]:\n' "$sum_arity" "$((arm + 1))"
     printf '\t\t\tif selected.Value() != int32(%s) {\n' "$arm"
     printf '\t\t\t\tpanic(fmt.Sprintf("sum arm %s payload: %%d", selected.Value()))\n' \
       "$arm"
@@ -113,10 +113,10 @@ cp "$package_dir"/out/go/*.go "$stage/artifact/"
     arm=$((arm + 1))
   done
 
-  printf '\tvar zero artifact.Exp_Api__sum_arg0[int32]\n'
+  printf '\tvar zero artifact.Sum%s[int32]\n' "$sum_arity"
   printf '\tzeroValue := pkg.Api.Sum(zero)\n'
   printf '\tswitch selected := zeroValue.Case().(type) {\n'
-  printf '\tcase artifact.Exp_Api__sum_ret_0[int32]:\n'
+  printf '\tcase artifact.Sum%sCase1[int32]:\n' "$sum_arity"
   printf '\t\tif selected.Value() != int32(0) {\n'
   printf '\t\t\tpanic(fmt.Sprintf("sum zero payload: %%d", selected.Value()))\n'
   printf '\t\t}\n'

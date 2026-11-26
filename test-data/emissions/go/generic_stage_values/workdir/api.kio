@@ -1,0 +1,105 @@
+mod api;
+
+host type Number role(i32);
+
+host type Count role(i32);
+
+host type Box[A];
+
+host fn store[A](value: A) -> Box[A];
+
+host fn extract[A](value: Box[A]) -> A;
+
+host fn observe(value: Number) -> Count;
+
+host fn selection();
+
+pub type { Compounder: [A] A -> Box[A & A] { pub mk; pub get } }
+
+pub fn compounder() -> Compounder {
+  Compounder.mk(.[A] {
+    selection();
+    .(value: A) { store((value, value)) }
+  })
+}
+
+pub fn make_compound_callback() -> Box[(Number -> Count) & (Number -> Count)] {
+  let f = .(n: Number) { observe(n) };
+  store((f, f))
+}
+
+pub fn run_compound_callback(value: Box[(Number -> Count) & (Number -> Count)], n: Number) -> Count {
+  let .(f: Number -> Count, g: Number -> Count) = extract(value);
+  f(n)
+}
+
+pub fn staged_compound_callback() -> Box[(Number -> Count) & (Number -> Count)] {
+  Compounder.get(compounder())[Number -> Count](.(n: Number) { observe(n) })
+}
+
+pub fn unpack_any[A](value: Box[A]) -> A { extract(value) }
+
+fn select_callback_stage() -> (Number -> Count) -> Box[(Number -> Count) & (Number -> Count)] {
+  Compounder.get(compounder())[Number -> Count]
+}
+
+pub fn staged_escaped_callback() -> Box[(Number -> Count) & (Number -> Count)] {
+  let selected = select_callback_stage();
+  selected(.(n: Number) { observe(n) })
+}
+
+host fn argument();
+
+fn effectful_callback() -> Number -> Count {
+  argument();
+  .(n: Number) { observe(n) }
+}
+
+pub fn staged_ordered_callback() -> Box[(Number -> Count) & (Number -> Count)] {
+  Compounder.get(compounder())[Number -> Count](effectful_callback())
+}
+
+pub fn local_stage_callback() -> Box[(Number -> Count) & (Number -> Count)] {
+  let choose = Compounder.get(compounder());
+  let first = choose[Number -> Count](.(n: Number) { observe(n) });
+  choose[Number -> Count](.(n: Number) { observe(n) })
+}
+
+fn nested_store[A](value: A) -> Box[(A & A) & A] { store(((value, value), value)) }
+
+pub fn nested_callback() -> Box[((Number -> Count) & (Number -> Count)) & (Number -> Count)] {
+  nested_store[Number -> Count](.(n: Number) { observe(n) })
+}
+
+pub fn run_nested_callback(
+, value: Box[((Number -> Count) & (Number -> Count)) & (Number -> Count)]
+, n: Number
+) -> Count {
+  let .(inner: (Number -> Count) & (Number -> Count), outer: Number -> Count) = extract(value);
+  let .(first: Number -> Count, second: Number -> Count) = inner;
+  first(n)
+}
+
+fn inter_store[A](value: A)[B](other: B) -> Box[(A & A) & B] { store(((value, value), other)) }
+
+pub fn inter_callback(n: Number) -> Box[((Number -> Count) & (Number -> Count)) & Number] {
+  inter_store[Number -> Count](.(value: Number) { observe(value) })[Number](n)
+}
+
+pub fn run_inter_callback(value: Box[((Number -> Count) & (Number -> Count)) & Number], n: Number) -> Count {
+  let .(inner: (Number -> Count) & (Number -> Count), other: Number) = extract(value);
+  let .(first: Number -> Count, second: Number -> Count) = inner;
+  first(n)
+}
+
+fn partial_store[A](first: A)(second: A) -> Box[A & A] { store((first, second)) }
+
+pub fn partial_callback() -> Box[(Number -> Count) & (Number -> Count)] {
+  let f = .(n: Number) { observe(n) };
+  let partial = partial_store[Number -> Count](f);
+  partial(f)
+}
+
+fn stash[A](value: A) -> Box[A] { store(value) }
+
+pub fn box_unit() -> Box[.] { stash[.](()) }

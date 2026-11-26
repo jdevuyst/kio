@@ -25,7 +25,7 @@ limitation.
 - [`rust.md`](rust.md) — Rust backend. Family `erased-static`. A statically-typed host with a typed FFI skin over an *erased* body (an opaque reference-counted `Any` token: `Rc` by default, `Arc + Send + Sync` under the thread-safe option); HKT is carried dynamically in that erased rep. Reference-counted, not GC.
 - [`go.md`](go.md) — Go backend. Family `erased-static`. A statically-typed host with a generic typed FFI facade over an *erased* body (`interface{}` / `[]any`); products use generic record shells and concrete sums use row-anchored `KioSum` values. HKT is carried dynamically in the erased rep.
 - [`swift.md`](swift.md) — Swift backend. Family `erased-static`. A statically-typed host with an exact typed FFI skin over canonical native values stored as `Any`. Private lexical type witnesses construct the same typed products, sums, and constructor applications used at the public boundary. Sums use native enums with payloads.
-- [`haskell.md`](haskell.md) — Haskell backend. Family `native-HKT`. A statically-typed host whose own kind system carries HKT directly (`F[A]` → `f a`); exact host types selected through a package-qualified marker class; products and sums as transparent pair / `Either` folds with flat boundary patterns; monad-polymorphic exports over a value host-function record. The first native-HKT member; its per-backend concern is forcing Kio's strict evaluation in a lazy host.
+- [`haskell.md`](haskell.md) — Haskell backend. Family `native-HKT`. A statically-typed host whose own kind system carries HKT directly (`F[A]` → `f a`); exact host types selected through source-owner `Types` classes; products and sums as transparent pair / `Either` folds with flat boundary patterns; monad-polymorphic owner entries use a package handle created from a host context and owner `Host` instances. The first native-HKT member; its per-backend concern is forcing Kio's strict evaluation in a lazy host.
 
 ## Host API stability
 
@@ -90,10 +90,12 @@ and has no Host API stability value.
 
 A host backend's `baseline` setting selects a supported generation contract:
 its language/runtime requirements, required language modes and libraries, and
-public host API. Each baseline implements the complete Kio contract. A concrete
-baseline retains its compatibility guarantees when Kio or the development
-toolchain is upgraded; increasing its floor or breaking its host API follows
-the Host API stability policy above. A baseline is not an exact installed tool
+public host API. Each baseline implements the complete Kio contract. The current
+catalog has one concrete baseline per host backend. While a concrete baseline
+remains supported, its compatibility guarantees apply across Kio and development
+toolchain upgrades. Replacing it removes support for the old selection and
+requires explicit approval; a host API break also follows the stability policy
+above. A baseline is not an exact installed tool
 version, generated-file checksum, private implementation layout, or binary ABI.
 
 The floating selection `latest` follows the fixed supported-baseline table in
@@ -219,7 +221,7 @@ specified in [`haskell.md`](haskell.md).
 
 ### 3. FFI additivity
 
-Adding **package-source** pub items to a bridged module's source tree — new
+Adding **package-source** pub items to a recorded bridged interface — new
 `pub fn`s, new newtypes — is strictly
 additive at the FFI: existing host code that *calls* the package
 keeps working without modification. Each backend specifies
@@ -228,18 +230,15 @@ properties to a returned object; a typed backend preserves it by
 adding interface members or new files alongside existing ones).
 This rule holds at either Host API stability value; `evolving` does not turn a
 package-source addition into authority to rename or remove an existing entry.
+The [public-name allocation rule](#public-name-allocation) uses sealed signature
+history to preserve established spellings. Entries not yet recorded in that
+history have provisional names.
 
-This is the FFI corollary of Kio's behavioral additivity (§ 7
-below): the language commits that the meaning of existing items
-doesn't change as the package evolves, and the FFI commits that
-artifacts are forward-compatible at the host's source level on
-the **package-entry call side**. The module-body open-world property
-(`specs/language.md` § Open-world design) is the language-level
-guarantee inside a `*.kio` file; FFI additivity is the
-corresponding cross-language guarantee at the boundary. The two
-are distinct properties — open-world covers module-body
-compilation, FFI additivity covers host-call-site
-compatibility.
+This complements Kio's behavioral additivity (§ 7 below). The language-level
+open-world property preserves the validity and meaning of Kio code when
+declarations are added. FFI additivity preserves host call sites across
+recorded interface additions. Naming, native types and callable stages all
+contribute to that boundary guarantee.
 
 **Host-fn additions are not covered.** Adding a `host fn`
 to a bridged module is a *contract-surface*
@@ -386,18 +385,16 @@ Kio `newtype` declarations are unaffected by this rule.
 
 #### Declaration-keyed conversion adapters
 
-Go, Java, and Python realize role
-conversion as host-implemented members keyed by the exact `host type`
-declaration. Go and Python share a readable-primary naming strategy: an
-ordinarily spellable qualified identity uses a readable, reversible host name,
-while a reserved exact encoding is the fallback for an ambiguous, unspellable,
-or colliding identity. That selection is a pure function of the declaration
-identity, never source order or namespace occupancy, so adding an unrelated
-declaration cannot rename an existing adapter. Their pages specify the same
-readable component join and exact fallback frame in their respective host
-syntaxes. Java is the other current member of the capability cohort and uses
-its exact declaration frame for every adapter, as specified on its backend
-page.
+Go, Java, and Python realize role conversion as host-implemented members keyed
+by the exact `host type` declaration. Distinct declarations retain separate
+adapter bindings even when their native types are identical. Names combine
+the source type name with the direction. For a type `Text`, Go's `TextToKio`
+converts the host-selected value to the primitive value Kio uses for that
+role. `TextFromKio` converts it back. Java spells the same operations
+`textToKio` and `textFromKio`, and Python uses `text_to_kio` and `text_from_kio`.
+[Public-name allocation](#public-name-allocation) resolves collisions in the
+owner's native namespace. Dispatch uses the exact Kio declaration in both
+directions. Each backend page describes how the host supplies these methods.
 
 ### 9. Call-by-value evaluation order
 
@@ -472,22 +469,21 @@ and precompiled-artifact loading have their separately specified checks.
 
 ## The package facade
 
-Every emitted artifact exposes one uniform facade: a factory that takes
-the host contract and returns the package handle. Like the numbered
-conventions above, the rules here are stable language-level commitments —
-a backend page shows how its host language realizes them, and cannot
-weaken them.
+For integrations with an explicit instantiated-host boundary, an emitted
+artifact exposes a factory that takes the host contract and returns the package
+handle. Native module linking need not introduce a factory, handle, or
+host-contract type when the target already expresses the same interface
+directly. Each backend's specified loading and facade contract remains binding.
 
 ### Typed access
 
-A backend whose host language is statically typed surfaces the facade at
-host types: the factory returns a nominal package-handle value whose
-exports are reached through typed members, and the host contract is a
-nominal host type the host implements. String-keyed lookup, untyped
-universal-value handles, and host-side casts are not part of any
-statically-typed backend's contract. A dynamically-typed backend surfaces
-the same structure as its host language's natural namespace value
-(attribute / property access over the export tree).
+A statically typed target preserves typed access to the package and its host
+requirements. In the factory-based integrations specified here, the factory
+returns a nominal package-handle value with typed exports, and the host
+implements the specified nominal host contract. Native module/type mechanisms
+may provide typed access directly. String-keyed lookup, untyped universal-value
+handles, and host-side casts remain excluded from the specified statically
+typed facade contracts. Dynamic targets use their natural namespace mechanisms.
 
 **Namespace preservation (export side).** Exported items keep their
 declaring module's namespace exactly as host items do (§ 8): a backend
@@ -502,9 +498,9 @@ all three behind the same member-access syntax. A value `child`, nested module
 `child`, and public newtype `Child` are a legal combination and must all remain
 reachable, as must any other distinct selectors whose candidate host renderings
 collide under the host language's identifier equivalence. Target rendering is
-deterministic and injective under that equivalence; it cannot use
-declaration-order or occupancy suffixes that rename an existing public selector
-when an unrelated declaration is added.
+deterministic and distinguishes those identities under that equivalence.
+[Public-name allocation](#public-name-allocation) preserves established
+selectors when subsequent recorded additions collide with them.
 
 ### Public newtype capabilities
 
@@ -529,6 +525,26 @@ but it must not expose a private member as a convenience, omit a public member,
 or require the host to use the payload representation for an opaque nominal
 value. See [`../package.md` § The bridge block](../package.md#the-bridge-block)
 for the contract-surface and type-closure rules.
+
+These restrictions apply through every public representation, including row
+fields, sum alternatives and conversion helpers. Public construction does not
+permit reading a hidden payload; public projection does not permit fabricating
+a value from its payload when construction is private. A structural view may
+carry an opaque nominal component without exposing that component's payload.
+Normal host-language construction, field access, mutation and conversions must
+respect these capabilities even where the native type system does not preserve
+every nominal distinction. Deliberate use of unsafe operations, reflection or
+private implementation details is outside this ordinary host-interface
+guarantee.
+
+### Named product views
+
+A host can use a product with named fields through ordinary generic functions
+and host-owned containers. A named view presents those same components in
+source order. Construction and inspection use each field's own public
+capabilities. For example, a host can build a row from a public name and an
+existing opaque identifier, then read the name and pass the identifier on.
+Neither operation grants access to the identifier's private payload.
 
 ### The package namespace
 
@@ -582,9 +598,35 @@ types so host authors do not manage the shared support layout.
 
 ### Source-derived public names
 
+Where a host signature displays parameter names, it uses the written name
+of each whole Kio parameter when that name is available and usable in the
+host's declaration scope. A leading underscore opts out of the naming
+guarantee. A backend may keep that name or use a locally allocated spelling.
+An unnamed parameter or a collision uses a locally allocated spelling.
+Product parameters keep their grouping. Pattern binders and anonymous
+function domains do not supply public parameter names. This presentation
+leaves each host's argument passing rules intact.
+
+A host signature that exposes a Kio function's named type parameter derives
+the parameter name from its checked Kio' declaration, using the host language's
+naming conventions. A caller reading the signature of
+`id[Payload](value: Payload) -> Payload` can follow `Payload` from argument
+to result. If a second binder shadows `Item`, its distinct Kio' name, such as
+`Item_n2`, supplies the host name. Allocate a local spelling when a name
+would shadow another name needed in that scope. A retained signature uses
+its own recorded declaration.
+
 **Applies when:** a host-facing identifier contains a Kio source-name component.
 
-Public word casing preserves the initial case and every leading/trailing
+Preserve native source naming where it already expresses the target interface.
+Rust and Python use native snake_case for functions, methods, module components
+and factories, preserving underscore affixes; their type components use
+PascalCase. For example, `do_work` remains `do_work`, and `Native_token` becomes
+`NativeToken`.
+JS, TypeScript, Go, Java, Swift and Haskell use public word casing in the roles
+specified by their backend pages. These conventions do not require another
+target to rename an already native interface. Public word casing
+preserves the initial case and every leading/trailing
 underscore, removes internal word-separating underscores, and capitalizes
 each following word's initial: `do_work` → `doWork`, `Native_token` →
 `NativeToken`, `_do_work_` → `_doWork_`. Title word casing additionally
@@ -592,9 +634,12 @@ capitalizes the first letter where host export or branding syntax requires it.
 Apply this conversion to each semantic component separately, before inserting
 fixed role prefixes, module/type/member separators, or indexed slot suffixes.
 Those fixed components are not source words and are not re-cased.
+Python applies its [callable keyword escape](python.md#item-naming) when forming
+the preferred spelling; actual collisions then follow public-name allocation.
 
-A source-readable exact component applies word casing before escaping
-remaining `_` as `_u`; an exact slash-path also escapes `/` as `_s`.
+Where a backend's documented exact public-name frame uses word casing, apply
+that conversion before escaping remaining `_` as `_u`; an exact slash-path
+also escapes `/` as `_s`.
 Source-readable length frames calculate lengths from the converted, escaped
 component, not from the old source spelling. A frame whose format uses
 unescaped components instead counts their converted UTF-8 bytes. Raw nominal
@@ -605,16 +650,49 @@ uses word casing. Each backend's § Item naming specifies its host syntax and
 role-framing realization.
 
 Names within one artifact that become separate filesystem entries must also
-remain distinct under case-insensitive filename comparison. For Java's
-class-bearing nominal and facade type names, preserving source word boundaries
-takes precedence over word casing; value and member selectors still use word
-casing. See [Java item naming](java.md#item-naming).
+remain distinct under case-insensitive filename comparison. Java uses word
+casing for source modules and nominal types: `contacts/Contact_id` becomes
+`Shapes.Contacts.ContactId`. Two candidates that would produce the same
+classfile use the shared collision rule. Generated facade class names that
+encode several source components preserve their word boundaries as specified
+in [Java item naming](java.md#item-naming).
 
-Naming is declaration-local: the resolved semantic identity, naming role and
-effective package namespace determine a public name, never declaration order
-or the presence of another declaration. Host keyword escaping and exact
-role-separated fallbacks preserve those distinctions. No old-spelling aliases
-are added by the word-casing rule.
+The resolved semantic identity, naming role and effective package namespace
+determine the preferred native spelling. Actual collisions follow the shared
+allocation rule below. No old-spelling aliases are added by word casing.
+
+### Public-name allocation
+
+**Applies when:** distinct source-derived public entries compete for a name in
+the same native namespace.
+
+Use the target language's actual collision rules, including relevant filename
+equivalence. Independent native namespaces can retain identical spellings.
+Within a conflicting namespace, replay the sealed signature history: an
+earlier entry keeps its allocated name. Among entries first present in the same
+recorded version, source modules have first priority, followed by source
+declarations and then generated helpers. Within each group the backend orders
+claims by semantic identity. Source declaration order
+does not decide a tie. Entries absent from sealed history form one final
+provisional group, including the entire interface when no history is supplied.
+
+Give a new conflicting entry a legal alternative, checking existing allocations
+and other new entries' preferred names before choosing a fallback. A fallback
+can itself collide and must remain distinguishable. Keyword escapes, source
+casing and generated public entries participate in their actual native scopes.
+
+Retirement does not erase allocation history. A surviving entry keeps its
+alternative spelling after its former competitor disappears; a retained
+compatibility entry keeps its original spelling. Withdrawing and later
+reintroducing an entry starts a new allocation episode, so it can receive the
+preferred spelling when that spelling is available again. Signature history
+records source-interface evolution; compatibility across compiler API changes
+also remains governed by [Host API stability](#host-api-stability).
+
+Shorten source-derived public names or paths only to satisfy an applicable
+native language, compiler or output constraint. A readability preference is
+not a length restriction. Backend pages identify the actual constraints and
+their spelling rules; presentation does not redefine semantic type identity.
 
 ### Branded naming
 
@@ -633,34 +711,32 @@ explicit namespace component uses `KioNs_` followed by the lowercase
 hexadecimal UTF-8 bytes (`MyPkg` → `KioNs_4d79506b67`). The classes are disjoint.
 A leading `__` outside the canonical reserved-default frame belongs to this
 explicit `KioNs_` domain, not the user-declarable source-name domain.
-Java uses the final dotted segment; Rust uses its crate identifier after
-Cargo's `-` → `_` mapping. Swift uses its exact effective module namespace as
-the handle; Haskell uses its exact final module segment, without re-casing
-an explicit override.
+Java takes the final dotted segment. Rust uses its crate identifier after
+Cargo's `-` → `_` mapping. Swift and Haskell preserve their configured module
+namespace when qualifying package members.
 
-For the `create_` factory form, the value brand lowercases the initial of an
-ordinary title brand, but preserves `KioPkg_` and `KioNs_` frames exactly.
-The fixed `create_` prefix stays fixed: namespace `my_pkg` gives
-`create_myPkg`, not `create_my_pkg` or `createMyPkg`, on Rust and Python.
-For package `greeter` (default namespace `greeter`, or `Greeter` on
-Swift/Haskell):
+For the Rust and Python `create_` factory form, a source-shaped namespace
+retains its exact snake spelling (`my_pkg` → `create_my_pkg`). A reserved
+default uses `__kio_pkg_` followed by the escaped source; any other explicit
+namespace uses `__kio_ns_` followed by lowercase hexadecimal UTF-8 bytes.
+These value-brand classes are disjoint from source-shaped names.
+For a package named `greeter`, the public entry points follow each host's
+module and type conventions.
 
-| Surface | Canonical name | Rendering |
+| Backend | Create the package | Handle and host contract |
 | --- | --- | --- |
-| Package handle type | Public namespace brand described above; fixed `Package` in Go | `Greeter`; `greeter.Package` in Go |
-| Host contract type | The handle name + `Host`; fixed `Host` in Go | `GreeterHost`; `greeter.Host` in Go |
-| Factory | Fixed host-language factory frame + public brand, or a namespace-qualified member | `create_greeter` (Rust, Python), `createGreeter` (JS, TS, Haskell), `greeter.New` (Go), `createGreeter(host:)` (Swift); where the factory is a static member of the handle type (Java), it is `create` |
+| JavaScript, TypeScript | `createGreeter(host)` | JavaScript uses ordinary objects. TypeScript names the handle `Greeter` and the host contract `GreeterHost`. |
+| Python, Rust | `create_greeter(host)` | `Greeter` is the handle. Python provides a `GreeterHost` protocol. A Rust host implements the traits of its source modules. |
+| Java | `Greeter.create(host)` | `Greeter` is the handle and `GreeterHost` supplies the module providers. |
+| Go | `greeter.New(host)` | The package exports `Package` and `Host`, subject to the shared name-allocation rules. |
+| Swift | `Greeter.create(host: host)` | The handle is `Greeter.Package<H>` and the host conforms to `GreeterHost`. |
+| Haskell | `Greeter.create context` | The handle is `Greeter.Package h m`. The host provides the required source-module instances. |
 
-Branding distinguishes selectively imported types and factories such as
-`AlphaHost` / `BetaHost` and `createAlpha` / `createBeta`. Go instead uses
-ordinary package qualification (`alpha.Host`, `beta.Host`, `alpha.New`) with
-fixed role names; the package name need not be repeated in each member.
-Namespace qualification
-separates packages even when two dotted namespaces share a final segment and
-therefore a brand. Overriding `namespace` on same-named packages separates
-their namespace identities; changing the brand-bearing component also
-separates their public brands. A dynamically-typed backend needs no named
-handle or host type; its factory carries the brand.
+Module qualification distinguishes packages even when their dotted namespaces
+end in the same segment. Hosts importing branded names directly can use
+distinct names such as `AlphaHost` and `BetaHost`. Setting different
+`namespace` values separates same-named packages. Changing the component
+that supplies the brand also distinguishes their public factory or type names.
 
 ### Coexistence
 
@@ -741,6 +817,19 @@ one path must remain usable through the other using the documented host
 interface; separately usable but incompatible public and private shapes do not
 satisfy this rule.
 
+A generic identity `[A] A -> A` accepts every value representation admitted for
+`A` by the backend's documented interface, including structural and nominal
+values, opaque constructor applications and function values, under the existing
+value and lifetime constraints. Its result remains usable as the same public
+type under that backend's value, sharing and effect contract. Where the host
+natively expresses the required generic scheme or ordinary callable signature,
+use its ordinary generics, values and closures. The caller does not select a
+compiler codec, wrap an ordinary callable, or choose an exact representation
+merely to compensate for private erased storage. A backend-specific encoding
+is justified only by a concrete relationship the native host cannot express,
+assessed for the complete scheme; a limitation of the current codec or marker
+design is not that proof.
+
 A host-selected constructor `F` is opaque unless its declared contract supplies
 an operation. For example, substituting `T = Int` in `F[T & Bool]` cannot require
 the backend to inspect or map `F` to convert its payload into `F[Int & Bool]`.
@@ -810,20 +899,22 @@ each source stage exactly once. This host presentation does not change Kio
 call inference, semantic signature equality, or the dynamic loader's canonical
 descriptor groups.
 
-An exported fn's host surface additionally compacts **across declaration-head
-value groups** into one facade call. The boundary wrapper applies the internal
-curried layers one group at a time, so the host never sees the intermediate
-closures. Type-binder groups remain in their declared positions while the
-wrapper performs that internal application, but they add no host value
+Where a backend's declared native callable presentation compacts exported
+value groups, an exported fn takes those groups in one call and the adapter
+applies the original internal curried layers in order. This is a host
+presentation rule, not a change to Kio function-type identity; a target with
+Kio's native callable surface preserves the original public stages. Each
+backend's specified group presentation remains unchanged. In a compacted view,
+type-binder groups remain in their declared positions while the wrapper
+performs that internal application, but they add no host value
 parameters; the wrapper supplies or consumes their required internal stages
 before advancing to the next value group. A curried function *value* crossing
 the boundary (a closure parameter or return) stays curried:
 each `Function(Pᵢ, Rᵢ)` layer maps to one call, with intervening `Forall`
-stages adapted without adding a value argument. The semantic walk is a
-product-theoretic rule rather than a printer convention: exported value groups
-are finite products at the Kio level, tuple values are elements of those
-products, and Kio uses the right-associated binary tree as the definitional
-representation. Local function values and macro glue keep their product
+stages adapted without adding a value argument. Within each value group, the
+semantic walk follows Kio's right-associated binary product representation;
+it does not identify successive function layers with one product domain.
+Local function values and macro glue keep their product
 type; only a prepared host-boundary facade receives the semantic slot plan and
 paired execution layout. See
 [`specs/language.md` § Type parameters](../language.md#type-parameters)
@@ -1050,8 +1141,7 @@ re-emits:
   is preferable to a dead supply obligation for every new host.
 - **The deprecation window is emitter policy.** *How long* a backend keeps
   re-emitting a removed item is the emitter's decision, read from the `remove`
-  / `add` history. The changelog itself performs no window bookkeeping (see
-  [`../versioning.md` § History growth and `compact`](../versioning.md#history-growth-and-compact)).
+  / `add` history. The changelog itself performs no window bookkeeping.
 - **The contravariant asymmetry still holds.** Re-emit addresses *removal*
   source-stability only. Adding a host item remains a breaking env change on
   every backend — the host must supply the new item or construction fails.
@@ -1202,8 +1292,8 @@ Each backend page documents its own realization under a § Higher-kinded types s
 - **TypeScript** ([`ts.md`](ts.md#higher-kinded-types)) — natural-exact skin over a type-erased runtime; the runtime body is the JS backend's `.js` verbatim, so `F[A]` carries no additional runtime representation, while the `.d.ts` preserves the exact constructor/application relation through its structural `TypeLambda`, `Apply`, and `Bind` protocol.
 - **Python** ([`python.md`](python.md#higher-kinded-types)) — natural-exact skin over a type-erased runtime; type application does not rewrap values, while the typed-stub package preserves its declaration-owned constructor and application relation. Nominal construction and projection follow the declared carrier and visibility contract, and a polymorphic newtype payload retains its staged callable shape.
 - **Java** ([`java.md`](java.md#higher-kinded-types)) — the private body uses `Object`; the exact public skin names each declaration with a constructor marker, records `F[A]` through its typed application witness, and owns the conversion to that carrier. Private body identity does not replace the public witness relation.
-- **Rust** ([`rust.md`](rust.md#higher-kinded-types)) — the body is type-erased; the exact public skin represents every saturated value type with a `KioType` marker and `Facade`, represents an abstract constructor application with `KioAppliedN<F, ...>` / `KioApplyN<F, ...>`, and converts explicitly through the opaque stored representation. Rust does not require or claim native `F::Apply` equality.
-- **Go** ([`go.md`](go.md#higher-kinded-types)) — the private body uses `any`; the public skin uses exact kind-constrained type indices, `Prepared[I]`, free slot/declaration boundary conversion functions, declaration-owned application carriers, and typed selection helpers for first-class `TypeStage` values. Selection preserves each application stage and its captured host conversion context without traversing opaque host storage.
+- **Rust** ([`rust.md`](rust.md#higher-kinded-types)) — an applied constructor selects its exact `KioType` descriptor through `F::Apply<A, ...>`. The descriptor's `Facade` supplies the native value type and its codec crosses the erased body boundary, including through invariant storage.
+- **Go** ([`go.md`](go.md#higher-kinded-types)) — the private body uses `any`; exported generic methods accept ordinary native values and use declaration-owned application carriers. Typed selection helpers represent first-class type stages where Go's native type system requires them. Selection preserves application stages and their captured host conversion context without traversing opaque host storage.
 - **Swift** ([`swift.md`](swift.md)) — the private body stores canonical native values as `Any`; the exact public skin uses declaration-owned constructor markers and unary application carriers. Private lexical type witnesses construct those same native types; opaque host-owned payloads are neither traversed nor reindexed.
 - **Haskell** ([`haskell.md`](haskell.md#body-model)) — native-HKT; `F[A]` maps to `f a`. Direct known declarations may use consecutive native `forall`s, while escaped polymorphic values have one internal monadic stage per binder.
 
@@ -1226,6 +1316,43 @@ Each backend page describes its concrete realization:
 - **native-HKT** — stores the polymorphic field at its rank-N type directly (e.g. Haskell `RankNTypes`). Its internal first-class callable representation retains one stage per binder; on Haskell each stage returns the next value through the host-selected monad. An adapter may pure-lift a work-free stage but does not remove it. A known declaration may separately keep consecutive binders compact in its direct scheme. Construction and projection use the backend's ordinary newtype representation and do not regroup binders. The dictionary itself is still an ordinary value Kio threads explicitly, not a host typeclass instance.
 
 A backend that ships HKT but lacks polymorphic-newtype-payload support is non-conformant. A claim that the gap is genuinely impossible requires matching concrete-caveat banners in `specs/backends/<lang>.md` and `docs/hosts/<lang>.md`, plus an emitter comment at the exact degradation site citing the detailed spec section; it is never a family divergence.
+
+## Host-interface example portfolio
+
+These executable examples illustrate the shared contracts through different
+host-language interfaces. Read the Kio input together with the host's calling,
+construction and inspection code: successful compilation alone does not show
+whether an interface is convenient to use.
+
+| Example | Kio source | What the host interface must preserve |
+| --- | --- | --- |
+| Looking up a contact | [Shared contacts package](../../ci/fixtures/host-docs/contacts.kio) | A host accepts a nominal ID, builds a row-typed record, and handles both arms of the lookup result. The [host guides](../../docs/hosts/) show the caller and the host implementation. |
+| Public and restricted nominal values | [Visibility combinations](../../test-data/goldens/00_success/ffi_newtype_visibility_facade/workdir/testapi/types.kio) | Construction and projection are independent capabilities, including inside compound, generic and recursive values. |
+| Nominal values in an opaque container | [Generic round trip](../../test-data/goldens/00_success/ffi_generic_nominal_opaque_roundtrip/workdir/testapi/main.kio) | A host-owned container retains its values and type relationships without an invented operation to traverse it. |
+| Exchanging an existential value | [Host and package producers](../../test-data/goldens/00_success/ffi_host_existential_roundtrip/workdir/testapi/main.kio) | Either side can supply a value with a hidden type and a function that consumes it. The recipient opens the package and calls that function with its matching payload. |
+| Polymorphic callbacks | [Host and package round trip](../../test-data/goldens/00_success/ffi_host_poly_function_newtype_roundtrip/) | Hosts can supply and receive callable values with the declared generic stages and behavior. |
+| Source module and declaration names | [Public names](../../test-data/goldens/00_success/ffi_public_word_names/workdir/) | Native naming remains readable while distinguishing the actual source declarations and module paths. |
+
+For an independently authored storage provider, see the [Go host that stores
+and extracts a generic callback](../../test-data/emissions/go/generic_named_callback_box/host/main.go).
+The [Rust constructor application client](../../test-data/emissions/rust/constructor_application_identity/host/main.rs)
+selects the same native storage for distinct Kio declarations and names an
+exact constructor witness. Read the provider or witness implementation as
+well as the code that calls the package.
+
+These shared inputs run through the ordinary corpus infrastructure. The
+[host-interface emission cases](../../test-data/emissions/README.md#host_interface)
+provide independently written native clients and compile-failure or runtime
+rejection controls for each backend. For example, the visibility checks pair
+allowed operations with attempts to forge a restricted value or read its
+hidden payload. The [host guides](../../docs/hosts/) show complete embedding
+workflows whose displayed host code is checked against the generated API.
+
+Keep explanatory comments with the executable example when they explain an
+observable requirement or why a tempting representation is unsuitable. Link
+to those sources when discussing a backend's realization instead of keeping a
+second copy of the example. The portfolio provides representative reading
+paths; the full corpus covers the remaining semantic and host-interface cases.
 
 ## What stays per-backend
 

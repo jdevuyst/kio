@@ -1,0 +1,5 @@
+mod string;
+
+pub type { Token: . { pub mk; pub get } }
+
+pub fn echo(value: Token) -> Token { value }

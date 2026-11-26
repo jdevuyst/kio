@@ -1,0 +1,15 @@
+pkg probe;
+
+build {
+  target java {
+    out "out/java/";
+    baseline v21;
+    namespace "probe"
+  }
+}
+
+bridge {
+  alpha;
+  contacts;
+  original
+}

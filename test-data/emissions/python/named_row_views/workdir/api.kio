@@ -1,0 +1,48 @@
+mod api;
+
+host type Text role(str);
+
+host type Box[T];
+
+pub type {
+  Name: Text;
+  Name_of[A]: A;
+  Email: Text;
+  Write_only: Text { pub mk; get };
+  Read_only: Text { mk; pub get };
+  Hidden: Text { mk; get };
+  Packed <A>: A { pub mk; pub get }
+}
+
+pub type Contact = Name & Email;
+
+pub type Write_record = Name & Write_only;
+
+pub type Read_record = Name & Read_only;
+
+pub type Hidden_record = Name & Hidden;
+
+pub type Packed_record = Name & Packed;
+
+pub type With_tail[A] = Name & A;
+
+pub type With_applied_field[A] = Name_of[A] & Email;
+
+host fn pack[T](value: T) -> Box[T];
+
+host fn unpack[T](value: Box[T]) -> T;
+
+pub fn box[T](value: T) -> Box[T] { pack(value) }
+
+pub fn unbox_contact(value: Box[Contact]) -> Contact { unpack(value) }
+
+pub fn view_read(name: Text, secret: Text) -> Read_record { (Name.mk(name), Read_only.mk(secret)) }
+
+pub fn observe_write(value: Write_record) -> Text {
+  let .(_, secret: Write_only) = value;
+  Write_only.get(secret)
+}
+
+pub fn hide(value: Text) -> Hidden { Hidden.mk(value) }
+
+pub fn pack_text(value: Text) -> Packed { Packed.mk[Text](value) }

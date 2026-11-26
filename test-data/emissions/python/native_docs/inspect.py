@@ -11,7 +11,7 @@ if sys.argv[1] in ("--strip-source", "--edit-source"):
     sys.exit(0)
 
 root = pathlib.Path(sys.argv[1])
-ast.parse((root / "native_docs.py").read_text(encoding="utf-8"))
+ast.parse((root / "native_docs" / "__init__.py").read_text(encoding="utf-8"))
 paths = sorted((root / "native_docs").glob("*.pyi"))
 trees = {path.name: ast.parse(path.read_text(encoding="utf-8")) for path in paths}
 assert trees, "no stub shards were emitted"
@@ -48,6 +48,9 @@ for marker in markers:
 for marker in ("PRIVATE-DOC", "MODULE-DOC", "UNBRIDGED-DOC"):
     assert not any(has(doc, marker) for doc in docs), f"leaked {marker}"
 
+token_doc = ast.get_docstring(classes["Token"], clean=False)
+assert token_doc and "`KioNewtype_M1_C7_testapiN5_Token`" in token_doc, "the allocated type name rewrote literal documentation"
+
 def child(node, name):
     field = next(item for item in node.body if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name) and item.target.id == name)
     annotation = field.annotation.value if isinstance(field.annotation, ast.Subscript) else field.annotation
@@ -55,8 +58,8 @@ def child(node, name):
     return classes[annotation.id]
 
 api = child(classes["NativeDocs"], "testapi")
-main_module = child(api, "KioModule_main")
-other_module = child(api, "KioModule_other")
+main_module = child(api, "main")
+other_module = child(api, "other")
 def method(node, name):
     return next(item for item in node.body if isinstance(item, ast.FunctionDef) and item.name == name)
 for node, expected, wrong in (

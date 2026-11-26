@@ -1,0 +1,49 @@
+sig collision v(5);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod collision/api {
+        pub type { Epoch: . { pub mk; pub get } };
+        host fn first(value: Epoch & . & .)
+      }
+    }
+  }
+}
+
+v(2) {
+  breaking {
+    add {
+      mod collision/api {
+        host fn second(value: Epoch & . & .)
+      }
+    };
+    modify {
+      mod collision/api {
+        pub type { Epoch: . & . { pub mk; pub get } }
+      }
+    };
+    remove {
+      collision/api.first
+    }
+  }
+}
+
+v(3) {
+  breaking {
+    remove {
+      collision/api.Epoch;
+      collision/api.second
+    }
+  }
+}
+
+v(4) {
+  nonbreaking {
+    add {
+      mod collision/interface/views/host/api/first {
+        pub fn marker(value: .)
+      }
+    }
+  }
+}

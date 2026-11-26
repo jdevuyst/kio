@@ -1,0 +1,5 @@
+{
+  "pythonVersion": "3.10",
+  "typeCheckingMode": "strict",
+  "extraPaths": ["../workdir/out/python/src"]
+}

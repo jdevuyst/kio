@@ -1,0 +1,12 @@
+pkg address;
+
+build {
+  target haskell {
+    out "out/haskell/";
+    baseline ghc9_10
+  }
+}
+
+bridge {
+  address
+}

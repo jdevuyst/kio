@@ -20,6 +20,12 @@
 //! internal nested-binary array rep to that FFI shape.
 
 pub mod emit;
+pub(crate) mod return_names;
+pub(crate) mod rows;
+#[cfg(feature = "cli")]
+pub(crate) use emit::lower_package_to_factory_module_with_histories;
+#[cfg(feature = "cli")]
+pub(crate) use return_names::{HostNameHistory, ReturnNameHistory};
 
 use super::{FieldAccessStyle, Profile, RuntimeSupport};
 
@@ -52,4 +58,5 @@ pub fn profile() -> Profile {
 
 pub use crate::backends::js::emit::{
     EmitError, lower_package_to_factory_module, lower_package_to_factory_module_cached,
+    lower_package_to_factory_module_with_changelog,
 };

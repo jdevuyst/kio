@@ -1,0 +1,7 @@
+mod history;
+
+host type H role(str);
+
+host fn echo(value: H) -> H;
+
+pub fn run(value: H) -> H { echo(value) }

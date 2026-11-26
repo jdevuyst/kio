@@ -30,7 +30,7 @@ build {
 
   target go {
     out "out/go/";
-    baseline v1_26
+    baseline v1_27
   };
 
   target haskell {

@@ -1,0 +1,9 @@
+mod api;
+
+pub type Reversed[A][B] = B & A;
+
+pub type Outcome[A][B] = Reversed[A][B] | .;
+
+pub type { _Outcome_left: . }
+
+pub fn relay[A][B](value: Outcome[A][B]) -> Outcome[A][B] { value }

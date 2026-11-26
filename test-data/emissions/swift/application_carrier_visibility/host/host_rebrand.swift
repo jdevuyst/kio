@@ -2,6 +2,6 @@ import CarrierControls
 
 struct One: CarrierControlsHost {}
 struct Two: CarrierControlsHost {}
-let pkg = createCarrierControls(host: One())
+let pkg = CarrierControls.create(host: One())
 let value = pkg.api.opaque(42, "opaque")
-let wrong: KioNewtype_api__Opaque<Two, Int, String> = value
+let wrong: Package<Two>.Api.Opaque<Int, String> = value

@@ -1,0 +1,5 @@
+mod a/u/b;
+
+host fn second();
+
+pub fn run() { second() }

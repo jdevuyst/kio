@@ -1,0 +1,7 @@
+mod api;
+
+host type Text role(str);
+
+pub type Current = Text & Text;
+
+pub fn echo(value: Current) -> Current { value }

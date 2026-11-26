@@ -1,0 +1,3 @@
+mod collision/api;
+
+pub type { Box: . & . & . { pub mk; pub get } }

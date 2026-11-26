@@ -1,0 +1,13 @@
+mod api;
+
+host type Number role(i32);
+
+host type Text role(str);
+
+host fn use[A](value: A);
+
+fn forward[A](value: A) { use(value) }
+
+pub fn through[A](value: A | Number) -> A | Number { forward[A | Number](value); value }
+
+pub fn sum_witness(value: Text | Number) -> Text | Number { value }

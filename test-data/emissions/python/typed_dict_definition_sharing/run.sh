@@ -14,7 +14,7 @@ import ast
 from pathlib import Path
 
 definitions = 0
-for path in Path("out/python/sharing").glob("*.pyi"):
+for path in Path("out/python/src/sharing").glob("*.pyi"):
     nodes = ast.parse(path.read_text(encoding="utf-8")).body
     typing_bindings = {
         alias.asname or alias.name

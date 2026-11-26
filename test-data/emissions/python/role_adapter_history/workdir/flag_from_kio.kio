@@ -1,0 +1,5 @@
+mod flag_from_kio;
+
+host fn ping();
+
+pub fn call() { ping() }

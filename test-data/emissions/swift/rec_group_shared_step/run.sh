@@ -9,7 +9,7 @@ cp -R workdir "$scratch/workdir"
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 
-find "out/$KIO_TARGET" -type f -name '*.swift' -exec cat {} + > "$scratch/emitted"
+find "out/$KIO_TARGET" -type f -name '*.swift' ! -name Package.swift -exec cat {} + > "$scratch/emitted"
 for payload in shared-first-effect shared-second-before shared-second-after shared-third-effect shared-fourth-effect; do
   count=$(awk -v payload="$payload" '
     {

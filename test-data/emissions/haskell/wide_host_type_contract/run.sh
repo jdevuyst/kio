@@ -7,27 +7,20 @@ trap 'rm -rf "$scratch"' 0 HUP INT TERM
 cp -R workdir "$scratch/workdir"
 cp -R host "$scratch/host"
 rm -rf "$scratch/workdir/out"
-mkdir -p "$scratch/ghc"
+mkdir -p "$scratch/logs"
 
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
-ghc -v0 -fforce-recomp -fno-code \
-  -odir "$scratch/ghc" \
-  -hidir "$scratch/ghc" \
-  -iout/haskell \
-  "$scratch/host/FullHost.hs"
-missing_log=$scratch/ghc/MissingHost.stderr
-if ghc -v0 -fforce-recomp -fno-code \
-  -odir "$scratch/ghc" \
-  -hidir "$scratch/ghc" \
-  -iout/haskell \
-  "$scratch/host/MissingHost.hs" >"$scratch/ghc/MissingHost.stdout" 2>"$missing_log"; then
+cd "$scratch"
+printf 'packages: workdir/out/haskell host\nactive-repositories: :none\n' > cabal.project
+
+cabal v2-build --offline -v0 lib:full
+if cabal v2-build --offline -v0 lib:missing >logs/missing.stdout 2>logs/missing.stderr; then
   printf 'wide_host_type_contract: missing T64 equation unexpectedly compiled\n' >&2
   exit 1
 fi
-missing_identity='api/T64'
-if ! grep -Fq "$missing_identity" "$missing_log"; then
+if ! grep -Fq 'api/T64' logs/missing.stderr; then
   printf 'wide_host_type_contract: missing-host fixture failed for an unrelated reason\n' >&2
-  cat "$missing_log" >&2
+  cat logs/missing.stderr >&2
   exit 1
 fi

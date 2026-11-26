@@ -1,0 +1,3 @@
+mod collision/api;
+
+host fn foo(value: . & . & .);

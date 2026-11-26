@@ -55,7 +55,13 @@ if [ "${1:-}" = --witness ]; then
       haskell)
         printf '%s\n' 'module Main where' 'main :: IO ()' 'main = if 20 + 22 == (42 :: Integer) then print (42 :: Integer) else fail "answer"' >Witness.hs
         GHC_PACKAGE_PATH="$(ghc --print-global-package-db)" ghc -no-user-package-db -package-env - -v0 Witness.hs -o haskell-witness
-        ./haskell-witness ;;
+        ./haskell-witness
+        mkdir -p cabal-witness
+        cp Witness.hs cabal-witness/Main.hs
+        printf '%s\n' 'cabal-version: 2.4' 'name: kio-toolchain-witness' 'version: 0.1.0.0' \
+          'build-type: Simple' 'executable witness' '  main-is: Main.hs' \
+          '  build-depends: base' '  default-language: Haskell2010' >cabal-witness/kio-toolchain-witness.cabal
+        (cd cabal-witness && cabal v2-run --offline witness) ;;
       *) printf 'error: unknown witness language: %s\n' "$language" >&2; exit 2 ;;
     esac
   done

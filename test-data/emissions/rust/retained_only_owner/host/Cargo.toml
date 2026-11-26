@@ -1,0 +1,12 @@
+[package]
+name = "retained-only-owner-host"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[features]
+retired_module = []
+retired_trait = []
+
+[dependencies]
+app = { path = "../workdir/out/rust" }

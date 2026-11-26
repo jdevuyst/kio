@@ -11,18 +11,18 @@ type HostChoice =
   | { _0: { Accepted: string } }
   | { _1: { _0: { Retry: number } } | { _1: { Rejected: string } } };
 
-const generatedEchoPair = pkg.api.KioModule_main.echoPair;
+const generatedEchoPair = pkg.api.main.echoPair;
 const generatedPairAsHost: (value: HostPair) => HostPair = generatedEchoPair;
 const hostPairAsGenerated: typeof generatedEchoPair =
   (value: HostPair): HostPair => value;
 
 const constructedPair: HostPair = { _0: { Name: "host" }, _1: { Counter: 7 } };
 const echoedPair: HostPair = generatedPairAsHost(constructedPair);
-const madePair: HostPair = pkg.api.KioModule_main.make("kio", 3);
+const madePair: HostPair = pkg.api.main.make("kio", 3);
 const name: string = echoedPair._0.Name;
 const counter: number = madePair._1.Counter;
 
-const generatedEchoChoice = pkg.api.KioModule_main.echoChoice;
+const generatedEchoChoice = pkg.api.main.echoChoice;
 const generatedChoiceAsHost: (value: HostChoice) => HostChoice = generatedEchoChoice;
 const hostChoiceAsGenerated: typeof generatedEchoChoice =
   (value: HostChoice): HostChoice => value;

@@ -1,0 +1,4 @@
+sig app v(4);
+v(1) { nonbreaking { add { mod api { host type H role(str) } } } }
+v(2) { nonbreaking { add { mod api { host fn h_from_kio() } } } }
+v(3) { nonbreaking { remove { api.H } } }

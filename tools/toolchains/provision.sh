@@ -313,7 +313,8 @@ toolchain_verify_selected() {
         continue ;;
       go) tc_executables=go ;;
       java) tc_executables='java javac' ;;
-      swift) tc_executables='swift swiftc' ;;
+      maven) tc_executables=mvn ;;
+      swift) tc_executables='swift-package swift swiftc' ;;
       ghcup) tc_executables=ghcup ;;
       *) toolchain_fail "no executable contract for $tc_tool" ;;
     esac
@@ -355,11 +356,17 @@ toolchain_verify_selected() {
         tc_observed=$("$tc_java_path" --version 2>&1)
         printf '%s\n' "$tc_observed" | grep -Fq "$tc_java" || toolchain_fail 'Java version mismatch'
         tc_observed=$(printf '%s' "$tc_observed" | tr '\n' ';') ;;
+      maven)
+        tc_observed=$(PATH="$TC_PATH:$PATH" "$tc_path" --version)
+        tc_maven_version=$(printf '%s\n' "$tc_observed" | sed -n '1s/^Apache Maven \([^ ]*\) .*/\1/p')
+        [ "$tc_maven_version" = "$tc_version" ] || toolchain_fail 'Maven version mismatch'
+        tc_observed=$(printf '%s' "$tc_observed" | tr '\n' ';') ;;
       swift)
         tc_observed=$("$tc_path" --version)
         tc_swift=$(printf '%s\n' "$tc_observed" | sed -n 's/.*Swift version \([0-9][0-9.]*\).*/\1/p' | head -1)
         case "$tc_swift" in *.*.*) ;; *.*) tc_swift=$tc_swift.0 ;; esac
         [ "$tc_swift" = "$tc_version" ] || toolchain_fail 'Swift version mismatch'
+        "$tc_install/bin/swift-package" --version >/dev/null || toolchain_fail 'Swift package manager is not runnable; check that this Swift build supports your OS and that its required libraries are installed'
         tc_observed=$(printf '%s' "$tc_observed" | tr '\n' ';') ;;
       ghcup) tc_observed=$("$tc_path" --numeric-version); [ "$tc_observed" = "$tc_version" ] || toolchain_fail 'GHCup version mismatch' ;;
     esac
@@ -532,7 +539,7 @@ toolchain_dispatch() {
       # shellcheck disable=SC1091
       . "$REPO_ROOT/tools/toolchains/ghcup.sh"
       toolchain_ghcup_version
-      printf 'ghc@%s (GHCup delegated compiler)\n' "$tc_ghc" ;;
+      printf 'ghc@%s (GHCup delegated compiler)\ncabal-install@%s (GHCup delegated tool)\n' "$tc_ghc" "$tc_cabal" ;;
     esac
     if [ "${TC_PLATFORM%%-*}" = linux ]; then
       tc_impls=$(printf '%s' "$TC_LANGUAGES" | tr ', ' '\n' | sed '/^$/d; s/^kio@//; s/^/kio@/')

@@ -1,0 +1,3 @@
+mod collision/interface/views/host/api/foo;
+
+pub fn marker(value: .) { value }

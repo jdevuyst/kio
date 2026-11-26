@@ -1,0 +1,5 @@
+mod contacts;
+
+pub fn relay(value: [X][A] X -> X, value_fn: [X] X -> X) -> [X] X -> X { value_fn }
+
+pub fn refill(value: [X][A] X -> X, value_fn: [X] X -> X) -> [X] X -> X { value_fn }

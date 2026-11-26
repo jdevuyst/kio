@@ -1,0 +1,12 @@
+cabal-version: 2.4
+name: history-retained-conflict
+version: 0.0.0
+build-type: Simple
+executable history-retained-conflict
+  main-is: Host.hs
+  build-depends: base, kio-collision
+  default-language: Haskell2010
+executable history-retained-conflict-absent
+  main-is: Absent.hs
+  build-depends: base, kio-collision
+  default-language: Haskell2010

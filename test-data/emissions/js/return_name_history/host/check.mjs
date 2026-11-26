@@ -1,0 +1,13 @@
+import { pathToFileURL } from "node:url";
+const { createApp } = await import(pathToFileURL(process.argv[2]).href);
+const api = createApp({ unused: { observe: () => null } }).api;
+const expected = process.argv[3];
+const absent = expected === "users" ? "users_" : "users";
+if (typeof api[expected].echo !== "function" || absent in api) throw Error("incorrect history allocation");
+if (typeof api.kid.run !== "function" || typeof api.kid_ !== "function") throw Error("incorrect same-generation tie");
+if (typeof api.Users.mk !== "function" || typeof api.Users.get !== "function") throw Error("missing nominal handle");
+const value = api.Users.mk();
+if (api.Users.get(value) !== null) throw Error("nominal members changed value");
+api[expected].echo();
+api.kid.run();
+api.kid_();

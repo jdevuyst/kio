@@ -151,6 +151,10 @@ type arguments are resolved before reaching it. Kio' retains bounded local
 checking rules; the distinction concerns which reasoning belongs in the
 surface elaborator and which belongs in the persistent core.
 
+Each compiler phase must have everything it needs in its declared inputs.
+Given the same package inputs and target configuration, compiling emitted Kio′
+must reproduce the host interface obtained by compiling the source directly.
+
 ## Human authors, AI tools, and compilers
 
 Kio is designed to be written and understood by people, generated and revised
@@ -204,6 +208,17 @@ host.
 Portability preserves Kio's semantics across host languages. It also requires
 usable host interfaces: embedding, calling, and loading a package are part of
 the language's practical design.
+
+### Human-centered host interfaces
+
+Generated host interfaces are APIs for people. Writing ordinary host code
+against these interfaces should be pleasant. Common operations should read
+naturally to a programmer familiar with the host language. Type safety should
+be appropriate to that language; marginal gains in static checking do not
+justify disproportionate complexity for callers. Clear names and type aliases
+can aid understanding even without adding static protection. Representation
+choices must preserve Kio’s semantics and access restrictions and remain
+coherent through generic code.
 
 ### Explicit host capabilities
 

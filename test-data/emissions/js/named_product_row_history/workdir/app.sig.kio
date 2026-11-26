@@ -1,0 +1,34 @@
+sig app v(3);
+
+v(1) {
+  breaking {
+    add {
+      mod defs {
+        host type Text role(str)
+      }
+    }
+  };
+  nonbreaking {
+    add {
+      mod api/users {
+        import defs { type Email };
+        import defs { type Name };
+        pub type Contact = Name & Email
+      };
+      mod defs {
+        pub type { Email: Text { pub mk; pub get } };
+        pub type { Name: Text { pub mk; pub get } }
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod api {
+        pub fn users()
+      }
+    }
+  }
+}

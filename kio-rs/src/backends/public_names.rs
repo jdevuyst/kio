@@ -4,6 +4,387 @@
 //! rules. Readable components retain source word boundaries through casing;
 //! exact frames preserve affixes, paths, and semantic roles separately.
 
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Source words for a host-supplied literal conversion, before target casing.
+pub(crate) fn role_adapter_suffix(direction: super::skin::FfiDir) -> &'static str {
+    match direction {
+        super::skin::FfiDir::In => "to_kio",
+        super::skin::FfiDir::Out => "from_kio",
+    }
+}
+
+/// Allocate lexical parameters in priority order. All available source leaves
+/// win their slots before a displaced parameter tries any contextual spelling.
+pub(crate) fn lexical_parameter_names<T>(
+    entries: &[(T, String)],
+    mut blocked: BTreeSet<String>,
+    unavailable: impl Fn(&str) -> bool,
+    owner: impl Fn(&T) -> Vec<String>,
+) -> Vec<String> {
+    let preferred = entries
+        .iter()
+        .map(|(_, leaf)| !unavailable(leaf) && blocked.insert(leaf.clone()))
+        .collect::<Vec<_>>();
+    entries
+        .iter()
+        .zip(preferred)
+        .map(|((entry, leaf), available)| {
+            if available {
+                return leaf.clone();
+            }
+            let mut candidate = leaf.clone();
+            for component in owner(entry).iter().rev() {
+                candidate.insert_str(0, component);
+                if !unavailable(&candidate) && blocked.insert(candidate.clone()) {
+                    return candidate;
+                }
+            }
+            loop {
+                candidate.push('_');
+                if !unavailable(&candidate) && blocked.insert(candidate.clone()) {
+                    return candidate;
+                }
+            }
+        })
+        .collect()
+}
+
+/// A potential source or generated name in one actual target namespace.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PublicNameClaim {
+    pub id: String,
+    pub scope: String,
+    pub preferred: String,
+    pub is_module: bool,
+    /// Whether this claim is directly owned by a source declaration.
+    pub is_source: bool,
+    /// Native equivalence keys forbidden for this claim in this epoch.
+    pub forbidden_keys: BTreeSet<String>,
+}
+
+/// A sealed generation's changes to actual claims and their native legality.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PublicNameDelta {
+    pub generation: u32,
+    pub added: Vec<PublicNameClaim>,
+    pub removed: Vec<String>,
+}
+
+/// Group native name changes from independent parts of a facade by sealed
+/// generation. Within a generation, preserve each input stream's ordering.
+#[cfg(feature = "cli")]
+pub(crate) fn group_name_deltas(
+    deltas: impl IntoIterator<Item = PublicNameDelta>,
+) -> BTreeMap<u32, PublicNameDelta> {
+    let mut generations = BTreeMap::<u32, PublicNameDelta>::new();
+    for delta in deltas {
+        match generations.entry(delta.generation) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(delta);
+            }
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                entry.get_mut().added.extend(delta.added);
+                entry.get_mut().removed.extend(delta.removed);
+            }
+        }
+    }
+    generations
+}
+
+/// Accumulate actual claims at sealed boundaries, preserving unique-source
+/// withdrawal/reintroduction episodes supplied by the target.
+#[derive(Default)]
+pub(crate) struct PublicNameHistory {
+    previous: BTreeMap<String, PublicNameClaim>,
+    deltas: Vec<PublicNameDelta>,
+}
+
+impl PublicNameHistory {
+    pub(crate) fn record(
+        &mut self,
+        generation: u32,
+        current: BTreeMap<String, PublicNameClaim>,
+        renewed: &BTreeSet<String>,
+    ) {
+        let added = current
+            .iter()
+            .filter(|(id, claim)| renewed.contains(*id) || self.previous.get(*id) != Some(*claim))
+            .map(|(_, claim)| claim.clone())
+            .collect();
+        let removed = self
+            .previous
+            .keys()
+            .filter(|id| renewed.contains(*id) || !current.contains_key(*id))
+            .cloned()
+            .collect();
+        self.previous = current;
+        self.deltas.push(PublicNameDelta {
+            generation,
+            added,
+            removed,
+        });
+    }
+
+    pub(crate) fn finish(self) -> Vec<PublicNameDelta> {
+        self.deltas
+    }
+}
+
+/// Allocate surviving claims, replaying only families with a possible
+/// preferred-name collision. A target's family must contain every preferred
+/// name and fallback which can collide with another member of that family.
+/// Targets provide their native equivalence and a legal, bounded-or-exhaustible
+/// candidate sequence. Historic claims include names which were later removed.
+pub(crate) fn allocate_public_names(
+    current: &[PublicNameClaim],
+    history: &[PublicNameDelta],
+    reserved: &BTreeMap<String, BTreeSet<String>>,
+    family: impl Fn(&str) -> String,
+    key: impl Fn(&str) -> String,
+    fallback: impl Fn(&str, usize) -> Option<String>,
+) -> Result<BTreeMap<String, String>, String> {
+    allocate_public_names_by_claim(
+        current,
+        history,
+        reserved,
+        family,
+        key,
+        |claim, index| fallback(&claim.preferred, index),
+        |_, _| true,
+    )
+}
+
+/// Allocate names which can be shared by declarations with disjoint native
+/// applicability. The predicate compares the two declaration identities.
+pub(crate) fn allocate_public_names_by_claim(
+    current: &[PublicNameClaim],
+    history: &[PublicNameDelta],
+    reserved: &BTreeMap<String, BTreeSet<String>>,
+    family: impl Fn(&str) -> String,
+    key: impl Fn(&str) -> String,
+    fallback: impl Fn(&PublicNameClaim, usize) -> Option<String>,
+    overlaps: impl Fn(&PublicNameClaim, &PublicNameClaim) -> bool,
+) -> Result<BTreeMap<String, String>, String> {
+    type Group = (String, String);
+    let mut candidates = BTreeMap::<Group, BTreeMap<String, PublicNameClaim>>::new();
+    let mut groups_by_id = BTreeMap::<String, Group>::new();
+    let mut constrained = BTreeSet::<Group>::new();
+    for claim in history.iter().flat_map(|delta| &delta.added).chain(current) {
+        let group = (claim.scope.clone(), family(&claim.preferred));
+        if groups_by_id
+            .insert(claim.id.clone(), group.clone())
+            .is_some_and(|old| old != group)
+        {
+            return Err(format!(
+                "public name claim `{}` changed its scope",
+                claim.id
+            ));
+        }
+        if !claim.forbidden_keys.is_empty() {
+            constrained.insert(group.clone());
+        }
+        let previous = candidates
+            .entry(group)
+            .or_default()
+            .insert(claim.id.clone(), claim.clone());
+        if previous.is_some_and(|previous| {
+            previous.id != claim.id
+                || previous.scope != claim.scope
+                || previous.preferred != claim.preferred
+                || previous.is_module != claim.is_module
+                || previous.is_source != claim.is_source
+        }) {
+            return Err(format!(
+                "public name claim `{}` changed its identity",
+                claim.id
+            ));
+        }
+    }
+    let mut competing = constrained;
+    for (group, claims) in &candidates {
+        let mut seen = BTreeMap::<String, Vec<&PublicNameClaim>>::new();
+        let reserved_keys = reserved.get(&group.0);
+        if claims.values().any(|claim| {
+            let candidate = key(&claim.preferred);
+            if reserved_keys.is_some_and(|keys| keys.contains(&candidate)) {
+                return true;
+            }
+            let earlier = seen.entry(candidate).or_default();
+            if earlier.iter().any(|other| overlaps(claim, other)) {
+                return true;
+            }
+            earlier.push(claim);
+            false
+        }) {
+            competing.insert(group.clone());
+        }
+    }
+    let current_groups = current
+        .iter()
+        .map(|claim| &groups_by_id[&claim.id])
+        .collect::<BTreeSet<_>>();
+    competing.retain(|group| current_groups.contains(group));
+    let mut active = BTreeMap::<Group, BTreeMap<String, PublicNameClaim>>::new();
+    let mut allocated = BTreeMap::<Group, BTreeMap<String, String>>::new();
+    let mut previous_generation = None;
+    for delta in history {
+        if previous_generation.is_some_and(|previous| delta.generation <= previous) {
+            return Err("public name history is not in generation order".to_owned());
+        }
+        previous_generation = Some(delta.generation);
+        let mut touched = BTreeSet::new();
+        for id in &delta.removed {
+            if let Some(group) = groups_by_id
+                .get(id)
+                .filter(|group| competing.contains(*group))
+            {
+                active.entry(group.clone()).or_default().remove(id);
+                if let Some(names) = allocated.get_mut(group) {
+                    names.remove(id);
+                }
+                touched.insert(group.clone());
+            }
+        }
+        for claim in &delta.added {
+            let group = &groups_by_id[&claim.id];
+            if competing.contains(group) {
+                active
+                    .entry(group.clone())
+                    .or_default()
+                    .insert(claim.id.clone(), claim.clone());
+                touched.insert(group.clone());
+            }
+        }
+        for group in touched {
+            let reserved_keys = reserved.get(&group.0).cloned().unwrap_or_default();
+            allocate_generation(
+                &active[&group],
+                allocated.entry(group.clone()).or_default(),
+                &reserved_keys,
+                &key,
+                &fallback,
+                &overlaps,
+            )?;
+        }
+    }
+    let mut final_active = BTreeMap::<Group, BTreeMap<String, PublicNameClaim>>::new();
+    let mut result = BTreeMap::new();
+    for claim in current {
+        let group = &groups_by_id[&claim.id];
+        if competing.contains(group) {
+            if final_active
+                .entry(group.clone())
+                .or_default()
+                .insert(claim.id.clone(), claim.clone())
+                .is_some()
+            {
+                return Err(format!("duplicate live public name claim `{}`", claim.id));
+            }
+        } else if result
+            .insert(claim.id.clone(), claim.preferred.clone())
+            .is_some()
+        {
+            return Err(format!("duplicate live public name claim `{}`", claim.id));
+        }
+    }
+    for (group, claims) in final_active {
+        let reserved_keys = reserved.get(&group.0).cloned().unwrap_or_default();
+        let names = allocated.entry(group).or_default();
+        allocate_generation(&claims, names, &reserved_keys, &key, &fallback, &overlaps)?;
+        result.extend(std::mem::take(names));
+    }
+    Ok(result)
+}
+
+fn allocate_generation(
+    active: &BTreeMap<String, PublicNameClaim>,
+    allocated: &mut BTreeMap<String, String>,
+    reserved: &BTreeSet<String>,
+    key: &impl Fn(&str) -> String,
+    fallback: &impl Fn(&PublicNameClaim, usize) -> Option<String>,
+    overlaps: &impl Fn(&PublicNameClaim, &PublicNameClaim) -> bool,
+) -> Result<(), String> {
+    let exhausted = allocate_public_name_epoch_overlapping(
+        active, allocated, reserved, key, fallback, overlaps,
+    );
+    match exhausted.first() {
+        Some(id) => Err(format!("no legal public name remains for `{id}`")),
+        None => Ok(()),
+    }
+}
+
+/// Assign names within a native scope, preserving surviving allocations.
+/// Return identities whose native constraints exhausted their candidates.
+pub(crate) fn allocate_public_name_epoch(
+    active: &BTreeMap<String, PublicNameClaim>,
+    allocated: &mut BTreeMap<String, String>,
+    reserved: &BTreeSet<String>,
+    key: &impl Fn(&str) -> String,
+    fallback: impl Fn(&PublicNameClaim, usize) -> Option<String>,
+) -> Vec<String> {
+    allocate_public_name_epoch_overlapping(active, allocated, reserved, key, fallback, &|_, _| true)
+}
+
+fn allocate_public_name_epoch_overlapping<'a>(
+    active: &'a BTreeMap<String, PublicNameClaim>,
+    allocated: &mut BTreeMap<String, String>,
+    reserved: &BTreeSet<String>,
+    key: &impl Fn(&str) -> String,
+    fallback: impl Fn(&PublicNameClaim, usize) -> Option<String>,
+    overlaps: &impl Fn(&PublicNameClaim, &PublicNameClaim) -> bool,
+) -> Vec<String> {
+    allocated.retain(|id, name| {
+        active
+            .get(id)
+            .is_some_and(|claim| !claim.forbidden_keys.contains(&key(name)))
+    });
+    let mut owners = BTreeMap::<String, Vec<&PublicNameClaim>>::new();
+    for (id, spelling) in allocated.iter() {
+        owners.entry(key(spelling)).or_default().push(&active[id]);
+    }
+    let mut reserve = |claim: &'a PublicNameClaim, spelling: &str| {
+        let k = key(spelling);
+        if reserved.contains(&k) || claim.forbidden_keys.contains(&k) {
+            return false;
+        }
+        let existing = owners.entry(k).or_default();
+        if existing.iter().any(|other| overlaps(claim, other)) {
+            return false;
+        }
+        existing.push(claim);
+        true
+    };
+    let mut incoming: Vec<_> = active
+        .values()
+        .filter(|claim| !allocated.contains_key(&claim.id))
+        .collect();
+    incoming.sort_by(|a, b| {
+        b.is_module
+            .cmp(&a.is_module)
+            .then(b.is_source.cmp(&a.is_source))
+            .then(a.id.cmp(&b.id))
+    });
+    let mut losers = Vec::new();
+    for claim in incoming {
+        if reserve(claim, &claim.preferred) {
+            allocated.insert(claim.id.clone(), claim.preferred.clone());
+        } else {
+            losers.push(claim);
+        }
+    }
+    let mut exhausted = Vec::new();
+    for claim in losers {
+        let mut candidates = (0..=usize::MAX).map_while(|index| fallback(claim, index));
+        if let Some(candidate) = candidates.find(|candidate| reserve(claim, candidate)) {
+            allocated.insert(claim.id.clone(), candidate);
+        } else {
+            exhausted.push(claim.id.clone());
+        }
+    }
+    exhausted
+}
+
 /// Render one Kio component with recoverable word boundaries. Leading and
 /// trailing underscores retain their count and side; internal separators are
 /// recovered from the uppercase initials they introduce.
@@ -94,14 +475,6 @@ impl FacadeSelector {
     }
 }
 
-/// Split a canonical slash-separated module path into role-bearing facade
-/// selectors.
-pub(crate) fn module_facade_path(path: &str) -> Vec<FacadeSelector> {
-    path.split('/')
-        .map(|segment| FacadeSelector::Module(segment.to_owned()))
-        .collect()
-}
-
 /// Encode a Kio identifier or canonical module path without losing source
 /// separators.
 pub(crate) fn encode_source_identity(source: &str) -> String {
@@ -159,21 +532,316 @@ pub(crate) fn host_module_key(module_path: &str) -> String {
     }
 }
 
-/// Whether every source underscore introduces a non-empty lowercase snake
-/// component. Case-converting backends may keep their idiomatic readable
-/// spelling exactly for this injective subset.
-pub(crate) fn has_readable_snake_components(source: &str) -> bool {
-    let bytes = source.as_bytes();
-    !bytes.is_empty()
-        && bytes[0] != b'_'
-        && bytes.iter().enumerate().all(|(index, byte)| {
-            *byte != b'_' || bytes.get(index + 1).is_some_and(u8::is_ascii_lowercase)
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn claim(id: &str, preferred: &str) -> PublicNameClaim {
+        PublicNameClaim {
+            id: id.to_owned(),
+            scope: "api".to_owned(),
+            preferred: preferred.to_owned(),
+            is_module: false,
+            is_source: true,
+            forbidden_keys: BTreeSet::new(),
+        }
+    }
+
+    fn allocate(
+        current: &[PublicNameClaim],
+        history: &[PublicNameDelta],
+        reserved: &BTreeMap<String, BTreeSet<String>>,
+    ) -> BTreeMap<String, String> {
+        allocate_public_names(
+            current,
+            history,
+            reserved,
+            |name| name.trim_end_matches('_').to_owned(),
+            str::to_owned,
+            |name, index| Some(format!("{name}{}", "_".repeat(index + 1))),
+        )
+        .expect("the test's fallback candidates are legal")
+    }
+
+    #[test]
+    fn history_keeps_a_fallback_after_the_earlier_claim_is_removed() {
+        let first = claim("api.return_", "return_");
+        let suffix = claim("api.return__", "return__");
+        let later = claim("api.return", "return_");
+        let history = [
+            PublicNameDelta {
+                generation: 1,
+                added: vec![first.clone(), suffix.clone()],
+                removed: vec![],
+            },
+            PublicNameDelta {
+                generation: 2,
+                added: vec![later.clone()],
+                removed: vec![],
+            },
+            PublicNameDelta {
+                generation: 3,
+                added: vec![],
+                removed: vec![first.id],
+            },
+        ];
+        let names = allocate(&[later, suffix], &history, &BTreeMap::new());
+        assert_eq!(names["api.return"], "return___");
+        assert_eq!(names["api.return__"], "return__");
+    }
+
+    #[test]
+    fn same_generation_reserves_other_preferred_names_before_fallbacks() {
+        let names = allocate(
+            &[
+                claim("api.return", "return_"),
+                claim("api.return_", "return_"),
+                claim("api.return__", "return__"),
+            ],
+            &[],
+            &BTreeMap::new(),
+        );
+        assert_eq!(names["api.return"], "return_");
+        assert_eq!(names["api.return_"], "return___");
+        assert_eq!(names["api.return__"], "return__");
+    }
+
+    #[test]
+    fn same_generation_source_module_precedes_value() {
+        let value = claim("a.value", "name");
+        let mut module = claim("z.module", "name");
+        module.is_module = true;
+        let names = allocate(&[value, module], &[], &BTreeMap::new());
+        assert_eq!(names["z.module"], "name");
+        assert_eq!(names["a.value"], "name_");
+    }
+
+    #[test]
+    fn source_precedes_synthetic_only_within_the_same_episode() {
+        let source = claim("z.source", "name");
+        let mut synthetic = claim("a.synthetic", "name");
+        synthetic.is_source = false;
+
+        let same = allocate(&[synthetic.clone(), source.clone()], &[], &BTreeMap::new());
+        assert_eq!(same["z.source"], "name");
+        assert_eq!(same["a.synthetic"], "name_");
+
+        let mut history = vec![
+            PublicNameDelta {
+                generation: 1,
+                added: vec![synthetic.clone()],
+                removed: vec![],
+            },
+            PublicNameDelta {
+                generation: 2,
+                added: vec![source.clone()],
+                removed: vec![],
+            },
+            PublicNameDelta {
+                generation: 3,
+                added: vec![],
+                removed: vec![synthetic.id.clone()],
+            },
+        ];
+        assert_eq!(
+            allocate(std::slice::from_ref(&source), &history, &BTreeMap::new())["z.source"],
+            "name_"
+        );
+        history.push(PublicNameDelta {
+            generation: 4,
+            added: vec![],
+            removed: vec![source.id.clone()],
+        });
+        history.push(PublicNameDelta {
+            generation: 5,
+            added: vec![source.clone()],
+            removed: vec![],
+        });
+        assert_eq!(
+            allocate(&[source], &history, &BTreeMap::new())["z.source"],
+            "name"
+        );
+    }
+
+    #[test]
+    fn readded_claim_starts_a_new_allocation_episode() {
+        let first = claim("api.return_", "return_");
+        let suffix = claim("api.return__", "return__");
+        let later = claim("api.return", "return_");
+        let history = [
+            PublicNameDelta {
+                generation: 1,
+                added: vec![first.clone(), suffix.clone()],
+                removed: vec![],
+            },
+            PublicNameDelta {
+                generation: 2,
+                added: vec![later.clone()],
+                removed: vec![],
+            },
+            PublicNameDelta {
+                generation: 3,
+                added: vec![],
+                removed: vec![first.id],
+            },
+            PublicNameDelta {
+                generation: 4,
+                added: vec![],
+                removed: vec![later.id.clone()],
+            },
+            PublicNameDelta {
+                generation: 5,
+                added: vec![later.clone()],
+                removed: vec![],
+            },
+        ];
+        let names = allocate(&[later, suffix], &history, &BTreeMap::new());
+        assert_eq!(names["api.return"], "return_");
+        assert_eq!(names["api.return__"], "return__");
+    }
+
+    #[test]
+    fn readded_in_same_generation_gets_a_fresh_spelling() {
+        let first = claim("api.return_", "return_");
+        let later = claim("api.return", "return_");
+        let history = [
+            PublicNameDelta {
+                generation: 1,
+                added: vec![first.clone()],
+                removed: vec![],
+            },
+            PublicNameDelta {
+                generation: 2,
+                added: vec![later.clone()],
+                removed: vec![],
+            },
+            PublicNameDelta {
+                generation: 3,
+                added: vec![later.clone()],
+                removed: vec![first.id, later.id.clone()],
+            },
+        ];
+        let names = allocate(&[later], &history, &BTreeMap::new());
+        assert_eq!(names["api.return"], "return_");
+    }
+
+    #[test]
+    fn legality_changes_displace_only_the_now_illegal_claim() {
+        let mut first = claim("api.get_class", "getClass");
+        let sibling = claim("api.get_class_", "getClass_");
+        let mut recorder = PublicNameHistory::default();
+        recorder.record(
+            1,
+            BTreeMap::from([(first.id.clone(), first.clone())]),
+            &BTreeSet::new(),
+        );
+        recorder.record(
+            2,
+            BTreeMap::from([
+                (first.id.clone(), first.clone()),
+                (sibling.id.clone(), sibling.clone()),
+            ]),
+            &BTreeSet::new(),
+        );
+        first.forbidden_keys.insert("getClass".to_owned());
+        recorder.record(
+            3,
+            BTreeMap::from([
+                (first.id.clone(), first.clone()),
+                (sibling.id.clone(), sibling.clone()),
+            ]),
+            &BTreeSet::new(),
+        );
+        let history = recorder.finish();
+        assert_eq!(
+            allocate(
+                &[claim("api.get_class", "getClass")],
+                &history[..1],
+                &BTreeMap::new()
+            )["api.get_class"],
+            "getClass"
+        );
+        let second = allocate(
+            &[claim("api.get_class", "getClass"), sibling.clone()],
+            &history[..2],
+            &BTreeMap::new(),
+        );
+        assert_eq!(second["api.get_class"], "getClass");
+        assert_eq!(second["api.get_class_"], "getClass_");
+        let final_names = allocate(&[first, sibling], &history, &BTreeMap::new());
+        assert_eq!(final_names["api.get_class"], "getClass__");
+        assert_eq!(final_names["api.get_class_"], "getClass_");
+    }
+
+    #[test]
+    fn conditional_members_share_names_only_for_disjoint_receiver_types() {
+        let left = claim("OnlyLeft", "field");
+        let right = claim("OnlyRight", "field");
+        let either = claim("Either", "field");
+        let same_epoch = PublicNameDelta {
+            generation: 1,
+            added: vec![left.clone(), right.clone()],
+            removed: Vec::new(),
+        };
+        let new_common_member = PublicNameDelta {
+            generation: 2,
+            added: vec![either.clone()],
+            removed: Vec::new(),
+        };
+        let names = allocate_public_names_by_claim(
+            &[left, right, either],
+            &[same_epoch, new_common_member],
+            &BTreeMap::new(),
+            |_| "field".to_owned(),
+            str::to_owned,
+            |claim, index| Some(format!("{}{}", claim.preferred, "_".repeat(index + 1))),
+            |a, b| a.id == "Either" || b.id == "Either" || a.id == b.id,
+        )
+        .unwrap();
+        assert_eq!(names["OnlyLeft"], "field");
+        assert_eq!(names["OnlyRight"], "field");
+        assert_eq!(names["Either"], "field_");
+    }
+
+    #[test]
+    fn native_scope_reports_only_the_claims_that_cannot_fit() {
+        let active = [
+            claim("first", "Pa"),
+            claim("second", "Pa"),
+            claim("third", "Pa"),
+            claim("other", "P_"),
+        ]
+        .into_iter()
+        .map(|claim| (claim.id.clone(), claim))
+        .collect();
+        let mut names = BTreeMap::from([("first".to_owned(), "Pa".to_owned())]);
+        let exhausted = allocate_public_name_epoch(
+            &active,
+            &mut names,
+            &BTreeSet::new(),
+            &str::to_owned,
+            |claim, index| match (claim.id.as_str(), index) {
+                (_, 0) => Some("P_".to_owned()),
+                ("second", 1) => Some("P2".to_owned()),
+                _ => None,
+            },
+        );
+        assert_eq!(exhausted, ["third"]);
+        assert_eq!(names["first"], "Pa");
+        assert_eq!(names["second"], "P2");
+        assert_eq!(names["other"], "P_");
+        assert!(!names.contains_key("third"));
+    }
+
+    #[test]
+    fn fixed_names_participate_in_candidate_and_fallback_collisions() {
+        let reserved = BTreeMap::from([(
+            "api".to_owned(),
+            BTreeSet::from(["foo".to_owned(), "foo_".to_owned()]),
+        )]);
+        let names = allocate(&[claim("api.foo", "foo")], &[], &reserved);
+        assert_eq!(names["api.foo"], "foo__");
+    }
 
     #[test]
     fn readable_public_components_preserve_paths_affixes_and_word_boundaries() {

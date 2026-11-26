@@ -1,0 +1,39 @@
+sig history v(5);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod api {
+        pub fn child()
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod api/child {
+        pub fn value()
+      }
+    }
+  }
+}
+
+v(3) {
+  breaking {
+    remove {
+      api.child
+    }
+  }
+}
+
+v(4) {
+  nonbreaking {
+    add {
+      mod api {
+        pub fn child()
+      }
+    }
+  }
+}

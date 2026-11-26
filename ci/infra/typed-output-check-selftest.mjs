@@ -43,12 +43,13 @@ if (tool === 'mise') {
       const out = row.absolute ?? process.cwd() + '/' + row.output;
       fs.mkdirSync(out, { recursive: true });
       if (row.missing) continue;
-      const runtime = path.join(out, row.namespace + (row.backend === 'ts' ? '.js' : '.py'));
-      fs.writeFileSync(runtime, 'runtime');
-      if (row.backend === 'ts') fs.writeFileSync(path.join(out, row.namespace + '.d.ts'), row.invalid ? 'invalid' : 'valid');
-      else {
-        const stub = path.join(out, row.namespace);
+      if (row.backend === 'ts') {
+        fs.writeFileSync(path.join(out, row.namespace + '.js'), 'runtime');
+        fs.writeFileSync(path.join(out, row.namespace + '.d.ts'), row.invalid ? 'invalid' : 'valid');
+      } else {
+        const stub = path.join(out, 'src', row.namespace);
         fs.mkdirSync(stub, { recursive: true });
+        fs.writeFileSync(path.join(stub, '__init__.py'), 'runtime');
         fs.writeFileSync(path.join(stub, '__init__.pyi'), 'from ._kio_stub_0000 import *\\n');
         fs.writeFileSync(path.join(stub, '_kio_stub_0000.pyi'), row.invalid ? 'invalid' : 'valid');
       }
@@ -57,13 +58,15 @@ if (tool === 'mise') {
 } else {
   if (tool === 'tsc' && (args.length !== 3 || args[0] !== '--strict' || args[1] !== '--noEmit')) process.exit(98);
   if (tool === 'pyright') {
-    if (args.length !== 3 || args[0] !== '--project') process.exit(98);
+    if (args.length !== 4 || args[0] !== '--project') process.exit(98);
+    if (path.basename(args[2]) !== '__init__.pyi' || path.basename(args[3]) !== '_kio_stub_0000.pyi' ||
+        path.dirname(args[2]) !== path.dirname(args[3]) || !fs.statSync(args[2]).isFile()) process.exit(98);
     const policy = JSON.parse(fs.readFileSync(args[1], 'utf8'));
     if (policy.typeCheckingMode !== 'strict' || policy.pythonVersion !== '3.10') process.exit(98);
   }
   const input = args.at(-1);
   fs.appendFileSync(process.env.TYPED_TEST_EVENTS, JSON.stringify({ input }) + '\\n');
-  const text = fs.readFileSync(tool === 'tsc' ? input : path.join(input, '_kio_stub_0000.pyi'), 'utf8');
+  const text = fs.readFileSync(input, 'utf8');
   if (text === 'invalid') process.exit(1);
 }
 `);
@@ -121,11 +124,13 @@ if (tool === 'mise') {
     run(backend, 'stale-noop', { rows: [rows[0]], noop: true }, 1, 0, workdir => {
       const out = path.join(workdir, rows[0].output);
       fs.mkdirSync(out, { recursive: true });
-      fs.writeFileSync(path.join(out, `${rows[0].namespace}.${backend === 'ts' ? 'js' : 'py'}`), 'runtime');
-      if (backend === 'ts') fs.writeFileSync(path.join(out, `${rows[0].namespace}.d.ts`), 'valid');
-      else {
-        const stub = path.join(out, rows[0].namespace);
-        fs.mkdirSync(stub);
+      if (backend === 'ts') {
+        fs.writeFileSync(path.join(out, `${rows[0].namespace}.js`), 'runtime');
+        fs.writeFileSync(path.join(out, `${rows[0].namespace}.d.ts`), 'valid');
+      } else {
+        const stub = path.join(out, 'src', rows[0].namespace);
+        fs.mkdirSync(stub, { recursive: true });
+        fs.writeFileSync(path.join(stub, '__init__.py'), 'runtime');
         fs.writeFileSync(path.join(stub, '__init__.pyi'), 'from ._kio_stub_0000 import *\n');
         fs.writeFileSync(path.join(stub, '_kio_stub_0000.pyi'), 'valid');
       }

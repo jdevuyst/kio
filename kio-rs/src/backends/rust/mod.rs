@@ -59,4 +59,9 @@ pub fn profile() -> Profile {
     }
 }
 
-pub use emit::{EmitError, LowerOptions, RustCrate, lower_package, lower_package_with_options};
+pub use emit::{
+    EmitError, LowerOptions, RustCrate, lower_package, lower_package_with_options,
+    lower_package_with_signature_file,
+};
+#[cfg(feature = "cli")]
+pub(crate) use emit::{RustNameHistories, RustNameHistory, lower_package_with_history};

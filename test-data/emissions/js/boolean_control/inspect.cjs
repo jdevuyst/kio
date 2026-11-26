@@ -1,4 +1,4 @@
-const assert = require('node:assert/strict');
+const assert = require('assert').strict;
 const fs = require('node:fs');
 
 const file = process.argv[2];

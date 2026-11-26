@@ -4,3 +4,6 @@ sha256 = "4ec571732ee851b94576de89336fbbb762933ac755534f8f54eed72ef73145d4"
 
 [ghc.development]
 version = "9.10.3"
+
+[cabal.development]
+version = "3.16.1.0"

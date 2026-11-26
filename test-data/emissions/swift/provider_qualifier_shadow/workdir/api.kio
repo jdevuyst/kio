@@ -1,0 +1,5 @@
+mod api;
+
+host fn pair(value: . & .) -> . & .;
+
+pub fn run(value: . & .) -> . & . { pair(value) }

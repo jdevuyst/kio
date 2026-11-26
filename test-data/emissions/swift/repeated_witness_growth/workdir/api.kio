@@ -1,0 +1,3 @@
+mod api;
+
+pub fn echo[Item](value: Item) -> Item { value }

@@ -1,0 +1,38 @@
+sig archive v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod api {
+        import records { type Former };
+        host fn lookup(value: Former) -> Former;
+        host fn ping();
+        pub fn ready()
+      };
+      mod atoms {
+        pub type { Email: Text { pub mk; pub get } };
+        pub type { Name: Text { pub mk; pub get } };
+        host type Text role(str)
+      };
+      mod records {
+        import atoms { type Text };
+        pub type { Former: Text { pub mk; pub get } }
+      }
+    }
+  }
+}
+
+v(2) {
+  breaking {
+    modify {
+      mod records {
+        import atoms { type Email; type Name };
+        pub type Former = Name & Email
+      }
+    };
+    remove {
+      api.lookup;
+      api.ping
+    }
+  }
+}

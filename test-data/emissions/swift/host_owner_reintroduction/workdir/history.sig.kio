@@ -1,0 +1,42 @@
+sig history v(4);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod api_child {
+        host type Type;
+        host fn first(value: Type);
+        host fn ping()
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod api/child {
+        host fn ping()
+      }
+    }
+  }
+}
+
+v(3) {
+  breaking {
+    remove {
+      api_child.Type;
+      api_child.ping
+    }
+  };
+  nonbreaking {
+    add {
+      mod api_child {
+        host type Type;
+        host type Type_;
+        host fn ping();
+        host fn second(value: Type_)
+      }
+    }
+  }
+}

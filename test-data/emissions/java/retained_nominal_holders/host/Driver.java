@@ -13,16 +13,16 @@ public final class Driver {
 
   public static void main(String[] args) {
     Retention.create().api.unit();
-    retained(Shapes.KioModule_retired.class);
-    retained(Shapes.KioModule_retired.KioModule_deep.class);
-    retained(Shapes.KioModule_retired.KioModule_deep.Gone.class);
-    retained(Shapes.KioModule_shared.KioModule_removed.class);
-    retained(Shapes.KioModule_shared.KioModule_removed.Forgotten.class);
-    live(Shapes.KioModule_shared.class);
-    live(Shapes.KioModule_shared.KioModule_current.class);
-    live(Shapes.KioModule_shared.KioModule_current.Token.class);
-    if (!Shapes.KioModule_retired.KioModule_deep.Gone.class.isInterface()) throw new AssertionError("retained nullary carrier");
-    new Shapes.KioModule_shared.KioModule_current.Token(new Shapes.Unit()).value();
+    retained(Shapes.Retired.class);
+    retained(Shapes.Retired.Deep.class);
+    retained(Shapes.Retired.Deep.Gone.class);
+    retained(Shapes.Shared.Removed.class);
+    retained(Shapes.Shared.Removed.Forgotten.class);
+    live(Shapes.Shared.class);
+    live(Shapes.Shared.Current.class);
+    live(Shapes.Shared.Current.Token.class);
+    if (!Shapes.Retired.Deep.Gone.class.isInterface()) throw new AssertionError("retained nullary carrier");
+    new Shapes.Shared.Current.Token().value();
     System.out.println("retained nominal holder provenance ok");
   }
 }

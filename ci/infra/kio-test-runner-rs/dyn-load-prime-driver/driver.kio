@@ -146,6 +146,8 @@ host fn protocol_eprint(message: String);
 
 host fn protocol_exit(status: I32);
 
+host fn packed_event(event: String);
+
 // The selected shared protocol's exact host contract. The runner projects
 // `RunnerProtocol::contract()` into these indexed accessors; this driver
 // reconstructs the loader's ordinary `Host_adapter` representation from that
@@ -253,6 +255,14 @@ fn cb_pair_descriptor() -> Host_fn {
 
 fn forall_stage_descriptor() -> Host_fn {
   descriptor("driver"[String], "driver_forall_stage"[String], "() -> ."[String])
+}
+
+fn packed_reader_descriptor() -> Host_fn {
+  descriptor(
+  , "driver"[String]
+  , "packed_reader"[String]
+  , "(h{testapi.I32}) -> h{testapi.I32}"[String]
+  )
 }
 
 fn opaque_step_descriptor() -> Host_fn {
@@ -386,6 +396,11 @@ fn protocol_host_adapter() -> Host_adapter {
     } else if(string_eq(protocol_name(), "export-compound-input-once"[String])) {
       host_fn_bindings_cons(
       , mk_host_fn_binding(cb_pair_descriptor(), group_slots_cons(0[I32], group_slots_nil()))
+      , functions
+      )
+    } else if(string_eq(protocol_name(), "host-existential-roundtrip"[String])) {
+      host_fn_bindings_cons(
+      , mk_host_fn_binding(packed_reader_descriptor(), group_slots_cons(1[I32], group_slots_nil()))
       , functions
       )
     } else if(string_eq(protocol_name(), "opaque-compound-roundtrip"[String])) {
@@ -934,6 +949,56 @@ fn serve_protocol(descriptor: Host_fn, dom: Value) -> Call_result {
   } else if(host_fn_eq(descriptor, cb_pair_descriptor())) {
     print("callback\n"[String]);
     call_done(vproduct(vi32(9[I32]), vhost(scalar_of_str("callback-value"[String]))))
+  } else if(string_eq(protocol_name(), "host-existential-roundtrip"[String])) {
+    if(host_fn_eq(
+    , descriptor
+    , mk_host_fn(
+      , mk_host_id("testapi/arith"[String], "observe"[String])
+      , "(n{testapi/types.Packed}) -> h{testapi.I32}"[String]
+      )
+    )) {
+      packed_event("observe"[String]);
+      match(un_value(dom)) {
+        (
+        , .(pair: V_product) {
+            match(V_product.get(pair)) {
+              .(seed: Value, reader: Value) { call_apply(reader, seed) }
+            }
+          }
+        , .(_bad: V_closure | V_hostfn | V_sum | V_unit | V_host) {
+            call_stuck("expected packed payload"[String])
+          }
+        )
+      }
+    } else if(host_fn_eq(
+    , descriptor
+    , mk_host_fn(
+      , mk_host_id("testapi/arith"[String], "supply"[String])
+      , "() -> n{testapi/types.Packed}"[String]
+      )
+    )) {
+      packed_event("supply"[String]);
+      call_done(vproduct(
+      , vi32(61[I32])
+      , vhostfn(packed_reader_descriptor(), group_slots_cons(1[I32], group_slots_nil()), vals_nil())
+      ))
+    } else if(host_fn_eq(descriptor, packed_reader_descriptor())) {
+      packed_event("read"[String]);
+      match(as_i32(dom)) {
+        (
+        , .(seed: I32) {
+            if(eq_i32(seed, 61[I32])) {
+              call_done(vi32(97[I32]))
+            } else {
+              call_stuck("wrong packed seed"[String])
+            }
+          }
+        , .(_bad: .) { call_stuck("expected host seed"[String]) }
+        )
+      }
+    } else {
+      serve_default(descriptor, dom)
+    }
   } else if(host_fn_eq(descriptor, opaque_step_descriptor())) {
     match(as_i32(dom)) {
       (
@@ -1755,6 +1820,39 @@ fn script_opaque_product[P](surf: Surface[P]) {
   )
 }
 
+fn script_host_existential[P](surf: Surface[P]) {
+  let unit = surf.>select { Unit_in.get[P] };
+  compound_input_value(
+  , call_export(surf, "testapi/main.exercise"[String], unit)
+  , .(pair: P) {
+      compound_input_pair(
+      , surf
+      , pair
+      , .(left: P, right: P) {
+          if(string_eq(i32_line(surf, widen_sum(left)[P | Diag]), "37\n"[String])) {
+            if(string_eq(i32_line(surf, widen_sum(right)[P | Diag]), "83\n"[String])) {
+              print("existential host opening ok\n"[String])
+            } else {
+              runner_failure("expected second hidden result"[String])
+            }
+          } else {
+            runner_failure("expected first hidden result"[String])
+          }
+        }
+      )
+    }
+  );
+  if(string_eq(
+  , i32_line(surf, call_export(surf, "testapi/main.read_supplied"[String], unit))
+  , "97\n"[String]
+  )) {
+    packed_event("done"[String]);
+    print("existential package opening ok\n"[String])
+  } else {
+    runner_failure("unexpected supplied result"[String])
+  }
+}
+
 fn script_generic_nominal_opaque[P](surf: Surface[P]) {
   compound_input_value(
   , call_export(surf, "testapi/main.Wrapped.mk"[String], (surf.>select { I32_in.get[P] })(37[I32]))
@@ -1876,6 +1974,8 @@ fn dispatch_script[P](surf: Surface[P], proto: String) {
     script_opaque_product(surf)
   } else if(string_eq(proto, "opaque-compound-roundtrip"[String])) {
     script_opaque_compound(surf)
+  } else if(string_eq(proto, "host-existential-roundtrip"[String])) {
+    script_host_existential(surf)
   } else if(string_eq(proto, "generic-nominal-opaque-roundtrip"[String])) {
     script_generic_nominal_opaque(surf)
   } else {

@@ -4,31 +4,40 @@
 //! `PreparedBoundaryCallableSites` transaction. Live exact qualified host-type
 //! declarations remain independent root TypeVars even when two declarations
 //! share one primitive role. Role primitives occur only on the matching
-//! declaration-keyed `KioHostIn_…` / `KioHostOut_…` adapter methods.
+//! declaration-keyed host-to-Kio and Kio-to-host adapter methods.
 //! Parameterized host declarations and public newtypes use declaration-owned
 //! generic carriers; an `Mk` witness identifies each constructor at every
 //! application stage. Canonical binary values come from the shared value
 //! plan; named callable source partitions use the paired execution plan.
 //!
-//! Exact bindings and fallback adapter names use a reversible identity frame;
-//! ordinary role adapters use the readable per-declaration spelling. Site-local
-//! helpers append IDs from the prepared facade arena. Public names
-//! never consult declaration encounter order or ambient namespace occupancy,
-//! so adding an unrelated declaration cannot retarget an existing Python
-//! type, shape, adapter, or surface path.
+//! The Python package root allocates source types and contextual annotation
+//! names together against sealed signature history. Private declarations in
+//! stub shards carry the exact structural types. Source member visibility
+//! controls the separate operations on an instantiated package handle.
 
+use super::stub_fragment::Fragment;
 use crate::ast::{Role, Routed};
+use Fragment as F;
+
+macro_rules! stub {
+    ($($part:expr),+ $(,)?) => {{
+        let mut fragment = F::default();
+        $(fragment.append($part);)+
+        fragment
+    }};
+}
+
 use crate::backends::boundary_facade::{
-    BoundaryCallableHeadStage, BoundaryFacadeSiteOwner, BoundaryHostBindingOrigin,
-    BoundaryHostTypeBinding, BoundaryNominalDeclaration, BoundaryNominalDependencies,
-    CallableExecutionStage, CallableValueStageLayout, FacadeBinderId, FacadeUseId,
-    PreparedBoundaryCallableSite, PreparedBoundaryCallableSites, QualifiedTypeName,
+    BoundaryAliasUses, BoundaryCallableHeadStage, BoundaryFacadeSiteId, BoundaryFacadeSiteOwner,
+    BoundaryHostBindingOrigin, BoundaryHostTypeBinding, BoundaryNominalDeclaration,
+    BoundaryNominalDependencies, BoundaryRowField, CallableExecutionStage,
+    CallableValueStageLayout, FacadeBinderId, FacadeUseId, PreparedBoundaryAlias,
+    PreparedBoundaryCallableSite, PreparedBoundaryCallableSites, QualifiedTypeName, SemanticKey,
 };
 use crate::backends::namespace::{is_python_keyword, pascal_case};
-use crate::backends::public_names::readable_role_adapter_identity;
-use crate::backends::public_names::{
-    FacadeSelector, host_module_key, host_name_core, module_facade_path,
-};
+use crate::backends::public_names::{PublicNameClaim, PublicNameDelta, host_name_core};
+use crate::backends::return_names::ReturnNames;
+use crate::backends::skin::FfiDir;
 use crate::backends::value_plan::{ValueCapture, ValueDomainStep, ValuePlan, ValueUse, ValueUseId};
 #[cfg(all(test, feature = "surface"))]
 use crate::host_descriptor::exact_host_type_role;
@@ -108,19 +117,109 @@ pub fn lower_package_to_stub_with_signature(
     ns: &str,
     sig: Option<&(u32, crate::sig::ReplayedInterface)>,
 ) -> Result<String, EmitError> {
-    Ok(render_stub_artifact(package, ns, sig)?.source)
+    Ok(render_stub_artifact(package, ns, sig)?.flat_source())
 }
 
 pub(super) struct RenderedPythonStub {
-    pub(super) source: String,
+    declarations: Vec<StubDeclaration>,
+    allocated: BTreeMap<String, String>,
     pub(super) stage_bases: Vec<String>,
     pub(super) public_aliases: BTreeMap<String, String>,
+    pub(super) return_paths: BTreeMap<String, Vec<String>>,
+    pub(super) host_paths: BTreeMap<String, Vec<String>>,
+    pub(super) role_adapters: BTreeMap<String, RoleAdapters>,
+    pub(super) row_views: Vec<RenderedPythonRowView>,
     shared_owners: BTreeMap<String, String>,
+    shared_shape_names: BTreeMap<String, String>,
+    public_types: BTreeSet<String>,
+}
+
+#[derive(serde::Serialize)]
+pub(super) struct RoleAdapters {
+    to_kio: String,
+    from_kio: String,
+}
+
+#[derive(serde::Serialize)]
+pub(super) struct RenderedPythonRowView {
+    path: Vec<String>,
+    keys: Vec<String>,
+    construct: Vec<Option<PythonRowMember>>,
+    project: Vec<Option<PythonRowMember>>,
+}
+
+type PythonRowMember = (Vec<String>, &'static str, String);
+
+struct PreparedPythonRow<'a> {
+    name: &'a QualifiedTypeName,
+    alias: &'a PreparedBoundaryAlias,
+    fields: Vec<BoundaryRowField<'a>>,
+}
+
+impl<'a> PreparedPythonRow<'a> {
+    fn new(
+        name: &'a QualifiedTypeName,
+        alias: &'a PreparedBoundaryAlias,
+        sites: &PreparedBoundaryCallableSites,
+    ) -> Option<Self> {
+        let fields = alias.row_fields(sites)?;
+        Some(Self {
+            name,
+            alias,
+            fields,
+        })
+    }
+}
+
+fn row_field_key(key: &SemanticKey) -> String {
+    match key {
+        SemanticKey::Bare { name } => name.to_ascii_lowercase(),
+        SemanticKey::Qualified {
+            module_segments,
+            name,
+        } => {
+            format!(
+                "{}.{}",
+                module_segments.join("/"),
+                name.to_ascii_lowercase()
+            )
+        }
+        SemanticKey::Positional { index } => format!("_{index}"),
+    }
+}
+
+fn row_member_id(id: &BoundaryFacadeSiteId) -> PythonRowMember {
+    let (kind, newtype, member) = match id.owner() {
+        BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, member } => {
+            ("newtype_constructor", newtype, member)
+        }
+        BoundaryFacadeSiteOwner::NewtypeProjector { newtype, member } => {
+            ("newtype_projector", newtype, member)
+        }
+        _ => unreachable!("row members are nominal boundary sites"),
+    };
+    (
+        id.module_segments().to_vec(),
+        kind,
+        format!("{newtype}\0{member}"),
+    )
 }
 
 impl RenderedPythonStub {
     pub(super) fn into_package(self) -> Result<PythonStubPackage, EmitError> {
-        partition_python_stub(self.source, &self.shared_owners)
+        render_fragment_package(self)
+    }
+
+    fn flat_source(&self) -> String {
+        let mut source = String::from(PYTHON_STUB_HEADER);
+        for declaration in &self.declarations {
+            let body = declaration.body.render(|id, _, out| {
+                out.push_str(self.allocated.get(id).map_or(id, String::as_str));
+            });
+            source.push_str(&body);
+            source.push('\n');
+        }
+        source
     }
 }
 
@@ -129,12 +228,68 @@ pub(super) fn render_stub_artifact(
     ns: &str,
     sig: Option<&(u32, crate::sig::ReplayedInterface)>,
 ) -> Result<RenderedPythonStub, EmitError> {
+    render_stub_artifact_with_history(package, ns, sig, &[])
+}
+
+pub(super) fn render_stub_artifact_with_history(
+    package: &Package<Routed>,
+    ns: &str,
+    sig: Option<&(u32, crate::sig::ReplayedInterface)>,
+    history: &[PublicNameDelta],
+) -> Result<RenderedPythonStub, EmitError> {
+    render_stub_artifact_with_histories(package, ns, sig, history, &[])
+}
+
+pub(super) fn render_stub_artifact_with_histories(
+    package: &Package<Routed>,
+    ns: &str,
+    sig: Option<&(u32, crate::sig::ReplayedInterface)>,
+    history: &[PublicNameDelta],
+    host_history: &[PublicNameDelta],
+) -> Result<RenderedPythonStub, EmitError> {
     let prepared =
         PreparedBoundaryCallableSites::collect(package, sig.map(|(_, replayed)| replayed))
             .map_err(|error| EmitError {
                 message: format!("cannot prepare Python boundary: {error}"),
             })?;
-    PreparedPythonStub::new(package, &prepared, pascal_case(ns), ns).render()
+    let aliases = prepared
+        .public_aliases(package, None)
+        .map_err(|error| prepared_error(&format!("cannot prepare Python row aliases: {error}")))?;
+    let rows = aliases
+        .iter()
+        .filter_map(|(name, alias)| PreparedPythonRow::new(name, alias, &prepared))
+        .collect::<Vec<_>>();
+    let return_names = ReturnNames::with_aliases(
+        &prepared,
+        rows.iter().map(|row| row.name),
+        history,
+        super::RETURN_NAME_POLICY,
+    )
+    .map_err(|message| EmitError { message })?;
+    let claims = prepared
+        .host_bindings()
+        .filter(|binding| {
+            matches!(binding.origin(), BoundaryHostBindingOrigin::Live)
+                && matches!(binding.binding(), BoundaryHostTypeBinding::Role(_))
+        })
+        .flat_map(|binding| {
+            super::role_adapter_claims(
+                &binding.name().module_segments().join("/"),
+                binding.name().name(),
+            )
+        })
+        .collect();
+    let host_names = ReturnNames::host(&prepared, host_history, super::RETURN_NAME_POLICY, claims)
+        .map_err(|message| EmitError { message })?;
+    let stub = PreparedPythonStub::new(
+        package,
+        &prepared,
+        pascal_case(ns),
+        ns,
+        return_names,
+        host_names,
+    );
+    stub.render_with_views(&rows, &aliases, history)
 }
 
 /// Render the package's `<ns>/` typed-stub package for filesystem emission.
@@ -156,20 +311,57 @@ pub fn lower_package_to_stub_package_with_signature(
     render_stub_artifact(package, ns, sig)?.into_package()
 }
 
+#[derive(Clone, PartialEq)]
+enum SourceAliasParameter {
+    HostBinding(String),
+    Declaration(usize),
+}
+
 #[derive(Clone, Default)]
 struct PythonFacadeScope {
-    binders: BTreeMap<FacadeBinderId, String>,
+    source_shape_name: Option<(ValueUseId, String)>,
+    binders: BTreeMap<FacadeBinderId, F>,
+    typevars: BTreeMap<FacadeBinderId, String>,
+    aliases: Option<std::rc::Rc<BoundaryAliasUses>>,
+    stage_views: Option<std::rc::Rc<BTreeMap<usize, PythonStageView>>>,
 }
 
 impl PythonFacadeScope {
-    fn bind(&mut self, id: FacadeBinderId, rendered: String) {
-        self.binders.insert(id, rendered);
+    fn shape_label(&self, id: ValueUseId, role: &str, shared: bool) -> String {
+        if shared {
+            return role.to_owned();
+        }
+        let context = self
+            .aliases
+            .as_ref()
+            .and_then(|aliases| aliases.uses.get(&id))
+            .map(|alias| callback_name_component(alias.name.name()))
+            .or_else(|| {
+                self.stage_views
+                    .as_ref()
+                    .and_then(|views| views.get(&id.index()))
+                    .map(|view| view.preferred.clone())
+            })
+            .or_else(|| {
+                self.source_shape_name
+                    .as_ref()
+                    .and_then(|(root, label)| (*root == id).then(|| label.clone()))
+            });
+        match (context, role) {
+            (Some(label), "Product") => label,
+            (Some(label), _) => format!("{label}{role}"),
+            (None, _) => role.to_owned(),
+        }
     }
 
-    fn lookup(&self, id: FacadeBinderId) -> Result<&str, EmitError> {
+    fn bind(&mut self, id: FacadeBinderId, rendered: String) {
+        self.typevars.insert(id, rendered.clone());
+        self.binders.insert(id, F::reference(rendered));
+    }
+
+    fn lookup(&self, id: FacadeBinderId) -> Result<&F, EmitError> {
         self.binders
             .get(&id)
-            .map(String::as_str)
             .ok_or_else(|| prepared_error("facade refers to an unbound type variable"))
     }
 }
@@ -233,28 +425,35 @@ fn record_python_stub_batch_work(update: impl FnOnce(&mut PythonStubBatchWork)) 
 struct PythonTypedDictDefinition {
     owner: Option<String>,
     params: Vec<String>,
-    fields: Vec<(String, String)>,
+    fields: Vec<(String, F)>,
 }
 
 struct PreparedPythonStub<'a> {
     package: &'a Package<Routed>,
     prepared: &'a PreparedBoundaryCallableSites,
+    return_names: ReturnNames,
+    host_names: ReturnNames,
+    role_adapters: BTreeMap<String, RoleAdapters>,
     handle: String,
     namespace: String,
     root_bindings: BTreeMap<QualifiedTypeName, String>,
-    typevars: BTreeMap<String, String>,
-    declaration_defs: BTreeMap<String, String>,
-    shape_defs: BTreeMap<String, String>,
+    typevars: BTreeMap<String, F>,
+    binder_labels: BTreeMap<String, String>,
+    declaration_defs: BTreeMap<String, F>,
+    shape_defs: BTreeMap<String, F>,
+    shape_labels: BTreeMap<String, String>,
     typed_dict_representatives: BTreeMap<PythonTypedDictDefinition, String>,
-    protocol_defs: BTreeMap<String, String>,
+    protocol_defs: BTreeMap<String, F>,
     stage_bases: BTreeSet<String>,
-    stage_lifts: BTreeMap<String, (String, String)>,
+    stage_lifts: BTreeMap<String, (F, F)>,
     protocol_variances: BTreeMap<String, Vec<ProtocolPolarity>>,
-    hkt_defs: BTreeMap<String, String>,
+    hkt_defs: BTreeMap<String, F>,
     shared_owners: BTreeMap<String, String>,
-    slot_aliases: BTreeMap<String, String>,
+    slot_aliases: BTreeMap<String, F>,
     public_aliases: BTreeMap<String, String>,
-    annotation_children: BTreeMap<String, Vec<String>>,
+    registered_type_views: BTreeMap<String, String>,
+    type_names: BTreeMap<String, PublicNameClaim>,
+    source_aliases: BTreeMap<QualifiedTypeName, (String, Vec<SourceAliasParameter>)>,
 }
 
 impl<'a> PreparedPythonStub<'a> {
@@ -263,13 +462,15 @@ impl<'a> PreparedPythonStub<'a> {
         prepared: &'a PreparedBoundaryCallableSites,
         handle: String,
         namespace: &str,
+        return_names: ReturnNames,
+        host_names: ReturnNames,
     ) -> Self {
         // Python 3.10's stdlib-only type-stub surface has no recognized
         // deprecation marker. Per `specs/backends/python.md` § History-only
         // generated names are not source-stable on Python, omit retained
         // roots instead of publishing them unmarked or forcing a current host
         // to select removed types.
-        let root_bindings = prepared
+        let root_bindings: BTreeMap<_, _> = prepared
             .host_bindings()
             .filter(|binding| matches!(binding.origin(), BoundaryHostBindingOrigin::Live))
             .filter(|binding| binding.type_params().is_empty())
@@ -281,12 +482,20 @@ impl<'a> PreparedPythonStub<'a> {
         Self {
             package,
             prepared,
+            return_names,
+            host_names,
+            role_adapters: BTreeMap::new(),
             handle,
             namespace: namespace.to_owned(),
+            binder_labels: root_bindings
+                .iter()
+                .map(|(name, exact)| (exact.clone(), callback_name_component(name.name())))
+                .collect(),
             root_bindings,
             typevars: BTreeMap::new(),
             declaration_defs: BTreeMap::new(),
             shape_defs: BTreeMap::new(),
+            shape_labels: BTreeMap::new(),
             typed_dict_representatives: BTreeMap::new(),
             protocol_defs: BTreeMap::new(),
             stage_bases: BTreeSet::new(),
@@ -296,103 +505,161 @@ impl<'a> PreparedPythonStub<'a> {
             shared_owners: BTreeMap::new(),
             slot_aliases: BTreeMap::new(),
             public_aliases: BTreeMap::new(),
-            annotation_children: BTreeMap::new(),
+            registered_type_views: BTreeMap::new(),
+            type_names: BTreeMap::new(),
+            source_aliases: BTreeMap::new(),
         }
     }
 
-    fn render(mut self) -> Result<RenderedPythonStub, EmitError> {
+    fn render_with_views(
+        mut self,
+        rows: &[PreparedPythonRow<'_>],
+        aliases: &BTreeMap<QualifiedTypeName, PreparedBoundaryAlias>,
+        history: &[PublicNameDelta],
+    ) -> Result<RenderedPythonStub, EmitError> {
         self.render_callable_protocol();
         // Every output carries the same core checker module, even if its own
         // public surface does not apply a higher-kinded constructor.
-        self.render_hkt_application("KioApply1_Constructor", &["KioApply1_Argument".to_owned()]);
+        self.render_hkt_application(
+            &F::reference("KioApply1_Constructor"),
+            &[F::reference("KioApply1_Argument")],
+        );
         for binding in self.root_bindings.values().cloned().collect::<Vec<_>>() {
             self.declare_typevar(&binding);
         }
         self.render_host_type_declarations();
         self.render_public_newtype_declarations()?;
+        self.render_source_aliases(aliases)?;
         let host = self.render_prepared_host()?;
-        let handle = self.render_prepared_handle()?;
+        let (handle, row_views) = self.render_prepared_handle(rows)?;
         let factory = self.render_factory();
 
-        let mut out = String::from(PYTHON_STUB_HEADER);
-        for declaration in self.typevars.values() {
-            out.push_str(declaration);
-            out.push('\n');
+        let return_paths = self.runtime_return_paths();
+        let host_paths = self.runtime_host_paths();
+        let mut declarations = std::mem::take(&mut self.typevars)
+            .into_iter()
+            .chain(std::mem::take(&mut self.hkt_defs))
+            .chain(std::mem::take(&mut self.declaration_defs))
+            .chain(std::mem::take(&mut self.shape_defs))
+            .chain(std::mem::take(&mut self.protocol_defs))
+            .chain(std::mem::take(&mut self.slot_aliases))
+            .map(|(key, body)| StubDeclaration::plain(key, body))
+            .collect::<Vec<_>>();
+        if !self.stage_lifts.is_empty() {
+            let name = "kio_lift_stage";
+            let overload = if self.stage_lifts.len() > 1 {
+                "@__kio_typing__.overload\n"
+            } else {
+                ""
+            };
+            let lifts = F::join(
+                self.stage_lifts.values().map(|(source, stage)| {
+                    stub!(
+                        overload,
+                        "def ",
+                        F::definition(name),
+                        "(source: ",
+                        source,
+                        ", /) -> ",
+                        stage,
+                        ": ...\n"
+                    )
+                }),
+                "\n",
+            );
+            declarations.push(StubDeclaration::plain(name.to_owned(), lifts));
         }
-        if !self.typevars.is_empty() {
-            out.push('\n');
+        declarations.extend(host);
+        declarations.extend(handle);
+        declarations.push(factory);
+        let reserved = declarations
+            .iter()
+            .map(|declaration| &declaration.key)
+            .filter(|name| !self.type_names.contains_key(*name))
+            .cloned()
+            .collect();
+        let replacements = self.allocate_type_names(&reserved, history)?;
+        let mut all_names = replacements.clone();
+        let mut occupied = reserved;
+        occupied.extend(replacements.values().cloned());
+        let mut next = BTreeMap::<String, usize>::new();
+        for (exact, label) in self.binder_labels {
+            let base = format!("_{label}");
+            all_names.insert(
+                exact,
+                allocate_private_spelling(base, &mut occupied, &mut next),
+            );
         }
-        for definition in self.hkt_defs.values() {
-            out.push_str(definition);
-            out.push('\n');
-        }
-        for definition in self.declaration_defs.values() {
-            out.push_str(definition);
-            out.push('\n');
-        }
-        for definition in self.shape_defs.values() {
-            out.push_str(definition);
-            out.push('\n');
-        }
-        for definition in self.protocol_defs.values() {
-            out.push_str(definition);
-            out.push('\n');
-        }
-        for definition in self.slot_aliases.values() {
-            out.push_str(definition);
-            out.push('\n');
-        }
-        for (source, stage) in self.stage_lifts.values() {
-            if self.stage_lifts.len() > 1 {
-                out.push_str("@__kio_typing__.overload\n");
+        let mut shared_shape_names = BTreeMap::new();
+        let mut family_names = BTreeMap::<&str, (BTreeSet<String>, BTreeMap<String, usize>)>::new();
+        for (exact, label) in self.shape_labels {
+            if let Some(owner) = self.shared_owners.get(&exact) {
+                // A shared stage's shape names depend only on that stage's own
+                // declarations, even when the package contains other stages.
+                let (used, suffixes) = family_names.entry(owner).or_default();
+                shared_shape_names.insert(exact, allocate_private_spelling(label, used, suffixes));
+            } else {
+                all_names.insert(
+                    exact,
+                    allocate_private_spelling(format!("_{label}"), &mut occupied, &mut next),
+                );
             }
-            out.push_str(&format!(
-                "def kio_lift_stage(source: {source}, /) -> {stage}: ...\n\n"
-            ));
         }
-        out.push_str(&host);
-        out.push('\n');
-        out.push_str(&handle);
-        out.push_str(&factory);
+        let public_aliases = self
+            .public_aliases
+            .into_iter()
+            .map(|(name, target)| (replacements.get(&name).cloned().unwrap_or(name), target))
+            .collect();
+        let mut public_types = BTreeSet::from([
+            python_type_identifier(self.handle.clone()),
+            format!("{}Host", self.handle),
+            format!(
+                "create_{}",
+                crate::backends::namespace::snake_value_brand(&self.namespace)
+            ),
+            "KioFn".into(),
+            "KioApply1".into(),
+            "kio_lift_stage".into(),
+        ]);
+        public_types.extend(replacements.values().cloned());
         Ok(RenderedPythonStub {
-            source: out,
+            public_types,
+            declarations,
+            allocated: all_names,
             stage_bases: self.stage_bases.into_iter().collect(),
-            public_aliases: self.public_aliases,
+            public_aliases,
+            return_paths,
+            host_paths,
+            role_adapters: self.role_adapters,
+            row_views,
             shared_owners: self.shared_owners,
+            shared_shape_names,
         })
     }
 
     fn declare_typevar(&mut self, name: &str) {
-        self.typevars.entry(name.to_owned()).or_insert_with(|| {
-            format!(
-                "{name} = __kio_typing__.TypeVar({})",
-                py_string_literal(name)
-            )
-        });
+        self.declare_protocol_typevar(name, ProtocolPolarity::Invariant);
     }
 
     fn render_callable_protocol(&mut self) {
         self.declare_protocol_typevar("KioFn_Arg", ProtocolPolarity::Contravariant);
         self.declare_protocol_typevar("KioFn_Result", ProtocolPolarity::Covariant);
-        self.declare_typevar("KioFn_Input");
-        self.declare_typevar("KioFn_Output");
         self.protocol_variances.insert(
             "KioFn".to_owned(),
             vec![ProtocolPolarity::Contravariant, ProtocolPolarity::Covariant],
         );
         self.protocol_defs.insert(
             "KioFn".to_owned(),
-            "KioFn: __kio_typing__.TypeAlias = __kio_typing__.Callable[[KioFn_Arg], KioFn_Result]\n".to_owned(),
+            stub!(
+                F::definition("KioFn"),
+                ": __kio_typing__.TypeAlias = __kio_typing__.Callable[[",
+                F::reference("KioFn_Arg"),
+                "], ",
+                F::reference("KioFn_Result"),
+                "]\n"
+            ),
         );
-        self.protocol_defs.insert("kio_lift".to_owned(),
-            "def kio_lift(body: __kio_typing__.Callable[[KioFn_Input], KioFn_Output], /) -> KioFn[KioFn_Input, KioFn_Output]: ...\n".to_owned());
-        for name in [
-            "KioFn",
-            "KioFn_Arg",
-            "KioFn_Result",
-            "KioFn_Input",
-            "KioFn_Output",
-        ] {
+        for name in ["KioFn", "KioFn_Arg", "KioFn_Result"] {
             self.shared_owners
                 .insert(name.to_owned(), "core".to_owned());
         }
@@ -405,9 +672,12 @@ impl<'a> PreparedPythonStub<'a> {
                 ProtocolPolarity::Contravariant => ", contravariant=True",
                 ProtocolPolarity::Invariant => "",
             };
-            format!(
-                "{name} = __kio_typing__.TypeVar({}{variance})",
-                py_string_literal(name)
+            stub!(
+                F::definition(name),
+                " = __kio_typing__.TypeVar(",
+                F::registration(name),
+                variance,
+                ")\n"
             )
         });
     }
@@ -440,7 +710,24 @@ impl<'a> PreparedPythonStub<'a> {
                 None if include_phantom_typevars => ProtocolPolarity::Covariant,
                 None => continue,
             };
-            let local = format!("KioProtocol_{context}_B{index}");
+            let local = if let Some(label) = self.binder_labels.get(&typevar) {
+                match polarity {
+                    ProtocolPolarity::Invariant => typevar.clone(),
+                    ProtocolPolarity::Covariant | ProtocolPolarity::Contravariant => {
+                        let suffix = if polarity == ProtocolPolarity::Covariant {
+                            "Co"
+                        } else {
+                            "Contra"
+                        };
+                        let local = format!("{typevar}_{suffix}");
+                        self.binder_labels
+                            .insert(local.clone(), format!("{label}{suffix}"));
+                        local
+                    }
+                }
+            } else {
+                format!("KioProtocol_{context}_B{index}")
+            };
             self.declare_protocol_typevar(&local, polarity);
             replacements.insert(typevar.clone(), local.clone());
             locals.push(local);
@@ -449,10 +736,13 @@ impl<'a> PreparedPythonStub<'a> {
         }
         if !replacements.is_empty() {
             for signature in signatures.iter_mut() {
-                for param in &mut signature.params {
-                    *param = replace_python_identifiers(param, &replacements);
+                for annotation in signature.params.iter_mut().chain([&mut signature.ret]) {
+                    #[cfg(test)]
+                    record_python_stub_batch_work(|work| {
+                        work.protocol_rendered_identifiers += annotation.references().count();
+                    });
+                    annotation.replace_references(&replacements);
                 }
-                signature.ret = replace_python_identifiers(&signature.ret, &replacements);
             }
         }
         if let Some(previous) = self
@@ -487,21 +777,41 @@ impl<'a> PreparedPythonStub<'a> {
                 .enumerate()
                 .map(|(index, _)| format!("KioHostParam_{frame}_{index}"))
                 .collect::<Vec<_>>();
-            for param in &params {
+            for (param, source) in params.iter().zip(binding.type_params()) {
+                self.binder_labels
+                    .insert(param.clone(), callback_name_component(source.name()));
                 self.declare_typevar(param);
             }
             let witness =
                 self.ensure_constructor_witness("Host", binding.name(), params.len(), None);
-            let applied = self.render_hkt_application(&witness, &params);
-            let definition = format!(
-                "class {class_name}(__kio_typing__.Generic[{}]):\n{}    @classmethod\n    def from_native(cls, value: object, /) -> {applied}: ...\n    @staticmethod\n    def to_native(value: {applied}, /) -> object: ...\n",
-                params.join(", "),
+            let applied = self.render_hkt_application(&witness, &symbol_parameters(&params));
+            let definition = stub!(
+                "class ",
+                F::definition(class_name.as_str()),
+                generic_bases(&params),
+                ":\n",
                 stub_doc(
                     super::super::boundary_docs::host_type(self.package, binding),
                     "    "
-                )
+                ),
+                "    @classmethod\n    def from_native(cls, value: object, /) -> ",
+                &applied,
+                ": ...\n    @staticmethod\n    def to_native(value: ",
+                &applied,
+                ", /) -> object: ...\n"
             );
-            self.register_declaration_alias("HostType", binding.name(), &class_name, &params);
+            self.claim_declaration("HostStorage", binding.name(), &class_name, true);
+            let value = format!("KioHostValue_{frame}");
+            self.claim_declaration("Host", binding.name(), &value, false);
+            self.declaration_defs.insert(
+                value.clone(),
+                stub!(
+                    F::definition(value.as_str()),
+                    ": __kio_typing__.TypeAlias = ",
+                    applied,
+                    "\n"
+                ),
+            );
             self.declaration_defs.insert(class_name, definition);
         }
     }
@@ -517,151 +827,92 @@ impl<'a> PreparedPythonStub<'a> {
                 .enumerate()
                 .map(|(index, _)| format!("KioNewtypeParam_{frame}_{index}"))
                 .collect::<Vec<_>>();
-            for param in &params {
+            for (param, source) in params.iter().zip(entry.type_params()) {
+                self.binder_labels
+                    .insert(param.clone(), callback_name_component(source.name()));
                 self.declare_typevar(param);
             }
             let definition = if params.is_empty() {
                 let roots = self.root_typevars();
-                let bases = if roots.is_empty() {
-                    String::new()
-                } else {
-                    format!("(__kio_typing__.Generic[{}])", roots.join(", "))
-                };
-                let applied = apply_py_type(&class_name, &roots);
-                format!(
-                    "class {class_name}{bases}:\n{}    def __new__(cls, value: __kio_typing__.NoReturn, /) -> {applied}: ...\n",
+                let applied = apply_symbol(&class_name, &symbol_parameters(&roots));
+                stub!(
+                    "class ",
+                    F::definition(class_name.as_str()),
+                    generic_bases(&roots),
+                    ":\n",
                     stub_doc(
                         super::super::boundary_docs::newtype(self.package, &entry),
                         "    "
-                    )
+                    ),
+                    "    def __new__(cls, value: __kio_typing__.NoReturn, /) -> ",
+                    applied,
+                    ": ...\n"
                 )
             } else {
                 let doc = super::super::boundary_docs::newtype(self.package, &entry);
                 let witness =
                     self.ensure_constructor_witness("Newtype", entry.name(), params.len(), doc);
-                let applied = self.render_hkt_application(&witness, &params);
-                format!("{class_name}: __kio_typing__.TypeAlias = {applied}\n")
+                let applied = self.render_hkt_application(&witness, &symbol_parameters(&params));
+                stub!(
+                    F::definition(class_name.as_str()),
+                    ": __kio_typing__.TypeAlias = ",
+                    applied,
+                    "\n"
+                )
             };
-            let mut alias_params = self.root_typevars();
-            alias_params.extend(params);
-            self.register_declaration_alias("Newtype", entry.name(), &class_name, &alias_params);
+            self.claim_declaration("Newtype", entry.name(), &class_name, true);
             self.declaration_defs.insert(class_name, definition);
         }
         Ok(())
     }
 
-    fn register_declaration_alias(
+    fn claim_declaration(
         &mut self,
         role: &str,
         name: &QualifiedTypeName,
-        target: &str,
-        params: &[String],
+        exact: &str,
+        runtime: bool,
     ) {
-        let identity = crate::backends::public_names::readable_public_identity(
-            name.module_segments()
-                .iter()
-                .map(String::as_str)
-                .chain([name.name()]),
-        );
-        let alias = format!("Kio{role}_{identity}");
-        let definition = format!(
-            "{alias}: __kio_typing__.TypeAlias = {}\n",
-            apply_py_type(target, params)
-        );
-        if let Some(previous) = self.slot_aliases.insert(alias.clone(), definition.clone()) {
-            assert_eq!(
-                previous, definition,
-                "one readable declaration alias has one exact target"
-            );
-        }
-        if let Some(previous) = self.public_aliases.insert(alias, target.to_owned()) {
-            assert_eq!(
-                previous, target,
-                "one readable runtime alias has one exact target"
-            );
+        let claim = declaration_claim(role, &name.module_segments().join("/"), name.name());
+        self.type_names.insert(exact.to_owned(), claim);
+        if runtime {
+            self.public_aliases
+                .insert(exact.to_owned(), exact.to_owned());
         }
     }
 
-    fn render_prepared_host(&mut self) -> Result<String, EmitError> {
+    fn render_prepared_host(&mut self) -> Result<Vec<StubDeclaration>, EmitError> {
         let host_name = format!("{}Host", self.handle);
-        let mut by_namespace: BTreeMap<String, Vec<PreparedBoundaryCallableSite<'_>>> =
-            BTreeMap::new();
-        // Execution provenance is the live-only callable gate required by
-        // `specs/backends/python.md` § History-only generated names are not
-        // source-stable on Python.
-        for site in self.prepared.sites() {
-            if site.execution().is_some()
-                && matches!(
-                    site.site().owner(),
-                    BoundaryFacadeSiteOwner::HostFunction { .. }
-                )
-            {
-                by_namespace
-                    .entry(host_module_key(&site.site().module_segments().join("/")))
-                    .or_default()
-                    .push(site);
-            }
-        }
-        let mut nested = String::new();
-        let mut properties = Vec::new();
-        for (namespace, sites) in by_namespace {
-            let nested_name = format!("_{host_name}_{namespace}");
-            let mut methods = Vec::new();
-            let mut needs_getattr = false;
-            let mut fallback_docs = Vec::new();
-            for site in sites {
-                let BoundaryFacadeSiteOwner::HostFunction { name } = site.site().owner() else {
-                    unreachable!()
-                };
-                let name = host_name_core(name);
-                if is_spellable(&name) {
-                    methods.push((
-                        name,
-                        self.render_prepared_callable(site)?,
-                        super::super::boundary_docs::callable(self.package, site),
-                    ));
-                } else {
-                    needs_getattr = true;
-                    if let Some(doc) = super::super::boundary_docs::callable(self.package, site) {
-                        fallback_docs.push(format!(
-                            "{name}:\n{}",
-                            super::super::doc::render(doc, super::super::doc::Dialect::PlainText)
-                        ));
-                    }
-                }
-            }
-            let mut signatures = methods
-                .iter()
-                .map(|(_, signature, _)| signature.clone())
-                .collect::<Vec<_>>();
-            let (locals, arguments) = self.localize_protocol_typevars(
-                &format!("Host_{namespace}"),
-                &nested_name,
-                self.root_typevars(),
-                false,
-                &mut signatures,
-            );
-            let bases = if locals.is_empty() {
-                "__kio_typing__.Protocol".to_owned()
-            } else {
-                format!("__kio_typing__.Protocol[{}]", locals.join(", "))
+        let mut tree = PreparedSurfaceTree::default();
+        for site in self
+            .prepared
+            .sites()
+            .filter(|site| site.execution().is_some())
+        {
+            let BoundaryFacadeSiteOwner::HostFunction { name } = site.site().owner() else {
+                continue;
             };
-            nested.push_str(&format!("class {nested_name}({bases}):\n"));
-            for ((name, _, doc), signature) in methods.iter().zip(&signatures) {
-                nested.push_str(&stub_method(
-                    name,
-                    signature,
-                    stub_doc(*doc, "        ").as_str(),
-                ));
-                nested.push('\n');
-            }
-            if needs_getattr {
-                nested.push_str(&stub_getattr(&fallback_docs));
-            } else if signatures.is_empty() {
-                nested.push_str("    ...\n");
-            }
-            nested.push('\n');
-            properties.push((namespace, apply_py_type(&nested_name, &arguments)));
+            let owner = site.site().module_segments().join("/");
+            let mut path = self.host_names.module_path(&owner);
+            path.push(self.host_names.function(&owner, name).to_owned());
+            tree.insert(
+                &path,
+                PreparedSurfaceNode::Fn(
+                    self.render_prepared_callable(site)?,
+                    super::super::boundary_docs::callable(self.package, site).map(|doc| {
+                        super::super::doc::render(doc, super::super::doc::Dialect::PlainText)
+                    }),
+                ),
+            );
+        }
+        let mut nested = Vec::new();
+        let mut properties = Vec::new();
+        for (name, node) in &tree.entries {
+            let PreparedSurfaceNode::Interior(child) = node else {
+                unreachable!("host functions are owned by a source module")
+            };
+            let ty = self.render_host_tree(child, std::slice::from_ref(name), &mut nested);
+            properties.push((name.clone(), ty));
         }
 
         let mut members = Vec::new();
@@ -687,27 +938,36 @@ impl<'a> PreparedPythonStub<'a> {
                 prepared_error("role-bearing host type has no exact root binding")
             })?;
             let primitive = role_to_py_type(role);
-            let frame = readable_role_adapter_identity(
-                binding.name().module_segments(),
-                binding.name().name(),
-            )
-            .unwrap_or_else(|| exact_qtn_frame(binding.name()));
+            let name = binding.name();
+            let owner = name.module_segments().join("/");
+            let adapter = |direction| {
+                self.host_names
+                    .claim(&super::role_adapter_id(&owner, name.name(), direction))
+                    .to_owned()
+            };
+            let adapters = RoleAdapters {
+                to_kio: adapter(FfiDir::In),
+                from_kio: adapter(FfiDir::Out),
+            };
             members.push((
-                HostProtocolMember::Adapter(format!("KioHostIn_{frame}")),
+                HostProtocolMember::Adapter(adapters.to_kio.clone()),
                 FnSig {
-                    params: vec![exact.clone()],
-                    ret: primitive.to_owned(),
+                    params: vec![F::reference(exact.as_str())],
+                    ret: F::from(primitive),
                     suppress_invalid_typevar_use: false,
+                    parameter_names: Vec::new(),
                 },
             ));
             members.push((
-                HostProtocolMember::Adapter(format!("KioHostOut_{frame}")),
+                HostProtocolMember::Adapter(adapters.from_kio.clone()),
                 FnSig {
-                    params: vec![primitive.to_owned()],
-                    ret: exact.clone(),
+                    params: vec![F::from(primitive)],
+                    ret: F::reference(exact.as_str()),
                     suppress_invalid_typevar_use: false,
+                    parameter_names: Vec::new(),
                 },
             ));
+            self.role_adapters.insert(exact_qtn_frame(name), adapters);
         }
         for (name, ret) in properties {
             members.push((
@@ -716,6 +976,7 @@ impl<'a> PreparedPythonStub<'a> {
                     params: Vec::new(),
                     ret,
                     suppress_invalid_typevar_use: false,
+                    parameter_names: Vec::new(),
                 },
             ));
         }
@@ -731,65 +992,284 @@ impl<'a> PreparedPythonStub<'a> {
             &mut signatures,
         );
         debug_assert_eq!(arguments, self.root_typevars());
-        let bases = if locals.is_empty() {
-            "__kio_typing__.Protocol".to_owned()
-        } else {
-            format!("__kio_typing__.Protocol[{}]", locals.join(", "))
-        };
-        let mut outer = format!("class {host_name}({bases}):\n");
+        let mut body = stub!(
+            "class ",
+            F::definition(host_name.as_str()),
+            "(",
+            python_bases("__kio_typing__.Protocol", &locals),
+            "):\n"
+        );
+        let mut bound = BTreeSet::new();
         for ((member, _), signature) in members.iter().zip(&signatures) {
             match member {
                 HostProtocolMember::Adapter(name) => {
+                    bound.insert(name.clone());
                     let [param] = signature.params.as_slice() else {
                         unreachable!("a Python role adapter has exactly one parameter")
                     };
-                    outer.push_str(&format!(
-                        "    def {name}(self, value: {param}, /) -> {}: ...\n",
-                        signature.ret
+                    body.append(stub!(
+                        format!("    def {name}(self, value: "),
+                        param,
+                        ", /) -> ",
+                        &signature.ret,
+                        ": ...\n"
                     ));
                 }
-                HostProtocolMember::Property(name) => outer.push_str(&format!(
-                    "    @property\n    def {name}(self) -> {}: ...\n",
-                    signature.ret
-                )),
+                HostProtocolMember::Property(name) => {
+                    bound.insert(name.clone());
+                    body.append(stub!(
+                        format!("    @property\n    def {name}(self) -> "),
+                        &signature.ret,
+                        ": ...\n"
+                    ));
+                }
             }
         }
         if members.is_empty() {
-            outer.push_str("    ...\n");
+            body.append("    ...\n");
         }
-        Ok(format!("{nested}{outer}"))
+        nested.push(StubDeclaration::class(host_name, body, bound));
+        Ok(nested)
     }
 
-    fn render_prepared_handle(&mut self) -> Result<String, EmitError> {
-        let mut tree = PreparedSurfaceTree::default();
-        for entry in self.prepared.public_newtypes() {
-            let mut path = python_facade_module_path(entry.name().module_segments());
-            path.push(FacadeSelector::Type(entry.name().name().to_owned()).facade_name(false));
-            tree.insert(
-                &path,
-                PreparedSurfaceNode::Interior(PreparedSurfaceTree::default()),
-            );
+    fn render_host_tree(
+        &mut self,
+        tree: &PreparedSurfaceTree,
+        path: &[String],
+        out: &mut Vec<StubDeclaration>,
+    ) -> F {
+        let path_identity = crate::backends::public_names::encode_source_identity(&path.join("/"));
+        let nested_name = format!("_{}Host_{path_identity}", self.handle);
+        let mut methods = Vec::new();
+        let mut children = Vec::new();
+        for (name, node) in &tree.entries {
+            match node {
+                PreparedSurfaceNode::Fn(signature, doc) => {
+                    methods.push((name.clone(), signature.clone(), doc.clone()))
+                }
+                PreparedSurfaceNode::Interior(child) => {
+                    let mut child_path = path.to_vec();
+                    child_path.push(name.clone());
+                    let ty = self.render_host_tree(child, &child_path, out);
+                    children.push((name.clone(), ty));
+                }
+            }
         }
-        // Only executable (live) sites enter the current handle; see
-        // `specs/backends/python.md` § History-only generated names are not
-        // source-stable on Python.
+        let mut signatures = methods
+            .iter()
+            .map(|(_, signature, _)| signature.clone())
+            .collect::<Vec<_>>();
+        for (_, ty) in &children {
+            signatures.push(FnSig {
+                params: Vec::new(),
+                ret: ty.clone(),
+                suppress_invalid_typevar_use: false,
+                parameter_names: Vec::new(),
+            });
+        }
+        let (locals, arguments) = self.localize_protocol_typevars(
+            &format!("Host_{path_identity}"),
+            &nested_name,
+            self.root_typevars(),
+            false,
+            &mut signatures,
+        );
+        let mut body = stub!(
+            "class ",
+            F::definition(nested_name.as_str()),
+            "(",
+            python_bases("__kio_typing__.Protocol", &locals),
+            "):\n"
+        );
+        for ((name, _, doc), signature) in methods.iter().zip(&signatures) {
+            let doc = doc
+                .as_deref()
+                .map(|body| stub_body_doc(body, "        "))
+                .unwrap_or_default();
+            body.append(stub!(stub_method(name, signature, &doc), "\n"));
+        }
+        for ((name, _), signature) in children.iter().zip(signatures.iter().skip(methods.len())) {
+            body.append(stub!(
+                format!("    @property\n    def {name}(self) -> "),
+                &signature.ret,
+                ": ...\n"
+            ));
+        }
+        if signatures.is_empty() {
+            body.append("    ...\n");
+        }
+        let applied = apply_symbol(&nested_name, &symbol_parameters(&arguments));
+        out.push(StubDeclaration::class(
+            nested_name,
+            body,
+            tree.entries.keys().cloned().collect(),
+        ));
+        applied
+    }
+
+    fn nominal_return_path(&self, name: &QualifiedTypeName) -> Vec<String> {
+        let owner = name.module_segments().join("/");
+        let mut path = self.return_names.module_path(&owner);
+        path.push(self.return_names.nominal(&owner, name.name()).to_owned());
+        path
+    }
+
+    fn callable_return_path(
+        &self,
+        site: &PreparedBoundaryCallableSite,
+    ) -> Option<(String, Vec<String>)> {
+        let owner = site.site().module_segments().join("/");
+        let (key, suffix) = match site.site().owner() {
+            BoundaryFacadeSiteOwner::HostFunction { .. } => return None,
+            BoundaryFacadeSiteOwner::ExportedFunction { name } => (
+                format!("{owner}.{name}"),
+                vec![self.return_names.function(&owner, name).to_owned()],
+            ),
+            BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, member }
+            | BoundaryFacadeSiteOwner::NewtypeProjector { newtype, member } => {
+                let role = if matches!(
+                    site.site().owner(),
+                    BoundaryFacadeSiteOwner::NewtypeConstructor { .. }
+                ) {
+                    "ctor"
+                } else {
+                    "projector"
+                };
+                (
+                    format!("{owner}.{newtype}.{member}"),
+                    vec![
+                        self.return_names.nominal(&owner, newtype).to_owned(),
+                        self.return_names
+                            .member(&owner, newtype, role, member)
+                            .to_owned(),
+                    ],
+                )
+            }
+        };
+        let mut path = self.return_names.module_path(&owner);
+        path.extend(suffix);
+        Some((key, path))
+    }
+
+    fn runtime_host_paths(&self) -> BTreeMap<String, Vec<String>> {
+        let mut paths = BTreeMap::new();
         for site in self
             .prepared
             .sites()
             .filter(|site| site.execution().is_some())
         {
-            let mut path = python_facade_module_path(site.site().module_segments());
-            match site.site().owner() {
-                BoundaryFacadeSiteOwner::HostFunction { .. } => continue,
-                BoundaryFacadeSiteOwner::ExportedFunction { name } => {
-                    path.push(host_name_core(name))
-                }
-                BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, member }
-                | BoundaryFacadeSiteOwner::NewtypeProjector { newtype, member } => {
-                    path.push(FacadeSelector::Type(newtype.clone()).facade_name(false));
-                    path.push(host_name_core(member));
-                }
+            let BoundaryFacadeSiteOwner::HostFunction { name } = site.site().owner() else {
+                continue;
+            };
+            let owner = site.site().module_segments().join("/");
+            let mut path = self.host_names.module_path(&owner);
+            path.push(self.host_names.function(&owner, name).to_owned());
+            paths.insert(format!("{owner}.{name}"), path);
+        }
+        paths
+    }
+
+    fn runtime_return_paths(&self) -> BTreeMap<String, Vec<String>> {
+        let mut paths = BTreeMap::new();
+        for entry in self.prepared.public_newtypes() {
+            let name = entry.name();
+            paths.insert(
+                format!("{}.{}", name.module_segments().join("/"), name.name()),
+                self.nominal_return_path(name),
+            );
+        }
+        for site in self
+            .prepared
+            .sites()
+            .filter(|site| site.execution().is_some())
+        {
+            if let Some((key, path)) = self.callable_return_path(&site) {
+                paths.insert(key, path);
             }
+        }
+        paths
+    }
+
+    fn render_row_member_payload(
+        &mut self,
+        id: &BoundaryFacadeSiteId,
+        arguments: &[F],
+        alias_scope: &PythonFacadeScope,
+        context: &str,
+    ) -> Result<F, EmitError> {
+        let site = self
+            .prepared
+            .site(id)
+            .expect("row members come from prepared live sites");
+        let plan = site.plan();
+        let entry = plan.entry();
+        let mut scope = PythonFacadeScope {
+            typevars: alias_scope.typevars.clone(),
+            aliases: Some(std::rc::Rc::new(self.source_alias_projection(site))),
+            ..PythonFacadeScope::default()
+        };
+        let binders = entry.head_stages.iter().filter_map(|stage| match stage {
+            BoundaryCallableHeadStage::Type { id, .. } => Some(*id),
+            BoundaryCallableHeadStage::Value { .. } => None,
+        });
+        for (binder, argument) in binders.zip(arguments) {
+            scope.binders.insert(binder, argument.clone());
+        }
+        if matches!(id.owner(), BoundaryFacadeSiteOwner::NewtypeProjector { .. }) {
+            return self.render_value_use(
+                plan.value_plan(),
+                plan.value_plan().source(entry.returned),
+                site.nominals(),
+                &scope,
+                context,
+            );
+        }
+        let execution = site
+            .execution()
+            .expect("row constructors have a live execution plan");
+        let parameters = entry
+            .head_stages
+            .iter()
+            .zip(execution.head_stages())
+            .find_map(|(semantic, execution)| match (semantic, execution) {
+                (
+                    BoundaryCallableHeadStage::Value { slots },
+                    CallableExecutionStage::Value(layout),
+                ) => Some((slots, layout)),
+                _ => None,
+            });
+        let Some((slots, layout)) = parameters else {
+            return Ok(F::from("None"));
+        };
+        let mut parameters =
+            self.render_callable_params(site, slots, layout, &scope, context, 0)?;
+        assert!(
+            parameters.len() <= 1,
+            "a row field constructor takes its one payload"
+        );
+        Ok(parameters.pop().unwrap_or_else(|| F::from("None")))
+    }
+
+    fn render_prepared_handle(
+        &mut self,
+        rows: &[PreparedPythonRow<'_>],
+    ) -> Result<(Vec<StubDeclaration>, Vec<RenderedPythonRowView>), EmitError> {
+        let mut tree = PreparedSurfaceTree::default();
+        for entry in self.prepared.public_newtypes() {
+            let path = self.nominal_return_path(entry.name());
+            tree.insert(
+                &path,
+                PreparedSurfaceNode::Interior(PreparedSurfaceTree::default()),
+            );
+        }
+        for site in self
+            .prepared
+            .sites()
+            .filter(|site| site.execution().is_some())
+        {
+            let Some((_, path)) = self.callable_return_path(&site) else {
+                continue;
+            };
             tree.insert(
                 &path,
                 PreparedSurfaceNode::Fn(
@@ -800,9 +1280,147 @@ impl<'a> PreparedPythonStub<'a> {
                 ),
             );
         }
-        let mut out = String::new();
-        self.render_prepared_tree(&tree, &self.handle.clone(), &[], &mut out);
-        Ok(out)
+        let mut views = Vec::with_capacity(rows.len());
+        for row in rows {
+            views.push(self.render_row_view(row, &mut tree)?);
+        }
+        let mut out = Vec::new();
+        self.render_prepared_tree(
+            &tree,
+            &python_type_identifier(self.handle.clone()),
+            &[],
+            &mut out,
+        );
+        Ok((out, views))
+    }
+
+    fn render_row_view(
+        &mut self,
+        row: &PreparedPythonRow<'_>,
+        tree: &mut PreparedSurfaceTree,
+    ) -> Result<RenderedPythonRowView, EmitError> {
+        let owner = row.name.module_segments().join("/");
+        let mut path = self.return_names.module_path(&owner);
+        path.push(self.return_names.alias(&owner, row.name.name()).to_owned());
+        let context = exact_qtn_frame(row.name);
+        let mut scope = PythonFacadeScope::default();
+        for binder in row.alias.binders() {
+            let name = format!("KioRow_{context}_B{}", binder.index());
+            self.binder_labels.insert(
+                name.clone(),
+                callback_name_component(&row.alias.values.binder(binder).name),
+            );
+            self.declare_typevar(&name);
+            scope.bind(binder, name);
+        }
+        let values = &row.alias.values;
+        let nominals = &row.alias.nominals;
+        let (view, parameters) = &self.source_aliases[row.name];
+        let declaration_binders = row.alias.binders().collect::<Vec<_>>();
+        let arguments = parameters
+            .iter()
+            .map(|parameter| match parameter {
+                SourceAliasParameter::HostBinding(binding) => Ok(F::reference(binding.as_str())),
+                SourceAliasParameter::Declaration(index) => {
+                    scope.lookup(declaration_binders[*index]).cloned()
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let canonical = apply_symbol(view, &arguments);
+        let keys = row
+            .fields
+            .iter()
+            .map(|field| row_field_key(field.key))
+            .collect::<Vec<_>>();
+        let mut namespace = PreparedSurfaceTree::default();
+        let mut render_direction =
+            |construct: bool| -> Result<Vec<Option<PythonRowMember>>, EmitError> {
+                let name = if construct { "from_fields" } else { "fields" };
+                let mut members = Vec::with_capacity(keys.len());
+                let mut annotations = Vec::with_capacity(keys.len());
+                for (index, (key, field)) in keys.iter().zip(&row.fields).enumerate() {
+                    let member = if construct {
+                        field.constructor.as_ref()
+                    } else {
+                        field.projector.as_ref()
+                    };
+                    let field_context = format!("Row_{context}_{name}_{index}");
+                    let annotation = if let Some(site) = member {
+                        let arguments = match values.use_at(field.value) {
+                            ValueUse::Apply { args, .. } => args.as_slice(),
+                            _ => &[],
+                        };
+                        let arguments = arguments
+                            .iter()
+                            .map(|arg| {
+                                self.render_value_use(
+                                    values,
+                                    *arg,
+                                    nominals,
+                                    &scope,
+                                    &field_context,
+                                )
+                            })
+                            .collect::<Result<Vec<_>, _>>()?;
+                        self.render_row_member_payload(site, &arguments, &scope, &field_context)?
+                    } else {
+                        self.render_value_use(
+                            values,
+                            field.value,
+                            nominals,
+                            &scope,
+                            &field_context,
+                        )?
+                    };
+                    annotations.push((key.clone(), annotation));
+                    members.push(member.map(row_member_id));
+                }
+                let role = if construct
+                    && row
+                        .fields
+                        .iter()
+                        .any(|field| field.constructor.is_some() != field.projector.is_some())
+                {
+                    "RowInput"
+                } else {
+                    "RowFields"
+                };
+                let field_type = format!("Kio{role}_{context}");
+                self.claim_declaration(role, row.name, &field_type, false);
+                let fields = self.synth_typed_dict(&field_type, &annotations, &scope);
+                let (param, ret) = if construct {
+                    (fields, canonical.clone())
+                } else {
+                    (canonical.clone(), fields)
+                };
+                let suppress_invalid_typevar_use = scope.typevars.values().any(|typevar| {
+                    param.references().filter(|id| id == typevar).count()
+                        + ret.references().filter(|id| id == typevar).count()
+                        == 1
+                });
+                namespace.entries.insert(
+                    name.to_owned(),
+                    PreparedSurfaceNode::Fn(
+                        FnSig {
+                            params: vec![param],
+                            ret,
+                            suppress_invalid_typevar_use,
+                            parameter_names: Vec::new(),
+                        },
+                        None,
+                    ),
+                );
+                Ok(members)
+            };
+        let construct = render_direction(true)?;
+        let project = render_direction(false)?;
+        tree.insert(&path, PreparedSurfaceNode::Interior(namespace));
+        Ok(RenderedPythonRowView {
+            path,
+            keys,
+            construct,
+            project,
+        })
     }
 
     fn render_prepared_tree(
@@ -810,76 +1428,62 @@ impl<'a> PreparedPythonStub<'a> {
         tree: &PreparedSurfaceTree,
         class_name: &str,
         path: &[String],
-        out: &mut String,
+        out: &mut Vec<StubDeclaration>,
     ) {
         let roots = self.root_typevars();
         let mut members = Vec::new();
-        let mut needs_getattr = false;
-        let mut fallback_docs = Vec::new();
         for (segment, child) in &tree.entries {
+            assert!(
+                is_spellable(segment),
+                "allocated Python return selectors are ordinary identifiers"
+            );
             match child {
                 PreparedSurfaceNode::Interior(children) => {
                     let mut child_path = path.to_vec();
                     child_path.push(segment.clone());
-                    let child_name = format!(
-                        "_{}_{}",
-                        self.handle,
-                        child_path
-                            .iter()
-                            .map(|part| encode_python_source(part))
-                            .collect::<Vec<_>>()
-                            .join("_")
+                    let identity = crate::backends::public_names::encode_source_identity(
+                        &child_path.join("/"),
                     );
+                    let child_name = format!("_{}_{identity}", self.handle);
                     self.render_prepared_tree(children, &child_name, &child_path, out);
-                    if is_spellable(segment) {
-                        members.push(format!(
-                            "    {segment}: {}",
-                            apply_py_type(&child_name, &roots)
-                        ));
-                    } else {
-                        needs_getattr = true;
-                    }
+                    members.push(stub!(
+                        format!("    {segment}: "),
+                        apply_symbol(&child_name, &symbol_parameters(&roots))
+                    ));
                 }
                 PreparedSurfaceNode::Fn(sig, doc) => {
-                    if is_spellable(segment) {
-                        let framed = doc
-                            .as_deref()
-                            .map(|body| stub_body_doc(body, "        "))
-                            .unwrap_or_default();
-                        members.push(stub_method(segment, sig, &framed));
-                    } else {
-                        needs_getattr = true;
-                        if let Some(doc) = doc {
-                            fallback_docs.push(format!("{segment}:\n{doc}"));
-                        }
-                    }
+                    let framed = doc
+                        .as_deref()
+                        .map(|body| stub_body_doc(body, "        "))
+                        .unwrap_or_default();
+                    members.push(stub_method(segment, sig, &framed));
                 }
             }
         }
-        let bases = if roots.is_empty() {
-            String::new()
-        } else {
-            format!("(__kio_typing__.Generic[{}])", roots.join(", "))
-        };
-        out.push_str(&format!("class {class_name}{bases}:\n"));
-        if members.is_empty() && !needs_getattr {
-            out.push_str("    ...\n");
+        let mut body = stub!(
+            "class ",
+            F::definition(class_name),
+            generic_bases(&roots),
+            ":\n"
+        );
+        if members.is_empty() {
+            body.append("    ...\n");
         } else {
             for member in members {
-                out.push_str(&member);
-                out.push('\n');
-            }
-            if needs_getattr {
-                out.push_str(&stub_getattr(&fallback_docs));
+                body.append(stub!(member, "\n"));
             }
         }
-        out.push('\n');
+        out.push(StubDeclaration::class(
+            class_name.to_owned(),
+            body,
+            tree.entries.keys().cloned().collect(),
+        ));
     }
 
-    fn render_factory(&self) -> String {
-        let roots = self.root_typevars();
-        let host_name = apply_py_type(&format!("{}Host", self.handle), &roots);
-        let handle = apply_py_type(&self.handle, &roots);
+    fn render_factory(&self) -> StubDeclaration {
+        let roots = symbol_parameters(&self.root_typevars());
+        let host_name = apply_symbol(&format!("{}Host", self.handle), &roots);
+        let handle = apply_symbol(&python_type_identifier(self.handle.clone()), &roots);
         // Current-host construction depends only on live execution sites and
         // live role bindings; see the Python history-omission contract in
         // `specs/backends/python.md` § History-only generated names are not
@@ -895,17 +1499,249 @@ impl<'a> PreparedPythonStub<'a> {
                 && matches!(binding.origin(), BoundaryHostBindingOrigin::Live)
                 && binding.type_params().is_empty()
         });
-        if host_required {
-            format!(
-                "def create_{}(host: {host_name}) -> {handle}: ...\n",
-                crate::backends::namespace::value_brand(&self.namespace)
-            )
-        } else {
-            format!(
-                "def create_{}(host: {host_name} | None = None) -> {handle}: ...\n",
-                crate::backends::namespace::value_brand(&self.namespace)
-            )
+        let name = format!(
+            "create_{}",
+            crate::backends::namespace::snake_value_brand(&self.namespace)
+        );
+        let maybe_default = if host_required { "" } else { " | None = None" };
+        let body = stub!(
+            "def ",
+            F::definition(name.as_str()),
+            "(host: ",
+            host_name,
+            maybe_default,
+            ") -> ",
+            handle,
+            ": ...\n"
+        );
+        StubDeclaration::plain(name, body)
+    }
+
+    fn render_source_aliases(
+        &mut self,
+        aliases: &BTreeMap<QualifiedTypeName, PreparedBoundaryAlias>,
+    ) -> Result<(), EmitError> {
+        let visible = |name: &QualifiedTypeName| {
+            aliases
+                .get(name)
+                .is_some_and(|alias| match alias.values.use_at(alias.values.root()) {
+                    ValueUse::Bound(_) => false,
+                    ValueUse::Nominal(name) => !self.root_bindings.contains_key(name),
+                    _ => true,
+                })
+        };
+        let mut displays = BTreeMap::new();
+        let mut dependencies = BTreeMap::new();
+        for (name, alias) in aliases {
+            if !visible(name) {
+                continue;
+            }
+            let display = crate::backends::boundary_facade::project_live_declared_aliases(
+                self.package,
+                name,
+                alias,
+                visible,
+            );
+            let mut children = BTreeSet::new();
+            for occurrence in display.uses.values() {
+                children.insert(occurrence.name.clone());
+                for argument in &occurrence.arguments {
+                    crate::backends::boundary_facade::collect_presented_alias_names(
+                        argument,
+                        &mut children,
+                    );
+                }
+            }
+            children.retain(visible);
+            dependencies.insert(name.clone(), children);
+            displays.insert(name.clone(), display);
         }
+        // A Python alias infers its TypeVars from its definition. Render each
+        // dependency before its users so their references select the same order.
+        let mut completed = BTreeSet::new();
+        let mut pending = dependencies
+            .keys()
+            .map(|name| (name, false))
+            .collect::<Vec<_>>();
+        let mut ordered = Vec::new();
+        while let Some((name, finish)) = pending.pop() {
+            if completed.contains(name) {
+                continue;
+            }
+            if finish {
+                completed.insert(name);
+                ordered.push(name);
+            } else {
+                pending.push((name, true));
+                pending.extend(dependencies[name].iter().map(|child| (child, false)));
+            }
+        }
+        for name in ordered {
+            let alias = &aliases[name];
+            let context = exact_qtn_frame(name);
+            let mut scope = PythonFacadeScope {
+                source_shape_name: Some((
+                    alias.values.root(),
+                    callback_name_component(name.name()),
+                )),
+                aliases: Some(std::rc::Rc::new(
+                    displays
+                        .remove(name)
+                        .expect("each source display is rendered once"),
+                )),
+                ..PythonFacadeScope::default()
+            };
+            let mut locals = Vec::new();
+            for binder in alias.binders() {
+                let local = format!("KioStageType_{context}_B{}", binder.index());
+                self.binder_labels.insert(
+                    local.clone(),
+                    callback_name_component(&alias.values.binder(binder).name),
+                );
+                self.declare_typevar(&local);
+                scope.bind(binder, local.clone());
+                locals.push(local);
+            }
+            let annotation = self.render_value_use(
+                &alias.values,
+                alias.values.root(),
+                &alias.nominals,
+                &scope,
+                &context,
+            )?;
+            let mut parameters = Vec::new();
+            let mut visible_locals = Vec::new();
+            let root_bindings = self.root_typevars();
+            for identifier in annotation.references() {
+                let parameter = if root_bindings.iter().any(|root| root == identifier) {
+                    Some(SourceAliasParameter::HostBinding(identifier.to_owned()))
+                } else {
+                    locals
+                        .iter()
+                        .position(|local| local == identifier)
+                        .map(SourceAliasParameter::Declaration)
+                };
+                if let Some(parameter) = parameter
+                    && !parameters.contains(&parameter)
+                {
+                    parameters.push(parameter);
+                    visible_locals.push(identifier.to_owned());
+                }
+            }
+            let id = source_stage_id(&name.module_segments().join("/"), name.name());
+            let is_stage = matches!(
+                alias.values.use_at(alias.values.root()),
+                ValueUse::Forall { .. }
+            );
+            let preferred = if is_stage {
+                callback_name_component(name.name())
+            } else {
+                declaration_claim("Alias", &name.module_segments().join("/"), name.name()).preferred
+            };
+            let name_view = if is_stage {
+                // A written alias of a stage has its own authoring name and
+                // shares the same canonical implementation class.
+                self.record_stage_alias(&id, &preferred, &annotation, true)
+            } else {
+                self.record_type_view(&id, &preferred, &annotation, true)
+            };
+            let variances = protocol_root_uses(
+                &visible_locals,
+                &[FnSig {
+                    params: Vec::new(),
+                    ret: annotation.clone(),
+                    suppress_invalid_typevar_use: false,
+                    parameter_names: Vec::new(),
+                }],
+                &self.protocol_variances,
+            )
+            .into_iter()
+            .map(|uses| uses.polarity().unwrap_or(ProtocolPolarity::Covariant))
+            .collect();
+            self.protocol_variances.insert(name_view.clone(), variances);
+            if is_stage {
+                let views = source_nested_stage_views(&id, &preferred, &alias.values);
+                self.render_remaining_stage_views(&alias.values, &alias.nominals, &views)?;
+            }
+            self.source_aliases
+                .insert((*name).clone(), (name_view, parameters));
+        }
+        Ok(())
+    }
+
+    fn record_stage_alias(
+        &mut self,
+        owner: &str,
+        preferred: &str,
+        annotation: &F,
+        is_source: bool,
+    ) -> String {
+        if let Some(name) = self.registered_type_views.get(owner) {
+            return name.clone();
+        }
+        let head = annotation
+            .leading_reference()
+            .expect("a stage has a protocol head");
+        let placeholder = format!("KioCallbackName_{}", self.type_names.len());
+        for (suffix, claim) in ["", "Source"]
+            .into_iter()
+            .zip(stage_alias_claims(owner, preferred, is_source))
+        {
+            let target = format!("{head}{suffix}");
+            let name = format!("{placeholder}{suffix}");
+            let mut typed = annotation.clone();
+            typed.replace_leading_reference(&target);
+            self.slot_aliases.insert(
+                name.clone(),
+                stub!(
+                    F::definition(name.as_str()),
+                    ": __kio_typing__.TypeAlias = ",
+                    typed,
+                    "\n"
+                ),
+            );
+            let runtime = self.public_aliases.get(&target).cloned().unwrap_or(target);
+            self.public_aliases.insert(name.clone(), runtime);
+            self.type_names.insert(name, claim);
+        }
+        let variances = self.protocol_variances[head].clone();
+        self.protocol_variances
+            .insert(placeholder.clone(), variances);
+        self.registered_type_views
+            .insert(owner.to_owned(), placeholder.clone());
+        placeholder
+    }
+
+    fn allocate_type_names(
+        &self,
+        reserved: &BTreeSet<String>,
+        history: &[PublicNameDelta],
+    ) -> Result<BTreeMap<String, String>, EmitError> {
+        if self.type_names.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let allocated = crate::backends::public_names::allocate_public_names(
+            &self.type_names.values().cloned().collect::<Vec<_>>(),
+            history,
+            &BTreeMap::from([("python-module".to_owned(), reserved.clone())]),
+            |name| name.trim_end_matches('_').to_owned(),
+            str::to_owned,
+            |name, ordinal| Some(format!("{name}{}", "_".repeat(ordinal + 1))),
+        )
+        .map_err(|message| EmitError { message })?;
+        Ok(self
+            .type_names
+            .iter()
+            .map(|(placeholder, claim)| (placeholder.clone(), allocated[&claim.id].clone()))
+            .collect())
+    }
+
+    fn source_alias_projection(&self, site: PreparedBoundaryCallableSite<'_>) -> BoundaryAliasUses {
+        crate::backends::boundary_facade::project_live_callable_aliases(
+            self.package,
+            site,
+            |name| self.source_aliases.contains_key(name),
+        )
     }
 
     fn render_prepared_callable(
@@ -917,10 +1753,16 @@ impl<'a> PreparedPythonStub<'a> {
             .ok_or_else(|| prepared_error("Python callable has no live execution layout"))?;
         let entry = site.plan().entry();
         let context = exact_site_frame(site);
-        let alias = readable_site_alias(site);
-        let mut scope = PythonFacadeScope::default();
+        let display = self.source_alias_projection(site);
+        let views = callable_stage_views(site.site(), site.plan(), &display);
+        let mut scope = PythonFacadeScope {
+            aliases: Some(std::rc::Rc::new(display)),
+            stage_views: Some(std::rc::Rc::new(views)),
+            ..PythonFacadeScope::default()
+        };
         let mut params = Vec::new();
         let mut method_typevars = Vec::new();
+        let mut value_group = 0;
         for (stage_index, (semantic, execution)) in entry
             .head_stages
             .iter()
@@ -933,6 +1775,10 @@ impl<'a> PreparedPythonStub<'a> {
                     CallableExecutionStage::Type { .. },
                 ) => {
                     let name = format!("KioType_{context}_B{}", id.index());
+                    self.binder_labels.insert(
+                        name.clone(),
+                        callback_name_component(&site.plan().value_plan().binder(*id).name),
+                    );
                     self.declare_typevar(&name);
                     scope.bind(*id, name.clone());
                     method_typevars.push(name);
@@ -942,17 +1788,15 @@ impl<'a> PreparedPythonStub<'a> {
                     CallableExecutionStage::Value(layout),
                 ) => {
                     let parameters = self.render_callable_params(
-                        site.plan().value_plan(),
+                        site,
                         slots,
                         layout,
-                        site.nominals(),
                         &scope,
                         &format!("{context}_H{stage_index}"),
+                        value_group,
                     )?;
-                    for parameter in parameters {
-                        self.record_slot_alias(&format!("{alias}_Arg{}", params.len()), &parameter);
-                        params.push(parameter);
-                    }
+                    value_group += 1;
+                    params.extend(parameters);
                 }
                 _ => {
                     return Err(prepared_error(
@@ -968,33 +1812,59 @@ impl<'a> PreparedPythonStub<'a> {
             &scope,
             &context,
         )?;
-        self.record_slot_alias(&format!("{alias}_Result"), &ret);
+        self.render_remaining_stage_views(
+            site.plan().value_plan(),
+            site.nominals(),
+            scope.stage_views.as_ref().expect("callable stage views"),
+        )?;
         let suppress_invalid_typevar_use = method_typevars.iter().any(|typevar| {
             params
                 .iter()
                 .chain(std::iter::once(&ret))
-                .map(|annotation| python_identifier_occurrences(annotation, typevar))
+                .map(|annotation| annotation.references().filter(|id| id == typevar).count())
                 .sum::<usize>()
                 == 1
         });
         Ok(FnSig {
             params,
             ret,
+            parameter_names: site
+                .presentation()
+                .native_parameter_names(true, "p", |name| {
+                    (name != "self" && !is_python_keyword(name)).then(|| name.to_owned())
+                }),
             suppress_invalid_typevar_use,
         })
     }
 
     fn render_callable_params(
         &mut self,
-        values: &ValuePlan,
+        site: PreparedBoundaryCallableSite<'_>,
         slots: &[FacadeUseId],
         layout: &CallableValueStageLayout,
-        nominals: &BoundaryNominalDependencies,
         scope: &PythonFacadeScope,
         context: &str,
-    ) -> Result<Vec<String>, EmitError> {
+        value_group: usize,
+    ) -> Result<Vec<F>, EmitError> {
+        let values = site.plan().value_plan();
+        let nominals = site.nominals();
+        let roots = scope
+            .aliases
+            .as_ref()
+            .and_then(|display| display.parameters.get(value_group))
+            .map(Vec::as_slice)
+            .unwrap_or_default();
         let mut params = Vec::new();
         for (source_index, source) in layout.source_params().iter().enumerate() {
+            if let Some(&root) = roots.get(source_index) {
+                if !matches!(
+                    source.adapter(),
+                    crate::backends::boundary_facade::CallableSourceParamAdapter::UnitValue
+                ) {
+                    params.push(self.render_value_use(values, root, nominals, scope, context)?);
+                }
+                continue;
+            }
             let mut product_index = 0;
             let parameter = values.native_parameter_domain(source, slots, |step| match step {
                 ValueDomainStep::Value(id) => {
@@ -1003,6 +1873,7 @@ impl<'a> PreparedPythonStub<'a> {
                 ValueDomainStep::Product(left, right) => {
                     let name = format!("KioShape_{context}_P{source_index}_R{product_index}");
                     product_index += 1;
+                    self.shape_labels.insert(name.clone(), "Product".to_owned());
                     Ok(self.synth_typed_dict(
                         &name,
                         &[("left".to_owned(), left), ("right".to_owned(), right)],
@@ -1024,7 +1895,7 @@ impl<'a> PreparedPythonStub<'a> {
         nominals: &BoundaryNominalDependencies,
         scope: &PythonFacadeScope,
         context: &str,
-    ) -> Result<String, EmitError> {
+    ) -> Result<F, EmitError> {
         use std::rc::Rc;
         #[derive(Clone)]
         enum Plan<'a> {
@@ -1043,8 +1914,18 @@ impl<'a> PreparedPythonStub<'a> {
             Enter(Plan<'a>, ValueUseId, Rc<PythonFacadeScope>, Rc<str>),
             Finish(Plan<'a>, ValueUseId, Rc<PythonFacadeScope>, Rc<str>, usize),
             Application(usize),
-            Captures(Rc<ValuePlan>, String, usize),
-            Stage(String, Vec<String>, String),
+            Captures(
+                Rc<ValuePlan>,
+                String,
+                usize,
+                Option<(ValueUseId, Rc<PythonFacadeScope>, Rc<str>)>,
+            ),
+            Stage(
+                String,
+                Vec<String>,
+                F,
+                Option<(ValueUseId, Rc<PythonFacadeScope>, Rc<str>)>,
+            ),
         }
 
         // Structural width and nested type stages both use the heap worklist.
@@ -1054,7 +1935,7 @@ impl<'a> PreparedPythonStub<'a> {
             Rc::new(scope.clone()),
             Rc::from(context),
         )];
-        let mut rendered = Vec::<String>::new();
+        let mut rendered = Vec::<F>::new();
         while let Some(task) = pending.pop() {
             match task {
                 Task::Enter(plan, id, scope, context) => {
@@ -1078,6 +1959,8 @@ impl<'a> PreparedPythonStub<'a> {
                             Rc::new(shape.plan),
                             protocol,
                             shape.captures.len(),
+                            matches!(plan, Plan::Source(_))
+                                .then(|| (id, Rc::clone(&scope), Rc::clone(&context))),
                         ));
                         for capture in shape.captures.into_iter().rev() {
                             match capture {
@@ -1146,34 +2029,51 @@ impl<'a> PreparedPythonStub<'a> {
                         Plan::Stage(_, owner) => Some(owner.as_str()),
                     };
                     let result = match plan.value().use_at(id) {
-                        ValueUse::Unit => "None".to_owned(),
-                        ValueUse::Bottom => "__kio_typing__.NoReturn".to_owned(),
-                        ValueUse::Bound(binder) => scope.lookup(*binder)?.to_owned(),
+                        ValueUse::Unit => F::from("None"),
+                        ValueUse::Bottom => F::from("__kio_typing__.NoReturn"),
+                        ValueUse::Bound(binder) => scope.lookup(*binder)?.clone(),
                         ValueUse::Nominal(name) => self.render_value_nominal(name, nominals)?,
-                        ValueUse::Apply { .. } => {
+                        ValueUse::Apply { constructor, .. } => {
                             let (head, args) = children
                                 .split_first()
                                 .expect("an application has its constructor");
-                            self.render_hkt_application(head, args)
+                            match plan.value().use_at(*constructor) {
+                                ValueUse::Nominal(name) if owner.is_none() => {
+                                    self.render_concrete_application(name, nominals, head, args)
+                                }
+                                _ => self.render_hkt_application(head, args),
+                            }
                         }
-                        ValueUse::Product { .. } => self.synth_owned_typed_dict(
-                            &format!("KioShape_{context}_U{}", id.index()),
-                            &[
-                                ("left".to_owned(), children[0].clone()),
-                                ("right".to_owned(), children[1].clone()),
-                            ],
-                            &scope,
-                            owner,
-                        ),
+                        ValueUse::Product { .. } => {
+                            let name = format!("KioShape_{context}_U{}", id.index());
+                            let label = scope.shape_label(id, "Product", owner.is_some());
+                            self.shape_labels.insert(name.clone(), label);
+                            self.synth_owned_typed_dict(
+                                &name,
+                                &[
+                                    ("left".to_owned(), children[0].clone()),
+                                    ("right".to_owned(), children[1].clone()),
+                                ],
+                                &scope,
+                                owner,
+                            )
+                        }
                         ValueUse::Sum { .. } => {
                             let mut arms = Vec::new();
                             for (tag, child) in ["left", "right"].into_iter().zip(children) {
+                                let name = format!("KioShape_{context}_U{}_{tag}", id.index());
+                                let label = scope.shape_label(
+                                    id,
+                                    if tag == "left" { "Left" } else { "Right" },
+                                    owner.is_some(),
+                                );
+                                self.shape_labels.insert(name.clone(), label);
                                 arms.push(self.synth_owned_typed_dict(
-                                    &format!("KioShape_{context}_U{}_{tag}", id.index()),
+                                    &name,
                                     &[
                                         (
                                             "tag".to_owned(),
-                                            format!("__kio_typing__.Literal['{tag}']"),
+                                            F::from(format!("__kio_typing__.Literal['{tag}']")),
                                         ),
                                         ("value".to_owned(), child),
                                     ],
@@ -1181,26 +2081,28 @@ impl<'a> PreparedPythonStub<'a> {
                                     owner,
                                 ));
                             }
-                            arms.join(" | ")
+                            F::join(arms, " | ")
                         }
-                        ValueUse::Function { .. } => {
-                            format!("KioFn[{}, {}]", children[0], children[1])
-                        }
+                        ValueUse::Function { .. } => apply_symbol("KioFn", &children),
                         ValueUse::Forall { .. } => {
                             unreachable!("type stages use their shared shape")
                         }
                     };
-                    rendered.push(result);
+                    rendered.push(if owner.is_none() {
+                        self.render_named_occurrence(result, Some((id, scope, context)))?
+                    } else {
+                        result
+                    });
                 }
                 Task::Application(count) => {
                     let children = rendered.split_off(rendered.len() - count - 1);
                     rendered.push(self.render_hkt_application(&children[0], &children[1..]));
                 }
-                Task::Captures(plan, protocol, count) => {
+                Task::Captures(plan, protocol, count, callback) => {
                     let arguments = rendered.split_off(rendered.len() - count);
-                    let applied = apply_py_type(&protocol, &arguments);
+                    let applied = apply_symbol(&protocol, &arguments);
                     if self.protocol_defs.contains_key(&protocol) {
-                        rendered.push(applied);
+                        rendered.push(self.render_named_occurrence(applied, callback)?);
                         continue;
                     }
                     let mut scope = PythonFacadeScope::default();
@@ -1221,7 +2123,7 @@ impl<'a> PreparedPythonStub<'a> {
                     scope.bind(*binder, selected);
                     let result = *result;
                     let context = Rc::from(format!("Stage_{protocol}"));
-                    pending.push(Task::Stage(protocol.clone(), locals, applied));
+                    pending.push(Task::Stage(protocol.clone(), locals, applied, callback));
                     pending.push(Task::Enter(
                         Plan::Stage(plan, protocol),
                         result,
@@ -1229,10 +2131,10 @@ impl<'a> PreparedPythonStub<'a> {
                         context,
                     ));
                 }
-                Task::Stage(protocol, locals, applied) => {
+                Task::Stage(protocol, locals, applied, callback) => {
                     let ret = rendered.pop().expect("a type stage has its result");
                     self.render_stage_protocol(&protocol, &locals, &ret);
-                    rendered.push(applied);
+                    rendered.push(self.render_named_occurrence(applied, callback)?);
                 }
             }
         }
@@ -1240,11 +2142,138 @@ impl<'a> PreparedPythonStub<'a> {
         Ok(rendered.pop().expect("one rendered Python value"))
     }
 
+    fn render_named_occurrence(
+        &mut self,
+        canonical: F,
+        callback: Option<(ValueUseId, std::rc::Rc<PythonFacadeScope>, std::rc::Rc<str>)>,
+    ) -> Result<F, EmitError> {
+        let Some((id, scope, context)) = callback else {
+            return Ok(canonical);
+        };
+        if let Some(alias) = scope
+            .aliases
+            .as_ref()
+            .and_then(|aliases| aliases.uses.get(&id))
+        {
+            let (name, parameters) = self.source_aliases[&alias.name].clone();
+            let ambient = alias
+                .scope
+                .iter()
+                .map(|(parameter, _)| parameter.clone())
+                .collect::<Vec<_>>();
+            let mut arguments = Vec::with_capacity(parameters.len());
+            for parameter in parameters {
+                let index = match parameter {
+                    SourceAliasParameter::Declaration(index) => index,
+                    SourceAliasParameter::HostBinding(binding) => {
+                        arguments.push(F::reference(binding));
+                        continue;
+                    }
+                };
+                let argument = crate::backends::boundary_facade::prepare_canonical_alias_argument(
+                    self.package,
+                    &ambient,
+                    &alias.arguments[index],
+                    self.prepared,
+                    |name| self.source_aliases.contains_key(name),
+                )
+                .map_err(|error| prepared_error(&error.to_string()))?;
+                let mut argument_scope = PythonFacadeScope {
+                    aliases: Some(std::rc::Rc::new(argument.display)),
+                    ..PythonFacadeScope::default()
+                };
+                for (local, (_, caller)) in argument.binders.into_iter().zip(&alias.scope) {
+                    if let Some(key) = scope.typevars.get(caller) {
+                        argument_scope.typevars.insert(local, key.clone());
+                    }
+                    argument_scope
+                        .binders
+                        .insert(local, scope.lookup(*caller)?.clone());
+                }
+                arguments.push(self.render_value_use(
+                    &argument.values,
+                    argument.values.root(),
+                    &argument.nominals,
+                    &argument_scope,
+                    &context,
+                )?);
+            }
+            return Ok(apply_symbol(&name, &arguments));
+        }
+        let Some(view) = scope
+            .stage_views
+            .as_ref()
+            .and_then(|views| views.get(&id.index()))
+        else {
+            return Ok(canonical);
+        };
+        let mut arguments = Vec::new();
+        let mut seen = BTreeSet::new();
+        for identifier in canonical.references() {
+            if self.typevars.contains_key(identifier) && seen.insert(identifier.to_owned()) {
+                arguments.push(identifier.to_owned());
+            }
+        }
+        let name = if view.is_stage {
+            self.record_stage_alias(&view.id, &view.preferred, &canonical, false)
+        } else {
+            self.record_type_view(&view.id, &view.preferred, &canonical, false)
+        };
+        let variances = protocol_root_uses(
+            &arguments,
+            &[FnSig {
+                params: Vec::new(),
+                ret: canonical,
+                suppress_invalid_typevar_use: false,
+                parameter_names: Vec::new(),
+            }],
+            &self.protocol_variances,
+        )
+        .into_iter()
+        .map(|uses| uses.polarity().unwrap_or(ProtocolPolarity::Covariant))
+        .collect();
+        self.protocol_variances.insert(name.clone(), variances);
+        Ok(apply_symbol(&name, &symbol_parameters(&arguments)))
+    }
+
+    fn render_remaining_stage_views(
+        &mut self,
+        values: &ValuePlan,
+        nominals: &BoundaryNominalDependencies,
+        views: &BTreeMap<usize, PythonStageView>,
+    ) -> Result<(), EmitError> {
+        for view in views.values() {
+            if !view.is_stage || self.registered_type_views.contains_key(&view.id) {
+                continue;
+            }
+            let shape = values.stage_shape(view.root, |name| {
+                nominals
+                    .declaration(name)
+                    .map(BoundaryNominalDeclaration::kind)
+                    .ok_or_else(|| prepared_error("a stage view omitted its nominal kind"))
+            })?;
+            let identity = shape
+                .plan
+                .identity(shape.plan.root(), shape.plan.ambient_binders());
+            let protocol = super::super::value_plan::canonical_stage_symbol(&identity);
+            if !self.stage_lifts.contains_key(&protocol) {
+                let mut scope = PythonFacadeScope::default();
+                for (index, &binder) in shape.plan.ambient_binders().iter().enumerate() {
+                    scope.bind(binder, format!("{protocol}_C{index}"));
+                }
+                self.render_value_use(&shape.plan, shape.plan.root(), nominals, &scope, &protocol)?;
+            }
+            let annotation = self.stage_lifts[&protocol].1.clone();
+            self.record_stage_alias(&view.id, &view.preferred, &annotation, false);
+        }
+        Ok(())
+    }
+
     fn render_value_nominal(
         &mut self,
         name: &QualifiedTypeName,
         nominals: &BoundaryNominalDependencies,
-    ) -> Result<String, EmitError> {
+    ) -> Result<F, EmitError> {
         let declaration = nominals.declaration(name).ok_or_else(|| {
             prepared_error("Python value plan omitted an exact nominal dependency")
         })?;
@@ -1253,7 +2282,7 @@ impl<'a> PreparedPythonStub<'a> {
                 if type_params.is_empty() {
                     self.root_bindings
                         .get(name)
-                        .cloned()
+                        .map(|key| F::reference(key.as_str()))
                         .ok_or_else(|| prepared_error("exact Python host binding is absent"))
                 } else {
                     Ok(self.ensure_constructor_witness("Host", name, type_params.len(), None))
@@ -1261,9 +2290,9 @@ impl<'a> PreparedPythonStub<'a> {
             }
             BoundaryNominalDeclaration::Newtype { type_params, .. } => {
                 if type_params.is_empty() {
-                    Ok(apply_py_type(
+                    Ok(apply_symbol(
                         &format!("KioNewtype_{}", exact_qtn_frame(name)),
-                        &self.root_typevars(),
+                        &symbol_parameters(&self.root_typevars()),
                     ))
                 } else {
                     Ok(self.ensure_constructor_witness("Newtype", name, type_params.len(), None))
@@ -1278,7 +2307,7 @@ impl<'a> PreparedPythonStub<'a> {
         name: &QualifiedTypeName,
         arity: usize,
         doc: Option<&crate::ast::DocComment>,
-    ) -> String {
+    ) -> F {
         let witness = format!("Kio{category}Mk_{}", exact_qtn_frame(name));
         let roots = if category == "Newtype" {
             self.root_typevars()
@@ -1286,41 +2315,74 @@ impl<'a> PreparedPythonStub<'a> {
             Vec::new()
         };
         self.hkt_defs.entry(witness.clone()).or_insert_with(|| {
-            let bases = if roots.is_empty() {
-                String::new()
-            } else {
-                format!("(__kio_typing__.Generic[{}])", roots.join(", "))
-            };
-            format!(
-                "class {witness}{bases}:\n{}    # Exact arity-{arity} constructor index for every application stage.\n    ...\n",
-                stub_doc(doc, "    ")
-            )
+            stub!("class ", F::definition(witness.as_str()), generic_bases(&roots), ":\n",
+                  stub_doc(doc, "    "),
+                  format!("    # Exact arity-{arity} constructor index for every application stage.\n    ...\n"))
         });
-        self.register_declaration_alias(&format!("{category}Mk"), name, &witness, &roots);
-        apply_py_type(&witness, &roots)
+        self.claim_declaration(&format!("{category}Mk"), name, &witness, true);
+        apply_symbol(&witness, &symbol_parameters(&roots))
     }
 
-    fn render_hkt_application(&mut self, head: &str, args: &[String]) -> String {
+    fn render_concrete_application(
+        &mut self,
+        name: &QualifiedTypeName,
+        nominals: &BoundaryNominalDependencies,
+        head: &F,
+        args: &[F],
+    ) -> F {
+        let frame = exact_qtn_frame(name);
+        match nominals.declaration(name) {
+            Some(BoundaryNominalDeclaration::HostType { type_params, .. })
+                if args.len() == type_params.len() =>
+            {
+                apply_symbol(&format!("KioHostValue_{frame}"), args)
+            }
+            Some(BoundaryNominalDeclaration::Newtype { type_params, .. })
+                if args.len() == type_params.len() =>
+            {
+                let mut parameters = symbol_parameters(&self.root_typevars());
+                parameters.extend_from_slice(args);
+                apply_symbol(&format!("KioNewtype_{frame}"), &parameters)
+            }
+            _ => self.render_hkt_application(head, args),
+        }
+    }
+
+    fn render_hkt_application(&mut self, head: &F, args: &[F]) -> F {
         if args.is_empty() {
-            return head.to_owned();
+            return head.clone();
         }
         let name = "KioApply1";
         if !self.hkt_defs.contains_key(name) {
             self.declare_typevar("KioApply1_Constructor");
             self.declare_typevar("KioApply1_Argument");
-            self.hkt_defs.insert(name.to_owned(),
-                "class KioApply1(__kio_typing__.Generic[KioApply1_Constructor, KioApply1_Argument]):\n    def __new__(cls, value: __kio_typing__.NoReturn, /) -> KioApply1[KioApply1_Constructor, KioApply1_Argument]: ...\n".to_owned());
+            let constructor = F::reference("KioApply1_Constructor");
+            let argument = F::reference("KioApply1_Argument");
+            self.hkt_defs.insert(
+                name.to_owned(),
+                stub!(
+                    "class ",
+                    F::definition(name),
+                    "(__kio_typing__.Generic[",
+                    &constructor,
+                    ", ",
+                    &argument,
+                    "]):\n    def __new__(cls, value: __kio_typing__.NoReturn, /) -> ",
+                    apply_symbol(name, &[constructor, argument]),
+                    ": ...\n"
+                ),
+            );
             for name in ["KioApply1", "KioApply1_Constructor", "KioApply1_Argument"] {
                 self.shared_owners
                     .insert(name.to_owned(), "core".to_owned());
             }
         }
-        args.iter().fold(head.to_owned(), |head, arg| {
-            format!("{name}[{head}, {arg}]")
+        args.iter().fold(head.clone(), |head, arg| {
+            stub!(F::reference(name), "[", head, ", ", arg, "]")
         })
     }
 
-    fn render_stage_protocol(&mut self, protocol: &str, locals: &[String], ret: &str) {
+    fn render_stage_protocol(&mut self, protocol: &str, locals: &[String], ret: &F) {
         // Nested stages finish first, so their declared polarity composes
         // through advance's result without another value-plan traversal.
         let variances = protocol_root_uses(
@@ -1329,6 +2391,7 @@ impl<'a> PreparedPythonStub<'a> {
                 params: Vec::new(),
                 ret: ret.to_owned(),
                 suppress_invalid_typevar_use: false,
+                parameter_names: Vec::new(),
             }],
             &self.protocol_variances,
         )
@@ -1338,30 +2401,34 @@ impl<'a> PreparedPythonStub<'a> {
         for (local, variance) in locals.iter().zip(&variances) {
             self.declare_protocol_typevar(local, *variance);
         }
-        let applied = apply_py_type(protocol, locals);
+        let applied = apply_symbol(protocol, &symbol_parameters(locals));
         let source = format!("{protocol}Source");
-        let applied_source = apply_py_type(&source, locals);
+        let applied_source = apply_symbol(&source, &symbol_parameters(locals));
         for name in [protocol.to_owned(), source.clone()] {
             self.shared_owners.insert(name, protocol.to_owned());
         }
-        self.annotation_children
-            .insert(protocol.to_owned(), vec![ret.to_owned()]);
-        let protocol_base = if locals.is_empty() {
-            "__kio_typing__.Protocol".to_owned()
-        } else {
-            format!("__kio_typing__.Protocol[{}]", locals.join(", "))
-        };
-        let source_base = if locals.is_empty() {
-            String::new()
-        } else {
-            format!("(__kio_typing__.Generic[{}])", locals.join(", "))
-        };
-        self.protocol_defs.insert(source, format!(
-            "class {protocol}Source{source_base}:\n    def advance(self) -> {ret}: ...  # pyright: ignore[reportInvalidTypeVarUse]\n"
-        ));
-        self.protocol_defs.insert(protocol.to_owned(), format!(
-            "class {protocol}({protocol_base}):\n    def advance(self) -> {ret}: ...  # pyright: ignore[reportInvalidTypeVarUse]\n"
-        ));
+        let protocols = python_bases("__kio_typing__.Protocol", locals);
+        let generics = generic_bases(locals);
+        let advance = stub!(
+            ":\n    def advance(self) -> ",
+            ret,
+            ": ...  # pyright: ignore[reportInvalidTypeVarUse]\n"
+        );
+        self.protocol_defs.insert(
+            source.clone(),
+            stub!("class ", F::definition(source.as_str()), generics, &advance),
+        );
+        self.protocol_defs.insert(
+            protocol.to_owned(),
+            stub!(
+                "class ",
+                F::definition(protocol),
+                "(",
+                protocols,
+                ")",
+                advance
+            ),
+        );
         self.stage_lifts
             .insert(protocol.to_owned(), (applied_source, applied));
         self.protocol_variances
@@ -1372,33 +2439,27 @@ impl<'a> PreparedPythonStub<'a> {
     fn synth_typed_dict(
         &mut self,
         name: &str,
-        fields: &[(String, String)],
+        fields: &[(String, F)],
         scope: &PythonFacadeScope,
-    ) -> String {
+    ) -> F {
         self.synth_owned_typed_dict(name, fields, scope, None)
     }
 
     fn synth_owned_typed_dict(
         &mut self,
         name: &str,
-        fields: &[(String, String)],
+        fields: &[(String, F)],
         scope: &PythonFacadeScope,
         owner: Option<&str>,
-    ) -> String {
-        self.annotation_children.insert(
-            name.to_owned(),
-            fields.iter().map(|(_, ty)| ty.clone()).collect(),
-        );
+    ) -> F {
         if let Some(owner) = owner {
             self.shared_owners.insert(name.to_owned(), owner.to_owned());
         }
         let definition_cached = self.shape_defs.contains_key(name);
         let mut params = self.root_typevars();
-        params.extend(scope.binders.values().cloned());
-        let params = select_live_python_identifiers(
-            params,
-            fields.iter().map(|(_, annotation)| annotation.as_str()),
-        );
+        params.extend(scope.typevars.values().cloned());
+        let params =
+            select_live_python_identifiers(params, fields.iter().map(|(_, annotation)| annotation));
         if !definition_cached {
             let all_identifiers = fields.iter().all(|(key, _)| is_plain_identifier(key));
             let definition = if all_identifiers {
@@ -1412,110 +2473,137 @@ impl<'a> PreparedPythonStub<'a> {
                     // but make the checker elaborate an identical body once.
                     // Exact annotation and binder spellings avoid unfolding
                     // recursive types or identifying distinct generic scopes.
-                    let definition = format!(
-                        "{name}: __kio_typing__.TypeAlias = {}\n",
-                        apply_py_type(representative, &params)
+                    let definition = stub!(
+                        F::definition(name),
+                        ": __kio_typing__.TypeAlias = ",
+                        apply_symbol(representative, &symbol_parameters(&params)),
+                        "\n"
                     );
                     self.shape_defs.insert(name.to_owned(), definition);
-                    return apply_py_type(name, &params);
+                    return apply_symbol(name, &symbol_parameters(&params));
                 }
                 self.typed_dict_representatives.insert(key, name.to_owned());
-                let bases = if params.is_empty() {
-                    "__kio_typing__.TypedDict".to_owned()
-                } else {
-                    format!(
-                        "__kio_typing__.TypedDict, __kio_typing__.Generic[{}]",
-                        params.join(", ")
-                    )
-                };
-                let body = fields
-                    .iter()
-                    .map(|(key, ty)| format!("    {key}: {ty}\n"))
-                    .collect::<String>();
-                format!("class {name}({bases}):\n{body}")
+                let mut bases = F::from("__kio_typing__.TypedDict");
+                if !params.is_empty() {
+                    bases.append(stub!(", ", python_bases("__kio_typing__.Generic", &params)));
+                }
+                let body = F::join(
+                    fields
+                        .iter()
+                        .map(|(key, ty)| stub!(format!("    {key}: "), ty, "\n")),
+                    "",
+                );
+                stub!("class ", F::definition(name), "(", bases, "):\n", body)
             } else {
-                let base = format!("_{name}Fields");
-                let entries = fields
-                    .iter()
-                    .map(|(key, ty)| format!("{}: {ty}", py_string_literal(key)))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                if params.is_empty() {
-                    format!(
-                        "{name} = __kio_typing__.TypedDict({}, {{{entries}}})\n",
-                        py_string_literal(name)
-                    )
+                let functional = if params.is_empty() {
+                    name.to_owned()
                 } else {
-                    format!(
-                        "{base} = __kio_typing__.TypedDict({}, {{{entries}}})\nclass {name}({base}, __kio_typing__.Generic[{}]):\n    ...\n",
-                        py_string_literal(&base),
-                        params.join(", ")
+                    format!("_{name}Fields")
+                };
+                let entries = F::join(
+                    fields
+                        .iter()
+                        .map(|(key, ty)| stub!(py_string_literal(key), ": ", ty)),
+                    ", ",
+                );
+                let definition = stub!(
+                    F::definition(functional.as_str()),
+                    " = __kio_typing__.TypedDict(",
+                    F::registration(functional.as_str()),
+                    ", {",
+                    entries,
+                    "})\n"
+                );
+                if params.is_empty() {
+                    definition
+                } else {
+                    // The base is a separate top-level declaration so either one
+                    // can be placed in a different import shard.
+                    self.shape_defs.insert(functional.clone(), definition);
+                    stub!(
+                        "class ",
+                        F::definition(name),
+                        "(",
+                        F::reference(functional),
+                        ", ",
+                        python_bases("__kio_typing__.Generic", &params),
+                        "):\n    ...\n"
                     )
                 }
             };
             self.shape_defs.insert(name.to_owned(), definition);
         }
-        apply_py_type(name, &params)
+        apply_symbol(name, &symbol_parameters(&params))
     }
 
-    fn record_slot_alias(&mut self, alias: &str, annotation: &str) {
-        // A bare TypeVar is not a Python type alias. All compound views retain
-        // the exact existing annotation and its implicitly bound parameters.
-        if !self.typevars.contains_key(annotation) {
-            self.slot_aliases.insert(
-                alias.to_owned(),
-                format!("{alias}: __kio_typing__.TypeAlias = {annotation}\n"),
-            );
+    fn record_type_view(
+        &mut self,
+        owner: &str,
+        preferred: &str,
+        annotation: &F,
+        source: bool,
+    ) -> String {
+        if let Some(name) = self.registered_type_views.get(owner) {
+            return name.clone();
         }
-        let head = annotation.split('[').next().unwrap_or(annotation);
-        if self.stage_lifts.contains_key(head) {
-            let target = replace_python_identifiers(
+        let placeholder = format!("KioCallbackName_{}", self.type_names.len());
+        let claim = stage_alias_claims(owner, preferred, source)[0].clone();
+        self.type_names.insert(placeholder.clone(), claim);
+        self.slot_aliases.insert(
+            placeholder.clone(),
+            stub!(
+                F::definition(placeholder.as_str()),
+                ": __kio_typing__.TypeAlias = ",
                 annotation,
-                &BTreeMap::from([(head.to_owned(), format!("{head}Source"))]),
-            );
-            let name = format!("{alias}Source");
-            self.slot_aliases.insert(
-                name.clone(),
-                format!("{name}: __kio_typing__.TypeAlias = {target}\n"),
-            );
-            self.public_aliases.insert(name, format!("{head}Source"));
-        }
-        let mut pending = vec![annotation.to_owned()];
-        let mut visited = BTreeSet::new();
-        let mut stage_index = 0;
-        while let Some(annotation) = pending.pop() {
-            let mut names = Vec::new();
-            visit_python_identifiers(&annotation, |name| names.push(name.to_owned()));
-            let mut children = Vec::new();
-            for name in names {
-                if !visited.insert(name.clone()) {
-                    continue;
-                }
-                if let Some((source, stage)) = self.stage_lifts.get(&name) {
-                    let view = format!("{alias}_Stage{stage_index}");
-                    stage_index += 1;
-                    for (suffix, target) in [("", stage), ("Source", source)] {
-                        let alias = format!("{view}{suffix}");
-                        self.slot_aliases.insert(
-                            alias.clone(),
-                            format!("{alias}: __kio_typing__.TypeAlias = {target}\n"),
-                        );
-                        self.public_aliases.insert(alias, format!("{name}{suffix}"));
-                    }
-                }
-                if let Some(dependencies) = self.annotation_children.get(&name) {
-                    children.extend(dependencies.iter().cloned());
-                }
-            }
-            pending.extend(children.into_iter().rev());
-        }
+                "\n"
+            ),
+        );
+        self.registered_type_views
+            .insert(owner.to_owned(), placeholder.clone());
+        placeholder
     }
 }
 
+struct StubDeclaration {
+    key: String,
+    body: F,
+    members: BTreeSet<String>,
+}
+
+impl StubDeclaration {
+    fn plain(key: String, body: F) -> Self {
+        Self::class(key, body, BTreeSet::new())
+    }
+
+    fn class(key: String, body: F, members: BTreeSet<String>) -> Self {
+        Self { key, body, members }
+    }
+}
+
+#[cfg(all(test, feature = "surface"))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PythonStubDeclaration {
     name: String,
     source: String,
+}
+
+fn allocate_private_spelling(
+    base: String,
+    occupied: &mut BTreeSet<String>,
+    next: &mut BTreeMap<String, usize>,
+) -> String {
+    let suffix = next.entry(base.clone()).or_default();
+    loop {
+        *suffix += 1;
+        let candidate = if *suffix == 1 {
+            base.clone()
+        } else {
+            format!("{base}_{suffix}")
+        };
+        if occupied.insert(candidate.clone()) {
+            return candidate;
+        }
+    }
 }
 
 fn static_family_module(owner: &str) -> String {
@@ -1550,118 +2638,132 @@ fn claim_static_locator(
     Ok(())
 }
 
-fn partition_python_stub(
-    source: String,
-    shared_owners: &BTreeMap<String, String>,
-) -> Result<PythonStubPackage, EmitError> {
+fn render_fragment_package(stub: RenderedPythonStub) -> Result<PythonStubPackage, EmitError> {
     use crate::backends::namespace::PYTHON_STATIC_NAMESPACE;
-    let declarations = split_python_stub_declarations(&source)?;
-    let declared = declarations
-        .iter()
-        .map(|declaration| declaration.name.as_str())
-        .collect::<BTreeSet<_>>();
-    let mut groups: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
-    let mut locators = BTreeMap::new();
-    let mut local = String::from(PYTHON_STUB_HEADER);
-    for declaration in &declarations {
-        if let Some(owner) = shared_owners.get(&declaration.name) {
-            let module = static_family_module(owner);
-            claim_static_locator(&mut locators, &module, owner)?;
-            if groups
-                .entry(owner.clone())
-                .or_default()
-                .insert(
-                    declaration.name.clone(),
-                    format!("{}\n", declaration.source.trim_end()),
-                )
-                .is_some()
-            {
-                return Err(prepared_error(
-                    "duplicate Python static declaration identity",
-                ));
-            }
-            let name = &declaration.name;
-            local.push_str(&format!(
-                "from {PYTHON_STATIC_NAMESPACE}.{module} import {name} as {name}\n"
-            ));
+
+    let name = |id: &str| {
+        stub.allocated
+            .get(id)
+            .or_else(|| stub.shared_shape_names.get(id))
+            .map_or_else(|| id.to_owned(), Clone::clone)
+    };
+    let mut local = Vec::new();
+    let mut shared = BTreeMap::<&str, Vec<&StubDeclaration>>::new();
+    let mut owners = BTreeMap::new();
+    for declaration in &stub.declarations {
+        let id = declaration.key.as_str();
+        let owner = stub.shared_owners.get(id);
+        if let Some(owner) = owner {
+            shared.entry(owner.as_str()).or_default().push(declaration);
+        }
+        let package_shard = if owner.is_none() || !stub.shared_shape_names.contains_key(id) {
+            let index = local.len() / PYTHON_STUB_DECLARATIONS_PER_SHARD;
+            local.push(declaration);
+            Some(index)
         } else {
-            local.push_str(&declaration.source);
+            None
+        };
+        if owners.insert(id, (owner, package_shard)).is_some() {
+            return Err(prepared_error(
+                "duplicate Python static declaration identity",
+            ));
         }
     }
-    let mut package = shard_python_stub(local)?;
-    for (owner, definitions) in groups {
-        let mut dependencies = BTreeSet::new();
-        for definition in definitions.values() {
-            visit_python_identifiers(definition, |name| {
-                if declared.contains(name) && !definitions.contains_key(name) {
-                    dependencies.insert(name.to_owned());
+
+    let mut locators = BTreeMap::new();
+    let mut companions = BTreeMap::new();
+    for (owner, mut declarations) in shared {
+        declarations.sort_by(|left, right| left.key.cmp(&right.key));
+        let module = static_family_module(owner);
+        claim_static_locator(&mut locators, &module, owner)?;
+        let mut imports = BTreeMap::new();
+        let mut body = String::new();
+        for declaration in declarations {
+            for dependency in declaration.body.references() {
+                let external = owners.get(dependency).and_then(|(owner, _)| *owner)
+                    .ok_or_else(|| prepared_error(
+                        "a shared Python static definition depends on a package-owned declaration",
+                    ))?;
+                if owner != external {
+                    imports.insert(dependency, external);
                 }
-            });
+            }
+            body.push_str(&declaration.body.render(|id, reference, out| {
+                if reference && imports.contains_key(id) {
+                    out.push_str(id);
+                } else {
+                    out.push_str(&name(id));
+                }
+            }));
+            body.push('\n');
         }
         let mut content = String::from(PYTHON_STUB_HEADER);
-        for name in dependencies {
-            let dependency = shared_owners.get(&name).ok_or_else(|| {
-                prepared_error(
-                    "a shared Python static definition depends on a package-owned declaration",
-                )
-            })?;
-            let module = static_family_module(dependency);
+        for (id, owner) in imports {
+            let dependency = static_family_module(owner);
+            let member = name(id);
             content.push_str(&format!(
-                "from {PYTHON_STATIC_NAMESPACE}.{module} import {name} as {name}\n"
+                "from {PYTHON_STATIC_NAMESPACE}.{dependency} import {member} as {id}\n"
             ));
         }
         content.push('\n');
-        for definition in definitions.values() {
-            content.push_str(definition);
-            content.push('\n');
-        }
-        let module = static_family_module(&owner);
-        package
-            .companions
-            .insert(format!("{PYTHON_STATIC_NAMESPACE}/{module}.pyi"), content);
-    }
-    Ok(package)
-}
-
-pub(super) fn shard_python_stub(flat_stub: String) -> Result<PythonStubPackage, EmitError> {
-    let declarations = split_python_stub_declarations(&flat_stub)?;
-    let shard_count = declarations
-        .len()
-        .div_ceil(PYTHON_STUB_DECLARATIONS_PER_SHARD);
-    let mut owners = BTreeMap::new();
-    for (index, declaration) in declarations.iter().enumerate() {
-        let owner = index / PYTHON_STUB_DECLARATIONS_PER_SHARD;
-        if owners.insert(declaration.name.clone(), owner).is_some() {
-            return Err(prepared_error(
-                "typed-stub render produced a duplicate top-level declaration",
-            ));
-        }
+        content.push_str(&body);
+        companions.insert(format!("{PYTHON_STATIC_NAMESPACE}/{module}.pyi"), content);
     }
 
     let mut files = BTreeMap::new();
     let mut entrypoint = String::from(
         "# Generated by kio - do not edit by hand.\nfrom __future__ import annotations\n\n",
     );
-    for shard in 0..shard_count {
+    let mut public_names = Vec::new();
+    for (shard, declarations) in local.chunks(PYTHON_STUB_DECLARATIONS_PER_SHARD).enumerate() {
         let module = python_stub_shard_module(shard);
         entrypoint.push_str(&format!("from .{module} import *\n"));
-
-        let start = shard * PYTHON_STUB_DECLARATIONS_PER_SHARD;
-        let end = declarations
-            .len()
-            .min(start + PYTHON_STUB_DECLARATIONS_PER_SHARD);
         let mut dependencies = BTreeSet::new();
-        let rendered = declarations[start..end]
-            .iter()
-            .map(|declaration| {
-                rewrite_python_stub_declaration(
-                    &declaration.source,
-                    shard,
-                    &owners,
-                    &mut dependencies,
-                )
-            })
-            .collect::<String>();
+        let mut body = String::new();
+        for declaration in declarations {
+            let id = &declaration.key;
+            if let Some(owner) = stub.shared_owners.get(id) {
+                let module = static_family_module(owner);
+                let member = name(id);
+                body.push_str(&format!(
+                    "from {PYTHON_STATIC_NAMESPACE}.{module} import {member} as {member}\n"
+                ));
+                continue;
+            }
+            let mut private_lines = BTreeSet::new();
+            let rendered = declaration.body.render(|id, reference, out| {
+                let spelling = name(id);
+                if reference
+                    && let Some((_, Some(other))) = owners.get(id)
+                    && (*other != shard || declaration.members.contains(&spelling))
+                {
+                    dependencies.insert(*other);
+                    if spelling.starts_with('_') {
+                        private_lines.insert(out.rfind('\n').map_or(0, |at| at + 1));
+                    }
+                    out.push_str(&python_stub_shard_module(*other));
+                    out.push('.');
+                }
+                out.push_str(&spelling);
+            });
+            if private_lines.is_empty() {
+                body.push_str(&rendered);
+            } else {
+                let mut start = 0;
+                for line in rendered.split_inclusive('\n') {
+                    if private_lines.contains(&start) {
+                        body.push_str(&add_pyright_suppression(
+                            line.to_owned(),
+                            "reportPrivateUsage",
+                        ));
+                    } else {
+                        body.push_str(line);
+                    }
+                    start += line.len();
+                }
+            }
+            body.push('\n');
+        }
         let mut content = String::from(PYTHON_STUB_HEADER);
         for dependency in dependencies {
             let dependency = python_stub_shard_module(dependency);
@@ -1669,21 +2771,28 @@ pub(super) fn shard_python_stub(flat_stub: String) -> Result<PythonStubPackage, 
                 "from . import {dependency} as {dependency}  # pyright: ignore[reportPrivateUsage]\n"
             ));
         }
-        if !rendered.is_empty() {
+        let names = declarations
+            .iter()
+            .map(|declaration| name(&declaration.key))
+            .filter(|name| stub.public_types.contains(name))
+            .collect::<Vec<_>>();
+        super::write_public_exports(&mut content, names.iter().map(String::as_str));
+        public_names.extend(names);
+        if !body.is_empty() {
             if !content.ends_with("\n\n") {
                 content.push('\n');
             }
-            content.push_str(&rendered);
+            content.push_str(&body);
         }
         files.insert(format!("{module}.pyi"), content);
     }
+    entrypoint.push('\n');
+    super::write_public_exports(&mut entrypoint, public_names.iter().map(String::as_str));
     files.insert("__init__.pyi".to_owned(), entrypoint);
-    Ok(PythonStubPackage {
-        files,
-        companions: BTreeMap::new(),
-    })
+    Ok(PythonStubPackage { files, companions })
 }
 
+#[cfg(all(test, feature = "surface"))]
 fn split_python_stub_declarations(
     flat_stub: &str,
 ) -> Result<Vec<PythonStubDeclaration>, EmitError> {
@@ -1727,6 +2836,7 @@ fn split_python_stub_declarations(
     Ok(merged)
 }
 
+#[cfg(all(test, feature = "surface"))]
 fn parse_python_stub_declaration(source: String) -> Result<PythonStubDeclaration, EmitError> {
     let line = source
         .lines()
@@ -1765,88 +2875,6 @@ fn python_stub_shard_module(index: usize) -> String {
     format!("_kio_stub_{index:04}")
 }
 
-fn rewrite_python_stub_declaration(
-    source: &str,
-    shard: usize,
-    owners: &BTreeMap<String, usize>,
-    dependencies: &mut BTreeSet<usize>,
-) -> String {
-    source
-        .split_inclusive('\n')
-        .map(|line| rewrite_python_stub_line(line, shard, owners, dependencies))
-        .collect()
-}
-
-fn rewrite_python_stub_line(
-    line: &str,
-    shard: usize,
-    owners: &BTreeMap<String, usize>,
-    dependencies: &mut BTreeSet<usize>,
-) -> String {
-    if line.starts_with("from ") {
-        return line.to_owned();
-    }
-    let protected = python_stub_binding_range(line);
-    let bytes = line.as_bytes();
-    let mut rendered = String::with_capacity(line.len());
-    let mut copied_through = 0;
-    let mut uses_private_cross_shard_name = false;
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at] == b'#' {
-            break;
-        }
-        if bytes[at] == b'\'' || bytes[at] == b'"' {
-            let quote = bytes[at];
-            at += 1;
-            while at < bytes.len() {
-                if bytes[at] == b'\\' {
-                    at = (at + 2).min(bytes.len());
-                } else if bytes[at] == quote {
-                    at += 1;
-                    break;
-                } else {
-                    at += 1;
-                }
-            }
-            continue;
-        }
-        if bytes[at].is_ascii_alphabetic() || bytes[at] == b'_' {
-            let start = at;
-            at += 1;
-            while at < bytes.len() && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_') {
-                at += 1;
-            }
-            let is_binding = protected.is_some_and(|(from, to)| start >= from && at <= to);
-            let is_qualified_member = start > 0 && bytes[start - 1] == b'.';
-            if !is_binding
-                && !is_qualified_member
-                && let Some(owner) = owners.get(&line[start..at])
-                && *owner != shard
-            {
-                dependencies.insert(*owner);
-                rendered.push_str(&line[copied_through..start]);
-                rendered.push_str(&python_stub_shard_module(*owner));
-                rendered.push('.');
-                rendered.push_str(&line[start..at]);
-                copied_through = at;
-                // Ignoring the private-module import makes its public attributes
-                // ordinary sibling references. Only an underscore-prefixed support
-                // declaration remains a private use at the annotation site itself.
-                uses_private_cross_shard_name |= line[start..at].starts_with('_');
-            }
-        } else {
-            at += 1;
-        }
-    }
-    rendered.push_str(&line[copied_through..]);
-    if uses_private_cross_shard_name {
-        add_pyright_suppression(rendered, "reportPrivateUsage")
-    } else {
-        rendered
-    }
-}
-
 fn add_pyright_suppression(mut line: String, diagnostic: &str) -> String {
     // The shard modules and some generated support declarations are deliberately
     // private. Pyright otherwise diagnoses their sibling-shard transport as a
@@ -1874,51 +2902,6 @@ fn add_pyright_suppression(mut line: String, diagnostic: &str) -> String {
     }
     line.push_str(newline);
     line
-}
-
-fn python_stub_binding_range(line: &str) -> Option<(usize, usize)> {
-    let bytes = line.as_bytes();
-    let mut at = bytes.iter().position(|byte| !byte.is_ascii_whitespace())?;
-    for keyword in ["class", "def"] {
-        if line[at..].starts_with(keyword)
-            && bytes
-                .get(at + keyword.len())
-                .is_some_and(u8::is_ascii_whitespace)
-        {
-            at += keyword.len();
-            while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-                at += 1;
-            }
-            let end = python_identifier_end(bytes, at);
-            return (end > at).then_some((at, end));
-        }
-    }
-    let end = python_identifier_end(bytes, at);
-    if end == at {
-        return None;
-    }
-    let mut after = end;
-    while bytes.get(after).is_some_and(u8::is_ascii_whitespace) {
-        after += 1;
-    }
-    matches!(bytes.get(after), Some(b':') | Some(b'=')).then_some((at, end))
-}
-
-fn python_identifier_end(bytes: &[u8], mut at: usize) -> usize {
-    if !bytes
-        .get(at)
-        .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
-    {
-        return at;
-    }
-    at += 1;
-    while bytes
-        .get(at)
-        .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
-    {
-        at += 1;
-    }
-    at
 }
 
 fn prepared_error(message: &str) -> EmitError {
@@ -1962,65 +2945,259 @@ fn exact_site_frame(site: PreparedBoundaryCallableSite<'_>) -> String {
     out
 }
 
-fn readable_site_alias(site: PreparedBoundaryCallableSite<'_>) -> String {
-    let module = site.site().module_segments().join("/");
-    let (role, names) = match site.site().owner() {
-        BoundaryFacadeSiteOwner::HostFunction { name } => ("Host", vec![name]),
-        BoundaryFacadeSiteOwner::ExportedFunction { name } => ("Export", vec![name]),
-        BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, member } => {
-            ("Ctor", vec![newtype, member])
-        }
-        BoundaryFacadeSiteOwner::NewtypeProjector { newtype, member } => {
-            ("Proj", vec![newtype, member])
-        }
-    };
-    format!(
-        "KioView{role}_{}",
-        crate::backends::public_names::readable_public_identity(
-            std::iter::once(module.as_str()).chain(names.into_iter().map(String::as_str)),
-        )
-    )
+pub(super) fn callback_name_component(name: &str) -> String {
+    let mut name = host_name_core(name.trim_start_matches('_'));
+    if let Some(first) = name.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    name
 }
 
-fn python_facade_module_path(module_segments: &[String]) -> Vec<String> {
-    let module_path = module_segments.join("/");
-    module_facade_path(&module_path)
-        .iter()
-        .enumerate()
-        .map(|(index, selector)| selector.facade_name(index == 0))
-        .collect()
+pub(super) fn source_stage_id(owner: &str, leaf: &str) -> String {
+    format!("source:{owner}.{leaf}")
 }
 
-fn encode_python_source(source: &str) -> String {
-    crate::backends::public_names::encode_host_identity(source)
-}
-
-fn apply_py_type(head: &str, args: &[String]) -> String {
-    if args.is_empty() {
-        head.to_owned()
+fn python_type_identifier(name: String) -> String {
+    if is_python_keyword(&name) {
+        format!("{name}_")
     } else {
-        format!("{head}[{}]", args.join(", "))
+        name
     }
 }
 
-fn positional_method_params(params: &[String]) -> String {
-    if params.is_empty() {
-        return String::new();
+pub(super) fn stage_alias_claims(
+    owner: &str,
+    preferred: &str,
+    is_source: bool,
+) -> [PublicNameClaim; 2] {
+    ["", "Source"].map(|suffix| PublicNameClaim {
+        id: format!("python-stage:{owner}:{suffix}"),
+        scope: "python-module".to_owned(),
+        preferred: python_type_identifier(format!("{preferred}{suffix}")),
+        is_module: false,
+        is_source: is_source && suffix.is_empty(),
+        forbidden_keys: BTreeSet::new(),
+    })
+}
+
+pub(super) struct PythonStageView {
+    root: ValueUseId,
+    pub(super) id: String,
+    pub(super) preferred: String,
+    pub(super) is_stage: bool,
+}
+
+pub(super) fn source_nested_stage_views(
+    id: &str,
+    preferred: &str,
+    values: &ValuePlan,
+) -> BTreeMap<usize, PythonStageView> {
+    let ValueUse::Forall { result, .. } = values.use_at(values.root()) else {
+        unreachable!("a source stage has a forall root");
+    };
+    let mut views = BTreeMap::new();
+    crate::backends::callback_stage::walk(
+        values,
+        [(*result, "Next".to_owned(), format!("{preferred}Next"))],
+        |_| false,
+        |root, path, preferred| {
+            views.insert(
+                root.index(),
+                PythonStageView {
+                    root,
+                    is_stage: true,
+                    id: format!("{id}:{path}"),
+                    preferred,
+                },
+            );
+        },
+    );
+    views
+}
+
+pub(super) fn callback_site_name(site: &BoundaryFacadeSiteId) -> String {
+    match site.owner() {
+        BoundaryFacadeSiteOwner::HostFunction { name }
+        | BoundaryFacadeSiteOwner::ExportedFunction { name } => callback_name_component(name),
+        BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, member }
+        | BoundaryFacadeSiteOwner::NewtypeProjector { newtype, member } => {
+            format!(
+                "{}{}",
+                callback_name_component(newtype),
+                callback_name_component(member)
+            )
+        }
     }
-    let rendered = params
+}
+
+pub(super) fn callable_stage_views(
+    site: &BoundaryFacadeSiteId,
+    plan: &crate::backends::boundary_facade::BoundaryCallablePlan,
+    display: &BoundaryAliasUses,
+) -> BTreeMap<usize, PythonStageView> {
+    let values = plan.value_plan();
+    let stem = callback_site_name(site);
+    let roots = display
+        .parameters
         .iter()
+        .flatten()
         .enumerate()
-        .map(|(index, ty)| format!("p{index}: {ty}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(", {rendered}, /")
+        .map(|(index, &root)| {
+            let suffix = display
+                .parameter_label(root)
+                .map_or_else(|| format!("Argument{}", index + 1), callback_name_component);
+            (root, format!("argument{index}"), format!("{stem}{suffix}"))
+        })
+        .chain(std::iter::once((
+            values.source(plan.entry().returned),
+            "result".to_owned(),
+            format!("{stem}Result"),
+        )));
+    let roots = roots.collect::<Vec<_>>();
+    let id_for = |path: &str| {
+        format!(
+            "context:{}.{}:{path}",
+            site.module_segments().join("/"),
+            format_args!("{:?}", site.owner())
+        )
+    };
+    let mut views = BTreeMap::new();
+    crate::backends::callback_stage::walk(
+        values,
+        roots.iter().cloned(),
+        |id| display.uses.contains_key(&id),
+        |root, path, preferred| {
+            views.insert(
+                root.index(),
+                PythonStageView {
+                    root,
+                    id: id_for(&path),
+                    preferred,
+                    is_stage: true,
+                },
+            );
+        },
+    );
+    // A shape immediately exposed by a parameter, result or constructor argument
+    // may need an annotation. Fields of that shape are described by its own definition.
+    let mut pending = roots;
+    while let Some((root, path, preferred)) = pending.pop() {
+        if display.uses.contains_key(&root) {
+            continue;
+        }
+        match values.use_at(root) {
+            ValueUse::Function { domain, result, .. } => {
+                for (child, suffix) in [(*domain, "Argument"), (*result, "Result")] {
+                    pending.push((
+                        child,
+                        format!("{path}.{suffix}"),
+                        format!("{preferred}{suffix}"),
+                    ));
+                }
+                views.insert(
+                    root.index(),
+                    PythonStageView {
+                        root,
+                        id: id_for(&path),
+                        preferred,
+                        is_stage: false,
+                    },
+                );
+            }
+            ValueUse::Product { .. } | ValueUse::Sum { .. } => {
+                views.insert(
+                    root.index(),
+                    PythonStageView {
+                        root,
+                        id: id_for(&path),
+                        preferred,
+                        is_stage: false,
+                    },
+                );
+            }
+            ValueUse::Apply { args, .. } => {
+                for (i, &child) in args.iter().enumerate() {
+                    let suffix = format!("TypeArgument{}", i + 1);
+                    pending.push((
+                        child,
+                        format!("{path}.{suffix}"),
+                        format!("{preferred}{suffix}"),
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    views
+}
+
+pub(super) fn declaration_claim(role: &str, owner: &str, leaf: &str) -> PublicNameClaim {
+    let suffix = match role {
+        "RowInput" => "Input",
+        "RowFields" => "Fields",
+        "HostStorage" => "Storage",
+        "HostMk" | "NewtypeMk" => "Constructor",
+        "Host" | "Newtype" | "Alias" => "",
+        _ => unreachable!("known Python declaration role"),
+    };
+    let preferred = format!("{}{suffix}", host_name_core(leaf));
+    let mut claim = stage_alias_claims(&source_stage_id(owner, leaf), &preferred, true)[0].clone();
+    claim.is_source = suffix.is_empty();
+    if role != "Alias" {
+        claim.id = format!("python-decl:{owner}.{leaf}:{role}");
+    }
+    claim
+}
+
+fn python_bases(base: &str, keys: &[String]) -> F {
+    if keys.is_empty() {
+        F::from(base)
+    } else {
+        stub!(base, "[", F::join(symbol_parameters(keys), ", "), "]")
+    }
+}
+
+fn generic_bases(keys: &[String]) -> F {
+    if keys.is_empty() {
+        F::default()
+    } else {
+        stub!("(", python_bases("__kio_typing__.Generic", keys), ")")
+    }
+}
+
+fn apply_symbol(head: &str, args: &[Fragment]) -> Fragment {
+    let head = F::reference(head);
+    if args.is_empty() {
+        head
+    } else {
+        stub!(head, "[", F::join(args.iter().cloned(), ", "), "]")
+    }
+}
+
+fn symbol_parameters(keys: &[String]) -> Vec<Fragment> {
+    keys.iter().map(|key| F::reference(key.as_str())).collect()
+}
+
+fn positional_method_params(params: &[F], names: &[String]) -> F {
+    if params.is_empty() {
+        return F::default();
+    }
+    let rendered = params.iter().enumerate().map(|(index, ty)| {
+        let name = names
+            .get(index)
+            .cloned()
+            .unwrap_or_else(|| format!("p{index}"));
+        stub!(name, ": ", ty)
+    });
+    stub!(", ", F::join(rendered, ", "), ", /")
 }
 
 #[derive(Clone)]
 struct FnSig {
-    params: Vec<String>,
-    ret: String,
+    params: Vec<F>,
+    ret: F,
     suppress_invalid_typevar_use: bool,
+    parameter_names: Vec<String>,
 }
 
 fn stub_doc(doc: Option<&crate::ast::DocComment>, indent: &str) -> String {
@@ -2037,30 +3214,19 @@ fn stub_body_doc(body: &str, indent: &str) -> String {
     format!("{indent}{}\n", super::super::doc::python_docstring(body))
 }
 
-fn stub_getattr(docs: &[String]) -> String {
-    if docs.is_empty() {
-        "    def __getattr__(self, name: str) -> object: ...\n".to_owned()
-    } else {
-        format!(
-            "    def __getattr__(self, name: str) -> object:\n{}        ...\n",
-            stub_body_doc(&docs.join("\n\n"), "        ")
-        )
-    }
-}
-
-fn stub_method(name: &str, signature: &FnSig, doc: &str) -> String {
-    let head = format!(
-        "    def {name}(self{}) -> {}:",
-        positional_method_params(&signature.params),
-        signature.ret
+fn stub_method(name: &str, signature: &FnSig, doc: &str) -> F {
+    let head = stub!(
+        format!("    def {name}(self"),
+        positional_method_params(&signature.params, &signature.parameter_names),
+        ") -> ",
+        &signature.ret,
+        ":"
     );
+    let ignore = signature.pyright_suppression();
     if doc.is_empty() {
-        format!("{head} ...{}", signature.pyright_suppression())
+        stub!(head, " ...", ignore)
     } else {
-        format!(
-            "{head}{}\n{doc}        ...",
-            signature.pyright_suppression()
-        )
+        stub!(head, ignore, "\n", doc, "        ...")
     }
 }
 
@@ -2074,65 +3240,9 @@ impl FnSig {
     }
 }
 
-fn python_identifier_occurrences(annotation: &str, identifier: &str) -> usize {
-    let mut occurrences = 0;
-    visit_python_identifiers(annotation, |token| {
-        if token == identifier {
-            occurrences += 1;
-        }
-    });
-    occurrences
-}
-
-fn visit_python_identifiers(annotation: &str, mut visit: impl FnMut(&str)) {
-    let bytes = annotation.as_bytes();
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_' {
-            let start = at;
-            at += 1;
-            while at < bytes.len() && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_') {
-                at += 1;
-            }
-            visit(&annotation[start..at]);
-        } else {
-            at += 1;
-        }
-    }
-}
-
-fn replace_python_identifiers(annotation: &str, replacements: &BTreeMap<String, String>) -> String {
-    let bytes = annotation.as_bytes();
-    let mut rendered = String::with_capacity(annotation.len());
-    let mut copied_through = 0;
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_' {
-            let start = at;
-            at += 1;
-            while at < bytes.len() && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_') {
-                at += 1;
-            }
-            #[cfg(test)]
-            record_python_stub_batch_work(|work| {
-                work.protocol_rendered_identifiers += 1;
-            });
-            if let Some(replacement) = replacements.get(&annotation[start..at]) {
-                rendered.push_str(&annotation[copied_through..start]);
-                rendered.push_str(replacement);
-                copied_through = at;
-            }
-        } else {
-            at += 1;
-        }
-    }
-    rendered.push_str(&annotation[copied_through..]);
-    rendered
-}
-
 fn select_live_python_identifiers<'a>(
     candidates: Vec<String>,
-    annotations: impl IntoIterator<Item = &'a str>,
+    annotations: impl IntoIterator<Item = &'a F>,
 ) -> Vec<String> {
     let mut seen = BTreeSet::new();
     let candidates = candidates
@@ -2154,7 +3264,7 @@ fn select_live_python_identifiers<'a>(
             .collect::<BTreeMap<_, _>>();
         let mut live = vec![false; candidates.len()];
         for annotation in annotations {
-            visit_python_identifiers(annotation, |identifier| {
+            for identifier in annotation.references() {
                 #[cfg(test)]
                 record_python_stub_batch_work(|work| {
                     work.typed_dict_identifier_visits += 1;
@@ -2162,7 +3272,7 @@ fn select_live_python_identifiers<'a>(
                 if let Some(index) = by_name.get(identifier) {
                     live[*index] = true;
                 }
-            });
+            }
         }
         live
     };
@@ -2331,8 +3441,8 @@ fn protocol_root_uses(
             record_python_stub_batch_work(|work| {
                 work.protocol_annotation_parses += 1;
             });
-            let expr = PythonTypeParser::parse(param).unwrap_or_else(|error| {
-                panic!("generated Python parameter type `{param}` did not parse: {error}")
+            let expr = PythonTypeParser::parse(&param.exact_spelling()).unwrap_or_else(|error| {
+                panic!("generated Python parameter type `{param:?}` did not parse: {error}")
             });
             collect_protocol_root_uses(
                 &expr,
@@ -2346,10 +3456,11 @@ fn protocol_root_uses(
         record_python_stub_batch_work(|work| {
             work.protocol_annotation_parses += 1;
         });
-        let expr = PythonTypeParser::parse(&signature.ret).unwrap_or_else(|error| {
+        let ret = signature.ret.exact_spelling();
+        let expr = PythonTypeParser::parse(&ret).unwrap_or_else(|error| {
             panic!(
                 "generated Python return type `{}` did not parse: {error}",
-                signature.ret
+                ret
             )
         });
         collect_protocol_root_uses(
@@ -2494,9 +3605,8 @@ fn role_to_py_type(role: Role) -> &'static str {
     }
 }
 
-/// Whether `name` can be written as a Python class member (attribute or
-/// method): a plain identifier that is not a hard keyword. Kio leaf names
-/// are always identifiers, so only the hard-keyword case escapes.
+/// Whether a namespace component can be written as a Python class attribute:
+/// a plain identifier that is not a hard keyword.
 fn is_spellable(name: &str) -> bool {
     is_plain_identifier(name) && !is_python_keyword(name)
 }
@@ -2578,30 +3688,87 @@ mod tests {
         crate::pass::route::route_package(&enriched)
     }
 
+    fn fragment_package(
+        declarations: Vec<StubDeclaration>,
+        public_types: BTreeSet<String>,
+        shared_owners: BTreeMap<String, String>,
+    ) -> RenderedPythonStub {
+        RenderedPythonStub {
+            declarations,
+            allocated: BTreeMap::new(),
+            stage_bases: Vec::new(),
+            public_aliases: BTreeMap::new(),
+            return_paths: BTreeMap::new(),
+            host_paths: BTreeMap::new(),
+            role_adapters: BTreeMap::new(),
+            row_views: Vec::new(),
+            shared_owners,
+            shared_shape_names: BTreeMap::new(),
+            public_types,
+        }
+    }
+
+    fn test_binder(key: String) -> StubDeclaration {
+        StubDeclaration::plain(
+            key.clone(),
+            stub!(
+                F::definition(key.as_str()),
+                " = __kio_typing__.TypeVar(",
+                F::registration(key.as_str()),
+                ")\n"
+            ),
+        )
+    }
+
+    fn test_alias(key: &str, target: &str) -> StubDeclaration {
+        StubDeclaration::plain(
+            key.to_owned(),
+            stub!(
+                F::definition(key),
+                ": __kio_typing__.TypeAlias = ",
+                F::reference(target),
+                "\n"
+            ),
+        )
+    }
+
     #[test]
     fn stub_sharding_bounds_modules_and_preserves_cross_shard_identity() {
-        let mut flat = String::from(PYTHON_STUB_HEADER);
-        flat.push_str("KioForward: __kio_typing__.TypeAlias = KioRight\n\n");
-        for index in 0..253 {
-            flat.push_str(&format!(
-                "KioStubT{index:04} = __kio_typing__.TypeVar('KioStubT{index:04}')\n\n"
-            ));
-        }
-        flat.push_str("_KioPrivateLeft: __kio_typing__.TypeAlias = KioLeft\n\n");
-        flat.push_str(
-            "class KioLeft(__kio_typing__.TypedDict):\n    peer: KioRight\n    KioStubT0254: KioStubT0254\n\n",
-        );
-        for index in 254..=255 {
-            flat.push_str(&format!(
-                "KioStubT{index:04} = __kio_typing__.TypeVar('KioStubT{index:04}')\n\n"
-            ));
-        }
-        flat.push_str(
-            "class KioRight(__kio_typing__.TypedDict):\n    peer: _KioPrivateLeft\n    KioStubT0000: KioStubT0000\n",
-        );
-
-        let package = shard_python_stub(flat.clone()).expect("shard synthetic Python stub");
-        let repeated = shard_python_stub(flat).expect("reshard synthetic Python stub");
+        let render = || {
+            let mut declarations = vec![test_alias("KioForward", "KioRight")];
+            declarations.extend((0..253).map(|index| test_binder(format!("KioStubT{index:04}"))));
+            declarations.push(test_alias("_KioPrivateLeft", "KioLeft"));
+            for (segment, peer, member) in [
+                ("KioLeft", "KioRight", "KioStubT0254"),
+                ("KioRight", "_KioPrivateLeft", "KioStubT0000"),
+            ] {
+                declarations.push(StubDeclaration::class(
+                    segment.to_owned(),
+                    stub!(
+                        format!("class {segment}(__kio_typing__.TypedDict):\n    peer: "),
+                        F::reference(peer),
+                        format!("\n    {member}: "),
+                        F::reference(member),
+                        "\n"
+                    ),
+                    BTreeSet::from(["peer".to_owned(), member.to_owned()]),
+                ));
+                if segment == "KioLeft" {
+                    declarations.extend(
+                        (254..=255).map(|index| test_binder(format!("KioStubT{index:04}"))),
+                    );
+                }
+            }
+            fragment_package(
+                declarations,
+                BTreeSet::from(["KioForward".into(), "KioLeft".into(), "KioRight".into()]),
+                BTreeMap::new(),
+            )
+            .into_package()
+            .expect("shard synthetic Python stub")
+        };
+        let package = render();
+        let repeated = render();
         assert_eq!(package.files, repeated.files);
         assert_eq!(package.files.len(), 3);
         assert_eq!(
@@ -2610,7 +3777,8 @@ mod tests {
                 "# Generated by kio - do not edit by hand.\n\
                  from __future__ import annotations\n\n\
                  from ._kio_stub_0000 import *\n\
-                 from ._kio_stub_0001 import *\n"
+                 from ._kio_stub_0001 import *\n\n\
+                 __all__ = [\n    \"KioForward\",\n    \"KioLeft\",\n    \"KioRight\",\n]\n"
             )
         );
 
@@ -2643,51 +3811,43 @@ mod tests {
             "def f() -> KioRight: ...  # pyright: ignore[reportInvalidTypeVarUse, reportPrivateUsage]\n"
         );
 
-        let first_declarations = split_python_stub_declarations(&format!(
-            "{PYTHON_STUB_HEADER}{}",
-            first
-                .lines()
-                .skip_while(|line| line.starts_with("# Generated")
-                    || line.starts_with("from __future__")
-                    || line.starts_with("import typing")
-                    || line.starts_with("from .")
-                    || line.is_empty())
-                .map(|line| format!("{line}\n"))
-                .collect::<String>()
-        ))
-        .expect("split first shard");
+        let (_, first_body) = first
+            .split_once("__all__ = [\n    \"KioForward\",\n    \"KioLeft\",\n]\n\n")
+            .expect("the first shard exports its two public declarations");
+        assert!(second.contains("__all__ = [\n    \"KioRight\",\n]\n"));
+        let first_declarations =
+            split_python_stub_declarations(&format!("{PYTHON_STUB_HEADER}{first_body}"))
+                .expect("split first shard");
         assert_eq!(first_declarations.len(), PYTHON_STUB_DECLARATIONS_PER_SHARD);
     }
 
     #[test]
     fn stub_sharding_keeps_overloads_together_at_a_shard_boundary() {
-        let mut flat = String::from(PYTHON_STUB_HEADER);
-        for index in 0..PYTHON_STUB_DECLARATIONS_PER_SHARD - 1 {
-            flat.push_str(&format!(
-                "T{index} = __kio_typing__.TypeVar('T{index}')\n\n"
-            ));
-        }
-        flat.push_str(
-            "@__kio_typing__.overload\n\
-             def lift(source: int, /) -> Result: ...\n\n\
-             @__kio_typing__.overload\n\
-             def lift(source: str, /) -> Result: ...\n\n\
-             class Result:\n    ...\n",
+        let mut declarations = (0..PYTHON_STUB_DECLARATIONS_PER_SHARD - 1)
+            .map(|index| test_binder(format!("T{index}")))
+            .collect::<Vec<_>>();
+        let arms = F::join(
+            ["int", "str"].map(|ty| {
+                stub!(
+                    format!("@__kio_typing__.overload\ndef lift(source: {ty}, /) -> "),
+                    F::reference("Result"),
+                    ": ...\n"
+                )
+            }),
+            "\n",
         );
-        let declarations = split_python_stub_declarations(&flat).expect("split overloads");
-        assert_eq!(declarations.len(), PYTHON_STUB_DECLARATIONS_PER_SHARD + 1);
-        let overloads = &declarations[PYTHON_STUB_DECLARATIONS_PER_SHARD - 1];
-        assert_eq!(overloads.name, "lift");
-        assert_eq!(
-            overloads
-                .source
-                .matches("@__kio_typing__.overload\n")
-                .count(),
-            2
-        );
-        assert_eq!(overloads.source.matches("def lift(").count(), 2);
-
-        let package = shard_python_stub(flat).expect("shard overloads");
+        declarations.push(StubDeclaration::plain("lift".to_owned(), arms));
+        declarations.push(StubDeclaration::plain(
+            "Result".to_owned(),
+            F::from("class Result:\n    ...\n"),
+        ));
+        let package = fragment_package(
+            declarations,
+            BTreeSet::from(["lift".to_owned()]),
+            BTreeMap::new(),
+        )
+        .into_package()
+        .expect("shard overloads");
         let first = package.file("_kio_stub_0000.pyi").expect("first shard");
         let second = package.file("_kio_stub_0001.pyi").expect("second shard");
         assert_eq!(
@@ -2697,6 +3857,8 @@ mod tests {
         assert_eq!(first.matches("-> _kio_stub_0001.Result").count(), 2);
         assert!(!second.contains("def lift("));
         assert!(second.contains("class Result:"));
+        assert!(first.contains("__all__ = [\n    \"lift\",\n]\n"));
+        assert!(second.contains("__all__ = [\n]\n"));
     }
 
     fn measure_python_stub_batch_work<T>(run: impl FnOnce() -> T) -> (T, PythonStubBatchWork) {
@@ -2730,9 +3892,10 @@ mod tests {
             protocol_root_polarity(
                 "Root",
                 &[FnSig {
-                    params: params.iter().map(|param| (*param).to_owned()).collect(),
-                    ret: ret.to_owned(),
+                    params: params.iter().map(|param| F::from(*param)).collect(),
+                    ret: F::from(ret),
                     suppress_invalid_typevar_use: false,
+                    parameter_names: Vec::new(),
                 }],
                 &BTreeMap::new(),
             )
@@ -2761,7 +3924,15 @@ mod tests {
     fn stage_protocol_variance_composes_captures_and_nested_stages() {
         let pkg = build_package(&["mod main; pub fn unit() { () }"], "bridge { main; }");
         let prepared = PreparedBoundaryCallableSites::collect(&pkg, None).expect("prepare");
-        let mut stub = PreparedPythonStub::new(&pkg, &prepared, "Greeter".to_owned(), "greeter");
+        let mut stub = PreparedPythonStub::new(
+            &pkg,
+            &prepared,
+            "Greeter".to_owned(),
+            "greeter",
+            ReturnNames::new(&prepared, &[], super::super::RETURN_NAME_POLICY)
+                .expect("returned names"),
+            ReturnNames::from_allocated(BTreeMap::new()),
+        );
         stub.render_callable_protocol();
         for (protocol, result, expected) in [
             (
@@ -2808,7 +3979,11 @@ mod tests {
         ] {
             let local = format!("{protocol}_C0");
             let ret = result.replace("Capture", &local);
-            stub.render_stage_protocol(protocol, std::slice::from_ref(&local), &ret);
+            stub.render_stage_protocol(
+                protocol,
+                std::slice::from_ref(&local),
+                &F::from(ret.clone()),
+            );
             assert_eq!(stub.protocol_variances[protocol], [expected]);
             let suffix = match expected {
                 ProtocolPolarity::Covariant => ", covariant=True",
@@ -2816,12 +3991,17 @@ mod tests {
                 ProtocolPolarity::Invariant => "",
             };
             assert_eq!(
-                stub.typevars[&local],
-                format!("{local} = __kio_typing__.TypeVar('{local}'{suffix})")
+                stub.typevars[&local].exact_spelling(),
+                format!("{local} = __kio_typing__.TypeVar('{local}'{suffix})\n")
             );
-            assert!(stub.protocol_defs[protocol].contains(&format!("def advance(self) -> {ret}:")));
+            assert!(
+                stub.protocol_defs[protocol]
+                    .exact_spelling()
+                    .contains(&format!("def advance(self) -> {ret}:"))
+            );
             assert!(
                 stub.protocol_defs[&format!("{protocol}Source")]
+                    .exact_spelling()
                     .contains(&format!("def advance(self) -> {ret}:"))
             );
         }
@@ -2832,14 +4012,22 @@ mod tests {
         const CAPTURES: usize = 64;
         let pkg = build_package(&["mod main; pub fn unit() { () }"], "bridge { main; }");
         let prepared = PreparedBoundaryCallableSites::collect(&pkg, None).expect("prepare");
-        let mut stub = PreparedPythonStub::new(&pkg, &prepared, "Greeter".to_owned(), "greeter");
+        let mut stub = PreparedPythonStub::new(
+            &pkg,
+            &prepared,
+            "Greeter".to_owned(),
+            "greeter",
+            ReturnNames::new(&prepared, &[], super::super::RETURN_NAME_POLICY)
+                .expect("returned names"),
+            ReturnNames::from_allocated(BTreeMap::new()),
+        );
         stub.render_callable_protocol();
         let locals = (0..CAPTURES)
             .map(|index| format!("Stage_C{index}"))
             .collect::<Vec<_>>();
         let result = format!("KioFn[Selected, {}]", locals.join(" | "));
         let ((), work) = measure_python_stub_batch_work(|| {
-            stub.render_stage_protocol("Stage", &locals, &result);
+            stub.render_stage_protocol("Stage", &locals, &F::from(result));
         });
         assert_eq!(work.protocol_annotation_parses, 1);
         assert_eq!(work.protocol_annotation_nodes, CAPTURES + 3);
@@ -2853,14 +4041,29 @@ mod tests {
     fn protocol_localization_batches_mixed_exact_roots_and_preserves_ordinal_holes() {
         let pkg = build_package(&["mod main; pub fn unit() -> . { () }"], "bridge { main; }");
         let prepared = PreparedBoundaryCallableSites::collect(&pkg, None).expect("prepare");
-        let mut stub = PreparedPythonStub::new(&pkg, &prepared, "Greeter".to_owned(), "greeter");
+        let mut stub = PreparedPythonStub::new(
+            &pkg,
+            &prepared,
+            "Greeter".to_owned(),
+            "greeter",
+            ReturnNames::new(&prepared, &[], super::super::RETURN_NAME_POLICY)
+                .expect("returned names"),
+            ReturnNames::from_allocated(BTreeMap::new()),
+        );
         let mut signatures = vec![FnSig {
             params: vec![
-                "Root".to_owned(),
-                "__kio_typing__.Callable[[RootLong], Root]".to_owned(),
+                F::reference("Root"),
+                stub!(
+                    "__kio_typing__.Callable[[",
+                    F::reference("RootLong"),
+                    "], ",
+                    F::reference("Root"),
+                    "]"
+                ),
             ],
-            ret: "Root | RootLong".to_owned(),
+            ret: stub!(F::reference("Root"), " | ", F::reference("RootLong")),
             suppress_invalid_typevar_use: false,
+            parameter_names: Vec::new(),
         }];
         let ((locals, arguments), work) = measure_python_stub_batch_work(|| {
             stub.localize_protocol_typevars(
@@ -2874,14 +4077,18 @@ mod tests {
         assert_eq!(locals, ["KioProtocol_Batch_B0", "KioProtocol_Batch_B2"]);
         assert_eq!(arguments, ["Root", "RootLong"]);
         assert_eq!(
-            signatures[0].params,
+            signatures[0]
+                .params
+                .iter()
+                .map(F::exact_spelling)
+                .collect::<Vec<_>>(),
             [
                 "KioProtocol_Batch_B0",
                 "__kio_typing__.Callable[[KioProtocol_Batch_B2], KioProtocol_Batch_B0]",
             ]
         );
         assert_eq!(
-            signatures[0].ret,
+            signatures[0].ret.exact_spelling(),
             "KioProtocol_Batch_B0 | KioProtocol_Batch_B2"
         );
         assert_eq!(
@@ -2894,7 +4101,7 @@ mod tests {
                 work.protocol_annotation_nodes,
                 work.protocol_rendered_identifiers,
             ),
-            (3, 8, 7)
+            (3, 8, 5)
         );
     }
 
@@ -2904,7 +4111,15 @@ mod tests {
         const DEPTH: usize = 16;
         let pkg = build_package(&["mod main; pub fn unit() -> . { () }"], "bridge { main; }");
         let prepared = PreparedBoundaryCallableSites::collect(&pkg, None).expect("prepare");
-        let mut stub = PreparedPythonStub::new(&pkg, &prepared, "Greeter".to_owned(), "greeter");
+        let mut stub = PreparedPythonStub::new(
+            &pkg,
+            &prepared,
+            "Greeter".to_owned(),
+            "greeter",
+            ReturnNames::new(&prepared, &[], super::super::RETURN_NAME_POLICY)
+                .expect("returned names"),
+            ReturnNames::from_allocated(BTreeMap::new()),
+        );
         stub.root_bindings = (0..WIDTH)
             .map(|index| {
                 (
@@ -2919,11 +4134,9 @@ mod tests {
                 .map(|index| {
                     (
                         format!("field_{index:02}"),
-                        format!(
-                            "{}{prefix}{index:02}{}",
-                            "Wrap[".repeat(DEPTH),
-                            "]".repeat(DEPTH)
-                        ),
+                        (0..DEPTH).fold(F::reference(format!("{prefix}{index:02}")), |arg, _| {
+                            apply_symbol("Wrap", &[arg])
+                        }),
                     )
                 })
                 .collect::<Vec<_>>()
@@ -2952,7 +4165,7 @@ mod tests {
             format!("MeasuredShape[{args}]")
         };
         assert_eq!(
-            (first, second),
+            (first.exact_spelling(), second.exact_spelling()),
             (applied("FirstActual"), applied("SecondActual"))
         );
         assert_eq!(stub.shape_defs.len(), 1);
@@ -2960,7 +4173,10 @@ mod tests {
         assert_eq!(work.typed_dict_identifier_visits, WIDTH * 2 * (DEPTH + 1));
 
         let (selected, rootless_work) = measure_python_stub_batch_work(|| {
-            select_live_python_identifiers(Vec::new(), ["Wrap[Ignored]"])
+            select_live_python_identifiers(
+                Vec::new(),
+                [&apply_symbol("Wrap", &[F::reference("Ignored")])],
+            )
         });
         assert!(selected.is_empty());
         assert_eq!(rootless_work, PythonStubBatchWork::default());
@@ -2970,7 +4186,15 @@ mod tests {
     fn typed_dict_definitions_share_only_exact_fields_and_binders() {
         let pkg = build_package(&["mod main; pub fn unit() -> . { () }"], "bridge { main; }");
         let prepared = PreparedBoundaryCallableSites::collect(&pkg, None).expect("prepare");
-        let mut stub = PreparedPythonStub::new(&pkg, &prepared, "Greeter".to_owned(), "greeter");
+        let mut stub = PreparedPythonStub::new(
+            &pkg,
+            &prepared,
+            "Greeter".to_owned(),
+            "greeter",
+            ReturnNames::new(&prepared, &[], super::super::RETURN_NAME_POLICY)
+                .expect("returned names"),
+            ReturnNames::from_allocated(BTreeMap::new()),
+        );
         stub.root_bindings = ["First", "Second"]
             .into_iter()
             .map(|name| {
@@ -2982,52 +4206,93 @@ mod tests {
             })
             .collect();
         let scope = PythonFacadeScope::default();
-        let fields = vec![("item".to_owned(), "First".to_owned())];
-        assert_eq!(stub.synth_typed_dict("One", &fields, &scope), "One[First]");
-        assert_eq!(stub.synth_typed_dict("Two", &fields, &scope), "Two[First]");
+        let fields = vec![("item".to_owned(), F::reference("First"))];
         assert_eq!(
-            stub.shape_defs["Two"],
+            stub.synth_typed_dict("One", &fields, &scope)
+                .exact_spelling(),
+            "One[First]"
+        );
+        assert_eq!(
+            stub.synth_typed_dict("Two", &fields, &scope)
+                .exact_spelling(),
+            "Two[First]"
+        );
+        assert_eq!(
+            stub.shape_defs["Two"].exact_spelling(),
             "Two: __kio_typing__.TypeAlias = One[First]\n"
         );
-        assert!(stub.shape_defs["One"].starts_with("class One("));
+        assert!(
+            stub.shape_defs["One"]
+                .exact_spelling()
+                .starts_with("class One(")
+        );
 
         for (name, fields) in [
-            ("OtherKey", vec![("other".to_owned(), "First".to_owned())]),
+            (
+                "OtherKey",
+                vec![("other".to_owned(), F::reference("First"))],
+            ),
             (
                 "OtherBinder",
-                vec![("item".to_owned(), "Second".to_owned())],
+                vec![("item".to_owned(), F::reference("Second"))],
             ),
         ] {
             stub.synth_typed_dict(name, &fields, &scope);
-            assert!(stub.shape_defs[name].starts_with(&format!("class {name}(")));
+            assert!(
+                stub.shape_defs[name]
+                    .exact_spelling()
+                    .starts_with(&format!("class {name}("))
+            );
         }
 
-        let pair = vec![("pair".to_owned(), "tuple[First, Second]".to_owned())];
+        let pair = vec![(
+            "pair".to_owned(),
+            stub!(
+                "tuple[",
+                F::reference("First"),
+                ", ",
+                F::reference("Second"),
+                "]"
+            ),
+        )];
         assert_eq!(
-            stub.synth_typed_dict("Ordered", &pair, &scope),
+            stub.synth_typed_dict("Ordered", &pair, &scope)
+                .exact_spelling(),
             "Ordered[First, Second]"
         );
         for (rendered, replacement) in stub.root_bindings.values_mut().zip(["Second", "First"]) {
             *rendered = replacement.to_owned();
         }
         assert_eq!(
-            stub.synth_typed_dict("Reordered", &pair, &scope),
+            stub.synth_typed_dict("Reordered", &pair, &scope)
+                .exact_spelling(),
             "Reordered[Second, First]"
         );
-        assert!(stub.shape_defs["Reordered"].starts_with("class Reordered("));
+        assert!(
+            stub.shape_defs["Reordered"]
+                .exact_spelling()
+                .starts_with("class Reordered(")
+        );
 
-        let recursive = vec![("next".to_owned(), "Recursive | None".to_owned())];
+        let recursive = vec![(
+            "next".to_owned(),
+            stub!(F::reference("Recursive"), " | None"),
+        )];
         stub.synth_typed_dict("Recursive", &recursive, &scope);
         stub.synth_typed_dict("RecursivePeer", &recursive, &scope);
         assert_eq!(
-            stub.shape_defs["RecursivePeer"],
+            stub.shape_defs["RecursivePeer"].exact_spelling(),
             "RecursivePeer: __kio_typing__.TypeAlias = Recursive\n"
         );
 
-        let functional = vec![("not-an-identifier".to_owned(), "None".to_owned())];
+        let functional = vec![("not-an-identifier".to_owned(), F::from("None"))];
         for name in ["FunctionalOne", "FunctionalTwo"] {
             stub.synth_typed_dict(name, &functional, &scope);
-            assert!(stub.shape_defs[name].contains(" = __kio_typing__.TypedDict("));
+            assert!(
+                stub.shape_defs[name]
+                    .exact_spelling()
+                    .contains(" = __kio_typing__.TypedDict(")
+            );
         }
     }
 
@@ -3040,15 +4305,11 @@ mod tests {
         let stub: String = lower_package_to_stub(&pkg, "greeter").expect("render");
 
         assert!(
-            stub.contains(
-                "KioProtocol_HostRoot_B0 = __kio_typing__.TypeVar('KioProtocol_HostRoot_B0', covariant=True)"
-            ),
+            stub.contains("_TokenCo = __kio_typing__.TypeVar('_TokenCo', covariant=True)"),
             "phantom outer host root must use a variance accepted by Python protocol checkers:\n{stub}"
         );
         assert!(
-            stub.contains(
-                "class GreeterHost(__kio_typing__.Protocol[KioProtocol_HostRoot_B0]):\n    ..."
-            ),
+            stub.contains("class GreeterHost(__kio_typing__.Protocol[_TokenCo]):\n    ..."),
             "the exact root must remain on the otherwise-empty host protocol:\n{stub}"
         );
     }
@@ -3070,20 +4331,23 @@ mod tests {
             let prepared = PreparedBoundaryCallableSites::collect(&pkg, None).expect("prepare");
             assert_eq!(prepared.public_newtypes().count(), width);
             for entry in prepared.public_newtypes() {
-                let frame = exact_qtn_frame(entry.name());
+                let name = entry.name().name();
                 assert!(
                     rendered.contains(&format!(
-                        "KioNewtype_{frame}: __kio_typing__.TypeAlias = KioApply1[KioNewtypeMk_{frame}, "
+                        "{name}: __kio_typing__.TypeAlias = KioApply1[{name}Constructor, "
                     )),
                     "a parameterized nominal must retain its constructor index: {rendered}"
                 );
                 assert!(
-                    !rendered.contains(&format!("class KioNewtype_{frame}(")),
+                    !rendered.contains(&format!("class {name}(")),
                     "a saturated application must not introduce a second nominal class: {rendered}"
                 );
                 assert!(
-                    !rendered.contains(&format!("    {}:", host_name_core(entry.name().name()))),
-                    "nominal storage is accessible only through its declared members: {rendered}"
+                    rendered.contains(&format!(
+                        "    {name}: _Greeter_main_s{name}",
+                        name = host_name_core(entry.name().name())
+                    )),
+                    "the nominal handle exposes its member namespace, not its storage: {rendered}"
                 );
             }
         }
@@ -3101,10 +4365,17 @@ mod tests {
         );
         let stub = lower_package_to_stub(&pkg, "facade").expect("render");
 
-        assert!(stub.contains("def make(self) -> KioFn[KioShape_"), "{stub}");
+        assert!(stub.contains("def make(self) -> MakeResult["), "{stub}");
         assert!(
-            stub.contains("    left: KioHost_M1_C4_mainN3_I32\n")
-                && stub.contains("    right: KioHost_M1_C4_mainN3_I32\n"),
+            stub.contains("MakeResultArgument: __kio_typing__.TypeAlias = _MakeResultArgument["),
+            "{stub}"
+        );
+        assert!(
+            stub.contains("MakeResult: __kio_typing__.TypeAlias = KioFn[MakeResultArgument["),
+            "{stub}"
+        );
+        assert!(
+            stub.contains("    left: _I32\n") && stub.contains("    right: _I32\n"),
             "{stub}"
         );
     }
@@ -3136,7 +4407,8 @@ mod tests {
             assert!(crate::naming::is_value_name(source));
             assert_ne!(host_name_core(source), qualifier);
             assert_ne!(
-                FacadeSelector::Module(source.to_owned()).facade_name(true),
+                crate::backends::public_names::FacadeSelector::Module(source.to_owned())
+                    .facade_name(true),
                 qualifier
             );
         }
@@ -3152,7 +4424,7 @@ mod tests {
         assert!(shard.starts_with(PYTHON_STUB_HEADER), "{shard}");
         assert!(shard.contains("def typing(self) -> None: ..."), "{shard}");
         assert!(
-            shard.contains("def zStop(self) -> __kio_typing__.NoReturn: ..."),
+            shard.contains("def z_stop(self) -> __kio_typing__.NoReturn: ..."),
             "{shard}"
         );
         assert!(
@@ -3193,14 +4465,24 @@ mod tests {
         let artifact = render_stub_artifact(&pkg, "facade", None).expect("render");
         assert!(
             artifact
-                .source
-                .contains("def relay(self, p0: KioFn[None, None], /) -> KioFn[None, None]: ..."),
+                .flat_source()
+                .contains("def relay(self, f: RelayF, /) -> RelayResult: ..."),
             "{}",
-            artifact.source
+            artifact.flat_source()
         );
+        for role in ["RelayF", "RelayResult"] {
+            assert!(artifact.flat_source().contains(&format!(
+                "{role}: __kio_typing__.TypeAlias = KioFn[None, None]"
+            )));
+        }
         assert_eq!(artifact.stage_bases.len(), 2, "each binder owns a stage");
-        let declarations = split_python_stub_declarations(&artifact.source).expect("declarations");
-        assert!(!artifact.source.contains("Check"), "{}", artifact.source);
+        let declarations =
+            split_python_stub_declarations(&artifact.flat_source()).expect("declarations");
+        assert!(
+            !artifact.flat_source().contains("Check"),
+            "{}",
+            artifact.flat_source()
+        );
         for name in &artifact.stage_bases {
             let stage = declarations
                 .iter()
@@ -3218,7 +4500,9 @@ mod tests {
         let (module, stubs) =
             super::super::emit::lower_package(&pkg, "facade").expect("render paired artifacts");
         for name in artifact.stage_bases {
-            assert!(module.contains(&format!("{name} = type('{name}', (_KioTypeStage,), {{}})")));
+            assert!(module.contains(&format!(
+                "_KIO_DECLARATIONS['{name}'] = type('{name}', (_KioTypeStage,), {{}})"
+            )));
             assert!(stubs.files().any(|(_, source)| source.contains(&name)));
         }
     }
@@ -3275,6 +4559,77 @@ mod tests {
     }
 
     #[test]
+    fn stub_renaming_preserves_literal_operands_except_registered_names() {
+        let decls = stub!(
+            test_binder("GeneratedT".to_owned()).body,
+            F::definition("GeneratedRow"),
+            " = __kio_typing__.TypedDict(",
+            F::registration("GeneratedRow"),
+            ", {'GeneratedT': ",
+            F::reference("GeneratedT"),
+            "})\n",
+            "class Generated:\n    \"GeneratedT and GeneratedRow\"\n",
+            "    value: __kio_typing__.Literal['GeneratedT'] # GeneratedRow\n",
+        );
+        let renamed = decls.render(|key, _, out| {
+            out.push_str(match key {
+                "GeneratedT" => "_T",
+                "GeneratedRow" => "Row",
+                _ => key,
+            });
+        });
+        assert_eq!(
+            renamed,
+            r#"_T = __kio_typing__.TypeVar('_T')
+Row = __kio_typing__.TypedDict('Row', {'GeneratedT': _T})
+class Generated:
+    "GeneratedT and GeneratedRow"
+    value: __kio_typing__.Literal['GeneratedT'] # GeneratedRow
+"#
+        );
+    }
+
+    #[test]
+    fn shared_static_dependencies_resolve_unqualified_references() {
+        let package = |name| {
+            let module = format!(
+                "mod api; pub type {{ {name}[A]: A -> A {{ pub mk; pub get; }} }} \
+                 pub type {{ Holder[*F]: . {{ pub mk; pub get; }} }} \
+                 pub fn hold_callable() -> Holder[{name}] {{ Holder.mk[{name}](()) }}"
+            );
+            lower_package_to_stub_package(&build_package(&[&module], "bridge { api; }"), "one")
+                .expect("callable holder")
+        };
+        let callable = package("Callable");
+        assert_eq!(callable.companions, package("Relay").companions);
+        assert!(callable.companions["kio_static/core.pyi"].contains("__kio_typing__.Callable"));
+        assert!(callable.files["__init__.pyi"].contains("Callable"));
+
+        let declarations = vec![
+            StubDeclaration::plain(
+                "PackageType".to_owned(),
+                F::from("class PackageType:\n    ...\n"),
+            ),
+            test_alias("Shared", "PackageType"),
+        ];
+        let error = match fragment_package(
+            declarations,
+            BTreeSet::new(),
+            BTreeMap::from([("Shared".to_owned(), "core".to_owned())]),
+        )
+        .into_package()
+        {
+            Err(error) => error,
+            Ok(_) => panic!("an actual package dependency must be rejected"),
+        };
+        assert!(
+            error
+                .message
+                .contains("depends on a package-owned declaration")
+        );
+    }
+
+    #[test]
     fn static_locator_collisions_fail_without_merging_exact_definitions() {
         let mut locators = BTreeMap::new();
         claim_static_locator(&mut locators, "same", "exact first").expect("first identity");
@@ -3283,9 +4638,14 @@ mod tests {
         assert_eq!(locators["same"], "exact first");
         let key = crate::backends::value_plan::canonical_stage_symbol(&"nested".repeat(80));
         assert!(static_family_module(&key).len() <= crate::backends::skin::READABLE_MINT_MAX_LEN);
-        let source = format!("{PYTHON_STUB_HEADER}class {key}:\n    ...\n");
-        let package = partition_python_stub(source, &BTreeMap::from([(key.clone(), key.clone())]))
-            .expect("bounded locator");
+        let definition = stub!("class ", F::definition(key.as_str()), ":\n    ...\n");
+        let package = fragment_package(
+            vec![StubDeclaration::plain(key.clone(), definition)],
+            BTreeSet::new(),
+            BTreeMap::from([(key.clone(), key.clone())]),
+        )
+        .into_package()
+        .expect("bounded locator");
         assert!(
             package
                 .files
@@ -3301,7 +4661,7 @@ mod tests {
     }
 
     #[test]
-    fn readable_declaration_views_alias_exact_classes_and_constructor_indices() {
+    fn readable_declarations_preserve_exact_storage_and_constructor_indices() {
         let pkg = build_package(
             &["mod api; host type Token; host type Box[A]; \
                pub fn keep[A](value: Box[A]) -> Box[A] { value } \
@@ -3309,40 +4669,97 @@ mod tests {
             "bridge { api; }",
         );
         let artifact = render_stub_artifact(&pkg, "one", None).expect("declaration views");
-        for (alias, target) in [
-            ("KioHostType_api__Box", "KioHostType_M1_C3_apiN3_Box"),
-            ("KioHostMk_api__Box", "KioHostMk_M1_C3_apiN3_Box"),
-            ("KioNewtype_api__Wrapper", "KioNewtype_M1_C3_apiN7_Wrapper"),
-            (
-                "KioNewtypeMk_api__Wrapper",
-                "KioNewtypeMk_M1_C3_apiN7_Wrapper",
-            ),
+        for (name, target) in [
+            ("BoxStorage", "KioHostType_M1_C3_apiN3_Box"),
+            ("BoxConstructor", "KioHostMk_M1_C3_apiN3_Box"),
+            ("Wrapper", "KioNewtype_M1_C3_apiN7_Wrapper"),
+            ("WrapperConstructor", "KioNewtypeMk_M1_C3_apiN7_Wrapper"),
         ] {
-            assert_eq!(artifact.public_aliases[alias], target);
-            assert!(
-                artifact
-                    .source
-                    .contains(&format!("{alias}: __kio_typing__.TypeAlias = {target}"))
-            );
-            assert!(!artifact.source.contains(&format!("class {alias}")));
+            assert_eq!(artifact.public_aliases[name], target);
+            assert!(!artifact.flat_source().contains(target), "{target}");
         }
-        assert!(artifact.source.contains(
-            "KioNewtype_api__Wrapper: __kio_typing__.TypeAlias = KioNewtype_M1_C3_apiN7_Wrapper[KioHost_M1_C3_apiN5_Token, KioNewtypeParam_M1_C3_apiN7_Wrapper_0]"
-        ));
+        for signature in [
+            "class BoxStorage(__kio_typing__.Generic[",
+            "class BoxConstructor:",
+            "Box: __kio_typing__.TypeAlias = KioApply1[BoxConstructor,",
+            "class WrapperConstructor(__kio_typing__.Generic[",
+            "Wrapper: __kio_typing__.TypeAlias = KioApply1[WrapperConstructor[_Token], _A_2]",
+        ] {
+            assert!(
+                artifact.flat_source().contains(signature),
+                "{signature}\n{}",
+                artifact.flat_source()
+            );
+        }
         let (runtime, _) =
             super::super::emit::lower_package(&pkg, "one").expect("paired declarations");
         let installed = runtime
-            .find("_KIO_PACKAGE.install_declarations(globals())")
+            .find("_KIO_PACKAGE.install_declarations(_KIO_DECLARATIONS)")
             .expect("install");
         for (alias, target) in artifact.public_aliases {
             let assignment = runtime
-                .find(&format!("{alias} = {target}\n"))
+                .find(&format!("{alias} = _KIO_DECLARATIONS['{target}']\n"))
                 .expect("runtime alias");
             assert!(
                 assignment > installed,
                 "a nominal alias follows its exact class installation"
             );
         }
+    }
+
+    #[test]
+    fn written_aliases_remain_visible_in_alias_definitions_and_callable_signatures() {
+        let package = build_package(
+            &["mod api; host type Box[A]; pub type Pair[A] = A & .;
+               pub type Zipped = Box[Pair[.]]; pub type Address = Zipped;
+               pub fn keep(value: Address) -> Address { value }"],
+            "bridge { api; }",
+        );
+        let stub = lower_package_to_stub(&package, "facade").expect("source alias views");
+        assert!(
+            stub.contains("Zipped: __kio_typing__.TypeAlias = Box[Pair[None]]"),
+            "{stub}"
+        );
+        assert!(
+            stub.contains("Address: __kio_typing__.TypeAlias = Zipped"),
+            "{stub}"
+        );
+        assert!(
+            stub.contains("def keep(self, value: Address, /) -> Address:"),
+            "{stub}"
+        );
+    }
+
+    #[test]
+    fn source_stage_names_annotate_direct_and_opaque_application_sites() {
+        let package = build_package(
+            &["mod api; host type Box[T]; pub type Identity = [T] T -> T;
+               pub fn echo(callback: Identity) -> Identity { callback }
+               pub fn keep(value: Box[Identity]) -> Box[Identity] { value }"],
+            "bridge { api; }",
+        );
+        let artifact =
+            render_stub_artifact(&package, "facade", None).expect("source callback view");
+        assert!(
+            artifact
+                .flat_source()
+                .contains("def echo(self, callback: Identity, /) -> Identity:")
+        );
+        let source = artifact.flat_source();
+        let keep = source
+            .lines()
+            .find(|line| line.contains("def keep("))
+            .expect("opaque use");
+        assert!(keep.contains("Box[Identity]"), "{keep}");
+        assert_eq!(
+            artifact.public_aliases["IdentitySource"],
+            format!("{}Source", artifact.public_aliases["Identity"])
+        );
+        assert!(
+            !artifact
+                .flat_source()
+                .contains("KioViewExport_api__echo_Arg0")
+        );
     }
 
     #[test]
@@ -3357,18 +4774,21 @@ mod tests {
         );
         let original = render_stub_artifact(&pkg, "one", None).expect("original");
         let expanded = render_stub_artifact(&expanded, "two", None).expect("expanded");
-        let alias = "KioViewHost_api__applyPoly_Arg0Source";
+        let alias = "ApplyPolyFSource";
         assert!(original.public_aliases.contains_key(alias));
         for (name, target) in &original.public_aliases {
             assert_eq!(expanded.public_aliases.get(name), Some(target));
         }
         assert!(
             original
-                .source
-                .contains("KioViewCtor_api__Shadow__mk_Arg0: __kio_typing__.TypeAlias = KioShape_")
+                .flat_source()
+                .contains("ShadowMkArgument1: __kio_typing__.TypeAlias = _ShadowMkArgument1[")
         );
         let (runtime, _) = super::super::emit::lower_package(&pkg, "one").expect("paired views");
-        assert!(runtime.contains(&format!("{alias} = {}\n", original.public_aliases[alias])));
+        assert!(runtime.contains(&format!(
+            "{alias} = _KIO_DECLARATIONS['{}']\n",
+            original.public_aliases[alias]
+        )));
         assert!(!runtime.contains("import kio_static"));
     }
 
@@ -3382,18 +4802,14 @@ mod tests {
             "bridge { a/b; a_b; }",
         );
         let stub = lower_package_to_stub(&pkg, "facade").expect("readable views");
-        for name in [
-            "KioViewHost_a_sb__use_Arg0Source",
-            "KioViewHost_aB__use_Arg0Source",
-            "KioViewExport_aB__mk_Arg0",
-            "KioViewCtor_aB__N__mk_Result",
-            "KioViewProj_aB__N__get_Result",
-        ] {
+        for name in ["UseFSource", "UseFSource_", "MkF", "MkResult"] {
             assert!(
                 stub.contains(&format!("{name}: __kio_typing__.TypeAlias =")),
                 "missing {name}"
             );
         }
+        assert!(stub.contains("def mk(self) -> N:"), "{stub}");
+        assert!(stub.contains("def get(self, p0: N, /) -> None:"), "{stub}");
     }
 
     #[test]
@@ -3415,10 +4831,10 @@ mod tests {
             .lines()
             .find(|line| line.contains("def packed("))
             .expect("packed");
-        assert!(split.contains("p1:"), "{split}");
-        assert!(!packed.contains("p1:"), "{packed}");
-        assert!(stub.contains("    left: KioHost_"), "{stub}");
-        assert!(stub.contains("    right: KioNewtype_"), "{stub}");
+        assert!(split.contains("b:"), "{split}");
+        assert!(!packed.contains("b:"), "{packed}");
+        assert!(stub.contains("    left: _N"), "{stub}");
+        assert!(stub.contains("    right: Named["), "{stub}");
         assert!(
             stub.contains("tag: __kio_typing__.Literal['left']"),
             "{stub}"
@@ -3427,7 +4843,7 @@ mod tests {
             stub.contains("tag: __kio_typing__.Literal['right']"),
             "{stub}"
         );
-        assert!(stub.contains("    value: KioNewtype_"), "{stub}");
+        assert!(stub.contains("    value: Named["), "{stub}");
     }
 
     #[test]
@@ -3449,17 +4865,18 @@ mod tests {
 
         let apply_poly = stub
             .lines()
-            .find(|line| line.contains("def applyPoly"))
+            .find(|line| line.contains("def apply_poly"))
             .expect("host callable in stub");
         assert!(
-            apply_poly.contains("p0: KioForall_")
-                && apply_poly.ends_with("-> KioProtocol_Host_main_B0: ...")
+            apply_poly.contains("f: ApplyPolyF")
+                && stub.contains("ApplyPolyF: __kio_typing__.TypeAlias = KioForall_")
+                && apply_poly.ends_with("-> _Str: ...")
                 && !apply_poly.contains("object"),
             "{apply_poly}\n\n{stub}"
         );
         assert!(
-            stub.contains("def main(self) -> _GreeterHost_main[KioProtocol_HostRoot_B0]: ...")
-                && stub.contains("def create_greeter(host: GreeterHost[KioHost_M1_C4_mainN3_Str])"),
+            stub.contains("def main(self) -> _GreeterHost_main[_Str]: ...")
+                && stub.contains("def create_greeter(host: GreeterHost[_Str])"),
             "{stub}"
         );
 
@@ -3467,9 +4884,9 @@ mod tests {
             .lines()
             .find(|line| line.contains("def ordered"))
             .expect("ordered export in stub");
-        assert!(ordered.contains("p0: KioNewtype_"), "{ordered}\n\n{stub}");
+        assert!(ordered.contains("value: T["), "{ordered}\n\n{stub}");
         let later = ordered
-            .split_once("p1: ")
+            .split_once("later: ")
             .expect("later binder")
             .1
             .split_once(", /")
@@ -3486,9 +4903,13 @@ mod tests {
         );
         assert!(!ordered.contains("object"), "{ordered}\n\n{stub}");
 
-        assert!(stub.contains("right: KioForall_"), "{stub}");
         assert!(
-            stub.contains("class KioNewtype_M1_C4_mainN4_Pack(__kio_typing__.Generic[")
+            stub.contains("right: ShadowMkArgument1Right")
+                && stub.contains("ShadowMkArgument1Right: __kio_typing__.TypeAlias = KioForall_"),
+            "{stub}"
+        );
+        assert!(
+            stub.contains("class Pack(__kio_typing__.Generic[")
                 && !stub.contains("    Pack: object\n"),
             "{stub}"
         );
@@ -3506,20 +4927,21 @@ mod tests {
         );
         let stub = lower_package_to_stub(&pkg, "greeter").expect("render");
 
+        let alias = stub
+            .lines()
+            .find_map(|line| line.strip_prefix("ShadowMkArgument1: __kio_typing__.TypeAlias = "))
+            .expect("public constructor product");
+        let head = alias.split('[').next().expect("constructor product head");
         let shape = stub
             .lines()
-            .find(|line| {
-                line.starts_with("class KioShape_")
-                    && line.contains("CtorN6_Shadow")
-                    && line.contains("_P0_R0(")
-            })
-            .expect("constructor product shape");
+            .find(|line| line.starts_with(&format!("class {head}(")))
+            .expect("constructor product class");
         assert!(
-            shape.contains("__kio_typing__.Generic[KioType_"),
+            shape.contains("__kio_typing__.Generic[_T"),
             "{shape}\n\n{stub}"
         );
         assert!(
-            !shape.contains("KioHost_"),
+            !shape.contains("_Str"),
             "a package root unused by every field must not become an invariant shape parameter:\n{shape}\n\n{stub}"
         );
     }
@@ -3591,8 +5013,8 @@ mod tests {
             "bridge { main; }",
         );
         let stub = lower_package_to_stub(&pkg, "greeter").expect("render");
-        let str_root = "KioHost_M1_C4_mainN3_Str";
-        let i64_root = "KioHost_M1_C4_mainN3_I64";
+        let str_root = "_Str";
+        let i64_root = "_I64";
         assert!(
             stub.contains("class GreeterHost(__kio_typing__.Protocol["),
             "{stub}"
@@ -3604,17 +5026,13 @@ mod tests {
         // protocols use declaration-local variance parameters, and the outer
         // property applies the exact package roots to them.
         assert!(
-            stub.contains(
-                "def emit(self, p0: KioProtocol_Host_main_B1, p1: KioProtocol_Host_main_B0, /) -> None: ..."
-            ) && stub.contains(
-                "def KioHostIn_main_Str(self, value: KioProtocol_HostRoot_B1, /) -> str"
-            ) && stub.contains(
-                "def KioHostIn_main_I64(self, value: KioProtocol_HostRoot_B0, /) -> int"
-            ) && stub.contains(
-                "def main(self) -> _GreeterHost_main[KioProtocol_HostRoot_B0, KioProtocol_HostRoot_B1]: ..."
-            ) && stub.contains(&format!(
-                "def create_greeter(host: GreeterHost[{i64_root}, {str_root}])"
-            )),
+            stub.contains("def emit(self, p0: _StrContra, p1: _I64Contra, /) -> None: ...")
+                && stub.contains("def str_to_kio(self, value: _Str, /) -> str")
+                && stub.contains("def i64_to_kio(self, value: _I64, /) -> int")
+                && stub.contains("def main(self) -> _GreeterHost_main[_I64, _Str]: ...")
+                && stub.contains(&format!(
+                    "def create_greeter(host: GreeterHost[{i64_root}, {str_root}])"
+                )),
             "{stub}"
         );
         // host fns present -> required host argument; branded factory.
@@ -3689,21 +5107,17 @@ mod tests {
             stub.contains("__kio_typing__.TypedDict, __kio_typing__.Generic["),
             "{stub}"
         );
-        assert!(stub.contains("left: KioHost_M1_C4_mainN3_I32"), "{stub}");
-        assert!(stub.contains("right: KioHost_M1_C4_mainN3_Str"), "{stub}");
+        assert!(stub.contains("left: _I32"), "{stub}");
+        assert!(stub.contains("right: _Str"), "{stub}");
         assert!(
-            stub.contains(
-                "tag: __kio_typing__.Literal['left']\n    value: KioHost_M1_C4_mainN3_I32"
-            ),
+            stub.contains("tag: __kio_typing__.Literal['left']\n    value: _I32"),
             "{stub}"
         );
         assert!(
-            stub.contains(
-                "tag: __kio_typing__.Literal['right']\n    value: KioHost_M1_C4_mainN3_Str"
-            ),
+            stub.contains("tag: __kio_typing__.Literal['right']\n    value: _Str"),
             "{stub}"
         );
-        assert!(stub.contains("def split(self, p0:"), "{stub}");
+        assert!(stub.contains("def split(self, p:"), "{stub}");
         assert!(stub.contains(" | "), "sum union expected: {stub}");
     }
 
@@ -3724,13 +5138,13 @@ mod tests {
             .lines()
             .find(|line| line.contains("def get"))
             .expect("public projector");
-        let root = "KioHost_M1_C4_mainN3_I32";
+        let root = "_I32";
         assert!(
             constructor.contains(&format!("p0: {root}")),
             "{constructor}\n\n{stub}"
         );
         assert!(
-            constructor.contains("-> KioNewtype_M1_C4_mainN7_Counter["),
+            constructor.contains("-> Counter["),
             "{constructor}\n\n{stub}"
         );
         let carrier = constructor
@@ -3743,10 +5157,7 @@ mod tests {
                 && projector.ends_with(&format!("-> {root}: ...")),
             "{projector}\n\n{stub}"
         );
-        assert!(
-            stub.contains("KioType_Counter: _Greeter_main_KioTypeCounter["),
-            "{stub}"
-        );
+        assert!(stub.contains("Counter: _Greeter_main_sCounter["), "{stub}");
     }
 
     #[test]
@@ -3759,11 +5170,13 @@ mod tests {
             "bridge { main; }",
         );
         let stub = lower_package_to_stub(&pkg, "facade").expect("render");
+        assert!(stub.contains("class _WordBox__Constructor:"), "{stub}");
         assert!(
-            stub.contains("class KioNewtypeMk_M1_C4_mainN10__WordBox__:"),
+            stub.contains(
+                "_WordBox__: __kio_typing__.TypeAlias = KioApply1[_WordBox__Constructor, "
+            ),
             "{stub}"
         );
-        assert!(stub.contains("KioNewtype_M1_C4_mainN10__WordBox__: __kio_typing__.TypeAlias = KioApply1[KioNewtypeMk_M1_C4_mainN10__WordBox__, "), "{stub}");
         assert!(stub.contains("def mk("), "{stub}");
         assert!(stub.contains("def get("), "{stub}");
         assert!(!stub.contains("\n    _Word_box__:"), "{stub}");
@@ -3780,19 +5193,19 @@ mod tests {
         );
         let stub = lower_package_to_stub(&pkg, "facade").expect("render");
         let declarations = split_python_stub_declarations(&stub).expect("declarations");
-        for (frame, expected, wrong) in [
-            ("M1_C4_leftN3_Box", "Left wrapper.", "Right wrapper."),
-            ("M1_C5_rightN3_Box", "Right wrapper.", "Left wrapper."),
+        for (name, constructor, expected, wrong) in [
+            ("Box", "BoxConstructor", "Left wrapper.", "Right wrapper."),
+            ("Box_", "BoxConstructor_", "Right wrapper.", "Left wrapper."),
         ] {
             let marker = declarations
                 .iter()
-                .find(|entry| entry.name == format!("KioNewtypeMk_{frame}"))
+                .find(|entry| entry.name == constructor)
                 .expect("exact constructor index");
             assert!(marker.source.contains(expected), "{}", marker.source);
             assert!(!marker.source.contains(wrong), "{}", marker.source);
             assert!(
                 stub.contains(&format!(
-                    "KioNewtype_{frame}: __kio_typing__.TypeAlias = KioApply1[KioNewtypeMk_{frame}, "
+                    "{name}: __kio_typing__.TypeAlias = KioApply1[{constructor}, "
                 )),
                 "{stub}"
             );
@@ -3827,22 +5240,22 @@ mod tests {
                 .to_owned()
         };
 
-        let opaque_a = return_type(signature("makeA"));
-        let opaque_b = return_type(signature("makeB"));
+        let opaque_a = return_type(signature("make_a"));
+        let opaque_b = return_type(signature("make_b"));
         assert_ne!(
             opaque_a, opaque_b,
             "distinct declarations need distinct types"
         );
         assert!(
-            signature("keepA").contains(&format!("p0: {opaque_a}"))
-                && return_type(signature("keepA")) == opaque_a,
+            signature("keep_a").contains(&format!("value: {opaque_a}"))
+                && return_type(signature("keep_a")) == opaque_a,
             "{}\n\n{stub}",
-            signature("keepA")
+            signature("keep_a")
         );
         assert!(
-            signature("readA").contains(&format!("p0: {opaque_a}")),
+            signature("read_a").contains(&format!("value: {opaque_a}")),
             "{}\n\n{stub}",
-            signature("readA")
+            signature("read_a")
         );
         assert!(
             stub.contains(&format!(
@@ -3915,16 +5328,16 @@ mod tests {
                 .to_owned()
         };
 
-        let left_token = return_type("makeLeftToken");
-        let right_token = return_type("makeRightToken");
+        let left_token = return_type("make_left_token");
+        let right_token = return_type("make_right_token");
         assert_ne!(left_token, right_token, "{stub}");
 
-        let left_build = return_type("keepLeftBuild");
-        let right_build = return_type("keepRightBuild");
+        let left_build = return_type("keep_left_build");
+        let right_build = return_type("keep_right_build");
         assert_ne!(left_build, right_build, "{stub}");
         let declarations = split_python_stub_declarations(&stub).expect("namespace declarations");
         for (module, carrier) in [("left", &left_build), ("right", &right_build)] {
-            let name = format!("_Greeter_{module}_KioTypeBuild");
+            let name = format!("_Greeter_{module}_sBuild");
             let namespace = declarations
                 .iter()
                 .find(|entry| entry.name == name)
@@ -3940,28 +5353,24 @@ mod tests {
             );
         }
         for (name, carrier) in [
-            ("roundLeftToken", &left_token),
-            ("roundRightToken", &right_token),
-            ("roundLeftBuild", &left_build),
-            ("roundRightBuild", &right_build),
+            ("round_left_token", &left_token),
+            ("round_right_token", &right_token),
+            ("round_left_build", &left_build),
+            ("round_right_build", &right_build),
         ] {
             let signature = signature(name);
             let host_return = return_type(name);
             let expected_head = carrier.split_once('[').expect("applied carrier").0;
             let host_head = host_return.split_once('[').expect("applied carrier").0;
             assert!(
-                signature.contains(&format!("p0: {host_return}")) && host_head == expected_head,
+                signature.contains(&format!("value: {host_return}")) && host_head == expected_head,
                 "{signature}\n\n{stub}"
             );
         }
         assert!(
-            stub.contains(
-                "def left(self) -> _GreeterHost_left[KioProtocol_HostRoot_B0, KioProtocol_HostRoot_B1]: ..."
-            ) && stub.contains(
-                "def right(self) -> _GreeterHost_right[KioProtocol_HostRoot_B0, KioProtocol_HostRoot_B1]: ..."
-            ) && stub.contains(
-                "def create_greeter(host: GreeterHost[KioHost_M1_C4_leftN3_I32, KioHost_M1_C5_rightN3_I32])"
-            ),
+            stub.contains("def left(self) -> _GreeterHost_left[_I32, _I32_2]: ...")
+                && stub.contains("def right(self) -> _GreeterHost_right[_I32, _I32_2]: ...")
+                && stub.contains("def create_greeter(host: GreeterHost[_I32, _I32_2])"),
             "{stub}"
         );
 
@@ -3991,7 +5400,7 @@ mod tests {
 
         let declarations = split_python_stub_declarations(&stub).expect("namespace declarations");
         let namespace = |name: &str| {
-            let class = format!("_Greeter_main_KioType{name}");
+            let class = format!("_Greeter_main_s{name}");
             &declarations
                 .iter()
                 .find(|entry| entry.name == class)
@@ -4012,7 +5421,7 @@ mod tests {
             .expect("constructor return")
             .1
             .trim_end_matches(": ...");
-        let root = "KioHost_M1_C4_mainN3_I32";
+        let root = "_I32";
         assert!(
             make_only.contains(&format!("p0: {root}")),
             "{make_only}\n\n{stub}"
@@ -4085,14 +5494,14 @@ mod tests {
             .find(|line| line.contains("def get("))
             .expect("polymorphic projector");
         assert!(
-            make_box.contains("p0: KioType_")
-                && make_box.contains("-> KioApply1[KioNewtypeMk_M1_C4_mainN3_Box[")
+            make_box.contains("p0: _A")
+                && make_box.contains("-> Box[")
                 && !make_box.contains("object"),
             "{make_box}\n\n{stub}"
         );
         assert!(
-            read_box.contains("p0: KioApply1[KioNewtypeMk_M1_C4_mainN3_Box[")
-                && read_box.contains("], /) -> KioType_")
+            read_box.contains("p0: Box[")
+                && read_box.contains("], /) -> _A")
                 && !read_box.contains("object"),
             "{read_box}\n\n{stub}"
         );
@@ -4106,14 +5515,15 @@ mod tests {
             .find(|line| line.contains("def get("))
             .expect("existential projector");
         assert!(
-            make_pack.contains("p0: KioShape_")
-                && make_pack.contains("-> KioNewtype_M1_C4_mainN4_Pack[")
+            make_pack.contains("p0: PackMkArgument1[")
+                && make_pack.contains("-> Pack[")
                 && !make_pack.contains("object"),
             "{make_pack}\n\n{stub}"
         );
         assert!(
-            open_pack.contains("p0: KioNewtype_M1_C4_mainN4_Pack[")
-                && open_pack.contains("-> KioForall_")
+            open_pack.contains("p0: Pack[")
+                && open_pack.contains("-> PackGetResult[")
+                && stub.contains("PackGetResult: __kio_typing__.TypeAlias = KioForall_")
                 && !open_pack.contains("object"),
             "{open_pack}\n\n{stub}"
         );
@@ -4165,25 +5575,25 @@ mod tests {
                 .to_owned()
         };
 
-        let visible = return_type(signature("roundVisible"));
-        let hidden = return_type(signature("roundHidden"));
+        let visible = return_type(signature("round_visible"));
+        let hidden = return_type(signature("round_hidden"));
         let visible_head = visible.split_once('[').expect("applied carrier").0;
         let hidden_head = hidden.split_once('[').expect("applied carrier").0;
         assert!(
-            signature("roundVisible").contains(&format!("p0: {visible}"))
+            signature("round_visible").contains(&format!("value: {visible}"))
                 && stub.contains(&format!("class {visible_head}(__kio_typing__.Generic["))
-                && !stub.contains("    ComptimeBool: KioHost_M1_C7_visibleN3_I32\n"),
+                && !stub.contains("    ComptimeBool: _I32_2\n"),
             "{stub}"
         );
         assert!(
-            signature("roundHidden").contains(&format!("p0: {hidden}"))
+            signature("round_hidden").contains(&format!("value: {hidden}"))
                 && stub.contains(&format!("class {hidden_head}(__kio_typing__.Generic[")),
             "{stub}"
         );
         assert_ne!(visible, hidden, "{stub}");
         let generic = signature("keep");
         let generic_param = generic
-            .split_once("p0: ")
+            .split_once("value: ")
             .expect("generic parameter")
             .1
             .split_once(", /)")
@@ -4191,75 +5601,123 @@ mod tests {
             .0;
         assert!(
             generic.ends_with(&format!("-> {generic_param}: ..."))
-                && generic_param.starts_with("KioType_")
+                && generic_param.starts_with("_ComptimeBool")
                 && !generic.contains("object"),
             "{stub}"
         );
         assert!(
-            signature("roundHost").contains("p0: KioHost_M1_C7_hostishN12_ComptimeBool")
-                && signature("roundHost")
-                    .ends_with("-> KioHost_M1_C7_hostishN12_ComptimeBool: ...")
-                && signature("roundAlias").contains("p0: KioHost_M1_C8_aliasingN3_I32")
-                && signature("roundAlias").ends_with("-> KioHost_M1_C8_aliasingN3_I32: ..."),
+            signature("round_host").contains("value: _ComptimeBool")
+                && signature("round_host").ends_with("-> _ComptimeBool: ...")
+                && signature("round_alias").contains("value: _I32_3")
+                && signature("round_alias").ends_with("-> _I32_3: ..."),
             "{stub}"
         );
-        let wrapped = return_type(signature("roundWrapped"));
+        let wrapped = return_type(signature("round_wrapped"));
         let wrapped_head = wrapped.split_once('[').expect("applied carrier").0;
         assert!(
-            signature("roundWrapped").contains(&format!("p0: {wrapped}"))
+            signature("round_wrapped").contains(&format!("value: {wrapped}"))
                 && stub.contains(&format!("class {wrapped_head}(__kio_typing__.Generic["))
-                && !stub.contains("    Wrapped: KioHost_M1_C7_hostishN12_ComptimeBool\n"),
+                && !stub.contains("    Wrapped: _ComptimeBool\n"),
             "{stub}"
         );
     }
 
     #[test]
-    fn hard_keyword_export_escapes_to_getattr() {
-        // A `pub fn` whose Kio name is a Python hard keyword cannot be a
-        // method spelling; the class omits it and carries a `getattr`
-        // escape (the access is `object`, never a lie).
+    fn hard_keyword_callable_stems_keep_distinct_typed_methods() {
         let pkg = build_package(
-            &["mod main; pub fn is() -> . { () } pub fn ok() -> . { () }"],
+            &[
+                "mod main; host fn from(); host fn from_(); pub fn is() { () } pub fn is_() { () } pub fn ok() { () }",
+            ],
             "bridge { main; }",
         );
         let stub = lower_package_to_stub(&pkg, "greeter").expect("render");
-        assert!(stub.contains("def ok(self) -> None: ..."), "{stub}");
+        for name in ["from_", "from__", "is_", "is__", "ok"] {
+            assert!(
+                stub.contains(&format!("def {name}(self) -> None: ...")),
+                "{stub}"
+            );
+        }
+        assert!(!stub.contains("def __getattr__"), "{stub}");
+
+        let keyword_module =
+            build_package(&["mod class; pub fn run() { () }"], "bridge { class; }");
+        let stub = lower_package_to_stub(&keyword_module, "greeter").expect("render");
         assert!(
-            !stub.contains("def is(self"),
-            "keyword must not be spelled: {stub}"
-        );
-        assert!(
-            stub.contains("def __getattr__(self, name: str) -> object: ..."),
+            stub.contains("    class_: _Greeter_class_u") && !stub.contains("def __getattr__"),
             "{stub}"
         );
     }
 
     #[test]
-    fn hard_keyword_host_function_escapes_to_getattr() {
+    fn public_changelog_entrypoint_exposes_history_in_runtime_and_stubs() {
         let pkg = build_package(
-            &["mod main; host fn is() -> .; host fn ok() -> .;"],
-            "bridge { main; }",
+            &["mod api; pub fn return() { () } pub fn return__() { () }"],
+            "bridge { api; }",
         );
-        let stub = lower_package_to_stub(&pkg, "greeter").expect("render");
-        let host_namespace = stub
-            .split_once("class _GreeterHost_main")
-            .expect("nested host protocol")
-            .1
-            .split_once("class GreeterHost")
-            .expect("outer host protocol")
-            .0;
+        let sig = "sig x v(4);
+v(1) { nonbreaking { add { mod api { pub fn return_(); pub fn return__(); } } } }
+v(2) { nonbreaking { add { mod api { pub fn return(); } } } }
+v(3) { breaking { remove { api.return_; } } }";
+        let (runtime, stubs) = super::super::emit::lower_package_with_changelog(&pkg, "app", sig)
+            .expect("lower a validated changelog");
+        let stub = stubs
+            .files()
+            .map(|(_, contents)| contents)
+            .collect::<String>();
+        assert!(runtime.contains("api.return"));
+        assert!(runtime.contains("return___"));
+        assert!(stub.contains("def return___("));
+        assert!(stub.contains("def return__("));
+    }
+
+    #[test]
+    fn public_changelog_entrypoint_preserves_callback_name_history() {
+        let package = build_package(
+            &[
+                "mod api; host fn apply(callback: [T] T -> T) -> .;",
+                "mod later; pub type Apply_callback = [T] T -> .;",
+            ],
+            "bridge { api; later; }",
+        );
+        let signature = "sig x v(3);
+v(1) { nonbreaking { add { mod api { host fn apply(callback: [T] T -> T) -> .; } } } }
+v(2) { nonbreaking { add { mod later { pub type Apply_callback = [T] T -> .; } } } }";
+        let (runtime, stubs) =
+            super::super::emit::lower_package_with_changelog(&package, "app", signature)
+                .expect("lower checked callback history through the library entrypoint");
+        let stub = stubs.files().map(|(_, source)| source).collect::<String>();
         assert!(
-            host_namespace.contains("def ok(self) -> None: ..."),
+            stub.contains("def apply(self, callback: ApplyCallback, /) -> None:"),
             "{stub}"
         );
-        assert!(
-            !host_namespace.contains("def is(self"),
-            "keyword must not be spelled: {stub}"
+        assert!(runtime.contains("ApplyCallbackSource = _KIO_DECLARATIONS['KioForall_"));
+        assert!(runtime.contains("ApplyCallbackSource_ = _KIO_DECLARATIONS['KioForall_"));
+    }
+
+    #[test]
+    fn public_changelog_entrypoint_preserves_host_owner_history() {
+        let pkg = build_package(
+            &[
+                "mod api;",
+                "mod api/users; host fn echo(); pub fn run() { echo(); }",
+            ],
+            "bridge { api; api/users; }",
         );
+        let sig = "sig x v(4);
+v(1) { breaking { add { mod api { host fn users(); } } } }
+v(2) { breaking { add { mod api/users { host fn echo(); } } }; nonbreaking { add { mod api/users { pub fn run(); } } } }
+v(3) { nonbreaking { remove { api.users; } } }";
+        let (runtime, stubs) = super::super::emit::lower_package_with_changelog(&pkg, "app", sig)
+            .expect("lower validated host history");
+        let stub = stubs
+            .files()
+            .map(|(_, contents)| contents)
+            .collect::<String>();
         assert!(
-            host_namespace.contains("def __getattr__(self, name: str) -> object: ..."),
-            "{stub}"
+            runtime.contains(r#""api/users.echo":["api","users_","echo"]"#),
+            "{runtime}"
         );
+        assert!(stub.contains("def users_(self) ->"), "{stub}");
     }
 
     #[test]
@@ -4289,14 +5747,14 @@ mod tests {
         );
         let stub = lower_package_to_stub(&pkg, "greeter").expect("render");
 
-        for binding in ["KioHost_M1_C3_apiN5_Count", "KioHost_M1_C3_apiN5_Token"] {
+        for binding in ["_Count", "_Token"] {
             assert!(
                 stub.contains(&format!("{binding} = __kio_typing__.TypeVar")),
                 "missing exact root binding {binding}:\n{stub}"
             );
         }
         assert!(
-            stub.contains("class KioHostType_M1_C3_apiN3_Box"),
+            stub.contains("class BoxStorage"),
             "missing exact parameterized carrier:\n{stub}"
         );
         assert!(
@@ -4307,12 +5765,12 @@ mod tests {
         );
         assert!(
             !stub.lines().any(|line| {
-                (line.contains("roundCount")
-                    || line.contains("roundToken")
-                    || line.contains("roundBox")
-                    || line.contains("keepCount")
-                    || line.contains("keepToken")
-                    || line.contains("keepBox"))
+                (line.contains("round_count")
+                    || line.contains("round_token")
+                    || line.contains("round_box")
+                    || line.contains("keep_count")
+                    || line.contains("keep_token")
+                    || line.contains("keep_box"))
                     && line.contains("object")
             }),
             "an exact live callable leaked object:\n{stub}"
@@ -4334,9 +5792,9 @@ mod tests {
             "bridge { api; }",
         );
         let stub = lower_package_to_stub(&pkg, "greeter").expect("render");
-        let root = "KioHost_M1_C3_apiN6_String";
-        let host_root = "KioProtocol_Host_api_B0";
-        let witness = "KioNewtypeMk_M1_C3_apiN3_Box";
+        let root = "_String";
+        let host_root = "_String";
+        let witness = "BoxConstructor";
 
         assert!(
             stub.contains(&format!("class {witness}(__kio_typing__.Generic[{root}])")),
@@ -4346,9 +5804,7 @@ mod tests {
             stub.lines()
                 .filter(|line| line.contains("def round"))
                 .any(|line| {
-                    line.contains(&format!(
-                        "KioApply1[KioNewtypeMk_M1_C3_apiN7_Functor[{host_root}], {witness}[{host_root}]]"
-                    ))
+                    line.contains(&format!("Functor[{host_root}, {witness}[{host_root}]]"))
                 }),
             "higher-kinded application lost the exact constructor selection:\n{stub}"
         );
@@ -4375,28 +5831,36 @@ mod tests {
             "bridge { main; }",
         );
         let stub = lower_package_to_stub(&pkg, "greeter").expect("render");
-        let frame = "M1_C4_mainN9_Recursive";
+        let name = "Recursive";
 
         assert!(
-            stub.contains(&format!("class KioNewtype_{frame}(__kio_typing__.Generic[")),
+            stub.contains(&format!("class {name}(__kio_typing__.Generic[")),
             "recursive nominal is absent:\n{stub}"
         );
         assert!(
-            stub.contains(&format!("tag: __kio_typing__.Literal['right']\n    value: KioNewtype_{frame}[KioHost_M1_C4_mainN3_I32]")),
+            stub.contains(&format!(
+                "tag: __kio_typing__.Literal['right']\n    value: {name}[_I32]"
+            )),
             "recursive sum leaf lost the exact nominal/root:\n{stub}"
         );
-        assert_eq!(
-            stub.matches(&format!("class KioNewtype_{frame}(")).count(),
-            1
-        );
+        assert_eq!(stub.matches(&format!("class {name}(")).count(), 1);
         assert!(!stub.contains("KioPayload_"), "{stub}");
-        for method in ["mk", "get"] {
+        for (method, payload) in [
+            ("mk", "RecursiveMkArgument1"),
+            ("get", "RecursiveGetResult"),
+        ] {
+            assert!(
+                stub.lines().any(|line| line
+                    .starts_with(&format!("{payload}: __kio_typing__.TypeAlias"))
+                    && line.contains(" | ")),
+                "{stub}"
+            );
             let signature = stub
                 .lines()
                 .find(|line| line.contains(&format!("def {method}(")))
                 .expect("recursive member");
             assert!(
-                signature.contains(" | ") && signature.contains(&format!("KioNewtype_{frame}[")),
+                signature.contains(payload) && signature.contains(&format!("{name}[")),
                 "{signature}"
             );
         }
@@ -4471,13 +5935,13 @@ v(2) {
             .expect("render Python runtime with sealed history");
 
         for declaration in [
-            "KioHost_M1_C3_apiN4_Live = __kio_typing__.TypeVar",
-            "KioHostParam_M1_C3_apiN7_LiveBox_0 = __kio_typing__.TypeVar",
-            "class KioHostType_M1_C3_apiN7_LiveBox(",
-            "KioNewtypeParam_M1_C3_apiN9_LiveToken_0 = __kio_typing__.TypeVar",
-            "KioNewtype_M1_C3_apiN9_LiveToken: __kio_typing__.TypeAlias = KioApply1[",
-            "def KioHostIn_api_Live(",
-            "def KioHostOut_api_Live(",
+            "_Live = __kio_typing__.TypeVar",
+            "_A = __kio_typing__.TypeVar",
+            "class LiveBoxStorage(",
+            "_A_2 = __kio_typing__.TypeVar",
+            "LiveToken: __kio_typing__.TypeAlias = KioApply1[",
+            "def live_to_kio(",
+            "def live_from_kio(",
             "def current(",
         ] {
             assert!(

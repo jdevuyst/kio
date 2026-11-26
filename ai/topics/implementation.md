@@ -521,9 +521,10 @@ implementation supply scoped to its lexical or emitted owner: declarations
 outside that owner cannot perturb its generated spelling. Adding a colliding
 user binding inside that owner may select a different private spelling, but
 must never change binding or program meaning. A host-visible facade identity
-instead follows the stronger stable injective semantic mapping in
-[`ai/topics/emit.md`](emit.md) § Package namespace: declaration
-occupancy must not rename an existing public selector.
+instead uses the shared
+[historical public-name allocation](../../specs/backends/README.md#public-name-allocation):
+new native collisions must not rename surviving public entries. Semantic
+identity remains separate from the readable spelling allocated to it.
 
 The rule covers local and item-level value bindings; `forall` and backend
 generic parameters; generated type aliases, nominal owners, and their bound

@@ -1,0 +1,3 @@
+mod foo_bar;
+
+host fn ping();

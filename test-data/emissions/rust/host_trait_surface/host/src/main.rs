@@ -1,4 +1,4 @@
-use rust_host_trait_surface::host::RustHostTraitSurfaceHost;
+use rust_host_trait_surface::host::main::Host as RustHostTraitSurfaceHost;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -11,45 +11,45 @@ struct Host {
 }
 
 impl RustHostTraitSurfaceHost for Host {
-    type main__I32 = i32;
-    type main__OwnedStr = String;
-    type main__Str = String;
+    type I32 = i32;
+    type OwnedStr = String;
+    type Str = String;
 
-    fn main__print(&self, value: Self::main__Str) {
+    fn print(&self, value: Self::Str) {
         self.seen.borrow_mut().push(format!("print:{value}"));
     }
 
-    fn main__enqueue(&self, value: Self::main__OwnedStr) {
+    fn enqueue(&self, value: Self::OwnedStr) {
         self.seen.borrow_mut().push(format!("owned:{value}"));
     }
 
-    fn main__id<T: rust_host_trait_surface::shapes::KioType>(
+    fn id<T: rust_host_trait_surface::shapes::KioType>(
         &self,
         value: T::Facade,
     ) -> T::Facade {
         value
     }
 
-    fn main__intToStr(&self, value: Self::main__I32) -> Self::main__Str {
+    fn int_to_str(&self, value: Self::I32) -> Self::Str {
         value.to_string()
     }
 }
 
 fn main() {
-    require_i32_role::<<Host as RustHostTraitSurfaceHost>::main__I32>();
-    require_string_role::<<Host as RustHostTraitSurfaceHost>::main__Str>();
-    require_string_role::<<Host as RustHostTraitSurfaceHost>::main__OwnedStr>();
+    require_i32_role::<<Host as RustHostTraitSurfaceHost>::I32>();
+    require_string_role::<<Host as RustHostTraitSurfaceHost>::Str>();
+    require_string_role::<<Host as RustHostTraitSurfaceHost>::OwnedStr>();
 
     let host = Host::default();
     let seen = Rc::clone(&host.seen);
-    let package = rust_host_trait_surface::create_rustHostTraitSurface(host);
+    let package = rust_host_trait_surface::create_rust_host_trait_surface(host);
 
-    package.main.sayHello("hello".to_owned());
-    package.main.enqueueValue("queued".to_owned());
+    package.main.say_hello("hello".to_owned());
+    package.main.enqueue_value("queued".to_owned());
     assert_eq!(
         package
             .main
-            .identity::<rust_host_trait_surface::shapes::KioNative<i32>>(42_i32),
+            .identity(42_i32),
         42,
     );
     assert_eq!(package.main.render(7), "7");

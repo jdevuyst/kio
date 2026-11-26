@@ -1,0 +1,5 @@
+mod after;
+
+host type Box[T];
+
+pub fn keep[T](value: Box[T]) -> Box[T] { value }

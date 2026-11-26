@@ -462,7 +462,7 @@ fn skip_unsupported_with_supported_target_builds_only_supported_output() {
         assert_eq!(warning_count(&stderr), 1, "{label}: stderr={stderr}");
         assert_eq!(
             public_files(&package.path().join("out/js")),
-            vec!["skip_mixed.js".to_owned()],
+            ["package.json", "skip_mixed.js"],
         );
         assert!(!package.path().join("out/wasm").exists());
     }
@@ -689,5 +689,52 @@ fn warm_artifact_restore_cannot_erase_newly_collected_input() {
             source
         );
         assert!(package.path().join("out/js/app.js").is_file());
+    }
+}
+
+#[test]
+fn haskell_multifile_artifacts_replace_stale_output_on_build_and_restore() {
+    for (label, binary) in binaries() {
+        let package = TempDir::new().unwrap();
+        write_skip_package(
+            package.path(),
+            "app",
+            "target haskell { out \"out/haskell\"; }",
+        );
+        let manifest = package.path().join("app.pkg.kio");
+        write(
+            &manifest,
+            &fs::read_to_string(&manifest)
+                .unwrap()
+                .replace("cache ();", "cache \"cache\";"),
+        );
+        let build = || {
+            Command::new(&binary)
+                .arg("build")
+                .env("KIO_DEBUG_TIMING", "build")
+                .current_dir(package.path())
+                .output()
+                .unwrap()
+        };
+        let out = package.path().join("out/haskell");
+        assert_success(label, &build());
+        assert!(out.join("kio-app.cabal").is_file());
+        assert!(out.join("App/Interface.hs").is_file());
+        write(&out.join("old/Old.hs"), "obsolete");
+        let warm = build();
+        assert_success(label, &warm);
+        assert!(String::from_utf8_lossy(&warm.stderr).contains("artifact_hit=1"));
+        assert!(!out.join("old/Old.hs").exists());
+        assert!(out.join("kio-app.cabal").is_file());
+        write(&out.join("old/Old.hs"), "obsolete again");
+        write(
+            &package.path().join("main.kio"),
+            "mod main; fn fresh() -> . { () }\n",
+        );
+        let changed = build();
+        assert_success(label, &changed);
+        assert!(String::from_utf8_lossy(&changed.stderr).contains("artifact_hit=0"));
+        assert!(!out.join("old/Old.hs").exists());
+        assert!(out.join("App/Interface.hs").is_file());
     }
 }

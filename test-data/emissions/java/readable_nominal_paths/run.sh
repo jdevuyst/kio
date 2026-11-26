@@ -17,7 +17,7 @@ check_host() {
   javac -J-Djava.io.tmpdir="$scratch/java-tmp" -Xlint:all -Werror \
     -cp "$scratch/classes" -d "$scratch/classes" "$scratch/host/Driver.java"
   java -Djava.io.tmpdir="$scratch/java-tmp" -cp "$scratch/classes" Driver
-  for negative in WrongIdentity WrongStorage HiddenPayload HiddenConstructor; do
+  for negative in WrongIdentity WrongStorage HiddenPayload HiddenConstructor NoPackageHandle UnexpectedUnitArgument UnexpectedAppliedUnitArgument; do
     if javac -J-Djava.io.tmpdir="$scratch/java-tmp" -cp "$scratch/classes" \
       -d "$scratch/classes" "$scratch/host/$negative.java" >"$scratch/negative.log" 2>&1; then
       printf '%s compiled despite violating the public interface\n' "$negative" >&2

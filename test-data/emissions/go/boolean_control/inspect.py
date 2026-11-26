@@ -24,11 +24,11 @@ staged = body("staged")
 
 
 def host_call(name):
-    binding = re.search(r"(\w+) = pkg\.host\.Main__" + name + r"\b", staged)
+    binding = re.search(r"(\w+) = pkg\.host\." + re.escape(name) + r"\b", staged)
     assert binding, (name, "host operand absent")
     invocation = re.search(r"\b" + re.escape(binding[1]) + r"\(", staged[binding.end():])
     assert invocation, (name, "host operand not invoked")
     return binding.end() + invocation.start()
 
 
-assert host_call("condition") < host_call("factory") < staged.index("if "), "operand factories moved across dispatch"
+assert host_call("Condition") < host_call("Factory") < staged.index("if "), "operand factories moved across dispatch"

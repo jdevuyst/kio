@@ -93,4 +93,28 @@ for (const invalid of [separatelyLoaded.api.makeSeal(5), Object.freeze(Object.cr
     "separate-artifact and forged handles cannot open private payloads");
 }
 
+// The row and choice transport opaque components without granting their hidden operations.
+const writeOnly = pkg.api.WriteOnly.mk(31);
+const readOnly = pkg.api.makeReadOnly(47);
+check(pkg.api.readWriteOnly(writeOnly) === 31 && pkg.api.ReadOnly.get(readOnly) === 47, "permitted nominal operations");
+check(pkg.api.WriteOnly.get === undefined && pkg.api.ReadOnly.mk === undefined, "hidden member is absent");
+function checkOpaque(value) {
+  check(Reflect.ownKeys(value).length === 0 && !("payload" in value) && !("value" in value),
+    "ordinary handle exposes no own or inherited payload field");
+}
+for (const value of [writeOnly, readOnly]) checkOpaque(value);
+const mixed = pkg.api.keepMixed({ _0: writeOnly, _1: readOnly });
+check(pkg.api.readWriteOnly(mixed._0) === 31 && pkg.api.ReadOnly.get(mixed._1) === 47, "mixed row retains opaque values");
+checkOpaque(mixed._0);
+checkOpaque(mixed._1);
+for (const [choice, read] of [[{ _0: writeOnly }, x => pkg.api.readWriteOnly(x._0)], [{ _1: readOnly }, x => pkg.api.ReadOnly.get(x._1)]]) {
+  const returned = pkg.api.keepChoice(choice);
+  check(read(returned) > 0, "sum retains opaque selected value");
+  checkOpaque("_0" in returned ? returned._0 : returned._1);
+}
+for (const invalid of [31, { _0: 31 }]) {
+  try { pkg.api.ReadOnly.get(invalid); throw new Error("raw value forged a private constructor"); }
+  catch (error) { if (!(error instanceof TypeError)) throw error; }
+}
+
 console.log("canonical callable values preserved");

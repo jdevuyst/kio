@@ -3,5 +3,6 @@ package main
 import artifact "driver/artifact"
 
 func privatePayload(pkg *artifact.Package[int, int, any]) {
-	_ = pkg.Api.MakeSecret(11, 17).body
+	var secret artifact.Secret = pkg.Api.MakeSecret(11, 17)
+	_ = secret.body
 }

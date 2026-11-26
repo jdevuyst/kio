@@ -13,7 +13,7 @@ cd "$scratch/workdir"
 mkdir -p "$scratch/driver/artifact" "$scratch/driver/.gocache" "$scratch/driver/.gotmp"
 cp out/go/*.go "$scratch/driver/artifact/"
 cp "$scratch/host/main.go" "$scratch/driver/main.go"
-printf 'module driver\n\ngo 1.26\n' >"$scratch/driver/go.mod"
+printf 'module driver\n\ngo 1.27\n' >"$scratch/driver/go.mod"
 cd "$scratch/driver"
 GOENV=off GOEXPERIMENT='' GOTOOLCHAIN=local GOWORK=off \
   GOPROXY=off GOSUMDB=off GOTELEMETRY=off CGO_ENABLED=0 \

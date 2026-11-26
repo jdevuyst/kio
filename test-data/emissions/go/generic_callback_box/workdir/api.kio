@@ -1,0 +1,25 @@
+mod api;
+
+host type Box[T];
+
+host fn store[T](value: T) -> Box[T];
+
+host fn extract[T](value: Box[T]) -> T;
+
+host fn touch();
+
+pub fn box_const[A][B](value: B) -> Box[A -> B] {
+  store(.(arg: A) { touch(); value })
+}
+
+pub fn unpack_any[T](value: Box[T]) -> T { extract(value) }
+
+pub fn identity[T](value: T) -> T { value }
+
+fn relay[T](value: T) -> Box[T] { store(value) }
+
+pub fn box_relay[A][B](value: B) -> Box[A -> B] {
+  relay(.(arg: A) { touch(); value })
+}
+
+pub fn box_native[A][B](callback: A -> B) -> Box[A -> B] { store(callback) }

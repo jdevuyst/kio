@@ -1,0 +1,5 @@
+mod api;
+
+host fn first(value: . & . & .);
+
+pub fn take(value: . & . & .) { first(value) }

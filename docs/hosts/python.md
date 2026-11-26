@@ -47,10 +47,10 @@ bridge {
 target output directory:
 
 ```text
-out/python/greeter.py
-out/python/greeter/__init__.pyi
-out/python/greeter/_kio_stub_0000.pyi
-out/python/kio_static/core.pyi
+out/python/src/greeter/__init__.py
+out/python/src/greeter/__init__.pyi
+out/python/src/greeter/_kio_stub_0000.pyi
+out/python/src/kio_static/core.pyi
 ```
 
 `__init__.pyi` is the public typed entry point. The `_kio_stub_*` files are
@@ -59,13 +59,24 @@ The generated `kio_static/` directory holds shared type definitions, with
 additional files as the package needs them. Keep the complete output tree when
 distributing typing support. Each build supplies everything its stubs need;
 there is no extra package to install and no shared runtime to load. A dynamic
-host can distribute just `greeter.py`. Packages combined in one host build use
+host can use the runtime module without checking types. Packages combined in one host build use
 the same support implementation. The exact name `kio_static` belongs to this
 generated support and cannot be an explicit Python target namespace. A source
 package named `kio_static` receives the default namespace
 `__kio_pkg_kio_ustatic`.
 
-The emitted module targets Python 3.10+ and uses only the standard library.
+Install the generated local distribution, then import it normally:
+
+```sh
+python -m pip install ./out/python
+```
+
+Reinstall after rebuilding. The generated project uses setuptools 78 or newer
+at build time; pip's isolated build must be able to obtain that dependency.
+Its local version is `0.0.0`, and the runtime uses only the standard library.
+Installed distributions keep separate copies of their shared static support,
+so uninstalling one does not remove another's typing files. The selected
+baseline sets the minimum Python version.
 
 ### Generated documentation
 
@@ -76,6 +87,76 @@ are only generic parameters have no separate docstring. Your own host callable
 objects are not modified. See
 [boundary documentation](../../specs/backends/python.md#boundary-documentation).
 
+## Looking up a contact
+
+The package asks the host to look up a contact ID. A successful lookup returns a
+row-typed record with a name and email address. The other result is `Not_found`.
+
+<!-- contacts-source -->
+```kio {variant=module}
+mod contacts;
+
+host type Text role(str);
+
+pub type { Contact_id: Text; Name: Text; Email: Text; Not_found: . }
+
+pub type Contact = Name & Email;
+
+host fn lookup(id: Contact_id) -> Contact | Not_found;
+
+pub fn find_contact(id: Contact_id) -> Contact | Not_found { lookup(id) }
+```
+
+The host chooses Python strings for `Text`. The lookup provider accepts a
+nominal contact ID and returns one arm of the generated sum type.
+`Contact.from_fields` builds a contact from named fields, and `Contact.fields`
+reads those fields. The generated type annotations are available to Pyright
+through the stub package.
+
+<!-- contacts-host -->
+```python
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
+from contacts import create_contacts
+
+if TYPE_CHECKING:
+    from contacts import Contact, ContactId, Contacts, ContactsHost, LookupResult
+
+class Provider:
+    def lookup(self, contact_id: ContactId[str], /) -> LookupResult[str]:
+        if api.ContactId.get(contact_id) == "1":
+            contact: Contact[str] = api.Contact.from_fields({"name": "Ada", "email": "ada@example.test"})
+            return {"tag": "left", "value": contact}
+        return {"tag": "right", "value": api.NotFound.mk()}
+
+class App:
+    def __init__(self) -> None:
+        self.contacts = Provider()
+
+    def text_to_kio(self, value: str, /) -> str:
+        return value
+
+    def text_from_kio(self, value: str, /) -> str:
+        return value
+
+host: ContactsHost[str] = App()
+package: Contacts[str] = create_contacts(host)
+api = package.contacts
+
+for key in ("1", "0"):
+    result = api.find_contact(api.ContactId.mk(key))
+    if result["tag"] == "left":
+        fields = api.Contact.fields(result["value"])
+        print(f"{fields['name']} <{fields['email']}>")
+    else:
+        print("Contact not found")
+```
+
+These methods use the same product value as ordinary calls. If a field's
+constructor is private, supply an existing nominal value for that field. If
+its projector is private, `fields` returns the nominal value itself.
+
 ## Loading the package
 
 A Python host brings the package online in three steps.
@@ -83,32 +164,28 @@ A Python host brings the package online in three steps.
 ### 1. Import the generated module
 
 ```python
-import importlib.util
-
-spec = importlib.util.spec_from_file_location("greeter_kio", "out/python/greeter.py")
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
+import greeter as mod
 ```
 
 The module exposes `create_greeter` — the factory is branded from the module
-stem (the package namespace, `greeter` here). Importing it does not call host
+namespace (`greeter` here). Importing it does not call host
 functions or run package code.
 
-The module stem and factory component are distinct: namespace `my_pkg` emits
-`my_pkg.py` with `create_myPkg`, not `create_my_pkg`. The fixed prefix remains
-`create_`; exact `KioPkg_...` and `KioNs_...` brands keep their capitalization.
-See [the namespace rules](../../specs/backends/python.md#output-layout).
+The namespace and factory component retain source snake case: namespace
+`my_pkg` emits `src/my_pkg/__init__.py` with `create_my_pkg`. Reserved defaults and explicit
+host namespaces use disjoint encoded factory components. See [the namespace
+rules](../../specs/backends/python.md#output-layout).
 
 ### 2. Build the host record
 
 The host record supplies one callable per `host fn` the bridged modules
 declare and one declaration-keyed conversion pair per role-bearing host type.
-Host functions are namespaced by module. A path without source `_` is
-formed with `/` replaced by `_`, keeping lowercase components; a path containing
-`_` uses `KioModule_...` after word casing and escaping remaining `_` as `_u`
-and `/` as `_s`. Thus `foo/bar` and `foo_bar` use distinct `foo_bar` and
-`KioModule_fooBar` attributes. Callable leaves use word casing
-(`do_work` → `doWork`). For module `greeter`, the host capability lives under `greeter`:
+Host functions follow the source module tree: `foo/bar` uses `host.foo.bar`,
+while `foo_bar` uses `host.foo_bar`. Each owner allocates its child modules and
+functions together. A hard keyword first gains an underscore, and collisions
+receive an available underscore suffix using sealed signature history. The
+runtime looks up the current host owner and callback on each call, so replacing
+one after factory construction affects later calls. For module `greeter`, the host capability lives under `greeter`:
 
 ```kio {variant=module}
 mod greeter;
@@ -127,18 +204,18 @@ def write_stdout(s):
     return None
 
 host = types.SimpleNamespace(
-    KioHostIn_greeter_String=lambda value: value,
-    KioHostOut_greeter_String=lambda value: value,
+    string_to_kio=lambda value: value,
+    string_from_kio=lambda value: value,
     greeter=types.SimpleNamespace(print=write_stdout),
 )
 ```
 
-The two root-level adapter names contain the complete identity of
-`greeter.String`. They convert the host-selected public value to and from the
-runtime's private `str`. Identity lambdas are sufficient when the host selects
-`str`; a host may instead use its own `String` class. Two Kio declarations
-carrying `role(str)` still have different adapter names and may select
-different Python classes.
+For `greeter.String`, `string_to_kio` converts the selected host value to a
+Python `str`, and `string_from_kio` converts it back. Identity lambdas work
+when the host chooses `str`. Each declaration has its own pair, so two
+`role(str)` declarations may use different Python classes. When names collide
+on the host root, the generated host protocol shows the allocated spelling,
+such as `string_to_kio_`.
 
 `dict` records with the same namespaced keys work as well.
 
@@ -146,15 +223,16 @@ different Python classes.
 
 ```python
 pkg = mod.create_greeter(host)
-pkg.greeter.KioModule_main.main()
+pkg.greeter.main.main()
 ```
 
-The returned package surface is a namespace tree. A root module uses word
-casing (`my_module` → `myModule`); nested modules use `KioModule_<exact-component>`,
-and public newtype handles use `KioType_<exact-component>`. Exact components
-apply word casing before escaping remaining underscores; outer underscore
-runs survive word casing. An export `main` from module
-`greeter/main` is reached as `pkg.greeter.KioModule_main.main`.
+The returned package surface is a namespace tree. Module and function names
+retain source snake case (`my_module` → `my_module`); public newtype handles
+use word-cased type names. Names that share an object follow the
+[public-name allocation rule](../../specs/backends/README.md#public-name-allocation),
+including hard-keyword escapes. An export
+`main` from module `greeter/main` is reached as
+`pkg.greeter.main.main`.
 
 ## Worked example
 
@@ -225,26 +303,22 @@ pub fn main() { print("hello from kio\n") }
 Python host:
 
 ```python
-import importlib.util
+import greeter as mod
 import sys
 import types
-
-spec = importlib.util.spec_from_file_location("greeter_kio", "out/python/greeter.py")
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
 
 def write_stdout(s):
     sys.stdout.write(s)
     return None
 
 host = types.SimpleNamespace(
-    KioHostIn_greeter_String=lambda value: value,
-    KioHostOut_greeter_String=lambda value: value,
+    string_to_kio=lambda value: value,
+    string_from_kio=lambda value: value,
     greeter=types.SimpleNamespace(print=write_stdout),
 )
 
 pkg = mod.create_greeter(host)
-pkg.greeter.KioModule_main.main()
+pkg.greeter.main.main()
 ```
 
 Running the host prints:
@@ -255,15 +329,18 @@ hello from kio
 
 ## Type-checked hosting
 
-Beside `out/python/greeter.py`, `kio build python` emits
-`out/python/greeter/` — a typed-stub package declaring the package's surface (see
+Alongside `out/python/src/greeter/__init__.py`, `kio build python` emits
+typed stubs declaring the package's surface (see
 [`specs/backends/python.md` § Typed stub](../../specs/backends/python.md#typed-stub)).
 A host that runs pyright or mypy checks its embedding against it: the factory,
 the exported surface, and the host contract are all typed. Importing the module
-with `out/python` on the path gives type checkers the stub package's view and
-Python the sibling `greeter.py` runtime, with no extra setup.
+with `out/python/src` on the path gives type checkers the stub package's view and
+Python the `greeter/__init__.py` runtime, with no extra setup.
 Independently generated packages reuse compatible static definitions, so typed
 callbacks can pass between them through their ordinary package imports.
+
+A public Kio type such as `_I32_box` keeps its leading underscore in Python.
+Use `from greeter import _I32Box` if the `greeter` package declares it.
 
 The stub exposes `create_greeter`, the generic package handle type `Greeter`,
 and the generic host protocol `GreeterHost`. A host selects one Python type for
@@ -291,15 +368,15 @@ class Host:
     def __init__(self) -> None:
         self.greeter = GreeterCapabilities()
 
-    def KioHostIn_greeter_String(self, value: str) -> str:
+    def string_to_kio(self, value: str) -> str:
         return value
 
-    def KioHostOut_greeter_String(self, value: str) -> str:
+    def string_from_kio(self, value: str) -> str:
         return value
 
 def run(host: GreeterHost[str]) -> None:
     pkg = create_greeter(host)
-    pkg.greeter.KioModule_main.main()  # checked: nullary, returns None
+    pkg.greeter.main.main()  # checked: nullary, returns None
 
 run(Host())
 ```
@@ -330,19 +407,17 @@ See [shared data stays unchanged](../../specs/backends/README.md#10-shared-data-
 Each nullary host type is an exact generic binding selected by the host. A
 role-bearing binding adapts to a private runtime `str`, `bool`, `int`, or
 `float`; the public value can be that primitive or a declaration-specific host
-class. For `Box[T]` declared in module `api`, import
-`KioHostType_api__Box` to store and recover your native value:
-`KioHostType_api__Box[int].from_native(value)` constructs it, and
-`KioHostType_api__Box[int].to_native(box)` reads it back. The generated type
-`KioApply1[KioHostMk_api__Box, int]` preserves that exact application in
-callable signatures; its type argument adds no runtime call argument.
+class. For a host type `Box[T]`, annotate values with `Box[int]`.
+Use `BoxStorage[int].from_native(value)` to store native data and
+`BoxStorage[int].to_native(box)` to recover it. A generic host can also
+use the constructor index `BoxConstructor`: applying that index to
+`int` gives exactly the same type as `Box[int]`.
 
-The readable names are aliases of the exact declaration, so they add no
-conversion or new class. Newtype annotations can similarly use
-`KioNewtype_api__Wrapper` and its `KioNewtypeMk_api__Wrapper` constructor
-index. Construct or inspect those values only through the package's public
-newtype members. The [type-view reference](../../specs/backends/python.md#readable-type-views)
-gives the parameter order and the escaping rule for affixed names.
+Import the generated `Wrapper` type to annotate a newtype value.
+The package's authorized newtype members construct and inspect it.
+A parameterized newtype also has a `WrapperConstructor` index for
+higher-kinded calls. The type-view reference describes the parameter
+order. [Python type views](../../specs/backends/python.md#readable-type-views)
 
 When a package needs no runtime host but exposes a roleless exact type, select
 that type through the expected handle annotation, for example
@@ -370,7 +445,7 @@ operations into passive reads.
 When a generic result has an index absent from its arguments, select that
 index with an expected type using the generated public types. For example,
 after importing the generated sum arms as `Left` and `Right` and the host
-constructor marker as `BoxMarker`, annotate a `putLeft(73)` result as
+constructor marker as `BoxMarker`, annotate a `put_left(73)` result as
 `KioApply1[BoxMarker, Left[int] | Right[str]]`. You can then assign that value
 to an equivalent host-defined `TypedDict` union under the same `KioApply1`.
 Using the independently defined union directly as the call's expected type
@@ -384,7 +459,9 @@ with neither member public is empty. In every case, values from the public
 member wrappers pass directly to ordinary exported functions that name the
 same newtype.
 
-For a newly written callback, use the generated module's `kio_lift` helper.
+Pass a Python function or bound method directly. For example, if `apply_twice`
+takes an integer callback and a starting value, write
+`api.apply_twice(lambda n: n + 3, 10)`.
 The callback receives one argument: `None` for Unit, or one product dictionary
 for a product domain. In type annotations, `KioFn[Domain, Result]` is an alias
 for `typing.Callable[[Domain], Result]`: one positional-only argument and its
@@ -397,22 +474,47 @@ A generic function value has one `advance()` for each type parameter. Advancing
 selects that parameter and returns the next stage; it does not call the value
 function. An untyped host supplies an ordinary class with an `advance` method
 and wraps its instance with `kio_lift_stage`; no generated superclass is needed.
-A typed host subclasses the readable source view for that argument, such as
-`KioViewHost_api__applyPoly_Arg0Source` for `api.apply_poly`'s first argument.
-Its `advance` returns the selected `KioFn[T, T]` (for an identity callback).
+A public alias gives a callback stage an importable name. The module below
+exports `Identity` for type annotations and `IdentitySource` for subclassing.
+
+<!-- callback-source -->
+```kio {variant=module}
+mod api;
+
+pub type Identity = [T] T -> T;
+```
+
+```python
+from typing import TypeVar
+from callback_probe import Identity, IdentitySource, KioFn, kio_lift_stage
+
+T = TypeVar("T")
+
+class Callback(IdentitySource):
+    def advance(self) -> KioFn[T, T]:  # pyright: ignore[reportInvalidTypeVarUse]
+        return lambda value: value
+
+identity: Identity = kio_lift_stage(Callback())
+for_int: KioFn[int, int] = identity.advance()
+assert for_int(42) == 42
+```
+
+The generated package exports both names. An inline argument named
+`callback` of `apply` instead offers `ApplyCallback` and
+`ApplyCallbackSource`. Its `advance` returns the selected `KioFn[T, T]`.
 Python 3.10-compatible generic return annotations can require the narrow
 `# pyright: ignore[reportInvalidTypeVarUse]` on that method; the returned
 callable's input and result still retain the selected type.
-The lift helpers do not force a stage or call your callback early. Hosts
+Adapting the stage preserves the timing of `advance()` and callback invocation. Hosts
 implementing their own callable objects follow the same one-domain call or
 `advance()` interface in the
 [callable contract](../../specs/backends/python.md#ffi-surface).
 
-For a structural annotation, use the readable argument/result view instead of
-an encoded shape name: for example,
-`KioViewCtor_api__Shadow__makeShadow_Arg0[BoxString]` describes the input to
-`pkg.api.KioType_Shadow.makeShadow`. Returned or nested generic callbacks have local
-`_StageNSource` views. The [type-view naming rule](../../specs/backends/python.md#readable-type-views)
+A structural annotation uses the public source name when one was
+written. An anonymous payload passed to `pkg.api.Shadow.make_shadow`
+can be annotated as `ShadowMakeShadowArgument1[BoxString]`. Returned and nested generic callbacks use
+their authored result or nested context, such as `MakeResultSource` or
+`MakeResultNextSource`. The [type-view naming rule](../../specs/backends/python.md#readable-type-views)
 explains the exact names and parameter order. These annotations are optional;
 they do not add arguments to calls or change dynamic hosting.
 

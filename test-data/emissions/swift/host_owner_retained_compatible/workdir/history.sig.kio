@@ -1,0 +1,28 @@
+sig history v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod api_child {
+        import types { type H };
+        host fn old(value: H)
+      };
+      mod types {
+        host type H role(str)
+      }
+    }
+  }
+}
+
+v(2) {
+  breaking {
+    add {
+      mod api/child {
+        host fn ping()
+      }
+    };
+    remove {
+      api_child.old
+    }
+  }
+}

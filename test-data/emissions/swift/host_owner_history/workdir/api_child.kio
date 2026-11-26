@@ -1,0 +1,3 @@
+mod api_child;
+
+host fn ping();

@@ -34,6 +34,10 @@ pub(super) struct Types<'a, 'p> {
 }
 
 impl Types<'_, '_> {
+    fn global_type(&self, name: &str) -> String {
+        self.shapes.global_type(name)
+    }
+
     fn stage(&self, root: ValueUseId) -> Result<ValueStageShape, EmitError> {
         self.plan.stage_shape(root, |name| {
             if let Some(declaration) = self
@@ -68,7 +72,11 @@ impl Types<'_, '_> {
             ValueCapture::ApplicationPrefix { constructor, args } => {
                 let mut native = self.native(*constructor, scope, host)?;
                 for arg in args {
-                    native = format!("KioApply1<{native}, {}>", self.native(*arg, scope, host)?);
+                    native = format!(
+                        "{}<{native}, {}>",
+                        self.global_type("KioApply1"),
+                        self.native(*arg, scope, host)?
+                    );
                 }
                 Ok(native)
             }
@@ -130,20 +138,71 @@ impl Types<'_, '_> {
     fn nominal(&self, name: &QualifiedTypeName, host: &str) -> Result<String, EmitError> {
         let (is_host, arity) = self.nominal_shape(name)?;
         Ok(match (is_host, arity) {
-            (true, 0) => format!(
-                "{host}.{}",
-                super::emit::host_type_member_name(&name.module_segments().join("/"), name.name())
-            ),
-            (true, _) => super::skin::swift_host_constructor_name(name),
-            (false, 0) => format!("{}<{host}>", super::skin::swift_newtype_carrier_name(name)),
-            (false, _) => format!(
-                "{}<{host}>",
-                super::skin::swift_newtype_constructor_name(name)
-            ),
+            (true, 0) => {
+                let module = name.module_segments().join("/");
+                match self.shapes.host_names() {
+                    None => format!(
+                        "{host}.{}",
+                        super::emit::host_type_member_name(&module, name.name())
+                    ),
+                    Some(names) => match self.origin {
+                        BoundaryFacadeSupportOrigin::Live => {
+                            names.live_host_type(&module, name.name())
+                        }
+                        BoundaryFacadeSupportOrigin::Retained { .. } => {
+                            names.host_type_if_exposed(&module, name.name())
+                        }
+                    }
+                    .map_or_else(
+                        // A non-bridged host type can occur in an emitted but
+                        // unreachable body. Bridge completeness prevents a
+                        // reachable body from requiring that hidden host item.
+                        || {
+                            if self.retained_nominals.is_none() {
+                                Ok("Any".to_owned())
+                            } else {
+                                Err(EmitError::internal(
+                                    "Swift facade lost its host type binding",
+                                ))
+                            }
+                        },
+                        |member| Ok(format!("{host}.{member}")),
+                    )?,
+                }
+            }
+            (true, _) => {
+                let module = name.module_segments().join("/");
+                let live = matches!(self.origin, BoundaryFacadeSupportOrigin::Live);
+                if self
+                    .shapes
+                    .host_names()
+                    .is_some_and(|names| !names.has_host_type(&module, name.name(), live))
+                {
+                    if self.retained_nominals.is_some() {
+                        return Err(EmitError::internal(
+                            "Swift facade lost its host type binding",
+                        ));
+                    }
+                    "Any".to_owned()
+                } else {
+                    self.shapes.host_constructor_head(name, host)
+                }
+            }
+            (false, arity) => self.shapes.nominal_type(name, arity, Some(host)),
         })
     }
 
     pub fn native(&self, root: ValueUseId, scope: &Scope, host: &str) -> Result<String, EmitError> {
+        self.native_with_presentation(root, scope, host, |_| Ok(None))
+    }
+
+    pub(super) fn native_with_presentation(
+        &self,
+        root: ValueUseId,
+        scope: &Scope,
+        host: &str,
+        presented: impl Fn(ValueUseId) -> Result<Option<String>, EmitError>,
+    ) -> Result<String, EmitError> {
         enum Task {
             Use(ValueUseId),
             Text(&'static str),
@@ -158,9 +217,13 @@ impl Types<'_, '_> {
                 }
                 Task::Use(id) => id,
             };
+            if let Some(display) = presented(id)? {
+                rendered.push_str(&display);
+                continue;
+            }
             match self.plan.use_at(id) {
-                ValueUse::Unit => rendered.push_str("KioUnit"),
-                ValueUse::Bottom => rendered.push_str("Never"),
+                ValueUse::Unit => rendered.push_str(&self.global_type("KioUnit")),
+                ValueUse::Bottom => rendered.push_str("Swift::Never"),
                 ValueUse::Bound(binder) => {
                     rendered.push_str(scope.get(binder).ok_or_else(|| {
                         EmitError::internal("Swift native value has an unbound lexical binder")
@@ -169,7 +232,7 @@ impl Types<'_, '_> {
                 ValueUse::Nominal(name) => rendered.push_str(&self.nominal(name, host)?),
                 ValueUse::Apply { constructor, args } => {
                     for arg in args.iter().rev() {
-                        rendered.push_str("KioApply1<");
+                        rendered.push_str(&format!("{}<", self.global_type("KioApply1")));
                         pending.push(Task::Text(">"));
                         pending.push(Task::Use(*arg));
                         pending.push(Task::Text(", "));
@@ -177,13 +240,12 @@ impl Types<'_, '_> {
                     pending.push(Task::Use(*constructor));
                 }
                 ValueUse::Product { left, right } | ValueUse::Sum { left, right } => {
-                    rendered.push_str(
-                        if matches!(self.plan.use_at(id), ValueUse::Product { .. }) {
-                            "Product<"
-                        } else {
-                            "Sum<"
-                        },
-                    );
+                    let carrier = if matches!(self.plan.use_at(id), ValueUse::Product { .. }) {
+                        "Product"
+                    } else {
+                        "Sum"
+                    };
+                    rendered.push_str(&format!("{}<", self.global_type(carrier)));
                     pending.extend([
                         Task::Text(">"),
                         Task::Use(*right),
@@ -391,6 +453,9 @@ impl Types<'_, '_> {
                     self.native(id, &Scope::new(), host)?
                 ),
             };
+            if id == root && statements.is_empty() {
+                return Ok(expression);
+            }
             let name = format!("__kioType{}", id.index());
             statements.push_str(&format!(
                 "let {name}: any __KioTypeWitness = {expression}; "
@@ -412,7 +477,7 @@ impl Types<'_, '_> {
         let name = self.shape_name(root, &ambient);
         let mut actual = vec![host.to_owned()];
         actual.extend(free.iter().map(|binder| scope[binder].clone()));
-        let actual = format!("{name}<{}>", actual.join(", "));
+        let actual = format!("{}<{}>", self.global_type(&name), actual.join(", "));
         if self.shapes.has_forall(&name, self.origin) {
             return Ok(actual);
         }
@@ -427,7 +492,13 @@ impl Types<'_, '_> {
             unreachable!("Swift forall declarations come from a shared Forall node")
         };
         declaration_scope.insert(*binder, "T".to_owned());
-        let result_type = self.native(*result, &declaration_scope, "H")?;
+        let declaration_types = Types {
+            plan: self.plan,
+            shapes: self.shapes,
+            retained_nominals: self.retained_nominals,
+            origin: self.origin,
+        };
+        let result_type = declaration_types.native(*result, &declaration_scope, "H")?;
         let mut declarations = vec![format!("H: {}", self.shapes.host_protocol())];
         declarations.extend(outer_types.clone());
         let declaration_generic = super::skin::swift_generic_use(&declarations);

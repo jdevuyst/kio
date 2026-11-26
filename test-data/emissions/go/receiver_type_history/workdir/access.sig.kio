@@ -1,0 +1,32 @@
+sig access v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod clash {
+        pub fn identity[A](value: A) -> A
+      };
+      mod records {
+        pub type { Clash: . { pub mk; get } };
+        pub type { Late: . { pub mk; get } };
+        pub type { Receipt: Text { mk; pub get } };
+        host type Text role(str);
+        pub type { Ticket: Text { pub mk; get } };
+        pub fn deliver(ticket: Ticket) -> Receipt
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod late {
+        pub fn ping()
+      };
+      mod ticket_operations {
+        pub fn ping()
+      }
+    }
+  }
+}

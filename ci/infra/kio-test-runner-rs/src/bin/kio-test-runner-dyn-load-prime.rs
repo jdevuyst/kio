@@ -260,6 +260,7 @@ fn export_driver_execution_mode(driver: ExportDriver) -> Result<&'static str, &'
         | ExportDriver::OpaqueProductRoundtrip
         | ExportDriver::OpaqueCompoundRoundtrip
         | ExportDriver::GenericNominalOpaqueRoundtrip
+        | ExportDriver::HostExistentialRoundtrip
         | ExportDriver::CompoundInputOnce => Ok("script"),
         ExportDriver::PolyCallbackRoundtrip
         | ExportDriver::TypeOnlyRoundtrip
@@ -274,7 +275,6 @@ fn export_driver_execution_mode(driver: ExportDriver) -> Result<&'static str, &'
         | ExportDriver::IncomingCallableStages
         | ExportDriver::RustCallbackAliases
         | ExportDriver::FunctorDictRoundtrip
-        | ExportDriver::HostExistentialRoundtrip
         | ExportDriver::PositionalProductRoundtrip
         | ExportDriver::NewtypeVisibilityFacade
         | ExportDriver::NewtypeIgnoredArgumentRoundtrip
@@ -542,7 +542,7 @@ fn protocol_host_functions_expression(protocol: RunnerProtocol) -> String {
 /// the canonical shape the js / rust runners use, so a guest's host
 /// effects evaluate identically to compile-and-run.
 ///
-/// `testapi_scalar` realizes `dyn_load_prime`'s **opaque host scalar** boundary
+/// `testapi.scalar` realizes `dyn_load_prime`'s **opaque host scalar** boundary
 /// (`test-data/poc/dyn_load_prime/workdir/testapi/scalar.kio`): a guest's host scalars ride
 /// through the interpreter as the opaque `Scalar` this host owns, here a
 /// tagged `{k, v}` object. `make_scalar(text, representation)` constructs one
@@ -568,6 +568,7 @@ fn build_host_record_expression(
         r#"(() => {{
   const protocolHostTypes = {protocol_types};
   const protocolHostFunctions = {protocol_functions};
+  let packedEvent = 0;
   return {{
   driver: {{
     readGuestImage: () => {img},
@@ -575,6 +576,10 @@ fn build_host_record_expression(
     protocolExecutionMode: () => {mode},
     protocolEntryModule: () => {entry},
     runnerFailure: (message) => {{ throw new Error(message); }},
+    packedEvent: (event) => {{
+      if (["observe", "observe", "supply", "read", "done"][packedEvent++] !== event)
+        throw new Error("unexpected existential event: " + event);
+    }},
     protocolEprint: (message) => __kio_host_eprint__(message),
     protocolExit: (status) => __kio_host_exit__(status),
     protocolHostTypeCount: () => protocolHostTypes.length,
@@ -594,74 +599,76 @@ fn build_host_record_expression(
     protocolHostFnGroupCount: (index) => protocolHostFunctions[index].groups.length,
     protocolHostFnGroupSlots: (fnIndex, groupIndex) => protocolHostFunctions[fnIndex].groups[groupIndex],
   }},
-  testapi_io: {{
-    print: (s) => __kio_host_print__(s),
-    readAsciiLine: () => {{ const line = __kio_host_read_ascii_line__(); if (line == null) return {{ _1: null }}; return {{ _0: line }}; }},
-  }},
-  testapi_arith: {{
-    add: (a, b) => Number(BigInt.asIntN(32, BigInt(a) + BigInt(b))),
-    sub: (a, b) => Number(BigInt.asIntN(32, BigInt(a) - BigInt(b))),
-    mul: (a, b) => Number(BigInt.asIntN(32, BigInt(a) * BigInt(b))),
-    div: (a, b) => Number(BigInt.asIntN(32, BigInt(a) / BigInt(b))),
-    mod: (a, b) => Number(BigInt.asIntN(32, BigInt(a) % BigInt(b))),
-    addI32: (a, b) => Number(BigInt.asIntN(32, BigInt(a) + BigInt(b))),
-    subI32: (a, b) => Number(BigInt.asIntN(32, BigInt(a) - BigInt(b))),
-    mulI32: (a, b) => Number(BigInt.asIntN(32, BigInt(a) * BigInt(b))),
-    divI32: (a, b) => Number(BigInt.asIntN(32, BigInt(a) / BigInt(b))),
-    modI32: (a, b) => Number(BigInt.asIntN(32, BigInt(a) % BigInt(b))),
-    leqI32: (a, b) => a <= b,
-    ltI32: (a, b) => a < b,
-    eqI32: (a, b) => a === b,
-    addF64: (a, b) => a + b,
-    subF64: (a, b) => a - b,
-    mulF64: (a, b) => a * b,
-    divF64: (a, b) => a / b,
-  }},
-  testapi_fmt: {{
-    intToString: (n) => String(n),
-    boolToString: (v) => String(v),
-    printI32: (n) => __kio_host_print__(String(n)),
-    i32ToString: (n) => String(n),
-    f64ToString: (n) => String(n),
-    stringToInt: (s) => {{ if (!/^[+-]?\d+$/.test(s)) return {{ _1: null }}; const n = BigInt(s); if (n < -2147483648n || n > 2147483647n) return {{ _1: null }}; return {{ _0: Number(n) }}; }},
-  }},
-  testapi_text: {{
-    stringConcat: (a, b) => a + b,
-    stringEq: (a, b) => a === b,
-    stringLen: (s) => s.length,
-    stringSlice: (s, start, end) => {{ if (start < 0 || start > end || end > s.length) throw new Error('string_slice: invalid range [' + start + ', ' + end + ') for len ' + s.length); return s.slice(start, end); }},
-    stringCodeAt: (s, index) => {{ if (index < 0 || index >= s.length) return {{ _1: null }}; return {{ _0: s.charCodeAt(index) }}; }},
-  }},
-  testapi_iter: {{
-    loop: (step, s) => {{ while (true) {{ const out = step(s); if (out !== null && typeof out === 'object') {{ if (Object.prototype.hasOwnProperty.call(out, '_0')) {{ s = out._0; continue; }} if (Object.prototype.hasOwnProperty.call(out, '_1')) return out._1; }} if (Array.isArray(out)) {{ if (out[0] === 0) {{ s = out[1]; continue; }} return out[1]; }} throw new Error('loop: step returned invalid sum'); }} }},
-  }},
-  testapi_scalar: {{
-    makeScalar: (text, representation) => {{
-      if (representation === 'I8') return {{ k: 'i8', v: Number(BigInt.asIntN(8, BigInt(text))) }};
-      if (representation === 'I16') return {{ k: 'i16', v: Number(BigInt.asIntN(16, BigInt(text))) }};
-      if (representation === 'I32') return {{ k: 'i32', v: Number(BigInt.asIntN(32, BigInt(text))) }};
-      if (representation === 'I64') return {{ k: 'i64', v: BigInt.asIntN(64, BigInt(text)) }};
-      if (representation === 'I128') return {{ k: 'i128', v: BigInt.asIntN(128, BigInt(text)) }};
-      if (representation === 'U8') return {{ k: 'u8', v: Number(BigInt.asUintN(8, BigInt(text))) }};
-      if (representation === 'U16') return {{ k: 'u16', v: Number(BigInt.asUintN(16, BigInt(text))) }};
-      if (representation === 'U32') return {{ k: 'u32', v: Number(BigInt.asUintN(32, BigInt(text))) }};
-      if (representation === 'U64') return {{ k: 'u64', v: BigInt.asUintN(64, BigInt(text)) }};
-      if (representation === 'U128') return {{ k: 'u128', v: BigInt.asUintN(128, BigInt(text)) }};
-      if (representation === 'F32') return {{ k: 'f32', v: Math.fround(Number(text)) }};
-      if (representation === 'F64') return {{ k: 'f64', v: Number(text) }};
-      if (representation === 'String') return {{ k: 'str', v: text }};
-      if (representation === 'Bool') return {{ k: 'bool', v: text === 't' }};
-      throw new Error('make_scalar: unknown representation key ' + representation);
+  testapi: {{
+    io: {{
+      print: (s) => __kio_host_print__(s),
+      readAsciiLine: () => {{ const line = __kio_host_read_ascii_line__(); if (line == null) return {{ _1: null }}; return {{ _0: line }}; }},
     }},
-    scalarOfI32: (n) => ({{ k: 'i32', v: n }}),
-    scalarOfStr: (s) => ({{ k: 'str', v: s }}),
-    scalarOfBool: (b) => ({{ k: 'bool', v: b }}),
-    scalarOfF64: (n) => ({{ k: 'f64', v: n }}),
-    scalarAsI32: (s) => (s.k === 'i32' ? {{ _1: s.v }} : {{ _0: null }}),
-    scalarAsStr: (s) => (s.k === 'str' ? {{ _1: s.v }} : {{ _0: null }}),
-    scalarAsBool: (s) => (s.k === 'bool' ? {{ _1: s.v }} : {{ _0: null }}),
-    scalarAsF64: (s) => (s.k === 'f64' ? {{ _1: s.v }} : {{ _0: null }}),
-    scalarIsTrue: (s) => s.v === true,
+    arith: {{
+      add: (a, b) => Number(BigInt.asIntN(32, BigInt(a) + BigInt(b))),
+      sub: (a, b) => Number(BigInt.asIntN(32, BigInt(a) - BigInt(b))),
+      mul: (a, b) => Number(BigInt.asIntN(32, BigInt(a) * BigInt(b))),
+      div: (a, b) => Number(BigInt.asIntN(32, BigInt(a) / BigInt(b))),
+      mod: (a, b) => Number(BigInt.asIntN(32, BigInt(a) % BigInt(b))),
+      addI32: (a, b) => Number(BigInt.asIntN(32, BigInt(a) + BigInt(b))),
+      subI32: (a, b) => Number(BigInt.asIntN(32, BigInt(a) - BigInt(b))),
+      mulI32: (a, b) => Number(BigInt.asIntN(32, BigInt(a) * BigInt(b))),
+      divI32: (a, b) => Number(BigInt.asIntN(32, BigInt(a) / BigInt(b))),
+      modI32: (a, b) => Number(BigInt.asIntN(32, BigInt(a) % BigInt(b))),
+      leqI32: (a, b) => a <= b,
+      ltI32: (a, b) => a < b,
+      eqI32: (a, b) => a === b,
+      addF64: (a, b) => a + b,
+      subF64: (a, b) => a - b,
+      mulF64: (a, b) => a * b,
+      divF64: (a, b) => a / b,
+    }},
+    fmt: {{
+      intToString: (n) => String(n),
+      boolToString: (v) => String(v),
+      printI32: (n) => __kio_host_print__(String(n)),
+      i32ToString: (n) => String(n),
+      f64ToString: (n) => String(n),
+      stringToInt: (s) => {{ if (!/^[+-]?\d+$/.test(s)) return {{ _1: null }}; const n = BigInt(s); if (n < -2147483648n || n > 2147483647n) return {{ _1: null }}; return {{ _0: Number(n) }}; }},
+    }},
+    text: {{
+      stringConcat: (a, b) => a + b,
+      stringEq: (a, b) => a === b,
+      stringLen: (s) => s.length,
+      stringSlice: (s, start, end) => {{ if (start < 0 || start > end || end > s.length) throw new Error('string_slice: invalid range [' + start + ', ' + end + ') for len ' + s.length); return s.slice(start, end); }},
+      stringCodeAt: (s, index) => {{ if (index < 0 || index >= s.length) return {{ _1: null }}; return {{ _0: s.charCodeAt(index) }}; }},
+    }},
+    iter: {{
+      loop: (step, s) => {{ while (true) {{ const out = step(s); if (out !== null && typeof out === 'object') {{ if (Object.prototype.hasOwnProperty.call(out, '_0')) {{ s = out._0; continue; }} if (Object.prototype.hasOwnProperty.call(out, '_1')) return out._1; }} if (Array.isArray(out)) {{ if (out[0] === 0) {{ s = out[1]; continue; }} return out[1]; }} throw new Error('loop: step returned invalid sum'); }} }},
+    }},
+    scalar: {{
+      makeScalar: (text, representation) => {{
+        if (representation === 'I8') return {{ k: 'i8', v: Number(BigInt.asIntN(8, BigInt(text))) }};
+        if (representation === 'I16') return {{ k: 'i16', v: Number(BigInt.asIntN(16, BigInt(text))) }};
+        if (representation === 'I32') return {{ k: 'i32', v: Number(BigInt.asIntN(32, BigInt(text))) }};
+        if (representation === 'I64') return {{ k: 'i64', v: BigInt.asIntN(64, BigInt(text)) }};
+        if (representation === 'I128') return {{ k: 'i128', v: BigInt.asIntN(128, BigInt(text)) }};
+        if (representation === 'U8') return {{ k: 'u8', v: Number(BigInt.asUintN(8, BigInt(text))) }};
+        if (representation === 'U16') return {{ k: 'u16', v: Number(BigInt.asUintN(16, BigInt(text))) }};
+        if (representation === 'U32') return {{ k: 'u32', v: Number(BigInt.asUintN(32, BigInt(text))) }};
+        if (representation === 'U64') return {{ k: 'u64', v: BigInt.asUintN(64, BigInt(text)) }};
+        if (representation === 'U128') return {{ k: 'u128', v: BigInt.asUintN(128, BigInt(text)) }};
+        if (representation === 'F32') return {{ k: 'f32', v: Math.fround(Number(text)) }};
+        if (representation === 'F64') return {{ k: 'f64', v: Number(text) }};
+        if (representation === 'String') return {{ k: 'str', v: text }};
+        if (representation === 'Bool') return {{ k: 'bool', v: text === 't' }};
+        throw new Error('make_scalar: unknown representation key ' + representation);
+      }},
+      scalarOfI32: (n) => ({{ k: 'i32', v: n }}),
+      scalarOfStr: (s) => ({{ k: 'str', v: s }}),
+      scalarOfBool: (b) => ({{ k: 'bool', v: b }}),
+      scalarOfF64: (n) => ({{ k: 'f64', v: n }}),
+      scalarAsI32: (s) => (s.k === 'i32' ? {{ _1: s.v }} : {{ _0: null }}),
+      scalarAsStr: (s) => (s.k === 'str' ? {{ _1: s.v }} : {{ _0: null }}),
+      scalarAsBool: (s) => (s.k === 'bool' ? {{ _1: s.v }} : {{ _0: null }}),
+      scalarAsF64: (s) => (s.k === 'f64' ? {{ _1: s.v }} : {{ _0: null }}),
+      scalarIsTrue: (s) => s.v === true,
+    }},
   }},
   }};
 }})()"#
@@ -894,41 +901,39 @@ mod tests {
             "main",
             "testapi/main",
         );
+        let driver_members = [
+            "readGuestImage",
+            "protocolName",
+            "protocolExecutionMode",
+            "protocolEntryModule",
+            "runnerFailure",
+            "packedEvent",
+            "protocolEprint",
+            "protocolExit",
+            "protocolHostTypeCount",
+            "protocolHostTypeModule",
+            "protocolHostTypeLeaf",
+            "protocolHostTypeRole",
+            "protocolHostTypeArity",
+            "protocolLiteralRepresentation",
+            "protocolHostFnCount",
+            "protocolHostFnModule",
+            "protocolHostFnLeaf",
+            "protocolHostFnSignature",
+            "protocolHostFnGroupCount",
+            "protocolHostFnGroupSlots",
+        ];
         let expected: &[(&str, &[&str])] = &[
+            ("io", &["print", "readAsciiLine"]),
             (
-                "driver",
-                &[
-                    "readGuestImage",
-                    "protocolName",
-                    "protocolExecutionMode",
-                    "protocolEntryModule",
-                    "runnerFailure",
-                    "protocolEprint",
-                    "protocolExit",
-                    "protocolHostTypeCount",
-                    "protocolHostTypeModule",
-                    "protocolHostTypeLeaf",
-                    "protocolHostTypeRole",
-                    "protocolHostTypeArity",
-                    "protocolLiteralRepresentation",
-                    "protocolHostFnCount",
-                    "protocolHostFnModule",
-                    "protocolHostFnLeaf",
-                    "protocolHostFnSignature",
-                    "protocolHostFnGroupCount",
-                    "protocolHostFnGroupSlots",
-                ],
-            ),
-            ("testapi_io", &["print", "readAsciiLine"]),
-            (
-                "testapi_arith",
+                "arith",
                 &[
                     "add", "sub", "mul", "div", "mod", "addI32", "subI32", "mulI32", "divI32",
                     "modI32", "leqI32", "ltI32", "eqI32", "addF64", "subF64", "mulF64", "divF64",
                 ],
             ),
             (
-                "testapi_fmt",
+                "fmt",
                 &[
                     "intToString",
                     "boolToString",
@@ -939,7 +944,7 @@ mod tests {
                 ],
             ),
             (
-                "testapi_text",
+                "text",
                 &[
                     "stringConcat",
                     "stringEq",
@@ -948,9 +953,9 @@ mod tests {
                     "stringCodeAt",
                 ],
             ),
-            ("testapi_iter", &["loop"]),
+            ("iter", &["loop"]),
             (
-                "testapi_scalar",
+                "scalar",
                 &[
                     "makeScalar",
                     "scalarOfI32",
@@ -969,7 +974,14 @@ mod tests {
         let context = Context::full(&runtime).expect("context");
         context.with(|ctx| {
             let host: Object<'_> = ctx.eval(expression).expect("host record");
-            let mut actual_modules = host
+            let mut root_keys = host
+                .keys::<String>()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            root_keys.sort();
+            assert_eq!(root_keys, ["driver", "testapi"]);
+            let testapi: Object<'_> = host.get("testapi").unwrap();
+            let mut actual_modules = testapi
                 .keys::<String>()
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
@@ -981,7 +993,7 @@ mod tests {
             expected_modules.sort();
             assert_eq!(actual_modules, expected_modules);
             for (module, members) in expected {
-                let module_object: Object<'_> = host.get(*module).expect("public host module");
+                let module_object: Object<'_> = testapi.get(*module).expect("public host module");
                 let mut actual = module_object
                     .keys::<String>()
                     .collect::<Result<Vec<_>, _>>()
@@ -996,6 +1008,17 @@ mod tests {
                 }
             }
             let driver: Object<'_> = host.get("driver").unwrap();
+            let mut actual_driver_members = driver
+                .keys::<String>()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            let mut expected_driver_members = driver_members;
+            actual_driver_members.sort();
+            expected_driver_members.sort();
+            assert_eq!(actual_driver_members, expected_driver_members);
+            for member in driver_members {
+                let _: Function<'_> = driver.get(member).expect("callable driver member");
+            }
             let image: Function<'_> = driver.get("readGuestImage").unwrap();
             assert_eq!(image.call::<_, String>(()).unwrap(), "mod guest_source;");
             let entry: Function<'_> = driver.get("protocolEntryModule").unwrap();
@@ -1130,6 +1153,7 @@ mod tests {
             ExportDriver::NestedProductRoundtrip,
             ExportDriver::CompoundInputOnce,
             ExportDriver::OpaqueProductRoundtrip,
+            ExportDriver::HostExistentialRoundtrip,
             ExportDriver::OpaqueCompoundRoundtrip,
             ExportDriver::GenericNominalOpaqueRoundtrip,
         ] {
@@ -1149,7 +1173,6 @@ mod tests {
             ExportDriver::IncomingCallableStages,
             ExportDriver::RustCallbackAliases,
             ExportDriver::FunctorDictRoundtrip,
-            ExportDriver::HostExistentialRoundtrip,
             ExportDriver::PositionalProductRoundtrip,
             ExportDriver::WideCallable,
             ExportDriver::NewtypeVisibilityFacade,

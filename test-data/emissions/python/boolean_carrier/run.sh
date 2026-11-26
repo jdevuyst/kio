@@ -11,4 +11,4 @@ cp -R host "$scratch/host"
   cd "$scratch/workdir"
   "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 )
-PYTHONPATH="$scratch/workdir/out/python" python3 "$scratch/host/driver.py"
+PYTHONPATH="$scratch/workdir/out/python/src" python3 "$scratch/host/driver.py"

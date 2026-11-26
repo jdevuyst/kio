@@ -1,0 +1,11 @@
+mod types;
+
+pub type { L: .; R: . }
+
+pub type Either = L & R;
+
+pub type Monad = R & L;
+
+pub type Selection = Monad | Either;
+
+pub fn example(input: Monad | Either) -> Monad | Either { input }

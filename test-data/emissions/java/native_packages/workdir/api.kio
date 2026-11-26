@@ -1,0 +1,11 @@
+mod api;
+
+host fn first();
+
+host fn second();
+
+pub fn ready() { first() }
+
+host fn echo[T](packet: T, record: T) -> T;
+
+pub fn echoed[T](packet: T, record: T) -> T { echo(packet, record) }

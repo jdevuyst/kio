@@ -1,0 +1,18 @@
+cabal-version: 2.4
+name: fixture-hosts
+version: 0.0.0
+build-type: Simple
+
+common host-settings
+  hs-source-dirs: .
+  build-depends: base, kio-wide
+  default-language: Haskell2010
+  ghc-options: -Werror=missing-methods
+
+library full
+  import: host-settings
+  exposed-modules: FullHost
+
+library missing
+  import: host-settings
+  exposed-modules: MissingHost

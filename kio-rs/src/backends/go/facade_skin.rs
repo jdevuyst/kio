@@ -56,7 +56,7 @@ pub(crate) trait GoFreshNames {
     }
 
     fn child_conversion(
-        &self,
+        &mut self,
         _cursor: &GoLiveFacadeUseRef<'_, '_>,
         _expression: &str,
         _direction: FfiDir,
@@ -151,9 +151,11 @@ impl GoValueView<'_, '_, '_> {
         match self {
             Self::Host(host) => Ok(match (host.carrier, direction) {
                 (Some(carrier), FfiDir::In) => carrier.render_in(expression),
-                (Some(carrier), FfiDir::Out) => carrier.render_out(&host.boundary_type, expression),
-                (None, _) => convert_exact_host(
-                    &host.boundary_type,
+                (Some(carrier), FfiDir::Out) => {
+                    carrier.render_out(&host.boundary_type, expression, names.host_expression())
+                }
+                (None, _) => convert_exact_leaf(
+                    host.boundary_type.as_str(),
                     host.role_adapter,
                     expression,
                     direction,
@@ -172,6 +174,12 @@ impl GoValueView<'_, '_, '_> {
     }
 }
 
+pub(crate) struct GoViewConverter {
+    pub(crate) name: String,
+    pub(crate) source: String,
+    pub(crate) dependencies: std::collections::BTreeSet<String>,
+}
+
 /// Emit effect-free native preparation and a typed native view. The static
 /// converter receives the consuming instance; it never captures the instance
 /// used to prepare the stored value. Only role operations actually selected
@@ -180,60 +188,56 @@ pub(crate) fn render_value_view(
     view: GoValueView<'_, '_, '_>,
     children: &[GoValueViewChild<'_, '_>],
     spelling: &str,
-    handle_type: &str,
+    selector: Option<(&str, &str, &str)>,
     type_declaration: &str,
     type_arguments: &str,
-) -> Result<(String, bool), GoFacadeSkinError> {
+) -> Result<(String, [GoViewConverter; 2]), GoFacadeSkinError> {
     let ty = view.boundary_type()?;
     let converter = format!("kioValue{spelling}IntoBody");
     let from_body = format!("kioValue{spelling}FromBody");
-    let mut names = ValueViewNames { next: 0, children };
+    let mut names = ValueViewNames::new(children);
     let mut input = GoSourceBlock::with_indent(1);
     input.line(&format!("native := kioNative[{ty}](value)"));
     let value = view.convert("native", FfiDir::In, &mut input, &mut names)?;
     input.line(&format!("return {value}"));
 
-    let mut names = ValueViewNames { next: 0, children };
+    let into_body = GoViewConverter {
+        name: converter.clone(),
+        source: format!(
+            "\nfunc {converter}{type_declaration}(host any, value any) any {{\n{}}}\n",
+            input.finish()
+        ),
+        dependencies: names.dependencies,
+    };
+    let mut names = ValueViewNames::new(children);
     let mut output = GoSourceBlock::with_indent(1);
     let value = view.convert("value", FfiDir::Out, &mut output, &mut names)?;
     output.line(&format!("return {value}"));
-    let declaration =
-        |prefix: &str| format!("func {prefix}{spelling}{type_declaration}(pkg {handle_type}, ");
-    let value_declaration = declaration("Value");
-    let native_declaration = declaration("Native");
-    let index = view.index_type()?;
-    let has_preparation = index.is_some();
-    let prepare = match index {
-        Some(index) => format!(
-            "\n// Prepare{spelling} retains this exact semantic index without running adapters.\n\
-             {}value {ty}) Prepared[{index}] {{\n\
-             \treturn Prepared[{index}]{{value: Value{{value: value, intoBody: {converter}{type_arguments}}}}}\n}}\n\
-             {}value Prepared[{index}]) {ty} {{\n\
-             \treturn {from_body}{type_arguments}(pkg.host, value.value.kioIntoBody(pkg.host))\n}}\n",
-            declaration("Prepare"),
-            declaration("Unprepare"),
+    let out_of_body = GoViewConverter {
+        name: from_body.clone(),
+        source: format!(
+            "\nfunc {from_body}{type_declaration}(host any, value any) {ty} {{\n{}}}\n",
+            output.finish()
         ),
-        None => String::new(),
+        dependencies: names.dependencies,
     };
-    Ok((
-        format!(
-            "\n// Value{spelling} prepares a native value for an erased slot without running adapters.\n\
-         {value_declaration}value {ty}) Value {{\n\
-         \treturn Value{{value: value, intoBody: {converter}{type_arguments}}}\n}}\n\n\
-         func {converter}{type_declaration}(host any, value any) any {{\n{input}}}\n\n\
-         func {from_body}{type_declaration}(host any, value any) {ty} {{\n{output}}}\n\n\
-         // Native{spelling} recovers this exact native view using the receiving package's host.\n\
-         {native_declaration}value Value) {ty} {{\n\
-         \treturn {from_body}{type_arguments}(pkg.host, value.kioIntoBody(pkg.host))\n}}\n{prepare}",
-            input = input.finish(),
-            output = output.finish(),
-        ),
-        has_preparation,
-    ))
+    let mut result = String::new();
+    if let Some((method, receiver, method_parameters)) = selector {
+        use std::fmt::Write as _;
+        let index = view
+            .index_type()?
+            .expect("a selected Go View has an exact index");
+        writeln!(
+            result,
+            "\nfunc (ns {receiver}) {method}{method_parameters}() View[{ty}, {index}] {{\n\treturn View[{ty}, {index}]{{host: ns.pkg.host, intoBody: {converter}{type_arguments}, fromBody: {from_body}{type_arguments}}}\n}}"
+        )
+        .expect("writing to String cannot fail");
+    }
+    Ok((result, [into_body, out_of_body]))
 }
 
-fn convert_exact_host(
-    boundary_type: &super::facade::GoType,
+fn convert_exact_leaf(
+    boundary_type: &str,
     role_adapter: Option<&GoRoleAdapter>,
     expression: &str,
     direction: FfiDir,
@@ -246,19 +250,34 @@ fn convert_exact_host(
             adapter.convert_in()
         ),
         (FfiDir::Out, Some(adapter)) => format!(
-            "{}.{}(({expression}).({}))",
+            "{}.{}(kioDeferredBodyValue({}, {expression}).({}))",
             names.role_host_expression(adapter, direction),
             adapter.convert_out(),
+            names.host_expression(),
             adapter.internal_type()
         ),
         (FfiDir::In, None) => expression.to_owned(),
-        (FfiDir::Out, None) => format!("kioNative[{boundary_type}]({expression})"),
+        (FfiDir::Out, None) => format!(
+            "kioNative[{boundary_type}](kioDeferredBodyValue({}, {expression}))",
+            names.host_expression()
+        ),
     }
 }
 
 struct ValueViewNames<'children, 'site, 'source> {
     next: usize,
     children: &'children [GoValueViewChild<'site, 'source>],
+    dependencies: std::collections::BTreeSet<String>,
+}
+
+impl<'children, 'site, 'source> ValueViewNames<'children, 'site, 'source> {
+    fn new(children: &'children [GoValueViewChild<'site, 'source>]) -> Self {
+        Self {
+            next: 0,
+            children,
+            dependencies: Default::default(),
+        }
+    }
 }
 
 impl GoFreshNames for ValueViewNames<'_, '_, '_> {
@@ -292,7 +311,7 @@ impl GoFreshNames for ValueViewNames<'_, '_, '_> {
     }
 
     fn child_conversion(
-        &self,
+        &mut self,
         cursor: &GoLiveFacadeUseRef<'_, '_>,
         expression: &str,
         direction: FfiDir,
@@ -307,9 +326,11 @@ impl GoFreshNames for ValueViewNames<'_, '_, '_> {
             FfiDir::In => "IntoBody",
             FfiDir::Out => "FromBody",
         };
+        let name = format!("kioValue{}{suffix}", child.spelling);
+        self.dependencies.insert(name.clone());
         Some(format!(
-            "kioValue{}{suffix}{}(host, {expression})",
-            child.spelling, child.type_arguments
+            "{name}{}(host, {expression})",
+            child.type_arguments
         ))
     }
 }
@@ -370,7 +391,10 @@ where
         names,
         "type_result",
         ERASED_TYPE,
-        &format!("({callee}).(func() any)()"),
+        &format!(
+            "kioDeferredBodyValue({}, {callee}).(func() any)()",
+            names.host_expression()
+        ),
     )
 }
 
@@ -425,7 +449,11 @@ where
         names,
         "value_result",
         ERASED_TYPE,
-        &format!("({callee}).({body_type})({})", body_arguments.join(", ")),
+        &format!(
+            "kioDeferredBodyValue({}, {callee}).({body_type})({})",
+            names.host_expression(),
+            body_arguments.join(", ")
+        ),
     ))
 }
 
@@ -433,6 +461,16 @@ where
 pub(crate) fn flatten_public_arguments(
     parameters: &[GoPublicParameter<'_, '_>],
     arguments: &[String],
+) -> Result<Vec<String>, GoFacadeSkinError> {
+    project_public_arguments(parameters, arguments, |argument, _, field| {
+        format!("({argument}).{field}")
+    })
+}
+
+fn project_public_arguments(
+    parameters: &[GoPublicParameter<'_, '_>],
+    arguments: &[String],
+    field_expression: impl Fn(&str, usize, &str) -> String,
 ) -> Result<Vec<String>, GoFacadeSkinError> {
     if parameters.len() != arguments.len() {
         return Err(GoFacadeSkinError::invariant(
@@ -444,16 +482,49 @@ pub(crate) fn flatten_public_arguments(
         match parameter {
             GoPublicParameter::Value(_) => slots.push(argument.clone()),
             GoPublicParameter::Product(product) => {
-                slots.extend(
-                    product
-                        .fields()
-                        .iter()
-                        .map(|field| format!("({argument}).{}", field.name())),
-                );
+                slots.extend(product.fields().iter().enumerate().map(|(index, field)| {
+                    field_expression(argument, index, field.name().as_str())
+                }));
             }
         }
     }
     Ok(slots)
+}
+
+/// Reuse the checked native parameters and body grouping for an opaque
+/// callback whose public slots still carry abstract binders.
+pub(crate) fn deferred_bound_arrow(
+    function: &GoFunctionUse<'_, '_>,
+    slots: &[GoLiveFacadeUseRef<'_, '_>],
+    result: &GoLiveFacadeUseRef<'_, '_>,
+    layout: &CallableValueStageLayout,
+    expression: &str,
+) -> Result<Option<String>, GoFacadeSkinError> {
+    if result.bound_binder().is_none() || slots.iter().any(|slot| slot.bound_binder().is_none()) {
+        return Ok(None);
+    }
+    validate_layout(layout, slots.len())?;
+    let parameters = function.public_parameters()?;
+    let args = (0..parameters.len())
+        .map(|index| format!("args[{index}]"))
+        .collect::<Vec<_>>();
+    let slots = project_public_arguments(&parameters, &args, |argument, index, _| {
+        format!("{argument}.Field({index})")
+    })?;
+    let slots = slots
+        .iter()
+        .map(|slot| defer_native_argument(&format!("{slot}.Interface()")))
+        .collect::<Vec<_>>();
+    let arguments = group_facade_slots(layout, &slots)?;
+    let body_type = erased_function_type(layout.body_abi_arity());
+    Ok(Some(format!(
+        "kioMarkArrow(({expression}).({body_type}), func(inner any, args kioArrowArguments) any {{ return inner.({body_type})({}) }})",
+        arguments.join(", ")
+    )))
+}
+
+fn defer_native_argument(expression: &str) -> String {
+    format!("kioDeferredNative({expression}, nil)")
 }
 
 /// Rebuild native product parameters from individually converted slot locals.
@@ -571,16 +642,22 @@ where
     N: GoFreshNames,
 {
     match cursor.view()? {
-        GoLiveFacadeUseView::Unit => Ok(match direction {
-            FfiDir::In => expression.to_owned(),
-            FfiDir::Out => format!("({expression}).({UNIT_TYPE})"),
-        }),
+        GoLiveFacadeUseView::Unit => Ok(convert_exact_leaf(
+            UNIT_TYPE, None, expression, direction, names,
+        )),
         GoLiveFacadeUseView::Prepared { boundary_type } => Ok(match direction {
             FfiDir::In => format!(
                 "({expression}).value.kioIntoBody({})",
                 names.host_expression()
             ),
             FfiDir::Out => format!("{boundary_type}{{value: Value{{value: {expression}}}}}"),
+        }),
+        GoLiveFacadeUseView::Native { boundary_type } => Ok(match direction {
+            FfiDir::In => defer_native_argument(expression),
+            FfiDir::Out => format!(
+                "kioDeferredNativeValue[{boundary_type}]({}, {expression})",
+                names.host_expression()
+            ),
         }),
         GoLiveFacadeUseView::Bottom | GoLiveFacadeUseView::Erased { .. } => Ok(match direction {
             FfiDir::In => format!("({expression}).kioIntoBody({})", names.host_expression()),
@@ -589,8 +666,8 @@ where
         GoLiveFacadeUseView::ExactHost {
             boundary_type,
             role_adapter,
-        } => Ok(convert_exact_host(
-            &boundary_type,
+        } => Ok(convert_exact_leaf(
+            boundary_type.as_str(),
             role_adapter.as_ref(),
             expression,
             direction,
@@ -602,7 +679,7 @@ where
             ..
         } => Ok(match direction {
             FfiDir::In => carrier.render_in(expression),
-            FfiDir::Out => carrier.render_out(&boundary_type, expression),
+            FfiDir::Out => carrier.render_out(&boundary_type, expression, names.host_expression()),
         }),
         GoLiveFacadeUseView::Carrier {
             boundary_type,
@@ -610,7 +687,7 @@ where
             ..
         } => Ok(match direction {
             FfiDir::In => carrier.render_in(expression),
-            FfiDir::Out => carrier.render_out(&boundary_type, expression),
+            FfiDir::Out => carrier.render_out(&boundary_type, expression, names.host_expression()),
         }),
         GoLiveFacadeUseView::Transparent { payload, .. } => {
             convert(&payload, expression, direction, statements, names)
@@ -669,7 +746,11 @@ where
                 names,
                 "product_slots",
                 "[]any",
-                &format!("kioProductSlots({source}, {})", fields.len()),
+                &format!(
+                    "kioProductSlots({}, {source}, {})",
+                    names.host_expression(),
+                    fields.len()
+                ),
             );
             let mut assignments = Vec::with_capacity(fields.len());
             for (index, (field, payload)) in product.fields().iter().zip(fields).enumerate() {
@@ -721,6 +802,13 @@ where
             "Go facade sum metadata has an invalid arm inventory",
         ));
     }
+    let row_alias = if sum.needs_local_row_alias() {
+        let name = names.fresh("sum_row");
+        statements.line(&format!("type {name} = {}", sum.row_alias()));
+        super::facade::GoType::new(name)
+    } else {
+        sum.row_alias().clone()
+    };
     let source_type = match direction {
         FfiDir::In => sum.boundary_type().as_str(),
         FfiDir::Out => ERASED_TYPE,
@@ -737,7 +825,8 @@ where
             let variant = names.fresh("sum_variant");
             let payload = names.fresh("sum_payload");
             statements.line(&format!(
-                "{variant}, {payload} := kioSumPayload({source}, {})",
+                "{variant}, {payload} := kioSumPayload({}, {source}, {})",
+                names.host_expression(),
                 arms.len()
             ));
             statements.open(&format!("switch {variant}"));
@@ -747,7 +836,7 @@ where
                 let converted = convert(payload_cursor, &payload, direction, statements, names)?;
                 statements.line(&format!(
                     "{result} = {}",
-                    arm.render_constructor(sum.row_alias(), &converted)
+                    arm.render_constructor(&row_alias, &converted)
                 ));
                 statements.dedent();
             }
@@ -768,7 +857,7 @@ where
             let selected = names.fresh("sum_selected");
             statements.open(&format!("switch {selected} := {case_value}.(type)"));
             for (index, (arm, payload_cursor)) in sum.arms().iter().zip(arms).enumerate() {
-                statements.line(&format!("case {}:", arm.case_type(sum.row_alias())));
+                statements.line(&format!("case {}:", arm.case_type(&row_alias)));
                 statements.indent();
                 let selected_payload = materialize(
                     statements,
@@ -852,7 +941,10 @@ where
         names,
         "function_inner",
         &body_type,
-        &format!("({expression}).({body_type})"),
+        &format!(
+            "kioDeferredBodyValue({}, {expression}).({body_type})",
+            names.host_expression()
+        ),
     );
 
     let public = function.public_parameters()?;
@@ -924,10 +1016,9 @@ where
     );
     let returned = convert(result, &call, FfiDir::In, &mut body, names)?;
     body.line(&format!("return {returned}"));
-    Ok(render_function_literal(
-        &declarations,
-        ERASED_TYPE,
-        body.finish(),
+    let wrapper = render_function_literal(&declarations, ERASED_TYPE, body.finish());
+    Ok(format!(
+        "kioDeferredNative({inner}, func(_, _ any) any {{ return {wrapper} }})"
     ))
 }
 
@@ -951,7 +1042,10 @@ where
     let callee = materialize(statements, names, "forall_callee", source_type, expression);
     let mut body = GoSourceBlock::with_indent(1);
     let call = match direction {
-        FfiDir::Out => format!("({callee}).(func() any)()"),
+        FfiDir::Out => format!(
+            "kioDeferredBodyValue({}, {callee}).(func() any)()",
+            names.host_expression()
+        ),
         FfiDir::In => format!("{callee}()"),
     };
     let applied = materialize(&mut body, names, "forall_result", applied_type, &call);
@@ -974,10 +1068,7 @@ fn convert_type_stage(
         ));
     }
     let mut body = GoSourceBlock::with_indent(1);
-    let mut result_names = ValueViewNames {
-        next: 0,
-        children: &[],
-    };
+    let mut result_names = ValueViewNames::new(&[]);
     let returned = convert(result, "value", FfiDir::Out, &mut body, &mut result_names)?;
     body.line(&format!("return {returned}"));
     let converter = render_function_literal(
@@ -999,6 +1090,8 @@ pub(crate) fn render_type_stage_helpers(
     stage: &GoLiveFacadeUseRef<'_, '_>,
     selected: &GoLiveFacadeUseRef<'_, '_>,
     spelling: &str,
+    maker_name: &str,
+    selector_name: &str,
     host_type: &str,
     type_declaration: &str,
     selected_declaration: &str,
@@ -1009,10 +1102,7 @@ pub(crate) fn render_type_stage_helpers(
             "type-stage helpers require a paired Forall",
         ));
     };
-    let mut names = ValueViewNames {
-        next: 0,
-        children: &[],
-    };
+    let mut names = ValueViewNames::new(&[]);
     let mut body = GoSourceBlock::with_indent(1);
     let canonical = convert_forall(&result, "native", FfiDir::In, &mut body, &mut names)?;
     body.line(&format!("return {canonical}"));
@@ -1025,10 +1115,7 @@ pub(crate) fn render_type_stage_helpers(
             body.finish()
         ),
     );
-    let names = ValueViewNames {
-        next: 0,
-        children: &[],
-    };
+    let names = ValueViewNames::new(&[]);
     let mut body = GoSourceBlock::with_indent(1);
     let wrapped = convert_type_stage(&semantic, &result, "nil", FfiDir::Out, &names)?;
     body.line(&format!("stage := {wrapped}"));
@@ -1041,21 +1128,19 @@ pub(crate) fn render_type_stage_helpers(
     let selected_type = selected.boundary_type()?;
     let mut selection = GoSourceBlock::with_indent(1);
     selection.line("host := stage.host");
-    selection.line("value := stage.value.kioIntoBody(host).(func() any)()");
+    selection
+        .line("value := kioDeferredBodyValue(host, stage.value.kioIntoBody(host)).(func() any)()");
     let converted = match selected_arguments {
         Some(arguments) => format!("kioValue{spelling}_selectedFromBody{arguments}(host, value)"),
         None => {
-            let mut names = ValueViewNames {
-                next: 0,
-                children: &[],
-            };
+            let mut names = ValueViewNames::new(&[]);
             convert(selected, "value", FfiDir::Out, &mut selection, &mut names)?
         }
     };
     selection.line(&format!("return {converted}"));
     let selection = selection.finish();
     Ok(format!(
-        "\nfunc New{spelling}Stage{type_declaration}(host {host_type}, native func() {}) {} {{\n{maker}}}\n\nfunc Select{spelling}{selected_declaration}(stage {}) {selected_type} {{\n{selection}}}\n",
+        "\nfunc {maker_name}{type_declaration}(host {host_type}, native func() {}) {} {{\n{maker}}}\n\nfunc {selector_name}{selected_declaration}(stage {}) {selected_type} {{\n{selection}}}\n",
         result.boundary_type()?,
         semantic.boundary_type(),
         semantic.boundary_type(),
@@ -1152,7 +1237,11 @@ where
                     names,
                     "function_slots",
                     "[]any",
-                    &format!("kioProductSlots({argument}, {})", range_slots.len()),
+                    &format!(
+                        "kioProductSlots({}, {argument}, {})",
+                        names.host_expression(),
+                        range_slots.len()
+                    ),
                 );
                 for (offset, slot) in range_slots.iter().enumerate() {
                     facade_arguments[range.start + offset] = Some(convert(
@@ -1336,7 +1425,7 @@ mod prepared_tests {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
-    const TEXT_HOST: &str = "KioHost_M1_C3_apiN4_Text";
+    const TEXT_HOST: &str = "Text";
 
     const LIVE_SOURCE: &str = "mod api; host type I32 role(i32); host type Str role(str); pub type { Id[A]: A { pub mk; pub get; }; }; host fn abi0() -> I32; host fn unitful(value: .) -> I32; host fn regroup(first: I32, rest: Str & I32) -> I32; host fn product() -> (I32 & Str & I32); host fn sum() -> (I32 | Str); host fn nested_function() -> Id[(I32 & Str & I32) -> I32]; host fn nested_forall() -> Id[[A] A -> A]; host fn staged[A](value: I32) -> I32;";
 

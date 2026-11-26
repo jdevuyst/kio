@@ -4,3 +4,5 @@ import testapi as t;
 import testapi/types as types;
 
 host fn observe(value: types.Packed) -> t.I32;
+
+host fn supply() -> types.Packed;

@@ -21,7 +21,7 @@ if ! printf '%s' "$sum_case" | grep -qF 'crate::shapes::KioSum<'; then
   printf 'wide_structural_line_layout: wide outbound sum marker did not fire\n' >&2
   exit 1
 fi
-if ! printf '%s' "$sum_case" | grep -qF 'as crate::shapes::KioType>::from_stored'; then
+if ! printf '%s' "$sum_case" | grep -qF 'as crate::shapes::KioType>::unpack_value'; then
   printf 'wide_structural_line_layout: wide outbound sum conversion did not fire\n' >&2
   exit 1
 fi

@@ -1,4 +1,4 @@
-from rich_typed_host import KioViewHost_api__applyPoly_Arg0 as Poly, KioFn
+from rich_typed_host import ApplyPolyF as Poly, KioFn
 
 
 def wrong(poly: Poly) -> int:

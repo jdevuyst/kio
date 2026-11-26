@@ -1,0 +1,50 @@
+sig app v(4);
+
+v(1) {
+  breaking {
+    add {
+      mod flag_to_kio {
+        host fn ping()
+      }
+    }
+  }
+}
+
+v(2) {
+  breaking {
+    add {
+      mod zeta {
+        host type Flag role(bool)
+      }
+    }
+  }
+}
+
+v(3) {
+  breaking {
+    add {
+      mod alpha {
+        host type Flag role(bool)
+      };
+      mod flag_from_kio {
+        host fn ping()
+      }
+    }
+  };
+  nonbreaking {
+    add {
+      mod alpha {
+        pub fn clear(value: Flag) -> Flag
+      };
+      mod flag_from_kio {
+        pub fn call()
+      };
+      mod flag_to_kio {
+        pub fn call()
+      };
+      mod zeta {
+        pub fn clear(value: Flag) -> Flag
+      }
+    }
+  }
+}

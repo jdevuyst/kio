@@ -9,22 +9,16 @@ and calling into it from a Haskell host. The authoritative contract is
 [`specs/backends/haskell.md`](../../specs/backends/haskell.md); this guide
 is the narrative companion.
 
-> **Known host-source compatibility caveat.** Removing a bridged `host fn`
-> changes the generated Haskell record, so an existing host must remove that
-> field from its `<Handle>Host { … }` literal. See the Haskell contract's
-> [host-fn removal](../../specs/backends/haskell.md#host-fn-removal-is-not-source-stable-on-haskell)
-> section.
-> When retained type declarations require incompatible epochs of one exact
-> nominal identity, Haskell also omits the affected compatibility equations
-> and types; existing host source must delete or rewrite those equations and
-> generated-type references. See the contract's
+> **Known host-source compatibility caveat.** When retained type declarations
+> require incompatible epochs of one exact nominal identity, Haskell omits the
+> affected compatibility equations and types. Existing host source must delete
+> or rewrite those equations and generated-type references. See the contract's
 > [incompatible-retained-epochs section](../../specs/backends/haskell.md#incompatible-retained-declaration-epochs-are-not-source-stable-on-haskell).
 
-The generated module requires **GHC 9.10 or newer** and the **`text` package**
-for generated string values. In a Cabal project, include `text` alongside
-`base` in the host executable's `build-depends`. The generated module carries
-its own required language-extension pragmas; host extensions are explained
-below where you use them.
+Use **GHC 9.10 or newer** and **Cabal**. The generated library declares its
+`base` and `text` dependencies and carries its required language-extension
+pragmas. The host executable depends on the generated library; it needs a
+direct `text` dependency only when its own code imports that package.
 
 ## The build target
 
@@ -55,31 +49,94 @@ bridge {
 }
 ```
 
-`kio build` or `kio build haskell` writes a self-contained Haskell
-module under the package's namespace for the host to `import`. For a package
-`greeter`:
+`kio build haskell` writes a Cabal library under the target's output directory.
+For the worked example below, its public entry points include:
 
 ```text
 out/haskell/
-└── Greeter.hs   // host types/functions + structural aliases/patterns + handle + wrappers
+├── kio-greeter.cabal
+├── Greeter.hs                  # Package, HostTypes, create
+└── Greeter/
+    ├── Main.hs                 # source module greeter/main
+    ├── Host/Source.hs          # owner Types and Host classes for greeter
+    ├── Types/Main/Box.hs       # public Box constructor and projector
+    └── Interface.hs            # package types used by public signatures
 ```
 
-The package module is named after the package's **namespace** — the Kio
-package name title-word-cased (`greeter` → `Greeter`, `my_pkg` → `MyPkg`), overridable with the
-`namespace` target key. GHC maps a dotted module name such as
-`Com.Acme.Greeter` to `Com/Acme/Greeter.hs`. The branded surface derives from
-the namespace's exact final segment: the handle `Greeter`, the host contract
-`GreeterHost`, the marker class `GreeterHostTypes`, and the factory
-`createGreeter`. Private runtime support is declared in the same file without
-being exported. Every declaration is scoped beneath the package's distinct
-namespace module, and private runtime names additionally derive from the full
-namespace, so two kio packages load into one Haskell program without
-colliding.
+Cabal exposes the public modules and hides generated implementation modules.
+Add this library to an ordinary host project's `cabal.project`; the complete
+files and commands appear in [the worked example](#worked-example).
 
-An explicit namespace is retained exactly, without a second casing pass.
+The package's Haskell namespace defaults to its title-word-cased Kio package
+name (`greeter` → `Greeter`, `my_pkg` → `MyPkg`). The `namespace` target key
+overrides it with an exact Haskell module path such as `Com.Acme.Greeter`.
 Affixed source names and defaults colliding with `Main` or `Prelude` use an
 exact `KioPkg_...` namespace (`main` → `KioPkg_Main`); see
 [the namespace rules](../../specs/backends/haskell.md#output-layout).
+
+Source ownership determines imports below that namespace. The package's own
+root module lives in `Greeter.Source`; `greeter/api` lives in `Greeter.Api`.
+A different root such as `other/api` lives in `Greeter.Modules.Other.Api`.
+Host capability classes follow the same owner under `Greeter.Host`, and a
+nominal's public members live under `Greeter.Types.<owner>.<type>`. Ordinary
+entry names use Haskell casing (`round_trip` → `roundTrip`); trailing source
+underscores become primes (`round_trip_` → `roundTrip'`). Exceptional reserved
+names have fixed escapes. The [item-naming rules](../../specs/backends/haskell.md#item-naming)
+make these choices independent of unrelated declarations.
+
+## Looking up a contact
+
+This package accepts a contact ID and returns either a contact or
+`Not_found`. The row crosses the Haskell boundary as a pair. The source owner
+exports the `Contact` record pattern and its `name` and `email` selectors.
+
+<!-- contacts-source -->
+```kio {variant=module}
+mod contacts;
+
+host type Text role(str);
+
+pub type { Contact_id: Text; Name: Text; Email: Text; Not_found: . }
+
+pub type Contact = Name & Email;
+
+host fn lookup(id: Contact_id) -> Contact | Not_found;
+
+pub fn find_contact(id: Contact_id) -> Contact | Not_found { lookup(id) }
+```
+
+The host chooses `String` for `Text` and implements the lookup. The caller
+matches on `Left` for a contact and `Right ()` when the ID is missing.
+
+<!-- contacts-host -->
+```haskell
+{-# LANGUAGE FlexibleInstances #-}
+{-# LANGUAGE MultiParamTypeClasses #-}
+{-# LANGUAGE TypeFamilies #-}
+
+import qualified Contacts
+import qualified Contacts.Host.Source as Host
+import qualified Contacts.Source as Api
+
+data App = App
+
+instance Host.Types App where
+  type Text App = String
+
+instance Host.Host App IO where
+  lookup _ "1" = pure (Left Api.Contact { Api.email = "ada@example.test", Api.name = "Ada" })
+  lookup _ _   = pure (Right ())
+
+main :: IO ()
+main = do
+  let pkg = Contacts.create App
+      display key = do
+        result <- Api.findContact pkg key
+        case result of
+          Left contact -> putStrLn (Api.name contact ++ " <" ++ Api.email contact ++ ">")
+          Right ()     -> putStrLn "Contact not found"
+  mapM_ display ["1", "0"]
+```
 
 ## How Haskell hosts the package
 
@@ -107,14 +164,16 @@ products, sums or polymorphic values.
 
 The package is polymorphic in two host choices:
 
-- A marker type `h` selects the exact Haskell representation of every
-  Kio `host type` through the package's `<Handle>HostTypes h` class.
+- A context type `h` selects the exact Haskell representation of every
+  Kio `host type` through its owner's `Types h` class.
 - A monad `m` carries effects. Use `IO` for printing and input, or a pure
   test monad such as `Identity`, `State`, or `Writer` when appropriate.
 
-The marker class contains only associated types. Host functions remain
-an ordinary **value** record of `m`-returning functions. Kio dictionaries
-remain Kio values; they are not translated into Haskell typeclasses.
+Each owner has a `Types h` class for associated types and a `Host h m` class
+for host functions. Each method receives the context value `h`, so two package
+instances can use the same class instance with different handles, mutable
+state or callbacks stored in their contexts. Kio dictionaries remain ordinary
+Kio values; they are not translated into Haskell classes.
 
 Every Kio `host type` gets its own associated family, identified by its
 declaring module as well as its leaf name. That keeps two same-named
@@ -147,126 +206,86 @@ requires no manual memory management.
 
 ## Loading the package
 
-A Haskell host brings the package online in five steps. The complete
-program in § Worked example shows them together.
+A host imports `Greeter` for `create`, source-owner modules for entries, and
+owner host classes for its instances. For example, `Greeter.Main.main` is the
+entry declared in `greeter/main`, while `Greeter.Host.Source` contains the
+capabilities declared in `greeter`.
 
-### 1. Import the module
+### 1. Select host types and implement capabilities
 
-Import the package module qualified — `import qualified Greeter` — so
-its package-specific names remain clear. Where you define the marker
-instance, also import `GreeterHostTypes(..)` unqualified; GHC requires an
-associated-family name to be unqualified inside its instance equation.
+Enable `TypeFamilies`, `MultiParamTypeClasses` and `FlexibleInstances` in the
+instance module. Import its owner `Types(..)` unqualified so associated-family
+names can appear in instance equations; import the owner `Host` class
+qualified. This also permits ordinary method definitions when a name such as
+`print` is already provided by Prelude.
 
-If the configured namespace has the same spelling as a standard module, the
-host enables `PackageImports` and gives the two modules distinct qualifiers.
-For a package namespace `Data.Text`, use `import qualified Data.Text as Pkg`
-for the artifact and `import qualified "text" Data.Text as Text` for the
-standard module. The marker-instance module can use
-`import Data.Text as PkgTypes (TextHostTypes(..))`: the class remains available
-unqualified for its associated-family equations, while the artifact's original
-module qualifier stays out of scope.
+Define a context type, then an owner `Types` instance selecting every live
+host type. Names are local to their owner: `host type Str` in `greeter` becomes
+`Str h` in `Greeter.Host.Source`. A second owner can have its own `Str` with a
+different equation. A parameterized declaration such as `host type Array[T]`
+expects a type constructor of kind `Type -> Type`, not one equation per
+element. The host makes these choices even for role-bearing types.
 
-If the host constructs or matches a structural value, enable
-`PatternSynonyms`. A structural value containing a polymorphic field also
-needs `ImpredicativeTypes` (and `RankNTypes` to write that field's type).
-Using the generated patterns does not require `TypeApplications` or
-`AllowAmbiguousTypes`. Host code that explicitly selects a first-class
-polymorphic value's type with visible application such as `value @Bool`
-does require `TypeApplications`.
+GHC rejects an instance that omits a live type equation. Missing live `Host`
+instances fail at `create`. A method with a wrong argument, result or monad is
+a type error. Omitting a required class method receives GHC's ordinary
+missing-method warning and leaves an undefined method; use
+`-Werror=missing-methods` in the host project to reject such omissions.
 
-### 2. Bind every host type
+Implement each owner `Host h m` method with the context as its first argument,
+followed by the Kio value arguments. A context can hold a file handle, an
+`IORef`, or a callback field. An instance does not require global mutable
+state, and creating two packages from different context values preserves that
+per-instance choice. The worked host below stores its output handle there.
 
-Enable `TypeFamilies`, declare a marker such as `data AppTypes`, and
-define `instance Greeter.GreeterHostTypes AppTypes`. Give every live
-associated family the Haskell type this host uses. The generated family
-normally reads `HostType__<module path>__<leaf>`, with word casing per component
-(`data_api.Native_token` → `HostType__dataApi__NativeToken`), when every source component
-contains no `__` and neither starts nor ends with `_`. Other source names use
-a longer exact fallback. A configured namespace that overlaps the primary also
-selects that fallback; if the fallback itself overlaps a fixed facade type, it
-gets a namespace-qualified escape. Copy an exceptional spelling rather than
-constructing it. A declaration
-`host type Array[T]` expects a constructor of kind `Type -> Type`, not one
-equation per element type.
+### 2. Create a package
 
-GHC rejects the marker instance if any live equation is absent, even when
-the package never otherwise uses that host type. The error names the exact
-Kio `module/type`, so the missing choice can be copied from the emitted
-class. Representable removed compatibility members are different: an older host may keep
-its equation, while a new host may omit it and inherit the generated private
-default. The generated family carries GHC's native
-`{-# DEPRECATED type … #-}` marker, so an older equation remains source-visible
-as deprecated. If that exact Kio host type is live again, the family is an
-ordinary required member and is not deprecated. The retained family is
-type-level compatibility only: it adds no host-record field, package
-capability, or execution path.
+`Greeter.create context` returns `Greeter.Package h m`. It requires `Monad m`
+and every live owner `Types h` and `Host h m` capability. Representable removed
+compatibility items are optional; they do not become requirements for a new
+host. Literal constraints such as `Num`, `IsString`, or equality with `Bool`
+remain on the entries that use them, rather than constraining unrelated calls
+or package creation.
 
-If sealed history contains incompatible declarations at one exact nominal
-identity, no generated Haskell type can preserve both frozen signatures. The
-generator omits the affected retained equations and type closure. Existing
-host source must delete or rewrite those equations and direct generated-type
-references; current instances remain live-only. See the caveat banner above.
+The handle's `h` and `m` distinguish its host-selected types and effect monad.
+If inference has no use site from which to select the monad, annotate it as,
+for example, `Greeter.Package App IO`.
 
-The host makes these choices, including for role-bearing declarations.
-GHC then checks any constraints the Kio source induces. A string literal
-requires `IsString` for the selected string type; an integer literal
-requires `Num`; and a Boolean literal or selected value used by `if` must
-be `Bool`. A role does not silently replace the selected type with a
-backend lookup-table entry.
+### 3. Call entries and nominal members
 
-### 3. Build the host-function record
+An entry in `greeter/main` is called through `Greeter.Main`, passing the package
+handle before its ordinary value arguments. The call returns an action in
+`m`. A direct Unit domain has no term argument. First-class polymorphic stages
+still return their next stage through the monad; bind that action before the
+following application.
 
-Each `host fn` is one field on `GreeterHost AppTypes m`. Generated fields use
-the stable `host__<module path>__<leaf>` form. For example, `host fn print` in
-module `greeter` is `host__greeter__print`. A component containing `__`, or
-starting or ending with `_`, uses the exact fallback shown in the emitted
-record.
-Copy the exact field from the emitted `GreeterHost` declaration (or use editor
-completion) instead of constructing that identity by hand. Each field is a
-function returning `m`.
+A public parametric nominal declared there as `Box[A]` has the actual abstract
+head `Greeter.Main.Box h m a`; `Greeter.Main.Box h m` can itself be a
+higher-kinded argument. Public member operations live in
+`Greeter.Types.Main.Box`: `Box.mk pkg value` creates a value and
+`Box.get pkg value` reads it, each through `m`. Only the members made public
+by Kio are exported. Raw constructors and hidden payloads are inaccessible
+through the Cabal library.
 
-GHC checks the record against the associated types selected by
-`AppTypes`. A wrong argument, result, or effect type is a host compile
-error. The marker class carries no function values, and the record
-carries no type bindings.
+A source type `Box` and a child module `box` remain different namespaces:
+import `Greeter.Main` and `Greeter.Main.Box` with different aliases when both
+are needed. Member helpers retain their separate `Greeter.Types.Main.Box`
+owner, so adding a child module cannot capture them.
 
-### 4. Create the package
+### Retained host items
 
-`createGreeter stubHost` returns `Greeter AppTypes m`. Its emitted context
-contains only `GreeterHostTypes AppTypes` and `Monad m`. There is no runtime
-loading failure: an incompatible choice is a compile error.
+A representable removed host method remains a deprecated class member with a
+default, so an older instance may keep its override and a new instance may
+omit it. A removed associated family likewise has a deprecated compatibility
+default and is excluded from live completeness checks. Neither retained item
+is dispatched by the current package. A same-identity declaration that is live
+again wins over the historical copy. The incompatible-epoch caveat at the top
+of this page remains applicable.
 
-### 5. Invoke exported items
-
-A `pub fn` named `fn` in module `a/b` is reached through the top-level
-wrapper
-`export__a__b__fn`, which
-takes the `Greeter AppTypes m` handle and the function's value parameters,
-returning `m <result>`. A newtype member includes both the type and member
-components, such as `export__api__Pair__makePair` for member `make_pair`.
-A component containing
-`__`, or starting or ending with `_`, uses the exact fallback shown in the
-emitted module.
-
-Readable source components preserve initial case and outer underscores while
-joining internal words (`do_work` → `doWork`). Exact fallback names retain
-their complete raw byte identity; only their cosmetic readable suffixes use
-word casing. Fixed `__` route boundaries and role/index components are not
-source word separators.
-
-The wrapper runs the function while threading effects through `m`. Its context
-also contains any ordinary literal or conditional constraints used by that
-function or by a top-level function value it transitively reaches; unrelated
-package code contributes none.
-Concrete host types remain the associated types chosen by `AppTypes`, and
-structural values remain native Haskell shapes; the package's internal
-value model is not part of this interface.
-
-Kio's bottom type `!` appears as `Data.Void.Void`, both directly and inside
-structural or newtype boundary shapes. A host function that accepts such a
-value can eliminate it with `Data.Void.absurd`. A host function returning `!`
-has a result such as `IO Data.Void.Void` and must diverge, for example by
-terminating the process; it cannot manufacture a normal return value.
+When a configured namespace equals a standard module, enable `PackageImports`
+and import the standard module from its supplying package with a different
+qualifier, for example `import qualified "text" Data.Text as Text`. The
+artifact retains its exact configured namespace.
 
 ## Structural values at the boundary
 
@@ -303,27 +322,36 @@ its second component. A generic identity on a container of pairs can have type
 `forall f a b. f (a, b) -> IO (f (a, b))` and simply use `pure`.
 No generated alias is needed for either function.
 
-Optional readable aliases name particular boundary positions:
-`Host_api__exchange_Result`, `Export_api__keep_Arg0`, or
-`Member_api__Pair__unPair_Result`. They preserve the same exact types and
-generic parameters. The package also exports `<Handle>Product` and
-`<Handle>Sum` for the general folds above.
+A named row such as `Contact` has one bidirectional pattern in its source owner.
+Use `Api.Contact App` in a signature and `Api.Contact { Api.email = address }`
+to match one field. A selector for an opaque component returns the abstract
+component value. Its public members determine whether the host can construct
+or project the payload.
 
-When flat construction/matching is useful, or a higher-rank field needs a
-typed pattern, use the bidirectional product pattern with the same name as
-its alias. Sum patterns append the arm and key, such as
-`Host_api__exchange_Result_Case0_Position0`. Selectors start lowercase,
-such as `member_api__Pair__unPair_Result_Field0_Position0`. A nominal field
-uses its bare or qualified type key instead of `PositionN`. These patterns
-retain their `COMPLETE` declarations for exhaustiveness checking.
+If the contacts module declares `pub type Lookup_result = Contact | Not_found;`
+and uses it as the return type of `find_contact`, its Haskell signature uses
+`Api.LookupResult App` for a host of type `App`. This synonym stands for
+`Either (Api.Contact App) ()`, so the same `Left` and `Right` patterns work.
 
-Source components keep readable word casing; remaining affix underscores
-are escaped before path components are joined. An explicitly chosen package
-namespace that collides with a generated name selects a reversible
-`KioStructT_N…`, `KioStructC_N…`, or `kioStructV_N…` spelling. This depends
-only on that namespace and exact declaration, never unrelated declarations.
+Optional declaration-local view modules provide readable names for anonymous compound
+boundary positions. For a host function `api.direct_sum`, for example, import
+`<Ns>.Interface.Views.Host.Api.Direct_sum` qualified as `Reply`. A three-arm
+sum can then be constructed and matched as `Reply.First x`, `Reply.Second y`,
+or `Reply.Third z`; these are patterns over the same nested `Either`. An
+exported function's views are under `Interface.Views.Exports`, and a public
+newtype member's views are under `Interface.Views.Members`.
+
+A product pattern such as `Pair.Result a b c` similarly constructs and matches
+the underlying nested pair. Its positional selectors include
+`Pair.resultFirst` and `Pair.resultSecond`. Enable `PatternSynonyms`; a
+polymorphic slot also needs `ImpredicativeTypes` and `RankNTypes`. The
+patterns carry `COMPLETE` declarations for exhaustiveness checking. The
+package also exports `<Ns>.Interface.Product` and `<Ns>.Interface.Sum` for
+the general folds above.
+
 The [item-naming rules](../../specs/backends/haskell.md#item-naming) describe
-nested callback/application views, field keys and those uncommon escapes.
+nested callback/application views, nominal field keys, and actual module
+name collisions.
 
 ## Host types and literals
 
@@ -358,9 +386,10 @@ Your host operations still determine arithmetic behavior. See the
 
 ## Newtypes and function values
 
-Every public newtype in a bridged module has its own host-facing surface. Even when it exports no
-member wrappers, it has a declaration-specific abstract type. With only a
-public constructor, the host can create values but cannot inspect them; with
+Every public newtype in a bridged module has its own host-facing surface.
+A newtype with no public members has a declaration-specific abstract type.
+With only a public constructor, the host can create values but cannot inspect
+them; with
 only a public projector, it can inspect values received from the package but
 cannot create them. The raw Haskell constructor and storage stay hidden in all
 three cases.
@@ -369,7 +398,7 @@ With both members public, the established representation remains in place. A
 nullary, non-recursive, non-existential newtype is transparent, so its wrappers
 use the payload type directly. A parametric or recursive newtype instead has
 one declaration-owned, abstract Haskell type constructor such as
-`KioType_origin__Box`. That
+`Api.Box h m`. That
 remains the same type constructor whether it is partially or fully applied.
 The carrier scheme includes dictionary-shaped and plain function-payload
 newtypes.
@@ -383,7 +412,7 @@ visible type application before using the payload stage. More hidden types
 repeat that `forall hidden. m (...)` shape. This lets the host inspect the
 payload without letting a hidden type escape. A product payload supplies one
 tuple argument to the continuation. The carrier has a deterministic
-name such as `KioExists_api__Pack` in the emitted package module and is exported
+source-owner name such as `Api.Pack h m` and is exported
 abstractly; hosts construct and inspect it only through the exported Kio
 member wrappers. When an existential carrier appears inside a product or
 sum, it remains an abstract leaf of the pair / `Either` fold. Universal
@@ -459,65 +488,95 @@ bridge {
 }
 -->
 
-<!--kio {harness=greeter_haskell_main file placeholder="__SNIPPET__"}
+```kio {file}
 mod greeter/main;
 
 import greeter {type Str; fn print; fn stdout}
 
-__SNIPPET__
--->
-
-```kio {@greeter_haskell_main placeholder={"mod greeter/main;":"","import greeter {type Str; fn print; fn stdout}":""}}
-mod greeter/main;
-
-import greeter {type Str; fn print; fn stdout}
+pub type { Box[A]: A { pub mk; pub get } }
 
 pub fn main() { print(stdout(), "hello\n"[Str]) }
 ```
 
-`kio build haskell` writes `out/haskell/Greeter.hs`.
-Save the following host as `Main.hs` beside the Kio package manifest. It
-binds the role-bearing `Str` to `[Char]` and the role-free `Output` to a
-host-defined data type, then supplies the two functions:
+Build the package, then create a small host project next to its manifest:
+
+```text
+cabal.project
+host/
+├── host.cabal
+└── app/Main.hs
+out/haskell/kio-greeter.cabal
+```
+
+`cabal.project` lists the host and generated library:
+
+```text
+packages: host out/haskell
+```
+
+`host/host.cabal`:
+
+```text
+cabal-version: 2.4
+name: greeter-host
+version: 0.0.0
+build-type: Simple
+executable greeter-host
+  main-is: Main.hs
+  hs-source-dirs: app
+  build-depends: base >= 4.20 && < 5, kio-greeter
+  default-language: Haskell2010
+  ghc-options: -Wall -Werror=missing-methods
+```
+
+Use the generated manifest's `name` in `build-depends` (`kio-greeter` here).
+`host/app/Main.hs` binds `Str` to ordinary `String`, `Output` to a Haskell
+handle, and selects each package instance's output through its context. It
+also constructs and reads the parametric `Box` through its public members:
 
 ```haskell
-{-# LANGUAGE TypeFamilies #-}
+{-# LANGUAGE TypeFamilies, MultiParamTypeClasses, FlexibleInstances, KindSignatures #-}
+module Main where
 
-import Greeter (GreeterHostTypes(..))
+import Control.Monad (unless)
+import Data.Kind (Type)
+import qualified System.IO as IO
+import Greeter.Host.Source (Types(..))
+import qualified Greeter.Host.Source as Host
 import qualified Greeter
+import qualified Greeter.Main as Api
+import qualified Greeter.Types.Main.Box as Box
 
-data Output = Stdout
-data AppTypes
+data App = App IO.Handle
+data Holder (f :: Type -> Type) = Holder (f Int)
 
-instance Greeter.GreeterHostTypes AppTypes where
-  type HostType__greeter__Str AppTypes = String
-  type HostType__greeter__Output AppTypes = Output
+instance Host.Types App where
+  type Str App = String
+  type Output App = IO.Handle
 
-stubHost :: Greeter.GreeterHost AppTypes IO
-stubHost = Greeter.GreeterHost
-  { Greeter.host__greeter__stdout = pure Stdout
-  , Greeter.host__greeter__print = \output s ->
-      case output of
-        Stdout -> putStr s
-  }
+instance Host.Host App IO where
+  stdout (App destination) = pure destination
+  print _ destination message = IO.hPutStr destination message
 
 main :: IO ()
 main = do
-  let pkg = Greeter.createGreeter stubHost
-  Greeter.export__greeter__main__main pkg
+  let pkg = Greeter.create (App IO.stdout)
+  boxed <- Box.mk pkg (42 :: Int)
+  let held = Holder boxed :: Holder (Api.Box App IO)
+  value <- case held of Holder item -> Box.get pkg item
+  unless (value == 42) (error "Box round trip failed")
+  Api.main pkg
 ```
 
-Compile with the generated module directory on GHC's source search path, then
-run the executable:
+Build and run through Cabal:
 
 ```sh
-mkdir -p out/haskell-host
-ghc -iout/haskell -outputdir out/haskell-host \
-  -o out/haskell-host/host Main.hs
-./out/haskell-host/host
+kio build haskell
+cabal run greeter-host
 ```
 
-This prints `hello` and exits 0.
+This prints `hello` and exits 0. Cabal compiles only the documented exposed
+interface for the host; generated implementation modules remain hidden.
 
 ## Where this leads
 

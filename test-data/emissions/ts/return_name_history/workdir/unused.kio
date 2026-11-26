@@ -1,0 +1,3 @@
+mod unused;
+
+host fn observe();

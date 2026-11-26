@@ -35,23 +35,6 @@ pub(crate) fn canonical_stage_symbol(identity: &str) -> String {
     name
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum IdentityPresentation {
-    Exact,
-    ReadableStage,
-}
-
-impl IdentityPresentation {
-    fn token(self, out: &mut String, exact: char, readable: &str) {
-        if self == Self::Exact {
-            out.push(exact);
-        } else {
-            out.push_str(readable);
-            out.push('_');
-        }
-    }
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ValueCapture {
     Use(ValueUseId),
@@ -604,44 +587,14 @@ impl ValuePlan {
     /// selecting a nested root supply its enclosing binders in lexical order.
     /// Source grouping, body ABI arity, names and spans are not type identity.
     pub(crate) fn identity(&self, root: ValueUseId, ambient: &[FacadeBinderId]) -> String {
-        self.render_identity(root, ambient, IdentityPresentation::Exact)
-    }
-
-    /// Readable, injective presentation of an already-prepared stage shape.
-    /// Exact identity, lexical indexing and this spelling share one traversal;
-    /// native length budgets remain the consuming backend's responsibility.
-    pub(crate) fn readable_stage_symbol(&self) -> String {
-        assert!(
-            matches!(self.use_at(self.root), ValueUse::Forall { .. }),
-            "a stage symbol starts with its prepared Forall binder"
-        );
-        self.render_identity(
-            self.root,
-            &self.ambient,
-            IdentityPresentation::ReadableStage,
-        )
-    }
-
-    fn render_identity(
-        &self,
-        root: ValueUseId,
-        ambient: &[FacadeBinderId],
-        presentation: IdentityPresentation,
-    ) -> String {
         enum Task {
             Use(ValueUseId),
             Leave,
         }
-        let readable = presentation == IdentityPresentation::ReadableStage;
-        let mut out = String::from(if readable { "KioForall_" } else { "" });
         let mut scope = self.free_binders(root, ambient);
-        if !readable {
-            write!(out, "e{};", scope.len()).expect("writing to String cannot fail");
-        } else if !scope.is_empty() {
-            write!(out, "Captures{}_", scope.len()).expect("writing to String cannot fail");
-        }
+        let mut out = format!("e{};", scope.len());
         for binder in &scope {
-            write_kind_identity(&self.binder(*binder).kind, &mut out, presentation);
+            write_kind_identity(&self.binder(*binder).kind, &mut out);
         }
         let mut tasks = vec![Task::Use(root)];
         while let Some(task) = tasks.pop() {
@@ -650,80 +603,56 @@ impl ValuePlan {
                 continue;
             };
             match self.use_at(id) {
-                ValueUse::Unit => presentation.token(&mut out, 'u', "Unit"),
-                ValueUse::Bottom => presentation.token(&mut out, 'z', "Never"),
+                ValueUse::Unit => out.push('u'),
+                ValueUse::Bottom => out.push('z'),
                 ValueUse::Bound(binder) => {
                     let depth = scope
                         .iter()
                         .rev()
                         .position(|candidate| candidate == binder)
                         .expect("a value identity has its complete lexical binder scope");
-                    if readable {
-                        write!(out, "T{depth}_").expect("writing to String cannot fail");
-                    } else {
-                        write!(out, "b{depth};").expect("writing to String cannot fail");
-                    }
+                    write!(out, "b{depth};").expect("writing to String cannot fail");
                 }
                 ValueUse::Nominal(name) => {
-                    if readable {
-                        write!(out, "Nominal{}_", name.module_segments().len())
-                            .expect("writing to String cannot fail");
-                    } else {
-                        write!(out, "n{};", name.module_segments().len())
-                            .expect("writing to String cannot fail");
-                    }
+                    write!(out, "n{};", name.module_segments().len())
+                        .expect("writing to String cannot fail");
                     for segment in name
                         .module_segments()
                         .iter()
                         .map(String::as_str)
                         .chain(std::iter::once(name.name()))
                     {
-                        if readable {
-                            let component = super::public_names::encode_source_identity(segment);
-                            write!(out, "S{}_{component}_", component.len())
-                                .expect("writing to String cannot fail");
-                        } else {
-                            write!(out, "{}:{segment}", segment.len())
-                                .expect("writing to String cannot fail");
-                        }
+                        write!(out, "{}:{segment}", segment.len())
+                            .expect("writing to String cannot fail");
                     }
                 }
                 ValueUse::Apply { constructor, args } => {
-                    if readable {
-                        write!(out, "Apply{}_", args.len()).expect("writing to String cannot fail");
-                    } else {
-                        write!(out, "a{};", args.len()).expect("writing to String cannot fail");
-                    }
+                    write!(out, "a{};", args.len()).expect("writing to String cannot fail");
                     tasks.extend(args.iter().rev().copied().map(Task::Use));
                     tasks.push(Task::Use(*constructor));
                 }
                 ValueUse::Product { left, right } | ValueUse::Sum { left, right } => {
                     if matches!(self.use_at(id), ValueUse::Product { .. }) {
-                        presentation.token(&mut out, 'p', "Pair");
+                        out.push('p');
                     } else {
-                        presentation.token(&mut out, 's', "Sum");
+                        out.push('s');
                     }
                     tasks.push(Task::Use(*right));
                     tasks.push(Task::Use(*left));
                 }
                 ValueUse::Function { domain, result, .. } => {
-                    presentation.token(&mut out, 'f', "Fn");
+                    out.push('f');
                     tasks.push(Task::Use(*result));
                     tasks.push(Task::Use(*domain));
                 }
                 ValueUse::Forall { binder, result } => {
-                    if !readable || id != root {
-                        presentation.token(&mut out, 'q', "Forall");
-                    }
-                    write_kind_identity(&self.binder(*binder).kind, &mut out, presentation);
+                    out.push('q');
+                    write_kind_identity(&self.binder(*binder).kind, &mut out);
                     scope.push(*binder);
                     tasks.push(Task::Leave);
                     tasks.push(Task::Use(*result));
                 }
             }
-        }
-        if readable {
-            assert_eq!(out.pop(), Some('_'), "a readable stage ends after a token");
         }
         out
     }
@@ -796,13 +725,13 @@ impl ValuePlan {
     }
 }
 
-fn write_kind_identity(kind: &Kind, out: &mut String, presentation: IdentityPresentation) {
+fn write_kind_identity(kind: &Kind, out: &mut String) {
     let mut pending = vec![kind];
     while let Some(kind) = pending.pop() {
         match kind {
-            Kind::Star => presentation.token(out, '*', "Type"),
+            Kind::Star => out.push('*'),
             Kind::Arrow(domain, result) => {
-                presentation.token(out, '>', "Arrow");
+                out.push('>');
                 pending.push(result);
                 pending.push(domain);
             }
@@ -961,22 +890,16 @@ mod tests {
     }
 
     #[test]
-    fn readable_stage_names_share_exact_scope_kind_and_application_identity() {
-        for (ty, exact, readable) in [
-            (
-                forall("A", function(path("A"), path("A"))),
-                "e0;q*fb0;b0;",
-                "KioForall_Type_Fn_T0_T0",
-            ),
+    fn stage_identities_share_exact_scope_kind_and_application_identity() {
+        for (ty, exact) in [
+            (forall("A", function(path("A"), path("A"))), "e0;q*fb0;b0;"),
             (
                 forall("A", forall("B", function(path("A"), path("B")))),
                 "e0;q*q*fb1;b0;",
-                "KioForall_Type_Forall_Type_Fn_T1_T0",
             ),
             (
                 forall("A", forall("A", function(path("A"), path("A")))),
                 "e0;q*q*fb0;b0;",
-                "KioForall_Type_Forall_Type_Fn_T0_T0",
             ),
             (
                 forall_kind(
@@ -985,7 +908,6 @@ mod tests {
                     forall("A", application("F", vec![path("A")])),
                 ),
                 "e0;q>**q*a1;b1;b0;",
-                "KioForall_Arrow_Type_Type_Forall_Type_Apply1_T1_T0",
             ),
             (
                 forall_kind(
@@ -997,32 +919,26 @@ mod tests {
                     ),
                 ),
                 "e0;q>*>**q*q*a2;b2;b1;b0;",
-                "KioForall_Arrow_Type_Arrow_Type_Type_Forall_Type_Forall_Type_Apply2_T2_T1_T0",
             ),
         ] {
             let plan = ValuePlan::from_facade(&facade(&ty));
             assert_eq!(plan.identity(plan.root(), &[]), exact);
-            assert_eq!(plan.readable_stage_symbol(), readable);
         }
         let alpha = ValuePlan::from_facade(&facade(&forall(
             "Renamed",
             function(path("Renamed"), path("Renamed")),
         )));
-        assert_eq!(alpha.readable_stage_symbol(), "KioForall_Type_Fn_T0_T0");
+        assert_eq!(alpha.identity(alpha.root(), &[]), "e0;q*fb0;b0;");
     }
 
     #[test]
-    fn readable_stage_names_preserve_occurrence_captures_and_constructor_kinds() {
+    fn stage_identities_preserve_occurrence_captures_and_constructor_kinds() {
         let plan = ValuePlan::from_facade(&facade(&forall(
             "B",
             function(path("api.Captured"), path("B")),
         )));
         let shaped = shape(&plan, plan.root());
         assert_eq!(shape_identity(&shaped), "e1;*q*fb1;b0;");
-        assert_eq!(
-            shaped.plan.readable_stage_symbol(),
-            "KioForall_Captures1_Type_Type_Fn_T1_T0"
-        );
 
         let plan = ValuePlan::from_facade(&facade(&forall(
             "B",
@@ -1030,10 +946,6 @@ mod tests {
         )));
         let shaped = shape(&plan, plan.root());
         assert_eq!(shape_identity(&shaped), "e1;>**q*a1;b1;b0;");
-        assert_eq!(
-            shaped.plan.readable_stage_symbol(),
-            "KioForall_Captures1_Arrow_Type_Type_Type_Apply1_T1_T0"
-        );
 
         let plan = ValuePlan::from_facade(&facade(&forall(
             "B",
@@ -1044,10 +956,6 @@ mod tests {
         )));
         let shaped = shape(&plan, plan.root());
         assert_eq!(shape_identity(&shaped), "e2;**q*fpb0;b2;pb0;b1;");
-        assert_eq!(
-            shaped.plan.readable_stage_symbol(),
-            "KioForall_Captures2_Type_Type_Type_Fn_Pair_T0_T2_Pair_T0_T1"
-        );
     }
 
     #[test]

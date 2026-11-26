@@ -3,10 +3,10 @@
 #
 # Per-case Python typed-stub type-check.
 #
-# The Python backend (`kio build python`) emits the runtime `<pkg>.py`
-# interpreter module plus a generated `<pkg>/` typed-stub package
+# The Python backend (`kio build python`) emits the runtime `src/<pkg>/__init__.py`
+# interpreter module plus typed stubs in the same package
 # (`specs/backends/python.md` § Output layout, § Typed stub). The golden
-# runner runs the `<pkg>.py` (the runtime artifact); this check covers
+# runner runs the package runtime (the runtime artifact); this check covers
 # the other half of the contract — the stub package must type-check under
 # a strict checker, so the typed surface a Python host embeds against is
 # well-formed (no implicit anys, valid declaration syntax).

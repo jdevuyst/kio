@@ -1,0 +1,10 @@
+mod api;
+
+import records { type Lookup_result }
+import shapes { type Contact; type Text }
+
+host fn lookup(id: Text) -> Lookup_result[.];
+
+pub fn find_contact(id: Text) -> Lookup_result[.] { lookup(id) }
+
+pub fn anonymous(value: Contact | .) -> Contact | . { value }

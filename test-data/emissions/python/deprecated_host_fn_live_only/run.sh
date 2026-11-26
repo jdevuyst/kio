@@ -14,5 +14,5 @@ rm -rf "$scratch/workdir/out"
   "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 )
 
-PYTHONPATH="$scratch/workdir/out/python" \
+PYTHONPATH="$scratch/workdir/out/python/src" \
   python3 "$scratch/host/host_driver.py"

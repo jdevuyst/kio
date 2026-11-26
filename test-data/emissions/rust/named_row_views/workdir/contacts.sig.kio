@@ -1,0 +1,18 @@
+sig contacts v(2);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod contacts {
+        type Contact = Name & Email;
+        pub type { Contact_id: Text { pub mk; pub get } };
+        pub type { Email: Text { pub mk; pub get } };
+        pub type { Name: Text { pub mk; pub get } };
+        pub type { Not_found: . { pub mk; pub get } };
+        type Poly = Name & ([A] A -> A);
+        host type Text role(str);
+        host fn lookup(id: Contact_id) -> Contact | Not_found
+      }
+    }
+  }
+}

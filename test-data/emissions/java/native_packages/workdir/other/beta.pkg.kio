@@ -1,0 +1,13 @@
+pkg beta;
+
+build {
+  target java {
+    out "out/java/";
+    baseline v21;
+    namespace "target"
+  }
+}
+
+bridge {
+  api
+}

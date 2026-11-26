@@ -1,0 +1,55 @@
+mod api;
+
+pub type {
+  Field1[T]: T { pub mk; pub get };
+  Field2[T]: T { pub mk; pub get };
+  Field3[T]: T { pub mk; pub get };
+  Field4[T]: T { pub mk; pub get };
+  Field5[T]: T { pub mk; pub get };
+  Field6[T]: T { pub mk; pub get };
+  Field7[T]: T { pub mk; pub get };
+  Field8[T]: T { pub mk; pub get };
+  Field9[T]: T { pub mk; pub get };
+  Field10[T]: T { mk; pub get };
+  Field11[T]: T { pub mk; pub get };
+  Field12[T]: T { pub mk; pub get };
+  Field13[T]: T { pub mk; pub get };
+  Field14[T]: T { pub mk; pub get };
+  Field15[T]: T { pub mk; pub get };
+  Field16[T]: T { pub mk; pub get };
+  Field17[T]: T { pub mk; pub get };
+  Field18[T]: T { pub mk; pub get };
+  Field19[T]: T { pub mk; pub get };
+  Field20[T]: T { pub mk; get }
+}
+
+pub type Wide[T] =
+  & Field1[T]
+  & Field2[T]
+  & Field3[T]
+  & Field4[T]
+  & Field5[T]
+  & Field6[T]
+  & Field7[T]
+  & Field8[T]
+  & Field9[T]
+  & Field10[T]
+  & Field11[T]
+  & Field12[T]
+  & Field13[T]
+  & Field14[T]
+  & Field15[T]
+  & Field16[T]
+  & Field17[T]
+  & Field18[T]
+  & Field19[T]
+  & Field20[T]
+  ;
+
+pub fn keep[T](row: Wide[T]) -> Wide[T] { row }
+
+pub fn generic[T](value: T) -> T { value }
+
+pub fn make_field10[T](value: T) -> Field10[T] { Field10.mk(value) }
+
+pub fn reveal_last[T](value: Field20[T]) -> T { Field20.get(value) }

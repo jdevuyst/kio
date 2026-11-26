@@ -1,0 +1,12 @@
+pkg contacts;
+
+build {
+  target rust {
+    out "out/rust/";
+    baseline v1_85
+  }
+}
+
+bridge {
+  contacts
+}

@@ -1,0 +1,3 @@
+mod contacts/modules/records;
+
+pub fn ready() { () }

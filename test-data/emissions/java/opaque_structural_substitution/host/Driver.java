@@ -6,28 +6,20 @@ import java.util.List;
 public final class Driver {
   private record Box<T>(Object value) {}
 
-  private static final class Host implements OpaqueSubstitutionHost<Integer> {
+  private static final class Host implements OpaqueSubstitutionHost<Integer>, OpaqueSubstitutionHost.Api<Integer> {
+    @Override public OpaqueSubstitutionHost.Api<Integer> api() { return this; }
     int unboxCalls;
     final List<List<Integer>> consumed = new ArrayList<>();
 
-    @Override public Integer KioHostBinding_api__Number_fromBody(Integer value) { return value; }
-    @Override public Integer KioHostBinding_api__Number_toBody(Integer value) { return value; }
+    @Override public Integer numberFromKio(Integer value) { return value; }
+    @Override public Integer numberToKio(Integer value) { return value; }
 
-    @Override public <T> Shapes.Apply1<Shapes.KioModule_api.Box, T> KioHostBinding_api__Box_fromBody(Object value) {
-      return Shapes.KioModule_api.Box.Storage.fromNative(new Box<T>(value));
-    }
-
-    @Override public <T> Object KioHostBinding_api__Box_toBody(
-        Shapes.Apply1<Shapes.KioModule_api.Box, T> value) {
-      return ((Box<?>) Shapes.KioModule_api.Box.Storage.toNative(value)).value();
-    }
-
-    @Override public <T> T api__unbox(Shapes.Apply1<Shapes.KioModule_api.Box, T> boxed) {
+    @Override public <T> T unbox(Shapes.Apply1<Shapes.Api.Box, T> boxed) {
       unboxCalls++;
-      return (T) ((Box<?>) Shapes.KioModule_api.Box.Storage.toNative(boxed)).value();
+      return (T) ((Box<?>) Shapes.Api.Box.Storage.toNative(boxed)).value();
     }
 
-    @Override public Integer api__consume(Integer head, Integer tail) {
+    @Override public Integer consume(Integer head, Integer tail) {
       consumed.add(List.of(head, tail));
       return head;
     }
@@ -36,10 +28,10 @@ public final class Driver {
   public static void main(String[] args) {
     var host = new Host();
     var pkg = opaque_substitution.OpaqueSubstitution.create(host);
-    Shapes.Apply1<Shapes.KioModule_api.Box, Shapes.Product<Integer, Integer>> direct =
-        Shapes.KioModule_api.Box.Storage.fromNative(new Box<>(new Shapes.Product<Integer, Integer>(173, 409)));
-    Shapes.Apply1<Shapes.KioModule_api.Box, Shapes.Product<Integer, Integer>> relayed =
-        Shapes.KioModule_api.Box.Storage.fromNative(new Box<>(new Shapes.Product<Integer, Integer>(291, 617)));
+    Shapes.Apply1<Shapes.Api.Box, Shapes.Product<Integer, Integer>> direct =
+        Shapes.Api.Box.Storage.fromNative(new Box<>(new Shapes.Product<Integer, Integer>(173, 409)));
+    Shapes.Apply1<Shapes.Api.Box, Shapes.Product<Integer, Integer>> relayed =
+        Shapes.Api.Box.Storage.fromNative(new Box<>(new Shapes.Product<Integer, Integer>(291, 617)));
     if (pkg.api.direct(direct) != 173) throw new AssertionError("direct result");
     if (pkg.api.throughRelay(relayed) != 291) throw new AssertionError("relay result");
     if (host.unboxCalls != 2) throw new AssertionError("unbox count");

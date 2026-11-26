@@ -1,0 +1,3 @@
+mod java;
+
+pub fn live() { () }

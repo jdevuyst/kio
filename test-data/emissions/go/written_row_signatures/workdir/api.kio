@@ -1,0 +1,31 @@
+mod api;
+
+host type Text role(str);
+
+pub type { Name: Text; Missing: . }
+
+pub type Record = Name & Text;
+
+pub type Choice = Record | Missing;
+
+pub type Pair[A] = Name & A;
+
+host fn lookup(value: Record) -> Choice;
+
+pub fn echo_choice(value: Choice) -> Choice { value }
+
+pub fn echo_record(value: Record) -> Record { value }
+
+pub fn generic[A](value: Pair[A]) -> Pair[A] { value }
+
+pub fn anonymous(value: Record | Missing) -> Record | Missing { value }
+
+host type Box[A];
+
+pub fn boxed(value: Box[Record]) -> Box[Record] { value }
+
+pub fn callback(value: Record -> Choice) -> Record -> Choice { value }
+
+pub type Envelope = Choice & Name;
+
+pub fn envelope(value: Envelope) -> Envelope { value }

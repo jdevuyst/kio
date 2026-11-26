@@ -25,7 +25,7 @@ swiftc \
   -emit-library \
   -static \
   -o "$host_build/libCarrierControls.a" \
-  "$out"/*.swift
+  "$out"/pkg.swift "$out"/host.swift "$out"/shapes.swift "$out"/ffi.swift "$out"/kio_runtime.swift
 swiftc \
   -Onone \
   -module-cache-path "$host_build/.module-cache" \
@@ -47,13 +47,6 @@ reject_client() {
     printf 'application_carrier_visibility: %s unexpectedly compiled\n' "$client" >&2
     exit 1
   fi
-  # The positive driver compiles the same opaque value with host One. Swift
-  # 6.0 diagnoses the wrong-host assignment as an inference error instead.
-  if [ "$client" = host_rebrand ] &&
-      grep -Eq '(^|/)host_rebrand\.swift:7:[0-9]+: error: type of expression is ambiguous without a type annotation$' "$log" &&
-      grep -Fq '7 | let wrong: KioNewtype_api__Opaque<Two, Int, String> = value' "$log"; then
-    return
-  fi
   if ! grep -Fq "$diagnostic" "$log"; then
     printf 'application_carrier_visibility: %s failed for an unrelated reason\n' "$client" >&2
     cat "$log" >&2
@@ -61,7 +54,9 @@ reject_client() {
   fi
 }
 
-reject_client raw_partial "error: initializer 'init(_:)' requires the types 'KioApply1<KioNewtypeMk_api__Opaque<One>, Int>' and 'KioNative<KioHostTypeIdentity_api__Box>' be equivalent"
-reject_client payload_read "error: instance method 'value(as:)' requires the types 'KioApply1<KioNewtypeMk_api__Opaque<One>, Int>' and 'KioApply1<KioNative<KioHostTypeIdentity_api__Native>, Int>' be equivalent"
+reject_client raw_partial "raw_partial.swift:4:14: error: no exact matches in call to initializer"
+reject_client payload_read "error: instance method 'value(as:)' requires the types 'KioApply1<Package<One>.Api.OpaqueConstructor, Int>' and"
 reject_client witness_forge "error: 'KioNativeConstructor<F>' initializer is inaccessible"
 reject_client host_rebrand "arguments to generic parameter 'H' ('One' and 'Two') are expected to be equal"
+reject_client write_only_projection "has no member 'value'"
+reject_client read_only_forgery "initializer is inaccessible"

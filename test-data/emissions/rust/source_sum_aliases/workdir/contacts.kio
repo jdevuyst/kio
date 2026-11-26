@@ -1,0 +1,31 @@
+mod contacts;
+
+host type Text role(str);
+
+pub type { Contact_id: Text; Name: Text; Email: Text; Not_found: . }
+
+pub type Contact = Name & Email;
+
+pub type Lookup_result = Contact | Not_found;
+
+pub type Lookup = Name & Email;
+
+pub type Lookup_fields = Name | Not_found;
+
+pub type Lookup_result_fields = Contact | Not_found;
+
+type Local_result = Contact | Not_found;
+
+pub type Outcome[T] = Contact | T;
+
+host fn lookup(id: Contact_id) -> Lookup_result;
+
+pub fn find_contact(id: Contact_id) -> Lookup_result { lookup(id) }
+
+fn local(value: Local_result) -> Local_result { value }
+
+pub fn anonymous(value: Contact | Not_found) -> Contact | Not_found { local(value) }
+
+pub fn forward[T](value: Outcome[T]) -> Outcome[T] { value }
+
+pub fn keep[*F][A](value: F[A]) -> F[A] { value }

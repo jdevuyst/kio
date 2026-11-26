@@ -5,11 +5,135 @@ and conformance. The [specifications](../specs/backends/README.md) remain the
 public contract; these records cannot authorize a contract change. Their
 conformance conclusions depend on the stated signatures and consumer paths.
 
-These are inherited decision and conformance records, not fresh validation.
-Each record retains the available rationale, applicability, evidence anchors
-and limits. Any omitted source revision, toolchain version or invocation remains
-unrecorded; it cannot be inferred from the current checkout. Conclusions apply
-to the stated contract, occurrences and evidence.
+Each record retains its rationale, applicability, evidence anchors and limits.
+Inherited records are not fresh validation. Any omitted source revision,
+toolchain version or invocation remains unrecorded; it cannot be inferred from
+the current checkout. Conclusions apply to the stated contract, occurrences and
+evidence.
+
+## Host-language constraints and reconsideration
+
+This is the canonical inventory of host-language constraints that motivate
+backend API compromises or implementation workarounds. Each entry identifies
+the affected generation baselines, the constraint and chosen design, primary
+upstream evidence, and concrete conditions for reconsidering the design. Link
+longer investigations and native witnesses from the entry. When no documented
+upstream development supplies a realistic reconsideration condition, record
+that absence rather than speculate.
+
+Backend audits and compatibility refreshes review these entries. A proposal
+to add a generation baseline includes the affected entries' review outcomes:
+which constraints remain, which native alternatives are available, and what
+requires a separate API decision. Current public contracts remain in the
+backend specifications; an upstream capability is evidence for reassessment,
+not authority to change an existing baseline.
+
+### Swift: module-qualified names under shadowing
+
+- **Baseline constraint:** Swift 6.0's ordinary module qualification can be
+  shadowed by a same-named type. A nested namespace can therefore capture a
+  generated reference to a top-level type. Swift also rejects an internal
+  type alias in a public method signature.
+- **Upstream evidence:** [SE-0491](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0491-module-selectors.md)
+  introduces `Module::name` to disambiguate this lookup and records its
+  implementation in Swift 6.3. Native checks confirm that Swift 6.0.3 rejects
+  the syntax and Swift 6.4 accepts it, including when the module and a type
+  share a name.
+- **Review outcome:** Kio replaced its Swift 6.0 baseline with 6.3 and emits
+  module selectors where lexical shadowing matters. A host imports its chosen
+  module (for example, `Greeter`) and names the handle `Greeter.Package<H>`.
+  The [module-name collision case](../test-data/emissions/swift/ffi_alias_module_name)
+  checks generated code with an actual Swift consumer.
+
+### Swift row fields and generic containers
+
+Swift 6.3 supports named tuple fields. Their labels belong to the tuple
+type. A concrete row presented as a flat, labelled tuple and the same row
+assembled by substituting two generic product operands can therefore have
+different Swift types. A host may store either in an opaque container and
+supply no operation for converting its contents. See the
+[Swift tuple type rules](https://github.com/swiftlang/swift-book/blob/main/TSPL.docc/ReferenceManual/Types.md#tuple-type).
+
+Kio gives the row a source-named alias and named operations on its shared
+product representation. A caller can write `Api.Contact(name: name, email: email)`
+and read `contact.email`. The [named row client](../test-data/emissions/swift/named_product_rows)
+also passes the row through concrete and generic signatures and checks the
+identity of the original host storage. A different representation must admit
+those same calls and preserve each field’s construction and projection
+permissions. Tuple destructuring in a direct call alone covers only one use.
+
+### Swift: generic signature solving for wide rows
+
+Swift 6.3.2 rejected generated row operations whose generic signatures
+described a long chain of associated-type constraints. The
+[Swift requirement solver](https://github.com/swiftlang/swift/blob/swift-6.3.2-RELEASE/lib/AST/RequirementMachine/RequirementMachine.cpp#L445-L510)
+bounds rewrite completion. The failure concerns the generated constraints,
+with no fixed Kio field-count limit implied.
+
+Kio constrains a wide initializer to the exact product and composes typed
+tail projections for distant accessors. The
+[wide named row client](../test-data/emissions/swift/wide_named_product_row)
+compiles with normal Swift settings, constructs the row with named arguments,
+and reads its distant fields. Reconsider a simpler realization when it
+compiles the same wide clients with supported compiler defaults and preserves
+the exact product and field access permissions. Compare native compile cost
+using the same clients before replacing the bounded projections.
+
+### Java row views and generic containers
+
+On Java 21, declaring a separate class for each row and using that class
+as its boundary type would give a host different type arguments for the
+named row and the same product expressed generically. Even a subtype
+relationship between those two types would not make one instantiation of
+an invariant host container substitutable for the other. See
+[JLS §4.10](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.10).
+
+The named factory produces the generic product value, and the named view
+reads its fields. The [named row client](../test-data/emissions/java/named_product_rows)
+checks both operations and passes the same boxed product through Kio.
+The [opaque substitution client](../test-data/emissions/java/opaque_structural_substitution)
+recovers values placed in host-owned storage through concrete and generic calls.
+A native alternative must support the caller’s field names, preserve
+visibility and keep those generic signatures composable.
+
+### Java: method descriptor parameter limits
+
+[JVMS 21 § 4.3.3](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.3.3)
+limits a method descriptor to 255 parameter units. An instance or interface
+receiver consumes one unit, and primitive `long` and `double` each consume
+two. This distinction determines when the generated instance methods and
+static row factories require a grouped argument.
+
+Kio uses a structural argument for over-limit instance signatures. An
+over-limit static row factory groups its final inputs into the canonical
+product tail. Named access remains available for each field. The
+[wide Java row client](../test-data/emissions/java/wide_named_product_row)
+constructs the row with the grouped tail and reads later fields. A change to
+these layouts must fit ordinary supported JVM descriptors and preserve the
+source parameter partition and field operations. The descriptor limit
+remains part of the JVM format.
+
+### Go: generic methods and polymorphic host callbacks
+
+- **Baseline constraint:** Go 1.26 cannot declare methods with their own type
+  parameters. Generic package functions express those calls, with the package
+  instance passed explicitly when required. This explains the function-based
+  interface; it is not a restriction of every Go release.
+- **Reconsideration evidence:** [Go 1.27's release notes](https://go.dev/doc/go1.27)
+  document generic concrete methods. The
+  [Go team's explanation](https://go.dev/blog/generic-methods) distinguishes
+  organizing generic operations as methods from implementing interfaces.
+  Kio replaced its Go 1.26 baseline with 1.27. Generic exported methods now
+  use the same package receiver as other exported methods.
+- **Remaining constraint:** Go 1.27 interface methods still cannot declare
+  type parameters or be implemented by generic methods. Generic export methods
+  therefore do not by themselves provide a native polymorphic host callback
+  interface. Its representation requires separate semantic and native-runtime
+  validation; a successful generic identity call cannot establish it.
+- **Review outcome:** The [generic callback case](../test-data/emissions/go/generic_callback_box)
+  and its [named-product counterpart](../test-data/emissions/go/generic_named_callback_box)
+  exercise native export calls and host callback delivery. Reconsider the
+  callback interface if Go admits generic methods in interface method sets.
 
 ## Facade topology and execution provenance
 

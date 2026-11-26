@@ -4,6 +4,14 @@ pub type { Opaque[A][B]: A & B { mk; get } }
 
 pub type { Both[A][B]: A & B { pub mk; pub get } }
 
+pub type { Both_constructor: . { pub mk; pub get }; Box_constructor: . { pub mk; pub get } }
+
+pub rec type { Chain: . | Chain { pub mk; pub get } }
+
+pub type { Packet[A] <U>: A & U { pub mk; pub get } }
+
+pub fn relay_packet[A](value: Packet[A]) -> Packet[A] { value }
+
 pub type { Using[*F]: [A] F[A] -> F[A] { pub mk; pub get } }
 
 host type Native[A][B];
@@ -11,6 +19,14 @@ host type Native[A][B];
 host type Box[T];
 
 pub type Atom = Native[.][.];
+
+pub type { Write_only: Atom { pub mk; get }; Read_only: Atom { mk; pub get } }
+
+pub fn make_read_only(value: Atom) -> Read_only { Read_only.mk(value) }
+
+pub fn mixed_visibility(value: Write_only & (Read_only | Atom)) -> Write_only & (Read_only | Atom) {
+  value
+}
 
 fn product_roundtrip[*F][A][T](pack: (A & T) -> F[A & T], read: F[A & T] -> (A & T), value: A & T) ->
   A & T

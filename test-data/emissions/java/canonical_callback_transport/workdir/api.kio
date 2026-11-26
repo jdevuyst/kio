@@ -1,0 +1,9 @@
+mod api;
+
+host type Box[T];
+
+pub type { Dictionary[*F]: [A] (A -> A) -> [B] B -> B { pub mk; pub get } }
+
+pub fn pass[T](value: T) -> T { value }
+
+pub fn forward[T](value: Box[T]) -> Box[T] { value }

@@ -6,7 +6,7 @@ from typing import NoReturn
 
 from build_python_typed_stub_skin import (
     BuildPythonTypedStubSkinHost,
-    create_buildPythonTypedStubSkin,
+    create_build_python_typed_stub_skin,
 )
 
 
@@ -19,16 +19,16 @@ class Host:
     def __init__(self) -> None:
         self.api = ApiCapabilities()
 
-    def KioHostIn_api_I32(self, value: int) -> int:
+    def i32_to_kio(self, value: int) -> int:
         return value
 
-    def KioHostOut_api_I32(self, value: int) -> int:
+    def i32_from_kio(self, value: int) -> int:
         return value
 
-    def KioHostIn_api_String(self, value: str) -> str:
+    def string_to_kio(self, value: str) -> str:
         return value
 
-    def KioHostOut_api_String(self, value: str) -> str:
+    def string_from_kio(self, value: str) -> str:
         return value
 
 
@@ -37,22 +37,22 @@ def assert_never(value: NoReturn) -> NoReturn:
 
 
 def check(host: BuildPythonTypedStubSkinHost[int, str]) -> None:
-    pkg = create_buildPythonTypedStubSkin(host)
-    labels = pkg.api.KioModule_labels
-    choice = pkg.api.KioModule_main.echoChoice({
-        "tag": "right", "value": {"tag": "right", "value": labels.KioType_Right.mk(29)},
+    pkg = create_build_python_typed_stub_skin(host)
+    labels = pkg.api.labels
+    choice = pkg.api.main.echo_choice({
+        "tag": "right", "value": {"tag": "right", "value": labels.Right.mk(29)},
     })
 
     if choice["tag"] == "left":
-        left: int = labels.KioType_Left.get(choice["value"])
+        left: int = labels.Left.get(choice["value"])
         _ = left
         return
     inner = choice["value"]
     if inner["tag"] == "left":
-        middle: str = labels.KioType_Middle.get(inner["value"])
+        middle: str = labels.Middle.get(inner["value"])
         _ = middle
         return
-    remaining_right: int = labels.KioType_Right.get(inner["value"])
+    remaining_right: int = labels.Right.get(inner["value"])
     _ = remaining_right
     assert_never(inner)
 
