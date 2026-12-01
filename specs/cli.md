@@ -551,6 +551,11 @@ member. This dependency relation determines whether a group is genuinely mutual.
   authenticated, complete file parse. Unknown fields, comments and literal
   contents carry no field-key metadata.
 
+  In a call, `f[T]` offers type arguments and `f(x)` offers value arguments.
+  This distinction follows the written delimiters, including for a generic or
+  unresolved callee. After a qualifier such as `f(Box.`, completion offers
+  accessible value members.
+
   At the head of a macro capture entry, completion offers bare type and
   value names admitted by the capture grammar. After a dotted qualifier, only
   value members are offered, as required by lexical capture paths.

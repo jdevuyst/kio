@@ -147,7 +147,7 @@ fn parser_context_repl_routes_namespaces_and_preserves_case() {
     let provider = AstScopeProvider::new(&names);
     for (input, included, excluded) in [
         (".(x: I", "Item", "identity"),
-        ("identity(I", "Item", "identity"),
+        ("identity[I", "Item", "identity"),
         ("identity(i", "identity", "Item"),
         (".(local: .) { lo", "local", "Item"),
     ] {
@@ -171,7 +171,7 @@ fn parser_context_repl_routes_namespaces_and_preserves_case() {
 #[test]
 fn parser_context_repl_namespace_follows_the_typed_name_head() {
     let names = names();
-    let input = "identity(IT";
+    let input = "identity[IT";
     let result = complete(&names, &AstScopeProvider::new(&names), input, input.len());
     let labels: Vec<_> = result
         .candidates
@@ -194,7 +194,8 @@ fn parser_context_repl_underscore_prefix_retains_the_complete_atom() {
     let mut failures = Vec::new();
     for (input, included, excluded, start) in [
         (".(x: _", vec!["_Item"], vec!["_identity"], 5),
-        ("identity(_", vec!["_Item", "_identity"], vec![], 9),
+        ("identity(_", vec!["_identity"], vec!["_Item"], 9),
+        ("identity[_", vec!["_Item"], vec!["_identity"], 9),
     ] {
         let result = complete(&names, &provider, input, input.len());
         let labels: Vec<_> = result
@@ -219,8 +220,7 @@ fn parser_context_repl_underscore_prefix_retains_the_complete_atom() {
 }
 
 #[test]
-fn parser_context_repl_known_value_argument_excludes_type_names() {
-    call_types::CALL_HEAD_WORK.with(|work| work.set((0, 0)));
+fn parser_context_repl_argument_uses_the_written_delimiter() {
     let root = std::path::PathBuf::from("/kio-repl-tests/completion-call-types");
     let files = std::collections::BTreeMap::from([
         (
@@ -253,22 +253,24 @@ fn parser_context_repl_known_value_argument_excludes_type_names() {
     let mut failures = Vec::new();
     for (input, type_allowed) in [
         ("identity(I", false),
-        ("choose(I", true),
+        ("choose(I", false),
+        ("choose[I", true),
+        ("choose[Item](I", false),
         ("remote(I", false),
         ("api.remote(I", false),
         ("api.Box.mk(I", false),
         ("api.Alias.mk(I", false),
-        ("api.Poly.mk(I", true),
-        ("api.Secret.mk(I", true),
-        ("api.Box.get(I", true),
-        (".(api: .) { api.Box.mk(I", true),
+        ("api.Poly.mk(I", false),
+        ("api.Secret.mk(I", false),
+        ("api.Box.get(I", false),
+        (".(api: .) { api.Box.mk(I", false),
         ("Box.mk(I", false),
         ("Alias.mk(I", false),
         ("staged(I", false),
-        ("staged((), I", true),
-        ("missing(I", true),
-        (".(identity: . -> .) { identity(I", true),
-        (".[Box](x: Box) { Box.mk(I", true),
+        ("staged((), I", false),
+        ("missing(I", false),
+        (".(identity: . -> .) { identity(I", false),
+        (".[Box](x: Box) { Box.mk(I", false),
     ] {
         let result = complete(&names, &provider, input, input.len());
         let labels: Vec<_> = result
@@ -280,17 +282,52 @@ fn parser_context_repl_known_value_argument_excludes_type_names() {
             failures.push(format!("{input}: {labels:?}"));
         }
     }
-    let (builds, lookups) = call_types::CALL_HEAD_WORK.with(|work| work.get());
-    assert_eq!(builds, 1);
-    assert_eq!(
-        lookups, 13,
-        "only first, unshadowed call heads consult the cache"
-    );
+    for command in [":t", ":type", ":pure"] {
+        for (prefix, expected) in [
+            ("choose[api.Bo", vec!["Box"]),
+            ("missing[api.Bo", vec!["Box"]),
+            ("choose[api.Box](api.Box.", vec!["mk"]),
+            ("choose[api.Box.]", Vec::new()),
+        ] {
+            let input = format!("{command} {prefix}");
+            let cursor = input.strip_suffix(']').map_or(input.len(), str::len);
+            let result = complete(&names, &provider, &input, cursor);
+            let actual: Vec<_> = result
+                .candidates
+                .iter()
+                .map(|candidate| candidate.label.as_str())
+                .collect();
+            assert_eq!(actual, expected, "{input}");
+        }
+        let input = format!("{command} chse");
+        let result = complete(&names, &provider, &input, input.len());
+        assert!(
+            result
+                .candidates
+                .iter()
+                .any(|entry| entry.label == "choose"),
+            "ordinary fuzzy name discovery moved at {input}"
+        );
+    }
+    for argument in [
+        "",
+        "choice",
+        "app/provider.",
+        "app/",
+        "app/provider.remote",
+        "(+",
+    ] {
+        assert_eq!(
+            shape_for_position(&format!(":type {argument}")),
+            CompletionShape::NameOrFqn,
+            "{argument}"
+        );
+    }
     let mut stale = names.clone();
     stale.current_module_src.as_mut().unwrap().push(' ');
     let input = "identity(I";
     assert!(
-        complete(&stale, &AstScopeProvider::new(&stale), input, input.len())
+        !complete(&stale, &AstScopeProvider::new(&stale), input, input.len())
             .candidates
             .iter()
             .any(|item| item.label == "Item")
@@ -304,7 +341,7 @@ fn parser_context_repl_known_value_argument_excludes_type_names() {
     );
     let refreshed = NameSet::from_session(&session);
     assert!(
-        complete(
+        !complete(
             &refreshed,
             &AstScopeProvider::new(&refreshed),
             input,
@@ -314,7 +351,6 @@ fn parser_context_repl_known_value_argument_excludes_type_names() {
         .iter()
         .any(|item| item.label == "Item")
     );
-    assert_eq!(call_types::CALL_HEAD_WORK.with(|work| work.get().0), 2);
     assert!(failures.is_empty(), "{failures:#?}");
 }
 

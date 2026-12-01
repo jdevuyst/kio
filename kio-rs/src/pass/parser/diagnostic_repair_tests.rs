@@ -387,7 +387,7 @@ fn package_body_context_does_not_invent_an_optional_bridge() {
     parse_package_file("pkg app; bridge { main; }", Some("app")).unwrap();
 }
 
-fn assert_forced_parser_message(source: &str, message: &str) {
+fn assert_forced_parser_message(source: &str, message: &str) -> Error {
     let eager = parse(source).expect_err("the source must remain rejected");
     let lazy = parse_lazy(source)
         .and_then(|module| module.force_all())
@@ -396,6 +396,7 @@ fn assert_forced_parser_message(source: &str, message: &str) {
     assert_eq!(eager.diagnostic().message, message, "{source}");
     assert_eq!(eager.exit_code(), crate::exit_code::ExitCode::Parse);
     assert!(eager.diagnostic().fixes().is_empty());
+    eager
 }
 
 #[test]
@@ -583,6 +584,30 @@ fn malformed_declaration_headers_explain_the_owned_form() {
     assert!(help.contains("ordinary `fn`"));
     parse("mod main; host fn value() -> .;").unwrap();
     parse("mod main; fn value() -> . { () }").unwrap();
+}
+
+#[test]
+fn value_syntax_in_a_type_argument_identifies_the_offending_expression() {
+    for (argument, message) in [
+        ("42", "expected a type, found a value literal"),
+        ("42.0", "expected a type, found a value literal"),
+        ("\"name\"", "expected a type, found a value literal"),
+        (".t", "expected a type, found a value literal"),
+        (".f", "expected a type, found a value literal"),
+        ("Box.mk", "expected a type, found a value member"),
+        (
+            "lib.Box.mk",
+            "expected a type argument, found a value member",
+        ),
+    ] {
+        let source = format!("mod main; fn use_value() {{ identity[{argument}](()) }}");
+        let error = assert_forced_parser_message(&source, message);
+        let span = error.diagnostic().span;
+        assert_eq!(&source[span.start as usize..span.end as usize], argument);
+    }
+    parse("mod main; fn unit() -> .{ () }").unwrap();
+    parse("mod main; fn make() { identity[.](()) }").unwrap();
+    parse("mod main; fn make() { identity[lib.Box](lib.Box.mk(())) }").unwrap();
 }
 
 #[test]

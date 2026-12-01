@@ -405,7 +405,7 @@ fn formatter_retains_comments_in_empty_varop_region() {
 #[test]
 fn incomplete_cursor_facts_follow_argument_tuple_import_and_target_owners() {
     for (source, slot) in [
-        ("identity(I", super::CursorSlot::Argument),
+        ("identity(I", super::CursorSlot::Value),
         ("(1, ", super::CursorSlot::Value),
     ] {
         let probe = probe_tooling(source, None, Some(source.len() as u32), None);

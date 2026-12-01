@@ -344,14 +344,13 @@ pub enum CompletionShape {
     None,
     /// A module path — `:load` / `:unload` / `:ls`.
     ModulePath,
-    /// A bare name or fully-qualified name for the value views `:t` / `:pure`.
+    /// The name-discovery shape for dual value queries `:t` and `:pure`.
     NameOrFqn,
     /// A single declaration selector, bare or qualified, including operators.
     NameFqnOrOp,
     /// A declaration selector or builtin name — `:doc` / `:which`.
     NameFqnOpOrBuiltin,
-    /// An arbitrary expression — `:normalize`. There is no candidate
-    /// set; the editor's own line-editing handles the bare expression.
+    /// An expression slot completed from its parsed context and scope.
     Expression,
 }
 

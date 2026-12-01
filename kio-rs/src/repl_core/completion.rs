@@ -24,7 +24,7 @@
 //!    module paths for `:load`, item names / FQNs (plus operators /
 //!    builtins for the wider shapes) for the name commands.
 //! 2. **In-scope identifier candidates**, at an expression position — a
-//!    bare (non-`:`) prompt line, or a `:normalize` argument. These come
+//!    bare (non-`:`) prompt line or an expression argument to a query. These come
 //!    through the [`ScopeProvider`] seam so the feature is written against
 //!    an interface, not a concrete source. [`AstScopeProvider`] uses
 //!    parser-owned expression context and the current module's exact
@@ -51,9 +51,9 @@ use crate::repl_core::commands::{
     CommandMode, CompletionShape, all_command_spellings, canonical_name, command_mode,
     command_summary, completion_shape,
 };
+use crate::repl_core::expr_query::may_be_bare_name;
 use crate::repl_core::session::Session;
 
-mod call_types;
 #[cfg(test)]
 mod context_tests;
 
@@ -424,7 +424,7 @@ impl AstScopeProvider<'_> {
                     .and_then(|module| expression_parse_context(&module.module).ok())
             })
             .flatten();
-        let mut probe = probe_tooling(
+        let probe = probe_tooling(
             expr,
             None,
             Some(cursor as u32),
@@ -433,28 +433,6 @@ impl AstScopeProvider<'_> {
                 .as_deref()
                 .or(fallback_context.as_ref()),
         );
-        let call_head = probe.facts.cursor.as_ref().and_then(|cursor| {
-            if probe.facts.suppression.is_some() || cursor.slot != CursorSlot::Argument {
-                return None;
-            }
-            let call = cursor.call.as_ref()?;
-            if call.has_prior_argument
-                || crate::scope_walk::expression_callee_shadowed(&probe, &call.callee)
-            {
-                return None;
-            }
-            Some(
-                self.names
-                    .expression_call_heads
-                    .as_ref()?
-                    .get(self.names.current_module_src.as_deref()?, &call.callee),
-            )
-        });
-        if call_head == Some(crate::scope_walk::CallHead::Value)
-            && let Some(cursor) = &mut probe.facts.cursor
-        {
-            cursor.slot = CursorSlot::Value;
-        }
         let mut candidates: Vec<_> = crate::scope_walk::tooling_candidates(&probe)
             .into_iter()
             .map(scope_candidate_from_walk)
@@ -501,7 +479,7 @@ impl AstScopeProvider<'_> {
             && context.path.is_none()
             && matches!(
                 context.slot,
-                CursorSlot::Value | CursorSlot::Type | CursorSlot::Argument | CursorSlot::Capture
+                CursorSlot::Value | CursorSlot::Type | CursorSlot::Capture
             )
         {
             let fallback_bindings;
@@ -534,7 +512,7 @@ impl AstScopeProvider<'_> {
                             candidate.kind,
                             ScopeKind::Type | ScopeKind::TypeParameter | ScopeKind::Module
                         ),
-                        CursorSlot::Argument | CursorSlot::Capture => true,
+                        CursorSlot::Capture => true,
                         _ => unreachable!("only identifier contexts have outer bindings"),
                     })
                     .cloned(),
@@ -777,8 +755,6 @@ pub struct NameSet {
     /// Exact loaded source snapshots reachable through current-module imports.
     pub(crate) expression_provider_sources: std::collections::BTreeMap<String, Arc<str>>,
     pub(crate) expression_operators: Option<Arc<[crate::ast::OperatorGrammar]>>,
-    /// Public call heads resolved once for the current, typed session snapshot.
-    pub(crate) expression_call_heads: Option<Arc<call_types::SessionCallHeads>>,
 }
 
 impl NameSet {
@@ -955,16 +931,6 @@ impl NameSet {
             }
         }
 
-        let expression_call_heads = session.current().and_then(|current| {
-            call_types::SessionCallHeads::new(
-                session,
-                &session.module(current)?.module,
-                current_module_src.as_deref()?,
-                expression_bindings.as_deref()?,
-                &expression_provider_sources,
-            )
-            .map(Arc::new)
-        });
         let mut aliases = std::collections::BTreeMap::new();
         let mut selector_scope = std::collections::BTreeSet::new();
         if let Some(current) = session.current().and_then(|path| session.module(path)) {
@@ -1006,7 +972,6 @@ impl NameSet {
             signatures,
             expression_provider_sources,
             expression_operators,
-            expression_call_heads,
         }
     }
 
@@ -1499,7 +1464,11 @@ fn command_candidates_ranked(word: &str) -> Vec<Candidate> {
 /// to — the shared shape lookup the completer and the hinter both
 /// consult so neither offers a candidate set the other wouldn't.
 pub(crate) fn shape_for_position(line: &str) -> CompletionShape {
-    completion_shape(canonical_name(first_token(line)))
+    let shape = completion_shape(canonical_name(first_token(line)));
+    if shape == CompletionShape::NameOrFqn && !may_be_bare_name(&line[expression_start(line)..]) {
+        return CompletionShape::Expression;
+    }
+    shape
 }
 
 /// Whether `canonical_command` accepts the `-v` (verbose-signature)

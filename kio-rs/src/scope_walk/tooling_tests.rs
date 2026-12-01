@@ -233,7 +233,6 @@ struct Projection {
     keywords: Vec<&'static str>,
     values: Vec<Candidate>,
     types: Vec<Candidate>,
-    needs_semantic_eligibility: bool,
 }
 
 fn project(probe: &ToolingProbe<'_>) -> Projection {
@@ -252,24 +251,11 @@ fn project(probe: &ToolingProbe<'_>) -> Projection {
     };
     result.keywords = tooling_keywords(probe);
     for candidate in tooling_candidates(probe) {
-        let type_shaped = matches!(
-            candidate.kind,
-            CandidateKind::Type | CandidateKind::TypeParameter
-        );
         match cursor.slot {
             CursorSlot::Type => result.types.push(candidate),
-            CursorSlot::Argument if type_shaped => result.types.push(candidate),
-            CursorSlot::Argument if candidate.kind == CandidateKind::Module => {
-                result.types.push(candidate.clone());
-                result.values.push(candidate);
-            }
             _ => result.values.push(candidate),
         }
     }
-    result.needs_semantic_eligibility = matches!(
-        cursor.slot,
-        CursorSlot::Argument | CursorSlot::RecursiveCallee
-    );
     result
 }
 
@@ -322,7 +308,7 @@ fn neutral_block_completion_keeps_the_lexical_recursive_owner() {
     ] {
         for (tail, slot) in [
             ("", CursorSlot::Value),
-            ("identity(", CursorSlot::Argument),
+            ("identity(", CursorSlot::Value),
             ("recur(", CursorSlot::RecursiveAnnotation),
             ("recur ", CursorSlot::RecursiveCallee),
         ] {
@@ -552,14 +538,13 @@ fn adapter_type_slot_preserves_namespace_and_written_type_parameter() {
 }
 
 #[test]
-fn adapter_argument_keeps_namespaces_separate_until_semantic_eligibility() {
+fn adapter_value_argument_excludes_bare_types() {
     let (source, offset) = at("mod app; type Earlier = .; fn run[T](value: T) { f(   |");
     let probe = probe_tooling(&source, Some(KioFileKind::Module), Some(offset), None);
     let result = project(&probe);
-    assert_eq!(result.slot, Some(CursorSlot::Argument));
-    assert!(result.needs_semantic_eligibility);
+    assert_eq!(result.slot, Some(CursorSlot::Value));
     assert_eq!(names(&result.values), ["value"]);
-    assert_eq!(names(&result.types), ["T", "Earlier"]);
+    assert!(result.types.is_empty());
 }
 
 #[test]

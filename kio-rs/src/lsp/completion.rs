@@ -51,7 +51,6 @@ use crate::scope_walk::{
 };
 
 mod block_calls;
-mod call_types;
 mod doc_comments;
 pub(crate) use block_calls::handle_signature_request as handle_block_signature_request;
 #[cfg(test)]
@@ -317,7 +316,7 @@ fn complete_source(
     } else {
         KioFileKind::Module
     };
-    let mut probe = probe_tooling(source, Some(kind), Some(byte_offset), None);
+    let probe = probe_tooling(source, Some(kind), Some(byte_offset), None);
     if let crate::lsp::util::FileUriPath::Path(path) = crate::lsp::util::file_uri_path(uri)
         && !probe.file_identity_matches(&path)
     {
@@ -335,32 +334,10 @@ fn complete_source(
             &sources,
         ));
     }
-    let argument_head = probe
-        .facts
-        .cursor
-        .as_ref()
-        .filter(|cursor| {
-            probe.facts.suppression.is_none()
-                && cursor.slot == crate::pass::parser::CursorSlot::Argument
-        })
-        .map(|cursor| {
-            cursor
-                .call
-                .as_ref()
-                .filter(|call| !call.has_prior_argument)
-                .map(|call| call_types::current_call_head(uri, source, &call.callee, sources.local))
-                .unwrap_or(crate::scope_walk::CallHead::Unknown)
-        });
-    if argument_head == Some(crate::scope_walk::CallHead::Value)
-        && let Some(cursor) = &mut probe.facts.cursor
-    {
-        cursor.slot = crate::pass::parser::CursorSlot::Value;
-    }
     let mut result = CompletionList {
-        is_incomplete: argument_head == Some(crate::scope_walk::CallHead::Unknown)
-            || probe.facts.cursor.is_none()
-                && probe.facts.suppression.is_none()
-                && (probe.lexical_error.is_some() || probe.parse_error.is_some()),
+        is_incomplete: probe.facts.cursor.is_none()
+            && probe.facts.suppression.is_none()
+            && (probe.lexical_error.is_some() || probe.parse_error.is_some()),
         items: Vec::new(),
     };
     if probe.facts.suppression.is_some() {
@@ -458,13 +435,12 @@ fn complete_source(
         );
     }
     let entries = crate::scope_walk::tooling_candidates(&probe);
-    let needs_local_metadata = argument_head == Some(crate::scope_walk::CallHead::Unknown)
-        || entries.iter().any(|entry| {
-            matches!(
-                entry.origin,
-                CandidateOrigin::Local(_) | CandidateOrigin::Declaration(_)
-            )
-        });
+    let needs_local_metadata = entries.iter().any(|entry| {
+        matches!(
+            entry.origin,
+            CandidateOrigin::Local(_) | CandidateOrigin::Declaration(_)
+        )
+    });
     let mut metadata = CompletionMetadata::empty();
     if let Some(path) = &probe.facts.module_path {
         if let Some(local) = sources.local

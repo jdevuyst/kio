@@ -273,7 +273,7 @@ fn parser_context_argument_keywords_require_the_recursive_owner() {
 
 #[test]
 #[cfg(feature = "repl-core")]
-fn parser_context_argument_head_requires_current_public_type() {
+fn parser_context_value_arguments_work_with_or_without_current_types() {
     let root = crate::lsp::util::test_file_path("/kio-lsp-tests/completion-call-types");
     let mut failures = Vec::new();
     for callee in ["identity", "choose"] {
@@ -300,7 +300,6 @@ fn parser_context_argument_head_requires_current_public_type() {
         let cursor = source.rfind(&format!("{callee}(value)")).unwrap() + callee.len() + 1;
         let position = LineIndex::new(&source).to_position(cursor as u32);
         for fresh in [true, false] {
-            call_types::INDEX_LOOKUPS.with(|count| count.set(0));
             let text = if fresh {
                 source.clone()
             } else {
@@ -314,12 +313,7 @@ fn parser_context_argument_head_requires_current_public_type() {
             )
             .unwrap();
             let types = result.items.iter().any(|item| item.label == "Item");
-            let expected_types = !fresh || callee == "choose";
-            assert_eq!(
-                call_types::INDEX_LOOKUPS.with(|count| count.get()),
-                usize::from(fresh)
-            );
-            if types != expected_types || result.is_incomplete == fresh {
+            if types || result.is_incomplete {
                 failures.push(format!(
                     "{callee} fresh={fresh}: Item={types}, incomplete={}",
                     result.is_incomplete

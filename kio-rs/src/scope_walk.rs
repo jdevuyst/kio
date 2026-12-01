@@ -29,15 +29,9 @@ mod qualified;
 pub(crate) use blocks::{BlockHeader, selected_block_header};
 #[cfg(feature = "lsp")]
 pub(crate) use qualified::{qualified_candidates, qualified_providers};
-#[cfg(feature = "lsp")]
-mod call_types;
 mod macro_scope;
 mod macros;
 mod source_references;
-#[cfg(feature = "repl-core")]
-pub(crate) use call_types::expression_callee_shadowed;
-#[cfg(feature = "lsp")]
-pub(crate) use call_types::{CallHead, public_call_head};
 pub(crate) use macro_scope::{MacroScope, MacroScopeMark};
 pub use macros::{MacroCalls, macro_calls, macro_calls_for_expression, macro_calls_for_items};
 #[cfg(feature = "lsp")]

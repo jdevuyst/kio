@@ -1,34 +1,14 @@
 use super::*;
 
 #[test]
-fn lsp_protocol_completion_argument_head_tracks_current_public_type() {
+fn lsp_protocol_completion_argument_slot_follows_its_delimiter() {
     let dir = TempDir::new("completion-public-call-head");
     dir.write_pkg_root_package();
     let sources = [
-        (
-            "fn identity(value: .) -> . { value }",
-            "identity",
-            false,
-            false,
-        ),
-        (
-            "fn identity[A](value: A) -> A { value }",
-            "identity",
-            true,
-            false,
-        ),
-        (
-            "fn identity(value: .) -> . { value }",
-            "missing",
-            true,
-            true,
-        ),
-        (
-            "fn identity(value: .) -> . { value }",
-            "identity",
-            false,
-            false,
-        ),
+        ("fn identity(value: .) -> . { value }", "identity"),
+        ("fn identity[A](value: A) -> A { value }", "identity"),
+        ("fn identity[A](value: A) -> A { value }", "identity[Item]"),
+        ("fn identity(value: .) -> . { value }", "missing"),
     ];
     let source = |declaration: &str, callee: &str| {
         format!(
@@ -39,7 +19,7 @@ fn lsp_protocol_completion_argument_head_tracks_current_public_type() {
     let uri = path_to_file_uri(&path);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
-    for (index, (declaration, callee, admits_type, incomplete)) in sources.into_iter().enumerate() {
+    for (index, (declaration, callee)) in sources.into_iter().enumerate() {
         let text = source(declaration, callee);
         let version = index as i64 + 1;
         if index == 0 {
@@ -57,27 +37,15 @@ fn lsp_protocol_completion_argument_head_tracks_current_public_type() {
         }
         let start = text.rfind("(value)").expect("call argument") + 1;
         let (line, character) = source_position(&text, start);
-        let deadline = Instant::now() + Duration::from_secs(15);
-        let result = loop {
-            let result = send_completion(&mut lsp, &uri, line, character);
-            if incomplete || result["isIncomplete"] == false {
-                break result;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "current public type not ready: {result}"
-            );
-            thread::sleep(Duration::from_millis(10));
-        };
-        assert_eq!(
-            completion_labels(&result).contains(&"Item"),
-            admits_type,
-            "version {version}: {result}"
-        );
-        assert_eq!(
-            result["isIncomplete"], incomplete,
-            "version {version}: {result}"
-        );
+        let result = send_completion(&mut lsp, &uri, line, character);
+        assert!(!completion_labels(&result).contains(&"Item"), "{result}");
+        assert_eq!(result["isIncomplete"], false, "{result}");
+        if let Some(start) = text.rfind("[Item]") {
+            let (line, character) = source_position(&text, start + 1);
+            let types = send_completion(&mut lsp, &uri, line, character);
+            assert!(completion_labels(&types).contains(&"Item"), "{types}");
+            assert!(!completion_labels(&types).contains(&"value"), "{types}");
+        }
         let value = result["items"]
             .as_array()
             .expect("items")

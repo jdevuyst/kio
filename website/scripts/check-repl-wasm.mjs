@@ -45,6 +45,13 @@ try {
   assert.equal(completion.replaceStart, 0)
   assert.equal(completion.replaceEnd, 2)
   assert.ok(completion.candidates.some(candidate => candidate.label === 'filter'))
+  for (const command of ['', ':type ', ':pure ']) {
+    for (const [argument, offersList] of [['filter[Li', true], ['filter(Li', false]]) {
+      const input = command + argument
+      const { candidates } = repl.complete(input, input.length)
+      assert.equal(candidates.some(item => item.label === 'List'), offersList, input)
+    }
+  }
   const continuationSource = 'if(.t) { () } el'
   const continuation = repl.complete(continuationSource, continuationSource.length)
   assert.equal(continuation.replaceStart, continuationSource.length - 2)

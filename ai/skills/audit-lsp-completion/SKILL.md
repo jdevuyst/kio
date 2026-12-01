@@ -30,6 +30,11 @@ For closed vocabularies, compare exact sets in both directions, not a few `conta
 
 For identifier eligibility, verify exact lexical/source-order scope, namespace and visibility: explicit selective/qualified imports and intrinsics, ordinary and recursive function/type heads, nominal heads and members, type parameters, lambda/function parameters, sequential/destructuring locals, and shadowing. Qualified candidates must follow the selected module or nominal identity; same-leaf names, unrelated loaded modules, and private foreign declarations supply no candidates or enrichment. An unavailable selected edge yields only the authenticated subset with truthful incompleteness, not a broad fallback pool.
 
+Compare completion at the same written type or value slot for a monomorphic,
+generic and unresolved callee. Exercise nested slots and member continuations
+such as `f[Item]` and `f(Item.mk(...))`. Check the text the suggestion inserts
+and whether it fits at the cursor with the surrounding delimiters.
+
 For keyed blocks, compare accepted field values, optionality and omission defaults
 with the shared field definitions and their completion consumers. Check missing
 key suggestions, nonrepeatable-key retraction, bare finite choices versus text,

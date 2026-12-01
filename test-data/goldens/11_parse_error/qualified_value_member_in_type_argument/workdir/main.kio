@@ -1,0 +1,7 @@
+mod main;
+
+import library as library;
+
+fn pick[T](value: T) -> T { value }
+
+pub fn run() -> . { pick[library.Token.mk](()) }

@@ -54,7 +54,7 @@ pub(crate) fn tooling_comptime_literals(
     };
     if probe.facts.suppression.is_some()
         || cursor.path.is_some()
-        || !matches!(cursor.slot, CursorSlot::Value | CursorSlot::Argument)
+        || cursor.slot != CursorSlot::Value
         || !module.is_some_and(|module| {
             module
                 .imports
@@ -119,7 +119,7 @@ pub(crate) fn tooling_operators(
         return Vec::new();
     }
     let expr_start = match cursor.slot {
-        CursorSlot::Value | CursorSlot::Argument => true,
+        CursorSlot::Value => true,
         CursorSlot::OperatorContinuation => false,
         _ => return Vec::new(),
     };
@@ -157,7 +157,7 @@ pub(crate) fn tooling_keywords(probe: &ToolingProbe<'_>) -> Vec<&'static str> {
         return Vec::new();
     }
     let mut words = cursor.keywords.clone();
-    if matches!(cursor.slot, CursorSlot::Value | CursorSlot::Argument) {
+    if cursor.slot == CursorSlot::Value {
         if recursive_owner(probe).is_none() {
             words.retain(|word| *word != "recur");
         }
@@ -289,7 +289,7 @@ pub(crate) fn tooling_candidates(probe: &ToolingProbe<'_>) -> Vec<Candidate> {
     match cursor.slot {
         CursorSlot::Value => namespace_candidates(probe, offset, Namespace::Value),
         CursorSlot::Type => namespace_candidates(probe, offset, Namespace::Type),
-        CursorSlot::Argument | CursorSlot::Capture => {
+        CursorSlot::Capture => {
             let mut result = namespace_candidates(probe, offset, Namespace::Value);
             result.extend(namespace_candidates(probe, offset, Namespace::Type));
             result

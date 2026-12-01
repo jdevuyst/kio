@@ -1,0 +1,5 @@
+mod main;
+
+fn pick[T](value: T) -> T { value }
+
+pub fn run() -> . { pick[42](()) }

@@ -914,65 +914,24 @@ mod tests {
     }
 
     #[test]
-    fn tooling_ordinary_argument_heads_retain_their_written_call_owner() {
-        let cases = [
-            ("identity(I|", "identity", false),
-            ("choose(I|)", "choose", false),
-            ("identity(|", "identity", false),
-            ("identity(, |", "identity", false),
-            ("identity((), I|", "identity", true),
-            ("identity((), |", "identity", true),
-            ("factory()(I|", "factory()", false),
-            ("outer(inner(I|", "inner", false),
-            ("outer(inner(I|)).< value", "inner", false),
-        ];
-        let mut failures = Vec::new();
-        for (marked, expected, has_prior_argument) in cases {
-            let cursor = marked.find('|').unwrap();
-            let source = marked.replace('|', "");
-            let probe = probe_tooling(&source, None, Some(cursor as u32), None);
-            let call = probe
-                .facts
-                .cursor
-                .as_ref()
-                .and_then(|context| context.call.as_ref());
-            if let Some(call) = call {
-                let span = call.callee.span();
-                let actual = &source[span.start as usize..span.end as usize];
-                if actual != expected || call.has_prior_argument != has_prior_argument {
-                    failures.push(format!(
-                        "{marked}: {call:?}; expected {expected}, prior={has_prior_argument}"
-                    ));
-                }
-            } else {
-                failures.push(format!(
-                    "{marked}: no ordinary call owner: {:?}",
-                    probe.facts.cursor
-                ));
-            }
-        }
-        assert!(failures.is_empty(), "{}", failures.join("\n"));
-    }
-
-    #[test]
-    fn tooling_other_argument_and_nested_type_owners_do_not_inherit_direct_calls() {
-        let mut failures = Vec::new();
-        for marked in [
-            "value.>identity[I|",
-            "recur(poly) again[I|",
-            "identity[I|].< value",
-            "outer(.(x: I|) { x })",
-            "outer[(I|)]",
+    fn tooling_call_slots_follow_the_innermost_written_delimiter() {
+        for (marked, expected) in [
+            ("identity(I|", CursorSlot::Value),
+            ("identity(, |", CursorSlot::Value),
+            ("identity((), |", CursorSlot::Value),
+            ("factory()(I|", CursorSlot::Value),
+            ("outer(inner(I|)).< value", CursorSlot::Value),
+            ("value.>identity[I|", CursorSlot::Type),
+            ("recur(poly) again[I|", CursorSlot::Type),
+            ("identity[I|].< value", CursorSlot::Type),
+            ("outer(.(x: I|) { x })", CursorSlot::Type),
+            ("outer[(I|)]", CursorSlot::Type),
         ] {
             let cursor = marked.find('|').unwrap();
             let source = marked.replace('|', "");
             let probe = probe_tooling(&source, None, Some(cursor as u32), None);
-            let context = probe.facts.cursor.expect(marked);
-            if context.call.is_some() {
-                failures.push(format!("{marked}: {context:?}"));
-            }
+            assert_eq!(probe.facts.cursor.expect(marked).slot, expected, "{marked}");
         }
-        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     #[test]
@@ -2176,7 +2135,7 @@ mod tests {
         assert!(probe.facts.recovered_group);
         assert_eq!(
             probe.facts.cursor.as_ref().expect("argument gap").slot,
-            CursorSlot::Argument
+            CursorSlot::Value
         );
         let region = probe.facts.regions.last().expect("function body region");
         assert!(region.recovered);

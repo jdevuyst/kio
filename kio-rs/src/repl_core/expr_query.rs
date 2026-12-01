@@ -122,6 +122,29 @@ pub(super) fn classify_input_for_repl(input: &str) -> Result<Option<InputKind>, 
     }
 }
 
+/// Whether an unfinished dual-query argument can still select a bare name.
+/// Use the same token shapes as the submitted query, allowing an open path
+/// or parenthesized operator to finish.
+pub(super) fn may_be_bare_name(input: &str) -> bool {
+    let Ok(tokens) = lex(input) else {
+        return false;
+    };
+    let mut kinds: Vec<_> = tokens.iter().map(|token| &token.kind).collect();
+    if kinds.is_empty() || bare_name_of(&kinds).is_some() {
+        return true;
+    }
+    match kinds.as_slice() {
+        [TokenKind::LParen] => true,
+        [TokenKind::LParen, TokenKind::SymbolRun(op)] => op != ".",
+        [TokenKind::Ident(_), .., TokenKind::SymbolRun(sep)] if sep == "." || sep == "/" => {
+            let item = TokenKind::Ident(String::new());
+            kinds.push(&item);
+            bare_name_of(&kinds).is_some()
+        }
+        _ => false,
+    }
+}
+
 /// The primary parser cause, located in the exact submitted expression.
 /// Source-bound enrichments from the surrounding module are not prompt evidence.
 #[derive(Debug)]

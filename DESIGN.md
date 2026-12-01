@@ -130,6 +130,11 @@ or greediness, can make parentheses unnecessary. Where those rules leave
 competing groupings, Kio requires parentheses rather than choosing by incidental
 parser order or by which interpretation happens to succeed.
 
+Readers should be able to tell from local syntax whether a complete construct
+is a type or a value expression. While it is being written, a prefix can admit
+both readings. The enclosing construct or a later token should settle the
+distinction independently of type inference.
+
 ### Products and function calls
 
 Tuples are ordinary structural products. Kio chooses right-associated binary

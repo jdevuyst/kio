@@ -717,7 +717,6 @@ pub(crate) enum CursorSlot {
     Type,
     ModulePath,
     ImportProvider,
-    Argument,
     Capture,
     RecursiveCallee,
     RecursiveAnnotation,
@@ -773,7 +772,6 @@ pub(crate) struct CursorContext {
     /// Other parsed target headers in the same build block, excluding this atom.
     pub(crate) target_ids: Vec<String>,
     pub(crate) operator_prefix: Option<Vec<String>>,
-    pub(crate) call: Option<CallCursor>,
     pub(crate) recursive_annotations: Option<RecursiveAnnotationCursor>,
 }
 
@@ -826,12 +824,6 @@ impl CursorContext {
         }
         (primary, canonical, additional)
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CallCursor {
-    pub(crate) callee: Expr,
-    pub(crate) has_prior_argument: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9459,6 +9451,12 @@ impl<'a> Parser<'a> {
             Some(TokenKind::Ident(_)) => self.type_path(),
             Some(_) if self.peek_starts_type_param() => self.type_prefix_signature(),
             Some(TokenKind::LParen) => self.type_paren(),
+            Some(
+                TokenKind::StrLit(_)
+                | TokenKind::IntLit { .. }
+                | TokenKind::FloatLit { .. }
+                | TokenKind::BoolLit(_),
+            ) => Err(self.err_here("expected a type, found a value literal")),
             _ => Err(self.err_here("expected type expression")),
         }
     }
@@ -9471,6 +9469,15 @@ impl<'a> Parser<'a> {
         let mut path_cursor = self.cursor.clone();
         path_cursor.advance();
         let segments = self.type_path_segments()?;
+        if let [owner, member] = segments.as_slice()
+            && crate::naming::is_type_reference_name(&owner.name)
+            && crate::naming::is_value_name(&member.name)
+        {
+            return Err(self.err(
+                Span::new(first_span.start, member.span.end),
+                "expected a type, found a value member",
+            ));
+        }
         for qualifier in segments.iter().take(segments.len().saturating_sub(1)) {
             Self::validate_value_name(&qualifier.name, qualifier.span)?;
         }
@@ -9531,6 +9538,27 @@ impl<'a> Parser<'a> {
             std::mem::take(&mut argument.meta_mut().leading_trivia),
         );
         argument.meta_mut().leading_trivia = leading;
+        if matches!(argument, Type::Unit { .. })
+            && self.peek_span().start == argument.span().end
+            && matches!(self.peek(), Some(TokenKind::Ident(name)) if name == "t" || name == "f")
+            && !matches!(self.peek_at(1), Some(TokenKind::SymbolRun(run)) if run == ".")
+        {
+            return Err(self.err(
+                Span::new(argument.span().start, self.peek_span().end),
+                "expected a type, found a value literal",
+            ));
+        }
+        if matches!(argument, Type::Path { .. })
+            && self.at_sym(".")
+            && matches!(self.peek_at(1), Some(TokenKind::Ident(member)) if crate::naming::is_value_name(&member))
+        {
+            self.advance();
+            let member = self.peek_span();
+            return Err(self.err(
+                Span::new(argument.span().start, member.end),
+                "expected a type argument, found a value member",
+            ));
+        }
         if matches!(self.peek(), Some(TokenKind::Comma)) {
             return Err(self.err_here(
                 "each bracket contains one type argument; write `[A][B]` instead of `[A, B]`",
@@ -10304,7 +10332,6 @@ impl<'a> Parser<'a> {
             config_value: None,
             target_ids: Vec::new(),
             operator_prefix: None,
-            call: None,
             recursive_annotations: None,
         });
     }
@@ -10504,8 +10531,7 @@ impl<'a> Parser<'a> {
                 matches!(
                     token.kind,
                     TokenKind::Ident(_) | TokenKind::SymbolRun(_) | TokenKind::Slot1
-                ) || (matches!(slot, CursorSlot::Value | CursorSlot::Argument)
-                    && token.kind == TokenKind::Slot2)
+                ) || (slot == CursorSlot::Value && token.kind == TokenKind::Slot2)
             })
             .filter(|token| token.span.start <= cursor && cursor <= token.span.end)
             .map_or(Span::new(cursor, cursor), |token| token.span);
@@ -10528,7 +10554,6 @@ impl<'a> Parser<'a> {
                 config_value: None,
                 target_ids: Vec::new(),
                 operator_prefix: None,
-                call: None,
                 recursive_annotations: None,
             });
         }
@@ -10765,7 +10790,7 @@ impl<'a> Parser<'a> {
                         &mut e.meta_mut().trailing_trivia,
                         self.peek_leading_trivia(),
                     );
-                    let (args, end, source_trivia) = self.call_arg_list(Some(&e), Vec::new())?;
+                    let (args, end, source_trivia) = self.call_arg_list(Vec::new())?;
                     if args.is_empty() && self.peek_left_call_splice_flavor().is_some() {
                         return Err(empty_ufcs_arg_list_error(Span::new(list_start, end)));
                     }
@@ -10851,7 +10876,7 @@ impl<'a> Parser<'a> {
                         if matches!(self.peek(), Some(TokenKind::LParen)) {
                             let list_start = self.peek_span().start;
                             let (args, end, source_trivia) =
-                                self.call_arg_list(None, self.peek_leading_trivia())?;
+                                self.call_arg_list(self.peek_leading_trivia())?;
                             if args.is_empty() {
                                 return Err(empty_ufcs_arg_list_error(Span::new(list_start, end)));
                             }
@@ -10916,17 +10941,6 @@ impl<'a> Parser<'a> {
         }
         let (callee, callee_span, args, source_trivia) =
             self.split_left_call_splice(lhs, splice_span)?;
-        if let Some(context) = self
-            .tooling
-            .as_mut()
-            .and_then(|tooling| tooling.facts.cursor.as_mut())
-            && context
-                .call
-                .as_ref()
-                .is_some_and(|call| call.callee.span() == callee_span)
-        {
-            context.call = None;
-        }
         let leading = self.peek_leading_trivia();
         self.advance();
         let mut inserted = self.expr_tight_call_arg()?;
@@ -10968,7 +10982,7 @@ impl<'a> Parser<'a> {
                 &mut e.meta_mut().trailing_trivia,
                 self.peek_leading_trivia(),
             );
-            let (args, end, source_trivia) = self.call_arg_list(None, Vec::new())?;
+            let (args, end, source_trivia) = self.call_arg_list(Vec::new())?;
             e = Expr::Call {
                 source_trivia,
                 occurrence: Default::default(),
@@ -11327,7 +11341,7 @@ impl<'a> Parser<'a> {
         while matches!(self.peek(), Some(TokenKind::LParen)) {
             let list_start = self.peek_span().start;
             let leading = self.peek_leading_trivia();
-            let result = self.call_arg_list(None, leading);
+            let result = self.call_arg_list(leading);
             self.record_block_cursor(
                 &name,
                 head_span,
@@ -11652,7 +11666,7 @@ impl<'a> Parser<'a> {
             _ => unreachable!(),
         };
         let leading = self.peek_leading_trivia();
-        let (mut args, end, source_trivia) = self.call_arg_list(None, leading)?;
+        let (mut args, end, source_trivia) = self.call_arg_list(leading)?;
         if args.len() != 1 {
             return Err(self.err(
                 Span::new(start, end),
@@ -11821,7 +11835,7 @@ impl<'a> Parser<'a> {
                 } else {
                     saw_value = true;
                     append_relocated_trivia(&mut leading, self.peek_leading_trivia());
-                    self.call_arg_list(None, leading)?
+                    self.call_arg_list(leading)?
                 };
                 stages.push(CallStage {
                     occurrence: Default::default(),
@@ -12909,11 +12923,7 @@ impl<'a> Parser<'a> {
     /// merged forward, so the leading-comma multi-line layout
     /// (`( , a , b )`) and the inline form (`(a, b)`) both yield
     /// the same arg-trivia AST.
-    fn call_arg_list(
-        &mut self,
-        callee: Option<&Expr>,
-        mut pending_trivia: Vec<Trivia>,
-    ) -> Result<ParsedCallArgs, Error> {
+    fn call_arg_list(&mut self, mut pending_trivia: Vec<Trivia>) -> Result<ParsedCallArgs, Error> {
         self.expect_kind(TokenKind::LParen, "`(`")?;
         let mut args = Vec::new();
         // A compact call head can transfer its comments into the list;
@@ -12921,11 +12931,10 @@ impl<'a> Parser<'a> {
         append_relocated_trivia(&mut pending_trivia, self.peek_leading_trivia());
         self.skip_commas_with_trivia(&mut pending_trivia);
         if matches!(self.peek(), Some(TokenKind::RParen)) {
-            self.call_argument_cursor(callee, false);
+            self.cursor_choices(CursorSlot::Value, &["recur"]);
         }
         while !matches!(self.peek(), Some(TokenKind::RParen)) {
             let leading = std::mem::take(&mut pending_trivia);
-            self.call_argument_cursor(callee, !args.is_empty());
             let mut arg = self.call_arg()?;
             inject_meta_trivia(arg.meta_mut(), leading);
             args.push(arg);
@@ -12935,7 +12944,7 @@ impl<'a> Parser<'a> {
             let saw_comma = self.skip_commas_with_trivia(&mut pending_trivia);
             if matches!(self.peek(), Some(TokenKind::RParen)) {
                 if saw_comma {
-                    self.call_argument_cursor(callee, true);
+                    self.cursor_choices(CursorSlot::Value, &["recur"]);
                 }
                 break;
             }
@@ -12947,29 +12956,9 @@ impl<'a> Parser<'a> {
         Ok((args, end, DelimitedTrivia::from_closing(pending_trivia)))
     }
 
-    fn call_argument_cursor(&mut self, callee: Option<&Expr>, has_prior_argument: bool) {
-        let unclaimed = self
-            .tooling
-            .as_ref()
-            .is_some_and(|tooling| tooling.facts.cursor.is_none());
-        self.cursor_choices(CursorSlot::Argument, &["recur"]);
-        if unclaimed
-            && let Some(callee) = callee
-            && let Some(context) = self
-                .tooling
-                .as_mut()
-                .and_then(|tooling| tooling.facts.cursor.as_mut())
-        {
-            context.call = Some(CallCursor {
-                callee: callee.clone(),
-                has_prior_argument,
-            });
-        }
-    }
-
     /// Parentheses contain values; explicit type arguments use brackets.
     fn call_arg(&mut self) -> Result<CallArg, Error> {
-        self.cursor_choices(CursorSlot::Argument, &["recur"]);
+        self.cursor_choices(CursorSlot::Value, &["recur"]);
         self.validate_call_arg_path_names()?;
         let value = self.expr()?;
         Self::ensure_value_operand(&value).map_err(|error| {

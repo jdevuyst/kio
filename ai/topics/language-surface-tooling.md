@@ -67,6 +67,13 @@ control flow. Distinguish ordinary structural composition from operator
 associativity, chain-slot permissions and final-word atoms; test how those permissions
 interact rather than checking each only in isolation.
 
+For type and value syntax, show what the enclosing position requires and
+where a completed form establishes its category. Exercise shared prefixes
+through their legal continuations. For example, a qualified type can become
+the owner of a value member. Inside a call, `f[T]` and `f(x)` establish their
+respective argument categories even while the callee is unresolved. Use those
+boundaries for completion and wrong-category diagnostics.
+
 For overlapping continuations, closing tokens or competing chain directions,
 state the public boundary rule and show parenthesized alternatives. Flag a
 choice made only by branch order, lookup order or successful trial parsing.
