@@ -1149,20 +1149,23 @@ fn canonicalize_call_args(
     use crate::ast::CallArg;
     let call_span = call_site.span;
     let mut new_args: Vec<CallArg<Prime>> = Vec::with_capacity(args.len() + 2);
-    use crate::pass::typecheck_core::{CanonicalCallCursor, CanonicalCallSlot, WrittenCallArg};
-    let mut args = args.into_iter();
-    let mut cursor = CanonicalCallCursor::default();
-    loop {
-        let written = args.as_slice().first().map(|arg| match arg {
+    use crate::pass::typecheck_core::{
+        CanonicalCallSlot, RecordedCallSlot, WrittenCallArg, next_canonical_call_slot,
+    };
+    let mut args = args.into_iter().peekable();
+    for index in 0.. {
+        let recorded = if elabs.is_call_implicit_unit_slot(module_path, call_site.id, index) {
+            Some(RecordedCallSlot::ImplicitUnit)
+        } else {
+            elabs
+                .type_resolution_for(module_path, call_site.id, index)
+                .map(RecordedCallSlot::Type)
+        };
+        let slot = next_canonical_call_slot(&mut args, recorded, |arg| match arg {
             CallArg::Type(_) => WrittenCallArg::Type,
             CallArg::Value(_) => WrittenCallArg::Value,
         });
-        let implicit =
-            elabs.is_call_implicit_unit_slot(module_path, call_site.id, cursor.canonical());
-        let resolution = (!implicit)
-            .then(|| elabs.type_resolution_for(module_path, call_site.id, cursor.canonical()))
-            .flatten();
-        match cursor.advance(written, implicit, resolution.is_some()) {
+        match slot {
             Some(CanonicalCallSlot::ImplicitUnit) => {
                 new_args.push(CallArg::Value(crate::ast::Expr::Unit {
                     source_trivia: Default::default(),
@@ -1170,18 +1173,13 @@ fn canonicalize_call_args(
                     meta: crate::ast::Meta::new(call_span),
                 }))
             }
-            Some(CanonicalCallSlot::Written) => {
-                new_args.push(args.next().expect("peeked call argument exists"));
-            }
-            Some(CanonicalCallSlot::ResolvedType { consume_written }) => {
+            Some(CanonicalCallSlot::Written(arg)) => new_args.push(arg),
+            Some(CanonicalCallSlot::ResolvedType(resolution)) => {
                 new_args.push(CallArg::Type(prime_recorded_type(
-                    resolution.expect("resolved canonical slot has a recorded type"),
+                    resolution,
                     requalifier,
                     type_binders,
                 )));
-                if consume_written {
-                    let _ = args.next().expect("peeked call argument exists");
-                }
             }
             None => break,
         }

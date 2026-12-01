@@ -131,7 +131,7 @@ enum PublicationCommand<T> {
     },
     MacroOutputStage {
         call_site: crate::ast::ExpressionSite,
-        stage: usize,
+        stage: super::MacroOutputStage,
     },
     CallSplit {
         call_site: crate::ast::ExpressionSite,
@@ -811,7 +811,7 @@ impl PublicationBuilder {
     pub(crate) fn record_macro_output_stage(
         &mut self,
         call_site: crate::ast::ExpressionSite,
-        stage: usize,
+        stage: super::MacroOutputStage,
     ) {
         self.push_command(PublicationCommand::MacroOutputStage { call_site, stage });
     }

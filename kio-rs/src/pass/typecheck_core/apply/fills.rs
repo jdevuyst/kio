@@ -1410,40 +1410,21 @@ impl<'m> MarkedProjection<'m> {
                 })
             })
             .collect::<Result<Vec<_>, crate::error::Error>>()?;
-        let aligned_checked = match checked {
-            ProjectedCheckedResult::Recipe(recipe) => {
-                ProjectedCheckedResult::Recipe(alignment.apply_recipe(recipe)?)
-            }
-            ProjectedCheckedResult::Closed(term) => ProjectedCheckedResult::Closed(
-                term.rebind_reflection(&alignment.bindings)
-                    .map(crate::normalization::EvalRef::new)
-                    .unwrap_or_else(|| term.clone()),
-            ),
-        };
+        let aligned_checked = alignment.apply_checked(checked)?;
         #[cfg(test)]
         if let Some(observations) = returned_relation_observations {
             record_returned_fill_relations(&tcx.env.module_path, span, observations);
         }
 
-        {
-            let equations = relations.iter().map(|relation| {
-                (
-                    relation.candidate.clone(),
-                    relation.destination.clone(),
-                    span,
-                )
-            });
-            let (store, _owner, delta, _publication) = frontier.parts_mut();
-            let mismatch =
-                |left: &crate::pass::typecheck_core::ScopedType,
-                 right: &crate::pass::typecheck_core::ScopedType,
-                 span| { alignment.rigid_mismatch(left, right, span) };
-            let context = crate::pass::typecheck_core::RigidMismatchContext {
-                context: tcx,
-                mismatch: Some(&mismatch),
-            };
-            store.constrain_equations_atomically(delta, equations, &context)?;
-        }
+        let equations = relations.iter().map(|relation| {
+            (
+                relation.candidate.clone(),
+                relation.destination.clone(),
+                span,
+            )
+        });
+        let (store, _, delta, _) = frontier.parts_mut();
+        alignment.pending = alignment.constrain_fills(equations, store, delta, tcx)?;
         *checked = aligned_checked;
         self.reflection_alignment = Some(Box::new(alignment));
 
@@ -1509,7 +1490,10 @@ impl<'m> MarkedProjection<'m> {
         };
         let typed = crate::pass::typecheck_full::TypedUserMacroCall {
             layers,
-            result_ty: Some(public_residual_result.ty().clone()),
+            result_ty: Some(transcript.immediate_result.map_or_else(
+                || public_residual_result.ty().clone(),
+                |immediate| *immediate,
+            )),
         };
         assert_eq!(
             self.next_close_producer, self.next_producer,
@@ -8869,6 +8853,13 @@ pub(crate) fn projected_type_arguments(
         .map(Some)
 }
 
+struct PendingHeadEquation {
+    left: crate::pass::typecheck_core::ScopedType,
+    right: crate::pass::typecheck_core::ScopedType,
+    left_binding: usize,
+    right_binding: usize,
+}
+
 #[derive(Default)]
 struct ProjectedTypeAlignment {
     scope_context: Option<crate::pass::typecheck_core::ScopedType>,
@@ -8884,6 +8875,7 @@ struct ProjectedTypeAlignment {
         crate::normalization::ReflectedVariable,
     )>,
     correspondence: bool,
+    pending: Vec<PendingHeadEquation>,
 }
 
 impl ProjectedTypeAlignment {
@@ -9024,6 +9016,180 @@ impl ProjectedTypeAlignment {
             }
             self.references.push(reference);
         }
+    }
+
+    fn opened_binding(&self, ty: &crate::pass::typecheck_core::ScopedType) -> Option<usize> {
+        let crate::ast::Type::Path { segments, .. } = ty.ty().as_type() else {
+            return None;
+        };
+        let [head] = segments.as_slice() else {
+            return None;
+        };
+        self.bindings.iter().position(|(_, alias, reference)| {
+            alias == head.as_str()
+                && reference.is_opened()
+                && ty.has_opened_reflection_head(
+                    alias,
+                    &crate::ast::Kind::arrow_chain(reference.arity()),
+                )
+        })
+    }
+
+    fn constrain_fills(
+        &self,
+        equations: impl IntoIterator<
+            Item = (
+                crate::pass::typecheck_core::ScopedType,
+                crate::pass::typecheck_core::ScopedType,
+                crate::span::Span,
+            ),
+        >,
+        store: &crate::pass::typecheck_core::GoalStore,
+        delta: &mut crate::pass::typecheck_core::GoalDelta,
+        tcx: &super::TypeCtx<'_, '_, crate::ast::Lowered>,
+    ) -> Result<Vec<PendingHeadEquation>, crate::error::Error> {
+        use crate::normalization::{TypeComparison, type_correspondence};
+        let pending = std::cell::RefCell::new(Vec::new());
+        let context = crate::pass::typecheck_core::RigidEquationContext {
+            context: tcx,
+            handle: &|left, right, span| {
+                if let (Some(a), Some(b)) = (self.opened_binding(left), self.opened_binding(right))
+                {
+                    let left_head = &self.bindings[a].2;
+                    let right_head = &self.bindings[b].2;
+                    if left_head.arity() == right_head.arity()
+                        && matches!(
+                            type_correspondence(&left_head.as_type(), &right_head.as_type()),
+                            Ok(TypeComparison::Undetermined)
+                        )
+                    {
+                        // An applied head's arguments may help determine its containing
+                        // scheme. Relating them now would assume the equality being checked.
+                        pending.borrow_mut().push(PendingHeadEquation {
+                            left: left.clone(),
+                            right: right.clone(),
+                            left_binding: a,
+                            right_binding: b,
+                        });
+                        return Some(Ok(()));
+                    }
+                }
+                self.rigid_mismatch(left, right, span).map(Err)
+            },
+        };
+        store.constrain_equations_atomically(delta, equations, &context)?;
+        Ok(pending.into_inner())
+    }
+
+    fn complete_fill_correspondence(
+        &mut self,
+        checked: &mut ProjectedCheckedResult,
+        span: crate::span::Span,
+        frontier: &mut super::frontier::ConnectedCallFrontier<'_, '_>,
+        tcx: &super::TypeCtx<'_, '_, crate::ast::Lowered>,
+    ) -> Result<(), crate::error::Error> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let (store, _, delta, _) = frontier.parts_mut();
+        let initial_names: Vec<_> = self
+            .bindings
+            .iter()
+            .map(|(_, name, _)| name.clone())
+            .collect();
+        while !self.pending.is_empty() {
+            let pending = std::mem::take(&mut self.pending);
+            // After a head is proven equal, its arguments can expose a nested
+            // head equation. Each pass merges at least one pair of distinct names.
+            for equation in &pending {
+                let (_, left_name, left) = self.bindings[equation.left_binding].clone();
+                let (_, right_name, right) = self.bindings[equation.right_binding].clone();
+                if left_name == right_name {
+                    continue;
+                }
+                let complete = |variable: &crate::normalization::ReflectedVariable| {
+                    variable.resolve_scoped_owners(|owner, environment| {
+                        let known = store.try_zonk_goal_free(delta, owner.clone(), tcx)?.ok_or_else(||
+                            crate::error::Error::macro_error(span, "generic parameter correspondence requires complete containing types"))?;
+                        crate::pass::typecheck_full::reflect_projected_type(
+                            known.ty(),
+                            tcx,
+                            &known,
+                            environment,
+                        )
+                    })
+                };
+                let left = complete(&left)?;
+                let right = complete(&right)?;
+                if !crate::normalization::reflected_variables_correspond(&left, &right) {
+                    return Err(crate::error::Error::macro_error(
+                        span,
+                        "the generic parameters in the returned fill belong to different containing types",
+                    ));
+                }
+                for (_, alias, representative) in &mut self.bindings {
+                    if *alias == left_name || *alias == right_name {
+                        *alias = left_name.clone();
+                        *representative = left.clone();
+                    }
+                }
+            }
+            let renames: HashMap<_, _> = initial_names
+                .iter()
+                .zip(&self.bindings)
+                .filter(|(old, (_, new, _))| *old != new)
+                .map(|(old, (_, new, variable))| {
+                    (
+                        old.clone(),
+                        (new.clone(), crate::ast::Kind::arrow_chain(variable.arity())),
+                    )
+                })
+                .collect();
+            let rebind = |ty: &crate::pass::typecheck_core::ScopedType| {
+                let mut used = std::collections::HashSet::new();
+                crate::pass::typecheck_core::collect_free_type_vars(ty.ty().as_type(), &mut used);
+                let mut names = HashMap::new();
+                let mut bindings = Vec::new();
+                for old in used {
+                    if let Some((new, kind)) = renames.get(&old)
+                        && ty.has_opened_reflection_head(&old, kind)
+                    {
+                        names.insert(old, new.clone());
+                        bindings.push((new.clone(), kind.clone(), None));
+                    }
+                }
+                ty.projected_reflection_rebind(&names, &bindings)
+                    .ok_or_else(|| {
+                        crate::error::Error::macro_error(
+                            span,
+                            "reflected fill operands have incompatible lexical scopes",
+                        )
+                    })
+            };
+            let equations = pending
+                .iter()
+                .map(|eq| Ok((rebind(&eq.left)?, rebind(&eq.right)?, span)))
+                .collect::<Result<Vec<_>, crate::error::Error>>()?;
+            self.pending = self.constrain_fills(equations, store, delta, tcx)?;
+        }
+        *checked = self.apply_checked(checked)?;
+        Ok(())
+    }
+
+    fn apply_checked(
+        &self,
+        checked: &ProjectedCheckedResult,
+    ) -> Result<ProjectedCheckedResult, crate::error::Error> {
+        Ok(match checked {
+            ProjectedCheckedResult::Recipe(recipe) => {
+                ProjectedCheckedResult::Recipe(self.apply_recipe(recipe)?)
+            }
+            ProjectedCheckedResult::Closed(term) => ProjectedCheckedResult::Closed(
+                term.rebind_reflection(&self.bindings)
+                    .map(crate::normalization::EvalRef::new)
+                    .unwrap_or_else(|| term.clone()),
+            ),
+        })
     }
 
     fn rigid_mismatch(
@@ -11560,7 +11726,7 @@ impl FillAdoption {
     pub(super) fn advance<'m>(
         &mut self,
         projection: &mut MarkedProjection<'m>,
-        checked: &ProjectedCheckedResult,
+        checked: &mut ProjectedCheckedResult,
         output: &crate::pass::typecheck_core::ScopedType,
         mode: super::frontier::FrontierMode,
         span: crate::span::Span,
@@ -11696,6 +11862,9 @@ impl FillAdoption {
                     if !projection.natural_result {
                         let (store, _owner, delta, _publication) = frontier.parts_mut();
                         store.require_goal_free_after_delta(delta, output.clone(), tcx)?;
+                    }
+                    if let Some(alignment) = &mut projection.reflection_alignment {
+                        alignment.complete_fill_correspondence(checked, span, frontier, tcx)?;
                     }
                     let terminal_result = projection
                         .terminal_result
@@ -15856,7 +16025,8 @@ mod tests {
         };
         let output = completed.scoped().clone();
         projection.terminal_result = Some(output.clone());
-        let checked = ProjectedCheckedResult::Recipe(projection.sources[0].header.recipe().clone());
+        let mut checked =
+            ProjectedCheckedResult::Recipe(projection.sources[0].header.recipe().clone());
         let mut adoption = FillAdoption {
             relations: Vec::new(),
             relation_producers: vec![0, 1],
@@ -15871,7 +16041,7 @@ mod tests {
             adoption
                 .advance(
                     &mut projection,
-                    &checked,
+                    &mut checked,
                     &output,
                     mode,
                     source.span(),
@@ -16131,7 +16301,7 @@ mod tests {
             let request = match adoption
                 .advance(
                     &mut projection,
-                    &checked,
+                    &mut checked,
                     &result,
                     super::super::frontier::FrontierMode::Final,
                     span,
@@ -16195,7 +16365,7 @@ mod tests {
                 adoption
                     .advance(
                         &mut projection,
-                        &checked,
+                        &mut checked,
                         &result,
                         super::super::frontier::FrontierMode::Final,
                         span,
@@ -17821,6 +17991,8 @@ mod tests {
                 source_span: source.span(),
                 layers: Vec::new(),
                 terminal_type_layer: None,
+                public_layers: 0,
+                immediate_result: None,
             }),
             sources: vec![RetainedProjectedSource {
                 state: Some(StagedOperand::Completed {

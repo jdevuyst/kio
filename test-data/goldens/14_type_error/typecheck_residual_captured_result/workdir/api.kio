@@ -1,0 +1,5 @@
+mod api;
+
+fn poly[X][Y](x: X, _y: Y) -> X { x }
+
+pub fn captured[Y]() -> [Z] (Z & Z) -> Z { poly[Y] }

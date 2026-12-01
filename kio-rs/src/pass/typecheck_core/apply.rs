@@ -2453,7 +2453,13 @@ where
         ));
         subst.insert(binder.name.clone(), canonical);
     }
-    let substituted = subst_type(body, &subst);
+    let remaining_binders = &binders[args.len()..];
+    let residual = if remaining_binders.is_empty() {
+        subst_type(body, &subst)
+    } else {
+        let scheme = wrap_foralls(remaining_binders, body.clone(), body.span());
+        subst_type(&scheme, &subst)
+    };
     if let Some(slot_offset) = publication_slot_offset {
         publish_written_call_type_argument_binders(args, tcx)?;
         for (index, resolved) in resolutions.into_iter().enumerate() {
@@ -2462,7 +2468,7 @@ where
         }
     }
     Ok(InternedType::fresh_with_identity(
-        wrap_foralls(&binders[args.len()..], substituted, body.span()),
+        residual,
         result_canonical,
     ))
 }
@@ -2990,18 +2996,30 @@ struct UserMacroCallTranscript {
     source_span: Span,
     layers: Vec<UserMacroCallTranscriptLayer>,
     terminal_type_layer: Option<UserMacroTerminalTypeLayerCapability>,
+    public_layers: usize,
+    // Once the macro's declaration is complete, the shared call driver can
+    // specialize its returned value. Only the original result enters its ABI.
+    immediate_result: Option<Box<InternedType<crate::ast::Lowered>>>,
 }
 
 #[cfg(feature = "surface")]
 struct UserMacroTerminalTypeLayerCapability {
-    action: crate::ast::NodeId,
-    source_span: Span,
     ordinal: usize,
     params: Vec<crate::ast::TypeParam>,
 }
 
 #[cfg(feature = "surface")]
 impl UserMacroCallTranscript {
+    fn can_specialize_result(&self) -> bool {
+        self.layers.len() == self.public_layers
+            && self.layers.iter().any(|layer| layer.value_layer_consumed)
+            && (self.terminal_public_layer_fulfilled()
+                || self
+                    .layers
+                    .last()
+                    .is_some_and(|layer| layer.value_layer_consumed))
+    }
+
     fn terminal_public_layer_ready(&self) -> bool {
         self.terminal_type_layer.as_ref().is_some_and(|terminal| {
             assert!(
@@ -3032,11 +3050,11 @@ impl UserMacroCallTranscript {
             return;
         };
         assert_eq!(
-            terminal.action, action,
+            self.action, action,
             "a macro terminal layer returned to another action"
         );
         assert_eq!(
-            terminal.source_span, source_span,
+            self.source_span, source_span,
             "a macro terminal layer returned to another source"
         );
         assert_eq!(
@@ -7623,8 +7641,6 @@ impl<'m> OrdinaryValueCursor<'m> {
                 let terminal_type_layer =
                     action.terminal_type_only_layer().map(|(ordinal, params)| {
                         UserMacroTerminalTypeLayerCapability {
-                            action: action.node_id(),
-                            source_span: span,
                             ordinal,
                             params: params.to_vec(),
                         }
@@ -7634,6 +7650,8 @@ impl<'m> OrdinaryValueCursor<'m> {
                     source_span: span,
                     layers: Vec::new(),
                     terminal_type_layer,
+                    public_layers: action.public_layer_count(),
+                    immediate_result: None,
                 });
                 let mut selecting = open_selecting_goal_call(
                     &callee,
@@ -10121,11 +10139,7 @@ impl<'m> OrdinaryValueCursor<'m> {
             .as_ref()
             .expect("a ready terminal public layer retains its capability");
         assert_eq!(
-            terminal.action, transcript.action,
-            "a macro terminal layer crossed action identities"
-        );
-        assert_eq!(
-            terminal.source_span,
+            transcript.source_span,
             source.span(),
             "a macro terminal layer crossed source actions"
         );
@@ -10482,6 +10496,16 @@ impl<'m> OrdinaryValueCursor<'m> {
                         );
                     }
                     let returned_owner = frontier.owner();
+                    let mut transcript = completed.call.user_macro_transcript.take();
+                    let specializes_macro_result = transcript.as_mut().is_some_and(|transcript| {
+                        if !transcript.can_specialize_result() {
+                            return false;
+                        }
+                        transcript
+                            .immediate_result
+                            .get_or_insert_with(|| Box::new(returned.ty().clone()));
+                        true
+                    });
                     let successor = Self::begin_selected_successor(
                         source,
                         completed.call.call_site,
@@ -10494,12 +10518,32 @@ impl<'m> OrdinaryValueCursor<'m> {
                         },
                         Vec::new(),
                         split_after,
-                        completed.call.user_macro_transcript.take(),
+                        transcript,
                         effective_expected.cloned(),
                         EmptyCallMode::ResidualTypeApplication,
                         frontier,
                         tcx,
                     )?;
+                    if specializes_macro_result {
+                        let PlannedOrdinaryValue::Call(OrdinaryCallContinuation::Selecting(
+                            selected,
+                        )) = &successor.cursor.planned
+                        else {
+                            unreachable!(
+                                "a contextual result application starts at a selected type layer"
+                            );
+                        };
+                        let count = selected.call.shape.binders.len();
+                        assert!(count > 0 && !selected.call.shape.has_value_layer);
+                        let (_, _, publication) = frontier.publication_mut();
+                        publication.record_macro_output_stage(
+                            completed.call.call_site,
+                            crate::pass::typecheck_full::MacroOutputStage::ContextualTypes {
+                                first: split_after,
+                                count,
+                            },
+                        );
+                    }
                     return Ok(FinishedSelectedLayer::Successor(successor));
                 }
             }
@@ -11116,10 +11160,22 @@ impl<'m> OrdinaryValueCursor<'m> {
                 &tcx.binder_alias_ctx(&ambient_binders),
                 result.identity_is_canonical(),
             );
-            if !matches!(
-                head,
-                crate::ast::Type::Forall { .. } | crate::ast::Type::Goal { .. }
-            ) {
+            let constrain_before_operands = match head {
+                crate::ast::Type::Forall { .. } => false,
+                // A polymorphic expectation preserves the entire result. No
+                // operand can expose a competing implicit type application.
+                crate::ast::Type::Goal { .. } => expected_forall_type(
+                    frontier,
+                    expected_result,
+                    selecting.call.call_site.span,
+                    tcx,
+                )?
+                .is_some_and(|ty| {
+                    !super::type_contains_goal(&ty) && !super::type_contains_infer(&ty)
+                }),
+                _ => true,
+            };
+            if constrain_before_operands {
                 let span = selecting.call.call_site;
                 let result = prepare_owner_bound_type(frontier, result, span.span, tcx)?
                     .into_scoped(frontier.owner(), frontier.store(), span.span)?;
@@ -12222,13 +12278,30 @@ impl<'m> OrdinaryValueCursor<'m> {
                 });
             }
             let result = store.try_zonk_goal_free(delta, output.clone(), tcx)?;
-            pending |= result.is_none() && !(final_mode || proposal_mode);
+            if result.is_none() && transcript.immediate_result.is_some() {
+                // The macro already has a closed result. Its evaluation cannot
+                // solve any of the later, ordinary type-application goals.
+                pending = true;
+                if final_mode {
+                    let close = store.zonk_for_close(delta, output.clone(), tcx)?;
+                    let wait = store
+                        .prepared_completion_wait(&close)?
+                        .expect("a contextual result application retains an ancestor blocker");
+                    blocking_wait.get_or_insert(wait);
+                }
+            } else {
+                pending |= result.is_none() && !(final_mode || proposal_mode);
+            }
             if pending {
                 None
             } else {
                 Some(crate::pass::typecheck_full::TypedUserMacroCall {
                     layers,
-                    result_ty: result.map(|closed| closed.ty().clone()),
+                    result_ty: transcript
+                        .immediate_result
+                        .as_deref()
+                        .cloned()
+                        .or_else(|| result.map(|closed| closed.ty().clone())),
                 })
             }
         };
@@ -13066,7 +13139,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                 }
                 fills::MarkedCallPhase::AdoptingFills {
                     ready,
-                    checked,
+                    mut checked,
                     mut adoption,
                     mut projection,
                     output,
@@ -13083,7 +13156,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                     )?;
                     let advance = adoption.advance(
                         &mut projection,
-                        &checked,
+                        &mut checked,
                         &output,
                         mode,
                         source.span(),
@@ -16085,7 +16158,10 @@ impl<'m> OrdinaryValueCursor<'m> {
                     action.expect("a new macro output application retains its input action");
                 let boundary = action.stages().len();
                 let (_, _, publication) = frontier.publication_mut();
-                publication.record_macro_output_stage(source.site(), boundary);
+                publication.record_macro_output_stage(
+                    source.site(),
+                    crate::pass::typecheck_full::MacroOutputStage::WrittenFrom(boundary),
+                );
                 #[cfg(feature = "lsp")]
                 if tcx.env.typecheck_scope.collects_refactoring_facts() {
                     publication.record_call_presentation(
@@ -17885,7 +17961,11 @@ fn advance_path_unit_goal_call<'m>(
     };
     let result_type = prepare_owner_bound_type(frontier, result_type, call.call_site.span, tcx)?;
 
-    if call.user_macro_transcript.is_some() {
+    if call
+        .user_macro_transcript
+        .as_ref()
+        .is_some_and(|transcript| transcript.immediate_result.is_none())
+    {
         let mut type_slots = Vec::with_capacity(call.shape.binders.len());
         for binder in &call.shape.binders {
             let Some(ty) = call.replacements.get(goal_owner, &binder.name) else {
@@ -18072,7 +18152,11 @@ fn begin_general_goal_call<'m>(
         ));
     }
 
-    if call.user_macro_transcript.is_some() {
+    if call
+        .user_macro_transcript
+        .as_ref()
+        .is_some_and(|transcript| transcript.immediate_result.is_none())
+    {
         let mut type_slots = Vec::with_capacity(call.shape.binders.len());
         for binder in &call.shape.binders {
             let Some(ty) = call.replacements.get(goal_owner, &binder.name) else {
@@ -18587,30 +18671,24 @@ fn constrain_immediate_lambda_residuals<'m>(
 }
 
 #[cfg(feature = "surface")]
-fn completed_immediate_expected_is_whole_forall<'m>(
+fn expected_forall_type<'m>(
     frontier: &mut impl OrdinaryFrontierReentry<'m>,
     expected: &OwnerBoundType,
     span: Span,
     tcx: &mut TypeCtx<'m, '_, crate::ast::Lowered>,
-) -> Result<bool, Error> {
-    let expected = {
-        let (store, owner, delta, _publication) = frontier.parts_mut();
-        let expected = expected.clone().into_scoped(owner, store, span)?;
-        store.zonk_for_progress(delta, expected, tcx)?
-    };
-    completed_scoped_expected_is_whole_forall(frontier, &expected, span, tcx)
-}
+) -> Result<Option<crate::ast::Type<crate::ast::Lowered>>, Error> {
+    use crate::ast::Type;
 
-#[cfg(feature = "surface")]
-fn completed_scoped_expected_is_whole_forall<'m>(
-    frontier: &mut impl OrdinaryFrontierReentry<'m>,
-    expected: &ScopedType,
-    _span: Span,
-    tcx: &mut TypeCtx<'m, '_, crate::ast::Lowered>,
-) -> Result<bool, Error> {
+    if !matches!(
+        expected.ty().as_type(),
+        Type::Forall { .. } | Type::Path { .. } | Type::Goal { .. }
+    ) {
+        return Ok(None);
+    }
     let progressed = {
-        let (store, _owner, delta, _publication) = frontier.parts_mut();
-        store.zonk_for_progress(delta, expected.clone(), tcx)?
+        let (store, owner, delta, _publication) = frontier.parts_mut();
+        let scoped = expected.clone().into_scoped(owner, store, span)?;
+        store.zonk_for_progress(delta, scoped, tcx)?
     };
     let ambient_binders = tcx.in_scope_type_param_binders();
     let (head, _) = super::aliases::unfold_and_qualify_state(
@@ -18618,7 +18696,7 @@ fn completed_scoped_expected_is_whole_forall<'m>(
         &tcx.binder_alias_ctx(&ambient_binders),
         progressed.ty().identity_is_canonical(),
     );
-    Ok(matches!(head, crate::ast::Type::Forall { .. }))
+    Ok(matches!(head, Type::Forall { .. }).then_some(head))
 }
 
 #[cfg(feature = "surface")]
@@ -18684,12 +18762,9 @@ fn retain_or_install_completed_immediate_expected<'m>(
     let install_equation = match immediate.outer_expected.as_ref() {
         None => false,
         Some(_) if !matches!(returned_head, crate::ast::Type::Forall { .. }) => true,
-        Some(expected) => completed_immediate_expected_is_whole_forall(
-            frontier,
-            expected,
-            advancing.call.call_site.span,
-            tcx,
-        )?,
+        Some(expected) => {
+            expected_forall_type(frontier, expected, advancing.call.call_site.span, tcx)?.is_some()
+        }
     };
     if install_equation {
         assert!(
@@ -20046,17 +20121,15 @@ where
             None,
             tcx,
         )?;
-        let residual = function_from_parts(
-            subst_type(fn_param, &subst),
-            subst_type(fn_ret, &subst),
-            abi_arity,
+        // Keep the remaining binders in scope during substitution so a
+        // caller-owned type argument cannot be captured by the residual scheme.
+        let residual = wrap_foralls(
+            &binders[explicit_prefix..],
+            function_from_parts(fn_param.clone(), fn_ret.clone(), abi_arity, fn_ret.span()),
             fn_ret.span(),
         );
         return Ok(ConsumingApplication::Complete(Applied {
-            ty: InternedType::fresh_with_identity(
-                wrap_foralls(&binders[explicit_prefix..], residual, fn_ret.span()),
-                result_canonical,
-            ),
+            ty: InternedType::fresh_with_identity(subst_type(&residual, &subst), result_canonical),
             inferred_type_arg_suffix: inferred_type_arg_suffix.min(n_binders - explicit_prefix),
             consumed_value: false,
         }));
@@ -22857,7 +22930,7 @@ mod tests {
         );
         assert_eq!(
             std::mem::size_of::<UserMacroTerminalTypeLayerCapability>(),
-            48
+            32
         );
         assert_eq!(
             std::mem::size_of::<
@@ -27539,6 +27612,8 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
                 source_span: sp(),
                 layers: Vec::new(),
                 terminal_type_layer: None,
+                public_layers: 0,
+                immediate_result: None,
             };
             let (mut frontier, call) =
                 frontier::OrdinaryFrontier::begin_root_with(sp(), &tcx, |store, owner| {

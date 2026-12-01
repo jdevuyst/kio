@@ -1,0 +1,13 @@
+pkg typecheck_transparent_alias_under_forall;
+
+build {
+  target js {
+    out "out/js/";
+    baseline es2020
+  }
+}
+
+bridge {
+  api;
+  provider
+}

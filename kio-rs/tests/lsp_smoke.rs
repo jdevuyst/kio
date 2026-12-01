@@ -10778,3 +10778,69 @@ fn lsp_nested_recursive_markers_are_removed_from_mutual_type_groups() {
         assert_eq!(lsp.shutdown(), 0);
     }
 }
+
+#[test]
+fn cached_macro_result_diagnostics_use_each_callers_import() {
+    let files = [
+        (
+            "probe.pkg.kio",
+            include_str!(
+                "../../test-data/goldens/15_macro_error/user_macro_cached_result_caller_spelling/workdir/probe.pkg.kio"
+            ),
+        ),
+        (
+            "defs.kio",
+            include_str!(
+                "../../test-data/goldens/15_macro_error/user_macro_cached_result_caller_spelling/workdir/defs.kio"
+            ),
+        ),
+        (
+            "syntax.kio",
+            include_str!(
+                "../../test-data/goldens/15_macro_error/user_macro_cached_result_caller_spelling/workdir/syntax.kio"
+            ),
+        ),
+        (
+            "first.kio",
+            include_str!(
+                "../../test-data/goldens/15_macro_error/user_macro_cached_result_caller_spelling/workdir/first.kio"
+            ),
+        ),
+        (
+            "second.kio",
+            include_str!(
+                "../../test-data/goldens/15_macro_error/user_macro_cached_result_caller_spelling/workdir/second.kio"
+            ),
+        ),
+    ];
+    for order in [[3, 4], [4, 3]] {
+        let dir = TempDir::new("macro-result-caller");
+        for (name, source) in files {
+            dir.write(name, source);
+        }
+        let mut lsp = LspProcess::spawn();
+        lsp.initialize(&path_to_file_uri(dir.path()));
+        for index in order {
+            let (name, source) = files[index];
+            let uri = path_to_file_uri(&dir.path().join(name));
+            lsp.send_notification("textDocument/didOpen", json!({
+                "textDocument": { "uri": uri, "languageId": "kio", "version": 1, "text": source }
+            }));
+            let diagnostics = wait_for_diagnostics(&mut lsp, &uri);
+            let expected = if index == 3 {
+                "left.Token"
+            } else {
+                "right.Token"
+            };
+            assert!(
+                diagnostics.as_array().unwrap().iter().any(|diagnostic| {
+                    diagnostic["message"]
+                        .as_str()
+                        .is_some_and(|message| message.contains(expected))
+                }),
+                "expected {expected}: {diagnostics}"
+            );
+        }
+        assert_eq!(lsp.shutdown(), 0);
+    }
+}

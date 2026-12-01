@@ -4306,7 +4306,7 @@ where
             // affirmative route before any declaration lookup. If the
             // arguments differ, a non-injective alias may still erase the
             // difference, so only then fall through to alias unfolding.
-            if let (
+            let rigid_path_mismatch = if let (
                 crate::ast::Type::Path {
                     segments: left_segments,
                     args: left_args,
@@ -4345,10 +4345,13 @@ where
                 {
                     return true;
                 }
-                if left_level.is_some() || right_level.is_some() {
+                if left_level.is_some() && right_level.is_some() {
                     return false;
                 }
-            }
+                left_level.is_some() || right_level.is_some()
+            } else {
+                false
+            };
 
             let left_ctx = AliasCtx {
                 binder_locals: Some(&self.left_binders),
@@ -4387,6 +4390,12 @@ where
                     )
             {
                 return self.compare(left, &expanded, left_canonical, canonical);
+            }
+
+            // An alias can expose the matching binder. Without expansion,
+            // equal spellings cannot stand in for matching lexical levels.
+            if rigid_path_mismatch {
+                return false;
             }
 
             match (left, right) {

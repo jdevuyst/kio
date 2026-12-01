@@ -1,0 +1,3 @@
+mod provider;
+
+pub type Id[A] = A;

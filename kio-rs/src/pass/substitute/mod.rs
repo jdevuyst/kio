@@ -751,6 +751,47 @@ pub(super) fn substitute_expr_with_completed_source_bindings(
     _package: Option<&Package<Lowered>>,
     module: &Module<Lowered>,
 ) -> Expr<PrePrime> {
+    with_replay_visitor(
+        ambient_type_names,
+        elabs,
+        module_path,
+        module,
+        source_bindings,
+        |visitor| visitor.walk_expr(expr),
+    )
+    .expect(INFALLIBLE)
+}
+
+/// The producer of a suspended macro result supplies the same immediate value
+/// as ordinary substitution. Apply its recorded type-only stage inside the
+/// receiver before passing the specialized value to the quote continuation.
+pub(super) fn specialize_replayed_macro_result(
+    callee: Expr<PrePrime>,
+    id: crate::ast::ExpressionOccurrenceId,
+    span: Span,
+    ambient_type_names: &std::collections::HashSet<String>,
+    elabs: &mut Elaborations,
+    module_path: &str,
+    module: &Module<Lowered>,
+) -> Result<Expr<PrePrime>, Error> {
+    with_replay_visitor(
+        ambient_type_names,
+        elabs,
+        module_path,
+        module,
+        None,
+        |visitor| visitor.materialize_contextual_macro_result(callee, id, span),
+    )
+}
+
+fn with_replay_visitor(
+    ambient_type_names: &std::collections::HashSet<String>,
+    elabs: &mut Elaborations,
+    module_path: &str,
+    module: &Module<Lowered>,
+    source_bindings: Option<&std::collections::HashMap<crate::ast::ExpressionOccurrenceId, String>>,
+    substitute: impl FnOnce(&mut SubstituteVisitor<'_>) -> Result<Expr<PrePrime>, Error>,
+) -> Result<Expr<PrePrime>, Error> {
     let (pre_prime, imports, aliases) = {
         let mut visitor = SubstituteVisitor {
             elabs,
@@ -762,7 +803,7 @@ pub(super) fn substitute_expr_with_completed_source_bindings(
             source_bindings,
             comptime_lowering_mode: ComptimeLoweringMode::EvalPreserve,
         };
-        let pre_prime = visitor.walk_expr(expr).expect(INFALLIBLE);
+        let pre_prime = substitute(&mut visitor)?;
         let (imports, aliases) = match visitor.prime_type_requalifier {
             PrimeRequalifier::Active(mut requalifier) => {
                 (requalifier.take_imports(), requalifier.take_local_aliases())
@@ -775,7 +816,7 @@ pub(super) fn substitute_expr_with_completed_source_bindings(
         (pre_prime, imports, aliases)
     };
     record_replayed_prime_bindings(elabs, module_path, imports, aliases);
-    pre_prime
+    Ok(pre_prime)
 }
 
 pub(super) fn finish_replayed_elaboration(
@@ -1537,27 +1578,25 @@ impl<'a> SubstituteVisitor<'a> {
         let implicit_unit_slots = occurrence
             .and_then(|id| elabs.call_implicit_unit_slots_for(&self.module_path, id))
             .unwrap_or_default();
-        use crate::pass::typecheck_core::{CanonicalCallCursor, CanonicalCallSlot, WrittenCallArg};
+        use crate::pass::typecheck_core::{
+            CanonicalCallSlot, RecordedCallSlot, WrittenCallArg, next_canonical_call_slot,
+        };
         let mut new_args: Vec<CallArg<PrePrime>> = Vec::with_capacity(args.len() + 2);
-        let mut cursor = CanonicalCallCursor::default();
-        loop {
-            let arg = args.get(cursor.written());
-            let written = arg.map(|arg| match arg {
+        let mut written_args = args.iter().peekable();
+        for index in 0.. {
+            let recorded = if implicit_unit_slots.binary_search(&index).is_ok() {
+                Some(RecordedCallSlot::ImplicitUnit)
+            } else {
+                occurrence
+                    .and_then(|id| elabs.type_resolution_for(&self.module_path, id, index))
+                    .map(RecordedCallSlot::Type)
+            };
+            let slot = next_canonical_call_slot(&mut written_args, recorded, |arg| match arg {
                 CallArg::Type(Type::Infer { .. }) => WrittenCallArg::Infer,
                 CallArg::Type(_) => WrittenCallArg::Type,
                 CallArg::Value(_) => WrittenCallArg::Value,
             });
-            let implicit = implicit_unit_slots
-                .binary_search(&cursor.canonical())
-                .is_ok();
-            let resolution = (!implicit)
-                .then(|| {
-                    occurrence.and_then(|id| {
-                        elabs.type_resolution_for(&self.module_path, id, cursor.canonical())
-                    })
-                })
-                .flatten();
-            match cursor.advance(written, implicit, resolution.is_some()) {
+            match slot {
                 Some(CanonicalCallSlot::ImplicitUnit) => {
                     new_args.push(CallArg::Value(Expr::Unit {
                         source_trivia: Default::default(),
@@ -1565,26 +1604,22 @@ impl<'a> SubstituteVisitor<'a> {
                         meta: Meta::new(call_span),
                     }))
                 }
-                Some(CanonicalCallSlot::ResolvedType { .. }) => {
-                    new_args.push(CallArg::Type(self.walk_recorded_type(
-                        resolution.expect("resolved canonical slot has a recorded type"),
-                    )?));
+                Some(CanonicalCallSlot::ResolvedType(resolution)) => {
+                    new_args.push(CallArg::Type(self.walk_recorded_type(resolution)?));
                 }
-                Some(CanonicalCallSlot::Written) => {
-                    new_args.push(
-                        match arg.expect("written canonical slot has a source argument") {
-                            CallArg::Type(Type::Infer { meta, .. }) => {
-                                CallArg::Type(self.missing_type_infer(
-                                    meta.span,
-                                    "every `Type::Infer` in a call's args list must have a \
+                Some(CanonicalCallSlot::Written(arg)) => {
+                    new_args.push(match arg {
+                        CallArg::Type(Type::Infer { meta, .. }) => {
+                            CallArg::Type(self.missing_type_infer(
+                                meta.span,
+                                "every `Type::Infer` in a call's args list must have a \
                              recorded resolution — `apply_polymorphic_function` \
                              records one per `_`",
-                                ))
-                            }
-                            CallArg::Type(ty) => CallArg::Type(self.walk_type(ty)?),
-                            CallArg::Value(value) => CallArg::Value(self.walk_expr(value)?),
-                        },
-                    );
+                            ))
+                        }
+                        CallArg::Type(ty) => CallArg::Type(self.walk_type(ty)?),
+                        CallArg::Value(value) => CallArg::Value(self.walk_expr(value)?),
+                    });
                 }
                 None => break,
             }
@@ -1602,6 +1637,43 @@ impl<'a> SubstituteVisitor<'a> {
                 meta: Meta::new(call_span),
             }));
         }
+        self.materialize_selected_call(callee, new_args, call_span, occurrence, residual_eta)
+    }
+
+    fn materialize_contextual_macro_result(
+        &mut self,
+        callee: Expr<PrePrime>,
+        id: crate::ast::ExpressionOccurrenceId,
+        span: Span,
+    ) -> Result<Expr<PrePrime>, Error> {
+        use crate::pass::typecheck_full::MacroOutputStage;
+        let elabs = self.elabs;
+        let Some(MacroOutputStage::ContextualTypes { first, count }) =
+            elabs.macro_output_stage_for(&self.module_path, id)
+        else {
+            unreachable!("a contextual macro result must have a selected type-only stage");
+        };
+        let mut args = Vec::with_capacity(count);
+        for slot in first..first + count {
+            let resolved = elabs
+                .type_resolution_for(&self.module_path, id, slot)
+                .expect(
+                    "a contextual macro result application retains each inferred type argument",
+                );
+            args.push(CallArg::Type(self.walk_recorded_type(resolved)?));
+        }
+        let residual_eta = elabs.call_residual_eta_type_for(&self.module_path, id);
+        self.materialize_selected_call(callee, args, span, None, residual_eta)
+    }
+
+    fn materialize_selected_call(
+        &mut self,
+        callee: Expr<PrePrime>,
+        mut new_args: Vec<CallArg<PrePrime>>,
+        call_span: Span,
+        occurrence: Option<crate::ast::ExpressionOccurrenceId>,
+        residual_eta: Option<&crate::pass::typecheck_core::RecordedTypeResolution<Lowered>>,
+    ) -> Result<Expr<PrePrime>, Error> {
         for arg in &mut new_args {
             if let CallArg::Type(ty) = arg {
                 crate::pass::typecheck_core::canonicalize_type_expression_function_abi(ty);
@@ -2227,20 +2299,26 @@ impl<'a> LoweredToPrePrime for SubstituteVisitor<'a> {
     fn rewrite_expr_user_macro(&mut self, e: &Expr<Lowered>) -> Result<Expr<PrePrime>, Error> {
         if let Some(elab) = self.elabs.elaboration_for(&self.module_path, e) {
             let mut output = self.walk_recorded_elaboration(elab)?;
-            if let Some(first) = self
-                .semantic_occurrence(e)
-                .and_then(|id| self.elabs.macro_output_stage_for(&self.module_path, id))
-            {
-                let Expr::UserMacro { stages, .. } = e else {
-                    unreachable!()
-                };
-                for stage in &stages[first..] {
-                    output = self.materialize_call_stage(
-                        output,
-                        &stage.args,
-                        stage.meta.span,
-                        Some(stage.occurrence.key()),
-                    )?;
+            if let Some(id) = self.semantic_occurrence(e) {
+                use crate::pass::typecheck_full::MacroOutputStage;
+                match self.elabs.macro_output_stage_for(&self.module_path, id) {
+                    Some(MacroOutputStage::WrittenFrom(first)) => {
+                        let Expr::UserMacro { stages, .. } = e else {
+                            unreachable!()
+                        };
+                        for stage in &stages[first..] {
+                            output = self.materialize_call_stage(
+                                output,
+                                &stage.args,
+                                stage.meta.span,
+                                Some(stage.occurrence.key()),
+                            )?;
+                        }
+                    }
+                    Some(MacroOutputStage::ContextualTypes { .. }) => {
+                        output = self.materialize_contextual_macro_result(output, id, e.span())?;
+                    }
+                    None => {}
                 }
             }
             return Ok(output);

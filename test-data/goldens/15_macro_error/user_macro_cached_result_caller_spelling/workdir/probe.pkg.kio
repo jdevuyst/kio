@@ -1,0 +1,14 @@
+pkg probe;
+
+build {
+  target js {
+    out "out/js/";
+    baseline es2020
+  }
+}
+
+bridge {
+  defs;
+  first;
+  second
+}

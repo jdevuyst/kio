@@ -1,0 +1,15 @@
+mod api;
+
+import provider as types;
+
+pub type Id[A] = .;
+
+pub type Same[A] = A;
+
+pub type Apply[*F][A] = F[A];
+
+pub fn expand(f: [A] Same[A] -> Same[A]) -> [B] B -> B { f }
+
+pub fn fold(f: [A] A -> A) -> [B] types.Id[B] -> types.Id[B] { f }
+
+pub fn apply_constructor(f: [*F] F[.] -> F[.]) -> [*G] Apply[G][.] -> Apply[G][.] { f }

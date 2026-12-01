@@ -410,9 +410,9 @@ For example, suppose an ordinary function has the signature
 `.(state: State) -> State | Done { advance(state) }` identifies the call's
 result as `Done` without inspecting the callback body. An `impl(fills)`
 macro receiving that call can use the result type. If the callback omits
-its return annotation and only its body establishes `Done`, the same input needs to finish ordinary
-checking first. Bind the complete `drive(...)` call to a local value before
-passing it to the macro, or supply the callback's result annotation.
+its return annotation, the compiler can still infer `Done` from the declared
+result of `advance(state)` while checking the inline `drive(...)` call.
+The enclosing macro receives a value whose type is already determined.
 
 This does not require every argument type to be fully determined in advance.
 For instance, `match` can relate the results of directly supplied clauses

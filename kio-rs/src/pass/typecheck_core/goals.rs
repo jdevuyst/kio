@@ -927,6 +927,13 @@ impl ScopedType {
         }
     }
 
+    pub(crate) fn has_opened_reflection_head(&self, alias: &str, kind: &Kind) -> bool {
+        self.scope.binding(alias).is_some_and(|binding| {
+            &binding.kind == kind
+                && matches!(&binding.identity, RigidIdentity::Alpha(id) if id == alias)
+        })
+    }
+
     pub(crate) fn projected_reflection_bindings(
         &self,
     ) -> Vec<(String, Kind, Option<super::env::TypeBinderId>)> {
@@ -2297,26 +2304,27 @@ pub(crate) trait GoalTypeContext {
 
     fn mismatch(&self, found: &ScopedType, expected: &ScopedType, span: Span) -> Error;
 
-    fn rigid_mismatch(
+    fn handle_rigid_equation(
         &self,
         _found: &ScopedType,
         _expected: &ScopedType,
         _span: Span,
-    ) -> Option<Error> {
+    ) -> Option<Result<(), Error>> {
         None
     }
 }
 
 type RigidMismatch<'a> = dyn Fn(&ScopedType, &ScopedType, Span) -> Option<Error> + 'a;
+type RigidEquation<'a> = dyn Fn(&ScopedType, &ScopedType, Span) -> Option<Result<(), Error>> + 'a;
 
-/// A call-local diagnostic interpretation for the actual failing rigid leaf.
-/// The wrapped context retains every equation and validation decision.
-pub(crate) struct RigidMismatchContext<'a, C> {
+/// Lets a projected macro relation retain an equation between opened binders.
+/// Other rigid mismatches follow the ordinary equation diagnostic.
+pub(crate) struct RigidEquationContext<'a, C> {
     pub(crate) context: &'a C,
-    pub(crate) mismatch: Option<&'a RigidMismatch<'a>>,
+    pub(crate) handle: &'a RigidEquation<'a>,
 }
 
-impl<C: GoalTypeContext> GoalTypeContext for RigidMismatchContext<'_, C> {
+impl<C: GoalTypeContext> GoalTypeContext for RigidEquationContext<'_, C> {
     fn capability(&self) -> GoalContextCapability {
         self.context.capability()
     }
@@ -2359,15 +2367,14 @@ impl<C: GoalTypeContext> GoalTypeContext for RigidMismatchContext<'_, C> {
     fn mismatch(&self, found: &ScopedType, expected: &ScopedType, span: Span) -> Error {
         self.context.mismatch(found, expected, span)
     }
-    fn rigid_mismatch(
+    fn handle_rigid_equation(
         &self,
         found: &ScopedType,
         expected: &ScopedType,
         span: Span,
-    ) -> Option<Error> {
-        self.mismatch
-            .and_then(|diagnose| diagnose(found, expected, span))
-            .or_else(|| self.context.rigid_mismatch(found, expected, span))
+    ) -> Option<Result<(), Error>> {
+        (self.handle)(found, expected, span)
+            .or_else(|| self.context.handle_rigid_equation(found, expected, span))
     }
 }
 
@@ -6483,10 +6490,10 @@ impl GoalStore {
                 "a source `_` placeholder reached the goal solver; planning must allocate a Type::Goal first"
             ),
             (Type::Path { .. }, Type::Path { .. }) => {
-                if let Some(error) =
-                    ctx.rigid_mismatch(&found.materialize(), &expected.materialize(), span)
+                if let Some(result) =
+                    ctx.handle_rigid_equation(&found.materialize(), &expected.materialize(), span)
                 {
-                    return Err(error);
+                    return result;
                 }
                 Err(equation.mismatch(self, delta, ctx, span))
             }
@@ -7825,9 +7832,13 @@ pub(crate) fn solve_isolated_specialization<T>(
     let found = ScopedType::new(instantiated, isolated_scope.clone());
     ctx.validate_solver_pattern(&found)?;
     let mut delta = store.begin_delta(owner, span)?;
-    let relation_context = RigidMismatchContext {
+    let relation_context = RigidEquationContext {
         context: ctx,
-        mismatch: rigid_mismatch,
+        handle: &|left, right, span| {
+            rigid_mismatch
+                .and_then(|diagnose| diagnose(left, right, span))
+                .map(Err)
+        },
     };
     if !store.constrain_isolated_specialization_equation(
         &mut delta,

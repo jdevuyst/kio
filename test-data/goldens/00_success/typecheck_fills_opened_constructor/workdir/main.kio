@@ -1,0 +1,110 @@
+mod main;
+
+import __intrinsics__;
+
+import __comptime__;
+
+type Arrow = __Type__ & __Type__;
+
+type Forall = __Type_var__ & __Type_arity__ & __Type__;
+
+type After_arrow = Forall | __Type_var__ | __Type_name__;
+
+type After_sum = Arrow | After_arrow;
+
+type After_product = Arrow | After_sum;
+
+type After_unit = Arrow | After_product;
+
+type After_bottom = . | After_unit;
+
+pure fn skip[A][B](view: A | B, next: B -> __Fill_ctx__, fallback: __Fill_ctx__) -> __Fill_ctx__ {
+  __either__(view, .(_arm: A) { fallback }, next)
+}
+
+pure fn with_arrow(
+, ct: __Comptime__
+, fills: __Fill_ctx__
+, typ: __Type__
+, next: Arrow -> __Fill_ctx__
+) -> __Fill_ctx__ {
+  skip(
+  , __type_view__(ct, typ)
+  , .(a: After_bottom) {
+      skip(
+      , a
+      , .(b: After_unit) {
+          skip(
+          , b
+          , .(c: After_product) {
+              skip(
+              , c
+              , .(d: After_sum) {
+                  __either__(d, next, .(_other: After_arrow) { fills })
+                }
+              , fills
+              )
+            }
+          , fills
+          )
+        }
+      , fills
+      )
+    }
+  , fills
+  )
+}
+
+pure fn open_scheme(ct: __Comptime__, typ: __Type__) -> __Type__ & __Type__ {
+  __type_forall_prefix_fold__(ct)(
+  , typ
+  , __type_unit__(ct)
+  , .(_previous: __Type__, binder: __Type_var__) { __type_var__(ct, binder) }
+  )
+}
+
+pure fn relate(
+, ct: __Comptime__
+, fills: __Fill_ctx__
+, first: __Type__
+, value: __Checked_term__
+, second: __Type__
+, _other: __Checked_term__
+, _third: __Type__
+, witness: __Checked_term__
+) -> __Checked_term__ & __Fill_ctx__ {
+  let left = open_scheme(ct, first);
+  let right = open_scheme(ct, second);
+  let constraints =
+    with_arrow(
+    , ct
+    , fills
+    , __snd__(left)
+    , .(left_arrow: Arrow) {
+        with_arrow(
+        , ct
+        , fills
+        , __term_type__(ct, witness)
+        , .(witness_arrow: Arrow) {
+            let applied = __type_apply__(ct, __fst__(right), __type_unit__(ct));
+            let f = __fill__(ct, fills, __fst__(left_arrow), applied);
+            let f = __fill__(ct, f, first, second);
+            __fill__(ct, f, __snd__(left_arrow), __snd__(witness_arrow))
+          }
+        )
+      }
+    );
+  (value, constraints)
+}
+
+macro choose : [A] A -> [B] B -> [W] W -> A { impl(fills) relate }
+
+type { Box[A]: . }
+
+pure fn boxed[A]() -> Box[A] { Box.mk[A](()) }
+
+pub fn sample() {
+  let _chosen =
+    choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) { boxed() })(.(_unit: .) { boxed[.]() });
+  ()
+}

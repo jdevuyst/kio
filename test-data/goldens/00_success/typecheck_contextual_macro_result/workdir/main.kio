@@ -1,0 +1,84 @@
+mod main;
+
+import __comptime__;
+
+pub type Poly = [A] A -> A;
+
+type Mono = . -> .;
+
+pure fn fills_result(
+, ct: __Comptime__
+, fills: __Fill_ctx__
+, target: __Type__
+, callback: __Checked_term__
+) -> __Checked_term__ & __Fill_ctx__ {
+  let _view = __type_view__(ct, target);
+  (__term_call__(ct, __term_type__(ct, callback), callback, __term_unit__(ct)), fills)
+}
+
+pure fn late_result(ct: __Comptime__, target: __Type__, callback: __Checked_term__) -> __Checked_term__ {
+  let _view = __type_view__(ct, target);
+  __term_call__(ct, __term_type__(ct, callback), callback, __term_unit__(ct))
+}
+
+macro marked : [R] (. -> R) -> R { impl(fills) fills_result }
+
+macro delayed : [R] (. -> R) -> R { impl late_result }
+
+fn identity[A](value: A) -> A { value }
+
+fn supply() -> Poly { identity }
+
+fn keep[T](value: T) -> T { value }
+
+fn contextual() -> Mono {
+  marked[Poly](.() { supply() })
+}
+
+fn nested() -> Mono {
+  keep(marked[Poly](.() { supply() }))
+}
+
+fn late() -> Mono {
+  delayed[Poly](.() { supply() })
+}
+
+fn residual() -> Poly {
+  marked[Poly](.() { supply() })
+}
+
+equiv returned_specialization() {
+  contextual();
+  nested();
+  late();
+  residual()[.]
+}
+
+host fn loop[S][R](step: S -> (S | R), initial: S) -> R;
+
+pure fn quote_fills(
+, _ct: __Comptime__
+, fills: __Fill_ctx__
+, _target: __Type__
+, value: __Checked_term__
+) -> __Checked_term__ & __Fill_ctx__ { (value, fills) }
+
+pure fn quote_late(_ct: __Comptime__, _target: __Type__, value: __Checked_term__) -> __Checked_term__ {
+  value
+}
+
+pure fn apply_mono(ct: __Comptime__, value: __Checked_term__) -> __Checked_term__ {
+  __term_call__(ct, __term_type__(ct, value), value, __term_unit__(ct))
+}
+
+macro preserve_fills : [R] R -> R { impl(fills) quote_fills }
+
+macro preserve_late : [R] R -> R { impl quote_late }
+
+macro takes_mono : Mono -> . { impl apply_mono }
+
+rec(loop) {
+  fn left() -> Poly { identity };
+  pub fn quoted_late() -> Poly { takes_mono(preserve_late[Poly](recur(cont) left())); identity };
+  pub fn quoted_fills() -> Poly { takes_mono(preserve_fills[Poly](recur(cont) left())); identity }
+}

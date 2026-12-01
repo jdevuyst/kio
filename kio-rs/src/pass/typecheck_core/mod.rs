@@ -102,7 +102,9 @@ pub use declarations::{DeclarationPhase, HeaderRecording};
 //   bidirectional `check_fn_against`, and intrinsic scheme builders.
 mod call_args;
 mod types;
-pub(crate) use call_args::{CanonicalCallCursor, CanonicalCallSlot, WrittenCallArg};
+pub(crate) use call_args::{
+    CanonicalCallSlot, RecordedCallSlot, WrittenCallArg, next_canonical_call_slot,
+};
 #[cfg(any(feature = "surface", test))]
 pub(crate) use types::canonicalize_type_expression_function_abi;
 pub(crate) use types::type_contains_goal;
@@ -129,7 +131,7 @@ pub(crate) use goals::{
     IsolatedSpecialization, IsolatedSpecializationContext, IsolatedSpecializationContextBuilder,
     PreparedCloseType, PreparedGoalClose, PreparedGoalCommit, PreparedTypeShell,
     ProjectedReflectionCandidate, ProjectedTypeCloseScratch, PublicationGoalEscape,
-    PublicationGoalInput, ReservedGoalRef, ReservedParentHeaderExport, RigidMismatchContext,
+    PublicationGoalInput, ReservedGoalRef, ReservedParentHeaderExport, RigidEquationContext,
     RigidScope, ScopedType, ScopedTypeBinaryKind, ScopedTypeEdge, contains_goal_beneath_forall,
     solve_canonical_specialization_by_name, solve_scoped_specialization_by_name,
 };

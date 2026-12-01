@@ -968,6 +968,14 @@ uncatchable missing-information macro error if the comparison needs an
 unresolved part of its containing type. Inspection and transport that do not
 need that information remain permitted.
 
+For a returned fill, retain a comparison that depends on unfinished
+containing types in the call's adoption state. Preserve each operand's
+original scope and the whole application of each opened parameter. Other
+equations and source producers may determine the containing types independently.
+Check the heads under their completed lexical environments before relating the
+application arguments. An unproved correspondence supplies no type information.
+All retained comparisons must succeed before the step 8 publication.
+
 The fixed result of `__type_forall__` or `__term_type_fn__` may not contain a
 free variable opened from another quantified type. The test concerns actual
 free occurrences in the result, including types within a checked term, rather

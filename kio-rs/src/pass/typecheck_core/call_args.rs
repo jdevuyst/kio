@@ -1,8 +1,8 @@
 //! Replay of checked canonical argument slots. The phase owners materialize
-//! types and values; this cursor only decides which written argument a slot
+//! types and values; slot replay decides which written argument each slot
 //! consumes. It neither resolves a callee nor infers a call plan.
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WrittenCallArg {
     Type,
     #[cfg(any(feature = "surface", test))]
@@ -10,66 +10,38 @@ pub(crate) enum WrittenCallArg {
     Value,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CanonicalCallSlot {
+/// Facts recorded by the typechecker for one canonical slot. An unrecorded
+/// slot consumes the next written argument, if any.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum RecordedCallSlot<T> {
     ImplicitUnit,
-    Written,
-    ResolvedType { consume_written: bool },
+    Type(T),
 }
 
-#[derive(Default)]
-pub(crate) struct CanonicalCallCursor {
-    written: usize,
-    canonical: usize,
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum CanonicalCallSlot<A, T> {
+    ImplicitUnit,
+    Written(A),
+    ResolvedType(T),
 }
 
-impl CanonicalCallCursor {
-    #[cfg(any(feature = "surface", test))]
-    pub(crate) fn written(&self) -> usize {
-        self.written
-    }
-
-    pub(crate) fn canonical(&self) -> usize {
-        self.canonical
-    }
-
-    pub(crate) fn advance(
-        &mut self,
-        written: Option<WrittenCallArg>,
-        implicit_unit: bool,
-        resolved: bool,
-    ) -> Option<CanonicalCallSlot> {
-        use CanonicalCallSlot::{ImplicitUnit, ResolvedType, Written};
-        let slot = if implicit_unit {
-            ImplicitUnit
-        } else {
-            match (written, resolved) {
-                // A written concrete type always wins over recorded inference.
-                (Some(WrittenCallArg::Type), _) | (Some(_), false) => Written,
-                #[cfg(any(feature = "surface", test))]
-                (Some(WrittenCallArg::Infer), true) => ResolvedType {
-                    consume_written: true,
-                },
-                (Some(WrittenCallArg::Value), true) => ResolvedType {
-                    consume_written: false,
-                },
-                (None, true) => ResolvedType {
-                    consume_written: false,
-                },
-                (None, false) => return None,
+pub(crate) fn next_canonical_call_slot<I: Iterator, T>(
+    args: &mut std::iter::Peekable<I>,
+    recorded: Option<RecordedCallSlot<T>>,
+    kind: impl FnOnce(&I::Item) -> WrittenCallArg,
+) -> Option<CanonicalCallSlot<I::Item, T>> {
+    match recorded {
+        Some(RecordedCallSlot::ImplicitUnit) => Some(CanonicalCallSlot::ImplicitUnit),
+        Some(RecordedCallSlot::Type(ty)) => match args.peek().map(kind) {
+            Some(WrittenCallArg::Type) => args.next().map(CanonicalCallSlot::Written),
+            #[cfg(any(feature = "surface", test))]
+            Some(WrittenCallArg::Infer) => {
+                args.next();
+                Some(CanonicalCallSlot::ResolvedType(ty))
             }
-        };
-        self.canonical += 1;
-        if matches!(
-            slot,
-            Written
-                | ResolvedType {
-                    consume_written: true
-                }
-        ) {
-            self.written += 1;
-        }
-        Some(slot)
+            Some(WrittenCallArg::Value) | None => Some(CanonicalCallSlot::ResolvedType(ty)),
+        },
+        None => args.next().map(CanonicalCallSlot::Written),
     }
 }
 
@@ -80,50 +52,28 @@ mod tests {
     #[test]
     fn canonical_call_cursor_preserves_all_slot_transitions() {
         use CanonicalCallSlot::{ImplicitUnit, ResolvedType, Written};
-        for arg in [
-            None,
-            Some(WrittenCallArg::Type),
-            Some(WrittenCallArg::Infer),
-            Some(WrittenCallArg::Value),
-        ] {
-            for implicit in [false, true] {
-                for resolved in [false, true] {
-                    {
-                        let expected = if implicit {
-                            Some(ImplicitUnit)
-                        } else {
-                            match arg {
-                                Some(WrittenCallArg::Type) => Some(Written),
-                                Some(WrittenCallArg::Infer) if resolved => Some(ResolvedType {
-                                    consume_written: true,
-                                }),
-                                Some(WrittenCallArg::Value) if resolved => Some(ResolvedType {
-                                    consume_written: false,
-                                }),
-                                Some(_) => Some(Written),
-                                None if resolved => Some(ResolvedType {
-                                    consume_written: false,
-                                }),
-                                None => None,
-                            }
-                        };
-                        let mut cursor = CanonicalCallCursor::default();
-                        assert_eq!(cursor.advance(arg, implicit, resolved), expected);
-                        assert_eq!(cursor.canonical(), usize::from(expected.is_some()));
-                        assert_eq!(
-                            cursor.written(),
-                            usize::from(matches!(
-                                expected,
-                                Some(
-                                    Written
-                                        | ResolvedType {
-                                            consume_written: true
-                                        }
-                                )
-                            ))
-                        );
+        use WrittenCallArg::{Infer, Type, Value};
+
+        for arg in [None, Some(Type), Some(Infer), Some(Value)] {
+            for recorded in [
+                None,
+                Some(RecordedCallSlot::ImplicitUnit),
+                Some(RecordedCallSlot::Type("T")),
+            ] {
+                let mut args = arg.into_iter().peekable();
+                let result = next_canonical_call_slot(&mut args, recorded, |arg| *arg);
+                let (expected, remaining) = match (recorded, arg) {
+                    (Some(RecordedCallSlot::ImplicitUnit), _) => (Some(ImplicitUnit), arg),
+                    (Some(RecordedCallSlot::Type(_)), Some(Infer)) => {
+                        (Some(ResolvedType("T")), None)
                     }
-                }
+                    (Some(RecordedCallSlot::Type(_)), None | Some(Value)) => {
+                        (Some(ResolvedType("T")), arg)
+                    }
+                    _ => (arg.map(Written), None),
+                };
+                assert_eq!(result, expected);
+                assert_eq!(args.next(), remaining);
             }
         }
     }

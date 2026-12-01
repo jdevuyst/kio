@@ -1,0 +1,12 @@
+pkg typecheck_residual_binder_capture;
+
+build {
+  target js {
+    out "out/js/";
+    baseline es2020
+  }
+}
+
+bridge {
+  api
+}

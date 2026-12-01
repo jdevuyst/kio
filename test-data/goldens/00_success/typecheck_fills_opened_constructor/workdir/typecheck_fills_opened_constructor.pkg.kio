@@ -1,0 +1,14 @@
+pkg typecheck_fills_opened_constructor;
+
+build {
+  cache "out/.kio-cache/";
+
+  target js {
+    out "out/js/";
+    baseline es2020
+  }
+}
+
+bridge {
+  main
+}

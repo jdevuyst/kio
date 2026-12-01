@@ -373,6 +373,75 @@ impl ReflectedVariable {
         self.arity
     }
 
+    #[cfg(feature = "surface")]
+    pub(crate) fn resolve_scoped_owners<E>(
+        &self,
+        mut complete: impl FnMut(
+            &crate::pass::typecheck_core::ScopedType,
+            Vec<(String, Self)>,
+        ) -> Result<ReflectedType, E>,
+    ) -> Result<Self, E> {
+        enum Work {
+            Enter(ReflectedVariable),
+            Finish(
+                ReflectedVariable,
+                ReflectedType,
+                Vec<(String, ReflectedVariable)>,
+            ),
+        }
+        let mut work = vec![Work::Enter(self.clone())];
+        let mut resolved = std::collections::HashMap::<ReflectedReferenceKey, Self>::new();
+        while let Some(step) = work.pop() {
+            match step {
+                Work::Enter(source) => {
+                    let key = ReflectedReferenceKey(source.clone());
+                    if resolved.contains_key(&key) {
+                        continue;
+                    }
+                    let VariableMeaning::Opened(owner) = &source.meaning else {
+                        resolved.insert(key, source);
+                        continue;
+                    };
+                    let known = match &**owner {
+                        OpenedScheme::Symbolic { owner, environment } => {
+                            complete(owner, ProjectedReflection::bindings(environment))?
+                        }
+                        OpenedScheme::Complete(ty) => ty.clone(),
+                        #[cfg(test)]
+                        OpenedScheme::Incomplete => {
+                            resolved.insert(key, source);
+                            continue;
+                        }
+                    };
+                    let mut used = HashSet::new();
+                    crate::pass::typecheck_core::collect_free_type_vars(known.as_type(), &mut used);
+                    let captured = ProjectedReflection::bindings(&known.environment)
+                        .into_iter()
+                        .filter(|(head, _)| used.contains(head))
+                        .collect::<Vec<_>>();
+                    work.push(Work::Finish(source, known, captured.clone()));
+                    work.extend(captured.into_iter().map(|(_, var)| Work::Enter(var)));
+                }
+                Work::Finish(source, ty, captured) => {
+                    let bindings = captured
+                        .into_iter()
+                        .map(|(name, old)| (name, resolved[&ReflectedReferenceKey(old)].clone()));
+                    let value = Self {
+                        name: source.name.clone(),
+                        arity: source.arity,
+                        meaning: VariableMeaning::Opened(EvalRef::new(OpenedScheme::Complete(
+                            ty.with_lexical_bindings(bindings),
+                        ))),
+                    };
+                    resolved.insert(ReflectedReferenceKey(source), value);
+                }
+            }
+        }
+        Ok(resolved
+            .remove(&ReflectedReferenceKey(self.clone()))
+            .expect("completed the root of the opened scheme"))
+    }
+
     pub(crate) fn caller_identity(&self) -> Option<crate::pass::typecheck_core::TypeBinderId> {
         match self.meaning {
             VariableMeaning::Caller(identity) => Some(identity),

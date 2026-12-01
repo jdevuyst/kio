@@ -1,0 +1,12 @@
+pkg typecheck_transparent_alias_left_rigid_mismatch;
+
+build {
+  target js {
+    out "out/js/";
+    baseline es2020
+  }
+}
+
+bridge {
+  api
+}

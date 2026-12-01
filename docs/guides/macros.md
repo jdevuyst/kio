@@ -425,6 +425,11 @@ result, including its residual generic scope, rather than an enclosing residual
 function. Both fill helpers preserve candidate dependencies and take effect
 only through the returned context.
 
+For example, a macro may return a fill relating `X[.]` and `Y[.]`, where
+`X` and `Y` were opened from two generic callbacks. The compiler can check
+the fill once it knows both callback types. A macro that directly asks
+whether the parameters are equal needs that information when it asks.
+
 `__term_specialize__(ct, term, pattern, target)` specializes a provisional
 term's explicit leading type binders by exact structural matching, not
 subtyping or containment, without changing fill state. Its three

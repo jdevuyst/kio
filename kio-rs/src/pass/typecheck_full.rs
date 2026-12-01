@@ -3502,9 +3502,15 @@ mod refactoring_facts;
 pub use crate::pass::binder_presentation::TypeBinderScope;
 pub(crate) use rec_quote::QuotedPublicRecipe;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum MacroOutputStage {
+    WrittenFrom(usize),
+    ContextualTypes { first: usize, count: usize },
+}
+
 #[derive(Debug, Default)]
 struct RecordedCallPlan {
-    macro_output_stage: Option<usize>,
+    macro_output_stage: Option<MacroOutputStage>,
     splits: Vec<usize>,
     implicit_unit_slots: Vec<usize>,
     residual_eta_type: Option<RecordedTypeResolution>,
@@ -5532,6 +5538,27 @@ impl Elaborations {
         if let Some(compute_start) = compute_start {
             memo.record_user_macro_template_batch_compute(compute_start.elapsed());
         }
+        // Validate each caller against the same elaboration snapshot used by the
+        // batch computation. Deliver errors during replay in obligation order.
+        let validations: Vec<_> = obligations
+            .iter()
+            .zip(&obligation_unique_indices)
+            .map(|(ob, unique_index)| match unique_index {
+                Some(index) => match computed[*index]
+                    .as_ref()
+                    .expect("unique macro template result missing")
+                {
+                    Ok(Ok(template)) => Some(validate_user_macro_template_result(
+                        template,
+                        ob,
+                        env,
+                        elaborations,
+                    )),
+                    _ => None,
+                },
+                None => None,
+            })
+            .collect();
         let replay_loop_start = record_timing.then(Instant::now);
         let obligations = std::mem::take(obligations);
         let mut replay_env = UserMacroReplayEnv {
@@ -5541,38 +5568,18 @@ impl Elaborations {
             package: env.package,
             memo,
         };
-        for (ob, unique_index) in obligations.into_iter().zip(obligation_unique_indices) {
-            let elaborated = match (ob.precomputed_template.as_ref(), unique_index) {
-                (Some(template), None) => user_macro_template_to_elaboration(
-                    template,
-                    UserMacroReplayInputs {
-                        values: &ob.values,
-                        residual_eta: Some(&ob.residual_abstraction),
-                        ambient_type_names: &ob.ambient_type_names,
-                        residual_reflection_bindings: &ob.residual_reflection_bindings,
-                        capture_imports: &ob.capture_imports,
-                        quoted: Some((ob.node_id, ob.quoted_public_recipe.as_deref())),
-                    },
-                    ob.span,
-                    &mut replay_env,
-                )?,
+        for ((ob, unique_index), validation) in obligations
+            .into_iter()
+            .zip(obligation_unique_indices)
+            .zip(validations)
+        {
+            let template = match (ob.precomputed_template.as_ref(), unique_index) {
+                (Some(template), None) => template,
                 (None, Some(unique_index)) => match computed[unique_index]
                     .as_ref()
                     .expect("unique macro template result missing")
                 {
-                    Ok(template) => user_macro_template_to_elaboration(
-                        template,
-                        UserMacroReplayInputs {
-                            values: &ob.values,
-                            residual_eta: Some(&ob.residual_abstraction),
-                            ambient_type_names: &ob.ambient_type_names,
-                            residual_reflection_bindings: &ob.residual_reflection_bindings,
-                            capture_imports: &ob.capture_imports,
-                            quoted: Some((ob.node_id, ob.quoted_public_recipe.as_deref())),
-                        },
-                        ob.span,
-                        &mut replay_env,
-                    )?,
+                    Ok(template) => template,
                     Err(_) => {
                         return Err(computed[unique_index]
                             .take()
@@ -5582,6 +5589,22 @@ impl Elaborations {
                 },
                 _ => unreachable!("user macro precompute state and batch key disagree"),
             };
+            if let Some(validation) = validation {
+                validation?;
+            }
+            let elaborated = user_macro_template_to_elaboration(
+                template,
+                UserMacroReplayInputs {
+                    values: &ob.values,
+                    residual_eta: Some(&ob.residual_abstraction),
+                    ambient_type_names: &ob.ambient_type_names,
+                    residual_reflection_bindings: &ob.residual_reflection_bindings,
+                    capture_imports: &ob.capture_imports,
+                    quoted: Some((ob.node_id, ob.quoted_public_recipe.as_deref())),
+                },
+                ob.span,
+                &mut replay_env,
+            )?;
             if elaborated.computation {
                 replay_env.elaborations.record_rec_quote_computation(
                     ob.node_id,
@@ -5653,7 +5676,7 @@ impl Elaborations {
         &mut self,
         module_path: &str,
         call_id: crate::ast::ExpressionOccurrenceId,
-        stage: usize,
+        stage: MacroOutputStage,
     ) {
         let previous = self
             .call_plans
@@ -5671,7 +5694,7 @@ impl Elaborations {
         &self,
         module_path: &str,
         call_id: crate::ast::ExpressionOccurrenceId,
-    ) -> Option<usize> {
+    ) -> Option<MacroOutputStage> {
         self.call_plans
             .get(&(module_path.to_owned(), call_id))?
             .macro_output_stage
@@ -8088,8 +8111,6 @@ fn compute_user_macro_deferred_template<'m>(
                 macro_module,
                 abi_inputs: ob.abi_inputs.clone(),
                 capture_imports: ob.capture_imports.clone(),
-                result_ty: ob.result_ty.as_ref(),
-                ambient_type_names: &ob.ambient_type_names,
                 residual_reflection_bindings: &ob.residual_reflection_bindings,
                 span: ob.span,
             },
@@ -8107,8 +8128,6 @@ fn compute_user_macro_deferred_template<'m>(
                 macro_module,
                 abi_inputs: ob.abi_inputs.clone(),
                 capture_imports: ob.capture_imports.clone(),
-                result_ty: ob.result_ty.as_ref(),
-                ambient_type_names: &ob.ambient_type_names,
                 residual_reflection_bindings: &ob.residual_reflection_bindings,
                 span: ob.span,
             },
@@ -8235,8 +8254,6 @@ struct UserMacroTemplateRequest<'a, 'm> {
     macro_module: Option<&'m Module>,
     abi_inputs: Vec<UserMacroTemplateInput>,
     capture_imports: Vec<UserMacroTemplateGeneratedImport>,
-    result_ty: Option<&'a InternedType>,
-    ambient_type_names: &'a HashSet<String>,
     residual_reflection_bindings: &'a [(String, crate::normalization::ReflectedVariable)],
     span: Span,
 }
@@ -8400,42 +8417,32 @@ fn prepare_user_macro_value<'m>(
     })
 }
 
-fn compute_user_macro_template<'m>(
-    request: UserMacroTemplateRequest<'_, 'm>,
+fn user_macro_template_artifact<'m>(
+    macro_name: &str,
+    macro_module: Option<&'m Module>,
+    capture_imports: &[UserMacroTemplateGeneratedImport],
+    span: Span,
     env: &crate::pass::typecheck_core::ModuleEnv<'m, Lowered>,
-    elaborations: &Elaborations,
-    memo: &crate::pass::typecheck_core::MemoCtx<Lowered>,
-    record_timing: bool,
-) -> Result<UserMacroTemplateResult, Error> {
-    let macro_module_path = request
-        .macro_module
+) -> Result<std::sync::Arc<UserMacroEvalArtifactPair>, Error> {
+    let macro_module_path = macro_module
         .map(module_path_string)
         .unwrap_or_else(|| env.module_path.clone());
-    let artifact_pair = env
-        .typecheck_scope
+    env.typecheck_scope
         .user_macro_artifacts()
         .get_or_try_compute(
             UserMacroArtifactKey::new(
                 macro_module_path.clone(),
-                request.macro_name.to_owned(),
-                request.capture_imports.clone(),
+                macro_name.to_owned(),
+                capture_imports.to_vec(),
             ),
-            || {
-                user_macro_eval_artifact(
-                    env,
-                    &request.capture_imports,
-                    request.macro_name,
-                    request.span,
-                    request.macro_module,
-                )
-            },
+            || user_macro_eval_artifact(env, capture_imports, macro_name, span, macro_module),
             |cached| {
                 let fresh = user_macro_eval_artifact(
                     env,
-                    &request.capture_imports,
-                    request.macro_name,
-                    request.span,
-                    request.macro_module,
+                    capture_imports,
+                    macro_name,
+                    span,
+                    macro_module,
                 )
                 .unwrap_or_else(|error| {
                     panic!(
@@ -8445,7 +8452,28 @@ fn compute_user_macro_template<'m>(
                 });
                 verify_user_macro_artifact_memo(cached, &fresh);
             },
-        )?;
+        )
+}
+
+fn compute_user_macro_template<'m>(
+    request: UserMacroTemplateRequest<'_, 'm>,
+    env: &crate::pass::typecheck_core::ModuleEnv<'m, Lowered>,
+    _elaborations: &Elaborations,
+    memo: &crate::pass::typecheck_core::MemoCtx<Lowered>,
+    record_timing: bool,
+) -> Result<UserMacroTemplateResult, Error> {
+    #[cfg(test)]
+    let macro_module_path = request
+        .macro_module
+        .map(module_path_string)
+        .unwrap_or_else(|| env.module_path.clone());
+    let artifact_pair = user_macro_template_artifact(
+        request.macro_name,
+        request.macro_module,
+        &request.capture_imports,
+        request.span,
+        env,
+    )?;
     let prepared = prepare_user_macro_value(
         UserMacroPreparedRequest {
             macro_name: request.macro_name,
@@ -8486,88 +8514,104 @@ fn compute_user_macro_template<'m>(
         Ok(checked) => {
             let template =
                 trusted_user_macro_template(checked, request.residual_reflection_bindings);
-            let checked = &template.checked;
-            if let Some(target) = request.result_ty {
-                let artifact = artifact_pair.artifact();
-                let artifact_module = &artifact
-                    .module(&macro_module_path)
-                    .expect("evaluator artifact contains the macro module")
-                    .module;
-                let artifact_env = ModuleEnv::<UncheckedPrime>::build(
-                    artifact_module,
-                    artifact.package_file().map(|entry| &entry.package_file),
-                    artifact
-                        .package_file()
-                        .map(|entry| entry.package_name.as_str()),
-                    Some(artifact.as_ref()),
-                )
-                .unwrap_or_else(|error| panic!("invalid evaluator artifact context: {error:?}"));
-                let target_display = source_type_spelling(
-                    target.as_type(),
-                    env.module,
-                    target.identity_is_canonical(),
-                );
-                let mut binders = request.ambient_type_names.clone();
-                if target.identity_is_canonical() {
-                    collect_free_type_vars(target.as_type(), &mut binders);
-                }
-                let target_alias_ctx = AliasCtx {
-                    binder_locals: Some(&binders),
-                    ..env.alias_ctx()
-                };
-                let (canonical_target, target_is_canonical) =
-                    crate::pass::typecheck_core::canonicalize_for_comparison(
-                        target.as_type(),
-                        &target_alias_ctx,
-                        target.identity_is_canonical(),
-                    );
-                let canonical_target = crate::pass::typecheck_core::materialize_aliases_in_scope(
-                    &canonical_target,
-                    Some(env.module),
-                    env.package,
-                    Some(&binders),
-                    target_is_canonical,
-                );
-                let target_eval = substitute::substitute_type_for_eval(
-                    &canonical_target,
-                    elaborations,
-                    &env.module_path,
-                    env.package,
-                    Some(env.module),
-                );
-                collect_free_type_vars(checked.ty(), &mut binders);
-                if target_is_canonical {
-                    collect_free_type_vars(&target_eval, &mut binders);
-                }
-                let alias_ctx = crate::pass::typecheck_core::AliasCtx {
-                    binder_locals: Some(&binders),
-                    ..artifact_env.alias_ctx()
-                };
-                if crate::pass::typecheck_core::require_type_equiv_state(
-                    checked.ty(),
-                    &target_eval,
-                    request.span,
-                    &alias_ctx,
-                    true,
-                    target_is_canonical,
-                )
-                .is_err()
-                {
-                    let checked_display = source_type_spelling(checked.ty(), artifact_module, true);
-                    return Ok(Err(format!(
-                        "user macro returned a checked term of type `{}` but the declared \
-                         result type was `{}`",
-                        display_type(&checked_display),
-                        display_type(&target_display)
-                    )));
-                }
-            }
             Ok(Ok(template))
         }
         Err(UserMacroDecodeError::Diagnostic(message)) => Ok(Err(message)),
         Err(UserMacroDecodeError::Type(message)) => Err(Error::type_(request.span, message)),
         Err(UserMacroDecodeError::Evaluation(fault)) => Err(fault.into_error(request.span)),
     }
+}
+
+fn validate_user_macro_template_result<'m>(
+    template: &UserMacroTemplate,
+    ob: &DeferredUserMacroElaboration,
+    env: &crate::pass::typecheck_core::ModuleEnv<'m, Lowered>,
+    elaborations: &Elaborations,
+) -> Result<(), Error> {
+    let Some(target) = ob.result_ty.as_ref() else {
+        return Ok(());
+    };
+    let checked = &template.checked;
+    let macro_module = macro_module_for_path(env, ob.macro_module_path.as_deref());
+    let macro_module_path = macro_module
+        .map(module_path_string)
+        .unwrap_or_else(|| env.module_path.clone());
+    let artifact_pair =
+        user_macro_template_artifact(&ob.name, macro_module, &ob.capture_imports, ob.span, env)?;
+    let artifact = artifact_pair.artifact();
+    let artifact_module = &artifact
+        .module(&macro_module_path)
+        .expect("evaluator artifact contains the macro module")
+        .module;
+    let artifact_env = ModuleEnv::<UncheckedPrime>::build(
+        artifact_module,
+        artifact.package_file().map(|entry| &entry.package_file),
+        artifact
+            .package_file()
+            .map(|entry| entry.package_name.as_str()),
+        Some(artifact.as_ref()),
+    )
+    .unwrap_or_else(|error| panic!("invalid evaluator artifact context: {error:?}"));
+    let mut binders = ob.ambient_type_names.clone();
+    if target.identity_is_canonical() {
+        collect_free_type_vars(target.as_type(), &mut binders);
+    }
+    let target_alias_ctx = AliasCtx {
+        binder_locals: Some(&binders),
+        ..env.alias_ctx()
+    };
+    let (canonical_target, target_is_canonical) =
+        crate::pass::typecheck_core::canonicalize_for_comparison(
+            target.as_type(),
+            &target_alias_ctx,
+            target.identity_is_canonical(),
+        );
+    let canonical_target = crate::pass::typecheck_core::materialize_aliases_in_scope(
+        &canonical_target,
+        Some(env.module),
+        env.package,
+        Some(&binders),
+        target_is_canonical,
+    );
+    let target_eval = substitute::substitute_type_for_eval(
+        &canonical_target,
+        elaborations,
+        &env.module_path,
+        env.package,
+        Some(env.module),
+    );
+    collect_free_type_vars(checked.ty(), &mut binders);
+    if target_is_canonical {
+        collect_free_type_vars(&target_eval, &mut binders);
+    }
+    let alias_ctx = crate::pass::typecheck_core::AliasCtx {
+        binder_locals: Some(&binders),
+        ..artifact_env.alias_ctx()
+    };
+    if crate::pass::typecheck_core::require_type_equiv_state(
+        checked.ty(),
+        &target_eval,
+        ob.span,
+        &alias_ctx,
+        true,
+        target_is_canonical,
+    )
+    .is_err()
+    {
+        let target_display =
+            source_type_spelling(target.as_type(), env.module, target.identity_is_canonical());
+        let checked_display = source_type_spelling(checked.ty(), artifact_module, true);
+        return Err(Error::macro_error(
+            ob.span,
+            format!(
+                "user macro returned a checked term of type `{}` but the declared \
+                 result type was `{}`",
+                display_type(&checked_display),
+                display_type(&target_display)
+            ),
+        ));
+    }
+    Ok(())
 }
 
 struct UserMacroReplayInputs<'a> {
@@ -8616,8 +8660,17 @@ fn user_macro_template_to_elaboration(
             let mut suspended = None;
             let mut runtime_type = None;
             let mut public_output_type = None;
+            let mut contextual_application = None;
             let mut terminal_adapted = false;
             if let Some((source, runtime, public)) = quoted {
+                if matches!(
+                    replay
+                        .elaborations
+                        .macro_output_stage_for(replay.module_path, source),
+                    Some(MacroOutputStage::ContextualTypes { .. })
+                ) {
+                    contextual_application = Some(source);
+                }
                 let runtime = rec_quote_source::public_type(&runtime, ambient_type_names, replay);
                 let output = replay
                     .elaborations
@@ -8766,6 +8819,29 @@ fn user_macro_template_to_elaboration(
                 }
                 Some(_) | None => expr,
             };
+            let contextual_receiver = contextual_application
+                .filter(|_| recipe_computation && !terminal_adapted)
+                .map(|id| (id, type_to_pre_prime(template.result_ty())));
+            let imports = type_requalifier
+                .take_imports()
+                .into_iter()
+                .map(|import_| {
+                    let ImportKind::Qualified { path, alias } = import_.kind else {
+                        unreachable!("Prime type requalification emits only qualified imports")
+                    };
+                    UserMacroTemplateGeneratedImport {
+                        module_path: module_import_path(&path),
+                        alias,
+                    }
+                })
+                .collect::<Vec<_>>();
+            let aliases = type_requalifier.take_local_aliases();
+            replay
+                .elaborations
+                .record_prime_requalification_imports(replay.module_path, &imports);
+            replay
+                .elaborations
+                .record_generated_type_aliases(replay.module_path, &aliases);
             let expr = if let (Some(runtime), Some(public)) = (runtime_type, public_output_type)
                 && (recipe_computation || terminal_adapted)
             {
@@ -8780,6 +8856,24 @@ fn user_macro_template_to_elaboration(
                             runtime.clone(),
                             runtime.clone(),
                             rec_quote_source::local(name, span),
+                            span,
+                        )
+                    } else if let Some((id, immediate)) = contextual_receiver {
+                        let name = rec_quote_source::fresh_name();
+                        let value = substitute::specialize_replayed_macro_result(
+                            rec_quote_source::local(name.clone(), span),
+                            id,
+                            span,
+                            ambient_type_names,
+                            replay.elaborations,
+                            replay.module_path,
+                            replay.module,
+                        )?;
+                        rec_quote_source::lambda(
+                            name,
+                            immediate,
+                            runtime.clone(),
+                            rec_quote_source::call(continuation, value, span),
                             span,
                         )
                     } else {
@@ -8801,26 +8895,6 @@ fn user_macro_template_to_elaboration(
             } else {
                 expr
             };
-            let imports = type_requalifier
-                .take_imports()
-                .into_iter()
-                .map(|import_| {
-                    let ImportKind::Qualified { path, alias } = import_.kind else {
-                        unreachable!("Prime type requalification emits only qualified imports")
-                    };
-                    UserMacroTemplateGeneratedImport {
-                        module_path: module_import_path(&path),
-                        alias,
-                    }
-                })
-                .collect::<Vec<_>>();
-            let aliases = type_requalifier.take_local_aliases();
-            replay
-                .elaborations
-                .record_prime_requalification_imports(replay.module_path, &imports);
-            replay
-                .elaborations
-                .record_generated_type_aliases(replay.module_path, &aliases);
             let mut expr = expr;
             let primitives = substitute::primitive_env_for_replayed_expr(
                 &mut expr,
@@ -10608,6 +10682,96 @@ pub macro common3 : [First] First -> [Second] Second -> [Third] Third -> [Target
     fn check_macro_src(src: &str) -> Result<(), Error> {
         let package = lowered_macro_package(src)?;
         check_package(&package).map(|_| ()).map_err(|e| e.error)
+    }
+
+    #[test]
+    fn opened_fill_validates_before_publication_without_replaying_macros() {
+        let golden = include_str!(
+            "../../../test-data/goldens/00_success/typecheck_fills_opened_constructor/workdir/main.kio"
+        );
+        let (library, _) = golden.split_once("pub fn sample()").unwrap();
+        let program = format!(
+            "{library}{}",
+            r#"
+pure fn observe_impl(_ct: __Comptime__, _t: __Type__, value: __Checked_term__, _target: .) -> __Checked_term__ { value }
+macro observe : [T] T -> [R] R { impl observe_impl }
+fn sibling() -> Box[.] { boxed[.]() }
+fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) { boxed() })(.(_unit: .) { observe(boxed[.]()) }); () }
+"#
+        );
+        let invalid = program.replace(
+            "__fst__(right), __type_unit__(ct)",
+            "__fst__(right), __type_bottom__(ct)",
+        );
+        assert_ne!(program, invalid);
+        for (src, passes) in [(&program, true), (&invalid, false)] {
+            let parsed = vec![parse_package_entry(src)];
+            let (modules, _) = FullPipeline::lower_package(parsed, None).unwrap();
+            let package = Package::build(Path::new(""), modules, None).unwrap();
+            package.resolve_imports().unwrap();
+            let normalized = crate::pass::alpha_normalize::normalize_package(&package);
+            let scope =
+                crate::pass::typecheck_core::PackageTypecheckScope::fresh_for_normalized_package(
+                    &normalized,
+                    std::sync::Arc::default(),
+                );
+            let package = normalized.package();
+            let module = &package.module("main").unwrap().module;
+            let env = crate::pass::typecheck_core::ModuleEnv::build_with_typecheck_scope(
+                module,
+                None,
+                None,
+                Some(package),
+                scope.clone(),
+            )
+            .unwrap();
+            let mut elaborations = Elaborations::new();
+            for name in ["sibling", "sample"] {
+                let (index, function) = module
+                    .items
+                    .iter()
+                    .enumerate()
+                    .find_map(|(i, item)| match item {
+                        Item::FnDef(function) if function.name == name => Some((i, function)),
+                        _ => None,
+                    })
+                    .unwrap();
+                let mut tcx = TypeCtx::new(&env, &mut elaborations).at_item(index);
+                let result = <LoweredTyper as crate::pass::typecheck_core::Typer<Lowered>>::check_value_against(
+                    &function.body, &function.ret, &mut tcx);
+                if name == "sample" && !passes {
+                    let error = result.unwrap_err();
+                    assert!(
+                        error.diagnostic().message.contains("type mismatch"),
+                        "{error:?}"
+                    );
+                } else {
+                    result.unwrap();
+                }
+            }
+            let recorded_within = |start: usize, end: usize| {
+                elaborations
+                    .position_index()
+                    .types_iter()
+                    .any(|((module, span), _)| {
+                        module == "main" && start <= span.start as usize && span.end as usize <= end
+                    })
+            };
+            let sibling = src.find("fn sibling()").unwrap();
+            let sample = src.find("fn sample()").unwrap();
+            let call = sample + src[sample..].find("choose(").unwrap();
+            let end = call + src[call..].find("; () }").unwrap();
+            assert!(recorded_within(sibling, sample));
+            assert_eq!(recorded_within(call, end), passes);
+            for name in ["choose", "observe"] {
+                assert_eq!(
+                    scope
+                        .memo()
+                        .user_macro_template_executions_for("main", name),
+                    1
+                );
+            }
+        }
     }
 
     fn check_package_sources(sources: &[&str]) -> Result<(), Error> {
@@ -13059,10 +13223,13 @@ pub macro common3 : [First] First -> [Second] Second -> [Third] Third -> [Target
     fn macro_output_stage_lookup_survives_merge() {
         let id = crate::ast::ExpressionOccurrence::fresh().key();
         let mut source = Elaborations::new();
-        source.record_macro_output_stage("pkg/mod", id, 2);
+        source.record_macro_output_stage("pkg/mod", id, MacroOutputStage::WrittenFrom(2));
         let mut target = Elaborations::new();
         target.merge(source);
-        assert_eq!(target.macro_output_stage_for("pkg/mod", id), Some(2));
+        assert_eq!(
+            target.macro_output_stage_for("pkg/mod", id),
+            Some(MacroOutputStage::WrittenFrom(2))
+        );
         assert_eq!(target.macro_output_stage_for("pkg/other", id), None);
         assert_eq!(
             target
@@ -18087,8 +18254,6 @@ fn generic_last() -> . {
                                 macro_module,
                                 abi_inputs: ob.abi_inputs.clone(),
                                 capture_imports: ob.capture_imports.clone(),
-                                result_ty: ob.result_ty.as_ref(),
-                                ambient_type_names: &ob.ambient_type_names,
                                 residual_reflection_bindings: &ob.residual_reflection_bindings,
                                 span: ob.span,
                             },

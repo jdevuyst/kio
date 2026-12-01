@@ -1,0 +1,5 @@
+mod api;
+
+host fn pair_scheme() -> [X][Y] X & Y;
+
+pub fn captured[Y]() -> [Z] Z & Z { pair_scheme()[Y] }

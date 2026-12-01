@@ -1,0 +1,5 @@
+mod api;
+
+pub type Id[A] = A;
+
+pub fn distinct(f: [A][B] (A & B) -> Id[A]) -> [B][A] (B & A) -> A { f }

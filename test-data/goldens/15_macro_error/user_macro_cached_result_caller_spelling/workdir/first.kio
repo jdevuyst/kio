@@ -1,0 +1,6 @@
+mod first;
+
+import defs as left;
+import syntax { macro bad }
+
+pub fn invalid() -> left.Token { bad(()) }

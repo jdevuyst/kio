@@ -1,0 +1,17 @@
+mod api;
+
+fn poly[X][Y](x: X, _y: Y) -> X { x }
+
+pub fn keep[Y]() -> [Z] (Y & Z) -> Y { poly[Y] }
+
+fn poly_constructor[*G][*F](x: G[.], _y: F[.]) -> G[.] { x }
+
+pub fn keep_constructor[*F]() -> [*H] (F[.] & H[.]) -> F[.] { poly_constructor[F] }
+
+fn with_callback[X][J][Y](x: X, _j: J, _y: Y, _id: [Y] Y -> Y) -> X { x }
+
+pub fn keep_nested[Y][Y_n2]() -> [Z] (Y & Y_n2 & Z & ([W] W -> W)) -> Y { with_callback[Y][Y_n2] }
+
+host fn pair_scheme() -> [X][Y] X & Y;
+
+pub fn keep_pair[Y]() -> [Z] Y & Z { pair_scheme()[Y] }

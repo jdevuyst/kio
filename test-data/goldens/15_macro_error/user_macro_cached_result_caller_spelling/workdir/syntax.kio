@@ -1,0 +1,8 @@
+mod syntax;
+
+import __comptime__;
+import defs as contract;
+
+pure fn bad_impl(_ct: __Comptime__, value: __Checked_term__) -> __Checked_term__ { value }
+
+pub macro bad : . -> contract.Token { impl bad_impl }

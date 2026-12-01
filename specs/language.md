@@ -850,6 +850,12 @@ rather than guessing equality or inequality; this also applies after converting
 a variable handle to a Type. Opening, storing and transporting a fragment does
 not itself compare its missing structure.
 
+A returned fill can relate parameters opened from different generic types.
+The compiler checks their correspondence once ordinary inference determines
+the containing types. For a fill relating `X[A]` and `Y[B]`, it must establish
+that `X` and `Y` correspond before relating `A` and `B`. The fill alone
+cannot establish that its two containing types are equal.
+
 A new quantified Type or polymorphic checked term may use its own parameter,
 a live enclosing constructor parameter, or a genuine free caller parameter.
 The result of `__type_forall__` or `__term_type_fn__` must not contain a free
