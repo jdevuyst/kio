@@ -1,7 +1,7 @@
 #!/bin/sh
-# A polymorphic clause covers `Box(Foo)` by binding `[A]` from the
+# A polymorphic clause covers `Box[Foo]` by binding `[A]` from the
 # scrutinee branch, but it cannot cover the unrelated `Bar` branch, so
-# the imported elaborator reports an uncovered source arm.
+# the imported macro reports the uncovered source arm.
 set -u
 cd workdir || exit
 "$KIO_BIN" dep fetch >/dev/null || exit

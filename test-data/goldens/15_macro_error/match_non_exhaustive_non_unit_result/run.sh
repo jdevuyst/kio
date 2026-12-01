@@ -1,6 +1,5 @@
 #!/bin/sh
-# A checked elaborator-error sentinel wins over the marked call's non-unit
-# result equation.
+# The macro reports the first uncovered alternative even with a non-unit result.
 set -u
 cd workdir || exit
 "$KIO_BIN" dep fetch >/dev/null || exit

@@ -1,6 +1,5 @@
 #!/bin/sh
-# Non-exhaustive `match!` reports an uncovered source arm through the
-# imported elaborator.
+# The imported match macro reports the uncovered nominal alternative.
 set -u
 cd workdir || exit
 "$KIO_BIN" dep fetch >/dev/null || exit

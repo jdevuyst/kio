@@ -4,7 +4,7 @@ import macros/match { macro match }
 import testapi { type Int }
 import testapi { type String }
 
-fn incomplete(v: String | Int) -> String {
+fn incomplete(v: String | . | Int) -> String {
   match(v) {
     .(s: String) { s }
   }

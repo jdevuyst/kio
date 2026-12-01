@@ -636,7 +636,8 @@ The [sums guide](../guides/sums.md#matching-a-sum) explains catch-all clauses an
 the requirement that each clause add coverage.
 Dispatch is **per DNF branch**, first clause that fits wins, and the chosen
 clause is *called* with its argument reconstructed from the matched scrutinee
-components.
+components. If no clause accepts a branch, the diagnostic names the first
+uncovered branch.
 
 Every clause must return the same type. A surrounding return annotation can
 select that type; otherwise an independently known clause result can determine

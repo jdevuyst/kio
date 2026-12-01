@@ -499,6 +499,14 @@ pure fn try_select_clause_for_branch(ct: __Comptime__, arm_type: __Type__, claus
   )
 }
 
+pure fn uncovered_arm_message(ct: __Comptime__, arm: __Type__) -> __Diagnostic_text__ {
+  __diagnostic_concat__(
+  , ct
+  , __"no match clause accepts `"__(ct)
+  , __diagnostic_concat__(ct, __type_short_name__(ct, arm), __"`"__(ct))
+  )
+}
+
 pure fn select_clause_for_branch(ct: __Comptime__, arm_type: __Type__, clauses: Slot_list) -> Clause_result {
   __structural_recur__(ct)[Slot_list][.][Clause_result](
   , clauses
@@ -506,9 +514,7 @@ pure fn select_clause_for_branch(ct: __Comptime__, arm_type: __Type__, clauses: 
   , .(recur: (Slot_list & .) -> Clause_result, remaining: Slot_list, _state: .) -> Clause_result {
       __either__[.][Slot & Slot_list][Clause_result](
       , Slot_list.get(remaining)
-      , .() -> Clause_result {
-          clause_result_err(ct, __"no match clause accepts this source arm"__(ct))
-        }
+      , .() -> Clause_result { clause_result_err(ct, uncovered_arm_message(ct, arm_type)) }
       , .(cell: Slot & Slot_list) -> Clause_result {
           __either__[Clause_result][.][Clause_result](
           , try_select_clause_for_branch(ct, arm_type, __fst__[Slot][Slot_list](cell))
@@ -599,8 +605,8 @@ pure fn validate_clause_coverage(ct: __Comptime__, source_spine: Type_list, clau
           __either__[.][__Type__ & Type_list][Coverage_check](
           , Type_list.get(remaining_branches)
           , .() -> Coverage_check { __left__[.][__Diagnostic_text__](()) }
-          , .(_uncovered: __Type__ & Type_list) -> Coverage_check {
-              __right__[.][__Diagnostic_text__](__"no match clause accepts this source arm"__(ct))
+          , .((arm: __Type__, _: Type_list)) -> Coverage_check {
+              __right__[.][__Diagnostic_text__](uncovered_arm_message(ct, arm))
             }
           )
         }
@@ -1545,5 +1551,6 @@ pure fn natural_match_checked(
   )
 }
 
-/// Elaborates clause tuples into explicit structural dispatch over the scrutinee.
+/// Selects a clause by the type of its parameter.
+/// For a value of type `A | B`, write `match(value) { .(a: A) { handle_a(a) }; .(b: B) { handle_b(b) } }`.
 pub macro match : [Source][Clauses] (Source & Clauses) -> [Target] Target { trailing product; impl(fills) natural_match_checked }
