@@ -281,7 +281,11 @@ emit_extra_system_packages() {
         swift_gcc=13
         if [ -r /etc/os-release ]; then
           # shellcheck disable=SC1091
-          swift_gcc=$( . /etc/os-release; case "${ID:-}:${VERSION_ID:-}" in ubuntu:22.04) printf 11 ;; ubuntu:26.04) printf 15 ;; *) printf 13 ;; esac )
+          swift_os=$( . /etc/os-release; printf '%s:%s' "${ID:-}" "${VERSION_ID:-}" )
+          case "$swift_os" in
+            ubuntu:22.04) swift_gcc=11 ;;
+            ubuntu:26.04) swift_gcc=15 ;;
+          esac
         fi
         for pkg in \
           binutils gnupg libc6-dev libcurl4-openssl-dev libedit2 "libgcc-$swift_gcc-dev" \
