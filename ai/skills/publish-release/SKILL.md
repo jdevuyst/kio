@@ -23,8 +23,12 @@ history rewrite, account settings change, or deletion. If publishing the selecte
 revision requires a branch push, obtain explicit push authority and use
 [`push-it`](../push-it/SKILL.md). An unsigned push range blocks that push: report
 the exact commits and route to explicitly authorized commit preparation; never
-add sign-offs or rewrite commits to satisfy the gate yourself. Existing specific
-authorization persists; do not ask again for an action already authorized.
+add sign-offs or rewrite commits to satisfy the gate yourself. For a requested publication, seek any outstanding DCO certification, branch
+push, preflight dispatches, release tag and channel publication in one approval.
+Name the commit range, the certifier, the destination and the channels. Explain
+that pushing the tag starts a workflow that can reach the point of no return
+without another pause. Honor an explicit preparation-only request or a requested
+hold. Reuse authorizations already given.
 
 ## Front-load decisions and prerequisites
 
@@ -45,6 +49,12 @@ answers are pending. Reopen decisions only for changed scope or new findings,
 not to reconfirm settled choices.
 
 ## Prepare before freezing
+
+When a release check exposes a defect, find the commit that introduced it and
+establish what has actually been published. Use the same
+[repair policy](#repairing-an-unreleased-candidate) during preparation and
+hosted validation. A defect inherited from a published release gets a new fix
+commit.
 
 Run dependency review before finalizing the release candidate. Use
 [`upgrade-deps`](../upgrade-deps/SKILL.md) to discover advisory, unsupported-line,
@@ -309,11 +319,48 @@ the new SHA instead of treating an old run's retry as validation of new code.
 Once cancellation is authorized, cancel and drain affected publication work.
 Recheck actual channel occupancy afterward because publication can race with
 cancellation.
-For an authorized retry, fold repairs into the release-preparation commit where
-practical, renew affected review/checks and DCO certification, and update the
-approved refs using exact force-with-lease expectations. Reuse the existing
-consolidation archive rather than adding an archive for every amendment. An
-ordinary release request does not supply rewrite or branch-push authority.
+
+#### Repairing an unreleased candidate
+
+Prefer to fix a defect in the candidate commit that introduced it and replay its
+descendants. A wrong version mirror belongs in the release commit. A faulty test
+added three commits earlier belongs with that test. Apply this rule both locally
+and after a push to `main`. A push makes the source public and changes who may
+depend on it. Immutable publication freezes the release history.
+
+For a shared candidate, identify the exact suffix to replace, its parent, the
+expected remote tip, dependent branches or consumers, and hosted runs on the
+replaced commits. Explain how each dependency will be updated. Prefer a
+follow-up when a concrete dependency makes a rewrite unsafe or disproportionate,
+and explain which dependency matters. Replaceable preflights and test runs alone
+are ordinary revalidation work for either kind of amendment.
+
+Use [`prepare-commits`](../prepare-commits/SKILL.md) for the approved amendment.
+Only commits after the last published release are eligible for regrouping.
+Every previously published release's source commit must remain an ancestor of
+`main`. A tag or archive can still point to a commit that `main` no longer
+contains. Resolve each published release to its source commit (peel annotated
+tags) and check `git merge-base --is-ancestor` against the proposed tip before
+pushing and the actual remote `main` tip afterward. Verify the release refs
+also retain their object IDs. Preserve their artifacts and publication records.
+Reuse the consolidation archive, preserve attribution and verify the final tree
+against the tested repair. Before updating a shared
+ref, obtain explicit approval for the range, destination, dependent-ref handling
+and DCO certification for changed content. Use an exact force-with-lease against
+the inspected tip. Renew affected reviews. Run the release's required hosted
+checks on the replacement SHA with the selected platform and corpus coverage,
+including the preparation and credential preflights. A focused rerun can
+diagnose the original failure. It does not validate the rest of the replacement
+candidate.
+
+Include obsolete candidate runs in the cleanup proposal for either amendment.
+After replacement validation succeeds, preserve useful failure evidence and any
+needed artifacts, then delete the authorized runs for the superseded SHAs,
+including successful preflights whose only purpose was to validate that candidate.
+Keep unrelated runs and publication provenance. Verify the resulting run list and
+report any residue.
+
+#### Aborting a release attempt
 
 An authorized abort may restore the pre-attempt state. Inventory the exact
 task-owned resources first. Promotion writes a receipt **before** mutating tags:

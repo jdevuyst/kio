@@ -12,7 +12,7 @@ Pre-push gate: nothing reaches the remote unchecked, unreviewed, unauthorized, o
 
 Authenticate the intended remote, destination and exact push range, including commits introduced through merges. With no upstream, resolve the actual destination and its published tip rather than using `main..HEAD` as a substitute. Surface dirty work and ask which committed revision is intended; do not automatically include, stash or commit it. A dirty tree cannot supply validation for a different committed candidate.
 
-Verify that the range has coherent publication commits, concise accurate messages and no session links under AGENTS.md. If preparation is missing, route to [`prepare-commits`](../prepare-commits/SKILL.md), present the necessary plan and request rewrite authority; a push request does not automatically authorize rewriting history. Normal consolidation is unpublished; preserve published main/release history. An exceptional shared-development-branch rewrite requires separate explicit range/ref/dependent-consumer approval.
+Verify that the range has coherent publication commits, concise accurate messages and no session links under AGENTS.md. If preparation is missing, route to [`prepare-commits`](../prepare-commits/SKILL.md), present the necessary plan and request rewrite authority; a push request does not automatically authorize rewriting history.
 
 Check DCO before spending the broad-gate budget. Every commit reaching a pull request or remote main must carry a real `Signed-off-by: Name <email>` trailer. If missing, stop and report the range and needed certification; ask for explicit sign-off authority and the real certifier's identity/agreement, rather than signing automatically. Only when that push-preparation authority is already explicit may the agent add the requested trailers, preserving authorship and authenticating the resulting range/tree. Never infer DCO authorization from a general push request or add it at ordinary local commit creation.
 
@@ -36,7 +36,6 @@ Reauthenticate the destination and prepared/reviewed candidate; verify the exact
 Push only the resolved candidate to the explicitly requested remote/destination.
 No `--force`. An exact `--force-with-lease` requires a separately approved
 range/ref/dependent-consumer plan: either a shared development branch, or the
-unreleased release-preparation tip under [`publish-release`](../publish-release/SKILL.md)'s
-recovery rules. The latter is allowed only before immutable publication and
-must preserve all earlier published main/release history. Recheck channel
-occupancy and certify changed content before that release-tip push.
+suffix of a shared branch covered by the [unreleased-candidate repair policy](../publish-release/SKILL.md#repairing-an-unreleased-candidate).
+For a release repair, recheck channel occupancy and match the remote tip to the
+approved lease immediately before pushing.

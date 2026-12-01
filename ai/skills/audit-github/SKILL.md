@@ -152,6 +152,17 @@ recovery machinery retained after its stated purpose has ended.
   artifacts and useful local evidence, targets only authorized attempt resources,
   and does not claim to erase provider-internal audit trails. Keep these rules
   coherent across workflows, release instructions and channel documentation.
+- Walk the release, commit-preparation and push instructions through two repairs
+  after a candidate reaches `main`: a mistake in the version commit and a faulty
+  test introduced earlier in the candidate. Both should lead to the same
+  [repair policy](../publish-release/SKILL.md#repairing-an-unreleased-candidate).
+  Check that the selected range starts at the defect, any recommendation for a
+  follow-up identifies its reason, the replacement SHA gets its own validation,
+  and cleanup accounts for superseded runs without losing publication evidence.
+  Repeat the comparison after immutable publication: both paths must preserve
+  the published source and its runs. Test the distinction between tags and branch
+  history: a proposed `main` that drops a previous release commit must fail the
+  ancestry check even if every release tag is intact.
 - Check the point-of-no-return guidance against a partially published release.
   Can the user tell which artifacts are already public and decide whether to
   interrupt the remaining uploads?
