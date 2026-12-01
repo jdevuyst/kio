@@ -13,7 +13,7 @@ fn prefer_builder[A](preferred: A, _fallback: A) -> A { preferred }
 fn late_error_first(is_error: Bool, value: I32) -> I32 | Div_by_zero {
   let build =
     prefer_builder(
-    , .() {
+    , .{
         if(is_error) { widen_sum(Div_by_zero.mk(())) } else { widen_sum(value) }
       }
     , .() -> I32 | Div_by_zero { widen_sum(value) }
@@ -24,7 +24,7 @@ fn late_error_first(is_error: Bool, value: I32) -> I32 | Div_by_zero {
 fn late_value_first(has_value: Bool, value: I32) -> I32 | Div_by_zero {
   let build =
     prefer_builder(
-    , .() {
+    , .{
         if(has_value) { widen_sum(value) } else { widen_sum(Div_by_zero.mk(())) }
       }
     , .() -> I32 | Div_by_zero { widen_sum(value) }

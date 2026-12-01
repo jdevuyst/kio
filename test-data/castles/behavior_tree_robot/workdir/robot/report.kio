@@ -20,7 +20,7 @@ rec(loop) fn events(messages: lists.List[String]) {
       io.print(message.>text.string_concat("\n").>>text.string_concat("  "));
       recur events(tail)
     };
-    .() { () }
+    .{ () }
   }
 }
 

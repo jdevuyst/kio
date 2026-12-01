@@ -20,7 +20,7 @@ rec(loop) fn constant_value(g: graph.Graph, root: I32, i: I32, limit: I32) -> I3
       .(value: graph.Constant) {
         (value.>select { graph.Constant.get }.>widen_sum)[I32 | .]
       };
-      .() { recur constant_value(g, root, n.increment(i), limit) }
+      .{ recur constant_value(g, root, n.increment(i), limit) }
     }
   } else {
     recur constant_value(g, root, n.increment(i), limit)
@@ -30,7 +30,7 @@ rec(loop) fn constant_value(g: graph.Graph, root: I32, i: I32, limit: I32) -> I3
 fn has_constant(g: graph.Graph, root: I32, value: I32, limit: I32) -> Bool {
   match(constant_value(g, root, 0, limit)) {
     .(found: I32) { n.equal(found, value) };
-    .() { .f }
+    .{ .f }
   }
 }
 
@@ -44,10 +44,10 @@ fn fold_constants(g: graph.Graph, owner: I32, a: I32, b: I32, multiply: Bool, li
           let value = if(multiply) { num.mul_i32(left, right) } else { num.add_i32(left, right) };
           join(g, owner, graph.constant_node(g, value))
         };
-        .() { () }
+        .{ () }
       }
     };
-    .() { () }
+    .{ () }
   }
 }
 
@@ -66,10 +66,10 @@ fn factor_pair(g: graph.Graph, owner: I32, a: I32, b: I32) {
             ()
           }
         };
-        .() { () }
+        .{ () }
       }
     };
-    .() { () }
+    .{ () }
   }
 }
 
@@ -113,7 +113,7 @@ fn rewrite_node(g: graph.Graph, owner: I32, limit: I32) {
       if(has_constant(g, b, 0, limit)) { join(g, owner, b) } else { () };
       fold_constants(g, owner, a, b, .t, limit)
     };
-    .() { () }
+    .{ () }
   }
 }
 

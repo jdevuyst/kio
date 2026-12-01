@@ -13,7 +13,7 @@ fn extract[T](value: t.Box[T]) -> T { a.box_get(relay(value)) }
 
 pub fn read_sum(value: t.Box[t.I32 | .]) -> t.I32 {
   match(extract(value)) {
-    (.(number: t.I32) { number }, .() { 0[t.I32] })
+    (.(number: t.I32) { number }, .{ 0[t.I32] })
   }
 }
 

@@ -22,10 +22,10 @@ rec(loop) fn cases(completed: I32) {
             .(error: String) { io.print("input error: "); io.print(error); io.print("\n") }
           }
         };
-        .() { io.print("input error: missing fuel budget\n") }
+        .{ io.print("input error: missing fuel budget\n") }
       }
     };
-    .() { io.print("Programs reported: "); io.print(fmt.int_to_string(completed)); io.print("\n") }
+    .{ io.print("Programs reported: "); io.print(fmt.int_to_string(completed)); io.print("\n") }
   }
 }
 

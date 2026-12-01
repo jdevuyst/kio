@@ -18,7 +18,7 @@ rec(loop) fn cancellation_report(now: I32, canceled: lists.List[model.Event]) {
       report.canceled(now, event);
       recur cancellation_report(now, tail)
     };
-    .() { () }
+    .{ () }
   }
 }
 
@@ -113,6 +113,6 @@ pub rec(loop) fn run(state: model.State, gates: lists.List[model.Gate]) -> model
         );
       recur run(next, gates)
     };
-    .() { state }
+    .{ state }
   }
 }

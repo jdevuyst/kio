@@ -41,7 +41,7 @@ pub fn receive_computed(vault: Vault[. -> Seal], consume: . -> .) {
 }
 
 pub fn local_callback(value: Seal) -> Vault[. -> Seal] {
-  Vault.mk(.() { value })
+  Vault.mk(.{ value })
 }
 
 pub fn specialized_observer(consume: . -> .) -> Vault[Seal -> .] {

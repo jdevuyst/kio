@@ -14,11 +14,11 @@ fn retain[A](value: A) -> A { value }
 rec(iter.loop_reentry) fn nested(remaining: I32) -> . -> . -> I32 {
   match(remaining) {
     .(count: I32) {
-      retain(.() {
+      retain(.{
         if(arith.leq_i32(count, 0)) {
-          .() { 43 }
+          .{ 43 }
         } else {
-          .() { recur(escape) nested(arith.sub_i32(count, 1))()() }
+          .{ recur(escape) nested(arith.sub_i32(count, 1))()() }
         }
       })
     }
@@ -26,8 +26,8 @@ rec(iter.loop_reentry) fn nested(remaining: I32) -> . -> . -> I32 {
 }
 
 rec(iter.loop_reentry) fn residual(remaining: I32) -> I32 -> . -> I32 {
-  invoke_then(.() {
-    .() {
+  invoke_then(.{
+    .{
       if(arith.leq_i32(remaining, 0)) {
         47
       } else {
@@ -39,24 +39,24 @@ rec(iter.loop_reentry) fn residual(remaining: I32) -> I32 -> . -> I32 {
 
 rec(iter.loop_reentry) fn returned(remaining: I32) -> . -> . -> I32 {
   if(arith.leq_i32(remaining, 0)) {
-    .() {
-      .() { 59 }
+    .{
+      .{ 59 }
     }
   } else {
-    keep_callback(.() {
+    keep_callback(.{
       io.print("returned outer\n");
-      .() { recur(escape) returned(0)()() }
+      .{ recur(escape) returned(0)()() }
     })
   }
 }
 
 rec(iter.loop_reentry) fn mixed(remaining: I32) -> . -> I32 {
   if(arith.leq_i32(remaining, 0)) {
-    .() { 61 }
+    .{ 61 }
   } else {
-    mixed_use(.() {
+    mixed_use(.{
       io.print("mixed outer\n");
-      .() { recur(escape) mixed(0)() }
+      .{ recur(escape) mixed(0)() }
     })
   }
 }

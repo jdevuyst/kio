@@ -22,7 +22,7 @@ pub type Command =
 fn number() -> I32 | . {
   match(io.read_ascii_line()) {
     .(line: String) { fmt.string_to_int(line) };
-    .() { ().>widen_sum }
+    .{ ().>widen_sum }
   }
 }
 
@@ -34,14 +34,14 @@ fn event() -> m.Event | . {
     .(id: I32, key: String, time: I32) {
       ((m.Id.mk(id), m.Key.mk(key), m.Time.mk(time)).>widen_sum)[m.Event | .]
     };
-    .() { ().>widen_sum }
+    .{ ().>widen_sum }
   }
 }
 
 fn field[A](value: A | ., wrap: A -> Command) -> . | Command {
   match(value) {
     .(present: A) { wrap(present).>widen_sum };
-    .() { io.print("input error: missing or invalid field\n"); ().>widen_sum }
+    .{ io.print("input error: missing or invalid field\n"); ().>widen_sum }
   }
 }
 
@@ -69,6 +69,6 @@ pub fn next() -> . | Command {
         ().>widen_sum
       }
     };
-    .() { ().>widen_sum }
+    .{ ().>widen_sum }
   }
 }

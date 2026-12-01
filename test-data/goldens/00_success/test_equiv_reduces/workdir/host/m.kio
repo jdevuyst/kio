@@ -5,7 +5,7 @@ import host { fn foo }
 fn id_unit() { () }
 
 equiv beta_zero_arity() {
-  .() { () }();
+  .{ () }();
   ()
 }
 

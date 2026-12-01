@@ -30,7 +30,7 @@ rec(loop) fn infer(
           let .(ty: types.Ty, after: I32) = schemes.instantiate(scheme, substitutions, next);
           (ty, substitutions, after).>widen_sum
         };
-        .() { text.string_concat("unbound variable ", name).>widen_sum }
+        .{ text.string_concat("unbound variable ", name).>widen_sum }
       }
     };
     .(lambda: ast.Lambda) {

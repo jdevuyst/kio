@@ -41,7 +41,7 @@ rec(loop) fn cases(remaining: I32, completed: I32) {
         }
       }
     };
-    .() { io.print("input error: missing case name\n") }
+    .{ io.print("input error: missing case name\n") }
   }
 }
 

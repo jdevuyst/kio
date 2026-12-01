@@ -28,10 +28,10 @@ pub rec(loop) fn equal(left: Marking, right: Marking) -> Bool {
         .(y: I32, ys: Marking) {
           if(arithmetic.eq_i32(x, y)) { recur equal(xs, ys) } else { .f }
         };
-        .() { .f }
+        .{ .f }
       }
     };
-    .() { traversal.null(right) }
+    .{ traversal.null(right) }
   }
 }
 
@@ -57,10 +57,10 @@ rec(loop) fn fire_places(
             ().>widen_sum
           }
         };
-        .() { ().>widen_sum }
+        .{ ().>widen_sum }
       }
     };
-    .() {
+    .{
       if(traversal.null(needs)) {
         if(traversal.null(gives)) { traversal.reverse(reversed).>widen_sum } else { ().>widen_sum }
       } else {
@@ -83,7 +83,7 @@ pub fn fire(net: Net, transition: Transition, marking: Marking) -> Marking | . {
 pub fn enabled(net: Net, transition: Transition, marking: Marking) -> Bool {
   match(fire(net, transition, marking)) {
     .(_next: Marking) { .t };
-    .() { .f }
+    .{ .f }
   }
 }
 

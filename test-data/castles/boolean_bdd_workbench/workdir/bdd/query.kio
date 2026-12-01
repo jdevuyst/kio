@@ -17,7 +17,7 @@ pub type Assignment = lists.List[I32 & Bool];
 pub fn assigned(values: Assignment, variable: I32) -> Bool {
   match(walk.find(.(key: I32, _value: Bool) { arith.eq_i32(key, variable) }, values)) {
     .(_key: I32, value: Bool) { value };
-    .() { .f }
+    .{ .f }
   }
 }
 
@@ -32,7 +32,7 @@ pub rec(loop) fn evaluate(store: table.Store, root: table.Node_id, assignment: I
         };
       recur evaluate(store, child, assignment)
     };
-    .() { table.truth(root) }
+    .{ table.truth(root) }
   }
 }
 
@@ -50,7 +50,7 @@ rec(loop) fn choose(store: table.Store, root: table.Node_id, values: Assignment)
         };
       recur choose(store, child, lists.cons((node.>select { table.Level.get }, high), values))
     };
-    .() { values.>widen_sum }
+    .{ values.>widen_sum }
   }
 }
 
@@ -78,10 +78,10 @@ rec(loop) fn collect(
           , lists.cons(id, seen)
           )
         };
-        .() { recur collect(store, tail, seen) }
+        .{ recur collect(store, tail, seen) }
       }
     };
-    .() { seen }
+    .{ seen }
   }
 }
 
@@ -96,7 +96,7 @@ fn valid_child(store: table.Store, level: I32, child: table.Node_id) -> Bool {
     .(node: table.Node) {
       arith.lt_i32(level, node.>select { table.Level.get })
     };
-    .() { .f }
+    .{ .f }
   }
 }
 

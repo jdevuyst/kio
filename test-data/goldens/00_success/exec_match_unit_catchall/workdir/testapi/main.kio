@@ -16,7 +16,7 @@ fn typed(input: First | Second) -> String {
 fn fallback(input: First | Second) -> String {
   match(input) {
     .(_first: First) { "first\n" };
-    .() { "fallback\n" }
+    .{ "fallback\n" }
   }
 }
 
@@ -40,7 +40,7 @@ fn with_unit_component(value: First) -> String {
 fn tagged(value: Tag | First) -> String {
   match(value) {
     .(_tag: Tag) { "tag\n" };
-    .() { "untagged\n" }
+    .{ "untagged\n" }
   }
 }
 
@@ -52,14 +52,14 @@ fn produce_pair() -> First & Second {
 fn rigid[A](input: . | A) -> String {
   match(input) {
     .(_present: A) { "rigid-present\n" };
-    .() { "rigid-empty\n" }
+    .{ "rigid-empty\n" }
   }
 }
 
 fn rigid_pair[A](input: . | (A & A)) -> String {
   match(input) {
     .(_first: A, _second: A) { "rigid-pair\n" };
-    .() { "rigid-pair-empty\n" }
+    .{ "rigid-pair-empty\n" }
   }
 }
 
@@ -72,7 +72,7 @@ fn unit_sum(input: First | Second) -> String {
     .(slot: . | First) {
       match(slot) {
         .(value: First) { First.get(value) };
-        .() { "sum-unit\n" }
+        .{ "sum-unit\n" }
       }
     }
   }
@@ -84,7 +84,7 @@ fn nested_unit_sum(input: Tag & Second) -> String {
       let .(choice, payload) = slot;
       io.print(match(choice) {
         .(value: First) { First.get(value) };
-        .() { "nested-unit\n" }
+        .{ "nested-unit\n" }
       });
       Second.get(payload)
     }
@@ -104,7 +104,7 @@ pub fn main() {
   io.print(typed(left));
   io.print(typed(right));
   io.print(match(produce()) {
-    .() { "zero\n" }
+    .{ "zero\n" }
   });
   io.print(match(produce()) { named });
   io.print(fallback(left));
@@ -115,7 +115,7 @@ pub fn main() {
   io.print(tagged(widen_sum(Tag.mk(()))[Tag | First]));
   io.print(tagged(widen_sum(First.mk("left"))[Tag | First]));
   io.print(match(produce_pair()) {
-    .() { "pair\n" }
+    .{ "pair\n" }
   });
   io.print(rigid[.](empty[.](())));
   io.print(rigid[.](present[.](())));

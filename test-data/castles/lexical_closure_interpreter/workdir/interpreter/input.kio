@@ -21,7 +21,7 @@ rec(loop) fn collect(reversed: Tokens) -> Tokens | String {
         recur collect(lists.cons(line, reversed))
       }
     };
-    .() { ("input ended before end marker"[String].>widen_sum)[Tokens | String] }
+    .{ ("input ended before end marker"[String].>widen_sum)[Tokens | String] }
   }
 }
 

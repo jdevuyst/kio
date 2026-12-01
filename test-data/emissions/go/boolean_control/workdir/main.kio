@@ -18,8 +18,8 @@ host fn observed() -> Bool;
 pub fn inline_calls(left: Bool, middle: Bool, right: Bool) -> Bool {
   and(
   , left
-  , .() {
-      or(middle, .() { not(right) })
+  , .{
+      or(middle, .{ not(right) })
     }
   )
 }

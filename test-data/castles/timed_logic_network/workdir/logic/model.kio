@@ -54,7 +54,7 @@ pub fn read_wire(id: I32, wires: lists.List[Signal]) -> Bool {
     .(signal: Signal) {
       signal.>select { Level.get }
     };
-    .() { .f }
+    .{ .f }
   }
 }
 

@@ -31,11 +31,11 @@ pub fn main() {
   show(!! mark(3));
   let captured = 7[Int];
   show(captured ?? mark(4));
-  show(@@ .() { mark(5) });
+  show(@@ .{ mark(5) });
   show(mark(6) && mark(99));
   show((# identity)[Int](mark(8)));
   show(($$ mark(9))());
-  show(.() { let shadowed = 10[Int]; mark(shadowed) }() ?? mark(11));
+  show(.{ let shadowed = 10[Int]; mark(shadowed) }() ?? mark(11));
   show(keep(12)());
   show(mark(13) && factory()(14));
   show(mark(15) || factory()(16))

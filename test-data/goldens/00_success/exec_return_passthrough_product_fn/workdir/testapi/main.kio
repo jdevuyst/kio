@@ -11,7 +11,7 @@ fn make() -> (String & String) -> String {
 }
 
 fn make_iife() -> (String & String) -> String {
-  .() {
+  .{
     id[(String & String) -> String](.(left: String, _right: String) -> String { left })
   }()
 }

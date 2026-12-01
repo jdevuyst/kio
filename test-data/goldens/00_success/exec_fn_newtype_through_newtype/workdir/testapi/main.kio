@@ -17,6 +17,6 @@ type { Cell: Thunk { pub mk; pub get } }
 fn evaluate(c: Cell) -> I32 { let thunk = c.>Cell.get; let run = thunk.>Thunk.get; run() }
 
 pub fn main() {
-  let cell = Cell.mk(Thunk.mk(.() { 42[I32] }));
+  let cell = Cell.mk(Thunk.mk(.{ 42[I32] }));
   print(int_to_string(evaluate(cell)))
 }

@@ -34,7 +34,7 @@ pub rec(loop) fn lookup(name: String, environment: Environment) -> Scheme | . {
     .((key: String, value: Scheme), rest: Environment) {
       if(text.string_eq(name, key)) { value.>widen_sum } else { recur lookup(name, rest) }
     };
-    .() { ().>widen_sum }
+    .{ ().>widen_sum }
   }
 }
 
@@ -80,7 +80,7 @@ rec(loop) fn replacements(ids: lists.List[I32], next: I32, mapping: types.Substi
       , lists.cons((id, types.variable_type(next)), mapping)
       )
     };
-    .() { (mapping, next) }
+    .{ (mapping, next) }
   }
 }
 

@@ -107,7 +107,10 @@ The mutator labels each corruption with the error category it intends to fire (p
 
 ## Exit-code coverage
 
-Layer (2) of the self-tests asserts that the corpus hits every **coverable** exit code at least once. The discipline this enforces: when a new code lands in [`specs/exit-codes.md`](../../../specs/exit-codes.md), layer (2) fails until either (a) a matching mutator lands, or (b) the new code joins the non-coverable list below with reasoning. Keeps spec and test surface in sync.
+Layer (2) of the self-tests checks the exit codes selected by the module
+mutators. When [`specs/exit-codes.md`](../../../specs/exit-codes.md) changes,
+review whether the generator can exercise the new category by changing
+module source. Use dedicated CLI goldens for other operations.
 
 **Coverable codes: 0, 11, 12, 13, 14, 15.**
 
@@ -125,6 +128,9 @@ Layer (2) of the self-tests asserts that the corpus hits every **coverable** exi
 - **10 (non-specific compile error)** — the mutators isolate a more specific compile category.
 - **20 / 40 (bridge / build error)** — the mutator catalog changes module source inside an otherwise valid fixed package and build contract.
 - **16 (totality error)** — the catalog preserves positive recursive types and structural recursion. Non-exhaustive and unreachable `match` clauses belong to macro category 15.
+- **30 / 50 / 60 / 70 / 80–82 / 90** — dependency resolution, equivalence,
+  formatting, document checking, signature history, and denying warnings
+  have separate command or fixture contracts.
 
 ## Surface coverage
 
@@ -142,6 +148,8 @@ invoked probes. Its distribution assertions cover the following production
 cells; fixed support declarations supply their explicitly described helpers:
 
 - Tuple literals `(a, b, ...)`.
+- Explicit Unit thunks use both `.{ ... }` and `.() { ... }` in surface output.
+  The Prime spelling for the same typed lambda is `.() { ... }`.
 - `if`/`else` conditionals.
 - Compact nominal groups and mixed nominal/type declarations.
 - Record construction, updates and selection use a seeded three-field probe: source

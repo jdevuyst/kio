@@ -12,6 +12,6 @@ pure fn reject(ct: __Comptime__) {
 }
 
 equiv callback_failure(ct: __Comptime__) {
-  .() { let _ignored = reject(ct); () }();
+  .{ let _ignored = reject(ct); () }();
   ()
 }

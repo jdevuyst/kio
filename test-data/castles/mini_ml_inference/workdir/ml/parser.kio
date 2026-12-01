@@ -23,7 +23,7 @@ rec(loop) fn expression(tokens: Tokens) -> Parsed {
       } else if(text.string_eq(token, "var")) {
         match(lists.uncons(rest)) {
           .(name: String, after: Tokens) { (ast.variable_expr(name), after).>widen_sum };
-          .() { "missing variable name"[String].>widen_sum }
+          .{ "missing variable name"[String].>widen_sum }
         }
       } else if(text.string_eq(token, "lam")) {
         match(lists.uncons(rest)) {
@@ -35,7 +35,7 @@ rec(loop) fn expression(tokens: Tokens) -> Parsed {
               .(error: String) { error.>widen_sum }
             }
           };
-          .() { "missing lambda name"[String].>widen_sum }
+          .{ "missing lambda name"[String].>widen_sum }
         }
       } else if(text.string_eq(token, "let")) {
         match(lists.uncons(rest)) {
@@ -52,7 +52,7 @@ rec(loop) fn expression(tokens: Tokens) -> Parsed {
               .(error: String) { error.>widen_sum }
             }
           };
-          .() { "missing let name"[String].>widen_sum }
+          .{ "missing let name"[String].>widen_sum }
         }
       } else {
         let binary = if(text.string_eq(token, "app")) { .t } else { text.string_eq(token, "pair") };
@@ -79,7 +79,7 @@ rec(loop) fn expression(tokens: Tokens) -> Parsed {
         }
       }
     };
-    .() { "incomplete expression"[String].>widen_sum }
+    .{ "incomplete expression"[String].>widen_sum }
   }
 }
 
@@ -88,7 +88,7 @@ pub fn parse(tokens: Tokens) -> String | ast.Expr {
     .(expr: ast.Expr, remaining: Tokens) {
       match(lists.uncons(remaining)) {
         .(_token: String, _rest: Tokens) { "trailing tokens"[String].>widen_sum };
-        .() { expr.>widen_sum }
+        .{ expr.>widen_sum }
       }
     };
     .(error: String) { error.>widen_sum }

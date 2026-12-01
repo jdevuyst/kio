@@ -30,7 +30,7 @@ rec(loop) fn valid_coordinates(rest: c.List[I32], seen: c.List[I32]) -> String |
         "codeword coordinate outside F17"[String].>widen_sum
       }
     };
-    .() { ().>widen_sum }
+    .{ ().>widen_sum }
   }
 }
 
@@ -56,7 +56,7 @@ rec(loop) fn valid_samples(rest: s.Word, coordinates: c.List[I32], seen: c.List[
         "surviving coordinate outside F17"[String].>widen_sum
       }
     };
-    .() { ().>widen_sum }
+    .{ ().>widen_sum }
   }
 }
 
@@ -85,7 +85,7 @@ fn term(sample: s.Sample, basis: s.Word) -> p.Polynomial | String {
       p.scale(product.>select { Factors.get }, f.multiply(sample.>select { s.Value.get }, inverse))
         .>widen_sum
     };
-    .() { "singular interpolation basis"[String].>widen_sum }
+    .{ "singular interpolation basis"[String].>widen_sum }
   }
 }
 
@@ -97,7 +97,7 @@ rec(loop) fn interpolate(rest: s.Word, basis: s.Word, total: p.Polynomial) -> p.
         .(error: String) { error.>widen_sum }
       }
     };
-    .() { total.>widen_sum }
+    .{ total.>widen_sum }
   }
 }
 
@@ -162,10 +162,10 @@ pub fn decode(dimension: I32, coordinates: c.List[I32], samples: s.Word) -> Resu
     Rejected.mk("codeword shorter than message dimension").>widen_sum
   } else match(valid_coordinates(coordinates, c.nil[_])) {
     .(error: String) { Rejected.mk(error).>widen_sum };
-    .() {
+    .{
       match(valid_samples(samples, coordinates, c.nil[_])) {
         .(error: String) { Rejected.mk(error).>widen_sum };
-        .() { sufficient(dimension, coordinates, samples) }
+        .{ sufficient(dimension, coordinates, samples) }
       }
     }
   }

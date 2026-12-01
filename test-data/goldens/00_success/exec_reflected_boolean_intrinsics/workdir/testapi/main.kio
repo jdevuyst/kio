@@ -15,7 +15,7 @@ import testapi/io as io;
 import testapi/iter { fn loop }
 
 fn show(value: Bool) {
-  __if_then_else__(value, .() { io.print("true\n") }, .() { io.print("false\n") })
+  __if_then_else__(value, .{ io.print("true\n") }, .{ io.print("false\n") })
 }
 
 fn right(value: Bool) -> Bool { io.print("right\n"); value }
@@ -42,15 +42,15 @@ rec(loop) {
 }
 
 pub fn main() {
-  show(all(.f, .() { right(.t) }));
-  show(all(.t, .() { right(.f) }));
-  show(any(.t, .() { right(.f) }));
-  show(any(.f, .() { right(.t) }));
+  show(all(.f, .{ right(.t) }));
+  show(all(.t, .{ right(.f) }));
+  show(any(.t, .{ right(.f) }));
+  show(any(.f, .{ right(.t) }));
   let captured = .t[Bool];
-  show(projected_all(.t, .() { right(captured) }));
-  show(projected_any(.f, .() { right(captured) }));
-  show(projected_all(.f, .() { right(captured) }));
-  show(projected_any(.t, .() { right(captured) }));
+  show(projected_all(.t, .{ right(captured) }));
+  show(projected_any(.f, .{ right(captured) }));
+  show(projected_all(.f, .{ right(captured) }));
+  show(projected_any(.t, .{ right(captured) }));
   show(all(.f, factory(captured)));
   show(any(.t, factory(captured)));
   quoted_and(.f);

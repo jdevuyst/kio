@@ -92,7 +92,7 @@ rec(loop) fn print_snapshots(frozen: cells.List[audit.Frozen]) {
       audit.print_frozen(item);
       recur print_snapshots(rest)
     };
-    .() { () }
+    .{ () }
   }
 }
 

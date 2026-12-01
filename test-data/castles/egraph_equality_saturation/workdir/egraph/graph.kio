@@ -70,7 +70,7 @@ fn same_key(g: Graph, a: Node, b: Node) -> Bool {
         .(b: Constant) {
           n.equal(a.>select { Constant.get }, b.>select { Constant.get })
         };
-        .() { .f }
+        .{ .f }
       }
     };
     .(a: Variable) {
@@ -78,7 +78,7 @@ fn same_key(g: Graph, a: Node, b: Node) -> Bool {
         .(b: Variable) {
           n.equal(a.>select { Variable.get }, b.>select { Variable.get })
         };
-        .() { .f }
+        .{ .f }
       }
     };
     .(a: Addition) {
@@ -86,7 +86,7 @@ fn same_key(g: Graph, a: Node, b: Node) -> Bool {
         .(b: Addition) {
           same_children(g, a.>select { Addition.get }, b.>select { Addition.get })
         };
-        .() { .f }
+        .{ .f }
       }
     };
     .(a: Product) {
@@ -94,7 +94,7 @@ fn same_key(g: Graph, a: Node, b: Node) -> Bool {
         .(b: Product) {
           same_children(g, a.>select { Product.get }, b.>select { Product.get })
         };
-        .() { .f }
+        .{ .f }
       }
     }
   }

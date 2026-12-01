@@ -23,19 +23,19 @@ fn emit(value: I32) { print(int_to_string(value)); print("\n") }
 
 fn value_factory(value: I32) -> . -> I32 {
   print("F");
-  .() { print("B"); value }
+  .{ print("B"); value }
 }
 
 fn eager_result(value: I32) -> r.Result[I32][String] { print("E"); r.ok(value) }
 
 fn result_factory(value: I32) -> . -> r.Result[I32][String] {
   print("F");
-  .() { print("B"); r.ok(value) }
+  .{ print("B"); r.ok(value) }
 }
 
 fn option_factory(value: I32) -> . -> o.Option[I32] {
   print("F");
-  .() { print("B"); o.some(value) }
+  .{ print("B"); o.some(value) }
 }
 
 fn result_receiver(value: r.Result[I32][String]) -> r.Result[I32][String] { print("R"); value }

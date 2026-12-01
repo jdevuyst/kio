@@ -3,6 +3,6 @@ mod main;
 import macros { macro inspect_args }
 
 fn witness() {
-  let _inspected = inspect_args(.() { () });
+  let _inspected = inspect_args(.{ () });
   ()
 }

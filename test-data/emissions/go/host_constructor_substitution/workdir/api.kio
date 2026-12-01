@@ -31,5 +31,5 @@ pub fn callback[A][T](step: Box[A & T] -> Box[A & T], value: Box[A & T]) -> Box[
 }
 
 pub fn returned[A][T](value: Box[A & T]) -> . -> Box[A & T] {
-  .() { value }
+  .{ value }
 }

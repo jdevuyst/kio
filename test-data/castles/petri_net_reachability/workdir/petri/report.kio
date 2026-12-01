@@ -40,10 +40,10 @@ fn print_witness(net: model.Net, result: search.Search) {
           , witness.agrees(net, replayed, node.>select { search.Marking.get })
           )
         };
-        .() { line("witness: ", "broken predecessor chain") }
+        .{ line("witness: ", "broken predecessor chain") }
       }
     };
-    .() { line("witness: ", "no deadlock") }
+    .{ line("witness: ", "no deadlock") }
   }
 }
 
@@ -64,7 +64,7 @@ pub fn run() {
     .(finish: model.Transition) {
       flag("finish before acquisition rejected: ", rejected(net, finish))
     };
-    .() { line("finish check: ", "missing transition") }
+    .{ line("finish check: ", "missing transition") }
   };
   flag("capacity overflow rejected: ", rejected(net, fixture.overflowing()));
   let complete = search.run(fixture.already_completed());

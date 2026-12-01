@@ -46,8 +46,8 @@ pub fn main() {
   emit(select(left[I32][I32](12)));
   emit(select(right[I32][I32](13)));
   let choose = __if_then_else__[Bool];
-  emit(choose(arith.lt_i32(1, 2), .() { marked("then\n", 14) }, .() { marked("bad\n", 0) }));
-  emit(choose(arith.lt_i32(2, 1), .() { marked("bad\n", 0) }, .() { marked("else\n", 15) }));
+  emit(choose(arith.lt_i32(1, 2), .{ marked("then\n", 14) }, .{ marked("bad\n", 0) }));
+  emit(choose(arith.lt_i32(2, 1), .{ marked("bad\n", 0) }, .{ marked("else\n", 15) }));
   emit(from_bottom(right[!][I32](16)));
   let callback = first(make(.(n: I32) { arith.add_i32(n, 1) }, ()));
   emit(callback(20))

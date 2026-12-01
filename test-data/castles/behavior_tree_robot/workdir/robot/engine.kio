@@ -171,7 +171,7 @@ rec(loop) {
           }
         }
       };
-      .() { (Result.mk(model.success_status()), State.mk(memory.store(id, 0, "", .f, state))) }
+      .{ (Result.mk(model.success_status()), State.mk(memory.store(id, 0, "", .f, state))) }
     }
   };
   fn selector_children(children: lists.List[model.Tree], world: model.World, state: memory.State) -> Evaluation {
@@ -186,7 +186,7 @@ rec(loop) {
           .(_done: model.Success) { evaluated }
         }
       };
-      .() { (Result.mk(model.failure_status()), State.mk(state)) }
+      .{ (Result.mk(model.failure_status()), State.mk(state)) }
     }
   }
 }

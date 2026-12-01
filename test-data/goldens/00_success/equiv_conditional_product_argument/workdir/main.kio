@@ -12,11 +12,11 @@ fn saved[A](args: Bool & (. -> A) & (. -> A)) -> A {
 }
 
 equiv true_selects_first[A](yes: A, no: A) {
-  choose((.t[Bool], .() { yes }, .() { no }));
+  choose((.t[Bool], .{ yes }, .{ no }));
   yes
 }
 
 equiv false_selects_second[A](yes: A, no: A) {
-  saved((.f[Bool], .() { yes }, .() { no }));
+  saved((.f[Bool], .{ yes }, .{ no }));
   no
 }

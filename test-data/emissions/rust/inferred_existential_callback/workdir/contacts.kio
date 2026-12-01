@@ -9,7 +9,7 @@ pub fn reuse[R](continuation: [A] A -> R) -> [A] A -> R { continuation }
 pub fn run() -> Text { "native" }
 
 pub fn offer() -> . -> Text {
-  .() { run() }
+  .{ run() }
 }
 
 pub fn invoke(callback: . -> Text) -> Text { callback() }

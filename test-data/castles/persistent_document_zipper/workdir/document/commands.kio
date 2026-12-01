@@ -19,7 +19,7 @@ fn with_argument(state: session.Session, operation: (session.Session & String) -
         operation(state, value)
       }
     };
-    .() { session.error(state, "missing name at end of input") }
+    .{ session.error(state, "missing name at end of input") }
   }
 }
 

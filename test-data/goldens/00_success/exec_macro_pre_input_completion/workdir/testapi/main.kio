@@ -22,8 +22,8 @@ pub fn main() {
   io.print(right);
   let selected =
     choose(
-    , .() { let result = retain(infer(emit("selected\n"))); result }
-    , .() { let result = retain(infer(emit("skipped\n"))); result }
+    , .{ let result = retain(infer(emit("selected\n"))); result }
+    , .{ let result = retain(infer(emit("skipped\n"))); result }
     );
   io.print(selected)
 }

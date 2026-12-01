@@ -354,6 +354,10 @@ fn surface_forms_appear_in_corpus() {
         .iter()
         .filter(|p| p.uses_surface && body_has_fn_placeholder(&render::render_fn_def(p)))
         .count();
+    let with_short_thunk = progs
+        .iter()
+        .filter(|p| p.uses_surface && render::render_fn_def(p).contains(".{ "))
+        .count();
     let with_user_macro_call = progs
         .iter()
         .filter(|p| p.uses_surface && body_has_user_macro_call(&render::render_fn_def(p)))
@@ -589,6 +593,10 @@ fn surface_forms_appear_in_corpus() {
     assert!(
         with_fn_placeholder > 0,
         "no program rendered with a `.arg.` placeholder lambda across {N} seeds"
+    );
+    assert!(
+        with_short_thunk > 0,
+        "no program rendered with a short explicit thunk across {N} seeds"
     );
     assert!(
         with_user_macro_def > 0,

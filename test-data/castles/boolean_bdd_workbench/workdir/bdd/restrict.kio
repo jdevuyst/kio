@@ -40,7 +40,7 @@ rec(loop) fn visit(s: State, id: table.Node_id, variable: I32, value: Bool) -> S
       , to
       )
     };
-    .() {
+    .{
       match(table.lookup(s.>select { Store.get }, id)) {
         .(node: table.Node) {
           if(arith.eq_i32(node.>select { table.Level.get }, variable)) {
@@ -82,7 +82,7 @@ rec(loop) fn visit(s: State, id: table.Node_id, variable: I32, value: Bool) -> S
             )
           }
         };
-        .() { remember(s, id, id) }
+        .{ remember(s, id, id) }
       }
     }
   }

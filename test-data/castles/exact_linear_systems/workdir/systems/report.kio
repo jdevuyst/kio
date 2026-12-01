@@ -30,7 +30,7 @@ fn yes_no(value: Bool) -> String {
 rec(loop) fn matrix_rows(prefix: String, rows: m.Matrix) {
   match(c.uncons(rows)) {
     .(row: m.Row, rest: m.Matrix) { line(prefix, m.show(row)); recur matrix_rows(prefix, rest) };
-    .() { () }
+    .{ () }
   }
 }
 
@@ -44,7 +44,7 @@ rec(loop) fn directions(original: m.Matrix, variables: I32, vectors: m.Matrix, i
       line("    A*direction = ", m.show(verify.residuals(original, variables, vector, .t)));
       recur directions(original, variables, rest, a.add_i32(index, 1))
     };
-    .() { () }
+    .{ () }
   }
 }
 
@@ -56,7 +56,7 @@ fn perturbed_check(original: m.Matrix, variables: I32, particular: m.Row, pivots
       line("  perturbed witness residual = ", m.show(residual));
       line("  perturbed witness rejected = ", yes_no(if(m.all_zero(residual)) { .f } else { .t }))
     };
-    .() { line("  every vector solves the zero system", "") }
+    .{ line("  every vector solves the zero system", "") }
   }
 }
 

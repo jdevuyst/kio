@@ -54,7 +54,7 @@ pub fn undo(state: Session) -> Session {
       describe_cursor(previous);
       Session.mk((previous, rest, snapshots))
     };
-    .() { error(state, "no edit to undo") }
+    .{ error(state, "no edit to undo") }
   }
 }
 
@@ -67,7 +67,7 @@ pub fn snapshot(state: Session, title: String) -> Session {
     );
   match(existing) {
     .(_saved: Snapshot) { error(state, "snapshot name already exists") };
-    .() {
+    .{
       let saved = Snapshot.mk((title, zipper.focus(zipper.root(cursor))));
       io.print(title.>text.string_concat("\n").>>text.string_concat("  retained: "));
       Session.mk((cursor, history, lists.cons(saved, snapshots)))
@@ -101,7 +101,7 @@ rec(loop) fn render_snapshots(snapshots: lists.List[Snapshot]) {
       tree.render(root);
       recur render_snapshots(rest)
     };
-    .() { () }
+    .{ () }
   }
 }
 

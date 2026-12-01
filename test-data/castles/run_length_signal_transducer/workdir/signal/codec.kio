@@ -66,7 +66,7 @@ pub fn accept(state: Encoder, value: I32) -> Encoder {
         )
       }
     };
-    .() {
+    .{
       (
       , Pending.mk(next)
       , Packets_rev.mk(state.>select { Packets_rev.get })
@@ -83,7 +83,7 @@ pub fn finish(state: Encoder) -> lists.List[Run] {
     .(run: Run) {
       traversal.reverse(lists.cons(run, state.>select { Packets_rev.get }))
     };
-    .() {
+    .{
       traversal.reverse(state.>select { Packets_rev.get })
     }
   }

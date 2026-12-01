@@ -9,11 +9,11 @@ host fn left() -> Flag;
 host fn factory() -> . -> Flag;
 
 pub fn and_inline(left: Flag, right: Flag) -> Flag {
-  __and__[Flag](left, .() { right })
+  __and__[Flag](left, .{ right })
 }
 
 pub fn or_inline(left: Flag, right: Flag) -> Flag {
-  __or__[Flag](left, .() { right })
+  __or__[Flag](left, .{ right })
 }
 
 pub fn and_callback(left: Flag, right: . -> Flag) -> Flag { __and__[Flag](left, right) }

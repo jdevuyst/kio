@@ -35,9 +35,9 @@ pub fn read() -> Input {
     .(hazard_line: String) {
       match(io.read_ascii_line()) {
         .(door_line: String) { fields(hazard_line, door_line) };
-        .() { Invalid.mk("missing door field").>widen_sum }
+        .{ Invalid.mk("missing door field").>widen_sum }
       }
     };
-    .() { End.mk(()).>widen_sum }
+    .{ End.mk(()).>widen_sum }
   }
 }

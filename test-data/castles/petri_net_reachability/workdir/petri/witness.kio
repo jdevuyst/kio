@@ -37,7 +37,7 @@ pub rec(loop) fn reconstruct(nodes: lists.List[search.Node], node: search.Node, 
         ().>widen_sum
       }
     };
-    .() { ().>widen_sum }
+    .{ ().>widen_sum }
   }
 }
 
@@ -69,13 +69,13 @@ pub rec(loop) fn replay(net: model.Net, path: Path, marking: model.Marking, step
               ));
               recur replay(net, rest, next, arithmetic.add_i32(step, 1))
             };
-            .() { ().>widen_sum }
+            .{ ().>widen_sum }
           }
         };
-        .() { ().>widen_sum }
+        .{ ().>widen_sum }
       }
     };
-    .() { marking.>widen_sum }
+    .{ marking.>widen_sum }
   }
 }
 
@@ -92,6 +92,6 @@ pub fn agrees(net: model.Net, result: model.Marking | ., expected: model.Marking
         .f
       }
     };
-    .() { .f }
+    .{ .f }
   }
 }

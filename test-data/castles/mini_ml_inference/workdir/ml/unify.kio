@@ -22,7 +22,7 @@ fn bind(id: I32, ty: types.Ty, substitutions: types.Substitution) -> Result {
         lists.cons((id, ty), substitutions).>widen_sum
       }
     };
-    .() {
+    .{
       if(types.contains(id, types.variables(ty))) {
         "occurs check"[String].>widen_sum
       } else {
@@ -44,7 +44,7 @@ rec(loop) fn solve(equations: Equations, substitutions: types.Substitution) -> R
             .(error: String) { error.>widen_sum }
           }
         };
-        .() {
+        .{
           match(b) {
             .(v: types.Variable) {
               match(bind(types.Variable.get(v), a, substitutions)) {
@@ -52,7 +52,7 @@ rec(loop) fn solve(equations: Equations, substitutions: types.Substitution) -> R
                 .(error: String) { error.>widen_sum }
               }
             };
-            .() {
+            .{
               match((a, b)) {
                 .(_a: types.Integer, _b: types.Integer) { recur solve(rest, substitutions) };
                 .(_a: types.Boolean, _b: types.Boolean) { recur solve(rest, substitutions) };
@@ -66,14 +66,14 @@ rec(loop) fn solve(equations: Equations, substitutions: types.Substitution) -> R
                   let .(b1: types.Ty, b2: types.Ty) = types.Pair.get(b);
                   recur solve(lists.cons((a1, b1), lists.cons((a2, b2), rest)), substitutions)
                 };
-                .() { "incompatible types"[String].>widen_sum }
+                .{ "incompatible types"[String].>widen_sum }
               }
             }
           }
         }
       }
     };
-    .() { substitutions.>widen_sum }
+    .{ substitutions.>widen_sum }
   }
 }
 

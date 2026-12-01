@@ -25,7 +25,7 @@ host fn save_seed[A](value: A);
 host fn load_seed[A]() -> A;
 
 fn save_seed_callback[A]() {
-  save(.() { load_seed[A]() })
+  save(.{ load_seed[A]() })
 }
 
 pub fn setup_pair_seed[A](first: A, second: A) {

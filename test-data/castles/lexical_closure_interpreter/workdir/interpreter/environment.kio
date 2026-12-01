@@ -25,6 +25,6 @@ pub rec(loop) fn lookup(name: String, environment: values.Environment) -> String
         recur lookup(name, remaining)
       }
     };
-    .() { (text.string_concat("unbound variable: ", name).>widen_sum)[String | values.Value] }
+    .{ (text.string_concat("unbound variable: ", name).>widen_sum)[String | values.Value] }
   }
 }

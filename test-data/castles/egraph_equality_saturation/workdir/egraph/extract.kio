@@ -47,7 +47,7 @@ fn node_cost(g: graph.Graph, s: Selection, node: graph.Node) -> I32 {
     .(value: graph.Product) {
       binary_cost(g, s, value.>row_select { graph.Product.get })
     };
-    .() { 1 }
+    .{ 1 }
   }
 }
 

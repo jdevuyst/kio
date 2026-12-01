@@ -12,9 +12,9 @@ pub fn literals(flag: Bool) -> String {
 pub fn required_first(flag: Bool) -> String {
   let selected =
     if(flag) {
-      keep(.() { "macro"[String] })
+      keep(.{ "macro"[String] })
     } else {
-      .() { "fallback" }
+      .{ "fallback" }
     };
   selected()
 }
@@ -22,9 +22,9 @@ pub fn required_first(flag: Bool) -> String {
 pub fn required_last(flag: Bool) -> String {
   let selected =
     if(flag) {
-      .() { "fallback" }
+      .{ "fallback" }
     } else {
-      keep(.() { "macro"[String] })
+      keep(.{ "macro"[String] })
     };
   selected()
 }

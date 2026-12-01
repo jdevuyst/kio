@@ -1301,7 +1301,7 @@ fn scan_newtype(
                       if(head_is(after_exi, c_colon())) {
                         let payload = rest(after_exi);
                         if(match(peek(payload)) {
-                          (.(_token: Token) { .f[Bool] }, .() { .t[Bool] })
+                          (.(_token: Token) { .f[Bool] }, .{ .t[Bool] })
                         }) {
                           ns_err(mk_diag_at(
                           , string_concat(

@@ -60,11 +60,11 @@ rec(loop) fn replay(state: m.State, previous: String | .) {
             "arrival-order agreement: NO\n"
           })
         };
-        .() { () }
+        .{ () }
       };
       recur replay(state, (signature.>widen_sum)[String | .])
     };
-    .() { () }
+    .{ () }
   }
 }
 

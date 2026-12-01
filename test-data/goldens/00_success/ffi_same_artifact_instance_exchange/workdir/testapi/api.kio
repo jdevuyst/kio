@@ -15,7 +15,7 @@ pub fn make_hidden(value: t.Number) -> Hidden { Hidden.mk(value) }
 pub fn read_hidden(value: Hidden) -> t.Number { mark(2); value.>Hidden.get }
 
 pub fn later(value: Hidden) -> . -> t.Number {
-  .() { mark(1); value.>Hidden.get }
+  .{ mark(1); value.>Hidden.get }
 }
 
 pub fn boxed(value: Hidden) -> t.Box[Hidden] { pack(value) }

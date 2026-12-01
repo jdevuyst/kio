@@ -5,7 +5,7 @@
 //! used for Kio'-only programs), every term renders to its Kio'
 //! form; with `surface = true`, surface-form rewrites fire (tuple
 //! literals, `{label = e}`, `match`, spine macros, user
-//! macros, `if`/`else`).
+//! macros, short thunks, `if`/`else`).
 //! `Program::uses_surface` decides which opts to use for a given
 //! program: surface-using programs render with the flag enabled.
 
@@ -19,6 +19,7 @@ const MATCH_SOURCE_BINDER_PREFIX: &str = "_gen_match_source";
 struct RenderContext {
     used_value_names: HashSet<String>,
     next_match_source: usize,
+    use_long_thunk: bool,
 }
 
 impl RenderContext {
@@ -368,7 +369,7 @@ fn render_term_opts_with_context(
         Term::BoolLit(b) => format!("{}[Bool]", if *b { ".t" } else { ".f" }),
         Term::UnitLit => "()".to_string(),
         Term::Var(n) => n.clone(),
-        Term::Lambda { params, ret, body } => {
+        Term::Lambda { params, body, .. } => {
             // `fn` value parameters are un-annotated and there is
             // no return-type clause; the parameter and return
             // types come from the call-site context. The body is
@@ -389,7 +390,13 @@ fn render_term_opts_with_context(
             // that under the existing dead-binding rule. In Kio'
             // mode (where the surface form isn't admissible) the
             // binder reverts to the bare name.
-            let _ = ret;
+            if opts.surface && params.is_empty() {
+                // Exercise both spellings in deterministic traversal order.
+                let head = if context.use_long_thunk { ".() " } else { "." };
+                context.use_long_thunk = !context.use_long_thunk;
+                let body = render_block_body_opts_with_context(body, opts, context);
+                return format!("{head}{{ {body} }}");
+            }
             let p: Vec<String> = params
                 .iter()
                 .map(|(n, t)| {
@@ -913,6 +920,7 @@ fn collect_tuple_items(t: &Term) -> Option<Vec<Term>> {
 ///
 /// Today's surface-affected constructs:
 /// - `__pair__` calls (tuple-literal sugar, slice 2.4)
+/// - zero-argument `Term::Lambda` (short explicit thunks)
 /// - `Term::IfElse` (ordinary `if` block macro calls)
 /// - `Term::Into` / `Term::Onto` / `Term::Iso` / `Term::Align` /
 ///   `Term::Ease` / `Term::Atom` (the six algebraic macros,
@@ -929,7 +937,7 @@ pub fn term_uses_surface_forms(t: &Term) -> bool {
         Term::NumLit { .. } | Term::StrLit(_) | Term::BoolLit(_) | Term::UnitLit | Term::Var(_) => {
             false
         }
-        Term::Lambda { body, .. } => term_uses_surface_forms(body),
+        Term::Lambda { params, body, .. } => params.is_empty() || term_uses_surface_forms(body),
         Term::App(f, args) => {
             term_uses_surface_forms(f) || args.iter().any(term_uses_surface_forms)
         }
@@ -1031,6 +1039,25 @@ pub fn render_fn_def(prog: &Program) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn surface_thunks_use_both_spellings_and_prime_keeps_the_long_form() {
+        let thunk = Term::Lambda {
+            params: Vec::new(),
+            ret: Type::Unit,
+            body: Box::new(Term::UnitLit),
+        };
+        let call = Term::App(
+            Box::new(Term::Var("consume".to_owned())),
+            vec![thunk.clone(), thunk],
+        );
+        assert_eq!(
+            render_term_opts(&call, &RenderOpts { surface: true }),
+            "consume(.{ () }, .() { () })"
+        );
+        assert_eq!(render_term(&call), "consume(.() { () }, .() { () })");
+        assert!(term_uses_surface_forms(&call));
+    }
 
     fn call(name: &str) -> Term {
         Term::App(Box::new(Term::Var(name.to_string())), Vec::new())

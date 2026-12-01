@@ -59,7 +59,7 @@ pub fn get(id: I32, state: State) -> I32 {
     .(slot: Slot) {
       slot.>select { Amount.get }
     };
-    .() { 0 }
+    .{ 0 }
   }
 }
 

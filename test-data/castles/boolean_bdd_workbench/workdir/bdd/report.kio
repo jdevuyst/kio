@@ -73,7 +73,7 @@ fn witness(store: table.Store, root: table.Node_id, expected: (I32 -> Bool) -> B
         text.string_concat(bit(lookup(0)), text.string_concat(bit(lookup(1)), bit(lookup(2))));
       (bits, logic.and(query.evaluate(store, root, lookup), expected(lookup)))
     };
-    .() { ("none", table.same_id(root, table.false_id())) }
+    .{ ("none", table.same_id(root, table.false_id())) }
   }
 }
 

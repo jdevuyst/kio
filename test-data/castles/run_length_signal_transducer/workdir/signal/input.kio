@@ -17,10 +17,10 @@ rec(loop) fn read(state: codec.Encoder, originals_rev: lists.List[I32]) -> Read_
     .(line: String) {
       match(fmt.string_to_int(line)) {
         .(value: I32) { recur read(codec.accept(state, value), lists.cons(value, originals_rev)) };
-        .() { (line.>widen_sum)[Read_result] }
+        .{ (line.>widen_sum)[Read_result] }
       }
     };
-    .() { ((state, traversal.reverse(originals_rev)).>widen_sum)[Read_result] }
+    .{ ((state, traversal.reverse(originals_rev)).>widen_sum)[Read_result] }
   }
 }
 

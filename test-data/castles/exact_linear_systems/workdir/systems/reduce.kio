@@ -57,7 +57,7 @@ rec(loop) fn columns(matrix: m.Matrix, variables: I32, column: I32, pivots: c.Li
       , next_swaps
       )
     };
-    .() { recur columns(matrix, variables, a.add_i32(column, 1), pivots, swaps) }
+    .{ recur columns(matrix, variables, a.add_i32(column, 1), pivots, swaps) }
   }
 }
 

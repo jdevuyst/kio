@@ -36,7 +36,7 @@ rec(loop) fn search(entries: cells.List[Entry], key: String) -> I32 | . {
         recur search(rest, key)
       }
     };
-    .() { widen_sum(())[I32 | .] }
+    .{ widen_sum(())[I32 | .] }
   }
 }
 
@@ -47,7 +47,7 @@ pub fn get(s: Snapshot, key: String) -> I32 | . {
 pub fn show_value(value: I32 | .) -> String {
   match(value) {
     .(n: I32) { fmt.int_to_string(n) };
-    .() { "<missing>" }
+    .{ "<missing>" }
   }
 }
 
@@ -71,11 +71,11 @@ rec(loop) fn visible_walk(
         let next_seen = cells.cons(entry.>select { Key.get }, seen);
         match(entry.>select { Value.get }) {
           .(_n: I32) { recur visible_walk(rest, next_seen, cells.cons(entry, visible)) };
-          .() { recur visible_walk(rest, next_seen, visible) }
+          .{ recur visible_walk(rest, next_seen, visible) }
         }
       }
     };
-    .() { lists.reverse(visible) }
+    .{ lists.reverse(visible) }
   }
 }
 

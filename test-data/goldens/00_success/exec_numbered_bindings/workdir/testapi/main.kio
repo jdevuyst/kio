@@ -49,12 +49,12 @@ fn lambda_shadow() -> String {
 }
 
 equiv numbered_pair[A][B](first: A, second: B) {
-  .() { let .x. = (first, second); (x1, x2) }();
+  .{ let .x. = (first, second); (x1, x2) }();
   (first, second)
 }
 
 equiv numbered_tail[A][B][C](first: A, second: B, third: C) {
-  .() { let .x. = (first, (second, third)); x2 }();
+  .{ let .x. = (first, (second, third)); x2 }();
   (second, third)
 }
 

@@ -56,7 +56,7 @@ fn altered_erasure(message: p.Polynomial, erased: s.Word) {
       let .(caught: Bool) = if(matches_message(message, c.singleton(changed))) { .f } else { .t };
       line("  altered erased symbol rejected = ", yes_no(caught))
     };
-    .() { line("  erased symbols = ", "none") }
+    .{ line("  erased symbols = ", "none") }
   }
 }
 

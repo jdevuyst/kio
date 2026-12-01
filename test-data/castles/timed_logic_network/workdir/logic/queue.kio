@@ -32,7 +32,7 @@ pub rec(loop) fn insert(event: model.Event, queue: lists.List[model.Event]) -> l
         lists.cons(head, recur(cont) insert(event, tail))
       }
     };
-    .() { lists.singleton(event) }
+    .{ lists.singleton(event) }
   }
 }
 

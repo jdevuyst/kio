@@ -58,16 +58,16 @@ fn read_edge(previous: I32, serial: I32) -> Line {
           if(valid) {
             match(io.read_ascii_line()) {
               .(bit: String) { parse_bit(at, serial, bit) };
-              .() { Invalid.mk("missing source value").>widen_sum }
+              .{ Invalid.mk("missing source value").>widen_sum }
             }
           } else {
             Invalid.mk("times must be nondecreasing integers from 1 through 30").>widen_sum
           }
         };
-        .() { Invalid.mk("time must be an integer").>widen_sum }
+        .{ Invalid.mk("time must be an integer").>widen_sum }
       }
     };
-    .() { End.mk(()).>widen_sum }
+    .{ End.mk(()).>widen_sum }
   }
 }
 

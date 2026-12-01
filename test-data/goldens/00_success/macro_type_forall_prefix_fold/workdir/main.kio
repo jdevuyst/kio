@@ -44,6 +44,6 @@ pure fn inspect_impl(
 macro inspect : [Target] (. -> Target) -> Target { impl(fills) inspect_impl }
 
 fn run() {
-  let result = inspect(.() { () });
+  let result = inspect(.{ () });
   result
 }

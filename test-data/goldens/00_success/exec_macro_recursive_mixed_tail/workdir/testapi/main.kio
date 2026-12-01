@@ -13,11 +13,11 @@ fn finish_unit(value: .) { print("same\n"); value }
 fn finish_box(value: Box[.]) { let _unit = Box.get(value); print("box\n") }
 
 rec(loop) fn same(n: I32) {
-  finish_unit(choose(leq_i32(1, n))(.() { let next = recur(cont) same(0); next })(()))
+  finish_unit(choose(leq_i32(1, n))(.{ let next = recur(cont) same(0); next })(()))
 }
 
 rec(loop) fn boxed(n: I32) {
-  finish_box(choose(leq_i32(1, n))(.() { let next = recur(cont) boxed(0); Box.mk(next) })(Box.mk(())))
+  finish_box(choose(leq_i32(1, n))(.{ let next = recur(cont) boxed(0); Box.mk(next) })(Box.mk(())))
 }
 
 pub fn main() { same(1); boxed(1) }

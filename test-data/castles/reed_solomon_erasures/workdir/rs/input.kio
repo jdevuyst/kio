@@ -29,10 +29,10 @@ fn integer() -> I32 | String {
     .(token: String) {
       match(fmt.string_to_int(token)) {
         .(n: I32) { n.>widen_sum };
-        .() { text.string_concat("invalid integer token: ", token).>widen_sum }
+        .{ text.string_concat("invalid integer token: ", token).>widen_sum }
       }
     };
-    .() { "unexpected end of input"[String].>widen_sum }
+    .{ "unexpected end of input"[String].>widen_sum }
   }
 }
 
@@ -129,6 +129,6 @@ pub fn next() -> Read_result {
     .(name: String) {
       if(text.string_eq(name, "END")) { Done.mk(()).>widen_sum } else { header(name) }
     };
-    .() { Error.mk("missing END marker").>widen_sum }
+    .{ Error.mk("missing END marker").>widen_sum }
   }
 }

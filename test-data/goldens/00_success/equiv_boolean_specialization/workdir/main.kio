@@ -15,7 +15,7 @@ equiv or_skips() {
 }
 
 equiv and_value() {
-  .() {
+  .{
     let selected = __and__[Bool];
     selected(.t[Bool], .() -> Bool { .f[Bool] })
   }();
@@ -23,7 +23,7 @@ equiv and_value() {
 }
 
 equiv or_value() {
-  .() {
+  .{
     let selected = __or__[Bool];
     selected(.f[Bool], .() -> Bool { .t[Bool] })
   }();

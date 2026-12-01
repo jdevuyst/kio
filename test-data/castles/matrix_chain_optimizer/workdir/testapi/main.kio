@@ -70,7 +70,7 @@ fn run(name: String, matrices: Array[Matrix]) {
   ));
   match(chain.validate(matrices)) {
     .(error: String) { line(text.string_concat("rejected: ", error)) };
-    .() {
+    .{
       let count = arrays.array_len(matrices);
       let last = math.sub_i32(count, 1);
       let plan = optimizer.optimize(matrices);

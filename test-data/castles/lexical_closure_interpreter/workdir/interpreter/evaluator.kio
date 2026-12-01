@@ -93,7 +93,7 @@ rec(loop) fn run(mode: Mode, stack: Stack, fuel: I32) -> Result {
                       );
                     recur run(return_value(values.integer(total)), remaining, next_fuel)
                   };
-                  .() { fail("addition expects two integers") }
+                  .{ fail("addition expects two integers") }
                 }
               };
               .(callee: Call_left) {
@@ -121,7 +121,7 @@ rec(loop) fn run(mode: Mode, stack: Stack, fuel: I32) -> Result {
               }
             }
           };
-          .() { (value.>widen_sum)[Result] }
+          .{ (value.>widen_sum)[Result] }
         }
       }
     }

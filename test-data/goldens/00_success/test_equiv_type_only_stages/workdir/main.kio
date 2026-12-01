@@ -93,5 +93,5 @@ equiv interleaved() {
 
 equiv explicit_unit() {
   delayed[.];
-  .() { () }
+  .{ () }
 }

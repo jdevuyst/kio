@@ -19,7 +19,7 @@ pub fn keep[Element](value: List[Element]) -> List[Element] { value }
 pub fn inspect[Element](value: List[Element]) -> . | (Element & List[Element]) { value.>List.get }
 
 pub fn later[Element](value: List[Element]) -> . -> (. | (Element & List[Element])) {
-  .() { value.>List.get }
+  .{ value.>List.get }
 }
 
 pub fn repeat[Item](first: Item)[Item](second: Item) -> Item { second }

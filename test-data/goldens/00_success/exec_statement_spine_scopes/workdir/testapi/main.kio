@@ -7,9 +7,9 @@ fn seed() -> String { print("module;"); "outer" }
 
 fn scoped(input: String) -> String {
   let early = seed();
-  let before = .() { seed() };
+  let before = .{ seed() };
   let seed = seed();
-  let read = .() { seed };
+  let read = .{ seed };
   let seed = input;
   let seed = seed;
   let class = .(value: String) -> String { print("lambda;"); let value = value; value };

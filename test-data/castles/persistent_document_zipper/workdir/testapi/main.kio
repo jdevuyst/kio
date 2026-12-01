@@ -10,7 +10,7 @@ import testapi/iter { fn loop }
 rec(loop) fn replay(state: session.Session) {
   match(io.read_ascii_line()) {
     .(command: String) { recur replay(commands.execute(state, command)) };
-    .() {
+    .{
       io.print("end of document session\n");
       let final = session.show(state);
       let _reported = session.snapshots(final);

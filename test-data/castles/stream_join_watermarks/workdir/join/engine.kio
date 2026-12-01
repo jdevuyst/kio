@@ -59,7 +59,7 @@ rec(loop) fn probe(
         };
       recur probe(event, tail, from_left, next)
     };
-    .() { pairs }
+    .{ pairs }
   }
 }
 

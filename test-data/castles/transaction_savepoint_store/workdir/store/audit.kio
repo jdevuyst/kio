@@ -45,7 +45,7 @@ fn apply_entry(items: cells.List[Item], entry: history.Entry) -> cells.List[Item
     .(amount: I32) {
       cells.cons((Item_key.mk(entry.>select { history.Key.get }), Amount.mk(amount)), without)
     };
-    .() { without }
+    .{ without }
   }
 }
 
@@ -64,7 +64,7 @@ fn expected_value(items: cells.List[Item], key: String) -> String {
     .(item: Item) {
       fmt.int_to_string(item.>select { Amount.get })
     };
-    .() { "<missing>" }
+    .{ "<missing>" }
   }
 }
 
@@ -94,7 +94,7 @@ rec(loop) fn descending(entries: cells.List[history.Entry], bound: I32) -> Bool 
         .f
       }
     };
-    .() { .t }
+    .{ .t }
   }
 }
 
@@ -107,7 +107,7 @@ pub fn snapshot_ok(snapshot: history.Snapshot) -> Bool {
         , entry.>select { history.Revision.get }
         )
       };
-      .() {
+      .{
         compare.eq_i32(snapshot.>select { history.Head.get }, 0)
       }
     };
@@ -157,7 +157,7 @@ fn restoration_ok(before: tx.State, command: commands.Command, after: tx.State) 
         , history.signature(after.>select { tx.Working.get })
         )
       };
-      .() { .f }
+      .{ .f }
     }
   } else if(text.string_eq(command.>select { commands.Opcode.get }, "ABORT")) {
     text.string_eq(

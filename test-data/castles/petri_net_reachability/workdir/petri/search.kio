@@ -43,7 +43,7 @@ fn seen(nodes: lists.List[Node], state: model.Marking) -> Bool {
   , nodes
   )) {
     .(_node: Node) { .t };
-    .() { .f }
+    .{ .f }
   }
 }
 
@@ -99,11 +99,11 @@ rec(loop) fn expand(
       let .(next: Search) =
         match(model.fire(net, transition, source.>select { Marking.get })) {
           .(marking: model.Marking) { discover(state, source, transition_id, marking) };
-          .() { state }
+          .{ state }
         };
       recur expand(net, source, rest, arithmetic.add_i32(transition_id, 1), next)
     };
-    .() { state }
+    .{ state }
   }
 }
 
@@ -111,7 +111,7 @@ fn record_deadlock(state: Search, node: Node) -> Search {
   let .(first: Node | .) =
     match(state.>select { First_deadlock.get }) {
       .(found: Node) { found.>widen_sum };
-      .() { node.>widen_sum }
+      .{ node.>widen_sum }
     };
   (
   , Frontier.mk(state.>select { Frontier.get })
@@ -161,7 +161,7 @@ rec(loop) fn explore(net: model.Net, state: Search) -> Search {
         };
       recur explore(net, classified)
     };
-    .() { state }
+    .{ state }
   }
 }
 

@@ -73,7 +73,7 @@ pub rec(loop) fn apply(m: Manager, op: logic.Operation, left: table.Node_id, rig
       , answer
       )
     };
-    .() {
+    .{
       if(logic.and(table.terminal(a), table.terminal(b))) {
         remember(m, op, a, b, table.from_bool(logic.operate(op, table.truth(a), table.truth(b))))
       } else {

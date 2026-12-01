@@ -9,12 +9,12 @@ fn condition(value: Bool) -> Bool { print("condition\n"); value }
 
 fn true_factory() -> . -> . {
   print("true factory\n");
-  .() { print("true body\n") }
+  .{ print("true body\n") }
 }
 
 fn false_factory() -> . -> . {
   print("false factory\n");
-  .() { print("false body\n") }
+  .{ print("false body\n") }
 }
 
 fn packet() -> Bool & (. -> .) & (. -> .) {
@@ -30,16 +30,16 @@ fn body_factory() -> I32 -> . {
 }
 
 fn one_factory(flag: Bool) {
-  if(flag, .() { print("sole true body\n") }, false_factory())
+  if(flag, .{ print("sole true body\n") }, false_factory())
 }
 
 pub fn main() {
   if(condition(.t)) { print("true body\n") } else { print("false body\n") };
-  if(condition(.f), .() { print("true body\n") }, .() { print("false body\n") });
+  if(condition(.f), .{ print("true body\n") }, .{ print("false body\n") });
   if(condition(.t), true_factory(), false_factory());
   if(packet());
   do(number(), body_factory());
-  scope(.() { print("scope body\n") });
+  scope(.{ print("scope body\n") });
   one_factory(.t);
   one_factory(.f)
 }

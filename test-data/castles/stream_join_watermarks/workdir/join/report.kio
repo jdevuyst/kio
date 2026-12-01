@@ -48,7 +48,7 @@ rec(loop) fn insert(pair: m.Pair, sorted: core.List[m.Pair]) -> core.List[m.Pair
         core.cons(head, recur(cont) insert(pair, tail))
       }
     };
-    .() { core.singleton(pair) }
+    .{ core.singleton(pair) }
   }
 }
 

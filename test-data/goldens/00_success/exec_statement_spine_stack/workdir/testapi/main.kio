@@ -135,14 +135,14 @@ fn segment(next: . -> .) {
 }
 
 pub fn main() {
-  segment(.() {
-    segment(.() {
-      segment(.() {
-        segment(.() {
-          segment(.() {
-            segment(.() {
-              segment(.() {
-                segment(.() { print("\n") })
+  segment(.{
+    segment(.{
+      segment(.{
+        segment(.{
+          segment(.{
+            segment(.{
+              segment(.{
+                segment(.{ print("\n") })
               })
             })
           })

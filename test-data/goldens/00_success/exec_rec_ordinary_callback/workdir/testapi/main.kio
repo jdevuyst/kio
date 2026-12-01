@@ -14,7 +14,7 @@ fn query(predicate: (Bool & Bool) -> Bool, left: Bool, right: Bool) -> Bool {
 fn evaluate(factory: . -> Bool -> Bool, value: Bool) -> Bool { factory()(value) }
 
 rec(loop) fn prefix(go: Bool) -> Bool {
-  if(invoke(.() { io.print("predicate\n"); go })) { recur prefix(.f) } else { .t }
+  if(invoke(.{ io.print("predicate\n"); go })) { recur prefix(.f) } else { .t }
 }
 
 rec(loop) fn receiver(go: Bool) -> Bool {
@@ -31,7 +31,7 @@ rec(loop) fn typed(go: Bool) -> Bool {
 
 rec(loop) fn contextual(go: Bool) -> Bool {
   if(evaluate(
-  , .() {
+  , .{
       .(value) { io.print("predicate\n"); value }
     }
   , go

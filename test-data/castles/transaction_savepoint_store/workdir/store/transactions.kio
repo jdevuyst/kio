@@ -56,7 +56,7 @@ pub rec(loop) fn seek(name: String, points: cells.List[Savepoint]) ->
         recur seek(name, rest)
       }
     };
-    .() { widen_sum(())[(Savepoint & cells.List[Savepoint]) | .] }
+    .{ widen_sum(())[(Savepoint & cells.List[Savepoint]) | .] }
   }
 }
 
@@ -92,7 +92,7 @@ pub fn delete(s: State, key: String) -> Reply {
         let root = history.write(s.>select { Working.get }, key, widen_sum(())[I32 | .], next);
         accepted(s.>with { Working.mk(root); Clock.mk(next) }, text.string_concat("delete ", key))
       };
-      .() { rejected(s, text.string_concat("missing key ", key)) }
+      .{ rejected(s, text.string_concat("missing key ", key)) }
     }
   } else {
     rejected(s, "delete requires a transaction")
@@ -105,7 +105,7 @@ pub fn save(s: State, name: String) -> Reply {
       .(_existing: Savepoint, _rest: cells.List[Savepoint]) {
         rejected(s, text.string_concat("duplicate savepoint ", name))
       };
-      .() {
+      .{
         let point = (Name.mk(name), Saved.mk(s.>select { Working.get }));
         accepted(
         , s.>with {
@@ -132,7 +132,7 @@ pub fn rollback(s: State, name: String) -> Reply {
         , text.string_concat("rollback ", name)
         )
       };
-      .() { rejected(s, text.string_concat("missing savepoint ", name)) }
+      .{ rejected(s, text.string_concat("missing savepoint ", name)) }
     }
   } else {
     rejected(s, "rollback requires a transaction")
@@ -145,7 +145,7 @@ pub fn release(s: State, name: String) -> Reply {
       .(_point: Savepoint, older: cells.List[Savepoint]) {
         accepted(s.>with { Points.mk(older) }, text.string_concat("release ", name))
       };
-      .() { rejected(s, text.string_concat("missing savepoint ", name)) }
+      .{ rejected(s, text.string_concat("missing savepoint ", name)) }
     }
   } else {
     rejected(s, "release requires a transaction")

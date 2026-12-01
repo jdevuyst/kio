@@ -29,7 +29,7 @@ pub fn case_result(title: String, budget: String, tokens: input.Tokens) {
   io.print(": ");
   match(fmt.string_to_int(budget)) {
     .(fuel: I32) { program(tokens, fuel) };
-    .() { io.print("input error: invalid fuel budget") }
+    .{ io.print("input error: invalid fuel budget") }
   };
   io.print("\n")
 }

@@ -59,7 +59,7 @@ pure fn discard[A](_value: A) { () }
 
 pure fn choose[Truth](condition: Flag, yes: Truth, no: Truth) -> Truth {
   let select = __if_then_else__[Flag];
-  select[Truth](condition, .() { yes }, .() { no })
+  select[Truth](condition, .{ yes }, .{ no })
 }
 
 equiv integer_annotation() {

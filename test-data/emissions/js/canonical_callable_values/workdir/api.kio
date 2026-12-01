@@ -27,7 +27,7 @@ fn observe_seal(value: Seal) -> Seal { mark(7); value }
 pub fn boxed_observer() -> Box[Seal -> Seal] { pack(observe_seal) }
 
 pub fn hold[T](value: T) -> . -> T {
-  .() { value }
+  .{ value }
 }
 
 pub fn pair_hold(value: Number & Flag) -> . -> (Number & Flag) { hold(value) }

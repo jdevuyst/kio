@@ -10,7 +10,7 @@ fn choose[A][B](condition: Bool)(yes: . -> A)(no: . -> A) -> A {
 
 fn run_conditional_local() {
   let saved = choose;
-  saved[.][.](.t[Bool])(.() { () })(.() { () })
+  saved[.][.](.t[Bool])(.{ () })(.{ () })
 }
 
 fn choose_either[A][B](decision: . | .)(yes: . -> A)(no: . -> A) -> A {
@@ -18,16 +18,16 @@ fn choose_either[A][B](decision: . | .)(yes: . -> A)(no: . -> A) -> A {
 }
 
 fn run_either_direct(decision: . | .) {
-  choose_either[.][.](decision)(.() { () })(.() { () })
+  choose_either[.][.](decision)(.{ () })(.{ () })
 }
 
 fn run_either_local(decision: . | .) {
   let saved = choose_either;
-  saved[.][.](decision)(.() { () })(.() { () })
+  saved[.][.](decision)(.{ () })(.{ () })
 }
 
 equiv conditional_direct() {
-  choose[.][.](.t[Bool])(.() { () })(.() { () });
+  choose[.][.](.t[Bool])(.{ () })(.{ () });
   ()
 }
 

@@ -77,10 +77,10 @@ fn boolean_intrinsics_keep_the_concrete_carrier_and_thunk_domain() {
             args: vec![Term::BoolLit(true), thunk.clone()],
         };
         assert_eq!(type_of(&valid, &env).unwrap(), Type::bool());
-        for surface in [false, true] {
+        for (surface, expected_thunk) in [(false, ".() { .f[Bool] }"), (true, ".{ .f[Bool] }")] {
             assert_eq!(
                 render::render_term_opts(&valid, &render::RenderOpts { surface }),
-                format!("{intrinsic}[Bool](.t[Bool], .() {{ .f[Bool] }})")
+                format!("{intrinsic}[Bool](.t[Bool], {expected_thunk})")
             );
         }
         for (type_args, args) in [

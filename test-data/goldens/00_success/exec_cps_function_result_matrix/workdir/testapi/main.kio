@@ -12,14 +12,14 @@ fn module_thunk() { print("module\n") }
 
 fn direct() {
   Pack.get(pack())[. -> .](.[U](_value: U) {
-    .() { print("direct\n") }
+    .{ print("direct\n") }
   })()
 }
 
 fn sequenced() {
   Pack.get(pack())[. -> .](.[U](_value: U) {
     print("seq-prefix\n");
-    .() { print("seq-tail\n") }
+    .{ print("seq-tail\n") }
   })()
 }
 
@@ -33,7 +33,7 @@ fn named_host_result() {
 
 fn qualified() {
   remote.Pack.get(remote.pack())[. -> .](.[U](_value: U) {
-    .() { print("qualified\n") }
+    .{ print("qualified\n") }
   })()
 }
 

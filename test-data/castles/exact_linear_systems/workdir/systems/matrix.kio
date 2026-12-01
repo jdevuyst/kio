@@ -16,14 +16,14 @@ pub type Matrix = c.List[Row];
 pub fn at(row: Row, index: I32) -> q.Rational {
   match(l.at(index, row)) {
     .(value: q.Rational) { value };
-    .() { q.zero() }
+    .{ q.zero() }
   }
 }
 
 pub fn row_at(matrix: Matrix, index: I32) -> Row {
   match(l.at(index, matrix)) {
     .(row: Row) { row };
-    .() { c.nil[_] }
+    .{ c.nil[_] }
   }
 }
 
@@ -47,7 +47,7 @@ rec(loop) fn subtract_walk(row: Row, pivot: Row, factor: q.Rational, result: Row
       let difference = q.subtract(value, q.multiply(factor, at(pivot, 0)));
       recur subtract_walk(rest, c.tail(pivot), factor, c.cons(difference, result))
     };
-    .() { l.reverse(result) }
+    .{ l.reverse(result) }
   }
 }
 
@@ -60,7 +60,7 @@ rec(loop) fn dot_walk(left: Row, right: Row, total: q.Rational) -> q.Rational {
     .(value: q.Rational, rest: Row) {
       recur dot_walk(rest, c.tail(right), q.add(total, q.multiply(value, at(right, 0))))
     };
-    .() { total }
+    .{ total }
   }
 }
 

@@ -24,13 +24,13 @@ pub fn read() -> Read {
             .(argument: String) {
               widen_sum(Parsed.mk((Opcode.mk(opcode), Key.mk(key), Argument.mk(argument))))[Read]
             };
-            .() { widen_sum(Malformed.mk("missing argument line"))[Read] }
+            .{ widen_sum(Malformed.mk("missing argument line"))[Read] }
           }
         };
-        .() { widen_sum(Malformed.mk("missing key line"))[Read] }
+        .{ widen_sum(Malformed.mk("missing key line"))[Read] }
       }
     };
-    .() { widen_sum(End.mk(()))[Read] }
+    .{ widen_sum(End.mk(()))[Read] }
   }
 }
 
@@ -42,7 +42,7 @@ pub fn apply(s: tx.State, c: Command) -> tx.Reply {
   } else if(text.string_eq(op, "PUT")) {
     match(fmt.string_to_int(c.>select { Argument.get })) {
       .(value: I32) { tx.put(s, key, value) };
-      .() {
+      .{
         tx.rejected(s, text.string_concat("invalid integer ", c.>select { Argument.get }))
       }
     }

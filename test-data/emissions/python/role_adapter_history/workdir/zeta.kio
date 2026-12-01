@@ -5,5 +5,5 @@ import __intrinsics__;
 host type Flag role(bool);
 
 pub fn clear(value: Flag) -> Flag {
-  __and__[Flag](value, .() { .f[Flag] })
+  __and__[Flag](value, .{ .f[Flag] })
 }

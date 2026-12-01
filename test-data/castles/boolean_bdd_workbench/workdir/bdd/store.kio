@@ -39,7 +39,7 @@ pub fn size(s: Store) -> I32 {
 pub fn lookup(s: Store, id: Node_id) -> Node | . {
   match(walk.find(.(key: Node_id, _node: Node) { same_id(key, id) }, s.>select { Nodes.get })) {
     .(_key: Node_id, node: Node) { node.>widen_sum };
-    .() { ().>widen_sum }
+    .{ ().>widen_sum }
   }
 }
 
@@ -48,7 +48,7 @@ pub fn top(s: Store, id: Node_id) -> I32 {
     .(n: Node) {
       n.>select { Level.get }
     };
-    .() { 3 }
+    .{ 3 }
   }
 }
 
@@ -65,7 +65,7 @@ pub fn branch(s: Store, id: Node_id, at: I32, high_branch: Bool) -> Node_id {
         id
       }
     };
-    .() { id }
+    .{ id }
   }
 }
 
@@ -107,7 +107,7 @@ pub fn intern(s: Store, level: I32, low: Node_id, high: Node_id) -> Store & Node
         , id
         )
       };
-      .() {
+      .{
         let id = Node_id.mk(s.>select { Next.get });
         (
         , (

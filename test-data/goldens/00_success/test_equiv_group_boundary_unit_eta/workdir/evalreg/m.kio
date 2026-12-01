@@ -27,6 +27,6 @@ equiv nullary_eta() {
 }
 
 equiv unit_constant_spelling() {
-  .() { () };
+  .{ () };
   .(_u: .) { () }
 }

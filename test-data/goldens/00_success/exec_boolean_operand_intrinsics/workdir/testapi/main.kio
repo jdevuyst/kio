@@ -9,15 +9,15 @@ fn left(value: Bool) -> Bool { print("L"); value }
 
 fn factory(value: Bool) -> . -> Bool {
   print("F");
-  .() { print("R"); value }
+  .{ print("R"); value }
 }
 
 fn emit(value: Bool) {
-  print(__if_then_else__[Bool][String](value, .() { "true\n" }, .() { "false\n" }))
+  print(__if_then_else__[Bool][String](value, .{ "true\n" }, .{ "false\n" }))
 }
 
 fn indirect(operation: (Bool & (. -> Bool)) -> Bool, first: Bool, second: Bool) -> Bool {
-  operation(first, .() { second })
+  operation(first, .{ second })
 }
 
 pub fn main() {
@@ -27,23 +27,23 @@ pub fn main() {
   emit(__or__(left(.f), factory(.t)));
   let and = __and__[Bool];
   let .(or: (Bool & (. -> Bool)) -> Bool) = __or__;
-  emit(and(.f, .() { print("bad"); .t }));
-  emit(or(.t, .() { print("bad"); .f }));
+  emit(and(.f, .{ print("bad"); .t }));
+  emit(or(.t, .{ print("bad"); .f }));
   emit(indirect(__and__, .t, .t));
   emit(__or__(
   , .f
-  , .() {
-      __and__(.t, .() { .t })
+  , .{
+      __and__(.t, .{ .t })
     }
   ))
 }
 
 equiv and_false() {
-  __and__[Bool](.f, .() { .t });
+  __and__[Bool](.f, .{ .t });
   .f[Bool]
 }
 
 equiv or_true() {
-  __or__[Bool](.t, .() { .f });
+  __or__[Bool](.t, .{ .f });
   .t[Bool]
 }
