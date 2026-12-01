@@ -980,7 +980,9 @@ fn rust_host_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> 
             )],
             role(string),
         ),
-        HostFnBodyKind::RoundFunctor => method(&[&ffi_for_host("D")], &ffi_for_host("Output")),
+        HostFnBodyKind::RoundFunctor | HostFnBodyKind::RoundMonad => {
+            method(&[&ffi_for_host("D")], &ffi_for_host("Output"))
+        }
         HostFnBodyKind::RoundPicker => method(&[&ffi_for_host("Picker")], &ffi_for_host("Output")),
         HostFnBodyKind::RoundPolyThunk => {
             method(&[&ffi_for_host("Thunk")], &ffi_for_host("Output"))
@@ -1289,7 +1291,9 @@ fn build_driver_for_protocol(
                     )
                 }
                 ExportDriver::FunctorDictRoundtrip => format!(
-                    r#"    use {crate_name}::shapes::{{KioNative, KioFn1, Product}};
+                    r#"    use {crate_name}::ffi::exp::testapi::types::Functor::mk as functor_constructor;
+    use {crate_name}::ffi::exp::testapi::types::Monad::mk as monad_constructor;
+    use {crate_name}::shapes::{{KioNative, KioType, KioFn1, Product}};
     type BoxHead = {crate_name}::shapes::testapi::types::BoxConstructor<StubHost>;
     type IntegerBox = {crate_name}::shapes::nominal::testapi::types::Box<StubHost, KioNative<i32>>;
     type TextBox = {crate_name}::shapes::nominal::testapi::types::Box<StubHost, KioNative<String>>;
@@ -1306,12 +1310,73 @@ fn build_driver_for_protocol(
     let second = pkg.testapi.main.apply_functor::<KioNative<String>, KioNative<i32>>(dict.clone(), to_integer.clone(), TextBox::mk(Product {{ _0: "apple".to_owned(), _1: () }}));
     assert_eq!(IntegerBox::get(second)._0, 5);
     let map = Functor::get(dict);
-    let third = map.specialize::<KioNative<i32>>().specialize::<KioNative<String>>().call(Product {{ _0: to_text, _1: IntegerBox::mk(Product {{ _0: 7, _1: () }}) }});
+    let third = map.specialize::<KioNative<i32>>().specialize::<KioNative<String>>().call(Product {{ _0: to_text.clone(), _1: IntegerBox::mk(Product {{ _0: 7, _1: () }}) }});
     assert_eq!(TextBox::get(third)._0, "v:7");
     let fourth = map.specialize::<KioNative<String>>().specialize::<KioNative<i32>>().call(Product {{ _0: to_integer, _1: TextBox::mk(Product {{ _0: "pear".to_owned(), _1: () }}) }});
     assert_eq!(IntegerBox::get(fourth)._0, 4);
-    assert_eq!(*integers.borrow(), [42, 7]);
+    type Stages = ::std::rc::Rc<::std::cell::RefCell<Vec<&'static str>>>;
+    struct FirstStage(functor_constructor::Input<BoxHead>, Stages);
+    struct SecondStage<A: KioType>(functor_constructor::InputStage2<BoxHead, A>, Stages);
+    impl functor_constructor::InputImpl<functor_constructor::Input<BoxHead>> for FirstStage {{
+        fn specialize<A: KioType>(&self) -> functor_constructor::InputStage2<BoxHead, A> {{
+            self.1.borrow_mut().push("first");
+            functor_constructor::InputStage2::new(SecondStage(self.0.specialize::<A>(), self.1.clone()))
+        }}
+    }}
+    impl<A: KioType> functor_constructor::InputStage2Impl<functor_constructor::InputStage2<BoxHead, A>> for SecondStage<A> {{
+        fn specialize<B: KioType>(&self) -> functor_constructor::InputFn<BoxHead, A, B> {{
+            self.1.borrow_mut().push("second");
+            self.0.specialize::<B>()
+        }}
+    }}
+    let stages = Stages::default();
+    let supplied = Functor::mk(functor_constructor::Input::new(FirstStage(map, stages.clone())));
+    assert!(stages.borrow().is_empty());
+    let fifth = pkg.testapi.main.apply_functor::<KioNative<i32>, KioNative<String>>(
+        supplied,
+        to_text,
+        IntegerBox::mk(Product {{ _0: 19, _1: () }}),
+    );
+    assert_eq!(TextBox::get(fifth)._0, "v:19");
+    assert_eq!(*stages.borrow(), ["first", "second"]);
+    assert_eq!(*integers.borrow(), [42, 7, 19]);
     assert_eq!(*texts.borrow(), ["apple", "pear"]);
+    let bound = ::std::rc::Rc::new(::std::cell::RefCell::new(Vec::new()));
+    let events = bound.clone();
+    let bind = KioFn1::<KioNative<i32>, TextBox>::new(move |value| {{
+        events.borrow_mut().push(value);
+        TextBox::mk(Product {{ _0: format!("m:{{value}}"), _1: () }})
+    }});
+    type Monad = {crate_name}::shapes::nominal::testapi::types::Monad<StubHost, BoxHead>;
+    type Calls = ::std::rc::Rc<::std::cell::Cell<usize>>;
+    struct BindFirstStage(Calls);
+    struct BindSecondStage<A>(Calls, ::std::marker::PhantomData<A>);
+    impl monad_constructor::InputImpl<monad_constructor::Input<BoxHead>> for BindFirstStage {{
+        fn specialize<A: KioType>(&self) -> monad_constructor::InputStage2<BoxHead, A> {{
+            monad_constructor::InputStage2::new(BindSecondStage::<A>(self.0.clone(), ::std::marker::PhantomData))
+        }}
+    }}
+    impl<A: KioType> monad_constructor::InputStage2Impl<monad_constructor::InputStage2<BoxHead, A>> for BindSecondStage<A> {{
+        fn specialize<B: KioType>(&self) -> monad_constructor::InputFn<BoxHead, A, B> {{
+            let calls = self.0.clone();
+            monad_constructor::InputFn::<BoxHead, A, B>::new(move |row| {{
+                calls.set(calls.get() + 1);
+                row._1.call({crate_name}::shapes::nominal::testapi::types::Box::<StubHost, A>::get(row._0)._0)
+            }})
+        }}
+    }}
+    let native_binds = Calls::default();
+    let host_monad = Monad::mk(monad_constructor::Input::new(BindFirstStage(native_binds.clone())));
+    for (index, dict) in [pkg.testapi.main.box_monad(), host_monad].into_iter().enumerate() {{
+        let result = pkg.testapi.main.apply_monad::<KioNative<i32>, KioNative<String>>(
+            dict,
+            IntegerBox::mk(Product {{ _0: 23, _1: () }}),
+            bind.clone(),
+        );
+        assert_eq!(TextBox::get(result)._0, "m:23");
+        assert_eq!(native_binds.get(), index);
+    }}
+    assert_eq!(*bound.borrow(), [23, 23]);
     println!("functor dictionary ok");
 "#
                 ),
@@ -2743,6 +2808,7 @@ fn render_rust_body_for_binding(binding: &HostFnBinding, m: &TraitMethod) -> Str
             crate::shapes::nominal::testapi::types::Packed::<StubHost>::get(arg0, continuation)
         }".to_owned(),
         HostFnBodyKind::RoundFunctor
+        | HostFnBodyKind::RoundMonad
         | HostFnBodyKind::RoundPicker
         | HostFnBodyKind::RoundPolyThunk
         | HostFnBodyKind::RoundPolyUnitSlot => {

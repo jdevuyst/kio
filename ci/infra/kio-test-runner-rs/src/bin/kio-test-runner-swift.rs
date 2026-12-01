@@ -855,6 +855,9 @@ fn swift_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> Trai
         HostFnBodyKind::RoundFunctor => {
             nominal_identity("Functor<RunnerPackage.Testapi.Types.BoxConstructor>")
         }
+        HostFnBodyKind::RoundMonad => {
+            nominal_identity("Monad<RunnerPackage.Testapi.Types.BoxConstructor>")
+        }
         HostFnBodyKind::RoundPicker => nominal_identity("PickFirst"),
         HostFnBodyKind::RoundPolyThunk => nominal_identity("PolyThunk"),
         HostFnBodyKind::RoundPolyUnitSlot => nominal_identity("UnitSlot<KioUnit>"),
@@ -977,6 +980,7 @@ fn swift_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding
         | HostFnBodyKind::ProducePair { .. }
         | HostFnBodyKind::SumToString { .. }
         | HostFnBodyKind::RoundFunctor
+        | HostFnBodyKind::RoundMonad
         | HostFnBodyKind::RoundPicker
         | HostFnBodyKind::RoundPolyThunk
         | HostFnBodyKind::RoundPolyUnitSlot
@@ -1640,7 +1644,38 @@ fn render_export_driver(
         }
         ExportDriver::FunctorDictRoundtrip => {
             format!(
-                r#"var integers: [Int32] = []
+                r#"typealias FunctorTypes = {type_root}.Types
+final class FunctorStages {{
+    var events: [String] = []
+}}
+struct FunctorFirstStage: FunctorTypes.FunctorPayloadImplementation {{
+    typealias H = StubHost
+    typealias Outer0 = FunctorTypes.BoxConstructor
+    typealias Outer1 = FunctorTypes.BoxConstructor
+    let mapping: FunctorTypes.FunctorPayload<Outer0>
+    let stages: FunctorStages
+
+    func specialize<A>(_: A.Type) -> FunctorTypes.FunctorPayloadSpecialized<Outer0, A> {{
+        stages.events.append("first")
+        return FunctorTypes.FunctorPayloadNext<Outer0, A>(
+            FunctorSecondStage<A>(mapping: mapping.specialize(asKioType: A.self), stages: stages)
+        )
+    }}
+}}
+struct FunctorSecondStage<A>: FunctorTypes.FunctorPayloadNextImplementation {{
+    typealias H = StubHost
+    typealias Outer0 = A
+    typealias Outer1 = KioApply1<FunctorTypes.BoxConstructor, A>
+    typealias Outer2 = FunctorTypes.BoxConstructor
+    let mapping: FunctorTypes.FunctorPayloadNext<Outer2, A>
+    let stages: FunctorStages
+
+    func specialize<B>(_: B.Type) -> FunctorTypes.FunctorPayloadNextSpecialized<Outer2, A, B> {{
+        stages.events.append("second")
+        return mapping.specialize(asKioType: B.self)
+    }}
+}}
+var integers: [Int32] = []
 var texts: [String] = []
 let toText: (Int32) -> String = {{ value in integers.append(value); return "v:\(value)" }}
 let toInteger: (String) -> Int32 = {{ value in texts.append(value); return Int32(value.count) }}
@@ -1658,7 +1693,56 @@ let textInput = {type_root}.Types.Box(Product(_0: "pear", _1: KioUnit()))
 let fourth = mapping.specialize(asKioType: String.self).specialize(asKioType: Int32.self)(Product(_0: toInteger, _1: textInput))
 let fourthBox = fourth
 precondition(fourthBox.value._0 == 4)
-precondition(integers == [42, 7] && texts == ["apple", "pear"])
+let stages = FunctorStages()
+let supplied = FunctorTypes.Functor<FunctorTypes.BoxConstructor>(
+    FunctorTypes.FunctorPayload<FunctorTypes.BoxConstructor>(FunctorFirstStage(mapping: mapping, stages: stages))
+)
+precondition(stages.events.isEmpty)
+let fifth = {main_ns}.applyFunctor(supplied, toText, FunctorTypes.Box(Product(_0: Int32(19), _1: KioUnit())))
+precondition(fifth.value._0 == "v:19" && stages.events == ["first", "second"])
+precondition(integers == [42, 7, 19] && texts == ["apple", "pear"])
+struct BindFirstStage: FunctorTypes.MonadPayloadImplementation {{
+    typealias H = StubHost
+    typealias Outer0 = FunctorTypes.BoxConstructor
+    typealias Outer1 = Outer0
+    typealias Outer2 = Outer0
+    let calls: BindCalls
+
+    func specialize<A>(_: A.Type) -> FunctorTypes.MonadPayloadSpecialized<Outer0, A> {{
+        FunctorTypes.MonadPayloadNext<Outer0, A>(BindSecondStage<A>(calls: calls))
+    }}
+}}
+struct BindSecondStage<A>: FunctorTypes.MonadPayloadNextImplementation {{
+    typealias H = StubHost
+    typealias Outer0 = FunctorTypes.Box<A>
+    typealias Outer1 = A
+    typealias Outer2 = FunctorTypes.BoxConstructor
+    typealias Outer3 = Outer2
+    let calls: BindCalls
+
+    func specialize<B>(_: B.Type) -> FunctorTypes.MonadPayloadNextSpecialized<Outer2, A, B> {{
+        {{ row in
+            calls.count += 1
+            return row._1(row._0.value._0)
+        }}
+    }}
+}}
+final class BindCalls {{
+    var count = 0
+}}
+let nativeBinds = BindCalls()
+let hostMonad = FunctorTypes.Monad<FunctorTypes.BoxConstructor>(
+    FunctorTypes.MonadPayload<FunctorTypes.BoxConstructor>(BindFirstStage(calls: nativeBinds))
+)
+var bound: [Int32] = []
+for (index, dict) in [{main_ns}.boxMonad(), hostMonad].enumerated() {{
+    let result = {main_ns}.applyMonad(dict, {type_root}.Types.Box(Product(_0: Int32(23), _1: KioUnit())), {{ (value: Int32) in
+        bound.append(value)
+        return {type_root}.Types.Box(Product(_0: "m:\(value)", _1: KioUnit()))
+    }})
+    precondition(result.value._0 == "m:23" && nativeBinds.count == index)
+}}
+precondition(bound == [23, 23])
 print("functor dictionary ok")
 "#
             )
@@ -2257,6 +2341,7 @@ fn render_swift_body_for_binding(
         // A polymorphic-function newtype crosses as its exact nominal carrier;
         // hand that exact value back.
         HostFnBodyKind::RoundFunctor
+        | HostFnBodyKind::RoundMonad
         | HostFnBodyKind::RoundPicker
         | HostFnBodyKind::RoundPolyThunk
         | HostFnBodyKind::RoundPolyUnitSlot => "return arg0".to_owned(),
@@ -2381,6 +2466,7 @@ fn canonical_kind(body: HostFnBodyKind) -> CanonicalKind {
         | HostFnBodyKind::ProducePair { .. }
         | HostFnBodyKind::SumToString { .. }
         | HostFnBodyKind::RoundFunctor
+        | HostFnBodyKind::RoundMonad
         | HostFnBodyKind::RoundPicker
         | HostFnBodyKind::RoundPolyThunk
         | HostFnBodyKind::RoundPolyUnitSlot

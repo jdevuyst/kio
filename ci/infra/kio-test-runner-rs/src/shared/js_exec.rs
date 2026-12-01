@@ -1090,11 +1090,13 @@ fn run_export_functor_dict_roundtrip_js<'js>(
     let types = export_base_js_expr(protocol, "types");
     let box_type = js_string_literal(&host_api::host_name_core("Box"));
     let functor_type = js_string_literal(&host_api::host_name_core("Functor"));
+    let monad_type = js_string_literal(&host_api::host_name_core("Monad"));
     let script = format!(
         r#"(() => {{
   const main = {main};
   const box = {types}[{box_type}];
   const functor = {types}[{functor_type}];
+  const monad = {types}[{monad_type}];
   const integers = [], texts = [];
   const toText = (value => {{ integers.push(value); return "v:" + value; }});
   const toInteger = (value => {{ texts.push(value); return value.length; }});
@@ -1109,6 +1111,33 @@ fn run_export_functor_dict_roundtrip_js<'js>(
   check(unwrap(map.advance().advance()({{_0: toInteger, _1: wrap("pear")}})), 4);
   check(JSON.stringify(integers), "[42,7]");
   check(JSON.stringify(texts), '["apple","pear"]');
+  const stages = [];
+  const supplied = functor.mk({{ advance() {{
+    stages.push("first");
+    return {{ advance() {{
+      stages.push("second");
+      return row => {{
+        stages.push("map");
+        return wrap(row._0(unwrap(row._1)));
+      }};
+    }} }};
+  }} }});
+  check(stages.length, 0);
+  check(unwrap(main.applyFunctor(supplied, toText, wrap(19))), "v:19");
+  check(JSON.stringify(stages), '["first","second","map"]');
+  check(JSON.stringify(integers), "[42,7,19]");
+  const bound = [];
+  const bind = value => {{ bound.push(value); return wrap("m:" + value); }};
+  let nativeBinds = 0;
+  const hostMonad = monad.mk({{ advance: () => ({{ advance: () => row => {{
+    nativeBinds++;
+    return row._1(unwrap(row._0));
+  }} }}) }});
+  for (const [index, dict] of [main.boxMonad(), hostMonad].entries()) {{
+    check(unwrap(main.applyMonad(dict, wrap(23), bind)), "m:23");
+    check(nativeBinds, index);
+  }}
+  check(JSON.stringify(bound), "[23,23]");
   __kio_host_print__("functor dictionary ok\n");
 }})()"#
     );
@@ -2232,7 +2261,7 @@ fn render_js_host_fn_value(binding: &HostFnBinding) -> String {
         }
         HostFnBodyKind::MakeToken { .. } => "(n) => ({ value: n })".to_owned(),
         HostFnBodyKind::TokenValue { .. } => "(token) => token.value".to_owned(),
-        HostFnBodyKind::RoundFunctor | HostFnBodyKind::RoundPicker => {
+        HostFnBodyKind::RoundFunctor | HostFnBodyKind::RoundMonad | HostFnBodyKind::RoundPicker => {
             // The polymorphic-function newtype crosses as an ordinary value;
             // hand the exact boundary value straight back.
             "(d) => d".to_owned()

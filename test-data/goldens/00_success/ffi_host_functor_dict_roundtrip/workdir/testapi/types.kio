@@ -19,3 +19,5 @@ pub type { Shadow[T]: T & ([T] T -> T) & Capture[T] { pub mk; pub get } }
 // This is the value that crosses the host boundary in this case — an
 // ordinary record-of-functions, never a host typeclass instance.
 pub type { Functor[*F]: [A][B] ((Shadow[F[A]] -> Shadow[F[B]]) & F[A]) -> F[B] { pub mk; pub get } }
+
+pub type { Monad[*F]: [A][B] (F[A] & (A -> F[B])) -> F[B] { pub mk; pub get } }

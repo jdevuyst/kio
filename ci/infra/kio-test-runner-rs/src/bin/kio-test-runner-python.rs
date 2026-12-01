@@ -491,6 +491,7 @@ fn build_driver_script_with_host(
         "Pair",
         "Box",
         "Functor",
+        "Monad",
         "Constructor_only",
         "Projector_only",
         "Both_public",
@@ -720,7 +721,7 @@ def _host_fn(tag, operation, kind, carrier):
         return lambda n: {{ "value": n }}
     if tag == "token-value":
         return lambda token: token["value"]
-    if tag == "round-functor":
+    if tag == "round-dictionary":
         return lambda d: d
     if tag == "round-picker":
         return lambda picker: picker
@@ -1437,6 +1438,36 @@ elif PROTOCOL == "export-functor-dict-roundtrip":
     check(unwrap(mapping.advance().advance()({{"left": to_integer, "right": wrap("pear")}})), 4)
     check(integers, [42, 7])
     check(texts, ["apple", "pear"])
+    stages = []
+    def apply_supplied(row):
+        stages.append("map")
+        return wrap(row["left"](unwrap(row["right"])))
+    def advance_second():
+        stages.append("second")
+        return apply_supplied
+    def advance_first():
+        stages.append("first")
+        return _stage(advance_second)
+    supplied = functor.mk(_stage(advance_first))
+    check(stages, [])
+    check(unwrap(main.apply_functor(supplied, to_text, wrap(19))), "v:19")
+    check(stages, ["first", "second", "map"])
+    check(integers, [42, 7, 19])
+    bound = []
+    def bind(value):
+        bound.append(value)
+        return wrap("m:" + str(value))
+    native_binds = []
+    def host_bind(row):
+        value = unwrap(row["left"])
+        native_binds.append(value)
+        return row["right"](value)
+    monad = _type(_base("types"), "Monad")
+    host_monad = monad.mk(_stage(lambda: _stage(lambda: host_bind)))
+    for index, dictionary in enumerate((main.box_monad(), host_monad)):
+        check(unwrap(main.apply_monad(dictionary, wrap(23), bind)), "m:23")
+        check(native_binds, [23] * index)
+    check(bound, [23, 23])
     _print("functor dictionary ok\n")
 elif PROTOCOL == "export-type-roundtrip":
     pair = _type(_base("types"), "Pair")
@@ -1976,7 +2007,9 @@ fn python_host_body_descriptor(
         HostFnBodyKind::MakePairStructural { .. } => ("make-pair-structural", None, None),
         HostFnBodyKind::ProducePair { .. } => ("produce-pair", None, None),
         HostFnBodyKind::SumToString { .. } => ("sum-to-string", None, None),
-        HostFnBodyKind::RoundFunctor => ("round-functor", None, None),
+        HostFnBodyKind::RoundFunctor | HostFnBodyKind::RoundMonad => {
+            ("round-dictionary", None, None)
+        }
         HostFnBodyKind::RoundPicker => ("round-picker", None, None),
         HostFnBodyKind::RoundPolyThunk => ("round-poly-thunk", None, None),
         HostFnBodyKind::RoundPolyUnitSlot => ("round-poly-unit-slot", None, None),

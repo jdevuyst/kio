@@ -4503,10 +4503,7 @@ impl BodyShapeRegistry {
             ..
         } = fn_ty
         else {
-            return Err(EmitError::unsupported(
-                "Rust emitter: render_polymorphic_fn_storage requires a Function input \
-                 (compiler bug)",
-            ));
+            unreachable!("normalizing an exact Function input preserves the function type");
         };
         let render_fn_bound_slot =
             |slot: &Type<Routed>| self.render_fn_arg_position(slot, ctx, tparams);

@@ -121,6 +121,24 @@ build_corpus_tool_binary() {
   )
 }
 
+# Standard runners that can publish native artifacts: backend, cache kind,
+# compiler command. Custom host scripts own their own build paths.
+runner_artifact_cache_inventory() {
+  printf '%s\n' 'rust rlib rustc' 'go go go' 'haskell haskell ghc' \
+    'java java javac' 'swift swift swiftc'
+}
+
+runner_artifact_cache_kind() {
+  while read -r rack_backend rack_kind _; do
+    if [ "$rack_backend" = "$1" ]; then
+      printf '%s\n' "$rack_kind"
+      return 0
+    fi
+  done <<EOF
+$(runner_artifact_cache_inventory)
+EOF
+}
+
 # Default test-runner artifact-cache base for one suite, as an absolute
 # path. Machine-stable and shared, so sibling worktrees reuse one cache:
 # the cache key is path-normalized and the cached artifacts are

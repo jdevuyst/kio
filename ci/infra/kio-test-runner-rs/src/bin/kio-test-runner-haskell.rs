@@ -847,6 +847,7 @@ fn haskell_method(
             method(vec![haskell_assoc_ref(owners, token, &[])], role(value_i32))
         }
         HostFnBodyKind::RoundFunctor
+        | HostFnBodyKind::RoundMonad
         | HostFnBodyKind::RoundPicker
         | HostFnBodyKind::RoundPolyThunk
         | HostFnBodyKind::RoundPolyUnitSlot => {
@@ -854,6 +855,7 @@ fn haskell_method(
                 haskell_abi::public_owner_module(owners.namespace, owners.package, "testapi/types");
             let ty = match binding.body {
                 HostFnBodyKind::RoundFunctor => format!("{module}.Functor h m ({module}.Box h m)"),
+                HostFnBodyKind::RoundMonad => format!("{module}.Monad h m ({module}.Box h m)"),
                 HostFnBodyKind::RoundPicker => "(forall a. m ((a, a) -> m a))".to_owned(),
                 HostFnBodyKind::RoundPolyThunk => "(forall a. m (m ()))".to_owned(),
                 HostFnBodyKind::RoundPolyUnitSlot => format!("{module}.UnitSlot h m ()"),
@@ -1012,6 +1014,7 @@ fn haskell_canonical_method(
         | HostFnBodyKind::ProducePair { .. }
         | HostFnBodyKind::SumToString { .. }
         | HostFnBodyKind::RoundFunctor
+        | HostFnBodyKind::RoundMonad
         | HostFnBodyKind::RoundPicker
         | HostFnBodyKind::RoundPolyThunk
         | HostFnBodyKind::RoundPolyUnitSlot
@@ -1684,11 +1687,32 @@ fn render_export_driver(
   Data.IORef.readIORef starts >>= flip check 1
   Data.IORef.readIORef integers >>= flip check [42, 7, 19]
   Data.IORef.readIORef texts >>= flip check [T.pack "apple", T.pack "pear"]
+  bound <- Data.IORef.newIORef ([] :: [Data.Int.Int32])
+  nativeBinds <- Data.IORef.newIORef (0 :: Int)
+  kioMonad <- {make_monad} pkg
+  hostMonad <- {mk_monad} pkg (pure (pure (\(boxed, next) -> do
+    Data.IORef.modifyIORef' nativeBinds (+ 1)
+    {unbox_pattern} value () <- {un_box} pkg boxed
+    next value)))
+  let checkBind dict nativeCalls = do
+        input <- {mk_box} pkg (23 :: Data.Int.Int32, ())
+        result <- {apply_monad} pkg dict input (\value -> do
+          Data.IORef.modifyIORef' bound (++ [value])
+          {mk_box} pkg (T.pack ("m:" ++ show value), ()))
+        {unbox_pattern} resultValue () <- {un_box} pkg result
+        check resultValue (T.pack "m:23")
+        Data.IORef.readIORef nativeBinds >>= flip check nativeCalls
+  checkBind kioMonad 0
+  checkBind hostMonad 1
+  Data.IORef.readIORef bound >>= flip check [23, 23]
   putStrLn "functor dictionary ok"
 "#,
                 make = pkg_export(owners, "testapi/main", "box_functor"),
+                make_monad = pkg_export(owners, "testapi/main", "box_monad"),
+                mk_monad = pkg_newtype_export(owners, "testapi/types", "Monad", "mk"),
                 echo = pkg_export(owners, "testapi/main", "echo_functor"),
                 apply = pkg_export(owners, "testapi/main", "apply_functor"),
+                apply_monad = pkg_export(owners, "testapi/main", "apply_monad"),
                 mk_box = pkg_newtype_export(owners, "testapi/types", "Box", "mk"),
                 un_box = pkg_newtype_export(owners, "testapi/types", "Box", "get"),
                 mk_functor = pkg_newtype_export(owners, "testapi/types", "Functor", "mk"),
@@ -2491,6 +2515,7 @@ fn canonical_kind(body: HostFnBodyKind) -> CanonicalKind {
         | HostFnBodyKind::ProducePair { .. }
         | HostFnBodyKind::SumToString { .. }
         | HostFnBodyKind::RoundFunctor
+        | HostFnBodyKind::RoundMonad
         | HostFnBodyKind::RoundPicker
         | HostFnBodyKind::RoundPolyThunk
         | HostFnBodyKind::RoundPolyUnitSlot
@@ -2534,7 +2559,7 @@ fn render_haskell_body_for_binding(
         HostFnBodyKind::BoxMake { box_type: _ } => "\\arg0 -> pure (KioRunnerBox arg0)".to_owned(),
         HostFnBodyKind::BoxGet { box_type: _ } => "\\(KioRunnerBox arg0) -> pure arg0".to_owned(),
         // The emitted polymorphic-function newtype crosses unchanged.
-        HostFnBodyKind::RoundFunctor | HostFnBodyKind::RoundPicker => {
+        HostFnBodyKind::RoundFunctor | HostFnBodyKind::RoundMonad | HostFnBodyKind::RoundPicker => {
             "\\arg0 -> pure arg0".to_owned()
         }
         HostFnBodyKind::RoundPolyThunk => {

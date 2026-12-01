@@ -15,3 +15,12 @@ pub fn apply_functor[A][B](dict: t.Functor[t.Box], step: A -> B, value: t.Box[A]
   let map = dict.>t.Functor.get;
   map(step, value)
 }
+
+pub fn box_monad() -> t.Monad[t.Box] {
+  t.Monad.mk(.[A][B](boxed, next) { let .(value, _unit) = boxed.>t.Box.get; next(value) })
+}
+
+pub fn apply_monad[A][B](dict: t.Monad[t.Box], value: t.Box[A], next: A -> t.Box[B]) -> t.Box[B] {
+  let bind = dict.>t.Monad.get;
+  bind(value, next)
+}

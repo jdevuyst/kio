@@ -3,3 +3,5 @@ mod testapi/types;
 pub type { Box[A]: A & . { pub mk; pub get } }
 
 pub type { Functor[*F]: [A][B] ((A -> B) & F[A]) -> F[B] { pub mk; pub get } }
+
+pub type { Monad[*F]: [A][B] (F[A] & (A -> F[B])) -> F[B] { pub mk; pub get } }

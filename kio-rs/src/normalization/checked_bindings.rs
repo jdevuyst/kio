@@ -2176,6 +2176,76 @@ mod tests {
     }
 
     #[test]
+    fn captured_function_snapshot_charges_nested_signature_kinds() {
+        let function = CheckedTerm::from_projected_reflected(
+            ProjectedTermConstruction::Fn {
+                params: Vec::new(),
+                span: zero_span(),
+                body: EvalRef::new(CheckedTerm::new(
+                    Expr::Unit {
+                        source_trivia: Default::default(),
+                        occurrence: Default::default(),
+                        meta: zero_meta(),
+                    },
+                    unit(),
+                )),
+            },
+            ReflectedType::new_trusted(Type::Function {
+                param: Box::new(unit()),
+                ret: Box::new(unit()),
+                meta: zero_meta(),
+                abi_arity: 0,
+                caps: (),
+            }),
+        )
+        .expect("closed unit function");
+        let close = |arity| {
+            close_forall(&function, &ReflectedVariable::live("F".into(), arity))
+                .expect("a closed body can be generalized")
+        };
+        // Both schemes end in the same value function; only the kind of
+        // their unused type constructor parameter changes.
+        let shallow = close(1);
+        let deep = close(3);
+        let materialize = |term: &CheckedTerm| {
+            let (expr, ty) = materialized_parts(term);
+            CheckedTerm::new(expr, ty)
+        };
+        let shallow_raw = materialize(&shallow);
+        let deep_raw = materialize(&deep);
+        let type_charge = |term: &CheckedTerm| {
+            let mut budget = usize::MAX;
+            reflection_bindings::ReflectedSnapshotKey::new(term.reflected_type(), &mut budget)
+                .expect("closed reflected type fits");
+            usize::MAX - budget
+        };
+        let type_growth = type_charge(&deep) - type_charge(&shallow);
+
+        for (shape, shallow, deep) in [
+            ("checked", &shallow, &deep),
+            ("materialized", &shallow_raw, &deep_raw),
+        ] {
+            let mut capacity = usize::MAX;
+            CheckedSnapshotKey::new(shallow, &mut capacity).expect("shallow snapshot fits");
+            let mut shallow_limit = usize::MAX - capacity;
+            assert!(CheckedSnapshotKey::new(shallow, &mut shallow_limit).is_some());
+
+            // The extra reflected-type budget alone cannot pay for the
+            // independently retained kind in the function signature.
+            let mut type_only_limit = (usize::MAX - capacity) + type_growth;
+            assert!(
+                CheckedSnapshotKey::new(deep, &mut type_only_limit).is_none(),
+                "{shape} snapshot must decline reuse at the type-only budget"
+            );
+            let mut ample_limit = usize::MAX;
+            assert!(
+                CheckedSnapshotKey::new(deep, &mut ample_limit).is_some(),
+                "{shape} snapshot fits with more budget"
+            );
+        }
+    }
+
+    #[test]
     fn checked_comparison_canonicalizes_only_bound_type_names() {
         let free = "__comparison_type_n0__";
         let value_name = "__ct_value_n91__";

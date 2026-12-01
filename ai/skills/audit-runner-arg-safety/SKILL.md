@@ -26,10 +26,11 @@ Establish what the runner is *supposed* to receive, from the code, not memory:
   passed literally; the harness consumes
   `--artifact-namespace <target-id>=<namespace>` and passes only the selected
   target's namespace to the target-local runner CLI.
-- `prepare_run_args` (`ci/run-tests.sh`) already constrains tokens to the
-  character class `[A-Za-z0-9._/@=+:-]` — no shell metacharacters, so shell
-  injection is closed. What is **not** constrained is *which flags / paths*
-  reach the runner.
+- `prepare_run_args` (`ci/run-tests.sh`) checks the token character class
+  `[A-Za-z0-9._/@=+:-]`, case option names, and argument presence before
+  translation. The native runner validates protocol and profile names and
+  the backend-specific namespace grammar. Runner help and positional
+  artifact paths belong to direct runner invocations.
 - Read the runner's own argument handling — the parsing lives in the per-backend
   bins (`ci/infra/kio-test-runner-rs/src/bin/kio-test-runner-*.rs`), with shared
   helpers under `src/shared/`. Establish the full set of flags it interprets; as

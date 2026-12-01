@@ -590,6 +590,7 @@ pub enum HostFnBodyKind {
         string: HostRoleRef,
     },
     RoundFunctor,
+    RoundMonad,
     SupplyPacked,
     ObservePacked {
         i32: HostRoleRef,
@@ -816,6 +817,7 @@ impl HostFnBodyKind {
             | Self::BoxMake { .. }
             | Self::SupplyPacked
             | Self::RoundFunctor
+            | Self::RoundMonad
             | Self::RoundPicker
             | Self::RoundPolyThunk
             | Self::RoundPolyUnitSlot
@@ -1007,6 +1009,9 @@ impl HostFnBodyKind {
             Self::RoundFunctor => "(n{testapi/types.Functor}(n{testapi/types.Box})) -> \
                  n{testapi/types.Functor}(n{testapi/types.Box})"
                 .to_owned(),
+            Self::RoundMonad => "(n{testapi/types.Monad}(n{testapi/types.Box})) -> \
+                 n{testapi/types.Monad}(n{testapi/types.Box})"
+                .to_owned(),
             Self::SupplyPacked => "() -> n{testapi/types.Packed}".to_owned(),
             Self::ObservePacked { i32 } => format!("(n{{testapi/types.Packed}}) -> {}", role(i32)),
             Self::RoundPicker => {
@@ -1098,6 +1103,7 @@ impl HostFnBodyKind {
             | Self::DirectSumForallEcho { .. }
             | Self::SumToString { .. }
             | Self::RoundFunctor
+            | Self::RoundMonad
             | Self::ObservePacked { .. }
             | Self::RoundPicker
             | Self::RoundPolyThunk
@@ -1628,22 +1634,10 @@ pub enum RunnerProtocol {
     HostStructuralRoundtrip,
     HostStructuralMacroRoundtrip,
     HostTypeRoundtrip,
-    /// `00_success/ffi_host_functor_dict_roundtrip` — a functor/monad
-    /// **dictionary** crossing the host boundary. The host fn
-    /// `round_functor(d: Functor(Box)) -> Functor(Box)` receives a fully
-    /// built `Functor[*F]` dictionary value and hands one back, so the
-    /// dictionary crosses in **both** directions (env-fn parameter and
-    /// return). The dictionary is an ordinary value Kio passes as a `fn`
-    /// parameter — a newtype over a polymorphic-function payload — never a
-    /// host typeclass instance, per `specs/backends/README.md` § Higher-kinded
-    /// types. Each runner's body is the identity (`arg0`): an erased-static
-    /// backend receives the erased dictionary closure, a native-HKT backend the
-    /// rank-N field, and threading it straight back is the meaningful
-    /// crossing — the package then applies
-    /// the returned dictionary's `fmap`, proving it survives the round-trip
-    /// intact. Testapi-conformed: `round_functor` in `testapi/arith`, the
-    /// `Box` / `Functor` newtypes in `testapi/types`, exported `main` in
-    /// `testapi/main`.
+    /// The guest passes its `Functor[Box]` and `Monad[Box]` dictionaries to
+    /// host identity functions. It projects and invokes each returned
+    /// dictionary. The continuation for bind consumes the original value
+    /// and returns a box with a different payload.
     HostFunctorDictRoundtrip,
     /// `00_success/ffi_host_poly_function_newtype_roundtrip` — a minimal
     /// host identity round-trip for `Pick_first : [A] (A & A) -> A`.
@@ -3763,6 +3757,7 @@ const FNS_HOST_FUNCTOR: &[HostFnBinding] = &[
         "round_functor",
         HostFnBodyKind::RoundFunctor,
     ),
+    host_fn("testapi/arith", "round_monad", HostFnBodyKind::RoundMonad),
     FNS_PRINT_STRING[0],
 ];
 const FNS_HOST_POLY_FUNCTION_NEWTYPE: &[HostFnBinding] = &[

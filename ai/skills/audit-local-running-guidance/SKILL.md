@@ -237,7 +237,14 @@ Findings:
 - **Rows resolve** — every owning-doc citation in the index (file § heading) points at a file and heading that exist; verify with anchor greps like § 2's.
 - **No orphan caches** — every cache the owning homes document has a row: the two cache layers plus sccache in `local-tools.md` § Compiler cache, `local-ci.md` § Kio-semantic caches, the on-disk rows of `implementation.md` § Compiler performance architecture's inventory, the `clear-caches` skill's § What it clears table, and `kio cache` in `specs/cli.md`. A cache documented in an owning home but missing from the index is a finding; so is an index row no owning home still documents.
 - **The index stays an index** — no env-var recipes, no clearing procedures, no keying mechanics beyond naming a knob. A row that starts teaching is a finding; the content belongs in the owning doc (the same routing discipline [`audit-kio-guide`](../audit-kio-guide/SKILL.md) enforces for `kio-authoring.md`).
-- **Runner toolchain caches stay pinned and accounted-for** — the doc-to-reality half the index alone can't see. A cache-backed runner adapter that runs a compiler pins that compiler's default toolchain caches under its staging tempdir (Go's `GOCACHE`, swiftc's `-module-cache-path`); left unpinned it writes to a machine-shared default (`~/.cache/go-build`, `~/.cache/clang/ModuleCache`) — the leak class the swiftc clang module cache was, invisible to a doc-to-doc audit because it lived in no doc. The index's "Not persistent dev-loop caches" note must account for each such pin, and the mechanical sweep [`ci/checks/orchestrators/runner-cache-hermeticity.sh`](../../../ci/checks/orchestrators/runner-cache-hermeticity.sh) must probe every cache-backed target.
+- **Runner toolchain caches stay pinned and accounted-for** — the doc-to-reality half the index alone can't see. A cache-backed runner adapter that runs a compiler pins that compiler's default toolchain caches under its staging tempdir (Go's `GOCACHE`, Haskell's Cabal configuration and store, and swiftc's `-module-cache-path`); left unpinned it writes to a machine-shared default (`~/.cache/go-build`, `~/.cache/clang/ModuleCache`) — the leak class the swiftc clang module cache was, invisible to a doc-to-doc audit because it lived in no doc. The index's "Not persistent dev-loop caches" note must account for each such pin, and the mechanical sweep [`ci/checks/orchestrators/runner-cache-hermeticity.sh`](../../../ci/checks/orchestrators/runner-cache-hermeticity.sh) must probe every cache-backed standard runner. Check that the gate iterates
+  the same inventory as the golden metadata, and compare the inventory to the
+  adapters' shared cache registrations. A custom host script owns its own
+  build path. For Java cache coverage, use a selected native JDK that meets the
+  runner's documented cache trust rules. A direct `javac` invocation alone
+  does not establish artifact-cache coverage. The redirected XDG tree can
+  detect only defaults that honor that location. Inspect other native state
+  paths in the adapters as well.
 - **Emission scratch stays temporary** — emission scripts copy their immutable `workdir/` below the harness-provided `TMPDIR`, build only from that copy, and the orchestrator pins `--cache-base` below its temporary root. The caches index must account for that state as non-persistent and the [`clear-caches`](../clear-caches/SKILL.md) skill must not invent a checked-in emission `out/` tree or claim emissions use the shared runner artifact cache.
 
 ```sh
@@ -245,12 +252,24 @@ grep -qF 'GOCACHE' ci/infra/kio-test-runner-rs/src/go/bin_cache/mod.rs ||
   echo 'go runner adapter no longer pins GOCACHE'
 grep -qF 'module-cache-path' ci/infra/kio-test-runner-rs/src/swift/bin_cache/mod.rs ||
   echo 'swift runner adapter no longer pins -module-cache-path'
-grep -qiE 'GOCACHE|module cache' ai/topics/caches.md ||
+grep -qF 'CABAL_DIR' ci/infra/kio-test-runner-rs/src/haskell/bin_cache/mod.rs ||
+  echo 'haskell runner adapter no longer pins the Cabal directory'
+grep -qiE 'GOCACHE.*Cabal.*module cache' ai/topics/caches.md ||
   echo 'caches.md no longer accounts for the pinned runner toolchain caches'
-for t in rust go haskell swift; do
-  grep -qF "probe_target $t" ci/checks/orchestrators/runner-cache-hermeticity.sh ||
-    echo "runner-cache-hermeticity.sh does not probe cache-backed target: $t"
-done
+# Compare the cache-backed runner owners with the shared probe inventory.
+runner_cache_owners=$(
+  for adapter in ci/infra/kio-test-runner-rs/src/bin/kio-test-runner-*.rs; do
+    grep -qF '../shared/build_cache/mod.rs' "$adapter" || continue
+    target=${adapter##*/kio-test-runner-}
+    printf '%s\n' "${target%.rs}"
+  done | sort
+)
+. ci/checks/orchestrators/lib/common.sh
+runner_cache_targets=$(runner_artifact_cache_inventory | cut -d ' ' -f 1 | sort)
+[ "$runner_cache_targets" = "$runner_cache_owners" ] ||
+  echo 'runner cache probe inventory disagrees with the standard cache-owning runners'
+grep -qF '$(runner_artifact_cache_inventory)' ci/checks/orchestrators/runner-cache-hermeticity.sh ||
+  echo 'runner-cache-hermeticity.sh does not use the shared runner cache inventory'
 grep -qiE 'emission.*(temporary|TMPDIR)|temporary.*emission' ai/topics/caches.md ||
   echo 'caches.md no longer accounts for transient emission builds'
 grep -qiE 'emission.*(no|never|leave no).*(out/|shared runner artifact cache)' ai/skills/clear-caches/SKILL.md ||

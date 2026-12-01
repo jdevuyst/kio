@@ -912,43 +912,51 @@ prepare_run_args() {
       "${pra_bad_arg%%:*}" "${pra_bad_arg#*:}"
     return 1
   fi
-  pra_expect_namespace=0
-  pra_namespace_error=0
-  pra_package_name_error=0
+  pra_pending=
+  pra_error=
   while IFS= read -r pra_arg || [ -n "$pra_arg" ]; do
-    if [ "$pra_expect_namespace" = 1 ]; then
-      pra_namespace_spec=$pra_arg
-      pra_expect_namespace=0
+    if [ -n "$pra_pending" ]; then
+      pra_option=$pra_pending
+      pra_value=$pra_arg
+      pra_pending=
     else
       case "$pra_arg" in
         --package-name|--package-name=*)
-          pra_package_name_error=1
+          pra_error='--package-name is harness-owned; custom run.sh cases may pass explicit package descriptors'
           break
           ;;
-        --artifact-namespace)
-          pra_expect_namespace=1
+        --protocol|--profile|--artifact-namespace)
+          pra_pending=$pra_arg
           continue
           ;;
-        --artifact-namespace=*)
-          pra_namespace_spec=${pra_arg#--artifact-namespace=}
+        --protocol=*|--profile=*|--artifact-namespace=*)
+          pra_option=${pra_arg%%=*}
+          pra_value=${pra_arg#*=}
           ;;
         *)
-          printf '%s\n' "$pra_arg" >>"$pra_out"
-          continue
+          pra_error="unsupported case argument: $pra_arg (expected --protocol, --profile or --artifact-namespace)"
+          break
           ;;
       esac
     fi
-    case "$pra_namespace_spec" in
+    if [ "$pra_option" != --artifact-namespace ]; then
+      case "$pra_value" in
+        ''|-*) pra_error="$pra_option requires a value"; break ;;
+      esac
+      printf '%s\n%s\n' "$pra_option" "$pra_value" >>"$pra_out"
+      continue
+    fi
+    case "$pra_value" in
       *=*=*|'='*|*'=')
-        pra_namespace_error=1
+        pra_error='--artifact-namespace requires <target-id>=<namespace>'
         break
         ;;
       *=*)
-        pra_namespace_target=${pra_namespace_spec%%=*}
-        pra_namespace=${pra_namespace_spec#*=}
+        pra_namespace_target=${pra_value%%=*}
+        pra_namespace=${pra_value#*=}
         ;;
       *)
-        pra_namespace_error=1
+        pra_error='--artifact-namespace requires <target-id>=<namespace>'
         break
         ;;
     esac
@@ -957,12 +965,14 @@ prepare_run_args() {
     fi
   done <"$pra_raw"
   rm -f "$pra_raw"
-  if [ "$pra_package_name_error" = 1 ]; then
-    printf 'run.args: --package-name is harness-owned; custom run.sh cases may pass explicit package descriptors'
-    return 1
+  if [ -z "$pra_error" ] && [ -n "$pra_pending" ]; then
+    case "$pra_pending" in
+      --artifact-namespace) pra_error='--artifact-namespace requires <target-id>=<namespace>' ;;
+      *) pra_error="$pra_pending requires a value" ;;
+    esac
   fi
-  if [ "$pra_namespace_error" = 1 ] || [ "$pra_expect_namespace" = 1 ]; then
-    printf 'run.args: --artifact-namespace requires <target-id>=<namespace>'
+  if [ -n "$pra_error" ]; then
+    printf 'run.args: %s' "$pra_error"
     return 1
   fi
   return 0
@@ -1903,7 +1913,7 @@ EOF
   mkdir -p "$rou_scratch"
   # Source warnings belong to the five behavioral corpora. Each compiler
   # process writes its own report, including calls inside custom scripts.
-  if [ "${KIO_TEST_WORKER_CORPUS_WARNINGS:-0}" = 1 ]; then
+  if [ "$CORPUS_WARNINGS" = 1 ]; then
     unset KIO_TEST_WARNING_INPUT
     KIO_TEST_WARNING_DIR=$(CDPATH='' cd -- "$rou_scratch" && pwd)/warnings
     KIO_TEST_WARNING_CASE=$(CDPATH='' cd -- "$rou_case_dir" && pwd)
@@ -2121,6 +2131,7 @@ if [ "${1:-}" = "--__worker" ]; then
   _w_done="$KIO_TEST_WORKER_DONE_DIR/$_w_unit_key"
   # Hydrate shared globals from the worker env.
   CASES_DIR="$KIO_TEST_WORKER_CASES_DIR"
+  CORPUS_WARNINGS=${KIO_TEST_WORKER_CORPUS_WARNINGS:-0}
   CACHE_BASE="$KIO_TEST_WORKER_CACHE_BASE"
   KEEP_CACHE="$KIO_TEST_WORKER_KEEP_CACHE"
   UNITS_FILE="$KIO_TEST_WORKER_UNITS_FILE"
@@ -2140,7 +2151,7 @@ if [ "${1:-}" = "--__worker" ]; then
   # them into case checks or custom run.sh subprocesses: an unlisted case
   # receives only its documented case environment and isolated typed root.
   unset KIO_TEST_WORKER_BUFFER_DIR KIO_TEST_WORKER_DONE_DIR
-  unset KIO_TEST_WORKER_CASES_DIR KIO_TEST_WORKER_CACHE_BASE
+  unset KIO_TEST_WORKER_CASES_DIR KIO_TEST_WORKER_CACHE_BASE KIO_TEST_WORKER_CORPUS_WARNINGS
   unset KIO_TEST_WORKER_KEEP_CACHE KIO_TEST_WORKER_UNITS_FILE
   unset KIO_TEST_WORKER_RESULTS_FILE KIO_TEST_WORKER_SCRATCH_BASE
   unset KIO_TEST_WORKER_CB_CHECKS_FILE KIO_TEST_WORKER_IMPL_CHECKS_FILE

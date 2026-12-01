@@ -1,1 +1,3 @@
 functor dict roundtrip ok
+monad input
+monad dict roundtrip ok

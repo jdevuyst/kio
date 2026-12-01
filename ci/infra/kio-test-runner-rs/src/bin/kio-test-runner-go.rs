@@ -1042,6 +1042,7 @@ fn go_method(
             format!("{qualifier}.Value"),
         ),
         HostFnBodyKind::RoundFunctor
+        | HostFnBodyKind::RoundMonad
         | HostFnBodyKind::RoundPicker
         | HostFnBodyKind::RoundPolyThunk
         | HostFnBodyKind::RoundPolyUnitSlot => {
@@ -1261,6 +1262,7 @@ fn go_canonical_method(
         | HostFnBodyKind::ProducePair { .. }
         | HostFnBodyKind::SumToString { .. }
         | HostFnBodyKind::RoundFunctor
+        | HostFnBodyKind::RoundMonad
         | HostFnBodyKind::RoundPicker
         | HostFnBodyKind::RoundPolyThunk
         | HostFnBodyKind::RoundPolyUnitSlot
@@ -1702,6 +1704,31 @@ fn render_export_driver(
     fifth := {main}.ApplyFunctor(concrete, toText, {box_type}.Mk(numberBox{{F0: pkg.Testapi.I32View().Prepare(19), F1: {ns}.Unit{{}}}}))
     if starts != 1 || pkg.Testapi.StringView().Unprepare({box_type}.Get(fifth).F0) != "v:19" {{ panic("host-created dictionary") }}
     if len(integers) != 3 || integers[0] != 42 || integers[1] != 7 || integers[2] != 19 || len(texts) != 2 || texts[0] != "apple" || texts[1] != "pear" {{ panic("functor callback events") }}
+    bound := []int32{{}}
+    bind := func(value numberValue) textBox {{
+        number := pkg.Testapi.I32View().Unprepare(value)
+        bound = append(bound, number)
+        return {box_type}.Mk(textBox{{F0: pkg.Testapi.StringView().Prepare(fmt.Sprintf("m:%d", number)), F1: {ns}.Unit{{}}}})
+    }}
+    nativeBinds := 0
+    type abstractBox = {ns}.Product[{ns}.Value, {ns}.Unit]
+    type bindArgs = {ns}.Product[abstractBox, func({ns}.Value) abstractBox]
+    type abstractBind = func(bindArgs) abstractBox
+    hostMonad := {ns}.NewApplyMonadDictStage[int32, string](StubHost{{}}, func() func() abstractBind {{
+        return func() abstractBind {{
+            return func(row bindArgs) abstractBox {{
+                nativeBinds++
+                return row.F1(row.F0.F0)
+            }}
+        }}
+    }})
+    input := {box_type}.Mk(numberBox{{F0: pkg.Testapi.I32View().Prepare(23), F1: {ns}.Unit{{}}}})
+    checkBind := func(result textBox, calls int) {{
+        if pkg.Testapi.StringView().Unprepare({box_type}.Get(result).F0) != "m:23" || nativeBinds != calls {{ panic("monad bind crossing") }}
+    }}
+    checkBind({main}.ApplyMonad({main}.BoxMonad(), input, bind), 0)
+    checkBind({main}.ApplyMonad(hostMonad, input, bind), 1)
+    if len(bound) != 2 || bound[0] != 23 || bound[1] != 23 {{ panic("monad continuation events") }}
     fmt.Println("functor dictionary ok")
 "#
             )
@@ -2436,6 +2463,7 @@ fn canonical_kind(body: HostFnBodyKind) -> CanonicalKind {
         | HostFnBodyKind::ProducePair { .. }
         | HostFnBodyKind::SumToString { .. }
         | HostFnBodyKind::RoundFunctor
+        | HostFnBodyKind::RoundMonad
         | HostFnBodyKind::RoundPicker
         | HostFnBodyKind::RoundPolyThunk
         | HostFnBodyKind::RoundPolyUnitSlot
@@ -2529,6 +2557,7 @@ fn render_go_body_for_binding(
         // A polymorphic-function newtype crosses as an erased function
         // carrier; hand the exact value back.
         HostFnBodyKind::RoundFunctor
+        | HostFnBodyKind::RoundMonad
         | HostFnBodyKind::RoundPicker
         | HostFnBodyKind::RoundPolyThunk
         | HostFnBodyKind::RoundPolyUnitSlot => "return arg0".to_owned(),

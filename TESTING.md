@@ -179,8 +179,10 @@ and keep the test's semantic assertions intact.
   **two** sibling packages identical up to their names (same module paths,
   export and host-fn leaves, and shapes), so every name that could collide does.
   `test-data/goldens/00_success/ffi_same_package_namespaces_coexist/` uses one
-  manifest and one source tree, with two named targets per backend under
-  distinct configured artifact namespaces. Its custom `run.sh` runs `kio test`
+  manifest and one source tree, with two named targets per backend. Native
+  distinctions include Go module paths and configured code namespaces.
+  The JS and TS runners use distinct QuickJS loader names for two separate
+  output files. Its custom `run.sh` runs `kio test`
   once and builds both names together, repeating the build against the cache.
   The two-package witness tests and builds each package separately. Both give the
   runner two ordered artifact descriptors (`--package-name`, an optional
@@ -191,6 +193,11 @@ and keep the test's semantic assertions intact.
   § Coexistence) and instance isolation (§ 4 there). Extending the property to
   a new backend means implementing the `coexist` protocol and adding that
   backend's target to both sides of both goldens.
+
+  Native package-manager identity needs evidence from a client that declares
+  both artifacts as dependencies. For example, the JS and TS native package
+  emissions use npm dependency names, and the Python native package emission
+  installs two wheel distributions and imports their documented names.
 
   For named-target custom cases, implementation rows and `KIO_TARGET` still
   identify the **backend**, not a manifest target name. The case script selects

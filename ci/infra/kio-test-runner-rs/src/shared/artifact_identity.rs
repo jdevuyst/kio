@@ -314,11 +314,7 @@ fn resolve(
             );
         }
         validate_explicit_namespace(backend, namespace)?;
-        return Ok(if backend == "rust" {
-            namespace.replace('-', "_")
-        } else {
-            namespace.to_owned()
-        });
+        return Ok(namespace.to_owned());
     }
     let namespace = match backend {
         "js" | "ts" => portable_stem(package_name.to_owned()),
@@ -424,15 +420,9 @@ fn validate_explicit_namespace(backend: &str, value: &str) -> Result<(), String>
             .split('.')
             .all(|segment| java_ident(segment) && !JAVA_KEYWORDS.contains(&segment)),
         "rust" => {
-            let mut chars = value.chars();
-            let grammar_ok = chars
-                .next()
-                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-                && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'));
-            let crate_ident = value.replace('-', "_");
-            grammar_ok
-                && !RUST_KEYWORDS.contains(&crate_ident.as_str())
-                && !crate_ident.trim_matches('_').is_empty()
+            ascii_ident(value)
+                && !RUST_KEYWORDS.contains(&value)
+                && !value.trim_matches('_').is_empty()
         }
         "go" => {
             let mut chars = value.chars();
@@ -597,13 +587,13 @@ mod tests {
     }
 
     #[test]
-    fn exact_override_wins_and_rust_uses_its_crate_identifier() {
+    fn explicit_overrides_preserve_haskell_and_rust_names() {
         assert_eq!(
             resolve("haskell", "ignored", Some("Com.Acme.Pkg")).as_deref(),
             Ok("Com.Acme.Pkg")
         );
         assert_eq!(
-            resolve("rust", "ignored", Some("acme-pkg")).as_deref(),
+            resolve("rust", "ignored", Some("acme_pkg")).as_deref(),
             Ok("acme_pkg")
         );
     }
@@ -714,7 +704,7 @@ mod tests {
             ("python", "kio_static_v1"),
             ("python", "kio_static_tools"),
             ("java", "com.acme.pkg"),
-            ("rust", "acme-pkg"),
+            ("rust", "acme_pkg"),
             ("rust", "std"),
             ("go", "acme_pkg"),
             ("go", "internal"),
@@ -738,6 +728,7 @@ mod tests {
             ("python", "class"),
             ("python", "kio_static"),
             ("java", "com.class.pkg"),
+            ("rust", "acme-pkg"),
             ("rust", "match"),
             ("go", "main"),
             ("go", "_"),

@@ -242,7 +242,7 @@ mkdir -p "$cohort_ci/infra" "$cohort_manifest_dir" "$cohort_cases"
 cp "$REPO_ROOT/ci/run-tests.sh" "$cohort_run_tests"
 cp "$REPO_ROOT/ci/schedule.sh" "$cohort_ci/"
 for cohort_infra in sccache.sh native-compiler-proxy.sh \
-  kio-compiler-proxy.sh test-runner-identity-proxy.sh; do
+  kio-compiler-proxy.sh corpus-warnings.py test-runner-identity-proxy.sh; do
   cp "$REPO_ROOT/ci/infra/$cohort_infra" "$cohort_ci/infra/$cohort_infra"
 done
 cp -R "$scratch/cases/bucket" "$cohort_cases/bucket"

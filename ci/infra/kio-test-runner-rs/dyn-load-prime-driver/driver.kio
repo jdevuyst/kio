@@ -887,13 +887,8 @@ fn arm_exit(dom: Value) -> Call_result {
   }
 }
 
-// The protocol `call` capability: the standard vocabulary plus the bespoke
-// capabilities above. Opaque-handle capabilities (`make_token` /
-// `token_value`, `box_make` / `box_get`, `round_functor`, `round_picker`,
-// `round_poly_thunk`, `round_unit_slot`) are
-// identities:
-// the guest never inspects the handle, so the payload value itself is the
-// handle.
+// The guest's opaque handles use the supplied payload as their driver value.
+// Identity round trips also preserve callable values inside dictionaries.
 fn serve_protocol(descriptor: Host_fn, dom: Value) -> Call_result {
   let identity = host_id_local(host_fn_id(descriptor));
   if(host_fn_eq(
@@ -1127,6 +1122,12 @@ fn serve_protocol(descriptor: Host_fn, dom: Value) -> Call_result {
     , host_fn_id(descriptor)
     , mk_host_id("testapi/arith"[String], "round_functor"[String])
     )) {
+      call_done(dom)
+    } else {
+      serve_default(descriptor, dom)
+    }
+  } else if(string_eq(identity, "round_monad"[String])) {
+    if(string_eq(host_id_module(host_fn_id(descriptor)), "testapi/arith"[String])) {
       call_done(dom)
     } else {
       serve_default(descriptor, dom)

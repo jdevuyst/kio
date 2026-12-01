@@ -607,11 +607,7 @@ run_tests() {
     [ -n "$impl_name" ] || continue
     # Translate each canonical target into explicit non-executable cache-kind
     # metadata; the per-case check never recovers it from an executable path.
-    case "$impl_target" in
-      rust) rt_cache_kind=rlib ;;
-      go|haskell|java|swift) rt_cache_kind=$impl_target ;;
-      *) rt_cache_kind= ;;
-    esac
+    rt_cache_kind=$(runner_artifact_cache_kind "$impl_target")
     if [ "$rt_mode" = dyn-load-prime ]; then
       printf -- '--impl-def=name=%s,kio=%s,runner=%s,target=%s,runner-cache-kind=%s\n' \
         "$impl_name" "$impl_kio" "$impl_runner" "$impl_target" "$rt_cache_kind"

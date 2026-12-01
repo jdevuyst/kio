@@ -63,12 +63,15 @@ build {
 }
 EOF
 cat >"$scratch/cases/identity/run.args" <<'EOF'
+--protocol=compile-only
 --artifact-namespace haskell=Ignored
 --artifact-namespace js=Selected
 EOF
 cat >"$scratch/cases/identity/expected.stdout" <<'EOF'
 --package-name
 pkg
+--protocol
+compile-only
 --artifact-namespace
 Selected
 out/js
@@ -92,8 +95,10 @@ if [ ! -f "$scratch/runner-called" ]; then
   exit 1
 fi
 
-for package_arg in '--package-name nested' '--package-name=nested'; do
-  printf '%s\n' "$package_arg" >"$scratch/cases/identity/run.args"
+assert_rejected_case_args() {
+  case_args=$1
+  diagnostic=$2
+  printf '%s\n' "$case_args" >"$scratch/cases/identity/run.args"
   rm -f "$scratch/runner-called"
   if RUNNER_CALLED="$scratch/runner-called" \
     KIO_CI_SCHEDULE=DISABLE TMPDIR="$scratch/tmp" sh "$RUN_TESTS_SH" \
@@ -101,20 +106,26 @@ for package_arg in '--package-name nested' '--package-name=nested'; do
       --cache-base="$scratch/cache" \
       --impl-def="name=fixture,kio=$scratch/bin/kio,runner=$scratch/bin/runner,target=js" \
       --jobs=1 identity >"$scratch/reject.log" 2>&1; then
-    printf 'run-tests-artifact-namespace-selftest: run.args package descriptor was accepted: %s\n' \
-      "$package_arg" >&2
+    printf 'run-tests-artifact-namespace-selftest: invalid run.args was accepted: %s\n' \
+      "$case_args" >&2
     exit 1
   fi
-  if ! grep -Fq 'run.args: --package-name is harness-owned' "$scratch/reject.log"; then
+  if ! grep -Fq "$diagnostic" "$scratch/reject.log"; then
     cat "$scratch/reject.log" >&2
-    printf 'run-tests-artifact-namespace-selftest: package descriptor rejection was not diagnosed\n' >&2
+    printf 'run-tests-artifact-namespace-selftest: invalid run.args was not diagnosed\n' >&2
     exit 1
   fi
   if [ -f "$scratch/runner-called" ]; then
-    printf 'run-tests-artifact-namespace-selftest: rejected package descriptor reached runner\n' >&2
+    printf 'run-tests-artifact-namespace-selftest: invalid run.args reached runner\n' >&2
     exit 1
   fi
-done
+}
+
+assert_rejected_case_args '--package-name nested' 'run.args: --package-name is harness-owned'
+assert_rejected_case_args '--package-name=nested' 'run.args: --package-name is harness-owned'
+assert_rejected_case_args '--not-a-case-option' 'run.args: unsupported case argument'
+assert_rejected_case_args '--protocol' 'run.args: --protocol requires a value'
+assert_rejected_case_args '--profile=' 'run.args: --profile requires a value'
 
 # Optional cache-kind and Prime fields must survive impl plumbing independently.
 cat >"$scratch/cache-kind-check.sh" <<'EOF'
@@ -131,6 +142,7 @@ esac
 EOF
 chmod +x "$scratch/cache-kind-check.sh"
 cat >"$scratch/cases/identity/run.args" <<'EOF'
+--protocol compile-only
 --artifact-namespace js=Selected
 EOF
 for cache_presence in absent present; do

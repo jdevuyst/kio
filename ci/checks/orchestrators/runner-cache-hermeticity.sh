@@ -38,10 +38,10 @@ usage() {
   cat <<EOF
 Usage: sh $0
 
-Run one tiny golden per cache-backed target (rust / go / haskell /
-swift) with XDG_CACHE_HOME redirected to a scratch dir, and fail if any
-runner wrote a compiler default cache outside its own <scratch>/kio/
-cache root. Targets whose compiler is not installed are skipped.
+Run one tiny golden per cache-backed target with XDG_CACHE_HOME redirected
+to a scratch dir, and fail if a runner writes a compiler default cache
+outside its own <scratch>/kio/ cache root. Targets whose compiler is not
+installed are skipped.
 EOF
 }
 
@@ -92,12 +92,13 @@ build_corpus_tool_binary \
 probed=0
 failures=0
 
-# probe_target <target> <compiler>: build the target's runner, run the
+# probe_target <target> <cache-kind> <compiler>: build the target's runner, run the
 # golden with XDG_CACHE_HOME at a fresh scratch dir, and report any file
 # that landed under the scratch outside kio/.
 probe_target() {
   pt_target=$1
-  pt_compiler=$2
+  pt_cache_kind=$2
+  pt_compiler=$3
 
   if ! command -v "$pt_compiler" >/dev/null 2>&1; then
     printf 'runner-cache-hermeticity: skip %-8s (%s not installed)\n' "$pt_target" "$pt_compiler"
@@ -118,11 +119,11 @@ probe_target() {
   # A compiler wrapper (sccache) reads XDG_CACHE_HOME for its own store;
   # blank it so a wrapper's legitimate cache can't masquerade as a leak.
   if ! XDG_CACHE_HOME="$pt_xdg" \
-    KIO_TEST_RUNNER_COMPILER_WRAPPER='' RUSTC_WRAPPER='' \
+    KIO_TEST_RUNNER_COMPILER_WRAPPER='' KIO_TEST_RUNNER_CACHE_DISABLE=0 \
     sh "$REPO_ROOT/ci/run-tests.sh" \
       --cases-dir="$REPO_ROOT/test-data/goldens" \
       --cache-base="$pt_xdg/kio/hermetic" \
-      --impl-def="name=kio@$pt_target,kio=$KIO,runner=$pt_runner,target=$pt_target" \
+      --impl-def="name=kio@$pt_target,kio=$KIO,runner=$pt_runner,target=$pt_target,runner-cache-kind=$pt_cache_kind" \
       "$CASE_FILTER" >"$tmp/$pt_target.run.log" 2>&1
   then
     printf 'runner-cache-hermeticity: FAIL %s — the golden run itself failed:\n' "$pt_target" >&2
@@ -147,13 +148,12 @@ probe_target() {
   printf 'runner-cache-hermeticity: pass %s\n' "$pt_target"
 }
 
-# The four cache-backed runners and the compiler each drives. The JS / TS
-# / Python / Java runners have no persistent compiled artifact cache, so
-# they are out of scope here.
-probe_target rust rustc
-probe_target go go
-probe_target haskell ghc
-probe_target swift swiftc
+# The same standard runner inventory supplies the golden cache-kind metadata.
+while read -r target cache_kind compiler; do
+  probe_target "$target" "$cache_kind" "$compiler"
+done <<EOF
+$(runner_artifact_cache_inventory)
+EOF
 
 if [ "$probed" = 0 ]; then
   printf 'error: no cache-backed target toolchain installed; nothing probed\n' >&2

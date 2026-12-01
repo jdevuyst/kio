@@ -20755,6 +20755,73 @@ mod tests {
     }
 
     #[test]
+    fn quantified_constructor_callbacks_reject_opened_foreign_variables() {
+        let scheme = ReflectedType::new_trusted(prefix_test_type(&[("A", 0)], type_path("A")));
+        let (foreign, _) = scheme.open_forall().expect("open a complete scheme");
+        let foreign_type = foreign.as_type();
+        let term = raw_carrier_for_test("foreign", foreign_type.clone());
+
+        for (builtin, body) in [
+            (ComptimeBuiltin::TypeForall, Value::ReflType(foreign_type)),
+            (ComptimeBuiltin::TermTypeFn, Value::CheckedTerm(term)),
+        ] {
+            let ctx = EvalCtx::new();
+            let operation = ctx.enter_eval_operation();
+            let callback = Value::EvalClosure {
+                function: test_eval_function(&["binder"], EvalExpr::Const(body)),
+                captured: Vec::<Value>::new().into(),
+            };
+            let result = apply(
+                Value::Primitive(builtin),
+                vec![Value::ReflTypeArity(0), callback],
+                &ctx,
+            );
+            let Value::CheckedTerm(fault) = result else {
+                panic!("expected constructor fault from {builtin:?}: {result:?}");
+            };
+            assert_eq!(
+                fault.checked_error(),
+                Some((
+                    CheckedTermErrorKind::Macro,
+                    "a quantified result contains a parameter opened from another scheme",
+                )),
+            );
+            assert!(
+                ctx.operation_has_fault(),
+                "fault must survive a discarded result"
+            );
+            let Value::CheckedTerm(recorded) = operation.finish(Value::Unit) else {
+                panic!("discarded constructor fault must be returned");
+            };
+            assert_eq!(recorded.checked_error(), fault.checked_error());
+        }
+
+        let ctx = EvalCtx::new();
+        let own = apply(
+            Value::Primitive(ComptimeBuiltin::TypeForall),
+            vec![
+                Value::ReflTypeArity(0),
+                Value::Primitive(ComptimeBuiltin::TypeVarFn),
+            ],
+            &ctx,
+        );
+        assert!(matches!(as_refl_type_ref(&own), Some(Type::Forall { .. })));
+        let intact = Value::EvalClosure {
+            function: test_eval_function(&["binder"], EvalExpr::Const(Value::ReflType(scheme))),
+            captured: Vec::<Value>::new().into(),
+        };
+        let nested = apply(
+            Value::Primitive(ComptimeBuiltin::TypeForall),
+            vec![Value::ReflTypeArity(0), intact],
+            &ctx,
+        );
+        assert!(matches!(
+            as_refl_type_ref(&nested),
+            Some(Type::Forall { .. })
+        ));
+    }
+
+    #[test]
     fn apply_reflection_type_name_and_var_equality() {
         let ctx = EvalCtx::new();
         let name = |seg: &str| Value::ReflTypeName {

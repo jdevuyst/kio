@@ -3,9 +3,9 @@ mod testapi/main;
 import __intrinsics__;
 
 import testapi { type String }
-import testapi/arith { fn round_functor }
+import testapi/arith { fn round_functor; fn round_monad }
 import testapi/io { fn print }
-import testapi/types { type Box; type Capture; type Functor; type Shadow }
+import testapi/types { type Box; type Capture; type Functor; type Monad; type Shadow }
 
 // The Box instance delegates through `Shadow`, whose payload keeps its
 // outer carrier separate from its nested polymorphic identity function.
@@ -22,6 +22,10 @@ fn box_functor() -> Functor[Box] {
   })
 }
 
+fn box_monad() -> Monad[Box] {
+  Monad.mk[Box](.[A][B](boxed, next) { next(__fst__[A][.](Box.get[A](boxed))) })
+}
+
 // Build the dictionary, hand it across the host boundary, and use the
 // dictionary the host hands back: brand a literal, lift an identity
 // step through `fmap`, peel the brand. Printing the recovered string
@@ -30,5 +34,16 @@ pub fn main() {
   let dict = round_functor(box_functor());
   let branded = Box.mk[String](__pair__[String][.]("functor dict roundtrip ok\n"[String], ()));
   let mapped = Functor.get[Box](dict)[String][String](.(s) { s }, branded);
-  print(__fst__[String][.](Box.get[String](mapped)))
+  print(__fst__[String][.](Box.get[String](mapped)));
+  let returned = round_monad(box_monad());
+  let seed = Box.mk[String](__pair__[String][.]("monad input\n"[String], ()));
+  let bound =
+    Monad.get[Box](returned)[String][String](
+    , seed
+    , .(input) {
+        print(input);
+        Box.mk[String](__pair__[String][.]("monad dict roundtrip ok\n"[String], ()))
+      }
+    );
+  print(__fst__[String][.](Box.get[String](bound)))
 }

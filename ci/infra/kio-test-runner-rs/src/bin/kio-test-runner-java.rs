@@ -1072,12 +1072,17 @@ fn java_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> Trait
             let value_i32 = role(value_i32);
             method(vec![java_host_ref_type(token, host_types)], &value_i32)
         }
-        HostFnBodyKind::RoundFunctor => {
+        HostFnBodyKind::RoundFunctor | HostFnBodyKind::RoundMonad => {
+            let name = match binding.body {
+                HostFnBodyKind::RoundFunctor => "Functor",
+                HostFnBodyKind::RoundMonad => "Monad",
+                _ => unreachable!(),
+            };
             let box_constructor =
                 java_newtype_constructor_marker("testapi/types", "Box", host_types);
-            let functor =
-                java_newtype_type("testapi/types", "Functor", host_types, &[&box_constructor]);
-            method(vec![functor.clone()], &functor)
+            let dictionary =
+                java_newtype_type("testapi/types", name, host_types, &[&box_constructor]);
+            method(vec![dictionary.clone()], &dictionary)
         }
         HostFnBodyKind::RoundPicker => {
             let picker = java_newtype_type("testapi/types", "Pick_first", host_types, &[]);
@@ -1276,6 +1281,7 @@ fn java_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]
         | HostFnBodyKind::ProducePair { .. }
         | HostFnBodyKind::SumToString { .. }
         | HostFnBodyKind::RoundFunctor
+        | HostFnBodyKind::RoundMonad
         | HostFnBodyKind::RoundPicker
         | HostFnBodyKind::RoundPolyThunk
         | HostFnBodyKind::RoundPolyUnitSlot
@@ -1750,7 +1756,10 @@ fn render_export_driver(
         ExportDriver::FunctorDictRoundtrip => {
             let box_type = nominal("testapi/types", "Box");
             let functor = nominal("testapi/types", "Functor");
+            let monad = nominal("testapi/types", "Monad");
             let box_marker = java_newtype_constructor_marker("testapi/types", "Box", host_types);
+            let monad_type =
+                java_newtype_type("testapi/types", "Monad", host_types, &[&box_marker]);
             let outer_stage = "Shapes.Callbacks.FunctorPayload";
             let inner_stage = "Shapes.Callbacks.FunctorPayloadStage2";
             format!(
@@ -1780,6 +1789,31 @@ fn render_export_driver(
     var fifth = {main_ns}.applyFunctor({functor}.of(constructorMap), toText, {box_type}.of(new Shapes.Product<>(19, new Shapes.Unit())));
     if (!{box_type}.value(fifth).left().equals("v:19")) throw new AssertionError("reconstructed functor integer input");
     if (!integers.equals(java.util.List.of(42, 7, 19)) || !texts.equals(java.util.List.of("apple", "pear"))) throw new AssertionError("functor callback events");
+    var bound = new java.util.ArrayList<Integer>();
+    int[] nativeBinds = {{0}};
+    var hostBind = new Shapes.Callbacks.MonadPayload<{box_marker}, {box_marker}, {box_marker}>() {{
+      @Override public <A> Shapes.Callbacks.MonadPayloadStage2<Shapes.Apply1<{box_marker}, A>, A, {box_marker}, {box_marker}> advance() {{
+        return new Shapes.Callbacks.MonadPayloadStage2<Shapes.Apply1<{box_marker}, A>, A, {box_marker}, {box_marker}>() {{
+          @Override public <B> Shapes.Fn1<Shapes.Product<Shapes.Apply1<{box_marker}, A>, Shapes.Fn1<A, Shapes.Apply1<{box_marker}, B>>>, Shapes.Apply1<{box_marker}, B>> advance() {{
+            return pair -> {{
+              nativeBinds[0]++;
+              return pair.right().apply({box_type}.value(pair.left()).left());
+            }};
+          }}
+        }};
+      }}
+    }};
+    java.util.List<{monad_type}> dictionaries = java.util.List.of({main_ns}.boxMonad(), {monad}.of(hostBind));
+    for (int index = 0; index < dictionaries.size(); index++) {{
+      var result = {main_ns}.<Integer, String>applyMonad(dictionaries.get(index),
+          {box_type}.of(new Shapes.Product<>(23, new Shapes.Unit())),
+          value -> {{
+            bound.add(value);
+            return {box_type}.of(new Shapes.Product<>("m:" + value, new Shapes.Unit()));
+          }});
+      if (!{box_type}.value(result).left().equals("m:23") || nativeBinds[0] != index) throw new AssertionError("monad bind crossing");
+    }}
+    if (!bound.equals(java.util.List.of(23, 23))) throw new AssertionError("monad continuation events");
     System.out.println("functor dictionary ok");
 "#
             )
@@ -2357,6 +2391,7 @@ fn canonical_kind(body: HostFnBodyKind) -> CanonicalKind {
         | HostFnBodyKind::ProducePair { .. }
         | HostFnBodyKind::SumToString { .. }
         | HostFnBodyKind::RoundFunctor
+        | HostFnBodyKind::RoundMonad
         | HostFnBodyKind::RoundPicker
         | HostFnBodyKind::RoundPolyThunk
         | HostFnBodyKind::RoundPolyUnitSlot
@@ -2431,6 +2466,7 @@ fn render_java_body_for_binding(
         HostFnBodyKind::MakeToken { .. } => "return new TokenValue(p0);".to_owned(),
         HostFnBodyKind::TokenValue { .. } => "return p0.value();".to_owned(),
         HostFnBodyKind::RoundFunctor
+        | HostFnBodyKind::RoundMonad
         | HostFnBodyKind::RoundPicker
         | HostFnBodyKind::RoundPolyThunk
         | HostFnBodyKind::RoundPolyUnitSlot => "return p0;".to_owned(),
