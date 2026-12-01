@@ -3706,18 +3706,12 @@ fn module_declares_type_name<P: Phase>(module: &crate::ast::Module<P>, name: &st
                 TypeRecMember::Newtype(newtype) => newtype.name == name,
                 TypeRecMember::Labels(labels, _) => {
                     labels.type_alias_name.as_deref() == Some(name)
-                        || labels
-                            .entries
-                            .iter()
-                            .any(|entry| crate::ast::mint_label_newtype_name(&entry.name) == name)
+                        || labels.entries.iter().any(|entry| entry.name == name)
                 }
             }),
             Item::Labels(labels, _) => {
                 labels.type_alias_name.as_deref() == Some(name)
-                    || labels
-                        .entries
-                        .iter()
-                        .any(|entry| crate::ast::mint_label_newtype_name(&entry.name) == name)
+                    || labels.entries.iter().any(|entry| entry.name == name)
             }
             _ => type_declaration_name(item) == Some(name),
         }
@@ -4295,10 +4289,7 @@ impl IdentityAliasNewtypeIndex {
             nodes.insert(
                 (module_path.to_owned(), alias_name.clone()),
                 IdentityAliasNode::Alias {
-                    target: (
-                        module_path.to_owned(),
-                        crate::ast::mint_label_newtype_name(&entry.name),
-                    ),
+                    target: (module_path.to_owned(), entry.name.clone()),
                     binders: labels
                         .type_alias_params
                         .iter()
@@ -4309,10 +4300,7 @@ impl IdentityAliasNewtypeIndex {
         }
         for entry in labels.entries.iter() {
             nodes.insert(
-                (
-                    module_path.to_owned(),
-                    crate::ast::mint_label_newtype_name(&entry.name),
-                ),
+                (module_path.to_owned(), entry.name.clone()),
                 IdentityAliasNode::Newtype {
                     binders: entry
                         .type_params
@@ -4531,10 +4519,7 @@ pub(crate) fn identity_alias_progressive_scope_add_item<P: Phase>(
             scope.decls.entry(name.clone()).or_insert(outer_id);
         }
         for entry in labels.entries.iter() {
-            scope
-                .decls
-                .entry(crate::ast::mint_label_newtype_name(&entry.name))
-                .or_insert(outer_id);
+            scope.decls.entry(entry.name.clone()).or_insert(outer_id);
         }
     };
     match item {

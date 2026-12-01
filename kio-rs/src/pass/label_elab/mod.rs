@@ -1,9 +1,7 @@
 //! Label elaboration.
 //!
 //! Runs after `pass/desugar` and before `Package::build`. Strips the
-//! label-related surface forms, which need a label table
-//! (a per-module name -> label-info index) that name resolution doesn't
-//! itself produce:
+//! label-related surface forms after validating their declarations:
 //!
 //! - [`Item::Labels`] -> N [`Item::Newtype`] entries (one per nominal declaration),
 //!   plus one [`Item::TypeAlias`] for the named form.
@@ -31,7 +29,7 @@ use std::path::PathBuf;
 
 use crate::ast::{
     Desugared, Item, LabelEntry, Labels, Lowered, Meta, Module, ModulePath, PackageFile, Signature,
-    Type, TypeAlias, TypeRecGroup, TypeRecMember, mint_label_newtype_name,
+    Type, TypeAlias, TypeRecGroup, TypeRecMember,
 };
 use crate::error::Error;
 use crate::pass::label_elab::walk::DesugaredToLowered;
@@ -45,15 +43,6 @@ use crate::span::Span;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 
-/// A compact declaration’s nominal identity.
-#[derive(Debug, Clone)]
-struct LabelInfo {
-    /// The exact written nominal name selected by the compact declaration.
-    newtype_name: String,
-}
-
-type LabelTable = HashMap<String, LabelInfo>;
-
 /// The output of [`elaborate_package`]: every parsed module rebuilt
 /// at the [`Lowered`] phase, plus the optional package file in the
 /// same phase.
@@ -62,13 +51,22 @@ pub type ElaboratedPackage = (
     Option<PackageFile<Lowered>>,
 );
 
-/// Package-level label summary used by the scheduled frontend.
+/// A validated package summary for scheduled module elaboration.
 ///
-/// Built from lowered-body stubs first, then shared by per-module
-/// elaboration so ready modules can lower without waiting for unrelated
-/// bodies to be forced.
-pub struct PackageLabelTables {
-    local: HashMap<String, LabelTable>,
+/// Construct it with [`Self::build`] to check the package declarations before
+/// lowering module bodies.
+#[non_exhaustive]
+pub struct PackageLabelTables;
+
+impl PackageLabelTables {
+    pub fn build(parsed: &[(PathBuf, Module<Desugared>)]) -> Result<Self, LocatedError> {
+        validate_package_labels(parsed)?;
+        Ok(Self)
+    }
+
+    pub fn elaborate_module(&self, module: Module<Desugared>) -> Result<Module<Lowered>, Error> {
+        elaborate_module(module)
+    }
 }
 
 /// Run label elaboration over every parsed module (and the package
@@ -80,9 +78,9 @@ pub fn elaborate_package(
     parsed: Vec<(PathBuf, Module<Desugared>)>,
     package_file: Option<PackageFile<Desugared>>,
 ) -> Result<ElaboratedPackage, LocatedError> {
-    let package_tables = PackageLabelTables::build(&parsed)?;
+    validate_package_labels(&parsed)?;
 
-    // Pass 2: lower each module against its local declaration table.
+    // Pass 2: lower each module after package-wide validation.
     // Consumes each `(PathBuf, Module<Desugared>)` and produces the
     // `(PathBuf, Module<Lowered>)` pair.
     let indexed: Vec<_> = parsed.into_iter().enumerate().collect();
@@ -91,7 +89,7 @@ pub fn elaborate_package(
             .map(|(index, (file_path, module))| {
                 let module_path = module_path_to_string(&module.path);
                 let module_span = module.path.span;
-                let result = package_tables.elaborate_module(module);
+                let result = elaborate_module(module);
                 LabelModuleResult {
                     index,
                     module_path,
@@ -133,67 +131,41 @@ pub fn elaborate_package(
     Ok((lowered_parsed, lowered_package_file))
 }
 
-impl PackageLabelTables {
-    /// Build per-module local label tables, indexed by slash module path
-    /// (`pkg/helper`). The summary supplies each module walk with its
-    /// local compact declarations without re-scanning the package.
-    pub fn build(parsed: &[(PathBuf, Module<Desugared>)]) -> Result<Self, LocatedError> {
-        let table_results: Vec<LabelModuleResult<LabelTable>> = crate::maybe_par_iter!(parsed)
-            .map(|(file_path, module)| {
-                let module_path = module_path_to_string(&module.path);
-                let result = build_label_table(module);
-                LabelModuleResult {
-                    index: 0,
-                    module_path,
-                    module_span: module.path.span,
-                    file_path: file_path.clone(),
-                    result,
-                }
-            })
-            .collect();
-        if let Some(error) = first_label_module_error(&table_results) {
-            return Err(error);
-        }
-        let mut local: HashMap<String, LabelTable> = HashMap::new();
-        for result in table_results {
-            let table = result
-                .result
-                .expect("label-table errors returned before package table collection");
-            if let Some(_existing) = local.insert(result.module_path.clone(), table) {
-                // Duplicate-module-path is caught later by `Package::build`,
-                // but if we got here there are two entries for the same
-                // path — bail with a path-flavored error so the diagnostic
-                // names the second occurrence's file.
-                return Err(LocatedError {
-                    file_path: result.file_path,
-                    error: Error::import(
-                        result.module_span,
-                        format!("duplicate module path `{}`", result.module_path),
-                    ),
-                });
-            }
-        }
-        Ok(Self { local })
+/// Validate summaries before any module lowering, preserving error order.
+fn validate_package_labels(parsed: &[(PathBuf, Module<Desugared>)]) -> Result<(), LocatedError> {
+    let results: Vec<LabelModuleResult<()>> = crate::maybe_par_iter!(parsed)
+        .map(|(file_path, module)| LabelModuleResult {
+            index: 0,
+            module_path: module_path_to_string(&module.path),
+            module_span: module.path.span,
+            file_path: file_path.clone(),
+            result: validate_module_labels(module),
+        })
+        .collect();
+    if let Some(error) = first_label_module_error(&results) {
+        return Err(error);
     }
-
-    /// Elaborate one module against the package label summary.
-    pub fn elaborate_module(&self, module: Module<Desugared>) -> Result<Module<Lowered>, Error> {
-        let table = self
-            .local
-            .get(&module_path_to_string(&module.path))
-            .expect("each elaborated module has a completed package label table");
-        elaborate_module(module, table)
+    let mut paths = HashSet::new();
+    for result in results {
+        if !paths.insert(result.module_path.clone()) {
+            return Err(LocatedError {
+                file_path: result.file_path,
+                error: Error::import(
+                    result.module_span,
+                    format!("duplicate module path `{}`", result.module_path),
+                ),
+            });
+        }
     }
+    Ok(())
 }
 
 /// Elaborate a package file. Package files have no `labels` of their
-/// own; exported fn bodies currently lower against an empty
-/// label table, matching [`elaborate_package`].
+/// own, matching [`elaborate_package`].
 pub fn elaborate_package_file(
     export: PackageFile<Desugared>,
 ) -> Result<PackageFile<Lowered>, Error> {
-    let empty = LabelTable::new();
-    LabelElabVisitor { table: &empty }.walk_package_file(export)
+    LabelElabVisitor.walk_package_file(export)
 }
 
 /// Contract projections have already removed labels and their imports.
@@ -201,15 +173,13 @@ pub(crate) fn lower_contract_signature(
     sig: Signature<Desugared>,
     ret: Type<Desugared>,
 ) -> Result<(Signature<Lowered>, Type<Lowered>), Error> {
-    let empty = LabelTable::new();
-    LabelElabVisitor { table: &empty }.walk_function_header(sig, ret)
+    LabelElabVisitor.walk_function_header(sig, ret)
 }
 
 pub(crate) fn lower_contract_declaration(
     declaration: Item<Desugared>,
 ) -> Result<Vec<Item<Lowered>>, Error> {
-    let empty = LabelTable::new();
-    LabelElabVisitor { table: &empty }.walk_item(declaration)
+    LabelElabVisitor.walk_item(declaration)
 }
 
 struct LabelModuleResult<T> {
@@ -242,34 +212,32 @@ fn first_label_module_error<T>(results: &[LabelModuleResult<T>]) -> Option<Locat
 }
 
 /// Collect compact nominal declarations and check their module-local conflicts.
-/// Ordinary RHS type references do not introduce declarations into this table.
-fn build_label_table(module: &Module<Desugared>) -> Result<LabelTable, Error> {
-    let mut table = LabelTable::new();
+/// Ordinary RHS type references do not introduce declarations.
+fn validate_module_labels(module: &Module<Desugared>) -> Result<(), Error> {
     let mut declarations: HashMap<String, Span> = HashMap::new();
     let reserved = collect_module_type_names(module);
     for item in &module.items {
         match item {
             Item::Labels(labels, _) => {
-                add_labels_to_table(labels, &reserved, &mut declarations, &mut table)?;
+                validate_labels(labels, &reserved, &mut declarations)?;
             }
             Item::TypeRecGroup(group) => {
                 for member in &group.members {
                     if let TypeRecMember::Labels(labels, _) = member {
-                        add_labels_to_table(labels, &reserved, &mut declarations, &mut table)?;
+                        validate_labels(labels, &reserved, &mut declarations)?;
                     }
                 }
             }
             _ => {}
         }
     }
-    Ok(table)
+    Ok(())
 }
 
-fn add_labels_to_table(
+fn validate_labels(
     labels: &Labels<Desugared>,
     reserved: &HashSet<String>,
     declarations: &mut HashMap<String, Span>,
-    table: &mut LabelTable,
 ) -> Result<(), Error> {
     for entry in label_entries_in_source_order(labels)? {
         if let Some(&first_span) = declarations.get(entry.name.as_str()) {
@@ -283,8 +251,8 @@ fn add_labels_to_table(
             ));
         }
 
-        let newtype_name = mint_label_newtype_name(&entry.name);
-        if reserved.contains(&newtype_name) {
+        let newtype_name = &entry.name;
+        if reserved.contains(newtype_name) {
             return Err(Error::name_res(
                 entry.name_span,
                 format!(
@@ -296,7 +264,6 @@ fn add_labels_to_table(
             )));
         }
         declarations.insert(entry.name.clone(), entry.name_span);
-        table.insert(entry.name.clone(), LabelInfo { newtype_name });
     }
     Ok(())
 }
@@ -385,24 +352,13 @@ fn module_path_to_string(p: &ModulePath) -> String {
 }
 
 /// Expand compact declarations.
-fn elaborate_module(
-    module: Module<Desugared>,
-    table: &LabelTable,
-) -> Result<Module<Lowered>, Error> {
-    LabelElabVisitor { table }.walk_module(module)
+fn elaborate_module(module: Module<Desugared>) -> Result<Module<Lowered>, Error> {
+    LabelElabVisitor.walk_module(module)
 }
 
 // ---- Visitor ------------------------------------------------------
 
-/// Per-module elaboration visitor.
-///
-/// Holds the local declaration table for the module under elaboration.
-/// Implements [`DesugaredToLowered`] with the required type and item
-/// rewrite hooks. Every other AST variant clones-and-recurses
-/// through the trait's defaults.
-struct LabelElabVisitor<'a> {
-    table: &'a LabelTable,
-}
+struct LabelElabVisitor;
 
 fn lowered_type_member(item: Item<Lowered>) -> TypeRecMember<Lowered> {
     match item {
@@ -440,7 +396,7 @@ pub(crate) fn analyze_surface_type_rec_groups(
         )
     });
     let desugared = crate::pass::desugar::desugar_module(analysis_module)?;
-    let table = build_label_table(&desugared)?;
+    validate_module_labels(&desugared)?;
     let mut analyses = Vec::new();
     for item in desugared.items {
         let Item::TypeRecGroup(group) = item else {
@@ -448,7 +404,7 @@ pub(crate) fn analyze_surface_type_rec_groups(
         };
         let group_span = group.meta.span;
         let source_members = group.members.len();
-        let mut visitor = LabelElabVisitor { table: &table };
+        let mut visitor = LabelElabVisitor;
         let (members, owners) = visitor.lower_type_rec_members(group.members)?;
         let analysis = crate::pass::resolve::analyze_type_rec_members(&members);
         analyses.push((
@@ -459,7 +415,7 @@ pub(crate) fn analyze_surface_type_rec_groups(
     Ok(analyses)
 }
 
-impl DesugaredToLowered for LabelElabVisitor<'_> {
+impl DesugaredToLowered for LabelElabVisitor {
     // The visit_* overrides below re-destructure their variant with a
     // let-else; the walk_* dispatcher routes each variant to its own
     // visit_*, so that let-else can fail only if a dispatcher routed
@@ -484,7 +440,7 @@ impl DesugaredToLowered for LabelElabVisitor<'_> {
     }
 }
 
-impl LabelElabVisitor<'_> {
+impl LabelElabVisitor {
     fn walk_function_header(
         &mut self,
         sig: Signature<Desugared>,
@@ -538,14 +494,8 @@ impl LabelElabVisitor<'_> {
         // Generate one newtype per explicit declaration. Constructor name `mk`,
         // projector name `get`.
         for entry in &declaration_entries {
-            let name = &entry.name;
             let lowered_payload = self.walk_type(entry.payload.clone())?;
-            let newtype_name = self
-                .table
-                .get(name)
-                .expect("entry present in build_label_table")
-                .newtype_name
-                .clone();
+            let newtype_name = entry.name.clone();
             out.push(Item::Newtype(label_nominal_declaration(
                 d,
                 entry,
@@ -553,17 +503,10 @@ impl LabelElabVisitor<'_> {
                 lowered_payload,
             )));
         }
-        let alias_body = d.type_alias_name.as_ref().map(|_| {
-            named_nominal_alias_body(d, |entry| {
-                vec![
-                    self.table
-                        .get(&entry.name)
-                        .expect("entry present in build_label_table")
-                        .newtype_name
-                        .clone(),
-                ]
-            })
-        });
+        let alias_body = d
+            .type_alias_name
+            .as_ref()
+            .map(|_| named_nominal_alias_body(d, |entry| vec![entry.name.clone()]));
         // For the named form, additionally emit a type alias
         // over the product/sum of generated label types.
         if let Some(name) = &d.type_alias_name {
@@ -625,6 +568,46 @@ mod tests {
             })
             .collect();
         elaborate_package(parsed, None).map(|(modules, _)| modules)
+    }
+
+    #[test]
+    fn package_summary_preserves_duplicate_and_declaration_error_order() {
+        fn module(source: &str) -> Module<Desugared> {
+            desugar_module(parse(source).expect("parse")).expect("desugar")
+        }
+        for (first, second) in [("a.kio", "z.kio"), ("z.kio", "a.kio")] {
+            let modules = vec![
+                (PathBuf::from(first), module("mod same;")),
+                (PathBuf::from(second), module("mod same;")),
+            ];
+            let error = match PackageLabelTables::build(&modules) {
+                Ok(_) => panic!("expected duplicate module"),
+                Err(error) => error,
+            };
+            assert_eq!(error.file_path, PathBuf::from(second));
+            assert!(
+                error
+                    .error
+                    .diag()
+                    .1
+                    .contains("duplicate module path `same`")
+            );
+        }
+
+        let modules = vec![
+            (PathBuf::from("first.kio"), module("mod same;")),
+            (PathBuf::from("second.kio"), module("mod same;")),
+            (
+                PathBuf::from("invalid.kio"),
+                module("mod invalid; type { Foo: .; }; type Row = { Foo: .; };"),
+            ),
+        ];
+        let error = match PackageLabelTables::build(&modules) {
+            Ok(_) => panic!("expected declaration error"),
+            Err(error) => error,
+        };
+        assert_eq!(error.file_path, PathBuf::from("invalid.kio"));
+        assert!(error.error.diag().1.contains("already declared"));
     }
 
     #[test]
@@ -778,7 +761,7 @@ mod tests {
         let mut visited = Vec::new();
         let body: Type<crate::ast::Surface> = named_nominal_alias_body(owner, |entry| {
             visited.push(entry.name.clone());
-            vec!["selected".to_owned(), mint_label_newtype_name(&entry.name)]
+            vec!["selected".to_owned(), entry.name.clone()]
         });
         assert_eq!(visited, ["First", "Second", "Middle"]);
         let Type::Sum { left, right, .. } = body else {

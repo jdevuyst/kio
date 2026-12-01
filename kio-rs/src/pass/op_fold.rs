@@ -893,7 +893,7 @@ fn label_newtype_target(
     labels
         .entries
         .iter()
-        .find(|entry| crate::ast::mint_label_newtype_name(&entry.name) == type_name)
+        .find(|entry| entry.name == type_name)
         .map(|entry| label_newtype_shape(labels, entry, owner, type_name))
 }
 
@@ -1051,7 +1051,7 @@ fn insert_label_newtype_targets(
     targets: &mut HashMap<String, NewtypeTarget>,
 ) {
     for entry in labels.entries.iter() {
-        let type_name = crate::ast::mint_label_newtype_name(&entry.name);
+        let type_name = entry.name.clone();
         targets.insert(
             type_name.clone(),
             label_newtype_shape(labels, entry, owner, &type_name),

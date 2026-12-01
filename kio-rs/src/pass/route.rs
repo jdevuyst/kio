@@ -2855,6 +2855,16 @@ impl<'a> Lowerer<'a> {
                         ),
                         None => CanonicalCallArgs::direct(self.lower_value_args(value_args)),
                     };
+                    // Argument wrappers execute outside the call. Evaluate a
+                    // local callee's type stages before those argument effects.
+                    if !routed_type_args.is_empty() && !canonical.wrappers.is_empty() {
+                        return self.low_indirect_call(
+                            low_bound_ref(name, meta.span),
+                            routed_type_args,
+                            canonical,
+                            meta,
+                        );
+                    }
                     let call = Expr::LowClosureCall {
                         occurrence: Default::default(),
                         name: name.clone(),

@@ -1,0 +1,23 @@
+mod testapi/main;
+
+import testapi { type String }
+import testapi/io { fn print }
+
+fn mark(message: String) { print(message) }
+
+fn first() -> String { mark("first\n"[String]); "x"[String] }
+
+fn pair() -> String & String { mark("pair\n"[String]); ("a"[String], "b"[String]) }
+
+fn third() -> String { mark("third\n"[String]); "z"[String] }
+
+fn staged[A] -> [B] (String & (String & String) & String) -> . {
+  .[B] {
+    mark("type stage\n"[String]);
+    .(_head: String, _pair: String & String, _tail: String) { mark("value stage\n"[String]) }
+  }
+}
+
+fn apply(f: [A][B] (String & (String & String) & String) -> .) { f[.][.](first(), pair(), third()) }
+
+pub fn main() { apply(staged) }

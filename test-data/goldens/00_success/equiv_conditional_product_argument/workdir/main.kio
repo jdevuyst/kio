@@ -1,0 +1,22 @@
+mod main;
+
+import __intrinsics__;
+
+host type Bool role(bool);
+
+fn choose[A](args: Bool & (. -> A) & (. -> A)) -> A { __if_then_else__[Bool][A](args) }
+
+fn saved[A](args: Bool & (. -> A) & (. -> A)) -> A {
+  let select = __if_then_else__[Bool][A];
+  select(args)
+}
+
+equiv true_selects_first[A](yes: A, no: A) {
+  choose((.t[Bool], .() { yes }, .() { no }));
+  yes
+}
+
+equiv false_selects_second[A](yes: A, no: A) {
+  saved((.f[Bool], .() { yes }, .() { no }));
+  no
+}

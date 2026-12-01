@@ -9,6 +9,13 @@ pub(super) struct EvalTypeTemplate {
 }
 
 impl EvalTypeTemplate {
+    pub(super) fn constant(ty: ReflectedType) -> Arc<Self> {
+        Arc::new(Self {
+            ty,
+            bindings: Vec::new(),
+        })
+    }
+
     pub(super) fn is_closed(&self) -> bool {
         self.bindings.is_empty()
     }

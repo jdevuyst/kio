@@ -74,17 +74,9 @@ pub(crate) fn assert_aux_module_outside_package<P: Phase>(
 ///
 /// ## Why package-level lowering
 ///
-/// Both implementations lower at the package level rather than
-/// per-module. For the full pipeline, `label_elab` builds a
-/// cross-module label table during Pass 1, then walks each module
-/// against the effective table during Pass 2 — per-module
-/// lowering would have to re-build the table for every call.
-/// For the prime pipeline, per-module lowering would be
-/// sufficient (Kio' has no `labels` and no cross-module label
-/// imports), but a package-level method composes uniformly with
-/// the full pipeline and matches the shape `check.rs` already
-/// hands the typer (`Vec<(PathBuf, Module<…>)>` + optional
-/// package file).
+/// Both implementations expose package-level lowering. The full pipeline
+/// validates compact declarations and duplicate module paths before lowering
+/// module bodies; the Prime pipeline uses the same package-shaped interface.
 pub trait Pipeline {
     /// The phase the typer consumes. `Lowered` for the full
     /// pipeline, `Prime` for the prime pipeline.

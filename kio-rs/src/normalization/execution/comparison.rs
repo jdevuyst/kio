@@ -425,6 +425,22 @@ impl Engine {
                 if !left.same_constructor(&right) || left.args().len() != right.args().len() {
                     return Control::Bool(false);
                 }
+                let left_types = left.existential_witnesses();
+                let right_types = right.existential_witnesses();
+                if left_types.len() != right_types.len()
+                    || !left_types.iter().zip(right_types).all(|(left, right)| {
+                        matches!(
+                            reflection_type_equal_value(
+                                &Value::ReflType(left.clone()),
+                                &Value::ReflType(right.clone()),
+                                ctx,
+                            ),
+                            Some(Value::Bool(true))
+                        )
+                    })
+                {
+                    return Control::Bool(false);
+                }
                 return self.pairs(
                     Pairs::Data {
                         left,

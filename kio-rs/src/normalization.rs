@@ -111,6 +111,7 @@ pub(crate) use reflection_bindings::TypeChild;
 pub(crate) use reflection_bindings::{IncompleteOwner, TypeComparison, type_correspondence};
 #[cfg(feature = "surface")]
 pub(crate) use reflection_bindings::{ProjectedReflection, reflected_variables_correspond};
+mod nominal;
 mod render;
 mod replay;
 mod structural_recursion;
@@ -2391,8 +2392,16 @@ pub struct NewtypeCtorIdentity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum NewtypeMemberKind {
-    Constructor { payload_abi_arity: usize },
+    Constructor {
+        payload_abi_arity: usize,
+    },
+    ExistentialConstructor {
+        payload_abi_arity: usize,
+        type_arity: usize,
+        witness_arity: usize,
+    },
     Projector,
+    ExistentialProjector,
 }
 
 /// A newtype member resolved in the lexical scope of the expression that
@@ -2483,6 +2492,9 @@ pub enum Value {
     /// - `__pair__(T̄, x, y)` → `Data { "__pair__",  [x, y] }`
     /// - `N.c(T̄, V)`         → `Data { "N.c", [V] }`
     ///
+    /// An existential pack also retains its hidden type witnesses separately
+    /// so opening the nominal can instantiate the continuation.
+    ///
     /// This makes the spec's residual-NF grammar for the injection /
     /// product / newtype-constructor forms (specs/formal/equiv.md § 3)
     /// a first-class `Value`. Eliminators (`__either__`, `__fst__` /
@@ -2530,7 +2542,8 @@ pub enum Value {
     /// A residual value application. Its arguments remain distinct from
     /// the type operands of [`Value::StuckType`].
     Stuck(EvalRef<Value>, EvalRef<Vec<Value>>),
-    /// Opaque callees have no body that could justify erasing a type operand.
+    /// A retained type application. Opaque callees retain their operands, and
+    /// existential constructors retain them until the payload application.
     StuckType(EvalRef<Value>, ReflectedType),
 }
 
@@ -2546,6 +2559,10 @@ fn empty_structural_recur_data_args() -> EvalRef<Vec<Value>> {
 enum DataConstructorIdentity {
     Core(String),
     Newtype(NewtypeCtorIdentity),
+    ExistentialNewtype {
+        member: Arc<ResolvedNewtypeMemberValue>,
+        witnesses: Arc<[ReflectedType]>,
+    },
     StructuralRecur(StructuralRecurDataIdentity),
     #[cfg(feature = "surface")]
     MarkedComptimeProof(crate::pass::typecheck_core::apply::fills::MarkedComptimeProof),
@@ -2574,6 +2591,10 @@ impl PartialEq for DataConstructorIdentity {
         match (self, other) {
             (Self::Core(left), Self::Core(right)) => left == right,
             (Self::Newtype(left), Self::Newtype(right)) => left == right,
+            (
+                Self::ExistentialNewtype { member: left, .. },
+                Self::ExistentialNewtype { member: right, .. },
+            ) => left.constructor == right.constructor,
             (Self::StructuralRecur(left), Self::StructuralRecur(right)) => match (left, right) {
                 (
                     StructuralRecurDataIdentity::Primitive {
@@ -2694,8 +2715,19 @@ impl DataValue {
         self.identity == other.identity
     }
 
-    fn has_newtype_constructor(&self, constructor: &NewtypeCtorIdentity) -> bool {
-        matches!(&self.identity, DataConstructorIdentity::Newtype(identity) if identity == constructor)
+    fn newtype_constructor(&self) -> Option<&NewtypeCtorIdentity> {
+        match &self.identity {
+            DataConstructorIdentity::Newtype(constructor) => Some(constructor),
+            DataConstructorIdentity::ExistentialNewtype { member, .. } => Some(&member.constructor),
+            _ => None,
+        }
+    }
+
+    fn existential_witnesses(&self) -> &[ReflectedType] {
+        match &self.identity {
+            DataConstructorIdentity::ExistentialNewtype { witnesses, .. } => witnesses,
+            _ => &[],
+        }
     }
 
     fn structural_recur_identity(&self) -> Option<&StructuralRecurDataIdentity> {
@@ -3307,7 +3339,10 @@ fn value_shareable_for_exact_memo(value: &Value, budget: &mut usize) -> bool {
             if data.is_fills_capability() {
                 return false;
             }
-            values_shareable_for_exact_memo(data.args(), budget)
+            data.existential_witnesses()
+                .iter()
+                .all(|ty| reflection_bindings::charge_reflected_type(ty, budget).is_some())
+                && values_shareable_for_exact_memo(data.args(), budget)
         }
         Value::EvalClosure { .. }
         | Value::StructuralRecur { .. }
@@ -4899,15 +4934,30 @@ fn insert_visible_newtype_members(
     visible_type: &str,
     consumer: Option<&Module<EvalPhase>>,
 ) {
+    let payload_abi_arity = Type::function_param_abi_slot_count(&newtype.payload);
+    let witness_arity = newtype.existential_params.len();
+    let (constructor, projector) = if witness_arity == 0 {
+        (
+            NewtypeMemberKind::Constructor { payload_abi_arity },
+            NewtypeMemberKind::Projector,
+        )
+    } else {
+        (
+            NewtypeMemberKind::ExistentialConstructor {
+                payload_abi_arity,
+                type_arity: newtype.type_params.len() + witness_arity,
+                witness_arity,
+            },
+            NewtypeMemberKind::ExistentialProjector,
+        )
+    };
     insert_visible_newtype_member(
         index,
         owner,
         newtype,
         visible_type,
         &newtype.constructor,
-        NewtypeMemberKind::Constructor {
-            payload_abi_arity: Type::function_param_abi_slot_count(&newtype.payload),
-        },
+        constructor,
         consumer,
     );
     insert_visible_newtype_member(
@@ -4916,7 +4966,7 @@ fn insert_visible_newtype_members(
         newtype,
         visible_type,
         &newtype.projector,
-        NewtypeMemberKind::Projector,
+        projector,
         consumer,
     );
 }
@@ -5304,7 +5354,11 @@ fn compile_direct_newtype_call(
     args: &[EvalAstCallArg],
     state: &mut EvalCompileState<'_, '_>,
 ) -> Option<EvalExpr> {
-    if !args.is_empty() && args.iter().all(|arg| matches!(arg, CallArg::Type(_))) {
+    if matches!(
+        member.kind,
+        NewtypeMemberKind::ExistentialConstructor { .. }
+    ) || (!args.is_empty() && args.iter().all(|arg| matches!(arg, CallArg::Type(_))))
+    {
         let callee = EvalRef::new(EvalExpr::NewtypeMember(member));
         return compile_staged_eval_call(callee, args, state).map(|call| call.as_ref().clone());
     }
@@ -5338,7 +5392,7 @@ fn compile_direct_newtype_call(
                 value: payload,
             })
         }
-        NewtypeMemberKind::Projector => {
+        NewtypeMemberKind::Projector | NewtypeMemberKind::ExistentialProjector => {
             let value = values.pop()?;
             if values.iter().any(|value| !is_obvious_eval_value(value)) {
                 values.push(value);
@@ -5349,6 +5403,7 @@ fn compile_direct_newtype_call(
             }
             Some(EvalExpr::NewtypeProj { member, value })
         }
+        NewtypeMemberKind::ExistentialConstructor { .. } => unreachable!("staged above"),
     }
 }
 
@@ -6659,16 +6714,7 @@ fn eval_simple_handler_expr(
         )),
         EvalExpr::NewtypeProj { member, value } => {
             let value = eval_simple_handler_expr(value, captured_slots, args, slots, budget)?;
-            if let Value::Data(data) = &value
-                && data.has_newtype_constructor(&member.constructor)
-                && let Some(payload) = data.args().last()
-            {
-                return Some(payload.clone());
-            }
-            Some(Value::Stuck(
-                EvalRef::new(Value::NewtypeMember(member.clone())),
-                vec![value].into(),
-            ))
+            Some(nominal::project_unary(member, value))
         }
         EvalExpr::CoreCtor { name, args: parts } => {
             let values = parts
@@ -7279,9 +7325,14 @@ fn unfold_reflected_carrier(ty: &ReflectedType, ctx: &EvalCtx<'_>) -> ReflectedT
 
 fn erases_type_stage(value: &Value) -> bool {
     match value {
-        Value::Atom(name) => matches!(name.as_str(), "__and__" | "__or__"),
+        Value::Atom(name) => {
+            intrinsic_ctor_value_arity(name).is_some() || intrinsic_elim_value_arity(name).is_some()
+        }
         Value::Primitive(builtin) => *builtin != ComptimeBuiltin::ReflectType,
-        Value::NewtypeMember(_) => true,
+        Value::NewtypeMember(member) => !matches!(
+            member.kind,
+            NewtypeMemberKind::ExistentialConstructor { .. }
+        ),
         Value::Data(data) => matches!(
             data.structural_recur_identity(),
             Some(StructuralRecurDataIdentity::Primitive { .. })
@@ -9716,33 +9767,6 @@ fn suspend_eval_function_suffix(
             diagnostic_body: function.diagnostic_body.clone(),
         }),
         captured: suspended_captured.into(),
-    }
-}
-
-fn apply_newtype_member(member: Arc<ResolvedNewtypeMemberValue>, mut args: Vec<Value>) -> Value {
-    match member.kind {
-        NewtypeMemberKind::Constructor { payload_abi_arity } => {
-            let payload = if payload_abi_arity == 0 && args.is_empty() {
-                Value::Unit
-            } else if args.len() == 1 {
-                args.pop().expect("one argument")
-            } else if args.len() >= payload_abi_arity {
-                let payload_slots = args.split_off(args.len() - payload_abi_arity);
-                right_fold_product_values(payload_slots)
-            } else {
-                return Value::Stuck(EvalRef::new(Value::NewtypeMember(member)), args.into());
-            };
-            newtype_data_value(&member, vec![payload])
-        }
-        NewtypeMemberKind::Projector => {
-            if let Some(Value::Data(data)) = args.last()
-                && data.has_newtype_constructor(&member.constructor)
-                && let Some(payload) = data.args().last()
-            {
-                return payload.clone();
-            }
-            Value::Stuck(EvalRef::new(Value::NewtypeMember(member)), args.into())
-        }
     }
 }
 

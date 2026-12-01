@@ -1,0 +1,19 @@
+mod main;
+
+host type Text role(str);
+
+host type Flag role(bool);
+
+type Alias = Text;
+
+type { Pack[A] <W>: A & (W -> .) }
+
+equiv equal_alias() {
+  Pack.mk[Text][Alias](("outer"[Text], .(_witness: Alias) { () }));
+  Pack.mk[Text][Text](("outer"[Text], .(_witness: Text) { () }))
+}
+
+equiv distinct_witnesses() {
+  Pack.mk[Text][.](("outer"[Text], .(_witness: .) { () }));
+  Pack.mk[Text][Flag](("outer"[Text], .(_witness: Flag) { () }))
+}

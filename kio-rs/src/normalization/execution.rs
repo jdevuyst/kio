@@ -1432,7 +1432,12 @@ impl<'code, 'slots, 'values, 'ctx, 'artifact, Observer: StorageObserver>
                         }
                     ) =>
             {
-                apply_newtype_member(member, args.into_vec())
+                nominal::apply_member(member, args.into_vec())
+            }
+            callee @ Value::StuckType(..) if args.len() > 0 => {
+                let mut args = args.into_vec();
+                nominal::apply_typed_constructor(&callee, &mut args)
+                    .unwrap_or_else(|| Value::Stuck(EvalRef::new(callee), args.into()))
             }
             other if args.len() == 0 => other,
             other => Value::Stuck(EvalRef::new(other), args.into_vec().into()),
@@ -2624,17 +2629,7 @@ impl<'code, 'slots, 'values, 'ctx, 'artifact, Observer: StorageObserver>
                                 newtype_data_value(member, vec![result])
                             }
                             EvalExpr::NewtypeProj { member, .. } => {
-                                if let Value::Data(data) = &result
-                                    && data.has_newtype_constructor(&member.constructor)
-                                    && let Some(payload) = data.args().last()
-                                {
-                                    payload.clone()
-                                } else {
-                                    Value::Stuck(
-                                        EvalRef::new(Value::NewtypeMember(member.clone())),
-                                        vec![result].into(),
-                                    )
-                                }
+                                nominal::project_unary(member, result)
                             }
                             EvalExpr::CoreProj { name, .. } => project_product_value(name, &result),
                             _ => unreachable!("unary continuation retains its operation"),

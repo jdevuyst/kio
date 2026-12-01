@@ -1,0 +1,87 @@
+mod main;
+
+import __intrinsics__;
+
+host type Boolean role(bool);
+
+host type Text role(str);
+
+type { Pack <U>: U }
+
+type Alias = Pack;
+
+type Open = [R] ([U] U -> R) -> R;
+
+type { Plain: Text }
+
+type { Pair[A] <U> <V>: A & U & V }
+
+type { Delayed <U>: (. -> Text) & U }
+
+equiv direct() {
+  Pack.get(Pack.mk(()))[Text](.[U](_value: U) { "yes"[Text] });
+  "yes"[Text]
+}
+
+fn saved_projection() -> Text {
+  let make = Alias.mk;
+  let pack = make[.](());
+  let project = Pack.get;
+  let open = project(pack)[Text];
+  open(.[U](_value: U) { "yes"[Text] })
+}
+
+equiv saved() {
+  saved_projection();
+  "yes"[Text]
+}
+
+fn projection_with_observer(observe: [A][B] (A & B) -> Text) -> Text {
+  let make = Pair.mk[.][Text];
+  let pack = make[.](((), "yes"[Text], ()));
+  Pair.get[.](pack)[Text](.[U][V](_tag: ., text: U, unit: V) { observe[U][V](text, unit) })
+}
+
+equiv witness_order(observe: [A][B] (A & B) -> Text) {
+  projection_with_observer(observe);
+  observe[Text][.]("yes"[Text], ())
+}
+
+fn projection_with_capture(k: Text, note: Text -> .) -> Text {
+  let packed = Delayed.mk((.() { note("payload"[Text]); k }, ()));
+  Delayed.get(packed)[Text](.[U](f: . -> Text, _hidden: U) { note("continuation"[Text]); f() })
+}
+
+fn continuation_then_payload(k: Text, note: Text -> .) -> Text {
+  note("continuation"[Text]);
+  note("payload"[Text]);
+  k
+}
+
+equiv capture(k: Text, note: Text -> .) {
+  projection_with_capture(k, note);
+  continuation_then_payload(k, note)
+}
+
+fn selected_projection(pack: Pack, wrong: Text -> .) -> Open {
+  __if_then_else__[Boolean][Open](
+  , .t[Boolean]
+  , .() { Pack.get(pack) }
+  , .() { wrong("wrong"[Text]); Pack.get(pack) }
+  )
+}
+
+equiv fast_handler(wrong: Text -> .) {
+  selected_projection(Pack.mk(()), wrong)[Text](.[U](_value: U) { "yes"[Text] });
+  "yes"[Text]
+}
+
+equiv opener_value() {
+  Pack.get(Pack.mk(()));
+  .[R](continuation: [U] U -> R) { continuation[.](()) }
+}
+
+equiv ordinary() {
+  Plain.get(Plain.mk("yes"[Text]));
+  "yes"[Text]
+}

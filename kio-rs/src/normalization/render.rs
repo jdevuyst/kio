@@ -151,7 +151,7 @@ fn scan_repl_value(v: &Value, enclosing_bound: &[String], scan: &mut ReplReferen
             if data.structural_recur_identity().is_some() {
                 return;
             }
-            if let DataConstructorIdentity::Newtype(identity) = &data.identity {
+            if let Some(identity) = data.newtype_constructor() {
                 scan.record_newtype(identity, enclosing_bound.iter());
             }
             for arg in data.args() {
@@ -274,7 +274,9 @@ impl ValueRenderer<'_> {
                     };
                 }
                 let ctor = match &data.identity {
-                    DataConstructorIdentity::Newtype(identity) => {
+                    DataConstructorIdentity::Newtype(_)
+                    | DataConstructorIdentity::ExistentialNewtype { .. } => {
+                        let identity = data.newtype_constructor().expect("newtype constructor");
                         self.newtype_head(identity).map_or_else(
                             || data.ctor().to_owned(),
                             |head| format!("{head}.{}", identity.constructor_name),
@@ -299,7 +301,20 @@ impl ValueRenderer<'_> {
                 };
                 let arg_strs: Vec<String> =
                     data.args().iter().map(|arg| self.render(arg)).collect();
-                format!("{ctor}({})", arg_strs.join(", "))
+                let constructor = format!("{ctor}({})", arg_strs.join(", "));
+                let witnesses: Vec<_> = data
+                    .existential_witnesses()
+                    .iter()
+                    .map(|ty| crate::pass::typecheck_core::display_reflected_type(ty.as_type()))
+                    .collect();
+                if witnesses.is_empty() {
+                    constructor
+                } else {
+                    format!(
+                        "{constructor} [existential witnesses: {}]",
+                        witnesses.join(", ")
+                    )
+                }
             }
             Value::CaseSplit {
                 scrutinee,

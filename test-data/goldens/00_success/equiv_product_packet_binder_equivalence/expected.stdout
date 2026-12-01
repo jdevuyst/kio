@@ -6,5 +6,6 @@
   pass equiv `binary_forwarding` in equiv_product_packet_binder_equivalence
   pass equiv `ternary_forwarding` in equiv_product_packet_binder_equivalence
   pass equiv `curried_partition` in equiv_product_packet_binder_equivalence
+  pass equiv `forward_pair_to_defined_function` in equiv_product_packet_binder_equivalence
 
-result: 8/8 equiv blocks passed
+result: 9/9 equiv blocks passed

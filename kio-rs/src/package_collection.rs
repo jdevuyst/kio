@@ -2088,7 +2088,7 @@ fn declared_retype_nominals(module: &Module<Surface>) -> Vec<DeclaredRetypeNomin
                     nominals.push(DeclaredRetypeNominal::Label {
                         owner,
                         entry,
-                        name: crate::ast::mint_label_newtype_name(&entry.name),
+                        name: entry.name.clone(),
                     });
                 }
             }

@@ -391,12 +391,7 @@ fn item_scope(item: &Item<Surface>, offset: u32, ns: Namespace, out: &mut impl C
             } else {
                 for entry in &labels.entries {
                     if entry.meta.span.end < offset {
-                        declaration(
-                            out,
-                            &crate::ast::mint_label_newtype_name(&entry.name),
-                            entry.name_span,
-                            CandidateKind::Type,
-                        );
+                        declaration(out, &entry.name, entry.name_span, CandidateKind::Type);
                     }
                 }
             }
@@ -483,12 +478,7 @@ fn labels_names(labels: &Labels<Surface>, out: &mut impl CandidateSink) {
         );
     }
     for entry in &labels.entries {
-        declaration(
-            out,
-            &crate::ast::mint_label_newtype_name(&entry.name),
-            entry.name_span,
-            CandidateKind::Type,
-        );
+        declaration(out, &entry.name, entry.name_span, CandidateKind::Type);
     }
 }
 

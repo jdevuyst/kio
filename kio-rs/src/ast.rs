@@ -2994,12 +2994,6 @@ impl ImportItem {
     }
 }
 
-/// Preserve the compact entry's ordinary nominal spelling across projected
-/// registries and lowering, including builds without the surface feature.
-pub(crate) fn mint_label_newtype_name(label: &str) -> String {
-    label.to_owned()
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ModulePath {
     pub segments: Vec<PathSegment>,

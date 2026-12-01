@@ -1,0 +1,6 @@
+  pass equiv `equal_alias` in main
+  fail equiv `distinct_witnesses` in main: arms split into 2 normal-form groups
+    group A (arms 1): Pack.mk(__pair__("outer", .(_witness) { () })) [existential witnesses: .]
+    group B (arms 2): Pack.mk(__pair__("outer", .(_witness) { () })) [existential witnesses: main.Flag]
+
+result: 1/2 equiv block failed

@@ -3237,17 +3237,21 @@ fn search_use_before_effects(expression: &Expr<Enriched>, name: &str) -> UseBefo
             }
         }
         Expr::Call { callee, args, .. } => {
-            let found = search_use_before_effects_in_order(
-                std::iter::once(callee.as_ref()).chain(args.iter().filter_map(|arg| match arg {
-                    CallArg::Value(value) => Some(value),
-                    CallArg::Type(_) => None,
-                })),
-                name,
-            );
-            match found {
-                UseBeforeEffects::Clear => UseBeforeEffects::Blocked,
-                other => other,
+            let callee_use = search_use_before_effects(callee, name);
+            if !matches!(callee_use, UseBeforeEffects::Clear) {
+                return callee_use;
             }
+            for arg in args {
+                // Applying a type can execute the abstraction before the next operand.
+                let CallArg::Value(value) = arg else {
+                    return UseBeforeEffects::Blocked;
+                };
+                match search_use_before_effects(value, name) {
+                    UseBeforeEffects::Clear => {}
+                    other => return other,
+                }
+            }
+            UseBeforeEffects::Blocked
         }
         Expr::Let {
             name: binder,
@@ -4885,6 +4889,18 @@ mod tests {
             "mod x/main; host type I32 role(i32); host fn sub_i32(a: I32, b: I32) -> I32; fn pick_second(a: I32, b: I32) -> I32 { b } fn t(x: I32) -> I32 { let delayed = sub_i32(x, 1[I32]); pick_second(x, delayed) }",
         );
         assert!(changed, "expected the top-level let to fuse: {body:?}");
+        assert!(!matches!(body, Expr::Let { .. }));
+    }
+
+    #[test]
+    fn let_fuse_impure_callee_use_precedes_type_application() {
+        let (body, changed) = fuse_recovered_top_let(
+            "mod x/main; host type N; host fn observe(); fn make() -> [A] N -> N { observe(); .[A](value: N) -> N { value } } fn t(value: N) -> N { let callable = make(); callable[.](value) }",
+        );
+        assert!(
+            changed,
+            "the callee is evaluated before its type application: {body:?}"
+        );
         assert!(!matches!(body, Expr::Let { .. }));
     }
 

@@ -46,7 +46,8 @@
 //! - **Sum elimination** — a right-leaning `__either__` chain
 //!   becomes an n-arm [`Expr::EnrichedMatch`]. The chain follows the
 //!   right handler `fr = .(r) { __either__(r, …) }` while its
-//!   scrutinee is exactly the bound `r`; it stops otherwise. Computed
+//!   scrutinee is the bound `r` and the inner handlers are immediate
+//!   values that do not capture `r`. Computed
 //!   handlers with unknown effects are staged before dispatch in source-call
 //!   order; proved-pure factories may move into their selected arms.
 //! - **Conditional** — `__if_then_else__(B, A, c, then, else)` becomes an
@@ -85,7 +86,7 @@
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::ast::{
     CallArg, Enriched, EnrichedArm, Expr, FnDef, Item, Meta, Module, PackageFile, PathSegment,
@@ -256,8 +257,8 @@ impl RecoveryCtx {
     }
 }
 
-/// Per-walk state. The only mutable bit is `fresh`, a monotonic
-/// counter for the synthetic binding and parameter names the `__either__`,
+/// Per-walk state. The `fresh` counter supplies the synthetic
+/// binding and parameter names the `__either__`,
 /// `__if_then_else__`, and sub-product recoveries mint. The `ctx` borrow points at the
 /// module-scoped read-only [`RecoveryCtx`].
 ///
@@ -268,6 +269,11 @@ struct Recoverer<'a> {
     fresh: u32,
     ctx: &'a RecoveryCtx,
     locals: Vec<String>,
+    // The Prime tree stays borrowed and stationary during this function walk.
+    // Addresses distinguish exact continuations even when their spans coincide.
+    either_tail_captures: HashMap<*const Expr<Prime>, bool>,
+    #[cfg(test)]
+    either_tail_scan_visits: usize,
 }
 
 impl<'a> Recoverer<'a> {
@@ -280,6 +286,9 @@ impl<'a> Recoverer<'a> {
             fresh: 0,
             ctx,
             locals: Vec::new(),
+            either_tail_captures: HashMap::new(),
+            #[cfg(test)]
+            either_tail_scan_visits: 0,
         }
     }
 
@@ -345,6 +354,7 @@ impl<'a> Recoverer<'a> {
             .extend(d.sig.value_param_names().map(str::to_owned));
         let body = self.recover_expr(&d.body);
         self.locals.truncate(saved);
+        self.either_tail_captures.clear();
         self.fresh = saved_fresh;
         FnDef {
             vis: d.vis.clone(),
@@ -1113,7 +1123,8 @@ impl<'a> Recoverer<'a> {
     /// Append the arms of one `__either__` level to `arms`. `fl`
     /// always contributes one arm; `fr` either continues the chain
     /// (when it is `.(r) { __either__(r, …) }` dispatching on its
-    /// own bound `r`) or contributes a final arm.
+    /// own bound `r` with handlers independent of that binder) or
+    /// contributes a final arm.
     fn collect_either_arms(
         &mut self,
         (fl, fl_binding): (&Expr<Prime>, Option<&str>),
@@ -1124,24 +1135,20 @@ impl<'a> Recoverer<'a> {
     ) {
         let left = self.arm_from_handler(fl, fl_binding, left_ty);
         arms.push(left);
-        if let Some((r_param, r_body)) = as_unary_fn(fr)
-            && let Some(inner_args) = either_chain_args(r_body, r_param)
-            && handler_is_immediate_value(inner_args.0)
-            && handler_is_immediate_value(inner_args.1)
+        if let Some((_, inner_fl, inner_fr)) = immediate_either_continuation(fr)
             && let Type::Sum {
                 left: inner_left,
                 right: inner_right,
                 ..
             } = right_ty
+            && !self.either_tail_is_captured(fr)
         {
-            // `fr`'s body is `__either__(r, fl', fr')` — the chain
-            // continues with the same scrutinee. A computed inner
-            // handler stops flattening: recovering the inner call in
-            // the outer right arm keeps its eager factory evaluation
-            // conditional on entering that nested call.
+            // Flattening replaces the tail with its selected payload.
+            // A nested match retains the tail binder for capturing handlers
+            // and keeps computed handlers inside the outer right arm.
             self.collect_either_arms(
-                (inner_args.0, None),
-                (inner_args.1, None),
+                (inner_fl, None),
+                (inner_fr, None),
                 inner_left,
                 inner_right,
                 arms,
@@ -1150,6 +1157,21 @@ impl<'a> Recoverer<'a> {
             let right = self.arm_from_handler(fr, fr_binding, right_ty);
             arms.push(right);
         }
+    }
+
+    fn either_tail_is_captured(&mut self, continuation: &Expr<Prime>) -> bool {
+        let key = std::ptr::from_ref(continuation);
+        if let Some(&captured) = self.either_tail_captures.get(&key) {
+            return captured;
+        }
+        EitherTailCaptureScan {
+            active: HashMap::new(),
+            captures: &mut self.either_tail_captures,
+            #[cfg(test)]
+            visits: &mut self.either_tail_scan_visits,
+        }
+        .visit(continuation);
+        self.either_tail_captures[&key]
     }
 
     /// One match arm from a handler expression. A literal `.(p) { … }`
@@ -1984,6 +2006,116 @@ fn as_nullary_fn(e: &Expr<Prime>) -> Option<&Expr<Prime>> {
     }
 }
 
+fn immediate_either_continuation(
+    handler: &Expr<Prime>,
+) -> Option<(&str, &Expr<Prime>, &Expr<Prime>)> {
+    let (param, body) = as_unary_fn(handler)?;
+    let (left, right) = either_chain_args(body, param)?;
+    (handler_is_immediate_value(left) && handler_is_immediate_value(right))
+        .then_some((param, left, right))
+}
+
+/// One lexical walk marks uses of every candidate tail in this subtree.
+/// The candidate's own dispatch scrutinee is the use flattening consumes.
+/// All other occurrences count when that tail is the nearest value binder.
+struct EitherTailCaptureScan<'expr, 'cache> {
+    active: HashMap<&'expr str, *const Expr<Prime>>,
+    captures: &'cache mut HashMap<*const Expr<Prime>, bool>,
+    #[cfg(test)]
+    visits: &'cache mut usize,
+}
+
+impl<'expr> EitherTailCaptureScan<'expr, '_> {
+    fn visit(&mut self, expr: &'expr Expr<Prime>) {
+        #[cfg(test)]
+        {
+            *self.visits += 1;
+        }
+        match expr {
+            Expr::Path { segments, .. } => {
+                if let [segment] = segments.as_slice()
+                    && let Some(key) = self.active.get(segment.as_str())
+                {
+                    self.captures.insert(*key, true);
+                }
+            }
+            Expr::Call { callee, args, .. } => {
+                self.visit(callee);
+                for arg in args {
+                    if let CallArg::Value(value) = arg {
+                        self.visit(value);
+                    }
+                }
+            }
+            Expr::FnExpr { sig, body, .. } => {
+                if let Some((param, left, right)) = immediate_either_continuation(expr) {
+                    let key = std::ptr::from_ref(expr);
+                    self.captures.insert(key, false);
+                    let previous = self.active.insert(param, key);
+                    self.visit(left);
+                    self.visit(right);
+                    self.active.remove(param);
+                    self.active.extend(previous.map(|key| (param, key)));
+                } else {
+                    let shadowed: Vec<_> = sig
+                        .value_param_names()
+                        .filter_map(|name| self.active.remove_entry(name))
+                        .collect();
+                    self.visit(body);
+                    self.active.extend(shadowed);
+                }
+            }
+            Expr::Let {
+                name, value, body, ..
+            } => {
+                self.visit(value);
+                let shadowed = self.active.remove_entry(name.as_str());
+                self.visit(body);
+                self.active.extend(shadowed);
+            }
+            Expr::Seq { value, body, .. } => {
+                self.visit(value);
+                self.visit(body);
+            }
+            Expr::Unit { .. }
+            | Expr::StrLit { .. }
+            | Expr::IntLit { .. }
+            | Expr::FloatLit { .. }
+            | Expr::BoolLit { .. } => {}
+            Expr::BlockCall { ext, .. }
+            | Expr::Tuple { ext, .. }
+            | Expr::FnPlaceholder { ext, .. }
+            | Expr::RecOrder { ext, .. }
+            | Expr::RecQuote { ext, .. }
+            | Expr::UserMacro { ext, .. }
+            | Expr::ComptimeLiteral { ext, .. }
+            | Expr::Ufcs { ext, .. }
+            | Expr::OpChain { ext, .. }
+            | Expr::RecCall { ext, .. }
+            | Expr::EnrichedTuple { ext, .. }
+            | Expr::EnrichedProject { ext, .. }
+            | Expr::EnrichedFieldGet { ext, .. }
+            | Expr::EnrichedInject { ext, .. }
+            | Expr::EnrichedMatch { ext, .. }
+            | Expr::EnrichedConditional { ext, .. }
+            | Expr::LowHostCall { ext, .. }
+            | Expr::LowModuleCall { ext, .. }
+            | Expr::LowQualifiedModuleCall { ext, .. }
+            | Expr::LowQualifiedNewtypeMember { ext, .. }
+            | Expr::LowNewtypeCtor { ext, .. }
+            | Expr::LowNewtypeProj { ext, .. }
+            | Expr::LowClosureCall { ext, .. }
+            | Expr::LowIndirectCall { ext, .. }
+            | Expr::LowTypeApplication { ext, .. }
+            | Expr::LowAbsurdCall { ext, .. }
+            | Expr::LowCpsProjectorApply { ext, .. }
+            | Expr::LowBoundRef { ext, .. }
+            | Expr::LowHostFnValueRef { ext, .. }
+            | Expr::LowModuleFnValueRef { ext, .. } => match *ext {},
+        }
+    }
+}
+
 /// If `body` is `__either__(scrutinee, fl, fr)` whose scrutinee is
 /// exactly the path `param`, return `(fl, fr)` — the inner level's
 /// handlers. This is the test for "the `__either__` chain continues".
@@ -2598,6 +2730,54 @@ mod tests {
             0,
             "no `__either__` call should survive recovery"
         );
+    }
+
+    #[test]
+    fn match_flattens_when_inner_handlers_shadow_the_tail_binder() {
+        let m = recover_one(
+            "x/main",
+            "mod x/main; import __intrinsics__; fn pick(s: . | (. | .)) -> . { __either__[.][. | .][.](s, .(_x: .) { () }, .(tail: . | .) { __either__[.][.][.](tail, .(tail: .) { tail }, .(_z: .) { let tail = (); tail }) }) }",
+            None,
+        );
+        assert!(matches!(
+            fn_body(&m, "pick"),
+            Expr::EnrichedMatch { arms, .. } if arms.len() == 3
+        ));
+    }
+
+    #[test]
+    fn closed_either_spine_scans_each_handler_once() {
+        for depth in [8, 16, 32] {
+            let unit_handler = ".(_unit: .) { () }";
+            let mut right = unit_handler.to_owned();
+            let mut right_ty = ".".to_owned();
+            for index in 0..depth {
+                let param = format!("tail{index}");
+                right = format!(
+                    ".({param}: . | {right_ty}) {{ __either__[.][{right_ty}][.]({param}, {unit_handler}, {right}) }}"
+                );
+                right_ty = format!(". | {right_ty}");
+            }
+            let source = format!(
+                "mod x/main; import __intrinsics__; fn pick() -> ({right_ty}) -> . {{ {right} }}"
+            );
+            let module = crate::prime::lower::lower_module(parse(&source).expect("parse"))
+                .expect("lower as Prime");
+            let [Item::FnDef(function)] = module.items.as_slice() else {
+                panic!("expected pick");
+            };
+            let ctx = RecoveryCtx::default();
+            let mut recoverer = Recoverer::new(&ctx);
+            let mut handler = &function.body;
+            let mut candidates = 0;
+            while let Some((_, _, inner_right)) = immediate_either_continuation(handler) {
+                assert!(!recoverer.either_tail_is_captured(handler));
+                handler = inner_right;
+                candidates += 1;
+            }
+            assert_eq!(candidates, depth);
+            assert_eq!(recoverer.either_tail_scan_visits, 3 * depth + 2);
+        }
     }
 
     #[test]

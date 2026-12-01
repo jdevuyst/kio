@@ -1,0 +1,25 @@
+mod testapi/main;
+
+import testapi { type String }
+import testapi/io { fn print }
+
+fn produce() -> String { print("produce\n"[String]); "value\n"[String] }
+
+fn staged[A] -> [B] String -> . {
+  .[B] {
+    print("stage\n"[String]);
+    .(value: String) { print(value) }
+  }
+}
+
+fn local(callable: [A][B] String -> .) { let value = produce(); callable[.][.](value) }
+
+pub fn main() {
+  print("direct\n"[String]);
+  staged[.][.](produce());
+  print("named let\n"[String]);
+  let value = produce();
+  staged[.][.](value);
+  print("local let\n"[String]);
+  local(staged)
+}

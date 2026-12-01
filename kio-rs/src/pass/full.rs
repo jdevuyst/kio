@@ -233,7 +233,7 @@ impl Pipeline for FullPipeline {
     /// 2. `desugar_module` per regular module and `desugar_package_file` for
     ///    the optional package file perform the Surface → Desugared rewrite.
     /// 3. `label_elab::elaborate_package` over the desugared batch performs
-    ///    Desugared → Lowered. Builds per-module label tables, then
+    ///    Desugared → Lowered. Validates per-module labels, then
     ///    walks each module rewriting `Item::Labels` to minted
     ///    `Item::Newtype` declarations (or one `Item::TypeRecGroup` for a
     ///    recursive nominal scope) and preserving named aliases.

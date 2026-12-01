@@ -8353,10 +8353,7 @@ impl<'a> Parser<'a> {
             }
             inject_meta_trivia(&mut entry.meta, leading);
             self.record_type_declaration(
-                PathSegment::new(
-                    crate::ast::mint_label_newtype_name(&entry.name),
-                    entry.name_span,
-                ),
+                PathSegment::new(entry.name.clone(), entry.name_span),
                 Span::new(entry.meta.span.end, visible_until),
             );
             entries.push(entry);
@@ -8397,11 +8394,7 @@ impl<'a> Parser<'a> {
             type_params,
             existential_params,
         } = header;
-        self.record_recursive_type_header(
-            &crate::ast::mint_label_newtype_name(&name),
-            name_span,
-            &type_params,
-        );
+        self.record_recursive_type_header(&name, name_span, &type_params);
         let depth = self.cursor.depth();
         let mut payload = self.with_type_parameters(
             name_span,

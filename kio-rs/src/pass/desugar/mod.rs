@@ -1403,12 +1403,7 @@ fn collect_surface_item_names(item: &Item<Surface>, names: &mut std::collections
                     }
                     crate::ast::TypeRecMember::Labels(labels, _) => {
                         names.extend(labels.type_alias_name.iter().cloned());
-                        names.extend(
-                            labels
-                                .entries
-                                .iter()
-                                .map(|entry| crate::ast::mint_label_newtype_name(&entry.name)),
-                        );
+                        names.extend(labels.entries.iter().map(|entry| entry.name.clone()));
                         names.extend(
                             labels
                                 .type_alias_params
@@ -1456,12 +1451,7 @@ fn collect_surface_item_names(item: &Item<Surface>, names: &mut std::collections
         }
         Item::Labels(labels, _) => {
             names.extend(labels.type_alias_name.iter().cloned());
-            names.extend(
-                labels
-                    .entries
-                    .iter()
-                    .map(|entry| crate::ast::mint_label_newtype_name(&entry.name)),
-            );
+            names.extend(labels.entries.iter().map(|entry| entry.name.clone()));
             names.extend(
                 labels
                     .type_alias_params

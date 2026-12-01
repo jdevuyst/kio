@@ -48,3 +48,12 @@ equiv curried_partition() {
   .(packet: T & T)(last: T) -> T { forward_curried(packet)(last) };
   .(left: T, right: T)(last: T) -> T { forward_curried(left, right)(last) }
 }
+
+pure fn first(left: T, _right: T) -> T { left }
+
+pure fn forward_first(packet: T & T) -> T { first(packet) }
+
+equiv forward_pair_to_defined_function(left: T, right: T) {
+  forward_first((left, right));
+  left
+}

@@ -1,0 +1,19 @@
+mod testapi/main;
+
+import testapi { type String }
+import testapi/io { fn print }
+
+fn mark(message: String) { print(message) }
+
+fn produced() { mark("argument\n"[String]) }
+
+fn staged[A] -> [B] . -> . {
+  .[B] {
+    mark("type stage\n"[String]);
+    .() { mark("value stage\n"[String]) }
+  }
+}
+
+fn apply(f: [A][B] . -> .) { f[.][.](produced()) }
+
+pub fn main() { apply(staged) }

@@ -1,6 +1,4 @@
-use crate::ast::{
-    Item, Labels, Meta, Module, Surface, TypeAlias, TypeRecMember, mint_label_newtype_name,
-};
+use crate::ast::{Item, Labels, Meta, Module, Surface, TypeAlias, TypeRecMember};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct DecomposedLabels {
@@ -44,7 +42,7 @@ pub(super) fn decompose_owner(
             .expect("named labels carry a name span"),
         type_params: owner.type_alias_params.clone(),
         body: crate::pass::nominal_declarations::named_nominal_alias_body(&owner, |entry| {
-            vec![mint_label_newtype_name(&entry.name)]
+            vec![entry.name.clone()]
         }),
         meta: Meta::new(owner.meta.span),
         editable_span: None,
@@ -56,7 +54,7 @@ pub(super) fn decompose_owner(
     };
     let mut members = Vec::new();
     for entry in entries {
-        let nominal_name = mint_label_newtype_name(&entry.name);
+        let nominal_name = entry.name.clone();
         if selected_names.contains(&nominal_name) {
             if let Some(mut alias) = reexports.remove(&nominal_name) {
                 alias.meta.leading_trivia.clear();

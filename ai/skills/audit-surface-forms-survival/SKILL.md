@@ -16,7 +16,7 @@ AGENTS.md § Universal rules — Kio' is a strict subset of Kio, Surface forms m
 6. **Phase artifacts derive no authority from producer provenance.** A Prime/textual/serialized/cache/dynamic-load construct may grant only authority that its receiving validator can verify from the artifact and explicit dependencies. Reserved or compiler-generated spellings provide hygiene only, and an exact selected private edge never expands into module-wide access.
 7. **Call semantics use resolved types only.** Derive call completion, argument grouping, partial application and residualization, and UFCS placement from the resolved public type, written syntax, and local constraints. Never use declaration or host-parameter grouping, runtime ABI arity, callee identity or provenance, or a private macro ABI to change the public call plan.
 
-Property (3) is the generalization of property (2): provenance on a Prime-surviving node can preserve a surface form without preserving its AST variant. Native label declarations and row sugar are rejected; nominal entries and fixed `mk` / `get` members derive from ordinary declarations, not a hidden field namespace. Property (4) extends the same phase-boundary purity rule to evaluator inputs. Property (5) is the motivation: when a downstream pass cheats by reading surface provenance, the front-end's layered design erodes — recovery becomes coupled to the front-end's history rather than the Kio' input it claims to accept. Property (6) applies the same producer-independent counterfactual to authority: a fresh parser and validator see the artifact, not who emitted it.
+Property (3) is the generalization of property (2): provenance on a Prime-surviving node can preserve a surface form without preserving its AST variant. Nominal entries and their fixed `mk` / `get` members derive from ordinary declarations. Property (4) extends the same phase-boundary purity rule to evaluator inputs. Property (5) is the motivation: when a downstream pass cheats by reading surface provenance, the front-end's layered design erodes — recovery becomes coupled to the front-end's history rather than the Kio' input it claims to accept. Property (6) applies the same producer-independent counterfactual to authority: a fresh parser and validator see the artifact, not who emitted it.
 
 ## The dump-and-reload counterfactual
 
@@ -79,13 +79,13 @@ The surface forms that must not survive are:
 - Macros (spine): `fit`, `reorder_sum`, `reorder_prod`, `narrow_sum`, `narrow_prod`, `widen_sum`, `widen_prod`, `flatten_sum`, `flatten_prod`, `one_sum`, `one_prod`
 - Macro call with explicit target type (`convert[T](e)`)
 - UFCS (`r.>m`, `r.>m[T]`)
-- `.stem. { ... }` placeholder lambdas
+- `.stem. { ... }` placeholder lambdas and `.{ ... }` Unit-argument thunk shorthand
 - `lit` declarations
 - Compact nominal declarations expanded into ordinary nominal entries and aliases, including multiple entries, named mixed type expressions, and omitted member bodies
 - `op` user-operator bindings
 - `equiv` blocks
 
-For each, confirm `specs/language.md` documents the surface form and `specs/prime.md` confirms Kio' does not include it. Separately check that retired label declarations, forwarding and native row sugar are rejected, rather than silently lowered or admitted as Prime.
+For each, confirm `specs/language.md` documents the surface form and `specs/prime.md` confirms Kio' does not include it. For compact nominal declarations, verify the emitted entries and alias using a fresh standalone parse.
 
 ## 3. Prime AST shape
 
@@ -123,7 +123,7 @@ Walk every node type that survives into Prime (`Item::FnDef`, `Item::Alias`, `It
 Known examples in the current tree to use as exemplars (counterfactual-failures that motivated narrowing):
 
 - `FnDef.ret_elided: bool` — flag for "the return type was elided in the surface." At Prime, narrowed to `()` via `Phase::FnDefRetElided`: the value is uninhabited there, so the round-trip on the Prime AST is trivially preserved and the kio-prime emit writes the canonical `-> .` shape.
-- `Labels.type_alias_name: Option<String>` — the current Surface carrier also records the alias of a compact type declaration. It is consumed before Prime; its internal name does not admit retired label syntax or authorize provenance on a Prime-surviving node.
+- `Labels.type_alias_name: Option<String>` — the current Surface carrier also records the alias of a compact type declaration. Verify that lowering consumes it before Prime.
 
 Counterfactual-survivors (fields with surface flavour that round-trip via source text — keep them as-is):
 
@@ -226,7 +226,7 @@ Mechanical check:
 grep -rn 'ret_elided\|type_alias_name' kio-rs/src/pass/structural_recovery.rs
 ```
 
-Each hit is a finding: the pass is consulting surface provenance, which couples the recovery to the front-end's history rather than to the Kio' input it claims to accept. Generalize the grep with any provenance fields you identified in step 7.
+Trace each match to its phase type and its use. A field narrowed to `()` has only one possible value. Report a recovery decision that can actually vary with information absent from the Kio' artifact. Apply the same check to fields identified in step 7.
 
 For each cheat, sketch the Kio'-only recipe that would replace it (e.g., "recover field-like shape from generated newtype constructor/projector calls rather than from a surface-provenance marker"). If no Kio'-only recipe exists, the cheat is a symptom that Prime is missing information it actually needs — which is a spec-level finding, not a code-level one.
 

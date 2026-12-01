@@ -1,0 +1,30 @@
+mod testapi/main;
+
+import __intrinsics__;
+
+import testapi { type String }
+import testapi/io { fn print }
+
+fn describe(tail: . | .) -> String {
+  __either__[.][.][String](
+  , tail
+  , .(_unit: .) { "middle\n"[String] }
+  , .(_unit: .) { "last\n"[String] }
+  )
+}
+
+fn pick(value: . | . | .) -> String {
+  __either__[.][. | .][String](
+  , value
+  , .(_unit: .) { "first\n"[String] }
+  , .(tail: . | .) {
+      __either__[.][.][String](tail, .(_unit: .) { describe(tail) }, .(_unit: .) { describe(tail) })
+    }
+  )
+}
+
+pub fn main() {
+  print(pick(__left__[.][. | .](())));
+  print(pick(__right__[.][. | .](__left__[.][.](()))));
+  print(pick(__right__[.][. | .](__right__[.][.](()))))
+}

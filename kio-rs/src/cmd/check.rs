@@ -1397,10 +1397,7 @@ fn lsp_generated_label_declaration_spans(
             if cancel_token.is_cancelled() {
                 return;
             }
-            declarations.insert(
-                crate::ast::mint_label_newtype_name(&entry.name),
-                entry.name_span,
-            );
+            declarations.insert(entry.name.clone(), entry.name_span);
         }
     });
     if cancel_token.is_cancelled() {

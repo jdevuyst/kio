@@ -1,0 +1,9 @@
+  pass equiv `direct` in main
+  pass equiv `saved` in main
+  pass equiv `witness_order` in main
+  pass equiv `capture` in main
+  pass equiv `fast_handler` in main
+  pass equiv `opener_value` in main
+  pass equiv `ordinary` in main
+
+result: 7/7 equiv blocks passed
