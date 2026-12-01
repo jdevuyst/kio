@@ -16,7 +16,7 @@ type { Foo: I32 { pub mk; pub get } }
 // clause as unreachable.
 fn handle(p: Foo | I32) -> String {
   match(p) {
-    (.(v: Foo) { "foo-specific\n" }, .[A](v: A) { "polymorphic-fallback\n" })
+    (.(_v: Foo) { "foo-specific\n" }, .[A](_v: A) { "polymorphic-fallback\n" })
   }
 }
 

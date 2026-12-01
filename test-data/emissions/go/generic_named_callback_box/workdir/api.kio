@@ -8,7 +8,7 @@ host fn extract[T](value: Box[T]) -> T;
 
 host fn touch();
 
-fn second[A][B](first: A, second: B) -> B { touch(); second }
+fn second[A][B](_first: A, second: B) -> B { touch(); second }
 
 pub fn box_named[A][B]() -> Box[(A & B) -> B] { let callback = second[A][B]; store(callback) }
 

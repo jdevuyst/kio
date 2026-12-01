@@ -5,12 +5,7 @@ mod library/core;
 import __comptime__;
 import library/macros/control { fn checked_sum_dispatch }
 import library/macros/match { macro match }
-import library/macros/spine_macros {
-  macro flatten_sum;
-  macro narrow_sum;
-  macro one_sum;
-  macro widen_sum
-}
+import library/macros/spine_macros { macro widen_sum }
 
 // `Option[A]` is the native sum `Present[A] | .`, not a nominal wrapper, so
 // `match` / `widen_sum` / `narrow_sum` / `flatten_sum` work on it
@@ -119,7 +114,7 @@ pure fn recovery_fallback(ct: __Comptime__, inputs: __Checked_term__) -> __Check
 pure fn or_else_lazy_checked(
 , ct: __Comptime__
 , fills: __Fill_ctx__
-, value: __Type__
+, _value: __Type__
 , inputs: __Checked_term__
 ) -> __Checked_term__ & __Fill_ctx__ {
   let result = __term_type__(ct, recovery_source(ct, inputs));

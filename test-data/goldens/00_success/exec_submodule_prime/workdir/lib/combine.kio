@@ -2,4 +2,4 @@ mod lib/combine;
 
 import lib { fn identity }
 
-pub fn keep_first[A](x: A, y: A) -> A { identity[A](x) }
+pub fn keep_first[A](x: A, _y: A) -> A { identity[A](x) }

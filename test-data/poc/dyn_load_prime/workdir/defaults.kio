@@ -18,7 +18,7 @@ import loader { fn mk_host_adapter; fn mk_host_fn_binding }
 import loader { type Contract; type Diag; type Host_adapter; type Image; type Loaded }
 import loader { type Host_fn_binding; type Host_fn_bindings }
 import prime { type Term; fn group_slots_cons; fn group_slots_nil }
-import result { type Call_result; type Eval_result }
+import result { type Eval_result }
 import testapi { type I32; type String }
 import value { type Value }
 

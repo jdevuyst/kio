@@ -86,3 +86,46 @@ fn elaborated_empty_implementation() -> I32 { nested_empty(one(24)) }
 fn elaborated_left_nested_fold() -> Left[I32] { nested_left([! one(21), first(22, 23) !]) }
 
 fn empty_literal() -> After[String] { [+ +] }
+
+equiv right_fold_results() {
+  right_calls();
+  elaborated_nonfinalizing_again();
+  right_base[I32]()
+}
+
+equiv left_fold_results() {
+  left_calls();
+  elaborated_left_nested_fold();
+  left_base[I32]()
+}
+
+equiv entry_fold_result() {
+  entry_calls();
+  entries_base[I32][String]()
+}
+
+equiv nested_entry_result() {
+  nested_final_slot();
+  elaborated_nested_final_slot();
+  entries_base[String][Right[I32]]()
+}
+
+equiv triple_nesting_result() {
+  elaborated_compact_triple_nesting();
+  right_base[Right[Right[I32]]]()
+}
+
+equiv finalizing_macro_preserves_integer() {
+  elaborated_finalizing_again();
+  27[I32]
+}
+
+equiv empty_macro_preserves_integer() {
+  elaborated_empty_implementation();
+  24[I32]
+}
+
+equiv empty_fold_finalizes() {
+  empty_literal();
+  After.mk[String](())
+}

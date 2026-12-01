@@ -1,0 +1,31 @@
+{
+  "app": {
+    "reason": "Selective and qualified callers in the dependency check the public and scoped nominal members on both sides of the retype.",
+    "source": [
+      ["widget/feature/qualified.kio", "UnusedPrivateDeclaration", 75, 80, "boxed"],
+      ["widget/feature/qualified.kio", "UnusedPrivateDeclaration", 133, 140, "wrapped"],
+      ["widget/feature/selective.kio", "UnusedPrivateDeclaration", 90, 95, "boxed"],
+      ["widget/feature/selective.kio", "UnusedPrivateDeclaration", 132, 139, "wrapped"],
+      ["widget/feature/store.kio", "UnusedImport", 142, 153],
+      ["widget/feature/store.kio", "UnusedScopedDeclaration", 182, 185, "Box"],
+      ["widget/feature/target.kio", "UnusedScopedDeclaration", 55, 58, "Box"],
+      ["widget/feature/target.kio", "UnusedScopedDeclaration", 87, 89, "Box.mk"],
+      ["widget/feature/target.kio", "UnusedScopedDeclaration", 111, 114, "Box.get"]
+    ]
+  },
+  "widget": {
+    "reason": "Selective and qualified callers in the dependency check the public and scoped nominal members on both sides of the retype.",
+    "source": [
+      ["feature/qualified.kio", "UnusedPrivateDeclaration", 61, 66, "boxed"],
+      ["feature/qualified.kio", "UnusedPrivateDeclaration", 119, 126, "wrapped"],
+      ["feature/selective.kio", "UnusedPrivateDeclaration", 75, 80, "boxed"],
+      ["feature/selective.kio", "UnusedPrivateDeclaration", 117, 124, "wrapped"],
+      ["feature/store.kio", "UnusedScopedDeclaration", 40, 43, "Box"],
+      ["feature/store.kio", "UnusedScopedDeclaration", 56, 58, "Box.mk"],
+      ["feature/store.kio", "UnusedScopedDeclaration", 64, 67, "Box.get"],
+      ["feature/target.kio", "UnusedScopedDeclaration", 41, 44, "Box"],
+      ["feature/target.kio", "UnusedScopedDeclaration", 66, 68, "Box.mk"],
+      ["feature/target.kio", "UnusedScopedDeclaration", 83, 86, "Box.get"]
+    ]
+  }
+}

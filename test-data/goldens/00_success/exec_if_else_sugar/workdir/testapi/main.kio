@@ -1,7 +1,6 @@
 mod testapi/main;
 
 import macros/control { macro if }
-import testapi { type Bool; type String }
 import testapi/io { fn print }
 
 // Surface `if(cond) { a } else { b }`. The condition pins to the

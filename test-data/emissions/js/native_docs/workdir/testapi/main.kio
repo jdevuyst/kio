@@ -37,4 +37,4 @@ pub fn main() {
 /// PRIVATE-DOC does not appear on the host boundary.
 fn hidden() { () }
 
-pub fn undocumented() { () }
+pub fn undocumented() { hidden() }

@@ -168,6 +168,7 @@ fn cache_tree_has_entries(root: &Path) -> bool {
     deserialize = "Option<PackageFileEntry<P>>: serde::Deserialize<'de>"
 ))]
 pub struct PackageCheckEntry<P: Phase> {
+    pub(crate) warnings: Vec<crate::unused_code::PackageWarning>,
     pub package_file: Option<PackageFileEntry<P>>,
 }
 
@@ -187,6 +188,7 @@ impl PackageCheckCacheKey {
     ) -> Self {
         let mut h = Hasher::new();
         write_framed(&mut h, CACHE_NAMESPACE.as_bytes());
+        write_framed(&mut h, b"source-warnings-v1");
         write_framed(&mut h, IMPLEMENTATION_TAG.as_bytes());
         write_framed(&mut h, COMPILER_CACHE_ID.as_bytes());
         write_framed(&mut h, pipeline_tag.as_str().as_bytes());
@@ -482,7 +484,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let cache = PackageCheckCache::open(dir.path().join("cache")).expect("open cache");
         let key = key();
-        let entry = PackageCheckEntry::<Prime> { package_file: None };
+        let entry = PackageCheckEntry::<Prime> {
+            package_file: None,
+            warnings: Vec::new(),
+        };
         cache.store(&key, &entry).expect("store");
         let loaded = cache.lookup::<Prime>(&key).expect("lookup").expect("hit");
         assert!(loaded.package_file.is_none());
@@ -494,7 +499,10 @@ mod tests {
         let cache = PackageCheckCache::open(dir.path().join("cache")).expect("open cache");
         let old_key = key_with_source("source");
         let new_key = key_with_source("changed-source");
-        let entry = PackageCheckEntry::<Prime> { package_file: None };
+        let entry = PackageCheckEntry::<Prime> {
+            package_file: None,
+            warnings: Vec::new(),
+        };
         cache.store(&old_key, &entry).expect("store");
         assert!(cache.lookup::<Prime>(&new_key).ok().flatten().is_none());
         cache.store(&new_key, &entry).expect("repair stale entry");
@@ -513,8 +521,12 @@ mod tests {
         let cache = PackageCheckCache::open(cache_root).expect("open cache");
         let first_key = key_with_source("first-source");
         let second_key = key_with_source("second-source");
-        let first_entry = PackageCheckEntry::<Prime> { package_file: None };
+        let first_entry = PackageCheckEntry::<Prime> {
+            package_file: None,
+            warnings: Vec::new(),
+        };
         let second_entry = PackageCheckEntry::<Prime> {
+            warnings: Vec::new(),
             package_file: Some(PackageFileEntry {
                 file_path: PathBuf::from("pkg.pkg.kio"),
                 package_name: "pkg".to_owned(),

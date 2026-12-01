@@ -1,7 +1,7 @@
 mod testapi/main;
 
 import macros/control { macro if }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32 }
 import testapi/arith { fn leq_i32 }
 import testapi/fmt { fn i32_to_string }
 import testapi/io { fn print }
@@ -9,7 +9,7 @@ import testapi/iter { fn loop }
 
 type { Box[A]: A { mk; get } }
 
-fn choose_box[A](tag: I32, value: Box[A]) -> Box[A] { value }
+fn choose_box[A](_tag: I32, value: Box[A]) -> Box[A] { value }
 
 rec(loop) fn direct_partial(n: I32) -> Box[I32] {
   if(leq_i32(n, 0)) { Box.mk(10) } else { let .(box: Box[_]) = recur(cont) direct_partial(0); box }

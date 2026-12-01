@@ -40,7 +40,7 @@ import priority_dispatch/model {
 }
 import priority_dispatch/scoring { fn all_done; fn better; fn blocked_for; fn choose_job }
 import priority_dispatch/text as text;
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith { fn add_i32; fn eq_i32; fn lt_i32; fn sub_i32 }
 import testapi/io { fn print }
 import testapi/iter { fn loop }

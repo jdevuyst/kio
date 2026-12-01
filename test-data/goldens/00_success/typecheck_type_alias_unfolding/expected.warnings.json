@@ -1,0 +1,10 @@
+{
+  "typecheck_type_alias_unfolding": {
+    "reason": "The private declarations are the compiler acceptance examples for unfolding type aliases.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 16, 20, "Same"],
+      ["main.kio", "UnusedPrivateDeclaration", 33, 35, "id"],
+      ["main.kio", "UnusedPrivateDeclaration", 66, 70, "user"]
+    ]
+  }
+}

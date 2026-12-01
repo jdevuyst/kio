@@ -1,7 +1,5 @@
 mod nested_elaborators;
 
-import __intrinsics__;
-
 import __comptime__;
 import testapi { type I32 }
 import testapi/io as io;

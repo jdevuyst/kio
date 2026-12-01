@@ -1,0 +1,10 @@
+{
+  "pkg": {
+    "reason": "The editor requests completions at different declaration positions. The otherwise unused declarations are candidates at those positions.",
+    "source": [
+      ["pkg/main.kio", "UnusedPrivateDeclaration", 68, 73, "value"],
+      ["pkg/main.kio", "UnusedPrivateDeclaration", 87, 95, "consumer"],
+      ["pkg/main.kio", "UnusedPrivateDeclaration", 120, 125, "later"]
+    ]
+  }
+}

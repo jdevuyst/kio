@@ -82,7 +82,7 @@ fn advance(s: Search_state) -> Search_state {
 }
 
 fn next_round(s: Search_state) -> Search_state {
-  let .(round, cursor, da, db, dc, dd, de, df, dg, visited, relaxed, blocked) =
+  let .(round, _cursor, da, db, dc, dd, de, df, dg, visited, relaxed, blocked) =
     s.>select {
       Round.get;
       Cursor.get;

@@ -1,0 +1,8 @@
+{
+  "build_routed_alias_collision": {
+    "reason": "The decoy module alias occupies the route that the generated type reference must avoid.",
+    "source": [
+      ["consumer.kio", "UnusedImport", 49, 67]
+    ]
+  }
+}

@@ -229,14 +229,24 @@ fn run_inner(
             // advisory and discards the typed result, so it honors the
             // package-check cache whenever caches are enabled.
             let skip_ok = crate::cache::policy::caches_enabled();
-            if let Err(failure) =
+            let checked =
                 analyze_parsed_workspace_with::<FullPipeline>(&parsed_ws, skip_ok, walk_elapsed)
-            {
-                return Err(report_analysis_failure(&failure));
-            }
+                    .map_err(|failure| report_analysis_failure(&failure))?;
+            checked.operational_warnings.emit_cache_diagnostics();
+            checked.emit_source_warnings();
             eprint_dependency_skip_note(skipped_dep);
             println!("{NO_EQUIV_BLOCKS_REPORT}");
-            return Ok(());
+            let status = checked.operational_warnings.finish(
+                &checked.root_key.package_name,
+                cwd,
+                &checked.warnings,
+                false,
+            );
+            return if status == ExitCode::Success {
+                Ok(())
+            } else {
+                Err(status)
+            };
         }
     }
 
@@ -290,6 +300,9 @@ fn run_inner(
             Err(crate::cmd::module_selector::UnknownSelector) => return Err(ExitCode::Usage),
         }
     };
+    let mut warning_output = String::new();
+    crate::unused_code::write_source_warnings(&prepared.warnings, &mut warning_output);
+    eprint!("{warning_output}");
     let eval_package = match completed.eval_artifact() {
         Ok(package) => package,
         Err(diag) => return Err(report_located(&sources, diag)),
@@ -302,7 +315,18 @@ fn run_inner(
         &dep_prefixes,
         &equiv_cache,
         &sources,
-    )
+    )?;
+    let status = super::compilation_warnings::OperationalWarnings::default().finish(
+        &parsed_ws.root.package_name,
+        cwd,
+        &prepared.warnings,
+        false,
+    );
+    if status == ExitCode::Success {
+        Ok(())
+    } else {
+        Err(status)
+    }
 }
 
 /// Whether `module_path` belongs to a materialized dependency: its

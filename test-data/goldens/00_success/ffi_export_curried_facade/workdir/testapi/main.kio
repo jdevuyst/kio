@@ -2,6 +2,6 @@ mod testapi/main;
 
 import testapi { type I32; type Str }
 
-pub fn pick(a: Str)(b: Str) -> Str { a }
+pub fn pick(a: Str)(_b: Str) -> Str { a }
 
-pub fn last(a: I32)(b: I32, c: I32) -> I32 { c }
+pub fn last(_a: I32)(_b: I32, c: I32) -> I32 { c }

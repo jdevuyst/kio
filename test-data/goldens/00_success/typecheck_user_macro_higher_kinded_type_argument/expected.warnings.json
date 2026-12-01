@@ -1,0 +1,8 @@
+{
+  "typecheck_user_macro_higher_kinded_type_argument": {
+    "reason": "The private declarations are the compiler acceptance examples for a higher-kinded type argument to a macro.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 83, 86, "run"]
+    ]
+  }
+}

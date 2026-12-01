@@ -1,0 +1,21 @@
+{
+  "sample": {
+    "reason": "Exercises independent reachability of the constructor and projector through a scoped alias.",
+    "source": [
+      [
+        "app/detail.kio",
+        "UnusedScopedDeclaration",
+        66,
+        69,
+        "Token.get"
+      ],
+      [
+        "app/detail.kio",
+        "UnusedScopedDeclaration",
+        135,
+        137,
+        "Other.mk"
+      ]
+    ]
+  }
+}

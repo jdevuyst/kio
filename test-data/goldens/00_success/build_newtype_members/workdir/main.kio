@@ -2,12 +2,12 @@ mod main;
 
 type { Wrap: . { pub mk; pub get } }
 
-fn make() -> Wrap { Wrap.mk(()) }
+fn _make() -> Wrap { Wrap.mk(()) }
 
-fn open(w: Wrap) { Wrap.get(w) }
+fn _open(w: Wrap) { Wrap.get(w) }
 
 type { Box[A]: A { pub mk; pub get } }
 
-fn wrap[A](x: A) -> Box[A] { Box.mk[A](x) }
+fn _wrap[A](x: A) -> Box[A] { Box.mk[A](x) }
 
-fn unwrap[A](b: Box[A]) -> A { Box.get[A](b) }
+fn _unwrap[A](b: Box[A]) -> A { Box.get[A](b) }

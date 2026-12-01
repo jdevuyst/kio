@@ -12,7 +12,7 @@ mod main;
 fn id[A](x: A) -> A { x }
 
 // Aliasing alone — `f` synthesizes the same polytype as `id`.
-fn alias_only() { let f = id; () }
+fn alias_only() -> [A] A -> A { let f = id; f }
 
 // After aliasing, applying `f` at a specific type-arg works the
 // same as applying `id` directly. The local-position polytype
@@ -31,3 +31,5 @@ fn double_alias(y: .) { let f = id; let g = f; g[.](y) }
 fn apply_id_to_unit(f: [A] A -> A) { f[.](()) }
 
 fn rank2_via_alias() { let h = id; apply_id_to_unit(h) }
+
+pub fn main() { alias_and_apply(double_alias(rank2_via_alias())); apply_id_to_unit(alias_only()) }

@@ -13,6 +13,15 @@ or sleeps as synchronization. Use observable state, explicit synchronization,
 controlled clocks, and deterministic work/shape checks as appropriate; retain
 generous hang safeguards and separately justified blowup-regression bounds.
 
+The corpus harness sets `KIO_DEBUG_CORPUS_WARNING_REPORT` on individual
+compiler processes to collect package-relative warning subjects and check strict
+status. The compiler records each successfully checked package root. The
+harness checks outstanding source roots and validates intentional diagnostics
+against the case's exact warning expectations. Only a command that recompiles
+unchanged emitted Kio′ is marked `KIO_TEST_WARNING_INPUT=emitted-prime`.
+Its operational warnings remain strict. See [the corpus
+contract](../../TESTING.md#corpus-and-expected-output-maintenance).
+
 ## CI scheduling requirements
 
 Scheduling changes are judged on reliable completion and end-to-end elapsed

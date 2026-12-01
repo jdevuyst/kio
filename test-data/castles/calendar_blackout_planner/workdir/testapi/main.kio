@@ -3,7 +3,6 @@ mod testapi/main;
 import calendar_blackout_planner/model as model;
 import calendar_blackout_planner/report as report;
 import calendar_blackout_planner/scoring as scoring;
-import testapi { type String }
 import testapi/io { fn print }
 
 pub fn main() {

@@ -19,7 +19,7 @@ import justify/word { type Words; fn span_used }
 import macros/control { macro if }
 import macros/match { macro match }
 import macros/row_macros { macro select }
-import testapi { type Bool; type I32 }
+import testapi { type I32 }
 import testapi/arith { fn eq_i32; fn leq_i32; fn sub_i32 }
 import testapi/iter { fn loop }
 

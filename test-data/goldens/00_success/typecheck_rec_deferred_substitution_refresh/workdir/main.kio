@@ -6,7 +6,7 @@ host type String role(str);
 
 host fn loop[S][R](step: S -> (S | R), state: S) -> R;
 
-fn consume_pair[B](first: I32 & B, tail: I32) -> I32 { tail }
+fn consume_pair[B](_first: I32 & B, tail: I32) -> I32 { tail }
 
 fn stable_slot[A](maker: [X] String -> (X & A)) -> I32 { consume_pair(maker("stable"), 0) }
 
@@ -15,3 +15,8 @@ rec(loop) fn stale_slot[A](maker: [X] String -> (X & A), n: I32) -> I32 {
 }
 
 pub fn main() { () }
+
+equiv stable_maker_application[A](maker: [X] String -> (X & A)) {
+  stable_slot(maker);
+  consume_pair(maker[I32]("stable"), 0[I32])
+}

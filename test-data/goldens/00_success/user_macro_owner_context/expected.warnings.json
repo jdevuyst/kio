@@ -1,0 +1,8 @@
+{
+  "user_macro_owner_context": {
+    "reason": "The private branch is a decoy. Resolving the imported macro in the caller’s module would invoke it and fail.",
+    "source": [
+      ["macros.kio", "UnusedPrivateDeclaration", 78, 84, "branch"]
+    ]
+  }
+}

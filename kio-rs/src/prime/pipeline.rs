@@ -100,6 +100,9 @@ impl Pipeline for PrimePipeline {
         _context: &Self::LoweringContext,
         file_path: PathBuf,
         module: Module<Surface>,
+        #[cfg(feature = "cli")] _operator_uses: Option<
+            &mut Vec<crate::scope_walk::ResolvedOperatorUse>,
+        >,
     ) -> Result<Module<Self::LoweredPhase>, LocatedError> {
         lower::lower_module(module).map_err(|error| LocatedError { file_path, error })
     }

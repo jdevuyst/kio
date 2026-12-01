@@ -7,12 +7,12 @@ import testapi/text { fn string_concat }
 fn id[A](x: A) -> A { x }
 
 fn make() -> (String & String) -> String {
-  id[(String & String) -> String](.(left: String, right: String) -> String { left })
+  id[(String & String) -> String](.(left: String, _right: String) -> String { left })
 }
 
 fn make_iife() -> (String & String) -> String {
   .() {
-    id[(String & String) -> String](.(left: String, right: String) -> String { left })
+    id[(String & String) -> String](.(left: String, _right: String) -> String { left })
   }()
 }
 

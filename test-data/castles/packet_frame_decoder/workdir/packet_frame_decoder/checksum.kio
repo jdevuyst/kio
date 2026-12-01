@@ -2,7 +2,7 @@ mod packet_frame_decoder/checksum;
 
 import macros/control { macro if }
 import packet_frame_decoder/frame as frame;
-import testapi { type Bool; type String }
+import testapi { type String }
 import testapi/text as text;
 
 fn expected_for_alpha(packet: String) -> String {

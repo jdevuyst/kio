@@ -17,7 +17,7 @@ import docs_loader/loader { fn un_export_infos; fn un_load_outcome }
 import docs_loader/loader/scan { fn load_package }
 import docs_loader/macros/control { macro if }
 import docs_loader/macros/match { macro match }
-import docs_loader/testapi { type Bool; type String }
+import docs_loader/testapi { type String }
 import docs_loader/testapi/text { fn string_concat; fn string_eq }
 
 fn probe_image() -> String {

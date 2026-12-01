@@ -20,7 +20,7 @@
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use std::cell::Cell;
-#[cfg(feature = "lsp")]
+#[cfg(feature = "cli")]
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -174,21 +174,21 @@ fn fold_module(module: &mut Module<Surface>, package: &PackageOpScope) -> Result
     fold_module_observed(
         module,
         package,
-        #[cfg(feature = "lsp")]
+        #[cfg(feature = "cli")]
         None,
     )
 }
 
-fn fold_module_observed(
+pub(crate) fn fold_module_observed(
     module: &mut Module<Surface>,
     package: &PackageOpScope,
-    #[cfg(feature = "lsp")] operator_uses: Option<&mut Vec<ResolvedOperatorUse>>,
+    #[cfg(feature = "cli")] operator_uses: Option<&mut Vec<ResolvedOperatorUse>>,
 ) -> Result<(), Error> {
     validate_callable_decls(module, package)?;
     let (scope, synthetic_imports) = build_module_scope(
         module,
         package,
-        #[cfg(feature = "lsp")]
+        #[cfg(feature = "cli")]
         operator_uses.is_some(),
     )?;
     strip_import_op_patterns(&mut module.imports);
@@ -196,7 +196,7 @@ fn fold_module_observed(
     for item in module.items.iter_mut() {
         fold_item(item, &scope)?;
     }
-    #[cfg(feature = "lsp")]
+    #[cfg(feature = "cli")]
     if let Some(operator_uses) = operator_uses {
         let source_module = module_path_str(&module.path);
         operator_uses.extend(
@@ -809,22 +809,8 @@ pub(crate) struct ResolvedCallableDeclaration {
     pub target: ResolvedCallableTarget,
 }
 
-/// The source binding selected by an actual operator expression, before
-/// callable routing and folding erase that lexical edge.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg(feature = "lsp")]
-pub(crate) enum ResolvedOperatorOrigin {
-    Local { declaration_span: Span },
-    Import { import_span: Span },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg(feature = "lsp")]
-pub(crate) struct ResolvedOperatorUse {
-    pub source_module: String,
-    pub use_span: Span,
-    pub origin: ResolvedOperatorOrigin,
-}
+#[cfg(feature = "cli")]
+pub(crate) use crate::scope_walk::{ResolvedOperatorOrigin, ResolvedOperatorUse};
 
 #[derive(Clone)]
 struct ResolvedPubOpRecord {
@@ -1338,7 +1324,7 @@ struct OpScope {
     normal: HashMap<(Vec<String>, bool), NormalBinding>,
     next_node_id: Cell<u64>,
     variadic: HashMap<Vec<String>, VariadicBinding>,
-    #[cfg(feature = "lsp")]
+    #[cfg(feature = "cli")]
     operator_uses: Option<RefCell<Vec<(Span, ResolvedOperatorOrigin)>>>,
 }
 
@@ -1348,24 +1334,24 @@ struct NormalBinding {
     /// Path naming the underlying function after imports have been routed.
     function: LexicalCallablePath,
     pattern: Vec<OpPart>,
-    #[cfg(feature = "lsp")]
+    #[cfg(feature = "cli")]
     origin: Option<ResolvedOperatorOrigin>,
 }
 
 #[derive(Clone)]
 struct VariadicBinding {
     spec: VariadicSpec,
-    #[cfg(feature = "lsp")]
+    #[cfg(feature = "cli")]
     origin: Option<ResolvedOperatorOrigin>,
 }
 
 impl OpScope {
-    fn new(#[cfg(feature = "lsp")] capture_operator_uses: bool) -> Self {
+    fn new(#[cfg(feature = "cli")] capture_operator_uses: bool) -> Self {
         Self {
             normal: HashMap::new(),
             next_node_id: Cell::new(0),
             variadic: HashMap::new(),
-            #[cfg(feature = "lsp")]
+            #[cfg(feature = "cli")]
             operator_uses: capture_operator_uses.then(|| RefCell::new(Vec::new())),
         }
     }
@@ -1381,7 +1367,7 @@ impl OpScope {
                         kind: *kind,
                         function,
                         pattern: pattern.clone(),
-                        #[cfg(feature = "lsp")]
+                        #[cfg(feature = "cli")]
                         origin: self.operator_uses.as_ref().map(|_| {
                             ResolvedOperatorOrigin::Local {
                                 declaration_span: d.meta.span,
@@ -1398,7 +1384,7 @@ impl OpScope {
             d.open.clone(),
             VariadicBinding {
                 spec,
-                #[cfg(feature = "lsp")]
+                #[cfg(feature = "cli")]
                 origin: self
                     .operator_uses
                     .as_ref()
@@ -1434,7 +1420,7 @@ impl OpScope {
             kind,
             function,
             pattern: source_pattern.to_vec(),
-            #[cfg(feature = "lsp")]
+            #[cfg(feature = "cli")]
             origin: self
                 .operator_uses
                 .as_ref()
@@ -1466,7 +1452,7 @@ impl OpScope {
             open,
             VariadicBinding {
                 spec: source_spec,
-                #[cfg(feature = "lsp")]
+                #[cfg(feature = "cli")]
                 origin: self
                     .operator_uses
                     .as_ref()
@@ -1476,7 +1462,7 @@ impl OpScope {
         Ok(())
     }
 
-    #[cfg(feature = "lsp")]
+    #[cfg(feature = "cli")]
     fn record_use(&self, span: Span, origin: Option<ResolvedOperatorOrigin>) {
         if let Some(uses) = &self.operator_uses {
             uses.borrow_mut()
@@ -1505,10 +1491,10 @@ fn module_path_str(p: &ModulePath) -> String {
 fn build_module_scope(
     module: &Module<Surface>,
     package: &PackageOpScope,
-    #[cfg(feature = "lsp")] capture_operator_uses: bool,
+    #[cfg(feature = "cli")] capture_operator_uses: bool,
 ) -> Result<(OpScope, Vec<Import>), Error> {
     let mut scope = OpScope::new(
-        #[cfg(feature = "lsp")]
+        #[cfg(feature = "cli")]
         capture_operator_uses,
     );
     scope.next_node_id.set(
@@ -2395,7 +2381,7 @@ fn resolve_op_chain(expr: Expr<Surface>, scope: &OpScope) -> Result<Expr<Surface
                     })
                 })
                 .collect();
-            #[cfg(feature = "lsp")]
+            #[cfg(feature = "cli")]
             scope.record_use(meta.span, binding.origin);
             if binding.kind == FixedOperatorKind::Macro {
                 let [head] = binding.function.segments() else {
@@ -2452,7 +2438,7 @@ fn resolve_op_chain(expr: Expr<Surface>, scope: &OpScope) -> Result<Expr<Surface
                 ));
             };
             let folded = build_variadic_fold(&binding.spec, elements, meta.span)?;
-            #[cfg(feature = "lsp")]
+            #[cfg(feature = "cli")]
             scope.record_use(meta.span, binding.origin);
             Ok(folded)
         }

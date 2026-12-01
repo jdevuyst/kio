@@ -1,0 +1,9 @@
+{
+  "literal_alias": {
+    "reason": "The private declarations are the compiler acceptance examples for references to string and integer literal aliases.",
+    "source": [
+      ["literal_alias/main.kio", "UnusedPrivateDeclaration", 263, 275, "get_greeting"],
+      ["literal_alias/main.kio", "UnusedPrivateDeclaration", 307, 314, "get_max"]
+    ]
+  }
+}

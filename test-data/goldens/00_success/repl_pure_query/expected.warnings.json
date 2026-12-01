@@ -1,0 +1,12 @@
+{
+  "demo": {
+    "reason": "The REPL queries the purity and identity of declarations and imports that have no uses in the package bodies.",
+    "source": [
+      ["demo/main.kio", "UnusedImport", 16, 49],
+      ["demo/main.kio", "UnusedImport", 73, 89],
+      ["demo/main.kio", "UnusedPrivateDeclaration", 156, 166, "local_pure"],
+      ["demo/main.kio", "UnusedPrivateDeclaration", 183, 195, "unrestricted"],
+      ["demo/main.kio", "UnusedPrivateDeclaration", 214, 219, "Alias"]
+    ]
+  }
+}

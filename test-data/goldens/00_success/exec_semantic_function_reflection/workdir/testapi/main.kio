@@ -29,11 +29,11 @@ type Type_view_tail1 = . | Type_view_tail2;
 
 type Maybe_function_view = Function_view | .;
 
-pure fn some_function_view(ct: __Comptime__, view: Function_view) -> Maybe_function_view {
+pure fn some_function_view(_ct: __Comptime__, view: Function_view) -> Maybe_function_view {
   __left__[Function_view][.](view)
 }
 
-pure fn no_function_view(ct: __Comptime__) -> Maybe_function_view {
+pure fn no_function_view(_ct: __Comptime__) -> Maybe_function_view {
   __right__[Function_view][.](())
 }
 

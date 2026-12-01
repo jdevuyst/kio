@@ -12,7 +12,7 @@ rec(loop) {
     .[A](tail) -> I32 { tail }[Identity[I32]](recur(cont) leaf(value))
   };
   fn successor(value: I32) -> I32 {
-    .[A](first: A)[B](tail) -> I32 { tail }[I32](value)[Identity[I32]](recur(cont) leaf(value))
+    .[A](_first: A)[B](tail) -> I32 { tail }[I32](value)[Identity[I32]](recur(cont) leaf(value))
   };
   fn leaf(value: I32) -> I32 { value }
 }

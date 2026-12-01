@@ -2,7 +2,7 @@ mod testapi/main;
 
 import __intrinsics__;
 
-import testapi { type Bool; type I32 }
+import testapi { type Bool }
 import testapi/fmt { fn print_i32 }
 
 fn choose[A](condition: Bool, yes: A, no: A) -> A {

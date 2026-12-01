@@ -7,7 +7,7 @@ import testapi/io { fn print }
 
 type { Box[A]: A { mk; get } }
 
-fn label[A](value: Box[A]) -> String { "matched\n" }
+fn label[A](_value: Box[A]) -> String { "matched\n" }
 
 fn handle(value: Box[I32] | Box[String]) -> String {
   match(value) {

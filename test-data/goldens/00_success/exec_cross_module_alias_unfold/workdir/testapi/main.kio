@@ -2,7 +2,7 @@ mod testapi/main;
 
 import macros/spine_macros { macro fit }
 import noise { fn touch }
-import testapi { type I32; type String }
+import testapi { type String }
 import testapi/io { fn print }
 import testapi/opt { type Option; fn none; fn some }
 

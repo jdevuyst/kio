@@ -1,0 +1,8 @@
+{
+  "rec_quote_fills": {
+    "reason": "The macro is expanded while checking the private recursive group. The fixture checks its quotation and intentionally leaves the host loop uncalled.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 143, 157, "duplicate_impl"]
+    ]
+  }
+}

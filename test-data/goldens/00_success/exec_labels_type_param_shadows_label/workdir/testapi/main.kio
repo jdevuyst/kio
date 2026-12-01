@@ -27,7 +27,7 @@ fn open_wrap(w: Wrap[String]) -> String { Wrap.get(w) }
 fn via_forall(g: [A] A -> A, s: String) -> String { g(s) }
 
 pub fn main() {
-  print(id_fn("via-fn-param\n"));
+  print(via_forall(id_fn, "via-fn-param\n"));
   print(use_id("via-alias\n"));
   print(open_wrap(make_wrap("via-newtype\n")))
 }

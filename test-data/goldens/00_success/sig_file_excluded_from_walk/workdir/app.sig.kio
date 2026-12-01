@@ -1,4 +1,4 @@
-sig app v(1);
+sig app v(2);
 
 v(1) {
   nonbreaking {

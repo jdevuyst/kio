@@ -22,6 +22,6 @@ pub fn main() {
   let one = do(make_bind()) { let value <- action(); Box.mk(value) };
   Box.get(one);
   io.print("two\n");
-  let two = do(make_bind()) { let first <- action(); let second <- action(); Box.mk(second) };
+  let two = do(make_bind()) { let _first <- action(); let second <- action(); Box.mk(second) };
   Box.get(two)
 }

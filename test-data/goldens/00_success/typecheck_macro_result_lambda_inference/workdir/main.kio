@@ -8,8 +8,13 @@ pure fn infer_unit_impl(ct: __Comptime__, _unit: __Checked_term__, _target: .) -
 
 macro infer_unit : . -> [Target] Target { impl infer_unit_impl }
 
-fn consume[T](f: T -> T, value: T) { () }
+fn consume[T](_f: T -> T, _value: T) { () }
 
 fn run() {
   consume(.(x) { x }, infer_unit())
+}
+
+equiv inferred_unit_argument() {
+  run();
+  ()
 }

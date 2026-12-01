@@ -7,13 +7,13 @@
 mod base32/report;
 
 import base32/alphabet as alphabet;
-import base32/decode { type Decoded; type Ok; type Reject; fn bytes_eq; fn decode }
+import base32/decode { type Ok; type Reject; fn bytes_eq; fn decode }
 import base32/encode { fn encode }
 import base32/list as list;
 import base32/packets { type Fixture; type Payload; type Received }
 import macros/control { macro if }
 import macros/match { macro match }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith { fn add_i32 }
 import testapi/fmt { fn int_to_string }
 import testapi/iter { fn loop }

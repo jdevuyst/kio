@@ -12,7 +12,7 @@ import queue_backlog_sim/model {
   type State;
   type Total_wait
 }
-import testapi { type Bool; type I32; type String }
+import testapi { type String }
 import testapi/arith { fn eq_i32 }
 import testapi/fmt { fn bool_to_string; fn int_to_string }
 import testapi/io { fn print }

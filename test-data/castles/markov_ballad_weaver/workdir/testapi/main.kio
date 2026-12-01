@@ -14,7 +14,6 @@ import ballad/report {
   fn print_verses
 }
 import ballad/weave { fn weave }
-import testapi { type I32 }
 import testapi/arith { fn mul_i32 }
 
 pub fn main() {

@@ -20,7 +20,6 @@ import loader {
 import loader {
   type Diag;
   type Host_adapter;
-  type Image;
   type Loaded;
   type Lr_diag;
   type Lr_image;
@@ -33,17 +32,15 @@ import loader/scan { fn load_package }
 import macros/control { macro if }
 import macros/match { macro match }
 import macros/row_macros { macro select }
-import macros/spine_macros { macro widen_sum }
 import prime { fn group_slots_cons; fn group_slots_nil }
 import result { type Call_result; fn call_done; fn call_stuck }
-import testapi { type Bool; type I32; type Scalar; type String }
+import testapi { type I32; type Scalar; type String }
 import testapi/arith { fn add_i32 }
 import testapi/fmt { fn int_to_string }
 import testapi/io { fn print }
-import testapi/iter { fn loop }
 import testapi/scalar { fn scalar_as_i32; fn scalar_of_i32 }
 import testapi/text { fn string_concat }
-import value { type Side; type Value; fn value_to_scalar; fn vhost }
+import value { type Value; fn value_to_scalar; fn vhost }
 
 // The host's own callback: double an i32 guest value, or report the shape
 // it wanted.

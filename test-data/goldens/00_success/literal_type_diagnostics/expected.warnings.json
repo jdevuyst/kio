@@ -1,0 +1,62 @@
+{
+  "import_extended": {
+    "reason": "The added imports deliberately introduce other literal carriers while leaving the existing expressions unchanged.",
+    "created_by_script": true,
+    "source": [
+      [
+        "main.kio",
+        "UnusedImport",
+        56,
+        71
+      ],
+      [
+        "main.kio",
+        "UnusedImport",
+        73,
+        89
+      ],
+      [
+        "main.kio",
+        "UnusedImport",
+        91,
+        105
+      ],
+      [
+        "main.kio",
+        "UnusedImport",
+        107,
+        124
+      ]
+    ]
+  },
+  "imported_roles_after": {
+    "reason": "The added imports deliberately introduce other literal carriers while leaving the existing expressions unchanged.",
+    "created_by_script": true,
+    "source": [
+      [
+        "main.kio",
+        "UnusedImport",
+        29,
+        44
+      ],
+      [
+        "main.kio",
+        "UnusedImport",
+        46,
+        62
+      ],
+      [
+        "main.kio",
+        "UnusedImport",
+        64,
+        78
+      ],
+      [
+        "main.kio",
+        "UnusedImport",
+        80,
+        97
+      ]
+    ]
+  }
+}

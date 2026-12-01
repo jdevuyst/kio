@@ -1,0 +1,9 @@
+{
+  "literal_alias_annotated_call": {
+    "reason": "The private declarations are the compiler acceptance examples for two explicit types for a literal alias.",
+    "source": [
+      ["literal_alias_annotated_call/main.kio", "UnusedPrivateDeclaration", 316, 323, "one_i32"],
+      ["literal_alias_annotated_call/main.kio", "UnusedPrivateDeclaration", 350, 357, "one_i64"]
+    ]
+  }
+}

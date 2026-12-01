@@ -15,3 +15,17 @@ fn id_lens[A]() -> Lens[A][A] {
 }
 
 pub fn main() { () }
+
+fn read_and_replace[S][A]((read: S -> A, write: (A & S) -> S), state: S, replacement: A) -> A & S {
+  (read(state), write(replacement, state))
+}
+
+equiv first_lens_preserves_tail[A][B](item: A, replacement: A, tail: B) {
+  read_and_replace(fst_lens[A][B](), (item, tail), replacement);
+  (item, (replacement, tail))
+}
+
+equiv identity_lens[A](old: A, new_value: A) {
+  read_and_replace(id_lens[A](), old, new_value);
+  (old, new_value)
+}

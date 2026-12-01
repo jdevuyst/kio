@@ -1,7 +1,5 @@
 mod main;
 
-import __intrinsics__;
-
 import __comptime__;
 import helper as r;
 import support as s;

@@ -60,6 +60,8 @@ pub enum ExitCode {
     /// in the status precedence (a recorded-but-unsealed break is not
     /// "clean"), but is outranked by `80` (an unrecorded break).
     SigUnsealedBreak,
+    /// A successful check emitted a warning under the strict warning policy.
+    WarningsDenied,
 }
 
 impl ExitCode {
@@ -84,6 +86,7 @@ impl ExitCode {
             ExitCode::SigIncompatible => 80,
             ExitCode::SigStale => 81,
             ExitCode::SigUnsealedBreak => 82,
+            ExitCode::WarningsDenied => 90,
         }
     }
 }

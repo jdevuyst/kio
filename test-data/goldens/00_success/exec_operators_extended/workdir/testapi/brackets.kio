@@ -2,7 +2,7 @@ mod testapi/brackets;
 
 import testapi { type String }
 
-fn pick(a: String, b: String) -> String { a }
+fn pick(a: String, _b: String) -> String { a }
 
 // The recursive operand admits nested indexing. Spaces keep the nested
 // closing runs separate under ordinary maximal lexing.

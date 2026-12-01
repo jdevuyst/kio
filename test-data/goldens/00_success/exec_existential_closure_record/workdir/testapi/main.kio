@@ -1,6 +1,6 @@
 mod testapi/main;
 
-import mini { type Boxed; fn pack; fn round_trip }
+import mini { fn pack; fn round_trip }
 import testapi { type String }
 import testapi/io { fn print }
 

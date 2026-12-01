@@ -1,6 +1,6 @@
 mod testapi/main;
 
-import testapi { type Count; type I32; type String; type Token }
+import testapi { type Count; type String; type Token }
 import testapi/arith { fn add_count }
 import testapi/fmt { fn count_to_string; fn i32_to_string }
 import testapi/io { fn print }

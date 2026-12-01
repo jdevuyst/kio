@@ -24,7 +24,7 @@ import library/algebraic_macros {
 }
 import library/control { fn not; macro and; macro or; op_macro _ && .__; op_macro _ || .__ }
 import library/derive { macro derive }
-import library/lookup { type Lookup_bool; macro contains; macro lookup }
+import library/lookup { macro contains; macro lookup }
 import library/match { macro match }
 import library/row_macros { macro record; macro record_; macro select; macro with; macro with_ }
 import library/show { macro show }

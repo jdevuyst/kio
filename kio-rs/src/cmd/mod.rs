@@ -9,6 +9,7 @@ pub mod build;
 pub(crate) mod build_timing;
 pub mod cache;
 pub mod check;
+mod compilation_warnings;
 pub mod completions;
 pub mod debug;
 pub mod dep;

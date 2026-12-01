@@ -3,8 +3,6 @@ mod testapi/main;
 import testapi { type String }
 import testapi/io { fn print }
 
-fn id[A](x: A) -> A { x }
-
 fn shout(s: String) -> String { s }
 
 // Basic UFCS dispatch over a non-compound receiver: the receiver's

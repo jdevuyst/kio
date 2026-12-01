@@ -1,0 +1,20 @@
+{
+  "app": {
+    "reason": "Dependency fetch rejects the narrower scope after re-rooting. The independently checked packages contain the source and target declarations whose visibility is compared.",
+    "source": [
+      ["store/target.kio", "UnusedScopedDeclaration", 37, 42, "Token"],
+      ["store/target.kio", "UnusedScopedDeclaration", 52, 54, "Token.mk"],
+      ["store/target.kio", "UnusedScopedDeclaration", 60, 63, "Token.get"]
+    ]
+  },
+  "widget": {
+    "reason": "Dependency fetch rejects the narrower scope after re-rooting. The independently checked packages contain the source and target declarations whose visibility is compared.",
+    "source": [
+      ["store.kio", "UnusedScopedDeclaration", 30, 35, "Token"],
+      ["store.kio", "UnusedScopedDeclaration", 45, 47, "Token.mk"],
+      ["store.kio", "UnusedScopedDeclaration", 53, 56, "Token.get"],
+      ["store/qualified.kio", "UnusedScopedDeclaration", 61, 65, "keep"],
+      ["store/selective.kio", "UnusedScopedDeclaration", 65, 69, "keep"]
+    ]
+  }
+}

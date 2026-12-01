@@ -1,5 +1,7 @@
 mod main;
 
+import __intrinsics__;
+
 host type I32 role(i32);
 
 host type Box[T];
@@ -13,3 +15,5 @@ fn invoke(f: [A][B] (A -> A) -> Box[B]) -> Box[I32] { f(keep) }
 fn direct() -> Box[I32] { make(keep) }
 
 fn indirect() -> Box[I32] { invoke(make) }
+
+pub fn both() -> Box[I32] & Box[I32] { __pair__[Box[I32]][Box[I32]](direct(), indirect()) }

@@ -4,7 +4,7 @@ import index/analysis as analysis;
 import index/automaton as sam;
 import index/report as report;
 import index/scan as scan;
-import testapi { type Array; type I32; type String }
+import testapi { type Array; type I32 }
 import testapi/array as a;
 import testapi/io as io;
 

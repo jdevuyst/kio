@@ -17,7 +17,7 @@ import sheet/addr {
   fn row_of
 }
 import sheet/list { type List; fn cons; fn nil }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith { fn lt_i32; fn sub_i32 }
 import testapi/fmt { fn int_to_string }
 import testapi/iter { fn loop }

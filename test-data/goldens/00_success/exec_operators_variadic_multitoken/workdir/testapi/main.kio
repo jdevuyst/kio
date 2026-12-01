@@ -5,7 +5,7 @@ import testapi/io { fn print }
 
 fn nil() -> String { "[]" }
 
-fn cat(head: String, tail: String) -> String { head }
+fn cat(head: String, _tail: String) -> String { head }
 
 op_var [! !] { foldr cat nil }
 

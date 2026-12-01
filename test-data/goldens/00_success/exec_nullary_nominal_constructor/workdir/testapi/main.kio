@@ -1,6 +1,6 @@
 mod testapi/main;
 
-import testapi { type I32; type String }
+import testapi { type I32 }
 import testapi/fmt as fmt;
 import testapi/io as io;
 

@@ -29,7 +29,7 @@ if grep -Fq '__internal__' "$prime_main"; then
   exit 1
 fi
 grep -Fq "$provider_alias.add" "$prime_main" || exit
-(cd out/kio-prime && "$kio_prime" check) || exit
+(cd out/kio-prime && KIO_TEST_WARNING_INPUT=emitted-prime "$kio_prime" check) || exit
 
 "$KIO_BIN" build "$KIO_TARGET" >/dev/null || exit
 "$KIO_RUNNER" --package-name exec_imported_operator_kio_prime_roundtrip \

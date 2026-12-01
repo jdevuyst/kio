@@ -1,6 +1,6 @@
 mod host/m;
 
-import host { type Bool; fn bar; fn foo }
+import host { fn bar; fn foo }
 import macros/control { macro if }
 
 equiv if_true_takes_then_arm() {

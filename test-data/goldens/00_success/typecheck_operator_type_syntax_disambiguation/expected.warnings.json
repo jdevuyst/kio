@@ -1,0 +1,16 @@
+{
+  "operator_type_syntax": {
+    "reason": "The private declarations are the compiler acceptance examples for operator and type syntax in the same module.",
+    "source": [
+      ["operator_type_syntax/main.kio", "UnusedPrivateDeclaration", 78, 80, "id"],
+      ["operator_type_syntax/main.kio", "UnusedPrivateDeclaration", 105, 115, "keep_first"],
+      ["operator_type_syntax/main.kio", "UnusedPrivateDeclaration", 189, 204, "prefix_identity"],
+      ["operator_type_syntax/main.kio", "UnusedPrivateDeclaration", 269, 278, "type_only"],
+      ["operator_type_syntax/main.kio", "UnusedPrivateDeclaration", 295, 311, "product_call_arg"],
+      ["operator_type_syntax/main.kio", "UnusedPrivateDeclaration", 382, 404, "paren_product_call_arg"],
+      ["operator_type_syntax/main.kio", "UnusedPrivateDeclaration", 475, 490, "bottom_call_arg"],
+      ["operator_type_syntax/main.kio", "UnusedPrivateDeclaration", 518, 538, "prefix_bang_call_arg"],
+      ["operator_type_syntax/main.kio", "UnusedPrivateDeclaration", 592, 605, "amp_value_arg"]
+    ]
+  }
+}

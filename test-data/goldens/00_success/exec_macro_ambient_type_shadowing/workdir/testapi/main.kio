@@ -2,7 +2,6 @@ mod testapi/main;
 
 import syntax { macro identity }
 import testapi as host;
-import testapi { type String }
 import testapi/io { fn print }
 
 fn shadow[String](_value: String) -> host.String { identity("nominal\n") }

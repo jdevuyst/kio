@@ -78,4 +78,55 @@ IFS= read -r admission <"$proxy_dir/admission-path" || {
 # itself independently.
 KIO_CI_SCHEDULE_READINESS=SKIP
 export KIO_CI_SCHEDULE_READINESS
+# Only package compilations launched through a corpus proxy participate. The
+# runner and host program retain their ordinary environment and exit status.
+case "$subcommand" in
+  check|build|test)
+    if [ -n "${KIO_TEST_WARNING_DIR:-}" ]; then
+      for arg do
+        case "$arg" in --help|-h) exec sh "$admission" --resource compiler -- "$real_tool" "$@" ;; esac
+      done
+      report_kind=report
+      if [ "${KIO_TEST_WARNING_INPUT:-}" = emitted-prime ]; then
+        report_kind=emitted
+        unset KIO_TEST_WARNING_INPUT
+      fi
+      report=$(mktemp "$KIO_TEST_WARNING_DIR/$report_kind.$subcommand.XXXXXXXX") || exit 2
+      status=0
+      KIO_DEBUG_CORPUS_WARNING_REPORT="$report" \
+        sh "$admission" --resource compiler -- "$real_tool" "$@" || status=$?
+      if [ -s "$report" ]; then
+        if [ "$status" -ne 0 ] || [ -f "$KIO_TEST_WARNING_CASE/expected.warnings.json" ]; then
+          checker=${admission%/*}/infra/corpus-warnings.py
+          if ! details=$(python3 "$checker" "$subcommand" "$KIO_TEST_WARNING_CASE" "$report" 2>&1); then
+            failure="$KIO_TEST_WARNING_DIR/failed.${report##*.}"
+            printf '%s\n' "$details" >"$failure"
+            cat "$failure" >&2
+            exit 1
+          fi
+          if [ "$status" -eq 90 ]; then
+            for arg do
+              [ "$arg" != --deny-warnings ] || exit 90
+            done
+            exit 0
+          fi
+        fi
+      elif [ "$status" -eq 90 ] || { [ "$status" -eq 0 ] && [ "$report_kind" = emitted ]; }; then
+        failure="$KIO_TEST_WARNING_DIR/failed.${report##*.}"
+        printf 'corpus warnings: compiler returned status %s without a diagnostic report\n' "$status" >"$failure"
+        cat "$failure" >&2
+        exit 1
+      fi
+      if [ ! -s "$report" ]; then
+        case "$subcommand:$status" in
+          check:1[0-6]|test:1[0-6]|check:20|test:20)
+            invalid=$(mktemp "$KIO_TEST_WARNING_DIR/invalid.XXXXXXXX") || exit 2
+            pwd -P >"$invalid"
+            ;;
+        esac
+      fi
+      exit "$status"
+    fi
+    ;;
+esac
 exec sh "$admission" --resource compiler -- "$real_tool" "$@"

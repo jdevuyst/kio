@@ -1,0 +1,9 @@
+{
+  "typecheck_rec_newtypes": {
+    "reason": "The private declarations are the compiler acceptance examples for construction and projection of recursive nominal types.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 99, 107, "destruct"],
+      ["main.kio", "UnusedPrivateDeclaration", 216, 221, "empty"]
+    ]
+  }
+}

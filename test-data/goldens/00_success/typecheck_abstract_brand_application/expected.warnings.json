@@ -1,0 +1,8 @@
+{
+  "taba": {
+    "reason": "The private declarations are the compiler acceptance examples for application of an abstract nominal type.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 377, 384, "rebrand"]
+    ]
+  }
+}

@@ -56,11 +56,11 @@ type Type_view_tail2 = Type_pair | Type_view_tail3;
 
 type Type_view_tail1 = . | Type_view_tail2;
 
-pure fn function_param(ct: __Comptime__, view: Function_view) -> __Type__ {
+pure fn function_param(_ct: __Comptime__, view: Function_view) -> __Type__ {
   __fst__[__Type__][__Type__](view)
 }
 
-pure fn function_result(ct: __Comptime__, view: Function_view) -> __Type__ {
+pure fn function_result(_ct: __Comptime__, view: Function_view) -> __Type__ {
   __snd__[__Type__][__Type__](view)
 }
 

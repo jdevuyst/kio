@@ -35,12 +35,12 @@ type Type_view_tail1 = . | Type_view_tail2;
 type Maybe_type_pair = Type_pair | .;
 
 /// Builds a successful macro result carrying a checked term.
-pub pure fn ok(ct: __Comptime__, value: __Checked_term__) -> Macro_result {
+pub pure fn ok(_ct: __Comptime__, value: __Checked_term__) -> Macro_result {
   __left__[__Checked_term__][__Diagnostic_text__](value)
 }
 
 /// Builds a diagnostic macro result.
-pub pure fn err(ct: __Comptime__, message: __Diagnostic_text__) -> Macro_result {
+pub pure fn err(_ct: __Comptime__, message: __Diagnostic_text__) -> Macro_result {
   __right__[__Checked_term__][__Diagnostic_text__](message)
 }
 
@@ -76,11 +76,11 @@ pub pure fn choose_checked_term(
   )
 }
 
-pure fn some_type_pair(ct: __Comptime__, pair: Type_pair) -> Maybe_type_pair {
+pure fn some_type_pair(_ct: __Comptime__, pair: Type_pair) -> Maybe_type_pair {
   __left__[Type_pair][.](pair)
 }
 
-pure fn no_type_pair(ct: __Comptime__) -> Maybe_type_pair { __right__[Type_pair][.](()) }
+pure fn no_type_pair(_ct: __Comptime__) -> Maybe_type_pair { __right__[Type_pair][.](()) }
 
 pure fn product_view(ct: __Comptime__, typ: __Type__) -> Maybe_type_pair {
   __either__[.][Type_view_tail1][Maybe_type_pair](
@@ -135,7 +135,7 @@ pub rec type { Type_list: . | (__Type__ & Type_list) { pub mk; pub get } }
 pub pure fn type_nil() -> Type_list { Type_list.mk(__left__[.][__Type__ & Type_list](())) }
 
 /// Prepends one reflected type to a `Type_list`.
-pub pure fn type_cons(ct: __Comptime__, head: __Type__, tail: Type_list) -> Type_list {
+pub pure fn type_cons(_ct: __Comptime__, head: __Type__, tail: Type_list) -> Type_list {
   Type_list.mk(__right__[.][__Type__ & Type_list]((head, tail)))
 }
 
@@ -229,11 +229,11 @@ type Type_list_equal_next = Type_list & Type_list_equal_state;
 
 type Type_list_equal_step = Comptime_bool | Type_list_equal_next;
 
-pure fn type_list_equal_state_tail(ct: __Comptime__, state: Type_list_equal_state) -> Type_list {
+pure fn type_list_equal_state_tail(_ct: __Comptime__, state: Type_list_equal_state) -> Type_list {
   __fst__[Type_list](state)
 }
 
-pure fn type_list_equal_state_bool(ct: __Comptime__, state: Type_list_equal_state) -> Comptime_bool {
+pure fn type_list_equal_state_bool(_ct: __Comptime__, state: Type_list_equal_state) -> Comptime_bool {
   __snd__[Type_list](state)
 }
 
@@ -317,15 +317,13 @@ pub type Type_take = __Type__ & Type_list;
 /// Optional result for taking one matching type from a reflected-type list.
 pub type Maybe_type_take = Type_take | .;
 
-pure fn type_take_some(ct: __Comptime__, head: __Type__, rest: Type_list) -> Maybe_type_take {
+pure fn type_take_some(_ct: __Comptime__, head: __Type__, rest: Type_list) -> Maybe_type_take {
   __left__[Type_take][.]((head, rest))
 }
 
-pure fn type_take_none(ct: __Comptime__) -> Maybe_type_take { __right__[Type_take][.](()) }
+pure fn type_take_none(_ct: __Comptime__) -> Maybe_type_take { __right__[Type_take][.](()) }
 
 type Type_take_state = Type_list & Type_list;
-
-fn type_take_remaining(state: Type_take_state) -> Type_list { __fst__[Type_list][Type_list](state) }
 
 pure fn type_take_prefix_rev(state: Type_take_state) -> Type_list {
   __snd__[Type_list][Type_list](state)
@@ -333,11 +331,11 @@ pure fn type_take_prefix_rev(state: Type_take_state) -> Type_list {
 
 type Type_take_fuel = __Type__ & Type_list;
 
-pure fn type_take_target(ct: __Comptime__, fuel: Type_take_fuel) -> __Type__ {
+pure fn type_take_target(_ct: __Comptime__, fuel: Type_take_fuel) -> __Type__ {
   __fst__[__Type__][Type_list](fuel)
 }
 
-pure fn type_take_types(ct: __Comptime__, fuel: Type_take_fuel) -> Type_list {
+pure fn type_take_types(_ct: __Comptime__, fuel: Type_take_fuel) -> Type_list {
   __snd__[__Type__][Type_list](fuel)
 }
 
@@ -405,11 +403,11 @@ pub pure fn take_first_type_matching(ct: __Comptime__, target: __Type__, types: 
 
 type Type_multiset_state = Type_list & Comptime_bool;
 
-pure fn type_multiset_remaining(ct: __Comptime__, state: Type_multiset_state) -> Type_list {
+pure fn type_multiset_remaining(_ct: __Comptime__, state: Type_multiset_state) -> Type_list {
   __fst__[Type_list](state)
 }
 
-pure fn type_multiset_ok(ct: __Comptime__, state: Type_multiset_state) -> Comptime_bool {
+pure fn type_multiset_ok(_ct: __Comptime__, state: Type_multiset_state) -> Comptime_bool {
   __snd__[Type_list](state)
 }
 
@@ -489,14 +487,8 @@ pub type Dnf_branch = __Type__;
 /// List of DNF branches for a reflected type.
 pub type Dnf_branch_list = Type_list;
 
-fn dnf_branch_nil() -> Dnf_branch_list { type_nil() }
-
-fn dnf_branch_cons(ct: __Comptime__, head: Dnf_branch, tail: Dnf_branch_list) -> Dnf_branch_list {
-  type_cons(ct, head, tail)
-}
-
 /// Returns the only DNF branch when a list has exactly one branch.
-pub pure fn single_dnf_branch(ct: __Comptime__, xs: Dnf_branch_list) -> Dnf_branch | . {
+pub pure fn single_dnf_branch(_ct: __Comptime__, xs: Dnf_branch_list) -> Dnf_branch | . {
   __either__[.][Dnf_branch & Dnf_branch_list][Dnf_branch | .](
   , Type_list.get(xs)
   , .() -> Dnf_branch | . { __right__[Dnf_branch][.](()) }
@@ -513,7 +505,7 @@ pub pure fn single_dnf_branch(ct: __Comptime__, xs: Dnf_branch_list) -> Dnf_bran
 }
 
 /// Returns the reflected product type carried by a DNF branch.
-pub pure fn dnf_branch_type(ct: __Comptime__, branch: Dnf_branch) -> __Type__ { branch }
+pub pure fn dnf_branch_type(_ct: __Comptime__, branch: Dnf_branch) -> __Type__ { branch }
 
 pure fn combine_dnf_branch_type(ct: __Comptime__, left: __Type__, right: __Type__) -> __Type__ {
   __comptime_if_then_else__(ct)(
@@ -713,7 +705,7 @@ pub rec type { Term_list: . | (__Checked_term__ & Term_list) { pub mk; pub get }
 pub pure fn term_nil() -> Term_list { Term_list.mk(__left__[.][__Checked_term__ & Term_list](())) }
 
 /// Prepends one checked term to a `Term_list`.
-pub pure fn term_cons(ct: __Comptime__, head: __Checked_term__, tail: Term_list) -> Term_list {
+pub pure fn term_cons(_ct: __Comptime__, head: __Checked_term__, tail: Term_list) -> Term_list {
   Term_list.mk(__right__[.][__Checked_term__ & Term_list]((head, tail)))
 }
 
@@ -723,17 +715,17 @@ type Term_take = __Checked_term__ & Term_list;
 
 type Maybe_term_take = Term_take | .;
 
-pure fn some_term(ct: __Comptime__, term: __Checked_term__) -> Maybe_term {
+pure fn some_term(_ct: __Comptime__, term: __Checked_term__) -> Maybe_term {
   __left__[__Checked_term__][.](term)
 }
 
-pure fn no_term(ct: __Comptime__) -> Maybe_term { __right__[__Checked_term__][.](()) }
+pure fn no_term(_ct: __Comptime__) -> Maybe_term { __right__[__Checked_term__][.](()) }
 
-pure fn some_term_take(ct: __Comptime__, term: __Checked_term__, rest: Term_list) -> Maybe_term_take {
+pure fn some_term_take(_ct: __Comptime__, term: __Checked_term__, rest: Term_list) -> Maybe_term_take {
   __left__[Term_take][.]((term, rest))
 }
 
-pure fn no_term_take(ct: __Comptime__) -> Maybe_term_take { __right__[Term_take][.](()) }
+pure fn no_term_take(_ct: __Comptime__) -> Maybe_term_take { __right__[Term_take][.](()) }
 
 pure fn split_first_term(ct: __Comptime__, terms: Term_list) -> Maybe_term_take {
   __either__[.][__Checked_term__ & Term_list][Maybe_term_take](
@@ -767,11 +759,11 @@ pure fn push_term_product(ct: __Comptime__, head: __Checked_term__, state: Maybe
 
 type Fold_term_state = Term_list & Maybe_term;
 
-pure fn fold_term_terms(ct: __Comptime__, state: Fold_term_state) -> Term_list {
+pure fn fold_term_terms(_ct: __Comptime__, state: Fold_term_state) -> Term_list {
   __fst__[Term_list][Maybe_term](state)
 }
 
-pure fn fold_term_acc(ct: __Comptime__, state: Fold_term_state) -> Maybe_term {
+pure fn fold_term_acc(_ct: __Comptime__, state: Fold_term_state) -> Maybe_term {
   __snd__[Term_list][Maybe_term](state)
 }
 
@@ -853,17 +845,17 @@ pub rec type { Slot_list: . | (Slot & Slot_list) { pub mk; pub get } }
 pub pure fn slot_nil() -> Slot_list { Slot_list.mk(__left__[.][Slot & Slot_list](())) }
 
 /// Prepends one typed checked-term slot.
-pub pure fn slot_cons(ct: __Comptime__, head: Slot, tail: Slot_list) -> Slot_list {
+pub pure fn slot_cons(_ct: __Comptime__, head: Slot, tail: Slot_list) -> Slot_list {
   Slot_list.mk(__right__[.][Slot & Slot_list]((head, tail)))
 }
 
 /// Projects the reflected type from a slot.
-pub pure fn slot_type(ct: __Comptime__, slot: Slot) -> __Type__ {
+pub pure fn slot_type(_ct: __Comptime__, slot: Slot) -> __Type__ {
   __fst__[__Type__][__Checked_term__](slot)
 }
 
 /// Projects the checked term from a slot.
-pub pure fn slot_term(ct: __Comptime__, slot: Slot) -> __Checked_term__ {
+pub pure fn slot_term(_ct: __Comptime__, slot: Slot) -> __Checked_term__ {
   __snd__[__Type__][__Checked_term__](slot)
 }
 
@@ -981,19 +973,19 @@ type Product_cursor_tail = __Checked_term__ & Slot_list & Type_list;
 
 type Product_cursor = __Type__ & Product_cursor_tail;
 
-pure fn cursor_type(ct: __Comptime__, cursor: Product_cursor) -> __Type__ {
+pure fn cursor_type(_ct: __Comptime__, cursor: Product_cursor) -> __Type__ {
   __fst__[__Type__][Product_cursor_tail](cursor)
 }
 
-pure fn cursor_term(ct: __Comptime__, cursor: Product_cursor) -> __Checked_term__ {
+pure fn cursor_term(_ct: __Comptime__, cursor: Product_cursor) -> __Checked_term__ {
   __fst__[__Checked_term__][Slot_list & Type_list](__snd__[__Type__][Product_cursor_tail](cursor))
 }
 
-pure fn cursor_acc(ct: __Comptime__, cursor: Product_cursor) -> Slot_list {
+pure fn cursor_acc(_ct: __Comptime__, cursor: Product_cursor) -> Slot_list {
   __fst__[Slot_list][Type_list](__snd__[__Checked_term__][Slot_list & Type_list](__snd__[__Type__][Product_cursor_tail](cursor)))
 }
 
-pure fn cursor_types_rev(ct: __Comptime__, cursor: Product_cursor) -> Type_list {
+pure fn cursor_types_rev(_ct: __Comptime__, cursor: Product_cursor) -> Type_list {
   __snd__[Slot_list][Type_list](__snd__[__Checked_term__][Slot_list & Type_list](__snd__[__Type__][Product_cursor_tail](cursor)))
 }
 
@@ -1157,8 +1149,8 @@ pure fn dnf_bottom_emitter(ct: __Comptime__, result_type: __Type__) -> Dnf_emitt
 pure fn dnf_product_emitter(
 , ct: __Comptime__
 , source: __Type__
-, left: __Type__
-, right: __Type__
+, _left: __Type__
+, _right: __Type__
 , left_emit: Dnf_emitter
 , right_emit: Dnf_emitter
 ) -> Dnf_emitter {
@@ -1216,7 +1208,7 @@ pure fn dnf_sum_emitter(
   }
 }
 
-pure fn dnf_atom_emitter(ct: __Comptime__, source: __Type__) -> Dnf_emitter {
+pure fn dnf_atom_emitter(_ct: __Comptime__, source: __Type__) -> Dnf_emitter {
   .(value: __Checked_term__, mapper: Dnf_term_mapper) -> Comptime_bool & __Checked_term__ {
     mapper(source, value)
   }
@@ -1503,11 +1495,11 @@ type Product_materialize_fuel = __Type__ & Dnf_branch_list;
 // still pass through its measured callback.
 type Product_materialize_attempt = . -> Macro_result;
 
-pure fn product_materialize_target(ct: __Comptime__, fuel: Product_materialize_fuel) -> __Type__ {
+pure fn product_materialize_target(_ct: __Comptime__, fuel: Product_materialize_fuel) -> __Type__ {
   __fst__[__Type__][Dnf_branch_list](fuel)
 }
 
-pure fn product_materialize_candidates(ct: __Comptime__, fuel: Product_materialize_fuel) -> Dnf_branch_list {
+pure fn product_materialize_candidates(_ct: __Comptime__, fuel: Product_materialize_fuel) -> Dnf_branch_list {
   __snd__[__Type__][Dnf_branch_list](fuel)
 }
 
@@ -1714,14 +1706,6 @@ pub pure fn materialize_dnf_branch(
 /// Pair of a taken slot and the remaining slot list.
 pub type Slot_take = Slot & Slot_list;
 
-type Maybe_slot_take = Slot_take | .;
-
-fn some_slot_take(slot: Slot, rest: Slot_list) -> Maybe_slot_take {
-  __left__[Slot_take][.]((slot, rest))
-}
-
-fn no_slot_take() -> Maybe_slot_take { __right__[Slot_take][.](()) }
-
 /// Matched-slot metadata: unmatched target suffix plus remaining source slots.
 pub type Matched_slot_tail = Type_list & Slot_list;
 
@@ -1731,21 +1715,21 @@ pub type Matched_slot = Slot & Matched_slot_tail;
 /// Optional result of finding a matching source slot.
 pub type Maybe_matched_slot = Matched_slot | .;
 
-pure fn matched_slot(ct: __Comptime__, slot: Slot, rest_types: Type_list, rest_slots: Slot_list) -> Maybe_matched_slot {
+pure fn matched_slot(_ct: __Comptime__, slot: Slot, rest_types: Type_list, rest_slots: Slot_list) -> Maybe_matched_slot {
   __left__[Matched_slot][.]((slot, (rest_types, rest_slots)))
 }
 
-pure fn no_matched_slot(ct: __Comptime__) -> Maybe_matched_slot { __right__[Matched_slot][.](()) }
+pure fn no_matched_slot(_ct: __Comptime__) -> Maybe_matched_slot { __right__[Matched_slot][.](()) }
 
-pure fn matched_slot_value(ct: __Comptime__, taken: Matched_slot) -> Slot {
+pure fn matched_slot_value(_ct: __Comptime__, taken: Matched_slot) -> Slot {
   __fst__[Slot][Matched_slot_tail](taken)
 }
 
-pure fn matched_slot_rest_types(ct: __Comptime__, taken: Matched_slot) -> Type_list {
+pure fn matched_slot_rest_types(_ct: __Comptime__, taken: Matched_slot) -> Type_list {
   __fst__[Type_list][Slot_list](__snd__[Slot][Matched_slot_tail](taken))
 }
 
-pure fn matched_slot_rest_slots(ct: __Comptime__, taken: Matched_slot) -> Slot_list {
+pure fn matched_slot_rest_slots(_ct: __Comptime__, taken: Matched_slot) -> Slot_list {
   __snd__[Type_list][Slot_list](__snd__[Slot][Matched_slot_tail](taken))
 }
 
@@ -2182,17 +2166,17 @@ pub pure fn target_slot_nil() -> Target_slot_list {
 }
 
 /// Prepends one target slot.
-pub pure fn target_slot_cons(ct: __Comptime__, head: Target_slot, tail: Target_slot_list) -> Target_slot_list {
+pub pure fn target_slot_cons(_ct: __Comptime__, head: Target_slot, tail: Target_slot_list) -> Target_slot_list {
   Target_slot_list.mk(__right__[.][Target_slot & Target_slot_list]((head, tail)))
 }
 
 /// Projects the target arm type from a target slot.
-pub pure fn target_slot_type(ct: __Comptime__, slot: Target_slot) -> __Type__ {
+pub pure fn target_slot_type(_ct: __Comptime__, slot: Target_slot) -> __Type__ {
   __fst__[__Type__][Type_list](slot)
 }
 
 /// Projects the injection suffix for a target slot.
-pub pure fn target_slot_suffix(ct: __Comptime__, slot: Target_slot) -> Type_list {
+pub pure fn target_slot_suffix(_ct: __Comptime__, slot: Target_slot) -> Type_list {
   __snd__[__Type__][Type_list](slot)
 }
 
@@ -2291,11 +2275,11 @@ pub type Target_slot_take = Target_slot & Target_slot_list;
 /// Optional result for taking one compatible target slot.
 pub type Maybe_target_slot_take = Target_slot_take | .;
 
-pure fn some_target_slot_take(ct: __Comptime__, slot: Target_slot, rest: Target_slot_list) -> Maybe_target_slot_take {
+pure fn some_target_slot_take(_ct: __Comptime__, slot: Target_slot, rest: Target_slot_list) -> Maybe_target_slot_take {
   __left__[Target_slot_take][.]((slot, rest))
 }
 
-pure fn no_target_slot_take(ct: __Comptime__) -> Maybe_target_slot_take {
+pure fn no_target_slot_take(_ct: __Comptime__) -> Maybe_target_slot_take {
   __right__[Target_slot_take][.](())
 }
 
@@ -2467,11 +2451,11 @@ pub pure fn route_result_present(ct: __Comptime__, result: Route_result) -> Comp
   )
 }
 
-pure fn routes_ok(ct: __Comptime__, routes: Route_list) -> Route_result {
+pure fn routes_ok(_ct: __Comptime__, routes: Route_list) -> Route_result {
   __left__[Route_list][__Diagnostic_text__](routes)
 }
 
-pure fn routes_err(ct: __Comptime__, message: __Diagnostic_text__) -> Route_result {
+pure fn routes_err(_ct: __Comptime__, message: __Diagnostic_text__) -> Route_result {
   __right__[Route_list][__Diagnostic_text__](message)
 }
 
@@ -2690,11 +2674,11 @@ pure fn prefix_before_suffix(ct: __Comptime__, targets: Type_list, suffix: Type_
 
 type Inject_prefix_state = __Type__ & __Checked_term__;
 
-pure fn inject_prefix_type(ct: __Comptime__, state: Inject_prefix_state) -> __Type__ {
+pure fn inject_prefix_type(_ct: __Comptime__, state: Inject_prefix_state) -> __Type__ {
   __fst__[__Type__][__Checked_term__](state)
 }
 
-pure fn inject_prefix_term(ct: __Comptime__, state: Inject_prefix_state) -> __Checked_term__ {
+pure fn inject_prefix_term(_ct: __Comptime__, state: Inject_prefix_state) -> __Checked_term__ {
   __snd__[__Type__][__Checked_term__](state)
 }
 
@@ -2774,31 +2758,31 @@ pub pure fn inject_at_suffix(
 
 type Dispatch_state = __Type__ & Term_mapper;
 
-pure fn dispatch_type(ct: __Comptime__, state: Dispatch_state) -> __Type__ {
+pure fn dispatch_type(_ct: __Comptime__, state: Dispatch_state) -> __Type__ {
   __fst__[__Type__][Term_mapper](state)
 }
 
-pure fn dispatch_mapper(ct: __Comptime__, state: Dispatch_state) -> Term_mapper {
+pure fn dispatch_mapper(_ct: __Comptime__, state: Dispatch_state) -> Term_mapper {
   __snd__[__Type__][Term_mapper](state)
 }
 
 type Dispatch_loop_state = Route_list & Dispatch_state;
 
-pure fn dispatch_routes(ct: __Comptime__, state: Dispatch_loop_state) -> Route_list {
+pure fn dispatch_routes(_ct: __Comptime__, state: Dispatch_loop_state) -> Route_list {
   __fst__[Route_list][Dispatch_state](state)
 }
 
-pure fn dispatch_state(ct: __Comptime__, state: Dispatch_loop_state) -> Dispatch_state {
+pure fn dispatch_state(_ct: __Comptime__, state: Dispatch_loop_state) -> Dispatch_state {
   __snd__[Route_list][Dispatch_state](state)
 }
 
 type Dispatch_result = Term_mapper | __Diagnostic_text__;
 
-pure fn dispatch_ok(ct: __Comptime__, mapper: Term_mapper) -> Dispatch_result {
+pure fn dispatch_ok(_ct: __Comptime__, mapper: Term_mapper) -> Dispatch_result {
   __left__[Term_mapper][__Diagnostic_text__](mapper)
 }
 
-pure fn dispatch_err(ct: __Comptime__, message: __Diagnostic_text__) -> Dispatch_result {
+pure fn dispatch_err(_ct: __Comptime__, message: __Diagnostic_text__) -> Dispatch_result {
   __right__[Term_mapper][__Diagnostic_text__](message)
 }
 
@@ -2978,48 +2962,15 @@ pub pure fn build_sum_from_routes(
   )
 }
 
-type Type_pair_result = Type_pair | __Diagnostic_text__;
-
-fn type_pair_ok(left: __Type__, right: __Type__) -> Type_pair_result {
-  __left__[Type_pair][__Diagnostic_text__]((left, right))
-}
-
-fn type_pair_err(message: __Diagnostic_text__) -> Type_pair_result {
-  __right__[Type_pair][__Diagnostic_text__](message)
-}
-
-fn first_two_types(ct: __Comptime__, types: Type_list) -> Type_pair_result {
-  __either__[.][__Type__ & Type_list][Type_pair_result](
-  , Type_list.get(types)
-  , .(_empty: .) -> Type_pair_result {
-      type_pair_err(__"type spine has fewer than two slots"__(ct))
-    }
-  , .(first_cell: __Type__ & Type_list) -> Type_pair_result {
-      __either__[.][__Type__ & Type_list][Type_pair_result](
-      , Type_list.get(__snd__[__Type__][Type_list](first_cell))
-      , .(_one: .) -> Type_pair_result {
-          type_pair_err(__"type spine has fewer than two slots"__(ct))
-        }
-      , .(second_cell: __Type__ & Type_list) -> Type_pair_result {
-          type_pair_ok(
-          , __fst__[__Type__][Type_list](first_cell)
-          , __fst__[__Type__][Type_list](second_cell)
-          )
-        }
-      )
-    }
-  )
-}
-
 type Type_term = __Type__ & __Checked_term__;
 
 type Type_term_result = Type_term | __Diagnostic_text__;
 
-pure fn type_term_ok(ct: __Comptime__, typ: __Type__, term: __Checked_term__) -> Type_term_result {
+pure fn type_term_ok(_ct: __Comptime__, typ: __Type__, term: __Checked_term__) -> Type_term_result {
   __left__[Type_term][__Diagnostic_text__]((typ, term))
 }
 
-pure fn type_term_err(ct: __Comptime__, message: __Diagnostic_text__) -> Type_term_result {
+pure fn type_term_err(_ct: __Comptime__, message: __Diagnostic_text__) -> Type_term_result {
   __right__[Type_term][__Diagnostic_text__](message)
 }
 
@@ -3155,11 +3106,11 @@ pure fn flatten_sum_once(ct: __Comptime__, current_type: __Type__, value: __Chec
 
 type Flatten_state = Type_term;
 
-pure fn flatten_state_type(ct: __Comptime__, state: Flatten_state) -> __Type__ {
+pure fn flatten_state_type(_ct: __Comptime__, state: Flatten_state) -> __Type__ {
   __fst__[__Type__][__Checked_term__](state)
 }
 
-pure fn flatten_state_term(ct: __Comptime__, state: Flatten_state) -> __Checked_term__ {
+pure fn flatten_state_term(_ct: __Comptime__, state: Flatten_state) -> __Checked_term__ {
   __snd__[__Type__][__Checked_term__](state)
 }
 

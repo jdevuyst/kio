@@ -3,12 +3,12 @@ mod floats/main;
 import floats { fn add_f32; fn add_f64; fn f32_to_string; fn f64_to_string; fn mul_f64; fn print }
 import floats { type F32; type F64; type String }
 
-fn print_f32(n: F32) { let s = f32_to_string(n); let l = print(s); print("\n"[String]) }
+fn print_f32(n: F32) { let s = f32_to_string(n); print(s); print("\n"[String]) }
 
-fn print_f64(n: F64) { let s = f64_to_string(n); let l = print(s); print("\n"[String]) }
+fn print_f64(n: F64) { let s = f64_to_string(n); print(s); print("\n"[String]) }
 
 pub fn main() {
-  let a = print_f64(add_f64(1.5[F64], 2.5[F64]));
-  let b = print_f64(mul_f64(0.1[F64], 3.0[F64]));
+  print_f64(add_f64(1.5[F64], 2.5[F64]));
+  print_f64(mul_f64(0.1[F64], 3.0[F64]));
   print_f32(add_f32(0.1[F32], 0.2[F32]))
 }

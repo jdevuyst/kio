@@ -29,14 +29,14 @@ type { F: I32 { pub mk; pub get } }
 fn handle(p: (A | B) & (C | D) & (E | F)) -> String {
   match(p) {
     (
-    , .(x: A, y: C, z: E) { "ace\n" }
-    , .(x: A, y: C, z: F) { "acf\n" }
-    , .(x: A, y: D, z: E) { "ade\n" }
-    , .(x: A, y: D, z: F) { "adf\n" }
-    , .(x: B, y: C, z: E) { "bce\n" }
-    , .(x: B, y: C, z: F) { "bcf\n" }
-    , .(x: B, y: D, z: E) { "bde\n" }
-    , .(x: B, y: D, z: F) { "bdf\n" }
+    , .(_x: A, _y: C, _z: E) { "ace\n" }
+    , .(_x: A, _y: C, _z: F) { "acf\n" }
+    , .(_x: A, _y: D, _z: E) { "ade\n" }
+    , .(_x: A, _y: D, _z: F) { "adf\n" }
+    , .(_x: B, _y: C, _z: E) { "bce\n" }
+    , .(_x: B, _y: C, _z: F) { "bcf\n" }
+    , .(_x: B, _y: D, _z: E) { "bde\n" }
+    , .(_x: B, _y: D, _z: F) { "bdf\n" }
     )
   }
 }

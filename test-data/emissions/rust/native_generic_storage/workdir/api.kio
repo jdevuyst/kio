@@ -13,13 +13,13 @@ pub fn save_any[A](value: A) { save[A](value) }
 pub fn load_product() -> Number & Number { load[Number & Number]() }
 
 pub fn load_product_first() -> Number {
-  let .(first: Number, second: Number) = load[Number & Number]();
+  let .(first: Number, _second: Number) = load[Number & Number]();
   first
 }
 
 pub fn load_pair() -> Pair { load[Pair]() }
 
 pub fn load_first() -> Number {
-  let .(first: Number, second: Number) = Pair.get(load[Pair]());
+  let .(first: Number, _second: Number) = Pair.get(load[Pair]());
   first
 }

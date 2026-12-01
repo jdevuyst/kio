@@ -1,0 +1,9 @@
+{
+  "same_module_private_macro_call": {
+    "reason": "The private declarations are the compiler acceptance examples for a call to a private macro in its defining module.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 41, 50, "unit_impl"],
+      ["main.kio", "UnusedPrivateDeclaration", 182, 186, "main"]
+    ]
+  }
+}

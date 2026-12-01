@@ -13,8 +13,7 @@ import fold/validate {
   type Symmetric
 }
 import macros/row_macros { macro select }
-import testapi { type Array; type Bool; type I32; type String }
-import testapi/array as array;
+import testapi { type Array; type I32; type String }
 import testapi/fmt as fmt;
 import testapi/io as io;
 

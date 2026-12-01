@@ -12,19 +12,19 @@ type { C: . { pub mk; pub get } }
 // coercion. Source `A & B` projects to `A`, then widens into the
 // target sum's `A` arm. `align` rejects this (no R-Project-Prod);
 // `onto` rejects this (no R-Widen-Sum). Only `ease` admits both.
-fn project_then_widen(p: A & B) -> A | C { ease(p) }
+fn _project_then_widen(p: A & B) -> A | C { ease(p) }
 
 // R-Project-Prod alone: `A & B & C → A`. Inherited from `onto`'s
 // rule subset.
-fn project_only(p: A & B & C) -> A { ease(p) }
+fn _project_only(p: A & B & C) -> A { ease(p) }
 
 // R-Widen-Sum alone: `A → A | B`. Inherited from `into`'s and
 // `align`'s rule subsets.
-fn widen_only(a: A) -> A | B { ease(a) }
+fn _widen_only(a: A) -> A | B { ease(a) }
 
 // R-Collapse-Sum alone: `A | A → A`. Inherited from `onto`'s and
 // `align`'s rule subsets.
-fn collapse_only(s: A | A) -> A { ease(s) }
+fn _collapse_only(s: A | A) -> A { ease(s) }
 
 // All three length-changing rules ease admits, composed via DNF:
 // source `(A & B) | (A & B & C) | A` distributes through the
@@ -32,4 +32,4 @@ fn collapse_only(s: A | A) -> A { ease(s) }
 // the three like-typed arms onto the target's single `A`. The
 // no-duplication identity holds: each source factor `a` is named
 // once on its arm — never copied into two target slots.
-fn widen_project_collapse(s: (A & B) | (A & B & C) | A) -> A { ease(s) }
+fn _widen_project_collapse(s: (A & B) | (A & B & C) | A) -> A { ease(s) }

@@ -8,8 +8,6 @@
 /// idempotent on an already-qualified path, so this type-checks.
 mod main;
 
-import __intrinsics__;
-
 import repmod { type Rep; macro repmod }
 
 pub fn use_rep() -> Rep { Rep.get(repmod(())); Rep.mk(()) }

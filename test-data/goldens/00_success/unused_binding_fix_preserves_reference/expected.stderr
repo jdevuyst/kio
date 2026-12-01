@@ -1,0 +1,2 @@
+main.kio:7:7: warning: unused binding `value`
+  help: Rename `value` to `_value_`

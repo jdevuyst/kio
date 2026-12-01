@@ -14,14 +14,14 @@ fn use_id(f: [T] T -> T) { f[.](()) }
 // receiving slot expects `∀T. (T) → T`. The two polytypes are
 // alpha-equivalent, so structural equivalence on `Forall`
 // admits the call without instantiating or skolemizing.
-pub fn main() { use_id(id) }
+fn use_single_binder() { use_id(id) }
 
 // Second exemplar with two binders: `fst`'s declared scheme is
 // `∀A B. (A & B) -> A`; `use_fst`'s parameter slot expects
 // `∀X Y. (X & Y) -> X`. Same alpha-equivalence rule decides
 // admissibility.
-fn fst[A][B](x: A, y: B) -> A { x }
+fn fst[A][B](x: A, _y: B) -> A { x }
 
 fn use_fst(g: [X][Y] (X & Y) -> X) { g[.][.]((), ()) }
 
-fn main_fst() { use_fst(fst) }
+pub fn main() { use_single_binder(); use_fst(fst) }

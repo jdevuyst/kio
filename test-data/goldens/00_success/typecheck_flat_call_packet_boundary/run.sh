@@ -3,4 +3,4 @@
 # routing a type-shaped argument into a returned universal layer.
 set -u
 cd workdir || exit
-"$KIO_BIN" check
+"$KIO_BIN" check && "$KIO_BIN" test >/dev/null

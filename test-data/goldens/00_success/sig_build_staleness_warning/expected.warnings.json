@@ -1,0 +1,19 @@
+{
+  "app": {
+    "reason": "The case checks and builds the package before and after it breaks its sealed contract. The script checks exactly which edits produce the advisory.",
+    "operations": {
+      "check": [
+        {},
+        {
+          "signature": true
+        }
+      ],
+      "build": [
+        {},
+        {
+          "signature": true
+        }
+      ]
+    }
+  }
+}

@@ -6,9 +6,9 @@ import testapi/io { fn print }
 // Multi-group module functions, typed `String -> String -> String`.
 // Each carries two value groups, so applying one group at a time —
 // `pick(x)(y)` — must curry: each group is a separate callable layer.
-fn pick_first(a: String)(b: String) -> String { a }
+fn pick_first(a: String)(_b: String) -> String { a }
 
-fn pick_second(a: String)(b: String) -> String { b }
+fn pick_second(_a: String)(b: String) -> String { b }
 
 // Return a multi-group module fn *as a value*. The returned value's
 // type curries the type (`String -> String -> String`), so the

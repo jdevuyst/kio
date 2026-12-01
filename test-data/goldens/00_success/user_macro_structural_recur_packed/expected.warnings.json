@@ -1,0 +1,10 @@
+{
+  "user_macro_structural_recur_packed": {
+    "reason": "The private declarations are the compiler acceptance examples for structural recursion with packed arguments.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 102, 116, "direct_witness"],
+      ["main.kio", "UnusedPrivateDeclaration", 148, 164, "indirect_witness"],
+      ["main.kio", "UnusedPrivateDeclaration", 195, 211, "bare_hof_witness"]
+    ]
+  }
+}

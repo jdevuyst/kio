@@ -3,7 +3,6 @@
 /// the module-qualified spelling of the same carrier.
 mod testapi/main;
 
-import testapi { type I32 }
 import testapi/arith { fn add_i32 }
 import testapi/fmt { fn int_to_string }
 import testapi/io { fn print }

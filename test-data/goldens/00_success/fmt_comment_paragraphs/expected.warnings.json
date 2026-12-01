@@ -1,0 +1,8 @@
+{
+  "main": {
+    "reason": "The formatter compares the documentation and body comment paragraphs attached to the standalone function.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 42, 43, "f"]
+    ]
+  }
+}

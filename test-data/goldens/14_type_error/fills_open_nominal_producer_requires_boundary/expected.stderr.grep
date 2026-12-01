@@ -1,2 +1,2 @@
 cannot infer type argument `A` from the available type information
-boxed\(\.\(\) \{ \(\) \}\)
+boxed\(\.\{ \(\) \}\)

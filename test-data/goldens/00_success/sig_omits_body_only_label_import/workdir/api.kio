@@ -11,4 +11,4 @@ pub fn keep(value: Kept) -> Kept { value }
 
 pub fn keep_qualified(value: t.Kept) -> t.Kept { value }
 
-pub fn shadow(value: A)[A](shadowed: A) -> A { shadowed }
+pub fn shadow(_value: A)[A](shadowed: A) -> A { shadowed }

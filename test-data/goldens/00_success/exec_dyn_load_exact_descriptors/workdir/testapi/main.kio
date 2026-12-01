@@ -763,7 +763,7 @@ fn ordinary_i32_literal_representation() -> String {
     (
     , .(scalar: Scalar) {
         match(scalar_as_i32(scalar)) {
-          (.(value: I32) { "i32"[String] }, .(_wrong: .) { "not-i32"[String] })
+          (.(_value: I32) { "i32"[String] }, .(_wrong: .) { "not-i32"[String] })
         }
       }
     , .(_missing: .) { "not-scalar"[String] }
@@ -777,7 +777,7 @@ fn text_i32_literal_representation() -> String {
     (
     , .(scalar: Scalar) {
         match(scalar_as_str(scalar)) {
-          (.(value: String) { "string"[String] }, .(_wrong: .) { "not-string"[String] })
+          (.(_value: String) { "string"[String] }, .(_wrong: .) { "not-string"[String] })
         }
       }
     , .(_missing: .) { "not-scalar"[String] }

@@ -1,18 +1,17 @@
 mod testapi/main;
 
-import macros/control {macro if}
+import macros/control { macro if }
 import testapi as host;
-import testapi {type Bool}
 import testapi/arith as arith;
 import testapi/fmt as fmt;
 import testapi/io as io;
 import testapi/iter as iter;
 
 rec(iter.loop) fn answer(n: host.I32) -> host.I32 {
-  if (arith.leq_i32(n, 0)) {
+  if(arith.leq_i32(n, 0)) {
     41
   } else {
-    let result = recur(,,, cont ,,,) answer(0);
+    let result = recur(cont) answer(0);
     io.print("continued\n");
     result
   }

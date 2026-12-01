@@ -211,6 +211,9 @@ pub trait Pipeline {
         context: &Self::LoweringContext,
         file_path: PathBuf,
         module: Module<Surface>,
+        #[cfg(feature = "cli")] operator_uses: Option<
+            &mut Vec<crate::scope_walk::ResolvedOperatorUse>,
+        >,
     ) -> Result<Module<Self::LoweredPhase>, LocatedError>;
 
     /// Return the package file lowered while building the context.

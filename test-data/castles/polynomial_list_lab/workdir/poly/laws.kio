@@ -20,7 +20,6 @@ import poly/render as render;
 import testapi { type Bool; type I32; type String }
 import testapi/arith { fn add_i32; fn eq_i32; fn mul_i32 }
 import testapi/fmt { fn int_to_string }
-import testapi/iter { fn loop }
 import testapi/text { fn string_concat }
 
 /// One finite runtime check: its law name, fixture claim, observed value, and verdict.

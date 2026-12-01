@@ -607,7 +607,7 @@ fn skip_line(src: String, start: I32, len: I32) -> I32 {
 }
 
 // Whether a `/` at `pos` opens a line comment: a second `/` follows.
-fn is_comment_start(src: String, len: I32, pos: I32, c: I32) -> Bool {
+fn is_comment_start(src: String, _len: I32, pos: I32, c: I32) -> Bool {
   if(eq_i32(c, c_slash())) {
     match(char_at(src, add_i32(pos, 1[I32]))) {
       (.(c2: I32) { eq_i32(c2, c_slash()) }, .(_e: .) { .f[Bool] })

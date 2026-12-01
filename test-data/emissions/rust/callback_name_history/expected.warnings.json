@@ -1,0 +1,9 @@
+{
+  "callback": {
+    "reason": "The Rust client implements the value callback traits under their recorded source labels before and after the naming collision.",
+    "source": [
+      ["contacts.kio", "LocalBinding", 28, 33],
+      ["contacts.kio", "LocalBinding", 114, 119]
+    ]
+  }
+}

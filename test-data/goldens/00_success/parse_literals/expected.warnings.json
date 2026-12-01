@@ -1,0 +1,20 @@
+{
+  "litdemo": {
+    "reason": "The private declarations are the compiler acceptance examples for the accepted literal forms.",
+    "source": [
+      ["litdemo/main.kio", "UnusedPrivateDeclaration", 115, 123, "s_simple"],
+      ["litdemo/main.kio", "UnusedPrivateDeclaration", 150, 159, "s_escapes"],
+      ["litdemo/main.kio", "UnusedPrivateDeclaration", 198, 201, "b_t"],
+      ["litdemo/main.kio", "UnusedPrivateDeclaration", 223, 226, "b_f"],
+      ["litdemo/main.kio", "UnusedPrivateDeclaration", 248, 252, "i8_v"],
+      ["litdemo/main.kio", "UnusedPrivateDeclaration", 275, 280, "i32_v"],
+      ["litdemo/main.kio", "UnusedPrivateDeclaration", 305, 310, "u64_v"],
+      ["litdemo/main.kio", "UnusedPrivateDeclaration", 341, 347, "i128_v"],
+      ["litdemo/main.kio", "UnusedPrivateDeclaration", 412, 417, "f32_v"],
+      ["litdemo/main.kio", "UnusedPrivateDeclaration", 445, 450, "f64_v"],
+      ["litdemo/main.kio", "UnusedPrivateDeclaration", 478, 485, "f64_exp"],
+      ["litdemo/main.kio", "UnusedPrivateDeclaration", 515, 524, "f64_exp_n"],
+      ["litdemo/main.kio", "UnusedPrivateDeclaration", 554, 561, "f64_sep"]
+    ]
+  }
+}

@@ -13,7 +13,7 @@ import macros/match { macro match }
 import macros/spine_macros { macro widen_sum }
 import prime { type Term }
 import result { type Ev_done; type Ev_stuck }
-import testapi { type Bool; type F64; type Scalar; type String }
+import testapi { type F64; type Scalar; type String }
 import testapi/arith { fn add_f64; fn sub_f64 }
 import testapi/fmt { fn f64_to_string }
 import testapi/io { fn print }

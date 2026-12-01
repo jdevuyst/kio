@@ -1,0 +1,12 @@
+{
+  "type_guest": {
+    "reason": "The loaded guest must refuse access to its scoped projector, nominal type and function. The host transcript checks these rejections.",
+    "source": [
+      ["guest.kio", "UnusedScopedDeclaration", 372, 375, "Token.get"],
+      ["guest.kio", "UnusedScopedDeclaration", 452, 456, "Leak"],
+      ["guest.kio", "UnusedScopedDeclaration", 468, 470, "Leak.mk"],
+      ["guest.kio", "UnusedScopedDeclaration", 476, 479, "Leak.get"],
+      ["guest.kio", "UnusedScopedDeclaration", 558, 567, "hidden_fn"]
+    ]
+  }
+}

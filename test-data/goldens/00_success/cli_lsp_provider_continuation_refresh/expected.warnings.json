@@ -1,0 +1,8 @@
+{
+  "pkg": {
+    "reason": "The editor request starts inside run and changes its provider while the request is in flight.",
+    "source": [
+      ["pkg/main.kio", "UnusedPrivateDeclaration", 56, 59, "run"]
+    ]
+  }
+}

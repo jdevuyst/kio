@@ -3,5 +3,10 @@ mod rank_n_pair;
 fn identity[A](value: A) -> A { value }
 
 fn retain_tail() {
-  .(function, done: .) { done }((identity, ()))
+  .(_function, done: .) { done }((identity, ()))
+}
+
+equiv return_unit_tail() {
+  retain_tail();
+  ()
 }

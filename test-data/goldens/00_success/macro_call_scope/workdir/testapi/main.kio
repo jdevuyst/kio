@@ -15,7 +15,7 @@ fn pattern() -> String { let .(keep, _) = (ordinary, ()); keep("ignored") }
 fn numbered() -> String { let .keep. = ordinary; keep1("ignored") }
 
 pub fn main() {
-  print(keep("macro\n"));
+  print(keep1("macro\n"));
   print("forward\n".>keep);
   print(keep.<"reverse\n");
   print(parameter(ordinary));

@@ -1,6 +1,6 @@
 mod testapi/main;
 
-import geo/area { type Boxed; fn box; fn unbox }
+import geo/area { fn box; fn unbox }
 import testapi { type String }
 import testapi/io { fn print }
 

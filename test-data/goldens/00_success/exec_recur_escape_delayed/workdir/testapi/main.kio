@@ -1,7 +1,7 @@
 mod testapi/main;
 
 import macros/control { macro if }
-import testapi { type Bool; type I32; type String }
+import testapi { type Bool; type I32 }
 import testapi/arith as arith;
 import testapi/config { fn depth }
 import testapi/fmt as fmt;

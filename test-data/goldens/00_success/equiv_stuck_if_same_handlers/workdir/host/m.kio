@@ -1,6 +1,6 @@
 mod host/m;
 
-import host { type Bool; type Input; fn bar; fn condition; fn foo }
+import host { type Input; fn bar; fn condition; fn foo }
 import macros/control { macro if }
 
 equiv stuck_if_eq(x: Input) {

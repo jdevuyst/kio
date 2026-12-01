@@ -1,0 +1,11 @@
+{
+  "main": {
+    "reason": "The formatter compares a parameter pattern and a local pattern with comments. Each pattern names both components and returns the first.",
+    "source": [
+      ["main.kio", "LocalBinding", 41, 42],
+      ["main.kio", "LocalBinding", 81, 82],
+      ["main.kio", "UnusedPrivateDeclaration", 13, 18, "first"],
+      ["main.kio", "UnusedPrivateDeclaration", 57, 62, "local"]
+    ]
+  }
+}

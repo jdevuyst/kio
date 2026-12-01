@@ -3,11 +3,11 @@ mod testapi/main;
 import testapi { type String }
 import testapi/io { fn print }
 
-fn cat(a: String, b: String) -> String { a }
+fn cat(a: String, _b: String) -> String { a }
 
-fn cat2(a: String, b: String) -> String { a }
+fn cat2(a: String, _b: String) -> String { a }
 
-fn apply(f: String, x: String) -> String { f }
+fn apply(f: String, _x: String) -> String { f }
 
 fn ann(payload: String) -> String { payload }
 
@@ -32,6 +32,6 @@ pub fn main() {
   // `f $ g $ h` — right-greedy `$` chains itself.
   print("f" $ "g" $ "h");
   print("\n");
-  // Prefix-greedy: `$$ a + b` parses as `ann(cat(a, b))`.
-  print($$ "a" + "b")
+  // The prefix operator also takes a complete binary expression.
+  print($$ "a" * "b")
 }

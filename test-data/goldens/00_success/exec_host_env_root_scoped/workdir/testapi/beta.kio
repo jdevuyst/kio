@@ -3,5 +3,3 @@ mod testapi/beta;
 import testapi { type I32 }
 
 host fn print(p0: I32);
-
-fn unused() { () }

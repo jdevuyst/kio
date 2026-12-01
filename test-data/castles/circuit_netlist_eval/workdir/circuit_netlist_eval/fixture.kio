@@ -20,7 +20,6 @@ import circuit_netlist_eval/domain {
   type Truth_ok;
   type Warning_count
 }
-import testapi { type Bool; type I32 }
 
 pub fn initial_state() -> State {
   (

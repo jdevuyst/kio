@@ -56,49 +56,12 @@ type Type_view_tail2 = Type_pair | Type_view_tail3;
 
 type Type_view_tail1 = . | Type_view_tail2;
 
-pure fn function_param(ct: __Comptime__, view: Function_view) -> __Type__ {
+pure fn function_param(_ct: __Comptime__, view: Function_view) -> __Type__ {
   __fst__[__Type__][__Type__](view)
 }
 
-pure fn function_result(ct: __Comptime__, view: Function_view) -> __Type__ {
+pure fn function_result(_ct: __Comptime__, view: Function_view) -> __Type__ {
   __snd__[__Type__][__Type__](view)
-}
-
-/// Builds the unit type representation.
-fn rep_unit() -> Type_rep { Type_rep.mk(__left__[Rep_unit][Type_rep_tail1](Rep_unit.mk(()))) }
-
-/// Builds the bottom type representation.
-fn rep_bottom() -> Type_rep {
-  Type_rep.mk(__right__[Rep_unit][Type_rep_tail1](__left__[Rep_bottom][Type_rep_tail2](Rep_bottom.mk(()))))
-}
-
-/// Builds a product type representation from left and right children.
-fn rep_product(left: Type_rep, right: Type_rep) -> Type_rep {
-  Type_rep.mk(__right__[Rep_unit][Type_rep_tail1](__right__[Rep_bottom][Type_rep_tail2](__left__[Rep_product][Type_rep_tail3](Rep_product.mk((
-  , left
-  , right
-  ))))))
-}
-
-/// Builds a sum type representation from left and right children.
-fn rep_sum(left: Type_rep, right: Type_rep) -> Type_rep {
-  Type_rep.mk(__right__[Rep_unit][Type_rep_tail1](__right__[Rep_bottom][Type_rep_tail2](__right__[Rep_product][Type_rep_tail3](__left__[Rep_sum][Type_rep_tail4](Rep_sum.mk((
-  , left
-  , right
-  )))))))
-}
-
-/// Builds a function type representation from parameter and result children.
-fn rep_function(param: Type_rep, result: Type_rep) -> Type_rep {
-  Type_rep.mk(__right__[Rep_unit][Type_rep_tail1](__right__[Rep_bottom][Type_rep_tail2](__right__[Rep_product][Type_rep_tail3](__right__[Rep_sum][Type_rep_tail4](__left__[Rep_function][Rep_opaque](Rep_function.mk((
-  , param
-  , result
-  ))))))))
-}
-
-/// Builds the opaque type representation.
-fn rep_opaque() -> Type_rep {
-  Type_rep.mk(__right__[Rep_unit][Type_rep_tail1](__right__[Rep_bottom][Type_rep_tail2](__right__[Rep_product][Type_rep_tail3](__right__[Rep_sum][Type_rep_tail4](__right__[Rep_function][Rep_opaque](Rep_opaque.mk(())))))))
 }
 
 pure fn type_rep_tail4_type(

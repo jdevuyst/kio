@@ -10,4 +10,4 @@ fn identity[A][B](value: A) -> A { value }
 
 fn factory() -> Receiver { observe(); Receiver.mk(identity) }
 
-pub fn main() { let unused = Receiver.get(factory()); consume() }
+pub fn main() { let _unused = Receiver.get(factory()); consume() }

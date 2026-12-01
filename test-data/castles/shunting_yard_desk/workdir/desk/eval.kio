@@ -36,12 +36,12 @@ import desk/outcome {
   fn extra_operand_fault;
   fn failed_answer
 }
-import desk/step { type Action; type App; type Lit; type Step; fn act_of; fn spot_of }
+import desk/step { type App; type Lit; type Step; fn act_of; fn spot_of }
 import macros/control { macro if }
 import macros/match { macro match }
 import macros/row_macros { macro select }
 import macros/spine_macros { macro widen_sum }
-import testapi { type Bool; type I32 }
+import testapi { type I32 }
 import testapi/arith { fn add_i32; fn div_i32; fn lt_i32; fn mod_i32; fn mul_i32; fn sub_i32 }
 import testapi/iter { fn loop }
 

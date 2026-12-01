@@ -9,3 +9,8 @@ fn identity_app[*F][A](value: F[A]) -> F[A] { value }
 fn take[*G][V](_value: V, _wrapped: G[V]) { () }
 
 fn defers_unknown_head() { take(1[I32], identity_app(Box.mk(2))) }
+
+equiv inferred_constructor() {
+  defers_unknown_head();
+  ()
+}

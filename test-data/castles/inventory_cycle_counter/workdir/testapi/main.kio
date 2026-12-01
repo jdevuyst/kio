@@ -3,7 +3,6 @@ mod testapi/main;
 import inventory_cycle_counter/audit as audit;
 import inventory_cycle_counter/model as model;
 import inventory_cycle_counter/report as report;
-import testapi { type String }
 import testapi/fmt as fmt;
 import testapi/io { fn print }
 import testapi/text { fn string_concat }

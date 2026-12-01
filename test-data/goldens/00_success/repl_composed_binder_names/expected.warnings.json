@@ -1,0 +1,12 @@
+{
+  "left": {
+    "reason": "The REPL uses the module imports in interactive expressions and displays the parameter names of the generic functions.",
+    "source": [
+      ["left.kio", "LocalBinding", 29, 34],
+      ["left.kio", "LocalBinding", 131, 136],
+      ["main.kio", "UnusedImport", 11, 28],
+      ["main.kio", "UnusedImport", 29, 47],
+      ["right.kio", "LocalBinding", 31, 36]
+    ]
+  }
+}

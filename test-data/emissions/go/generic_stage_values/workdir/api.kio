@@ -29,7 +29,7 @@ pub fn make_compound_callback() -> Box[(Number -> Count) & (Number -> Count)] {
 }
 
 pub fn run_compound_callback(value: Box[(Number -> Count) & (Number -> Count)], n: Number) -> Count {
-  let .(f: Number -> Count, g: Number -> Count) = extract(value);
+  let .(f: Number -> Count, _g: Number -> Count) = extract(value);
   f(n)
 }
 
@@ -61,7 +61,7 @@ pub fn staged_ordered_callback() -> Box[(Number -> Count) & (Number -> Count)] {
 
 pub fn local_stage_callback() -> Box[(Number -> Count) & (Number -> Count)] {
   let choose = Compounder.get(compounder());
-  let first = choose[Number -> Count](.(n: Number) { observe(n) });
+  let _first = choose[Number -> Count](.(n: Number) { observe(n) });
   choose[Number -> Count](.(n: Number) { observe(n) })
 }
 
@@ -75,8 +75,8 @@ pub fn run_nested_callback(
 , value: Box[((Number -> Count) & (Number -> Count)) & (Number -> Count)]
 , n: Number
 ) -> Count {
-  let .(inner: (Number -> Count) & (Number -> Count), outer: Number -> Count) = extract(value);
-  let .(first: Number -> Count, second: Number -> Count) = inner;
+  let .(inner: (Number -> Count) & (Number -> Count), _outer: Number -> Count) = extract(value);
+  let .(first: Number -> Count, _second: Number -> Count) = inner;
   first(n)
 }
 
@@ -87,8 +87,8 @@ pub fn inter_callback(n: Number) -> Box[((Number -> Count) & (Number -> Count)) 
 }
 
 pub fn run_inter_callback(value: Box[((Number -> Count) & (Number -> Count)) & Number], n: Number) -> Count {
-  let .(inner: (Number -> Count) & (Number -> Count), other: Number) = extract(value);
-  let .(first: Number -> Count, second: Number -> Count) = inner;
+  let .(inner: (Number -> Count) & (Number -> Count), _other: Number) = extract(value);
+  let .(first: Number -> Count, _second: Number -> Count) = inner;
   first(n)
 }
 

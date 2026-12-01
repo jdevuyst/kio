@@ -15,3 +15,8 @@ fn elided() -> Out {
 fn placeholders() -> Out {
   apply[_][_](.(value: .) { make[_][_](value) }, ())
 }
+
+equiv inferred_results_agree() {
+  elided();
+  placeholders()
+}

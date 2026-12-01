@@ -1,0 +1,8 @@
+{
+  "fills_written_callback_missing_result": {
+    "reason": "The private declarations are the compiler acceptance examples for inference of a callback result across a macro call.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 186, 189, "run"]
+    ]
+  }
+}

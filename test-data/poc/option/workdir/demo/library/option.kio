@@ -5,7 +5,6 @@ mod library/option;
 import library/core {
   type Option;
   fn and_then;
-  fn apply;
   fn bind;
   fn cat_step;
   fn from_option;
@@ -23,7 +22,7 @@ import library/core {
 import library/list/core { fn uncons }
 import library/macros/control { type Bool as Control_bool; macro if }
 import library/macros/match { macro match }
-import library/macros/spine_macros { macro flatten_sum; macro narrow_sum; macro widen_sum }
+import library/macros/spine_macros { macro widen_sum }
 import list/core { type List }
 import option_host as _rehost_gphahegjgpgofpgigphdhe;
 

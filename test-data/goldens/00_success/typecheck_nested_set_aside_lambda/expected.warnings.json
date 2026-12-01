@@ -1,0 +1,10 @@
+{
+  "nested_set_aside_lambda": {
+    "reason": "The private declarations are the compiler acceptance examples for deferred inference for a nested lambda.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 14, 19, "apply"],
+      ["main.kio", "UnusedPrivateDeclaration", 60, 64, "same"],
+      ["main.kio", "UnusedPrivateDeclaration", 100, 103, "run"]
+    ]
+  }
+}

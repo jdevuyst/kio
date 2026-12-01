@@ -23,7 +23,6 @@ import gc/report {
 import gc/sweep { type Live_objects; fn sweep }
 import gc/verify { fn audit }
 import macros/row_macros { macro select }
-import testapi { type String }
 
 pub fn main() {
   let image = build_image();

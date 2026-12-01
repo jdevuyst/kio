@@ -14,7 +14,6 @@ import macros/spine_macros { macro widen_sum }
 import query/list as list;
 import query/schema as schema;
 import query/value as value;
-import testapi { type Bool; type I32; type String }
 import testapi/iter { fn loop }
 
 pub type Cell = { Cell_col: schema.Col; Cell_val: value.Value };

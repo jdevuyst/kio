@@ -5,7 +5,7 @@
 mod datalog/symbols;
 
 import macros/control { macro if }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith { fn add_i32; fn eq_i32; fn leq_i32; fn sub_i32 }
 import testapi/fmt { fn int_to_string }
 

@@ -1,0 +1,10 @@
+{
+  "widget": {
+    "reason": "The consumer must be denied access to the scoped Token after dependency retyping. Its declarations remain in the standalone library.",
+    "source": [
+      ["store.kio", "UnusedScopedDeclaration", 30, 35, "Token"],
+      ["store.kio", "UnusedScopedDeclaration", 45, 47, "Token.mk"],
+      ["store.kio", "UnusedScopedDeclaration", 53, 56, "Token.get"]
+    ]
+  }
+}

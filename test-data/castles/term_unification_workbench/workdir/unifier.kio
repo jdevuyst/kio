@@ -8,7 +8,7 @@ import macros/row_macros { macro select }
 import macros/spine_macros { macro widen_sum }
 import substitutions as subst;
 import terms as term;
-import testapi { type Bool; type I32 }
+import testapi { type I32 }
 import testapi/arith as arith;
 import testapi/iter { fn loop }
 

@@ -14,7 +14,7 @@ import os/config as config;
 import os/num as num;
 import os/proc as proc;
 import os/text as text;
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/io { fn print }
 
 /// What the CPU did.

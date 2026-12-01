@@ -19,7 +19,7 @@ pub fn open_box[*G][*F](x: Vault[Deep[G][F]]) -> Vault[Deep[G][F]] { x }
 pub fn named_box(x: Vault[Deep_vault]) -> Vault[Deep_vault] { open_box[Vault][Vault](x) }
 
 pub fn select[*G][*F][T](row: Deep[G][F], input: G[F[T]]) -> G[F[T]] {
-  let .(name: Name, apply: [A] G[F[A]] -> G[F[A]]) = row;
+  let .(_name: Name, apply: [A] G[F[A]] -> G[F[A]]) = row;
   apply[T](input)
 }
 
@@ -41,9 +41,9 @@ pub fn open_row[X](row: Returns[X]) -> Returns[X] { row }
 
 pub fn named_row(row: Returns_name) -> Returns_name { open_row[Name](row) }
 
-pub fn split[A](x: A, y: A) -> A { x }
+pub fn split[A](x: A, _y: A) -> A { x }
 
-pub fn grouped[A](pair: A & A) -> A { let .(x: A, y: A) = pair; y }
+pub fn grouped[A](pair: A & A) -> A { let .(_x: A, y: A) = pair; y }
 
 pub fn pick_split() -> [A] (A & A) -> A { split }
 
@@ -74,12 +74,12 @@ pub fn open_domain_box[X](row: Vault[Domain[X]]) -> Vault[Domain[X]] { row }
 pub fn unit_domain_box(row: Vault[Unit_domain]) -> Vault[Unit_domain] { open_domain_box[.](row) }
 
 pub fn apply_domain[X](row: Domain[X], value: X) -> Name {
-  let .(label: Name, action: [A] X -> Name) = row;
+  let .(_label: Name, action: [A] X -> Name) = row;
   action[Name](value)
 }
 
 pub fn apply_unit(row: Unit_domain) -> Name {
-  let .(label: Name, action: [A] . -> Name) = row;
+  let .(_label: Name, action: [A] . -> Name) = row;
   action[Name]()
 }
 

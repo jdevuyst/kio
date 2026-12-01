@@ -1,0 +1,9 @@
+{
+  "rne": {
+    "reason": "The REPL calls the imported marker function interactively and displays its residual closure with the source parameter name.",
+    "source": [
+      ["rne/closure.kio", "LocalBinding", 86, 91],
+      ["rne/main.kio", "UnusedImport", 199, 211]
+    ]
+  }
+}

@@ -2,7 +2,7 @@ mod testapi/main;
 
 import macros/control { macro if }
 import shadow_elaborators { macro invoke }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith as arith;
 import testapi/fmt as fmt;
 import testapi/io as io;
@@ -29,7 +29,7 @@ rec(iter.loop_reentry) fn captured[A](value: A, remaining: I32, observe: A -> .)
   }
 }
 
-rec(iter.loop) fn structural[A](value: A, remaining: I32) -> I32 {
+rec(iter.loop) fn structural[A](_value: A, remaining: I32) -> I32 {
   if(arith.leq_i32(remaining, 0)) {
     53
   } else {

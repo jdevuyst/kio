@@ -1,0 +1,12 @@
+{
+  "main": {
+    "reason": "The formatter compares comment placement in tuple, single-element and existential patterns, including the unused pattern components.",
+    "source": [
+      ["main.kio", "LocalBinding", 66, 72],
+      ["main.kio", "LocalBinding", 249, 255],
+      ["main.kio", "UnusedPrivateDeclaration", 13, 18, "tuple"],
+      ["main.kio", "UnusedPrivateDeclaration", 95, 104, "singleton"],
+      ["main.kio", "UnusedPrivateDeclaration", 160, 167, "opening"]
+    ]
+  }
+}

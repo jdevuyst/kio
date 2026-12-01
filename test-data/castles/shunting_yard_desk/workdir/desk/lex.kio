@@ -26,7 +26,7 @@ import desk/token {
 }
 import macros/control { macro if }
 import macros/match { macro match }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/fmt { fn string_to_int }
 import testapi/text { fn string_eq }
 

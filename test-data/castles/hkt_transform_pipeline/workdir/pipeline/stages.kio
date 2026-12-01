@@ -1,13 +1,6 @@
 mod pipeline/stages;
 
-import hkt/testapi/main {
-  type Box;
-  type Extract;
-  type Functor;
-  type Identity;
-  type Monad;
-  type Pure
-}
+import hkt/testapi/main { type Extract; type Functor; type Monad; type Pure }
 import macros/control { macro if }
 import macros/row_macros { macro select }
 import macros/sequence { macro do }
@@ -40,7 +33,7 @@ import pipeline/hkt_instances {
   fn identity_monad;
   fn identity_pure
 }
-import testapi { type Bool; type I32; type String }
+import testapi { type String }
 import testapi/fmt { fn bool_to_string; fn int_to_string }
 import testapi/text { fn string_concat; fn string_eq }
 
@@ -105,10 +98,6 @@ fn profile_event() -> Form_event {
 
 fn checkout_event() -> Form_event {
   (Form_name.mk("checkout"), Field_name.mk("coupon"), Delta.mk(5), Urgent.mk(.t))
-}
-
-fn approved_value(sample: Telemetry_sample) -> I32 {
-  if(sample.>select { Approved.get }) { 1 } else { 0 }
 }
 
 fn summarize(

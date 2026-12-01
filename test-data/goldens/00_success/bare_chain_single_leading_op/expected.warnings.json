@@ -1,0 +1,9 @@
+{
+  "bare_chain_single_leading_op": {
+    "reason": "The private declarations are the compiler acceptance examples for a single leading product marker and the resulting one-element type.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 16, 17, "T"],
+      ["main.kio", "UnusedPrivateDeclaration", 29, 38, "singleton"]
+    ]
+  }
+}

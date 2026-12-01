@@ -24,7 +24,6 @@ import docs_loader/chars {
   fn is_upper
 }
 import docs_loader/lex { type Lex_err; fn lex; fn lex_err_message; fn lex_err_pos }
-import docs_loader/list/core { type List; fn cons; fn nil }
 import docs_loader/list/list { fn append; fn reverse }
 import docs_loader/loader {
   fn imports_cons;
@@ -39,13 +38,6 @@ import docs_loader/loader {
   fn resolve_package;
   fn resolve_package_fuel;
   fn un_load_outcome
-}
-import docs_loader/loader {
-  fn module_aliases;
-  fn module_decls;
-  fn module_imports;
-  fn module_name;
-  fn module_newtypes
 }
 import docs_loader/loader {
   fn visibility_is_public;
@@ -73,11 +65,9 @@ import docs_loader/loader {
   type Diag;
   type Import;
   type Imports;
-  type Load_outcome;
-  type Mod_alias
+  type Load_outcome
 }
 import docs_loader/loader {
-  type Host_header;
   type Host_headers;
   fn host_headers_cons;
   fn host_headers_nil;
@@ -88,9 +78,7 @@ import docs_loader/loader {
   type Members;
   fn member_info;
   fn member_name;
-  fn mk_member_decl;
-  fn module_members;
-  fn module_tyaliases
+  fn mk_member_decl
 }
 import docs_loader/loader {
   type Recursive_type_scope;
@@ -104,22 +92,23 @@ import docs_loader/loader {
   fn scoped_visibility
 }
 import docs_loader/loader { fn aliases_cons; fn aliases_nil; fn mk_alias }
-import docs_loader/loader { fn decl_name; fn decls_cons; fn decls_nil; fn mk_decl; fn mk_diag }
+import docs_loader/loader { fn decls_cons; fn decls_nil; fn mk_decl; fn mk_diag }
 import docs_loader/loader { fn diag_bare_message; fn diag_pos }
 import docs_loader/loader { fn members_cons; fn members_nil; fn members_reverse }
 import docs_loader/loader { fn mk_diag_at }
 import docs_loader/loader { fn mk_host_header }
+import docs_loader/loader { fn module_name }
 import docs_loader/loader { fn pgroups_cons; fn pgroups_nil }
 import docs_loader/loader { fn pnames_cons; fn pnames_has; fn pnames_nil }
-import docs_loader/loader { fn pnames_len; fn un_pgroups; fn un_pnames }
 import docs_loader/loader { fn un_decls; fn un_imports; fn un_modules }
+import docs_loader/loader { fn un_pgroups }
 import docs_loader/loader { type Lr_diag; type Lr_image }
 import docs_loader/loader { type Module; type Modules; type Pgroups; type Pnames }
 import docs_loader/macros/control { macro if }
 import docs_loader/macros/match { macro match }
 import docs_loader/macros/spine_macros { macro widen_sum }
 import docs_loader/parse { fn mk_nt_info; fn ntab_cons; fn ntab_nil }
-import docs_loader/parse { type Nt_info; type Ntab }
+import docs_loader/parse { type Ntab }
 import docs_loader/testapi { type Bool; type I32; type String }
 import docs_loader/testapi/arith { fn add_i32; fn eq_i32; fn leq_i32; fn lt_i32; fn sub_i32 }
 import docs_loader/testapi/fmt { fn int_to_string }
@@ -132,7 +121,7 @@ import docs_loader/testapi/text {
 }
 import docs_loader/token { fn toks_cons; fn toks_nil; fn un_token; fn un_toks }
 import docs_loader/token { type Tk_num; type Tk_punct; type Tk_str; type Tk_word }
-import docs_loader/token { type Token; type Token_shape; type Toks }
+import docs_loader/token { type Token; type Toks }
 
 // `scan.kio` — the bridge from an image's raw emitted Kio' **text** to the
 // loader's module records.
@@ -1957,40 +1946,6 @@ fn wip_name(w: Wip) -> String {
 
 // Rebuild the record with one field replaced. Each `with_*` keeps the
 // other fields.
-fn with_imports(w: Wip, i2: Imports) -> Wip {
-  match(Wip.get(w)) {
-    .(
-    , n: String
-    , _i: Imports
-    , a: Aliases
-    , nt: Ntab
-    , d: Decls
-    , h: Pnames
-    , t: Pnames
-    , mm: Members
-    , ta: Tyaliases
-    , hh: Host_headers
-    ) { Wip.mk((n, (i2, (a, (nt, (d, (h, (t, (mm, (ta, hh)))))))))) }
-  }
-}
-
-fn with_aliases(w: Wip, a2: Aliases) -> Wip {
-  match(Wip.get(w)) {
-    .(
-    , n: String
-    , i: Imports
-    , _a: Aliases
-    , nt: Ntab
-    , d: Decls
-    , h: Pnames
-    , t: Pnames
-    , mm: Members
-    , ta: Tyaliases
-    , hh: Host_headers
-    ) { Wip.mk((n, (i, (a2, (nt, (d, (h, (t, (mm, (ta, hh)))))))))) }
-  }
-}
-
 fn with_imports_and_aliases(w: Wip, i2: Imports, a2: Aliases) -> Wip {
   match(Wip.get(w)) {
     .(
@@ -2243,17 +2198,6 @@ type Decl_scan = Wip_and_toks | Diag;
 // substitute the alias's structural form.
 
 // Whether the token is the given punctuation code.
-fn is_punct_code(t: Token, code: I32) -> Bool {
-  match(un_token(t)) {
-    (
-    , .(_w: Tk_word) { .f[Bool] }
-    , .(_i: Tk_num) { .f[Bool] }
-    , .(_s: Tk_str) { .f[Bool] }
-    , .(p: Tk_punct) { eq_i32(Tk_punct.get(p), code) }
-    )
-  }
-}
-
 type { Star_read: I32 & Toks }
 
 fn read_stars(ts0: Toks) -> Star_read {

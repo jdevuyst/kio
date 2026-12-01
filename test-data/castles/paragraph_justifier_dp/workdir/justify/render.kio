@@ -21,7 +21,7 @@ import justify/list { type List }
 import justify/word { type Word; type Words; fn widest; fn word_text; fn word_width }
 import macros/control { macro if }
 import macros/match { macro match }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith { fn add_i32; fn leq_i32; fn lt_i32; fn mul_i32; fn sub_i32 }
 import testapi/fmt { fn int_to_string }
 import testapi/iter { fn loop }

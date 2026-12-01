@@ -160,6 +160,8 @@ pub mod scope_walk;
 pub mod sig;
 pub mod span;
 pub mod tokens;
+#[cfg(feature = "cli")]
+mod unused_code;
 
 // Driver / IO layer (`cli` feature). These modules carry the fs /
 // process / time the pure eval core does not: `cache` reads and writes

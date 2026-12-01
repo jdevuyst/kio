@@ -4,7 +4,7 @@ import join/model as m;
 import macros/control { macro if }
 import macros/match { macro match }
 import macros/spine_macros { macro widen_sum }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/fmt as fmt;
 import testapi/io as io;
 import testapi/text as text;

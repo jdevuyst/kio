@@ -1,0 +1,9 @@
+{
+  "main": {
+    "reason": "The formatter compares relocated documentation and trailing comments on standalone type and function declarations.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 56, 57, "T"],
+      ["main.kio", "UnusedPrivateDeclaration", 84, 85, "f"]
+    ]
+  }
+}

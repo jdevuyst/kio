@@ -38,3 +38,18 @@ fn branches_packed(condition: First, branches: (. -> Second) & (. -> Second)) ->
 fn ufcs(packet: First & (. -> Second) & (. -> Second)) -> Second {
   packet.>>__if_then_else__[First][Second]
 }
+
+equiv true_through_aliases() {
+  surface(.t[First]);
+  core(.t[First]);
+  type_applied((.t[First], .() { .t[Second] }, .() { .f[Second] }));
+  packed((.t[First], .() { .t[Second] }, .() { .f[Second] }));
+  branches_packed(.t[First], (.() { .t[Second] }, .() { .f[Second] }));
+  ufcs((.t[First], .() { .t[Second] }, .() { .f[Second] }));
+  .t[Second]
+}
+
+equiv distinct_result_carrier(condition: First, yes: other.Bool, no: other.Bool) {
+  __if_then_else__[First][other.Bool](condition, .() { yes }, .() { no });
+  __if_then_else__[Second][other.Bool](condition, .() { yes }, .() { no })
+}

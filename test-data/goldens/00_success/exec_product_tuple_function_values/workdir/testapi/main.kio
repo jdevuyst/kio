@@ -4,7 +4,7 @@ import testapi { type String }
 import testapi/io { fn print }
 import testapi/text { fn string_concat }
 
-fn show_unit(u: .) -> String { "unit-ok\n"[String] }
+fn show_unit(_u: .) -> String { "unit-ok\n"[String] }
 
 fn call_unit(f: . -> String) -> String { f() }
 

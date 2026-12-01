@@ -12,7 +12,7 @@ import query/row as rel;
 import query/schema as schema;
 import query/text as text;
 import query/value as value;
-import testapi { type Bool; type I32; type String }
+import testapi { type Bool; type String }
 import testapi/arith { fn sub_i32 }
 import testapi/io { fn print }
 import testapi/iter { fn loop }

@@ -1,0 +1,8 @@
+{
+  "tumta": {
+    "reason": "The private declarations are the compiler acceptance examples for an inferred type argument between explicit arguments.",
+    "source": [
+      ["tumta/main.kio", "UnusedPrivateDeclaration", 891, 909, "mk_left_str_marked"]
+    ]
+  }
+}

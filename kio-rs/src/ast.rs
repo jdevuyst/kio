@@ -4041,7 +4041,7 @@ pub struct LabelEntry<P: Phase = Surface> {
 /// alias for it. The entry's written parameter names matter: `T[A, B] =
 /// Foo(B, A)` is not an identity alias even when both binders have the same
 /// kinds.
-#[cfg(feature = "surface")]
+#[cfg(any(feature = "surface", feature = "cli"))]
 pub(crate) fn named_labels_identity_alias_entry<P: Phase>(
     labels: &Labels<P>,
 ) -> Option<&LabelEntry<P>> {

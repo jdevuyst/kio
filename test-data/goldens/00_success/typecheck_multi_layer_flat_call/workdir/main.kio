@@ -4,10 +4,11 @@ type { A: . { pub mk; pub get } }
 
 type { B: . { pub mk; pub get } }
 
-// Apply a function through two successive type and value stages. Both
-// calls below exercise the staged form over the nominal types A and B.
-fn foo[A](v1: A)[B](v2: B) { () }
+// Instantiate the second generic stage inline and through a local binding.
+fn foo[A](_v1: A)[B](_v2: B) { () }
 
-fn flat() { foo[A](A.mk(()))[B](B.mk(())) }
+fn inline_stages() { foo[A](A.mk(()))[B](B.mk(())) }
 
-fn curried() { foo[A](A.mk(()))[B](B.mk(())) }
+fn saved_stage() { let second = foo[A](A.mk(())); second[B](B.mk(())) }
+
+pub fn main() { inline_stages(); saved_stage() }

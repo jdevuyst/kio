@@ -17,7 +17,7 @@ fn render_cell_string() -> Render[Cell[String]] {
   Render.mk(.(c) { Cell.get(c) })
 }
 
-fn render_pair[A][B](ra: Render[A], rb: Render[B]) -> Render[Pair[A][B]] {
+fn render_pair[A][B](ra: Render[A], _rb: Render[B]) -> Render[Pair[A][B]] {
   Render.mk(.(p) { Render.get(ra)(__fst__[A][B](Pair.get[A][B](p))) })
 }
 

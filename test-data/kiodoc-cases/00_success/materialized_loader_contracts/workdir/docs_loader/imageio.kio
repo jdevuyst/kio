@@ -4,7 +4,7 @@ mod docs_loader/imageio;
 import docs_loader/macros/control { macro if }
 import docs_loader/macros/match { macro match }
 import docs_loader/macros/spine_macros { macro widen_sum }
-import docs_loader/testapi { type Bool; type I32; type String }
+import docs_loader/testapi { type I32; type String }
 import docs_loader/testapi/arith { fn eq_i32 }
 import docs_loader/testapi/io { fn read_ascii_line }
 import docs_loader/testapi/iter { fn loop }

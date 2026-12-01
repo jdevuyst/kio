@@ -3,7 +3,7 @@ mod testapi/main;
 import macros/control { macro if }
 import macros/match { macro match }
 import macros/spine_macros { macro widen_sum }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith { fn leq_i32 }
 import testapi/fmt { fn int_to_string }
 import testapi/io { fn print }
@@ -13,10 +13,6 @@ import testapi/text { fn string_concat }
 // Cons-list of `A`. Same shape as `exec_host_loop_fold` and
 // friends — `()` is empty, `(A & List(A))` is a cons cell.
 rec type { List[A]: . | (A & List[A]) { pub mk; pub get } }
-
-fn nil[A]() -> List[A] { List.mk(widen_sum(())[. | (A & List[A])]) }
-
-fn push[A](x: A, xs: List[A]) -> List[A] { List.mk(widen_sum((x, xs))[. | (A & List[A])]) }
 
 // `Run` and `Runs` newtype aliases. `Run` is a single sorted run
 // of `I32`s; `Runs` is a list of runs. The shorter nominals keep

@@ -2,7 +2,7 @@ mod testapi/main;
 
 import fixtures as fixtures;
 import report as report;
-import testapi { type I32; type String }
+import testapi { type I32 }
 import testapi/array as array;
 import testapi/io as io;
 

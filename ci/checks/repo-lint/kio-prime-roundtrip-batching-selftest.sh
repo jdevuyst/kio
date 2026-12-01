@@ -22,6 +22,7 @@ cat >"$scratch/bin/kio-full" <<'EOF'
 #!/bin/sh
 set -eu
 
+[ -z "${KIO_TEST_WARNING_INPUT:-}" ] || exit 77
 mode=ok
 [ ! -f FIXTURE_MODE ] || IFS= read -r mode <FIXTURE_MODE
 log_command() {
@@ -147,6 +148,7 @@ EOF
 cat >"$scratch/bin/kio-prime" <<'EOF'
 #!/bin/sh
 set -eu
+[ "${KIO_TEST_WARNING_INPUT:-}" = emitted-prime ] || exit 81
 [ "${1:-}" = --no-cache ] && shift
 [ "${1:-}" = build ] || exit 81
 shift
@@ -394,5 +396,78 @@ run_case package-internal-match 1
 assert_count package-internal-match augment 1
 assert_count package-internal-match build-attempt 0
 assert_failure package-internal-match 'cannot prepare package manifest'
+
+# Use identical diagnostic data for authored input and an emitted artifact.
+warning_case=$scratch/warning-case
+reports=$scratch/reports
+checker=$REPO_ROOT/ci/infra/corpus-warnings.py
+mkdir "$warning_case" "$reports"
+record='{"root":".","package":"sample","warnings":[{"path":"sample.kio","kind":"LocalBinding","span":{"start":4,"end":5}}],"operational":{}}'
+printf '%s\n' "$record" >"$reports/report.check.authored"
+if python3 "$checker" check "$warning_case" "$reports/report.check.authored" 2>/dev/null; then
+  printf 'unexpected authored source warning was accepted\n' >&2
+  exit 1
+fi
+mv "$reports/report.check.authored" "$reports/emitted.build.prime"
+python3 "$checker" build "$warning_case" "$reports/emitted.build.prime"
+printf '%s\n' '{"sample":{"reason":"The fixture tests a named unused binding.","source":[["sample.kio","LocalBinding",4,5]]}}' >"$warning_case/expected.warnings.json"
+if python3 "$checker" unit "$warning_case" "$reports" false 2>/dev/null; then
+  printf 'emitted artifact satisfied an authored warning assertion\n' >&2
+  exit 1
+fi
+printf '%s\n' '{"root":".","package":"sample","warnings":[],"operational":{"signature":true}}' >"$reports/emitted.build.prime"
+if python3 "$checker" build "$warning_case" "$reports/emitted.build.prime" 2>/dev/null; then
+  printf 'unexpected operational warning on an emitted artifact was accepted\n' >&2
+  exit 1
+fi
+
+printf '%s\n' '{"sample":{"reason":"The case changes the sealed contract.","operations":{"check":[{},{"signature":true}]}}}' >"$warning_case/expected.warnings.json"
+printf '%s\n' '{"root":".","package":"sample","warnings":[],"operational":{}}' >"$reports/report.check.clean"
+python3 "$checker" check "$warning_case" "$reports/report.check.clean"
+if python3 "$checker" unit "$warning_case" "$reports" false 2>/dev/null; then
+  printf 'a missing signature warning was accepted\n' >&2
+  exit 1
+fi
+python3 "$checker" unit "$warning_case" "$reports" false --checks-only
+printf '%s\n' 'observed warning mismatch' >"$reports/failed.check.observed"
+if python3 "$checker" unit "$warning_case" "$reports" false --checks-only 2>"$scratch/checks-only.stderr"; then
+  printf 'a checks-only unit ignored a failed compiler invocation\n' >&2
+  exit 1
+fi
+grep -Fq 'observed warning mismatch' "$scratch/checks-only.stderr"
+rm "$reports/failed.check.observed"
+cp "$reports/emitted.build.prime" "$reports/report.check.stale"
+python3 "$checker" check "$warning_case" "$reports/report.check.stale"
+python3 "$checker" unit "$warning_case" "$reports" false
+
+# A report on another package of the same name cannot stand in for the
+# missing source warning in a tracked package, even when it has no manifest.
+mkdir "$warning_case/workdir" "$warning_case/other"
+printf '%s\n' 'mod tracked;' >"$warning_case/workdir/tracked.kio"
+cat >"$warning_case/expected.warnings.json" <<'JSON'
+{
+  "tracked": {"reason":"The tracked package expects an unused binding.","source":[["tracked.kio","LocalBinding",4,5]]},
+  "other/tracked": {"reason":"This package is checked without warnings.","operations":{"check":{}}}
+}
+JSON
+printf '%s\n' "$warning_case/workdir" >"$reports/invalid.check.tracked"
+python3 -c 'import json, sys; print(json.dumps(dict(root=sys.argv[1], package="tracked", warnings=[], operational={})))' \
+  "$warning_case/other" >"$reports/report.check.other"
+python3 "$checker" check "$warning_case" "$reports/report.check.other"
+if python3 "$checker" unit "$warning_case" "$reports" false --checks-only 2>"$scratch/checks-only.stderr"; then
+  printf 'a missing tracked source warning was accepted\n' >&2
+  exit 1
+fi
+grep -Fq 'unexercised warning expectation for tracked' "$scratch/checks-only.stderr"
+
+# The generated package is only required when the case script is selected.
+touch "$warning_case/run.sh"
+printf '%s\n' '{"generated":{"reason":"The case script assembles the package.","source":[["main.kio","LocalBinding",4,5]],"created_by_script":true}}' >"$warning_case/expected.warnings.json"
+python3 "$checker" unit "$warning_case" "$reports" false --checks-only
+if python3 "$checker" unit "$warning_case" "$reports" false 2>"$scratch/selected.stderr"; then
+  printf 'a selected script omitted its expected source warnings\n' >&2
+  exit 1
+fi
+grep -Fq 'unexercised warning expectation for generated' "$scratch/selected.stderr"
 
 printf 'kio-prime-roundtrip-batching-selftest: ok\n'

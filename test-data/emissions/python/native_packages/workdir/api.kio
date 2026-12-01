@@ -25,14 +25,14 @@ pub fn nested() -> [A][B] A -> B -> A {
     .[B] {
       mark();
       .(a: A) {
-        .(b: B) { a }
+        .(_b: B) { a }
       }
     }
   }
 }
 
-pub fn captured[A][B](a: A, b: B) -> [T] (T & A) -> B {
-  .[T](value: T, held: A) { b }
+pub fn captured[A][B](_a: A, b: B) -> [T] (T & A) -> B {
+  .[T](_value: T, _held: A) { b }
 }
 
 pub fn choice() -> [A] (A | .) -> (A | .) {

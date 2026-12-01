@@ -1,11 +1,13 @@
 mod main;
 
-fn consume[A](seed: A, f: [X] (A & X) -> A) { () }
+fn consume[A](_seed: A, _f: [X] (A & X) -> A) { () }
 
 fn annotated[A](seed: A) {
-  consume[A](seed, .[A](left, right: A) { seed })
+  consume[A](seed, .[A](_left, _right: A) { seed })
 }
 
 fn inferred[A](seed: A) {
-  consume[A](seed, .[A](left, right) { seed })
+  consume[A](seed, .[A](_left, _right) { seed })
 }
+
+pub fn main() { annotated[.](inferred[.](())) }

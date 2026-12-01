@@ -18,7 +18,7 @@ import query/render { fn render_relation }
 import query/row as rel;
 import query/schema as schema;
 import query/text as text;
-import testapi { type I32; type String }
+import testapi { type String }
 import testapi/fmt { fn bool_to_string; fn int_to_string }
 import testapi/io { fn print }
 

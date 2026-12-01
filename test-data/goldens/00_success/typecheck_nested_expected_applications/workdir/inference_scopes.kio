@@ -13,3 +13,13 @@ fn apply[A][B](value: A, f: A -> B) -> B { f(value) }
 fn same_named_nested[A][B][C](value: A, f: A -> B, g: B -> C) -> C {
   apply(apply(value, .(x: A) -> B { f(x) }), .(x: B) -> C { g(x) })
 }
+
+equiv enclosed_pair_slot() {
+  composite_outer_slot();
+  ()
+}
+
+equiv composition[A][B][C](x: A, f: A -> B, g: B -> C) {
+  same_named_nested(x, f, g);
+  g(f(x))
+}

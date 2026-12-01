@@ -6,7 +6,7 @@ import polygon/certificate as cert;
 import polygon/clip as clip;
 import polygon/fixtures as fixtures;
 import polygon/geometry as geo;
-import testapi { type Array; type Bool; type I32; type String }
+import testapi { type Array; type I32; type String }
 import testapi/arith as num;
 import testapi/array as arr;
 import testapi/fmt as fmt;

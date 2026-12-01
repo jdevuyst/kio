@@ -1,6 +1,5 @@
 mod testapi/main;
 
-import testapi { type Int; type String }
 import testapi/arith { fn add; fn sub }
 import testapi/fmt { fn int_to_string }
 import testapi/io { fn print }

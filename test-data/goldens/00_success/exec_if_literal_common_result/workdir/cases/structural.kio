@@ -17,7 +17,7 @@ fn identity[A](value: A) -> A { value }
 
 fn first[A][B](left: A, _right: B) -> A { left }
 
-fn erase[A](number: A, known: String) -> Ignored[A] { known }
+fn erase[A](_number: A, known: String) -> Ignored[A] { known }
 
 pub fn boxed_first(witness: String) -> String {
   let selected = common(.() { box(witness) })(.() { alias_box("boxed") });

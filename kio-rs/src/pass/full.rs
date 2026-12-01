@@ -298,6 +298,8 @@ impl Pipeline for FullPipeline {
                 &package_ops,
                 &block_scope,
                 &literal_aliases,
+                #[cfg(feature = "cli")]
+                None,
             )?;
             desugared_summaries.push((file_path.clone(), desugared));
         }
@@ -338,6 +340,9 @@ impl Pipeline for FullPipeline {
         context: &Self::LoweringContext,
         file_path: PathBuf,
         module: Module<Surface>,
+        #[cfg(feature = "cli")] operator_uses: Option<
+            &mut Vec<crate::scope_walk::ResolvedOperatorUse>,
+        >,
     ) -> Result<Module<Self::LoweredPhase>, LocatedError> {
         let desugared = lower_surface_module_summary(
             file_path.clone(),
@@ -345,6 +350,8 @@ impl Pipeline for FullPipeline {
             &context.package_ops,
             &context.block_scope,
             &context.literal_aliases,
+            #[cfg(feature = "cli")]
+            operator_uses,
         )?;
         context
             .label_tables
@@ -571,9 +578,16 @@ fn lower_surface_module_summary(
     package_ops: &op_fold::PackageOpScope,
     block_scope: &crate::pass::surface_registry::PackageBlockScope,
     literal_aliases: &PackageLiteralAliases,
+    #[cfg(feature = "cli")] operator_uses: Option<&mut Vec<crate::scope_walk::ResolvedOperatorUse>>,
 ) -> Result<Module<Desugared>, LocatedError> {
     let macro_calls = crate::scope_walk::macro_calls(&module);
-    op_fold::fold_module_in_package(&mut module, package_ops).map_err(|error| LocatedError {
+    op_fold::fold_module_observed(
+        &mut module,
+        package_ops,
+        #[cfg(feature = "cli")]
+        operator_uses,
+    )
+    .map_err(|error| LocatedError {
         file_path: file_path.clone(),
         error,
     })?;
@@ -661,9 +675,14 @@ mod tests {
         let contextual = modules
             .iter()
             .map(|(path, module)| {
-                let lowered =
-                    FullPipeline::lower_module_with_context(&context, path.clone(), module.clone())
-                        .unwrap();
+                let lowered = FullPipeline::lower_module_with_context(
+                    &context,
+                    path.clone(),
+                    module.clone(),
+                    #[cfg(feature = "cli")]
+                    None,
+                )
+                .unwrap();
                 (path.clone(), lowered)
             })
             .collect();

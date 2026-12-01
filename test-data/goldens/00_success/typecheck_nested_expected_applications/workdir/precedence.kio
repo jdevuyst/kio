@@ -13,3 +13,8 @@ fn retained_expected_source_constrains_literal() { outer(42, pair_same()) }
 fn immediate_lambda_expected_source_constrains_literal() {
   .[T](_seed, _early: T, _late: r.Remote & T) { () }((), 42, pair_same())
 }
+
+equiv same_literal_carrier() {
+  retained_expected_source_constrains_literal();
+  immediate_lambda_expected_source_constrains_literal()
+}

@@ -1,0 +1,11 @@
+{
+  "tefs": {
+    "reason": "The private declarations are the compiler acceptance examples for synthesis of function-expression types.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 160, 164, "mono"],
+      ["main.kio", "UnusedPrivateDeclaration", 417, 425, "id_synth"],
+      ["main.kio", "UnusedPrivateDeclaration", 603, 614, "first_synth"],
+      ["main.kio", "UnusedPrivateDeclaration", 899, 909, "ret_elided"]
+    ]
+  }
+}

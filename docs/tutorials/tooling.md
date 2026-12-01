@@ -172,6 +172,8 @@ kio check
 
 A clean run is **silent and exits `0`**. If you have a type error, `kio check` prints it and exits with a code identifying the *category* of error (parse, type, name resolution, …) so scripts can branch on the kind of failure without scraping messages; the table is in [`specs/exit-codes.md`](../../specs/exit-codes.md).
 
+Unused-code warnings normally let the check succeed. Run `kio check --deny-warnings` in CI to require a warning-free package.
+
 Try breaking it on purpose: pass `greeting` an integer instead of a string and re-run `kio check`. You will get a type error pointing at the offending call. Fix it back, re-run, and you get silence again.
 
 Carets mark the error in a source excerpt; secondary underlines show related
@@ -181,8 +183,8 @@ where an annotation belongs, see [Understanding typechecking](../guides/typechec
 
 An editor connected to `kio lsp` reports errors as you edit and offers quick
 fixes for supported mistakes, including misspelled names and type/value
-punctuation. Applying a fix rechecks the source. The editor can also warn about
-unused bindings, imports, and private declarations. Review the warning before
+punctuation. Applying a fix rechecks the source. The editor shows the same warnings as `kio check` for
+unused bindings, imports, private declarations and scoped-public declarations. Review the warning before
 removing anything; prefix an intentionally unused name with `_`.
 
 The [editor setup guide](../guides/install-from-source.md#pointing-the-extension-at-your-binary)

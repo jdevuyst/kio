@@ -1,0 +1,7 @@
+mod app/detail;
+
+pub(app) type { Token: . { pub(app) mk; pub(app) get } }
+
+pub(app) type Name = Token;
+
+pub type { Other: . { pub(app) mk; pub get } }

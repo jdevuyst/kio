@@ -436,7 +436,7 @@ validate_contrib_contract() {
         fi
       else
         case "$ename" in
-          README.md|run.args|run.sh|run.test-only|expected.stdout|expected.exit|expected.stderr|expected.stderr.ignore|expected.stderr.grep|input.stdin|IS_KIO_PRIME|KNOWN_FAILING) ;;
+          README.md|run.args|run.sh|run.test-only|expected.stdout|expected.exit|expected.stderr|expected.stderr.ignore|expected.stderr.grep|expected.warnings.json|input.stdin|IS_KIO_PRIME|KNOWN_FAILING) ;;
           *)
             printf 'error: contrib case %s has an unexpected file (%s); allowed: README.md, run.args, run.sh, run.test-only, expected.stdout, expected.exit, one expected.stderr* policy, input.stdin, IS_KIO_PRIME, KNOWN_FAILING\n' \
               "$rel" "$ename" >&2

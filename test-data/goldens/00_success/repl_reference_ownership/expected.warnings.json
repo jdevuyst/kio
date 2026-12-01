@@ -1,0 +1,25 @@
+{
+  "demo": {
+    "reason": "The references queried in the REPL occur inside private declarations. Their names and source positions are part of the expected transcript.",
+    "source": [
+      ["demo/a.kio", "UnusedPrivateDeclaration", 344, 349, "local"],
+      ["demo/a.kio", "UnusedPrivateDeclaration", 378, 384, "shadow"],
+      ["demo/a.kio", "UnusedPrivateDeclaration", 418, 428, "let_shadow"],
+      ["demo/a.kio", "UnusedPrivateDeclaration", 461, 465, "bang"],
+      ["demo/a.kio", "UnusedPrivateDeclaration", 486, 492, "splice"],
+      ["demo/b.kio", "UnusedPrivateDeclaration", 321, 326, "local"],
+      ["demo/b.kio", "UnusedPrivateDeclaration", 355, 359, "bang"],
+      ["demo/b.kio", "UnusedPrivateDeclaration", 380, 385, "alias"],
+      ["demo/main.kio", "UnusedPrivateDeclaration", 147, 158, "literal_use"],
+      ["demo/main.kio", "UnusedPrivateDeclaration", 187, 193, "shadow"],
+      ["demo/main.kio", "UnusedPrivateDeclaration", 227, 231, "bang"],
+      ["demo/main.kio", "UnusedPrivateDeclaration", 252, 258, "splice"],
+      ["demo/main.kio", "UnusedPrivateDeclaration", 279, 288, "alias_use"],
+      ["demo/main.kio", "UnusedPrivateDeclaration", 324, 333, "qualified"],
+      ["demo/main.kio", "UnusedPrivateDeclaration", 383, 392, "value_use"],
+      ["demo/main.kio", "UnusedPrivateDeclaration", 417, 423, "update"],
+      ["demo/main.kio", "UnusedPrivateDeclaration", 496, 502, "access"],
+      ["demo/main.kio", "UnusedPrivateDeclaration", 541, 548, "binding"]
+    ]
+  }
+}

@@ -1,7 +1,5 @@
 mod macros;
 
-import __intrinsics__;
-
 import __comptime__;
 import macro_owner_b { fn choose }
 

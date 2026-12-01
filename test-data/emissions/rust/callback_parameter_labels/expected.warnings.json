@@ -1,0 +1,12 @@
+{
+  "contacts": {
+    "reason": "The native client names the callback types for explicit, bare and ignored parameter labels. Renaming a discarded parameter would change the naming case.",
+    "source": [
+      ["contacts.kio", "LocalBinding", 67, 72],
+      ["contacts.kio", "LocalBinding", 112, 116],
+      ["contacts.kio", "LocalBinding", 119, 123],
+      ["contacts.kio", "LocalBinding", 227, 232],
+      ["contacts.kio", "LocalBinding", 273, 278]
+    ]
+  }
+}

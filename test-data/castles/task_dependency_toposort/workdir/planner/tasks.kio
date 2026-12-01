@@ -1,7 +1,7 @@
 mod planner/tasks;
 
 import macros/control { macro if }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith { fn eq_i32 }
 
 pub fn total() -> I32 { 7 }

@@ -179,6 +179,18 @@ selector, a directory containing zero `.kio` files is a CLI-usage error
 there is nothing to check. Cross-module resolution means a selector
 scopes which names are validated, not which modules are type-checked.
 
+A successful check reports unused-code warnings for the selected package.
+An unused value parameter or local binding can be marked intentional by
+prefixing its name with `_`. Reachability includes the package's public API
+and its `equiv` tests. A plain `pub` declaration may have callers outside
+the package. A declaration with `pub(path)` has a known set of possible
+callers, so the checker can warn when it is unused.
+
+Pass `--deny-warnings` to make a successful check exit with code 90 if it
+emitted any warning, including a signature advisory or a cache-write warning.
+Compilation and usage errors keep their own exit codes. A module selector
+validates membership while warnings still cover the whole selected package.
+
 ## `kio build`
 
 Transpiles one or more packages to one or more compilation targets declared in the `build { ... }` block of `<name>.pkg.kio`.
@@ -457,7 +469,7 @@ Runs the Kio language server. The server speaks the Language Server Protocol (LS
 
 `kio lsp` takes no positional arguments and no flags (only `-h` / `--help`).
 
-**Current surface.** Live diagnostics for type / parse / use / name-resolution / macro / totality / bridge / dependency errors as the user types, plus LSP-only warnings for unused bindings, imports, and transitively unused private functions and types on clean typed snapshots. Hover, goto-definition, find-references, document highlights, document symbols, folding ranges, identifier completion, whole-file formatting, per-token semantic classification, rename, inlay hints, signature help, and quick-fix code actions are implemented. The advertised `serverCapabilities` track what the server actually implements — clients that look for unimplemented capabilities will see them absent and won't issue the requests.
+**Current surface.** Live diagnostics for type / parse / use / name-resolution / macro / totality / bridge / dependency errors as the user types, plus the same unused-code warnings as `kio check` on clean package snapshots. Hover, goto-definition, find-references, document highlights, document symbols, folding ranges, identifier completion, whole-file formatting, per-token semantic classification, rename, inlay hints, signature help, and quick-fix code actions are implemented. The advertised `serverCapabilities` track what the server actually implements — clients that look for unimplemented capabilities will see them absent and won't issue the requests.
 
 Concretely, the server advertises:
 
@@ -731,7 +743,7 @@ An analysis pass may publish several independent diagnostics from one coherent
 snapshot. Cascades from a failed prerequisite are suppressed; independent
 errors have no promised cross-category selection order. On a clean full-package
 typed snapshot, unused `let` and value-parameter binders not starting with `_`
-publish LSP-only `Warning` diagnostics with underscore-prefix fixes. Local
+publish `Warning` diagnostics with underscore-prefix fixes. Local
 `let` warnings may also carry a maybe-incorrect remove-let fix.
 
 Each `publishDiagnostics` notification's `version` is the overlay version
@@ -741,13 +753,19 @@ diagnostics have cleared receives an empty diagnostic list.
 
 **Recursive-data diagnostics.** A missing singleton marker reports `` recursive data declaration requires `rec` `` on the recursive reference, relates the declaration head, and names the complete required spelling; diagnostic lookup does not bind the invalid reference for navigation or rename. A redundant singleton marker reports `` this `rec` marker is unnecessary `` on the keyword. A later ordinary declaration reports that it is declared later and relates that declaration's head. Bare type-group diagnostics distinguish no cycle, multiple independent components or helpers, one-member/group-modifier misuse, wrong-kind members, and an alias-only component with no nominal boundary. Exact category assignment follows [`exit-codes.md`](exit-codes.md). Recursive-scope compile errors follow the compiler's ordinary deterministic first-error flow: when one document has independent group and singleton defects, applying the currently published repair and reanalysing may expose the next repair. `source.fixAll` combines only the diagnostics in its current coherent snapshot; it does not speculate about errors hidden behind a failed prerequisite. Once a complete edited document forms a valid singleton or group, publication for that exact document version retracts all stale recursive-scope diagnostics.
 
-**Unused source declarations.** Clean full-package analysis also publishes `Warning` diagnostics with the `Unnecessary` tag for unused import bindings and transitively unused ordinary module-private `fn` and `type` declarations. A private source name beginning with `_` opts out. Public and scoped-public declarations, host-contract declarations, and `equiv` bodies are live roots regardless of whether the workspace contains a consumer. Reachability follows resolved source dependencies through signatures, bodies, recursive groups, nominal members, operators and folds, and macro implementations and captures. Nominal types, operators, folds, macros, and individual recursive-group members are not warning candidates.
+**Unused declarations and imports.** The checker follows resolved references from
+public declarations, host contracts and `equiv` bodies. For private declarations,
+it reports unreachable ordinary functions and type aliases outside recursive groups.
+For scoped-public declarations, it checks every kind, including recursive group
+members and each nominal constructor and projector under its effective visibility. A cycle of references within an unreachable
+group leaves every declaration in that group unreachable. Both the CLI and the language server use the
+same package analysis.
 
 An import is used when a resolved source construct refers through that exact binding, including types, operators, qualified aliases, compile-time helpers, and implicit role selections. References in an otherwise unused declaration still count. Same-spelled local binders and ordinary comments do not count. Repeated intrinsic or compile-time block imports form one enabling set: a use keeps each occurrence of that block import; without a use, each occurrence is unused.
 
 Selective-import warnings cover the unused selection; “Remove unused import” removes it and an adjacent semicolon, or the whole statement when it is the only selection. Other unused imports receive whole-statement removals. Private-declaration warnings cover the source name. “Remove transitively unused private function/type” removes only that declaration and its attached documentation, preserving unrelated comments. Removal is withheld when another surviving declaration still refers to it or source ownership cannot be preserved. Every removal action authenticates the exact compiler-produced edits against the current snapshot and fully rechecks the edited package. A successful removal may expose new unused warnings; it never removes additional declarations on that basis.
 
-Executable documentation and validated documentation references have separate dependency checking. A module containing an attached active `{@}` example, a resolved structured documentation reference, or a resolved code-embedding directive withholds these import/private-declaration warnings because ordinary analysis does not establish their exact dependencies. This conservatively withholds warnings even for trivial examples and unrelated declarations in that module. Ordinary prose, ignored examples, and unattached comments do not activate this guard. Existing local-binding warnings remain unchanged.
+Executable documentation and validated documentation references have separate dependency checking. An attached active `{@}` example, a resolved structured documentation reference, or a resolved code-embedding directive may use names that ordinary source analysis cannot trace. The checker withholds unused-import and private-declaration warnings in that module and treats scoped-public declarations visible there as potentially used. Ordinary prose, ignored examples and unattached comments contribute no dependency. Local bindings are checked independently.
 
 **Position encoding.** UTF-16 only, the LSP default for `Position.character`.
 

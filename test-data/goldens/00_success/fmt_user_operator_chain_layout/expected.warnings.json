@@ -1,0 +1,25 @@
+{
+  "fmt_user_operator_chain_layout": {
+    "reason": "The formatter compares operator declarations, short chains and line-breaking examples. The operand spellings and line widths are part of the fixture.",
+    "source": [
+      ["main.kio", "LocalBinding", 53, 54],
+      ["main.kio", "LocalBinding", 118, 122],
+      ["main.kio", "LocalBinding", 157, 161],
+      ["main.kio", "LocalBinding", 178, 180],
+      ["main.kio", "LocalBinding", 223, 228],
+      ["main.kio", "LocalBinding", 236, 240],
+      ["main.kio", "UnusedPrivateDeclaration", 40, 44, "step"],
+      ["main.kio", "UnusedPrivateDeclaration", 78, 81, "nil"],
+      ["main.kio", "UnusedPrivateDeclaration", 101, 105, "cons"],
+      ["main.kio", "UnusedPrivateDeclaration", 150, 156, "choose"],
+      ["main.kio", "UnusedPrivateDeclaration", 206, 211, "entry"],
+      ["main.kio", "UnusedPrivateDeclaration", 266, 270, "pair"],
+      ["main.kio", "UnusedPrivateDeclaration", 486, 497, "short_chain"],
+      ["main.kio", "UnusedPrivateDeclaration", 549, 559, "long_chain"],
+      ["main.kio", "UnusedPrivateDeclaration", 729, 746, "different_pattern"],
+      ["main.kio", "UnusedPrivateDeclaration", 811, 821, "short_fold"],
+      ["main.kio", "UnusedPrivateDeclaration", 864, 873, "long_fold"],
+      ["main.kio", "UnusedPrivateDeclaration", 1051, 1063, "long_entries"]
+    ]
+  }
+}

@@ -21,7 +21,7 @@ pub fn nested() -> [A][B] A -> B -> A {
     .[B] {
       mark();
       .(a: A) {
-        .(b: B) { a }
+        .(_b: B) { a }
       }
     }
   }

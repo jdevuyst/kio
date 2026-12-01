@@ -1,7 +1,5 @@
 mod impure_macro_host_captures/macros;
 
-import __intrinsics__;
-
 import __comptime__;
 import impure_macro_host_captures { type I32; fn id_i32 }
 

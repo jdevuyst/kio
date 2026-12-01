@@ -10,11 +10,11 @@ import macros/match { macro match }
 import macros/spine_macros { macro widen_sum }
 import prime { type Term }
 import result { type Ev_done; type Ev_stuck }
-import testapi { type Bool; type F64; type I32; type Scalar; type String }
-import testapi/fmt { fn f64_to_string; fn int_to_string }
+import testapi { type I32; type Scalar; type String }
+import testapi/fmt { fn int_to_string }
 import testapi/io { fn print }
 import testapi/iter { fn loop }
-import testapi/scalar { fn scalar_as_f64; fn scalar_as_i32; fn scalar_as_str }
+import testapi/scalar { fn scalar_as_i32 }
 import testapi/scalar { fn scalar_of_i32 }
 import testapi/text { fn string_concat }
 import value { fn value_to_scalar; fn vhost }
@@ -94,52 +94,6 @@ fn show_i32(label: String, r: . | Value) -> String {
                 (
                 , .(n: I32) { string_concat(label, string_concat(int_to_string(n), "\n"[String])) }
                 , .(_no: .) { string_concat(label, "<not an i32>\n"[String]) }
-                )
-              }
-            }
-          , .(_no: .) { string_concat(label, "<not a scalar>\n"[String]) }
-          )
-        }
-      }
-    , .(_e: .) { string_concat(label, "<error>\n"[String]) }
-    )
-  }
-}
-
-fn show_str(label: String, r: . | Value) -> String {
-  match(r) {
-    (
-    , .(v: Value) {
-        match(value_to_scalar(v)) {
-          (
-          , .(s: Scalar) {
-              match(scalar_as_str(s)) {
-                (
-                , .(t: String) { string_concat(label, string_concat(t, "\n"[String])) }
-                , .(_no: .) { string_concat(label, "<not a string>\n"[String]) }
-                )
-              }
-            }
-          , .(_no: .) { string_concat(label, "<not a scalar>\n"[String]) }
-          )
-        }
-      }
-    , .(_e: .) { string_concat(label, "<error>\n"[String]) }
-    )
-  }
-}
-
-fn show_f64(label: String, r: . | Value) -> String {
-  match(r) {
-    (
-    , .(v: Value) {
-        match(value_to_scalar(v)) {
-          (
-          , .(s: Scalar) {
-              match(scalar_as_f64(s)) {
-                (
-                , .(n: F64) { string_concat(label, string_concat(f64_to_string(n), "\n"[String])) }
-                , .(_no: .) { string_concat(label, "<not an f64>\n"[String]) }
                 )
               }
             }

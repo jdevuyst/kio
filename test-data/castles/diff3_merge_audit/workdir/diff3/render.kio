@@ -13,7 +13,7 @@ import diff3/prim as prim;
 import diff3/scan as scan;
 import macros/control { macro if }
 import macros/match { macro match }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith { fn add_i32; fn mul_i32 }
 import testapi/fmt { fn int_to_string }
 import testapi/io { fn print }

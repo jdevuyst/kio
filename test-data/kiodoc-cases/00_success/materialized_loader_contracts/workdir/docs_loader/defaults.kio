@@ -23,7 +23,7 @@ import docs_loader/loader { fn mk_host_adapter; fn mk_host_fn_binding }
 import docs_loader/loader { type Contract; type Diag; type Host_adapter; type Image; type Loaded }
 import docs_loader/loader { type Host_fn_binding; type Host_fn_bindings }
 import docs_loader/prime { type Term; fn group_slots_cons; fn group_slots_nil }
-import docs_loader/result { type Call_result; type Eval_result }
+import docs_loader/result { type Eval_result }
 import docs_loader/testapi { type I32; type String }
 import docs_loader/value { type Value }
 

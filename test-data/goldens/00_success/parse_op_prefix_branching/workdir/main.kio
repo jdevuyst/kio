@@ -2,7 +2,7 @@ mod main;
 
 pub type { A: . { pub mk; pub get } }
 
-fn cat(a: A, b: A) -> A { a }
+fn cat(a: A, _b: A) -> A { a }
 
 // Complete operator words may share a character prefix while remaining
 // distinct: `&&++` and `&&--` are each one contiguous symbol word.

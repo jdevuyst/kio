@@ -17,7 +17,7 @@ fn identity[A](value: A) -> A { value }
 
 pub fn main() {
   let .(staged: . -> .) = stage()[_];
-  let staged_value = staged(marked("value\n"[String], ()));
-  let explicit_unit = identity[.](marked("explicit unit value\n"[String], ()));
+  let _staged_value = staged(marked("value\n"[String], ()));
+  let _explicit_unit = identity[.](marked("explicit unit value\n"[String], ()));
   ()
 }

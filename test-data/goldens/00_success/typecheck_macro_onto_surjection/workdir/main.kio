@@ -11,24 +11,24 @@ type { C: . { pub mk; pub get } }
 // R-Project-Prod: `A & B → A`. Drop the `B` slot. `__fst__`
 // chains realize the projection. Every `a : A` is in the image
 // (paired with any `b : B`), so the mapping is a surjection.
-fn project_first(p: A & B) -> A { onto(p) }
+fn _project_first(p: A & B) -> A { onto(p) }
 
 // R-Project-Prod, sub-product target: `A & B & C → B & C`.
 // Drop the leftmost slot, keep the rest. The surjection
 // extends over the kept sub-product.
-fn project_sub(p: A & B & C) -> B & C { onto(p) }
+fn _project_sub(p: A & B & C) -> B & C { onto(p) }
 
 // R-Project-Prod composed with source-order pinning: `A & A → A`
 // keeps the leftmost `A` slot. This is the product-collapse case
 // (`A & A → A`) realized via R-Project-Prod, not a separate rule.
-fn product_collapse(p: A & A) -> A { onto(p) }
+fn _product_collapse(p: A & A) -> A { onto(p) }
 
 // R-Collapse-Sum: `A | A → A`. Source-arm identification onto a
 // single target arm. `__either__(s, id, id)` forwards either
 // inhabitant to the target's `A`.
-fn collapse_sum(s: A | A) -> A { onto(s) }
+fn _collapse_sum(s: A | A) -> A { onto(s) }
 
 // R-Project-Prod and R-Collapse-Sum composed via DNF normalization:
 // source `(A & B) | (A & B)` distributes-and-collapses to `A`.
 // Each DNF branch projects to `A`, then the like-typed arms collapse.
-fn project_and_collapse(s: (A & B) | (A & B)) -> A { onto(s) }
+fn _project_and_collapse(s: (A & B) | (A & B)) -> A { onto(s) }

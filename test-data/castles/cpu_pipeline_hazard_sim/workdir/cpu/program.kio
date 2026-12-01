@@ -31,7 +31,7 @@ import cpu/isa {
   fn i_store;
   fn i_sub
 }
-import testapi { type Array; type I32 }
+import testapi { type Array }
 import testapi/array { fn array_make_empty; fn array_push }
 
 pub fn build() -> Array[Instr] {

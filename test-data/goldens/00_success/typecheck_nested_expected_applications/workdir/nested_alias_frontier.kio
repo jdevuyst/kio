@@ -7,3 +7,8 @@ type Alias = Value;
 fn pair[A](value: A) -> A & . { (value, ()) }
 
 fn nested_alias_is_transparent(value: Alias) -> Alias & . { pair(value) }
+
+equiv aliased_pair(value: Alias) {
+  nested_alias_is_transparent(value);
+  (value, ())
+}

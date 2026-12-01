@@ -160,7 +160,7 @@ impl<'a> DocSource<'a> {
         })
     }
 
-    #[cfg(any(test, feature = "lsp"))]
+    #[cfg(any(test, feature = "cli"))]
     pub(crate) fn logical_to_source(&self, offset: usize) -> Option<usize> {
         if !self.text.is_char_boundary(offset) {
             return None;

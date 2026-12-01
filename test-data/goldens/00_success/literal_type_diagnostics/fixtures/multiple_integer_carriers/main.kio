@@ -4,6 +4,16 @@ host type Int role(i64);
 
 host type Narrow role(i32);
 
-fn wide() -> Int { 42 }
+pure fn wide() -> Int { 42 }
 
-fn narrow() -> Narrow { 42 }
+pure fn narrow() -> Narrow { 42 }
+
+equiv wide_result() {
+  wide();
+  42[Int]
+}
+
+equiv narrow_result() {
+  narrow();
+  42[Narrow]
+}

@@ -45,7 +45,7 @@ fn sum_and_describe(p: I32 & I32 & I32) -> String {
 // per pattern level; the as-pattern variants supply the user-given
 // outer names.)
 fn nested_demo(input: (I32 & I32) & I32) -> String {
-  let .(pair: (inner: (x: I32, y: I32), z: I32)) = input;
+  let .(_pair: (inner: (x: I32, y: I32), z: I32)) = input;
   let from_inner =
     match(inner) {
       .(a: I32, b: I32) { add_i32(a, b) }
@@ -59,7 +59,7 @@ fn nested_demo(input: (I32 & I32) & I32) -> String {
 // and `hi` for the rest of the do-block.
 fn do_demo() -> Box[String] {
   do(box_bind) {
-    let .(t: (lo: I32, hi: I32)) = (10, 32);
+    let .(_t: (lo: I32, hi: I32)) = (10, 32);
     let s <- box_pure(int_to_string(add_i32(lo, hi)));
     box_pure(string_concat(s, " from do-block"))
   }

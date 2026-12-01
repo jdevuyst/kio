@@ -1,4 +1,4 @@
 #!/bin/sh
 set -eu
 cd workdir
-"$KIO_BIN" check
+"$KIO_BIN" test >/dev/null

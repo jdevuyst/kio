@@ -4,7 +4,7 @@ host type Int role(i64);
 
 host type Float role(f64);
 
-pure fn same[A](left: A, right: A) -> A { left }
+pure fn same[A](left: A, _right: A) -> A { left }
 
 pure fn integers() -> Int { let value = same(42[Int], 43); value }
 

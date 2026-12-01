@@ -1,214 +1,365 @@
+//! Source diagnostics and edits for unused declarations and bindings.
+
+mod reachability;
+pub(crate) use reachability::{ModuleWarnings, finish_package_warnings};
+
 use crate::ast::{DocComment, Import, ImportItem, ImportKind, Item, Module, TypeRecMember};
 use crate::doc_markup::source::DocSource;
-use crate::error::FixEdit;
+use crate::error::{Fix, FixEdit};
 use crate::pass::lexer::{Token, TokenKind, Trivia};
 use crate::span::Span;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+pub enum SourceWarningKind {
+    LocalBinding,
+    UnusedImport,
+    UnusedPrivateDeclaration,
+    UnusedScopedDeclaration,
+}
+
+#[derive(Debug, Clone)]
+pub struct SourceWarning {
+    pub kind: SourceWarningKind,
+    /// A compact nominal can declare its type, constructor and projector at one span.
+    pub declaration: Option<String>,
+    pub file_path: PathBuf,
+    pub span: crate::span::Span,
+    pub message: String,
+    pub fixes: Vec<Fix>,
+}
+
+/// A diagnostic from a successful package check. Paths are relative to the
+/// checked package so cached diagnostics remain usable in another checkout.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct PackageWarning {
+    pub kind: SourceWarningKind,
+    pub declaration: Option<String>,
+    pub path: PathBuf,
+    pub span: Span,
+    pub line: usize,
+    pub column: usize,
+    pub message: String,
+    pub hint: Option<String>,
+}
+
+impl PackageWarning {
+    pub(crate) fn from_source(warning: SourceWarning, path: PathBuf, source: &str) -> Self {
+        let (line, column) = crate::diagnostic::line_col(source, warning.span.start);
+        Self {
+            kind: warning.kind,
+            declaration: warning.declaration,
+            path,
+            span: warning.span,
+            line,
+            column,
+            message: warning.message,
+            hint: warning
+                .fixes
+                .into_iter()
+                .find(|fix| fix.applicability == crate::error::Applicability::MachineApplicable)
+                .map(|fix| fix.title),
+        }
+    }
+}
+
+pub(crate) fn package_warnings<P: crate::ast::Phase>(
+    facts: Vec<ModuleWarnings>,
+    parsed: &crate::package_collection::ParsedPackage,
+    package: &crate::pass::resolve::Package<P>,
+) -> Vec<PackageWarning> {
+    finish_package_warnings(facts, || {
+        crate::pass::resolve::IdentityAliasNewtypeIndex::build_for_package(package)
+    })
+    .into_iter()
+    .map(|warning| {
+        let path = warning
+            .file_path
+            .strip_prefix(&parsed.root_dir)
+            .expect("warning source belongs to the checked package root")
+            .to_owned();
+        let source = &parsed.sources[&warning.file_path];
+        PackageWarning::from_source(warning, path, source)
+    })
+    .collect()
+}
+
+pub(crate) fn write_source_warnings(warnings: &[PackageWarning], output: &mut String) {
+    use std::fmt::Write as _;
+    for warning in warnings {
+        writeln!(
+            output,
+            "{}:{}:{}: warning: {}",
+            crate::path_display::DisplayPath(&warning.path),
+            warning.line,
+            warning.column,
+            warning.message
+        )
+        .expect("writing to a String succeeds");
+        if let Some(hint) = &warning.hint {
+            writeln!(output, "  help: {hint}").expect("writing to a String succeeds");
+        }
+    }
+}
+
+fn unused_local_warning(
+    file: &std::path::Path,
+    source: &str,
+    local: &crate::tokens::SourceLocal,
+    occupied: &mut HashSet<String>,
+) -> SourceWarning {
+    let name = &source[local.name_span.start as usize..local.name_span.end as usize];
+    let mut replacement = format!("_{name}");
+    while occupied.contains(&replacement) {
+        replacement.push('_');
+    }
+    let title = if replacement.len() == name.len() + 1 {
+        format!("Prefix `{name}` with `_`")
+    } else {
+        format!("Rename `{name}` to `{replacement}`")
+    };
+    occupied.insert(replacement.clone());
+    let mut fixes = vec![Fix::machine_applicable(
+        title,
+        vec![FixEdit::new(local.name_span, replacement)],
+    )];
+    if let Some((whole, body)) = local.let_body
+        && let Some(prefix) = source.get(whole.start as usize..body.start as usize)
+        && !prefix.contains("//")
+        && let Some(body) = source.get(body.start as usize..body.end as usize)
+    {
+        fixes.push(Fix::maybe_incorrect(
+            format!("Remove unused `let {name}`"),
+            vec![FixEdit::new(whole, body.to_owned())],
+        ));
+    }
+    SourceWarning {
+        kind: SourceWarningKind::LocalBinding,
+        declaration: None,
+        file_path: file.to_owned(),
+        span: local.name_span,
+        message: format!("unused binding `{name}`"),
+        fixes,
+    }
+}
+
+#[cfg(feature = "lsp")]
 pub(crate) fn source_warnings(
     modules: &[(PathBuf, Module)],
-    sources: &HashMap<PathBuf, String>,
-    file_to_module: &BTreeMap<PathBuf, String>,
-    positions: &crate::pass::typecheck_full::PositionIndex,
-    declarations: &crate::pass::full::LspSourceDeclarations,
-    cancel: &super::cancel::CancellationToken,
-) -> Option<Vec<crate::cmd::check::LspWarning>> {
-    use crate::cmd::check::{LspWarning, LspWarningKind};
-    use crate::error::Fix;
-    use crate::pass::op_fold::ResolvedOperatorOrigin;
-    use crate::pass::typecheck_full::ResolvedBinder;
-    use crate::scope_walk::{CandidateOrigin, SourceBindingIndex};
-    use crate::tokens::SourceNameKind;
-
-    let mut operators_by_module: HashMap<&str, Vec<_>> = HashMap::new();
-    for usage in &declarations.operator_uses {
-        operators_by_module
+    sources: &std::collections::HashMap<PathBuf, String>,
+    operator_uses: &[crate::scope_walk::ResolvedOperatorUse],
+    is_cancelled: impl Fn() -> bool,
+) -> Option<Vec<SourceWarning>> {
+    let mut by_module: HashMap<&str, Vec<_>> = HashMap::new();
+    for usage in operator_uses {
+        by_module
             .entry(&usage.source_module)
             .or_default()
             .push(usage);
     }
     let mut warnings = Vec::new();
-    for (file_path, module) in modules {
-        if cancel.is_cancelled() {
+    for (path, module) in modules {
+        if is_cancelled() {
             return None;
         }
-        let source = sources
-            .get(file_path)
-            .expect("checked modules retain their source");
-        let semantic_module = file_to_module
-            .get(file_path)
-            .expect("checked modules retain their identity");
-        let (tokens, trailing) = crate::pass::lexer::lex_with_trailing(source)
-            .expect("checked source lexes successfully");
-        if !doc_dependency_uncertainty(source, &tokens, &trailing, module).is_empty() {
+        let name = module.path.segments.join("/");
+        let uses = by_module.get(name.as_str()).into_iter().flatten().copied();
+        warnings.push(module_warnings(
+            path,
+            module,
+            &sources[path],
+            uses,
+            &is_cancelled,
+        )?);
+    }
+    Some(finish_package_warnings(warnings, || {
+        crate::pass::resolve::IdentityAliasNewtypeIndex::build_for_surface_modules(
+            modules.iter().map(|(_, m)| m),
+        )
+    }))
+}
+
+pub(crate) fn module_warnings<'a>(
+    file_path: &std::path::Path,
+    module: &Module,
+    source: &str,
+    operator_uses: impl Iterator<Item = &'a crate::scope_walk::ResolvedOperatorUse>,
+    is_cancelled: impl Fn() -> bool,
+) -> Option<ModuleWarnings> {
+    use crate::scope_walk::{CandidateOrigin, ResolvedOperatorOrigin, SourceBindingIndex};
+
+    let mut warnings = Vec::new();
+    let (tokens, trailing) =
+        crate::pass::lexer::lex_with_trailing(source).expect("checked source lexes successfully");
+    let uncertain_docs = !doc_dependency_uncertainty(source, &tokens, &trailing, module).is_empty();
+    let source_uses = crate::tokens::source_uses(&tokens, module);
+    let mut used_locals = HashSet::new();
+    let bindings = SourceBindingIndex::new(module);
+    let mut facts = ModuleWarnings::new(file_path, module, &tokens, source, uncertain_docs);
+    let mut used_imports = HashSet::new();
+    let mut mark_origin = |reference: &crate::tokens::SourceReference, origin| {
+        let member = source_uses.members.get(&reference.span).map(String::as_str);
+        match origin {
+            CandidateOrigin::Declaration(_) => {
+                facts.reference(reference.span, None, &reference.path, member)
+            }
+            CandidateOrigin::Import {
+                provider,
+                source,
+                span,
+            } => {
+                used_imports.insert(span);
+                facts.reference(reference.span, Some(&provider), &source, member);
+            }
+            CandidateOrigin::QualifiedImport(import_span) => {
+                used_imports.insert(import_span);
+                if let Some((_, name)) = reference.path.split_once('.')
+                    && let Some(Import {
+                        kind: ImportKind::Qualified { path, .. },
+                        ..
+                    }) = module.imports.iter().find(|i| i.span == import_span)
+                {
+                    facts.reference(reference.span, Some(&path.segments.join("/")), name, member);
+                }
+            }
+            CandidateOrigin::Builtin(name) => {
+                // Repeated compiler-block imports form one idempotent set.
+                // Their resolver has no distinguished enabling occurrence.
+                for import in &module.imports {
+                    if matches!(
+                        (&import.kind, name),
+                        (ImportKind::Intrinsics, "__intrinsics__")
+                            | (ImportKind::Comptime, "__comptime__")
+                    ) {
+                        used_imports.insert(import.span);
+                    }
+                }
+            }
+            CandidateOrigin::Local(binding) => {
+                used_locals.insert(binding);
+            }
+            CandidateOrigin::Placeholder(_) | CandidateOrigin::NumberedBinding(_) => {}
+        }
+    };
+    for reference in source_uses.references {
+        if is_cancelled() {
+            return None;
+        }
+        if reference.declaration {
             continue;
         }
-        let bindings = SourceBindingIndex::new(module);
-        let mut graph = DeclarationGraph::for_module(module);
-        let mut used_imports = HashSet::new();
-        let mut mark_origin = |span, origin| {
-            match origin {
-                CandidateOrigin::Declaration(target) => {
-                    if let (Some(owner), Some(target)) =
-                        (item_at(module, span), item_at(module, target))
-                    {
-                        graph.add_dependency(owner, target);
-                    }
-                }
-                CandidateOrigin::Import { span, .. } | CandidateOrigin::QualifiedImport(span) => {
-                    used_imports.insert(span);
-                }
-                CandidateOrigin::Builtin(name) => {
-                    // Repeated compiler-block imports form one idempotent set.
-                    // Their resolver has no distinguished enabling occurrence.
-                    for import in &module.imports {
-                        if matches!(
-                            (&import.kind, name),
-                            (ImportKind::Intrinsics, "__intrinsics__")
-                                | (ImportKind::Comptime, "__comptime__")
-                        ) {
-                            used_imports.insert(import.span);
-                        }
-                    }
-                }
-                CandidateOrigin::Local(_)
-                | CandidateOrigin::Placeholder(_)
-                | CandidateOrigin::NumberedBinding(_) => {}
-            }
-        };
-        for mut reference in crate::tokens::source_dependencies(source, module)
-            .expect("checked source retains its parsed dependency occurrences")
-        {
-            if cancel.is_cancelled() {
-                return None;
-            }
-            if reference.declaration {
-                continue;
-            }
-            if reference.kind == SourceNameKind::Value
-                && matches!(
-                    positions.binder_at(semantic_module, reference.span),
-                    Some(
-                        ResolvedBinder::TypeAlias { .. }
-                            | ResolvedBinder::HostType { .. }
-                            | ResolvedBinder::Newtype { .. }
-                            | ResolvedBinder::TypeParam { .. }
-                    )
-                )
-            {
-                reference.kind = SourceNameKind::Type;
-            }
-            if let Some(origin) = bindings.origin(&reference) {
-                mark_origin(reference.span, origin);
-            }
+        if let Some(origin) = bindings.origin(&reference) {
+            mark_origin(&reference, origin);
         }
-        let source_module = module
-            .path
-            .segments
-            .iter()
-            .map(|segment| segment.name.as_str())
-            .collect::<Vec<_>>()
-            .join("/");
-        if let Some(uses) = operators_by_module.get(source_module.as_str()) {
-            for usage in uses {
-                match usage.origin {
-                    ResolvedOperatorOrigin::Local { declaration_span } => {
-                        if let (Some(owner), Some(target)) = (
-                            item_at(module, usage.use_span),
-                            item_at(module, declaration_span),
-                        ) {
-                            graph.add_dependency(owner, target);
-                        }
-                    }
-                    ResolvedOperatorOrigin::Import { import_span } => {
-                        used_imports.insert(import_span);
-                    }
-                }
-            }
-        }
-        for import in &module.imports {
-            let items: Vec<_> = match &import.kind {
-                ImportKind::Selective { items, .. } => items
+    }
+    for member in source_uses.recursive_members {
+        facts.recursive_calls(member);
+    }
+    let mut reported = HashSet::new();
+    let mut names_by_item = HashMap::new();
+    for local in source_uses.locals {
+        if !used_locals.contains(&local.binding_span) && reported.insert(local.name_span) {
+            let item_index = module
+                .items
+                .partition_point(|item| item.span().end < local.name_span.start);
+            let occupied = names_by_item.entry(item_index).or_insert_with(|| {
+                let item = module.items[item_index].span();
+                let start = tokens.partition_point(|t| t.span.start < item.start);
+                tokens[start..]
                     .iter()
-                    .enumerate()
-                    .map(|(index, item)| {
-                        (
-                            Some(index),
-                            import_item_syntax(&tokens, item)
-                                .expect("checked import owns its syntax"),
-                            match item {
-                                ImportItem::Name { .. } => {
-                                    item.as_local_name_with_span()
-                                        .expect("named import has a local name")
-                                        .1
-                                }
-
-                                ImportItem::OperatorPattern { span, alias, .. } => {
-                                    alias.as_ref().map_or(*span, |alias| alias.span)
-                                }
-                            },
-                        )
+                    .take_while(|t| t.span.start < item.end)
+                    .filter_map(|t| match &t.kind {
+                        TokenKind::Ident(name) if name.starts_with('_') => Some(name.clone()),
+                        _ => None,
                     })
-                    .collect(),
-                _ => vec![(None, import.span, import.span)],
-            };
-            for (selection, span, identity) in items {
-                if used_imports.contains(&identity) {
-                    continue;
+                    .collect()
+            });
+            warnings.push(unused_local_warning(file_path, source, &local, occupied));
+        }
+    }
+    for usage in operator_uses {
+        match usage.origin {
+            ResolvedOperatorOrigin::Local { declaration_span } => {
+                facts.local_operator(usage.use_span, declaration_span)
+            }
+            ResolvedOperatorOrigin::Import { import_span } => {
+                used_imports.insert(import_span);
+                for import in &module.imports {
+                    if let ImportKind::Selective { from, items } = &import.kind {
+                        for item in items {
+                            if let ImportItem::OperatorPattern {
+                                grammar,
+                                span,
+                                alias,
+                                ..
+                            } = item
+                                && (*span == import_span
+                                    || alias.as_ref().is_some_and(|a| a.span == import_span))
+                            {
+                                facts.reference(
+                                    usage.use_span,
+                                    Some(&from.segments.join("/")),
+                                    &grammar.render(),
+                                    None,
+                                );
+                            }
+                        }
+                    }
                 }
-                let fixes = import_removal(source, &tokens, import, selection)
-                    .map(|edits| vec![Fix::machine_applicable("Remove unused import", edits)])
-                    .unwrap_or_default();
-                warnings.push(LspWarning {
-                    kind: LspWarningKind::UnusedImport,
-                    file_path: file_path.clone(),
-                    span,
-                    message: "unused import".to_owned(),
-                    fixes,
-                });
             }
         }
-        let reachable = graph.reachable();
-        for (index, item) in module.items.iter().enumerate() {
-            if cancel.is_cancelled() {
-                return None;
-            }
-            if reachable[index] {
+    }
+    if uncertain_docs {
+        facts.warnings = warnings;
+        return Some(facts);
+    }
+    for import in &module.imports {
+        let items: Vec<_> = match &import.kind {
+            ImportKind::Selective { items, .. } => items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| {
+                    (
+                        Some(index),
+                        import_item_syntax(&tokens, item).expect("checked import owns its syntax"),
+                        match item {
+                            ImportItem::Name { .. } => {
+                                item.as_local_name_with_span()
+                                    .expect("named import has a local name")
+                                    .1
+                            }
+
+                            ImportItem::OperatorPattern { span, alias, .. } => {
+                                alias.as_ref().map_or(*span, |alias| alias.span)
+                            }
+                        },
+                    )
+                })
+                .collect(),
+            _ => vec![(None, import.span, import.span)],
+        };
+        for (selection, span, identity) in items {
+            if used_imports.contains(&identity) {
                 continue;
             }
-            let Some(declaration) = private_declaration(source, &tokens, item) else {
-                continue;
-            };
-            let fixes = if graph.has_surviving_reference(index) || declaration.removals.is_empty() {
-                Vec::new()
-            } else {
-                vec![Fix::machine_applicable(
-                    format!("Remove transitively unused private {}", declaration.kind),
-                    declaration.removals,
-                )]
-            };
-            warnings.push(LspWarning {
-                kind: LspWarningKind::UnusedPrivateDeclaration,
-                file_path: file_path.clone(),
-                span: declaration.name_span,
-                message: format!(
-                    "private {} `{}` is transitively unused",
-                    declaration.kind, declaration.name
-                ),
+            let fixes = import_removal(source, &tokens, import, selection)
+                .map(|edits| vec![Fix::machine_applicable("Remove unused import", edits)])
+                .unwrap_or_default();
+            warnings.push(SourceWarning {
+                kind: SourceWarningKind::UnusedImport,
+                declaration: None,
+                file_path: file_path.to_owned(),
+                span,
+                message: "unused import".to_owned(),
                 fixes,
             });
         }
     }
-    Some(warnings)
-}
-
-fn item_at(module: &Module, span: Span) -> Option<usize> {
-    let index = module
-        .items
-        .partition_point(|item| item.span().start <= span.start)
-        .checked_sub(1)?;
-    (span.end <= module.items[index].span().end).then_some(index)
+    facts.warnings = warnings;
+    Some(facts)
 }
 
 /// Eligibility is separate from resolved dependency edges. Documentation's
@@ -232,7 +383,7 @@ pub(crate) fn doc_dependency_uncertainty(
     trailing: &[Trivia],
     module: &Module,
 ) -> DocDependencyUncertainty {
-    use crate::kiodoc::{attrs, directives, parse, refs};
+    use crate::doc_markup::{attrs, directives, parse, refs};
 
     let mut attached = Vec::new();
     let mut attach = |doc: Option<&DocComment>| {
@@ -283,11 +434,16 @@ pub(crate) fn doc_dependency_uncertainty(
         if after == 0 || first_payload > attached[after - 1].end as usize {
             continue;
         }
-        for fence in parse::scan(&doc.text) {
-            if fence.lang != "kio" {
+        for block in crate::doc_markup::fences::scan_blocks(&doc.text) {
+            let crate::doc_markup::fences::Block::Fence(fence) = block else {
+                continue;
+            };
+            let (lang, attrs_text) =
+                crate::doc_markup::generated::fence_info_parts(fence.info.text);
+            if lang != "kio" {
                 continue;
             }
-            let Some(attrs) = fence.attrs_text.and_then(|text| attrs::parse(&text).ok()) else {
+            let Some(attrs) = attrs::parse(attrs_text).ok() else {
                 continue;
             };
             // These are the active self-harness forms admitted by Kiodoc's
@@ -311,11 +467,14 @@ pub(crate) fn doc_dependency_uncertainty(
         };
         uncertainty.structured_reference |= refs::scan_refs(&prose)
             .iter()
-            .any(|reference| unresolved_origin(&reference.name))
-            || directives::scan_directives(&prose)
-                .0
-                .iter()
-                .any(|directive| unresolved_origin(&directive.term));
+            .any(|reference| unresolved_origin(&reference.name));
+        directives::visit_directives(
+            &prose,
+            |directive| {
+                uncertainty.structured_reference |= unresolved_origin(&directive.term);
+            },
+            |_, _, _| {},
+        );
     }
     uncertainty
 }
@@ -327,40 +486,6 @@ pub(crate) struct DeclarationGraph {
 }
 
 impl DeclarationGraph {
-    pub(crate) fn for_module(module: &Module) -> Self {
-        let mut graph = Self::new(module.items.len());
-        for (index, item) in module.items.iter().enumerate() {
-            let root = match item {
-                Item::HostFn(_) | Item::HostType(_) | Item::Equiv(_, _) => true,
-                Item::FnDef(def) => def.vis.is_pub(),
-                Item::TypeAlias(def) => def.vis.is_pub(),
-                Item::LiteralAlias(def, _) => def.vis.is_pub(),
-                Item::Newtype(def) => {
-                    def.vis.is_pub() || def.constructor.vis.is_pub() || def.projector.vis.is_pub()
-                }
-                Item::Labels(def, _) => def.vis.is_pub(),
-
-                Item::Macro(def, _) => def.vis.is_pub(),
-                Item::Op(def, _) => def.vis.is_pub(),
-                Item::VariadicOperator(def, _) => def.vis.is_pub(),
-                Item::RecGroup(group, _) => group.members.iter().any(|member| member.vis.is_pub()),
-                Item::TypeRecGroup(group) => group.members.iter().any(|member| match member {
-                    TypeRecMember::TypeAlias(def) => def.vis.is_pub(),
-                    TypeRecMember::Newtype(def) => {
-                        def.vis.is_pub()
-                            || def.constructor.vis.is_pub()
-                            || def.projector.vis.is_pub()
-                    }
-                    TypeRecMember::Labels(def, _) => def.vis.is_pub(),
-                }),
-            };
-            if root {
-                graph.add_root(index);
-            }
-        }
-        graph
-    }
-
     pub(crate) fn new(declarations: usize) -> Self {
         Self {
             dependencies: vec![Vec::new(); declarations],
@@ -600,7 +725,7 @@ fn whole_declaration_removal(source: &str, owned: Span) -> Option<FixEdit> {
     Some(FixEdit::new(owned, ""))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "lsp"))]
 mod tests {
     use super::*;
     use crate::pass::{lexer, parser};
@@ -720,12 +845,28 @@ mod tests {
     }
 
     #[test]
-    fn public_scoped_host_and_equiv_items_are_roots_without_workspace_consumers() {
+    fn externally_visible_items_and_equiv_are_roots_but_scoped_items_need_a_use() {
         let source = "mod main; fn dead() { () } type Dead = .; pub fn exported() { () } pub(main) type Scoped = .; host type Host; host fn host_value() -> .; equiv witness { (); (); }";
-        let module = parser::parse(source).expect("valid source");
+        let module = parser::parse(source).unwrap();
+        let facts = module_warnings(
+            std::path::Path::new("main.kio"),
+            &module,
+            source,
+            std::iter::empty(),
+            || false,
+        )
+        .unwrap();
+        let messages: Vec<_> = finish_package_warnings(vec![facts], Default::default)
+            .into_iter()
+            .map(|w| w.message)
+            .collect();
         assert_eq!(
-            DeclarationGraph::for_module(&module).reachable(),
-            [false, false, true, true, true, true, true]
+            messages,
+            [
+                "private function `dead` is transitively unused",
+                "private type `Dead` is transitively unused",
+                "scoped-public type `Scoped` is transitively unused"
+            ]
         );
     }
 
@@ -838,7 +979,9 @@ mod tests {
         let dir = tempfile::tempdir().expect("temporary package");
         let mut bridge = String::from("pkg lint; bridge { ");
         for (name, source) in sources {
-            std::fs::write(dir.path().join(format!("{name}.kio")), source).expect("module");
+            let path = dir.path().join(format!("{name}.kio"));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, source).expect("module");
             bridge.push_str(name);
             bridge.push_str("; ");
         }
@@ -851,13 +994,11 @@ mod tests {
         .expect("clean full analysis")
     }
 
-    fn new_warnings(
-        analysis: &crate::cmd::check::LspAnalysis,
-    ) -> Vec<(&str, &crate::cmd::check::LspWarning)> {
+    fn new_warnings(analysis: &crate::cmd::check::LspAnalysis) -> Vec<(&str, &SourceWarning)> {
         analysis
             .warnings
             .iter()
-            .filter(|warning| warning.kind != crate::cmd::check::LspWarningKind::LocalBinding)
+            .filter(|warning| warning.kind != SourceWarningKind::LocalBinding)
             .map(|warning| {
                 let source = &analysis.sources[&warning.file_path];
                 (
@@ -900,10 +1041,7 @@ mod tests {
         let warnings = new_warnings(&analysis);
         assert_eq!(warnings.len(), 1, "{:?}", analysis.warnings);
         assert_eq!(warnings[0].0, "type Foo");
-        assert_eq!(
-            warnings[0].1.kind,
-            crate::cmd::check::LspWarningKind::UnusedImport
-        );
+        assert_eq!(warnings[0].1.kind, SourceWarningKind::UnusedImport);
     }
 
     #[test]
@@ -987,6 +1125,62 @@ mod tests {
     }
 
     #[test]
+    fn scoped_syntax_and_macro_declarations_each_need_a_reachable_use() {
+        let analysis = analyze_sources(&[("app", "
+            mod app;
+            import __comptime__;
+            pub pure fn build(ct: __Comptime__, _input: __Checked_term__) -> __Checked_term__ { __term_unit__(ct) }
+            pub(app) macro construct : . -> . { impl build; };
+            pub fn combine(left: ., _right: .) -> . { left }
+            pub fn empty() -> . { () }
+            pub(app) op _ + _ { impl combine; };
+            pub(app) op_var [% %] { foldl combine empty; };
+            pub(app) lit marker = 1;
+            pub fn use_fixed() -> . { () + () }
+        ")]);
+        let messages: Vec<_> = analysis
+            .warnings
+            .iter()
+            .map(|w| w.message.as_str())
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "scoped-public macro `construct` is transitively unused",
+                "scoped-public operator `op_var [% %]` is transitively unused",
+                "scoped-public lit `marker` is transitively unused",
+            ]
+        );
+        assert_eq!(new_warnings(&analysis)[1].0, "op_var");
+    }
+
+    #[test]
+    fn scoped_members_follow_aliases_and_independent_member_visibility() {
+        let analysis = analyze_sources(&[
+            (
+                "app/detail",
+                "mod app/detail; pub(app) type { Token: .; }; pub(app) type Name = Token; pub type { Other: . { pub get; pub(app) mk; }; };",
+            ),
+            (
+                "app",
+                "mod app; import app/detail as detail; pub fn run() -> . { let _ = detail.Name.mk(()); () }",
+            ),
+        ]);
+        let messages: Vec<_> = analysis
+            .warnings
+            .iter()
+            .map(|w| w.message.as_str())
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "scoped-public projector `Token.get` is transitively unused",
+                "scoped-public constructor `Other.mk` is transitively unused"
+            ]
+        );
+    }
+
+    #[test]
     fn source_warning_graph_tracks_recursive_groups_and_loop_drivers() {
         let analysis = analyze_sources(&[(
             "main",
@@ -997,6 +1191,26 @@ mod tests {
             "{:?}",
             analysis.warnings
         );
+    }
+
+    #[test]
+    fn recursive_call_uses_the_group_member_even_when_a_parameter_has_its_name() {
+        let source = "mod main;
+host fn loop[S][R](step: S -> (S | R), initial: S) -> R;
+fn finish() { () }
+rec(loop) {
+    pub fn start(next: .) { recur next() };
+    fn next() { finish() }
+}";
+        let analysis = analyze_sources(&[("main", source)]);
+        let [warning] = analysis.warnings.as_slice() else {
+            panic!(
+                "expected only the unused parameter: {:?}",
+                analysis.warnings
+            );
+        };
+        assert_eq!(warning.kind, SourceWarningKind::LocalBinding);
+        assert_eq!(warning.span.start as usize, source.find("next:").unwrap());
     }
 
     #[test]
@@ -1074,7 +1288,7 @@ mod tests {
     fn source_warning_graph_keeps_equiv_host_and_scoped_public_dependencies_live() {
         let analysis = analyze_sources(&[(
             "main",
-            "mod main; pub type Contract = .; host fn capability(value: Contract) -> Contract; pure fn law_helper() -> . { () } equiv law { law_helper(); (); } fn scoped_helper() -> . { () } pub(main) fn visible() -> . { scoped_helper() } type Dead = .; type _Ignored = .;",
+            "mod main; pub type Contract = .; host fn capability(value: Contract) -> Contract; pure fn law_helper() -> . { () } equiv law { law_helper(); (); } fn scoped_helper() -> . { () } pub(main) fn visible() -> . { scoped_helper() } pub fn caller() -> . { visible() } type Dead = .; type _Ignored = .;",
         )]);
         let warnings = new_warnings(&analysis);
         assert_eq!(warnings.len(), 1, "{:?}", analysis.warnings);

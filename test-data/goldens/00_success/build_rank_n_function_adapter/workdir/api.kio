@@ -4,6 +4,6 @@ type { Box[A]: A { mk; get } }
 
 type { Functor[*F]: [A][B] ((A -> B) & F[A]) -> F[B] { mk; get } }
 
-fn box_functor() -> Functor[Box] {
+fn _box_functor() -> Functor[Box] {
   Functor.mk(.[A][B](step, value) { Box.mk(step(Box.get(value))) })
 }

@@ -20,7 +20,11 @@ cd "$scratch" || exit 1
 
 # True iff `$@`'s stderr mentions the contract-staleness warning.
 warns() {
-  "$@" 2>warn.err 1>/dev/null
+  "$@" 2>warn.err >/dev/null || {
+    cat warn.err >&2
+    printf 'compilation failed while checking the signature advisory\n' >&2
+    exit 1
+  }
   grep -qi 'breaks its last recorded contract' warn.err
 }
 # Assert exit code of `$@`.
@@ -70,13 +74,11 @@ warns "$KIO_BIN" check || {
   printf '`kio check` must warn on an unrecorded breaking change\n' >&2
   exit 1
 }
-expect_exit 0 "$KIO_BIN" check
 warns "$KIO_BIN" build || {
   # shellcheck disable=SC2016
   printf '`kio build` must warn on an unrecorded breaking change\n' >&2
   exit 1
 }
-expect_exit 0 "$KIO_BIN" build
 
 # (silent) Once the break is RECORDED (force-staged), the advisory goes
 # quiet — the author has acknowledged it (this is `kio sig status` 82,

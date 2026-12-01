@@ -8,7 +8,7 @@ pub fn main() {
   let solved = report.run(rerouting);
   report.cancellation_witness(rerouting, solved);
   report.reject_damaged_witnesses(rerouting, solved);
-  let parallel = report.run(fixtures.parallel());
-  let disconnected = report.run(fixtures.disconnected());
+  let _parallel = report.run(fixtures.parallel());
+  let _disconnected = report.run(fixtures.disconnected());
   ()
 }

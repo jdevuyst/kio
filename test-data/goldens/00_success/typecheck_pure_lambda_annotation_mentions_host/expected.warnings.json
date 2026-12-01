@@ -1,0 +1,8 @@
+{
+  "pure_lambda_annotation_mentions_host": {
+    "reason": "The private declarations are the compiler acceptance examples for a host type in an annotation on a pure lambda.",
+    "source": [
+      ["pure_lambda_annotation_mentions_host/main.kio", "UnusedPrivateDeclaration", 117, 121, "keep"]
+    ]
+  }
+}

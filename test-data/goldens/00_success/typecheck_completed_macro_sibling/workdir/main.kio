@@ -5,6 +5,11 @@ import macros { macro natural; macro required }
 fn choose[A](left: A, _right: A) -> A { left }
 
 fn run() {
-  let _chosen = choose(required(.(_left: .) { () }), natural(.(_right: .) { () }));
+  let chosen = choose(required(.(_left: .) { () }), natural(.(_right: .) { () }));
+  chosen(())
+}
+
+equiv invoke_chosen_callback() {
+  run();
   ()
 }

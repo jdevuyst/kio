@@ -26,4 +26,4 @@ fn choose(m: Maybe_mapper, fallback: Mapper) -> Mapper {
   )
 }
 
-pub fn main() { () }
+pub fn main() -> I32 { choose(left(), first(pair()))(0[I32]) }

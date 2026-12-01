@@ -4,14 +4,7 @@ import macros/control { macro if }
 import macros/row_macros { macro select }
 import priority_dispatch/model {
   type Choice;
-  type Choice_cpu;
-  type Choice_deadline;
-  type Choice_duration;
   type Choice_eligible;
-  type Choice_id;
-  type Choice_io;
-  type Choice_name;
-  type Choice_priority;
   type Choice_rank;
   type Job;
   type Job_cpu;

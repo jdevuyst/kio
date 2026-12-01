@@ -15,7 +15,7 @@ pub fn save_arrow_pair[A]() {
 pub fn save_number_arrow_pair() { save_arrow_pair[Number]() }
 
 pub fn run_number_arrow_pair(value: Number) -> Number {
-  let .(first: Number -> Number, second: Number -> Number) =
+  let .(first: Number -> Number, _second: Number -> Number) =
     load[(Number -> Number) & (Number -> Number)]();
   first(value)
 }

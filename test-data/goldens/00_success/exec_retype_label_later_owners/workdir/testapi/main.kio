@@ -1,7 +1,6 @@
 mod testapi/main;
 
 import core/store as target;
-import testapi { type String }
 import testapi/io { fn print }
 import widget/store as source;
 

@@ -1,7 +1,7 @@
 mod queue_backlog_sim/schedule;
 
 import macros/control { macro if }
-import testapi { type Bool; type I32 }
+import testapi { type I32 }
 import testapi/arith { fn add_i32; fn eq_i32 }
 
 pub fn total_ticks() -> I32 { 7 }

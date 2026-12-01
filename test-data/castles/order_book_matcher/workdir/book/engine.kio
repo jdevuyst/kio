@@ -65,7 +65,7 @@ import book/order {
 import book/report as report;
 import macros/control { macro if }
 import macros/match { macro match }
-import testapi { type Array; type Bool; type I32; type String }
+import testapi { type Array; type I32 }
 import testapi/arith { fn add_i32; fn leq_i32; fn sub_i32 }
 import testapi/io { fn print }
 import testapi/iter { fn loop }

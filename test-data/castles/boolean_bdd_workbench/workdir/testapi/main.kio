@@ -11,7 +11,7 @@ import bdd/restrict as restriction;
 import bdd/store as table;
 import macros/control { macro if }
 import macros/row_macros { macro select }
-import testapi { type Bool; type I32; type String }
+import testapi { type Bool; type I32 }
 import testapi/arith as arith;
 import testapi/io as io;
 

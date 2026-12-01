@@ -25,7 +25,7 @@ import seg/tree {
   fn set_agg;
   fn visit
 }
-import testapi { type Array; type Bool; type I32 }
+import testapi { type Array; type I32 }
 import testapi/arith { fn add_i32; fn leq_i32; fn sub_i32 }
 import testapi/array { fn array_set }
 import testapi/iter { fn loop }

@@ -12,7 +12,7 @@ import desk/num { fn int_eq }
 import macros/match { macro match }
 import macros/row_macros { macro select }
 import macros/spine_macros { macro widen_sum }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 
 pub type Fault_kind =
   | { Bad_token: . }

@@ -1,0 +1,8 @@
+{
+  "ifnobool": {
+    "reason": "The private declarations are the compiler acceptance examples for a qualified Boolean in a conditional.",
+    "source": [
+      ["ifnobool/main.kio", "UnusedPrivateDeclaration", 117, 121, "pick"]
+    ]
+  }
+}

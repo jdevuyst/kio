@@ -1,0 +1,10 @@
+{
+  "demo": {
+    "reason": "The REPL lists the fixed and variadic operators without applying them. The binary implementation returns its first operand.",
+    "source": [
+      ["demo.kio", "LocalBinding", 34, 39],
+      ["demo.kio", "UnusedScopedDeclaration", 122, 124, "op _ ++ _"],
+      ["demo.kio", "UnusedScopedDeclaration", 195, 201, "op_var [! !]"]
+    ]
+  }
+}

@@ -9,13 +9,13 @@ pub fn project_first_explicit[A][B]((x: A, _: B)) -> A { x }
 fn project_inner_left[A][B][C](((x: A, _: B), _: C)) -> A { x }
 
 // As-pattern at top: bind whole AND destructure.
-fn pair_dup_as[A][B](p: (x: A, y: B)) -> (A & B) & A & B { (p, p) }
+fn pair_dup_as[A][B](p: (_x: A, _y: B)) -> (A & B) & A & B { (p, p) }
 
 // Wildcard slots at every level.
 fn ignore_all[A][B][C](((_: A, _: B), _: C)) { () }
 
 // Single-slot pattern (unary).
-fn unary[A](wrapper: (only: A)) -> A { let .(got: A) = wrapper; got }
+fn unary[A](wrapper: (_only: A)) -> A { let .(got: A) = wrapper; got }
 
 // Let destructuring at top of body.
 fn use_let[A][B](pair: A & B) -> A { let .(x: A, _: B) = pair; x }
@@ -45,4 +45,29 @@ fn use_anon_fn_pattern[A][B](p: A & B) -> A {
 // independently of the pattern-desugar surface.
 fn use_anon_fn_nested_infer[A][B](p: A & B) -> A {
   apply[A][B](.(pair: _ & B) -> A { one_prod(pair) }, p)
+}
+
+equiv first_field[A][B][C](a: A, b: B, c: C) {
+  project_first_explicit((a, b));
+  project_inner_left(((a, b), c));
+  use_let((a, b));
+  use_anon_fn_pattern((a, b));
+  use_anon_fn_nested_infer((a, b));
+  unary(a);
+  a
+}
+
+equiv nested_second_field[A][B][C](a: A, b: B, c: C) {
+  use_nested_let(((a, b), c));
+  b
+}
+
+equiv duplicate_whole_pair[A][B](a: A, b: B) {
+  pair_dup_as((a, b));
+  ((a, b), (a, b))
+}
+
+equiv wildcard_result[A][B][C](a: A, b: B, c: C) {
+  ignore_all(((a, b), c));
+  ()
 }

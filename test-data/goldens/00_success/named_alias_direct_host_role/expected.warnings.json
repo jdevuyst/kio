@@ -1,0 +1,8 @@
+{
+  "first": {
+    "reason": "Fallback identifies the unrelated Boolean carrier alongside the alias used by the conditional. Its presence is part of the role-resolution control.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 124, 132, "Fallback"]
+    ]
+  }
+}

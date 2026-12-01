@@ -11,7 +11,7 @@ import diff3/prim as prim;
 import macros/control { macro if }
 import macros/match { macro match }
 import macros/row_macros { macro record; macro select }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/io { fn read_ascii_line }
 import testapi/iter { fn loop }
 import testapi/text { fn string_eq }

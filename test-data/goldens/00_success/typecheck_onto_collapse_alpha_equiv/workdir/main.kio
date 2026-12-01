@@ -1,5 +1,7 @@
 mod main;
 
+import __intrinsics__;
+
 import macros/algebraic_macros { macro onto }
 
 // Two polymorphic identity-shaped types that differ only in the
@@ -14,3 +16,9 @@ type Id_b = [B] B -> B;
 // `Id_b` match — so `(Id_a | Id_b)` collapses to `Id_a`. The
 // function below is well-typed iff that collapse fires.
 fn collapse(x: Id_a | Id_b) -> Id_a { onto(x)[_] }
+
+equiv left_and_right_identity(f: Id_a) {
+  collapse(__left__[Id_a][Id_b](f));
+  collapse(__right__[Id_a][Id_b](f));
+  f
+}

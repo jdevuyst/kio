@@ -1,7 +1,7 @@
 mod testapi/main;
 
 import macros/control { macro if }
-import testapi { type Bool; type I32; type String }
+import testapi { type Bool }
 import testapi/array { fn array_get; fn array_make_filled }
 import testapi/io { fn print }
 

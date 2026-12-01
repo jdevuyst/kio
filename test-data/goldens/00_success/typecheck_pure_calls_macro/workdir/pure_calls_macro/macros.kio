@@ -1,7 +1,5 @@
 mod pure_calls_macro/macros;
 
-import __intrinsics__;
-
 import __comptime__;
 
 pub pure fn checked_impl(

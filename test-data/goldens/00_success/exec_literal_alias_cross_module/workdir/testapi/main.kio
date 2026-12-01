@@ -4,4 +4,4 @@ import config { lit greeting }
 import testapi { type String }
 import testapi/io { fn print }
 
-pub fn main() { let prefix = print("greeting from config: "[String]); print(greeting[String]) }
+pub fn main() { let _prefix = print("greeting from config: "[String]); print(greeting[String]) }

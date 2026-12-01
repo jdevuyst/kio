@@ -7,4 +7,4 @@ import macros/algebraic_macros { macro onto }
 // multi-set is a subset of the non-empty branch's, but `onto`
 // still accepts identity per acceptance monotonicity
 // (specs/language.md § iso / into / onto / align mechanics).
-fn identity[A](v: . | A) -> . | A { onto(v) }
+fn _identity[A](v: . | A) -> . | A { onto(v) }

@@ -4,7 +4,7 @@ type { List[A]: . { mk; get } }
 
 fn nil[A]() -> List[A] { List.mk[A](()) }
 
-fn cons[A](head: A, tail: List[A]) -> List[A] { tail }
+fn cons[A](_head: A, tail: List[A]) -> List[A] { tail }
 
 fn singleton[A](x: A) -> List[A] { cons[A](x, nil[A](())) }
 
@@ -12,6 +12,6 @@ fn identity[A](value: A) -> A { value }
 
 fn applied[*F][A](value: F[A]) -> F[A] { identity[F[A]](value) }
 
-fn residual[A]() -> . -> List[A] { nil[A] }
+fn _residual[A]() -> . -> List[A] { nil[A] }
 
-pub fn main() { List.get[.](singleton[.](())) }
+pub fn main() { List.get[.](applied[List][.](singleton[.](()))) }

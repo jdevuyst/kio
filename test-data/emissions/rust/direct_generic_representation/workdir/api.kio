@@ -14,11 +14,11 @@ pub fn save_hidden(left: Packet, right: Packet) {
 
 pub fn load_any[A]() -> A { load[A]() }
 
-pub fn load_like[A](example: A) -> A { load[A]() }
+pub fn load_like[A](_example: A) -> A { load[A]() }
 
 pub fn relay[A](value: A) -> A { value }
 
-pub fn first[A][A_value](left: A, right: A_value) -> A { left }
+pub fn first[A][A_value](left: A, _right: A_value) -> A { left }
 
 pub type { Receipt: . { pub mk; get } }
 
@@ -30,7 +30,7 @@ pub rec type { Node: . | Node { pub mk; pub get } }
 
 pub type Named[X] = Node & X;
 
-pub fn accept_row[X](row: Named[X]) { () }
+pub fn accept_row[X](_row: Named[X]) { () }
 
 pub fn identity_stage() -> [A] A -> A {
   .[A](value: A) { value }

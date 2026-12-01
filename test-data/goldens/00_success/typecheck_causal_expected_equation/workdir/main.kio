@@ -7,3 +7,8 @@ host fn make[A][B](value: A) -> B & .;
 fn same[T](_left: T, _right: T) { () }
 
 fn witness() { same(make(0[I32]), (1[I32], ())) }
+
+equiv inferred_host_result() {
+  witness();
+  ()
+}

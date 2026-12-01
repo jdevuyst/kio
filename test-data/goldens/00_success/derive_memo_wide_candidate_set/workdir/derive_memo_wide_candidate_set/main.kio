@@ -51,7 +51,7 @@ fn render_atom5() -> Render[Atom5] {
   Render.mk(.(a) { Atom5.get(a) })
 }
 
-fn render_pair[A][B](ra: Render[A], rb: Render[B]) -> Render[Pair[A][B]] {
+fn render_pair[A][B](ra: Render[A], _rb: Render[B]) -> Render[Pair[A][B]] {
   Render.mk(.(p) { Render.get(ra)(__fst__[A][B](Pair.get[A][B](p))) })
 }
 

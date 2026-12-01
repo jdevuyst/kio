@@ -3,7 +3,6 @@ mod macros;
 import __intrinsics__;
 
 import __comptime__;
-import testapi { type String }
 
 type Elaborator_result = __Checked_term__ | __Diagnostic_text__;
 
@@ -17,7 +16,7 @@ pure fn stop() -> Fuel { Fuel.mk(__left__[.][Fuel](())) }
 
 pure fn tick(rest: Fuel) -> Fuel { Fuel.mk(__right__[.][Fuel](rest)) }
 
-pure fn finish(_ct: __Comptime__, source: __Type__, value: __Checked_term__) -> Elaborator_result {
+pure fn finish(_ct: __Comptime__, _source: __Type__, value: __Checked_term__) -> Elaborator_result {
   __left__[__Checked_term__][__Diagnostic_text__](value)
 }
 

@@ -3,7 +3,7 @@
 mod sudoku/geometry;
 
 import macros/control { macro if }
-import testapi { type Array; type Bool; type I32 }
+import testapi { type Array; type I32 }
 import testapi/arith { fn add_i32; fn leq_i32; fn mul_i32; fn sub_i32 }
 import testapi/array { fn array_make_filled; fn array_set }
 import testapi/iter { fn loop }

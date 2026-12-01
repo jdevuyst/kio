@@ -18,10 +18,6 @@ import testapi/io { fn print }
 import testapi/iter { fn loop }
 import testapi/text { fn string_concat; fn string_eq }
 
-fn not_bool(value: Bool) -> Bool {
-  if(value) { .f } else { .t }
-}
-
 fn and_bool(left: Bool, right: Bool) -> Bool {
   if(left) { right } else { .f }
 }

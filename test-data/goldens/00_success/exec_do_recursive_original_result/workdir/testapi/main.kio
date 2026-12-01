@@ -2,7 +2,7 @@ mod testapi/main;
 
 import macros/control { macro if }
 import macros/sequence { macro do }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32 }
 import testapi/arith { fn leq_i32 }
 import testapi/io { fn print }
 import testapi/iter { fn loop }
@@ -15,7 +15,11 @@ rec(loop) fn go(n: I32) {
   if(leq_i32(n, 0)) {
     print("base\n")
   } else {
-    Box.get(do(bind) { let next = recur(cont) go(0); let printed = print("resume\n"); Box.mk(next) })
+    Box.get(do(bind) {
+      let next = recur(cont) go(0);
+      let _printed = print("resume\n");
+      Box.mk(next)
+    })
   }
 }
 

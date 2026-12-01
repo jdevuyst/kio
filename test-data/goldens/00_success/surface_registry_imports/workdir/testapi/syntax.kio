@@ -12,6 +12,6 @@ pub op + _ { impl id }
 
 pub fn empty() -> String { "" }
 
-pub fn take(value: String, rest: String) -> String { value }
+pub fn take(value: String, _rest: String) -> String { value }
 
 pub op_var [* *] { foldr take empty }

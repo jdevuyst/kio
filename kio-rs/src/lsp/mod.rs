@@ -72,7 +72,6 @@ pub mod snapshot;
 pub mod state;
 pub mod symbols;
 mod ufcs_refactor;
-pub(crate) mod unused_warnings;
 pub mod util;
 pub mod worker;
 

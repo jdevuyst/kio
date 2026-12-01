@@ -1,7 +1,6 @@
 mod cases/related_imports;
 
 import common { macro common; macro from_number }
-import macros/testapi { type String as Other_string }
 import testapi { type I32; type String }
 
 type Alias[A] = A;

@@ -19,24 +19,24 @@ pub fn stash[A](value: A) -> Vault[A] { Vault.mk(value) }
 
 pub fn release[A](value: Vault[A]) -> A { value.>Vault.get }
 
-pub fn host_result(box: t.Box[Seal], consume: . -> .) { let value = h.box_get(box); consume() }
+pub fn host_result(box: t.Box[Seal], consume: . -> .) { let _value = h.box_get(box); consume() }
 
 fn host_getter() -> t.Box[Seal] -> Seal { h.box_get[Seal] }
 
 pub fn host_value_result(box: t.Box[Seal], consume: . -> .) {
   let getter = host_getter();
-  let value = getter(box);
+  let _value = getter(box);
   consume()
 }
 
 pub fn receive(vault: Vault[. -> Seal], consume: . -> .) {
   let callback = vault.>Vault.get;
-  let value = callback();
+  let _value = callback();
   consume()
 }
 
 pub fn receive_computed(vault: Vault[. -> Seal], consume: . -> .) {
-  let value = (vault.>Vault.get)(());
+  let _value = (vault.>Vault.get)(());
   consume()
 }
 

@@ -17,7 +17,7 @@ import macros/match { macro match }
 import macros/spine_macros { macro widen_sum }
 import parse { fn parse_toks_scope_fuel; fn perr_message; fn scope_nil; fn scope_push }
 import parse { type P_err; type P_ok; type Type_scope }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/io { fn print }
 import testapi/text { fn string_concat; fn string_eq }
 import token {

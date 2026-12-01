@@ -13,7 +13,7 @@ pure fn run(ct: __Comptime__, k: . -> .) {
 
 equiv discarded_totality(ct: __Comptime__) {
   scope {
-    let ignored = run(
+    let _ignored = run(
     , ct
     , .(_outer: .) -> . {
         run(ct, .(_inner: .) -> . { () })

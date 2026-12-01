@@ -5,3 +5,7 @@ host type N;
 type Id[A] = A;
 
 fn coerce(value: Id[Id[N]]) -> N { value }
+
+host fn input() -> N;
+
+pub fn main() -> N { coerce(input()) }

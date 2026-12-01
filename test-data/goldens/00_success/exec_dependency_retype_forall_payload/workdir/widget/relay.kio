@@ -1,6 +1,6 @@
 mod widget/relay;
 
 import core/store { type Dict }
-import widget/store { type I32; fn relay_dict }
+import widget/store { fn relay_dict }
 
 pub fn relay_via() -> Dict { relay_dict() }

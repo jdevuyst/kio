@@ -1,5 +1,3 @@
 mod demo/internal/constants;
 
-import demo/api { type String }
-
 pub(demo/internal) lit greeting = "hello";

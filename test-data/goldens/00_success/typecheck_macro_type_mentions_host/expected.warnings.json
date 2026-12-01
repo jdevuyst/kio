@@ -1,0 +1,8 @@
+{
+  "macro_type_mentions_host": {
+    "reason": "The private declarations are the compiler acceptance examples for a macro using a host type.",
+    "source": [
+      ["macro_type_mentions_host/main.kio", "UnusedPrivateDeclaration", 142, 146, "keep"]
+    ]
+  }
+}

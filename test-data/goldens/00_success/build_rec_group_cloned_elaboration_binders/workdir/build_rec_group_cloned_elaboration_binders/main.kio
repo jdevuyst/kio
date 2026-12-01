@@ -1,7 +1,6 @@
 mod build_rec_group_cloned_elaboration_binders/main;
 
 import build_rec_group_cloned_elaboration_binders {
-  type Bool;
   type I32;
   type String;
   fn done;

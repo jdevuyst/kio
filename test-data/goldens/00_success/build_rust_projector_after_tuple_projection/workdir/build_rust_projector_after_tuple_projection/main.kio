@@ -6,6 +6,6 @@ import build_rust_projector_after_tuple_projection { type String }
 
 type { Greet: String { pub mk; pub get } }
 
-fn read() -> String {
+fn _read() -> String {
   Greet.get(__fst__[Greet][.](__pair__[Greet][.](Greet.mk("hello"[String]), ())))
 }

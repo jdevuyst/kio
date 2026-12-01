@@ -1,0 +1,12 @@
+{
+  "tel": {
+    "reason": "The private declarations are the compiler acceptance examples for inference through let bindings.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 164, 174, "single_let"],
+      ["main.kio", "UnusedPrivateDeclaration", 328, 338, "sequential"],
+      ["main.kio", "UnusedPrivateDeclaration", 497, 503, "helper"],
+      ["main.kio", "UnusedPrivateDeclaration", 528, 540, "let_call_rhs"],
+      ["main.kio", "UnusedPrivateDeclaration", 858, 886, "let_mono_after_instantiation"]
+    ]
+  }
+}

@@ -1,6 +1,6 @@
 mod guest;
 
-import hostapi { type I32; type Resource; fn add_i32 }
+import hostapi { type I32; type Resource }
 import internal { fn bump }
 
 pub type Twin[A] = A & A;

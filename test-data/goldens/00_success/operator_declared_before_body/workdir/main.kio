@@ -1,6 +1,6 @@
 mod main;
 
-fn keep(a: ., b: .) { a }
+fn keep(a: ., _b: .) { a }
 
 op _ + _ { impl keep }
 

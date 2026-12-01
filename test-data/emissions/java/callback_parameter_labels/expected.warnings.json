@@ -1,0 +1,11 @@
+{
+  "proof": {
+    "reason": "The host implements callback interfaces whose names are derived from the written parameter labels, including unused callback arguments.",
+    "source": [
+      ["api.kio", "LocalBinding", 70, 76],
+      ["api.kio", "LocalBinding", 125, 131],
+      ["api.kio", "LocalBinding", 172, 178],
+      ["api.kio", "LocalBinding", 220, 226]
+    ]
+  }
+}

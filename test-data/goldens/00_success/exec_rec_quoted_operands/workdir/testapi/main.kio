@@ -38,11 +38,11 @@ rec(loop) {
 rec(loop) {
   fn left() -> Bool { io.print("left\n"); .f };
   fn right() -> Bool { io.print("right\n"); .t };
-  fn duplicated() -> Bool { let pair = duplicate(recur(cont) left()); .t };
-  fn marked_duplicated() -> Bool { let pair = marked_duplicate(recur(cont) left()); .t };
-  fn swapped() -> Bool { let pair = swap(recur(cont) left())(recur(cont) right()); .t };
+  fn duplicated() -> Bool { let _pair = duplicate(recur(cont) left()); .t };
+  fn marked_duplicated() -> Bool { let _pair = marked_duplicate(recur(cont) left()); .t };
+  fn swapped() -> Bool { let _pair = swap(recur(cont) left())(recur(cont) right()); .t };
   fn marked_swapped() -> Bool {
-    let pair = marked_swap(recur(cont) left())(recur(cont) right());
+    let _pair = marked_swap(recur(cont) left())(recur(cont) right());
     .t
   }
 }
@@ -53,13 +53,13 @@ pub fn main() {
   io.print("discard\n");
   if(discarded()) { io.print("done\n") } else { io.print("unexpected false\n") };
   io.print("duplicate\n");
-  let a = duplicated();
+  let _a = duplicated();
   io.print("marked duplicate\n");
-  let b = marked_duplicated();
+  let _b = marked_duplicated();
   io.print("swap\n");
-  let c = swapped();
+  let _c = swapped();
   io.print("marked swap\n");
-  let d = marked_swapped();
+  let _d = marked_swapped();
   io.print("deep quotation\n");
   if(deep(100)) { io.print("done\n") } else { io.print("unexpected false\n") };
   io.print("done\n")

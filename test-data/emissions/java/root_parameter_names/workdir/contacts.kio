@@ -12,4 +12,4 @@ host fn inspect[Payload](value: Payload) -> Payload;
 
 pub fn echo[Payload](value: Payload) -> Payload { inspect(value) }
 
-pub fn native[String][String_](first: String, second: String_) -> String { first }
+pub fn native[String][String_](first: String, _second: String_) -> String { first }

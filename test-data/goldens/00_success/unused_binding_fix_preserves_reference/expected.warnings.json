@@ -1,0 +1,8 @@
+{
+  "example": {
+    "reason": "The suggested name for an unused binding must preserve the reference to the existing underscored binding.",
+    "source": [
+      ["main.kio", "LocalBinding", 123, 128]
+    ]
+  }
+}

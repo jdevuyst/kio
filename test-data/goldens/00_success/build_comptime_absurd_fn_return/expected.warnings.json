@@ -1,0 +1,9 @@
+{
+  "build_comptime_absurd_fn_return": {
+    "reason": "The backend compiles an uncalled function that takes a compile-time proof and returns a function through a private alias. Constructing that proof in the runtime entry is impossible.",
+    "source": [
+      ["build_comptime_absurd_fn_return/main.kio", "UnusedPrivateDeclaration", 70, 81, "Term_mapper"],
+      ["build_comptime_absurd_fn_return/main.kio", "UnusedPrivateDeclaration", 126, 138, "proof_mapper"]
+    ]
+  }
+}

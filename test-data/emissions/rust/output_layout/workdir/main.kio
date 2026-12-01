@@ -7,5 +7,3 @@ host type Str role(str);
 host fn print(value: Str);
 
 host fn int_to_str(value: Int) -> Str;
-
-fn dummy() { () }

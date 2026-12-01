@@ -11,9 +11,9 @@ equiv if_else_same_shape() {
 
 equiv match_same_shape() {
   match(.t[Bool]) {
-    .(x: Bool) { () }
+    .(_x: Bool) { () }
   };
   match(.t[Bool]) {
-    .(y: Bool) { () }
+    .(_y: Bool) { () }
   }
 }

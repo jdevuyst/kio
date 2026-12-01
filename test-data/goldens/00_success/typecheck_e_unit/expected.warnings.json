@@ -1,0 +1,12 @@
+{
+  "teu": {
+    "reason": "The private declarations are the compiler acceptance examples for unit expressions in different type contexts.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 93, 102, "just_unit"],
+      ["main.kio", "UnusedPrivateDeclaration", 159, 170, "unit_in_let"],
+      ["main.kio", "UnusedPrivateDeclaration", 409, 411, "id"],
+      ["main.kio", "UnusedPrivateDeclaration", 436, 447, "unit_as_arg"],
+      ["main.kio", "UnusedPrivateDeclaration", 552, 561, "unit_pair"]
+    ]
+  }
+}

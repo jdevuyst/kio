@@ -10,7 +10,7 @@ import testapi/io { fn print }
 // regular op-token sequence; the do-block's bind statement form
 // `let x <- e;` uses the `let` keyword to disambiguate
 // structurally.
-fn arrow[A][B](x: A, y: B) -> B { y }
+fn arrow[A][B](_x: A, y: B) -> B { y }
 
 op _ <- _ { impl arrow }
 

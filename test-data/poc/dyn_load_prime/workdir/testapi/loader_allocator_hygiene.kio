@@ -12,7 +12,7 @@ import loader { type Export_info; type Export_infos; fn export_info_name; fn exp
 import loader/scan { fn load_package }
 import macros/control { macro if }
 import macros/match { macro match }
-import testapi { type Bool; type String }
+import testapi { type String }
 import testapi/text { fn string_concat; fn string_eq }
 
 fn probe_image() -> String {

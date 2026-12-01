@@ -1,0 +1,10 @@
+{
+  "trti": {
+    "reason": "The private declarations are the compiler acceptance examples for inference of return types.",
+    "source": [
+      ["trti/main.kio", "UnusedPrivateDeclaration", 1101, 1107, "coerce"],
+      ["trti/main.kio", "UnusedPrivateDeclaration", 1359, 1370, "mk_left_str"],
+      ["trti/main.kio", "UnusedPrivateDeclaration", 1713, 1726, "mk_left_mixed"]
+    ]
+  }
+}

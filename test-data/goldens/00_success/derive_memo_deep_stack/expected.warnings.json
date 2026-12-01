@@ -1,0 +1,13 @@
+{
+  "derive_memo_deep_stack": {
+    "reason": "The private candidate functions and derivation requests are inputs to the compile-time search through a deep chain. The case measures the checks during elaboration.",
+    "source": [
+      ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 287, 291, "Deep"],
+      ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 432, 450, "render_cell_string"],
+      ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 519, 530, "render_pair"],
+      ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 669, 677, "derived0"],
+      ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 760, 768, "derived1"],
+      ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 851, 859, "derived2"]
+    ]
+  }
+}

@@ -1,6 +1,8 @@
 mod build_rec_loop_recursive_state/main;
 
-import build_rec_loop_recursive_state { type Bool; type I32; fn leq_i32; fn loop; fn sub_i32 }
+import __intrinsics__;
+
+import build_rec_loop_recursive_state { type I32; fn leq_i32; fn loop; fn sub_i32 }
 import macros/control { macro if }
 import macros/row_macros { macro select }
 
@@ -20,4 +22,8 @@ rec(loop) fn run_from(current: State) -> State {
   }
 }
 
-pub fn main() { () }
+pub fn main() -> I32 {
+  let empty = List.mk[I32](__left__[.][I32 & List[I32]](()));
+  let final_state = run_from(state(empty, 1[I32]));
+  final_state.>select { Tick.get }
+}

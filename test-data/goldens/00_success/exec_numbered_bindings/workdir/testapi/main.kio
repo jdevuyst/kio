@@ -29,7 +29,7 @@ fn sequence() -> Box[String] {
   }
 }
 
-fn x9(first: String, second: .) -> String { first }
+fn x9(first: String, _second: .) -> String { first }
 
 op _ + _ { impl x9 }
 

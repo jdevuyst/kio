@@ -63,7 +63,7 @@ pub fn repeated(value: Item & Item & Item) -> Item & Item & Item { value }
 
 pub fn qualified(value: Item & o.Item & Item) -> Item & o.Item & Item { value }
 
-pub fn callback_single(cb: (. & .) -> ., value: Token) { cb(((), ())) }
+pub fn callback_single(cb: (. & .) -> ., _value: Token) { cb(((), ())) }
 
 pub fn callback_double(first: (. & .) -> ., second: (. & .) -> .) {
   first(((), ()));

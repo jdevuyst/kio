@@ -35,7 +35,7 @@ import robot_vacuum_replay/model {
   type X;
   type Y
 }
-import robot_vacuum_replay/text { fn cat2; fn cat3; fn cat4; fn cat5; fn cat6; fn cat7 }
+import robot_vacuum_replay/text { fn cat2; fn cat3; fn cat5; fn cat7 }
 import testapi { type String }
 import testapi/fmt { fn i32_to_string }
 

@@ -4,7 +4,6 @@ import circuit_netlist_eval/domain { type Stage; type State }
 import circuit_netlist_eval/gates as gates;
 import macros/control { macro if }
 import macros/row_macros { macro select }
-import testapi { type Bool; type I32 }
 import testapi/arith as arith;
 import testapi/iter { fn loop }
 

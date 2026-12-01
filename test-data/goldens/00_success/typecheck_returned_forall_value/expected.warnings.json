@@ -1,0 +1,8 @@
+{
+  "returned_forall_value": {
+    "reason": "The private declarations are the compiler acceptance examples for a function returning a polymorphic value.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 65, 73, "returned"]
+    ]
+  }
+}

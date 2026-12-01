@@ -11,7 +11,7 @@ import testapi/io { fn print }
 // `pair` from the scrutinee's flattened factors via `__pair__`.
 fn handle_product(s: (I32 & String) & Bool) -> String {
   match(s) {
-    .(pair: I32 & String, b: Bool) { one_prod(pair)[String] }
+    .(pair: I32 & String, _b: Bool) { one_prod(pair)[String] }
   }
 }
 
@@ -20,7 +20,7 @@ fn handle_product(s: (I32 & String) & Bool) -> String {
 fn handle_sum(s: I32 | String | Bool) -> String {
   match(s) {
     (
-    , .(x: I32 | String) { "int-or-string\n" }
+    , .(_x: I32 | String) { "int-or-string\n" }
     , .(b: Bool) {
         if(b) { "bool-true\n" } else { "bool-false\n" }
       }

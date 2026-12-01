@@ -7,3 +7,8 @@ fn take[T](_factory: . -> T, _value: .) { () }
 fn infer_structural_rank_n() {
   take(.(done: .) { (identity, done) }, ())
 }
+
+equiv accept_polymorphic_factory() {
+  infer_structural_rank_n();
+  ()
+}

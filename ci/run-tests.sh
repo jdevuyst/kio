@@ -1901,6 +1901,15 @@ EOF
   rou_name=${rou_case_dir#"$CASES_DIR"/}
   rou_scratch="$UNIT_SCRATCH_BASE/$rou_key"
   mkdir -p "$rou_scratch"
+  # Source warnings belong to the five behavioral corpora. Each compiler
+  # process writes its own report, including calls inside custom scripts.
+  if [ "${KIO_TEST_WORKER_CORPUS_WARNINGS:-0}" = 1 ]; then
+    unset KIO_TEST_WARNING_INPUT
+    KIO_TEST_WARNING_DIR=$(CDPATH='' cd -- "$rou_scratch" && pwd)/warnings
+    KIO_TEST_WARNING_CASE=$(CDPATH='' cd -- "$rou_case_dir" && pwd)
+    mkdir -p "$KIO_TEST_WARNING_DIR" || return 1
+    export KIO_TEST_WARNING_DIR KIO_TEST_WARNING_CASE
+  fi
   rou_kio_proxy_dir="$rou_scratch/kio-compiler-proxy"
   if ! setup_kio_compiler_proxy \
     "$rou_kio_proxy_dir" "$rou_binary_kio" ""; then
@@ -2060,6 +2069,19 @@ EOF
     )
   done
 
+  if [ -n "${KIO_TEST_WARNING_DIR:-}" ]; then
+    rou_warning_label="warnings@${rou_binary_kio##*/}"
+    rou_warning_verdict=PASS
+    set -- unit "$KIO_TEST_WARNING_CASE" "$KIO_TEST_WARNING_DIR" "$rou_proxy_kio"
+    if [ -z "$rou_impls_blob" ]; then
+      set -- "$@" --checks-only
+    fi
+    if ! python3 "$RUN_TESTS_CI_DIR/infra/corpus-warnings.py" "$@"; then
+      rou_warning_verdict=FAIL
+    fi
+    printf '%s [%s] %s\n' "$rou_warning_verdict" "$rou_warning_label" "$rou_name"
+    printf '%s\t%s\t%s\n' "$rou_warning_label" "$rou_warning_verdict" "$rou_name" >>"$RESULTS_FILE"
+  fi
   return 0
 }
 
@@ -3942,6 +3964,13 @@ export KIO_TEST_WORKER_RESULTS_FILE="$results_file"
 export KIO_TEST_WORKER_SCRATCH_BASE="$UNIT_SCRATCH_BASE"
 export KIO_TEST_WORKER_BUFFER_DIR="$buffer_dir"
 export KIO_TEST_WORKER_DONE_DIR="$done_dir"
+corpus_root=$(CDPATH='' cd -- "$RUN_TESTS_CI_DIR/../test-data" && pwd -P)
+corpus_cases=$(CDPATH='' cd -- "$CASES_DIR" && pwd -P)
+case "$corpus_cases" in
+  "$corpus_root/goldens"|"$corpus_root/emissions"|"$corpus_root/poc"|"$corpus_root/castles"|"$corpus_root/contrib")
+    export KIO_TEST_WORKER_CORPUS_WARNINGS=1 ;;
+  *) export KIO_TEST_WORKER_CORPUS_WARNINGS=0 ;;
+esac
 export KIO_TEST_WORKER_CASES_DIR="$CASES_DIR"
 export KIO_TEST_WORKER_CACHE_BASE="$CACHE_BASE"
 export KIO_TEST_WORKER_KEEP_CACHE="$KEEP_CACHE"

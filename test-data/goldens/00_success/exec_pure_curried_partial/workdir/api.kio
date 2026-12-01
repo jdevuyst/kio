@@ -6,11 +6,11 @@ pub type { Result: . { mk; get } }
 
 fn apply(thunk: . -> Result) -> Result { thunk(()) }
 
-fn staged_unit(seed: .)(later: .) -> Result { Result.mk(seed) }
+fn staged_unit(seed: .)(_later: .) -> Result { Result.mk(seed) }
 
-fn staged_value(seed: Seed)(later: .) -> Result { Result.mk(Seed.get(seed)) }
+fn staged_value(seed: Seed)(_later: .) -> Result { Result.mk(Seed.get(seed)) }
 
-fn staged_three(seed: .)(middle: .)(later: .) -> Result { Result.mk(seed) }
+fn staged_three(seed: .)(_middle: .)(_later: .) -> Result { Result.mk(seed) }
 
 pub fn unit_partial() -> Result { let part = staged_unit(()); part(()) }
 
@@ -23,8 +23,8 @@ pub fn three_partial() -> Result {
 }
 
 pub fn main() {
-  let first = unit_partial();
-  let second = value_partial();
-  let third = three_partial();
+  let _first = unit_partial();
+  let _second = value_partial();
+  let _third = three_partial();
   ()
 }

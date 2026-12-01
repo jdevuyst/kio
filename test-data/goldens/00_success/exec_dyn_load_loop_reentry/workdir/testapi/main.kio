@@ -2,7 +2,7 @@
 mod testapi/main;
 
 import defaults { fn instantiate_default }
-import loader { type Apply; type I32_in; type I32_out; type Lookup; type Str_in; type Str_out }
+import loader { type Apply; type I32_in; type I32_out; type Lookup }
 import loader { type Diag; type Loaded; type Surface }
 import loader { type Lr_diag; type Lr_image; fn un_load_outcome }
 import loader/scan { fn load_package }
@@ -10,7 +10,7 @@ import macros/control { macro if }
 import macros/match { macro match }
 import macros/row_macros { macro select }
 import macros/spine_macros { macro widen_sum }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/fmt { fn int_to_string }
 import testapi/io { fn print }
 import testapi/text { fn string_concat; fn string_eq }

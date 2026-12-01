@@ -1,0 +1,10 @@
+{
+  "parse_arrow_op_char_adjacent": {
+    "reason": "The private declarations are the compiler acceptance examples for type arrows adjacent to other punctuation.",
+    "source": [
+      ["parse_arrow_op_char_adjacent/main.kio", "UnusedPrivateDeclaration", 149, 156, "Diverge"],
+      ["parse_arrow_op_char_adjacent/main.kio", "UnusedPrivateDeclaration", 228, 237, "Fn_to_amp"],
+      ["parse_arrow_op_char_adjacent/main.kio", "UnusedPrivateDeclaration", 260, 270, "Fn_to_pipe"]
+    ]
+  }
+}

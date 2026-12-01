@@ -1,7 +1,7 @@
 mod testapi/main;
 
 import macros/match { macro match }
-import macros/spine_macros { macro one_sum; macro widen_sum }
+import macros/spine_macros { macro widen_sum }
 import testapi { type String }
 import testapi/io { fn print }
 import testapi/iter { fn loop }

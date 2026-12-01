@@ -1,7 +1,7 @@
 mod testapi/main;
 
 import macros/control { macro if }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32 }
 import testapi/arith { fn leq_i32; fn sub_i32 }
 import testapi/fmt { fn i32_to_string }
 import testapi/io { fn print }

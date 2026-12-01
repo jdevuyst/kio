@@ -425,6 +425,8 @@ fn eager_and_lazy_descriptor_contexts_emit_identical_prime() {
                 &context,
                 path.clone(),
                 module.force_all().unwrap(),
+                #[cfg(feature = "cli")]
+                None,
             )
             .map(|module| (path.clone(), module))
         })

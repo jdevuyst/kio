@@ -10,7 +10,7 @@ import roster/types {
   type Slot;
   type Worker
 }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith { fn eq_i32 }
 
 pub fn shift_count() -> I32 { 10 }

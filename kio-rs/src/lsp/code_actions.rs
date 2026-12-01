@@ -526,7 +526,9 @@ fn authenticated_unused_removals(
         }
         match warning.kind {
             LspWarningKind::LocalBinding => {}
-            LspWarningKind::UnusedImport | LspWarningKind::UnusedPrivateDeclaration => {
+            LspWarningKind::UnusedImport
+            | LspWarningKind::UnusedPrivateDeclaration
+            | LspWarningKind::UnusedScopedDeclaration => {
                 if fix.edits.iter().any(|edit| !edit.new_text.is_empty()) {
                     return None;
                 }
@@ -1248,6 +1250,7 @@ mod tests {
         };
         let mut warning = LspWarning {
             kind: LspWarningKind::UnusedPrivateDeclaration,
+            declaration: Some("dead".to_owned()),
             file_path: PathBuf::from("main.kio"),
             span: Span::new(3, 7),
             message: "unused private function `dead`".to_owned(),

@@ -20,5 +20,5 @@ pub fn produce() -> [A][B] (A -> B) -> A -> B {
 pub fn relay(value: [A][B] (A -> B) -> A -> B) -> [A][B] (A -> B) -> A -> B { value }
 
 pub fn chain() -> [A][B][C][D] A -> B -> C -> D -> A {
-  .[A][B][C][D](a: A)(b: B)(c: C)(d: D) { a }
+  .[A][B][C][D](a: A)(_b: B)(_c: C)(_d: D) { a }
 }

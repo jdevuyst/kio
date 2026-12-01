@@ -41,7 +41,7 @@ fn empty_update(row: Foo & Bar) -> Bar & Foo {
 }
 
 fn row_let(row: Foo & Bar & Ready) -> String {
-  let .(payload, foo, ready) = row.>select { Bar.get; Foo.get; Ready.get };
+  let .(payload, foo, _ready) = row.>select { Bar.get; Foo.get; Ready.get };
   string_concat(payload, string_concat(":", int_to_string(foo)))
 }
 

@@ -1,0 +1,8 @@
+{
+  "exec_label_forward_identity": {
+    "reason": "The private Caption type and ordinary caption function coexist in the forwarding module. The runtime checks that name resolution selects the intended declaration.",
+    "source": [
+      ["middle.kio", "UnusedPrivateDeclaration", 77, 84, "Caption"]
+    ]
+  }
+}

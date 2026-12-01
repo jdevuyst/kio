@@ -15,7 +15,6 @@ mod testapi/main;
 import forge/macros as mac;
 import forge/programs as prog;
 import forge/report as r;
-import testapi { type I32; type String }
 
 pub fn main() {
   let macros = mac.table();

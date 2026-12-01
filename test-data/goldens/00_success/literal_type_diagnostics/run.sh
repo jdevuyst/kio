@@ -11,17 +11,18 @@ trap 'rm -rf "$work"' EXIT INT TERM HUP
   "$KIO_BIN" test
 ) >/dev/null
 "$KIO_BIN" fmt --check "$case_dir/fixtures" >/dev/null
-cp "$case_dir/fixtures/numbers.kio" "$work/numbers.kio"
-cp "$case_dir/fixtures/provider.kio" "$work/provider.kio"
 
 source_dir=$case_dir/fixtures
 
 check_case() {
   expected=$1
   name=$2
-  cp "$source_dir/$name/main.kio" "$work/main.kio"
+  fixture=$work/$name
+  mkdir "$fixture"
+  cp "$source_dir/numbers.kio" "$source_dir/provider.kio" "$source_dir/$name/main.kio" "$fixture/"
+  printf 'pkg %s;\n' "$name" >"$fixture/$name.pkg.kio"
   status=0
-  (cd "$work" &&
+  (cd "$fixture" &&
     "$KIO_BIN" test
   ) >"$work/stdout" 2>"$work/stderr" || status=$?
   if [ "$status" -ne "$expected" ]; then

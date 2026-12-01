@@ -26,7 +26,7 @@ import automata/subset as subset;
 import automata/suite as suite;
 import macros/control { macro if }
 import macros/match { macro match }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith { fn add_i32; fn leq_i32; fn sub_i32 }
 import testapi/iter { fn loop }
 

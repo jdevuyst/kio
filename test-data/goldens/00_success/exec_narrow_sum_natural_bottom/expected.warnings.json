@@ -1,0 +1,8 @@
+{
+  "exec_narrow_sum_natural_bottom": {
+    "reason": "The private functions check the macro on uninhabited inputs. There is no runtime value to pass to those functions.",
+    "source": [
+      ["testapi/main.kio", "UnusedPrivateDeclaration", 374, 385, "only_bottom"]
+    ]
+  }
+}

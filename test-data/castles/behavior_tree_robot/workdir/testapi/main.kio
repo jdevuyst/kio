@@ -7,7 +7,7 @@ import robot/input as input;
 import robot/memory as memory;
 import robot/model as model;
 import robot/report as report;
-import testapi { type I32; type String }
+import testapi { type I32 }
 import testapi/arith as arith;
 import testapi/io as io;
 import testapi/iter { fn loop }

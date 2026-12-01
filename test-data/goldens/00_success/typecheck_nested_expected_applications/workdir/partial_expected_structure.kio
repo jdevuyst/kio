@@ -11,3 +11,8 @@ fn choose[A](left: A, _right: A) -> A { left }
 fn take[V](_pair: I32 & V) { () }
 
 fn preserves_known_leaf() { take(choose((1, "a"[String]), (2, "b"))) }
+
+equiv known_component() {
+  preserves_known_leaf();
+  ()
+}

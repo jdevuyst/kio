@@ -12,7 +12,7 @@ import macros/control { macro if }
 import macros/match { macro match }
 import macros/row_macros { macro select }
 import macros/spine_macros { macro widen_sum }
-import testapi { type Bool; type I32 }
+import testapi { type I32 }
 import testapi/arith { fn add_i32; fn leq_i32; fn sub_i32 }
 
 lit ptr_base = 1000;

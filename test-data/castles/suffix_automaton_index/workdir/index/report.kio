@@ -6,7 +6,7 @@ import index/numbers as num;
 import index/scan as scan;
 import macros/control { macro if }
 import macros/row_macros { macro select }
-import testapi { type Array; type Bool; type I32; type String }
+import testapi { type Array; type I32; type String }
 import testapi/arith as n;
 import testapi/array as a;
 import testapi/fmt as fmt;

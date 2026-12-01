@@ -17,38 +17,38 @@ fn later() -> Bool { print("later\n"); .t }
 
 fn identity[A](value: A) -> A { print("identity\n"); value }
 
-fn stages(value: Bool) -> Bool -> Bool {
+fn stages(_value: Bool) -> Bool -> Bool {
   print("first stage\n");
   .(last: Bool) { print("second stage\n"); last }
 }
 
 rec(loop) {
   fn left() -> Bool { print("left\n"); .f };
-  fn ufcs_source() -> Bool { let value = duplicate(recur(cont) left().>pass); .t };
-  fn field_source() -> Bool { let value = duplicate(Flag.get(Flag.mk(recur(cont) left()))); .t };
-  fn flat_source() -> Bool { let value = duplicate(stages(.t)(recur(cont) left())); .t };
+  fn ufcs_source() -> Bool { let _value = duplicate(recur(cont) left().>pass); .t };
+  fn field_source() -> Bool { let _value = duplicate(Flag.get(Flag.mk(recur(cont) left()))); .t };
+  fn flat_source() -> Bool { let _value = duplicate(stages(.t)(recur(cont) left())); .t };
   fn update_source() -> Bool {
-    let value = duplicate(row().>with_ { Flag.mk(recur(cont) left()) }.>Flag.get);
+    let _value = duplicate(row().>with_ { Flag.mk(recur(cont) left()) }.>Flag.get);
     .t
   };
-  fn nested_source() -> Bool { let value = duplicate(duplicate(recur(cont) left())); .t };
-  fn ufcs_order() -> Bool { let value = duplicate((recur(cont) left().>stages)(later())); .t };
+  fn nested_source() -> Bool { let _value = duplicate(duplicate(recur(cont) left())); .t };
+  fn ufcs_order() -> Bool { let _value = duplicate((recur(cont) left().>stages)(later())); .t };
   fn scoped_source() -> Bool {
-    let value = duplicate(scope { let saved = recur(cont) left(); print("scope body\n"); saved });
+    let _value = duplicate(scope { let saved = recur(cont) left(); print("scope body\n"); saved });
     print("outer continuation\n");
     .t
   };
   fn pattern_source() -> Bool {
-    let value =
+    let _value =
       duplicate(scope {
-        let .(saved, other) = (recur(cont) left(), later());
+        let .(saved, _other) = (recur(cont) left(), later());
         print("pattern body\n");
         saved
       });
     .t
   };
   fn row_let_source() -> Bool {
-    let value =
+    let _value =
       duplicate(scope {
         let saved = Flag.get(Flag.mk(recur(cont) left()));
         print("row let body\n");
@@ -61,39 +61,39 @@ rec(loop) {
 rec(loop) {
   fn generic_left[A](value: A) -> A { print("generic left\n"); value };
   fn generic_source[A](value: A) -> A {
-    let pair = duplicate(identity[A](recur(cont) generic_left(value)));
+    let _pair = duplicate(identity[A](recur(cont) generic_left(value)));
     value
   };
   fn generic_ufcs[A](value: A) -> A {
-    let pair = duplicate(recur(cont) generic_left(value).>identity[A]);
+    let _pair = duplicate(recur(cont) generic_left(value).>identity[A]);
     value
   }
 }
 
 pub fn main() {
   print("ufcs\n");
-  let one = ufcs_source();
+  let _one = ufcs_source();
   print("field\n");
-  let two = field_source();
+  let _two = field_source();
   print("flat ordinary\n");
-  let three = stages(.t)(left());
+  let _three = stages(.t)(left());
   print("flat recursive\n");
-  let four = flat_source();
+  let _four = flat_source();
   print("generic direct\n");
-  let five = generic_source(.t[Bool]);
+  let _five = generic_source(.t[Bool]);
   print("generic ufcs\n");
-  let six = generic_ufcs(.t[Bool]);
+  let _six = generic_ufcs(.t[Bool]);
   print("update\n");
-  let seven = update_source();
+  let _seven = update_source();
   print("nested quotation\n");
-  let nine = nested_source();
+  let _nine = nested_source();
   print("ufcs order\n");
-  let ten = ufcs_order();
+  let _ten = ufcs_order();
   print("nested scope\n");
-  let eleven = scoped_source();
+  let _eleven = scoped_source();
   print("pattern scope\n");
-  let twelve = pattern_source();
+  let _twelve = pattern_source();
   print("row let scope\n");
-  let thirteen = row_let_source();
+  let _thirteen = row_let_source();
   print("done\n")
 }

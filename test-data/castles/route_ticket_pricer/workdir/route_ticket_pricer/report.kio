@@ -3,7 +3,7 @@ mod route_ticket_pricer/report;
 import route_ticket_pricer/audit as audit;
 import route_ticket_pricer/bulk as bulk;
 import route_ticket_pricer/fares as fares;
-import testapi { type I128; type I64; type String; type U64 }
+import testapi { type I128; type I64; type U64 }
 import testapi/fmt { fn i128_to_string; fn i64_to_string; fn u64_to_string }
 import testapi/io { fn print }
 

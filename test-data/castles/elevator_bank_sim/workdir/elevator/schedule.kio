@@ -1,7 +1,7 @@
 mod elevator/schedule;
 
 import macros/control { macro if }
-import testapi { type Bool; type I32 }
+import testapi { type I32 }
 import testapi/arith { fn eq_i32 }
 
 pub fn lobby(tick: I32) -> I32 {

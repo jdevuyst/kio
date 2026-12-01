@@ -9,4 +9,4 @@ import macros/algebraic_macros { macro onto }
 // greedy first-fit alone, both source arms would collapse onto
 // target branch 0 and the unreached target branch 1 would
 // trigger a spurious widening rejection.
-fn identity[A](v: A | A) -> A | A { onto(v) }
+fn _identity[A](v: A | A) -> A | A { onto(v) }

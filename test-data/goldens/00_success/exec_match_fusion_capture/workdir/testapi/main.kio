@@ -19,7 +19,7 @@ fn pick(s: String | String, x: String) -> String {
     , .(x: String) -> String | String { __left__[String][String](x) }
     , .(y: String) -> String | String { __right__[String][String](y) }
     )
-  , .(p: String) -> String { x }
+  , .(_p: String) -> String { x }
   , .(q: String) -> String { q }
   )
 }

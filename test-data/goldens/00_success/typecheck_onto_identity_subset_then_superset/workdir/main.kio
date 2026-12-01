@@ -8,4 +8,4 @@ import macros/algebraic_macros { macro onto }
 // preference picks the exact target branch for `(A & B)`
 // rather than catching it in the earlier `A` branch via
 // projection.
-fn identity[A][B](v: A | (A & B)) -> A | (A & B) { onto(v) }
+fn _identity[A][B](v: A | (A & B)) -> A | (A & B) { onto(v) }

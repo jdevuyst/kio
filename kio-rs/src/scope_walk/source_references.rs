@@ -1,14 +1,12 @@
-#[cfg(feature = "lsp")]
+#[cfg(feature = "cli")]
 use super::{
     CandidateKind, CandidateSink, NamedOrigin, contains, imports_scope, item_names, item_scope,
 };
 use super::{CandidateOrigin, Namespace, in_scope_origin, named_origin};
-#[cfg(all(test, feature = "lsp"))]
-use crate::ast::Item;
 use crate::ast::{ImportKind, Module};
 use crate::span::Span;
 use crate::tokens::{SourceNameKind, SourceReference};
-#[cfg(feature = "lsp")]
+#[cfg(feature = "cli")]
 use std::collections::HashMap;
 
 /// The written declaration selected by a source occurrence.
@@ -71,33 +69,33 @@ pub fn source_binding(module: &Module, reference: &SourceReference) -> Option<So
     None
 }
 
-#[cfg(feature = "lsp")]
+#[cfg(feature = "cli")]
 struct IndexedOrigin {
     item: usize,
     eligible_after: u32,
     origin: CandidateOrigin,
 }
 
-#[cfg(feature = "lsp")]
+#[cfg(feature = "cli")]
 type OriginMap = HashMap<String, Vec<IndexedOrigin>>;
 
 /// Module-level bindings are collected once; an occurrence still uses the
 /// shared lexical walk inside its containing item.
-#[cfg(feature = "lsp")]
+#[cfg(feature = "cli")]
 pub(crate) struct SourceBindingIndex<'a> {
     module: &'a Module,
     declarations: [OriginMap; 2],
     imports: [OriginMap; 2],
 }
 
-#[cfg(feature = "lsp")]
+#[cfg(feature = "cli")]
 struct IndexSink<'a> {
     origins: &'a mut OriginMap,
     item: usize,
     eligible_after: u32,
 }
 
-#[cfg(feature = "lsp")]
+#[cfg(feature = "cli")]
 impl CandidateSink for IndexSink<'_> {
     fn push(&mut self, name: &str, _kind: CandidateKind, origin: CandidateOrigin) {
         self.origins
@@ -115,7 +113,7 @@ impl CandidateSink for IndexSink<'_> {
     }
 }
 
-#[cfg(feature = "lsp")]
+#[cfg(feature = "cli")]
 impl<'a> SourceBindingIndex<'a> {
     pub(crate) fn new(module: &'a Module) -> Self {
         let mut index = Self {
@@ -283,7 +281,7 @@ mod tests {
             );
         }
         assert_eq!(origins[6], import);
-        let Item::TypeAlias(hidden) = &module.items[4] else {
+        let crate::ast::Item::TypeAlias(hidden) = &module.items[4] else {
             panic!("Hidden declaration")
         };
         assert_eq!(origins[9], CandidateOrigin::Declaration(hidden.name_span));
@@ -467,7 +465,7 @@ mod tests {
     #[cfg(feature = "lsp")]
     #[test]
     fn source_dependency_index_accounts_for_remaining_per_item_walk_cost() {
-        use crate::ast::{Expr, Meta, PathSegment};
+        use crate::ast::{Expr, Item, Meta, PathSegment};
 
         const PREFIX: &str = "mod main; import provider {fn marker} fn run() -> . { ";
         const STATEMENT: &str = "let _ = marker; ";

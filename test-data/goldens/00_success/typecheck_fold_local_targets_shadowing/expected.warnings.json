@@ -1,0 +1,10 @@
+{
+  "typecheck_fold_local_targets_shadowing": {
+    "reason": "The parameters shadow the three variadic operator targets. The fold must still call the declared functions.",
+    "source": [
+      ["main.kio", "LocalBinding", 162, 167],
+      ["main.kio", "LocalBinding", 172, 178],
+      ["main.kio", "LocalBinding", 183, 189]
+    ]
+  }
+}

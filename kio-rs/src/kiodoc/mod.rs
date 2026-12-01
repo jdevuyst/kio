@@ -47,14 +47,15 @@
 //! fence. Snippet `kio check` failures are wrapped as well, with the
 //! synthesized program included for the author to inspect.
 
-pub mod attrs;
-pub mod cache;
+pub use crate::doc_markup::attrs;
 pub mod directives;
+pub mod parse;
+pub mod refs;
+
+pub mod cache;
 pub mod doc_comments;
 pub mod document;
 pub mod fmt;
-pub mod parse;
-pub mod refs;
 pub mod render;
 mod scratch;
 pub mod validate;

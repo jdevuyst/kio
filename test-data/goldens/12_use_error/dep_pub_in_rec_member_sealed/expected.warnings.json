@@ -1,0 +1,8 @@
+{
+  "seclib": {
+    "reason": "The consumer tries to import the scoped recursive function spin from outside its permitted subtree. The standalone library has no caller there.",
+    "source": [
+      ["calc.kio", "UnusedScopedDeclaration", 419, 423, "spin"]
+    ]
+  }
+}

@@ -29,6 +29,7 @@ The table below is a **convention**, not a hard requirement of the language. Imp
 | 80 | sig incompatibility          | `kio sig status` (see [`versioning.md` § The `kio sig` command](versioning.md#the-kio-sig-command)) found that the source breaks the last **sealed** contract and the break is unrecorded. Acknowledge it with `kio sig stage --force` or reconcile the source. |
 | 81 | sig stale-but-compatible     | `kio sig status` found an unrecorded **compatible** contract-surface delta. Run `kio sig stage` to record it. |
 | 82 | sig unsealed-break-pending   | `kio sig status` found a recorded break that has not yet been sealed by `kio sig commit`. Run `kio sig commit` to seal it. |
+| 90 | warnings denied | A successful `kio check --deny-warnings` emitted one or more warnings. |
 
 <!-- markdownlint-disable-next-line MD033 -->
 <a id="macro-failures"></a>
@@ -73,6 +74,7 @@ Codes are grouped by concern, not by pipeline position:
 - `6x` — fmt-check tier (`kio fmt --check` found differences). Code `60` is defined; `61`–`69` are reserved.
 - `7x` — doc-check tier (`kio doc` found a markdown / snippet-validation failure). Code `70` is defined; `71`–`79` are reserved.
 - `8x` — sig-status tier (`kio sig status` reports the package's contract-surface compatibility state). Codes `80` / `81` / `82` are defined; `83`–`89` are reserved. The three are assigned by the precedence order in [`versioning.md` § The `kio sig` command](versioning.md#the-kio-sig-command), not by independent predicates.
+- `9x` — warning policy. Code `90` is used by `kio check --deny-warnings`.
 
 **Multiple errors.** The exit code identifies the diagnostic that caused the
 command to fail. When one invocation contains several independent errors, Kio

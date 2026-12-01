@@ -1,0 +1,15 @@
+{
+  "typecheck_operator_fold_visibility_lattice": {
+    "reason": "The private and scoped functions and operators exercise permitted implementation visibility for fixed and variadic operators. The package deliberately has no consuming module.",
+    "source": [
+      ["app/syntax.kio", "UnusedPrivateDeclaration", 20, 31, "private_add"],
+      ["app/syntax.kio", "UnusedPrivateDeclaration", 279, 292, "private_empty"],
+      ["app/syntax.kio", "UnusedPrivateDeclaration", 306, 318, "private_push"],
+      ["app/syntax.kio", "UnusedScopedDeclaration", 105, 116, "package_sub"],
+      ["app/syntax.kio", "UnusedScopedDeclaration", 168, 169, "op _ - _"],
+      ["app/syntax.kio", "UnusedScopedDeclaration", 411, 424, "package_empty"],
+      ["app/syntax.kio", "UnusedScopedDeclaration", 447, 459, "package_push"],
+      ["app/syntax.kio", "UnusedScopedDeclaration", 498, 504, "op_var [% %]"]
+    ]
+  }
+}

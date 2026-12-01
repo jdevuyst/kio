@@ -4,7 +4,7 @@ import macros/match { macro match }
 import macros/row_macros { macro select }
 import systems/input as input;
 import systems/report as report;
-import testapi { type I32; type String }
+import testapi { type I32 }
 import testapi/arith as a;
 import testapi/fmt as fmt;
 import testapi/io as io;
@@ -22,7 +22,7 @@ rec(loop) fn workbench(count: I32) {
         .>text.string_concat("\n")
         .>>text.string_concat("input error: "))
     };
-    .(done: input.Finished) {
+    .(_done: input.Finished) {
       io.print(fmt.int_to_string(count)
         .>text.string_concat(" systems\n")
         .>>text.string_concat("workbench complete: "))

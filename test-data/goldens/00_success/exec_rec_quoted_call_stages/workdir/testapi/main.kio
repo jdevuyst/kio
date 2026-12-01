@@ -33,4 +33,10 @@ rec(loop) {
   }
 }
 
-pub fn main() { print("P:"); let first = prefix(); print("\nU:"); let second = ufcs(); print("\n") }
+pub fn main() {
+  print("P:");
+  let _first = prefix();
+  print("\nU:");
+  let _second = ufcs();
+  print("\n")
+}

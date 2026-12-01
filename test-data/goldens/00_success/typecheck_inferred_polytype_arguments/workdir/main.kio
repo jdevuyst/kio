@@ -17,3 +17,13 @@ fn placeholder_from_nested_result() { consume_any[_](make_poly(())) }
 fn inferred_from_expected_polytype() { consume_poly(identity(make_poly(()))) }
 
 fn placeholder_from_expected_polytype() { consume_poly(identity[_](make_poly(()))) }
+
+equiv nested_polymorphic_inference_agrees() {
+  inferred_from_nested_result();
+  placeholder_from_nested_result()
+}
+
+equiv expected_polymorphic_inference_agrees() {
+  inferred_from_expected_polytype();
+  placeholder_from_expected_polytype()
+}

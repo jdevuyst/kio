@@ -29,6 +29,11 @@ fn pick_common(s: (I32 & String) | (I32 & String)) -> String { atom(s) }
 // Target inference with a uniform sum: target = `String`.
 fn collapse_uniform(s: String | String | String) -> String { atom(s) }
 
+equiv picks_the_integer(text: String, number: I32) {
+  pick_i32((text, number));
+  number
+}
+
 pub fn main() {
   print(pick_string(("first\n", 0)));
   print(pick_first_string(("second\n", 0, "later\n")));

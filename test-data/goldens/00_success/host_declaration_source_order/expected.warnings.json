@@ -1,0 +1,10 @@
+{
+  "host_declaration_source_order": {
+    "reason": "The private declarations are the compiler acceptance examples for the declaration order for local, selective and qualified uses.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 183, 188, "local"],
+      ["main.kio", "UnusedPrivateDeclaration", 254, 263, "selective"],
+      ["main.kio", "UnusedPrivateDeclaration", 338, 347, "qualified"]
+    ]
+  }
+}

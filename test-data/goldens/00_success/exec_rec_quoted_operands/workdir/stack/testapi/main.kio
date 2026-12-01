@@ -1,7 +1,7 @@
 mod stack/testapi/main;
 
 import stack/macros/control { macro if }
-import stack/testapi { type Bool; type I32; type String }
+import stack/testapi { type Bool; type I32 }
 import stack/testapi/arith as arith;
 import stack/testapi/io as io;
 import stack/testapi/iter { fn loop }

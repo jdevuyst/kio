@@ -8,6 +8,6 @@ fn generated_alias_type_app(value: real.Actual) -> real.Actual {
 }
 
 equiv generated_alias_type_app_matches_direct_identity() {
-  .(value: real.Actual) -> real.Actual { captured_type_app[real.Actual](())(value) };
+  generated_alias_type_app;
   .(value: real.Actual) -> real.Actual { real.polymorphic[real.Actual](value) }
 }

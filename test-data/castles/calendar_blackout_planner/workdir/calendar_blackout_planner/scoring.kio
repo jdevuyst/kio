@@ -8,7 +8,7 @@ import calendar_blackout_planner/model {
 }
 import macros/control { macro if }
 import macros/row_macros { macro select }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith as arith;
 
 pub fn score(window: Window) -> I32 {

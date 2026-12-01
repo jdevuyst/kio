@@ -10,7 +10,6 @@ import library/list/core {
   fn nil;
   fn reverse_step;
   fn singleton;
-  fn tail;
   fn uncons
 }
 import library/list/macros/control { type Bool as Control_bool; macro if }

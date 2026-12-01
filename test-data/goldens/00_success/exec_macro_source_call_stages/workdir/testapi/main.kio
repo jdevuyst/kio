@@ -5,7 +5,7 @@ import testapi { type I32; type String }
 import testapi/fmt { fn print_i32 }
 import testapi/io { fn print }
 
-pure fn keep_impl(ct: __Comptime__, _source: __Type__, value: __Checked_term__, _marker: __Type__) -> __Checked_term__ {
+pure fn keep_impl(_ct: __Comptime__, _source: __Type__, value: __Checked_term__, _marker: __Type__) -> __Checked_term__ {
   value
 }
 

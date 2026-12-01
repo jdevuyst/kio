@@ -4,11 +4,11 @@ import testapi { type String }
 import testapi/brackets { fn plain_nested; fn plain_outer }
 import testapi/io { fn print }
 
-fn cat(a: String, b: String) -> String { a }
+fn cat(a: String, _b: String) -> String { a }
 
-fn pick(a: String, b: String) -> String { a }
+fn pick(a: String, _b: String) -> String { a }
 
-fn pick_second(a: String, b: String) -> String { b }
+fn pick_second(_a: String, b: String) -> String { b }
 
 // Extended op-char set: `#`, `$`, `'`, and `` ` `` all participate
 // in multi-char OpToken runs. Bare `#` stays for the `.#`

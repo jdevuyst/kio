@@ -23,7 +23,7 @@
 //! syntactic — it does not enforce per-fence vocabulary rules
 //! (e.g. `harness=NAME` exclusivity, `@NAME` referring to a known
 //! harness, `{@}` being a doc-comment-only form). Those are the
-//! document layer's responsibility (see [`super::document`]).
+//! document layer's responsibility (see the Kiodoc document parser).
 
 use crate::span::Span;
 
@@ -54,6 +54,7 @@ pub struct FenceAttrs {
     /// Source span the `{...}` covered inside the original markdown,
     /// for diagnostics. Set by the document layer; the parser leaves
     /// this at the default-zero span and the caller patches it.
+    #[cfg(feature = "surface")]
     pub span: Span,
 }
 
@@ -64,6 +65,7 @@ impl Default for FenceAttrs {
             self_ref: false,
             bare: Vec::new(),
             kvs: Vec::new(),
+            #[cfg(feature = "surface")]
             span: Span::new(0, 0),
         }
     }
@@ -75,6 +77,7 @@ pub struct BareAttr {
     /// Byte range *inside the attribute text* (not the markdown
     /// source). Caller adds the offset of the `{` to convert to a
     /// markdown-source span when reporting.
+    #[cfg(any(test, feature = "surface"))]
     pub local_span: Span,
 }
 
@@ -82,17 +85,35 @@ pub struct BareAttr {
 pub struct KvAttr {
     pub key: String,
     pub value: String,
+    #[cfg(any(test, feature = "surface"))]
     pub local_span: Span,
 }
 
 /// Structured error from the attribute parser. The `message` is a
 /// short, author-facing description; `local_span` is the byte range
 /// inside the attribute text that triggered it.
+#[cfg(any(test, feature = "surface"))]
 #[derive(Debug, Clone)]
 pub struct AttrError {
     pub kind: AttrErrorKind,
     pub local_span: Span,
     pub message: String,
+}
+
+#[cfg(not(any(test, feature = "surface")))]
+pub type AttrError = ();
+
+fn attr_error(kind: AttrErrorKind, local_span: Span, message: String) -> AttrError {
+    #[cfg(any(test, feature = "surface"))]
+    {
+        AttrError {
+            kind,
+            local_span,
+            message,
+        }
+    }
+    #[cfg(not(any(test, feature = "surface")))]
+    let _ = (kind, local_span, message);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,11 +150,11 @@ pub fn parse(input: &str) -> Result<FenceAttrs, AttrError> {
     let bytes = input.as_bytes();
     let mut idx = 0usize;
     if bytes.first() != Some(&b'{') {
-        return Err(AttrError {
-            kind: AttrErrorKind::MissingOpen,
-            local_span: Span::new(0, input.len() as u32),
-            message: "attribute list must start with `{`".to_owned(),
-        });
+        return Err(attr_error(
+            AttrErrorKind::MissingOpen,
+            Span::new(0, input.len() as u32),
+            "attribute list must start with `{`".to_owned(),
+        ));
     }
     idx += 1;
     skip_ws(bytes, &mut idx);
@@ -142,11 +163,11 @@ pub fn parse(input: &str) -> Result<FenceAttrs, AttrError> {
     let mut first = true;
     loop {
         if idx >= bytes.len() {
-            return Err(AttrError {
-                kind: AttrErrorKind::MissingClose,
-                local_span: Span::new(idx as u32, idx as u32),
-                message: "attribute list must end with `}`".to_owned(),
-            });
+            return Err(attr_error(
+                AttrErrorKind::MissingClose,
+                Span::new(idx as u32, idx as u32),
+                "attribute list must end with `}`".to_owned(),
+            ));
         }
         if bytes[idx] == b'}' {
             idx += 1;
@@ -184,20 +205,20 @@ pub fn parse(input: &str) -> Result<FenceAttrs, AttrError> {
                 // sits, and saying so reads better than blaming its
                 // position — so this check precedes the `first` one.
                 if out.harness_ref.is_some() || out.self_ref {
-                    return Err(AttrError {
-                        kind: AttrErrorKind::MultiHarnessRef,
-                        local_span: Span::new(start as u32, idx as u32),
-                        message: "at most one `@` / `@NAME` attribute per fence".to_owned(),
-                    });
+                    return Err(attr_error(
+                        AttrErrorKind::MultiHarnessRef,
+                        Span::new(start as u32, idx as u32),
+                        "at most one `@` / `@NAME` attribute per fence".to_owned(),
+                    ));
                 }
                 if !first {
-                    return Err(AttrError {
-                        kind: AttrErrorKind::HarnessRefNotFirst,
-                        local_span: Span::new(start as u32, idx as u32),
-                        message: "the harness reference must be a fence's first \
+                    return Err(attr_error(
+                        AttrErrorKind::HarnessRefNotFirst,
+                        Span::new(start as u32, idx as u32),
+                        "the harness reference must be a fence's first \
                                   attribute — move it before the others"
                             .to_owned(),
-                    });
+                    ));
                 }
                 match name {
                     Some(name) => out.harness_ref = Some(name),
@@ -212,37 +233,39 @@ pub fn parse(input: &str) -> Result<FenceAttrs, AttrError> {
                     let (value, value_end) = parse_value(bytes, idx)?;
                     idx = value_end;
                     if out.kvs.iter().any(|kv| kv.key == key) {
-                        return Err(AttrError {
-                            kind: AttrErrorKind::DuplicateKv,
-                            local_span: Span::new(start as u32, idx as u32),
-                            message: format!("attribute `{key}` is set more than once"),
-                        });
+                        return Err(attr_error(
+                            AttrErrorKind::DuplicateKv,
+                            Span::new(start as u32, idx as u32),
+                            format!("attribute `{key}` is set more than once"),
+                        ));
                     }
                     out.kvs.push(KvAttr {
                         key,
                         value,
+                        #[cfg(any(test, feature = "surface"))]
                         local_span: Span::new(start as u32, idx as u32),
                     });
                 } else {
                     if out.bare.iter().any(|b| b.name == key) {
-                        return Err(AttrError {
-                            kind: AttrErrorKind::DuplicateBare,
-                            local_span: Span::new(start as u32, idx as u32),
-                            message: format!("attribute `{key}` appears more than once"),
-                        });
+                        return Err(attr_error(
+                            AttrErrorKind::DuplicateBare,
+                            Span::new(start as u32, idx as u32),
+                            format!("attribute `{key}` appears more than once"),
+                        ));
                     }
                     out.bare.push(BareAttr {
                         name: key,
+                        #[cfg(any(test, feature = "surface"))]
                         local_span: Span::new(start as u32, idx as u32),
                     });
                 }
             }
             _ => {
-                return Err(AttrError {
-                    kind: AttrErrorKind::BadToken,
-                    local_span: Span::new(start as u32, (start + 1) as u32),
-                    message: format!("unexpected character `{}` in attribute list", char::from(b)),
-                });
+                return Err(attr_error(
+                    AttrErrorKind::BadToken,
+                    Span::new(start as u32, (start + 1) as u32),
+                    format!("unexpected character `{}` in attribute list", char::from(b)),
+                ));
             }
         }
         // Require whitespace before the next attribute, or `}`.
@@ -250,19 +273,19 @@ pub fn parse(input: &str) -> Result<FenceAttrs, AttrError> {
         let before_ws = idx;
         skip_ws(bytes, &mut idx);
         if idx == before_ws && idx < bytes.len() && bytes[idx] != b'}' {
-            return Err(AttrError {
-                kind: AttrErrorKind::BadToken,
-                local_span: Span::new(idx as u32, (idx + 1) as u32),
-                message: "expected whitespace or `}` after attribute".to_owned(),
-            });
+            return Err(attr_error(
+                AttrErrorKind::BadToken,
+                Span::new(idx as u32, (idx + 1) as u32),
+                "expected whitespace or `}` after attribute".to_owned(),
+            ));
         }
     }
     if idx < bytes.len() {
-        return Err(AttrError {
-            kind: AttrErrorKind::TrailingGarbage,
-            local_span: Span::new(idx as u32, bytes.len() as u32),
-            message: "unexpected text after `}` in attribute list".to_owned(),
-        });
+        return Err(attr_error(
+            AttrErrorKind::TrailingGarbage,
+            Span::new(idx as u32, bytes.len() as u32),
+            "unexpected text after `}` in attribute list".to_owned(),
+        ));
     }
     Ok(out)
 }
@@ -283,22 +306,22 @@ fn skip_ws(bytes: &[u8], idx: &mut usize) {
 /// Parse `[a-z_][a-z0-9_]*` starting at `idx`. Returns `(name, end)`.
 fn parse_ident(bytes: &[u8], idx: usize) -> Result<(String, usize), AttrError> {
     if idx >= bytes.len() {
-        return Err(AttrError {
-            kind: AttrErrorKind::BadIdent,
-            local_span: Span::new(idx as u32, idx as u32),
-            message: "expected identifier".to_owned(),
-        });
+        return Err(attr_error(
+            AttrErrorKind::BadIdent,
+            Span::new(idx as u32, idx as u32),
+            "expected identifier".to_owned(),
+        ));
     }
     let first = bytes[idx];
     if !matches!(first, b'a'..=b'z' | b'_') {
-        return Err(AttrError {
-            kind: AttrErrorKind::BadIdent,
-            local_span: Span::new(idx as u32, (idx + 1) as u32),
-            message: format!(
+        return Err(attr_error(
+            AttrErrorKind::BadIdent,
+            Span::new(idx as u32, (idx + 1) as u32),
+            format!(
                 "identifier must start with [a-z_], got `{}`",
                 char::from(first)
             ),
-        });
+        ));
     }
     let mut end = idx + 1;
     while end < bytes.len() {
@@ -318,11 +341,11 @@ fn parse_ident(bytes: &[u8], idx: usize) -> Result<(String, usize), AttrError> {
 /// Parse a value: `[0-9]+`, `[a-z_][a-z0-9_]*`, a JSON string, or a JSON object.
 fn parse_value(bytes: &[u8], idx: usize) -> Result<(String, usize), AttrError> {
     if idx >= bytes.len() {
-        return Err(AttrError {
-            kind: AttrErrorKind::BadValue,
-            local_span: Span::new(idx as u32, idx as u32),
-            message: "expected value after `=`".to_owned(),
-        });
+        return Err(attr_error(
+            AttrErrorKind::BadValue,
+            Span::new(idx as u32, idx as u32),
+            "expected value after `=`".to_owned(),
+        ));
     }
     let first = bytes[idx];
     if first.is_ascii_digit() {
@@ -340,14 +363,14 @@ fn parse_value(bytes: &[u8], idx: usize) -> Result<(String, usize), AttrError> {
     } else if first == b'"' || first == b'{' {
         parse_json_value(bytes, idx)
     } else {
-        Err(AttrError {
-            kind: AttrErrorKind::BadValue,
-            local_span: Span::new(idx as u32, (idx + 1) as u32),
-            message: format!(
+        Err(attr_error(
+            AttrErrorKind::BadValue,
+            Span::new(idx as u32, (idx + 1) as u32),
+            format!(
                 "value must be an integer, identifier, JSON string, or JSON object, got `{}`",
                 char::from(first)
             ),
-        })
+        ))
     }
 }
 
@@ -355,14 +378,14 @@ fn parse_json_value(bytes: &[u8], idx: usize) -> Result<(String, usize), AttrErr
     match bytes[idx] {
         b'"' => parse_json_string(bytes, idx),
         b'{' => parse_json_object(bytes, idx),
-        other => Err(AttrError {
-            kind: AttrErrorKind::BadValue,
-            local_span: Span::new(idx as u32, (idx + 1) as u32),
-            message: format!(
+        other => Err(attr_error(
+            AttrErrorKind::BadValue,
+            Span::new(idx as u32, (idx + 1) as u32),
+            format!(
                 "expected JSON string or object, got `{}`",
                 char::from(other)
             ),
-        }),
+        )),
     }
 }
 
@@ -397,11 +420,11 @@ fn parse_json_object(bytes: &[u8], idx: usize) -> Result<(String, usize), AttrEr
             _ => end += 1,
         }
     }
-    Err(AttrError {
-        kind: AttrErrorKind::BadValue,
-        local_span: Span::new(idx as u32, bytes.len() as u32),
-        message: "JSON object value must end with `}`".to_owned(),
-    })
+    Err(attr_error(
+        AttrErrorKind::BadValue,
+        Span::new(idx as u32, bytes.len() as u32),
+        "JSON object value must end with `}`".to_owned(),
+    ))
 }
 
 fn scan_json_string(bytes: &[u8], idx: usize) -> Result<usize, AttrError> {
@@ -413,29 +436,29 @@ fn scan_json_string(bytes: &[u8], idx: usize) -> Result<usize, AttrError> {
             b'\\' => {
                 end += 1;
                 if end >= bytes.len() {
-                    return Err(AttrError {
-                        kind: AttrErrorKind::BadValue,
-                        local_span: Span::new(idx as u32, end as u32),
-                        message: "JSON string has a trailing escape".to_owned(),
-                    });
+                    return Err(attr_error(
+                        AttrErrorKind::BadValue,
+                        Span::new(idx as u32, end as u32),
+                        "JSON string has a trailing escape".to_owned(),
+                    ));
                 }
                 end += 1;
             }
             b'\r' | b'\n' => {
-                return Err(AttrError {
-                    kind: AttrErrorKind::BadValue,
-                    local_span: Span::new(end as u32, (end + 1) as u32),
-                    message: "JSON string value may not contain a newline".to_owned(),
-                });
+                return Err(attr_error(
+                    AttrErrorKind::BadValue,
+                    Span::new(end as u32, (end + 1) as u32),
+                    "JSON string value may not contain a newline".to_owned(),
+                ));
             }
             _ => end += 1,
         }
     }
-    Err(AttrError {
-        kind: AttrErrorKind::BadValue,
-        local_span: Span::new(idx as u32, bytes.len() as u32),
-        message: "JSON string value must end with `\"`".to_owned(),
-    })
+    Err(attr_error(
+        AttrErrorKind::BadValue,
+        Span::new(idx as u32, bytes.len() as u32),
+        "JSON string value must end with `\"`".to_owned(),
+    ))
 }
 
 #[cfg(test)]
@@ -455,6 +478,7 @@ mod tests {
         let a = parse("{ignore}").unwrap();
         assert_eq!(a.bare.len(), 1);
         assert_eq!(a.bare[0].name, "ignore");
+        assert_eq!(a.bare[0].local_span, Span::new(1, 7));
     }
 
     #[test]
@@ -464,6 +488,7 @@ mod tests {
         assert_eq!(a.kvs[0].key, "harness");
         assert_eq!(a.kvs[0].value, "main");
         assert_eq!(a.kvs[1].key, "placeholder");
+        assert_eq!(a.kvs[1].local_span, Span::new(14, 39));
         assert_eq!(a.kvs[1].value, "\"__SNIPPET__\"");
     }
 
@@ -639,10 +664,10 @@ mod tests {
 
     #[test]
     fn duplicate_bare_errors() {
-        assert_eq!(
-            parse("{stdout stdout}").unwrap_err().kind,
-            AttrErrorKind::DuplicateBare
-        );
+        let error = parse("{stdout stdout}").unwrap_err();
+        assert_eq!(error.kind, AttrErrorKind::DuplicateBare);
+        assert_eq!(error.local_span, Span::new(8, 14));
+        assert!(error.message.contains("stdout"));
     }
 
     #[test]

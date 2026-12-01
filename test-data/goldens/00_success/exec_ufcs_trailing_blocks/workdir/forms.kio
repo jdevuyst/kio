@@ -10,12 +10,21 @@ pure fn arrange_impl(
 , inputs: __Checked_term__
 ) -> __Checked_term__ {
   let inputs_type = __term_type__(ct, inputs);
-  __term_let__(ct, inputs_type, inputs, .(bound: __Checked_term__) {
-    let prefix = __intrinsic_fst__(ct, inputs_type, bound);
-    let prefix_type = __term_type__(ct, prefix);
-    let body = __intrinsic_snd__(ct, inputs_type, bound);
-    __intrinsic_pair__(ct, __intrinsic_fst__(ct, prefix_type, prefix), __intrinsic_pair__(ct, __intrinsic_snd__(ct, prefix_type, prefix), body))
-  })
+  __term_let__(
+  , ct
+  , inputs_type
+  , inputs
+  , .(bound: __Checked_term__) {
+      let prefix = __intrinsic_fst__(ct, inputs_type, bound);
+      let prefix_type = __term_type__(ct, prefix);
+      let body = __intrinsic_snd__(ct, inputs_type, bound);
+      __intrinsic_pair__(
+      , ct
+      , __intrinsic_fst__(ct, prefix_type, prefix)
+      , __intrinsic_pair__(ct, __intrinsic_snd__(ct, prefix_type, prefix), body)
+      )
+    }
+  )
 }
 
 pub macro arrange : [A][B][C] ((A & B) & C) -> (A & B & C) { trailing product; impl arrange_impl }
@@ -30,12 +39,9 @@ pure fn packet_impl(
 
 pub macro packet : [A][B][C] ((A & B) & C) -> ((A & B) & C) { trailing product; impl packet_impl }
 
-pure fn pair_impl(
-, _ct: __Comptime__
-, _a: __Type__
-, _b: __Type__
-, inputs: __Checked_term__
-) -> __Checked_term__ { inputs }
+pure fn pair_impl(_ct: __Comptime__, _a: __Type__, _b: __Type__, inputs: __Checked_term__) -> __Checked_term__ {
+  inputs
+}
 
 pub macro block_pair : [A][B] (A & B) -> (A & B) { trailing product; impl pair_impl }
 
@@ -46,7 +52,7 @@ pure fn pair_prefix_impl(_ct: __Comptime__, _a: __Type__, _b: __Type__, prefix: 
 pub macro pair_prefix : [A][B] (A & B) -> (A & B) { impl pair_prefix_impl }
 
 pure fn discard_impl(
-, ct: __Comptime__
+, _ct: __Comptime__
 , _a: __Type__
 , _b: __Type__
 , _prefix: __Checked_term__
@@ -55,26 +61,23 @@ pure fn discard_impl(
 
 pub macro discard : [A][B] A -> B -> B { impl discard_impl }
 
-pure fn discard_whole_impl(
-, ct: __Comptime__
-, _a: __Type__
-, _b: __Type__
-, _inputs: __Checked_term__
-) -> __Checked_term__ { __term_unit__(ct) }
+pure fn discard_whole_impl(ct: __Comptime__, _a: __Type__, _b: __Type__, _inputs: __Checked_term__) -> __Checked_term__ {
+  __term_unit__(ct)
+}
 
 pub macro discard_whole : [A][B] (A & B) -> . { trailing product; impl discard_whole_impl }
 
-pure fn last_blocks_impl(
-, ct: __Comptime__
-, _a: __Type__
-, _b: __Type__
-, inputs: __Checked_term__
-) -> __Checked_term__ {
+pure fn last_blocks_impl(ct: __Comptime__, _a: __Type__, _b: __Type__, inputs: __Checked_term__) -> __Checked_term__ {
   let inputs_type = __term_type__(ct, inputs);
-  __term_let__(ct, inputs_type, inputs, .(bound: __Checked_term__) {
-    let last = __intrinsic_snd__(ct, inputs_type, bound);
-    __term_call__(ct, __term_type__(ct, last), last, __term_unit__(ct))
-  })
+  __term_let__(
+  , ct
+  , inputs_type
+  , inputs
+  , .(bound: __Checked_term__) {
+      let last = __intrinsic_snd__(ct, inputs_type, bound);
+      __term_call__(ct, __term_type__(ct, last), last, __term_unit__(ct))
+    }
+  )
 }
 
 pub macro last_blocks : [A][B] ((. -> A) & (. -> B)) -> B { trailing thunk; trailing thunk after; impl last_blocks_impl }
@@ -88,16 +91,29 @@ pure fn outer_impl(
 , inputs: __Checked_term__
 ) -> __Checked_term__ {
   let inputs_type = __term_type__(ct, inputs);
-  __term_let__(ct, inputs_type, inputs, .(bound: __Checked_term__) {
-    let prefix = __intrinsic_fst__(ct, inputs_type, bound);
-    let prefix_type = __term_type__(ct, prefix);
-    let blocks = __intrinsic_snd__(ct, inputs_type, bound);
-    let blocks_type = __term_type__(ct, blocks);
-    let body = __intrinsic_fst__(ct, blocks_type, blocks);
-    let tail = __intrinsic_snd__(ct, blocks_type, blocks);
-    let result = __term_call__(ct, __term_type__(ct, tail), tail, __term_unit__(ct));
-    __intrinsic_pair__(ct, __intrinsic_fst__(ct, prefix_type, prefix), __intrinsic_pair__(ct, __intrinsic_snd__(ct, prefix_type, prefix), __intrinsic_pair__(ct, body, result)))
-  })
+  __term_let__(
+  , ct
+  , inputs_type
+  , inputs
+  , .(bound: __Checked_term__) {
+      let prefix = __intrinsic_fst__(ct, inputs_type, bound);
+      let prefix_type = __term_type__(ct, prefix);
+      let blocks = __intrinsic_snd__(ct, inputs_type, bound);
+      let blocks_type = __term_type__(ct, blocks);
+      let body = __intrinsic_fst__(ct, blocks_type, blocks);
+      let tail = __intrinsic_snd__(ct, blocks_type, blocks);
+      let result = __term_call__(ct, __term_type__(ct, tail), tail, __term_unit__(ct));
+      __intrinsic_pair__(
+      , ct
+      , __intrinsic_fst__(ct, prefix_type, prefix)
+      , __intrinsic_pair__(
+        , ct
+        , __intrinsic_snd__(ct, prefix_type, prefix)
+        , __intrinsic_pair__(ct, body, result)
+        )
+      )
+    }
+  )
 }
 
 pub macro outer : [A][B][C][D] ((A & B) & C & (. -> D)) -> (A & B & C & D) { trailing product; trailing thunk after; impl outer_impl }
@@ -110,11 +126,17 @@ pure fn sequence_impl(
 , inputs: __Checked_term__
 ) -> __Checked_term__ & __Fill_ctx__ {
   let inputs_type = __term_type__(ct, inputs);
-  let result = __term_let__(ct, inputs_type, inputs, .(bound: __Checked_term__) {
-    let receiver = __intrinsic_fst__(ct, inputs_type, bound);
-    let body = __intrinsic_snd__(ct, inputs_type, bound);
-    __term_call__(ct, __term_type__(ct, body), body, receiver)
-  });
+  let result =
+    __term_let__(
+    , ct
+    , inputs_type
+    , inputs
+    , .(bound: __Checked_term__) {
+        let receiver = __intrinsic_fst__(ct, inputs_type, bound);
+        let body = __intrinsic_snd__(ct, inputs_type, bound);
+        __term_call__(ct, __term_type__(ct, body), body, receiver)
+      }
+    );
   (result, __fill__(ct, fills, result_type, __term_type__(ct, result)))
 }
 

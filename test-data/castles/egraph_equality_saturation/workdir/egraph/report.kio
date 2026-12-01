@@ -7,7 +7,7 @@ import egraph/rewrite as rewrite;
 import macros/control { macro if }
 import macros/match { macro match }
 import macros/row_macros { macro select }
-import testapi { type Array; type Bool; type I32; type String }
+import testapi { type Array; type Bool; type I32 }
 import testapi/array as arr;
 import testapi/fmt as fmt;
 import testapi/io as io;

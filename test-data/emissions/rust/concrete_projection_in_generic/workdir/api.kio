@@ -12,18 +12,18 @@ pub type { Pair: Number & Number { pub mk; pub get } }
 
 pub fn save_any[A](value: A) { save[A](value) }
 
-fn first_generic[A](tag: A, pair: Pair) -> Number {
-  let .(first: Number, second: Number) = Pair.get(pair);
+fn first_generic[A](_tag: A, pair: Pair) -> Number {
+  let .(first: Number, _second: Number) = Pair.get(pair);
   first
 }
 
 pub fn load_first_generic[A](tag: A) -> Number { first_generic[A](tag, load[Pair]()) }
 
 pub fn load_first_concrete() -> Number {
-  let .(first: Number, second: Number) = Pair.get(load[Pair]());
+  let .(first: Number, _second: Number) = Pair.get(load[Pair]());
   first
 }
 
-fn first_same[A](pair: A & A) -> A { let .(first: A, second: A) = pair; first }
+fn first_same[A](pair: A & A) -> A { let .(first: A, _second: A) = pair; first }
 
 pub fn call_first_same(pair: Number & Number) -> Number { first_same[Number](pair) }

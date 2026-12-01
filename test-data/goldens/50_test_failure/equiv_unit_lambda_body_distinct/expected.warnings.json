@@ -1,0 +1,8 @@
+{
+  "unitlam": {
+    "reason": "Both lambdas use the same parameter name. One returns the parameter and the other ignores it, and the diagnostic must distinguish their bodies.",
+    "source": [
+      ["unitlam/m.kio", "LocalBinding", 61, 62]
+    ]
+  }
+}

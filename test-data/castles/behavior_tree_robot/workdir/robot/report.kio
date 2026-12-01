@@ -8,7 +8,7 @@ import macros/row_macros { macro select }
 import robot/engine as engine;
 import robot/memory as memory;
 import robot/model as model;
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/fmt as fmt;
 import testapi/io as io;
 import testapi/iter { fn loop }

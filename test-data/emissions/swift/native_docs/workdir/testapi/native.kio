@@ -1,5 +1,8 @@
 mod testapi/native;
 
+/// REPLACEMENT-DOC must not attach to removed history.
+fn archived() { () }
+
 /// NATIVE-DOC examples stay presentation only.
 ///
 /// ```
@@ -27,7 +30,4 @@ mod testapi/native;
 /// \param absent native-looking backslash prose.
 /// Native-looking ``missingSymbol`` stays literal code.
 /// Rust-looking `::std::rc::Rc`, `Arc<dyn Any>`, and `T: 'static` stay literal.
-pub fn example() { () }
-
-/// REPLACEMENT-DOC must not attach to removed history.
-fn archived() { () }
+pub fn example() { archived() }

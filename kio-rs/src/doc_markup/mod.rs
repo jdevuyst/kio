@@ -1,5 +1,14 @@
 //! Shared source-neutral documentation syntax and inert presentation.
 
+#[cfg(feature = "cli")]
+pub mod attrs;
+#[cfg(feature = "cli")]
+pub mod directives;
+#[cfg(feature = "cli")]
+pub mod parse;
+#[cfg(feature = "cli")]
+pub mod refs;
+
 pub(crate) mod blocks;
 pub(crate) mod editor;
 pub(crate) mod fences;

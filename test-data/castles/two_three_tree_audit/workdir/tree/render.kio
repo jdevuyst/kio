@@ -12,7 +12,7 @@ import testapi/arith { fn add_i32 }
 import testapi/io { fn print }
 import testapi/iter { fn loop }
 import tree/node { type Leaf; type Node; type Three; type Tree; type Two; fn root_of }
-import tree/text { fn cat; fn cat3; fn cat4; fn indent; fn num }
+import tree/text { fn cat3; fn cat4; fn indent; fn num }
 
 fn entry(k: I32, v: String) -> String { cat3(num(k), "=", v) }
 

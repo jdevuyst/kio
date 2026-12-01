@@ -1,0 +1,2 @@
+ifnobool/main.kio:8:4: warning: private function `pick` is transitively unused
+  help: Remove transitively unused private function

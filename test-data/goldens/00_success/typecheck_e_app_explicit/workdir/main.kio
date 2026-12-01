@@ -23,6 +23,12 @@ fn call_either_explicit(s: . | .) {
 // Each layer's type-arg is written explicitly. The curried
 // shape `foo(...)(...)` is what Kio' admits; the flat sugar
 // is a surface-only form covered elsewhere.
-fn foo[A](v1: A)[B](v2: B) { () }
+fn foo[A](_v1: A)[B](_v2: B) { () }
 
 fn call_foo_explicit() { foo[.](())[.](()) }
+
+pub fn main() {
+  let payload = call_id_explicit(call_foo_explicit());
+  let arm = call_either_explicit(__left__[.][.](payload));
+  __fst__[.][.](call_pair_explicit(payload, arm))
+}

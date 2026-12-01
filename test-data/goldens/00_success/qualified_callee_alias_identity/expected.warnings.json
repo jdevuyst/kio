@@ -1,0 +1,9 @@
+{
+  "qualified_callee_alias_identity": {
+    "reason": "The private declarations are the compiler acceptance examples for qualified access through a type alias.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 57, 63, "Actual"],
+      ["main.kio", "UnusedPrivateDeclaration", 83, 87, "call"]
+    ]
+  }
+}

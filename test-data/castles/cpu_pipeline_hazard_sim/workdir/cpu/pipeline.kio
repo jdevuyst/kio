@@ -61,7 +61,6 @@ import cpu/machine {
   type Cycle;
   type Ex_mem;
   type Flushes;
-  type Forwarding;
   type Fwd_ex_mem;
   type Fwd_mem_wb;
   type Mem;
@@ -92,7 +91,7 @@ import macros/control { macro if }
 import macros/match { macro match }
 import macros/row_macros { macro select; macro with }
 import macros/spine_macros { macro widen_sum }
-import testapi { type Array; type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith { fn add_i32; fn mul_i32; fn sub_i32 }
 import testapi/array { fn array_get; fn array_set }
 import testapi/iter { fn loop }

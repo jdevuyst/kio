@@ -10,7 +10,7 @@
 /// exactly which two lines it wins on.
 mod testapi/main;
 
-import justify/dp { type Table; fn solve; fn table_best }
+import justify/dp { fn solve; fn table_best }
 import justify/greedy { fn greedy_breaks }
 import justify/layout { type Line; fn lines_of; fn recover; fn total_badness }
 import justify/list { fn at; fn len }

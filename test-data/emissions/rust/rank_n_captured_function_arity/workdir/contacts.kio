@@ -1,6 +1,6 @@
 mod contacts;
 
-pub fn split[X](left: X, right: X) -> X { right }
+pub fn split[X](_left: X, right: X) -> X { right }
 
 pub fn capture[X](value: X) -> [A] X {
   .[A] { value }

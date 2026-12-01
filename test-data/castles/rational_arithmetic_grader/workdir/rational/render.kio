@@ -7,7 +7,7 @@ import rational/core as core;
 import rational/core { type Division_by_zero; type Eval; type Fraction; type Rational }
 import rational/expr { type Add; type Div; type Expr; type Lit; type Mul; type Sub }
 import rational/text as text;
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith as arith;
 import testapi/fmt as fmt;
 import testapi/iter { fn loop }

@@ -3,7 +3,7 @@ mod testapi/main;
 pub type { Packed <U>: [A] (U & A) -> U { mk; pub get } }
 
 pub fn make_packed() -> Packed {
-  Packed.mk(.[A](value: . & A) -> . { () })
+  Packed.mk(.[A](_value: . & A) -> . { () })
 }
 
 pub fn accept(step: [A] A -> A) -> [A] A -> A { step }

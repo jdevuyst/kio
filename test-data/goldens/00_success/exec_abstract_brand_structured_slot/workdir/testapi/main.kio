@@ -32,7 +32,7 @@ fn use_sid() -> String {
   __either__[Maybe[String]][String][String](
   , Either.get[Maybe[String]][String](out)
   , .(m) {
-      __either__[.][String][String](Maybe.get[String](m), .(u) { "empty\n"[String] }, .(s) { s })
+      __either__[.][String][String](Maybe.get[String](m), .(_u) { "empty\n"[String] }, .(s) { s })
     }
   , .(s) { s }
   )

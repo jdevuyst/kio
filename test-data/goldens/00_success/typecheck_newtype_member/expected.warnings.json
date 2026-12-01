@@ -1,0 +1,11 @@
+{
+  "typecheck_newtype_member": {
+    "reason": "The private declarations are the compiler acceptance examples for construction and projection of nominal values.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 52, 56, "make"],
+      ["main.kio", "UnusedPrivateDeclaration", 87, 91, "open"],
+      ["main.kio", "UnusedPrivateDeclaration", 161, 165, "wrap"],
+      ["main.kio", "UnusedPrivateDeclaration", 206, 212, "unwrap"]
+    ]
+  }
+}

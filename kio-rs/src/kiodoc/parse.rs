@@ -20,7 +20,7 @@
 //!
 //! The scanner does **not** parse attribute lists or the document
 //! structure (harness/snippet/output pairings); those live in
-//! [`super::attrs`] and [`super::document`]. Inline lexical helpers keep
+//! [`super::attrs`] and the Kiodoc document parser. Inline lexical helpers keep
 //! source ranges separate from reference resolution and rendering policy.
 
 use crate::doc_markup::fences::{Block, scan_blocks};
@@ -90,38 +90,7 @@ pub fn scan(source: &str) -> Vec<Fence> {
         .collect()
 }
 
-/// Return `source` with every visible or hidden fence replaced by
-/// whitespace while preserving newlines and byte offsets.
-///
-/// Reference and directive processing operates on Kiodoc prose, not on
-/// fenced examples. Blanking the whole fence also keeps reference-link
-/// definitions in examples from overriding prose references.
-pub fn blank_fences(source: &str) -> String {
-    let fences = scan(source);
-    if fences.is_empty() {
-        return source.to_owned();
-    }
-
-    let ranges: Vec<(usize, usize)> = fences
-        .iter()
-        .map(|fence| (fence.span.start as usize, fence.span.end as usize))
-        .collect();
-    let mut out = String::with_capacity(source.len());
-    for (offset, ch) in source.char_indices() {
-        if ch != '\n'
-            && ranges
-                .iter()
-                .any(|(start, end)| offset >= *start && offset < *end)
-        {
-            for _ in 0..ch.len_utf8() {
-                out.push(' ');
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
+pub use crate::doc_markup::parse::blank_fences;
 
 /// Split an info string `<lang> [<attrs>]` into its language tag
 /// and the trailing attribute text. Leading whitespace on the

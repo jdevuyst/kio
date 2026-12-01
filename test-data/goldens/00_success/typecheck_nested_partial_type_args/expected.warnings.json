@@ -1,0 +1,10 @@
+{
+  "nested_partial_type_args": {
+    "reason": "The private declarations are the compiler acceptance examples for partial type arguments on nested calls.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 14, 18, "view"],
+      ["main.kio", "UnusedPrivateDeclaration", 72, 80, "pair_fst"],
+      ["main.kio", "UnusedPrivateDeclaration", 151, 154, "run"]
+    ]
+  }
+}

@@ -1,6 +1,6 @@
 mod effects/m;
 
-import effects { type String; fn print }
+import effects { fn print }
 import macros/control { macro scope }
 
 equiv print_twice_is_not_print_once() {

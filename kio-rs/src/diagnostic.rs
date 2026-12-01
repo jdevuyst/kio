@@ -606,7 +606,7 @@ impl Palette {
 /// Map a byte offset to a 1-based (line, column), counting columns in
 /// Unicode scalar values. Mirrors the column convention the CLI header
 /// has always used (see `cmd::check`).
-fn line_col(source: &str, offset: u32) -> (usize, usize) {
+pub(crate) fn line_col(source: &str, offset: u32) -> (usize, usize) {
     let upto = (offset as usize).min(source.len());
     let prefix = &source[..upto];
     let line = prefix.matches('\n').count() + 1;

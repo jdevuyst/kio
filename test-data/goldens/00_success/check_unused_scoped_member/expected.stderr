@@ -1,0 +1,4 @@
+app/detail.kio:3:50: warning: scoped-public projector `Token.get` is transitively unused
+app/detail.kio:7:32: warning: scoped-public constructor `Other.mk` is transitively unused
+app/detail.kio:3:50: warning: scoped-public projector `Token.get` is transitively unused
+app/detail.kio:7:32: warning: scoped-public constructor `Other.mk` is transitively unused

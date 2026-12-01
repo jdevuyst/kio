@@ -27,7 +27,6 @@ import testapi { type Bool; type I32; type String }
 import testapi/arith { fn sub_i32 }
 import testapi/fmt { fn int_to_string }
 import testapi/io { fn print }
-import testapi/iter { fn loop }
 
 fn say(text: String) { print(render.join([* text, "\n" *])) }
 

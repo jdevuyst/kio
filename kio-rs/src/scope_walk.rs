@@ -34,9 +34,26 @@ mod macros;
 mod source_references;
 pub(crate) use macro_scope::{MacroScope, MacroScopeMark};
 pub use macros::{MacroCalls, macro_calls, macro_calls_for_expression, macro_calls_for_items};
-#[cfg(feature = "lsp")]
+#[cfg(feature = "cli")]
 pub(crate) use source_references::SourceBindingIndex;
 pub use source_references::{SourceBinding, source_binding};
+
+/// The source binding selected by an actual operator expression, before
+/// callable routing and folding erase that lexical edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(feature = "cli")]
+pub enum ResolvedOperatorOrigin {
+    Local { declaration_span: Span },
+    Import { import_span: Span },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg(feature = "cli")]
+pub struct ResolvedOperatorUse {
+    pub source_module: String,
+    pub use_span: Span,
+    pub origin: ResolvedOperatorOrigin,
+}
 
 /// One lexically reachable name and its exact syntactic origin.
 #[derive(Debug, Clone)]

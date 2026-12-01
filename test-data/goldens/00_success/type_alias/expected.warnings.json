@@ -1,0 +1,11 @@
+{
+  "type_alias": {
+    "reason": "The private declarations are the compiler acceptance examples for the declarations and uses of transparent type aliases.",
+    "source": [
+      ["type_alias/main.kio", "UnusedPrivateDeclaration", 210, 215, "Small"],
+      ["type_alias/main.kio", "UnusedPrivateDeclaration", 229, 233, "Pair"],
+      ["type_alias/main.kio", "UnusedPrivateDeclaration", 253, 259, "id_int"],
+      ["type_alias/main.kio", "UnusedPrivateDeclaration", 289, 296, "id_pair"]
+    ]
+  }
+}

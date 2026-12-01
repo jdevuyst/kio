@@ -1,0 +1,10 @@
+{
+  "fmt_defn": {
+    "reason": "The formatter compares the declarations and parameter groups as written, including a function that returns its first argument.",
+    "source": [
+      ["main.kio", "LocalBinding", 91, 92],
+      ["main.kio", "UnusedPrivateDeclaration", 14, 18, "unit"],
+      ["main.kio", "UnusedPrivateDeclaration", 68, 78, "intermixed"]
+    ]
+  }
+}

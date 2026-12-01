@@ -29,7 +29,7 @@ import sheet/cells { fn fold_value; fn value_at }
 import sheet/formula { type Expr; fn render_expr }
 import sheet/list { type List; fn is_empty }
 import sheet/recalc { type Edit; fn edit_addr; fn fold_edit }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith { fn add_i32; fn leq_i32; fn lt_i32; fn mul_i32; fn sub_i32 }
 import testapi/fmt { fn int_to_string }
 import testapi/iter { fn loop }

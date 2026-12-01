@@ -2,4 +2,4 @@ mod main;
 
 import __comptime__;
 
-fn f() { () }
+pure fn _proof(ct: __Comptime__) -> __Comptime__ { ct }

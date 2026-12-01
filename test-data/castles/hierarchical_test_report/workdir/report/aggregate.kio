@@ -9,7 +9,6 @@ import report/events as events;
 import report/model as model;
 import testapi { type Bool; type I32; type String }
 import testapi/arith as arith;
-import testapi/fmt as fmt;
 import testapi/text as text;
 
 fn append_closed(state: model.State, closed: model.Suite, rest: cells.List[model.Suite]) -> model.State {

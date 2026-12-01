@@ -1,7 +1,7 @@
 mod testapi/main;
 
 import macros/control { macro if }
-import testapi { type Bool; type String }
+import testapi { type Bool }
 import testapi/io { fn print }
 
 // The `else if` chain parses to the same right-spined

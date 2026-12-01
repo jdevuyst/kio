@@ -3,7 +3,7 @@ mod workbench;
 import macros/match { macro match }
 import substitutions as subst;
 import terms as term;
-import testapi { type I32; type String }
+import testapi { type String }
 import testapi/fmt as fmt;
 import testapi/io { fn print }
 import testapi/text { fn string_concat }

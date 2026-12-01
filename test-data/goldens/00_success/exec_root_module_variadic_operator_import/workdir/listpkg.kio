@@ -5,7 +5,7 @@ mod listpkg;
 // rather than computing anything.
 pub fn nil() { () }
 
-pub fn cat(x: ., acc: .) { x }
+pub fn cat(x: ., _acc: .) { x }
 
 // The comma-separated right-fold `[* a, b, c *]` becomes
 // `cat(a, cat(b, cat(c, nil())))`.

@@ -16,7 +16,6 @@ import forge/isa { type Src }
 import forge/list as l;
 import forge/program as p;
 import forge/program { type Macro; type Macros; type Srcs }
-import testapi { type String }
 
 fn no_ops() -> Srcs { l.nil[Src] }
 

@@ -10,7 +10,7 @@
 /// the value.
 mod testapi/main;
 
-import core/store { fn make_tag; fn tag_val }
+import core/store { fn tag_val }
 import testapi { type I32 }
 import testapi/fmt { fn print_i32 }
 import widget/relay { fn relay_tag }

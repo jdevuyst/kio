@@ -11,7 +11,7 @@ mod huffman/message;
 import huffman/list { type List; fn append; fn fold; fn of1; fn of3; fn of4; fn of5; fn of6 }
 import huffman/text { fn cat }
 import macros/control { macro if }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith { fn eq_i32 }
 
 /// Symbol codes are the alphabet's indices, assigned in glyph order. The

@@ -2,8 +2,6 @@
 /// module's own name. The elaborator's declared result type is `Rep`.
 mod repmod;
 
-import __intrinsics__;
-
 import __comptime__;
 
 pub type { Rep: . { pub mk; pub get } }

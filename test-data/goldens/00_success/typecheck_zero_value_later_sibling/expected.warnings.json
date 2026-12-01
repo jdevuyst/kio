@@ -1,0 +1,9 @@
+{
+  "typecheck_zero_value_later_sibling": {
+    "reason": "The private declarations are the compiler acceptance examples for information from a later sibling argument.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 91, 95, "same"],
+      ["main.kio", "UnusedPrivateDeclaration", 131, 138, "witness"]
+    ]
+  }
+}

@@ -25,7 +25,7 @@ fn caller_via_id() {
 // Multiple binders in one type: `forall A B. (A & B) -> A`. The
 // polymorphic-value form goes via an inline `fn`, since let-bound
 // names don't generalize per `language.md` § Annotations at bindings.
-fn first[A][B](x: A, y: B) -> A { x }
+fn first[A][B](x: A, _y: B) -> A { x }
 
 fn first_via_fn(g: [A][B] (A & B) -> A) { g[.][.]((), ()) }
 
@@ -35,3 +35,5 @@ fn first_pair() {
 
 // Apply a polymorphic value (the `higher` parameter) inside a body.
 fn apply_poly(f: [T] T -> T) { f[.](()) }
+
+pub fn main() { caller_fn(); caller_via_id(); first_pair(); apply_poly(id) }

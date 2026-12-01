@@ -1,0 +1,13 @@
+{
+  "fmt_amp_chain": {
+    "reason": "The formatter prints these independent product and sum type aliases, including the unit and bottom cases.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 16, 20, "Pair"],
+      ["main.kio", "UnusedPrivateDeclaration", 42, 48, "Triple"],
+      ["main.kio", "UnusedPrivateDeclaration", 77, 80, "Sum"],
+      ["main.kio", "UnusedPrivateDeclaration", 102, 106, "Sum3"],
+      ["main.kio", "UnusedPrivateDeclaration", 135, 141, "Bottom"],
+      ["main.kio", "UnusedPrivateDeclaration", 153, 157, "Unit"]
+    ]
+  }
+}

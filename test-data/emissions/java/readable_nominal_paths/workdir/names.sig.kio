@@ -19,3 +19,84 @@ v(2) {
     }
   }
 }
+
+v(3) {
+  with {
+    mod api {
+      pub rec type { Chain: . | Chain { pub mk; pub get } }
+    }
+  };
+  breaking {
+    add {
+      mod a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a {
+        host type Box[T]
+      };
+      mod api {
+        host type Box[T];
+        host type Storage[T];
+        host type Text role(str);
+        host fn relay(value: Token) -> Token
+      }
+    }
+  };
+  nonbreaking {
+    add {
+      api.Chain;
+      mod a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a {
+        pub type { Token: . { pub mk; pub get } }
+      };
+      mod api {
+        import a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a as deep;
+        import api/types as nested;
+        import api/api as repeated;
+        import java/class as reserved;
+        pub type { Apply1: . { pub mk; pub get } };
+        pub type { Bottom: ! { pub mk; pub get } };
+        pub type { Deprecated: . { pub mk; pub get } };
+        pub type Empty_payload = .;
+        pub type { Foo_bar: . { pub mk; pub get } };
+        pub type { Foobar: . { pub mk; pub get } };
+        pub type { Kiomodule_types: . { pub mk; pub get } };
+        pub type { Kionominal_host: . { pub mk; pub get } };
+        pub type { Kiotype_shapes: . { pub mk; pub get } };
+        pub type { Object: . { pub mk; pub get } };
+        pub type { Opaque: . { mk; get } };
+        pub type { Phantom[A]: Empty_payload { pub mk; pub get } };
+        pub type { Pick_first[A][B]: A { pub mk; pub get } };
+        pub type { Product: . { pub mk; pub get } };
+        pub type { Shapes: . { pub mk; pub get } };
+        pub type { String: . { pub mk; pub get } };
+        pub type { Suppress_warnings: . { pub mk; pub get } };
+        pub type { Token: Text { pub mk; pub get } };
+        pub type { Types: . { pub mk; pub get } };
+        pub type { Void: . { pub mk; pub get } };
+        pub fn box_round[T](value: Box[T]) -> Box[T];
+        pub fn chain_round(value: Chain) -> Chain;
+        pub fn deep_box_round[T](value: deep.Box[T]) -> deep.Box[T];
+        pub fn deep_round(value: deep.Token) -> deep.Token;
+        pub fn nested_round(value: nested.Token) -> nested.Token;
+        pub fn phantom_round[A](value: Phantom[A]) -> Phantom[A];
+        pub fn repeat_round(value: repeated.Token) -> repeated.Token;
+        pub fn reserved_round(value: reserved.Token) -> reserved.Token;
+        pub fn round(value: Token) -> Token;
+        pub fn storage_round[T](value: Storage[T]) -> Storage[T]
+      };
+      mod api/api {
+        pub type { Token: . { pub mk; pub get } }
+      };
+      mod api/foo_bar {
+        pub type { Token: . { pub mk; pub get } }
+      };
+      mod api/foobar {
+        pub type { Token: . { pub mk; pub get } }
+      };
+      mod api/types {
+        pub type { Token: . { pub mk; pub get } }
+      };
+      mod java/class {
+        pub type { Token: . { pub mk; pub get } };
+        pub fn java()
+      }
+    }
+  }
+}

@@ -3,7 +3,7 @@ mod inventory_cycle_counter/audit;
 import inventory_cycle_counter/model { type Bin; type Expected; type Observed }
 import macros/control { macro if }
 import macros/row_macros { macro select }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith as arith;
 
 pub fn delta(bin: Bin) -> I32 {

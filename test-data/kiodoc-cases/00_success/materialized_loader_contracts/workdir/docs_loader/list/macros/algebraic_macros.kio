@@ -20,8 +20,6 @@ import docs_loader/list/macros/macro_util {
   fn dnf_eliminate_with_use;
   fn err;
   fn finish_macro_result;
-  fn macro_result_ok;
-  fn materialize_dnf_branch;
   fn materialize_dnf_branch_with_spine;
   fn single_dnf_branch;
   fn type_multiset_contains_all;
@@ -150,27 +148,27 @@ pure fn branch_spines(ct: __Comptime__, branches: Dnf_branch_list) -> Spine_list
   )
 }
 
-pure fn flags_allow_drop(ct: __Comptime__, flags: Branch_build_flags) -> Comptime_bool {
+pure fn flags_allow_drop(_ct: __Comptime__, flags: Branch_build_flags) -> Comptime_bool {
   __fst__[Comptime_bool](flags)
 }
 
-pure fn flags_allow_dup(ct: __Comptime__, flags: Branch_build_flags) -> Comptime_bool {
+pure fn flags_allow_dup(_ct: __Comptime__, flags: Branch_build_flags) -> Comptime_bool {
   __snd__[Comptime_bool](flags)
 }
 
-pure fn ease_adapter_ok(ct: __Comptime__, mapper: Ease_mapper) -> Ease_adapter_result {
+pure fn ease_adapter_ok(_ct: __Comptime__, mapper: Ease_mapper) -> Ease_adapter_result {
   __left__[Ease_mapper][__Diagnostic_text__](mapper)
 }
 
-pure fn ease_adapter_err(ct: __Comptime__, message: __Diagnostic_text__) -> Ease_adapter_result {
+pure fn ease_adapter_err(_ct: __Comptime__, message: __Diagnostic_text__) -> Ease_adapter_result {
   __right__[Ease_mapper][__Diagnostic_text__](message)
 }
 
-pure fn some_function_view(ct: __Comptime__, view: Function_view) -> Maybe_function_view {
+pure fn some_function_view(_ct: __Comptime__, view: Function_view) -> Maybe_function_view {
   __left__[Function_view][.](view)
 }
 
-pure fn no_function_view(ct: __Comptime__) -> Maybe_function_view {
+pure fn no_function_view(_ct: __Comptime__) -> Maybe_function_view {
   __right__[Function_view][.](())
 }
 
@@ -206,11 +204,11 @@ pure fn function_view(ct: __Comptime__, typ: __Type__) -> Maybe_function_view {
   )
 }
 
-pure fn function_param(ct: __Comptime__, view: Function_view) -> __Type__ {
+pure fn function_param(_ct: __Comptime__, view: Function_view) -> __Type__ {
   __fst__[__Type__][__Type__](view)
 }
 
-pure fn function_result(ct: __Comptime__, view: Function_view) -> __Type__ {
+pure fn function_result(_ct: __Comptime__, view: Function_view) -> __Type__ {
   __snd__[__Type__][__Type__](view)
 }
 

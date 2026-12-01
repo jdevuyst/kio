@@ -1,0 +1,19 @@
+{
+  "canonical_type_identity_macros": {
+    "reason": "The private declarations are typing examples for local, imported and captured nominal identities under shadowing. The script also checks the independently emitted Prime artifact.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 200, 206, "Actual"],
+      ["main.kio", "UnusedPrivateDeclaration", 321, 329, "identity"],
+      ["main.kio", "UnusedPrivateDeclaration", 362, 370, "make_box"],
+      ["main.kio", "UnusedPrivateDeclaration", 433, 444, "consume_box"],
+      ["main.kio", "UnusedPrivateDeclaration", 508, 512, "call"],
+      ["main.kio", "UnusedPrivateDeclaration", 563, 569, "choose"],
+      ["main.kio", "UnusedPrivateDeclaration", 656, 693, "local_nominal_under_same_named_binder"],
+      ["main.kio", "UnusedPrivateDeclaration", 863, 876, "consume_other"],
+      ["main.kio", "UnusedPrivateDeclaration", 926, 966, "inferred_literal_under_same_named_binder"],
+      ["main.kio", "UnusedPrivateDeclaration", 1134, 1147, "call_captured"],
+      ["main.kio", "UnusedPrivateDeclaration", 1241, 1259, "call_captured_pair"],
+      ["main.kio", "UnusedPrivateDeclaration", 1366, 1388, "call_captured_type_app"]
+    ]
+  }
+}

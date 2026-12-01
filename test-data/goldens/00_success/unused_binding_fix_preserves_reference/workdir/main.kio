@@ -1,0 +1,14 @@
+mod main;
+
+host type Bool role(bool);
+
+pub fn select[Item](kept: Item, ignored: Item) -> Item {
+  let _value = kept;
+  let value = ignored;
+  _value
+}
+
+equiv preserves_value() {
+  select(.t[Bool], .f[Bool]);
+  .t[Bool]
+}

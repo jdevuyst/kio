@@ -3,8 +3,8 @@ mod testapi/main;
 
 import defaults { fn apply_default; fn eval_default }
 import imageio { fn read_image_stdin }
+import loader { fn contract_check; fn contract_cons; fn contract_nil; fn mk_expect }
 import loader { fn diag_message; fn export_term; fn un_load_outcome }
-import loader { type Contract; fn contract_check; fn contract_cons; fn contract_nil; fn mk_expect }
 import loader { type Diag; type Image; type Lr_diag; type Lr_image }
 import loader/scan { fn load_package }
 import macros/match { macro match }

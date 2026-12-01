@@ -5,7 +5,6 @@ mod shared/option/option;
 import shared/option/core {
   type Option;
   fn and_then;
-  fn apply;
   fn bind;
   fn cat_step;
   fn from_option;
@@ -23,7 +22,7 @@ import shared/option/core {
 import shared/option/list/core { type List; fn uncons }
 import shared/option/macros/control { type Bool as Control_bool; macro if }
 import shared/option/macros/match { macro match }
-import shared/option/macros/spine_macros { macro flatten_sum; macro narrow_sum; macro widen_sum }
+import shared/option/macros/spine_macros { macro widen_sum }
 
 pub type Bool = Control_bool;
 

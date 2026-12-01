@@ -8,4 +8,4 @@
 set -u
 cd workdir || exit
 "$KIO_BIN" dep fetch >/dev/null || exit
-"$KIO_BIN" check
+"$KIO_BIN" test >/dev/null

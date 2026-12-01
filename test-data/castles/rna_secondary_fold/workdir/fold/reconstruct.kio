@@ -6,7 +6,7 @@ import fold/plan { type Decisions; type Hi; type Length; type Lo; type Paired }
 import macros/control { macro if }
 import macros/match { macro match }
 import macros/row_macros { macro select }
-import testapi { type Array; type Bool; type I32; type String }
+import testapi { type Array; type I32; type String }
 import testapi/arith as arith;
 import testapi/array as array;
 import testapi/iter { fn loop }

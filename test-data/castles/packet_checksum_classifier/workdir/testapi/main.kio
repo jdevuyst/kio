@@ -1,7 +1,6 @@
 mod testapi/main;
 
 import packet_checksum_classifier/report as report;
-import testapi { type String }
 import testapi/io { fn print }
 
 pub fn main() {

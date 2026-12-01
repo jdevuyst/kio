@@ -5514,6 +5514,21 @@ fn lsp_forbidden_recursive_type_spellings_offer_no_unsound_rewrite() {
     }
 }
 
+fn assert_scoped_unused_warnings(publish: &Value, names: &[&str]) {
+    let mut actual = Vec::new();
+    for diagnostic in publish["diagnostics"].as_array().expect("diagnostics") {
+        assert_eq!(diagnostic["severity"], 2, "{publish}");
+        actual.push(diagnostic["message"].as_str().expect("warning message"));
+    }
+    actual.sort_unstable();
+    let mut expected = names
+        .iter()
+        .map(|name| format!("scoped-public {name} is transitively unused"))
+        .collect::<Vec<_>>();
+    expected.sort_unstable();
+    assert_eq!(actual, expected, "{publish}");
+}
+
 #[test]
 fn lsp_type_group_visibility_diagnostic_highlights_only_the_modifier() {
     for (case, modifier, member_modifier) in [
@@ -5590,12 +5605,13 @@ fn lsp_type_group_visibility_diagnostic_highlights_only_the_modifier() {
 
         send_full_text_change(&mut lsp, &uri, 2, &repaired);
         let cleared = wait_for_publish_version(&mut lsp, &uri, 2);
-        assert!(
-            cleared
-                .get("diagnostics")
-                .and_then(Value::as_array)
-                .is_some_and(Vec::is_empty),
-            "the validated distribution action must produce a clean group: {cleared:?}\n{repaired}"
+        assert_scoped_unused_warnings(
+            &cleared,
+            if case == "scoped" {
+                &["type `A`", "type `B`"]
+            } else {
+                &[]
+            },
         );
         let stale = send_code_action(&mut lsp, &uri, diagnostic);
         assert!(
@@ -8696,13 +8712,18 @@ fn lsp_mutual_type_group_fix_preserves_visibility_and_attached_docs() {
 
         send_full_text_change(&mut lsp, &uri, 2, &applied);
         let cleared = wait_for_publish_version(&mut lsp, &uri, 2);
-        assert!(
-            cleared
-                .get("diagnostics")
-                .and_then(Value::as_array)
-                .is_some_and(Vec::is_empty),
-            "the {case} repair must reanalyse cleanly: {cleared:?}\n{applied}"
-        );
+        let names: &[&str] = match case {
+            "scoped-public" => &["type `A`", "type `B`"],
+            "scoped-public-label" => &[
+                "type `Foo`",
+                "type `Bar`",
+                "constructor `Foo.mk`",
+                "projector `Foo.get`",
+            ],
+            "documented" => &[],
+            _ => unreachable!(),
+        };
+        assert_scoped_unused_warnings(&cleared, names);
         assert_eq!(lsp.shutdown(), 0);
     }
 }
@@ -9147,13 +9168,7 @@ fn lsp_acyclic_type_group_unwrap_preserves_text_and_retracts_the_diagnostic() {
 
     send_full_text_change(&mut lsp, &uri, 2, &repaired);
     let cleared = wait_for_publish_version(&mut lsp, &uri, 2);
-    assert!(
-        cleared
-            .get("diagnostics")
-            .and_then(Value::as_array)
-            .is_some_and(Vec::is_empty),
-        "the validated unwrap must produce source-ordered declarations: {cleared:?}\n{repaired}"
-    );
+    assert_scoped_unused_warnings(&cleared, &["type `Box`"]);
 
     assert_eq!(lsp.shutdown(), 0);
 }
@@ -10553,14 +10568,14 @@ fn lsp_redundant_recursive_data_markers_are_removed_and_reanalysed() {
             Some(2),
             "reanalysis must be versioned to the repaired {case} document"
         );
-        assert!(
-            cleared
-                .get("diagnostics")
-                .and_then(Value::as_array)
-                .is_some_and(Vec::is_empty),
-            "the applied marker removal must retract the {case} diagnostic: {cleared:?}"
+        assert_scoped_unused_warnings(
+            &cleared,
+            if case == "newtype" {
+                &["type `Box`"]
+            } else {
+                &[]
+            },
         );
-
         assert_eq!(lsp.shutdown(), 0);
     }
 }
@@ -10663,12 +10678,13 @@ fn lsp_one_member_type_groups_unwrap_to_the_canonical_singleton_form() {
         send_full_text_change(&mut lsp, &uri, 2, &applied);
         let cleared = wait_for_publish_version(&mut lsp, &uri, 2);
         assert_eq!(cleared.get("version").and_then(Value::as_i64), Some(2));
-        assert!(
-            cleared
-                .get("diagnostics")
-                .and_then(Value::as_array)
-                .is_some_and(Vec::is_empty),
-            "the singleton-group fix must produce a clean {case} document: {cleared:?}\n{applied}"
+        assert_scoped_unused_warnings(
+            &cleared,
+            if case == "recursive-newtype" {
+                &["type `Tree`"]
+            } else {
+                &[]
+            },
         );
 
         assert_eq!(lsp.shutdown(), 0);

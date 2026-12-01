@@ -283,8 +283,10 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
                 cap,
             )
         },
-        |acc, next| {
-            if acc != ExitCode::Success { acc } else { next }
+        |acc, next| match (acc, next) {
+            (ExitCode::Success, _) => next,
+            (ExitCode::WarningsDenied, code) if code != ExitCode::Success => code,
+            _ => acc,
         },
     )
 }
@@ -458,6 +460,7 @@ fn build_one_package(
             Ok(w) => w,
             Err(code) => return code,
         };
+    workspace.write_source_warnings(&mut cap.stderr);
     let typecheck_ms = build_timing::elapsed_ms(typecheck_start);
 
     // Scope the build to the bridge: emit and the host interface are the
@@ -547,19 +550,22 @@ fn build_one_package(
     // stderr. This never changes the build's exit code — a package with
     // no sig builds identically (open-world).
     #[cfg(feature = "surface")]
-    if let Some(prepared) = &prepared_build_signature {
-        crate::cmd::sig::warn_if_unrecorded_breaking_with_prefix_buffered(
-            root_pkg.package(),
-            &prepared.file,
-            &prepared.prefix,
-            &mut cap.stderr,
-        );
-    } else {
-        crate::cmd::sig::warn_if_unrecorded_breaking_buffered(
-            root_pkg.package(),
-            pkg_dir,
-            &mut cap.stderr,
-        );
+    {
+        workspace.operational_warnings.signature = if let Some(prepared) = &prepared_build_signature
+        {
+            crate::cmd::sig::warn_if_unrecorded_breaking_with_prefix_buffered(
+                root_pkg.package(),
+                &prepared.file,
+                &prepared.prefix,
+                &mut cap.stderr,
+            )
+        } else {
+            crate::cmd::sig::warn_if_unrecorded_breaking_buffered(
+                root_pkg.package(),
+                pkg_dir,
+                &mut cap.stderr,
+            )
+        };
     }
 
     // Phase 4b: resolve the enriched-IR cache from the build block's
@@ -679,6 +685,10 @@ fn build_one_package(
             }
             Err(BackendError::UnknownBackend(msg)) => {
                 if skip_unsupported && !explicit {
+                    workspace
+                        .operational_warnings
+                        .skipped_targets
+                        .push(target.name().to_owned());
                     cap_errln!(
                         cap,
                         "warning: skipping target '{}': no backend in this kio build",
@@ -704,7 +714,12 @@ fn build_one_package(
         }
     }
 
-    ExitCode::Success
+    workspace.operational_warnings.finish(
+        &workspace.root_key.package_name,
+        pkg_dir,
+        &workspace.warnings,
+        false,
+    )
 }
 
 // =========================================================================

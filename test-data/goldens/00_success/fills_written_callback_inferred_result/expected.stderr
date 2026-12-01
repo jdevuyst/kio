@@ -1,0 +1,2 @@
+main.kio:13:4: warning: private function `run` is transitively unused
+  help: Remove transitively unused private function

@@ -1,7 +1,7 @@
 mod testapi/main;
 
 import mathlib/combinator { fn const_first }
-import mathlib/pair { type Pair; fn dup; fn first }
+import mathlib/pair { fn dup; fn first }
 import testapi { type String }
 import testapi/io { fn print }
 

@@ -1,5 +1,7 @@
 mod main;
 
+import __intrinsics__;
+
 host type I32 role(i32);
 
 type Intpair = I32 & I32;
@@ -7,15 +9,20 @@ type Intpair = I32 & I32;
 type Empty = .;
 
 fn product_domain() -> Intpair -> I32 {
-  .(x, y) { x }
+  .(x, _y) { x }
 }
 
 fn product_tail_domain() -> (I32 & Intpair) -> I32 {
-  .(x, y, z) { z }
+  .(_x, _y, z) { z }
 }
 
 fn unit_domain() -> Empty -> I32 {
   .() { 0[I32] }
 }
 
-fn main() { () }
+pub fn main() -> I32 {
+  let zero = unit_domain()(());
+  let pair = __pair__[I32][I32](zero, 1[I32]);
+  let first = product_domain()(pair);
+  product_tail_domain()(__pair__[I32][Intpair](first, pair))
+}

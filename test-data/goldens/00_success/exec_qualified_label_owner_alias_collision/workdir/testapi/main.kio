@@ -3,8 +3,12 @@ mod testapi/main;
 import decoy as selected;
 import macros/control { macro if }
 import selected as chosen;
-import testapi { type Bool; type String }
 import testapi/io { fn print }
+
+equiv decoy_roundtrip() {
+  selected.Flag.get(selected.Flag.mk(()));
+  ()
+}
 
 pub fn main() {
   let card = chosen.make(.t);

@@ -10,7 +10,7 @@ import rational/core { type Division_by_zero; type Eval; type Fraction; type Rat
 import rational/expr { type Expr }
 import rational/render as render;
 import rational/text as text;
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith as arith;
 
 /// `Exact` and `Equivalent` are both accepted answers; they differ only in

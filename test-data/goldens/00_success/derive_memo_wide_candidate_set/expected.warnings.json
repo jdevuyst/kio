@@ -1,0 +1,19 @@
+{
+  "derive_memo_wide_candidate_set": {
+    "reason": "The private renderers form the supplied candidate set. The case checks compile-time derivation with competing candidates and repeated requests.",
+    "source": [
+      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 581, 599, "render_cell_string"],
+      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 668, 680, "render_atom0"],
+      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 743, 755, "render_atom1"],
+      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 818, 830, "render_atom2"],
+      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 893, 905, "render_atom3"],
+      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 968, 980, "render_atom4"],
+      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 1043, 1055, "render_atom5"],
+      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 1118, 1129, "render_pair"],
+      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 1268, 1276, "derived0"],
+      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 1610, 1618, "derived1"],
+      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 1952, 1960, "derived2"],
+      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 2294, 2302, "derived3"]
+    ]
+  }
+}

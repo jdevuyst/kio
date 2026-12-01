@@ -39,7 +39,7 @@ import book/order {
 import book/text as text;
 import macros/control { macro if }
 import macros/match { macro match }
-import testapi { type Array; type Bool; type I32; type String }
+import testapi { type Array; type I32; type String }
 import testapi/arith { fn add_i32; fn leq_i32; fn mul_i32; fn sub_i32 }
 import testapi/fmt { fn bool_to_string }
 import testapi/io { fn print }

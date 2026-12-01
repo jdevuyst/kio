@@ -15,7 +15,7 @@ import sheet/eval { fn eval_cell }
 import sheet/formula { type Expr }
 import sheet/graph { type Deps; fn build_deps; fn cycle_cells; fn deps_of; fn topo_order }
 import sheet/list { type List; fn append; fn cons; fn filter; fn len; fn nil; fn one }
-import testapi { type Bool; type I32 }
+import testapi { type I32 }
 import testapi/arith { fn sub_i32 }
 import testapi/iter { fn loop }
 

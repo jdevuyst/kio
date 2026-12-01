@@ -14,7 +14,7 @@ import robot_vacuum_replay/command {
   fn step_command;
   fn unknown_command
 }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/fmt { fn string_to_int }
 import testapi/text { fn string_eq }
 

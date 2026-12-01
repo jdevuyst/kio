@@ -2,8 +2,8 @@ mod testapi/main;
 
 import macros/control { macro if }
 import macros/match { macro match }
-import macros/spine_macros { macro flatten_sum; macro narrow_sum; macro widen_sum }
-import testapi { type Bool; type I32; type String }
+import macros/spine_macros { macro narrow_sum; macro widen_sum }
+import testapi { type I32; type String }
 import testapi/arith { fn add_i32; fn leq_i32; fn mul_i32 }
 import testapi/fmt { fn int_to_string }
 import testapi/io { fn print }
@@ -95,8 +95,6 @@ rec type { Expr: I32 | (I32 & Expr & Expr) | (String & Expr & Expr) | String { p
 fn lit(n: I32) -> Expr { Expr.mk(widen_sum(n)) }
 
 fn add(l: Expr, r: Expr) -> Expr { Expr.mk(widen_sum((0[I32], l, r))) }
-
-fn mul(l: Expr, r: Expr) -> Expr { Expr.mk(widen_sum((1[I32], l, r))) }
 
 fn let_(name: String, value: Expr, body: Expr) -> Expr { Expr.mk(widen_sum((name, value, body))) }
 

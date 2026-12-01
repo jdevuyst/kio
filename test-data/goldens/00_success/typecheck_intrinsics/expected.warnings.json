@@ -1,0 +1,11 @@
+{
+  "typecheck_intrinsics": {
+    "reason": "The private declarations are the compiler acceptance examples for the types of primitive operations.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 38, 42, "pair"],
+      ["main.kio", "UnusedPrivateDeclaration", 99, 104, "first"],
+      ["main.kio", "UnusedPrivateDeclaration", 151, 155, "left"],
+      ["main.kio", "UnusedPrivateDeclaration", 203, 211, "dispatch"]
+    ]
+  }
+}

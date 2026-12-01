@@ -1,0 +1,8 @@
+main.kio:5:6: warning: private type `Start` is transitively unused
+main.kio:7:6: warning: private type `Next` is transitively unused
+main.kio:9:6: warning: private type `Fuel` is transitively unused
+main.kio:11:9: warning: private function `retain_impl` is transitively unused
+main.kio:38:4: warning: private function `inferred` is transitively unused
+  help: Remove transitively unused private function
+main.kio:44:4: warning: private function `explicit` is transitively unused
+  help: Remove transitively unused private function

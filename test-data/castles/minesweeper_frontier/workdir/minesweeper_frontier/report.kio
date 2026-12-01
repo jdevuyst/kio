@@ -26,7 +26,6 @@ import testapi/arith as arith;
 import testapi/array as array;
 import testapi/fmt { fn bool_to_string; fn int_to_string }
 import testapi/io { fn print }
-import testapi/text { fn string_concat }
 
 fn print_i32(value: I32) { print(int_to_string(value)) }
 

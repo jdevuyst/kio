@@ -2,7 +2,6 @@ mod testapi/main;
 
 import report as report;
 import scanner as scan;
-import testapi { type I32; type String }
 import testapi/fmt as fmt;
 import testapi/io as io;
 

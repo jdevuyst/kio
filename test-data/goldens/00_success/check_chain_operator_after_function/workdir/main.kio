@@ -1,6 +1,6 @@
 mod main;
 
-fn op(left: ., right: .) { left }
+fn op(left: ., _right: .) { left }
 
 op _ ? ___ { impl op }
 

@@ -16,7 +16,7 @@ import macros/control { macro if }
 import macros/match { macro match }
 import skyline/list as lst;
 import skyline/logic as logic;
-import testapi { type Bool; type I32 }
+import testapi { type I32 }
 import testapi/arith { fn leq_i32 }
 import testapi/iter { fn loop }
 

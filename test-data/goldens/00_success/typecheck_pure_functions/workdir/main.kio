@@ -1,7 +1,5 @@
 mod main;
 
-import __intrinsics__;
-
 pub type Unit_alias = .;
 
 pub type Unit_label = { Unit: . };
@@ -20,4 +18,4 @@ pub pure fn id[A](value: A) -> A { value }
 
 pub pure fn wrap[A](value: A) -> Box[A] { Box.mk[A](value) }
 
-fn impure_use() { id(()) }
+fn _impure_use() { id(()) }

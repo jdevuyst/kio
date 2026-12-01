@@ -1,0 +1,10 @@
+{
+  "store": {
+    "reason": "The host compiles against callback view names derived from the source parameter labels of the recorded declarations.",
+    "source": [
+      ["before.kio", "LocalBinding", 89, 94],
+      ["before.kio", "LocalBinding", 150, 155],
+      ["before.kio", "LocalBinding", 160, 166]
+    ]
+  }
+}

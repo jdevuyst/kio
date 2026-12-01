@@ -5,7 +5,7 @@ import testapi/io as io;
 
 type { Message: String { mk; get } }
 
-pure fn first(value: String, other: String) -> String { value }
+pure fn first(value: String, _other: String) -> String { value }
 
 pure fn keep(value: String) -> String { value }
 

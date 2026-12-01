@@ -6,4 +6,4 @@ host fn consume(value: Count);
 
 pub fn literal() -> Count { 1[Count] }
 
-pub fn staged(seed: .)(later: .) -> Count { 2[Count] }
+pub fn staged(_seed: .)(_later: .) -> Count { 2[Count] }

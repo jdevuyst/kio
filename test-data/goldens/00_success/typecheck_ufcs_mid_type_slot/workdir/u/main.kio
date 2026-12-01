@@ -2,6 +2,6 @@ mod u/main;
 
 import u { type String }
 
-fn staged(prefix: String)[A](value: A) -> String { prefix }
+fn staged(prefix: String)[A](_value: A) -> String { prefix }
 
 pub fn caller(s: String) -> String { (s.>staged)[String](s) }

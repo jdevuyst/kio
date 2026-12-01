@@ -1,7 +1,5 @@
 mod macro_util;
 
-import __intrinsics__;
-
 import __comptime__;
 
 pub pure fn choose_checked_term(

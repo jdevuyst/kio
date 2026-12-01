@@ -3,5 +3,3 @@ mod env_use_own_submodule/sub;
 host type Int role(i32);
 
 pub type { Wrap: Int { pub mk; pub get } }
-
-fn dummy() { () }

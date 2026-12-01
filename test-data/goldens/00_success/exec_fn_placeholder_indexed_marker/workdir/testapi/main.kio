@@ -1,6 +1,6 @@
 mod testapi/main;
 
-import testapi { type I32; type String }
+import testapi { type String }
 import testapi/io { fn print }
 import testapi/text { fn string_concat }
 

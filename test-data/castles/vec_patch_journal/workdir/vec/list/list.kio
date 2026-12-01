@@ -11,7 +11,6 @@ import vec/list/core {
   fn nil;
   fn reverse_step;
   fn singleton;
-  fn tail;
   fn uncons
 }
 import vec/list/macros/control { type Bool as Control_bool; macro if }

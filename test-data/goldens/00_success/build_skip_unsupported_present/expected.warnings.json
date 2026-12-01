@@ -1,0 +1,12 @@
+{
+  "build_skip_unsupported_present": {
+    "reason": "The build explicitly requests best-effort selection and checks the warning for the unsupported wasm target.",
+    "operations": {
+      "build --skip-unsupported-targets": {
+        "skipped_targets": [
+          "wasm"
+        ]
+      }
+    }
+  }
+}

@@ -44,6 +44,12 @@ or full dynamic-Prime coverage.
 
 This skill also enforces two further universal rules on the corpora it audits: **AGENTS.md § Universal rules — "No partial implementations"** (a castle- or POC-discovered bug is fixed in the same change and pinned by a focused regression golden) and **AGENTS.md § Universal rules — "Per-backend limitations: only the genuinely impossible, mutual-cited"** (a per-backend opt-out that defangs the cross-backend consistency promise without the required matching spec/guide banners and emitter citation is a finding).
 
+Check that each `KIO_TEST_WARNING_INPUT=emitted-prime` invocation recompiles
+unmodified compiler output. Authored or edited inputs, including hand-written
+Kio′ fixtures, require source-warning checks. Artifact compilations must still
+enforce operational diagnostics and their independent validation and execution
+oracles. See [the corpus warning contract](../../../TESTING.md#corpus-and-expected-output-maintenance).
+
 ### Exec-file discipline
 
 Every case chooses exactly one execution contract:

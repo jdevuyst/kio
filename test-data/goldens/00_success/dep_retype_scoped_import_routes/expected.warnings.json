@@ -1,0 +1,28 @@
+{
+  "app": {
+    "reason": "The dependency tests the permitted audience of nominal members through scoped import routes, including declarations without an external caller.",
+    "source": [
+      ["widget/feature/qualified.kio", "UnusedScopedDeclaration", 94, 98, "keep"],
+      ["widget/feature/selective.kio", "UnusedScopedDeclaration", 143, 147, "keep"],
+      ["widget/feature/store.kio", "UnusedScopedDeclaration", 137, 142, "Token"],
+      ["widget/feature/store.kio", "UnusedScopedDeclaration", 227, 235, "identity"],
+      ["widget/feature/target.kio", "UnusedScopedDeclaration", 55, 60, "Token"],
+      ["widget/feature/target.kio", "UnusedScopedDeclaration", 70, 72, "Token.mk"],
+      ["widget/feature/target.kio", "UnusedScopedDeclaration", 78, 81, "Token.get"]
+    ]
+  },
+  "widget": {
+    "reason": "The dependency tests the permitted audience of nominal members through scoped import routes, including declarations without an external caller.",
+    "source": [
+      ["feature/qualified.kio", "UnusedScopedDeclaration", 73, 77, "keep"],
+      ["feature/selective.kio", "UnusedScopedDeclaration", 90, 94, "keep"],
+      ["feature/store.kio", "UnusedScopedDeclaration", 40, 45, "Token"],
+      ["feature/store.kio", "UnusedScopedDeclaration", 55, 57, "Token.mk"],
+      ["feature/store.kio", "UnusedScopedDeclaration", 63, 66, "Token.get"],
+      ["feature/store.kio", "UnusedScopedDeclaration", 88, 96, "identity"],
+      ["feature/target.kio", "UnusedScopedDeclaration", 41, 46, "Token"],
+      ["feature/target.kio", "UnusedScopedDeclaration", 56, 58, "Token.mk"],
+      ["feature/target.kio", "UnusedScopedDeclaration", 64, 67, "Token.get"]
+    ]
+  }
+}

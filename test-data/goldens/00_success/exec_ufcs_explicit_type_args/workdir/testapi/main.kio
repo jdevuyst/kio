@@ -6,9 +6,9 @@ import testapi/text { fn string_concat }
 
 fn id[A](x: A) -> A { x }
 
-fn select_first[A](first: A, second: A) -> A { first }
+fn select_first[A](first: A, _second: A) -> A { first }
 
-fn select_second[A](first: A, second: A) -> A { second }
+fn select_second[A](_first: A, second: A) -> A { second }
 
 fn join(left: String, right: String) -> String { string_concat(left, right) }
 

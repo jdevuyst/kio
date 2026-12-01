@@ -20,7 +20,7 @@ fn unit_parameter[A](value: .) { value }
 
 fn staged[A]()(value: A) -> A { value }
 
-fn unit_product[A](value: A, tail: .) { tail }
+fn unit_product[A](_value: A, tail: .) { tail }
 
 fn two_units(left: ., _right: .) { left }
 

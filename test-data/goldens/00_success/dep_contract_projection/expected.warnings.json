@@ -1,0 +1,11 @@
+{
+  "library/contract/contract": {
+    "prime_parse_error": "operator-pattern `import` item is not part of Kio'",
+    "reason": "The contract projection must omit body-only selections and unused selections from the dependency digest. The test compares digests through package updates.",
+    "source": [
+      ["api.kio", "UnusedImport", 55, 66],
+      ["api.kio", "UnusedImport", 68, 76],
+      ["api.kio", "UnusedImport", 78, 86]
+    ]
+  }
+}

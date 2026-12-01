@@ -2,7 +2,6 @@ mod testapi/main;
 
 import sensitivity/models as models;
 import sensitivity/report as report;
-import testapi { type F64; type String }
 import testapi/io as io;
 
 pub fn main() {

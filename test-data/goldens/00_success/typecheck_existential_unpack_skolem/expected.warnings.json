@@ -1,0 +1,9 @@
+{
+  "unp": {
+    "reason": "The private declarations are the compiler acceptance examples for the scope of types introduced by unpacking.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 388, 400, "unpack_first"],
+      ["main.kio", "UnusedPrivateDeclaration", 712, 726, "unpack_discard"]
+    ]
+  }
+}

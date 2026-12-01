@@ -1,7 +1,5 @@
 mod macros;
 
-import __intrinsics__;
-
 import __comptime__;
 
 type Type_recur = (__Type__ & .) -> __Checked_term__;
@@ -34,7 +32,7 @@ pure fn reenter(ct: __Comptime__) -> __Checked_term__ {
       , ct
       , __type_unit__(ct)
       , .(_unit: __Type__) -> __Checked_term__ {
-          let ignored =
+          let _ignored =
             run(
             , ct
             , __type_bottom__(ct)

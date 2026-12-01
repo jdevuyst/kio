@@ -1,0 +1,8 @@
+{
+  "build_shadowed_public_type_parameter": {
+    "reason": "The host signature retains both source parameter names across shadowed generic binders. The implementation returns the second argument.",
+    "source": [
+      ["main.kio", "LocalBinding", 29, 34]
+    ]
+  }
+}

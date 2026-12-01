@@ -1,0 +1,8 @@
+{
+  "pure_fn_mentions_host_qualified": {
+    "reason": "The private declarations are the compiler acceptance examples for qualified host type references in a pure function.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 42, 46, "keep"]
+    ]
+  }
+}

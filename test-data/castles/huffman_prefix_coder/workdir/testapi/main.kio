@@ -30,7 +30,6 @@ import huffman/render { fn print_build; fn print_codes; fn print_decoded; fn pri
 import huffman/report { fn kraft_holds; fn kraft_sum; fn longest_code; fn pow2; fn savings }
 import huffman/tree { type Built_log; type Built_root; type Step; fn build; fn initial_queue }
 import macros/row_macros { macro select }
-import testapi { type String }
 import testapi/io { fn print }
 
 pub fn main() {

@@ -7,4 +7,5 @@
 # elaboration of the nested form.
 set -u
 cd workdir || exit
-"$KIO_BIN" check
+"$KIO_BIN" check || exit
+"$KIO_BIN" test >/dev/null

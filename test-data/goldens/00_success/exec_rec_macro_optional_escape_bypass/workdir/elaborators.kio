@@ -1,7 +1,5 @@
 mod elaborators;
 
-import __intrinsics__;
-
 import __comptime__;
 
 pure fn run_callbacks_impl(

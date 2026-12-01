@@ -1,7 +1,7 @@
 mod testapi/main;
 
 import choose { macro choose }
-import testapi { type Bool; type I32 }
+import testapi { type I32 }
 import testapi/arith { fn leq_i32 }
 import testapi/io { fn print }
 import testapi/iter { fn loop }
@@ -10,7 +10,7 @@ type { Box[A]: A { mk; get } }
 
 fn finish_unit(value: .) { print("same\n"); value }
 
-fn finish_box(value: Box[.]) { let unit = Box.get(value); print("box\n") }
+fn finish_box(value: Box[.]) { let _unit = Box.get(value); print("box\n") }
 
 rec(loop) fn same(n: I32) {
   finish_unit(choose(leq_i32(1, n))(.() { let next = recur(cont) same(0); next })(()))

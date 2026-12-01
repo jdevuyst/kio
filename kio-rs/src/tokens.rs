@@ -76,9 +76,45 @@ pub fn source_references(
         .expect("requested source references"))
 }
 
+#[cfg(feature = "cli")]
+#[derive(Debug)]
+pub(crate) struct SourceLocal {
+    pub name_span: Span,
+    /// The lexical resolver uses the full parameter span for simple parameters.
+    pub binding_span: Span,
+    pub let_body: Option<(Span, Span)>,
+}
+
+#[cfg(feature = "cli")]
+pub(crate) struct SourceUses {
+    pub references: Vec<SourceReference>,
+    pub locals: Vec<SourceLocal>,
+    pub members: HashMap<Span, String>,
+    pub recursive_members: Vec<RecMemberTokenFact>,
+}
+
+#[cfg(feature = "cli")]
+pub(crate) fn source_uses(raw: &[LexToken], module: &ast::Module) -> SourceUses {
+    let mut overrides = AstOverrides {
+        source_references: Some(Vec::new()),
+        source_locals: Some(Vec::new()),
+        source_dependencies: true,
+        ..AstOverrides::default()
+    };
+    walk_module(module, raw, &mut overrides);
+    SourceUses {
+        references: overrides
+            .source_references
+            .expect("requested source references"),
+        locals: overrides.source_locals.expect("requested source locals"),
+        members: overrides.source_members,
+        recursive_members: overrides.rec_members,
+    }
+}
+
 /// Source dependencies share token classification's parsed walk, including
 /// type and declaration-only paths erased before the typed position index.
-#[cfg(feature = "lsp")]
+#[cfg(all(feature = "cli", any(test, feature = "lsp")))]
 pub(crate) fn source_dependencies(
     source: &str,
     module: &ast::Module<ast::Surface>,
@@ -96,7 +132,7 @@ pub(crate) fn source_dependencies(
 }
 
 #[derive(Debug)]
-#[cfg(all(feature = "surface", feature = "lsp"))]
+#[cfg(feature = "cli")]
 pub(crate) struct RecMemberTokenFact {
     pub name: String,
     pub name_span: Span,
@@ -857,15 +893,39 @@ fn dump_with_ast_overrides_and_docs(
 struct AstOverrides {
     kinds: HashMap<u32, TokenKind>,
     source_references: Option<Vec<SourceReference>>,
-    #[cfg(feature = "lsp")]
+    #[cfg(feature = "cli")]
     source_dependencies: bool,
-    #[cfg(all(feature = "surface", feature = "lsp"))]
+    #[cfg(feature = "cli")]
+    source_members: HashMap<Span, String>,
+    #[cfg(feature = "cli")]
+    source_locals: Option<Vec<SourceLocal>>,
+    #[cfg(feature = "cli")]
     rec_members: Vec<RecMemberTokenFact>,
-    #[cfg(all(feature = "surface", feature = "lsp"))]
+    #[cfg(feature = "cli")]
     rec_calls: Vec<(String, Span)>,
 }
 
 impl AstOverrides {
+    #[cfg(feature = "cli")]
+    fn source_local(
+        &mut self,
+        name: &str,
+        name_span: Span,
+        binding_span: Span,
+        let_body: Option<(Span, Span)>,
+    ) {
+        if let Some(locals) = &mut self.source_locals
+            && !name.starts_with('_')
+            && !name.is_empty()
+        {
+            locals.push(SourceLocal {
+                name_span,
+                binding_span,
+                let_body,
+            });
+        }
+    }
+
     fn source_reference(
         &mut self,
         path: &str,
@@ -884,13 +944,19 @@ impl AstOverrides {
     }
 
     fn source_path(&mut self, segments: &[ast::PathSegment], kind: SourceNameKind) {
-        #[cfg(feature = "lsp")]
+        #[cfg(feature = "cli")]
         let (segments, kind) = if self.source_dependencies && kind == SourceNameKind::Value {
             match segments
                 .iter()
                 .position(|segment| crate::naming::is_type_reference_name(&segment.name))
             {
-                Some(index) => (&segments[..=index], SourceNameKind::Type),
+                Some(index) => {
+                    if let [member] = &segments[index + 1..] {
+                        self.source_members
+                            .insert(segments[index].span, member.name.clone());
+                    }
+                    (&segments[..=index], SourceNameKind::Type)
+                }
                 None => (segments, kind),
             }
         } else {
@@ -1197,7 +1263,7 @@ fn walk_item(item: &ast::Item<ast::Surface>, raw: &[LexToken], overrides: &mut A
                     overrides,
                 );
             }
-            #[cfg(feature = "lsp")]
+            #[cfg(feature = "cli")]
             if overrides.source_dependencies {
                 for capture in &s.captures {
                     overrides.source_path(&capture.segments, SourceNameKind::Value);
@@ -1215,17 +1281,17 @@ fn walk_item(item: &ast::Item<ast::Surface>, raw: &[LexToken], overrides: &mut A
         }
         ast::Item::RecGroup(g, _) => {
             mark_declaration_keyword(raw, g.meta.span, "rec", overrides);
-            #[cfg(feature = "lsp")]
+            #[cfg(feature = "cli")]
             if overrides.source_dependencies {
                 overrides.source_path(&g.loop_path, SourceNameKind::Value);
             }
             for member in &g.members {
-                #[cfg(all(feature = "surface", feature = "lsp"))]
+                #[cfg(feature = "cli")]
                 let first_call = overrides.rec_calls.len();
                 walk_fn_def(member, raw, overrides);
-                #[cfg(all(feature = "surface", feature = "lsp"))]
+                #[cfg(feature = "cli")]
                 let calls = overrides.rec_calls.split_off(first_call);
-                #[cfg(all(feature = "surface", feature = "lsp"))]
+                #[cfg(feature = "cli")]
                 if let Some(name_span) =
                     find_name_after_kw(raw, member.meta.span, "fn", &member.name)
                 {
@@ -1488,7 +1554,7 @@ fn mark_variadic_clause_head(
 }
 
 fn mark_callable_path(path: &ast::LexicalCallablePath, overrides: &mut AstOverrides) {
-    #[cfg(feature = "lsp")]
+    #[cfg(feature = "cli")]
     if overrides.source_dependencies {
         overrides.source_path(path.segments(), SourceNameKind::Value);
     }
@@ -1515,6 +1581,8 @@ fn walk_signature(
                 // within that span.
                 if let Some(s) = find_ident_in_span(raw, v.meta.span, &v.name) {
                     overrides.insert(s.start, TokenKind::VariableParameter);
+                    #[cfg(feature = "cli")]
+                    overrides.source_local(&v.name, s, v.meta.span, None);
                 }
                 if let Some(ty) = &v.ty {
                     walk_type(ty, raw, overrides);
@@ -1538,6 +1606,16 @@ fn walk_param_pattern(
         return;
     }
     for element in &pattern.elems {
+        #[cfg(feature = "cli")]
+        if let ast::ParamPatternElem::Bind {
+            name, name_span, ..
+        }
+        | ast::ParamPatternElem::BindTuple {
+            name, name_span, ..
+        } = element
+        {
+            overrides.source_local(name, *name_span, *name_span, None);
+        }
         if binders_are_parameters {
             match element {
                 ast::ParamPatternElem::Bind {
@@ -1569,7 +1647,7 @@ fn walk_type(ty: &ast::Type<ast::Surface>, raw: &[LexToken], overrides: &mut Ast
     use ast::Type::*;
     match ty {
         Path { segments, args, .. } => {
-            #[cfg(feature = "lsp")]
+            #[cfg(feature = "cli")]
             if overrides.source_dependencies {
                 overrides.source_path(segments, SourceNameKind::Type);
             }
@@ -1619,6 +1697,11 @@ fn walk_expr(e: &ast::Expr<ast::Surface>, raw: &[LexToken], overrides: &mut AstO
             TokenKind::KeywordDeclaration,
             overrides,
         );
+        #[cfg(feature = "cli")]
+        if let Some(span) = find_ident_in_span(raw, opening.binder.meta.span, &opening.binder.name)
+        {
+            overrides.source_local(&opening.binder.name, span, opening.binder.meta.span, None);
+        }
         for param in opening.type_params {
             if let ast::SignatureParam::Type(param) = param {
                 mark_type_param(param, raw, overrides);
@@ -1648,6 +1731,16 @@ fn walk_expr(e: &ast::Expr<ast::Surface>, raw: &[LexToken], overrides: &mut AstO
                     overrides.insert(label.span.start, TokenKind::KeywordControl);
                 }
                 for item in &block.items {
+                    #[cfg(feature = "cli")]
+                    if let ast::NeutralItem::Binding {
+                        name, name_span, ..
+                    }
+                    | ast::NeutralItem::ExistentialBinding {
+                        name, name_span, ..
+                    } = item
+                    {
+                        overrides.source_local(name, *name_span, *name_span, None);
+                    }
                     match item {
                         ast::NeutralItem::Binding {
                             ty, pattern, meta, ..
@@ -1744,7 +1837,7 @@ fn walk_expr(e: &ast::Expr<ast::Surface>, raw: &[LexToken], overrides: &mut AstO
                 );
             }
             overrides.insert(callee.span.start, TokenKind::EntityNameFunctionReference);
-            #[cfg(all(feature = "surface", feature = "lsp"))]
+            #[cfg(feature = "cli")]
             overrides.rec_calls.push((callee.name.clone(), callee.span));
             for arg in stages.iter().flat_map(|stage| &stage.args) {
                 walk_call_arg(arg, raw, overrides);
@@ -1788,6 +1881,18 @@ fn walk_expr(e: &ast::Expr<ast::Surface>, raw: &[LexToken], overrides: &mut AstO
             meta,
             ..
         } => {
+            #[cfg(feature = "cli")]
+            if let Let {
+                name, name_span, ..
+            } = e
+            {
+                overrides.source_local(
+                    name,
+                    *name_span,
+                    *name_span,
+                    Some((meta.span, body.span())),
+                );
+            }
             mark_leading_keyword(
                 raw,
                 meta.span,
@@ -2013,7 +2118,7 @@ fn first_token_at_or_after(raw: &[LexToken], byte: u32) -> usize {
 /// silently no-ops in that case (a missing override falls back to
 /// the lex-only classification, which is the right behavior for
 /// invariant violations).
-fn find_ident_in_span(raw: &[LexToken], range: Span, name: &str) -> Option<Span> {
+pub(crate) fn find_ident_in_span(raw: &[LexToken], range: Span, name: &str) -> Option<Span> {
     let mut i = first_token_at_or_after(raw, range.start);
     while i < raw.len() && raw[i].span.start < range.end {
         if let LexTokenKind::Ident(n) = &raw[i].kind
@@ -2029,7 +2134,7 @@ fn find_ident_in_span(raw: &[LexToken], range: Span, name: &str) -> Option<Span>
 /// Locate the final matching IDENT within `range`. Parsed label paths carry
 /// one span for the whole `qualifier.leaf` spelling, so the last match is the
 /// leaf even when the qualifier repeats its name (`item.item`).
-fn find_last_ident_in_span(raw: &[LexToken], range: Span, name: &str) -> Option<Span> {
+pub(crate) fn find_last_ident_in_span(raw: &[LexToken], range: Span, name: &str) -> Option<Span> {
     let mut i = first_token_at_or_after(raw, range.start);
     let mut found = None;
     while i < raw.len() && raw[i].span.start < range.end {
@@ -2049,7 +2154,12 @@ fn find_last_ident_in_span(raw: &[LexToken], range: Span, name: &str) -> Option<
 /// `name: String` but no `name_span` field — the parser's position
 /// invariant is "name follows keyword," so walk past the keyword
 /// then find the matching IDENT.
-fn find_name_after_kw(raw: &[LexToken], range: Span, keyword: &str, name: &str) -> Option<Span> {
+pub(crate) fn find_name_after_kw(
+    raw: &[LexToken],
+    range: Span,
+    keyword: &str,
+    name: &str,
+) -> Option<Span> {
     let mut i = first_token_at_or_after(raw, range.start);
     // Find the keyword.
     while i < raw.len() && raw[i].span.start < range.end {
@@ -2104,7 +2214,7 @@ pub fn to_json(tokens: &[ClassifiedToken]) -> String {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "lsp")]
+    #[cfg(feature = "cli")]
     #[test]
     fn source_dependency_capture_preserves_legacy_references_and_token_roles() {
         let source = "mod main;

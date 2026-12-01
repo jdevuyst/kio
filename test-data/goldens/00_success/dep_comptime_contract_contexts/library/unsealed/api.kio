@@ -2,4 +2,4 @@ mod api;
 
 import provider { macro identity }
 
-pub fn keep() { () }
+pub fn keep() { identity(()) }

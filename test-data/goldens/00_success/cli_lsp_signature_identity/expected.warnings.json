@@ -1,0 +1,9 @@
+{
+  "probe": {
+    "reason": "Signature help distinguishes same-spelled functions by their parameter labels. Their implementations each return just one argument.",
+    "source": [
+      ["other.kio", "LocalBinding", 26, 31],
+      ["provider.kio", "LocalBinding", 32, 36]
+    ]
+  }
+}

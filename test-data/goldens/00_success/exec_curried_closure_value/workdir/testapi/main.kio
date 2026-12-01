@@ -8,11 +8,11 @@ import testapi/io { fn print }
 // groups, so applying it one group at a time — `pick(x)(y)` — must
 // curry: each group is a separate callable layer.
 fn make_first() -> String -> String -> String {
-  .(a: String)(b: String) -> String { a }
+  .(a: String)(_b: String) -> String { a }
 }
 
 fn make_second() -> String -> String -> String {
-  .(a: String)(b: String) -> String { b }
+  .(_a: String)(b: String) -> String { b }
 }
 
 pub fn main() {

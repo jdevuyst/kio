@@ -9,7 +9,6 @@ import loader { type Contract; type Image; type Lr_diag; type Lr_image }
 import loader { type Diag }
 import loader/scan { fn load_package }
 import macros/match { macro match }
-import macros/spine_macros { macro widen_sum }
 import prime { type Term }
 import result { type Ev_done; type Ev_stuck }
 import testapi { type I32; type Scalar; type String }
@@ -18,7 +17,6 @@ import testapi/io { fn print }
 import testapi/scalar { fn scalar_as_i32 }
 import testapi/text { fn string_concat }
 import value { fn value_to_scalar; fn vunit }
-import value { type Value }
 
 // Call a zero-parameter export (one unit application) and render its i32;
 // a name that resolves to no unique surface export renders so.

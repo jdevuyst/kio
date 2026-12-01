@@ -2,6 +2,6 @@ mod main;
 
 host fn apply[A][B](f: A -> B, value: A) -> B;
 
-fn open() {
-  apply(.(payload: .) { let .(whole: _) = payload; () }, ())
+fn _open() {
+  apply(.(payload: .) { let .(whole: _) = payload; whole }, ())
 }

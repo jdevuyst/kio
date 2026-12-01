@@ -1741,12 +1741,14 @@ fn sig_change_set_names(
 /// root (where the `<pkg>.sig.kio` lives). Any I/O / parse / replay
 /// hiccup degrades to silence — this is an advisory, not a gate, so it
 /// must never break a build that would otherwise succeed.
-pub fn warn_if_unrecorded_breaking(package: &Package<crate::ast::Prime>, pkg_dir: &Path) {
-    if let Some(lines) = unrecorded_breaking_advisory(package, pkg_dir) {
-        for line in lines {
-            eprintln!("{line}");
-        }
+pub fn warn_if_unrecorded_breaking(package: &Package<crate::ast::Prime>, pkg_dir: &Path) -> bool {
+    let Some(lines) = unrecorded_breaking_advisory(package, pkg_dir) else {
+        return false;
+    };
+    for line in lines {
+        eprintln!("{line}");
     }
+    true
 }
 
 /// As [`warn_if_unrecorded_breaking`], but writes the advisory into
@@ -1758,13 +1760,15 @@ pub fn warn_if_unrecorded_breaking_buffered(
     package: &Package<crate::ast::Prime>,
     pkg_dir: &Path,
     buf: &mut String,
-) {
+) -> bool {
     use std::fmt::Write as _;
     if let Some(lines) = unrecorded_breaking_advisory(package, pkg_dir) {
         for line in lines {
             let _ = writeln!(buf, "{line}");
         }
+        return true;
     }
+    false
 }
 
 pub(crate) fn warn_if_unrecorded_breaking_with_prefix_buffered(
@@ -1772,13 +1776,15 @@ pub(crate) fn warn_if_unrecorded_breaking_with_prefix_buffered(
     existing: &SignatureFile<Surface>,
     prefix: &sig::ValidatedSignaturePrefix,
     buf: &mut String,
-) {
+) -> bool {
     use std::fmt::Write as _;
     if let Some(lines) = unrecorded_breaking_for_existing(package, existing, Some(prefix)) {
         for line in lines {
             let _ = writeln!(buf, "{line}");
         }
+        return true;
     }
+    false
 }
 
 /// Compute the unrecorded-breaking advisory lines, or `None` when the

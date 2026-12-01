@@ -4,3 +4,8 @@ import macros { macro imported_owner }
 import user_macro_owner_context { type String }
 
 fn keep(s: String) -> String { imported_owner(s)[String] }
+
+equiv imported_implementation_uses_its_own_helper(s: String) {
+  keep(s);
+  s
+}

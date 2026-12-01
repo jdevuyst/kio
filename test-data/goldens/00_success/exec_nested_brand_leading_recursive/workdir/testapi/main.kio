@@ -49,7 +49,7 @@ fn round_trip(label: String) -> String {
   let out = Wrap.get[String](crossed);
   __either__[.][String & String & Tree[String][String]][String](
   , Tree.get[String][String](out)
-  , .(u) { "leaf: unexpected\n"[String] }
+  , .(_u) { "leaf: unexpected\n"[String] }
   , .(node) { __fst__[String][String & Tree[String][String]](node) }
   )
 }

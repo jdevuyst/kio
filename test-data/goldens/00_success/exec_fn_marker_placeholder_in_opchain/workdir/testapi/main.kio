@@ -1,6 +1,6 @@
 mod testapi/main;
 
-import testapi { type I32; type String }
+import testapi { type I32 }
 import testapi/arith { fn add_i32; fn mul_i32 }
 import testapi/fmt { fn i32_to_string }
 import testapi/io { fn print }

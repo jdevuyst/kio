@@ -5,7 +5,6 @@ mod option/option;
 import option/core {
   type Option;
   fn and_then;
-  fn apply;
   fn bind;
   fn cat_step;
   fn from_option;
@@ -23,7 +22,7 @@ import option/core {
 import option/list/core { type List; fn uncons }
 import option/macros/control { type Bool as Control_bool; macro if }
 import option/macros/match { macro match }
-import option/macros/spine_macros { macro flatten_sum; macro narrow_sum; macro widen_sum }
+import option/macros/spine_macros { macro widen_sum }
 
 pub type Bool = Control_bool;
 

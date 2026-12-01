@@ -3,4 +3,4 @@ mod lib/combine;
 // A submodule that uses items from its sibling root module `lib`.
 import lib { fn identity }
 
-pub fn keep_first[A](x: A, y: A) -> A { identity(x) }
+pub fn keep_first[A](x: A, _y: A) -> A { identity(x) }

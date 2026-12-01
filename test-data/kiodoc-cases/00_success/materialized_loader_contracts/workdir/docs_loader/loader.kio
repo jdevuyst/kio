@@ -39,7 +39,6 @@ import docs_loader/host_descriptor {
   type Missing_host_type
 }
 import docs_loader/host_descriptor {
-  type Host_type_shape;
   type Param_kind;
   type Param_kinds;
   type Role;
@@ -53,7 +52,7 @@ import docs_loader/host_descriptor { fn host_id_render; fn mk_host_fn; fn mk_hos
 import docs_loader/host_descriptor { fn host_type_eq; fn host_type_id; fn un_host_types }
 import docs_loader/host_descriptor { fn host_types_cons; fn host_types_nil }
 import docs_loader/host_descriptor { fn role_from_name }
-import docs_loader/lex { type Lex_err; fn ascii_char; fn lex; fn lex_err_message; fn lex_err_pos }
+import docs_loader/lex { type Lex_err; fn lex }
 import docs_loader/list/core { type List; fn cons; fn nil; fn uncons }
 import docs_loader/list/list { fn append; fn elem; fn length; fn reverse }
 import docs_loader/macros/control { macro if }
@@ -81,7 +80,7 @@ import docs_loader/parse {
 }
 import docs_loader/parse { fn nt_ctor; fn nt_existential; fn nt_proj }
 import docs_loader/parse { fn nt_entry_info }
-import docs_loader/parse { fn ntab_cons_visible; fn ntab_lookup; fn ntab_nil; fn un_ntab }
+import docs_loader/parse { fn ntab_cons_visible; fn ntab_lookup; fn un_ntab }
 import docs_loader/parse { fn parse_toks_scope_ntab_fuel_remaining }
 import docs_loader/parse { fn pnl_cons; fn pnl_nil; fn pnl_one; fn scope_push_names }
 import docs_loader/parse { fn scope_with_signature_types }
@@ -140,10 +139,9 @@ import docs_loader/token {
   type Tk_str;
   type Tk_word;
   type Token;
-  type Token_shape;
   type Toks
 }
-import docs_loader/token { fn tk_punct; fn tk_word; fn toks_cons; fn toks_nil }
+import docs_loader/token { fn toks_cons; fn toks_nil }
 import docs_loader/token { fn un_token; fn un_toks }
 import docs_loader/value {
   fn env_nil;
@@ -991,33 +989,6 @@ pub fn tyalias_binders(a: Alias_decl) -> Binders {
   }
 }
 
-fn tyalias_binder_names(a: Alias_decl) -> Pnames {
-  loop(
-  , .(state: Binders & Pnames) {
-      match(state) {
-        .(remaining: Binders, reversed: Pnames) {
-          match(un_binders(remaining)) {
-            (
-            , .(binder: Binder_info, rest: Binders) {
-                match(Binder_info.get(binder)) {
-                  .(name: String, _stars: I32) {
-                    widen_sum((rest, pnames_cons(name, reversed)))[(Binders & Pnames) | Pnames]
-                  }
-                }
-              }
-            , .(_empty: .) {
-                widen_sum(Pnames.mk(reverse[String](Pnames.get(reversed))))[| (Binders & Pnames)
-                | Pnames]
-              }
-            )
-          }
-        }
-      }
-    }
-  , (tyalias_binders(a), pnames_nil())
-  )
-}
-
 /// The alias's body token-run.
 pub fn tyalias_body(a: Alias_decl) -> Toks {
   match(Alias_decl.get(a)) {
@@ -1618,26 +1589,6 @@ fn runtime_hostfns_public(hs: Runtime_hostfns) -> Hostfns {
 
 // Whether `hs` already lists this exact host fn (dedup guard: the same host fn
 // imported by several guest modules is seeded once).
-fn hostfns_has(hs: Hostfns, descriptor: Host_fn) -> Bool {
-  loop(
-  , .(rem: Hostfns) {
-      match(un_hostfns(rem)) {
-        (
-        , .(h: Hostfn, rest: Hostfns) {
-            if(host_fn_eq(hostfn_descriptor(h), descriptor)) {
-              widen_sum(.t[Bool])[Hostfns | Bool]
-            } else {
-              widen_sum(rest)[Hostfns | Bool]
-            }
-          }
-        , .(_e: .) { widen_sum(.f[Bool])[Hostfns | Bool] }
-        )
-      }
-    }
-  , hs
-  )
-}
-
 /// One exact host-function descriptor paired with its independently derived
 /// public value-group shape. Image contracts and adapters share this entry
 /// shape without sharing nominal authority.
@@ -2734,9 +2685,6 @@ pub fn diag_pos(d: Diag) -> . | I32 {
 //      names.
 
 // Whether both flags hold.
-fn and_both(a: Bool, b: Bool) -> Bool {
-  if(a) { b } else { .f[Bool] }
-}
 
 // =====================================================================
 // Topological module order (Kahn's algorithm)
@@ -3613,27 +3561,6 @@ fn path_segments(path: String) -> Pnames {
 }
 
 // The nth tail of a segment list (0 = the list itself).
-fn pnames_tail_at(ps: Pnames, n: I32) -> Pnames {
-  loop(
-  , .(st: Pnames & I32) {
-      match(st) {
-        .(rem: Pnames, k: I32) {
-          if(leq_i32(k, 0[I32])) {
-            widen_sum(rem)[(Pnames & I32) | Pnames]
-          } else match(un_pnames(rem)) {
-            (
-            , .(_h: String, rest: Pnames) {
-                widen_sum((rest, sub_i32(k, 1[I32])))[(Pnames & I32) | Pnames]
-              }
-            , .(_e: .) { widen_sum(rem)[(Pnames & I32) | Pnames] }
-            )
-          }
-        }
-      }
-    }
-  , (ps, n)
-  )
-}
 
 // Whether a non-`**` glob segment matches a path segment.
 fn or_seg_match(gseg: String, pseg: String) -> Bool {
@@ -4988,66 +4915,10 @@ fn count_stars(ts: Toks) -> I32 & Toks {
 
 // Collect one group's comma-separated binders, the head just past the
 // `[`; returns the extended (reversed) list and the tokens after the `]`.
-fn collect_group_binders(ts: Toks, acc: Binders) -> Binders & Toks {
-  match(Binders_done.get(loop(
-  , .(st: Toks & Binders) {
-      match(st) {
-        .(cur: Toks, out: Binders) {
-          if(sig_head_is(cur, 93[I32])) {
-            widen_sum(Binders_done.mk((out, sig_rest(cur))))[(Toks & Binders) | Binders_done]
-          } else if(sig_head_is(cur, 44[I32])) {
-            widen_sum((sig_rest(cur), out))[(Toks & Binders) | Binders_done]
-          } else match(count_stars(cur)) {
-            .(stars: I32, after_stars: Toks) {
-              match(sig_head_word(after_stars)) {
-                (
-                , .(name: String) {
-                    widen_sum((
-                    , sig_rest(after_stars)
-                    , binders_cons(Binder_info.mk((name, stars)), out)
-                    ))[(Toks & Binders) | Binders_done]
-                  }
-                , .(_notword: .) {
-                    widen_sum(Binders_done.mk((out, after_stars)))[(Toks & Binders) | Binders_done]
-                  }
-                )
-              }
-            }
-          }
-        }
-      }
-    }
-  , (ts, acc)
-  ))) {
-    .(out: Binders, after: Toks) { (out, after) }
-  }
-}
 
 // Collect the leading type-binder groups `[*F][A]` (or `[A, B]`) into the
 // binder list, returning it (introduction order) with the tokens after
 // the groups.
-fn collect_binders(ts: Toks) -> Binders & Toks {
-  match(Binders_done.get(loop(
-  , .(st: Toks & Binders) {
-      match(st) {
-        .(cur: Toks, acc: Binders) {
-          if(sig_head_is(cur, 91[I32])) {
-            match(collect_group_binders(sig_rest(cur), acc)) {
-              .(acc1: Binders, after: Toks) {
-                widen_sum((after, acc1))[(Toks & Binders) | Binders_done]
-              }
-            }
-          } else {
-            widen_sum(Binders_done.mk((acc, cur)))[(Toks & Binders) | Binders_done]
-          }
-        }
-      }
-    }
-  , (ts, binders_nil())
-  ))) {
-    .(acc: Binders, after: Toks) { (binders_reverse(acc), after) }
-  }
-}
 
 // A run of `n` kind stars.
 fn star_run(n: I32) -> String {
@@ -8178,10 +8049,6 @@ fn pick_host_type(owner: String, headers: Host_headers, name: String, cutoff: I3
     }
   , (headers, widen_sum(())[. | Host_type])
   )
-}
-
-fn pick_module_host_type(module: Module, name: String, cutoff: I32, local: Bool) -> Host_pick {
-  pick_host_type(module_name(module), module_host_headers(module), name, cutoff, local)
 }
 
 fn pick_type_context_host_type(
@@ -11500,7 +11367,7 @@ fn validate_module_imports(module: Module, modules: Modules) -> Imports_validati
         (
         , .(import: Import, rest: Imports) {
             match(un_import(import)) {
-              .(name: String, provider_name: String) {
+              .(_name: String, provider_name: String) {
                 match(find_module(modules, provider_name)) {
                   (
                   , .(provider: Module) {
@@ -13719,7 +13586,7 @@ fn identity_alias_ref_has_exact_kinds(
     .(owner_name: String, alias_name: String) {
       match(exact_type_index_module(index, owner_name)) {
         (
-        , .(owner: Module) {
+        , .(_owner: Module) {
             match(tyaliases_find(
             , exact_type_index_aliases(index, owner_name, alias_name)
             , alias_name

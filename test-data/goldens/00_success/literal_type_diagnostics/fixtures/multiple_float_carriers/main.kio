@@ -4,6 +4,16 @@ host type Float role(f64);
 
 host type Narrow role(f32);
 
-fn wide() -> Float { 42.0 }
+pure fn wide() -> Float { 42.0 }
 
-fn narrow() -> Narrow { 42.0 }
+pure fn narrow() -> Narrow { 42.0 }
+
+equiv wide_result() {
+  wide();
+  42.0[Float]
+}
+
+equiv narrow_result() {
+  narrow();
+  42.0[Narrow]
+}

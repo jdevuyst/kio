@@ -1,0 +1,10 @@
+{
+  "xcn": {
+    "reason": "The private declarations are the compiler acceptance examples for construction of existential values.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 553, 562, "make_pack"],
+      ["main.kio", "UnusedPrivateDeclaration", 844, 852, "make_box"],
+      ["main.kio", "UnusedPrivateDeclaration", 1157, 1168, "make_just_u"]
+    ]
+  }
+}

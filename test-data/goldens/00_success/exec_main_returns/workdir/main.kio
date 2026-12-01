@@ -8,4 +8,7 @@ fn box_unbox[A](x: A) -> A { let b = x.>Box.mk; b.>Box.get }
 
 fn pair_first[A](x: A) -> A { let .(first: A, _second: A) = (x, x); first }
 
-fn main() { let r1 = id(()); let r2 = box_unbox(()); let r3 = pair_first(()); () }
+equiv returned_values[A](value: A) {
+  (id(value), box_unbox(value), pair_first(value));
+  (value, value, value)
+}

@@ -3,7 +3,6 @@ mod probe/main;
 import __intrinsics__;
 
 import macros/control { macro if }
-import probe { type Bool }
 
 fn gen() -> (. | .) | . {
   if(.t) {
@@ -11,4 +10,9 @@ fn gen() -> (. | .) | . {
   } else {
     __right__[. | .][.](())
   }
+}
+
+equiv nested_true_selects_inner_left() {
+  gen();
+  __left__[. | .][.](__left__[.][.](()))
 }

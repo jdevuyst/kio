@@ -1,9 +1,6 @@
 mod macros;
 
-import __intrinsics__;
-
 import __comptime__;
-import testapi { type String }
 
 pub pure fn id_impl(
 , _ct: __Comptime__

@@ -23,7 +23,7 @@ import testapi/io { fn print }
 // Kio' emission without losing the elided type-arg.
 type { Box[A]: A { pub mk; pub get } }
 
-fn label[A](b: Box[A]) -> String { "matched\n" }
+fn label[A](_b: Box[A]) -> String { "matched\n" }
 
 fn handle(p: Box[I32] | Box[String]) -> String {
   match(p) {

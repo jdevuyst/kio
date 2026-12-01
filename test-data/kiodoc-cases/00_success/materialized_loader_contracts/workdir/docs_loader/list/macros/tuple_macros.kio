@@ -54,11 +54,11 @@ type Maybe_type_pair = Type_pair | .;
 
 type Maybe_function_view = Function_view | .;
 
-pure fn some_type_pair(ct: __Comptime__, pair: Type_pair) -> Maybe_type_pair {
+pure fn some_type_pair(_ct: __Comptime__, pair: Type_pair) -> Maybe_type_pair {
   __left__[Type_pair][.](pair)
 }
 
-pure fn no_type_pair(ct: __Comptime__) -> Maybe_type_pair { __right__[Type_pair][.](()) }
+pure fn no_type_pair(_ct: __Comptime__) -> Maybe_type_pair { __right__[Type_pair][.](()) }
 
 pure fn product_view(ct: __Comptime__, typ: __Type__) -> Maybe_type_pair {
   __either__[.][Type_view_tail1][Maybe_type_pair](
@@ -80,11 +80,11 @@ pure fn product_view(ct: __Comptime__, typ: __Type__) -> Maybe_type_pair {
   )
 }
 
-pure fn some_function_view(ct: __Comptime__, view: Function_view) -> Maybe_function_view {
+pure fn some_function_view(_ct: __Comptime__, view: Function_view) -> Maybe_function_view {
   __left__[Function_view][.](view)
 }
 
-pure fn no_function_view(ct: __Comptime__) -> Maybe_function_view {
+pure fn no_function_view(_ct: __Comptime__) -> Maybe_function_view {
   __right__[Function_view][.](())
 }
 
@@ -120,11 +120,11 @@ pure fn function_view(ct: __Comptime__, typ: __Type__) -> Maybe_function_view {
   )
 }
 
-pure fn function_param(ct: __Comptime__, view: Function_view) -> __Type__ {
+pure fn function_param(_ct: __Comptime__, view: Function_view) -> __Type__ {
   __fst__[__Type__][__Type__](view)
 }
 
-pure fn function_result(ct: __Comptime__, view: Function_view) -> __Type__ {
+pure fn function_result(_ct: __Comptime__, view: Function_view) -> __Type__ {
   __snd__[__Type__][__Type__](view)
 }
 
@@ -406,9 +406,9 @@ pub macro tail : [Source] Source -> [Target] Target { impl tail_checked }
 
 type Maybe_slot = Slot | .;
 
-pure fn some_slot(ct: __Comptime__, slot: Slot) -> Maybe_slot { __left__[Slot][.](slot) }
+pure fn some_slot(_ct: __Comptime__, slot: Slot) -> Maybe_slot { __left__[Slot][.](slot) }
 
-pure fn no_slot(ct: __Comptime__) -> Maybe_slot { __right__[Slot][.](()) }
+pure fn no_slot(_ct: __Comptime__) -> Maybe_slot { __right__[Slot][.](()) }
 
 pure fn last_slot(ct: __Comptime__, slots: Slot_list) -> Maybe_slot {
   __either__[.][Slot & Slot_list][Maybe_slot](
@@ -606,11 +606,11 @@ pub macro split : [Source] Source -> [Target] Target { impl split_checked }
 
 type Slot_list_result = Slot_list | __Diagnostic_text__;
 
-pure fn slot_list_ok(ct: __Comptime__, slots: Slot_list) -> Slot_list_result {
+pure fn slot_list_ok(_ct: __Comptime__, slots: Slot_list) -> Slot_list_result {
   __left__[Slot_list][__Diagnostic_text__](slots)
 }
 
-pure fn slot_list_err(ct: __Comptime__, message: __Diagnostic_text__) -> Slot_list_result {
+pure fn slot_list_err(_ct: __Comptime__, message: __Diagnostic_text__) -> Slot_list_result {
   __right__[Slot_list][__Diagnostic_text__](message)
 }
 

@@ -1,0 +1,20 @@
+{
+  "typecheck_signature_visibility_lattice": {
+    "reason": "The scoped signatures, nominal members and recursive declarations are checked at their written visibility without exposing them through a public caller.",
+    "source": [
+      ["app/api.kio", "UnusedScopedDeclaration", 118, 124, "Scoped"],
+      ["app/api.kio", "UnusedScopedDeclaration", 147, 157, "Scoped_box"],
+      ["app/api.kio", "UnusedScopedDeclaration", 177, 179, "Scoped_box.mk"],
+      ["app/api.kio", "UnusedScopedDeclaration", 190, 193, "Scoped_box.get"],
+      ["app/api.kio", "UnusedScopedDeclaration", 215, 228, "Scoped_facade"],
+      ["app/api.kio", "UnusedScopedDeclaration", 243, 245, "Scoped_facade.mk"],
+      ["app/api.kio", "UnusedScopedDeclaration", 251, 254, "Scoped_facade.get"],
+      ["app/api.kio", "UnusedScopedDeclaration", 272, 287, "scoped_identity"],
+      ["app/api.kio", "UnusedScopedDeclaration", 344, 368, "imported_scoped_identity"],
+      ["app/api.kio", "UnusedScopedDeclaration", 427, 445, "recursive_identity"],
+      ["app/types.kio", "UnusedScopedDeclaration", 32, 38, "Shared"],
+      ["app/types.kio", "UnusedScopedDeclaration", 53, 55, "Shared.mk"],
+      ["app/types.kio", "UnusedScopedDeclaration", 66, 69, "Shared.get"]
+    ]
+  }
+}

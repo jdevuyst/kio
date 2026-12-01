@@ -1,0 +1,21 @@
+{
+  "probe": {
+    "reason": "Signature help reports the written parameter labels for each product and application shape. The stub bodies leave the labelled parameters unused.",
+    "source": [
+      ["main.kio", "LocalBinding", 47, 51],
+      ["main.kio", "LocalBinding", 242, 248],
+      ["main.kio", "LocalBinding", 275, 279],
+      ["main.kio", "LocalBinding", 284, 289],
+      ["main.kio", "LocalBinding", 310, 314],
+      ["main.kio", "LocalBinding", 319, 323],
+      ["main.kio", "LocalBinding", 350, 355],
+      ["main.kio", "LocalBinding", 364, 368],
+      ["main.kio", "LocalBinding", 391, 397],
+      ["main.kio", "LocalBinding", 444, 449],
+      ["main.kio", "LocalBinding", 538, 544],
+      ["main.kio", "LocalBinding", 574, 580],
+      ["main.kio", "LocalBinding", 836, 841],
+      ["provider.kio", "LocalBinding", 29, 33]
+    ]
+  }
+}

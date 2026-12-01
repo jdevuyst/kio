@@ -1,6 +1,6 @@
 mod demo/ops;
 
-pub fn choose(left: ., right: .) { left }
+pub fn choose(left: ., _right: .) { left }
 
 pub fn empty() { () }
 

@@ -26,5 +26,5 @@ macro duplicate : [A] A -> (A & A) { impl(fills) duplicate_impl }
 
 rec(loop) {
   fn left() -> Data { source() };
-  fn run() -> Data { let pair = duplicate(recur(cont) left()); source() }
+  fn run() -> Data { let _pair = duplicate(recur(cont) left()); source() }
 }

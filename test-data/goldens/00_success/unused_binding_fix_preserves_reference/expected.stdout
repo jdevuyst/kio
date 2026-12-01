@@ -1,0 +1,3 @@
+  pass equiv `preserves_value` in main
+
+result: 1/1 equiv block passed

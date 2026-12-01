@@ -1,10 +1,10 @@
 mod testapi/main;
 
-import testapi { type Int; type String }
+import testapi { type Int }
 import testapi/fmt { fn int_to_string }
 import testapi/io { fn print }
 
-fn choose(a: Int, b: Int, c: Int) -> Int { b }
+fn choose(_a: Int, b: Int, _c: Int) -> Int { b }
 
 // The recursive first slot groups as choose(choose(1, 2, 3), 4, 5).
 op __ ? _ : _ { impl choose }

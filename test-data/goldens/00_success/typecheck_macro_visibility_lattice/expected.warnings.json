@@ -1,0 +1,13 @@
+{
+  "typecheck_macro_visibility_lattice": {
+    "reason": "The uncalled private and scoped declarations are the visibility examples. The package checks which capture and implementation visibilities are admitted for each macro.",
+    "source": [
+      ["app/macros.kio", "UnusedPrivateDeclaration", 42, 57, "private_capture"],
+      ["app/macros.kio", "UnusedPrivateDeclaration", 76, 88, "private_impl"],
+      ["app/macros.kio", "UnusedScopedDeclaration", 327, 342, "package_capture"],
+      ["app/macros.kio", "UnusedScopedDeclaration", 370, 382, "package_impl"],
+      ["app/macros.kio", "UnusedScopedDeclaration", 528, 540, "package_elab"],
+      ["app/macros.kio", "UnusedScopedDeclaration", 848, 859, "scoped_elab"]
+    ]
+  }
+}

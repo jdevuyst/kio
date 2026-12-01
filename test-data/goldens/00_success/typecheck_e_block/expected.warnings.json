@@ -1,0 +1,13 @@
+{
+  "teb": {
+    "reason": "The private declarations are the compiler acceptance examples for the types of blocks and expression statements.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 132, 142, "just_final"],
+      ["main.kio", "UnusedPrivateDeclaration", 223, 230, "one_let"],
+      ["main.kio", "UnusedPrivateDeclaration", 424, 426, "id"],
+      ["main.kio", "UnusedPrivateDeclaration", 451, 471, "expr_stmt_then_final"],
+      ["main.kio", "UnusedPrivateDeclaration", 649, 654, "mixed"],
+      ["main.kio", "UnusedPrivateDeclaration", 880, 890, "long_chain"]
+    ]
+  }
+}

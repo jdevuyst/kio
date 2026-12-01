@@ -1,0 +1,13 @@
+{
+  "app": {
+    "reason": "The source removes a sealed export without recording the break. Checking and building the unrecorded change both emit the signature advisory.",
+    "operations": {
+      "check": {
+        "signature": true
+      },
+      "build": {
+        "signature": true
+      }
+    }
+  }
+}

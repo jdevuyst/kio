@@ -129,9 +129,9 @@ pub fn warning_to_diagnostic(warning: &LspWarning, line_index: &LineIndex) -> Di
         related_information: None,
         tags: match warning.kind {
             LspWarningKind::LocalBinding => None,
-            LspWarningKind::UnusedImport | LspWarningKind::UnusedPrivateDeclaration => {
-                Some(vec![DiagnosticTag::UNNECESSARY])
-            }
+            LspWarningKind::UnusedImport
+            | LspWarningKind::UnusedPrivateDeclaration
+            | LspWarningKind::UnusedScopedDeclaration => Some(vec![DiagnosticTag::UNNECESSARY]),
         },
         data,
     }
@@ -433,6 +433,7 @@ mod tests {
         ] {
             let warning = LspWarning {
                 kind,
+                declaration: None,
                 file_path: PathBuf::from("main.kio"),
                 span: Span::new(3, 7),
                 message: "unused subject".to_owned(),

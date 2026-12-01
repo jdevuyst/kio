@@ -1,0 +1,11 @@
+{
+  "tev": {
+    "reason": "The private declarations are the compiler acceptance examples for local variables in monomorphic and polymorphic functions.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 146, 153, "id_unit"],
+      ["main.kio", "UnusedPrivateDeclaration", 292, 299, "id_poly"],
+      ["main.kio", "UnusedPrivateDeclaration", 479, 490, "through_let"],
+      ["main.kio", "UnusedPrivateDeclaration", 647, 652, "chain"]
+    ]
+  }
+}

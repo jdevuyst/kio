@@ -1,6 +1,5 @@
 mod testapi/main;
 
-import testapi { type I32; type String }
 import testapi/fmt { fn i32_to_string }
 import testapi/io { fn print }
 // Two operators imported from the same source module via the

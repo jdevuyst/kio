@@ -102,5 +102,5 @@ pub type { Hidden[A] <U>: A & U { mk; pub get } }
 pub fn hide(value: Number) -> Hidden[Number] { Hidden.mk((value, ())) }
 
 pub fn reveal(value: Hidden[Number]) -> Number {
-  (value.>Hidden.get)(.[U](known: Number, hidden: U) { known })
+  (value.>Hidden.get)(.[U](known: Number, _hidden: U) { known })
 }

@@ -24,7 +24,7 @@ import prime {
 }
 import prime { fn lit_text; fn lit_type }
 import prime { fn un_group_slots; fn un_nat; fn un_term }
-import prime { type Group_slots; type Nat; type Term; type Term_node }
+import prime { type Group_slots; type Nat; type Term }
 import result {
   type Call_result;
   type Ev_apply;
@@ -35,7 +35,7 @@ import result {
 }
 import result { fn stuck_reason }
 import result { type Eval_result; fn ev_done; fn ev_stuck }
-import testapi { type Bool; type I32; type Scalar; type String }
+import testapi { type I32; type Scalar; type String }
 import testapi/arith { fn eq_i32; fn leq_i32; fn sub_i32 }
 import testapi/iter { fn loop }
 import value {
@@ -51,7 +51,7 @@ import value { fn env_nil; fn env_push }
 import value { fn s_left; fn s_right; fn side_select }
 import value { fn un_env; fn un_value }
 import value { fn un_vals; fn vals_push }
-import value { type Env; type Side; type Vals; type Value; type Value_shape }
+import value { type Env; type Side; type Vals; type Value }
 import value { type V_closure; type V_host; type V_hostfn; type V_product; type V_sum; type V_unit }
 
 // `eval.kio` — `prime_eval`, the tree-walking evaluator over the erased
@@ -258,8 +258,6 @@ pub fn un_frame(f: Frame) -> Frame_shape { Frame.get(f) }
 // Defined here, before the transition functions that push them, so
 // ordinary order-sensitive visibility is satisfied.
 fn mk_app1(v: Value) -> Frame { Frame.mk(widen_sum(F_app1.mk(v))[Frame_shape]) }
-
-fn mk_app2(v: Value) -> Frame { Frame.mk(widen_sum(F_app2.mk(v))[Frame_shape]) }
 
 fn mk_arg(t: Term, e: Env) -> Frame { Frame.mk(widen_sum(F_arg.mk((t, e)))[Frame_shape]) }
 

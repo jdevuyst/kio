@@ -1,12 +1,12 @@
 mod testapi/main;
 
-import testapi { type Int; type String }
+import testapi { type Int }
 import testapi/fmt { fn int_to_string }
 import testapi/io { fn print }
 
-fn first(a: Int, b: Int) -> Int { a }
+fn first(a: Int, _b: Int) -> Int { a }
 
-fn second(a: Int, b: Int) -> Int { b }
+fn second(_a: Int, b: Int) -> Int { b }
 
 op _ + _ { impl first }
 

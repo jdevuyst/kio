@@ -15,7 +15,7 @@ import macros/control { macro if }
 import macros/match { macro match }
 import macros/row_macros { macro select }
 import optimizer as optimizer;
-import testapi { type Array; type Bool; type I32; type String }
+import testapi { type Array; type I32; type String }
 import testapi/arith as math;
 import testapi/array as arrays;
 import testapi/fmt as fmt;

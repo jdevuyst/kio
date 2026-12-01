@@ -1,0 +1,11 @@
+{
+  "routed_newtype_payload_collision": {
+    "reason": "The alias collisions and the private functions over routed nominal payloads are part of the Haskell emission input. The external client checks which module owns Box.",
+    "source": [
+      ["consumer.kio", "UnusedImport", 64, 89],
+      ["consumer.kio", "UnusedImport", 90, 113],
+      ["consumer.kio", "UnusedPrivateDeclaration", 193, 203, "keep_state"],
+      ["consumer.kio", "UnusedPrivateDeclaration", 241, 254, "keep_callback"]
+    ]
+  }
+}

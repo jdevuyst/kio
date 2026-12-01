@@ -1,0 +1,8 @@
+{
+  "contacts": {
+    "reason": "The Haskell host checks that the deliberately private, unreferenced sum synonym is absent from the exposed module.",
+    "source": [
+      ["records.kio", "UnusedPrivateDeclaration", 119, 133, "Private_lookup"]
+    ]
+  }
+}

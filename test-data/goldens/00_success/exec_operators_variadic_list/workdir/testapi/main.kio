@@ -9,7 +9,7 @@ import testapi/io { fn print }
 // first arg so the result of the fold is the leftmost element.
 fn nil() -> String { "[]" }
 
-fn cat(head: String, tail: String) -> String { head }
+fn cat(head: String, _tail: String) -> String { head }
 
 // The right-fold `[* a, b, c *]` desugars to
 // `cat(a, cat(b, cat(c, nil())))`.

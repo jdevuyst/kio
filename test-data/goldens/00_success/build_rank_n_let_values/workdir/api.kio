@@ -10,24 +10,24 @@ host fn host_identity[A](value: A) -> A;
 
 type { Box[A]: A { mk; get } }
 
-fn host_value() -> Str & Int { let choose = host_identity; (choose("host"[Str]), choose(7[Int])) }
+fn _host_value() -> Str & Int { let choose = host_identity; (choose("host"[Str]), choose(7[Int])) }
 
-fn lambda_value() -> Str & Int {
+fn _lambda_value() -> Str & Int {
   let choose = .[A](value: A) -> A { host_identity(value) };
   (choose("lambda"[Str]), choose(11[Int]))
 }
 
-fn projector_value() -> Str & Int {
+fn _projector_value() -> Str & Int {
   let unbox = Box.get;
   (unbox(Box.mk("projector"[Str])), unbox(Box.mk(13[Int])))
 }
 
-fn qualified_value() -> Str & Int {
+fn _qualified_value() -> Str & Int {
   let choose = helper.identity;
   (choose("qualified"[Str]), choose(17[Int]))
 }
 
-fn qualified_projector_value() -> Str & Int {
+fn _qualified_projector_value() -> Str & Int {
   let unbox = helper.Box.get;
   (unbox(helper.Box.mk("qualified projector"[Str])), unbox(helper.Box.mk(19[Int])))
 }

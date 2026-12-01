@@ -1,0 +1,11 @@
+{
+  "litexp": {
+    "reason": "The private declarations are the compiler acceptance examples for literal types supplied by the surrounding expression.",
+    "source": [
+      ["litexp/main.kio", "UnusedPrivateDeclaration", 59, 66, "ret_i32"],
+      ["litexp/main.kio", "UnusedPrivateDeclaration", 86, 93, "ret_i64"],
+      ["litexp/main.kio", "UnusedPrivateDeclaration", 113, 122, "takes_i32"],
+      ["litexp/main.kio", "UnusedPrivateDeclaration", 148, 156, "call_arg"]
+    ]
+  }
+}

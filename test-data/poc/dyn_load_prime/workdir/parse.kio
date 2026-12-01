@@ -2,17 +2,6 @@
 mod parse;
 
 import chars {
-  fn c_amp;
-  fn c_bang;
-  fn c_bar;
-  fn c_colon;
-  fn c_comma;
-  fn c_dot;
-  fn c_eq;
-  fn c_gt;
-  fn c_lbrace
-}
-import chars {
   fn c_lbrack;
   fn c_lparen;
   fn c_minus;
@@ -20,10 +9,10 @@ import chars {
   fn c_rbrack;
   fn c_rparen;
   fn c_semi;
-  fn c_slash;
   fn c_star;
   fn c_under
 }
+import chars { fn c_colon; fn c_comma; fn c_dot; fn c_eq; fn c_gt; fn c_lbrace }
 import host_descriptor {
   type Host_type;
   type Role_host_type;
@@ -33,7 +22,7 @@ import host_descriptor {
 }
 import lex { type Lex_err; fn lex; fn lex_err_message; fn lex_err_pos }
 import list/core { type List; fn cons; fn nil; fn uncons }
-import list/list { fn elem; fn length; fn null; fn reverse }
+import list/list { fn elem; fn length; fn reverse }
 import macros/control { macro if }
 import macros/match { macro match }
 import macros/spine_macros { macro widen_sum }
@@ -43,19 +32,10 @@ import prime { fn right; fn snd; fn tcons; fn tnil; fn un_terms; fn unit; fn var
 import prime { type Nat; type Term; type Terms }
 import testapi { type Bool; type I32; type String }
 import testapi/arith { fn add_i32; fn eq_i32; fn leq_i32; fn sub_i32 }
-import testapi/fmt { fn int_to_string }
 import testapi/iter { fn loop }
 import testapi/text { fn string_code_at; fn string_concat; fn string_eq }
-import token {
-  type Tk_num;
-  type Tk_punct;
-  type Tk_str;
-  type Tk_word;
-  type Token;
-  type Token_shape;
-  type Toks
-}
 import token { fn tk_punct; fn toks_cons; fn toks_nil; fn un_token; fn un_toks }
+import token { type Tk_num; type Tk_punct; type Tk_str; type Tk_word; type Token; type Toks }
 
 // `parse.kio` — read the Kio' term grammar (as the existing Prime emit
 // writes it) into the erased de Bruijn `Term` that `prime_eval` consumes.
@@ -1012,7 +992,7 @@ fn classify_intrinsic(w: String) -> . | Headclass {
 // de Bruijn index by the variable machinery (an unbound word surfaces there
 // as a parse error). A name that shadows a host fn as a local binder simply
 // resolves to the nearer binder, since both are scope entries.
-fn classify_head(w: String, sc: Scope) -> Headclass {
+fn classify_head(w: String, _sc: Scope) -> Headclass {
   match(classify_intrinsic(w)) {
     (.(hc: Headclass) { hc }, .(_none: .) { hc_var() })
   }
@@ -1991,7 +1971,7 @@ fn un_pheadclass(h: Headclass) -> Hc_call | Hc_var | Hc_ite { h }
 // `idx`. Every ordinary value follows the same postfix path. That path reads
 // only the written Kio' packet, so a direct declaration, local alias, host
 // value, or projected value cannot select different application behavior.
-fn resolve_var(w: String, idx: Nat, ts: Toks, sc: Scope, k: Pk, fuel: I32, nt: Ntab) ->
+fn resolve_var(_w: String, idx: Nat, ts: Toks, sc: Scope, k: Pk, fuel: I32, nt: Ntab) ->
   Pstate | Pres
    { yield_primary(var(idx), ts, sc, k, fuel, nt) }
 

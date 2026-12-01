@@ -1,7 +1,6 @@
 mod testapi/main;
 
 import app/rehost { fn tag }
-import testapi { type String }
 import testapi/io { fn print }
 import testapi/text { fn string_concat }
 

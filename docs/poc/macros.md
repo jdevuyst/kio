@@ -611,10 +611,10 @@ already `equiv`-equal.
 Same rule set as `onto` (projection plus collapse), restricted so the target
 `T` must DNF-normalize to a **single arm** — atom, nominal, or product. A
 multi-arm sum target is rejected. Within an arm, like-typed components resolve
-by source order (first-wins). When the target is elided with no surrounding
-expected type, the typer infers it from the source's DNF as the unique
-atomic/nominal type appearing in every arm; an atomic source degenerates to
-identity.
+by source order (first-wins). The target can be written explicitly, as in
+`atom((a, b))[A]`, or inferred from the expected result type. A call needs
+enough context to determine its target even when the source has only one
+component.
 
 ```text
 equiv atom_project_law[A][B](a: A, b: B) {

@@ -1,7 +1,6 @@
 /// The Kio' lexical token model: the closed token sum the lexer produces and the parser consumes.
 mod token;
 
-import macros/match { macro match }
 import macros/spine_macros { macro widen_sum }
 import testapi { type I32; type String }
 

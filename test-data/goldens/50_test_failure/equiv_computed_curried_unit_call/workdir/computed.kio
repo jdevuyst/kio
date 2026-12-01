@@ -2,11 +2,11 @@ mod computed;
 
 host type T;
 
-fn getf(k: T) -> . -> T -> T {
-  .(u: .)(b: T) -> T { b }
+fn getf(_k: T) -> . -> T -> T {
+  .(_u: .)(b: T) -> T { b }
 }
 
-fn f2(u: .)(v: .)(b: T) -> T { b }
+fn f2(_u: .)(_v: .)(b: T) -> T { b }
 
 equiv computed_unit_call(k: T, y: T) {
   getf(k)()(y);

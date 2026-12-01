@@ -59,7 +59,6 @@ import docs_loader/testapi/text {
   fn string_slice
 }
 import docs_loader/value {
-  type Env;
   type Side;
   type V_closure;
   type V_host;
@@ -67,10 +66,9 @@ import docs_loader/value {
   type V_product;
   type V_sum;
   type V_unit;
-  type Value;
-  type Value_shape
+  type Value
 }
-import docs_loader/value { fn s_left; fn s_right; fn vleft; fn vright; fn vsum }
+import docs_loader/value { fn s_left; fn s_right; fn vleft; fn vright }
 import docs_loader/value { fn un_value; fn value_to_scalar; fn vhost; fn vunit }
 
 // `hostrec.kio` — the standard host capabilities for the dyn-load-prime differential.

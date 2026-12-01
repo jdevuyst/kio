@@ -21,5 +21,6 @@ pub fn main() {
   print(retain(-- other));
   print([% message %]);
   print(syntax.id(keep(other)));
-  print(shadow[.](()))
+  let .(text: A) = shadow[.](());
+  print(text)
 }

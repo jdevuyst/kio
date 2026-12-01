@@ -8,7 +8,7 @@ import testapi/io { fn print }
 import testapi/text { fn string_concat }
 
 fn marker_bool_to_string(value: Marker_bool) -> String {
-  __either__[.][.][String](value, .(yes: .) -> String { "true" }, .(no: .) -> String { "false" })
+  __either__[.][.][String](value, .(_yes: .) -> String { "true" }, .(_no: .) -> String { "false" })
 }
 
 fn line(label: String, value: Marker_bool) {

@@ -3,7 +3,7 @@ mod testapi/main;
 import fixture/model { type First; type Report; type Second }
 import fixture/search { fn descend; fn descend_pending }
 import macros/row_macros { macro select }
-import testapi { type I32; type String }
+import testapi { type I32 }
 import testapi/fmt { fn int_to_string }
 import testapi/io { fn print }
 

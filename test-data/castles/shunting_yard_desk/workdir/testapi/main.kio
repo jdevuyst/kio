@@ -33,7 +33,7 @@ import macros/control { macro if }
 import macros/match { macro match }
 import macros/row_macros { macro select }
 import macros/spine_macros { macro widen_sum }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith { fn add_i32; fn sub_i32 }
 import testapi/io { fn print; fn read_ascii_line }
 import testapi/iter { fn loop }

@@ -1,0 +1,8 @@
+{
+  "typecheck_newtype_member_top_level_names": {
+    "reason": "The private declarations are the compiler acceptance examples for nominal operations beside top-level names.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 103, 111, "exercise"]
+    ]
+  }
+}

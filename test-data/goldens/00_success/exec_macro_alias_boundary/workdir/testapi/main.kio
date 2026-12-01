@@ -1,7 +1,5 @@
 mod testapi/main;
 
-import __intrinsics__;
-
 import __comptime__;
 import testapi/io { fn print }
 
@@ -117,7 +115,7 @@ pub fn main() {
   ordinary[Scheme_alias][[Y] Y -> Y](identity)[.](());
   marked[Scheme_alias][[Y] Y -> Y](identity)[.](());
   Token.get(rigid(Token.mk(())));
-  ordinary[.][Unit_alias](());
+  ordinary[A][Unit_alias](());
   ordinary[Unit_alias][.](());
   print("alias reflection preserved\n")
 }

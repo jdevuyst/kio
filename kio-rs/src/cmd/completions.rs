@@ -89,7 +89,7 @@ mod grammar {
             },
             Subcommand {
                 name: "check",
-                flags: &[],
+                flags: &["--deny-warnings"],
                 subs: &[],
             },
             Subcommand {

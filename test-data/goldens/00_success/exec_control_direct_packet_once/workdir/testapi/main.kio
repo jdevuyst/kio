@@ -26,7 +26,7 @@ fn number() -> I32 { print("receiver\n"); 42 }
 
 fn body_factory() -> I32 -> . {
   print("body factory\n");
-  .(value: I32) { print("do body\n") }
+  .(_value: I32) { print("do body\n") }
 }
 
 fn one_factory(flag: Bool) {

@@ -10,7 +10,7 @@ host type Bool role(bool);
 
 host type String role(str);
 
-pure fn same[A](first: A, second: A) -> A { first }
+pure fn same[A](first: A, _second: A) -> A { first }
 
 pure fn id[A](value: A) -> A { value }
 

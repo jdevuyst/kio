@@ -31,4 +31,4 @@ pub type { Nested[A]: A & ([Demo_callable] Demo_callable -> A) { pub mk; pub get
 
 pub fn round[Demo_poly](value: Nested[Demo_poly]) -> Nested[Demo_poly] { value }
 
-pub fn binding[B][Kio_b](value: B, other: Kio_b, token: Token) -> B & Kio_b { (value, other) }
+pub fn binding[B][Kio_b](value: B, other: Kio_b, _token: Token) -> B & Kio_b { (value, other) }

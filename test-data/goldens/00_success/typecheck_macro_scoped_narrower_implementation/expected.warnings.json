@@ -1,0 +1,9 @@
+{
+  "elaborator_scoped_narrower_implementation": {
+    "reason": "The scoped macro is checked with a narrower implementation in its defining module. Neither declaration has a caller in the package.",
+    "source": [
+      ["app/macros.kio", "UnusedScopedDeclaration", 63, 74, "narrow_impl"],
+      ["app/macros.kio", "UnusedScopedDeclaration", 186, 197, "scoped_elab"]
+    ]
+  }
+}

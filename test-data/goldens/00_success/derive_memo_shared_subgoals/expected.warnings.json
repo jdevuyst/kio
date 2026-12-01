@@ -1,0 +1,11 @@
+{
+  "derive_memo_shared_subgoals": {
+    "reason": "The check elaborates repeated private derivation requests that share subgoals. The candidates and results have no runtime consumer.",
+    "source": [
+      ["derive_memo_shared_subgoals/main.kio", "UnusedPrivateDeclaration", 290, 308, "render_cell_string"],
+      ["derive_memo_shared_subgoals/main.kio", "UnusedPrivateDeclaration", 377, 388, "render_pair"],
+      ["derive_memo_shared_subgoals/main.kio", "UnusedPrivateDeclaration", 527, 535, "exercise"],
+      ["derive_memo_shared_subgoals/main.kio", "UnusedPrivateDeclaration", 1382, 1395, "derived_again"]
+    ]
+  }
+}

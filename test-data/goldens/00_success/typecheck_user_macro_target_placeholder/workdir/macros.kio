@@ -1,7 +1,5 @@
 mod macros;
 
-import __intrinsics__;
-
 import __comptime__;
 
 pub pure fn id_impl(

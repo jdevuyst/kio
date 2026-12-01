@@ -1,0 +1,10 @@
+{
+  "demo": {
+    "reason": "The REPL checks the variadic expression interactively. Its fold functions have no callers in the package source.",
+    "source": [
+      ["demo.kio", "LocalBinding", 30, 35],
+      ["demo.kio", "UnusedPrivateDeclaration", 14, 20, "choose"],
+      ["demo.kio", "UnusedPrivateDeclaration", 53, 58, "empty"]
+    ]
+  }
+}

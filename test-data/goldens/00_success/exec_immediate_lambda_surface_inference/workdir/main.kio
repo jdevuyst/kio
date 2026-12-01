@@ -10,38 +10,39 @@ type { Box[A]: A { mk; get } }
 
 type { Wrap[A]: A { mk; get } }
 
-fn make_pair() -> . & . { ((), ()) }
+fn make_pair() -> A { ((), ()) }
 
 fn shadowed_partition[A](value: A) {
-  .(first, second)(tail) { tail }(value, ())(())
+  .(_first, _second)(tail) { tail }(value, ())(())
 }
 
 fn later_binder_does_not_shadow(value: N) {
-  .(first: N)[N](second) { () }(value)[.](())
+  .(_first: N)[N](_second) { () }(value)[.](())
 }
 
 fn repeated_binders_keep_their_layers() -> N {
-  .[T](first: T)[T](second: T) { second }[.](())[N](N.mk(()))
+  .[T](_first: T)[T](second: T) { second }[.](())[N](N.mk(()))
 }
 
-fn main() {
-  let whole_placeholder = .(value: _) { value }(());
-  let placeholder = .[A](first: A, second) { second }[_]((), ());
-  let elided = .[A](first: A, second) { second }((), ());
+pub fn main() {
+  let _whole_placeholder = .(value: _) { value }(());
+  let _placeholder = .[A](_first: A, second) { second }[_]((), ());
+  let _elided = .[A](_first: A, second) { second }((), ());
   let unit = ();
-  let partial = .[A][B](first: A, second: B, third) { third }[.](unit, (), ());
-  let elided_flat = .[A](first: A)(second) { second }[_](())(());
-  let zero_value_layer = .[A]()(value) { value }[.](())(());
-  let mid_binder = .(first)[A](second: A, third) { third }(())[.]((), ());
-  let product_producer_flat = .(left, right)(tail) { tail }(make_pair())(());
-  let earlier_product_is_one_slot = .(first, second, third)(tail) { tail }(make_pair(), (), ())(());
-  let later_group_reuses_binder = .[A](first: A)(second: A, tail) { tail }[.](())((), ());
-  let binder_shadow_partition = shadowed_partition[.](());
-  let later_binder_scope = later_binder_does_not_shadow(N.mk(()));
-  let repeated_binder_layers = repeated_binders_keep_their_layers();
+  let _partial = .[A][B](_first: A, _second: B, third) { third }[.](unit, (), ());
+  let _elided_flat = .[A](_first: A)(second) { second }[_](())(());
+  let _zero_value_layer = .[A]()(value) { value }[.](())(());
+  let _mid_binder = .(_first)[A](_second: A, third) { third }(())[.]((), ());
+  let _product_producer_flat = .(_left, _right)(tail) { tail }(make_pair())(());
+  let _earlier_product_is_one_slot =
+    .(_first, _second, _third)(tail) { tail }(make_pair(), (), ())(());
+  let _later_group_reuses_binder = .[A](_first: A)(_second: A, tail) { tail }[.](())((), ());
+  let _binder_shadow_partition = shadowed_partition[.](());
+  let _later_binder_scope = later_binder_does_not_shadow(N.mk(()));
+  let _repeated_binder_layers = repeated_binders_keep_their_layers();
   let box = Box.mk[.](());
   let wrap = Wrap.mk[.](());
-  let repeated_hkt =
-    .[*F](function, first: F[.])[*F](second: F[.]) -> F[.] { second }(identity_hkt, box)[Wrap](wrap);
+  let _repeated_hkt =
+    .[*F](_function, _first: F[.])[*F](second: F[.]) -> F[.] { second }(identity_hkt, box)[Wrap](wrap);
   ()
 }

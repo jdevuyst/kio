@@ -1,0 +1,9 @@
+{
+  "tpa": {
+    "reason": "The private declarations are the compiler acceptance examples for type arguments in existential projection.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 776, 789, "extract_first"],
+      ["main.kio", "UnusedPrivateDeclaration", 887, 901, "extract_second"]
+    ]
+  }
+}

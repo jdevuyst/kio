@@ -22,7 +22,7 @@ import macros/control { macro if }
 import macros/match { macro match }
 import macros/row_macros { macro select }
 import result/result as result;
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith { fn leq_i32; fn mul_i32 }
 
 type Borrower = Member & Book;

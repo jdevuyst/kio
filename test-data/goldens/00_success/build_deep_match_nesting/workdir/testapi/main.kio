@@ -1,7 +1,6 @@
 mod testapi/main;
 
 import macros/match { macro match }
-import testapi { type String }
 import testapi/io { fn print }
 
 // Regression: the compiler must handle deeply nested (but legal)

@@ -1,0 +1,8 @@
+{
+  "fmt_closure_comment_let": {
+    "reason": "The formatter exercises comment preservation inside the nested closure in swap without calling it.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 522, 526, "swap"]
+    ]
+  }
+}

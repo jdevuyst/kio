@@ -8,8 +8,6 @@ import testapi/io { fn print }
 
 type { First: I32 { mk; get }; Second: I32 { mk; get } }
 
-type Pair_fields = First & Second;
-
 type Pair = First & Second;
 
 fn pair(first: I32, second: I32) -> Pair { (First.mk(first), Second.mk(second)) }

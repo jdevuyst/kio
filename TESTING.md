@@ -114,6 +114,35 @@ not emitted host behavior. See the [marker contract](test-data/README.md#golden-
 
 ## Corpus and expected-output maintenance
 
+The golden, emission, POC, castle and contributed corpora require clean compiler
+warnings on authored inputs, including hand-written Kio′ and source assembled
+by test scripts. Recompiling unchanged compiler-emitted Kio′ checks its
+operational warnings, validates the artifact, and runs the applicable output
+comparisons. Unused declarations in that artifact can arise from lowering.
+The harness checks the diagnostics from the package operations a case actually runs. A case that exercises a warning keeps its original assertions
+and records the exact source locations and reason in `expected.warnings.json`.
+Declaration warnings include the declaration name, since compact nominal
+members can share a source location.
+For example, the scoped-member diagnostic case checks a constructor and a
+projector independently. New, missing and shifted diagnostics fail the case.
+Expectations use the package name. When a case contains distinct versions
+of a package, qualify the name with its case-relative source directory
+(for example, `library/unsealed/contract`). A Prime case may inspect a dependency
+contract without accepting its full-language source. A scoped fixture can give
+the expected `prime_parse_error` for that independent source check. The full
+compiler must still exercise its exact source diagnostics.
+When an operational warning depends on the arguments, `operations` can name
+the exact invocation, such as `build --skip-unsupported-targets`. The harness
+checks that each selected case ran every invocation listed there. When case
+sampling skips its implementation runs, the harness still checks the tracked
+source packages and every compiler invocation it observes. If only the case
+script creates the package that produces a source warning, set
+`"created_by_script": true` on that package’s expectation. A selected
+case must produce those warnings as well. If a case edits a package between
+invocations of the same command, list its distinct operational warning sets
+(including `{}` for silence). Every listed outcome must occur. The case itself checks which edit triggers each outcome.
+Runtime exit codes are checked separately.
+
 Changing how a test demonstrates behavior is different from changing the
 behavior it protects. Before implementing a breaking change to accepted or
 rejected programs, behavior, or public host/tool contracts, present its concrete

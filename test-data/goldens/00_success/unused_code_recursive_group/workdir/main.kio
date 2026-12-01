@@ -1,0 +1,10 @@
+mod main;
+
+host fn loop[S][R](step: S -> (S | R), initial: S) -> R;
+
+fn finish() { () }
+
+rec(loop) {
+  pub fn start() { recur next() };
+  fn next() { finish() }
+}

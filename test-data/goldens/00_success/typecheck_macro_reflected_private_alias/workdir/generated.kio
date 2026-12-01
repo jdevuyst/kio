@@ -1,13 +1,11 @@
 mod generated;
 
-import __intrinsics__;
-
 import __comptime__;
 import reflect_helper { fn reflected_actual }
 import types as real;
 import types { type Actual }
 
-pub type Keeper = real.Actual -> real.Actual;
+pub type Keeper = Actual -> real.Actual;
 
 pure fn captured_type_app_impl(
 , ct: __Comptime__

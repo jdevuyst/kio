@@ -1,7 +1,7 @@
 mod testapi/main;
 
 import macros/spine_macros { macro widen_sum }
-import testapi { type I32; type String }
+import testapi { type I32 }
 import testapi/fmt as fmt;
 import testapi/io as io;
 import testapi/iter as iter;

@@ -12,7 +12,7 @@ import grid_firebreak_search/model {
 import grid_firebreak_search/search as search;
 import macros/control { macro if }
 import macros/row_macros { macro select }
-import testapi { type Array; type Bool; type I32; type String }
+import testapi { type Array; type I32; type String }
 import testapi/arith as arith;
 import testapi/array as array;
 import testapi/fmt as fmt;

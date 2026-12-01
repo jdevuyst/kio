@@ -1,0 +1,8 @@
+{
+  "rust_forall_constructor_stages": {
+    "reason": "The Rust client implements the callback trait named for the value argument, including a callback whose type stage can raise an exception before the value is used.",
+    "source": [
+      ["api.kio", "LocalBinding", 50, 55]
+    ]
+  }
+}

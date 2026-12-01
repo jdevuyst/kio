@@ -18,7 +18,7 @@ import os/sched as sched;
 import os/text as text;
 import os/trace as trace;
 import testapi { type Array; type Bool; type I32; type String }
-import testapi/arith { fn add_i32; fn leq_i32; fn sub_i32 }
+import testapi/arith { fn add_i32; fn leq_i32 }
 import testapi/array { fn array_get; fn array_len }
 import testapi/io { fn print }
 import testapi/iter { fn loop }

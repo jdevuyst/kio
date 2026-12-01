@@ -11,7 +11,7 @@ mod ballad/prng;
 
 import ballad/list { type List; fn cons; fn nil; fn reverse }
 import macros/control { macro if }
-import testapi { type Bool; type I32 }
+import testapi { type I32 }
 import testapi/arith { fn add_i32; fn leq_i32; fn lt_i32; fn mod_i32; fn mul_i32; fn sub_i32 }
 import testapi/iter { fn loop }
 

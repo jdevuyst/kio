@@ -2,7 +2,6 @@ mod testapi/main;
 
 import pipeline/report { fn render_summary }
 import pipeline/stages { fn box_summary; fn identity_summary }
-import testapi { type String }
 import testapi/io { fn print }
 
 pub fn main() {

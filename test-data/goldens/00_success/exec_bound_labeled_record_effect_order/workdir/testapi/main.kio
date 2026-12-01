@@ -8,10 +8,6 @@ import testapi/io { fn print }
 
 type { First: I32 { mk; get }; Second: I32 { mk; get }; Third: I32 { mk; get } }
 
-type Row_fields = First & Second & Third;
-
-type Row = First & Second & Third;
-
 fn mark(label: String, value: I32) -> I32 { print(label); value }
 
 fn sum_bound_record(offset: I32) -> I32 {

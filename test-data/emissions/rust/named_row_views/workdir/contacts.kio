@@ -32,7 +32,7 @@ pub fn keep_note[A](value: With_note[A]) -> With_note[A] { value }
 
 pub fn keep_nested(value: With_note[Contact]) -> With_note[Person] { value }
 
-pub fn use_peers(left: Contact, right: Person) -> Person { right }
+pub fn use_peers(_left: Contact, right: Person) -> Person { right }
 
 pub fn keep_tail(value: . & Contact) -> . & Contact { value }
 

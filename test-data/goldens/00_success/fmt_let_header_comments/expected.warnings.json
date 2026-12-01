@@ -1,0 +1,9 @@
+{
+  "main": {
+    "reason": "The formatter compares exact comment placement on a named binding and a wildcard binding in separate functions.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 13, 18, "first"],
+      ["main.kio", "UnusedPrivateDeclaration", 70, 77, "discard"]
+    ]
+  }
+}

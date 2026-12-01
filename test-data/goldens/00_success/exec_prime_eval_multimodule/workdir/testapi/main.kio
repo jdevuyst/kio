@@ -2,7 +2,6 @@ mod testapi/main;
 
 import greet { fn hello }
 import nums { fn bump; fn scale; fn start; fn value }
-import testapi { type I32; type String }
 import testapi/fmt { fn int_to_string }
 import testapi/io { fn print }
 import testapi/text { fn string_concat }

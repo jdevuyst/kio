@@ -1,10 +1,9 @@
 mod testapi/main;
 
 import macros/row_macros { macro select }
-import pid/model { type First; type Second; type Third; type Timeline; fn scenario }
+import pid/model { type First; type Second; type Third; fn scenario }
 import pid/pipeline { fn run }
 import pid/report { fn print_step }
-import testapi { type String }
 import testapi/io { fn print }
 
 pub fn main() {

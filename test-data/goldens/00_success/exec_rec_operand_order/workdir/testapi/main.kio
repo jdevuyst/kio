@@ -3,7 +3,7 @@ mod testapi/main;
 import macros/control { macro if }
 import macros/control { macro scope }
 import macros/row_macros { macro select }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith { fn leq_i32 }
 import testapi/io { fn print }
 import testapi/iter { fn loop }
@@ -25,13 +25,13 @@ fn effectful_identity[A](tag: String) -> A -> A {
   .(value: A) -> A { value }
 }
 
-fn take_second(first: I32, second: I32) -> I32 { second }
+fn take_second(_first: I32, second: I32) -> I32 { second }
 
-fn ignore_first[A](first: A, second: I32) -> I32 { second }
+fn ignore_first[A](_first: A, second: I32) -> I32 { second }
 
-fn pair_second((first: I32, second: I32)) -> I32 { second }
+fn pair_second((_first: I32, second: I32)) -> I32 { second }
 
-fn fn_pair_second((transform: I32 -> I32, value: I32)) -> I32 { value }
+fn fn_pair_second((_transform: I32 -> I32, value: I32)) -> I32 { value }
 
 fn row_second(value: Row) -> I32 {
   value.>select { Second.get }
@@ -184,7 +184,7 @@ rec(loop) {
       )
     }
   };
-  fn direct_member_leaf(n: I32) -> I32 { mark("0", 26) }
+  fn direct_member_leaf(_n: I32) -> I32 { mark("0", 26) }
 }
 
 pub fn main() {

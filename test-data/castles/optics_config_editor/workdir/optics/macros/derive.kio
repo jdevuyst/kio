@@ -23,7 +23,6 @@ import optics/macros/macro_util {
   fn type_cons;
   fn type_nil
 }
-import optics/macros/testapi { type I32; type Int; type String }
 
 type Type_pair = __Type__ & __Type__;
 
@@ -49,11 +48,11 @@ type Maybe_function_view = Function_view | .;
 
 type Maybe_forall_view = Forall_view | .;
 
-pure fn some_function_view(ct: __Comptime__, view: Function_view) -> Maybe_function_view {
+pure fn some_function_view(_ct: __Comptime__, view: Function_view) -> Maybe_function_view {
   __left__[Function_view][.](view)
 }
 
-pure fn no_function_view(ct: __Comptime__) -> Maybe_function_view {
+pure fn no_function_view(_ct: __Comptime__) -> Maybe_function_view {
   __right__[Function_view][.](())
 }
 
@@ -89,11 +88,11 @@ pure fn function_view(ct: __Comptime__, typ: __Type__) -> Maybe_function_view {
   )
 }
 
-pure fn some_forall_view(ct: __Comptime__, view: Forall_view) -> Maybe_forall_view {
+pure fn some_forall_view(_ct: __Comptime__, view: Forall_view) -> Maybe_forall_view {
   __left__[Forall_view][.](view)
 }
 
-pure fn no_forall_view(ct: __Comptime__) -> Maybe_forall_view { __right__[Forall_view][.](()) }
+pure fn no_forall_view(_ct: __Comptime__) -> Maybe_forall_view { __right__[Forall_view][.](()) }
 
 pure fn forall_view(ct: __Comptime__, typ: __Type__) -> Maybe_forall_view {
   __either__[.][Type_view_tail1][Maybe_forall_view](
@@ -133,15 +132,15 @@ pure fn forall_view(ct: __Comptime__, typ: __Type__) -> Maybe_forall_view {
   )
 }
 
-pure fn function_result(ct: __Comptime__, view: Function_view) -> __Type__ {
+pure fn function_result(_ct: __Comptime__, view: Function_view) -> __Type__ {
   __snd__[__Type__][__Type__](view)
 }
 
-pure fn forall_var(ct: __Comptime__, view: Forall_view) -> __Type_var__ {
+pure fn forall_var(_ct: __Comptime__, view: Forall_view) -> __Type_var__ {
   __fst__[__Type_var__][__Type_arity__ & __Type__](view)
 }
 
-pure fn forall_body(ct: __Comptime__, view: Forall_view) -> __Type__ {
+pure fn forall_body(_ct: __Comptime__, view: Forall_view) -> __Type__ {
   __snd__[__Type_arity__][__Type__](__snd__[__Type_var__][__Type_arity__ & __Type__](view))
 }
 
@@ -166,7 +165,7 @@ pure fn type_var_nil() -> Type_var_list {
   Type_var_list.mk(__left__[.][__Type_var__ & Type_var_list](()))
 }
 
-pure fn type_var_cons(ct: __Comptime__, head: __Type_var__, tail: Type_var_list) -> Type_var_list {
+pure fn type_var_cons(_ct: __Comptime__, head: __Type_var__, tail: Type_var_list) -> Type_var_list {
   Type_var_list.mk(__right__[.][__Type_var__ & Type_var_list]((head, tail)))
 }
 
@@ -214,17 +213,17 @@ pure fn type_var_reverse(ct: __Comptime__, xs: Type_var_list) -> Type_var_list {
 
 type Maybe_type = __Type__ | .;
 
-pure fn some_type(ct: __Comptime__, typ: __Type__) -> Maybe_type { __left__[__Type__][.](typ) }
+pure fn some_type(_ct: __Comptime__, typ: __Type__) -> Maybe_type { __left__[__Type__][.](typ) }
 
-pure fn no_type(ct: __Comptime__) -> Maybe_type { __right__[__Type__][.](()) }
+pure fn no_type(_ct: __Comptime__) -> Maybe_type { __right__[__Type__][.](()) }
 
 type Maybe_var = __Type_var__ | .;
 
-pure fn some_var(ct: __Comptime__, var: __Type_var__) -> Maybe_var {
+pure fn some_var(_ct: __Comptime__, var: __Type_var__) -> Maybe_var {
   __left__[__Type_var__][.](var)
 }
 
-pure fn no_var(ct: __Comptime__) -> Maybe_var { __right__[__Type_var__][.](()) }
+pure fn no_var(_ct: __Comptime__) -> Maybe_var { __right__[__Type_var__][.](()) }
 
 type Binder_lookup_state = __Type__;
 
@@ -276,11 +275,11 @@ type Maybe_type_pair = Type_pair | .;
 
 type Maybe_type_name = __Type_name__ | .;
 
-pure fn some_type_pair(ct: __Comptime__, pair: Type_pair) -> Maybe_type_pair {
+pure fn some_type_pair(_ct: __Comptime__, pair: Type_pair) -> Maybe_type_pair {
   __left__[Type_pair][.](pair)
 }
 
-pure fn no_type_pair(ct: __Comptime__) -> Maybe_type_pair { __right__[Type_pair][.](()) }
+pure fn no_type_pair(_ct: __Comptime__) -> Maybe_type_pair { __right__[Type_pair][.](()) }
 
 pure fn product_pair_view(ct: __Comptime__, typ: __Type__) -> Maybe_type_pair {
   __either__[.][Type_view_tail1][Maybe_type_pair](
@@ -328,11 +327,11 @@ pure fn sum_pair_view(ct: __Comptime__, typ: __Type__) -> Maybe_type_pair {
   )
 }
 
-pure fn some_type_name(ct: __Comptime__, name: __Type_name__) -> Maybe_type_name {
+pure fn some_type_name(_ct: __Comptime__, name: __Type_name__) -> Maybe_type_name {
   __left__[__Type_name__][.](name)
 }
 
-pure fn no_type_name(ct: __Comptime__) -> Maybe_type_name { __right__[__Type_name__][.](()) }
+pure fn no_type_name(_ct: __Comptime__) -> Maybe_type_name { __right__[__Type_name__][.](()) }
 
 pure fn type_name_view(ct: __Comptime__, typ: __Type__) -> Maybe_type_name {
   __either__[.][Type_view_tail1][Maybe_type_name](
@@ -386,23 +385,23 @@ rec type { Rule_list: . | (Rule & Rule_list) { mk; get } }
 
 pure fn rule_nil() -> Rule_list { Rule_list.mk(__left__[.][Rule & Rule_list](())) }
 
-pure fn rule_cons(ct: __Comptime__, head: Rule, tail: Rule_list) -> Rule_list {
+pure fn rule_cons(_ct: __Comptime__, head: Rule, tail: Rule_list) -> Rule_list {
   Rule_list.mk(__right__[.][Rule & Rule_list]((head, tail)))
 }
 
-pure fn rule_binders(ct: __Comptime__, rule: Rule) -> Type_var_list {
+pure fn rule_binders(_ct: __Comptime__, rule: Rule) -> Type_var_list {
   __fst__[Type_var_list][Rule_tail3](rule)
 }
 
-pure fn rule_result(ct: __Comptime__, rule: Rule) -> __Type__ {
+pure fn rule_result(_ct: __Comptime__, rule: Rule) -> __Type__ {
   __fst__[__Type__][Type_list & __Checked_term__](__snd__[Type_var_list][Rule_tail3](rule))
 }
 
-pure fn rule_params(ct: __Comptime__, rule: Rule) -> Type_list {
+pure fn rule_params(_ct: __Comptime__, rule: Rule) -> Type_list {
   __fst__[Type_list][__Checked_term__](__snd__[__Type__][Type_list & __Checked_term__](__snd__[Type_var_list][Rule_tail3](rule)))
 }
 
-pure fn rule_term(ct: __Comptime__, rule: Rule) -> __Checked_term__ {
+pure fn rule_term(_ct: __Comptime__, rule: Rule) -> __Checked_term__ {
   __snd__[Type_list][__Checked_term__](__snd__[__Type__][Type_list & __Checked_term__](__snd__[Type_var_list][Rule_tail3](rule)))
 }
 
@@ -481,15 +480,15 @@ pure fn comptime_bool_or(ct: __Comptime__, left: Comptime_bool, right: . -> Comp
 
 type Binder_list_fuel = __Type__ & Type_list & __Type_var__;
 
-pure fn binder_list_context(ct: __Comptime__, fuel: Binder_list_fuel) -> __Type__ {
+pure fn binder_list_context(_ct: __Comptime__, fuel: Binder_list_fuel) -> __Type__ {
   __fst__[__Type__][Type_list & __Type_var__](fuel)
 }
 
-pure fn binder_list_types(ct: __Comptime__, fuel: Binder_list_fuel) -> Type_list {
+pure fn binder_list_types(_ct: __Comptime__, fuel: Binder_list_fuel) -> Type_list {
   __fst__[Type_list][__Type_var__](__snd__[__Type__][Type_list & __Type_var__](fuel))
 }
 
-pure fn binder_list_var(ct: __Comptime__, fuel: Binder_list_fuel) -> __Type_var__ {
+pure fn binder_list_var(_ct: __Comptime__, fuel: Binder_list_fuel) -> __Type_var__ {
   __snd__[Type_list][__Type_var__](__snd__[__Type__][Type_list & __Type_var__](fuel))
 }
 
@@ -615,11 +614,11 @@ pure fn binder_used_in_type_list(ct: __Comptime__, types: Type_list, var: __Type
 
 type Validation_result = . | __Diagnostic_text__;
 
-pure fn validation_ok(ct: __Comptime__) -> Validation_result {
+pure fn validation_ok(_ct: __Comptime__) -> Validation_result {
   __left__[.][__Diagnostic_text__](())
 }
 
-pure fn validation_err(ct: __Comptime__, message: __Diagnostic_text__) -> Validation_result {
+pure fn validation_err(_ct: __Comptime__, message: __Diagnostic_text__) -> Validation_result {
   __right__[.][__Diagnostic_text__](message)
 }
 
@@ -766,11 +765,11 @@ type Rule_candidate = Rule_list;
 
 type Rule_bucket = __Type_name__ & Rule_candidate;
 
-pure fn rule_bucket_name(ct: __Comptime__, bucket: Rule_bucket) -> __Type_name__ {
+pure fn rule_bucket_name(_ct: __Comptime__, bucket: Rule_bucket) -> __Type_name__ {
   __fst__[__Type_name__][Rule_candidate](bucket)
 }
 
-pure fn rule_bucket_candidates(ct: __Comptime__, bucket: Rule_bucket) -> Rule_candidate {
+pure fn rule_bucket_candidates(_ct: __Comptime__, bucket: Rule_bucket) -> Rule_candidate {
   __snd__[__Type_name__][Rule_candidate](bucket)
 }
 
@@ -792,7 +791,7 @@ pure fn rule_bucket_nil() -> Rule_bucket_list {
   Rule_bucket_list.mk(__left__[.][Rule_bucket & Rule_bucket_list](()))
 }
 
-pure fn rule_bucket_cons(ct: __Comptime__, head: Rule_bucket, tail: Rule_bucket_list) -> Rule_bucket_list {
+pure fn rule_bucket_cons(_ct: __Comptime__, head: Rule_bucket, tail: Rule_bucket_list) -> Rule_bucket_list {
   Rule_bucket_list.mk(__right__[.][Rule_bucket & Rule_bucket_list]((head, tail)))
 }
 
@@ -802,7 +801,7 @@ pure fn type_name_nil() -> Type_name_list {
   Type_name_list.mk(__left__[.][__Type_name__ & Type_name_list](()))
 }
 
-pure fn type_name_cons(ct: __Comptime__, head: __Type_name__, tail: Type_name_list) -> Type_name_list {
+pure fn type_name_cons(_ct: __Comptime__, head: __Type_name__, tail: Type_name_list) -> Type_name_list {
   Type_name_list.mk(__right__[.][__Type_name__ & Type_name_list]((head, tail)))
 }
 
@@ -868,11 +867,11 @@ type Rule_arg_key = __Type_name__ & __Type_name__;
 
 type Rule_arg_bucket = Rule_arg_key & Rule_candidate;
 
-pure fn rule_arg_key_result(ct: __Comptime__, key: Rule_arg_key) -> __Type_name__ {
+pure fn rule_arg_key_result(_ct: __Comptime__, key: Rule_arg_key) -> __Type_name__ {
   __fst__[__Type_name__][__Type_name__](key)
 }
 
-pure fn rule_arg_key_arg(ct: __Comptime__, key: Rule_arg_key) -> __Type_name__ {
+pure fn rule_arg_key_arg(_ct: __Comptime__, key: Rule_arg_key) -> __Type_name__ {
   __snd__[__Type_name__][__Type_name__](key)
 }
 
@@ -886,11 +885,11 @@ pure fn rule_arg_key_equal(ct: __Comptime__, left: Rule_arg_key, right: Rule_arg
   )
 }
 
-pure fn rule_arg_bucket_key(ct: __Comptime__, bucket: Rule_arg_bucket) -> Rule_arg_key {
+pure fn rule_arg_bucket_key(_ct: __Comptime__, bucket: Rule_arg_bucket) -> Rule_arg_key {
   __fst__[Rule_arg_key][Rule_candidate](bucket)
 }
 
-pure fn rule_arg_bucket_candidates(ct: __Comptime__, bucket: Rule_arg_bucket) -> Rule_candidate {
+pure fn rule_arg_bucket_candidates(_ct: __Comptime__, bucket: Rule_arg_bucket) -> Rule_candidate {
   __snd__[Rule_arg_key][Rule_candidate](bucket)
 }
 
@@ -900,7 +899,7 @@ pure fn rule_arg_bucket_nil() -> Rule_arg_bucket_list {
   Rule_arg_bucket_list.mk(__left__[.][Rule_arg_bucket & Rule_arg_bucket_list](()))
 }
 
-pure fn rule_arg_bucket_cons(ct: __Comptime__, head: Rule_arg_bucket, tail: Rule_arg_bucket_list) -> Rule_arg_bucket_list {
+pure fn rule_arg_bucket_cons(_ct: __Comptime__, head: Rule_arg_bucket, tail: Rule_arg_bucket_list) -> Rule_arg_bucket_list {
   Rule_arg_bucket_list.mk(__right__[.][Rule_arg_bucket & Rule_arg_bucket_list]((head, tail)))
 }
 
@@ -954,11 +953,11 @@ type Insert_bucket_payload = Rule & __Type_name__;
 
 type Insert_bucket_state = Rule_bucket_list & Insert_bucket_payload;
 
-pure fn insert_bucket_buckets(ct: __Comptime__, state: Insert_bucket_state) -> Rule_bucket_list {
+pure fn insert_bucket_buckets(_ct: __Comptime__, state: Insert_bucket_state) -> Rule_bucket_list {
   __fst__[Rule_bucket_list][Insert_bucket_payload](state)
 }
 
-pure fn insert_bucket_payload(ct: __Comptime__, state: Insert_bucket_state) -> Insert_bucket_payload {
+pure fn insert_bucket_payload(_ct: __Comptime__, state: Insert_bucket_state) -> Insert_bucket_payload {
   __snd__[Rule_bucket_list][Insert_bucket_payload](state)
 }
 
@@ -1084,11 +1083,11 @@ type Insert_arg_bucket_payload = Rule & Rule_arg_key;
 
 type Insert_arg_bucket_state = Insert_arg_bucket_payload;
 
-pure fn insert_arg_bucket_rule(ct: __Comptime__, state: Insert_arg_bucket_state) -> Rule {
+pure fn insert_arg_bucket_rule(_ct: __Comptime__, state: Insert_arg_bucket_state) -> Rule {
   __fst__[Rule][Rule_arg_key](state)
 }
 
-pure fn insert_arg_bucket_key(ct: __Comptime__, state: Insert_arg_bucket_state) -> Rule_arg_key {
+pure fn insert_arg_bucket_key(_ct: __Comptime__, state: Insert_arg_bucket_state) -> Rule_arg_key {
   __snd__[Rule][Rule_arg_key](state)
 }
 
@@ -1366,11 +1365,11 @@ pure fn candidate_from_maybe(candidate: Maybe_rule_candidate) -> Rule_candidate 
 
 type Lookup_bucket_state = Rule_bucket_list & __Type_name__;
 
-pure fn lookup_bucket_buckets(ct: __Comptime__, state: Lookup_bucket_state) -> Rule_bucket_list {
+pure fn lookup_bucket_buckets(_ct: __Comptime__, state: Lookup_bucket_state) -> Rule_bucket_list {
   __fst__[Rule_bucket_list][__Type_name__](state)
 }
 
-pure fn lookup_bucket_name(ct: __Comptime__, state: Lookup_bucket_state) -> __Type_name__ {
+pure fn lookup_bucket_name(_ct: __Comptime__, state: Lookup_bucket_state) -> __Type_name__ {
   __snd__[Rule_bucket_list][__Type_name__](state)
 }
 
@@ -1576,11 +1575,11 @@ pure fn candidate_rules(ct: __Comptime__, index: Rule_index, goal: __Type__) -> 
 
 type Rule_error = __Diagnostic_text__ | .;
 
-pure fn rule_error_message(ct: __Comptime__, message: __Diagnostic_text__) -> Rule_error {
+pure fn rule_error_message(_ct: __Comptime__, message: __Diagnostic_text__) -> Rule_error {
   __left__[__Diagnostic_text__][.](message)
 }
 
-pure fn rule_error_non_function(ct: __Comptime__) -> Rule_error {
+pure fn rule_error_non_function(_ct: __Comptime__) -> Rule_error {
   __right__[__Diagnostic_text__][.](())
 }
 
@@ -1732,11 +1731,11 @@ type Rule_specialize_result = __Checked_term__ | Rule_specialize_tail;
 
 type Rule_attempt = Maybe_term | __Diagnostic_text__;
 
-pure fn some_term(ct: __Comptime__, term: __Checked_term__) -> Maybe_term {
+pure fn some_term(_ct: __Comptime__, term: __Checked_term__) -> Maybe_term {
   __left__[__Checked_term__][.](term)
 }
 
-pure fn no_term(ct: __Comptime__) -> Maybe_term { __right__[__Checked_term__][.](()) }
+pure fn no_term(_ct: __Comptime__) -> Maybe_term { __right__[__Checked_term__][.](()) }
 
 pure fn specialize_rule(ct: __Comptime__, rule: Rule, goal: __Type__) -> Rule_specialize_result {
   __term_specialize__(ct, rule_term(ct, rule), rule_result(ct, rule), goal)
@@ -1750,7 +1749,7 @@ pure fn rule_attempt_miss(ct: __Comptime__) -> Rule_attempt {
   __left__[Maybe_term][__Diagnostic_text__](no_term(ct))
 }
 
-pure fn rule_attempt_error(ct: __Comptime__, message: __Diagnostic_text__) -> Rule_attempt {
+pure fn rule_attempt_error(_ct: __Comptime__, message: __Diagnostic_text__) -> Rule_attempt {
   __right__[Maybe_term][__Diagnostic_text__](message)
 }
 
@@ -1764,19 +1763,19 @@ type Exists_result = Comptime_bool | __Diagnostic_text__;
 
 type Resolve_exists_recur = (__Type__ & Resolve_env) -> Exists_result;
 
-pure fn resolve_result(ct: __Comptime__, result: Macro_result) -> Resolve_result {
+pure fn resolve_result(_ct: __Comptime__, result: Macro_result) -> Resolve_result {
   __left__[Macro_result][__Diagnostic_text__](result)
 }
 
-pure fn resolve_error(ct: __Comptime__, message: __Diagnostic_text__) -> Resolve_result {
+pure fn resolve_error(_ct: __Comptime__, message: __Diagnostic_text__) -> Resolve_result {
   __right__[Macro_result][__Diagnostic_text__](message)
 }
 
-pure fn exists_result(ct: __Comptime__, exists: Comptime_bool) -> Exists_result {
+pure fn exists_result(_ct: __Comptime__, exists: Comptime_bool) -> Exists_result {
   __left__[Comptime_bool][__Diagnostic_text__](exists)
 }
 
-pure fn exists_error(ct: __Comptime__, message: __Diagnostic_text__) -> Exists_result {
+pure fn exists_error(_ct: __Comptime__, message: __Diagnostic_text__) -> Exists_result {
   __right__[Comptime_bool][__Diagnostic_text__](message)
 }
 
@@ -1786,15 +1785,15 @@ type Solve_params_tail = . | __Diagnostic_text__;
 
 type Solve_params_result = Solved_args | Solve_params_tail;
 
-pure fn solve_params_ok(ct: __Comptime__, args: Solved_args) -> Solve_params_result {
+pure fn solve_params_ok(_ct: __Comptime__, args: Solved_args) -> Solve_params_result {
   __left__[Solved_args][Solve_params_tail](args)
 }
 
-pure fn solve_params_miss(ct: __Comptime__) -> Solve_params_result {
+pure fn solve_params_miss(_ct: __Comptime__) -> Solve_params_result {
   __right__[Solved_args][Solve_params_tail](__left__[.][__Diagnostic_text__](()))
 }
 
-pure fn solve_params_error(ct: __Comptime__, message: __Diagnostic_text__) -> Solve_params_result {
+pure fn solve_params_error(_ct: __Comptime__, message: __Diagnostic_text__) -> Solve_params_result {
   __right__[Solved_args][Solve_params_tail](__right__[.][__Diagnostic_text__](message))
 }
 
@@ -1802,11 +1801,11 @@ type Solve_params_state = Solved_args;
 
 type Solve_params_fuel = __Type__ & Type_list;
 
-pure fn solve_params_fuel_goal(ct: __Comptime__, fuel: Solve_params_fuel) -> __Type__ {
+pure fn solve_params_fuel_goal(_ct: __Comptime__, fuel: Solve_params_fuel) -> __Type__ {
   __fst__[__Type__][Type_list](fuel)
 }
 
-pure fn solve_params_fuel_params(ct: __Comptime__, fuel: Solve_params_fuel) -> Type_list {
+pure fn solve_params_fuel_params(_ct: __Comptime__, fuel: Solve_params_fuel) -> Type_list {
   __snd__[__Type__][Type_list](fuel)
 }
 
@@ -1902,11 +1901,11 @@ pure fn solve_params(
 
 type Solve_params_exist_fuel = __Type__ & Type_list;
 
-pure fn solve_params_exist_fuel_goal(ct: __Comptime__, fuel: Solve_params_exist_fuel) -> __Type__ {
+pure fn solve_params_exist_fuel_goal(_ct: __Comptime__, fuel: Solve_params_exist_fuel) -> __Type__ {
   __fst__[__Type__][Type_list](fuel)
 }
 
-pure fn solve_params_exist_fuel_params(ct: __Comptime__, fuel: Solve_params_exist_fuel) -> Type_list {
+pure fn solve_params_exist_fuel_params(_ct: __Comptime__, fuel: Solve_params_exist_fuel) -> Type_list {
   __snd__[__Type__][Type_list](fuel)
 }
 
@@ -1964,7 +1963,7 @@ pure fn solve_params_exist(
   , .(
     , loop_recur: (Solve_params_exist_fuel & .) -> Exists_result
     , loop_fuel: Solve_params_exist_fuel
-    , loop_state: .
+    , _loop_state: .
     ) -> Exists_result {
       __either__[Exists_result][Solve_params_exist_next][Exists_result](
       , solve_params_exist_step(
@@ -2159,25 +2158,25 @@ type Search_payload = Maybe_term & Search_count;
 
 type Search_state = Search_payload;
 
-pure fn search_found(ct: __Comptime__, state: Search_state) -> Maybe_term {
+pure fn search_found(_ct: __Comptime__, state: Search_state) -> Maybe_term {
   __fst__[Maybe_term][Search_count](state)
 }
 
-pure fn search_count(ct: __Comptime__, state: Search_state) -> Search_count {
+pure fn search_count(_ct: __Comptime__, state: Search_state) -> Search_count {
   __snd__[Maybe_term][Search_count](state)
 }
 
-pure fn search_state(ct: __Comptime__, found: Maybe_term, count: Search_count) -> Search_state {
+pure fn search_state(_ct: __Comptime__, found: Maybe_term, count: Search_count) -> Search_state {
   (found, count)
 }
 
 type Search_fuel = __Type__ & Rule_list;
 
-pure fn search_fuel_goal(ct: __Comptime__, fuel: Search_fuel) -> __Type__ {
+pure fn search_fuel_goal(_ct: __Comptime__, fuel: Search_fuel) -> __Type__ {
   __fst__[__Type__][Rule_list](fuel)
 }
 
-pure fn search_fuel_rules(ct: __Comptime__, fuel: Search_fuel) -> Rule_list {
+pure fn search_fuel_rules(_ct: __Comptime__, fuel: Search_fuel) -> Rule_list {
   __snd__[__Type__][Rule_list](fuel)
 }
 
@@ -2237,7 +2236,7 @@ pure fn search_rules_exists(
   , .(
     , loop_recur: (Search_fuel & Search_exists_state) -> Exists_result
     , loop_fuel: Search_fuel
-    , loop_state: Search_exists_state
+    , _loop_state: Search_exists_state
     ) -> Exists_result {
       __either__[Exists_result][Search_exists_next][Exists_result](
       , search_exists_step(

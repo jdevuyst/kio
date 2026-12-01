@@ -1,6 +1,5 @@
 mod testapi/main;
 
-import testapi { type String }
 import testapi/io { fn print }
 // The bracket ends the opener and starts its mirrored closer. Importing
 // the varop selects the fold callables without co-importing them. It folds to

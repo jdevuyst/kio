@@ -1,0 +1,9 @@
+{
+  "retained_macro_closed_abi": {
+    "reason": "The private declarations are the compiler acceptance examples for a retained macro call with a closed type.",
+    "source": [
+      ["retained_macro_closed_abi.kio", "UnusedPrivateDeclaration", 147, 154, "consume"],
+      ["retained_macro_closed_abi.kio", "UnusedPrivateDeclaration", 224, 231, "checked"]
+    ]
+  }
+}

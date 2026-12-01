@@ -3,7 +3,7 @@ mod bdd/fixtures;
 import bdd/expression as expr;
 import list/core as lists;
 import list/list { op_var [] as [* *] }
-import testapi { type I32; type String }
+import testapi { type String }
 
 pub fn x() -> expr.Expression { expr.variable_expr(0) }
 

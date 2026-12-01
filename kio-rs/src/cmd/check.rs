@@ -201,8 +201,6 @@ use crate::cache::keys::{
     TypedModuleDependency,
 };
 use crate::error::Error;
-#[cfg(feature = "lsp")]
-use crate::error::{Fix, FixEdit};
 use crate::exit_code::ExitCode;
 use crate::package_collection::{self, PackageCollection, PackageEntry, PackageKey, ParsedPackage};
 #[cfg(feature = "surface")]
@@ -212,7 +210,7 @@ use crate::pipeline::Pipeline;
 #[cfg(feature = "prime")]
 use crate::prime::pipeline::PrimePipeline;
 
-const HELP_TEMPLATE: &str = "Usage: kio check [<module>...]
+const HELP_TEMPLATE: &str = "Usage: kio check [--deny-warnings] [<module>...]
 
 Typecheck the current package.
 
@@ -230,6 +228,7 @@ error (unknown selector, or no .kio files in the current directory);
 1 on I/O or internal error.
 
 Options:
+  --deny-warnings    Exit with status 90 if a successful check emits warnings.
   -h, --help    Show this help and exit.
 
 See {base}/specs/cli.md#kio-check-module for full command behavior.";
@@ -239,10 +238,9 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         println!("{}", crate::documentation_help(HELP_TEMPLATE));
         return ExitCode::Success;
     }
-    // Validate unknown-flag-looking args up front; positional
-    // selectors are accepted but flags aren't (mirrors `kio test`).
+    let deny_warnings = args.iter().any(|a| a == "--deny-warnings");
     for a in args {
-        if a.starts_with('-') {
+        if a.starts_with('-') && a != "--deny-warnings" {
             eprintln!("error: unknown flag for `kio check`: {a}");
             return ExitCode::Usage;
         }
@@ -256,6 +254,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
     };
     let selectors: Vec<crate::cmd::module_selector::Selector> = args
         .iter()
+        .filter(|a| a.as_str() != "--deny-warnings")
         .map(|a| crate::cmd::module_selector::parse(a, &cwd))
         .collect();
     // With no positional selector, a directory containing zero `.kio`
@@ -296,6 +295,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
     if !selectors.is_empty() {
         let root = typed
             .root_package
+            .as_ref()
             .expect("compile_workspace passes skip_ok = false when selectors are present");
         let available: Vec<(String, PathBuf)> = root
             .modules()
@@ -304,27 +304,30 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         if crate::cmd::module_selector::resolve_against_modules(&available, &selectors).is_err() {
             return ExitCode::Usage;
         }
-        return ExitCode::Success;
     }
 
-    // Contract-staleness advisory (no-selector path): if the root
-    // package has a `*.sig.kio` and the live surface breaks the sealed
-    // contract (unrecorded), warn on stderr without changing the exit
-    // code. Silent when there is no sig, the drift is compatible, or the
-    // break is already recorded.
     #[cfg(feature = "surface")]
-    {
-        if let Some(root) = typed.root_package.as_ref() {
+    let signature_warning = selectors.is_empty()
+        && typed.root_package.as_ref().is_some_and(|root| {
             let pkg_dir = root
                 .package_file()
                 .and_then(|f| f.entry().file_path.parent())
                 .filter(|p| !p.as_os_str().is_empty())
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| cwd.clone());
-            crate::cmd::sig::warn_if_unrecorded_breaking(root.package(), &pkg_dir);
-        }
-    }
-    ExitCode::Success
+                .unwrap_or(&cwd);
+            crate::cmd::sig::warn_if_unrecorded_breaking(root.package(), pkg_dir)
+        });
+    #[cfg(not(feature = "surface"))]
+    let signature_warning = false;
+
+    typed.emit_source_warnings();
+    let mut operational = typed.operational_warnings;
+    operational.signature = signature_warning;
+    operational.finish(
+        &typed.root_key.package_name,
+        &cwd,
+        &typed.warnings,
+        deny_warnings,
+    )
 }
 
 /// Whether the cwd subtree holds any `*.sig.kio` changelog. Used to opt
@@ -476,7 +479,9 @@ pub(crate) fn compile_prepared_build_buffered(
         #[cfg(not(all(feature = "surface", feature = "prime")))]
         _ => unreachable!("build selected a pipeline absent from this compiler"),
     };
-    result.map_err(|failure| render_analysis_failure(&failure, buf))
+    let typed = result.map_err(|failure| render_analysis_failure(&failure, buf))?;
+    typed.operational_warnings.write_cache_diagnostics(buf);
+    Ok(typed)
 }
 
 /// In-process variant of [`compile_workspace_at`]: same pipeline,
@@ -1902,23 +1907,8 @@ fn lsp_record_callable_declaration_positions(
     Some(())
 }
 
-#[cfg(all(feature = "surface", feature = "lsp"))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LspWarningKind {
-    LocalBinding,
-    UnusedImport,
-    UnusedPrivateDeclaration,
-}
-
-#[cfg(all(feature = "surface", feature = "lsp"))]
-#[derive(Debug, Clone)]
-pub struct LspWarning {
-    pub kind: LspWarningKind,
-    pub file_path: PathBuf,
-    pub span: crate::span::Span,
-    pub message: String,
-    pub fixes: Vec<Fix>,
-}
+#[cfg(feature = "lsp")]
+pub use crate::unused_code::{SourceWarning as LspWarning, SourceWarningKind as LspWarningKind};
 
 #[cfg(all(feature = "surface", feature = "lsp"))]
 #[derive(Clone, Default)]
@@ -2234,24 +2224,17 @@ pub(crate) fn analyze_workspace_at_with_overlay_lsp_with_declarations(
     if cancel_token.is_cancelled() {
         return None;
     }
-    let mut warnings = lsp_unused_binding_warnings(
-        &root_package_lowered,
-        &file_to_module,
-        &sources,
-        &merged_index,
-    );
-    warnings.extend(crate::lsp::unused_warnings::source_warnings(
+    let warnings = crate::unused_code::source_warnings(
         surface_modules
             .get(&root_key)
             .expect("root source modules were retained"),
         &sources,
-        &file_to_module,
-        &merged_index,
-        callable_declarations
+        &callable_declarations
             .get(&root_key)
-            .expect("root source decisions were retained"),
-        cancel_token,
-    )?);
+            .expect("root source decisions were retained")
+            .operator_uses,
+        || cancel_token.is_cancelled(),
+    )?;
 
     Some(Ok(LspAnalysis {
         position_index: merged_index,
@@ -2490,6 +2473,7 @@ pub(crate) fn analyze_module_at_with_overlay_lsp_cancellable_with_memos(
                 context,
                 &summary.modules,
                 module_path,
+                false,
             )
         })?;
     if forced_results.iter().any(Result::is_err) {
@@ -2666,319 +2650,6 @@ fn lsp_missing_materialized_dependencies(parsed: &ParsedPackage) -> Vec<LocatedE
             })
         })
         .collect()
-}
-
-#[cfg(all(feature = "surface", feature = "lsp"))]
-#[derive(Debug, Clone)]
-struct UnusedLocalDecl {
-    file_path: PathBuf,
-    module_path: String,
-    name: String,
-    decl_span: crate::span::Span,
-    name_span: crate::span::Span,
-    kind: UnusedLocalDeclKind,
-}
-
-#[cfg(all(feature = "surface", feature = "lsp"))]
-#[derive(Debug, Clone)]
-enum UnusedLocalDeclKind {
-    Param,
-    Let {
-        let_span: crate::span::Span,
-        body_span: crate::span::Span,
-        remove_safe: bool,
-    },
-}
-
-#[cfg(all(feature = "surface", feature = "lsp"))]
-fn lsp_unused_binding_warnings(
-    package: &Package<crate::ast::Lowered>,
-    file_to_module: &BTreeMap<PathBuf, String>,
-    sources: &HashMap<PathBuf, String>,
-    position_index: &crate::pass::typecheck_full::PositionIndex,
-) -> Vec<LspWarning> {
-    use crate::pass::typecheck_full::ResolvedBinder;
-
-    let used_decls: HashSet<(String, crate::span::Span)> = position_index
-        .binders_iter()
-        .filter_map(|((module_path, use_span), binder)| match binder {
-            ResolvedBinder::Local {
-                decl_span: Some(decl_span),
-                ..
-            } if use_span != decl_span => Some((module_path.clone(), *decl_span)),
-            _ => None,
-        })
-        .collect();
-
-    let module_to_file: BTreeMap<&str, &PathBuf> = file_to_module
-        .iter()
-        .map(|(file_path, module_path)| (module_path.as_str(), file_path))
-        .collect();
-    let mut warnings = Vec::new();
-    for (module_path, entry) in package.modules() {
-        let Some(file_path) = module_to_file.get(module_path) else {
-            continue;
-        };
-        let Some(source) = sources.get(file_path.as_path()) else {
-            continue;
-        };
-        let mut declarations = Vec::new();
-        for item in &entry.module.items {
-            match item {
-                crate::ast::Item::FnDef(def) => {
-                    collect_unused_fn_def_decls(
-                        source,
-                        file_path,
-                        module_path,
-                        def,
-                        &mut declarations,
-                    );
-                }
-                crate::ast::Item::RecGroup(_, ext) => match *ext {},
-                _ => {}
-            }
-        }
-        declarations.sort_by(|a, b| {
-            a.module_path
-                .cmp(&b.module_path)
-                .then_with(|| a.decl_span.start.cmp(&b.decl_span.start))
-                .then_with(|| a.decl_span.end.cmp(&b.decl_span.end))
-                .then_with(|| decl_name_span_len(a).cmp(&decl_name_span_len(b)))
-        });
-        declarations.dedup_by(|a, b| a.module_path == b.module_path && a.decl_span == b.decl_span);
-        for decl in declarations {
-            if used_decls.contains(&(decl.module_path.clone(), decl.decl_span)) {
-                continue;
-            }
-            let mut fixes = vec![Fix::machine_applicable(
-                format!("Prefix `{}` with `_`", decl.name),
-                vec![FixEdit::new(decl.name_span, format!("_{}", decl.name))],
-            )];
-            if let UnusedLocalDeclKind::Let {
-                let_span,
-                body_span,
-                remove_safe,
-            } = decl.kind
-                && remove_safe
-                && let Some(body_source) = span_source(source, body_span)
-            {
-                fixes.push(Fix::maybe_incorrect(
-                    format!("Remove unused `let {}`", decl.name),
-                    vec![FixEdit::new(let_span, body_source.to_owned())],
-                ));
-            }
-            warnings.push(LspWarning {
-                kind: LspWarningKind::LocalBinding,
-                file_path: decl.file_path,
-                span: decl.name_span,
-                message: format!("unused binding `{}`", decl.name),
-                fixes,
-            });
-        }
-    }
-    warnings.sort_by(|a, b| {
-        a.file_path
-            .cmp(&b.file_path)
-            .then_with(|| a.span.start.cmp(&b.span.start))
-            .then_with(|| a.span.end.cmp(&b.span.end))
-    });
-    warnings
-}
-
-#[cfg(all(feature = "surface", feature = "lsp"))]
-fn decl_name_span_len(decl: &UnusedLocalDecl) -> u32 {
-    decl.name_span.end.saturating_sub(decl.name_span.start)
-}
-
-#[cfg(all(feature = "surface", feature = "lsp"))]
-fn collect_unused_fn_def_decls(
-    source: &str,
-    file_path: &Path,
-    module_path: &str,
-    def: &crate::ast::FnDef<crate::ast::Lowered>,
-    declarations: &mut Vec<UnusedLocalDecl>,
-) {
-    collect_unused_signature_decls(source, file_path, module_path, &def.sig, declarations);
-    collect_unused_expr_decls(source, file_path, module_path, &def.body, declarations);
-}
-
-#[cfg(all(feature = "surface", feature = "lsp"))]
-fn collect_unused_signature_decls(
-    source: &str,
-    file_path: &Path,
-    module_path: &str,
-    sig: &crate::ast::Signature<crate::ast::Lowered>,
-    declarations: &mut Vec<UnusedLocalDecl>,
-) {
-    for param in &sig.params {
-        let crate::ast::SignatureParam::Value(param) = param else {
-            continue;
-        };
-        if param.name.starts_with('_') {
-            continue;
-        }
-        let Some(name_span) = param_name_span(source, &param.name, param.meta.span) else {
-            continue;
-        };
-        declarations.push(UnusedLocalDecl {
-            file_path: file_path.to_path_buf(),
-            module_path: module_path.to_owned(),
-            name: param.name.clone(),
-            decl_span: name_span,
-            name_span,
-            kind: UnusedLocalDeclKind::Param,
-        });
-    }
-}
-
-#[cfg(all(feature = "surface", feature = "lsp"))]
-fn collect_unused_expr_decls(
-    source: &str,
-    file_path: &Path,
-    module_path: &str,
-    expr: &crate::ast::Expr<crate::ast::Lowered>,
-    declarations: &mut Vec<UnusedLocalDecl>,
-) {
-    use crate::ast::Expr;
-
-    match expr {
-        Expr::ComptimeLiteral { proof, .. } => {
-            collect_unused_expr_decls(source, file_path, module_path, proof, declarations)
-        }
-        crate::ast::Expr::BlockCall { ext, .. } => match *ext {},
-        Expr::Call { callee, args, .. } => {
-            collect_unused_expr_decls(source, file_path, module_path, callee, declarations);
-            collect_unused_call_arg_decls(source, file_path, module_path, args, declarations);
-        }
-        Expr::FnExpr { sig, body, .. } => {
-            collect_unused_signature_decls(source, file_path, module_path, sig, declarations);
-            collect_unused_expr_decls(source, file_path, module_path, body, declarations);
-        }
-        Expr::Let {
-            name,
-            name_span,
-            value,
-            body,
-            meta,
-            ..
-        } => {
-            // A `let` the user wrote spells its name at its name span. One a
-            // lowering pass minted does not — its span points at whatever user
-            // text the pass was rewriting — so the source text at the span is a
-            // structural test for "did a human write this binding?", where the
-            // underscore convention is only a naming discipline a new lowering
-            // can forget. It is also what makes the quickfixes safe: their edits
-            // are derived from this span, so a span that isn't the name would
-            // rewrite whatever *is* there — a whole `fn`, in the case that
-            // prompted this.
-            if !name.starts_with('_') && span_source(source, *name_span) == Some(name.as_str()) {
-                let remove_safe = span_between(source, meta.span.start, body.span().start)
-                    .is_some_and(|prefix| !prefix.contains("//"));
-                declarations.push(UnusedLocalDecl {
-                    file_path: file_path.to_path_buf(),
-                    module_path: module_path.to_owned(),
-                    name: name.clone(),
-                    decl_span: *name_span,
-                    name_span: *name_span,
-                    kind: UnusedLocalDeclKind::Let {
-                        let_span: meta.span,
-                        body_span: body.span(),
-                        remove_safe,
-                    },
-                });
-            }
-            collect_unused_expr_decls(source, file_path, module_path, value, declarations);
-            collect_unused_expr_decls(source, file_path, module_path, body, declarations);
-        }
-        Expr::Seq { value, body, .. } => {
-            collect_unused_expr_decls(source, file_path, module_path, value, declarations);
-            collect_unused_expr_decls(source, file_path, module_path, body, declarations);
-        }
-        Expr::RecQuote { plan, .. } => {
-            for expression in plan.expressions() {
-                collect_unused_expr_decls(source, file_path, module_path, expression, declarations);
-            }
-        }
-        Expr::RecOrder { plan, .. } => {
-            collect_unused_expr_decls(source, file_path, module_path, &plan.value, declarations);
-            collect_unused_expr_decls(source, file_path, module_path, &plan.body, declarations);
-        }
-        Expr::UserMacro { stages, .. } => {
-            for stage in stages {
-                collect_unused_call_arg_decls(
-                    source,
-                    file_path,
-                    module_path,
-                    &stage.args,
-                    declarations,
-                );
-            }
-        }
-        Expr::Ufcs { ext, .. } => match *ext {},
-        Expr::Path { .. }
-        | Expr::Unit { .. }
-        | Expr::StrLit { .. }
-        | Expr::IntLit { .. }
-        | Expr::FloatLit { .. }
-        | Expr::BoolLit { .. } => {}
-        Expr::RecCall { ext, .. }
-        | Expr::Tuple { ext, .. }
-        | Expr::FnPlaceholder { ext, .. }
-        | Expr::OpChain { ext, .. }
-        | Expr::EnrichedTuple { ext, .. }
-        | Expr::EnrichedProject { ext, .. }
-        | Expr::EnrichedInject { ext, .. }
-        | Expr::EnrichedMatch { ext, .. }
-        | Expr::EnrichedConditional { ext, .. }
-        | Expr::EnrichedFieldGet { ext, .. }
-        | Expr::LowHostCall { ext, .. }
-        | Expr::LowModuleCall { ext, .. }
-        | Expr::LowQualifiedModuleCall { ext, .. }
-        | Expr::LowQualifiedNewtypeMember { ext, .. }
-        | Expr::LowNewtypeCtor { ext, .. }
-        | Expr::LowNewtypeProj { ext, .. }
-        | Expr::LowClosureCall { ext, .. }
-        | Expr::LowIndirectCall { ext, .. }
-        | Expr::LowTypeApplication { ext, .. }
-        | Expr::LowAbsurdCall { ext, .. }
-        | Expr::LowCpsProjectorApply { ext, .. }
-        | Expr::LowBoundRef { ext, .. }
-        | Expr::LowHostFnValueRef { ext, .. }
-        | Expr::LowModuleFnValueRef { ext, .. } => match *ext {},
-    }
-}
-
-#[cfg(all(feature = "surface", feature = "lsp"))]
-fn collect_unused_call_arg_decls(
-    source: &str,
-    file_path: &Path,
-    module_path: &str,
-    args: &[crate::ast::CallArg<crate::ast::Lowered>],
-    declarations: &mut Vec<UnusedLocalDecl>,
-) {
-    for arg in args {
-        if let crate::ast::CallArg::Value(value) = arg {
-            collect_unused_expr_decls(source, file_path, module_path, value, declarations);
-        }
-    }
-}
-
-#[cfg(all(feature = "surface", feature = "lsp"))]
-fn param_name_span(source: &str, name: &str, span: crate::span::Span) -> Option<crate::span::Span> {
-    let start = usize::try_from(span.start).ok()?;
-    let end = start.checked_add(name.len())?;
-    let slice = source.get(start..end)?;
-    (slice == name).then_some(crate::span::Span::new(span.start, end.try_into().ok()?))
-}
-
-#[cfg(all(feature = "surface", feature = "lsp"))]
-fn span_source(source: &str, span: crate::span::Span) -> Option<&str> {
-    source.get(usize::try_from(span.start).ok()?..usize::try_from(span.end).ok()?)
-}
-
-#[cfg(all(feature = "surface", feature = "lsp"))]
-fn span_between(source: &str, start: u32, end: u32) -> Option<&str> {
-    source.get(usize::try_from(start).ok()?..usize::try_from(end).ok()?)
 }
 
 #[cfg(all(feature = "surface", feature = "lsp"))]
@@ -3171,8 +2842,22 @@ pub fn analyze_root_typed_with_overlay(
 /// package-check cache is still valid. The `kio build` path passes
 /// `skip_ok = false`, so it always sees `Some`.
 pub struct TypedPackageCollection {
+    pub(crate) operational_warnings: super::compilation_warnings::OperationalWarnings,
+    pub(crate) warnings: Vec<crate::unused_code::PackageWarning>,
     pub root_key: PackageKey,
     pub root_package: Option<crate::prime::typer::ValidatedPrimePackage>,
+}
+
+impl TypedPackageCollection {
+    pub(crate) fn emit_source_warnings(&self) {
+        let mut output = String::new();
+        self.write_source_warnings(&mut output);
+        eprint!("{output}");
+    }
+
+    pub(crate) fn write_source_warnings(&self, output: &mut String) {
+        crate::unused_code::write_source_warnings(&self.warnings, output);
+    }
 }
 
 /// Structured analysis failure returned by [`analyze_workspace_at`]
@@ -3241,6 +2926,7 @@ enum PackageTypecheckOutcome {
 }
 
 struct PackagePipelineOutcome<P: crate::ast::Phase> {
+    warnings: Vec<crate::unused_code::PackageWarning>,
     lowered: Option<PackageEntry<P>>,
     typechecked: PackageTypecheckOutcome,
 }
@@ -6505,6 +6191,35 @@ mod tests {
 
     #[cfg(all(feature = "surface", feature = "lsp"))]
     #[test]
+    fn unused_binding_fix_preserves_existing_underscore_references() {
+        let source = "mod pkg/main;
+pub fn keep[A](kept: A, ignored: A) -> A {
+    let _value = kept;
+    let value = ignored;
+    _value
+}
+pub fn other(value: .) { () }";
+        let analysis = analyze_lsp_source(source);
+        let edits: Vec<_> = analysis
+            .warnings
+            .iter()
+            .map(|w| &w.fixes[0].edits[0])
+            .collect();
+        assert_eq!(edits.len(), 2);
+        assert_eq!(edits[0].replacement, "_value_");
+        assert_eq!(edits[1].replacement, "_value");
+        let mut edited = source.to_owned();
+        for edit in edits.into_iter().rev() {
+            edited.replace_range(
+                edit.span.start as usize..edit.span.end as usize,
+                &edit.replacement,
+            );
+        }
+        assert!(analyze_lsp_source(&edited).warnings.is_empty());
+    }
+
+    #[cfg(all(feature = "surface", feature = "lsp"))]
+    #[test]
     fn lsp_unused_parameter_warning_covers_rec_group_member() {
         let source = concat!(
             "mod pkg/main;\n",
@@ -7235,6 +6950,7 @@ where
         crate::ast::PhaseBridge<<P::LoweredPhase as crate::ast::Phase>::FnPurity>,
 {
     analyze_workspace_with_at::<P>(root, skip_ok, &package_collection::SourceOverlay::empty())
+        .inspect(|typed| typed.operational_warnings.emit_cache_diagnostics())
         .map_err(|fail| report_analysis_failure(&fail))
 }
 
@@ -7258,8 +6974,11 @@ where
     <crate::ast::Prime as crate::ast::Phase>::FnPurity:
         crate::ast::PhaseBridge<<P::LoweredPhase as crate::ast::Phase>::FnPurity>,
 {
-    analyze_workspace_with_at::<P>(root, skip_ok, &package_collection::SourceOverlay::empty())
-        .map_err(|fail| render_analysis_failure(&fail, buf))
+    let typed =
+        analyze_workspace_with_at::<P>(root, skip_ok, &package_collection::SourceOverlay::empty())
+            .map_err(|fail| render_analysis_failure(&fail, buf))?;
+    typed.operational_warnings.write_cache_diagnostics(buf);
+    Ok(typed)
 }
 
 /// In-process variant of [`compile_workspace_with_at`]: same pipeline
@@ -7357,7 +7076,7 @@ where
     let typed_cache_state_elapsed = typed_cache_state_start
         .map(|start| start.elapsed())
         .unwrap_or(Duration::ZERO);
-    let cache_reads_enabled = skip_ok && crate::cache::policy::caches_enabled();
+    let cache_reads_enabled = crate::cache::policy::caches_enabled();
 
     if log_frontend_timing {
         log_frontend_workspace_timing_line(
@@ -7402,7 +7121,7 @@ where
                             None
                         };
                         let package_check_lookup = package_check_lookup_start.elapsed();
-                        let package_check_skipped = package_check_hit.is_some();
+                        let package_check_skipped = skip_ok && package_check_hit.is_some();
                         if package_check_skipped && *key == root_key {
                             if log_frontend_timing {
                                 log_frontend_timing_line(
@@ -7428,11 +7147,15 @@ where
                                 );
                             }
                             return Ok(PackagePipelineOutcome {
+                                warnings: package_check_hit
+                                    .expect("checked package cache hit")
+                                    .warnings,
                                 lowered: None,
                                 typechecked: PackageTypecheckOutcome::Skipped,
                             });
                         }
-                        if let Some(entry) = package_check_hit {
+                        if package_check_skipped {
+                            let entry = package_check_hit.expect("checked package cache hit");
                             if log_frontend_timing {
                                 log_frontend_timing_line(
                                     key,
@@ -7457,6 +7180,7 @@ where
                                 );
                             }
                             return Ok(PackagePipelineOutcome {
+                                warnings: entry.warnings,
                                 lowered: Some(PackageEntry {
                                     root_dir: parsed_pkg.root_dir.clone(),
                                     package: Package::<P::LoweredPhase>::from_parts(
@@ -7467,6 +7191,7 @@ where
                                 typechecked: PackageTypecheckOutcome::Skipped,
                             });
                         }
+                        let cached_warnings = package_check_hit.map(|entry| entry.warnings);
                         let summary_start = Instant::now();
                         let (lowering_context, mut summary) =
                             build_package_summary::<P>(key, parsed_pkg, &typed_cache_state)
@@ -7487,8 +7212,9 @@ where
                             forced_modules,
                             typed_cache_store,
                             user_macro_timing,
+                            warnings,
                         ) = if package_check_skipped {
-                            (None, 0, Duration::ZERO, Default::default())
+                            (None, 0, Duration::ZERO, Default::default(), Vec::new())
                         } else {
                             let checked = typecheck_package_with_summary_scheduler::<P>(
                                 key,
@@ -7496,6 +7222,7 @@ where
                                 &lowering_context,
                                 &mut summary,
                                 &typed_cache_state,
+                                cached_warnings.is_none(),
                             )?;
                             lowered = summary.lowered;
                             (
@@ -7503,6 +7230,7 @@ where
                                 checked.forced_modules,
                                 checked.typed_cache_store,
                                 checked.user_macro_timing,
+                                cached_warnings.unwrap_or(checked.warnings),
                             )
                         };
                         let pipeline_typecheck = pipeline_typecheck_start.elapsed();
@@ -7546,6 +7274,7 @@ where
                             );
                         }
                         Ok(PackagePipelineOutcome {
+                            warnings,
                             lowered: Some(lowered),
                             typechecked,
                         })
@@ -7560,10 +7289,12 @@ where
     if !errors.is_empty() {
         return Err(AnalysisFailure::from_errors(errors, sources));
     }
+    let mut warnings_by_package = BTreeMap::new();
     for result in package_results {
         let outcome = result
             .result
             .expect("package pipeline errors returned before workspace insertion");
+        warnings_by_package.insert(result.key.clone(), outcome.warnings);
         match outcome.typechecked {
             PackageTypecheckOutcome::Skipped => {
                 package_check_skipped.insert(result.key.clone());
@@ -7595,6 +7326,7 @@ where
     // hasn't opted in to the Kio-semantic caches, the write loop
     // is skipped entirely so the cache stays cold (no stale entries
     // accumulate on disk between development edits).
+    let mut operational_warnings = super::compilation_warnings::OperationalWarnings::default();
     if crate::cache::policy::caches_enabled() {
         let package_cache_store_keys: Vec<PackageKey> =
             parsed_ws.packages.keys().cloned().collect();
@@ -7612,8 +7344,11 @@ where
                         Some(path) if path.exists() => "miss (re-checked)",
                         _ => "first-write",
                     });
-                    let entry = cache_state
-                        .entry_for::<P::LoweredPhase>(key, lowered.package.package_file().cloned());
+                    let entry = cache_state.entry_for::<P::LoweredPhase>(
+                        key,
+                        lowered.package.package_file().cloned(),
+                        warnings_by_package[key].clone(),
+                    );
                     let store_start = Instant::now();
                     let store_result = cache.store(&cache_key, &entry);
                     let duration = store_start.elapsed();
@@ -7640,8 +7375,13 @@ where
             if log_frontend_timing {
                 log_frontend_package_store_timing_line(&result.key, result.duration);
             }
-            if let Some(warning) = result.warning {
-                eprintln!("{warning}");
+            if let Some(message) = result.warning {
+                operational_warnings.cache_write.push(
+                    super::compilation_warnings::CacheWriteWarning {
+                        package: result.key.package_name,
+                        message,
+                    },
+                );
             }
         }
     }
@@ -7652,6 +7392,10 @@ where
     // `kio build` never skips, so it always sees `Some`.
     let root_package = typed_by_package.remove(&root_key);
     Ok(TypedPackageCollection {
+        warnings: warnings_by_package
+            .remove(&root_key)
+            .expect("checked root package"),
+        operational_warnings,
         root_key,
         root_package,
     })
@@ -7824,11 +7568,13 @@ struct PackageSummary<P: crate::ast::Phase> {
 }
 
 struct ForcedLoweredModule<P: crate::ast::Phase> {
+    warnings: Option<crate::unused_code::ModuleWarnings>,
     module_path: PackageModuleKey,
     entry: ModuleEntry<P>,
 }
 
 struct ScheduledTypecheckResult {
+    warnings: Vec<crate::unused_code::PackageWarning>,
     package: crate::pass::alpha_normalize::AlphaNormalizedPackage<Prime>,
     forced_modules: usize,
     typed_cache_store: Duration,
@@ -7901,7 +7647,8 @@ where
 
     let mut lowered_modules = Vec::with_capacity(parsed_pkg.modules.len());
     for (file_path, module) in &parsed_pkg.modules {
-        let lowered = P::lower_module_with_context(&context, file_path.clone(), module.clone())?;
+        let lowered =
+            P::lower_module_with_context(&context, file_path.clone(), module.clone(), None)?;
         lowered_modules.push((file_path.clone(), lowered));
     }
 
@@ -8005,6 +7752,7 @@ fn typecheck_package_with_summary_scheduler<P: Pipeline>(
     context: &P::LoweringContext,
     summary: &mut PackageSummary<P::LoweredPhase>,
     cache_state: &TypedCacheState,
+    collect_warnings: bool,
 ) -> Result<ScheduledTypecheckResult, Vec<LocatedError>>
 where
     P::LoweredPhase: ResolvePhase,
@@ -8033,6 +7781,7 @@ where
     let force_for_miss_consumers =
         force_lower_targets_for_miss_consumers(parsed_pkg, &summary.modules);
     let mut forced_modules = 0;
+    let mut warnings = Vec::new();
     for level in &summary.levels {
         let force_targets: Vec<PackageModuleKey> = level
             .iter()
@@ -8041,6 +7790,7 @@ where
                     .modules
                     .get(*module_path)
                     .is_some_and(|module| module.typed_hit.is_none())
+                    || collect_warnings
                     || force_for_miss_consumers.contains(*module_path)
             })
             .cloned()
@@ -8053,6 +7803,7 @@ where
                         context,
                         &summary.modules,
                         module_path,
+                        collect_warnings,
                     )
                     .map_err(one_stage_error);
                     PackageStageResult {
@@ -8070,6 +7821,7 @@ where
             let module = result
                 .result
                 .expect("module errors returned before package update");
+            warnings.extend(module.warnings);
             summary
                 .lowered
                 .package
@@ -8152,7 +7904,9 @@ where
         }
     }
     let package_file = P::typecheck_package_file(normalized.package()).map_err(one_stage_error)?;
+    let warnings = crate::unused_code::package_warnings(warnings, parsed_pkg, normalized.package());
     Ok(ScheduledTypecheckResult {
+        warnings,
         package: assemble_scheduled_typecheck_package(normalized, typed_modules, package_file),
         forced_modules,
         typed_cache_store,
@@ -8165,6 +7919,7 @@ fn force_and_lower_module<P: Pipeline>(
     context: &P::LoweringContext,
     summaries: &BTreeMap<PackageModuleKey, ModuleSummary>,
     module_path: &PackageModuleKey,
+    collect_warnings: bool,
 ) -> Result<ForcedLoweredModule<P::LoweredPhase>, LocatedError>
 where
     P::LoweredPhase: ResolvePhase,
@@ -8185,7 +7940,24 @@ where
             .map(|(_, module)| module.clone())
             .expect("module summary source index came from ParsedPackage::modules"),
     };
-    let lowered = P::lower_module_with_context(context, summary.file_path.clone(), surface)?;
+    let mut operator_uses = Vec::new();
+    let source_module = collect_warnings.then(|| surface.clone());
+    let lowered = P::lower_module_with_context(
+        context,
+        summary.file_path.clone(),
+        surface,
+        collect_warnings.then_some(&mut operator_uses),
+    )?;
+    let warnings = source_module.map(|source_module| {
+        crate::unused_code::module_warnings(
+            &summary.file_path,
+            &source_module,
+            &parsed_pkg.sources[&summary.file_path],
+            operator_uses.iter(),
+            || false,
+        )
+        .expect("command-line warning analysis cannot be canceled")
+    });
     if let Err(error) = crate::pass::resolve::Resolver::check_module(&lowered) {
         return Err(LocatedError {
             file_path: summary.file_path.clone(),
@@ -8198,6 +7970,7 @@ where
             error,
         })?;
     Ok(ForcedLoweredModule {
+        warnings,
         module_path: module_path.clone(),
         entry: ModuleEntry {
             file_path: summary.file_path.clone(),
@@ -9458,11 +9231,15 @@ impl PackageCheckCacheState {
         &self,
         _key: &PackageKey,
         package_file: Option<crate::pass::resolve::PackageFileEntry<P>>,
+        warnings: Vec<crate::unused_code::PackageWarning>,
     ) -> crate::cache::package_check::PackageCheckEntry<P>
     where
         P: crate::ast::Phase + serde::Serialize,
     {
-        crate::cache::package_check::PackageCheckEntry { package_file }
+        crate::cache::package_check::PackageCheckEntry {
+            package_file,
+            warnings,
+        }
     }
 
     /// A cache-enabled package's current source hash. Every package with an
@@ -9845,6 +9622,7 @@ pub type SourceMap = HashMap<PathBuf, String>;
 #[cfg(feature = "surface")]
 pub(crate) struct PreparedTestPackage<P: crate::pass::visit_mut::TypecheckVisitPhase> {
     pub(crate) package: crate::pass::alpha_normalize::AlphaNormalizedPackage<P>,
+    pub(crate) warnings: Vec<crate::unused_code::PackageWarning>,
     pub(crate) sources: SourceMap,
 }
 
@@ -9919,23 +9697,29 @@ where
         .get(&parsed_ws.root)
         .expect("workspace always contains its root package");
     let module_paths: Vec<PackageModuleKey> = summary.modules.keys().cloned().collect();
+    let mut warnings = Vec::new();
     for module_path in module_paths {
         let forced = match force_and_lower_module::<P>(
             parsed_root,
             &context,
             &summary.modules,
             &module_path,
+            true,
         ) {
             Ok(forced) => forced,
             Err(diag) => return Err(report_located(&sources, diag)),
         };
+        warnings.extend(forced.warnings);
         summary
             .lowered
             .package
             .replace_module(forced.module_path.into_string(), forced.entry);
     }
 
+    let warnings =
+        crate::unused_code::package_warnings(warnings, parsed_root, &summary.lowered.package);
     Ok(PreparedTestPackage {
+        warnings,
         package: crate::pass::alpha_normalize::normalize_package(&summary.lowered.package),
         sources,
     })

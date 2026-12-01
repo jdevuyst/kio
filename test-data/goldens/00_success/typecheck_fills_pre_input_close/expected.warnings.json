@@ -1,0 +1,9 @@
+{
+  "pre_input_close": {
+    "reason": "The private declarations are the compiler acceptance examples for closing an input before running a macro.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 47, 52, "exact"],
+      ["main.kio", "UnusedPrivateDeclaration", 109, 115, "result"]
+    ]
+  }
+}

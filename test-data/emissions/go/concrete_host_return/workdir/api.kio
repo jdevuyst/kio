@@ -21,7 +21,7 @@ pub fn save_closed_pair(first: Number, second: Number) {
 }
 
 pub fn load_closed_first() -> Number {
-  let .(first: Number, second: Number) = load[Number & Number]();
+  let .(first: Number, _second: Number) = load[Number & Number]();
   first
 }
 
@@ -32,20 +32,20 @@ pub fn load_closed_both() -> Number & Number {
 
 pub fn load_closed_reuse() -> Number & Number {
   let pair = load[Number & Number]();
-  let .(a: Number, b: Number) = pair;
-  let first_seen = observe(a);
+  let .(a: Number, _b: Number) = pair;
+  let _first_seen = observe(a);
   argument();
-  let .(c: Number, d: Number) = pair;
-  let second_seen = observe(d);
+  let .(_c: Number, d: Number) = pair;
+  let _second_seen = observe(d);
   (a, d)
 }
 
-pub fn load_closed_ignored() { let unused = load[Number & Number](); argument() }
+pub fn load_closed_ignored() { let _unused = load[Number & Number](); argument() }
 
 pub fn load_closed_after_effect() -> Number {
   let pair = load[Number & Number]();
   argument();
-  let .(first: Number, second: Number) = pair;
+  let .(first: Number, _second: Number) = pair;
   first
 }
 

@@ -12,7 +12,6 @@ import river_bytecode_vm/model {
   type Halt_code;
   type Moves;
   type Pc;
-  type Snapshot;
   type Ticks;
   type Waits;
   type Wolf

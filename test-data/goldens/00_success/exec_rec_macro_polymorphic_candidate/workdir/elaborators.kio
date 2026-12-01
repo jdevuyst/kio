@@ -1,13 +1,11 @@
 mod elaborators;
 
-import __intrinsics__;
-
 import __comptime__;
 
 pure fn specialize_callback_impl(
 , ct: __Comptime__
 , fills: __Fill_ctx__
-, result_type: __Type__
+, _result_type: __Type__
 , callback: __Checked_term__
 ) -> __Checked_term__ & __Fill_ctx__ {
   let unit_type = __reflect_type__(ct)[.];

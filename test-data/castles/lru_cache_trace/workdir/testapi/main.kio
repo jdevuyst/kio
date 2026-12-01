@@ -2,7 +2,6 @@ mod testapi/main;
 
 import lru/cache as cache;
 import lru/report as report;
-import testapi { type I32; type String }
 import testapi/io { fn print }
 
 pub fn main() {

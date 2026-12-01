@@ -2,17 +2,6 @@
 mod docs_loader/parse;
 
 import docs_loader/chars {
-  fn c_amp;
-  fn c_bang;
-  fn c_bar;
-  fn c_colon;
-  fn c_comma;
-  fn c_dot;
-  fn c_eq;
-  fn c_gt;
-  fn c_lbrace
-}
-import docs_loader/chars {
   fn c_lbrack;
   fn c_lparen;
   fn c_minus;
@@ -20,10 +9,10 @@ import docs_loader/chars {
   fn c_rbrack;
   fn c_rparen;
   fn c_semi;
-  fn c_slash;
   fn c_star;
   fn c_under
 }
+import docs_loader/chars { fn c_colon; fn c_comma; fn c_dot; fn c_eq; fn c_gt; fn c_lbrace }
 import docs_loader/host_descriptor {
   type Host_type;
   type Role_host_type;
@@ -33,7 +22,7 @@ import docs_loader/host_descriptor {
 }
 import docs_loader/lex { type Lex_err; fn lex; fn lex_err_message; fn lex_err_pos }
 import docs_loader/list/core { type List; fn cons; fn nil; fn uncons }
-import docs_loader/list/list { fn elem; fn length; fn null; fn reverse }
+import docs_loader/list/list { fn elem; fn length; fn reverse }
 import docs_loader/macros/control { macro if }
 import docs_loader/macros/match { macro match }
 import docs_loader/macros/spine_macros { macro widen_sum }
@@ -43,7 +32,6 @@ import docs_loader/prime { fn right; fn snd; fn tcons; fn tnil; fn un_terms; fn 
 import docs_loader/prime { type Nat; type Term; type Terms }
 import docs_loader/testapi { type Bool; type I32; type String }
 import docs_loader/testapi/arith { fn add_i32; fn eq_i32; fn leq_i32; fn sub_i32 }
-import docs_loader/testapi/fmt { fn int_to_string }
 import docs_loader/testapi/iter { fn loop }
 import docs_loader/testapi/text { fn string_code_at; fn string_concat; fn string_eq }
 import docs_loader/token {
@@ -52,7 +40,6 @@ import docs_loader/token {
   type Tk_str;
   type Tk_word;
   type Token;
-  type Token_shape;
   type Toks
 }
 import docs_loader/token { fn tk_punct; fn toks_cons; fn toks_nil; fn un_token; fn un_toks }
@@ -1012,7 +999,7 @@ fn classify_intrinsic(w: String) -> . | Headclass {
 // de Bruijn index by the variable machinery (an unbound word surfaces there
 // as a parse error). A name that shadows a host fn as a local binder simply
 // resolves to the nearer binder, since both are scope entries.
-fn classify_head(w: String, sc: Scope) -> Headclass {
+fn classify_head(w: String, _sc: Scope) -> Headclass {
   match(classify_intrinsic(w)) {
     (.(hc: Headclass) { hc }, .(_none: .) { hc_var() })
   }
@@ -1991,7 +1978,7 @@ fn un_pheadclass(h: Headclass) -> Hc_call | Hc_var | Hc_ite { h }
 // `idx`. Every ordinary value follows the same postfix path. That path reads
 // only the written Kio' packet, so a direct declaration, local alias, host
 // value, or projected value cannot select different application behavior.
-fn resolve_var(w: String, idx: Nat, ts: Toks, sc: Scope, k: Pk, fuel: I32, nt: Ntab) ->
+fn resolve_var(_w: String, idx: Nat, ts: Toks, sc: Scope, k: Pk, fuel: I32, nt: Ntab) ->
   Pstate | Pres
    { yield_primary(var(idx), ts, sc, k, fuel, nt) }
 

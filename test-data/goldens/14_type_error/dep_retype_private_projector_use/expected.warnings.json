@@ -1,0 +1,8 @@
+{
+  "widget": {
+    "reason": "The library uses its own private projector in inspect_token. After retyping the same expression must fail against the target projector.",
+    "source": [
+      ["store.kio", "UnusedPrivateDeclaration", 54, 67, "inspect_token"]
+    ]
+  }
+}

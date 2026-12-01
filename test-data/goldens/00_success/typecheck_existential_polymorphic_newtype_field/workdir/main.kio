@@ -1,7 +1,5 @@
 mod main;
 
-import __intrinsics__;
-
 // Subject: existential newtype with a polymorphic-arrow payload
 // (specs/language.md § Existential type binders; specs/formal/
 // elaboration.md § 7.5 + § 2 polytypes inside payload positions).
@@ -38,3 +36,5 @@ fn force_unit(w: Wrapped) {
     cps[.](.(_x: S) -> . { () })
   })
 }
+
+pub fn main() { let wrapped = wrap[.](()); discard(wrapped); force_unit(wrapped) }

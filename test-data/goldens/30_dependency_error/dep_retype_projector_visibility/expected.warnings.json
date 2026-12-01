@@ -1,0 +1,11 @@
+{
+  "widget": {
+    "reason": "Dependency fetch compares the visibility of the source and target nominal projectors, including scoped declarations without callers.",
+    "source": [
+      ["feature/store.kio", "UnusedScopedDeclaration", 40, 45, "Token"],
+      ["feature/store.kio", "UnusedScopedDeclaration", 59, 62, "Token.get"],
+      ["feature/target.kio", "UnusedScopedDeclaration", 41, 46, "Token"],
+      ["feature/target.kio", "UnusedScopedDeclaration", 76, 79, "Token.get"]
+    ]
+  }
+}

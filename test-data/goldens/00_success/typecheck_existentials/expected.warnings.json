@@ -1,0 +1,8 @@
+{
+  "typecheck_existentials": {
+    "reason": "The private declarations are the compiler acceptance examples for packing an existential value.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 87, 96, "make_pack"]
+    ]
+  }
+}

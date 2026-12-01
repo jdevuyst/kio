@@ -6,7 +6,7 @@ import list/core as lc;
 import list/list as ls;
 import list/list { op_var [] as [* *] }
 import macros/control { macro if }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith as arith;
 import testapi/fmt as fmt;
 import testapi/io as io;

@@ -20,6 +20,6 @@ pub fn pack(n: I32, s: String) -> Tagged { widen_sum(Pr.mk((n, s)))[Tagged] }
 // from the `Pr` arm or the default for the unit arm.
 pub fn first_or(dflt: I32, t: Tagged) -> I32 {
   match(t) {
-    (.(p: Pr) { __fst__[I32][String](Pr.get(p)) }, .(u: .) { dflt })
+    (.(p: Pr) { __fst__[I32][String](Pr.get(p)) }, .(_u: .) { dflt })
   }
 }

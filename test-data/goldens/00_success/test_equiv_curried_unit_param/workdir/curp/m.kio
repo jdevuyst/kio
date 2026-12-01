@@ -2,7 +2,7 @@ mod curp/m;
 
 import curp { fn mk }
 
-fn pass_second(u: .)(v: .) { v }
+fn pass_second(_u: .)(v: .) { v }
 
 equiv curried_unit_groups(x: .) {
   pass_second(x)(mk());

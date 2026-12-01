@@ -1,6 +1,6 @@
 mod demo/other;
 
-pub fn choose(left: ., right: .) { right }
+pub fn choose(_left: ., right: .) { right }
 
 pub op _ + _ { impl choose }
 

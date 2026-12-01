@@ -3,7 +3,6 @@ mod prog;
 import __intrinsics__;
 
 import testapi as provider;
-import testapi { type Bool as Same_truth }
 import testapi { type Bool as Truth; type Int; type String as Text; fn flag; fn integer; fn text }
 
 host type I8 role(i8);
@@ -56,7 +55,7 @@ pure fn boolean_value() -> Flag { let value = .f[Flag]; value }
 
 pure fn expected_integer() -> Int { 19 }
 
-pure fn discard[A](value: A) { () }
+pure fn discard[A](_value: A) { () }
 
 pure fn choose[Truth](condition: Flag, yes: Truth, no: Truth) -> Truth {
   let select = __if_then_else__[Flag];

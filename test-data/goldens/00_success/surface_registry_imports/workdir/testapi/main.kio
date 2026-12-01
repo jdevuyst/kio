@@ -1,6 +1,5 @@
 mod testapi/main;
 
-import testapi { type String }
 import testapi/io { fn print }
 import testapi/syntax { type Message; lit word; op + _; op_var [* *] }
 

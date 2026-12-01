@@ -4,7 +4,7 @@ import fold/fixtures as fixtures;
 import fold/reconstruct as reconstruct;
 import fold/report as report;
 import fold/solver as solver;
-import testapi { type Array; type I32; type String }
+import testapi { type Array; type I32 }
 import testapi/array as array;
 import testapi/io as io;
 

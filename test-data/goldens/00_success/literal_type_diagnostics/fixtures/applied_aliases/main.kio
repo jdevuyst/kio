@@ -23,7 +23,8 @@ pure fn text() -> String { let value = "alias"[String]; value }
 
 equiv int_annotated() {
   integer();
-  42[Imported_int]
+  42[Imported_int];
+  42[Same_int]
 }
 
 equiv float_annotated() {

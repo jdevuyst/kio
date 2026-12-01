@@ -7,7 +7,6 @@ import logic/report as report;
 import logic/simulate as simulate;
 import macros/match { macro match }
 import macros/row_macros { macro select }
-import testapi { type String }
 import testapi/io as io;
 import testapi/text as text;
 

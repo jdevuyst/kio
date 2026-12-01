@@ -12,7 +12,7 @@
 /// borrow, merge, root grow and root shrink the script caused.
 mod testapi/main;
 
-import testapi { type Bool; type I32; type String }
+import testapi { type String }
 import testapi/io { fn print }
 import tree/audit { type Verdict; fn arity_ok; fn audit; fn depth_ok; fn keys_ok; fn size_ok }
 import tree/node { type Tree; fn height; fn root_of; fn size_of }

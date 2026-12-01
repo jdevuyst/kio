@@ -59,7 +59,6 @@ import testapi/iter { fn loop }
 import testapi/loader_allocator_hygiene { fn loader_allocator_hygiene_report }
 import testapi/scalar { fn scalar_as_i32; fn scalar_of_i32 }
 import testapi/text { fn string_concat }
-import testapi/text { fn string_eq }
 import value { type Value; fn value_to_scalar; fn vhost }
 
 // Dynamic-loading worked example — NOT a drop-in library.

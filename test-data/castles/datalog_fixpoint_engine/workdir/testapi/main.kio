@@ -12,7 +12,6 @@ mod testapi/main;
 import datalog/eval as eval;
 import datalog/program as program;
 import datalog/report as report;
-import testapi { type String }
 import testapi/io { fn print }
 
 pub fn main() {

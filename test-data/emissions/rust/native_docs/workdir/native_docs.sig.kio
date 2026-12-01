@@ -17,3 +17,39 @@ v(2) {
     }
   }
 }
+
+v(3) {
+  breaking {
+    add {
+      mod testapi {
+        host type Box[A];
+        host type String role(str)
+      };
+      mod testapi/io {
+        import testapi { type String };
+        host fn print(value: String)
+      }
+    }
+  };
+  nonbreaking {
+    add {
+      mod testapi {
+        pub type { Opaque: . { pub mk; get } };
+        pub type { Packed <T>: T { pub mk; pub get } };
+        pub type { Token: . { pub mk; pub get } };
+        pub type { Wrapper[A]: A { pub mk; pub get } }
+      };
+      mod testapi/main {
+        pub fn main();
+        pub fn same();
+        pub fn undocumented()
+      };
+      mod testapi/native {
+        pub fn example()
+      };
+      mod testapi/other {
+        pub fn same()
+      }
+    }
+  }
+}

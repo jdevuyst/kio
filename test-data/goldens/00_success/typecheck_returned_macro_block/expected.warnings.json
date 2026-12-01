@@ -1,0 +1,9 @@
+{
+  "returned_macro_block": {
+    "reason": "The private declarations are the compiler acceptance examples for a macro block in return position.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 50, 56, "accept"],
+      ["main.kio", "UnusedPrivateDeclaration", 91, 97, "result"]
+    ]
+  }
+}

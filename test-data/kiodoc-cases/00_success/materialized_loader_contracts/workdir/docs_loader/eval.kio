@@ -24,7 +24,7 @@ import docs_loader/prime {
 }
 import docs_loader/prime { fn lit_text; fn lit_type }
 import docs_loader/prime { fn un_group_slots; fn un_nat; fn un_term }
-import docs_loader/prime { type Group_slots; type Nat; type Term; type Term_node }
+import docs_loader/prime { type Group_slots; type Nat; type Term }
 import docs_loader/result {
   type Call_result;
   type Ev_apply;
@@ -35,7 +35,7 @@ import docs_loader/result {
 }
 import docs_loader/result { fn stuck_reason }
 import docs_loader/result { type Eval_result; fn ev_done; fn ev_stuck }
-import docs_loader/testapi { type Bool; type I32; type Scalar; type String }
+import docs_loader/testapi { type I32; type Scalar; type String }
 import docs_loader/testapi/arith { fn eq_i32; fn leq_i32; fn sub_i32 }
 import docs_loader/testapi/iter { fn loop }
 import docs_loader/value {
@@ -59,7 +59,7 @@ import docs_loader/value { fn env_nil; fn env_push }
 import docs_loader/value { fn s_left; fn s_right; fn side_select }
 import docs_loader/value { fn un_env; fn un_value }
 import docs_loader/value { fn un_vals; fn vals_push }
-import docs_loader/value { type Env; type Side; type Vals; type Value; type Value_shape }
+import docs_loader/value { type Env; type Side; type Vals; type Value }
 
 // `eval.kio` — `prime_eval`, the tree-walking evaluator over the erased
 // Kio' term AST (`prime.kio`), producing a universal value
@@ -265,8 +265,6 @@ pub fn un_frame(f: Frame) -> Frame_shape { Frame.get(f) }
 // Defined here, before the transition functions that push them, so
 // ordinary order-sensitive visibility is satisfied.
 fn mk_app1(v: Value) -> Frame { Frame.mk(widen_sum(F_app1.mk(v))[Frame_shape]) }
-
-fn mk_app2(v: Value) -> Frame { Frame.mk(widen_sum(F_app2.mk(v))[Frame_shape]) }
 
 fn mk_arg(t: Term, e: Env) -> Frame { Frame.mk(widen_sum(F_arg.mk((t, e)))[Frame_shape]) }
 

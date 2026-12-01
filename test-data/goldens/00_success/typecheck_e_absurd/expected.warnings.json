@@ -1,0 +1,12 @@
+{
+  "tea": {
+    "reason": "The private declarations are the compiler acceptance examples for elimination of the empty type into several result types.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 172, 190, "into_unit_explicit"],
+      ["main.kio", "UnusedPrivateDeclaration", 399, 415, "into_unit_elided"],
+      ["main.kio", "UnusedPrivateDeclaration", 724, 733, "into_pair"],
+      ["main.kio", "UnusedPrivateDeclaration", 1009, 1015, "helper"],
+      ["main.kio", "UnusedPrivateDeclaration", 1040, 1054, "through_helper"]
+    ]
+  }
+}

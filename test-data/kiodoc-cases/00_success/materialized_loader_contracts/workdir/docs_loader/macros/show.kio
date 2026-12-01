@@ -50,11 +50,11 @@ type Render_state = __Checked_term__ & Render_mode;
 
 type Render_recur = (__Type__ & Render_state) -> __Checked_term__;
 
-pure fn type_pair_left(ct: __Comptime__, pair: Type_pair) -> __Type__ {
+pure fn type_pair_left(_ct: __Comptime__, pair: Type_pair) -> __Type__ {
   __fst__[__Type__][__Type__](pair)
 }
 
-pure fn type_pair_right(ct: __Comptime__, pair: Type_pair) -> __Type__ {
+pure fn type_pair_right(_ct: __Comptime__, pair: Type_pair) -> __Type__ {
   __snd__[__Type__][__Type__](pair)
 }
 
@@ -119,15 +119,15 @@ pure fn render_value_mode() -> Render_mode { __left__[.][.](()) }
 
 pure fn render_product_tail_mode() -> Render_mode { __right__[.][.](()) }
 
-pure fn render_state(ct: __Comptime__, value: __Checked_term__, mode: Render_mode) -> Render_state {
+pure fn render_state(_ct: __Comptime__, value: __Checked_term__, mode: Render_mode) -> Render_state {
   (value, mode)
 }
 
-pure fn render_state_value(ct: __Comptime__, state: Render_state) -> __Checked_term__ {
+pure fn render_state_value(_ct: __Comptime__, state: Render_state) -> __Checked_term__ {
   __fst__[__Checked_term__][Render_mode](state)
 }
 
-pure fn render_state_mode(ct: __Comptime__, state: Render_state) -> Render_mode {
+pure fn render_state_mode(_ct: __Comptime__, state: Render_state) -> Render_mode {
   __snd__[__Checked_term__][Render_mode](state)
 }
 
@@ -144,7 +144,7 @@ pure fn recur_product_tail(
 
 pure fn render_prefixed_payload(
 , ct: __Comptime__
-, string_type: __Type__
+, _string_type: __Type__
 , concat_type: __Type__
 , concat_fn: __Checked_term__
 , text_fn_type: __Type__
@@ -287,7 +287,7 @@ pure fn render_product_tail_step(
 , converters: __Checked_term__
 , text_fn_type: __Type__
 , unit_text_fn: __Checked_term__
-, open_paren_fn: __Checked_term__
+, _open_paren_fn: __Checked_term__
 , close_paren_fn: __Checked_term__
 , comma_space_fn: __Checked_term__
 , left_prefix_fn: __Checked_term__

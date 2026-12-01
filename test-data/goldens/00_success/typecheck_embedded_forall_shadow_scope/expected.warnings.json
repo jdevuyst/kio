@@ -1,0 +1,9 @@
+{
+  "embedded_forall_shadow_scope": {
+    "reason": "The private declarations are the compiler acceptance examples for the scope of shadowed type parameters.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 16, 24, "Identity"],
+      ["main.kio", "UnusedPrivateDeclaration", 70, 74, "Poly"]
+    ]
+  }
+}

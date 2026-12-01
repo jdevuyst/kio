@@ -25,7 +25,7 @@ import expression_formatter/types {
 }
 import macros/control { macro if }
 import macros/row_macros { macro select }
-import testapi { type Bool; type Int; type String }
+import testapi { type Bool; type String }
 import testapi/fmt { fn int_to_string }
 import testapi/text { fn string_concat; fn string_eq; fn string_len }
 

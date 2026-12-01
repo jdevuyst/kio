@@ -27,7 +27,6 @@ import cpu/report {
   fn program_listing;
   fn yes_no
 }
-import testapi { type Bool; type String }
 
 pub fn main() {
   let prog = build();

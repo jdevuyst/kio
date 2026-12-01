@@ -35,7 +35,7 @@ pub fn field(value: Secret_slot & .) -> Secret { let .(slot, _) = value; slot.>S
 pub fn make_packed(value: Secret) -> Packed { Packed.mk[.]((value, ())) }
 
 pub fn open_packed(value: Packed) -> Secret {
-  (value.>Packed.get)(.[U](secret: Secret, payload: U) { secret })
+  (value.>Packed.get)(.[U](secret: Secret, _payload: U) { secret })
 }
 
 pub fn make_secret(number: Number, count: Count) -> Secret { Secret.mk((number, count)) }
@@ -46,7 +46,7 @@ pub fn pair(value: Number & Count) -> Number & Count { value }
 
 pub fn relay[A](value: A) -> A { value }
 
-pub fn ignore[A](value: A) { () }
+pub fn ignore[A](_value: A) { () }
 
 pub fn stage() -> [A] . {
   created();
@@ -66,7 +66,7 @@ pub fn use_callback(value: Box[Number -> Count], number: Number) -> Count {
 pub fn use_reversed(value: Box[Count -> Number], count: Count) -> Number { extract(value)(count) }
 
 pub fn own_callback() -> Box[Number -> Count] {
-  store(.(number: Number) { 7[Count] })
+  store(.(_number: Number) { 7[Count] })
 }
 
 pub fn echo_token(value: Token) -> Token { value }

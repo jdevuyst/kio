@@ -17,7 +17,7 @@ import forge/isa { type Src }
 import forge/list as l;
 import forge/program as p;
 import forge/program { type Item; type Items }
-import testapi { type I32; type String }
+import testapi { type String }
 
 fn start() -> Items { l.nil[Item] }
 

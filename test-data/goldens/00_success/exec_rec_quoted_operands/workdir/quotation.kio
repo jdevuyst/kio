@@ -3,7 +3,7 @@ mod quotation;
 import __comptime__;
 
 pure fn second_impl(
-, ct: __Comptime__
+, _ct: __Comptime__
 , _a: __Type__
 , _b: __Type__
 , _ignored: __Checked_term__

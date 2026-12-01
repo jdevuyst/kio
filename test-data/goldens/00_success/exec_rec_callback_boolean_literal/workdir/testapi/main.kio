@@ -14,7 +14,7 @@ macro invoke : (. -> Bool) -> Bool { impl(fills) construct }
 rec(loop) {
   fn source() { io.print("source\n") };
   fn witness() {
-    let value = invoke(.() -> Bool { recur(cont) source(); .t });
+    let _value = invoke(.() -> Bool { recur(cont) source(); .t });
     io.print("done\n")
   }
 }

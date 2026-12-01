@@ -15,3 +15,8 @@ rec(loop) fn keep_array_once(done: Bool, state: Array_state) -> Array_state {
 rec(loop) fn fold_once[S](done: Bool, cells: Array[I32], step: (S & I32) -> S, index: I32, acc: S) -> S {
   if(done) { acc } else { recur fold_once(.t, cells, step, index, step(acc, index)) }
 }
+
+pub fn fold_cells[S](cells: Array[I32], step: (S & I32) -> S, index: I32, initial: S) -> S {
+  let retained = keep_array_once(.f, Cells.mk(cells));
+  fold_once(.f, Cells.get(retained), step, index, initial)
+}

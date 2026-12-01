@@ -22,7 +22,7 @@ rec(loop) fn receiver(go: Bool) -> Bool {
 }
 
 rec(loop) fn typed(go: Bool) -> Bool {
-  if(query(.(left: Bool, right: Bool) -> Bool { io.print("predicate\n"); left }, go, .t)) {
+  if(query(.(left: Bool, _right: Bool) -> Bool { io.print("predicate\n"); left }, go, .t)) {
     recur typed(.f)
   } else {
     .t

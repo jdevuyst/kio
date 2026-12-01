@@ -25,7 +25,7 @@ fn four(value: Quad) {
 }
 
 fn nested(value: (String & String) & String & String) {
-  let .(pair: (first, second: String), third, fourth) = value;
+  let .(_pair: (first, second: String), third, fourth) = value;
   io.print(first);
   io.print(second);
   io.print(third);

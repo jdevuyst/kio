@@ -1,0 +1,8 @@
+{
+  "typecheck_fills_open_call_source_let_boundary": {
+    "reason": "The private declarations are the compiler acceptance examples for a source let binding around an open macro call.",
+    "source": [
+      ["main.kio", "UnusedPrivateDeclaration", 116, 123, "allowed"]
+    ]
+  }
+}

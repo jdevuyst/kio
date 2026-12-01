@@ -1,7 +1,5 @@
 mod elaborators;
 
-import __intrinsics__;
-
 import __comptime__;
 import testapi { type Bool }
 

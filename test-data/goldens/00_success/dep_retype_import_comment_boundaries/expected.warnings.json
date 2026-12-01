@@ -1,0 +1,18 @@
+{
+  "app": {
+    "reason": "The formatter checks comments attached to three retyped import selections and the closing brace. Keeping those unused selections is the subject of the test.",
+    "source": [
+      ["widget/relay.kio", "UnusedImport", 67, 73],
+      ["widget/relay.kio", "UnusedImport", 111, 117],
+      ["widget/relay.kio", "UnusedImport", 161, 167]
+    ]
+  },
+  "widget": {
+    "reason": "The formatter checks comments attached to three retyped import selections and the closing brace. Keeping those unused selections is the subject of the test.",
+    "source": [
+      ["relay.kio", "UnusedImport", 59, 65],
+      ["relay.kio", "UnusedImport", 86, 92],
+      ["relay.kio", "UnusedImport", 113, 119]
+    ]
+  }
+}

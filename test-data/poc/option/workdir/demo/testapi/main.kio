@@ -2,7 +2,6 @@ mod testapi/main;
 
 import library/core {
   type Option;
-  fn and_then;
   fn apply;
   fn bind;
   fn from_option;

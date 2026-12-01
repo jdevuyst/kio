@@ -8,6 +8,6 @@ pub fn discard[H](value: .) { value }
 
 pub fn relay[Payload_type](value: Payload_type) -> Payload_type { echo(value) }
 
-pub fn last[Item](first: Item)[Item](second: Item) -> Item { second }
+pub fn last[Item](_first: Item)[Item](second: Item) -> Item { second }
 
 pub fn keep_any[Any](value: Any) -> Any { value }

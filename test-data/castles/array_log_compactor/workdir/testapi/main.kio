@@ -9,13 +9,10 @@ import testapi/array {
   fn array_get;
   fn array_len;
   fn array_make_empty;
-  fn array_make_filled;
-  fn array_pop_back;
   fn array_push;
-  fn array_set;
-  fn array_swap
+  fn array_set
 }
-import testapi/fmt { fn bool_to_string; fn int_to_string }
+import testapi/fmt { fn int_to_string }
 import testapi/io { fn print }
 import testapi/iter { fn loop }
 import testapi/text { fn string_concat; fn string_eq }

@@ -1,7 +1,6 @@
 mod cases/additional_role;
 
 import macros/control { macro if as branch }
-import macros/testapi { type String as Other_string }
 import testapi { type Bool; type String }
 
 pub fn literal_first(flag: Bool, separator: String) -> String {

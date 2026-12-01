@@ -8,7 +8,6 @@ mod automata/suite;
 import automata/pattern { type Pattern; fn alt; fn cat; fn chr; fn opt; fn plus; fn star }
 import automata/seq { type Ints; type List; fn cons; fn empty; fn one }
 import automata/symbol { fn code_a; fn code_b; fn code_c }
-import testapi { type I32 }
 
 fn a() -> Pattern { chr(code_a()) }
 

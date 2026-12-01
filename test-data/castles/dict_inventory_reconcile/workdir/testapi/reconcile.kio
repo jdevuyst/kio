@@ -3,7 +3,7 @@ mod testapi/reconcile;
 import dict/dict { type Dict }
 import macros/control { macro if }
 import macros/match { macro match }
-import testapi { type Bool; type I32; type String }
+import testapi { type I32; type String }
 import testapi/arith { fn add_i32; fn eq_i32; fn sub_i32 }
 import testapi/dict_ops { fn get_or_i32; fn lookup_count; fn lookup_name }
 import testapi/domain { type Line; type Report; fn line; fn line_delta_of; fn report; fn totals }

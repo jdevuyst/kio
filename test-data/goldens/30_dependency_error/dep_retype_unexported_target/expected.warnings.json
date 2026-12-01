@@ -1,0 +1,9 @@
+{
+  "app": {
+    "reason": "A private qualified import and a private selective import resolve the target type inside the module. Neither exports it to the retyping consumer.",
+    "source": [
+      ["core/route.kio", "UnusedImport", 17, 45],
+      ["core/route.kio", "UnusedImport", 66, 76]
+    ]
+  }
+}

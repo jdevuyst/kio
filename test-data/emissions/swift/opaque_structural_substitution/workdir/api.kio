@@ -35,7 +35,7 @@ pub fn left_box[A][B](value: A) -> Box[A | B] { pack((value.>widen_sum)[A | B]) 
 fn boxed_reader[T](value: T) -> Box[[B] B -> T] {
   pack(.[B] {
     type_stage();
-    .(input: B) { value_stage(); value }
+    .(_input: B) { value_stage(); value }
   })
 }
 
