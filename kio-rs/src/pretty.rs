@@ -951,15 +951,18 @@ fn doc_braced_block(header: Doc, body: Option<Doc>, allow_flat: bool) -> Doc {
     let Some(body) = body else {
         return concat_all([header, text(" {}")]);
     };
+    doc_filled_braces(concat(header, text(" {")), body, allow_flat)
+}
+
+fn doc_filled_braces(open: Doc, body: Doc, allow_flat: bool) -> Doc {
     let broken = concat_all([
-        header.clone(),
-        text(" {"),
+        open.clone(),
         nest(2, concat(hardline(), body.clone())),
         hardline(),
         text("}"),
     ]);
     if allow_flat {
-        flat_alt(concat_all([header, text(" { "), body, text(" }")]), broken)
+        flat_alt(concat_all([open, text(" "), body, text(" }")]), broken)
     } else {
         broken
     }
@@ -2012,6 +2015,14 @@ fn doc_expr_layout(e: &Expr) -> Doc {
         Expr::FnExpr {
             sig, ret_ty, body, ..
         } => {
+            if sig.is_thunk_shorthand() {
+                let content = doc_expr_with_own_meta_trivia(body);
+                return group(executable_block(doc_filled_braces(
+                    text(".{"),
+                    content,
+                    true,
+                )));
+            }
             let mut parts: Vec<Doc> = Vec::with_capacity(4);
             parts.push(text("."));
             parts.push(doc_signature(sig));

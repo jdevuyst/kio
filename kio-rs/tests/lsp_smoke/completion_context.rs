@@ -161,6 +161,11 @@ fn lsp_protocol_neutral_block_completion_tracks_lexical_scope() {
             vec!["parent", "recur"],
             vec!["run"],
         ),
+        (
+            "sequence(bind) { .{ |",
+            vec!["parent", "recur"],
+            vec!["run"],
+        ),
     ] {
         let marked = format!("mod app; rec(loop) fn run[A](parent: .) {{ {body}");
         let result = open_change_and_complete("", &marked);

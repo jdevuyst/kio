@@ -979,7 +979,7 @@ module.exports = grammar({
         $.bracket_rbracket,
       ),
     fn_lambda_expr: ($) => prec.dynamic(20, seq(
-      $.separator_dot, $.fn_signature, optional($._fn_return_type), $.expression_block,
+      $.separator_dot, optional(seq($.fn_signature, optional($._fn_return_type))), $.expression_block,
     )),
 
     body_block: ($) => $.expression_block,

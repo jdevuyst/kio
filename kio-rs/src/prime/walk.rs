@@ -525,14 +525,22 @@ pub trait SurfaceToPrime {
                 body,
                 meta: Meta { span, .. },
                 ..
-            } => Ok(Expr::FnExpr {
-                occurrence: Default::default(),
-                sig: Signature::from_parts(self.walk_signature_params(sig.params)?, sig.groups),
-                ret_ty: ret_ty.map(|t| self.walk_type(t)).transpose()?,
-                body: Box::new(self.walk_expr(*body)?),
-                meta: Meta::new(span),
-                caps: (),
-            }),
+            } => {
+                if sig.is_thunk_shorthand() {
+                    return Err(Error::parse(
+                        span,
+                        "thunk shorthand is not part of Kio'; write `.() { ... }`",
+                    ));
+                }
+                Ok(Expr::FnExpr {
+                    occurrence: Default::default(),
+                    sig: Signature::from_parts(self.walk_signature_params(sig.params)?, sig.groups),
+                    ret_ty: ret_ty.map(|t| self.walk_type(t)).transpose()?,
+                    body: Box::new(self.walk_expr(*body)?),
+                    meta: Meta::new(span),
+                    caps: (),
+                })
+            }
             Expr::Let {
                 occurrence: _,
                 name,

@@ -1377,12 +1377,16 @@ fn run() { id(.[ { [ }) }
           (entity_name_function))
         (expression_arguments
           (bracket_lparen)
-          (ERROR
+          (fn_lambda_expr
             (separator_dot)
-            (bracket_lbracket)
-            (bracket_lbrace)
-            (bracket_lbracket)
-            (bracket_rbrace))
+            (ERROR
+              (bracket_lbracket))
+            (expression_block
+              (bracket_lbrace)
+              (incomplete_variadic_expression
+                (variadic_open
+                  (bracket_lbracket)))
+              (bracket_rbrace)))
           (bracket_rparen)))
       (bracket_rbrace))))
 

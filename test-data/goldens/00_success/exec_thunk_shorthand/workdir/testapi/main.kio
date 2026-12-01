@@ -1,0 +1,10 @@
+mod testapi/main;
+
+import testapi { type String }
+import testapi/io { fn print }
+
+fn delay(message: String) -> . -> . {
+  .{ print(message) }
+}
+
+pub fn main() { let thunk = delay("called\n"); print("created\n"); thunk(); thunk() }

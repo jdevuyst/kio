@@ -519,7 +519,9 @@ from Kio'.
 ```ebnf
 LiteralCall += (INT_LIT | FLOAT_LIT | STR_LIT+ | BoolLit)                    (* unannotated literal — surface only *)
 
-ExprAtom += TupleLit | BraceUnit | MacroCall | BlockMacroCall | PlaceholderLambda | RecCall | ComptimeLiteral
+ExprAtom += Thunk | TupleLit | BraceUnit | MacroCall | BlockMacroCall | PlaceholderLambda | RecCall | ComptimeLiteral
+
+Thunk             ::= '.' Block
 
 ComptimeLiteral  ::= '__' (BoolLit | STR_LIT) '__' '(' Expr ')'
 

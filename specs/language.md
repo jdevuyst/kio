@@ -1988,9 +1988,11 @@ type-binder or value-parameter groups:
 .[A] { body }                               // type-only abstraction
 ```
 
+In expression position, `.{ body }` abbreviates `.() { body }`. Constructing the thunk captures its environment. Each invocation evaluates the body. An enclosing placeholder lambda still owns its numbered references inside the thunk.
+
 Parentheses delimit each written value group, including an explicit `()`;
-they are absent from a type-only signature. `. { body }` is rejected because
-it has no group. There is no automatic currying within a value group — same
+they are absent from a type-only signature. Whitespace between the dot and the
+opening brace of a thunk is optional. There is no automatic currying within a value group — same
 as top-level `fn` definitions.
 
 **Value-parameter annotations are optional.** A lambda's parameter types may be

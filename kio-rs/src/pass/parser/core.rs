@@ -12043,9 +12043,11 @@ impl<'a> Parser<'a> {
                     meta: Meta::new(Span::new(dot_span.start, tok.span.end)),
                 })
             }
-            Some(TokenKind::LParen) => self.fn_expr_after_intro(dot_span.start),
+            Some(TokenKind::LParen | TokenKind::LBrace) => self.fn_expr_after_intro(dot_span.start),
             Some(_) if starts_polymorphic_lambda => self.fn_expr_after_intro(dot_span.start),
-            _ => Err(self.err_here("expected `.t`, `.f`, `.(...) { ... }`, or `.stem. { ... }`")),
+            _ => Err(self.err_here(
+                "expected `.t`, `.f`, `.{ ... }`, `.(...) { ... }`, or `.stem. { ... }`",
+            )),
         }
     }
 
@@ -12330,8 +12332,17 @@ impl<'a> Parser<'a> {
 
     fn fn_expr_after_intro(&mut self, start: u32) -> Result<Expr, Error> {
         let owner = self.peek_span();
-        let sig = self.fn_signature()?;
-        let (ret_ty, hoisted) = self.function_return_type(owner, &sig)?;
+        let (sig, ret_ty, hoisted) = if matches!(self.peek(), Some(TokenKind::LBrace)) {
+            (
+                Signature::thunk_shorthand(),
+                None,
+                self.peek_leading_trivia(),
+            )
+        } else {
+            let sig = self.fn_signature()?;
+            let (ret_ty, hoisted) = self.function_return_type(owner, &sig)?;
+            (sig, ret_ty, hoisted)
+        };
         self.expect_kind(TokenKind::LBrace, "`{`")?;
         let (mut body, end) = self.lambda_body(Some(&sig), None)?;
         inject_leading_trivia(&mut body, hoisted);

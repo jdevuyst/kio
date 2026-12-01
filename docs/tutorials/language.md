@@ -382,6 +382,9 @@ by `;`. To discard a non-unit value deliberately, use `let _ = e;`.
 ### Inline functions
 
 A function value can appear inline as `.(args) { body }` — a lambda.
+A function that takes Unit is called a *thunk*. For example,
+`let later = .{ read() };` saves a function. Calling `later()` runs
+`read()` each time. The longer spelling is `.() { read() }`.
 
 ```kio {@tutorial_module}
 fn apply(f: Int -> Int, x: Int) -> Int { f(x) }

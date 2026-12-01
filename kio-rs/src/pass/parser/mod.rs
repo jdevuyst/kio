@@ -5013,6 +5013,28 @@ fn ok() -> . { () }
     }
 
     #[test]
+    fn thunk_shorthand_preserves_capture_comments_and_prime_boundary() {
+        let source = "mod m; fn make() -> .{ () } fn run() { .x. { . // delayed\n { x1 } } }";
+        let module = p(source);
+        assert_eq!(parse_lazy(source).unwrap().force_all().unwrap(), module);
+        let formatted = crate::pretty::pretty_module(&module);
+        assert!(
+            formatted.contains(".{") && formatted.contains("x1"),
+            "{formatted}"
+        );
+        assert_eq!(formatted.matches("// delayed").count(), 1);
+        assert_eq!(formatted, crate::pretty::pretty_module(&p(&formatted)));
+        let core = p("mod m; fn make() -> .{ () } fn run() { .() { () } }");
+        assert!(crate::prime::lower::lower_module(core).is_ok());
+        let shorthand = p("mod m; fn run() { .{ () } }");
+        let error = crate::prime::lower::lower_module(shorthand).unwrap_err();
+        assert!(
+            error.diagnostic().message.contains("thunk shorthand"),
+            "{error:?}"
+        );
+    }
+
+    #[test]
     fn type_only_functions_preserve_written_groups() {
         for source in [
             "mod x; fn marker[A] -> . { () }",

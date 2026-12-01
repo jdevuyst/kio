@@ -170,6 +170,9 @@ pub struct SignatureTriviaAnchor {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SignatureTrivia {
+    /// A surface thunk writes the Unit parameter group by adjoining its body to the dot.
+    #[serde(default)]
+    pub implicit_unit_group: bool,
     pub anchors: Vec<SignatureTriviaAnchor>,
 }
 
@@ -3422,6 +3425,21 @@ impl<P: Phase> Signature<P> {
 }
 
 impl Signature<Surface> {
+    pub(crate) fn thunk_shorthand() -> Self {
+        let mut signature = Self::from_groups(vec![SignatureGroup::Value(Vec::new())]);
+        signature.source_trivia = Some(Box::new(SignatureTrivia {
+            implicit_unit_group: true,
+            ..Default::default()
+        }));
+        signature
+    }
+
+    pub(crate) fn is_thunk_shorthand(&self) -> bool {
+        self.source_trivia
+            .as_deref()
+            .is_some_and(|layout| layout.implicit_unit_group)
+    }
+
     pub(crate) fn from_source_groups(groups: Vec<(SignatureGroup, SignatureTrivia)>) -> Self {
         let mut canonical_offset = 0;
         let mut source_trivia = SignatureTrivia::default();

@@ -10,3 +10,8 @@ fn underscored_stem() -> . { ._x. { _x1 } }
 fn flush_comment_stem() -> . { .x.// flush stem comment
   { x1 }
 }
+fn delayed(value: T) { .{ value } }
+fn delayed_across_comment(value: T) { . // delayed body
+  { value }
+}
+fn unit_return() -> .{ () }

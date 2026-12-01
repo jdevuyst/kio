@@ -450,13 +450,11 @@ mod m; fn run() { .x . { x1 } } fn neighbor() { () }
     (expression_block
       (bracket_lbrace)
       (ERROR
-        (separator_dot))
-      (block_call
-        head: (call_callee
-          (entity_name_function))
-        (ERROR
-          (separator_dot))
-        first: (neutral_block
+        (separator_dot)
+        (identifier))
+      (fn_lambda_expr
+        (separator_dot)
+        (expression_block
           (bracket_lbrace)
           (expression_path
             (identifier))

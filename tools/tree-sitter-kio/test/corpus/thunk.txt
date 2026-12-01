@@ -1,0 +1,58 @@
+================================================================================
+Explicit thunks nest and apply in expression position; the return type can be Unit
+================================================================================
+mod m;
+fn make() -> .{ () }
+fn nested() { .{ .{ () } }() }
+--------------------------------------------------------------------------------
+
+(source_file
+  (module_decl
+    (keyword_module)
+    (module_path
+      (entity_name_module))
+    (separator_semicolon))
+  (function_definition
+    (fn_decl_head
+      (keyword_fn)
+      (entity_name_function)
+      (fn_signature
+        (value_param_group
+          (bracket_lparen)
+          (bracket_rparen)))
+      (operator_arrow_type)
+      (separator_dot))
+    (expression_block
+      (bracket_lbrace)
+      (unit_expression
+        (bracket_lparen)
+        (bracket_rparen))
+      (bracket_rbrace)))
+  (function_definition
+    (fn_decl_head
+      (keyword_fn)
+      (entity_name_function)
+      (fn_signature
+        (value_param_group
+          (bracket_lparen)
+          (bracket_rparen))))
+    (expression_block
+      (bracket_lbrace)
+      (call_expr
+        (fn_lambda_expr
+          (separator_dot)
+          (expression_block
+            (bracket_lbrace)
+            (fn_lambda_expr
+              (separator_dot)
+              (expression_block
+                (bracket_lbrace)
+                (unit_expression
+                  (bracket_lparen)
+                  (bracket_rparen))
+                (bracket_rbrace)))
+            (bracket_rbrace)))
+        (expression_arguments
+          (bracket_lparen)
+          (bracket_rparen)))
+      (bracket_rbrace))))

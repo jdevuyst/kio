@@ -314,6 +314,13 @@ const EXPR_FORMS: &[ExprForm] = &[
         root_tag: "block-call",
     },
     ExprForm {
+        id: "thunk",
+        grammar: "Thunk",
+        declarations: "",
+        source: ".{ form_body }",
+        root_tag: "lambda",
+    },
+    ExprForm {
         id: "placeholder-lambda",
         grammar: "PlaceholderLambda",
         declarations: "",
@@ -596,6 +603,13 @@ const EXPR_CONTEXTS: &[ExprContext] = &[
         grammar: "NeutralBlock",
         declarations: "",
         item: "fn subject() -> . { do (context_bind) { __EXPR_HOLE__ } }",
+        subject: Subject::Function,
+    },
+    ExprContext {
+        id: "thunk-body",
+        grammar: "Thunk",
+        declarations: "",
+        item: "fn subject() -> . { .{ __EXPR_HOLE__ } }",
         subject: Subject::Function,
     },
     ExprContext {
@@ -1766,6 +1780,7 @@ const MONITORED_GRAMMAR: &[&str] = &[
     "CallArgList",
     "NonemptyCallArgList",
     "DotPlaceholderIntro",
+    "Thunk",
     "PlaceholderLambda",
     "PrefixOpExpr",
     "DotSpliceSuffix",
@@ -1880,7 +1895,7 @@ ExprSuffix += DotSpliceSuffix | ReverseSpliceSuffix | OperatorTail
 ValueApplication ::= '(' (Expr (',' Expr)*)? ')'
 TypeApplication ::= '[' Type ']'
 ExprAtom ::= LiteralCall | '(' ')' | '(' Expr ')' | ValuePath | FnExpr
-ExprAtom += TupleLit | BraceUnit | MacroCall | BlockMacroCall | PlaceholderLambda | RecCall | ComptimeLiteral
+ExprAtom += Thunk | TupleLit | BraceUnit | MacroCall | BlockMacroCall | PlaceholderLambda | RecCall | ComptimeLiteral
 ExprAtom += VariadicLiteral | ClosedFixedOpExpr
 ComptimeLiteral ::= '__' (BoolLit | STR_LIT) '__' '(' Expr ')'
 LiteralCall ::= (INT_LIT | FLOAT_LIT | STR_LIT+ | BoolLit) '[' Type ']'
@@ -1915,6 +1930,7 @@ RecCall ::= 'recur' RecCallAnnotationList? IDENT (TypeApplication | ValueApplica
 CallArgList ::= ValueApplication
 NonemptyCallArgList ::= '(' Expr (',' Expr)* ','? ')'
 DotPlaceholderIntro ::= '.' IDENT '.'
+Thunk ::= '.' Block
 PlaceholderLambda ::= DotPlaceholderIntro Block
 PrefixOpExpr ::= FixedOperatorUse
 DotSpliceSuffix ::= ('.>' | '.>>') DotSpliceCallee NonemptyCallArgList? | ('.>' | '.>>') BlockMacroCall

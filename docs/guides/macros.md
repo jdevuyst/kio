@@ -156,9 +156,10 @@ later descriptors have distinct labels, such as `trailing thunk else`. Other
 declaration entries can appear between descriptors without changing their order.
 A block call supplies every declared block. Its final prefix value, if present,
 and the projected block values form one right-associated product for one
-function stage. Earlier prefix groups remain separate stages. A direct call may
-instead write the values, such as `if(condition, .() { yes() }, .() { no() })`; its ordinary public type
-and the macro's semantic checks determine admission. Once all blocks are present,
+function stage. Earlier prefix groups remain separate stages.
+For example, `if(condition) { yes() } else { no() }` supplies the same arguments
+as `if(condition, .{ yes() }, .{ no() })`. Each `.{ … }` is a thunk, short for
+`.() { … }`. Only the selected branch runs. Once all blocks are present,
 ordinary macro residualization applies. There is no partial application within
 a product domain.
 
