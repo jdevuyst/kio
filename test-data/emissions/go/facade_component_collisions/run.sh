@@ -30,5 +30,5 @@ EOF
   GOENV=off GOEXPERIMENT='' GOTOOLCHAIN=local GOWORK=off \
     GOPROXY=off GOSUMDB=off \
     TEST_TELEMETRY_DIR="$stage/.telemetry" \
-    GOCACHE="$stage/.gocache" GOTMPDIR="$stage/.gotmp" go run .
+    GOCACHE="${GOCACHE:-$stage/.gocache}" GOTMPDIR="$stage/.gotmp" go run .
 )

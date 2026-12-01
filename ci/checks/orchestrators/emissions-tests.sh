@@ -206,6 +206,10 @@ EOF
 # positional filters below. Adding positive backend filters would instead OR
 # with those caller filters in run-tests and silently widen them.
 SELECTED_TARGETS=$(printf '%s\n' "$SELECTED" | awk -F"$TAB" 'NF > 0 { print $4 }')
+if printf '%s\n' "$SELECTED_TARGETS" | grep -qx go; then
+  # Share compiled Go objects, leaving each host client and its results isolated.
+  export GOCACHE="$ORCHESTRATOR_TMP/go-cache"
+fi
 for emta_backend in $EMISSIONS_BACKENDS; do
   if ! printf '%s\n' "$SELECTED_TARGETS" | grep -qx "$emta_backend"; then
     set -- "$@" "--exclude=^$emta_backend/"

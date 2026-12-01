@@ -339,6 +339,15 @@ Python the `greeter/__init__.py` runtime, with no extra setup.
 Independently generated packages reuse compatible static definitions, so typed
 callbacks can pass between them through their ordinary package imports.
 
+Exceptionally deep products can exhaust the default stack of the npm Pyright
+CLI. The same package runs normally in Python. Check the client with
+`mypy --strict`, or give an npm-installed Pyright more stack. For a project-local
+installation, run the command from your host project directory.
+
+```sh
+node --stack-size=4096 "$(npm root)/pyright/index.js" --project pyrightconfig.json
+```
+
 A public Kio type such as `_I32_box` keeps its leading underscore in Python.
 Use `from greeter import _I32Box` if the `greeter` package declares it.
 

@@ -132,9 +132,19 @@ if [ "$rc" -eq 0 ]; then
   printf 'dep-canonical-selftest: FAIL — a drifted tree was not caught (exit 0)\n' >&2
   fail=1
 fi
-# Restore the committed tree the drift scenario rewrote (scratch is removed
-# on exit anyway; this keeps the repo tidy if the trap is bypassed).
-( cd "$repo" && git checkout --quiet -- workdir ) || :
+# A regenerated tree can disappear completely. Git must still compare its
+# path with the index, and an unreadable index must fail the check itself.
+rm -rf "$repo/workdir/foo"
+if (cd "$repo" && STUB_MODE=noop KIO_BIN="$scratch/kio" sh "$DEP_CANONICAL") >"$scratch/missing.log" 2>&1; then
+  printf 'dep-canonical-selftest: missing committed tree went undetected\n' >&2
+  fail=1
+fi
+git -C "$repo" checkout --quiet -- workdir
+printf 'invalid index\n' >"$scratch/bad-index"
+if (cd "$repo" && GIT_INDEX_FILE="$scratch/bad-index" STUB_MODE=noop KIO_BIN="$scratch/kio" sh "$DEP_CANONICAL") >"$scratch/index.log" 2>&1; then
+  printf 'dep-canonical-selftest: could not compare the index but reported success\n' >&2
+  fail=1
+fi
 
 if [ "$fail" -ne 0 ]; then
   exit 1

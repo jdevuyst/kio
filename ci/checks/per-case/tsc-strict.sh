@@ -37,23 +37,10 @@ if [ -z "${KIO_BIN:-}" ]; then
   exit 2
 fi
 
-# Locate tsc. The dev container installs `typescript` globally, so
-# `tsc` is on PATH; `npx --no-install tsc` is the fallback for a local
-# checkout with a project-local install. A missing tsc is a setup error,
-# not a silent skip — the type-check is a contract.
-if command -v mise >/dev/null 2>&1 && TSC=$(cd "$(dirname "$0")" && mise which tsc 2>/dev/null) && [ -n "$TSC" ]; then
-  # Resolve the mise shim to its real binary here, from the script's own
-  # in-repo directory (a generated case's cwd sits outside the repo,
-  # where mise has no config): a shim re-resolves its version from
-  # the cwd's mise config on every invocation, and the check below runs
-  # from a scratch directory outside any config, where the bare shim
-  # fails with "No version is set".
-  :
-elif command -v tsc >/dev/null 2>&1; then
-  TSC="tsc"
-elif command -v npx >/dev/null 2>&1 && npx --no-install tsc --version >/dev/null 2>&1; then
-  TSC="npx --no-install tsc"
-else
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=ci/infra/typed-checker.sh
+. "$script_dir/../../infra/typed-checker.sh"
+if ! TSC=$(resolve_typed_checker "$script_dir" tsc); then
   # shellcheck disable=SC2016 # backticks are literal text
   printf 'tsc-strict: no `tsc` on PATH (install typescript; the dev container pins typescript@6.0.3)\n' >&2
   exit 2
@@ -65,7 +52,6 @@ if [ ! -d workdir ]; then
   exit 0
 fi
 
-script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 helper=$script_dir/../../infra/typed-output-check.mjs
 # Resolve the pinned runtime before entering a scratch directory without mise config.
 if command -v mise >/dev/null 2>&1 && NODE=$(cd "$script_dir" && mise which node 2>/dev/null) && [ -n "$NODE" ]; then
@@ -108,8 +94,4 @@ if ! "$KIO_BIN" build "$KIO_TARGET" >/dev/null 2>&1; then
   exit 0
 fi
 
-case "$TSC" in
-  'npx --no-install tsc') set -- npx --no-install tsc ;;
-  *) set -- "$TSC" ;;
-esac
-"$NODE" "$helper" check "$copied_workdir" "$plan" ts "$@" --strict --noEmit
+"$NODE" "$helper" check "$copied_workdir" "$plan" ts "$TSC" --strict --noEmit

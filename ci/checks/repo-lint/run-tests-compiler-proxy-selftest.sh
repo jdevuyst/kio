@@ -52,12 +52,25 @@ case "${1:-} ${2:-}" in
     esac
     : >"$KIO_TEST_KIO_ROUNDTRIP_DIRECT"
     ;;
+  'debug build-output-plan')
+    case ",${KIO_CI_SCHEDULE_HELD:-}," in
+      *,compiler,*) exit 109 ;;
+    esac
+    : >"$KIO_TEST_KIO_OUTPUT_PLAN_DIRECT"
+    ;;
   'debug tokens')
     case ",${KIO_CI_SCHEDULE_HELD:-}," in
       *,compiler,*) ;;
       *) exit 110 ;;
     esac
     : >"$KIO_TEST_KIO_TOKENS_ADMITTED"
+    ;;
+  'build ts')
+    case ",${KIO_CI_SCHEDULE_HELD:-}," in
+      *,compiler,*) ;;
+      *) exit 110 ;;
+    esac
+    : >"$KIO_TEST_KIO_TYPED_BUILD_ADMITTED"
     ;;
 esac
 exit 0
@@ -267,7 +280,9 @@ set -eu
   go env
   go tool cover
   "$KIO_BIN" debug kio-prime-roundtrip-package "$0" js
+  "$KIO_BIN" debug build-output-plan ts
   "$KIO_BIN" debug tokens "$0"
+  "$KIO_BIN" build ts
   cargo check
   rustc fixture.rs
   rustc --future-query
@@ -398,7 +413,9 @@ PATH="$scratch/bin with space:$PATH" \
   KIO_TEST_RUSTC_QUERY_ROOT="$scratch" \
   KIO_TEST_SCHEDULE="$REPO_ROOT/ci/schedule.sh" \
   KIO_TEST_KIO_ROUNDTRIP_DIRECT="$scratch/kio-roundtrip-direct" \
+  KIO_TEST_KIO_OUTPUT_PLAN_DIRECT="$scratch/kio-output-plan-direct" \
   KIO_TEST_KIO_TOKENS_ADMITTED="$scratch/kio-tokens-admitted" \
+  KIO_TEST_KIO_TYPED_BUILD_ADMITTED="$scratch/kio-typed-build-admitted" \
   KIO_TEST_GO_ENV_DIRECT="$scratch/go-env-direct" \
   KIO_TEST_GO_RUN_ADMITTED="$scratch/go-run-admitted" \
   KIO_TEST_GO_UNKNOWN_ADMITTED="$scratch/go-unknown-admitted" \
@@ -425,6 +442,7 @@ wait_for_pending "$state/compiler/claims" || {
   exit 1
 }
 if [ -e "$scratch/kio-tokens-admitted" ] ||
+   [ -e "$scratch/kio-typed-build-admitted" ] ||
    [ -e "$scratch/cargo-admitted" ] || [ -e "$scratch/go-run-admitted" ]; then
   printf 'run-tests-compiler-proxy-selftest: custom compiler exceeded capacity one\n' >&2
   exit 1
@@ -434,6 +452,7 @@ if [ ! -e "$scratch/query-direct" ] ||
    [ ! -e "$scratch/ghc---info.direct" ] ||
    [ ! -e "$scratch/swiftc---version.direct" ] ||
    [ ! -e "$scratch/kio-roundtrip-direct" ] ||
+   [ ! -e "$scratch/kio-output-plan-direct" ] ||
    [ ! -e "$scratch/go-env-direct" ] || [ ! -e "$scratch/go-tool-direct" ]; then
   printf 'run-tests-compiler-proxy-selftest: direct command was admitted or did not run\n' >&2
   exit 1
@@ -465,7 +484,7 @@ cmp "$scratch/expected.stdout" "$scratch/inherited.stdout"
 cmp "$scratch/expected.stderr" "$scratch/inherited.stderr"
 test -e "$scratch/query-inherited"
 
-for marker in kio-tokens-admitted cargo-admitted rustc-admitted \
+for marker in kio-tokens-admitted kio-typed-build-admitted cargo-admitted rustc-admitted \
   go-run-admitted go-unknown-admitted \
   go-unknown-subcommand-admitted go-unknown-tool-admitted go-list-admitted \
   go-tool-admitted go-dist-admitted javac javadoc swiftc ghc haddock; do

@@ -368,7 +368,7 @@ The main Kio-owned caches that build up as you work are:
   it, `kio cache gc` sweeps stale entries, and `--no-cache` bypasses the
   cache for one run. The contract is [`specs/cli.md`](specs/cli.md) §
   `kio cache <subcommand>`.
-- The **test-runner artifact cache** holds compiled per-golden binaries,
+- The **test-runner artifact cache** holds compiled per-golden binaries and Java class files,
   reused across runs and sibling worktrees at
   `$XDG_CACHE_HOME/kio/<suite>/` (else `~/.cache/kio/<suite>/`). It is
   the largest Kio-owned thing on a dev machine's disk, and self-bounds

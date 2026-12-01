@@ -38,6 +38,9 @@ write_prime() {
   mkdir -p __kio_roundtrip_prime
   cp ./*.pkg.kio FIXTURE_MODE __kio_roundtrip_prime/
   printf 'mod main;\n' >__kio_roundtrip_prime/main.kio
+  printf 'mod second;\n' >__kio_roundtrip_prime/second.kio
+  mkdir -p __kio_roundtrip_prime/out
+  printf 'excluded\n' >__kio_roundtrip_prime/out/generated.kio
 }
 
 if [ "${1:-}" = debug ] &&
@@ -105,7 +108,7 @@ if [ "$no_cache" = 1 ] && [ "${1:-}" = __kio_roundtrip_prime ]; then
   [ "$#" -eq 3 ] && [ "$2" = --package ] && [ "$3" = "$pkg_selector" ] || exit 69
   log_command combined "$target"
   case "$mode" in
-    ok|mismatch|verifier-fail|combined-missing-direct|combined-missing-prime)
+    ok|mismatch|line-endings|extra-dir|artifact-link|verifier-fail|combined-missing-direct|combined-missing-prime)
       [ "$mode" = combined-missing-direct ] || \
         write_artifact __kio_roundtrip_target verified
       [ "$mode" = combined-missing-prime ] || write_prime
@@ -154,9 +157,14 @@ mode=ok
 printf '%s\treduced\t%s\t%s\t%s\n' "$KIO_TEST_RUN_LABEL" "$mode" "$target" \
   "$PWD" >>"$KIO_TEST_COMMAND_LOG"
 mkdir -p __kio_roundtrip_target/nested
-if [ "$mode" = mismatch ]; then payload=mismatched; else payload=verified; fi
-printf '%s\n' "$payload" >__kio_roundtrip_target/artifact.txt
+printf 'verified\n' >__kio_roundtrip_target/artifact.txt
 printf 'nested\000bytes\n' >__kio_roundtrip_target/nested/bytes.bin
+case "$mode" in
+  mismatch) printf 'nested\000Bytes\n' >__kio_roundtrip_target/nested/bytes.bin ;;
+  line-endings) printf 'verified\r\n' >__kio_roundtrip_target/artifact.txt ;;
+  extra-dir) mkdir __kio_roundtrip_target/empty ;;
+  artifact-link) ln -s missing __kio_roundtrip_target/broken ;;
+esac
 EOF
 
 cat >"$scratch/bin/prime-check" <<'EOF'
@@ -164,7 +172,14 @@ cat >"$scratch/bin/prime-check" <<'EOF'
 set -eu
 printf '%s\tverifier\t%s\t-\t%s\n' "$KIO_TEST_RUN_LABEL" "$KIO_TEST_MODE" \
   "$1" >>"$KIO_TEST_COMMAND_LOG"
-[ "$KIO_TEST_MODE" != verifier-fail ]
+[ "$#" -eq 2 ] || exit 1
+for file do
+  case "$file" in
+    */main.kio) grep -qx 'mod main;' "$file" || exit 1 ;;
+    */second.kio) grep -qx 'mod second;' "$file" && [ "$KIO_TEST_MODE" != verifier-fail ] || exit 1 ;;
+    *) exit 1 ;;
+  esac
+done
 EOF
 
 chmod +x "$scratch/bin/kio-full" "$scratch/bin/kio-prime" \
@@ -203,6 +218,9 @@ make_case direct-fail direct-fail 0
 make_case prime-fail prime-fail 0
 make_case mismatch mismatch 0
 make_case verifier-fail verifier-fail 0
+make_case line-endings line-endings 0
+make_case extra-dir extra-dir 0
+make_case artifact-link artifact-link 0
 make_case missing-prime-output missing-prime-output 0
 make_case combined-missing-direct combined-missing-direct 0
 make_case combined-missing-prime combined-missing-prime 0
@@ -222,7 +240,7 @@ run_case() {
     cd "$scratch/cases/$label"
     TMPDIR="$scratch/tmp" KIO_BIN="$scratch/bin/kio-full" \
       KIO_PRIME_BIN="$scratch/bin/kio-prime" \
-      KIO_PRIME_CHECK_BIN="$scratch/bin/prime-check" KIO_TARGET=ts \
+      KIO_PRIME_CHECK_BIN="${3:-$scratch/bin/prime-check}" KIO_TARGET=ts \
       KIO_TEST_COMMAND_LOG="$command_log" KIO_TEST_RUN_LABEL="$label" \
       KIO_TEST_MODE=$(cat workdir/FIXTURE_MODE) sh "$ROUNDTRIP"
   ) >"$log" 2>&1 || status=$?
@@ -256,7 +274,11 @@ assert_failure() {
   fi
 }
 
-run_case ok 0
+verifier=$scratch/bin/prime-check
+case "${OS:-}:${MSYSTEM:-}" in
+  Windows_NT:*|*:MINGW*|*:MSYS*|*:CYGWIN*) verifier=$(cygpath -m "$verifier") ;;
+esac
+run_case ok 0 "$verifier"
 assert_count ok build-attempt 1
 assert_count ok combined 1
 assert_count ok direct 0
@@ -290,13 +312,19 @@ assert_count mismatch combined 1
 assert_count mismatch direct 0
 assert_count mismatch prime 0
 assert_count mismatch reduced 1
-assert_failure mismatch 'artifact bytes differ'
+assert_failure mismatch 'bytes.bin'
+run_case line-endings 1
+assert_failure line-endings 'artifact.txt'
+run_case extra-dir 1
+assert_failure extra-dir 'empty'
+run_case artifact-link 1
+assert_failure artifact-link 'symbolic link'
 
 run_case verifier-fail 1
 assert_count verifier-fail combined 1
-assert_count verifier-fail verifier 2
+assert_count verifier-fail verifier 1
 assert_count verifier-fail reduced 0
-assert_failure verifier-fail 'emitted file does not parse as Kio'
+assert_failure verifier-fail 'emitted module verification failed'
 
 run_case missing-prime-output 1
 assert_count missing-prime-output combined 1
@@ -329,7 +357,7 @@ assert_count nonzero prime 1
 assert_count nonzero verifier 1
 assert_count nonzero reduced 1
 
-run_case brace-comment 0
+run_case brace-comment 0 ../../bin/prime-check
 assert_count brace-comment build-attempt 1
 assert_count brace-comment combined 1
 assert_count brace-comment direct 0

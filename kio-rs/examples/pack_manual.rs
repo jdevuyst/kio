@@ -9,7 +9,8 @@ fn main() -> std::io::Result<()> {
             "manual packing requires a source checkout",
         ));
     }
-    let bundle = manual_pack::assemble(crate_root.parent().unwrap())?;
+    let root = crate_root.parent().unwrap();
+    let bundle = manual_pack::pack_paths(root, &manual_pack::tracked_paths(root)?)?;
     manual_pack::validate(&bundle)?;
     match args.as_slice() {
         [flag] if flag == "--check" => {

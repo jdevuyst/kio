@@ -155,14 +155,21 @@ impl FixedResourceAdmission {
     }
 
     pub fn acquire(&self) -> Result<FixedResourcePermit, ResourceAdmissionError> {
+        let mut predecessor = None;
+        let decide = |snapshot: &ClaimSnapshot, ticket, predecessor: &mut Option<ClaimMetadata>| {
+            if admission_decision(self.resource, snapshot, ticket) {
+                StoreDecision::Admit
+            } else {
+                if self.resource == FixedResource::Work && self.claim_kind == ClaimKind::Normal {
+                    *predecessor = work_wait_predecessor(snapshot, ticket, self.capacity);
+                }
+                StoreDecision::Wait
+            }
+        };
         let (lease, outcome) =
             self.store
                 .create_pending(self.capacity, self.claim_kind, |snapshot, ticket| {
-                    if admission_decision(self.resource, snapshot, ticket) {
-                        StoreDecision::Admit
-                    } else {
-                        StoreDecision::Wait
-                    }
+                    decide(snapshot, ticket, &mut predecessor)
                 })?;
         let permit = FixedResourcePermit { lease };
         if outcome.decision == StoreDecision::Admit {
@@ -171,12 +178,12 @@ impl FixedResourceAdmission {
 
         loop {
             std::thread::sleep(POLL_INTERVAL);
+            if predecessor.is_some_and(|metadata| self.store.still_pending(metadata)) {
+                continue;
+            }
+            predecessor = None;
             let outcome = self.store.reconsider(&permit.lease, |snapshot, ticket| {
-                if admission_decision(self.resource, snapshot, ticket) {
-                    StoreDecision::Admit
-                } else {
-                    StoreDecision::Wait
-                }
+                decide(snapshot, ticket, &mut predecessor)
             })?;
             if outcome.decision == StoreDecision::Admit {
                 return Ok(permit);
@@ -370,6 +377,25 @@ impl ClaimStore {
         })();
         drop(state_lock);
         outcome
+    }
+
+    fn still_pending(&self, metadata: ClaimMetadata) -> bool {
+        let claims_dir = self.claims_dir();
+        let id = metadata.claim_id();
+        let pending = claim_path(&claims_dir, &id, ClaimFile::Pending);
+        if !pending.is_file() {
+            return false;
+        }
+        let lease = claim_path(&claims_dir, &id, ClaimFile::Lease);
+        let Ok(lease) = OpenOptions::new().read(true).write(true).open(lease) else {
+            return false;
+        };
+        if !matches!(lease.try_lock(), Err(TryLockError::WouldBlock)) {
+            return false;
+        }
+        // Activation creates this marker before removing the pending marker.
+        let active = claim_path(&claims_dir, &id, ClaimFile::Active);
+        matches!(marker_exists(&active), Ok(false))
     }
 
     fn scan(&self) -> Result<ClaimSnapshot, ResourceAdmissionError> {
@@ -1039,6 +1065,35 @@ fn admission_decision(resource: FixedResource, snapshot: &ClaimSnapshot, ticket:
     }
 }
 
+// Keep full scans near the head so a burst of free slots can fill promptly.
+// A pending normal predecessor blocks deeper normal waiters even with free
+// slots. Only the full scan may admit a claim.
+fn work_wait_predecessor(
+    snapshot: &ClaimSnapshot,
+    ticket: u64,
+    capacity: NonZeroUsize,
+) -> Option<ClaimMetadata> {
+    let mut count = 0;
+    let mut predecessor = None;
+    for claim in snapshot.claims() {
+        let metadata = claim.metadata;
+        if claim.state == ClaimState::Pending
+            && metadata.kind == ClaimKind::Normal
+            && metadata.ticket < ticket
+        {
+            count += 1;
+            if predecessor.is_none_or(|previous: ClaimMetadata| previous.ticket < metadata.ticket) {
+                predecessor = Some(metadata);
+            }
+        }
+    }
+    if count >= capacity.get() {
+        predecessor
+    } else {
+        None
+    }
+}
+
 fn work_admission_decision(snapshot: &ClaimSnapshot, contender: &LiveClaim) -> bool {
     if snapshot.has_active_barrier() {
         return false;
@@ -1120,6 +1175,7 @@ mod tests {
         ClaimFile, ClaimKind, ClaimMetadata, ClaimSnapshot, ClaimState, ClaimStore, FixedResource,
         FixedResourceAdmission, LiveClaim, SchedulerResource, StoreDecision, StoreWaitReason,
         WorkMode, activate_claim, admission_decision, claim_path, lock_state, scan_live_claims,
+        work_wait_predecessor,
     };
     use std::fs::{File, OpenOptions, TryLockError};
     use std::num::NonZeroUsize;
@@ -1437,6 +1493,51 @@ mod tests {
             claim(2, 2, ClaimKind::Normal, ClaimState::Pending),
         ]);
         assert!(!admission_decision(FixedResource::Cargo, &full, 2));
+    }
+
+    #[test]
+    fn deep_work_wait_uses_the_nearest_pending_normal_claim() {
+        let capacity = NonZeroUsize::new(2).unwrap();
+        let claims = snapshot([
+            claim(1, 2, ClaimKind::Normal, ClaimState::Pending),
+            claim(2, 2, ClaimKind::Barrier, ClaimState::Pending),
+            claim(3, 2, ClaimKind::Normal, ClaimState::Pending),
+            claim(4, 2, ClaimKind::Normal, ClaimState::Active),
+            claim(5, 2, ClaimKind::Normal, ClaimState::Pending),
+        ]);
+        assert_eq!(work_wait_predecessor(&claims, 3, capacity), None);
+        assert_eq!(
+            work_wait_predecessor(&claims, 5, capacity).map(|metadata| metadata.ticket),
+            Some(3)
+        );
+    }
+
+    #[test]
+    fn work_wait_probe_stops_at_activation_or_unlocked_orphan() {
+        let root = root("work-wait-probe");
+        let store = ClaimStore::open(root.clone(), SchedulerResource::Work).unwrap();
+        let capacity = NonZeroUsize::new(2).unwrap();
+        let (claim, _) = store
+            .create_pending(capacity, ClaimKind::Normal, |_, _| StoreDecision::Wait)
+            .unwrap();
+        assert!(store.still_pending(claim.metadata));
+        let claims_dir = store.claims_dir();
+        // Simulate activation interrupted between the two marker operations.
+        create_zero_byte(&claim_path(&claims_dir, &claim.claim_id, ClaimFile::Active));
+        assert!(!store.still_pending(claim.metadata));
+        assert_eq!(store.scan().unwrap().active_total(), 1);
+        assert!(!store.still_pending(claim.metadata));
+
+        let (orphan, _) = store
+            .create_pending(capacity, ClaimKind::Normal, |_, _| StoreDecision::Wait)
+            .unwrap();
+        assert!(store.still_pending(orphan.metadata));
+        // A concurrent fork can retain the lock across a close until exec.
+        orphan.file.as_ref().unwrap().unlock().unwrap();
+        assert!(!store.still_pending(orphan.metadata));
+        drop(orphan);
+        drop(claim);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -147,23 +147,21 @@ if [ "$combined_failed" -ne 0 ]; then
   exit 1
 fi
 
-emitted_modules="$scratch/emitted-modules"
-(
-  cd "$emitted"
-  find . -type f -name '*.kio' \
-    ! -name '*.pkg.kio' \
-    ! -name '*.dep.kio' \
-    ! -name '*.lock.kio' \
-    ! -name '*.sig.kio' \
-    ! -path './out/*' | LC_ALL=C sort
-) >"$emitted_modules"
-while IFS= read -r relative || [ -n "$relative" ]; do
-  if ! "$KIO_PRIME_CHECK_BIN" "$emitted/$relative" >/dev/null 2>&1; then
-    printf 'kio-prime-roundtrip: emitted file does not parse as Kio: %s\n' "$relative" >&2
-    "$KIO_PRIME_CHECK_BIN" "$emitted/$relative" >&2 || :
-    exit 1
-  fi
-done <"$emitted_modules"
+# The independent verifier checks every file in each batch and diagnoses the
+# failing paths. find splits argv at the platform's command-line limit.
+verifier=$KIO_PRIME_CHECK_BIN
+case "$verifier" in
+  /*|[A-Za-z]:[\\/]*|\\\\*) ;;
+  */*) verifier=$PWD/$verifier ;;
+esac
+if ! (
+  cd "$emitted" && find . -type f -name '*.kio' \
+    ! -name '*.pkg.kio' ! -name '*.dep.kio' ! -name '*.lock.kio' ! -name '*.sig.kio' \
+    ! -path './out/*' -exec "$verifier" {} +
+); then
+  printf 'kio-prime-roundtrip: emitted module verification failed for %s\n' "$KIO_TARGET" >&2
+  exit 1
+fi
 
 # Signature history is a package input, not part of Kio'. Preserve it across
 # the phase boundary so both routes see the same compatibility contract.
@@ -188,50 +186,19 @@ if [ ! -d "$reduced" ]; then
   exit 1
 fi
 
-for root in "$direct" "$reduced"; do
-  if find "$root" -type l | grep -q .; then
-    printf 'kio-prime-roundtrip: artifact tree contains a symbolic link: %s\n' "$root" >&2
-    exit 1
-  fi
-done
-
-direct_dirs="$scratch/direct-dirs"
-reduced_dirs="$scratch/reduced-dirs"
-direct_files="$scratch/direct-files"
-reduced_files="$scratch/reduced-files"
-(
-  cd "$direct"
-  find . -mindepth 1 -type d | LC_ALL=C sort
-) >"$direct_dirs"
-(
-  cd "$reduced"
-  find . -mindepth 1 -type d | LC_ALL=C sort
-) >"$reduced_dirs"
-(
-  cd "$direct"
-  find . -type f | LC_ALL=C sort
-) >"$direct_files"
-(
-  cd "$reduced"
-  find . -type f | LC_ALL=C sort
-) >"$reduced_files"
-
-if ! cmp -s "$direct_dirs" "$reduced_dirs"; then
-  printf 'kio-prime-roundtrip: artifact directory sets differ for %s\n' "$KIO_TARGET" >&2
-  diff -u "$direct_dirs" "$reduced_dirs" >&2 || :
+# Reject links before diff traverses either artifact tree.
+links=$(find "$direct" "$reduced" -type l -print)
+if [ -n "$links" ]; then
+  printf 'kio-prime-roundtrip: artifact tree contains a symbolic link: %s\n' "$links" >&2
   exit 1
 fi
-if ! cmp -s "$direct_files" "$reduced_files"; then
-  printf 'kio-prime-roundtrip: artifact file sets differ for %s\n' "$KIO_TARGET" >&2
-  diff -u "$direct_files" "$reduced_files" >&2 || :
+set -- -qr
+case "${OS:-}:${MSYSTEM:-}" in
+  Windows_NT:*|*:MINGW*|*:MSYS*|*:CYGWIN*)
+    # Git for Windows provides GNU diff. Preserve CRLF bytes in text artifacts.
+    set -- "$@" --binary ;;
+esac
+if ! diff "$@" "$direct" "$reduced"; then
+  printf 'kio-prime-roundtrip: artifact trees differ for %s\n' "$KIO_TARGET" >&2
   exit 1
 fi
-
-while IFS= read -r relative || [ -n "$relative" ]; do
-  if ! cmp -s "$direct/$relative" "$reduced/$relative"; then
-    printf 'kio-prime-roundtrip: artifact bytes differ for %s: %s\n' \
-      "$KIO_TARGET" "$relative" >&2
-    cmp -l "$direct/$relative" "$reduced/$relative" | sed -n '1,8p' >&2 || :
-    exit 1
-  fi
-done <"$direct_files"

@@ -49,7 +49,7 @@ fi
 
 # No declared dependency -> nothing to materialize. Dependency files may live
 # in nested packages such as workdir/demo/library.dep.kio.
-deps=$(find workdir -name '*.dep.kio' -type f -print | sort)
+deps=$(find workdir -name '*.dep.kio' -type f -print) || exit 1
 [ -n "$deps" ] || exit 0
 
 # Regenerate the materialized trees from the dependency source.
@@ -85,32 +85,23 @@ if [ "${KIO_TEST_UPDATE:-0}" = 1 ]; then
   exit 0
 fi
 
-# Drift detection: compare the just-fetched on-disk tree against the
-# committed tree. The case lives in the real working checkout, so
-# `git status --porcelain` over each `<local>/` path reports any
-# difference between HEAD and the regenerated tree (modified, added, or
-# deleted module). An empty report means the committed tree is canonical.
-repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || {
-  printf 'dep-canonical: not inside a git checkout; cannot compare committed tree\n' >&2
+# Compare all declared trees, including paths that disappeared entirely.
+set --
+while IFS= read -r dep; do
+  set -- "$@" "${dep%.dep.kio}"
+done <<EOF
+$deps
+EOF
+drift=$(git --literal-pathspecs status --porcelain -- "$@") || {
+  printf 'dep-canonical: cannot compare regenerated dependency trees with the Git index\n' >&2
   exit 2
 }
-
-case_dir=$(pwd)
-drift=""
-for d in $deps; do
-  local_name=$(basename "$d" .dep.kio)
-  tree="$case_dir/$(dirname "$d")/$local_name"
-  [ -d "$tree" ] || continue
-  status=$(git -C "$repo_root" status --porcelain -- "$tree" 2>/dev/null)
-  [ -n "$status" ] && drift="$drift$status
-"
-done
 
 if [ -n "$drift" ]; then
   # shellcheck disable=SC2016 # backticks are literal in the user message
   printf 'dep-canonical: committed materialized tree drifted from `kio dep fetch` output\n' >&2
   printf '(regenerate and commit: rerun ci/checks/repo-lint/dep-materialization.sh --write):\n' >&2
-  printf '%s' "$drift" | sed 's/^/  /' >&2
+  printf '%s\n' "$drift" | sed 's/^/  /' >&2
   exit 1
 fi
 

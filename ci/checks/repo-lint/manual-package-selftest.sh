@@ -1,6 +1,7 @@
 #!/bin/sh
 # Check source-crate preparation, manual-source guards, and Cargo forwarding.
 set -eu
+unset GIT_INDEX_FILE
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../../.." && pwd)
 scratch_parent=${TMPDIR:-"$REPO_ROOT/target"}
@@ -127,4 +128,25 @@ printf 'changed\n' >>"$scratch/TERMINOLOGY.md"
 reject_before_cargo
 git -C "$scratch" add -- TERMINOLOGY.md
 reject_before_cargo
+# The bundled-manual audit can supply Cargo's existing CLI-enabled build-script executable.
+if [ "$#" -eq 1 ]; then (
+  build_script=$(CDPATH='' cd -- "$(dirname -- "$1")" && pwd)/$(basename -- "$1")
+  cd "$scratch"
+  GIT_INDEX_FILE='alternate index'
+  export GIT_INDEX_FILE
+  cp .git/index "$GIT_INDEX_FILE"
+  touch AGENTS.md DESIGN.md kio-rs/build.rs kio-rs/Cargo.lock
+  git add -- AGENTS.md DESIGN.md ci/cargo.sh
+  mkdir out
+  CARGO_MANIFEST_DIR="$scratch/kio-rs" CARGO_PKG_VERSION=0 OUT_DIR="$scratch/out" \
+    "$build_script" >directives
+  selected_index=$(git rev-parse --path-format=absolute --git-path index)
+  selected_index=${selected_index%"$(printf '\r')"}
+  for dependency in 'cargo:rerun-if-env-changed=GIT_INDEX_FILE' "cargo:rerun-if-changed=$selected_index"; do
+    if ! grep -Fxq "$dependency" directives; then
+      printf 'manual-package-selftest: missing %s\n' "$dependency" >&2
+      exit 1
+    fi
+  done
+); fi
 printf '%s\n' 'manual-package-selftest: preparation, flags, exit status, and tracked input guards pass'

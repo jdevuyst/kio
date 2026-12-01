@@ -33,18 +33,26 @@ use kio_ci_scheduler as compiler_admission;
 
 #[path = "../shared/artifact_identity.rs"]
 mod artifact_identity;
+#[path = "../shared/build_cache/mod.rs"]
+mod build_cache;
 #[path = "../shared/canonical.rs"]
 mod canonical;
+#[path = "../java/class_cache.rs"]
+mod class_cache;
 #[path = "../shared/compiler_failure.rs"]
 mod compiler_failure;
 #[path = "../shared/compiler_observer.rs"]
 mod compiler_observer;
 #[path = "../shared/host_api.rs"]
 mod host_api;
+#[path = "../shared/path_display.rs"]
+mod path_display;
 #[path = "../shared/protocol.rs"]
 mod protocol;
 #[path = "../shared/runner.rs"]
 mod runner;
+#[path = "../shared/runner_cache_env.rs"]
+mod runner_cache_env;
 
 use artifact_identity::{ArtifactIdentity, ArtifactIdentityArgs, pascal_case};
 use canonical::{ArrayOp, CanonicalKind};
@@ -69,6 +77,12 @@ Arguments:
                  `specs/backends/java.md`.
 
 Environment:
+  KIO_TEST_RUNNER_BUILD_CACHE_DIR
+                 Optional directory for reusing compiled Java classes.
+  KIO_TEST_RUNNER_BUILD_CACHE_SIZE
+                 Optional per-cache size limit in bytes or K/M/G/T.
+  KIO_TEST_RUNNER_CACHE_DISABLE
+                 Set to 1 to compile directly on every invocation.
   KIO_DEBUG_TEST_RUNNER_COMPILER_OBSERVER
                  Optional internal debug executable placed outermost
                  around each actual `javac` compile. The value is one
@@ -180,6 +194,14 @@ fn run(args: &[String]) -> i32 {
         }
     };
 
+    let compiler = match class_cache::JavaCompiler::new(compiler_admission, compiler_observer) {
+        Ok(compiler) => compiler,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return EXIT_USAGE;
+        }
+    };
+
     // The coexist protocol is the one two-artifact protocol: exactly two
     // positional output dirs; every other protocol takes exactly one.
     if coexist {
@@ -189,8 +211,7 @@ fn run(args: &[String]) -> i32 {
                 &identities[0],
                 Path::new(*b),
                 &identities[1],
-                &compiler_observer,
-                &compiler_admission,
+                &compiler,
             ) {
                 Ok(code) => code,
                 Err(e) => {
@@ -214,8 +235,7 @@ fn run(args: &[String]) -> i32 {
     };
 
     JavaRunner {
-        compiler_observer,
-        compiler_admission,
+        compiler,
         protocol,
         identity: identities.into_iter().next().unwrap(),
     }
@@ -233,8 +253,7 @@ fn run_coexist(
     identity_a: &ArtifactIdentity,
     dir_b: &Path,
     identity_b: &ArtifactIdentity,
-    compiler_observer: &CompilerObserver,
-    compiler_admission: &compiler_admission::CompilerAdmission,
+    compiler: &class_cache::JavaCompiler,
 ) -> Result<i32, String> {
     let a = emitted_package(dir_a, identity_a)?;
     let b = emitted_package(dir_b, identity_b)?;
@@ -294,14 +313,7 @@ fn run_coexist(
     fs::write(build_dir.join("Driver.java"), driver)
         .map_err(|e| format!("writing Java driver in {}: {e}", build_dir.display()))?;
     java_files.push(PathBuf::from("Driver.java"));
-    compile_and_run_driver(
-        &build_dir,
-        &java_files,
-        compiler_observer,
-        compiler_admission,
-        input,
-        &[],
-    )
+    compile_and_run_driver(&build_dir, &mut java_files, compiler, input, &[])
 }
 
 fn render_coexist_host(
@@ -397,30 +409,13 @@ fn copy_package_tree(
 /// the coexist path.
 fn compile_and_run_driver(
     build_dir: &Path,
-    java_files: &[PathBuf],
-    compiler_observer: &CompilerObserver,
-    compiler_admission: &compiler_admission::CompilerAdmission,
+    java_files: &mut [PathBuf],
+    compiler: &class_cache::JavaCompiler,
     input: compiler_admission::NativeCompileInput,
     java_args: &[&str],
 ) -> Result<i32, String> {
-    let mut compile = javac_compile_command(compiler_observer);
-    for f in java_files {
-        compile.arg(f);
-    }
-    compile.current_dir(build_dir);
-    let admitted = compiler_admission
-        .acquire_native_for(&mut compile, input)
-        .map_err(|e| format!("acquiring compiler admission: {e}"))?;
-    let compile = admitted
-        .output()
-        .map_err(|e| format!("spawning {}: {e}", javac_command()))?;
-    if !compile.status.success() {
-        return Err(format!(
-            "javac failed in {}: {}",
-            build_dir.display(),
-            compiler_failure::describe(&compile)
-        ));
-    }
+    java_files.sort();
+    compiler.prepare_classes(build_dir, java_files, input)?;
     let mut child = Command::new(java_command())
         .args(java_args)
         .arg("-cp")
@@ -438,13 +433,40 @@ fn compile_and_run_driver(
     Ok(status.code().unwrap_or(EXIT_RUNTIME_FAILURE))
 }
 
+fn compile_classes(
+    build_dir: &Path,
+    java_files: &[PathBuf],
+    observer: &CompilerObserver,
+    compiler_admission: &compiler_admission::CompilerAdmission,
+    input: compiler_admission::NativeCompileInput,
+) -> Result<(), String> {
+    let mut compile = javac_compile_command(observer);
+    for f in java_files {
+        compile.arg(f);
+    }
+    compile.current_dir(build_dir);
+    let admitted = compiler_admission
+        .acquire_native_for(&mut compile, input)
+        .map_err(|e| format!("acquiring compiler admission: {e}"))?;
+    let compile = admitted
+        .output()
+        .map_err(|e| format!("spawning {}: {e}", javac_command()))?;
+    if !compile.status.success() {
+        return Err(format!(
+            "javac failed in {}: {}",
+            build_dir.display(),
+            compiler_failure::describe(&compile)
+        ));
+    }
+    Ok(())
+}
+
 fn javac_compile_command(compiler_observer: &CompilerObserver) -> Command {
     compiler_observer.command(std::ffi::OsStr::new(javac_command()), None)
 }
 
 struct JavaRunner {
-    compiler_observer: CompilerObserver,
-    compiler_admission: compiler_admission::CompilerAdmission,
+    compiler: class_cache::JavaCompiler,
     protocol: RunnerProtocol,
     identity: ArtifactIdentity,
 }
@@ -477,9 +499,8 @@ impl TestRunner for JavaRunner {
         };
         compile_and_run_driver(
             &build_dir,
-            &java_files,
-            &self.compiler_observer,
-            &self.compiler_admission,
+            &mut java_files,
+            &self.compiler,
             input,
             java_args,
         )
@@ -2843,20 +2864,13 @@ mod tests {
                 }
                 let observer = compiler_observer::admission_probe(&root);
                 let admission = CompilerAdmission::shared(root.join("schedule"), 4).unwrap();
+                let compiler = class_cache::JavaCompiler::direct(admission, observer);
                 let error = if coexist {
-                    run_coexist(
-                        &root,
-                        &identities[0],
-                        &root,
-                        &identities[1],
-                        &observer,
-                        &admission,
-                    )
-                    .unwrap_err()
+                    run_coexist(&root, &identities[0], &root, &identities[1], &compiler)
+                        .unwrap_err()
                 } else {
                     let runner = JavaRunner {
-                        compiler_observer: observer,
-                        compiler_admission: admission,
+                        compiler,
                         protocol: RunnerProtocol::CompileOnly,
                         identity: identities[0].clone(),
                     };

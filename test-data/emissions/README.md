@@ -47,7 +47,9 @@ cd "$scratch/workdir"
 "$KIO_BIN" build "$KIO_TARGET"
 ```
 
-The orchestrator also pins `--cache-base` below its own temporary root. Emission builds therefore leave neither `out/` nor a Kio cache in the checked-in case and do not use the machine-shared test-runner artifact cache.
+The orchestrator also pins `--cache-base` below its own temporary root. Emission builds therefore leave neither `out/` nor a Kio cache in the checked-in case and do not use the machine-shared test-runner artifact cache. Go cases share compiled Go
+objects within one emissions invocation. Directly invoked cases retain their
+native cache defaults. Each case still runs its own host assertions.
 
 ## `HOST_INTERFACE`
 

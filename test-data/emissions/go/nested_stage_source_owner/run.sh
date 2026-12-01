@@ -13,7 +13,7 @@ cd "$scratch/host"
 run_test() {
   GOENV=off GOEXPERIMENT='' GOTOOLCHAIN=local GOWORK=off \
     GOPROXY=off GOSUMDB=off GOTELEMETRY=off CGO_ENABLED=0 \
-    GOCACHE="$scratch/gocache" GOTMPDIR="$scratch/gotmp" \
+    GOCACHE="${GOCACHE:-$scratch/gocache}" GOTMPDIR="$scratch/gotmp" \
     TEST_TELEMETRY_DIR="$scratch/telemetry" go test -count=1
 }
 if ! run_test >"$scratch/test.log" 2>&1; then

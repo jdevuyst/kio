@@ -17,20 +17,23 @@ pub fn prepare(core_root: &std::path::Path) {
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("build output directory"));
     let root = core_root.parent().expect("crate parent");
     if manual_pack::is_checkout(core_root) {
-        for path in ["docs", "specs", "KIO-FOR-AGENTS.md", "TERMINOLOGY.md"] {
+        let paths = manual_pack::tracked_paths(root).expect("inventory tracked manual sources");
+        for path in &paths {
             println!("cargo:rerun-if-changed={}", root.join(path).display());
         }
-        let git_dir = Command::new("git")
+        // Staging an existing ignored file can add a manual input without changing the file.
+        println!("cargo:rerun-if-env-changed=GIT_INDEX_FILE");
+        let git_index = Command::new("git")
             .current_dir(root)
-            .args(["rev-parse", "--absolute-git-dir"])
+            .args(["rev-parse", "--path-format=absolute", "--git-path", "index"])
             .output()
             .expect("locate manual inventory index");
-        assert!(git_dir.status.success(), "locate manual inventory index");
+        assert!(git_index.status.success(), "locate manual inventory index");
         println!(
-            "cargo:rerun-if-changed={}/index",
-            String::from_utf8_lossy(&git_dir.stdout).trim()
+            "cargo:rerun-if-changed={}",
+            String::from_utf8_lossy(&git_index.stdout).trim_end_matches(['\r', '\n'])
         );
-        let bundle = manual_pack::assemble(root).expect("assemble bundled manual");
+        let bundle = manual_pack::pack_paths(root, &paths).expect("assemble bundled manual");
         manual_pack::snapshot(&bundle, &output, false).expect("write bundled manual");
     } else {
         let directory = core_root.join("manual");

@@ -33,8 +33,13 @@ causal negative evidence rather than relying only on a green check.
 ## Freshness and packaging
 
 Inspect the ordinary CI freshness check and its shared packer implementation.
-Verify add/edit/rename/remove rebuild evidence, including Git inventory changes;
-ordinary builds regenerate private output automatically. Packaging regenerates
+Verify add/edit/rename/remove rebuild evidence. Switch a warm build to a relative
+`GIT_INDEX_FILE`, add and remove a manual file only in that index, then switch
+back. Check the bundled bytes after each change and freshness on an unchanged
+repeat. [The packaging self-test](../../../ci/checks/repo-lint/manual-package-selftest.sh)
+accepts an existing CLI-enabled compiler build-script executable as its sole
+argument to check the selected index path and environment watch directly.
+Packaging regenerates
 the Git-ignored crate snapshot before Cargo's file inventory; explicit package
 inclusion must retain both generated files without shipping caches or unrelated
 inputs. Inspect every package/publish entry point's shared preparation helper,

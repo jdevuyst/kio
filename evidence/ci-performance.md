@@ -18,6 +18,77 @@ Source: `ci/infra/kio-test-runner-rs/src/shared/opt_profile.rs`.
 
 The one perf-only lever they invited — threading rustc `-C codegen-units` on the `optimized` profile, where codegen dominates more than at `opt-level=1` — was **re-measured and rejected**: on the largest emitted crate (`dyn_load_prime`, cache-miss, several iterations) codegen-units 1 vs nproc is a wash (~1.00x) at both `opt-level=1` and `opt-level=2`, because rustc's front end is single-threaded and codegen stays a small fraction even at `-O2`. It is therefore not threaded on any profile.
 
+### Haskell executable builds
+
+The Haskell runner publishes one host executable. Its private `cabal.project` sets
+`shared: False` so Cabal builds each generated library once for that executable.
+Both `v2-build` and `list-bin` read this project, and its bytes participate in the
+runner cache key. The distributed Cabal library retains its normal build settings.
+
+On Linux with GHC 9.10.3 and cabal-install 3.16.1.0, the runner at `cb40fb269a`
+and the runner with this project setting built identical emitted packages in
+separate empty caches. Times cover the complete runner invocation, including
+the host program. The ordinary case used two cold runs per version in opposite
+orders. The two-package case used one cold run per version.
+
+| Golden | GHC profile | Mean wall before / after | Mean CPU before / after | Library `.dyn_o` files before / after |
+| --- | --- | --- | --- | --- |
+| `exec_comptime_literal_constructors` | `default` (`-O0`) | 5.89 / 5.33 s | 6.07 / 5.48 s | 10 / 0 |
+| `ffi_two_packages_coexist` | `optimized` (`-O2`) | 7.95 / 7.47 s | 8.19 / 7.71 s | 18 / 0 |
+
+Both versions produced the checked host output after Cabal's build directory
+had been removed, including when the executable was copied to a fresh directory.
+A warm invocation made zero Cabal calls. Each profile received a different cache
+key after the project setting changed. These measurements cover cold Haskell
+runner builds on the measured platform.
+
+## Invocation-local Go emission object cache
+
+On Linux amd64 with Go 1.27.4, two previously isolated emission clients
+(`zero_nominal_payload` and `nested_stage_source_owner`) ran
+`go test -x -count=1` against the same pre-emitted packages. The Kio generator
+was `bd9d73c627da51c37c4ff134f0a196729f9fe90e`. Package emission stayed outside
+the timed region. Both arms ran offline with CGO disabled and with the
+same pinned toolchain and per-case scratch. The isolated arm started with
+two empty build caches. The shared arm started with one empty build cache
+and reused it for the second client.
+
+| Client order | Isolated wall | Shared wall | Go compiler commands |
+| --- | ---: | ---: | ---: |
+| Zero nominal, then stage owner | 11.24 s | 5.59 s | 264 → 135 |
+| Stage owner, then zero nominal | 10.78 s | 5.63 s | 264 → 135 |
+
+All test executions passed. An inherited-cache control, `source_owned_rows`,
+ran `go run -x .` in 0.08 s with an already warm cache for that exact client
+and in 0.42 s with the invocation cache populated only by the two preceding
+clients. It produced the same output and ran zero vs two compiler commands.
+This comparison measures the cold pair's repeated compilation and the
+separate warm-client tradeoff. It gives no whole-gate timing estimate.
+
+The [emissions orchestrator](../ci/checks/orchestrators/emissions-tests.sh)
+owns the temporary cache directory. Native clients retain their distinct test
+invocations, including the stage-owner case's separate rejection check.
+Independent test runners retain their own cache policy.
+
+## Python installed-package emission test
+
+The `python/native_packages` fixture builds two wheels from the generated
+package directories in normal namespace order. With the namespaces swapped,
+it builds both wheels from source distributions. Both installs exercise the
+runtime, positive and negative typing checks and independent uninstall. The
+reinstall control rebuilds the one package with changed source. This cuts
+package emissions from ten to seven, wheels from eleven to seven and source
+distributions from four to two.
+
+On Linux with the same Kio executable (`bd9d73c627`), Python 3.12.16,
+Pyright 1.1.411, mypy 2.4.0 and the same offline setuptools 78.1.1 wheel,
+all four A/B/B/A runs produced the expected host output. The original
+fixture at `02a3429fed` took 34.98 and 27.41 seconds. The revised fixture
+took 23.13 and 23.79 seconds. The first original run had higher wall time
+than the second. Both adjacent comparisons improved. In those same runs,
+user-plus-system CPU was 29.04 and 31.02 seconds for the original and
+26.42 and 27.28 seconds for the revised fixture.
+
 ## Native resource engine and adaptive compiler feedback
 
 Source: `ci/infra/kio-ci-scheduler-rs/`, reached through `ci/schedule.sh`.
@@ -209,6 +280,82 @@ The collector repairs evidence attribution but does not itself improve
 scheduling; this result does not justify its lasting maintenance cost. Preserve
 the experiment and measurements without changing live admission. This rejects
 the tested candidates, not all within-run learning approaches.
+
+### Polling deep work queues
+
+The fixed-work scheduler checks whether a live FIFO predecessor is still
+pending before repeating a full claim scan. An active marker takes precedence
+if both state markers are present. Only a full scan admits a job.
+In a Linux A/B/B/A comparison against `02a3429fed` (Rust 1.99.0,
+development profile, no debug info or incremental builds), eight shell jobs
+held the slots while 24 more queued in a fixed order. Each arm used a fresh
+claim store. After one queued job was killed, a barrier was queued, and
+the holders spent three seconds waiting for release. One holder and its
+child were killed at release. Every arm admitted the barrier first and
+finished all 23 surviving jobs. A separate single-slot control preserved
+FIFO order for ten jobs on each binary.
+
+| Measurement | Original, first / last arm | Predecessor check, middle arms |
+| --- | ---: | ---: |
+| Scheduler and shell child CPU | 3.286 / 3.369 s | 1.461 / 1.572 s |
+| Median short-job start after barrier release | 129 / 109 ms | 92 / 97 ms |
+| Last short-job start after barrier release | 245 / 228 ms | 150 / 155 ms |
+| Wall time including the three-second hold | 3.268 / 3.240 s | 3.166 / 3.192 s |
+
+Child CPU fell by 54% in this fixed workload. Full-gate timing is measured
+separately.
+
+### Reading typed output plans before compiler admission
+
+The corpus compiler proxy at `02a3429fed` required a compiler permit for
+both `debug build-output-plan` and the subsequent build. Running the
+manifest-only query directly leaves the actual build under admission. The
+compiler-proxy self-test holds the only slot and checks that the query can
+finish while a typed build and a different debug command wait.
+
+A Linux trial used the same binaries, warm caches, default adaptive compiler
+admission, and 24 regular goldens selected with implementation seed
+1129876268. Twelve ran TypeScript, eight ran Python and four ran JavaScript.
+All 48 case and invariant verdicts and their implementation assignments
+matched across a warm-up, an A/B/B/A block and a B/A/A/B block.
+
+| Mean over four runs per version | Original | Direct output plan |
+| --- | ---: | ---: |
+| Whole 24-case invocation | 18.148 s | 17.308 s |
+| From worker dispatch to completion | 8.060 s | 7.231 s |
+| Child CPU | 46.139 s | 45.593 s |
+
+Each block improved in mean wall time. Individual wall times overlapped.
+The worker interval fell in all four adjacent comparisons.
+
+## Cargo freshness during manual and grammar checks
+
+The bundled manual build watches each tracked source and the Git index for
+membership changes. The highlight check regenerates the parser in its
+private build directory and compares the generator outputs with the
+checked-in files before compiling its WebAssembly parser.
+
+On Linux, two checkouts of `02a3429fed` used Rust 1.99.0, Tree-sitter 0.26.9,
+and `cargo check --locked --no-default-features --features prime,cli --lib`.
+The comparison read the actual library freshness flag from Cargo's JSON
+and the dirty reason from its verbose log. Each column used its own
+settled warm build.
+
+| Trigger | Original | Tracked manual paths and isolated generation |
+| --- | --- | --- |
+| Warm check | 0.71 s, fresh | 0.68 s, fresh |
+| Write ignored site output | 3.02 s, dirty (docs directory) | 0.66 s, fresh |
+| Regenerate identical parser and run Git status | 2.97 s, dirty (Git index) | 0.67 s, fresh |
+
+The original generator rewrote six tracked files without changing their
+bytes. The revised check preserved their timestamps and rejected a stale
+`parser.c`. Staging a pre-existing ignored file, editing its contents,
+renaming it, and removing it from the index all rebuilt with the expected
+manual bytes. The final archive and inventory matched the control. A warm
+switch to a relative `GIT_INDEX_FILE`, edits to that index and switching
+back also produced the expected manual contents with the default index
+untouched. Unchanged repeats stayed fresh. These measurements cover a library check. The measured seconds cannot be
+extrapolated to a full test-profile build.
 
 ## Standalone Cargo compiler-only admission
 
@@ -510,3 +657,246 @@ and 7,351.5 seconds task CPU, hygiene took 622 and 698.4, and website took
 was 189 seconds shorter, but retained caches and scheduling differences prevent
 attributing that whole difference to the test-profile change. The 30-minute
 objective remains unmet.
+
+## Golden worker tuple parsing and early dispatch
+
+Sources: `ci/run-tests.sh` and
+`test-data/goldens/15_macro_error/derive_wide_failed_subgoals/RUN_EARLY`.
+
+A Linux warm comparison used 36 regular golden cases across all eight
+native targets, the same compiler and runners per arm, `SAMPLE_IMPL` seed
+1129876268, default admission and a shared private runner cache warmed before
+timing. Both arms used the development toolchains and omitted the broad
+gate's extra per-case checks. Replacing nine per-implementation `awk`
+substitutions with one shell `read` produced the following results.
+
+| Order | Parser | Wall seconds | User and system CPU seconds |
+| --- | --- | ---: | ---: |
+| 1 | Separate processes | 11.781 | 46.876 |
+| 2 | One shell read | 11.380 | 44.510 |
+| 3 | One shell read | 11.501 | 43.170 |
+| 4 | Separate processes | 12.412 | 44.887 |
+
+An independent two-arm comparison added the wide derive diagnostic as
+case 37. Both arms used the original tuple parser and the same cases,
+tools, cache, seed and default admission. Dispatching the wide case
+first instead of last reduced wall time from 73.955 to 66.759 seconds.
+All arms passed, with byte-identical ordered reports within each
+comparison. The dispatch comparison checked the expected wide derive
+diagnostic. In two completed broad runs the
+wide case finished alone about two minutes after the remaining regular
+cases. The controlled measurements apply to the subsets and establish
+no whole-gate time saving.
+
+Each worker also looks up its case directory, compiler, implementation list
+and package name in the dispatch table. A Linux shell comparison read every
+eighth row of the same 1,780-unit table, for 223 lookups in each run. The
+original four field-extraction pipelines and key translation took 7.05 and
+7.73 seconds including the lookup. Returning the fields from the lookup and
+reading them with shell builtins took 1.39 and 1.42 seconds. Both orders
+produced byte-identical fields and scratch paths. Separate controls covered
+empty fields and paths containing spaces or backslashes.
+
+## Go semantic-index client checks
+
+The positive host and 15 invalid clients are independent Go packages.
+One `go build -p=1 -json` compiles them one package at a time. The case
+runs the positive executable and requires the expected diagnostic from
+each invalid client's own source file and package. Changing the wrong-role
+client to pass the correct role made the case fail on that client.
+[Semantic-index host case](../test-data/emissions/go/exact_semantic_indices/run.sh)
+
+A Linux comparison with Go 1.27.4 ran the complete case through
+`ci/run-tests.sh` with the same Kio compiler, host sources, format check
+and default adaptive admission. Four alternating pairs shared a warm Go
+object cache after one warm-up run per variant. A separate pair started
+with an empty Go object cache for each variant.
+
+| Complete case | Separate Go invocations | Batched Go invocation |
+| --- | ---: | ---: |
+| Warm median wall | 6.51 s | 5.15 s |
+| Warm median CPU | 9.74 s | 7.15 s |
+| Warm median peak RSS | 122 MiB | 134 MiB |
+| Cold wall | 9.67 s | 11.13 s |
+| Cold CPU | 21.84 s | 21.40 s |
+| Native Go compiler admissions per run | 16 | 1 |
+
+Both variants also used two Kio compiler admissions. The isolated cold
+run paid for sequential dependency compilation. The emissions suite
+shares Go objects across its cases. The wall time saved in a whole gate
+depends on which objects are already available and which jobs compete
+for admission.
+
+## Golden named-policy inventory
+
+The golden orchestrator builds a marker cohort before Cargo when an explicit
+named policy needs membership validation. It lists matching `expected.exit`
+files with one POSIX `find` and removes the known suffix in the shell.
+[Golden orchestrator](../ci/checks/orchestrators/golden-tests.sh)
+
+The comparison ran the public orchestrator over the same 1,780 Linux golden
+cases and stopped at its first Cargo request. Each policy had one warm-up
+pair and three alternating measured pairs. Registry checks and named-set
+validation ran in both variants.
+
+| Policy | Previous median wall / CPU | Selected cohorts only, median wall / CPU |
+| --- | ---: | ---: |
+| Default `SAMPLE_IMPL` | 12.52 / 12.57 s | 0.18 / 0.19 s |
+| `dyn-load-prime:smoke` | 12.47 / 12.52 s | 0.54 / 0.55 s |
+
+The default produced zero cohort files. An explicit two-policy control
+reproduced all 474 direct Prime and 666 dynamic Prime case names byte for
+byte. A failing `find` that emitted a partial list propagated its exit status
+in both variants. The coverage-policy self-test catches eager inventory before
+the stubbed build and exercises named-policy selection and rejection.
+
+In a warm broad run the original inventory command alone took 42.49 seconds
+while other jobs were active. Earlier eligibility for Cargo can overlap with
+other jobs' compiler requests, so the isolated saving does not predict
+whole-gate wall time.
+
+## Go canonical value-view clients
+
+The five invalid clients each compile as an independent package in the same
+`go build -p=1 -json` invocation as the positive host. Each rejection must
+name its negative source file and match its own expected diagnostic. The
+positive executable runs its original assertions. Making the private-payload
+probe valid caused the fixture to fail on that probe.
+[Canonical value-view host case](../test-data/emissions/go/canonical_value_views/run.sh)
+
+Four alternating warm pairs on Linux with Go 1.27.4 ran the full fixture and
+format check through the baseline-aware harness. Each arm used the same Kio
+compiler, one Kio admission and a shared, already-warm Go object cache.
+Separate calls took a median 3.81 seconds wall and 5.52 seconds CPU. The batch
+took 3.86 seconds wall and 5.24 seconds CPU. An earlier four-pair comparison,
+before selecting the Python command by platform, measured 4.14 versus 3.60
+seconds wall. One independent empty-cache pair at that stage took 7.75 versus
+9.87 seconds. These wall measurements show the cost of the fixture depends
+on cache state and provide no consistent warm wall-time reduction.
+
+Go admissions fell from six to one in every comparison. In a warm broad run
+of the separate-call version, the positive host waited at least 16.9 seconds
+for Go admission and the five negative clients waited at least 67.0 more in
+total. Queued checks overlap other jobs, so these waits do not measure the
+whole-gate saving.
+
+## Corpus baseline selection
+
+The harness joins its package and execution inventories once to select
+which cases may vary their backend baseline. Across 1,780 regular
+goldens on Linux, four alternating pairs produced identical ordered
+policy rows. Median wall time to validate execution modes and select
+policies fell from 8.03 seconds to 0.24 seconds, with CPU time falling
+from 8.11 seconds to 0.24 seconds. These measurements cover selection
+before dispatch. The baseline environment self-test exercises the actual
+manifest rewrite, preserved selectors and contribution policy.
+
+## Comparing emitted artifact trees
+
+A round trip checks each emitted regular module with the independent Prime
+verifier. The verifier accepts multiple input paths, so the harness submits
+them in batches bounded by the platform command-line limit. It then checks
+both target trees for symbolic links and uses recursive `diff` to compare
+their directory entries and file contents.
+
+On Linux, four interleaved pairs compared the same eight pairs of generated
+artifact trees, one per host backend. The trees contained 3–13 files each.
+The median time for all eight comparisons fell from 0.427 to 0.060 seconds.
+In a separate four-pair measurement, verifying four emitted Kio′ trees
+with 1, 4, 7 and 15 modules took 0.158 seconds with one verifier process
+per file and 0.088 seconds with batched arguments. Both measurements
+exclude compilation. The round-trip self-test checks a changed byte after
+a NUL, differing line endings, an extra empty directory, a symbolic link
+and failure in one of two verified modules. The smoke package also passed
+through both compilation routes on all eight host targets.
+
+## Java runner class cache
+
+Eight regular Java goldens selected by the sampled broad gate ran twice in
+opposite orders with direct compilation and with a warm class cache. Each
+invocation started a fresh JVM and produced its expected output. A compiler
+observer counted every real `javac` launch. The means per case on Linux
+with JDK 21 include JDK fingerprinting, class restoration and JVM execution.
+
+| Runner state | Mean wall | Mean CPU | Actual `javac` launches |
+| --- | ---: | ---: | ---: |
+| Direct, two passes | 1.258 s | 3.940 s | 16 of 16 |
+| Cold cache, one pass | 1.509 s | 4.304 s | 8 of 8 |
+| Warm cache, two passes | 0.344 s | 0.513 s | 0 of 16 |
+
+An earlier packaging prototype ran the same eight complete goldens, including
+Kio compilation and normal per-case checks. Their direct passes took 20.04
+and 20.23 seconds wall, a cold pass took 21.26 seconds, and warm passes took
+17.09 and 18.73 seconds. All selected baselines, results and invariant
+checks matched. The final archive stores only compiled class files.
+
+A sampled broad run had 83 successful ordinary Java runner cases. Repeating
+every entry warm at the measured mean would save about 284 process CPU
+seconds. The first run with an empty cache still pays compilation and
+archiving, and native jobs overlap. Whole-gate wall time depends on which
+entries are warm and how they fall on its critical path.
+
+Controls exercised a changed source filename and contents, an invalid
+public-class filename twice, a mutable external class path and compiler
+argument file, two simultaneous callers for the same key, and a two-package
+coexist host. Changed standard input and a nonzero runtime exit were
+observed on warm hits. Archive inspection found nested class files
+under their original names and excluded staged sources and
+an observer marker.
+
+A separate launcher control wrapped the real JDK compiler in a same-named
+script that read an argument file. Switching a valid flag to an invalid
+flag after the first run exposed a stale successful hit. With the native
+launcher check, the second compilation rejected the flag, matching direct
+compilation. A scripted archiver was bypassed on both runs. A native JDK
+matching `JAVA_HOME` still compiled once and ran the JVM twice.
+
+## Corpus compiler launch overhead
+
+The case-local Kio proxy locates its metadata directly for ordinary
+`bin/<compiler>` paths. The scheduler facade resolves its own directory
+only when a helper needs it, validates a preconfigured scheduler path in
+the current shell, and creates the state directory only when missing.
+The facade still checks for closed standard input before any helper can
+reuse its descriptor. Both layers invoke the same compiler with the same
+native admission policy.
+
+Four interleaved, opposite-order pairs ran the same regular golden's actual
+format, manifest query, build and test commands on Linux. Both arms used
+the same gate compiler, native scheduler, warm package and toolchain.
+The median paired reductions per call were:
+
+| Operation | Samples per arm | Wall saved | CPU saved |
+| --- | ---: | ---: | ---: |
+| Format check | 128 | 6.91 ms | 7.57 ms |
+| Build output plan | 128 | 6.58 ms | 6.80 ms |
+| Build | 48 | 25.99 ms | 27.23 ms |
+| Test | 48 | 23.18 ms | 24.88 ms |
+
+The passing golden log and case inventories identify 2,733 format calls,
+1,999 round-trip manifest queries, at least 1,019 standard builds and 636
+standard test commands. Custom scripts and additional round-trip builds
+contribute further calls. The per-unit cache clear uses the compiler
+directly.
+
+The harness now obtains a check script's basename only when reporting its
+failure. The same golden gate made 10,974 case-binary and 8,976 per-impl
+checks. Four alternating pairs on the eight real check filenames, repeated
+30 times per arm, saved a median 1.425 seconds wall and 1.442 seconds CPU
+per 240 successful checks. The relative-path harness self-test exercises
+failure labels with spaces at both routing levels.
+
+Two opposite-order pairs ran 24 complete regular goldens, three per host
+backend. Every arm matched the original gate's 96 selection, baseline and
+result lines, and traced 83 admitted plus 65 unadmitted Kio calls. With
+both changes, elapsed time fell from 40.99 to 40.75 seconds and from 42.63
+to 41.92 seconds. CPU time fell from 163.57 to 157.28 seconds and from
+176.19 to 165.72 seconds. Earlier pairs changing only the proxy and
+scheduler took 40.62 versus 47.26 seconds, and 40.88 versus 38.20 seconds.
+These complete-case timings include concurrent work and toolchain checks.
+They do not establish a whole-gate wall-time reduction.
+
+An execution trace of the original build showed two `dirname` processes
+and one `mkdir` ahead of native compiler admission. The revised build
+entered the same scheduler once and launched the same compiler. Formatting
+eliminated one `dirname` and continued to launch the compiler directly.

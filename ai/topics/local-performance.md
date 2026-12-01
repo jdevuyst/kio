@@ -15,6 +15,21 @@ A broad `ci/all.sh` pass is expensive because it combines a `kio-rs` build with 
 
 For language/runtime codegen changes or golden edits, prefer focused golden filters with the coverage required by [`local-ci.md`](local-ci.md) § Scoping a test pass. For generated-host ABI or durable artifact-shape changes, use an exact backend-first emission selector instead. That keeps backend-divergence coverage where it matters without paying for unrelated cases; emissions still supplement and never replace runtime goldens.
 
+### Investigating broad gate performance
+
+Compare group and case timings with the last comparable fast run. Investigate
+material slowdowns introduced by recent changes even when other work got
+faster and the gate as a whole improved. Use the critical path to distinguish
+their effect on the total from the cost of the individual workloads. Check what changed in
+that interval, including generated host code, native builds and test coverage.
+Distinguish time spent waiting to start from time spent doing the work.
+
+Where seeds, toolchains, build profiles, cache warmth or competing work
+differ, record those differences and repeat the affected workload under
+matched conditions before attributing a slowdown. Track a recent regression
+until it is explained or repaired, even if an optimization elsewhere brings
+the total gate time below its target.
+
 ## Machine shape and contention
 
 On constrained CPU or memory, start with the scoped checks named in [`local-ci.md`](local-ci.md) before launching a broad gate. Focused corpus commands and `ci/all.sh` share Git-common work admission; standalone Cargo does not consume work slots, while top-level Cargo invocations, compiler-producing Kio commands, and actual native compiler commands share best-effort adaptive admission. Its aggregate feedback reduces new admissions under observed memory pressure but cannot bound an arbitrary command's allocation burst. A deliberately lower fixed compiler cap can constrain concurrent producers; `CARGO_BUILD_JOBS` separately constrains one Cargo invocation's internal fan-out. Neither is an ordinary default recommendation or a universal memory guarantee.

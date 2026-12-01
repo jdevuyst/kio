@@ -57,8 +57,8 @@ python = []
 # and its siblings) with a synthesized typed `Driver.java`, then runs
 # that driver under the Java VM. Its `StubHost` renders structured protocol
 # bodies through `CanonicalKind` where the typed runners share vocabulary.
-# The shared admission feature admits its direct javac invocation.
-java = ["typed-native", "compiler-admission"]
+# The optional shared build cache stores compiled classes and admits javac on a miss.
+java = ["typed-native", "dep:tempfile", "dep:blake3", "dep:fs2", "compiler-admission"]
 # The `swift` runner shells out to `swiftc` (two steps: the emitted
 # package files compile as the harness-supplied artifact namespace, then
 # the synthesized driver imports that module into one statically-linked

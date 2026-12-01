@@ -618,8 +618,12 @@ assert_direct_impl dyn-load-prime dyn-load-prime@kio-prime 1 \
 # I05/I06 and W03: SAMPLE/FULL already carry both fixed groups exactly once;
 # an explicit request cannot duplicate either. Implementation selection does
 # not disable the dynamic group's default case sampling.
+# The stubbed runners own execution. Keeping the corpus out of reach here
+# catches accidental pre-build enumeration when no named policy consumes it.
+mv "$direct_cases" "$scratch/unused-cases"
 run_direct_golden sample-fixed-dedupe 0 --impls=SAMPLE_IMPL \
   --impl-verification=dyn-load-prime
+mv "$scratch/unused-cases" "$direct_cases"
 assert_direct_calls 1 1 1 sample-fixed-dedupe
 assert_direct_impl_totals 8 1 1 sample-fixed-dedupe
 assert_eq 1 \

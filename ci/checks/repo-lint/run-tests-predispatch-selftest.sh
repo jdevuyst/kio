@@ -992,6 +992,17 @@ run_abort_reap_case() {
         sleep 1
       done
       rm "$rarc_result/unproven-workers"
+      # The held unit must be the only writer left when the early-marker
+      # fault permits cleanup. A sibling still running could recreate the
+      # removed root with mkdir -p and obscure the cleanup being tested.
+      printf 'waiting-for-sibling-completion\n' >"$rarc_result/helper-stage"
+      rarc_expected_siblings=$((rarc_expected_workers - 1))
+      rarc_sibling_waited=0
+      while [ "$(find "$rarc_helper_root/done" -type f -print | wc -l | tr -d ' ')" != "$rarc_expected_siblings" ]; do
+        rarc_sibling_waited=$((rarc_sibling_waited + 1))
+        [ "$rarc_sibling_waited" -lt 30 ] || exit 1
+        sleep 1
+      done
     fi
     printf 'sending-signal\n' >"$rarc_result/helper-stage"
     kill -s "$rarc_signal" "$(cat "$rarc_result/harness-pid")" || exit 1

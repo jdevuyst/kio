@@ -1053,8 +1053,8 @@ setup_kio_compiler_proxy() {
 # or run.test-only must exist. run.args selects the standard harness-owned
 # test+build+runner path; run.sh is for custom scripts; run.test-only is
 # a library (no main) validated by kio test + kio build with no runner.
-# Records the selected filename so applicability can apply the compile-only
-# SKIP rule without probing the filesystem again for every implementation.
+# Record the execution mode and whether this case can vary its target-language
+# baseline. Package shape and expected status complete the baseline decision.
 assert_case_run_contract() {
   acrc_cases_file=$1
   acrc_modes_file=$2
@@ -1085,7 +1085,12 @@ assert_case_run_contract() {
         "$acrc_dir" >&2
       acrc_bad=1
     else
-      printf '%s\t%s\n' "$acrc_dir" "$acrc_mode" >>"$acrc_modes_file"
+      acrc_baseline=preserve
+      if [ "$BASELINE_ENVIRONMENTS" = 1 ] && [ "$acrc_mode" != run.sh ] &&
+         [ ! -e "$acrc_dir/FIXED_BASELINE" ] && [ ! -e "$acrc_dir/KNOWN_FAILING" ]; then
+        acrc_baseline=eligible
+      fi
+      printf '%s\t%s\t%s\n' "$acrc_dir" "$acrc_mode" "$acrc_baseline" >>"$acrc_modes_file"
     fi
     if [ -f "$acrc_dir/UNKNOWN_BUILD_TARGET" ] &&
        { [ "$acrc_mode" != run.sh ] ||
@@ -1269,7 +1274,6 @@ run_case_binary_checks() {
     printf '%s\n' "$rcbc_tag_checks" | while IFS= read -r rcbc_check; do
       [ -n "$rcbc_check" ] || continue
       rcbc_idx=$((rcbc_idx + 1))
-      rcbc_check_name=$(basename "$rcbc_check" .sh)
       rcbc_log="$rcbc_scratch/cbcheck_${rcbc_tag}_${rcbc_idx}.log"
       (
         cd "$rcbc_case_dir" || exit 1
@@ -1287,7 +1291,7 @@ run_case_binary_checks() {
       if [ "$rcbc_status" != 0 ]; then
         printf '  [%s@%s/%s] %s failed (exit %d):\n' \
           "$rcbc_tag" "$rcbc_binary_label" "$rcbc_name" \
-          "$rcbc_check_name" "$rcbc_status"
+          "$(basename "$rcbc_check" .sh)" "$rcbc_status"
         sed 's/^/    /' "$rcbc_log"
         : >"$rcbc_scratch/tagfail_$rcbc_tag"
       fi
@@ -1556,10 +1560,11 @@ run_one_case() {
         continue
       fi
       rc_check_idx=$((rc_check_idx + 1))
-      rc_check_name=$(basename "$rc_check" .sh)
       rc_check_log="$rc_scratch/check_${rc_check_idx}.log"
       (
         cd "$rc_execution_dir" || exit 1
+        KIO_TEST_RUNNER_TOOLCHAIN_PATH=$PATH
+        export KIO_TEST_RUNNER_TOOLCHAIN_PATH
         PATH="$rc_kio_proxy_dir/bin:$COMPILER_PROXY_DIR:$PATH" \
           KIO_BIN="$rc_proxy_kio" KIO_RUNNER="$rc_effective_runner" \
           KIO_TEST_RUNNER_CACHE_KIND="$rc_runner_cache_kind" \
@@ -1578,7 +1583,7 @@ run_one_case() {
       if [ "$rc_check_status" != 0 ]; then
         rc_ok=0
         printf '  [%s/%s] check %s failed (exit %d):\n' \
-          "$rc_impl_name" "$rc_name" "$rc_check_name" "$rc_check_status"
+          "$rc_impl_name" "$rc_name" "$(basename "$rc_check" .sh)" "$rc_check_status"
         sed 's/^/    /' "$rc_check_log"
       fi
     done <"$rc_checks_file"
@@ -1875,21 +1880,26 @@ run_one_case() {
 run_one_unit() {
   rou_key=$1
 
-  # Locate the row.
-  rou_row=$(awk -F"$TAB" -v k="$rou_key" '$1==k {print; exit}' "$UNITS_FILE")
-  if [ -z "$rou_row" ]; then
+  # Put optional fields before the binary path so empty fields survive
+  # command substitution. One line per field preserves spaces and backslashes.
+  rou_fields=$(awk -F"$TAB" -v k="$rou_key" '
+    $1 == k { print $4; print $5; print $2; print $3; exit }
+  ' "$UNITS_FILE")
+  if [ -z "$rou_fields" ]; then
     printf 'error: worker: no row in worklist for key=%s\n' "$rou_key" >&2
     return 1
   fi
-  rou_case_dir=$(printf '%s' "$rou_row" | awk -F"$TAB" '{print $2}')
-  rou_binary_kio=$(printf '%s' "$rou_row" | awk -F"$TAB" '{print $3}')
-  rou_impls_blob=$(printf '%s' "$rou_row" | awk -F"$TAB" '{print $4}')
-  rou_package_name=$(printf '%s' "$rou_row" | awk -F"$TAB" '{print $5}')
+  {
+    IFS= read -r rou_impls_blob
+    IFS= read -r rou_package_name
+    IFS= read -r rou_case_dir
+    IFS= read -r rou_binary_kio
+  } <<EOF
+$rou_fields
+EOF
 
   rou_name=${rou_case_dir#"$CASES_DIR"/}
-
-  rou_safe=$(printf '%s' "$rou_key" | tr / _)
-  rou_scratch="$UNIT_SCRATCH_BASE/$rou_safe"
+  rou_scratch="$UNIT_SCRATCH_BASE/$rou_key"
   mkdir -p "$rou_scratch"
   rou_kio_proxy_dir="$rou_scratch/kio-compiler-proxy"
   if ! setup_kio_compiler_proxy \
@@ -2021,22 +2031,17 @@ run_one_unit() {
       "$CASE_BINARY_CHECKS_FILE" "$RESULTS_FILE" || :
   fi
 
-  # Step 3: sequential impls on this (case, binary) unit. Each impl
-  # tuple is encoded as `name|runner|target|prime-kio|runner-cache-kind` and joined with ';' in
-  # the worklist row's 4th column.
+  # Step 3: sequential impls on this (case, binary) unit. Column four of
+  # the worklist joins fixed nine-field implementation tuples with ';'.
+  # Ignore any remainder, as the previous field-by-field extraction did.
   rou_impl_idx=0
   printf '%s\n' "$rou_impls_blob" | tr ';' '\n' | while IFS= read -r rou_tuple; do
     [ -n "$rou_tuple" ] || continue
     rou_impl_idx=$((rou_impl_idx + 1))
-    rou_iname=$(printf '%s' "$rou_tuple" | awk -F'|' '{print $1}')
-    rou_irunner=$(printf '%s' "$rou_tuple" | awk -F'|' '{print $2}')
-    rou_itarget=$(printf '%s' "$rou_tuple" | awk -F'|' '{print $3}')
-    rou_iprime=$(printf '%s' "$rou_tuple" | awk -F'|' '{print $4}')
-    rou_icache_kind=$(printf '%s' "$rou_tuple" | awk -F'|' '{print $5}')
-    rou_ibaseline=$(printf '%s' "$rou_tuple" | awk -F'|' '{print $6}')
-    rou_ienvironment=$(printf '%s' "$rou_tuple" | awk -F'|' '{print $7}')
-    rou_irewrite=$(printf '%s' "$rou_tuple" | awk -F'|' '{print $8}')
-    rou_ifragment=$(printf '%s' "$rou_tuple" | awk -F'|' '{print $9}')
+    IFS='|' read -r rou_iname rou_irunner rou_itarget rou_iprime rou_icache_kind \
+      rou_ibaseline rou_ienvironment rou_irewrite rou_ifragment _rou_extra <<EOF
+$rou_tuple
+EOF
     rou_impl_scratch="$rou_scratch/impl_$rou_impl_idx"
     mkdir -p "$rou_impl_scratch"
     (
@@ -3637,19 +3642,27 @@ if [ "$BASELINE_ENVIRONMENTS" = 1 ]; then
     checks/orchestrators/contrib-tests:*|*:*/contrib) baseline_current_only=1 ;;
   esac
   baseline_policy_file="$TMPDIR_RUN/baseline-policies.tsv"
-  : >"$baseline_policy_file"
-  awk -F "$TAB" '$4 == "exact" { print $1 }' "$case_targets_file" >"$TMPDIR_RUN/baseline-exact-cases"
-  while IFS="$TAB" read -r baseline_case baseline_mode; do
-    baseline_policy=preserve
-    if [ "$baseline_mode" != run.sh ] && [ ! -e "$baseline_case/FIXED_BASELINE" ] &&
-       [ ! -e "$baseline_case/KNOWN_FAILING" ] &&
-       [ "$(tr -d '[:space:]' <"$baseline_case/expected.exit")" = 0 ] &&
-       grep -Fxq "$baseline_case" "$TMPDIR_RUN/baseline-exact-cases"; then
-      baseline_policy=parametric
-      [ "$baseline_current_only" -eq 0 ] || baseline_policy=current-only
-    fi
-    printf '%s\t%s\n' "$baseline_case" "$baseline_policy" >>"$baseline_policy_file"
-  done <"$case_modes_file"
+  # Join the existing package and execution inventories once. Only ordinary
+  # successful cases with one exact package may vary their written selectors.
+  awk -F "$TAB" -v targets="$case_targets_file" -v current_only="$baseline_current_only" '
+    FILENAME == targets { if ($4 == "exact") exact[$1] = 1; next }
+    {
+      policy = "preserve"
+      if ($3 == "eligible" && ($1 in exact)) {
+        path = $1 "/expected.exit"
+        code = ""
+        while ((status = (getline line < path)) > 0) code = code line
+        close(path)
+        if (status < 0) {
+          print "error: cannot read expected exit code: " path | "cat >&2"
+        } else {
+          gsub(/[[:space:]]/, "", code)
+          if (code ~ /^0$/) policy = current_only ? "current-only" : "parametric"
+        }
+      }
+      print $1 "\t" policy
+    }
+  ' "$case_targets_file" "$case_modes_file" >"$baseline_policy_file" || exit 2
   baseline_rows_file="$TMPDIR_RUN/applicability-baselines.tsv"
   baseline_mode=full
   [ "$SAMPLE_IMPL" = 0 ] || baseline_mode=sample

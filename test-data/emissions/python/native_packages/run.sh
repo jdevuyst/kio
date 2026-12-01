@@ -5,14 +5,12 @@ set -eu
 scratch=$(mktemp -d "${TMPDIR:?}/emissions.python-packages.XXXXXX")
 trap 'rm -rf "$scratch"' 0 HUP INT TERM
 cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+mkdir "$scratch/normal" "$scratch/reverse"
+cp -R host "$scratch/normal/host"
+cp -R host "$scratch/reverse/host"
+cp -R "$scratch/workdir" "$scratch/reverse/workdir"
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
-for order in normal reverse; do
-  mkdir "$scratch/$order"
-  cp -R "$scratch/workdir" "$scratch/$order/workdir"
-  cp -R "$scratch/host" "$scratch/$order/host"
-done
 # Swap the effective namespaces for the same two source artifacts: the
 # installer then discovers their shared portions in the opposite order.
 python3 - "$scratch/reverse" <<'PY'
@@ -32,22 +30,33 @@ build_python="$scratch/build-env/bin/python"
 [ -x "$build_python" ] || build_python="$scratch/build-env/Scripts/python.exe"
 "$build_python" -m pip install setuptools==78.1.1 > "$scratch/build-dependency.log" 2>&1
 for order in normal reverse; do
-  work="$scratch/$order/workdir"
-  (cd "$work" && "${KIO_BIN:?}" build "${KIO_TARGET:?}")
+  if [ "$order" = normal ]; then
+    work="$scratch/workdir"
+  else
+    work="$scratch/reverse/workdir"
+    (cd "$work" && "$KIO_BIN" build "$KIO_TARGET")
+  fi
   for package in "$work/out/python" "$work/peer/out/python"; do
     test -f "$package/pyproject.toml" || { printf 'missing generated Python project metadata\n' >&2; exit 1; }
     test -f "$package/src/kio_static/py.typed"
   done
-  mkdir "$scratch/$order/wheels" "$scratch/$order/sdists" "$scratch/$order/sdist-wheels"
-  for package in "$work/out/python" "$work/peer/out/python"; do
-    (cd "$package" && "$build_python" -c 'import setuptools.build_meta as b; b.build_sdist("'"$scratch/$order"'/sdists")') > "$scratch/sdist.log" 2>&1
-    "$build_python" -m pip wheel --no-index --no-build-isolation --no-deps --wheel-dir "$scratch/$order/wheels" "$package" > "$scratch/wheel.log" 2>&1
-  done
-  "$build_python" -m pip wheel --no-index --no-build-isolation --no-deps --wheel-dir "$scratch/$order/sdist-wheels" "$scratch/$order"/sdists/*.tar.gz > "$scratch/sdist-wheel.log" 2>&1
+  wheels="$scratch/$order/wheels"
+  mkdir "$wheels"
+  if [ "$order" = normal ]; then
+    "$build_python" -m pip wheel --no-index --no-build-isolation --no-deps --wheel-dir "$wheels" "$work/out/python" "$work/peer/out/python" > "$scratch/wheel.log" 2>&1
+    keep=second_only.py
+  else
+    sdists="$scratch/$order/sdists"
+    mkdir "$sdists"
+    for package in "$work/out/python" "$work/peer/out/python"; do
+      (cd "$package" && "$build_python" -c 'import sys; import setuptools.build_meta as b; b.build_sdist(sys.argv[1])' "$sdists") > "$scratch/sdist.log" 2>&1
+    done
+    "$build_python" -m pip wheel --no-index --no-build-isolation --no-deps --wheel-dir "$wheels" "$sdists"/*.tar.gz > "$scratch/sdist-wheel.log" 2>&1
+    keep=first_only.py
+  fi
   python3 -m venv "$scratch/$order/venv"
   host_python="$scratch/$order/venv/bin/python"
   [ -x "$host_python" ] || host_python="$scratch/$order/venv/Scripts/python.exe"
-  if [ "$order" = normal ]; then wheels="$scratch/$order/wheels"; keep=second_only.py; ns=stages_second; else wheels="$scratch/$order/sdist-wheels"; keep=first_only.py; ns=stages_second; fi
   "$host_python" -m pip install --no-index "$wheels"/*.whl > "$scratch/install.log" 2>&1
   cat > "$scratch/$order/host/installed.json" <<JSON
 {"typeCheckingMode":"strict","venvPath":"$scratch/$order","venv":"venv","pythonVersion":"3.10"}
@@ -81,7 +90,7 @@ package = create_stages_first(SimpleNamespace(api=SimpleNamespace(mark=lambda: N
 assert not hasattr(package.api, "package_refresh_marker")
 PYOLD
     printf '\npub fn package_refresh_marker() { () }\n' >> "$work/api.kio"
-    (cd "$work" && "$KIO_BIN" build "$KIO_TARGET")
+    (cd "$work" && "$KIO_BIN" build --package stages_first "$KIO_TARGET")
     mkdir "$scratch/refresh"
     "$build_python" -m pip wheel --no-index --no-build-isolation --no-deps --wheel-dir "$scratch/refresh" "$work/out/python" > "$scratch/refresh-wheel.log" 2>&1
     "$host_python" -m pip install --no-index --force-reinstall "$scratch"/refresh/*.whl > "$scratch/reinstall.log" 2>&1
@@ -93,13 +102,10 @@ package.api.package_refresh_marker()
 PYNEW
   fi
   "$host_python" -m pip uninstall -y kio-s-stages-first > "$scratch/uninstall.log" 2>&1
-  "$host_python" - "$ns" <<'PYHOST'
-import importlib
-import sys
+  "$host_python" - <<'PYHOST'
 from types import SimpleNamespace
-name = sys.argv[1]
-module = importlib.import_module(name)
-package = getattr(module, "create_" + name)(SimpleNamespace(api=SimpleNamespace(mark=lambda: None)))
+from stages_second import create_stages_second
+package = create_stages_second(SimpleNamespace(api=SimpleNamespace(mark=lambda: None)))
 assert package.api.poly().advance()(19) == 19
 PYHOST
   pyright --project installed.json "$keep" > "$scratch/after.log" 2>&1
@@ -108,7 +114,7 @@ done
 # Names commonly used by setuptools must remain ordinary import namespaces.
 mkdir "$scratch/collision-wheels"
 for ns in build setuptools; do
-  cp -R "$scratch/normal/workdir" "$scratch/collision-$ns"
+  cp -R "$scratch/workdir" "$scratch/collision-$ns"
   rm -rf "$scratch/collision-$ns/peer" "$scratch/collision-$ns/out"
   python3 - "$scratch/collision-$ns/stages_first.pkg.kio" "$ns" <<'PYNS'
 from pathlib import Path

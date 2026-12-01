@@ -76,6 +76,8 @@ REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../../.." && pwd)
 
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/lib/common.sh"
+# shellcheck source=ci/infra/typed-checker.sh
+. "$REPO_ROOT/ci/infra/typed-checker.sh"
 
 usage() {
   cat <<EOF
@@ -104,18 +106,6 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$want" ] && PAGES="$want"
 
-resolve_tsc() {
-  if command -v tsc >/dev/null 2>&1; then printf 'tsc'
-  elif command -v npx >/dev/null 2>&1 && npx --no-install tsc --version >/dev/null 2>&1; then printf 'npx --no-install tsc'
-  else printf ''; fi
-}
-resolve_pyright() {
-  # Resolve the mise pin before entering scratch directories outside its config.
-  if command -v mise >/dev/null 2>&1 && _pr=$(cd "$REPO_ROOT" && mise which pyright 2>/dev/null) && [ -n "$_pr" ]; then printf '%s' "$_pr"
-  elif command -v pyright >/dev/null 2>&1; then printf 'pyright'
-  elif command -v npx >/dev/null 2>&1 && npx --no-install pyright --version >/dev/null 2>&1; then printf 'npx --no-install pyright'
-  else printf ''; fi
-}
 lang_tool() {
   case "$1" in
     java) printf 'javac' ;; go) printf 'go' ;; rust) printf 'rustc' ;;
@@ -123,7 +113,7 @@ lang_tool() {
     haskell)
       if command -v ghc >/dev/null 2>&1; then printf 'cabal'; else printf 'ghc'; fi
       ;;
-    ts) resolve_tsc ;;
+    ts) printf '%s' "$TSC" ;;
     js) printf 'node' ;; python) printf 'python3' ;;
   esac
 }
@@ -132,14 +122,16 @@ required_page() {
 }
 for page in $PAGES; do
   required_page "$page" || continue
+  if [ "$page" = ts ]; then
+    TSC=$(resolve_typed_checker "$REPO_ROOT" tsc) || TSC=''
+  fi
   tool=$(lang_tool "$page")
-  if [ -z "$tool" ] || ! command -v "${tool%% *}" >/dev/null 2>&1; then
+  if [ -z "$tool" ] || ! command -v "$tool" >/dev/null 2>&1; then
     printf 'FAIL %s: required host toolchain %s not installed\n' "$page" "${tool:-tsc}" >&2
     exit 1
   fi
   if [ "$page" = python ]; then
-    PYRIGHT=$(resolve_pyright)
-    if [ -z "$PYRIGHT" ] || ! command -v "${PYRIGHT%% *}" >/dev/null 2>&1; then
+    if ! PYRIGHT=$(resolve_typed_checker "$REPO_ROOT" pyright) || ! command -v "$PYRIGHT" >/dev/null 2>&1; then
       printf 'FAIL python: required typed-fence checker pyright not installed\n' >&2
       exit 1
     fi
@@ -333,7 +325,7 @@ PYRIGHT
   cp "$callback_fence" "$callback_work/consumer.py"
   if ! (cd "$callback_work" &&
         run_compiler "$KIO" build python &&
-        $PYRIGHT --project pyrightconfig.json consumer.py &&
+        "$PYRIGHT" --project pyrightconfig.json consumer.py &&
         PYTHONPATH=out/python/src python3 -B consumer.py) > "$callback_work/log" 2>&1; then
     report_fail python "$callback_fence" "$callback_work/log"
     return 1
@@ -342,8 +334,6 @@ PYRIGHT
 
 compile_python() {
   hraw=$1; nf=$2; art=$3; cw=$4
-  PYRIGHT=$(resolve_pyright)
-  [ -n "$PYRIGHT" ] || { printf 'FAIL python: required pyright unavailable\n' >&2; return 1; }
   printf 'hello from kio\n' > "$cw/expected"
   executed=0; dynamic_executed=0; callback_executed=0; v=0; i=1
   while [ "$i" -le "$nf" ]; do
@@ -393,7 +383,7 @@ compile_python() {
       printf '{ "typeCheckingMode": "strict", "pythonVersion": "3.10", "extraPaths": ["src"] }\n' > "$d/pyrightconfig.json"
       # pyright roots config discovery and local-module resolution at its
       # cwd, so run from inside the typed dir (as pyright-strict.sh does).
-      if ! ( cd "$d" && $PYRIGHT snippet.py ) >"$cw/log" 2>&1; then
+      if ! ( cd "$d" && "$PYRIGHT" snippet.py ) >"$cw/log" 2>&1; then
         printf 'FAIL python: typed host fence failed strict pyright against the built stub:\n' >&2
         printf '  ----- fence -----\n' >&2; sed 's/^/  | /' "$f" >&2
         printf '  ----- pyright output -----\n' >&2; sed 's/^/  /' "$cw/log" >&2
@@ -718,7 +708,6 @@ compile_haskell() {
 
 compile_ts() {
   hraw=$1; nf=$2; art=$3; cw=$4
-  TSC=$(resolve_tsc)
   # Mirror the emitted tree under out/ts/ so the page's own
   # `import './out/ts/greeter.js'` resolves the typed skin, and add a
   # documented harness preamble: the Node `process` global the page
@@ -726,7 +715,7 @@ compile_ts() {
   mkdir -p "$cw/out/ts"
   cp "$art"/*.js "$art"/*.d.ts "$cw/out/ts/" 2>/dev/null || true
   printf 'declare const process: { stdout: { write(s: string): unknown } };\n' > "$cw/__harness.d.ts"
-  tsc_it() { ( cd "$cw" && $TSC --strict --noEmit "$@" ) >"$cw/log" 2>&1; }
+  tsc_it() { ( cd "$cw" && "$TSC" --strict --noEmit "$@" ) >"$cw/log" 2>&1; }
   v=0; i=1; frags=""
   while [ "$i" -le "$nf" ]; do
     f="$hraw/host_$i"; i=$((i + 1))
@@ -753,12 +742,11 @@ compile_ts() {
 # TypeScript checks the contacts client before Node runs it.
 compile_contacts_ts() {
   source=$1; art=$2; cw=$3
-  TSC=$(resolve_tsc)
   mkdir -p "$cw/out/ts"
   cp "$art"/*.js "$art"/*.d.ts "$art"/package.json "$cw/out/ts/"
   printf '{ "type": "module" }\n' > "$cw/package.json"
   cp "$source" "$cw/host.ts"
-  if ! ( cd "$cw" && $TSC --strict --target es2020 --module nodenext --moduleResolution nodenext host.ts ) > "$cw/log" 2>&1; then
+  if ! ( cd "$cw" && "$TSC" --strict --target es2020 --module nodenext --moduleResolution nodenext host.ts ) > "$cw/log" 2>&1; then
     report_fail ts "$source" "$cw/log"; return 1
   fi
   if ! ( cd "$cw" && node host.js ) > "$cw/stdout" 2> "$cw/log"; then
@@ -780,7 +768,7 @@ compile_contacts_native() {
       cp -R "$contact_art"/. "$contact_cw/out/python/"
       cp "$contact_source" "$contact_cw/host.py"
       printf '{ "typeCheckingMode": "strict", "pythonVersion": "3.10", "extraPaths": ["out/python/src"] }\n' > "$contact_cw/pyrightconfig.json"
-      ( cd "$contact_cw" && $PYRIGHT host.py ) > "$contact_cw/log" 2>&1 || return 1
+      ( cd "$contact_cw" && "$PYRIGHT" host.py ) > "$contact_cw/log" 2>&1 || return 1
       ( cd "$contact_cw" && PYTHONPATH=out/python/src python3 -B host.py ) > "$contact_cw/stdout" 2> "$contact_cw/log" || return 1 ;;
     rust)
       run_compiler rustc "$contact_art/src/lib.rs" --crate-type=rlib --crate-name=contacts --edition=2024 -C debuginfo=0 --out-dir "$contact_cw" > "$contact_cw/log" 2>&1 || return 1
@@ -925,7 +913,7 @@ for page in $PAGES; do
   fi
 
   tool=$(lang_tool "$page")
-  if [ -z "$tool" ] || ! command -v "${tool%% *}" >/dev/null 2>&1; then
+  if [ -z "$tool" ] || ! command -v "$tool" >/dev/null 2>&1; then
     if required_page "$page"; then
       printf 'FAIL %s: required host toolchain became unavailable\n' "$page" >&2; fail=1; continue
     fi

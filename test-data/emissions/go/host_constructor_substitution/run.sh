@@ -16,5 +16,5 @@ cp "$scratch/workdir/out/go/"*.go "$scratch/host/artifact/"
 (
   cd "$scratch/host"
   GOENV=off GOEXPERIMENT='' GOTOOLCHAIN=local GOWORK=off GOPROXY=off GOSUMDB=off \
-    GOCACHE="$scratch/host/.gocache" GOTMPDIR="$scratch/host/.gotmp" go run .
+    GOCACHE="${GOCACHE:-$scratch/host/.gocache}" GOTMPDIR="$scratch/host/.gotmp" go run .
 )

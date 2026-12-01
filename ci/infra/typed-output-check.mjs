@@ -52,7 +52,20 @@ function regular(file) {
   }
 }
 
-function checkOutput(row) {
+// The npm CLI's V8 default can overflow on deeply nested TypedDicts.
+// Use the JavaScript entry only when the selected executable belongs to that
+// npm package. Other launchers keep their own interpreter and arguments.
+function npmPyrightEntry(command) {
+  if (process.platform === 'win32' || !path.isAbsolute(command)) return null;
+  try {
+    const entry = fs.realpathSync(command);
+    return entry.endsWith('/node_modules/pyright/index.js') ? entry : null;
+  } catch {
+    return null;
+  }
+}
+
+function checkOutput(row, checkerCommand, prefix) {
   let valid = true;
   const report = message => {
     console.error(`${label}: ${message}`);
@@ -87,8 +100,8 @@ function checkOutput(row) {
     }
     checkerInputs = [entrypoint, ...shards.sort().map(name => path.join(input, name))];
   }
-  const args = backend === 'python' ? [...checkerArgs, '--project', pyrightConfig, ...checkerInputs] : [...checkerArgs, input];
-  const result = spawnSync(checker, args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  const inputs = backend === 'python' ? ['--project', pyrightConfig, ...checkerInputs] : [input];
+  const result = spawnSync(checkerCommand, [...prefix, ...checkerArgs, ...inputs], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
   if (result.error || result.status !== 0) {
     report(`\`${input}\` failed strict type-check:`);
     const diagnostic = result.error?.message ?? `${result.stdout ?? ''}${result.stderr ?? ''}`;
@@ -130,8 +143,11 @@ try {
     if (backend === 'python') {
       fs.writeFileSync(pyrightConfig, JSON.stringify({ typeCheckingMode: 'strict', pythonVersion: '3.10', extraPaths: applicable.map(row => path.join(row.output_dir, 'src')) }));
     }
+    const entry = backend === 'python' ? npmPyrightEntry(checker) : null;
+    const command = entry ? process.execPath : checker;
+    const prefix = entry ? ['--stack-size=4096', entry] : [];
     let valid = true;
-    for (const row of applicable) if (!checkOutput(row)) valid = false;
+    for (const row of applicable) if (!checkOutput(row, command, prefix)) valid = false;
     if (!valid) process.exitCode = 1;
   }
 } catch (error) {

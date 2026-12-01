@@ -355,14 +355,12 @@ text; only the small shell launcher is copied, avoiding per-case executable
 copies from Git Bash's symlink emulation. On Windows, native drive and UNC paths
 returned by command discovery are converted to shell paths with `cygpath`
 before invocation-relative anchoring and proxy lookup. `fmt`, `cache`, `dep`, `init`,
-`completions`, top-level help/version, and the exact internal
-`debug kio-prime-roundtrip-package` helper remain direct. That helper only
-parses and renders a copied manifest. Direct execution keeps terminal
-inapplicable cases from retaining a work slot behind compiler capacity; an
-applicable case avoids one admission overhead/FIFO turn before its immediately
-following admitted build. Every other command, including other and unknown
-`debug` commands, enters `ci/schedule.sh --resource compiler`, so an unknown or
-newly added subcommand defaults to admission. Standard cases, case checks, and
+`completions`, top-level help/version, and two manifest-only debug commands run directly.
+`debug kio-prime-roundtrip-package` parses and renders a copied manifest.
+`debug build-output-plan` reads manifests and checks output paths for the
+typed artifact checks. Both avoid a queue wait before the actual build,
+which takes a compiler slot. All other debug commands, including unknown
+subcommands, take a slot. Standard cases, case checks, and
 custom `run.sh` files receive the same routed binaries. The harness's own cache
 clear and dependency prefetch stay direct. Outside the harness, the
 dyn-load-prime driver admits only a cache miss, while host-doc builds, Kiodoc
@@ -779,7 +777,7 @@ Each layer below scopes by a different dimension. Pick the narrowest knob that s
   - Defaults with no flag: regular goldens/direct Prime **all**, dynamic Prime **sampled** (50), emissions **all**, POC **all**, castles **sampled** (10), contrib **sampled** (10). This is the everyday local gate.
   - `sh ci/all.sh SAMPLE_IMPL --sample-cases` — sample every corpus. The fast gate; the normal GitHub command additionally activates `dyn-load-prime` and selects 10 seeded cases from its success-only cohort. Appropriate locally for a broad sanity pass on a change whose blast radius is not the corpus itself.
   - `sh ci/all.sh SAMPLE_IMPL --all-cases` — every case of every corpus. The exhaustive pass; the only way to get every castle through the local gate.
-  - `--case-coverage=<scope>:<all|sample|N|named-set>` — repeatable registered root/leaf override, winning over `--sample-cases` / `--all-cases`. Explicit leaf > explicit root > explicit global > default; the last setting within one scope wins. `sample` uses 100 for regular/direct Prime and 50 for dynamic Prime; explicit numeric caps remain unchanged. An implicit leaf default never activates an inactive verifier. `N` caps cases **per top-level bucket**. Use `--case-coverage=castles:all` to run the full castle corpus without paying for anything else.
+  - `--case-coverage=<scope>:<all|sample|N|named-set>` — repeatable registered root/leaf override, winning over `--sample-cases` / `--all-cases`. Explicit leaf > explicit root > explicit global > default; the last setting within one scope wins. `sample` uses 100 for regular/direct Prime and 50 for dynamic Prime; explicit numeric caps remain unchanged. An implicit leaf default never activates an inactive verifier. Before building, the golden orchestrator inventories the full marker cohort for each explicitly selected named policy. `N` caps cases **per top-level bucket**. Use `--case-coverage=castles:all` to run the full castle corpus without paying for anything else.
   - `--case-seed=<S>` — pin the draw. One seed covers every sampling corpus, so a single seed replays the whole run's selection; it is inert for a corpus running every case. Each sampling orchestrator prints its effective seed, per-bucket tallies, and selected case names, so a sampled failure always reproduces: rerun with the printed seed, or narrow to the failing case name directly.
   - **A `KNOWN_FAILING` case is never narrowed out.** Its gate — a bug reproducer that starts passing must fail, so the marker gets cleaned up — lives in the impl tier, and its case-binary checks are skipped by contract, so a narrowed-out one would run nothing at all. Sampling, numeric caps, and named sets pin it into the impl tier.
   - A cap of `0` is rejected at every layer: a green run that built and ran nothing is the opt-out `AGENTS.md` § Universal rules forbids.
@@ -873,4 +871,4 @@ that run.
 The `--no-cache` flag remains available on `kio` and `kio-prime` for ad-hoc
 cold runs but is not wired through CI.
 
-The separate test-runner **artifact** cache (the Rust runner's `rlib`/`bin` and the Go / Haskell `bin` caches) is content-addressed by toolchain + source bytes and stays on regardless. Unlike the build caches above, the orchestrators default it to a machine-stable shared root so sibling worktrees reuse compiled binaries; see [`local-tools.md`](local-tools.md) § Compiler cache for the shared location, the size-LRU bound, and the worktree-local override.
+The separate test-runner **artifact** cache keys Rust libraries and executables, Go, Haskell and Swift executables, and Java class archives on their toolchains and compilation inputs. These entries remain available when Kio's own build cache is disabled. Unlike the build caches above, the orchestrators default it to a machine-stable shared root so sibling worktrees reuse compiled binaries; see [`local-tools.md`](local-tools.md) § Compiler cache for the shared location, the size-LRU bound, and the worktree-local override.

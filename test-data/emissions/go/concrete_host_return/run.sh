@@ -12,7 +12,7 @@ mkdir -p "$scratch/gocache" "$scratch/gotmp" "$scratch/telemetry"
 cd "$scratch/host"
 if ! GOENV=off GOEXPERIMENT='' GOTOOLCHAIN=local GOWORK=off \
   GOPROXY=off GOSUMDB=off GOTELEMETRY=off CGO_ENABLED=0 \
-  GOCACHE="$scratch/gocache" GOTMPDIR="$scratch/gotmp" \
+  GOCACHE="${GOCACHE:-$scratch/gocache}" GOTMPDIR="$scratch/gotmp" \
   TEST_TELEMETRY_DIR="$scratch/telemetry" go test -count=1 >"$scratch/test.log" 2>&1; then
   cat "$scratch/test.log" >&2
   exit 1

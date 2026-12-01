@@ -137,7 +137,7 @@ cp "$package_dir"/out/go/*.go "$stage/artifact/"
     GOSUMDB=off \
     GOTELEMETRY=off \
     CGO_ENABLED=0 \
-    GOCACHE="$stage/.gocache" \
+    GOCACHE="${GOCACHE:-$stage/.gocache}" \
     GOMODCACHE="$stage/.gomodcache" \
     GOTMPDIR="$stage/.gotmp" \
     TEST_TELEMETRY_DIR="$stage/.telemetry" \

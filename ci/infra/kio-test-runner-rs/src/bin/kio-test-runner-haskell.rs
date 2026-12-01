@@ -474,7 +474,8 @@ fn add_host_project(files: &mut Vec<(PathBuf, Vec<u8>)>, namespaces: &[&str]) {
         .chain(std::iter::once("host".to_owned()))
         .collect::<Vec<_>>()
         .join(" ");
-    let project = format!("packages: {packages}\nactive-repositories: :none\n");
+    // Only the linked host executable is published to the runner cache.
+    let project = format!("packages: {packages}\nactive-repositories: :none\nshared: False\n");
     let dependencies = namespaces
         .iter()
         .map(|ns| haskell_abi::cabal_package_name(ns))
@@ -2930,6 +2931,18 @@ fn float_to_string_body(kind: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn executable_project_disables_shared_libraries_for_all_local_packages() {
+        let mut files = Vec::new();
+        add_host_project(&mut files, &["First", "Second"]);
+        let (_, bytes) = files
+            .iter()
+            .find(|(path, _)| path == Path::new("cabal.project"))
+            .unwrap();
+        let project = std::str::from_utf8(bytes).unwrap();
+        assert!(project.lines().any(|line| line == "shared: False"));
+    }
 
     #[test]
     fn source_collection_preserves_a_dotted_facade_path() {

@@ -483,42 +483,34 @@ while IFS=$TAB read -r targeted_scope targeted_policy; do
   fi
 done <"$case_policies_file"
 
-# Derive each fixed verifier's canonical cohort before any build. Named-set
-# classification is data-driven; the owner supplies only its ordinary marker
-# predicates.
-named_scope_index=$TMP_ROOT/named-scope-index.tsv
-: >"$named_scope_index"
 prime_scope_impl=${ALL_PRIME_IMPLS%%"$TAB"*}
 prime_scope_name=$(coverage_policy_verification_scope_for_impl "$prime_scope_impl")
 dyn_scope_impl=${ALL_DYN_LOAD_PRIME_IMPLS%%"$TAB"*}
 dyn_scope_name=$(coverage_policy_verification_scope_for_impl "$dyn_scope_impl")
-prime_scope_cases=$TMP_ROOT/named-scope-prime.cases
-dyn_scope_cases=$TMP_ROOT/named-scope-dyn.cases
-scope_case_dirs=$TMP_ROOT/all-scope-case-dirs
-find "$REPO_ROOT/test-data/goldens" -name expected.exit -type f -exec dirname {} \; \
-  >"$scope_case_dirs"
-: >"$prime_scope_cases.unsorted"
-: >"$dyn_scope_cases.unsorted"
-while IFS= read -r scope_case_dir; do
-  [ -n "$scope_case_dir" ] || continue
-  scope_case=${scope_case_dir#"$REPO_ROOT/test-data/goldens"/}
-  if [ -f "$scope_case_dir/IS_KIO_PRIME" ] && [ ! -f "$scope_case_dir/SKIP_KIO_PRIME_RUN" ]; then
-    printf '%s\n' "$scope_case" >>"$prime_scope_cases.unsorted"
-  fi
-  if [ -f "$scope_case_dir/DYN_LOAD_PRIME" ]; then
-    printf '%s\n' "$scope_case" >>"$dyn_scope_cases.unsorted"
-  fi
-done <"$scope_case_dirs"
-LC_ALL=C sort "$prime_scope_cases.unsorted" >"$prime_scope_cases"
-LC_ALL=C sort "$dyn_scope_cases.unsorted" >"$dyn_scope_cases"
-printf '%s\t%s\n%s\t%s\n' "$prime_scope_name" "$prime_scope_cases" \
-  "$dyn_scope_name" "$dyn_scope_cases" >"$named_scope_index"
 
+# Named policies validate their full marker cohort before any build.
+scope_case_exits=$TMP_ROOT/scope-case-exits
 while IFS=$TAB read -r named_scope named_policy _named_manifest _named_class _named_min _named_overlap; do
   [ "$named_scope" = scope ] && continue
   [ "$(last_policy "$named_scope")" = "$named_policy" ] || continue
-  named_canonical=$(awk -F "$TAB" -v scope="$named_scope" '$1 == scope { print $2; exit }' "$named_scope_index")
-  [ -n "$named_canonical" ] || coverage_policy_die "named set $named_scope:$named_policy has no canonical verification cohort"
+  case $named_scope in
+    "$prime_scope_name") named_marker=IS_KIO_PRIME ;;
+    "$dyn_scope_name") named_marker=DYN_LOAD_PRIME ;;
+    *) coverage_policy_die "named set $named_scope:$named_policy has no canonical verification cohort" ;;
+  esac
+  if [ ! -f "$scope_case_exits" ]; then
+    find "$REPO_ROOT/test-data/goldens" -name expected.exit -type f -print >"$scope_case_exits"
+  fi
+  named_canonical=$TMP_ROOT/named-scope-$named_scope.cases
+  while IFS= read -r scope_case_exit; do
+    scope_case_dir=${scope_case_exit%/expected.exit}
+    [ -f "$scope_case_dir/$named_marker" ] || continue
+    if [ "$named_scope" = "$prime_scope_name" ] && [ -f "$scope_case_dir/SKIP_KIO_PRIME_RUN" ]; then
+      continue
+    fi
+    printf '%s\n' "${scope_case_dir#"$REPO_ROOT/test-data/goldens"/}"
+  done <"$scope_case_exits" >"$named_canonical.unsorted"
+  LC_ALL=C sort "$named_canonical.unsorted" >"$named_canonical"
   coverage_policy_validate_named_set "$named_scope" "$named_policy" \
     "$named_canonical" "$REPO_ROOT/test-data/goldens"
 done <"$COVERAGE_NAMED_SETS"
@@ -617,7 +609,7 @@ run_tests() {
     # metadata; the per-case check never recovers it from an executable path.
     case "$impl_target" in
       rust) rt_cache_kind=rlib ;;
-      go|haskell|swift) rt_cache_kind=$impl_target ;;
+      go|haskell|java|swift) rt_cache_kind=$impl_target ;;
       *) rt_cache_kind= ;;
     esac
     if [ "$rt_mode" = dyn-load-prime ]; then

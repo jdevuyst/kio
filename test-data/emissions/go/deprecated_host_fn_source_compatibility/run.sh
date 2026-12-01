@@ -33,7 +33,7 @@ cp "$scratch/host/main.go" "$stage/main.go"
     GOPROXY=off \
     GOSUMDB=off \
     CGO_ENABLED=0 \
-    GOCACHE="$stage/.gocache" \
+    GOCACHE="${GOCACHE:-$stage/.gocache}" \
     GOMODCACHE="$stage/.gomodcache" \
     GOTMPDIR="$stage/.gotmp" \
     TEST_TELEMETRY_DIR="$stage/.telemetry" \

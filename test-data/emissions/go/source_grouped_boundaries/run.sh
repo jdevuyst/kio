@@ -17,5 +17,5 @@ printf 'module driver\n\ngo 1.27\n' >"$scratch/driver/go.mod"
 cd "$scratch/driver"
 GOENV=off GOEXPERIMENT='' GOTOOLCHAIN=local GOWORK=off \
   GOPROXY=off GOSUMDB=off GOTELEMETRY=off CGO_ENABLED=0 \
-  GOCACHE="$scratch/driver/.gocache" GOTMPDIR="$scratch/driver/.gotmp" \
+  GOCACHE="${GOCACHE:-$scratch/driver/.gocache}" GOTMPDIR="$scratch/driver/.gotmp" \
   TEST_TELEMETRY_DIR="$scratch/driver/.telemetry" go run .

@@ -125,6 +125,27 @@ if ! (
   exit 1
 fi
 
+# Both routing levels retain the check file's basename in a failure.
+for route in case-binary impl; do
+  printf '#!/bin/sh\n# ROUTING: %s\nexit 31\n' "$route" >"$scratch/$route label.sh"
+  chmod +x "$scratch/$route label.sh"
+done
+if KIO_CI_SCHEDULE=DISABLE TMPDIR="$scratch/tmp" sh "$RUN_TESTS_SH" \
+    --cases-dir="$scratch/cases" --cache-base="$scratch/cache" \
+    --impl-def="name=relative,kio=$scratch/tools/kio,runner=$scratch/tools/runner,target=js" \
+    --check="$scratch/case-binary label.sh" --check="$scratch/impl label.sh" \
+    --jobs=1 relative-path >"$scratch/labels.log" 2>&1; then
+  printf 'run-tests-relative-path-selftest: failing checks succeeded\n' >&2
+  exit 1
+fi
+for label in 'case-binary label failed (exit 31):' 'check impl label failed (exit 31):'; do
+  grep -F "$label" "$scratch/labels.log" >/dev/null || {
+    cat "$scratch/labels.log" >&2
+    printf 'run-tests-relative-path-selftest: missing check failure label %s\n' "$label" >&2
+    exit 1
+  }
+done
+
 cp "$scratch/tools/kio" "$scratch/kio"
 cp "$scratch/tools/runner" "$scratch/runner"
 

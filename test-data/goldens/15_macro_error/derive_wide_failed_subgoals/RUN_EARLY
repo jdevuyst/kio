@@ -1,0 +1,2 @@
+This wide derive failure takes substantially longer than neighboring cases.
+Start it early so the other regular goldens can run while it checks.

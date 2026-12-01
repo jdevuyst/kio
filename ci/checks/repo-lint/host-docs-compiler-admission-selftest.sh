@@ -48,7 +48,7 @@ cp "$REPO_ROOT/ci/checks/orchestrators/host-docs-snippets.sh" \
 cp "$REPO_ROOT/ci/checks/orchestrators/lib/common.sh" \
   "$fake_repo/ci/checks/orchestrators/lib/"
 cp "$REPO_ROOT/ci/schedule.sh" "$fake_repo/ci/"
-cp "$REPO_ROOT/ci/infra/sccache.sh" "$fake_repo/ci/infra/"
+cp "$REPO_ROOT/ci/infra/sccache.sh" "$REPO_ROOT/ci/infra/typed-checker.sh" "$fake_repo/ci/infra/"
 cp "$REPO_ROOT/ci/fixtures/host-docs/contacts.kio" "$fake_repo/ci/fixtures/host-docs/"
 append_contacts() {
   {

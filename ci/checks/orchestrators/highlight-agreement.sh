@@ -62,7 +62,6 @@ CORPUS_DIR="$REPO_ROOT/test-data/highlight-corpus"
 TS_GRAMMAR_DIR="$REPO_ROOT/tools/tree-sitter-kio"
 TM_GRAMMAR_PATH="$REPO_ROOT/tools/textmate-kio/kio.tmLanguage.json"
 AGREEMENT_DIR="$REPO_ROOT/ci/infra/highlight-agreement-js"
-TS_WASM_PATH="$AGREEMENT_DIR/parsers/tree-sitter-kio.wasm"
 
 if ! command -v tree-sitter >/dev/null 2>&1; then
   # shellcheck disable=SC2016 # backticks are literal text
@@ -88,21 +87,28 @@ trap 'rm -rf "$ORCHESTRATOR_TMP"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
+# Regenerate from the grammar and its external scanner, then verify the files
+# compiled by consumers before building the WASM used by the agreement check.
+parser_dir="$ORCHESTRATOR_TMP/tree-sitter-kio"
+TS_WASM_PATH="$ORCHESTRATOR_TMP/tree-sitter-kio.wasm"
+mkdir -p "$parser_dir/src"
+cp "$TS_GRAMMAR_DIR/grammar.js" "$TS_GRAMMAR_DIR/tree-sitter.json" \
+  "$TS_GRAMMAR_DIR/package.json" "$parser_dir/"
+cp -R "$TS_GRAMMAR_DIR/queries" "$parser_dir/queries"
+cp "$TS_GRAMMAR_DIR/src/scanner.c" "$TS_GRAMMAR_DIR/src/doc_rules.h" "$parser_dir/src/"
+( cd "$parser_dir" && tree-sitter generate )
+for generated in grammar.json node-types.json parser.c \
+  tree_sitter/alloc.h tree_sitter/array.h tree_sitter/parser.h; do
+  if ! cmp -s "$TS_GRAMMAR_DIR/src/$generated" "$parser_dir/src/$generated"; then
+    printf 'highlight-agreement: regenerate tools/tree-sitter-kio/src/%s\n' "$generated" >&2
+    exit 1
+  fi
+done
+
 KIO_BIN="$ORCHESTRATOR_TMP/kio"
 build_corpus_tool_binary \
   kio-lsp-cli "$REPO_ROOT/kio-rs" kio "$KIO_BIN" --all-features --bins
-
-# Regenerate the tree-sitter parser. The committed `src/parser.c`
-# is what the CI compiles against, but regenerating here catches
-# `grammar.js` edits that weren't paired with a regenerated
-# parser. Quiet on success.
-( cd "$TS_GRAMMAR_DIR" && tree-sitter generate )
-
-# Build the parser WASM loaded by the Node driver. The file is
-# generated from the local grammar on every run so agreement always
-# checks the same parser source as `tree-sitter generate`.
-mkdir -p "$AGREEMENT_DIR/parsers"
-( cd "$TS_GRAMMAR_DIR" && tree-sitter build --wasm -o "$TS_WASM_PATH" )
+( cd "$parser_dir" && tree-sitter build --wasm -o "$TS_WASM_PATH" )
 
 # Install / refresh Node dependencies for the driver. `npm ci` if
 # `package-lock.json` is present (deterministic), else `npm install`.

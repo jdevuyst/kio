@@ -257,7 +257,7 @@ Two cache layers accelerate the compiled backends, stacked: the **test-runner ar
 
 ### Test-runner artifact cache
 
-The Rust, Go, Haskell, and Swift test runners cache the final compiled per-golden binary content-addressed under a cache root, so a warm run skips the compiler entirely (the Rust runner caches two artifacts — package rlib + driver bin; Go / Haskell / Swift cache one final binary). The cache machinery, its keying, the path-neutral artifacts, and the env-var grammar live in [`ci/infra/kio-test-runner-rs/README.md`](../../ci/infra/kio-test-runner-rs/README.md) § Runner build cache and compiler wrappers.
+The native test runners reuse content-addressed artifacts across warm runs. Rust caches a package rlib and a driver binary. Go, Haskell and Swift cache one final binary. Java caches the class files from a successful isolated JDK compilation and runs the JVM on every invocation. The cache machinery, its keying, the path-neutral artifacts, and the env-var grammar live in [`ci/infra/kio-test-runner-rs/README.md`](../../ci/infra/kio-test-runner-rs/README.md) § Runner build cache and compiler wrappers.
 
 The orchestrators (`ci/checks/orchestrators/*-tests.sh`) default this cache to a **machine-stable shared location**, so sibling worktrees reuse one cache — the cache key is path-normalized and the cached artifacts are path-neutral, so a hit warmed from worktree A serves worktree B. The location mirrors how sccache picks `~/.cache/sccache`:
 

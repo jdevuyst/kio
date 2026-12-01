@@ -412,6 +412,17 @@ The case supplies no semantic host metadata.
 
 The Rust, Go, Haskell, and Swift runners require `KIO_TEST_RUNNER_BUILD_CACHE_DIR`. The harness sets it to a corpus/target-scoped directory (`<cache-base>/<target>`); each runner stores content-addressed compiled artifacts there so a warm run can skip the compiler entirely. The orchestrators default `<cache-base>` to a machine-stable shared location (`$XDG_CACHE_HOME/kio/<suite>/`, else `~/.cache/kio/<suite>/`) so sibling worktrees reuse one cache. Append `-- --cache-base=<dir>` to an orchestrator to pin it elsewhere; see [`INSTALL.md` § Caches](../../../INSTALL.md#caches) for the public cache inventory. The Rust runner caches **two** artifacts per golden — the package rlib and the driver bin — keyed by the `src/` tree, toolchain, target, and profile. The Go, Haskell, and Swift runners are **one-level**: a single final binary keyed by the toolchain identity, build flags, and the whole build tree (the emitted package plus the synthesized driver). The Haskell tree includes the emitted Cabal manifest and an isolated offline host project, and its identity includes both GHC and cabal-install versions. The Swift runner builds in two `swiftc` steps the way a real host does — the emitted package into its module (a **static** `lib<Ns>.a` + `.swiftmodule`), then a driver that `import`s and static-links it — but both steps run on one cache miss and stage one binary; static linking (no dynamic `.so`, no tempdir-relative rpath) is what keeps that binary relocatable enough to cache. All four share the generic cache machinery in `src/shared/build_cache/` via a per-backend adapter (`src/rust/rlib_cache/`, `src/go/bin_cache/`, `src/haskell/bin_cache/`, `src/swift/bin_cache/`).
 
+The Java runner uses the cache directory when supplied. Both single-package
+and coexist runs cache a JAR containing the successful compilation's class
+files under their original relative paths. The key includes the ordered
+source paths and bytes, the synthesized driver, the JDK release and module
+image, the native `javac`, `java` and `jar` launchers, and the locale.
+Caching trusts the native tools in the caller's selected `JAVA_HOME`. If
+`javac` resolves elsewhere, the JDK uses a script launcher, or the
+environment supplies an external class path or Java options, the runner
+compiles directly. The JVM always runs with the staged directory as its
+class path.
+
 Native compiler invocations share one Git-common scheduler resource with
 top-level Cargo. `ci/run-tests.sh` supplies `KIO_CI_SCHEDULE_DIR`; it supplies
 `KIO_CI_SCHEDULE_COMPILER_JOBS` only for a numeric fixed override. Runner setup
@@ -424,7 +435,7 @@ input-classified admission immediately around its compiler command, and Swift
 releases between its two
 `swiftc` calls. Warm hits and same-key waiters consume no permit. A disabled
 persistent cache still uses a fresh cache with the same admission capability.
-Rust and Swift coexist paths and Java's direct `javac` route use the same
+Rust and Swift coexist paths and Java's uncached `javac` route use the same
 command boundary; Go and Haskell compilation flows through their admitted cache
 adapters.
 
@@ -495,7 +506,7 @@ The cached artifacts are **path-neutral** so a populated cache reuses across wor
 
 Readiness classification peels this layer only when argv[0] exactly equals the configured observer value, before any tool-basename recognition. It then inspects the exact inner old command, so even an observer executable whose basename is `rustc` cannot hide an inner sccache wrapper. The scheduler remains tool-agnostic; `ci/infra/sccache.sh` owns both this structural peel and sccache recognition.
 
-`KIO_TEST_RUNNER_CACHE_DISABLE=1` disables persistent runner cache behavior and compiler wrappers; the Rust, Go, Haskell, and Swift runners use a fresh temporary cache for the invocation instead. It does not disable `KIO_DEBUG_TEST_RUNNER_COMPILER_OBSERVER`, so every resulting cold compile remains observable. Unset, empty, or `0` leaves caching enabled; any other value is a usage error.
+`KIO_TEST_RUNNER_CACHE_DISABLE=1` disables persistent runner cache behavior and compiler wrappers; the Rust, Go, Haskell, and Swift runners use a fresh temporary cache for the invocation instead. The Java runner compiles directly. It does not disable `KIO_DEBUG_TEST_RUNNER_COMPILER_OBSERVER`, so every resulting cold compile remains observable. Unset, empty, or `0` leaves caching enabled; any other value is a usage error.
 
 ## Compile profiles
 

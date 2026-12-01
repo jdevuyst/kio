@@ -13,6 +13,7 @@
 # Applies to every runner executable that uses the shared build cache —
 # `kio-test-runner-rust` (the two-level rlib/bin `RlibCache`),
 # `kio-test-runner-go` (the one-level `GoCache`),
+# `kio-test-runner-java` (the compiled class archive),
 # `kio-test-runner-haskell` (the one-level `HaskellCache`), and
 # `kio-test-runner-swift` (the one-level `SwiftCache`). Other runners
 # (js / ts / dyn-load-prime) have no compiled binary to cache and skip.
@@ -66,7 +67,16 @@ if [ -z "${KIO_TEST_RUN_ARGS_FILE:-}" ]; then
   exit 2
 fi
 
-run_target() {
+run_target() (
+  # Invoke the runner with the ordinary run.args toolchain. The enclosing
+  # check also has native compiler proxies for commands it launches itself.
+  if [ "$cache_kind" = java ]; then
+    PATH=${KIO_TEST_RUNNER_TOOLCHAIN_PATH:-$PATH}
+    export PATH
+    # The persistent Java cache applies to the isolated JDK/source compilation.
+    unset CLASSPATH JDK_JAVAC_OPTIONS JDK_JAR_OPTIONS JDK_JAVA_OPTIONS \
+      JAVA_TOOL_OPTIONS _JAVA_OPTIONS IBM_JAVA_OPTIONS OPENJ9_JAVA_OPTIONS
+  fi
   rtc_out_dir=$1
   set --
   while IFS= read -r rtc_arg || [ -n "$rtc_arg" ]; do
@@ -78,7 +88,7 @@ run_target() {
   else
     "$KIO_RUNNER" "$@"
   fi
-}
+)
 
 # Scratch copy of the case so we don't pollute the gold tree with
 # `out/`. The original `expected.*` files stay where they are.

@@ -6,7 +6,17 @@
 
 set -eu
 
-proxy_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+# Harness launchers live in bin/ beside the per-case metadata. Preserve
+# shell directory resolution for other invocation paths.
+bin_dir=${0%/*}
+case "$bin_dir" in
+  */../*|*\\*) proxy_dir= ;;
+  */bin) proxy_dir=${bin_dir%bin} ;;
+  *) proxy_dir= ;;
+esac
+if [ -z "$proxy_dir" ]; then
+  proxy_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd) || exit 2
+fi
 tool=${0##*/}
 real_tool=
 if [ -f "$proxy_dir/real/$tool.path" ]; then
@@ -22,9 +32,9 @@ fi
 # remaining words conservatively: semantic and unknown commands take a permit;
 # cheap formatting, repository-management, and CLI-information commands do
 # not retain one for their whole process. The exact package-roundtrip helper
-# only parses and renders a copied manifest: terminal inapplicable cases need no
-# permit, while applicable cases enter an admitted build immediately afterward
-# and need no extra admission turn first. Other debug commands remain admitted.
+# only parses and renders a copied manifest. The output-plan helper reads
+# manifests and checks paths before the typed artifact checks build. The actual
+# build takes its own permit. Other debug commands remain admitted.
 subcommand=
 debug_subcommand=
 for arg in "$@"; do
@@ -43,7 +53,9 @@ case "$subcommand" in
     admit=0
     ;;
   debug)
-    [ "$debug_subcommand" = kio-prime-roundtrip-package ] && admit=0
+    case "$debug_subcommand" in
+      kio-prime-roundtrip-package|build-output-plan) admit=0 ;;
+    esac
     ;;
 esac
 

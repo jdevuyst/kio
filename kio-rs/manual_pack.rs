@@ -9,7 +9,7 @@ pub struct Bundle {
     pub payload: Vec<u8>,
 }
 
-pub fn assemble(root: &Path) -> io::Result<Bundle> {
+pub fn tracked_paths(root: &Path) -> io::Result<Vec<String>> {
     let output = Command::new("git")
         .current_dir(root)
         .args([
@@ -57,10 +57,10 @@ pub fn assemble(root: &Path) -> io::Result<Bundle> {
             )));
         }
     }
-    pack_paths(root, &paths)
+    Ok(paths)
 }
 
-fn pack_paths(root: &Path, paths: &[String]) -> io::Result<Bundle> {
+pub fn pack_paths(root: &Path, paths: &[String]) -> io::Result<Bundle> {
     let mut index = String::from("kio-manual-v1\n");
     let mut payload = Vec::new();
     let mut identity = blake3::Hasher::new();
@@ -292,6 +292,10 @@ mod tests {
     use super::*;
     use std::io::{Read, Write as IoWrite};
 
+    fn assemble(root: &Path) -> io::Result<Bundle> {
+        pack_paths(root, &tracked_paths(root)?)
+    }
+
     fn git(root: &Path, args: &[&str]) {
         assert!(
             Command::new("git")
@@ -505,7 +509,9 @@ mod tests {
             ],
         );
         fs::write(root.path().join("docs/untracked.md"), b"not bundled").unwrap();
-        let first = assemble(root.path()).unwrap();
+        let inputs = tracked_paths(root.path()).unwrap();
+        assert_eq!(inputs, paths);
+        let first = pack_paths(root.path(), &inputs).unwrap();
         assert!(first.index.contains(&paths[2]));
         assert!(first.index.contains("TERMINOLOGY.md"));
         assert!(!first.index.contains("untracked.md"));

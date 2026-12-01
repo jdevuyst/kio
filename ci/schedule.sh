@@ -15,7 +15,11 @@ if ! ( exec 7<&0 ) 2>/dev/null; then
 fi
 
 PROG=$0
-SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+SCRIPT_DIR=
+resolve_script_dir() {
+  [ -z "$SCRIPT_DIR" ] || return 0
+  SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$PROG")" && pwd -P)
+}
 
 usage() {
   cat <<EOF
@@ -61,13 +65,13 @@ validate_scheduler_bin() {
 }
 
 resolve_scheduler_bin() {
-  case "${KIO_CI_SCHEDULER_BIN:-}" in
-    '') sh "$SCRIPT_DIR/infra/kio-ci-scheduler-rs/bootstrap.sh" ;;
-    *)
-      validate_scheduler_bin "$KIO_CI_SCHEDULER_BIN" || return $?
-      printf '%s\n' "$KIO_CI_SCHEDULER_BIN"
-      ;;
-  esac
+  if [ -n "${KIO_CI_SCHEDULER_BIN:-}" ]; then
+    validate_scheduler_bin "$KIO_CI_SCHEDULER_BIN" || return $?
+  else
+    resolve_script_dir || return $?
+    KIO_CI_SCHEDULER_BIN=$(sh "$SCRIPT_DIR/infra/kio-ci-scheduler-rs/bootstrap.sh") || return $?
+  fi
+  export KIO_CI_SCHEDULER_BIN
 }
 
 is_windows_shell() {
@@ -81,6 +85,7 @@ publish_schedule_root() {
   if [ -n "${KIO_CI_SCHEDULE_DIR:-}" ]; then
     psr_root=$KIO_CI_SCHEDULE_DIR
   else
+    resolve_script_dir || return $?
     psr_common=$(git -C "$SCRIPT_DIR/.." rev-parse \
       --path-format=absolute --git-common-dir 2>/dev/null) || {
       printf 'error: %s cannot discover the repository Git common directory\n' \
@@ -97,11 +102,11 @@ publish_schedule_root() {
       return 2
     }
     psr_shell_root=$(cygpath -u "$psr_root") || return 2
-    mkdir -p "$psr_shell_root" || return 1
+    [ -d "$psr_shell_root" ] || mkdir -p "$psr_shell_root" || return 1
     psr_shell_root=$(CDPATH='' cd -- "$psr_shell_root" && pwd -P) || return 2
     KIO_CI_SCHEDULE_DIR=$(cygpath -m "$psr_shell_root") || return 2
   else
-    mkdir -p "$psr_root" || return 1
+    [ -d "$psr_root" ] || mkdir -p "$psr_root" || return 1
     KIO_CI_SCHEDULE_DIR=$(CDPATH='' cd -- "$psr_root" && pwd -P) || return 2
   fi
   export KIO_CI_SCHEDULE_DIR
@@ -128,8 +133,7 @@ case "${1:-}" in
       supervise_drained_marker=$(cygpath -m "$supervise_drained_marker") || exit $?
       supervise_cancel_file=$(cygpath -m "$supervise_cancel_file") || exit $?
     fi
-    KIO_CI_SCHEDULER_BIN=$(resolve_scheduler_bin) || exit $?
-    export KIO_CI_SCHEDULER_BIN
+    resolve_scheduler_bin || exit $?
     if [ -n "$STDIN_CLOSED" ]; then
       exec "$KIO_CI_SCHEDULER_BIN" supervise --stdin-closed \
         --drained-marker "$supervise_drained_marker" \
@@ -144,7 +148,8 @@ case "${1:-}" in
       printf 'error: %s --prepare accepts no other arguments\n' "$PROG" >&2
       exit 2
     }
-    resolve_scheduler_bin
+    resolve_scheduler_bin || exit $?
+    printf '%s\n' "$KIO_CI_SCHEDULER_BIN"
     exit $?
     ;;
   --self-test)
@@ -152,8 +157,7 @@ case "${1:-}" in
       printf 'error: %s --self-test accepts no other arguments\n' "$PROG" >&2
       exit 2
     }
-    KIO_CI_SCHEDULER_BIN=$(resolve_scheduler_bin) || exit $?
-    export KIO_CI_SCHEDULER_BIN
+    resolve_scheduler_bin || exit $?
     exec "$KIO_CI_SCHEDULER_BIN" self-test
     ;;
   --available-parallelism)
@@ -162,8 +166,7 @@ case "${1:-}" in
         "$PROG" >&2
       exit 2
     }
-    KIO_CI_SCHEDULER_BIN=$(resolve_scheduler_bin) || exit $?
-    export KIO_CI_SCHEDULER_BIN
+    resolve_scheduler_bin || exit $?
     exec "$KIO_CI_SCHEDULER_BIN" available-parallelism
     ;;
   --state-dir)
@@ -188,6 +191,7 @@ case "${1:-}" in
     }
     # Avoid resolving or building the native utility when no configured tool
     # can start a daemon. The adapter owns this explicit tool classification.
+    resolve_script_dir || exit $?
     # shellcheck disable=SC1091
     . "$SCRIPT_DIR/infra/sccache.sh"
     kio_sccache_readiness_required_for_command "$@" || exit 0
@@ -197,8 +201,7 @@ case "${1:-}" in
        [ -z "${KIO_CI_SCHEDULE_LEASE_FDS:-}" ]; then
       exec sh "$SCRIPT_DIR/schedule.sh" --compiler-readiness -- "$@"
     fi
-    KIO_CI_SCHEDULER_BIN=$(resolve_scheduler_bin) || exit $?
-    export KIO_CI_SCHEDULER_BIN
+    resolve_scheduler_bin || exit $?
     exec "$KIO_CI_SCHEDULER_BIN" readiness -- \
       sh "$SCRIPT_DIR/schedule.sh" --compiler-readiness -- "$@"
     ;;
@@ -215,6 +218,7 @@ case "${1:-}" in
     }
     # This is the explicit tooling adapter. The native scheduler knows only
     # the generic hook protocol and never matches sccache or another tool name.
+    resolve_script_dir || exit $?
     # shellcheck disable=SC1091
     . "$SCRIPT_DIR/infra/sccache.sh"
     kio_configure_sccache_for_command "$@"
@@ -291,6 +295,7 @@ READINESS_REQUIRED=
 if [ "$RESOURCE" = compiler ] && [ "$READINESS_POLICY" = AUTO ]; then
   # The facade owns cache-wrapper discovery and registers the generic
   # post-admission hook. Configuration done here is inherited by the target.
+  resolve_script_dir || exit $?
   # shellcheck disable=SC1091
   . "$SCRIPT_DIR/infra/sccache.sh"
   kio_configure_sccache_for_command "$@"
@@ -313,8 +318,7 @@ if [ "${KIO_CI_SCHEDULE:-}" = DISABLE ]; then
 fi
 
 publish_schedule_root || exit $?
-KIO_CI_SCHEDULER_BIN=$(resolve_scheduler_bin) || exit $?
-export KIO_CI_SCHEDULER_BIN
+resolve_scheduler_bin || exit $?
 
 case "$RESOURCE" in
   work)
