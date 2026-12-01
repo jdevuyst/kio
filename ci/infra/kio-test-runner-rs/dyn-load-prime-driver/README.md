@@ -6,7 +6,7 @@ The dyn-load-prime runner interprets each golden's Kio' (Prime) image through
 `dyn_load_prime`'s `prime_eval` evaluator. Architecturally the runner is a
 `dyn_load_prime` *host*: it drives a small pure-Kio driver package that vendors
 `dyn_load_prime` and loads a guest image at runtime — the same
-`load_package` → call flow `test-data/poc/dyn_load_prime/workdir/testapi/main.kio`
+load-and-call flow `test-data/poc/dyn_load_prime/workdir/testapi/main.kio`
 proves, generalized to follow the exact shared protocol's load-only,
 construct-only, module-qualified-main, or export-script execution mode.
 
@@ -15,7 +15,7 @@ construct-only, module-qualified-main, or export-script execution mode.
 - `driver.kio` — the driver module. Its `main` reads a guest's emitted
   Kio' image text from the `read_guest_image` host capability — the whole
   `kio build kio-prime` output tree concatenated, host modules and the
-  `.pkg.kio` manifest included — `load_package`s it, and dispatches
+  `.pkg.kio` manifest included — loads it with `load_package_fuel`, and dispatches
   on the case's validated protocol name and protocol-derived execution mode:
   `compile-only` returns after loading, `construct-only` instantiates the exact
   empty-host package without invoking an export, every main protocol
@@ -35,6 +35,10 @@ construct-only, module-qualified-main, or export-script execution mode.
   in an invocation-local staging directory and runs `kio build js`. It
   publishes the result as an immutable, input-addressed artifact and prints
   that stable driver JS path.
+
+The driver supplies a finite test budget to each stage. The parser shares its
+budget across all declaration bodies. Instantiation shares a fresh evaluation
+budget across all initializers, and each export call receives a fresh budget.
 
 ## How it's used
 

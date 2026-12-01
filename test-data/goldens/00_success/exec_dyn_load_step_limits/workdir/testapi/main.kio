@@ -1,0 +1,152 @@
+mod testapi/main;
+
+import defaults { fn default_host_adapter }
+import eval { fn prime_eval_in_fuel_remaining }
+import host_descriptor { type Host_fn; fn mk_host_fn; fn mk_host_id }
+import hostrec { fn make_lit_default; fn serve_default; fn test_bool_default }
+import loader {
+  type Diag;
+  type Image;
+  type Loaded;
+  type Lr_diag;
+  type Lr_image;
+  fn diag_message;
+  fn instantiate_fuel;
+  fn un_load_outcome
+}
+import loader { type Apply; type Apply_fuel; type Lookup; type Surface; type Unit_in }
+import loader/scan { fn load_package_fuel }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import prime {
+  type Term;
+  fn app;
+  fn group_slots_cons;
+  fn group_slots_nil;
+  fn hostfn_ref;
+  fn right;
+  fn unit
+}
+import result {
+  type Call_result;
+  type Ev_done;
+  type Ev_stuck;
+  type Eval_result;
+  fn call_done;
+  fn call_fold;
+  fn stuck_reason
+}
+import testapi { type I32; type String }
+import testapi/fmt { fn int_to_string }
+import testapi/io { fn print }
+import value { type Value; fn env_nil; fn vclosure; fn vunit }
+
+fn on_call(_f: Host_fn, _arg: Value) -> Call_result { print("called "[String]); call_done(vunit()) }
+
+fn fold_once(_f: Host_fn, arg: Value) -> Call_result {
+  print("fold "[String]);
+  call_fold(vclosure(env_nil(), right(unit())), arg)
+}
+
+fn show_eval(call: (Host_fn & Value) -> Call_result, term: Term, fuel: I32) {
+  let .(result: Eval_result, left: I32) =
+    prime_eval_in_fuel_remaining(call, make_lit_default, test_bool_default, term, env_nil(), fuel);
+  match(result) {
+    (.(_done: Ev_done) { print("done"[String]) }, .(stuck: Ev_stuck) { print(stuck_reason(stuck)) })
+  };
+  print(", remaining "[String]);
+  print(int_to_string(left));
+  print("\n"[String])
+}
+
+fn show_load(src: String, fuel: I32) {
+  match(un_load_outcome(load_package_fuel(src, fuel))) {
+    (
+    , .(_im: Lr_image) { print("parsed\n"[String]) }
+    , .(err: Lr_diag) { print(diag_message(Lr_diag.get(err))); print("\n"[String]) }
+    )
+  }
+}
+
+fn report_load(_handle: Loaded) { print("instantiated\n"[String]) }
+
+fn report_call[P](result: P | Diag) {
+  match(result) {
+    (
+    , .(d: Diag) { print(diag_message(d)); print("\n"[String]) }
+    , .(_value: P) { print("returned\n"[String]) }
+    )
+  }
+}
+
+fn use_surface[P](surf: Surface[P]) {
+  let arg = surf.>select { Unit_in.get[P] };
+  match((surf.>select { Lookup.get[P] })("a"[String])) {
+    (
+    , .(d: Diag) { print(diag_message(d)) }
+    , .(f: P) {
+        report_call[P]((surf.>select { Apply_fuel.get[P] })((f, arg, 0[I32])));
+        report_call[P]((surf.>select { Apply_fuel.get[P] })((f, arg, 3[I32])));
+        report_call[P]((surf.>select { Apply.get[P] })((f, arg)))
+      }
+    )
+  }
+}
+
+fn call_after_init(handle: Loaded) {
+  Loaded.get(handle)(.[P](surface: Surface[P]) { use_surface(surface) })
+}
+
+fn show_init(im: Image, fuel: I32, on_success: Loaded -> .) {
+  match(instantiate_fuel(
+  , default_host_adapter()
+  , serve_default
+  , make_lit_default
+  , test_bool_default
+  , im
+  , fuel
+  )) {
+    (
+    , .(handle: Loaded) { on_success(handle) }
+    , .(d: Diag) { print(diag_message(d)); print("\n"[String]) }
+    )
+  }
+}
+
+fn check_initializers(
+, src: String
+, parser_steps: I32
+, initializer_steps: I32
+, on_success: Loaded -> .
+) {
+  match(un_load_outcome(load_package_fuel(src, parser_steps))) {
+    (
+    , .(im: Lr_image) { show_init(Lr_image.get(im), initializer_steps, on_success) }
+    , .(err: Lr_diag) { print(diag_message(Lr_diag.get(err))); print("\n"[String]) }
+    )
+  }
+}
+
+pub fn main() {
+  let empty = "mod mini;\npkg mini_pkg; bridge { mini; }\n"[String];
+  let two =
+    "mod mini; pub fn a() -> . { () } pub fn b() -> . { () }\npkg mini_pkg; "
+    "bridge { mini; }\n"[String];
+  check_initializers(empty, 0, 0, report_load);
+  show_load(two, 0);
+  show_load(two, 5);
+  show_load(two, 10);
+  check_initializers(two, 10, 0, report_load);
+  check_initializers(two, 10, 3, report_load);
+  check_initializers(two, 10, 4, call_after_init);
+  show_eval(on_call, unit(), -2147483648);
+  show_eval(on_call, unit(), 2);
+  show_eval(on_call, unit(), 2147483647);
+  let descriptor = mk_host_fn(mk_host_id("example", "call"), "(.) -> .");
+  let invoke = app(hostfn_ref(descriptor, group_slots_cons(0, group_slots_nil())), unit());
+  show_eval(on_call, invoke, 4);
+  show_eval(on_call, invoke, 5);
+  show_eval(on_call, invoke, 6);
+  show_eval(fold_once, invoke, 6);
+  show_eval(fold_once, invoke, 20)
+}

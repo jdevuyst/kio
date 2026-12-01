@@ -1130,12 +1130,8 @@ fn build_node(tg: Tg, reversed: Terms) -> Term {
 // continuation is a stack of frames, each carrying the scope it resumes
 // under, so de Bruijn resolution is implicit in the frame structure.
 //
-// A **step budget** (a host `I32`, decremented each transition) bounds a
-// run: a well-formed image parses in a finite number of steps, so the
-// budget defends only against a malformed image, yielding the `P_err`
-// result rather than looping. Precise spanned diagnostics on a malformed
-// image are a refinement; this parser targets well-formed Prime emit and
-// is total (every run yields a term or `P_err`).
+// Ordinary parsing runs to completion. The finite entry points charge one
+// unit per parser transition and return a parse error on exhaustion.
 
 // =====================================================================
 // Ctl — what the machine parses or yields this transition
@@ -2609,49 +2605,76 @@ fn do_pblock(ts: Toks, sc: Scope, k: Pk, fuel: I32, nt: Ntab) -> Pstate | Pres {
 // =====================================================================
 // One machine transition — the host `loop` body
 // =====================================================================
-fn ptransition(resolve_host_type: (Toks & Type_scope) -> (Host_type | String), s: Pstate) ->
-  Pstate | Pres
-   {
-  match(un_pstate(s)) {
-    .(c: Pctl, k: Pk, fuel: I32, nt: Ntab) {
-      if(leq_i32(fuel, 0[I32])) {
-        phalt(p_err(mk_perr(
-        , "parser step budget exhausted — the declaration body is unreasonably "
-          "large, or the image is malformed in a way that stalls the parse"[String]
-        , widen_sum(())[. | I32]
-        )))
-      } else {
-        let fuel1 = sub_i32(fuel, 1[I32]);
-        match(un_pctl(c)) {
-          (
-          , .(bl: Pc_block) {
-              match(Pc_block.get(bl)) {
-                .(ts: Toks, sc: Scope) { do_pblock(ts, sc, k, fuel1, nt) }
-              }
-            }
-          , .(ev: Pc_expr) {
-              match(Pc_expr.get(ev)) {
-                .(ts: Toks, sc: Scope) { do_pexpr(resolve_host_type, ts, sc, k, fuel1, nt) }
-              }
-            }
-          , .(yv: Pc_yield) {
-              match(Pc_yield.get(yv)) {
-                .(v: Term, ts: Toks) { do_pyield(v, ts, k, fuel1, nt) }
-              }
-            }
-          )
+fn ptransition(
+, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+, c: Pctl
+, k: Pk
+, fuel: I32
+, nt: Ntab
+) -> Pstate | Pres {
+  match(un_pctl(c)) {
+    (
+    , .(bl: Pc_block) {
+        match(Pc_block.get(bl)) {
+          .(ts: Toks, sc: Scope) { do_pblock(ts, sc, k, fuel, nt) }
         }
       }
-    }
+    , .(ev: Pc_expr) {
+        match(Pc_expr.get(ev)) {
+          .(ts: Toks, sc: Scope) { do_pexpr(resolve_host_type, ts, sc, k, fuel, nt) }
+        }
+      }
+    , .(yv: Pc_yield) {
+        match(Pc_yield.get(yv)) {
+          .(v: Term, ts: Toks) { do_pyield(v, ts, k, fuel, nt) }
+        }
+      }
+    )
   }
 }
 
 // =====================================================================
 // parse — the entry points
 // =====================================================================
-/// The default parser step budget — generous for any image a test drives,
-/// while still bounding a malformed run.
+/// A finite transition budget for callers that choose to bound body parsing.
 pub fn parse_fuel_default() -> I32 { 1000000[I32] }
+
+/// Parses a declaration body and returns the unused portion of the transition budget.
+pub fn parse_toks_scope_ntab_fuel_remaining(
+, ts: Toks
+, sc: Scope
+, nt: Ntab
+, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+, fuel: I32
+) -> Pres & I32 {
+  loop(
+  , .(s: Pstate) {
+      match(un_pstate(s)) {
+        .(c: Pctl, k: Pk, left: I32, names: Ntab) {
+          if(leq_i32(left, 0[I32])) {
+            let error = p_err(mk_perr(
+            , "parser step budget exhausted"[String]
+            , widen_sum(())[. | I32]
+            ));
+            widen_sum((error, left))[Pstate | (Pres & I32)]
+          } else {
+            let remaining = sub_i32(left, 1[I32]);
+            match(ptransition(resolve_host_type, c, k, remaining, names)) {
+              (
+              , .(next: Pstate) { widen_sum(next)[Pstate | (Pres & I32)] }
+              , .(ok: P_ok) { widen_sum((widen_sum(ok)[Pres], remaining))[Pstate | (Pres & I32)] }
+              , .(err: P_err) {
+                  widen_sum((widen_sum(err)[Pres], remaining))[Pstate | (Pres & I32)]
+                }
+              )
+            }
+          }
+        }
+      }
+    }
+  , mk_pstate(c_pblock(ts, sc), pk_nil(), fuel, nt)
+  )
+}
 
 /// Parses one Kio' term expression (a token list) into the erased de
 /// Bruijn `Term`, resolving free names against the initial scope and
@@ -2666,10 +2689,9 @@ pub fn parse_toks_scope_ntab_fuel(
 , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
 , fuel: I32
 ) -> Pres {
-  loop(
-  , .(s: Pstate) { ptransition(resolve_host_type, s) }
-  , mk_pstate(c_pblock(ts, sc), pk_nil(), fuel, nt)
-  )
+  let .(result: Pres, _remaining: I32) =
+    parse_toks_scope_ntab_fuel_remaining(ts, sc, nt, resolve_host_type, fuel);
+  result
 }
 
 /// Parses one Kio' term expression with exact host-type dependencies supplied
@@ -2679,7 +2701,18 @@ pub fn parse_toks_scope_ntab(
 , sc: Scope
 , nt: Ntab
 , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
-) -> Pres { parse_toks_scope_ntab_fuel(ts, sc, nt, resolve_host_type, parse_fuel_default()) }
+) -> Pres {
+  loop(
+  , .(s: Pstate) {
+      match(un_pstate(s)) {
+        .(c: Pctl, k: Pk, fuel: I32, names: Ntab) {
+          ptransition(resolve_host_type, c, k, fuel, names)
+        }
+      }
+    }
+  , mk_pstate(c_pblock(ts, sc), pk_nil(), 0[I32], nt)
+  )
+}
 
 /// Parses one Kio' term expression with free names resolved against `sc`
 /// (no declared newtypes — the empty newtype table), under an explicit

@@ -1,0 +1,17 @@
+instantiated
+dyn_load_prime: parsing module `mini`, fn `a`: parser step budget exhausted
+dyn_load_prime: parsing module `mini`, fn `b`: parser step budget exhausted
+parsed
+dyn_load_prime: evaluating top-level `mini.a` got stuck — evaluation step budget exhausted
+dyn_load_prime: evaluating top-level `mini.b` got stuck — evaluation step budget exhausted
+dyn_load_prime: the call got stuck — evaluation step budget exhausted
+returned
+returned
+evaluation step budget exhausted, remaining -2147483648
+done, remaining 0
+done, remaining 2147483645
+evaluation step budget exhausted, remaining 0
+called evaluation step budget exhausted, remaining 0
+called done, remaining 0
+fold evaluation step budget exhausted, remaining 0
+fold done, remaining 9

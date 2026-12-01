@@ -1,6 +1,7 @@
 /// The dyn-load-prime test driver: load a guest image from the runner, drive it per the case's protocol, and observe its host effects.
 mod driver;
 
+import eval { fn default_fuel }
 import host_descriptor {
   fn host_fn_eq;
   fn host_fn_id;
@@ -25,13 +26,20 @@ import host_descriptor { fn base_kind; fn host_types_cons; fn host_types_nil; fn
 import host_descriptor { fn host_type_id; fn mk_host_fn; fn mk_host_id }
 import hostrec { fn serve_default; fn test_bool_default }
 import loader {
+  fn diag_message;
+  fn image_hostfns;
+  fn instantiate_fuel;
+  fn mk_diag;
+  fn un_load_outcome
+}
+import loader {
   fn host_fn_bindings_cons;
   fn host_fn_bindings_nil;
   fn mk_host_adapter;
   fn mk_host_fn_binding
 }
 import loader {
-  type Apply;
+  type Apply_fuel;
   type Hostfn_in;
   type I32_in;
   type I32_out;
@@ -53,15 +61,15 @@ import loader {
   type Hostfn;
   type Hostfns
 }
-import loader { fn diag_message; fn image_hostfns; fn instantiate; fn mk_diag; fn un_load_outcome }
 import loader { fn host_fn_binding_descriptor; fn host_fn_binding_groups; fn un_host_fn_bindings }
 import loader { fn hostfn_descriptor; fn hostfn_groups; fn un_hostfns }
 import loader { type Diag; type Image; type Loaded; type Lr_diag; type Lr_image; type Surface }
-import loader/scan { fn load_package }
+import loader/scan { fn load_package_fuel }
 import macros/control { macro if }
 import macros/match { macro match }
 import macros/row_macros { macro select }
 import macros/spine_macros { macro widen_sum }
+import parse { fn parse_fuel_default }
 import prime { type Group_slots; fn group_slots_cons; fn group_slots_nil; fn un_group_slots }
 import result { fn call_apply; fn call_apply_then; fn call_fold }
 import result { type Call_result; fn call_done; fn call_stuck }
@@ -98,7 +106,7 @@ import value { type V_closure; type V_host; type V_hostfn; type V_product; type 
 // `read_guest_image` host capability — the whole `kio build kio-prime`
 // output tree concatenated, host modules and the `.pkg.kio` manifest
 // included — plus the case's exact shared protocol name and execution mode.
-// The driver `load_package`s the image (the whole-package loader: topo-sorted
+// The driver loads the image with a finite parser budget (the whole-package loader: topo-sorted
 // open-world cross-module resolution, declaration- and manifest-based host
 // awareness) and then follows that protocol-owned mode:
 //
@@ -1179,15 +1187,15 @@ fn diag_line(prefix: String, d: Diag) -> String {
 
 fn failure_string(message: String) -> String { runner_failure(message); ""[String] }
 
+// Each guest call receives its own finite test budget.
+fn apply_guest[P](surf: Surface[P], f: P, arg: P) -> P | Diag {
+  (surf.>select { Apply_fuel.get[P] })((f, arg, default_fuel()))
+}
+
 // Apply one ordinary Surface stage, preserving an earlier diagnostic.
 fn apply_result[P](surf: Surface[P], result: P | Diag, arg: P) -> P | Diag {
   match(result) {
-    (
-    , .(f: P) {
-        (surf.>select { Apply.get[P] })((f, arg))
-      }
-    , .(d: Diag) { widen_sum(d)[P | Diag] }
-    )
+    (.(f: P) { apply_guest(surf, f, arg) }, .(d: Diag) { widen_sum(d)[P | Diag] })
   }
 }
 
@@ -1269,10 +1277,7 @@ fn script_callback[P](surf: Surface[P]) {
   match(make_step_result) {
     (
     , .(step: P) {
-        print(i32_line(
-        , surf
-        , (surf.>select { Apply.get[P] })((step, (surf.>select { I32_in.get[P] })(5[I32])))
-        ))
+        print(i32_line(surf, apply_guest(surf, step, (surf.>select { I32_in.get[P] })(5[I32]))))
       }
     , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
     )
@@ -1689,7 +1694,7 @@ fn script_curried[P](surf: Surface[P]) {
     , .(picked: P) {
         print(str_line(
         , surf
-        , (surf.>select { Apply.get[P] })((picked, (surf.>select { Str_in.get[P] })("rz"[String])))
+        , apply_guest(surf, picked, (surf.>select { Str_in.get[P] })("rz"[String]))
         ))
       }
     , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
@@ -1702,13 +1707,14 @@ fn script_curried[P](surf: Surface[P]) {
     , .(lasted: P) {
         print(i32_line(
         , surf
-        , (surf.>select { Apply.get[P] })((
+        , apply_guest(
+          , surf
           , lasted
           , (surf.>select { Pair_in.get[P] })((
             , (surf.>select { I32_in.get[P] })(2[I32])
             , (surf.>select { I32_in.get[P] })(3[I32])
             ))
-          ))
+          )
         ))
       }
     , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
@@ -1987,7 +1993,14 @@ fn un_inst(r: Loaded | Diag) -> Loaded | Diag { r }
 
 fn instantiate_protocol(im: Image) -> Loaded | Diag {
   if(protocol_runtime_hostfns_match(image_hostfns(im))) {
-    instantiate(protocol_host_adapter(), serve_protocol, make_lit_protocol, test_bool_default, im)
+    instantiate_fuel(
+    , protocol_host_adapter()
+    , serve_protocol
+    , make_lit_protocol
+    , test_bool_default
+    , im
+    , default_fuel()
+    )
   } else {
     widen_sum(mk_diag("dyn_load_prime: selected runner protocol does not exactly match the "
                       "image's runtime host-function contract"[String]))[Loaded | Diag]
@@ -2046,7 +2059,7 @@ fn run_protocol_script(im: Image, proto: String) {
 /// protocol's load, construct, main, or export-script execution mode.
 pub fn main() {
   let src = read_guest_image();
-  match(un_load_outcome(load_package(src))) {
+  match(un_load_outcome(load_package_fuel(src, parse_fuel_default()))) {
     (
     , .(im: Lr_image) {
         let proto = protocol_name();

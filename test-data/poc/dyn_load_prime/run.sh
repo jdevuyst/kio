@@ -80,7 +80,7 @@ type_overlap_region=$(awk '
 ' "$loader_source") || exit
 projection_region=$(awk '
   /^fn identity_alias_member_for_projection\(/ { inside = 1 }
-  /^\/\/\/ Resolves a whole package/ { inside = 0 }
+  /^fn resolve_package_with_limit\(/ { inside = 0 }
   inside { print }
 ' "$loader_source") || exit
 flatten_region=$(awk '
@@ -94,7 +94,7 @@ scope_cache_region=$(awk '
   inside { print }
 ' "$loader_source") || exit
 load_region=$(awk '
-  /^pub\(loader\) fn resolve_package\(/ { inside = 1 }
+  /^fn resolve_package_with_limit\(/ { inside = 1 }
   /^\/\/ The shared lookup-failure diagnostics/ { inside = 0 }
   inside { print }
 ' "$loader_source") || exit
@@ -353,7 +353,7 @@ for required in \
   'if(local_hostfn_between(modules,owner,saved_cutoff,cutoff)){rebuild_fn_scope(processed_rev,g,hostfns,modules)}else{saved_scope}' \
   'letscope=scope_for_gdecl(processed_rev,cache,g,hostfns,ms);' \
   'advance_scope(g,scope)' \
-  'terms_acc_cons(Dr_ok.get(t),acc),next_cache'
+  'terms_acc_cons(Dr_ok.get(t),acc),(next_cache,remaining_limit)'
 do
   case "$scope_cache_compact" in
     *"$required"*) ;;

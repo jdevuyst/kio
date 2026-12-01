@@ -269,7 +269,7 @@ pub type Surface[P] =
 
 Each label is a parameterized operation type — `lookup` resolves an
 export by (optionally module-qualified) name, `apply` / `apply_fuel`
-apply a loaded closure (with the default or an explicit evaluation
+apply a loaded closure (unlimited or with a caller-supplied step
 budget), `unit_in` supplies the loaded unit value, the `*_in` / `*_out`
 pairs marshal i32, f64, string, and bool values in and out,
 `pair_in` / `pair_out` build and split loaded
@@ -373,8 +373,14 @@ interpreted loop step, `Ev_apply` applies a guest closure once (the
 result is the host call's result), and `Ev_apply_then` applies and then
 re-dispatches an exact host descriptor with the result, the
 defunctionalized continuation shape strict positivity forces. `eval.kio` is the CEK evaluator: `prime_eval` reduces
-a closed Kio' term to a value, driven by an explicit budget so a malformed
-image exhausts fuel instead of hanging the host.
+a closed Kio' term to a value. Ordinary evaluation and application run to
+completion. The finite entry points charge one step per machine transition.
+
+`load_package_fuel` shares a parser budget across the package's declaration
+bodies. `instantiate_fuel` shares an independent evaluation budget across
+its top-level initializers. An explicit `Apply_fuel` call starts with the
+budget supplied for that call. Work inside a host callback can take any
+amount of time.
 
 A guest's host effects flow through three capabilities implemented in
 `hostrec.kio`: `serve_default` is the `call` capability and dispatches a host-fn

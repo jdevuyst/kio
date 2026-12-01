@@ -109,11 +109,8 @@ import value { type V_closure; type V_host; type V_hostfn; type V_product; type 
 // `test_bool_default`; the loader threads them at `instantiate` (via
 // `defaults.kio`'s `instantiate_default`).
 //
-// A **step-count budget** (a host `I32`, decremented each transition)
-// bounds a run: a well-typed Kio' image terminates by strong
-// normalization, so the budget is a defense against ill-formed input,
-// not against well-typed images. `prime_eval` exhausting it yields the
-// `stuck` result rather than looping forever.
+// Finite entry points charge one unit for each machine transition. Host calls
+// may do additional work of their own. Ordinary entry points run to completion.
 
 // =====================================================================
 // Frame — one pending continuation step
@@ -1023,54 +1020,121 @@ fn do_eval(make_lit: (String & Host_type) -> Value, t: Term, e: Env, k: Kont, fu
 // One machine transition — the host `loop` body
 // =====================================================================
 //
-// Decrement the budget; on exhaustion halt as stuck. Otherwise dispatch
-// on the control: an `eval` decomposes a term node (with `make_lit` for a
-// literal), a `ret` feeds the current value to the top continuation frame
-// (with `call` so a resolved application to a host fn can fire, and
-// `test_bool` so a conditional frame can get its branch decision).
+// Dispatches a CEK transition with the counter to carry into its successor.
 fn transition(
 , call: (Host_fn & Value) -> Call_result
 , make_lit: (String & Host_type) -> Value
 , test_bool: (Host_type & Scalar) -> Side
-, s: State
+, c: Ctrl
+, k: Kont
+, fuel: I32
 ) -> State | Eval_result {
-  match(un_state(s)) {
-    .(c: Ctrl, k: Kont, fuel: I32) {
-      if(leq_i32(fuel, 0)) {
-        halt(ev_stuck("evaluation step budget exhausted"[String]))
-      } else {
-        let fuel1 = sub_i32(fuel, 1);
-        match(un_ctrl(c)) {
-          (
-          , .(ev: Cs_eval) {
-              match(Cs_eval.get(ev)) {
-                .(t: Term, e: Env) { do_eval(make_lit, t, e, k, fuel1) }
-              }
-            }
-          , .(rt: Cs_ret) { do_ret(call, test_bool, Cs_ret.get(rt), k, fuel1) }
-          )
+  match(un_ctrl(c)) {
+    (
+    , .(ev: Cs_eval) {
+        match(Cs_eval.get(ev)) {
+          .(t: Term, e: Env) { do_eval(make_lit, t, e, k, fuel) }
+        }
+      }
+    , .(rt: Cs_ret) { do_ret(call, test_bool, Cs_ret.get(rt), k, fuel) }
+    )
+  }
+}
+
+fn run(
+, call: (Host_fn & Value) -> Call_result
+, make_lit: (String & Host_type) -> Value
+, test_bool: (Host_type & Scalar) -> Side
+, c: Ctrl
+, k: Kont
+) -> Eval_result {
+  loop(
+  , .(s: State) {
+      match(un_state(s)) {
+        .(ctrl: Ctrl, kont: Kont, fuel: I32) {
+          transition(call, make_lit, test_bool, ctrl, kont, fuel)
         }
       }
     }
-  }
+  , mk_state(c, k, 0[I32])
+  )
+}
+
+fn run_fuel(
+, call: (Host_fn & Value) -> Call_result
+, make_lit: (String & Host_type) -> Value
+, test_bool: (Host_type & Scalar) -> Side
+, initial: State
+) -> Eval_result & I32 {
+  loop(
+  , .(s: State) {
+      match(un_state(s)) {
+        .(c: Ctrl, k: Kont, fuel: I32) {
+          if(leq_i32(fuel, 0[I32])) {
+            widen_sum((ev_stuck("evaluation step budget exhausted"[String]), fuel))[| State
+            | (Eval_result & I32)]
+          } else {
+            let left = sub_i32(fuel, 1[I32]);
+            match(transition(call, make_lit, test_bool, c, k, left)) {
+              (
+              , .(next: State) { widen_sum(next)[State | (Eval_result & I32)] }
+              , .(done: Ev_done) {
+                  widen_sum((widen_sum(done)[Eval_result], left))[State | (Eval_result & I32)]
+                }
+              , .(stuck: Ev_stuck) {
+                  widen_sum((widen_sum(stuck)[Eval_result], left))[State | (Eval_result & I32)]
+                }
+              )
+            }
+          }
+        }
+      }
+    }
+  , initial
+  )
 }
 
 // =====================================================================
 // prime_eval — the entry point
 // =====================================================================
 //
-// Evaluate a closed Kio' term to a universal value under a step budget,
-// driving the CEK machine with the host `loop`. The initial configuration
+// Evaluate a closed Kio' term to a universal value by driving the CEK
+// machine with the host `loop`. The initial configuration
 // evaluates the term in the empty environment with the empty continuation.
 // The three host capabilities — `call` (op dispatch), `make_lit` (literal
 // construction), `test_bool` (the conditional decision) — supply the guest's
 // host vocabulary; the loader threads them from `instantiate`. The standard
 // ones are `hostrec.kio`'s `serve_default` / `make_lit_default` /
 // `test_bool_default` (threaded via `defaults.kio`).
-/// The default step budget — generous enough for any image a test drives,
-/// while still bounding an ill-formed run. A well-typed Kio' image
-/// terminates by strong normalization well within it.
+/// A finite transition budget for callers that choose to bound evaluation.
 pub fn default_fuel() -> I32 { 1000000[I32] }
+
+/// Evaluates a term and returns the unused portion of the supplied transition budget.
+pub fn prime_eval_in_fuel_remaining(
+, call: (Host_fn & Value) -> Call_result
+, make_lit: (String & Host_type) -> Value
+, test_bool: (Host_type & Scalar) -> Side
+, t: Term
+, e: Env
+, fuel: I32
+) -> Eval_result & I32 {
+  run_fuel(call, make_lit, test_bool, mk_state(c_eval(t, e), kont_nil(), fuel))
+}
+
+/// Evaluates a Kio' term in a caller-supplied environment under an
+/// explicit step budget.
+pub fn prime_eval_in_fuel(
+, call: (Host_fn & Value) -> Call_result
+, make_lit: (String & Host_type) -> Value
+, test_bool: (Host_type & Scalar) -> Side
+, t: Term
+, e: Env
+, fuel: I32
+) -> Eval_result {
+  let .(result: Eval_result, _remaining: I32) =
+    prime_eval_in_fuel_remaining(call, make_lit, test_bool, t, e, fuel);
+  result
+}
 
 /// Evaluates a closed Kio' term to a universal value under an explicit
 /// step budget and host capabilities, driving the CEK machine with the host `loop`.
@@ -1080,46 +1144,24 @@ pub fn prime_eval_fuel(
 , test_bool: (Host_type & Scalar) -> Side
 , t: Term
 , fuel: I32
-) -> Eval_result {
-  loop(
-  , .(s: State) { transition(call, make_lit, test_bool, s) }
-  , mk_state(c_eval(t, env_nil()), kont_nil(), fuel)
-  )
-}
+) -> Eval_result { prime_eval_in_fuel(call, make_lit, test_bool, t, env_nil(), fuel) }
 
-/// Evaluates a Kio' term in a caller-supplied environment under an
-/// explicit step budget — the incremental form `instantiate` uses to bind
-/// each top-level value once.
-pub fn prime_eval_in_fuel(
-, call: (Host_fn & Value) -> Call_result
-, make_lit: (String & Host_type) -> Value
-, test_bool: (Host_type & Scalar) -> Side
-, t: Term
-, e: Env
-, fuel: I32
-) -> Eval_result {
-  loop(
-  , .(s: State) { transition(call, make_lit, test_bool, s) }
-  , mk_state(c_eval(t, e), kont_nil(), fuel)
-  )
-}
-
-/// Evaluates a Kio' term in a caller-supplied environment under the default budget.
+/// Evaluates a Kio' term in a caller-supplied environment without a transition limit.
 pub fn prime_eval_in(
 , call: (Host_fn & Value) -> Call_result
 , make_lit: (String & Host_type) -> Value
 , test_bool: (Host_type & Scalar) -> Side
 , t: Term
 , e: Env
-) -> Eval_result { prime_eval_in_fuel(call, make_lit, test_bool, t, e, default_fuel()) }
+) -> Eval_result { run(call, make_lit, test_bool, c_eval(t, e), kont_nil()) }
 
-/// Evaluates a closed Kio' term under the default step budget against the host capabilities.
+/// Evaluates a closed Kio' term without a transition limit against the host capabilities.
 pub fn prime_eval(
 , call: (Host_fn & Value) -> Call_result
 , make_lit: (String & Host_type) -> Value
 , test_bool: (Host_type & Scalar) -> Side
 , t: Term
-) -> Eval_result { prime_eval_fuel(call, make_lit, test_bool, t, default_fuel()) }
+) -> Eval_result { prime_eval_in(call, make_lit, test_bool, t, env_nil()) }
 
 // =====================================================================
 // prime_apply — apply an already-evaluated closure value to an argument
@@ -1145,17 +1187,23 @@ pub fn prime_apply_fuel(
 , arg: Value
 , fuel: I32
 ) -> Eval_result {
-  loop(
-  , .(s: State) { transition(call, make_lit, test_bool, s) }
-  , mk_state(c_ret(arg), kont_push(mk_app1(fn_val), kont_nil()), fuel)
-  )
+  let .(result: Eval_result, _remaining: I32) =
+    run_fuel(
+    , call
+    , make_lit
+    , test_bool
+    , mk_state(c_ret(arg), kont_push(mk_app1(fn_val), kont_nil()), fuel)
+    );
+  result
 }
 
-/// Applies an evaluated closure value to an argument value under the default budget against the host capabilities.
+/// Applies an evaluated closure value to an argument value without a transition limit against the host capabilities.
 pub fn prime_apply(
 , call: (Host_fn & Value) -> Call_result
 , make_lit: (String & Host_type) -> Value
 , test_bool: (Host_type & Scalar) -> Side
 , fn_val: Value
 , arg: Value
-) -> Eval_result { prime_apply_fuel(call, make_lit, test_bool, fn_val, arg, default_fuel()) }
+) -> Eval_result {
+  run(call, make_lit, test_bool, c_ret(arg), kont_push(mk_app1(fn_val), kont_nil()))
+}

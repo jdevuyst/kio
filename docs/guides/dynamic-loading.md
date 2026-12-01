@@ -333,6 +333,13 @@ hand back a usable handle on a full match.
 The instantiated surface's `exports` field carries the same listing for code
 that has already opened a loaded handle.
 
+For a finite parser budget, call `load_package_fuel(source, steps)`. The
+parser shares that budget across all declaration bodies. After checking the
+contract, a host can use `instantiate_fuel` to bound the combined evaluation
+of the top-level initializers. The ordinary `load_package` and `instantiate`
+operations run without transition limits. A finite budget counts machine
+transitions. The host controls the work its callbacks perform.
+
 ## Instantiate and call an export
 
 Instantiating evaluates every top-level binding exactly once, in
@@ -343,7 +350,7 @@ of a loaded value is hidden; `Surface[P]` is a record of operations over
 
 - `lookup` — resolve an export by (optionally module-qualified) name.
 - `apply` / `apply_fuel` — apply a loaded closure to a loaded value,
-  with the default or an explicit evaluation budget.
+  without a transition limit or with a finite budget for that call.
 - `unit_in`, `i32_in` / `i32_out`, `f64_in` / `f64_out`, `str_in` /
   `str_out`, `bool_in` / `bool_out` — marshal host scalars (and the unit
   value) into and out of `P`.

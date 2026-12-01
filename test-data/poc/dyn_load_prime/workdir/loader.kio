@@ -3,12 +3,11 @@
 mod loader;
 
 import eval {
-  fn default_fuel;
   fn env_lookup;
   fn prime_apply;
   fn prime_apply_fuel;
-  fn prime_eval;
-  fn prime_eval_in
+  fn prime_eval_in;
+  fn prime_eval_in_fuel_remaining
 }
 import host_descriptor {
   fn find_host_type;
@@ -72,6 +71,7 @@ import parse { fn nt_ctor; fn nt_existential; fn nt_proj }
 import parse { fn nt_entry_info }
 import parse { fn ntab_cons_visible; fn ntab_lookup; fn ntab_nil; fn un_ntab }
 import parse { fn parse_toks_scope_ntab; fn perr_message; fn perr_pos; fn scope_nil; fn scope_push }
+import parse { fn parse_toks_scope_ntab_fuel_remaining }
 import parse { fn pnl_cons; fn pnl_nil; fn pnl_one; fn scope_push_names }
 import parse { fn scope_with_signature_types }
 import prime {
@@ -2444,6 +2444,28 @@ fn dr_err(e: Perr) -> Decl_result { widen_sum(Dr_err.mk(e))[Dr_ok | Dr_err] }
 // Destructor on `Pres` (a bare sum; identity projects it for `match`).
 fn un_pres(r: Pres) -> P_ok | P_err { r }
 
+// A finite limit carries the transitions left across successive declarations.
+type Step_limit = . | I32;
+
+fn parse_body(
+, ts: Toks
+, scope: Scope
+, nt: Ntab
+, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+, limit: Step_limit
+) -> Pres & Step_limit {
+  match(limit) {
+    (
+    , .(fuel: I32) {
+        let .(result: Pres, left: I32) =
+          parse_toks_scope_ntab_fuel_remaining(ts, scope, nt, resolve_host_type, fuel);
+        (result, widen_sum(left)[Step_limit])
+      }
+    , .(_unlimited: .) { (parse_toks_scope_ntab(ts, scope, nt, resolve_host_type), limit) }
+    )
+  }
+}
+
 // Parse one declaration's body against `fn_scope` (the cross-fn names) and
 // the newtype table visible to its module `nt` (so a qualified
 // constructor / projector call erases), and wrap it in its runtime closure
@@ -2453,19 +2475,22 @@ fn resolve_decl(
 , fn_scope: Scope
 , nt: Ntab
 , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
-) -> Decl_result {
+, limit: Step_limit
+) -> Decl_result & Step_limit {
   match(scope_with_signature_types(decl_header(d), fn_scope)) {
     (
     , .(lexical: Scope) {
         let scope = body_scope(decl_params(d), lexical);
-        match(un_pres(parse_toks_scope_ntab(decl_body(d), scope, nt, resolve_host_type))) {
+        let .(result: Pres, remaining: Step_limit) =
+          parse_body(decl_body(d), scope, nt, resolve_host_type, limit);
+        match(un_pres(result)) {
           (
-          , .(t: P_ok) { dr_ok(wrap_fn(decl_params(d), P_ok.get(t))) }
-          , .(e: P_err) { dr_err(P_err.get(e)) }
+          , .(t: P_ok) { (dr_ok(wrap_fn(decl_params(d), P_ok.get(t))), remaining) }
+          , .(e: P_err) { (dr_err(P_err.get(e)), remaining) }
           )
         }
       }
-    , .(error: Perr) { dr_err(error) }
+    , .(error: Perr) { (dr_err(error), limit) }
     )
   }
 }
@@ -3416,7 +3441,7 @@ fn advance_scope(g: Gdecl, scope: Scope) -> Scope {
 // in reverse, resolved terms in reverse, and the exact reusable scope. The
 // suffix and prefix advance together only after the current declaration
 // resolves, so an error remains attached to exactly that declaration.
-type { Resolve_walk: Gdecls & Gdecls & Terms_acc & Maybe_fn_scope_cache }
+type { Resolve_walk: Gdecls & Gdecls & Terms_acc & Maybe_fn_scope_cache & Step_limit }
 
 fn resolve_gdecls_step(
 , hostfns: Hostfns
@@ -3425,19 +3450,28 @@ fn resolve_gdecls_step(
 , st: Resolve_walk
 ) -> Resolve_walk | Resolve_result {
   match(Resolve_walk.get(st)) {
-    .(remaining: Gdecls, processed_rev: Gdecls, acc: Terms_acc, cache: Maybe_fn_scope_cache) {
+    .(
+    , remaining: Gdecls
+    , processed_rev: Gdecls
+    , acc: Terms_acc
+    , cache: Maybe_fn_scope_cache
+    , limit: Step_limit
+    ) {
       match(un_gdecls(remaining)) {
         (
         , .(g: Gdecl, rest: Gdecls) {
             let scope = scope_for_gdecl(processed_rev, cache, g, hostfns, ms);
-            match(un_decl_result(resolve_decl(
-            , gdecl_decl(g)
-            , scope
-            , gdecl_ntab(g)
-            , .(spelling: Toks, scope_types: Type_scope) {
-                resolve_host_type(gdecl_owner(g), decl_pos(gdecl_decl(g)), spelling, scope_types)
-              }
-            ))) {
+            let .(result: Decl_result, remaining_limit: Step_limit) =
+              resolve_decl(
+              , gdecl_decl(g)
+              , scope
+              , gdecl_ntab(g)
+              , .(spelling: Toks, scope_types: Type_scope) {
+                  resolve_host_type(gdecl_owner(g), decl_pos(gdecl_decl(g)), spelling, scope_types)
+                }
+              , limit
+              );
+            match(un_decl_result(result)) {
               (
               , .(t: Dr_ok) {
                   let next_cache =
@@ -3447,7 +3481,10 @@ fn resolve_gdecls_step(
                     )))[Maybe_fn_scope_cache];
                   widen_sum(Resolve_walk.mk((
                   , rest
-                  , (gdecls_cons(g, processed_rev), (terms_acc_cons(Dr_ok.get(t), acc), next_cache))
+                  , (
+                    , gdecls_cons(g, processed_rev)
+                    , (terms_acc_cons(Dr_ok.get(t), acc), (next_cache, remaining_limit))
+                    )
                   )))[Resolve_walk | Resolve_result]
                 }
               , .(e: Dr_err) {
@@ -4178,7 +4215,7 @@ fn un_resolve_result(r: Resolve_result) -> Rd_ok | Rd_err { r }
 fn body_failure_diag(owner: String, name: String, e: Perr) -> Diag {
   mk_diag_at(
   , string_concat(
-    , "dyn_load_prime: malformed image — module `"[String]
+    , "dyn_load_prime: parsing module `"[String]
     , string_concat(
       , owner
       , string_concat(
@@ -4247,6 +4284,7 @@ fn collect_omembers(ordered: Modules) -> Omembers {
 /// manifest's globs, or `()` when the input carried none) narrows the
 /// image's export surface.
 fn load_package_terms(
+, limit: Step_limit
 , ms: Modules
 , bridge: Bridge
 , runtime_hostfns: Runtime_hostfns
@@ -4266,7 +4304,7 @@ fn load_package_terms(
               , .(st: Resolve_walk) { resolve_gdecls_step(hostfns, ms, resolve_host_type, st) }
               , Resolve_walk.mk((
                 , gs
-                , (gdecls_nil(), (terms_acc_nil(), widen_sum(())[Maybe_fn_scope_cache]))
+                , (gdecls_nil(), (terms_acc_nil(), (widen_sum(())[Maybe_fn_scope_cache], limit)))
                 ))
               ))) {
                 (
@@ -14510,11 +14548,7 @@ fn ntab_for_module_with_exact_type_origins(
   }
 }
 
-/// Resolves a whole package (topo-sorted, per-module-scoped, host fns
-/// derived from the modules' declarations) to a resolved image, or a
-/// diagnostic naming malformed host declarations, imports, cycles, or
-/// bodies. The bridge surface narrows the image's contract surface.
-pub(loader) fn resolve_package(ms: Modules, bridge: Bridge) -> Load_outcome {
+fn resolve_package_with_limit(ms: Modules, bridge: Bridge, limit: Step_limit) -> Load_outcome {
   match(collect_host_types(ms)) {
     (
     , .(types: Host_types) {
@@ -14533,6 +14567,7 @@ pub(loader) fn resolve_package(ms: Modules, bridge: Bridge) -> Load_outcome {
                                 (
                                 , .(requirements: Host_contract) {
                                     load_package_terms(
+                                    , limit
                                     , ms
                                     , bridge
                                     , hostfns
@@ -14612,6 +14647,18 @@ pub(loader) fn resolve_package(ms: Modules, bridge: Bridge) -> Load_outcome {
     , .(diag: Diag) { lr_diag(diag) }
     )
   }
+}
+
+/// Resolves a whole package (topo-sorted, per-module-scoped, host fns
+/// derived from the modules' declarations) to a resolved image, or a
+/// diagnostic naming malformed host declarations, imports, cycles, or
+/// bodies. The bridge surface narrows the image's contract surface.
+pub(loader) fn resolve_package(ms: Modules, bridge: Bridge) -> Load_outcome {
+  resolve_package_with_limit(ms, bridge, widen_sum(())[Step_limit])
+}
+
+pub(loader) fn resolve_package_fuel(ms: Modules, bridge: Bridge, fuel: I32) -> Load_outcome {
+  resolve_package_with_limit(ms, bridge, widen_sum(fuel)[Step_limit])
 }
 
 // The shared lookup-failure diagnostics (the export ops and the contract
@@ -14812,25 +14859,49 @@ fn rest_gdecls(gs: Gdecls) -> Gdecls {
   }
 }
 
+fn eval_initializer(
+, call: (Host_fn & Value) -> Call_result
+, make_lit: (String & Host_type) -> Value
+, test_bool: (Host_type & Scalar) -> Side
+, t: Term
+, env: Env
+, limit: Step_limit
+) -> Eval_result & Step_limit {
+  match(limit) {
+    (
+    , .(fuel: I32) {
+        let .(result: Eval_result, left: I32) =
+          prime_eval_in_fuel_remaining(call, make_lit, test_bool, t, env, fuel);
+        (result, widen_sum(left)[Step_limit])
+      }
+    , .(_unlimited: .) { (prime_eval_in(call, make_lit, test_bool, t, env), limit) }
+    )
+  }
+}
+
 fn eval_chain(
 , call: (Host_fn & Value) -> Call_result
 , make_lit: (String & Host_type) -> Value
 , test_bool: (Host_type & Scalar) -> Side
 , im: Image
+, limit: Step_limit
 ) -> Env | Diag {
   loop(
-  , .(st: Gdecls & Terms_acc & Env) {
+  , .(st: Gdecls & Terms_acc & Env & Step_limit) {
       match(st) {
-        .(gs: Gdecls, ts: Terms_acc, env: Env) {
+        .(gs: Gdecls, ts: Terms_acc, env: Env, remaining: Step_limit) {
           match(un_terms_acc(ts)) {
             (
             , .(t: Term, ts_rest: Terms_acc) {
-                match(un_eval_result(prime_eval_in(call, make_lit, test_bool, t, env))) {
+                let .(result: Eval_result, left: Step_limit) =
+                  eval_initializer(call, make_lit, test_bool, t, env, remaining);
+                match(un_eval_result(result)) {
                   (
                   , .(v: Ev_done) {
-                      widen_sum((rest_gdecls(gs), (ts_rest, env_push(Ev_done.get(v), env))))[| (& Gdecls
+                      widen_sum((rest_gdecls(gs), (ts_rest, (env_push(Ev_done.get(v), env), left))))[| (& Gdecls
                       & Terms_acc
-                      & Env)
+                      & Env
+                      & Step_limit)
                       | Env
                       | Diag]
                     }
@@ -14841,18 +14912,18 @@ fn eval_chain(
                         , head_gdecl_name(gs)
                         , string_concat("` got stuck — "[String], stuck_reason(s))
                         )
-                      )))[(Gdecls & Terms_acc & Env) | Env | Diag]
+                      )))[(Gdecls & Terms_acc & Env & Step_limit) | Env | Diag]
                     }
                   )
                 }
               }
-            , .(_done: .) { widen_sum(env)[(Gdecls & Terms_acc & Env) | Env | Diag] }
+            , .(_done: .) { widen_sum(env)[(Gdecls & Terms_acc & Env & Step_limit) | Env | Diag] }
             )
           }
         }
       }
     }
-  , (image_gdecls(im), (image_terms(im), seed_env(image_runtime_hostfns(im))))
+  , (image_gdecls(im), (image_terms(im), (seed_env(image_runtime_hostfns(im)), limit)))
   )
 }
 
@@ -15026,15 +15097,8 @@ fn env_export(im: Image, env: Env, name: String) -> Value | Diag {
 }
 
 // Apply through the evaluator, mapping a stuck run to its reason.
-fn apply_diag(
-, call: (Host_fn & Value) -> Call_result
-, make_lit: (String & Host_type) -> Value
-, test_bool: (Host_type & Scalar) -> Side
-, f: Value
-, a: Value
-, fuel: I32
-) -> Value | Diag {
-  match(un_eval_result(prime_apply_fuel(call, make_lit, test_bool, f, a, fuel))) {
+fn apply_diag(result: Eval_result) -> Value | Diag {
+  match(un_eval_result(result)) {
     (
     , .(v: Ev_done) { widen_sum(Ev_done.get(v))[Value | Diag] }
     , .(s: Ev_stuck) {
@@ -15062,12 +15126,14 @@ fn value_surface(
     Lookup.mk(.(name: String) -> Value | Diag { env_export(im, env, name) });
     Apply.mk(.(pair: Value & Value) -> Value | Diag {
       match(pair) {
-        .(f: Value, a: Value) { apply_diag(call, make_lit, test_bool, f, a, default_fuel()) }
+        .(f: Value, a: Value) { apply_diag(prime_apply(call, make_lit, test_bool, f, a)) }
       }
     });
     Apply_fuel.mk(.(triple: Value & Value & I32) -> Value | Diag {
       match(triple) {
-        .(f: Value, a: Value, fuel: I32) { apply_diag(call, make_lit, test_bool, f, a, fuel) }
+        .(f: Value, a: Value, fuel: I32) {
+          apply_diag(prime_apply_fuel(call, make_lit, test_bool, f, a, fuel))
+        }
       }
     });
     Unit_in.mk(vunit());
@@ -15113,15 +15179,13 @@ fn value_surface(
 // stuck fails the instantiation with a `Diag` naming it.
 fn un_env_or_diag(r: Env | Diag) -> Env | Diag { r }
 
-/// Instantiates a loaded image against the host capabilities: binds every
-/// top-level value once and packs the export surface behind the existential
-/// interface, or reports an adapter mismatch or the binding that got stuck.
-pub fn instantiate(
+fn instantiate_with_limit(
 , adapter: Host_adapter
 , call: (Host_fn & Value) -> Call_result
 , make_lit: (String & Host_type) -> Value
 , test_bool: (Host_type & Scalar) -> Side
 , im: Image
+, limit: Step_limit
 ) -> Loaded | Diag {
   let requirements = image_host_requirements(im);
   match(adapter_preflight(
@@ -15132,7 +15196,7 @@ pub fn instantiate(
     (
     , .(preflight_diag: Diag) { widen_sum(preflight_diag)[Loaded | Diag] }
     , .(_preflight_ok: .) {
-        match(un_env_or_diag(eval_chain(call, make_lit, test_bool, im))) {
+        match(un_env_or_diag(eval_chain(call, make_lit, test_bool, im, limit))) {
           (
           , .(env: Env) {
               widen_sum(Loaded.mk(value_surface(adapter, call, make_lit, test_bool, im, env)))[| Loaded
@@ -15144,6 +15208,31 @@ pub fn instantiate(
       }
     )
   }
+}
+
+/// Instantiates a loaded image against the host capabilities: binds every
+/// top-level value once and packs the export surface behind the existential
+/// interface, or reports an adapter mismatch or the binding that got stuck.
+pub fn instantiate(
+, adapter: Host_adapter
+, call: (Host_fn & Value) -> Call_result
+, make_lit: (String & Host_type) -> Value
+, test_bool: (Host_type & Scalar) -> Side
+, im: Image
+) -> Loaded | Diag {
+  instantiate_with_limit(adapter, call, make_lit, test_bool, im, widen_sum(())[Step_limit])
+}
+
+/// Instantiates an image with one transition budget shared by all top-level initializers.
+pub fn instantiate_fuel(
+, adapter: Host_adapter
+, call: (Host_fn & Value) -> Call_result
+, make_lit: (String & Host_type) -> Value
+, test_bool: (Host_type & Scalar) -> Side
+, im: Image
+, fuel: I32
+) -> Loaded | Diag {
+  instantiate_with_limit(adapter, call, make_lit, test_bool, im, widen_sum(fuel)[Step_limit])
 }
 
 // =====================================================================

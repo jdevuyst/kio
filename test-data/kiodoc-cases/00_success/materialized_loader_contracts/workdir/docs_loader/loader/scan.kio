@@ -35,6 +35,12 @@ import docs_loader/loader {
   fn modules_nil
 }
 import docs_loader/loader {
+  fn lr_diag;
+  fn resolve_package;
+  fn resolve_package_fuel;
+  fn un_load_outcome
+}
+import docs_loader/loader {
   fn module_aliases;
   fn module_decls;
   fn module_imports;
@@ -100,7 +106,6 @@ import docs_loader/loader {
 import docs_loader/loader { fn aliases_cons; fn aliases_nil; fn mk_alias }
 import docs_loader/loader { fn decl_name; fn decls_cons; fn decls_nil; fn mk_decl; fn mk_diag }
 import docs_loader/loader { fn diag_bare_message; fn diag_pos }
-import docs_loader/loader { fn lr_diag; fn resolve_package; fn un_load_outcome }
 import docs_loader/loader { fn members_cons; fn members_nil; fn members_reverse }
 import docs_loader/loader { fn mk_diag_at }
 import docs_loader/loader { fn mk_host_header }
@@ -3394,6 +3399,19 @@ fn localize(source: String, out: Load_outcome) -> Load_outcome {
   }
 }
 
+fn load_package_with(source: String, resolve: (Modules & Bridge) -> Load_outcome) -> Load_outcome {
+  match(un_pscan_outcome(scan_package(source))) {
+    (
+    , .(ok: Pscan_ok) {
+        match(Pscan_ok.get(ok)) {
+          .(ms: Modules, bridge: Bridge) { localize(source, resolve(ms, bridge)) }
+        }
+      }
+    , .(d: Pscan_err) { lr_diag(localize_diag(source, Pscan_err.get(d))) }
+    )
+  }
+}
+
 // =====================================================================
 // The source-text entry point
 // =====================================================================
@@ -3402,15 +3420,12 @@ fn localize(source: String, out: Load_outcome) -> Load_outcome {
 /// its module records and bridge surface, then resolving them
 /// (topo-sorted, per-module-scoped, host fns derived from the image's own
 /// declarations) into an image, or a localized diagnostic.
-pub fn load_package(source: String) -> Load_outcome {
-  match(un_pscan_outcome(scan_package(source))) {
-    (
-    , .(ok: Pscan_ok) {
-        match(Pscan_ok.get(ok)) {
-          .(ms: Modules, bridge: Bridge) { localize(source, resolve_package(ms, bridge)) }
-        }
-      }
-    , .(d: Pscan_err) { lr_diag(localize_diag(source, Pscan_err.get(d))) }
-    )
-  }
+pub fn load_package(source: String) -> Load_outcome { load_package_with(source, resolve_package) }
+
+/// Loads a package with one parser transition budget shared by all declaration bodies.
+pub fn load_package_fuel(source: String, fuel: I32) -> Load_outcome {
+  load_package_with(
+  , source
+  , .(ms: Modules, bridge: Bridge) { resolve_package_fuel(ms, bridge, fuel) }
+  )
 }
