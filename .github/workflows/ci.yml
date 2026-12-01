@@ -77,7 +77,8 @@ jobs:
   linux-ci-all:
     name: checks / Linux
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'linux' }}
-    runs-on: ubuntu-latest
+    # Swift 6.3.3 and the development toolchain both ship Ubuntu 24.04 archives.
+    runs-on: ubuntu-24.04
     # Cap at 6h, the GitHub-hosted-runner maximum: the full ci/all.sh
     # suite is very long-running (generative and golden tests dominate).
     timeout-minutes: 360
@@ -123,8 +124,9 @@ jobs:
         id: toolchain-cache-key
         shell: bash
         run: |
+          printf 'image=%s\n' "${ImageOS:?missing runner image identifier}" >>"$GITHUB_OUTPUT"
           languages=$(sh ci/impl-toolchain.sh supported-languages | tr '\n' ',')
-          printf 'key=toolchains-%s-%s\n' "$(sh ci/impl-toolchain.sh toolchain-key "$languages")" "$COMPATIBILITY_POOL" >>"$GITHUB_OUTPUT"
+          printf 'key=toolchains-%s-%s-%s\n' "$ImageOS" "$(sh ci/impl-toolchain.sh toolchain-key "$languages")" "$COMPATIBILITY_POOL" >>"$GITHUB_OUTPUT"
         env:
           COMPATIBILITY_POOL: ${{ hashFiles('ci/infra/baseline-environments.tsv', 'ci/infra/baseline-environments.sh', 'ci/install-target-language-toolchains.sh') }}
 
@@ -226,6 +228,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32  # v2
         with:
+          prefix-key: ${{ steps.toolchain-cache-key.outputs.image }}
           workspaces: |
             kio-rs
             kio-rs/fuzz
@@ -252,43 +255,43 @@ jobs:
           path: |
             ~/.cache/kio/goldens
             .kio-cache/goldens
-          key: goldens-runner-build-cache-${{ runner.os }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('test-data/goldens/**/*.kio') }}
+          key: goldens-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('test-data/goldens/**/*.kio') }}
           restore-keys: |
-            goldens-runner-build-cache-${{ runner.os }}-${{ steps.rustc.outputs.version }}-
-            goldens-runner-build-cache-${{ runner.os }}-
+            goldens-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-
+            goldens-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-
 
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         with:
           path: ~/.cache/kio/kio-gen
-          key: kio-gen-runner-build-cache-${{ runner.os }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('ci/infra/kio-gen-rs/Cargo.toml', 'ci/infra/kio-gen-rs/Cargo.lock', 'ci/infra/kio-gen-rs/src/**/*.rs') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: kio-gen-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('ci/infra/kio-gen-rs/Cargo.toml', 'ci/infra/kio-gen-rs/Cargo.lock', 'ci/infra/kio-gen-rs/src/**/*.rs') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            kio-gen-runner-build-cache-${{ runner.os }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('ci/infra/kio-gen-rs/Cargo.toml', 'ci/infra/kio-gen-rs/Cargo.lock', 'ci/infra/kio-gen-rs/src/**/*.rs') }}-
-            kio-gen-runner-build-cache-${{ runner.os }}-${{ steps.rustc.outputs.version }}-
-            kio-gen-runner-build-cache-${{ runner.os }}-
+            kio-gen-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('ci/infra/kio-gen-rs/Cargo.toml', 'ci/infra/kio-gen-rs/Cargo.lock', 'ci/infra/kio-gen-rs/src/**/*.rs') }}-
+            kio-gen-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-
+            kio-gen-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-
 
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         with:
           path: ~/.cache/kio/poc
-          key: poc-runner-build-cache-${{ runner.os }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('test-data/poc/**/*.kio') }}
+          key: poc-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('test-data/poc/**/*.kio') }}
           restore-keys: |
-            poc-runner-build-cache-${{ runner.os }}-${{ steps.rustc.outputs.version }}-
-            poc-runner-build-cache-${{ runner.os }}-
+            poc-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-
+            poc-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-
 
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         with:
           path: ~/.cache/kio/castles
-          key: castles-runner-build-cache-${{ runner.os }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('test-data/castles/**/*.kio') }}
+          key: castles-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('test-data/castles/**/*.kio') }}
           restore-keys: |
-            castles-runner-build-cache-${{ runner.os }}-${{ steps.rustc.outputs.version }}-
-            castles-runner-build-cache-${{ runner.os }}-
+            castles-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-
+            castles-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-
 
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         with:
           path: ~/.cache/kio/contrib
-          key: contrib-runner-build-cache-${{ runner.os }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('test-data/contrib/**/*.kio') }}
+          key: contrib-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('test-data/contrib/**/*.kio') }}
           restore-keys: |
-            contrib-runner-build-cache-${{ runner.os }}-${{ steps.rustc.outputs.version }}-
-            contrib-runner-build-cache-${{ runner.os }}-
+            contrib-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-
+            contrib-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-
 
       - name: Enable test-runner compiler wrapper
         shell: bash
