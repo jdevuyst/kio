@@ -1100,82 +1100,78 @@ impl<'m> MarkedProjection<'m> {
                         ),
                     )));
                 }
-                crate::pass::typecheck_full::ProjectedUserMacroSlot::Value {
-                    layer,
-                    expanded_start,
-                    expanded_width,
-                    implicit_unit,
-                    residual,
-                } => {
-                    if implicit_unit {
-                        assert!(
-                            residual.is_none(),
-                            "an implicit projected Unit cannot remain residual"
-                        );
-                        let span = action.span();
-                        inputs.push(Value::CheckedTerm(crate::normalization::EvalRef::new(
-                            crate::normalization::CheckedTerm::new(
-                                crate::ast::Expr::Unit {
-                                    source_trivia: Default::default(),
-                                    occurrence: Default::default(),
-                                    meta: crate::ast::Meta::new(span),
-                                },
-                                crate::ast::Type::Unit {
-                                    meta: crate::ast::Meta::new(span),
-                                },
-                            ),
-                        )));
-                        continue;
-                    }
-                    let recipe = if let Some(residual) = residual {
-                        let residual_bindings = residual.reflection_bindings().collect::<Vec<_>>();
-                        let ty = {
-                            let (store, owner, _delta, _publication) = frontier.parts_mut();
-                            store.scoped_type_with_lexical_foralls(
-                                owner,
-                                residual.ty.clone(),
-                                &residual.lexical_type_params(),
-                                action.span(),
-                            )?
-                        };
-                        ProjectedCheckedRecipe {
-                            ty: projected_type(
-                                &self.seal,
-                                ty,
-                                None,
-                                None,
-                                ProducerSet::default(),
-                                &mut specialization,
-                                tcx,
-                            )?
-                            .with_entry_bindings(residual_bindings),
-                            node: crate::normalization::EvalRef::new(ProjectedRecipeNode::Local {
-                                name: residual.name,
-                            }),
+                crate::pass::typecheck_full::ProjectedUserMacroSlot::Value(value) => {
+                    use crate::pass::typecheck_full::ProjectedUserMacroValue;
+                    let recipe = match value {
+                        ProjectedUserMacroValue::ImplicitUnit => {
+                            let span = action.span();
+                            inputs.push(Value::CheckedTerm(crate::normalization::EvalRef::new(
+                                crate::normalization::CheckedTerm::new(
+                                    crate::ast::Expr::Unit {
+                                        source_trivia: Default::default(),
+                                        occurrence: Default::default(),
+                                        meta: crate::ast::Meta::new(span),
+                                    },
+                                    crate::ast::Type::Unit {
+                                        meta: crate::ast::Meta::new(span),
+                                    },
+                                ),
+                            )));
+                            continue;
                         }
-                    } else {
-                        let mut sources = Vec::new();
-                        let mut next_slot = expanded_start;
-                        while source_recipes
-                            .peek()
-                            .is_some_and(|source| source.layer == layer)
-                        {
-                            let source = source_recipes
-                                .next()
-                                .expect("a peeked source remains available");
+                        ProjectedUserMacroValue::Residual(residual) => {
+                            let residual_bindings =
+                                residual.reflection_bindings().collect::<Vec<_>>();
+                            let ty = {
+                                let (store, owner, _delta, _publication) = frontier.parts_mut();
+                                store.scoped_type_with_lexical_foralls(
+                                    owner,
+                                    residual.ty.clone(),
+                                    &residual.lexical_type_params(),
+                                    action.span(),
+                                )?
+                            };
+                            ProjectedCheckedRecipe {
+                                ty: projected_type(
+                                    &self.seal,
+                                    ty,
+                                    None,
+                                    None,
+                                    ProducerSet::default(),
+                                    &mut specialization,
+                                    tcx,
+                                )?
+                                .with_entry_bindings(residual_bindings),
+                                node: crate::normalization::EvalRef::new(
+                                    ProjectedRecipeNode::Local {
+                                        name: residual.name,
+                                    },
+                                ),
+                            }
+                        }
+                        ProjectedUserMacroValue::Sources { layer, width } => {
+                            let mut sources = Vec::new();
+                            let mut next_slot = 0;
+                            while source_recipes
+                                .peek()
+                                .is_some_and(|source| source.layer == layer)
+                            {
+                                let source = source_recipes
+                                    .next()
+                                    .expect("a peeked source remains available");
+                                assert_eq!(
+                                    source.expanded_start, next_slot,
+                                    "projected sources cover the checked stage in order"
+                                );
+                                next_slot += source.expanded_width;
+                                sources.push(source.header.recipe().clone());
+                            }
                             assert_eq!(
-                                source.expanded_start, next_slot,
-                                "projected sources cover the checked stage in order"
+                                next_slot, width,
+                                "the projected packet covers its complete checked stage"
                             );
-                            next_slot += source.expanded_width;
-                            sources.push(source.header.recipe().clone());
+                            fold_projected_recipe_packet(sources)?
                         }
-                        assert_eq!(
-                            next_slot,
-                            expanded_start + expanded_width,
-                            "the projected packet covers its complete checked stage"
-                        );
-                        fold_projected_recipe_packet(sources)?
                     };
                     inputs.push(crate::normalization::projected_value(ProjectedValue(
                         ProjectedValueKind::CheckedRecipe(recipe),
@@ -12722,11 +12718,7 @@ mod tests {
             ),
             (
                 // The marked projection retains two optional reflection pointers.
-                448,
-                1272 + std::mem::size_of::<&[crate::ast::CallStage<Lowered>]>()
-                    + std::mem::size_of::<crate::span::Span>(),
-                128,
-                128,
+                448, 1272, 128, 128,
             )
         );
     }

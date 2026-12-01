@@ -519,24 +519,39 @@ fn fill_ctx_type(span: Span) -> Type {
     refl_type("__Fill_ctx__", span)
 }
 
-#[derive(Clone)]
-enum UserMacroSignatureSlot {
-    Type {
-        param: TypeParam,
-    },
-    Value {
-        ty: InternedType,
-        layer: usize,
-        expanded_start: usize,
-        expanded_width: usize,
-    },
+enum UserMacroSignatureSlot<'a> {
+    Type(&'a TypeParam),
+    Value,
 }
 
 #[derive(Clone)]
 struct UserMacroSignatureLayout {
-    slots: Vec<UserMacroSignatureSlot>,
     layers: Vec<UserMacroSignatureLayer>,
     result_ty: InternedType,
+}
+
+impl UserMacroSignatureLayout {
+    fn slots(&self) -> impl Iterator<Item = UserMacroSignatureSlot<'_>> {
+        self.layers.iter().flat_map(|layer| {
+            layer
+                .type_params
+                .iter()
+                .map(UserMacroSignatureSlot::Type)
+                .chain(
+                    layer
+                        .value_param
+                        .iter()
+                        .map(|_| UserMacroSignatureSlot::Value),
+                )
+        })
+    }
+
+    fn slot_count(&self) -> usize {
+        self.layers
+            .iter()
+            .map(|layer| layer.type_params.len() + usize::from(layer.value_param.is_some()))
+            .sum()
+    }
 }
 
 #[derive(Clone)]
@@ -595,13 +610,13 @@ pub(crate) enum ProjectedUserMacroSlot {
         required_result: bool,
         residual: Option<ProjectedResidualTypeInput>,
     },
-    Value {
-        layer: usize,
-        expanded_start: usize,
-        expanded_width: usize,
-        implicit_unit: bool,
-        residual: Option<ProjectedResidualValueInput>,
-    },
+    Value(ProjectedUserMacroValue),
+}
+
+pub(crate) enum ProjectedUserMacroValue {
+    Sources { layer: usize, width: usize },
+    ImplicitUnit,
+    Residual(ProjectedResidualValueInput),
 }
 
 pub(crate) struct ProjectedResidualTypeInput {
@@ -802,7 +817,6 @@ impl<'m> PreparedUserMacroAction<'m> {
         call: &ProjectedUserMacroCallShape,
         tcx: &TypeCtx<'_, '_>,
     ) -> ProjectedUserMacroAbiPlan {
-        let mut slots = Vec::with_capacity(self.layout.slots.len());
         let mut substitutions = HashMap::new();
         let mut lexical_binders = Vec::new();
         let mut reserved =
@@ -815,13 +829,13 @@ impl<'m> PreparedUserMacroAction<'m> {
             .sum();
         let value_count = self
             .layout
-            .slots
+            .layers
             .iter()
-            .filter(|slot| matches!(slot, UserMacroSignatureSlot::Value { .. }))
+            .filter(|layer| layer.value_param.is_some())
             .count();
+        let mut slots = Vec::with_capacity(type_count + value_count);
         let mut generated_type_params = Vec::with_capacity(type_count);
         let mut bound_value_names = Vec::with_capacity(value_count);
-        let mut value_index = 0usize;
         for (layer_index, layer) in self.layout.layers.iter().enumerate() {
             let call_layer = call.layers.get(layer_index);
             let consumed_type_slots = call_layer.map_or(0, |layer| layer.type_slots.len());
@@ -877,74 +891,58 @@ impl<'m> PreparedUserMacroAction<'m> {
                     residual,
                 });
             }
-            let final_value_slot = self.layout.slots.iter().rposition(
-                |slot| matches!(slot, UserMacroSignatureSlot::Value { layer, .. } if *layer == layer_index),
-            );
-            slots.extend(
-                self.layout
-                    .slots
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(slot_index, slot)| match slot {
-                        UserMacroSignatureSlot::Value {
-                            ty,
-                            layer,
-                            expanded_start,
-                            expanded_width,
-                        } if *layer == layer_index => {
-                            let consumed =
-                                call_layer.is_some_and(|layer| layer.value_layer_consumed);
-                            let (ty, expanded_start, expanded_width) =
-                                projected_user_macro_value_slot(
-                                    ty,
-                                    &substitutions,
-                                    *expanded_start,
-                                    *expanded_width,
-                                    (consumed && Some(slot_index) == final_value_slot).then(|| {
-                                        call_layer
-                                            .expect("a consumed projected layer has a call shape")
-                                            .expanded_value_slots
-                                    }),
-                                );
-                            let implicit_unit = consumed
-                                && call_layer.is_some_and(|layer| {
-                                    !layer.has_value_sources && layer.expanded_value_slots == 1
-                                })
-                                && matches!(
-                                    crate::pass::typecheck_core::canonicalize_for_comparison(
-                                        ty.as_type(),
-                                        &tcx.env.alias_ctx(),
-                                        ty.identity_is_canonical(),
-                                    )
-                                    .0,
-                                    Type::Unit { .. }
-                                );
-                            let residual = (!consumed).then(|| {
-                                let name =
-                                    format!("__ct_macro_value{layer_index}_i{value_index}__");
-                                ProjectedResidualValueInput {
-                                    name,
-                                    ty: ty.clone(),
-                                    lexical_binders: lexical_binders.clone(),
-                                }
-                            });
-                            bound_value_names
-                                .push(residual.as_ref().map(|residual| residual.name.clone()));
-                            value_index += 1;
-                            Some(ProjectedUserMacroSlot::Value {
-                                layer: *layer,
-                                expanded_start,
-                                expanded_width,
-                                implicit_unit,
-                                residual,
-                            })
+            let Some(domain) = &layer.value_param else {
+                continue;
+            };
+            let substituted_domain = || {
+                InternedType::fresh_with_identity(
+                    subst_type(domain.as_type(), &substitutions),
+                    domain.identity_is_canonical(),
+                )
+            };
+            let value =
+                if let Some(call_layer) = call_layer.filter(|layer| layer.value_layer_consumed) {
+                    let width = call_layer.expanded_value_slots;
+                    assert_ne!(
+                        width, 0,
+                        "a consumed macro value must occupy a call coordinate"
+                    );
+                    bound_value_names.push(None);
+                    if call_layer.has_value_sources {
+                        ProjectedUserMacroValue::Sources {
+                            layer: layer_index,
+                            width,
                         }
-                        UserMacroSignatureSlot::Type { .. }
-                        | UserMacroSignatureSlot::Value { .. } => None,
-                    }),
-            );
+                    } else {
+                        let ty = substituted_domain();
+                        assert_eq!(width, 1, "an implicit Unit occupies one call coordinate");
+                        assert!(
+                            matches!(
+                                crate::pass::typecheck_core::canonicalize_for_comparison(
+                                    ty.as_type(),
+                                    &tcx.env.alias_ctx(),
+                                    ty.identity_is_canonical(),
+                                )
+                                .0,
+                                Type::Unit { .. }
+                            ),
+                            "only an implicit Unit may omit a macro source"
+                        );
+                        ProjectedUserMacroValue::ImplicitUnit
+                    }
+                } else {
+                    let value_index = bound_value_names.len();
+                    let name = format!("__ct_macro_value{layer_index}_i{value_index}__");
+                    bound_value_names.push(Some(name.clone()));
+                    ProjectedUserMacroValue::Residual(ProjectedResidualValueInput {
+                        name,
+                        ty: substituted_domain(),
+                        lexical_binders: lexical_binders.clone(),
+                    })
+                };
+            slots.push(ProjectedUserMacroSlot::Value(value));
         }
-        assert_eq!(slots.len(), self.layout.slots.len());
+        assert_eq!(slots.len(), type_count + value_count);
         assert_eq!(generated_type_params.len(), type_count);
         assert_eq!(bound_value_names.len(), value_count);
         let terminal_result = ProjectedResidualTypeInput {
@@ -1033,11 +1031,11 @@ impl<'m> PreparedUserMacroAction<'m> {
     ) -> Result<ReadyProjectedUserMacroAction<'m>, Error> {
         assert_eq!(self.macro_def.schedule, crate::ast::MacroSchedule::Fills);
         assert!(fills.matches_proof(&proof));
-        assert_eq!(declared_inputs.len(), self.layout.slots.len());
+        assert_eq!(declared_inputs.len(), self.layout.slot_count());
         let mut modes = self.type_slot_modes.iter();
-        for (slot, value) in self.layout.slots.iter().zip(&declared_inputs) {
+        for (slot, value) in self.layout.slots().zip(&declared_inputs) {
             match slot {
-                UserMacroSignatureSlot::Type { .. } => {
+                UserMacroSignatureSlot::Type(_) => {
                     if *modes.next().expect("every type slot has a mode")
                         == UserMacroTypeSlotMode::NaturalResult
                     {
@@ -1048,7 +1046,7 @@ impl<'m> PreparedUserMacroAction<'m> {
                         .expect("a projected macro type slot retained an ordinary value");
                     assert!(projected.is_type() && projected.matches_proof(&proof));
                 }
-                UserMacroSignatureSlot::Value { .. } => match value {
+                UserMacroSignatureSlot::Value => match value {
                     crate::normalization::Value::CheckedTerm(_) => {}
                     crate::normalization::Value::Projected(projected) => {
                         assert!(!projected.is_type() && projected.matches_proof(&proof));
@@ -1197,12 +1195,10 @@ fn user_macro_signature_layout(
     call_ty: &InternedType,
     alias_ctx: &AliasCtx<'_, '_>,
 ) -> UserMacroSignatureLayout {
-    let mut slots = Vec::new();
     let mut layers = Vec::new();
     let mut cur = call_ty.clone();
     let mut bound = alias_ctx.binder_local_names();
     loop {
-        let layer = layers.len();
         let mut type_params = Vec::new();
         loop {
             let scoped_aliases = AliasCtx {
@@ -1218,9 +1214,6 @@ fn user_macro_signature_layout(
             let Type::Forall { param, body, .. } = cur.clone_type() else {
                 break;
             };
-            slots.push(UserMacroSignatureSlot::Type {
-                param: param.clone(),
-            });
             bound.insert(param.name.clone());
             type_params.push(param);
             cur = InternedType::fresh_with_identity(*body, cur.identity_is_canonical());
@@ -1234,18 +1227,11 @@ fn user_macro_signature_layout(
                 });
             }
             return UserMacroSignatureLayout {
-                slots,
                 layers,
                 result_ty: cur,
             };
         };
         let value_param = InternedType::fresh_with_identity(*param, identity_canonical);
-        slots.push(UserMacroSignatureSlot::Value {
-            expanded_width: user_macro_expanded_value_slot_count(&value_param, alias_ctx),
-            ty: value_param.clone(),
-            layer,
-            expanded_start: 0,
-        });
         layers.push(UserMacroSignatureLayer {
             type_params,
             value_param: Some(value_param),
@@ -1485,55 +1471,6 @@ fn sequence_slot_type(ty: &InternedType, aliases: &AliasCtx<'_, '_>) -> bool {
         true,
     )
     .is_ok()
-}
-
-fn user_macro_expanded_value_slot_count(
-    param: &InternedType,
-    alias_ctx: &AliasCtx<'_, '_>,
-) -> usize {
-    let mut count = 0usize;
-    let mut current = param.clone();
-    loop {
-        let (unfolded, identity_canonical) =
-            crate::pass::typecheck_core::canonicalize_for_comparison(
-                current.as_type(),
-                alias_ctx,
-                current.identity_is_canonical(),
-            );
-        match unfolded {
-            Type::Product { right, .. } => {
-                count += 1;
-                current = InternedType::fresh_with_identity(*right, identity_canonical);
-            }
-            // Unit is one explicit semantic packet even though the stable host
-            // ABI has arity zero for it.
-            Type::Unit { .. } => return count + 1,
-            _ => return count + 1,
-        }
-    }
-}
-
-fn projected_user_macro_value_slot(
-    ty: &InternedType,
-    substitutions: &HashMap<String, Type>,
-    expanded_start: usize,
-    declared_expanded_width: usize,
-    frozen_layer_width: Option<usize>,
-) -> (InternedType, usize, usize) {
-    let ty = InternedType::fresh_with_identity(
-        subst_type(ty.as_type(), substitutions),
-        ty.identity_is_canonical(),
-    );
-    // The public call freezes semantic source coordinates when its layer opens.
-    // A later-solved type argument may expose a wider product; the quotation
-    // still owns the complete packet selected at the public stage.
-    let expanded_width = frozen_layer_width.map_or(declared_expanded_width, |layer_width| {
-        layer_width
-            .checked_sub(expanded_start)
-            .filter(|width| *width != 0)
-            .expect("a projected macro value slot exceeded its frozen call layer")
-    });
-    (ty, expanded_start, expanded_width)
 }
 
 struct CompletedUserMacroAbi {
@@ -1855,13 +1792,7 @@ fn complete_user_macro_abi(
         }
 
         let mut residual_values = Vec::new();
-        for slot in layout.slots.iter().filter(|slot| {
-            matches!(slot, UserMacroSignatureSlot::Value { layer, .. } if *layer == layer_index)
-        }) {
-            let UserMacroSignatureSlot::Value { ty, .. } = slot
-            else {
-                unreachable!()
-            };
+        if let Some(ty) = &layer.value_param {
             let resolved = InternedType::fresh_with_identity(
                 subst_type(ty.as_type(), &substitutions),
                 ty.identity_is_canonical(),
@@ -1872,13 +1803,19 @@ fn complete_user_macro_abi(
                 &residual_reflection_binders,
             )?;
             if value_layer_consumed {
-                let sources = &typed_layer.expect("a consumed value layer has a transcript").sources;
+                let sources = &typed_layer
+                    .expect("a consumed value layer has a transcript")
+                    .sources;
                 if sources.is_empty() {
                     let (unfolded, _) = crate::pass::typecheck_core::canonicalize_for_comparison(
-                        resolved.as_type(), &tcx.env.alias_ctx(), resolved.identity_is_canonical(),
+                        resolved.as_type(),
+                        &tcx.env.alias_ctx(),
+                        resolved.identity_is_canonical(),
                     );
-                    assert!(matches!(unfolded, Type::Unit { .. }),
-                        "only an implicit Unit may omit a macro source");
+                    assert!(
+                        matches!(unfolded, Type::Unit { .. }),
+                        "only an implicit Unit may omit a macro source"
+                    );
                 }
                 let value_index = values.len();
                 values.push(user_macro_source_packet(sources, span));
@@ -3086,7 +3023,7 @@ fn user_macro_implementation_type_slot_modes<'m>(
         .collect::<Result<Vec<_>, _>>()?;
     let fills_schedule = macro_def.schedule == crate::ast::MacroSchedule::Fills;
     let capability_count = if fills_schedule { 2 } else { 1 };
-    let expected_param_count = capability_count + capture_spellings.len() + layout.slots.len();
+    let expected_param_count = capability_count + capture_spellings.len() + layout.slot_count();
     if params.len() != expected_param_count {
         return Err(Error::type_(
             span,
@@ -3144,9 +3081,9 @@ fn user_macro_implementation_type_slot_modes<'m>(
         .map(|(layer, slot)| type_slot_occurs_only_in_result(layout, layer, slot, &alias_ctx))
         .collect::<Vec<_>>();
     let mut type_slot_modes = Vec::new();
-    for slot in &layout.slots {
+    for slot in layout.slots() {
         match slot {
-            UserMacroSignatureSlot::Type { param, .. } => {
+            UserMacroSignatureSlot::Type(param) => {
                 let actual = &params[param_index];
                 if crate::pass::typecheck_core::require_type_equiv_state(
                     actual.as_type(),
@@ -3192,7 +3129,7 @@ fn user_macro_implementation_type_slot_modes<'m>(
                     ));
                 }
             }
-            UserMacroSignatureSlot::Value { .. } => {
+            UserMacroSignatureSlot::Value => {
                 check_user_macro_param(
                     &params[param_index],
                     &checked_term_ty,
@@ -9652,88 +9589,6 @@ mod tests {
                 "diagnostic hints must not change the phase artifact",
             );
         }
-    }
-
-    #[test]
-    fn projected_value_slot_ranges_follow_the_frozen_call_layer() {
-        let span = Span::new(3, 9);
-        let symbolic = InternedType::fresh(Type::synth_path(
-            vec!["Packet".to_owned()],
-            Vec::new(),
-            span,
-        ));
-        let unit = || Type::Unit {
-            meta: Meta::new(span),
-        };
-        let mut substitutions = HashMap::new();
-        substitutions.insert(
-            "Packet".to_owned(),
-            Type::Product {
-                left: Box::new(unit()),
-                right: Box::new(unit()),
-                meta: Meta::new(span),
-            },
-        );
-
-        let (inferred, inferred_start, inferred_width) =
-            projected_user_macro_value_slot(&symbolic, &substitutions, 0, 1, Some(1));
-        let (explicit, explicit_start, explicit_width) =
-            projected_user_macro_value_slot(&symbolic, &substitutions, 0, 1, Some(2));
-
-        assert!(matches!(inferred.as_type(), Type::Product { .. }));
-        assert!(matches!(explicit.as_type(), Type::Product { .. }));
-        assert_eq!((inferred_start, inferred_width), (0, 1));
-        assert_eq!((explicit_start, explicit_width), (0, 2));
-    }
-
-    #[test]
-    fn projected_value_slot_ranges_keep_nested_left_nonfinal_abi_slots_atomic() {
-        let span = Span::new(3, 9);
-        let symbolic = InternedType::fresh(Type::synth_path(
-            vec!["Packet".to_owned()],
-            Vec::new(),
-            span,
-        ));
-        let unit = || Type::Unit {
-            meta: Meta::new(span),
-        };
-        let mut substitutions = HashMap::new();
-        substitutions.insert(
-            "Packet".to_owned(),
-            Type::Product {
-                left: Box::new(Type::Product {
-                    left: Box::new(unit()),
-                    right: Box::new(unit()),
-                    meta: Meta::new(span),
-                }),
-                right: Box::new(unit()),
-                meta: Meta::new(span),
-            },
-        );
-
-        let (first, first_start, first_width) =
-            projected_user_macro_value_slot(&symbolic, &substitutions, 0, 1, None);
-        let (_, final_start, final_width) =
-            projected_user_macro_value_slot(&symbolic, &substitutions, 1, 1, Some(3));
-
-        assert!(matches!(
-            first.as_type(),
-            Type::Product { left, .. } if matches!(left.as_ref(), Type::Product { .. })
-        ));
-        assert_eq!((first_start, first_width), (0, 1));
-        assert_eq!((final_start, final_width), (1, 2));
-    }
-
-    #[test]
-    fn projected_implicit_unit_slot_uses_one_frozen_coordinate() {
-        let span = Span::new(3, 9);
-        let unit = InternedType::fresh(Type::Unit {
-            meta: Meta::new(span),
-        });
-        let (_, start, width) =
-            projected_user_macro_value_slot(&unit, &HashMap::new(), 0, 1, Some(1));
-
-        assert_eq!((start, width), (0, 1));
     }
 
     #[test]
@@ -16672,7 +16527,13 @@ fn generic_last() -> . {
             meta: Meta::new(test_span()),
         });
         let layout = user_macro_signature_layout(&callable, &env.alias_ctx());
-        let [UserMacroSignatureSlot::Value { ty, .. }] = layout.slots.as_slice() else {
+        let [
+            UserMacroSignatureLayer {
+                value_param: Some(ty),
+                ..
+            },
+        ] = layout.layers.as_slice()
+        else {
             panic!("one semantic Function stage supplies one quote");
         };
         assert_eq!(ty.as_type(), canonical_pair.as_type());
