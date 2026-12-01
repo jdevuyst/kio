@@ -4124,6 +4124,7 @@ pub(crate) struct CallLayerPresentation {
 pub(crate) enum CallPresentationFact {
     Layer(CallLayerPresentation),
     Argument { span: Span, role: CallArgumentRole },
+    AppliesMacroResult,
 }
 
 #[cfg(feature = "lsp")]
@@ -4132,6 +4133,7 @@ pub(crate) struct CallPresentationLayer {
     pub(crate) layer: Option<CallLayerPresentation>,
     pub(crate) arguments: std::collections::BTreeMap<(u32, u32), CallArgumentRole>,
     ambiguous: bool,
+    applies_macro_result: bool,
 }
 
 #[cfg(feature = "lsp")]
@@ -4589,6 +4591,7 @@ impl PositionIndex {
             .entry(slot_offset)
             .or_default();
         match fact {
+            CallPresentationFact::AppliesMacroResult => layer.applies_macro_result = true,
             CallPresentationFact::Layer(value) => {
                 layer.ambiguous |= layer.layer.is_some_and(|previous| previous != value);
                 layer.layer = Some(value);
@@ -4700,6 +4703,18 @@ impl PositionIndex {
             return None;
         }
         Some(first)
+    }
+
+    #[cfg(feature = "lsp")]
+    pub(crate) fn applies_macro_result(&self, module: &str, span: Span) -> bool {
+        self.call_presentations
+            .as_ref()
+            .and_then(|calls| calls.get(module)?.get(&span))
+            .is_some_and(|copies| {
+                copies
+                    .values()
+                    .any(|layers| layers.values().any(|layer| layer.applies_macro_result))
+            })
     }
 
     #[cfg(all(test, feature = "lsp"))]
@@ -4919,6 +4934,14 @@ impl PositionIndex {
                                     site,
                                     slot_offset,
                                     CallPresentationFact::Layer(value),
+                                );
+                            }
+                            if layer.applies_macro_result {
+                                self.record_call_presentation(
+                                    &module,
+                                    site,
+                                    slot_offset,
+                                    CallPresentationFact::AppliesMacroResult,
                                 );
                             }
                             for ((start, end), role) in layer.arguments {

@@ -12,7 +12,7 @@ use lsp_types::{
 
 use crate::ast::{
     CallArg, Expr, HostFnParam, Item, Module, OpChainKind, SignatureGroupRef, SignatureParam,
-    Surface, TypeParam,
+    Surface, TypeParam, UfcsFlavor,
 };
 use crate::cmd::check::LspAnalysis;
 use crate::lsp::positions::{LineIndex, LspPosition};
@@ -44,7 +44,29 @@ pub fn handle_signature_help(
     // The leaf's recorded binder carries the selected declaration's owner;
     // a qualified path must not look up its spelling in the consumer module.
     let segment = segments.last()?;
-    let callable = resolved_callable(analysis, module_path, head.span(), segment.span)?;
+    let binder =
+        analysis
+            .position_index
+            .signature_callee_binder(module_path, head.span(), segment.span)?;
+    if let Some((label, documentation)) = crate::lsp::docs::macro_presentation(analysis, binder) {
+        if analysis
+            .position_index
+            .applies_macro_result(module_path, call.span)
+        {
+            return None;
+        }
+        return Some(SignatureHelp {
+            signatures: vec![SignatureInformation {
+                label,
+                documentation,
+                parameters: None,
+                active_parameter: None,
+            }],
+            active_signature: Some(0),
+            active_parameter: None,
+        });
+    }
+    let callable = resolved_callable(binder)?;
     let rendered = declaration_signature_label(analysis, &callable)?;
     let label_offsets = label_offsets.then(|| rendered.label_offsets());
     let layers = analysis
@@ -109,16 +131,8 @@ enum CallableResolution {
     HostEnvFn { module_path: String, name: String },
 }
 
-fn resolved_callable(
-    analysis: &LspAnalysis,
-    module_path: &str,
-    path: Span,
-    span: Span,
-) -> Option<CallableResolution> {
-    match analysis
-        .position_index
-        .signature_callee_binder(module_path, path, span)?
-    {
+fn resolved_callable(binder: &ResolvedBinder) -> Option<CallableResolution> {
+    match binder {
         ResolvedBinder::Fn { module_path, name } => Some(CallableResolution::Fn {
             module_path: module_path.clone(),
             name: name.clone(),
@@ -371,6 +385,7 @@ fn type_binder_text(param: &TypeParam) -> String {
 struct CallSite<'a> {
     callee: &'a Expr<Surface>,
     args: &'a [CallArg<Surface>],
+    receiver: Option<(Span, UfcsFlavor)>,
     span: Span,
 }
 
@@ -416,7 +431,7 @@ pub(crate) fn written_call_arguments(
     let mut calls = std::collections::HashMap::new();
     for item in &module.items {
         visit_item(item, None, &mut |call| {
-            let values = call
+            let mut values: Vec<_> = call
                 .args
                 .iter()
                 .filter_map(|argument| match argument {
@@ -424,6 +439,9 @@ pub(crate) fn written_call_arguments(
                     CallArg::Type(_) => None,
                 })
                 .collect();
+            if let Some((receiver, flavor)) = call.receiver {
+                flavor.insert_receiver(&mut values, receiver);
+            }
             calls.insert(call.span, values);
         });
     }
@@ -502,6 +520,7 @@ fn visit_expr<'a>(
             visitor(CallSite {
                 callee,
                 args,
+                receiver: None,
                 span: meta.span,
             });
         }
@@ -532,11 +551,19 @@ fn visit_expr<'a>(
             receiver,
             callee,
             args,
+            flavor,
+            meta,
             ..
         } => {
             visit_expr(receiver, offset, visitor);
             visit_expr(callee, offset, visitor);
             visit_call_args(args, offset, visitor);
+            visitor(CallSite {
+                callee,
+                args,
+                receiver: Some((receiver.span(), *flavor)),
+                span: meta.span,
+            });
         }
         Expr::OpChain { kind, .. } => visit_op_chain(kind, offset, visitor),
         Expr::Path { .. }
@@ -816,6 +843,7 @@ fn factory() -> . -> . { .(value: .) { value } }
 fn tail(left: ., rest: . & .) { () }
 fn nested(first: . & ., last: .) { () }
 pub fn run() { factory()(()); pair[.]((), ()); staged[.](())[.](()); pair[.](((), ())); tail((), ((), ())); nested(((), ()), ()) }
+pub fn receivers() { ().>pair(()); ().>>pair(()); pair(()).<(); pair(()).<<() }
 ";
         let overlay = SourceOverlay::complete(
             root.clone(),
@@ -862,6 +890,14 @@ pub fn run() { factory()(()); pair[.]((), ()); staged[.](())[.](()); pair[.]((()
             ("tail((), ((), ()))", 13, "rest: . & ."),
             ("nested(((), ()), ())", 8, "first: . & ."),
             ("nested(((), ()), ())", 17, "last: ."),
+            ("().>pair(())", 1, "left: A"),
+            ("().>pair(())", 10, "right: A"),
+            ("().>>pair(())", 1, "right: A"),
+            ("().>>pair(())", 11, "left: A"),
+            ("pair(()).<()", 6, "left: A"),
+            ("pair(()).<()", 11, "right: A"),
+            ("pair(()).<<()", 6, "right: A"),
+            ("pair(()).<<()", 12, "left: A"),
         ] {
             let offset = source.find(marker).unwrap() + delta;
             let position = LineIndex::new(source).to_position(offset as u32);

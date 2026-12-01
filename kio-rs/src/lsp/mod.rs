@@ -498,15 +498,14 @@ fn dispatch_request_inner(
             });
             let result = declaration_hover.or_else(|| {
                 uri_to_canonical(uri).and_then(|canonical| {
+                    if let Some(analysis) = state.completion_analysis_for_file(&canonical, uri) {
+                        return handle_hover_with_current(uri, position, analysis, overlay, true);
+                    }
                     let entry = state.best_analysis_entry_for_file(&canonical, uri)?;
                     if !state.block_label_query_is_current(entry, uri, position) {
                         return None;
                     }
-                    let analysis = entry.analysis();
-                    let current = state
-                        .completion_analysis_for_file(&canonical, uri)
-                        .is_some_and(|candidate| std::ptr::eq(candidate, analysis));
-                    handle_hover_with_current(uri, position, analysis, overlay, current)
+                    handle_hover_with_current(uri, position, entry.analysis(), overlay, false)
                 })
             });
             let json = serde_json::to_value(result).unwrap_or(serde_json::Value::Null);
@@ -1246,13 +1245,21 @@ fn doc_hover_with_syntax_context(
     position: &lsp_types::Position,
     state: &mut ServerState,
 ) -> SyntaxContextResult<lsp_types::Hover> {
+    let has_typed_source = uri_to_canonical(uri)
+        .is_some_and(|path| state.completion_analysis_for_file(&path, uri).is_some());
     let render = |module: &crate::ast::Module<crate::ast::Surface>, source: &str| {
         let line_index = LineIndex::new(source);
         let byte_offset = line_index.position_to_offset(crate::lsp::positions::LspPosition {
             line: position.line,
             character: position.character,
         });
-        doc_hover_at_with_module(source, module, byte_offset, &line_index)
+        doc_hover_at_with_module(source, module, byte_offset, &line_index).or_else(|| {
+            if has_typed_source {
+                return None;
+            }
+            let (span, docs) = docs::same_module_macro_call_doc_at(module, source, byte_offset)?;
+            Some(docs::markdown_hover(docs, span, &line_index))
+        })
     };
 
     match request_syntax_module(state, uri) {

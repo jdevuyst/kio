@@ -92,6 +92,21 @@ pub(crate) fn record_module(
     }
 
     let macro_calls = crate::scope_walk::macro_calls(module);
+    for (span, name) in macro_calls.iter() {
+        if is_cancelled() {
+            return None;
+        }
+        if let Some(declaration) = declarations.get(name.as_str()) {
+            index.record_binder(
+                module_path,
+                *span,
+                ResolvedBinder::Fn {
+                    module_path: file_to_module.get(&declaration.file)?.clone(),
+                    name: declaration.name.clone(),
+                },
+            );
+        }
+    }
     let mut pending = Vec::new();
     for item in &module.items {
         match item {
@@ -126,14 +141,6 @@ pub(crate) fn record_module(
                     && let Some(fact) = declarations.get(head.as_str())
                 {
                     let owner = file_to_module.get(&fact.file)?;
-                    index.record_binder(
-                        module_path,
-                        head.span,
-                        ResolvedBinder::Fn {
-                            module_path: owner.clone(),
-                            name: fact.name.clone(),
-                        },
-                    );
                     for (ordinal, (block, (exposure, label))) in
                         blocks.iter().zip(&fact.blocks).enumerate()
                     {

@@ -628,6 +628,14 @@ impl UfcsFlavor {
         matches!(self, Self::ReceiverFirst | Self::ArgumentFirst)
     }
 
+    pub(crate) fn insert_receiver<T>(self, arguments: &mut Vec<T>, receiver: T) {
+        if self.inserts_first() {
+            arguments.insert(0, receiver);
+        } else {
+            arguments.push(receiver);
+        }
+    }
+
     pub fn callee_on_right(self) -> bool {
         matches!(self, Self::ReceiverFirst | Self::ReceiverLast)
     }

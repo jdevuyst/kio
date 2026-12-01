@@ -244,6 +244,35 @@ pub(crate) fn handle_hover_with_current(
                 })
         })
         .flatten();
+    if classification_current
+        && let Some((head_span, binder)) = smallest_containing_span(
+            byte_offset,
+            analysis
+                .position_index
+                .binders_iter()
+                .filter(|((owner, _), _)| owner == module_path)
+                .map(|((_, head), binder)| (*head, binder)),
+        )
+        && let Some((signature, documentation)) =
+            crate::lsp::docs::macro_presentation(analysis, binder)
+    {
+        let mut value = format!("```kio\n{signature}\n```\n\nResult: `{type_str}`");
+        if let Some(documentation) = documentation {
+            let docs = match documentation {
+                lsp_types::Documentation::String(text) => text,
+                lsp_types::Documentation::MarkupContent(markup) => markup.value,
+            };
+            value.push_str("\n\n");
+            value.push_str(&docs);
+        }
+        return Some(Hover {
+            contents: HoverContents::Markup(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value,
+            }),
+            range: Some(span_to_lsp_range(head_span, &line_index)),
+        });
+    }
     let header = kind.map_or(type_str.clone(), |kind| format!("{kind}: {type_str}"));
     let contents = HoverContents::Markup(MarkupContent {
         kind: MarkupKind::Markdown,

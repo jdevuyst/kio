@@ -11324,11 +11324,7 @@ impl<'a> Parser<'a> {
         } else {
             prefix.last_mut().unwrap()
         };
-        if flavor.inserts_first() {
-            target.args.insert(0, CallArg::Value(receiver));
-        } else {
-            target.args.push(CallArg::Value(receiver));
-        }
+        flavor.insert_receiver(&mut target.args, CallArg::Value(receiver));
         *splice = Some(flavor);
         meta.span = span;
         Ok(())

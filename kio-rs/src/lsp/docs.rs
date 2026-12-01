@@ -22,9 +22,29 @@ pub fn doc_hover_at_with_module(
     line_index: &LineIndex,
 ) -> Option<Hover> {
     let (span, markdown) = declaration_doc_at(module, source, byte_offset)
-        .or_else(|| same_module_macro_call_doc_at(module, source, byte_offset))
         .or_else(|| module_doc_at(module, source, byte_offset))?;
     Some(markdown_hover(markdown, span, line_index))
+}
+
+/// The declared public type and docs for an exact, resolved macro occurrence.
+pub(super) fn macro_presentation(
+    analysis: &crate::cmd::check::LspAnalysis,
+    binder: &crate::pass::typecheck_full::ResolvedBinder,
+) -> Option<(String, Option<Documentation>)> {
+    let crate::pass::typecheck_full::ResolvedBinder::Fn { module_path, name } = binder else {
+        return None;
+    };
+    let entry = analysis.root_package_lowered.module(module_path)?;
+    let id = entry.scope.lookup(name)?;
+    let Item::Macro(declaration, _) = entry.module.items.get(id.0 as usize)? else {
+        return None;
+    };
+    let signature = crate::pretty::pretty_typed_macro_public_signature(declaration);
+    let documentation = analysis
+        .sources
+        .get(&entry.file_path)
+        .and_then(|source| doc_comment_documentation(source, declaration.doc.as_ref()));
+    Some((signature, documentation))
 }
 
 pub fn builtin_hover_at(source: &str, byte_offset: u32, line_index: &LineIndex) -> Option<Hover> {
@@ -192,7 +212,7 @@ fn module_doc_at(
     Some((first_segment.span, markdown))
 }
 
-fn same_module_macro_call_doc_at(
+pub(super) fn same_module_macro_call_doc_at(
     module: &Module<Surface>,
     source: &str,
     byte_offset: u32,
@@ -345,7 +365,7 @@ fn builtin_detail(label: &str) -> Option<String> {
     crate::builtin_docs::builtin_detail(label)
 }
 
-fn markdown_hover(markdown: String, span: Span, line_index: &LineIndex) -> Hover {
+pub(super) fn markdown_hover(markdown: String, span: Span, line_index: &LineIndex) -> Hover {
     Hover {
         contents: HoverContents::Markup(markup(markdown)),
         range: Some(span_to_lsp_range(span, line_index)),

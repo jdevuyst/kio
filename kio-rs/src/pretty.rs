@@ -167,6 +167,23 @@ pub(crate) fn pretty_rec_fn_signature(def: &FnDef<Surface, ()>) -> String {
 /// the separate implementation-source fingerprint.
 #[cfg(feature = "cli")]
 pub(crate) fn pretty_macro_public_signature(macro_def: &crate::ast::UserMacroDef) -> String {
+    macro_public_signature(macro_def, doc_type(&macro_def.call_ty))
+}
+
+#[cfg(feature = "lsp")]
+pub(crate) fn pretty_typed_macro_public_signature(
+    macro_def: &crate::ast::UserMacroDef<crate::ast::Lowered>,
+) -> String {
+    let mut ty = String::new();
+    crate::pass::typecheck_core::write_type(&macro_def.call_ty, &mut ty);
+    macro_public_signature(macro_def, text(ty))
+}
+
+#[cfg(any(feature = "cli", feature = "lsp"))]
+fn macro_public_signature<P: crate::ast::Phase>(
+    macro_def: &crate::ast::UserMacroDef<P>,
+    ty: Doc,
+) -> String {
     let entries = doc_macro_public_entries(macro_def);
     let has_entries = !entries.is_empty();
     render(
@@ -174,7 +191,7 @@ pub(crate) fn pretty_macro_public_signature(macro_def: &crate::ast::UserMacroDef
             doc_vis(&macro_def.vis),
             text(format!("macro {}", macro_def.name)),
             text(" : "),
-            doc_type(&macro_def.call_ty),
+            ty,
             text(" { "),
             join(text("; "), entries),
             text(if has_entries { " }" } else { "}" }),
@@ -869,7 +886,7 @@ fn doc_macro_item(s: &crate::ast::UserMacroDef) -> Doc {
     ])
 }
 
-fn doc_macro_public_entries(s: &crate::ast::UserMacroDef) -> Vec<Doc> {
+fn doc_macro_public_entries<P: crate::ast::Phase>(s: &crate::ast::UserMacroDef<P>) -> Vec<Doc> {
     let mut entries = Vec::new();
     if !s.captures.is_empty() {
         entries.push(doc_macro_captures(s));
@@ -891,7 +908,7 @@ fn doc_macro_public_entries(s: &crate::ast::UserMacroDef) -> Vec<Doc> {
     entries
 }
 
-fn doc_macro_captures(s: &crate::ast::UserMacroDef) -> Doc {
+fn doc_macro_captures<P: crate::ast::Phase>(s: &crate::ast::UserMacroDef<P>) -> Doc {
     if s.captures.is_empty() {
         empty()
     } else if s.captures.len() == 1 {

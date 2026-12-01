@@ -1193,9 +1193,6 @@ impl PackageBlockScope {
                 if is_cancelled() {
                     return None;
                 }
-                if declaration.blocks.is_empty() {
-                    continue;
-                }
                 facts.push(ResolvedBlockDeclaration {
                     source_module: source_module.clone(),
                     source_name: source_name.clone(),

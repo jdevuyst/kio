@@ -139,3 +139,139 @@ fn lsp_unused_macro_import_removal_owns_its_tag_and_preserves_other_kinds() {
         assert_eq!(lsp.shutdown(), 0);
     }
 }
+
+#[test]
+fn lsp_macro_call_head_survives_returned_type_application() {
+    let dir = TempDir::new("macro-call-head");
+    let provider = "mod provider; import __comptime__; pure fn keep(_ct: __Comptime__, _from: __Type__, value: __Checked_term__, _to: __Type__) -> __Checked_term__ { value }\n/// Preserves the supplied value.\npub macro choose : [Source] Source -> [Target] Target { impl keep }";
+    let source = "mod app; import provider {macro choose as hold} fn plain(value: .) { value } pub fn run() { plain(hold(())[.]) }";
+    dir.write("app.pkg.kio", "pkg app; bridge { app; }");
+    let provider_uri = path_to_file_uri(&dir.write("provider.kio", provider));
+    let uri = path_to_file_uri(&dir.write("app.kio", source));
+    let mut lsp = LspProcess::spawn();
+    lsp.initialize(&path_to_file_uri(dir.path()));
+    lsp.send_notification(
+        "textDocument/didOpen",
+        json!({"textDocument": {"uri": uri, "languageId": "kio", "version": 1, "text": source}}),
+    );
+    let (line, col) = source_position(source, source.rfind("plain(").unwrap() + 1);
+    assert!(!wait_for_hover(&mut lsp, &uri, line, col).is_null());
+    let at = source.find("hold(())").unwrap();
+    let (line, col) = source_position(source, at + 1);
+    let definition = send_definition(&mut lsp, &uri, line, col);
+    assert_eq!(definition["uri"], provider_uri, "{definition}");
+    let hover = send_hover(&mut lsp, &uri, line, col);
+    let text = hover["contents"]["value"].as_str().unwrap();
+    assert!(
+        text.contains("macro choose")
+            && text.contains("Preserves the supplied value.")
+            && text.contains("Result: `.`"),
+        "{text}"
+    );
+    let (line, col) = source_position(source, at + 5);
+    let help = wait_for_signature_help(&mut lsp, &uri, line, col);
+    let label = help["signatures"][0]["label"].as_str().unwrap();
+    assert!(
+        label.contains("macro choose") && label.contains("[Target]"),
+        "{help}"
+    );
+    assert_eq!(lsp.shutdown(), 0);
+}
+
+#[test]
+fn lsp_macro_signature_follows_the_applied_callee() {
+    let dir = TempDir::new("macro-signature-callee");
+    dir.write("app.pkg.kio", "pkg app; bridge { app; }");
+    dir.write("provider.kio", PROVIDER);
+    let source = "mod app; import provider {macro identity as hold}
+pub fn run() {
+    hold(.{ .{ () } })()();
+    ().>hold;
+    hold.<()
+}";
+    let uri = path_to_file_uri(&dir.write("app.kio", source));
+    let mut lsp = LspProcess::spawn();
+    lsp.initialize(&path_to_file_uri(dir.path()));
+    lsp.send_notification(
+        "textDocument/didOpen",
+        json!({"textDocument": {"uri": uri, "languageId": "kio", "version": 1, "text": source}}),
+    );
+    let at = |needle: &str| source_position(source, source.find(needle).unwrap() + needle.len());
+    let (line, col) = at("hold(");
+    let direct = wait_for_signature_help(&mut lsp, &uri, line, col);
+    assert!(
+        direct["signatures"][0]["label"]
+            .as_str()
+            .unwrap()
+            .contains("macro identity")
+    );
+    for needle in ["hold(.{ .{ () } })(", "hold(.{ .{ () } })()("] {
+        let (line, col) = at(needle);
+        assert_eq!(
+            send_signature_help(&mut lsp, &uri, line, col),
+            Value::Null,
+            "{needle}"
+        );
+    }
+    for needle in ["().>ho", "    hold.<"] {
+        let (line, col) = at(needle);
+        assert_eq!(
+            send_signature_help(&mut lsp, &uri, line, col),
+            direct,
+            "{needle}"
+        );
+    }
+    assert_eq!(lsp.shutdown(), 0);
+}
+
+#[test]
+fn lsp_macro_hover_and_signature_follow_provider_edits() {
+    let dir = TempDir::new("macro-provider-presentation");
+    dir.write("app.pkg.kio", "pkg app; bridge { app; provider; }");
+    let provider = include_str!("../fixtures/trailing-blocks/provider.kio").replace(
+        "pub macro two",
+        "/// Accepts two alternatives.\npub macro two",
+    );
+    let source = "mod app; import provider {macro two as choose} pub fn run() { choose((), ()) }";
+    let provider_uri = path_to_file_uri(&dir.write("provider.kio", &provider));
+    let uri = path_to_file_uri(&dir.write("app.kio", source));
+    let mut lsp = LspProcess::spawn();
+    lsp.initialize(&path_to_file_uri(dir.path()));
+    open_and_wait_for_analysis(&mut lsp, &provider_uri, &provider);
+    open_and_wait_for_analysis(&mut lsp, &uri, source);
+    let (line, head) = source_position(source, source.rfind("choose").unwrap() + 1);
+    let (_, argument) = source_position(source, source.rfind("choose(").unwrap() + 7);
+    for (label, docs) in [
+        ("fallback", "Accepts two alternatives."),
+        ("otherwise", "Chooses between two values."),
+    ] {
+        if label == "otherwise" {
+            let edited = provider
+                .replace("product fallback", "product otherwise")
+                .replace("Accepts two alternatives.", docs);
+            send_full_text_change(&mut lsp, &provider_uri, 2, &edited);
+            wait_for_analysis_event(&lsp.analysis_events, &provider_uri, 2);
+        }
+        let hover = send_hover(&mut lsp, &uri, line, head);
+        let help = send_signature_help(&mut lsp, &uri, line, argument);
+        let descriptor = format!("trailing product {label}");
+        let displayed = hover["contents"]["value"].as_str().expect("macro hover");
+        assert!(
+            displayed.contains(&descriptor) && displayed.contains(docs),
+            "{hover}"
+        );
+        let signature = &help["signatures"][0];
+        assert!(
+            signature["label"].as_str().unwrap().contains(&descriptor),
+            "{help}"
+        );
+        assert!(
+            signature["documentation"]["value"]
+                .as_str()
+                .unwrap()
+                .contains(docs),
+            "{help}"
+        );
+    }
+    assert_eq!(lsp.shutdown(), 0);
+}

@@ -80,11 +80,7 @@ impl Projection<'_> {
                     unreachable!()
                 };
                 Self::normalize_call_spine(&mut callee);
-                if flavor.inserts_first() {
-                    args.insert(0, CallArg::Value(*receiver));
-                } else {
-                    args.push(CallArg::Value(*receiver));
-                }
+                flavor.insert_receiver(&mut args, CallArg::Value(*receiver));
                 *expr = Expr::Call {
                     callee,
                     args,

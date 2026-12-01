@@ -16086,6 +16086,14 @@ impl<'m> OrdinaryValueCursor<'m> {
                 let boundary = action.stages().len();
                 let (_, _, publication) = frontier.publication_mut();
                 publication.record_macro_output_stage(source.site(), boundary);
+                #[cfg(feature = "lsp")]
+                if tcx.env.typecheck_scope.collects_refactoring_facts() {
+                    publication.record_call_presentation(
+                        application_source.site(),
+                        0,
+                        crate::pass::typecheck_full::CallPresentationFact::AppliesMacroResult,
+                    );
+                }
                 let prefix = &stages[..stages.len() - 1];
                 let (reservation, planned) =
                     frontier.reserve_ordinary_child_with(source.span(), tcx, |store, owner| {

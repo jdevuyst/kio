@@ -91,6 +91,10 @@ __INSERT_CODE_HERE__
 pure fn keep_unit(value: .) { identity(value)[.] }
 ```
 
+In the editor, hover over `identity` to see its declaration, documentation,
+and the result type of this call. Signature help shows the macro’s public
+type while you write its arguments. Go to Definition opens the macro declaration.
+
 For a generic consumer, the same import and trailing target slot look like:
 
 <!--kio {harness=generic_consumer file placeholder="__INSERT_CODE_HERE__"}
