@@ -14,6 +14,29 @@ async function until(check: () => boolean, description: string, ms = 10_000): Pr
   assert.ok(check(), description);
 }
 
+// The fixture appends one PID per line. A visible file can still have an unfinished last line.
+function fixturePids(marker: string): number[] {
+  if (!fs.existsSync(marker)) return [];
+  return fs.readFileSync(marker, "utf8").split("\n").slice(0, -1).map((line) => {
+    const pid = Number(line);
+    assert.ok(Number.isSafeInteger(pid) && pid > 0, `invalid PID in ${marker}: ${line}`);
+    return pid;
+  });
+}
+
+async function pendingChild(marker: string, children: readonly childProcess.ChildProcess[]) {
+  await until(() => fixturePids(marker).length === 1, `fixture reports its PID in ${marker}`);
+  const [pid] = fixturePids(marker);
+  const child = children.find((candidate) => candidate.pid === pid);
+  assert.ok(child, `fixture PID ${pid} belongs to a spawned child`);
+  assert.doesNotThrow(() => process.kill(pid, 0), `child ${pid} is alive before deactivation`);
+  return child;
+}
+
+function assertReaped(child: childProcess.ChildProcess) {
+  assert.ok(child.exitCode !== null || child.signalCode !== null, `child ${child.pid} is still running after deactivation`);
+}
+
 async function host(serverPath: string | null, control: string, options: {
   environment?: Record<string, string | undefined>;
   choice?: string;
@@ -120,6 +143,7 @@ async function host(serverPath: string | null, control: string, options: {
   }, { filename: bundle, importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER });
   process.on("unhandledRejection", onUnhandled);
   const state = options.state ?? new Map<string, unknown>();
+  let deactivating: Promise<void> | undefined;
   let closing: Promise<void> | undefined;
   try {
     const installedExtension = options.extensionVersion === undefined ? extension : Object.create(extension, {
@@ -141,9 +165,18 @@ async function host(serverPath: string | null, control: string, options: {
       configured = value;
       configuration.fire({ affectsConfiguration: (name: string) => name === "kio.server.path" });
     },
+    deactivateWithPendingChild() {
+      let guard: ReturnType<typeof setTimeout>;
+      return deactivating ??= Promise.race([
+        module.exports.deactivate(),
+        new Promise<never>((_, reject) => {
+          guard = setTimeout(() => reject(new Error("deactivation did not reap the pending child")), 15_000);
+        }),
+      ]).finally(() => clearTimeout(guard));
+    },
     close() {
       return closing ??= (async () => {
-        try { await module.exports.deactivate(); }
+        try { await (deactivating ?? module.exports.deactivate()); }
         finally {
           for (const subscription of subscriptions.reverse()) subscription.dispose();
           // VS Code reports extension-host promise failures on a one-second timer.
@@ -187,7 +220,7 @@ suite("Kio extension — availability and recovery", () => {
       assert.match(notification.message, /injected initialization failure/);
       assert.match(notification.message, /Compiler 0\.4\.0.*extension 0\.6\.0.*may be related/);
       assert.ok(notification.actions.includes("Retry") && notification.actions.includes("Extension Versions"));
-      assert.strictEqual(fs.readFileSync(`${control}.versions`, "utf8").trim().split("\n").length, 1, "the selected executable is probed once");
+      assert.strictEqual(fixturePids(`${control}.versions`).length, 1, "the selected executable is probed once");
       assert.ok(!running.logs.join("\n").includes("user:secret"));
     } finally { await running.close(); }
   });
@@ -201,8 +234,8 @@ suite("Kio extension — availability and recovery", () => {
         assert.match(running.notifications[0].message, /injected initialization failure/);
         assert.doesNotMatch(running.notifications[0].message, /may be related/);
         if (versionProbe === "hang") {
-          const pid = Number(fs.readFileSync(`${control}.versions`, "utf8").trim());
-          assert.throws(() => process.kill(pid, 0), "bounded version probe is reaped");
+          const [pid] = fixturePids(`${control}.versions`);
+          assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }, "bounded version probe is reaped");
         }
       } finally { await running.close(); }
     });
@@ -247,7 +280,7 @@ suite("Kio extension — availability and recovery", () => {
       await documentWithDiagnostic(running);
       await until(() => running.notifications.length === 1, "version probe advisory");
       assert.match(running.notifications[0].message, /Compiler 0\.4\.0/);
-      assert.strictEqual(fs.readFileSync(`${control}.versions`, "utf8").trim().split("\n").length, 1);
+      assert.strictEqual(fixturePids(`${control}.versions`).length, 1);
     } finally { await running.close(); }
   });
 
@@ -268,7 +301,7 @@ suite("Kio extension — availability and recovery", () => {
       const running = await host(fixture, control, { extensionVersion: "0.6.0" });
       try {
         const document = await documentWithDiagnostic(running);
-        const firstPid = Number(fs.readFileSync(`${control}.starts`, "utf8").trim());
+        const [firstPid] = fixturePids(`${control}.starts`);
         fs.writeFileSync(control, JSON.stringify({ mode: "request-error", omitServerVersion: true, probeVersion: nextVersion }));
         process.kill(firstPid, "SIGKILL");
         await until(() => vscode.languages.getDiagnostics(document.uri).some((diagnostic) => diagnostic.source === "availability-fixture" && diagnostic.code !== firstPid), "replacement server publishes diagnostics");
@@ -290,11 +323,9 @@ suite("Kio extension — availability and recovery", () => {
     fs.writeFileSync(control, JSON.stringify({ mode: "healthy", omitServerVersion: true, versionProbe: "hang" }));
     const running = await host(fixture, control, { extensionVersion: "0.6.0", holdVersionDeadline: true });
     try {
-      await until(() => fs.existsSync(`${control}.versions`), "optional version probe is pending");
-      const pid = Number(fs.readFileSync(`${control}.versions`, "utf8").trim());
-      assert.doesNotThrow(() => process.kill(pid, 0));
-      await running.close();
-      assert.throws(() => process.kill(pid, 0), "stop waits for optional probe cleanup");
+      const child = await pendingChild(`${control}.versions`, running.startupChildren);
+      await running.deactivateWithPendingChild();
+      assertReaped(child);
       assert.strictEqual(running.notifications.length, 0);
     } finally {
       for (const child of running.startupChildren) {
@@ -331,7 +362,7 @@ suite("Kio extension — availability and recovery", () => {
   test("repeated crashes exhaust the client budget and stop notifying", async () => {
     fs.writeFileSync(control, JSON.stringify({ mode: "crash" }));
     const running = await host(fixture, control);
-    const attempts = () => fs.existsSync(`${control}.starts`) ? fs.readFileSync(`${control}.starts`, "utf8").trim().split("\n").length : 0;
+    const attempts = () => fixturePids(`${control}.starts`).length;
     try {
       await until(() => running.notifications.length === 1, "crash restart budget exhausted");
       assert.strictEqual(attempts(), 5, "the default client budget must bound restarts");
@@ -349,16 +380,14 @@ suite("Kio extension — availability and recovery", () => {
     const running = await host(fixture, control);
     try {
       await until(() => running.notifications.length === 1, "transport restart budget exhausted");
-      const pids = fs.readFileSync(`${control}.starts`, "utf8").trim().split("\n").map(Number);
+      const pids = fixturePids(`${control}.starts`);
       assert.strictEqual(pids.length, 5);
       for (const pid of pids) assert.throws(() => process.kill(pid, 0), "closed transports do not leave live server processes");
     } finally {
       try { await running.close(); }
       finally {
-        if (fs.existsSync(`${control}.starts`)) {
-          for (const pid of fs.readFileSync(`${control}.starts`, "utf8").trim().split("\n").map(Number)) {
-            try { process.kill(pid, "SIGKILL"); } catch { /* Already reaped. */ }
-          }
+        for (const pid of fixturePids(`${control}.starts`)) {
+          try { process.kill(pid, "SIGKILL"); } catch { /* Already reaped. */ }
         }
       }
     }
@@ -470,7 +499,7 @@ suite("Kio extension — availability and recovery", () => {
       await running.configure(fixture);
       await documentWithDiagnostic(running);
       assert.strictEqual(running.notifications.length, 0);
-      assert.strictEqual(fs.readFileSync(`${control}.starts`, "utf8").trim().split("\n").length, 1);
+      assert.strictEqual(fixturePids(`${control}.starts`).length, 1);
     } finally { await running.close(); }
   });
 
@@ -478,8 +507,7 @@ suite("Kio extension — availability and recovery", () => {
     fs.writeFileSync(control, JSON.stringify({ mode: "crash-then-hang" }));
     const running = await host(fixture, control);
     try {
-      const initializing = () => fs.existsSync(`${control}.initializes`)
-        ? fs.readFileSync(`${control}.initializes`, "utf8").trim().split("\n").map(Number) : [];
+      const initializing = () => fixturePids(`${control}.initializes`);
       await until(() => initializing().length === 2, "automatic restart is waiting for initialization");
       const obsolete = initializing();
       fs.writeFileSync(control, JSON.stringify({ mode: "healthy" }));
@@ -496,24 +524,14 @@ suite("Kio extension — availability and recovery", () => {
       const running = await host(fixture, control, { holdStartupDeadlines: true });
       try {
         const marker = `${control}.${mode === "probe-timeout" ? "probes" : "initializes"}`;
-        await until(() => fs.existsSync(marker), "child started");
-        const childPid = Number(fs.readFileSync(marker, "utf8").trim());
-        assert.doesNotThrow(() => process.kill(childPid, 0), "startup remains pending before deactivation");
+        const child = await pendingChild(marker, running.startupChildren);
         if (mode === "probe-timeout") {
           assert.strictEqual(running.probeSignals.at(-1)?.aborted, false);
         } else {
           assert.strictEqual(running.heldDeadlines.size, 1, "initialization deadline is held");
         }
-        let guard: ReturnType<typeof setTimeout> | undefined;
-        try {
-          await Promise.race([
-            running.close(),
-            new Promise<never>((_, reject) => {
-              guard = setTimeout(() => reject(new Error("deactivation did not cancel pending startup")), 15_000);
-            }),
-          ]);
-        } finally { clearTimeout(guard); }
-        assert.throws(() => process.kill(childPid, 0), "shutdown waits for the child to exit");
+        await running.deactivateWithPendingChild();
+        assertReaped(child);
         if (mode === "probe-timeout") {
           assert.strictEqual(running.probeSignals.at(-1)?.aborted, true, "shutdown aborts the pending probe");
         } else {
@@ -558,14 +576,14 @@ suite("Kio extension — availability and recovery", () => {
       assert.ok(await vscode.workspace.applyEdit(edit));
       await until(() => running.logs.filter((line) => line.includes("language client started")).length === 2, "automatic recovery after failed request");
       assert.strictEqual(running.statuses[0].severity, vscode.LanguageStatusSeverity.Information);
-      const starts = fs.readFileSync(`${control}.starts`, "utf8").trim().split("\n");
+      const starts = fixturePids(`${control}.starts`);
       assert.strictEqual(starts.length, 2);
       // Running precedes provider registration; the asynchronous diagnostic
       // response follows the client's synchronous feature initialization.
-      await until(() => running.diagnostics.get(document.uri.toString())?.some((diagnostic) => diagnostic.source === "availability-fixture" && diagnostic.code === Number(starts[1])) ?? false, "recovered server republishes diagnostics after provider registration");
+      await until(() => running.diagnostics.get(document.uri.toString())?.some((diagnostic) => diagnostic.source === "availability-fixture" && diagnostic.code === starts[1]) ?? false, "recovered server republishes diagnostics after provider registration");
       await hover();
       assert.strictEqual(running.statuses[0].severity, vscode.LanguageStatusSeverity.Warning);
-      const hovers = fs.readFileSync(`${control}.hovers`, "utf8").trim().split("\n");
+      const hovers = fixturePids(`${control}.hovers`);
       assert.deepStrictEqual(hovers, starts, "each server process handles its failed hover request");
       assert.strictEqual(running.notifications.length, 0);
     } finally { await running.close(); }
