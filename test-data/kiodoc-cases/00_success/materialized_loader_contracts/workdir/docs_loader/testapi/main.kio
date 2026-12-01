@@ -66,7 +66,7 @@ import docs_loader/testapi/arith { fn eq_i32 }
 import docs_loader/testapi/fmt { fn f64_to_string; fn int_to_string }
 import docs_loader/testapi/io { fn print }
 import docs_loader/testapi/iter { fn loop }
-import docs_loader/testapi/loader_allocator_hygiene { fn loader_allocator_hygiene_report }
+import docs_loader/testapi/main/loader_allocator_hygiene { fn loader_allocator_hygiene_report }
 import docs_loader/testapi/scalar { fn scalar_as_i32; fn scalar_of_i32 }
 import docs_loader/testapi/text { fn string_concat }
 import docs_loader/value { type Value; fn value_to_scalar; fn vhost }

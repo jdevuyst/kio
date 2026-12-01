@@ -1,24 +1,19 @@
-mod docs_loader/testapi/loader_allocator_hygiene;
+mod testapi/main/loader_allocator_hygiene;
 
-import docs_loader/loader {
-  type Export_info;
-  type Export_infos;
-  fn export_info_name;
-  fn export_info_sig
-}
-import docs_loader/loader {
+import loader {
   type Lr_diag;
   type Lr_image;
   fn diag_bare_message;
   fn diag_message;
   fn image_exports
 }
-import docs_loader/loader { fn un_export_infos; fn un_load_outcome }
-import docs_loader/loader/scan { fn load_package }
-import docs_loader/macros/control { macro if }
-import docs_loader/macros/match { macro match }
-import docs_loader/testapi { type String }
-import docs_loader/testapi/text { fn string_concat; fn string_eq }
+import loader { fn un_export_infos; fn un_load_outcome }
+import loader { type Export_info; type Export_infos; fn export_info_name; fn export_info_sig }
+import loader/scan { fn load_package }
+import macros/control { macro if }
+import macros/match { macro match }
+import testapi { type String }
+import testapi/text { fn string_concat; fn string_eq }
 
 fn probe_image() -> String {
   "mod allocator_probe;\n\nimport hostapi {type Zzcps_r}\n\npub type { "
@@ -1362,7 +1357,7 @@ fn nominal_grammar_report() -> String {
   report18
 }
 
-pub(docs_loader/testapi) fn loader_allocator_hygiene_report() -> String {
+pub(testapi) fn loader_allocator_hygiene_report() -> String {
   let grammar = string_concat(nominal_grammar_report(), ordinary_import_boundary_report());
   if(string_eq(grammar, ""[String])) { existing_loader_hygiene_report() } else { grammar }
 }

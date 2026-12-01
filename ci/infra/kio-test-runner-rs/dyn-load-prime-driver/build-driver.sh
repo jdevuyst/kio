@@ -75,8 +75,11 @@ trap 'exit 129' HUP
 assembly="$stage/source"
 mkdir -p "$assembly"
 
-# The test driver uses the POC's interpreter and host adapter. It supplies
-# its own entry point in place of the POC's worked example and its probes.
+# Assemble: the dyn_load_prime modules (minus its own manifest), plus this
+# directory's driver module and manifest. The package's own worked example
+# lives in `testapi/main` and is skipped — the driver supplies its own
+# `main` (in `driver`) and replaces that entry. The `out/` build-output
+# tree is never copied.
 for f in "$dyn_load_prime_src"/*.kio; do
   base=$(basename "$f")
   case "$base" in
@@ -89,7 +92,7 @@ if [ -d "$dyn_load_prime_src/testapi" ]; then
   for f in "$dyn_load_prime_src"/testapi/*.kio; do
     base=$(basename "$f")
     case "$base" in
-      main.kio|loader_allocator_hygiene.kio) continue ;;
+      main.kio) continue ;;
     esac
     cp "$f" "$assembly/testapi/$base"
   done
