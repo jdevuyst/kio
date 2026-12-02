@@ -29,6 +29,7 @@ use crate::cache::keys::{
 };
 use crate::cmd::build_timing;
 use crate::cmd::check;
+use crate::cmd::compilation_warnings::{NativeNamingIssue, NativeNamingWarning};
 use crate::exit_code::ExitCode;
 use crate::pass::resolve::Package;
 
@@ -655,6 +656,14 @@ fn build_one_package(
                         if let Some(reason) =
                             native_package::explicit_import_issue(&target.backend, field, name)
                         {
+                            workspace.operational_warnings.native_naming.push(
+                                NativeNamingWarning {
+                                    target: target.name().to_owned(),
+                                    field: field.clone(),
+                                    value: name.to_owned(),
+                                    issue: NativeNamingIssue::Import,
+                                },
+                            );
                             cap_errln!(
                                 cap,
                                 "warning: target `{}`: {reason}. Choose a different `{field}` in the `naming` block to import this library normally (configured: `{}`).",
@@ -665,6 +674,14 @@ fn build_one_package(
                         if let Some(reason) =
                             native_package::explicit_windows_issue(&target.backend, field, name)
                         {
+                            workspace.operational_warnings.native_naming.push(
+                                NativeNamingWarning {
+                                    target: target.name().to_owned(),
+                                    field: field.clone(),
+                                    value: name.to_owned(),
+                                    issue: NativeNamingIssue::Windows,
+                                },
+                            );
                             cap_errln!(
                                 cap,
                                 "warning: target `{}`: {reason}. Choose a different `{field}` in the `naming` block for portable use (configured: `{}`).",

@@ -674,19 +674,31 @@ run_tests() {
       ;;
     *) set -- "$@" "--sample-cases=$rt_policy" "--case-seed=$CASE_SEED" ;;
   esac
+  rt_reuse_authored_cache=0
+  if [ "$rt_mode" = dyn-load-prime ] && [ "$regular_passed" = 1 ]; then
+    rt_reuse_authored_cache=1
+  fi
   while IFS= read -r arg; do
+    case "$arg" in
+      --check|--check=*) rt_reuse_authored_cache=0 ;;
+    esac
     set -- "$@" "$arg"
   done <"$PASSTHROUGH_FILE"
 
   printf '\n========== run-tests (%s) ==========\n' "$rt_mode"
   KIO_DEBUG_SAMPLE_IMPL_SCOPE=checks/orchestrators/golden-tests \
+    KIO_TEST_REUSE_DYNAMIC_AUTHORED_CACHE="$rt_reuse_authored_cache" \
     sh ci/run-tests.sh --baseline-environments "$@"
 }
 
 TMPDIR_RT_ARGS="$TMP_ROOT/run-tests.args"
 
 overall_status=0
+regular_passed=0
 run_tests "$SELECTED_REGULAR" regular "$owner_root" || overall_status=$?
+if [ "$overall_status" = 0 ] && [ -n "$SELECTED_REGULAR" ]; then
+  regular_passed=1
+fi
 prime_impl_name=${ALL_PRIME_IMPLS%%"$TAB"*}
 prime_scope=$(coverage_policy_verification_scope_for_impl "$prime_impl_name")
 dyn_impl_name=${ALL_DYN_LOAD_PRIME_IMPLS%%"$TAB"*}

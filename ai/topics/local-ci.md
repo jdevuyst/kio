@@ -32,6 +32,12 @@ unchanged emitted Kio′ is marked `KIO_TEST_WARNING_INPUT=emitted-prime`.
 Its operational warnings remain strict. See [the corpus
 contract](../../TESTING.md#corpus-and-expected-output-maintenance).
 
+The fallback check of a castle's authored workdir can reuse typed modules
+from its baseline run and other castles in the same harness invocation.
+Selected and sampled-out castles each produce a strict warning report at the
+authored root. Auxiliary roots and cases with explicit warning expectations
+use the uncached fallback.
+
 ## CI scheduling requirements
 
 Scheduling changes are judged on reliable completion and end-to-end elapsed

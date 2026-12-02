@@ -19,6 +19,53 @@ struct Declaration {
     diagnose_private: bool,
 }
 
+struct DeclarationRange {
+    span: Span,
+    index: usize,
+    prefix_end: u32,
+}
+
+struct DeclarationOwners(Vec<DeclarationRange>);
+
+impl DeclarationOwners {
+    fn new(spans: impl IntoIterator<Item = Span>) -> Self {
+        let mut ranges: Vec<_> = spans
+            .into_iter()
+            .enumerate()
+            .map(|(index, span)| DeclarationRange {
+                span,
+                index,
+                prefix_end: span.end,
+            })
+            .collect();
+        ranges.sort_unstable_by_key(|range| range.span.start);
+        let mut end = 0;
+        for range in &mut ranges {
+            end = end.max(range.span.end);
+            range.prefix_end = end;
+        }
+        Self(ranges)
+    }
+
+    fn candidates(&self, span: Span) -> &[DeclarationRange] {
+        let start_before_reference = self
+            .0
+            .partition_point(|range| range.span.start <= span.start);
+        let ranges = &self.0[..start_before_reference];
+        // An earlier declaration can enclose several later declaration spans.
+        let end_before_reference = ranges.partition_point(|range| range.prefix_end < span.end);
+        &ranges[end_before_reference..]
+    }
+
+    fn owner(&self, span: Span) -> Option<usize> {
+        self.candidates(span)
+            .iter()
+            .filter(|range| span.end <= range.span.end)
+            .min_by_key(|range| (range.span.end - range.span.start, range.index))
+            .map(|range| range.index)
+    }
+}
+
 pub(crate) struct ModuleWarnings {
     path: PathBuf,
     module: String,
@@ -26,6 +73,7 @@ pub(crate) struct ModuleWarnings {
     drivers: Vec<(Span, std::ops::Range<usize>)>,
     member_edges: Vec<(usize, String, String, String)>,
     declarations: Vec<Declaration>,
+    owners: DeclarationOwners,
     edges: Vec<(usize, String, String)>,
     uncertain_docs: bool,
     pub(super) warnings: Vec<SourceWarning>,
@@ -171,6 +219,7 @@ impl ModuleWarnings {
             path: file.to_owned(),
             module: module_name,
             module_path: module.path.clone(),
+            owners: DeclarationOwners::new(declarations.iter().map(|declaration| declaration.span)),
             declarations,
             edges,
             drivers,
@@ -181,12 +230,7 @@ impl ModuleWarnings {
     }
 
     fn owner(&self, span: Span) -> Option<usize> {
-        self.declarations
-            .iter()
-            .enumerate()
-            .filter(|(_, decl)| decl.span.start <= span.start && span.end <= decl.span.end)
-            .min_by_key(|(_, decl)| decl.span.end - decl.span.start)
-            .map(|(index, _)| index)
+        self.owners.owner(span)
     }
 
     pub(super) fn reference(
@@ -350,4 +394,46 @@ pub(crate) fn finish_package_warnings(
         ))
     });
     warnings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn declaration_owner_matches_the_narrowest_containing_span_in_declaration_order() {
+        let spans = [
+            Span::new(4, 8),
+            Span::new(1, 16),
+            Span::new(6, 12),
+            Span::new(4, 8),
+            Span::new(16, 16),
+            Span::new(7, 11),
+        ];
+        let owners = DeclarationOwners::new(spans);
+        for start in 0..=17 {
+            for end in start..=17 {
+                let expected = spans
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, span)| span.start <= start && end <= span.end)
+                    .min_by_key(|(_, span)| span.end - span.start)
+                    .map(|(index, _)| index);
+                assert_eq!(
+                    owners.owner(Span::new(start, end)),
+                    expected,
+                    "reference {start}..{end}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn declaration_owner_bounds_the_scan_for_disjoint_declarations() {
+        let owners =
+            DeclarationOwners::new((0..4096).map(|index| Span::new(index * 10, index * 10 + 9)));
+        let reference = Span::new(20_481, 20_482);
+        assert_eq!(owners.candidates(reference).len(), 1);
+        assert_eq!(owners.owner(reference), Some(2048));
+    }
 }

@@ -12,6 +12,130 @@ location. An omitted identifier or setting remains unrecorded; it must not be
 inferred from the current checkout. Claims apply to the stated experiment and
 assumptions, not to an unspecified current toolchain or whole-gate comparison.
 
+## Authored warning checks for castles
+
+The sampled castle receipts at `3722e6451e` and `24f7cfecab` selected the same
+ten case, backend, and baseline combinations. Both recorded 101 case-binary
+verdicts and no Cargo compilation starts. The later receipt also recorded
+101 warning verdicts. The castle group's CPU time rose from 292.03 to 833.84
+seconds. The later verifier needs a report for each authored workdir.
+Sampled-out castles have no implementation reports, and selected castles
+compile from baseline copies whose reports identify the copy. The group
+timings do not isolate the cost of the new checks.
+
+A Linux probe used the full `24f7cfecab` corpus compiler with package opt-level
+2, Rust 1.99.0, and exact tracked castle inputs. Both arms ran the warning
+verifier. The probe launched each arm twice in opposite orders, with separate
+empty caches and no Cargo preparation. For selected `diff3_merge_audit` the
+probe prepared a Swift 6.3 baseline copy, ran `kio test` and `kio build swift`,
+then checked the authored workdir. The cache-enabled arm reused typed modules
+already validated during the baseline run. The totals include the compiler
+and verifier descendants and omit native execution and scheduler admission.
+
+| Workload | Uncached fallback CPU | Cache-enabled fallback CPU |
+|---|---:|---:|
+| Sampled-out `inventory_cycle_counter` without a prior compiler invocation | 2.67–2.84 s | 2.81–3.10 s |
+| Selected `diff3_merge_audit` authored check | 5.95–6.33 s | 1.04–1.07 s |
+| `diff3_merge_audit` baseline preparation, Kio test, build and authored check | 12.79–13.15 s | 7.90–8.13 s |
+
+Both routes produced the same package, source diagnostic keys and operational
+warning set. A separate cache-hit probe introduced an unused binding in each
+authored workdir. The stale clean result was rejected, and both cold checks
+and renewed cache hits reported the same `LocalBinding` key and exit 90.
+The first change used cache-enabled fallbacks for a selected castle's authored
+workdir when it had no explicit warning expectations. The auxiliary-root
+and missing-report controls live in
+`ci/checks/repo-lint/kio-prime-roundtrip-batching-selftest.sh`.
+
+The before/after harness pair ran the normal Swift runner for
+`diff3_merge_audit` on Swift 6.3.3 and kept `inventory_cycle_counter` in the
+same pass with case-binary checks only. The native output, toolchain identity,
+verdicts, and full-compiler warning reports matched after normalizing root
+paths and the intended fallback flag change. The selected fallback went
+from 5.83 to 0.97 compiler CPU seconds, with 26 typed cache hits after the
+change. The sampled-out fallback kept `--no-cache`. The two-case harness,
+including native execution and scheduler admission, used 37.32 then 32.55
+CPU seconds and 23.15 then 20.16 wall seconds. This single native pair
+corroborates the scoped compiler probe.
+
+### Typed-cache reuse among sampled-out castles
+
+A follow-up used the full `6761289a54` corpus compiler at the same Rust and
+profile settings. Both arms checked the exact authored sources from
+`array_log_compactor`, `inventory_cycle_counter`, `petri_net_reachability`,
+and `turtle_ascii_plotter` in that order. All four were sampled out of native
+execution in the seeded run. Each arm ran twice in alternating order.
+The cache-enabled arm started each sequence with an empty shared typed cache.
+Each check generated its strict, authored-root warning report. Detailed
+frontend timing was disabled and typed-cache event logging was enabled.
+
+| Four-case sequence | Wall | CPU |
+|---|---:|---:|
+| Uncached authored checks | 13.020–13.414 s | 26.653–28.245 s |
+| Run-shared typed cache | 12.393–12.559 s | 23.255–23.594 s |
+
+Totals include compiler execution, report comparison, cache population and
+cleanup. The first check wrote 21 entries with zero hits. The second and
+fourth recorded 13 and 12 hits, respectively. The third has no cache directive
+and logged no cache activity. The shared store occupied 1,291,367 bytes.
+Each report matched its counterpart after removing the command arguments.
+In a separate warmed root, introducing an unused binding produced exit 90
+and the same `LocalBinding` warning with either cache setting. Restoring the
+source restored success and the original report. These results cover a
+serial compiler sequence with four cases. Full gate savings are unmeasured.
+
+A separate before/after `ci/run-tests.sh` invocation narrowed to those four
+cases and selected a different case for native execution. Both arms logged
+four invariant passes, four strict authored warning passes and zero runner
+executions. The fallback arguments changed from `--no-cache check` to
+`check`. The same two packages recorded 13 and 12 hits, and the package
+without an explicit cache continued to log no cache events. Reports matched
+after removing the invocation arguments. The harness comparison checked
+dispatch and diagnostics while other build work was active.
+
+## Authored warning checks for sampled-out dynamic goldens
+
+After a successful regular phase, the golden orchestrator preserves the
+authored workdir cache for declarative `run.args` cases that are sampled out
+of dynamic execution and have no explicit warning expectations. The dynamic
+unit still runs the source invariants and produces a warning report for the
+authored package through the compiler's ordinary `check` path. The compiler
+validates its own cache against the selected pipeline and parsed source
+bytes. The normal cold execution path still applies to selected and custom
+cases. Auxiliary roots and cases with explicit warning expectations retain
+their uncached fallback.
+
+A four-case Linux probe used the full `654ed25457` compiler, Rust 1.99.0 and
+the corpus compiler's package opt-level 2. In each sequence, real `kio test`
+commands ran first on all four authored roots, as in the regular phase. Two
+sequences per arm ran in opposite orders. The control cleared the existing
+package caches and used `--no-cache`; the other arm preserved them. Both
+arms checked the same authored source and compared its report with the
+production warning verifier. Warm typed-module data from the producer used
+a different run root, as it does across ordinary phase invocations.
+
+| Four-case warning fallback | Wall | Process CPU | Package-check hits |
+| --- | ---: | ---: | ---: |
+| Clear and check without cache | 10.684–11.467 s | 26.840–27.244 s | 0 per sequence |
+| Preserve authored cache | 0.727–0.764 s | 2.780–2.889 s | 3 per sequence |
+
+All 16 successful checks matched report content after removing the invocation
+arguments. `exec_block_thunk_nullary_signature`, which has no cache directive,
+reanalyzed on every check. Appending a private unused declaration to the
+rerooted `dict/dict.kio` in a warmed `exec_dict_fold_list_interop` package
+invalidated the package hit and produced exit 90 and the expected source
+warning. Restoring those bytes restored a clean result. The sample measures
+only the fallback compiler processes after the common producers.
+
+A separate production `ci/run-tests.sh` replay of
+`exec_ease_widen_and_project` started both arms with a real authored
+`kio test`. Both dynamic arms verified the authored warning result and
+executed zero implementations. The control cleared the package cache.
+The opted-in arm retained its exact cache bytes across dependency
+materialization and the warning check. The progress self-test pins this
+dispatch and the cold routes for selected, explicit-warning, custom and
+direct dynamic checks, as well as uncached auxiliary roots.
+
 ## Runner compile profiles
 
 Source: `ci/infra/kio-test-runner-rs/src/shared/opt_profile.rs`.

@@ -118,7 +118,7 @@ def static_inputs(case):
     return sorted(roots)
 
 
-def check_unit(case, directory, compiler, checks_only=False):
+def check_unit(case, directory, compiler, cache_workdir=False, checks_only=False):
     # A sampled unit may only have formatter or artifact checks. Check each
     # tracked package that had no successful compilation of its actual root.
     expected = load_expectations(case)
@@ -141,7 +141,10 @@ def check_unit(case, directory, compiler, checks_only=False):
     for root in static_inputs(case):
         if root not in prime_errors and (root.resolve() in seen or root.resolve() in invalid):
             continue
-        command = subprocess.run([compiler, "--no-cache", "check"], cwd=root, capture_output=True)
+        # A cache-enabled check can reuse validated package or module data.
+        # The report still identifies this authored workdir.
+        options = [] if cache_workdir and not expected and root == case / "workdir" else ["--no-cache"]
+        command = subprocess.run([compiler, *options, "check"], cwd=root, capture_output=True)
         if root in prime_errors:
             key, diagnostic = prime_errors[root]
             if command.returncode != 11 or diagnostic.encode() not in command.stderr:
@@ -194,11 +197,11 @@ if __name__ == "__main__":
     try:
         if sys.argv[1] == "unit":
             options = sys.argv[5:]
-            if set(options) - {"--checks-only"}:
+            if set(options) - {"--cache-workdir", "--checks-only"}:
                 raise ValueError(f"unknown unit options: {options}")
             ok = check_unit(
                 Path(sys.argv[2]), Path(sys.argv[3]), str(Path(sys.argv[4]).resolve()),
-                checks_only="--checks-only" in options,
+                cache_workdir="--cache-workdir" in options, checks_only="--checks-only" in options,
             )
         else:
             ok = check_invocation(Path(sys.argv[2]), sys.argv[1], Path(sys.argv[3]))

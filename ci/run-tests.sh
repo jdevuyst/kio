@@ -1913,7 +1913,7 @@ EOF
   mkdir -p "$rou_scratch"
   # Source warnings belong to the five behavioral corpora. Each compiler
   # process writes its own report, including calls inside custom scripts.
-  if [ "$CORPUS_WARNINGS" = 1 ]; then
+  if [ "$CORPUS_WARNINGS" != 0 ]; then
     unset KIO_TEST_WARNING_INPUT
     KIO_TEST_WARNING_DIR=$(CDPATH='' cd -- "$rou_scratch" && pwd)/warnings
     KIO_TEST_WARNING_CASE=$(CDPATH='' cd -- "$rou_case_dir" && pwd)
@@ -1945,12 +1945,22 @@ EOF
   else
     rou_clear_cwd="$rou_case_dir"
   fi
+  rou_reuse_authored_cache=0
+  # A sampled-out dynamic unit has no implementation run whose cold cache
+  # needs isolation. The authored fallback still validates the current source
+  # through the compiler's normal package cache and produces its own report.
+  if [ "$CORPUS_WARNINGS" = dynamic ] && [ -z "$rou_impls_blob" ] &&
+     [ -f "$rou_case_dir/run.args" ] && [ ! -f "$rou_case_dir/run.sh" ] &&
+     [ ! -f "$rou_case_dir/expected.warnings.json" ] &&
+     [ ! -f "$rou_case_dir/KNOWN_FAILING" ]; then
+    rou_reuse_authored_cache=1
+  fi
   # --keep-cache skips the per-unit clear so a large compile-only sweep
   # reuses warm caches across units; cache correctness is covered by the
   # exec_rlib_cache_* goldens, so skipping the clear here is safe.
   rou_clear_status=0
   # Marked custom cases clear each private execution copy after source checks.
-  if [ "$KEEP_CACHE" != 1 ] &&
+  if [ "$KEEP_CACHE" != 1 ] && [ "$rou_reuse_authored_cache" != 1 ] &&
      { [ ! -f "$rou_case_dir/run.sh" ] || [ ! -e "$rou_case_dir/SKIP_DEP_MATERIALIZED" ]; }; then
     (
       cd "$rou_clear_cwd" || exit 1
@@ -2085,6 +2095,9 @@ EOF
     set -- unit "$KIO_TEST_WARNING_CASE" "$KIO_TEST_WARNING_DIR" "$rou_proxy_kio"
     if [ -z "$rou_impls_blob" ]; then
       set -- "$@" --checks-only
+    fi
+    if [ "$CORPUS_WARNINGS" = castle ] || [ "$rou_reuse_authored_cache" = 1 ]; then
+      set -- "$@" --cache-workdir
     fi
     if ! python3 "$RUN_TESTS_CI_DIR/infra/corpus-warnings.py" "$@"; then
       rou_warning_verdict=FAIL
@@ -3978,10 +3991,18 @@ export KIO_TEST_WORKER_DONE_DIR="$done_dir"
 corpus_root=$(CDPATH='' cd -- "$RUN_TESTS_CI_DIR/../test-data" && pwd -P)
 corpus_cases=$(CDPATH='' cd -- "$CASES_DIR" && pwd -P)
 case "$corpus_cases" in
-  "$corpus_root/goldens"|"$corpus_root/emissions"|"$corpus_root/poc"|"$corpus_root/castles"|"$corpus_root/contrib")
+  "$corpus_root/castles") export KIO_TEST_WORKER_CORPUS_WARNINGS=castle ;;
+  "$corpus_root/goldens")
+    if [ "$DYN_LOAD_PRIME_ONLY" = 1 ] && [ "${KIO_TEST_REUSE_DYNAMIC_AUTHORED_CACHE:-0}" = 1 ]; then
+      export KIO_TEST_WORKER_CORPUS_WARNINGS=dynamic
+    else
+      export KIO_TEST_WORKER_CORPUS_WARNINGS=1
+    fi ;;
+  "$corpus_root/emissions"|"$corpus_root/poc"|"$corpus_root/contrib")
     export KIO_TEST_WORKER_CORPUS_WARNINGS=1 ;;
   *) export KIO_TEST_WORKER_CORPUS_WARNINGS=0 ;;
 esac
+unset KIO_TEST_REUSE_DYNAMIC_AUTHORED_CACHE
 export KIO_TEST_WORKER_CASES_DIR="$CASES_DIR"
 export KIO_TEST_WORKER_CACHE_BASE="$CACHE_BASE"
 export KIO_TEST_WORKER_KEEP_CACHE="$KEEP_CACHE"

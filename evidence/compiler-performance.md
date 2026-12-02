@@ -12,6 +12,93 @@ location. An omitted identifier or setting remains unrecorded; it must not be
 inferred from the current checkout. Claims apply to the stated experiment and
 assumptions, not to an unspecified current toolchain or whole-gate comparison.
 
+## Source warning costs on standalone Kio′
+
+The `3722e6451e` full compiler emitted the dynamic-loader POC as 32 Kio′
+modules and one package manifest, totaling 21.1 MB. On Linux, standalone
+checks used the exact `3722e6451e` and `24f7cfecab` reduced compilers, built
+with Rust 1.99.0 and package opt-level 2. Both used the same emitted tree,
+`--no-cache check`, and frontend timing. Two repetitions per binary in
+opposite orders took 9.81–9.94 wall seconds and 23.09–23.46 CPU seconds
+at the earlier revision, then 14.36–14.60 wall seconds and 28.31–28.33 CPU
+seconds at the later one. The new frontend pipeline took 10.74–11.26 wall
+seconds compared with 6.30–6.44. The final Prime validation remained near
+2 seconds in both arms. No macro templates executed.
+
+The later binary correctly rendered 1,239 source diagnostics, including
+624 unused locals, 509 unused private declarations, and 106 unused imports.
+Strict report mode returned 90 with byte-identical reports in two runs
+taking 13.90–13.91 wall seconds and 27.53–27.57 CPU seconds. An optimized
+standalone replay of the exact `diagnostic::line_col` function matched every
+reported location and took 40–42 ms for the full input, including about 103 MB
+of cumulative prefixes. A separate per-thread 5 ms CPU leaf sample of the
+unchanged later compiler attributed 367 of 5,971 samples, about 1.84 CPU
+seconds, to `ModuleWarnings::owner`'s declaration scan. About half the sampled
+addresses were outside the executable's text segment, and the sample did not
+attribute inclusive costs.
+
+The same newer full compiler checked the historical and current tracked
+dynamic-loader sources in opposite orders with caches disabled. Their
+wall ranges were 17.61–17.69 and 17.45–17.70 seconds, respectively. Macro
+template batches went from 1,033 to 1,041 unique entries, and evaluator
+expression visits increased by 0.28%. The older sources produced 583
+warnings and the current sources were clean. This comparison shows similar
+full-check times and a small change in macro work for this input.
+
+The declaration-owner lookup now bounds its search by declaration starts
+and prefix maximum ends. For overlapping spans it still chooses the narrowest
+owner, with declaration order breaking ties. Unit controls compare it with
+the former scan for every reference in a small set of overlapping spans and
+verify that a reference among 4,096 disjoint declarations visits one candidate.
+Removing the end bound made the second control fail with 2,049 candidates.
+The CLI integration test checks a compact nominal nested inside a scoped
+alias in a two-module workspace. It checks warning locations in the original
+workspace and the same warning subjects after emission and a reduced check.
+
+On the same emitted tree, strict-report checks alternated between the frozen
+`24f7cfecab` compiler and the indexed compiler. All four checks returned 90
+with byte-identical JSON and rendered warnings. The following times include
+the complete compiler process. Both binaries used the same build settings.
+
+| Declaration lookup | Wall time | Process CPU |
+|---|---:|---:|
+| Whole-module scan | 14.32–14.55 s | 28.52–28.65 s |
+| Span index | 12.48–12.60 s | 26.32–26.80 s |
+
+Peak RSS ranges overlapped. Compiler preparation was outside both timed
+arms. The measurement supports the narrower owner search on this input.
+
+The indexed pipeline still took 8.97–9.09 wall seconds against
+6.30–6.44 at the earlier revision. Final Prime validation took
+2.02–2.09 versus 2.12–2.14 seconds. The difference between the
+complete-check medians was 2.67 wall seconds and 3.29 CPU seconds.
+The historical binary did not produce the 1,239 source warnings.
+The retained leaf profile cannot divide that difference into required
+source analysis and redundant work.
+
+On the pre-index sampled run, `tokens::walk_import` accounted for 87
+samples, about 0.44 CPU seconds. Its selected-name tag lookup walks
+backwards from the end of the token vector to find an import's preceding
+token, despite spans being ordered. The source scope walker accounted for
+52 named leaf samples, about 0.26 CPU seconds. Shared allocation, hashing
+and cloning samples do not identify their callers. Another compiler change
+needs a matched attribution of that work before claiming residual savings.
+
+An isolated replay used the actual lexer tokens and selected names from
+`loader.kio` and `loader/scan.kio` in the same emitted tree. All 310
+predecessor tokens matched. The reverse search visited 288,345,542 tokens
+per pass and took 428–435 ms across two alternating-order samples.
+The ordered lookup took 0.010–0.030 ms. The full probe, including lexing
+and parsing, took 2.81 wall seconds. These timings cover the import tag
+lookup seam on those two modules.
+
+After replacing the reverse scan, a second strict-check ABBA comparison
+took 12.38–12.61 wall seconds and 26.18–26.60 CPU seconds with the owner
+index and reverse scan. With both indexes it took 12.27–12.38 wall seconds
+and 25.28–26.01 CPU seconds. The wall ranges touch. All checks produced
+the same warning report and rendered diagnostics. The selective-alias,
+malformed-import, and macro token snapshots also matched byte for byte.
+
 ## Settled type slots and checked-call replay
 
 Bounded same-binary debug probes measured type-slot medians of 8.481 → 5.780 µs for a two-leaf product and 75.106 → 44.097 µs for a 32-leaf product; stage assembly measured 2.240 → 2.016 µs for two shallow arguments and 114.302 → 62.279 µs for sixteen depth-16 arguments. These short seam measurements establish no whole-check or memory win.

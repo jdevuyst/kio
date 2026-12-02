@@ -25,11 +25,21 @@ if [ -n "${KIO_TEST_TYPED_ROOT_MARKER:-}" ]; then
   printf '%s\n' "${KIO_DEBUG_TYPED_CACHE_ROOT:-}" >>"$KIO_TEST_TYPED_ROOT_MARKER"
   [ -z "${KIO_DEBUG_TYPED_CACHE_ROOT:-}" ] || mkdir -p "$KIO_DEBUG_TYPED_CACHE_ROOT"
 fi
-case "${1:-} ${2:-}" in
+if [ -n "${KIO_TEST_DYNAMIC_CACHE_TRACE:-}" ]; then
+  printf '%s\t%s\n' "$PWD" "$*" >>"$KIO_TEST_DYNAMIC_CACHE_TRACE"
+fi
+case "$*" in
   'cache --help') exit 0 ;;
   'cache clear')
     [ "${KIO_TEST_FAST_CACHE:-0}" = 1 ] || sleep 2
     exit 0
+    ;;
+  check|'--no-cache check')
+    if [ -n "${KIO_TEST_WARNING_COMMANDS:-}" ]; then
+      printf '%s\n' "$*" >>"$KIO_TEST_WARNING_COMMANDS"
+      python3 -c 'import json, sys; print(json.dumps(dict(root=sys.argv[1], package="sample", warnings=[], operational={})))' \
+        "$PWD" >"$KIO_DEBUG_CORPUS_WARNING_REPORT"
+    fi
     ;;
 esac
 exit 0
@@ -246,6 +256,35 @@ for cohort_infra in sccache.sh native-compiler-proxy.sh \
   cp "$REPO_ROOT/ci/infra/$cohort_infra" "$cohort_ci/infra/$cohort_infra"
 done
 cp -R "$scratch/cases/bucket" "$cohort_cases/bucket"
+
+# A named set outside the exact filter leaves only a castle warning fallback.
+# It must use the run-scoped cache and produce an authored-root verdict even
+# though no implementation participates in this unit.
+castle_cases=$cohort_repo/test-data/castles
+mkdir -p "$castle_cases"
+cp -R "$scratch/cases/bucket/one" "$castle_cases/checked-only"
+cp -R "$scratch/cases/bucket/two" "$castle_cases/outside"
+mkdir "$castle_cases/checked-only/workdir"
+cat >"$castle_cases/checked-only/workdir/sample.pkg.kio" <<'EOF'
+pkg sample;
+build {
+  target js {
+    out "out/js/"
+  }
+}
+EOF
+printf 'outside\n' >"$scratch/castles-selected"
+if ! KIO_TEST_FAST_CACHE=1 KIO_TEST_RUN_TESTS_SH=$cohort_run_tests \
+  KIO_TEST_CASES_DIR=$castle_cases KIO_TEST_WARNING_COMMANDS=$scratch/castle-warning-commands \
+  run_harness "$scratch/castle-checks-only.log" \
+    --impl-case-set-file="$scratch/castles-selected" -- '^checked-only$' ||
+   ! grep -Fxq 'PASS [warnings@kio] checked-only' "$scratch/castle-checks-only.log" ||
+   ! grep -Fxq '  fixture: 0 passed, 0 failed' "$scratch/castle-checks-only.log" ||
+   [ "$(cat "$scratch/castle-warning-commands")" != check ]; then
+  cat "$scratch/castle-checks-only.log" >&2
+  printf 'run-tests-progress-selftest: sampled-out castle missed the cached warning fallback\n' >&2
+  exit 1
+fi
 
 run_cohort_harness() {
   KIO_TEST_RUN_TESTS_SH=$cohort_run_tests \
@@ -500,5 +539,64 @@ if ! KIO_CI_SCHEDULE=DISABLE KIO_TEST_JOBS=1 KIO_TEST_FAST_CACHE=1 \
   printf 'run-tests-progress-selftest: disabled scheduler worker recursed or failed\n' >&2
   exit 1
 fi
+
+# One dynamic implementation runs cold. The other units still report authored
+# warnings. Only a sampled-out standard workdir can keep its package cache.
+for name in selected sampled explicit custom; do
+  dynamic_case=$cohort_cases/dynamic/$name
+  mkdir -p "$dynamic_case/workdir"
+  : >"$dynamic_case/DYN_LOAD_PRIME"
+  printf '0\n' >"$dynamic_case/expected.exit"
+  : >"$dynamic_case/expected.stdout"
+  : >"$dynamic_case/expected.stderr.ignore"
+  cp "$castle_cases/checked-only/workdir/sample.pkg.kio" "$dynamic_case/workdir/"
+  if [ "$name" = custom ]; then
+    cp "$scratch/cases/bucket/one/run.sh" "$dynamic_case/"
+  else
+    printf '%s\n' '--protocol testapi-print' >"$dynamic_case/run.args"
+  fi
+done
+mkdir "$cohort_cases/dynamic/sampled/auxiliary"
+cp "$castle_cases/checked-only/workdir/sample.pkg.kio" "$cohort_cases/dynamic/sampled/auxiliary/"
+cat >"$cohort_cases/dynamic/explicit/expected.warnings.json" <<'EOF'
+{"sample":{"reason":"pin the authored command","operations":{"check":{}}}}
+EOF
+printf 'dynamic/selected\n' >"$scratch/dynamic-selected"
+
+if ! KIO_TEST_FAST_CACHE=1 KIO_TEST_WARNING_COMMANDS=$scratch/dynamic-warning-commands \
+  KIO_TEST_DYNAMIC_CACHE_TRACE=$scratch/dynamic-cache-trace \
+  KIO_TEST_REUSE_DYNAMIC_AUTHORED_CACHE=1 \
+  run_cohort_harness "$scratch/dynamic-cache.log" --dyn-load-prime-only \
+    --impl-case-set-file="$scratch/dynamic-selected" -- '^dynamic/'; then
+  cat "$scratch/dynamic-cache.log" >&2
+  printf 'run-tests-progress-selftest: dynamic cache policy failed\n' >&2
+  exit 1
+fi
+for name in selected sampled explicit custom; do
+  grep -Fxq "PASS [warnings@kio] dynamic/$name" "$scratch/dynamic-cache.log"
+done
+grep -Fxq '  fixture: 1 passed, 0 failed' "$scratch/dynamic-cache.log"
+tab=$(printf '\t')
+grep -Fxq "$cohort_cases/dynamic/sampled/workdir${tab}check" "$scratch/dynamic-cache-trace"
+grep -Fxq "$cohort_cases/dynamic/sampled/auxiliary${tab}--no-cache check" "$scratch/dynamic-cache-trace"
+if grep -Fxq "$cohort_cases/dynamic/sampled/workdir${tab}cache clear" "$scratch/dynamic-cache-trace"; then
+  printf 'run-tests-progress-selftest: sampled-out dynamic workdir lost its authored cache\n' >&2
+  exit 1
+fi
+for name in selected explicit custom; do
+  grep -Fxq "$cohort_cases/dynamic/$name/workdir${tab}cache clear" "$scratch/dynamic-cache-trace"
+  grep -Fxq "$cohort_cases/dynamic/$name/workdir${tab}--no-cache check" "$scratch/dynamic-cache-trace"
+done
+
+if ! KIO_TEST_FAST_CACHE=1 KIO_TEST_WARNING_COMMANDS=$scratch/dynamic-direct-warning-commands \
+  KIO_TEST_DYNAMIC_CACHE_TRACE=$scratch/dynamic-direct-cache-trace \
+  run_cohort_harness "$scratch/dynamic-direct-cache.log" --dyn-load-prime-only \
+    --impl-case-set-file="$scratch/dynamic-selected" -- '^dynamic/sampled$'; then
+  cat "$scratch/dynamic-direct-cache.log" >&2
+  printf 'run-tests-progress-selftest: direct dynamic check failed\n' >&2
+  exit 1
+fi
+grep -Fxq "$cohort_cases/dynamic/sampled/workdir${tab}cache clear" "$scratch/dynamic-direct-cache-trace"
+grep -Fxq "$cohort_cases/dynamic/sampled/workdir${tab}--no-cache check" "$scratch/dynamic-direct-cache-trace"
 
 printf 'run-tests-progress-selftest: ok\n'

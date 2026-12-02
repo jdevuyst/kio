@@ -13,9 +13,25 @@ pub(crate) struct CacheWriteWarning {
     pub message: String,
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum NativeNamingIssue {
+    Import,
+    Windows,
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct NativeNamingWarning {
+    pub target: String,
+    pub field: String,
+    pub value: String,
+    pub issue: NativeNamingIssue,
+}
+
 #[derive(Default, serde::Serialize)]
 pub(crate) struct OperationalWarnings {
     pub cache_write: Vec<CacheWriteWarning>,
+    pub native_naming: Vec<NativeNamingWarning>,
     pub signature: bool,
     pub skipped_targets: Vec<String>,
 }
@@ -73,6 +89,7 @@ impl OperationalWarnings {
         if strict
             && (!warnings.is_empty()
                 || !self.cache_write.is_empty()
+                || !self.native_naming.is_empty()
                 || self.signature
                 || !self.skipped_targets.is_empty())
         {

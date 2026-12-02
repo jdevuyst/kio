@@ -470,4 +470,42 @@ if python3 "$checker" unit "$warning_case" "$reports" false 2>"$scratch/selected
 fi
 grep -Fq 'unexercised warning expectation for generated' "$scratch/selected.stderr"
 
+cache_case=$scratch/cache-case
+mkdir -p "$cache_case/workdir" "$cache_case/helper"
+touch "$cache_case/workdir/sample.pkg.kio" "$cache_case/helper/sample.pkg.kio"
+cache_compiler=$scratch/cache-compiler
+cat >"$cache_compiler" <<'SH'
+#!/bin/sh
+set -eu
+root=$(pwd -P)
+printf '%s: %s\n' "${root##*/}" "$*" >>"$KIO_WARNING_SELFTEST_SCRATCH/warning-check-commands"
+if [ "${KIO_WARNING_SELFTEST_DROP_REPORT:-}" != "${root##*/}" ]; then
+  python3 -c 'import json, sys; print(json.dumps(dict(root=sys.argv[1], arguments=sys.argv[2:], package="sample", warnings=[], operational={})))' \
+    "$root" "$@" >"$KIO_WARNING_SELFTEST_SCRATCH/cache-reports/report.check.${root##*/}"
+fi
+SH
+chmod +x "$cache_compiler"
+export KIO_WARNING_SELFTEST_SCRATCH="$scratch"
+mkdir "$scratch/cache-reports"
+python3 "$checker" unit "$cache_case" "$scratch/cache-reports" "$cache_compiler" --cache-workdir
+cat >"$scratch/expected-cache-commands" <<'EOF'
+helper: --no-cache check
+workdir: check
+EOF
+diff -u "$scratch/expected-cache-commands" "$scratch/warning-check-commands"
+
+rm "$scratch/cache-reports/report.check.workdir"
+if KIO_WARNING_SELFTEST_DROP_REPORT=workdir \
+  python3 "$checker" unit "$cache_case" "$scratch/cache-reports" "$cache_compiler" --cache-workdir \
+  >"$scratch/missing-report.log" 2>&1; then
+  printf 'authored check without a warning report was accepted\n' >&2
+  exit 1
+fi
+grep -q 'successful package check produced no warning report' "$scratch/missing-report.log"
+
+printf '%s\n' '{"sample":{"reason":"The fixture observes the uncached command.","operations":{"--no-cache check":{}}}}' \
+  >"$cache_case/expected.warnings.json"
+python3 "$checker" unit "$cache_case" "$scratch/cache-reports" "$cache_compiler" --cache-workdir
+test "$(tail -n 1 "$scratch/warning-check-commands")" = 'workdir: --no-cache check'
+
 printf 'kio-prime-roundtrip-batching-selftest: ok\n'

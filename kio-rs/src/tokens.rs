@@ -1135,8 +1135,8 @@ fn walk_import(u: &ast::Import, raw: &[LexToken], overrides: &mut AstOverrides) 
                         kind: selected_kind,
                         ..
                     } => {
-                        if let Some(tag) =
-                            raw.iter().rev().find(|token| token.span.end <= span.start)
+                        let preceding = raw.partition_point(|token| token.span.end <= span.start);
+                        if let Some(tag) = raw[..preceding].last()
                             && is_ident_named(tag, selected_kind.spelling())
                         {
                             overrides.insert(tag.span.start, TokenKind::KeywordDeclaration);
@@ -3456,10 +3456,12 @@ op_var [] { foldl ((ops.step)) ((ops.base)); finalize ((ops.finish)) }";
         };
         assert_eq!(at("import providers", 0), TokenKind::KeywordDeclaration);
         assert_eq!(at("/op {", 1), TokenKind::EntityNameModule);
+        assert_eq!(at("fn op;", 0), TokenKind::KeywordDeclaration);
         assert_eq!(at("fn op;", 3), TokenKind::Identifier);
         for name in ["import;", "variadic;", "foldl;", "foldr1;", "finalize;"] {
             assert_eq!(at(name, 0), TokenKind::Identifier, "{name}");
         }
+        assert_eq!(at("type Op;", 0), TokenKind::KeywordDeclaration);
         assert_eq!(at("Op;", 0), TokenKind::Identifier);
         assert_eq!(at("op _ +", 0), TokenKind::KeywordDeclaration);
         assert_eq!(at("op_var [%", 0), TokenKind::KeywordDeclaration);
