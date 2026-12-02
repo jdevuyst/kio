@@ -96,6 +96,9 @@ impl Default for SnapshotIdGen {
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     id: SnapshotId,
+    /// Advances on editor lifecycle and refresh notifications. Several
+    /// requests can ask for typed analysis of the same captured view.
+    editor_revision: Option<u64>,
     /// Per-URI document version the analysis observed. Only URIs that
     /// had an overlay open at scheduling time appear here; disk-source
     /// URIs are absent.
@@ -112,9 +115,22 @@ impl Snapshot {
     pub fn new(id: SnapshotId, versions: BTreeMap<Uri, i32>) -> Self {
         Self {
             id,
+            editor_revision: None,
             versions,
             source_paths: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn with_editor_revision(mut self, revision: u64) -> Self {
+        self.editor_revision = Some(revision);
+        self
+    }
+
+    pub(crate) fn same_editor_view(&self, other: &Self) -> bool {
+        self.editor_revision.is_some()
+            && self.editor_revision == other.editor_revision
+            && self.versions == other.versions
+            && self.source_paths == other.source_paths
     }
 
     pub(crate) fn with_source_paths(mut self, source_paths: BTreeMap<Uri, PathBuf>) -> Self {

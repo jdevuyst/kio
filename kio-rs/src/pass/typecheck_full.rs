@@ -3470,14 +3470,16 @@ pub(crate) fn check_normalized_package_collect_errors(
 }
 
 #[cfg(feature = "lsp")]
-pub(crate) fn check_normalized_package_collect_errors_with_scope(
+pub(crate) fn check_normalized_package_collect_errors_with_scope_cancellable(
     normalized: crate::pass::alpha_normalize::AlphaNormalizedPackage<Lowered>,
     typecheck_scope: std::sync::Arc<crate::pass::typecheck_core::PackageTypecheckScope<Lowered>>,
-) -> Result<CheckedLoweredPackage, Vec<LocatedError>> {
-    check_normalized_package_with_scope_and_execution(
+    is_cancelled: impl Fn() -> bool,
+) -> Option<Result<CheckedLoweredPackage, Vec<LocatedError>>> {
+    check_normalized_package_cancellable(
         normalized,
         typecheck_scope,
         crate::pass::typecheck_core::TypecheckExecution::AllowParallel,
+        is_cancelled,
     )
 }
 
@@ -3500,18 +3502,34 @@ fn check_normalized_package_with_scope_and_execution(
     typecheck_scope: std::sync::Arc<crate::pass::typecheck_core::PackageTypecheckScope<Lowered>>,
     execution: crate::pass::typecheck_core::TypecheckExecution,
 ) -> Result<CheckedLoweredPackage, Vec<LocatedError>> {
+    check_normalized_package_cancellable(normalized, typecheck_scope, execution, || false)
+        .expect("package check without cancellation runs to completion")
+}
+
+fn check_normalized_package_cancellable(
+    normalized: crate::pass::alpha_normalize::AlphaNormalizedPackage<Lowered>,
+    typecheck_scope: std::sync::Arc<crate::pass::typecheck_core::PackageTypecheckScope<Lowered>>,
+    execution: crate::pass::typecheck_core::TypecheckExecution,
+    is_cancelled: impl Fn() -> bool,
+) -> Option<Result<CheckedLoweredPackage, Vec<LocatedError>>> {
+    // Completed levels may already have contributed elaborations when a later
+    // level is canceled. Keep them private until the package check completes.
     let mut elaborations = Lowered::new_elaborations(&typecheck_scope);
-    crate::pass::typecheck_core::check_package_modules_with_typecheck_scope_collect_errors_with_execution(
+    let result = crate::pass::typecheck_core::check_package_modules_cancellable(
         normalized.package(),
         &mut elaborations,
         typecheck_scope,
         execution,
+        is_cancelled,
     )?;
+    if let Err(errors) = result {
+        return Some(Err(errors));
+    }
     elaborations.present_binder_names(normalized.presentation_arc());
-    Ok(CheckedLoweredPackage {
+    Some(Ok(CheckedLoweredPackage {
         normalized,
         elaborations,
-    })
+    }))
 }
 
 #[cfg(feature = "lsp")]

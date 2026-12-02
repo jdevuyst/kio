@@ -386,6 +386,7 @@ struct FocusedAnalysisState {
 pub struct ServerState {
     pub(super) completion_snippets: bool,
     pub(super) signature_label_offsets: bool,
+    pub(super) editor_revision: u64,
     /// Overlay store: one entry per URI the editor has opened (and
     /// not yet closed). The entry's text overrides disk for analysis;
     /// the entry's version is reported back via
@@ -554,6 +555,50 @@ impl ServerState {
         owned
     }
 
+    pub(crate) fn take_reparented_publications(
+        &mut self,
+        package_root: &Path,
+        workspace_root: Option<&Path>,
+        snapshot: &Snapshot,
+        sources: &std::collections::HashMap<PathBuf, String>,
+    ) -> BTreeSet<Uri> {
+        let mut reparented = BTreeSet::new();
+        let documents = &self.documents;
+        self.published_with_diagnostics.retain(|uri, previous| {
+            if previous.as_path() == package_root
+                || !(previous.starts_with(package_root) || package_root.starts_with(previous))
+            {
+                return true;
+            }
+            let Some(path) = crate::lsp::util::uri_to_path(uri) else {
+                return true;
+            };
+            let Some(source) = sources.get(&path) else {
+                return true;
+            };
+            let matches_snapshot = match documents.get(uri) {
+                Some(document) => {
+                    snapshot.version(uri) == Some(document.version())
+                        && snapshot.source_path(uri) == Some(path.as_path())
+                        && document.text() == source
+                }
+                None => {
+                    snapshot.version(uri).is_none()
+                        && std::fs::read(&path)
+                            .is_ok_and(|bytes| bytes.as_slice() == source.as_bytes())
+                }
+            };
+            if !matches_snapshot
+                || super::analysis_package_root_for(&path, workspace_root) != package_root
+            {
+                return true;
+            }
+            reparented.insert(uri.clone());
+            false
+        });
+        reparented
+    }
+
     /// Record the newest analysis request scheduled for `package_root`.
     /// Completed worker results older than this request are ignored by
     /// the publish layer.
@@ -592,6 +637,27 @@ impl ServerState {
         self.latest_scheduled
             .get(package_root)
             .is_some_and(|latest| snapshot_id < *latest)
+    }
+
+    pub(crate) fn full_result_uses_reparented_sources(
+        &self,
+        package_root: &Path,
+        snapshot_id: SnapshotId,
+        sources: &std::collections::HashMap<PathBuf, String>,
+    ) -> bool {
+        use crate::package_collection::find_package_root;
+
+        self.latest_scheduled.iter().any(|(root, latest)| {
+            if snapshot_id >= *latest || root == package_root {
+                return false;
+            }
+            if package_root.starts_with(root) {
+                return find_package_root(package_root).as_deref() != Some(package_root);
+            }
+            root.starts_with(package_root)
+                && sources.keys().any(|path| path.starts_with(root))
+                && find_package_root(root).as_ref() == Some(root)
+        })
     }
 
     /// Whether a focused worker result is older than the newest

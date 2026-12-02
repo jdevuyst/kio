@@ -19,11 +19,18 @@ expected = {
         "rename_analysis_for_file": "b49a281958622bdcccaf3104633caca4c2fa1661935903186552060c144dcb1e",
     },
     "kio-rs/src/lsp/mod.rs": {
-        "schedule_analysis": "a9ca7643871fca7b6656675c10c8c9388348496a1367cb2a872f3ef3d250870a",
-        "rename_edit_sources_match_disk": "68e6cba5b3d75c4b7ce84a95301efd8283932c842fe791326edb3dbfe86b7c5f",
+        "schedule_analysis": "620e1e7d63c9c485272fcc259aa247977d0b0221e90dd3888538db3c06006e05",
+        "analysis_package_root_for": "170978ed8320122d9aba9c40c3a302d55f7039dd117ab680d9dccdc1c191425d",
+        "schedule_reanalysis": "5f0e146924200851d963c688be39cc5166db9105c6640f951b8f8b94884d6ea5",
+        "rename_edit_sources_match_disk": "0a3cbb69b42e3381db5418147645c79cc840976d57026a7d513dc32e0a28a06e",
+    },
+    "kio-rs/src/lsp/worker.rs": {
+        "requests_substitute": "0de30ec52afb23cc43ff7801b36db793046c2732a05edf98edc4baa173154937",
+        "covers_foreground_request": "c1dc56d7207f5e4aa897a51309d3422b95fdef00189ee1ec796859754ee7f26d",
     },
     "kio-rs/src/lsp/snapshot.rs": {
         "with_source_paths": "e8d68037278e82bc4cf94b30af1d94531f7dde2afba792ed9edafc44638e4734",
+        "same_editor_view": "77bee5047ee8305b3f0bf0c0a4a5c92b37b620890a5773767bba4983fdd480bf",
         "covers": "c056695ecf06d36cd0a9d9be0d4e18abaef3ef67782aa820bb634f7d1650bc6c",
         "source_path": "1e14e60b3e75fb58b27d55c27671b4c57300edab9d01068b32cae2343432c847",
         "version": "ceaf3db7590d90e71d3fea03f2cbbde9c9bbc936a0c5df6abf8c6cab8acf411d",
@@ -32,8 +39,8 @@ expected = {
 for file, methods in expected.items():
     text = (root / file).read_text()
     for name, digest in methods.items():
-        matches = re.findall(r"^(?:    )?(?:pub(?:\(crate\))? )?fn " + re.escape(name)
-                             + r"\(.*?^(?:    )?}", text, re.M | re.S)
-        if len(matches) != 1 or sha256(matches[0].encode()).hexdigest() != digest:
+        pattern = r"^(?P<indent>    |)(?:pub(?:\(crate\))? )?fn " + re.escape(name)
+        matches = list(re.finditer(pattern + r"\(.*?^(?P=indent)}", text, re.M | re.S))
+        if len(matches) != 1 or sha256(matches[0].group().encode()).hexdigest() != digest:
             sys.exit(f"{file}:{name} changed; review proof correspondence and update this guard")
 print("LSP proof's guarded source decisions match")

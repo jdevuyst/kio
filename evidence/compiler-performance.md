@@ -310,6 +310,54 @@ Source: `kio-rs/src/cmd/check.rs`.
 
 Recorded result: exact `77274b4397c66d79152fad63e390128da0d99389` baseline and integrated-candidate release binaries drove fresh real `kio lsp` processes with eight Rayon threads in six counterbalanced samples per arm. On the natural `library_catalog_composite` castle focused at `testapi/main.kio`, median internal foreground analysis fell from 655.492 to 510.801 milliseconds (22.074%) and matched external request-to-analysis latency fell from 656.711 to 511.947 milliseconds (22.044%); every candidate sample was faster than every baseline sample. Median focused-completion CPU rose from 0.980 to 1.035 seconds (+5.612%), and sampled focused peak RSS rose from 189,578 to 193,478 KiB (+2.057%). All twelve analyses returned `outcome=ok` and byte-identical hover responses. Historical pre-rebase controls on exact `317aa9c91b541df4416c757b59665ba5818054fc` amplified the causal effect on a body-heavy 24-module package (3,011.491 to 1,933.115 milliseconds, 35.809%, at +2.559% sampled peak RSS), put the natural dict POC's 1.862% change within its sample spread, and bounded one-module no-material-fan-out overhead below 0.14 milliseconds in median external latency. Measurement processes were stopped immediately after the verified response so the independently debounced full analysis could not contaminate focused latency or RSS; this gives no broad-gate credit. `focused_force_collection_overlaps_work_and_preserves_input_order` is genuinely red with the serial iterator and pins both firing and ordered collection; `focused_force_collection_cancels_before_queued_work` runs through the same helper with a one-thread pool and through the no-`parallel` fallback; `focused_force_collection_keeps_first_error_in_input_order` and `lsp_focused_force_reports_the_same_first_module_error` pin deterministic private and end-to-end error selection.
 
+## LSP package work and cancellation
+
+With a hover request every 500 ms over nested macro calls, two original
+full-server observations reached the exact `Bool` hover after 6.58 and
+7.93 seconds, including a pause in requests to let analysis finish. The
+server with equivalent-request coalescing returned it after 2.14 and 2.01
+seconds while requests continued. The matched builds used package-level
+optimization level 2, checked arithmetic and debug assertions. This is a
+bounded replay of one editor workflow.
+
+The server with independent package work could still leave an edited
+diagnostic behind an obsolete package check. Checking the existing
+cancellation token at each dependency-level boundary shortened the old
+worker's duration from 2.195 to 0.596 seconds. The current edited check
+took 1.892 and 1.907 seconds. One immediate and one settled observation per
+build produced these times from actual LSP replies and notifications.
+
+| Edit schedule | Previous first error | With level cancellation | Previous clear | With level cancellation |
+| --- | ---: | ---: | ---: | ---: |
+| Immediately after typed hover | 3657 ms | 2108 ms | 2625 ms | 2612 ms |
+| After the initial diagnostics | 2204 ms | 2268 ms | 2797 ms | 2756 ms |
+
+A running module level completes before its next cancellation check.
+Whole-process high water in the immediate replay was 337412 and 332688 KiB.
+It was 380684 and 385140 KiB in the settled replay.
+
+A separate opt2 pair completed identical work with nine open documents.
+Each server ran eight initial package checks, one successful macro package
+check and eight edited package checks. High water was 280228 KiB on the
+original server and 279980 KiB on the candidate. Resident memory after
+publication was 275080 and 272760 KiB. In a separate burst sent while the
+macro worker was busy, capture-time resident memory was 112904 and 118052
+KiB. The burst completed one edited package on the original server and all
+eight plus the macro check on the candidate. Pending roots can retain
+separate complete overlays, so these measurements characterize the tested
+workload.
+
+[`cli_lsp_independent_package_diagnostics`](../test-data/goldens/00_success/cli_lsp_independent_package_diagnostics)
+checks that both packages publish their changes in a burst, then verifies a
+versioned clear when one open document moves to another package with the same
+client version. [`canceling_a_completed_typecheck_level_leaves_no_package_result`](../kio-rs/src/pass/typecheck_core/contract_tests.rs)
+checks the cancelled return against an ordinary check over the same package
+that reaches a real consumer error. In a separate three-level LSP replay,
+the provider wrote a real macro memo before the consumer level was canceled.
+The retry reused one complete memo entry and produced the exact versioned
+diagnostic of a cold process. The cancellation checks preserve the snapshot
+and memo ownership rules already in use.
+
 ## Run-scoped cross-package typed-module reuse
 
 Source: `kio-rs/src/cache/typed.rs`, `kio-rs/src/cmd/check.rs`, `ci/run-tests.sh`.

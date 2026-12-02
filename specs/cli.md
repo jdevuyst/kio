@@ -497,12 +497,16 @@ And handles:
 
 - `initialize` / `initialized` — handshake.
 - `textDocument/didOpen` — seed the overlay with the editor's text and version, schedule reanalysis.
-- `textDocument/didChange` — apply each `TextDocumentContentChangeEvent` to the overlay in order, bump the stored version, schedule debounced reanalysis. Successive edits within the debounce window coalesce to one analysis.
+- `textDocument/didChange` — apply each `TextDocumentContentChangeEvent` to the overlay in order, bump the stored version, schedule debounced reanalysis. Successive edits to the same package within the debounce window coalesce to one analysis. Independent packages retain their own pending diagnostics work.
 - `textDocument/didSave` — informational (the overlay is already authoritative). Schedules reanalysis so editors that auto-save without sending intermediate `didChange` notifications still see fresh diagnostics.
 - `textDocument/didClose` — drop the overlay entry; subsequent reads fall back to disk. Diagnostics for closed files stay published until the editor clears them (LSP convention).
 - `shutdown` / `exit` — clean shutdown.
 
 Typed foreground requests (`hover`, `definition`, `references`, completion detail, prepare-rename, and rename) do not wait for the normal diagnostics debounce when the stored typed snapshot is missing or stale for the open document version. They schedule an immediate analysis request, still return from the latest available snapshot for that JSON-RPC response, and let the fresh result arrive asynchronously through later diagnostics / typed requests. Hover, definition, and completion detail may satisfy that fresh request with a focused single-module typed shard for the file under the cursor; references, prepare-rename, and rename require full-package typed analysis because their answers are workspace-wide.
+
+Repeated foreground requests for the same captured editor view may share
+pending or running work for the same package and focus. The existing
+freshness requirements still govern the results each request can return.
 
 Prepare Rename and Rename withhold results while the full analysis awaits a
 refresh after a relevant editor change. Their binder identities and edit

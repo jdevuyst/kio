@@ -75,7 +75,7 @@ mod ufcs_refactor;
 pub mod util;
 pub mod worker;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -230,7 +230,7 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         workspace_root.as_deref(),
     )?;
 
-    // Drain any pending analyses and join the background threads.
+    // Join the background threads after the client exits.
     scheduler.shutdown();
     // After shutdown returns, the worker has exited; one last drain
     // of result_rx covers any result the worker posted between its
@@ -238,7 +238,8 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     while let Ok(result) = result_rx.try_recv() {
         // Best-effort: publish any final result. Send errors are
         // ignored — the connection might already be tearing down.
-        let _ = publish_worker_result(&connection, &mut state, result);
+        scheduler.complete(result.snapshot.id());
+        let _ = publish_worker_result(&connection, &mut state, result, workspace_root.as_deref());
     }
     // Drop the connection before joining: the writer thread blocks
     // on `connection.sender`, and `io_threads.join()` would deadlock
@@ -431,7 +432,12 @@ fn main_loop(
             }
             recv(result_rx) -> r => {
                 let result = r.expect("LSP analysis worker stopped before server shutdown");
-                publish_worker_result(connection, state, result)?;
+                scheduler.complete(result.snapshot.id());
+                if let Some(root) = publish_worker_result(connection, state, result, workspace_root)?
+                    && let Some(uri) = path_to_uri(&root, &root)
+                {
+                    schedule_analysis(state, scheduler, workspace_root, &uri, WorkPriority::Background, false);
+                }
             }
         }
     }
@@ -1514,6 +1520,7 @@ fn schedule_reanalysis(
     workspace_root: Option<&Path>,
     triggering_uri: &Uri,
 ) {
+    state.editor_revision += 1;
     schedule_analysis(
         state,
         scheduler,
@@ -1569,17 +1576,7 @@ fn schedule_analysis(
         // Non-file URIs (e.g. `untitled:`) — don't analyze.
         None => return,
     };
-    let package_root = match find_package_root(&triggering_path) {
-        Some(r) => r,
-        None => workspace_root.map(Path::to_path_buf).unwrap_or_else(|| {
-            triggering_path
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| PathBuf::from("."))
-        }),
-    };
-    let package_root = crate::package_collection::canonicalize_with_missing_suffix(&package_root)
-        .unwrap_or(package_root);
+    let package_root = analysis_package_root_for(&triggering_path, workspace_root);
 
     // Build the overlay snapshot: for every open URI whose file path
     // exists, insert its text into the SourceOverlay keyed by the
@@ -1616,43 +1613,58 @@ fn schedule_analysis(
     } else {
         None
     };
+    let overlay_count = overlay_versions.len();
+    let trigger_version = overlay_versions.get(triggering_uri).copied();
+    let req = WorkRequest {
+        package_root: package_root.clone(),
+        overlay,
+        snapshot: crate::lsp::snapshot::Snapshot::new(snapshot_id, overlay_versions)
+            .with_source_paths(overlay_paths)
+            .with_editor_revision(state.editor_revision),
+        priority,
+        focus: focus.clone(),
+        cancel_token: CancellationToken::new(),
+    };
+    let queued = match priority {
+        WorkPriority::Background => {
+            scheduler.schedule(req);
+            true
+        }
+        WorkPriority::Foreground if focus.is_some() => {
+            scheduler.schedule_immediate_preserving_debounce(req)
+        }
+        WorkPriority::Foreground => scheduler.schedule_immediate(req),
+    };
+    if !queued {
+        return;
+    }
     if let Some(focus) = &focus {
         state.mark_focused_scheduled(&focus.uri, &focus.file_path, snapshot_id);
     } else {
         state.mark_scheduled(&package_root, snapshot_id);
     }
-    let req = WorkRequest {
-        package_root,
-        overlay,
-        snapshot: crate::lsp::snapshot::Snapshot::new(snapshot_id, overlay_versions)
-            .with_source_paths(overlay_paths),
-        priority,
-        focus,
-        cancel_token: CancellationToken::new(),
-    };
     if lsp_timing_enabled() {
         eprintln!(
             "lsp-timing: schedule snapshot={} priority={} scope={} package={} overlays={} trigger_uri={} trigger_version={:?}",
-            req.snapshot.id().raw(),
-            req.priority.as_str(),
-            if req.focus.is_some() {
-                "focused"
-            } else {
-                "full"
-            },
-            req.package_root.display(),
-            req.snapshot.versions().len(),
+            snapshot_id.raw(),
+            priority.as_str(),
+            if focus.is_some() { "focused" } else { "full" },
+            package_root.display(),
+            overlay_count,
             triggering_uri.as_str(),
-            req.snapshot.version(triggering_uri),
+            trigger_version,
         );
     }
-    match priority {
-        WorkPriority::Background => scheduler.schedule(req),
-        WorkPriority::Foreground if req.focus.is_some() => {
-            scheduler.schedule_immediate_preserving_debounce(req);
-        }
-        WorkPriority::Foreground => scheduler.schedule_immediate(req),
-    }
+}
+
+fn analysis_package_root_for(triggering_path: &Path, workspace_root: Option<&Path>) -> PathBuf {
+    let candidate = find_package_root(triggering_path).unwrap_or_else(|| {
+        workspace_root
+            .or_else(|| triggering_path.parent())
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf()
+    });
+    crate::package_collection::canonicalize_with_missing_suffix(&candidate).unwrap_or(candidate)
 }
 
 /// Publish the diagnostics from one completed worker result.
@@ -1660,7 +1672,8 @@ fn publish_worker_result(
     connection: &Connection,
     state: &mut ServerState,
     result: WorkerResult,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    workspace_root: Option<&Path>,
+) -> Result<Option<PathBuf>, Box<dyn std::error::Error + Send + Sync>> {
     let start = Instant::now();
     let WorkerResult {
         snapshot,
@@ -1670,8 +1683,29 @@ fn publish_worker_result(
         outcome,
     } = result;
 
+    let mut retry_root = false;
     let obsolete = match &outcome {
-        WorkerOutcome::Full(_) => state.worker_result_is_obsolete(&package_root, snapshot.id()),
+        WorkerOutcome::Full(analysis) => {
+            let sources = match analysis {
+                Ok(analysis) => &analysis.sources,
+                Err(failure) => failure.sources.as_ref(),
+            };
+            if state.worker_result_is_obsolete(&package_root, snapshot.id()) {
+                true
+            } else if state.full_result_uses_reparented_sources(
+                &package_root,
+                snapshot.id(),
+                sources,
+            ) {
+                // If this package still owns a root, its discarded work
+                // may have carried diagnostics for files that stayed there.
+                retry_root =
+                    analysis_package_root_for(&package_root, workspace_root) == package_root;
+                true
+            } else {
+                false
+            }
+        }
         WorkerOutcome::Focused { uri, file_path, .. } => {
             state.focused_worker_result_is_obsolete(file_path, uri, &snapshot)
         }
@@ -1685,7 +1719,7 @@ fn publish_worker_result(
                 duration_ms(start.elapsed()),
             );
         }
-        return Ok(());
+        return Ok(retry_root.then_some(package_root));
     }
 
     if matches!(outcome, WorkerOutcome::Full(_)) {
@@ -1696,12 +1730,19 @@ fn publish_worker_result(
     // URI's full diagnostic set, so all same-pass diagnostics for one
     // file must be published in one notification.
     let mut new_diags: BTreeMap<Uri, Vec<Diagnostic>> = BTreeMap::new();
+    let mut reparented = BTreeSet::new();
     let mut related_invariant_count = 0usize;
     let clear_stale_diagnostics = match outcome {
         WorkerOutcome::Full(Ok(lsp_analysis)) => {
             // Typecheck clean: store the position index for upcoming
             // hover / goto-definition / references requests.
             collect_worker_warnings(&package_root, &lsp_analysis, &mut new_diags);
+            reparented = state.take_reparented_publications(
+                &package_root,
+                workspace_root,
+                &snapshot,
+                &lsp_analysis.sources,
+            );
             state.store_analysis(&package_root, snapshot.clone(), lsp_analysis);
             true
         }
@@ -1749,7 +1790,8 @@ fn publish_worker_result(
     // another package (which may include a republished shared dependency).
     let mut cleared_count = 0usize;
     if clear_stale_diagnostics {
-        let previously_published = state.take_published_for(&package_root);
+        let mut previously_published = state.take_published_for(&package_root);
+        previously_published.append(&mut reparented);
         for uri in &previously_published {
             if !new_diags.contains_key(uri) {
                 // A clear produced by analysis of an open overlay belongs to
@@ -1788,7 +1830,7 @@ fn publish_worker_result(
         );
     }
 
-    Ok(())
+    Ok(None)
 }
 
 fn collect_worker_diagnostics(
@@ -2100,7 +2142,7 @@ mod tests {
             .recv_timeout(Duration::from_secs(10))
             .expect("initial scheduled analysis");
         let (server, _client) = Connection::memory();
-        publish_worker_result(&server, &mut state, initial).unwrap();
+        publish_worker_result(&server, &mut state, initial, None).unwrap();
         let request = |state: &mut ServerState| {
             let pos = positions::LineIndex::new(consumer)
                 .to_position((consumer.rfind("()").unwrap()) as u32);
@@ -2151,14 +2193,14 @@ mod tests {
                 &refreshed.outcome,
                 WorkerOutcome::Focused { outcome: Ok(_), .. }
             ));
-            publish_worker_result(&server, &mut state, refreshed).unwrap();
+            publish_worker_result(&server, &mut state, refreshed, None).unwrap();
             assert_eq!(request(&mut state).as_deref(), Some(". -> ."));
             state.close(&provider_uri);
             assert!(request(&mut state).is_none());
             let disk = results
                 .recv_timeout(Duration::from_secs(2))
                 .expect("completion schedules closed provider's disk analysis");
-            publish_worker_result(&server, &mut state, disk).unwrap();
+            publish_worker_result(&server, &mut state, disk, None).unwrap();
             assert_eq!(request(&mut state).as_deref(), Some("."));
         }
         scheduler.shutdown();
@@ -2740,7 +2782,7 @@ mod tests {
                 _ => panic!("wrong close refresh outcome"),
             }
             let (server, _client) = Connection::memory();
-            publish_worker_result(&server, &mut state, refreshed)
+            publish_worker_result(&server, &mut state, refreshed, None)
                 .expect("publish current disk result");
             let after = request(&mut state);
             if present_on_disk {
@@ -3208,6 +3250,7 @@ mod tests {
                     outcome: Ok(analysis_for_file(&file_path, "pkg/old", old_source)),
                 },
             },
+            None,
         )
         .expect("ignore obsolete focused result");
 
@@ -3260,6 +3303,7 @@ mod tests {
                     sources: Box::new(HashMap::from([(file_path.clone(), source.to_owned())])),
                 })),
             },
+            None,
         )
         .expect("publish full failure");
 
@@ -3318,17 +3362,18 @@ mod tests {
                 .unwrap()
         };
 
-        publish_worker_result(&server, &mut state, result(&first, snapshot(), true)).unwrap();
+        publish_worker_result(&server, &mut state, result(&first, snapshot(), true), None).unwrap();
         assert_eq!(received().diagnostics.len(), 1);
         let obsolete = snapshot();
         state.mark_scheduled(&first, ids.next());
-        publish_worker_result(&server, &mut state, result(&second, snapshot(), true)).unwrap();
+        publish_worker_result(&server, &mut state, result(&second, snapshot(), true), None)
+            .unwrap();
         let transferred = received();
         assert_eq!(transferred.uri, uri);
         assert_eq!(transferred.version, Some(4));
         assert_eq!(transferred.diagnostics.len(), 1);
 
-        publish_worker_result(&server, &mut state, result(&first, obsolete, true)).unwrap();
+        publish_worker_result(&server, &mut state, result(&first, obsolete, true), None).unwrap();
         assert!(
             client.receiver.try_recv().is_err(),
             "obsolete result ignored"
@@ -3349,13 +3394,15 @@ mod tests {
                     outcome: Ok(analysis_for_file(&file, "dependency", source)),
                 },
             },
+            None,
         )
         .unwrap();
         assert!(
             client.receiver.try_recv().is_err(),
             "focused results do not retract"
         );
-        publish_worker_result(&server, &mut state, result(&first, snapshot(), false)).unwrap();
+        publish_worker_result(&server, &mut state, result(&first, snapshot(), false), None)
+            .unwrap();
         assert!(
             client.receiver.try_recv().is_err(),
             "former owner cannot retract"
@@ -3369,6 +3416,7 @@ mod tests {
             &server,
             &mut state,
             result(&first, Snapshot::new(ids.next(), BTreeMap::new()), false),
+            None,
         )
         .unwrap();
         assert!(
@@ -3379,6 +3427,7 @@ mod tests {
             &server,
             &mut state,
             result(&second, Snapshot::new(ids.next(), BTreeMap::new()), false),
+            None,
         )
         .unwrap();
         let cleared = received();
@@ -3420,7 +3469,7 @@ mod tests {
             "mod pkg/main;\n\npub fn run() -> . { 1 }\n",
             Error::type_(Span::new(39, 40), "stale type error"),
         );
-        publish_worker_result(&server, &mut state, stale).expect("publish stale result");
+        publish_worker_result(&server, &mut state, stale, None).expect("publish stale result");
         assert!(
             client
                 .receiver
@@ -3436,7 +3485,7 @@ mod tests {
             "mod pkg/main;\n\npub fn run() -> . { 2 }\n",
             Error::type_(Span::new(39, 40), "fresh type error"),
         );
-        publish_worker_result(&server, &mut state, fresh).expect("publish fresh result");
+        publish_worker_result(&server, &mut state, fresh, None).expect("publish fresh result");
         let msg = client
             .receiver
             .recv_timeout(Duration::from_secs(1))
@@ -3526,7 +3575,8 @@ mod tests {
                 ])),
             })),
         };
-        publish_worker_result(&server, &mut state, result).expect("publish source diagnostic");
+        publish_worker_result(&server, &mut state, result, None)
+            .expect("publish source diagnostic");
         let message = client
             .receiver
             .recv_timeout(Duration::from_secs(1))
@@ -3611,7 +3661,7 @@ mod tests {
                 ])),
             })),
         };
-        publish_worker_result(&server, &mut state, result).expect("publish diagnostics");
+        publish_worker_result(&server, &mut state, result, None).expect("publish diagnostics");
 
         let message = client
             .receiver
@@ -3700,7 +3750,7 @@ mod tests {
                 sources: Box::new(sources),
             })),
         };
-        publish_worker_result(&server, &mut state, result)
+        publish_worker_result(&server, &mut state, result, None)
             .expect("publish primary diagnostic without related source");
         let message = client
             .receiver
@@ -3756,7 +3806,7 @@ mod tests {
                 )])),
             })),
         };
-        publish_worker_result(&server, &mut state, full).expect("publish full diagnostics");
+        publish_worker_result(&server, &mut state, full, None).expect("publish full diagnostics");
         let msg = client
             .receiver
             .recv_timeout(Duration::from_secs(1))
@@ -3786,7 +3836,8 @@ mod tests {
                 }),
             },
         };
-        publish_worker_result(&server, &mut state, focused).expect("ignore focused diagnostics");
+        publish_worker_result(&server, &mut state, focused, None)
+            .expect("ignore focused diagnostics");
         assert!(
             client
                 .receiver
@@ -3820,8 +3871,8 @@ mod tests {
                 std::collections::HashMap::new(),
             ))),
         };
-        publish_worker_result(&server, &mut state, result(current, "current")).unwrap();
-        publish_worker_result(&server, &mut state, result(old, "obsolete")).unwrap();
+        publish_worker_result(&server, &mut state, result(current, "current"), None).unwrap();
+        publish_worker_result(&server, &mut state, result(old, "obsolete"), None).unwrap();
         assert_eq!(
             state
                 .declarations_for_file(Some(&file), Some(&root))
@@ -3832,7 +3883,7 @@ mod tests {
         );
         let mut invalid_discovery = result(ids.next(), "invalid");
         invalid_discovery.declarations = None;
-        publish_worker_result(&server, &mut state, invalid_discovery).unwrap();
+        publish_worker_result(&server, &mut state, invalid_discovery, None).unwrap();
         assert!(
             state
                 .declarations_for_file(Some(&file), Some(&root))

@@ -43,6 +43,13 @@ and its caller claims depend: a source change forces review and update of the
 model, assumptions, controls and fingerprints. It is a drift alarm, not a
 semantic equivalence proof.
 
+The [scheduling argument](scheduling-argument.md) covers the separate question
+of conserving live work and retaining a foreground lease through result
+delivery. The source-linked Verus checks cover debounce insertion and cancellation,
+cancellation eligibility, worker backlog conservation, and exact-ID
+registration and retirement. The existing native scheduling controls still
+exercise the production comparison of roots, focus and captured editor view.
+
 Use the shared pinned Verus provisioner and set `VERUS` to its executable,
 then run `sh verification/verus/lsp_snapshot/check.sh`. `TMPDIR` must name a
 writable temporary root. The command checks the proof, mutation controls,
@@ -57,3 +64,40 @@ editor requests, same-version close/reopen, publication interleavings, and the
 correct authority boundary for every consumer. Those checks belong to the LSP
 performance and correctness work; this proof does not authorize stale edits or
 claim whole-server equivalence.
+
+## Scheduling equivalent work
+
+The worker can absorb a repeated foreground demand while a live request
+covers the same package and focus. A focus includes the stable editor URI
+and canonical file path. The captured editor revision changes on open,
+edit, save and close, including when a client reuses a document version.
+The admitting decision also checks the captured URI versions and canonical
+paths. It absorbs demands against foreground work queued, running, or
+waiting for main-thread publication. The main thread assigns a publication
+watermark only when a request enters the queue, and releases its admission
+record when receiving the result. Dropped or canceled work releases its
+record without publishing.
+
+`prepare_scheduling.py` extracts both the admission and queue replacement
+decisions and compiles them with the actual snapshot comparison and atomic
+cancellation token. A native control checks 256 combinations of scope,
+focus, version, path, revision and lease state. Five mutations remove the
+guards for root separation, focus separation, revision changes, canceled
+work and cross-root replacement; each must produce a disagreement. The
+adapter uses integer URI identities and real Rust paths and maps. These
+controls cover the production decisions at a finite bound. They do not prove
+canonicalization, complete filesystem observation, channel delivery or
+liveness. Current source and publication authority still determine which
+typed observations or edits the server may return.
+
+Full diagnostics have one debounce intent per package. A stable package's
+latest work survives edits and foreground takeover in other packages.
+Eventual publication assumes the worker and main loop are serviced and that
+the package stops changing long enough to finish analysis. A newer
+overlapping root can indicate filesystem topology has changed. Publication
+checks the recorded lexical source paths and current ownership before
+discarding affected output. A surviving parent root may be rescheduled.
+An accepted clean analysis can clear a prior diagnostic of the old owner
+once it authenticates the exact current source. These latter checks have
+editor-protocol controls, and remain conditioned on observed scheduling
+and the source information a result carries.

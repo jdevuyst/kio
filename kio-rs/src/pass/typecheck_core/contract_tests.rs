@@ -387,3 +387,55 @@ fn ordinary_layout_and_serialization_checkpoint() {
         println!("{binary:?}");
     }
 }
+
+#[test]
+fn canceling_a_completed_typecheck_level_leaves_no_package_result() {
+    use std::cell::Cell;
+    use std::sync::Arc;
+
+    use super::{DeclarationPhase, PackageTypecheckScope, TypeInterner, TypecheckExecution};
+
+    let (ordinary, _) = packages(&[
+        ("provider.kio", "mod provider; pub fn provide() { () }"),
+        (
+            "consumer.kio",
+            "mod consumer; import provider {fn provide} pub fn consume() -> ! { provide() }",
+        ),
+    ]);
+    ordinary.check_in_body_resolution().unwrap();
+    let normalized = crate::pass::alpha_normalize::normalize_package(&ordinary);
+    let ordinary = normalized.package();
+    let levels = ordinary.value_import_topo_levels();
+    assert_eq!(levels.len(), 2);
+    assert_eq!(levels[0][0].0, "provider");
+    assert_eq!(levels[1][0].0, "consumer");
+    let scope = PackageTypecheckScope::fresh_for_normalized_package(
+        &normalized,
+        Arc::new(TypeInterner::default()),
+    );
+    let mut partial = Lowered::new_elaborations(&scope);
+    let boundaries = Cell::new(0);
+    let canceled = super::check_package_modules_cancellable(
+        ordinary,
+        &mut partial,
+        scope.clone(),
+        TypecheckExecution::AllowParallel,
+        || {
+            boundaries.set(boundaries.get() + 1);
+            boundaries.get() >= 2
+        },
+    );
+    assert!(canceled.is_none());
+    assert_eq!(boundaries.get(), 2);
+
+    let mut fresh = Lowered::new_elaborations(&scope);
+    let errors = super::check_package_modules_with_typecheck_scope_collect_errors_with_execution(
+        ordinary,
+        &mut fresh,
+        scope,
+        TypecheckExecution::AllowParallel,
+    )
+    .expect_err("the unfinished consumer level contains a real type error");
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].file_path.ends_with("consumer.kio"));
+}

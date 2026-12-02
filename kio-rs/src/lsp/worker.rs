@@ -8,8 +8,8 @@
 //!
 //! Two-stage decoupling:
 //!
-//! 1. **Debounce scheduler.** A dedicated thread tracks one pending
-//!    deadline (the per-package "ready to analyze again" time). Each
+//! 1. **Debounce scheduler.** A dedicated thread tracks one deadline
+//!    for each pending package. Each
 //!    `didChange` arrival resets the deadline to `now + DEBOUNCE`.
 //!    When the deadline elapses with no further edits, the scheduler
 //!    posts an "analyze package P with this overlay" message to the
@@ -91,7 +91,7 @@ pub struct WorkRequest {
 }
 
 /// File-level focus for a foreground analysis request.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FocusedAnalysis {
     pub uri: Uri,
     pub file_path: PathBuf,
@@ -188,7 +188,7 @@ enum WorkMessage {
 /// debounce thread to exit.
 enum ScheduleMessage {
     Pending(Box<WorkRequest>, Instant),
-    CancelOlderOrEqual(SnapshotId),
+    CancelOlderOrEqual(PathBuf, SnapshotId),
     Stop,
 }
 
@@ -230,26 +230,51 @@ struct CancellationRegistry {
 #[derive(Clone)]
 struct CancellationEntry {
     token: CancellationToken,
-    focus_file: Option<PathBuf>,
+    package_root: PathBuf,
+    focus: Option<FocusedAnalysis>,
+    foreground_view: Option<Snapshot>,
+}
+
+impl CancellationEntry {
+    fn covers_foreground_request(&self, request: &WorkRequest) -> bool {
+        !self.token.is_cancelled()
+            && self.package_root == request.package_root
+            && self.focus == request.focus
+            && self
+                .foreground_view
+                .as_ref()
+                .is_some_and(|view| view.same_editor_view(&request.snapshot))
+    }
 }
 
 impl CancellationRegistry {
-    fn register(&self, req: &WorkRequest) {
+    fn register(&self, req: &WorkRequest) -> bool {
         let mut entries = self.entries.lock().expect("cancellation registry lock");
+        let foreground = req.priority == WorkPriority::Foreground;
+        if foreground
+            && entries
+                .values()
+                .any(|entry| entry.covers_foreground_request(req))
+        {
+            return false;
+        }
         entries.insert(
             req.snapshot.id(),
             CancellationEntry {
                 token: req.cancel_token.clone(),
-                focus_file: req.focus.as_ref().map(|focus| focus.file_path.clone()),
+                package_root: req.package_root.clone(),
+                focus: req.focus.clone(),
+                foreground_view: foreground.then(|| req.snapshot.clone()),
             },
         );
+        true
     }
 
-    fn cancel_older_than(&self, snapshot_id: SnapshotId) {
+    fn cancel_older_than(&self, request: &WorkRequest) {
         let mut entries = self.entries.lock().expect("cancellation registry lock");
         let mut cancelled = Vec::new();
         for (id, entry) in entries.iter() {
-            if *id < snapshot_id {
+            if *id < request.snapshot.id() && entry.package_root == request.package_root {
                 entry.token.cancel();
                 cancelled.push(*id);
             }
@@ -259,11 +284,14 @@ impl CancellationRegistry {
         }
     }
 
-    fn cancel_older_focused(&self, snapshot_id: SnapshotId, focus_file: &PathBuf) {
+    fn cancel_older_focused(&self, request: &WorkRequest) {
         let mut entries = self.entries.lock().expect("cancellation registry lock");
         let mut cancelled = Vec::new();
         for (id, entry) in entries.iter() {
-            if *id < snapshot_id && entry.focus_file.as_ref() == Some(focus_file) {
+            if *id < request.snapshot.id()
+                && entry.package_root == request.package_root
+                && entry.focus == request.focus
+            {
                 entry.token.cancel();
                 cancelled.push(*id);
             }
@@ -338,14 +366,12 @@ impl Scheduler {
     }
 
     /// Post a `WorkRequest`. The debounce thread coalesces successive
-    /// posts within the configured debounce window into a single
-    /// worker dispatch; the most-recently-posted request wins (it
-    /// carries the freshest overlay).
+    /// posts for a package within its debounce window into one worker dispatch.
     pub fn schedule(&self, req: WorkRequest) {
         let deadline = Instant::now() + self.debounce;
         let snapshot_id = req.snapshot.id();
-        self.cancellations.register(&req);
-        self.cancellations.cancel_older_than(snapshot_id);
+        assert!(self.cancellations.register(&req));
+        self.cancellations.cancel_older_than(&req);
         // Send-failure here means the debounce thread has already
         // dropped its receiver — the LSP main loop is shutting
         // down or has shut down. Ignore: there's nothing to schedule
@@ -360,36 +386,44 @@ impl Scheduler {
     }
 
     /// Post a foreground request directly to the worker and cancel
-    /// any debounced request that is no fresher than it.
-    pub fn schedule_immediate(&self, req: WorkRequest) {
-        self.schedule_immediate_inner(req, true);
+    /// older debounced work for its package.
+    pub fn schedule_immediate(&self, req: WorkRequest) -> bool {
+        self.schedule_immediate_inner(req, true)
     }
 
     /// Post a foreground focused request directly to the worker while
     /// keeping the debounced full diagnostics request alive.
-    pub fn schedule_immediate_preserving_debounce(&self, req: WorkRequest) {
-        self.schedule_immediate_inner(req, false);
+    pub fn schedule_immediate_preserving_debounce(&self, req: WorkRequest) -> bool {
+        self.schedule_immediate_inner(req, false)
     }
 
-    fn schedule_immediate_inner(&self, req: WorkRequest, cancel_pending: bool) {
+    fn schedule_immediate_inner(&self, req: WorkRequest, cancel_pending: bool) -> bool {
         let snapshot_id = req.snapshot.id();
-        self.cancellations.register(&req);
+        if !self.cancellations.register(&req) {
+            return false;
+        }
         if cancel_pending {
-            self.cancellations.cancel_older_than(snapshot_id);
-            let _ = self
-                .schedule_tx
-                .send(ScheduleMessage::CancelOlderOrEqual(snapshot_id));
-        } else if let Some(focus) = &req.focus {
-            self.cancellations
-                .cancel_older_focused(snapshot_id, &focus.file_path);
+            self.cancellations.cancel_older_than(&req);
+            let _ = self.schedule_tx.send(ScheduleMessage::CancelOlderOrEqual(
+                req.package_root.clone(),
+                snapshot_id,
+            ));
+        } else if req.focus.is_some() {
+            self.cancellations.cancel_older_focused(&req);
         }
         if self.work_tx.send(WorkMessage::Work(Box::new(req))).is_err() {
             self.cancellations.complete(snapshot_id);
+            return false;
         }
+        true
     }
 
-    /// Drain the worker queue and join the background threads.
-    /// Called from the LSP main loop's `shutdown` path.
+    pub(crate) fn complete(&self, snapshot_id: SnapshotId) {
+        self.cancellations.complete(snapshot_id);
+    }
+
+    /// Join the background threads after client exit. The worker may finish
+    /// its selected request after receiving the stop signal.
     pub fn shutdown(&mut self) {
         // Send stop sentinels. The receivers may already be gone if
         // the thread crashed; ignore send errors.
@@ -414,67 +448,54 @@ impl Drop for Scheduler {
     }
 }
 
-/// Debounce thread main loop. Receives `(request, deadline)` pairs;
-/// each new pair replaces the pending one (typing coalesces). When
-/// the current deadline elapses with no new pair, the held request
-/// is forwarded to the worker.
+/// Keep the latest request for each debouncing package. Dispatch the earliest
+/// due request even while other packages are still receiving edits.
 fn run_debounce(schedule_rx: Receiver<ScheduleMessage>, work_tx: Sender<WorkMessage>) {
-    let mut pending: Option<(Box<WorkRequest>, Instant)> = None;
+    let mut pending: BTreeMap<PathBuf, (Box<WorkRequest>, Instant)> = BTreeMap::new();
     loop {
-        let recv_result = match &pending {
-            // Block forever until a message arrives.
-            None => schedule_rx.recv().map_err(|_| ()),
-            // Wait at most until the deadline.
-            Some((_, deadline)) => {
+        let next = pending.iter().min_by_key(|(_, (_, deadline))| *deadline);
+        let received = match next {
+            None => schedule_rx
+                .recv()
+                .map_err(|_| RecvTimeoutError::Disconnected),
+            Some((root, (_, deadline))) => {
                 let now = Instant::now();
                 if now >= *deadline {
-                    // Deadline already elapsed — flush and continue.
-                    let (req, _) = pending.take().expect("Some matched above");
+                    let root = root.clone();
+                    let (req, _) = pending.remove(&root).expect("pending package");
                     if work_tx.send(WorkMessage::Work(req)).is_err() {
-                        // Worker is gone; nothing more to do.
                         return;
                     }
                     continue;
                 }
-                match schedule_rx.recv_timeout(*deadline - now) {
-                    Ok(msg) => Ok(msg),
-                    Err(RecvTimeoutError::Timeout) => {
-                        let (req, _) = pending.take().expect("Some matched above");
-                        if work_tx.send(WorkMessage::Work(req)).is_err() {
-                            return;
-                        }
-                        continue;
-                    }
-                    Err(RecvTimeoutError::Disconnected) => Err(()),
-                }
+                schedule_rx.recv_timeout(*deadline - now)
             }
         };
-        match recv_result {
+        match received {
             Ok(ScheduleMessage::Pending(req, deadline)) => {
-                pending = Some((req, deadline));
+                pending.insert(req.package_root.clone(), (req, deadline));
             }
-            Ok(ScheduleMessage::CancelOlderOrEqual(snapshot_id)) => {
+            Ok(ScheduleMessage::CancelOlderOrEqual(root, snapshot_id)) => {
                 if pending
-                    .as_ref()
+                    .get(&root)
                     .is_some_and(|(req, _)| req.snapshot.id() <= snapshot_id)
                 {
-                    pending = None;
+                    pending.remove(&root);
                 }
             }
             Ok(ScheduleMessage::Stop) => {
-                // Drain any pending request — the worker should still
-                // process the latest edit on shutdown so its result
-                // gets a chance to publish.
-                if let Some((req, _)) = pending.take() {
-                    let _ = work_tx.send(WorkMessage::Work(req));
+                // Preserve best effort for the last edit after client exit.
+                if let Some((latest, _)) = pending
+                    .into_values()
+                    .max_by_key(|(req, _)| req.snapshot.id())
+                {
+                    let _ = work_tx.send(WorkMessage::Work(latest));
                 }
                 let _ = work_tx.send(WorkMessage::Stop);
                 return;
             }
-            Err(()) => {
-                let _ = work_tx.send(WorkMessage::Stop);
-                return;
-            }
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
         }
     }
 }
@@ -511,11 +532,14 @@ fn run_worker(
                 }
                 let snapshot_id = req.snapshot.id();
                 let result = run_one_with_memos(req, &user_macro_memos);
-                cancellations.complete(snapshot_id);
-                if let Some(result) = result
-                    && result_tx.send(result).is_err()
-                {
-                    return;
+                match result {
+                    Some(result) => {
+                        if result_tx.send(result).is_err() {
+                            cancellations.complete(snapshot_id);
+                            return;
+                        }
+                    }
+                    None => cancellations.complete(snapshot_id),
                 }
                 if stop_after_result {
                     return;
@@ -537,6 +561,8 @@ fn merge_or_defer_work(
             current.cancel_token.cancel();
             cancellations.complete(current.snapshot.id());
             *current = newer;
+        } else {
+            cancellations.complete(newer.snapshot.id());
         }
         return;
     }
@@ -549,11 +575,7 @@ fn merge_or_defer_work(
 }
 
 fn requests_substitute(left: &WorkRequest, right: &WorkRequest) -> bool {
-    match (&left.focus, &right.focus) {
-        (None, None) => true,
-        (Some(left), Some(right)) => left.file_path == right.file_path,
-        _ => false,
-    }
+    left.package_root == right.package_root && left.focus == right.focus
 }
 
 #[cfg(test)]
@@ -714,6 +736,68 @@ mod tests {
     fn recv_with_timeout(rx: &Receiver<WorkerResult>, timeout: Duration) -> WorkerResult {
         rx.recv_timeout(timeout)
             .expect("worker result within timeout")
+    }
+
+    #[test]
+    fn shutdown_forwards_only_the_latest_debounced_request() {
+        let (schedule_tx, schedule_rx) = mpsc::unbounded();
+        let (work_tx, work_rx) = mpsc::unbounded();
+        let ids = SnapshotIdGen::new();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let earlier = ids.next();
+        let latest = ids.next();
+        for (root, id) in [("/z", earlier), ("/a", latest)] {
+            let request = WorkRequest {
+                package_root: root.into(),
+                overlay: SourceOverlay::empty(),
+                snapshot: Snapshot::new(id, BTreeMap::new()),
+                priority: WorkPriority::Background,
+                focus: None,
+                cancel_token: CancellationToken::new(),
+            };
+            schedule_tx
+                .send(ScheduleMessage::Pending(Box::new(request), deadline))
+                .unwrap();
+        }
+        schedule_tx.send(ScheduleMessage::Stop).unwrap();
+        run_debounce(schedule_rx, work_tx);
+        assert!(
+            matches!(work_rx.try_recv(), Ok(WorkMessage::Work(req)) if req.snapshot.id() == latest)
+        );
+        assert!(matches!(work_rx.try_recv(), Ok(WorkMessage::Stop)));
+        assert!(work_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn equivalent_foreground_work_stays_admitted_until_consumed() {
+        let ids = SnapshotIdGen::new();
+        let registry = CancellationRegistry::default();
+        let file = uri("file:///pkg/main.kio");
+        let request = |revision, canonical: &str| WorkRequest {
+            package_root: PathBuf::from("/pkg"),
+            overlay: SourceOverlay::empty(),
+            snapshot: Snapshot::new(ids.next(), BTreeMap::from([(file.clone(), 1)]))
+                .with_source_paths(BTreeMap::from([(file.clone(), PathBuf::from(canonical))]))
+                .with_editor_revision(revision),
+            priority: WorkPriority::Foreground,
+            focus: Some(FocusedAnalysis {
+                uri: file.clone(),
+                file_path: PathBuf::from("/pkg/main.kio"),
+            }),
+            cancel_token: CancellationToken::new(),
+        };
+        let initial = request(1, "/pkg/main.kio");
+        assert!(registry.register(&initial));
+        assert!(!registry.register(&request(1, "/pkg/main.kio")));
+
+        let reopened_same_version = request(2, "/pkg/main.kio");
+        assert!(registry.register(&reopened_same_version));
+        assert!(registry.register(&request(2, "/pkg/retargeted.kio")));
+        registry.complete(reopened_same_version.snapshot.id());
+        assert!(registry.register(&request(2, "/pkg/main.kio")));
+
+        initial.cancel_token.cancel();
+        assert!(registry.register(&request(1, "/pkg/main.kio")));
     }
 
     #[test]
@@ -1226,7 +1310,7 @@ mod tests {
     }
 
     #[test]
-    fn shutdown_drains_pending_then_exits() {
+    fn shutdown_can_finish_the_single_pending_analysis() {
         let dir = TempDir::new("shutdown");
         let main_path = dir.write("main.kio", "mod main;\n\npub fn run() -> . { () }\n");
         dir.write("pkg.pkg.kio", "pkg pkg;\n\nbridge { main; }\n");

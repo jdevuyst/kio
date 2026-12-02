@@ -1184,10 +1184,37 @@ where
     crate::ast::Type<P>: Send + Sync,
     P::Elaborations: Send,
 {
+    check_package_modules_cancellable(package, elaborations, typecheck_scope, execution, || false)
+        .expect("package check without cancellation runs to completion")
+}
+
+#[cfg(feature = "parallel")]
+pub(crate) fn check_package_modules_cancellable<'m, P>(
+    package: &'m Package<P>,
+    elaborations: &mut P::Elaborations,
+    typecheck_scope: std::sync::Arc<PackageTypecheckScope<P>>,
+    execution: TypecheckExecution,
+    is_cancelled: impl Fn() -> bool,
+) -> Option<Result<(), Vec<LocatedError>>>
+where
+    P: TyperPhase
+        + crate::ast::Phase<ItemLabels = crate::ast::Never, ItemOp = crate::ast::Never>
+        + Clone,
+    crate::ast::FnDef<P>: Sync,
+    crate::ast::PackageFile<P>: Sync,
+    crate::pass::resolve::ModuleEntry<P>: Sync,
+    ModuleEnv<'m, P>: Sync,
+    Package<P>: Sync,
+    crate::ast::Type<P>: Send + Sync,
+    P::Elaborations: Send,
+{
     typecheck_scope.assert_package(package);
     let package_file = package.package_file().map(|e| &e.package_file);
     let package_name = package.package_file().map(|e| e.package_name.as_str());
     for level in package.value_import_topo_levels() {
+        if is_cancelled() {
+            return None;
+        }
         let mut results = if execution.parallelizes(level.len()) {
             crate::maybe_par_iter!(level)
                 .map(|(module_path, entry)| {
@@ -1218,10 +1245,13 @@ where
                 })
                 .collect::<Vec<_>>()
         };
+        if is_cancelled() {
+            return None;
+        }
         results.sort_by(|a, b| a.module_path.cmp(&b.module_path));
         let errors = module_errors(&results);
         if !errors.is_empty() {
-            return Err(errors);
+            return Some(Err(errors));
         }
         for result in results {
             let local = result
@@ -1230,7 +1260,7 @@ where
             P::merge_elaborations(elaborations, local);
         }
     }
-    Ok(())
+    (!is_cancelled()).then_some(Ok(()))
 }
 
 #[cfg(not(feature = "parallel"))]
@@ -1245,10 +1275,30 @@ where
         + crate::ast::Phase<ItemLabels = crate::ast::Never, ItemOp = crate::ast::Never>
         + Clone,
 {
+    check_package_modules_cancellable(package, elaborations, typecheck_scope, execution, || false)
+        .expect("package check without cancellation runs to completion")
+}
+
+#[cfg(not(feature = "parallel"))]
+pub(crate) fn check_package_modules_cancellable<P>(
+    package: &Package<P>,
+    elaborations: &mut P::Elaborations,
+    typecheck_scope: std::sync::Arc<PackageTypecheckScope<P>>,
+    execution: TypecheckExecution,
+    is_cancelled: impl Fn() -> bool,
+) -> Option<Result<(), Vec<LocatedError>>>
+where
+    P: TyperPhase
+        + crate::ast::Phase<ItemLabels = crate::ast::Never, ItemOp = crate::ast::Never>
+        + Clone,
+{
     typecheck_scope.assert_package(package);
     let package_file = package.package_file().map(|e| &e.package_file);
     let package_name = package.package_file().map(|e| e.package_name.as_str());
     for level in package.value_import_topo_levels() {
+        if is_cancelled() {
+            return None;
+        }
         let mut results = level
             .into_iter()
             .map(|(module_path, entry)| {
@@ -1263,10 +1313,13 @@ where
                 )
             })
             .collect::<Vec<_>>();
+        if is_cancelled() {
+            return None;
+        }
         results.sort_by(|a, b| a.module_path.cmp(&b.module_path));
         let errors = module_errors(&results);
         if !errors.is_empty() {
-            return Err(errors);
+            return Some(Err(errors));
         }
         for result in results {
             let local = result
@@ -1275,7 +1328,7 @@ where
             P::merge_elaborations(elaborations, local);
         }
     }
-    Ok(())
+    (!is_cancelled()).then_some(Ok(()))
 }
 
 #[cfg(feature = "parallel")]

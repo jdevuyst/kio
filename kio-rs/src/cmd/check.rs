@@ -2029,7 +2029,7 @@ pub(crate) fn analyze_workspace_at_with_overlay_lsp_with_declarations(
     declarations: &mut Option<BTreeMap<PathBuf, String>>,
 ) -> Option<Result<LspAnalysis, AnalysisFailure>> {
     use crate::ast::Lowered;
-    use crate::pass::typecheck_full::check_normalized_package_collect_errors_with_scope;
+    use crate::pass::typecheck_full::check_normalized_package_collect_errors_with_scope_cancellable;
 
     if cancel_token.is_cancelled() {
         return None;
@@ -2161,13 +2161,16 @@ pub(crate) fn analyze_workspace_at_with_overlay_lsp_with_declarations(
                 .expect("fingerprinted every LSP package"),
             &normalized,
         );
-        let checked =
-            match check_normalized_package_collect_errors_with_scope(normalized, typecheck_scope) {
-                Ok(checked) => checked,
-                Err(errors) => {
-                    return Some(Err(AnalysisFailure::from_errors(errors, sources)));
-                }
-            };
+        let checked = match check_normalized_package_collect_errors_with_scope_cancellable(
+            normalized,
+            typecheck_scope,
+            || cancel_token.is_cancelled(),
+        )? {
+            Ok(checked) => checked,
+            Err(errors) => {
+                return Some(Err(AnalysisFailure::from_errors(errors, sources)));
+            }
+        };
         if cancel_token.is_cancelled() {
             return None;
         }
