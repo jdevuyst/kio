@@ -1,0 +1,15 @@
+mod dnd/main;
+
+import macros/derive { macro derive }
+
+type Unit_sum = . | !;
+
+type { Unique: . { mk; get } }
+
+fn unique_base() -> Unique { Unique.mk(()) }
+
+fn unreachable_rival(_precondition: Unit_sum) -> Unique { Unique.mk(()) }
+
+fn discard_unique(_value: Unique) { () }
+
+pub fn main() { discard_unique(derive((unique_base, unreachable_rival))[Unique]) }

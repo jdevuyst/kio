@@ -46,8 +46,6 @@ type Type_view_tail1 = . | Type_view_tail2;
 
 type Maybe_function_view = Function_view | .;
 
-type Maybe_forall_view = Forall_view | .;
-
 pure fn some_function_view(_ct: __Comptime__, view: Function_view) -> Maybe_function_view {
   __left__[Function_view][.](view)
 }
@@ -88,56 +86,8 @@ pure fn function_view(ct: __Comptime__, typ: __Type__) -> Maybe_function_view {
   )
 }
 
-pure fn some_forall_view(_ct: __Comptime__, view: Forall_view) -> Maybe_forall_view {
-  __left__[Forall_view][.](view)
-}
-
-pure fn no_forall_view(_ct: __Comptime__) -> Maybe_forall_view { __right__[Forall_view][.](()) }
-
-pure fn forall_view(ct: __Comptime__, typ: __Type__) -> Maybe_forall_view {
-  __either__[.][Type_view_tail1][Maybe_forall_view](
-  , __type_view__(ct, typ)
-  , .(_unit: .) -> Maybe_forall_view { no_forall_view(ct) }
-  , .(tail1: Type_view_tail1) -> Maybe_forall_view {
-      __either__[.][Type_view_tail2][Maybe_forall_view](
-      , tail1
-      , .(_bottom: .) -> Maybe_forall_view { no_forall_view(ct) }
-      , .(tail2: Type_view_tail2) -> Maybe_forall_view {
-          __either__[Type_pair][Type_view_tail3][Maybe_forall_view](
-          , tail2
-          , .(_product: Type_pair) -> Maybe_forall_view { no_forall_view(ct) }
-          , .(tail3: Type_view_tail3) -> Maybe_forall_view {
-              __either__[Type_pair][Type_view_tail4][Maybe_forall_view](
-              , tail3
-              , .(_sum: Type_pair) -> Maybe_forall_view { no_forall_view(ct) }
-              , .(tail4: Type_view_tail4) -> Maybe_forall_view {
-                  __either__[Function_view][Type_view_tail5][Maybe_forall_view](
-                  , tail4
-                  , .(_function: Function_view) -> Maybe_forall_view { no_forall_view(ct) }
-                  , .(tail5: Type_view_tail5) -> Maybe_forall_view {
-                      __either__[Forall_view][Type_view_tail6][Maybe_forall_view](
-                      , tail5
-                      , .(view: Forall_view) -> Maybe_forall_view { some_forall_view(ct, view) }
-                      , .(_tail6: Type_view_tail6) -> Maybe_forall_view { no_forall_view(ct) }
-                      )
-                    }
-                  )
-                }
-              )
-            }
-          )
-        }
-      )
-    }
-  )
-}
-
 pure fn function_result(_ct: __Comptime__, view: Function_view) -> __Type__ {
   __snd__[__Type__][__Type__](view)
-}
-
-pure fn forall_var(_ct: __Comptime__, view: Forall_view) -> __Type_var__ {
-  __fst__[__Type_var__][__Type_arity__ & __Type__](view)
 }
 
 pure fn forall_body(_ct: __Comptime__, view: Forall_view) -> __Type__ {
@@ -474,93 +424,67 @@ pure fn rule_append(ct: __Comptime__, left: Rule_list, right: Rule_list) -> Rule
   rule_prepend_reverse(ct, rule_reverse(ct, left), right)
 }
 
-pure fn comptime_bool_or(ct: __Comptime__, left: Comptime_bool, right: . -> Comptime_bool) -> Comptime_bool {
-  __comptime_if_then_else__(ct)(left, .() -> Comptime_bool { __.t__(ct) }, right)
+type Collect_rank = (__Type__ & Type_list) -> Type_list;
+
+// Every node contributes one token; only a variable-head token carries an
+// identity, including when that variable has applied type arguments.
+pure fn rank_children(recur: Collect_rank, pair: Type_pair, rank: Type_list) -> Type_list {
+  recur(__snd__[__Type__][__Type__](pair), recur(__fst__[__Type__][__Type__](pair), rank))
 }
 
-type Binder_list_fuel = __Type__ & Type_list & __Type_var__;
-
-pure fn binder_list_context(_ct: __Comptime__, fuel: Binder_list_fuel) -> __Type__ {
-  __fst__[__Type__][Type_list & __Type_var__](fuel)
-}
-
-pure fn binder_list_types(_ct: __Comptime__, fuel: Binder_list_fuel) -> Type_list {
-  __fst__[Type_list][__Type_var__](__snd__[__Type__][Type_list & __Type_var__](fuel))
-}
-
-pure fn binder_list_var(_ct: __Comptime__, fuel: Binder_list_fuel) -> __Type_var__ {
-  __snd__[Type_list][__Type_var__](__snd__[__Type__][Type_list & __Type_var__](fuel))
-}
-
-pure fn binder_used_in_type(ct: __Comptime__, typ: __Type__, var: __Type_var__) -> Comptime_bool {
-  __structural_recur__(ct)[__Type__][__Type_var__](
+pure fn rank_arguments(ct: __Comptime__, recur: Collect_rank, typ: __Type__, rank: Type_list) -> Type_list {
+  __type_args_fold__(ct)[Type_list](
   , typ
-  , var
-  , .(
-    , loop_recur: (__Type__ & __Type_var__) -> Comptime_bool
-    , loop_fuel: __Type__
-    , loop_var: __Type_var__
-    ) -> Comptime_bool {
-      __comptime_if_then_else__(ct)(
-      , __type_equal__(ct, loop_fuel, __type_var__(ct, loop_var))
-      , .() -> Comptime_bool { __.t__(ct) }
-      , .() -> Comptime_bool {
-          __either__[Type_pair][.][Comptime_bool](
-          , product_pair_view(ct, loop_fuel)
-          , .(pair: Type_pair) -> Comptime_bool {
-              comptime_bool_or(
-              , ct
-              , loop_recur(__fst__[__Type__][__Type__](pair), loop_var)
-              , .() -> Comptime_bool { loop_recur(__snd__[__Type__][__Type__](pair), loop_var) }
-              )
-            }
-          , .() -> Comptime_bool {
-              __either__[Type_pair][.](
-              , sum_pair_view(ct, loop_fuel)
-              , .(pair: Type_pair) -> Comptime_bool {
-                  comptime_bool_or(
-                  , ct
-                  , loop_recur(__fst__[__Type__][__Type__](pair), loop_var)
-                  , .() -> Comptime_bool { loop_recur(__snd__[__Type__][__Type__](pair), loop_var) }
-                  )
-                }
-              , .() -> Comptime_bool {
-                  __either__[Function_view][.](
-                  , function_view(ct, loop_fuel)
-                  , .(view: Function_view) -> Comptime_bool {
-                      comptime_bool_or(
-                      , ct
-                      , loop_recur(__fst__[__Type__][__Type__](view), loop_var)
-                      , .() -> Comptime_bool { loop_recur(function_result(ct, view), loop_var) }
-                      )
-                    }
-                  , .() -> Comptime_bool {
-                      __either__[Forall_view][.](
-                      , forall_view(ct, loop_fuel)
-                      , .(view: Forall_view) -> Comptime_bool {
-                          __comptime_if_then_else__(ct)(
-                          , __type_var_equal__(ct, forall_var(ct, view), loop_var)
-                          , .() -> Comptime_bool { __.f__(ct) }
-                          , .() -> Comptime_bool { loop_recur(forall_body(ct, view), loop_var) }
-                          )
-                        }
-                      , .() -> Comptime_bool {
-                          __either__[__Type_name__][.](
-                          , type_name_view(ct, loop_fuel)
-                          , .(_name: __Type_name__) -> Comptime_bool {
-                              __type_args_fold__(ct)(
-                              , loop_fuel
-                              , __.f__(ct)
-                              , .(found: Comptime_bool, arg: __Type__) -> Comptime_bool {
-                                  comptime_bool_or(
+  , rank
+  , .(acc: Type_list, arg: __Type__) -> Type_list { recur(arg, acc) }
+  )
+}
+
+pure fn type_rank(ct: __Comptime__, typ: __Type__) -> Type_list {
+  __structural_recur__(ct)[__Type__][Type_list][Type_list](
+  , typ
+  , type_nil()
+  , .(recur: Collect_rank, fuel: __Type__, acc: Type_list) -> Type_list {
+      let node = type_cons(ct, __type_unit__(ct), acc);
+      __either__[.][Type_view_tail1][Type_list](
+      , __type_view__(ct, fuel)
+      , .() -> Type_list { node }
+      , .(tail1: Type_view_tail1) -> Type_list {
+          __either__[.][Type_view_tail2][Type_list](
+          , tail1
+          , .() -> Type_list { node }
+          , .(tail2: Type_view_tail2) -> Type_list {
+              __either__[Type_pair][Type_view_tail3][Type_list](
+              , tail2
+              , .(pair: Type_pair) -> Type_list { rank_children(recur, pair, node) }
+              , .(tail3: Type_view_tail3) -> Type_list {
+                  __either__[Type_pair][Type_view_tail4][Type_list](
+                  , tail3
+                  , .(pair: Type_pair) -> Type_list { rank_children(recur, pair, node) }
+                  , .(tail4: Type_view_tail4) -> Type_list {
+                      __either__[Function_view][Type_view_tail5][Type_list](
+                      , tail4
+                      , .(pair: Function_view) -> Type_list { rank_children(recur, pair, node) }
+                      , .(tail5: Type_view_tail5) -> Type_list {
+                          __either__[Forall_view][Type_view_tail6][Type_list](
+                          , tail5
+                          , .(view: Forall_view) -> Type_list { recur(forall_body(ct, view), node) }
+                          , .(tail6: Type_view_tail6) -> Type_list {
+                              __either__[__Type_var__][__Type_name__][Type_list](
+                              , tail6
+                              , .(var: __Type_var__) -> Type_list {
+                                  rank_arguments(
                                   , ct
-                                  , found
-                                  , .() -> Comptime_bool { loop_recur(arg, loop_var) }
+                                  , recur
+                                  , fuel
+                                  , type_cons(ct, __type_var__(ct, var), acc)
                                   )
+                                }
+                              , .(_name: __Type_name__) -> Type_list {
+                                  rank_arguments(ct, recur, fuel, node)
                                 }
                               )
                             }
-                          , .() -> Comptime_bool { __.f__(ct) }
                           )
                         }
                       )
@@ -576,36 +500,50 @@ pure fn binder_used_in_type(ct: __Comptime__, typ: __Type__, var: __Type_var__) 
   )
 }
 
-pure fn binder_used_in_type_list(ct: __Comptime__, types: Type_list, var: __Type_var__) -> Comptime_bool {
-  __structural_recur__(ct)[Binder_list_fuel][.](
-  , (__type_unit__(ct), (types, var))
-  , ()
-  , .(
-    , loop_recur: (Binder_list_fuel & .) -> Comptime_bool
-    , loop_fuel: Binder_list_fuel
-    , _loop_state: .
-    ) -> Comptime_bool {
-      __either__[.][__Type__ & Type_list][Comptime_bool](
-      , Type_list.get(binder_list_types(ct, loop_fuel))
-      , .(_done: .) -> Comptime_bool { __.f__(ct) }
-      , .(cell: __Type__ & Type_list) -> Comptime_bool {
-          __comptime_if_then_else__(ct)(
-          , binder_used_in_type(
-            , ct
-            , __fst__[__Type__][Type_list](cell)
-            , binder_list_var(ct, loop_fuel)
-            )
+type Rank_cell = __Type__ & Type_list;
+
+pure fn rank_less(ct: __Comptime__, left: Type_list, right: Type_list) -> Comptime_bool {
+  __structural_recur__(ct)[Type_list][Type_list][Comptime_bool](
+  , left
+  , right
+  , .(recur: (Type_list & Type_list) -> Comptime_bool, fuel: Type_list, other: Type_list) -> Comptime_bool {
+      __either__[.][Rank_cell][Comptime_bool](
+      , Type_list.get(other)
+      , .() -> Comptime_bool { __.f__(ct) }
+      , .(right_cell: Rank_cell) -> Comptime_bool {
+          __either__[.][Rank_cell][Comptime_bool](
+          , Type_list.get(fuel)
           , .() -> Comptime_bool { __.t__(ct) }
-          , .() -> Comptime_bool {
-              loop_recur(
-              , (
-                , binder_list_context(ct, loop_fuel)
-                , (__snd__[__Type__][Type_list](cell), binder_list_var(ct, loop_fuel))
-                )
-              , ()
+          , .(left_cell: Rank_cell) -> Comptime_bool {
+              recur(
+              , __snd__[__Type__][Type_list](left_cell)
+              , __snd__[__Type__][Type_list](right_cell)
               )
             }
           )
+        }
+      )
+    }
+  )
+}
+
+pure fn rank_mentions(ct: __Comptime__, rank: Type_list, binder: __Type__) -> Type_list {
+  __structural_recur__(ct)[Type_list][Type_list][Type_list](
+  , rank
+  , type_nil()
+  , .(recur: (Type_list & Type_list) -> Type_list, fuel: Type_list, acc: Type_list) -> Type_list {
+      __either__[.][Rank_cell][Type_list](
+      , Type_list.get(fuel)
+      , .() -> Type_list { acc }
+      , .(cell: Rank_cell) -> Type_list {
+          let token = __fst__[__Type__][Type_list](cell);
+          let next =
+            __comptime_if_then_else__(ct)(
+            , __type_equal__(ct, token, binder)
+            , .() -> Type_list { type_cons(ct, token, acc) }
+            , .() -> Type_list { acc }
+            );
+          recur(__snd__[__Type__][Type_list](cell), next)
         }
       )
     }
@@ -622,123 +560,48 @@ pure fn validation_err(_ct: __Comptime__, message: __Diagnostic_text__) -> Valid
   __right__[.][__Diagnostic_text__](message)
 }
 
-type No_fresh_state = Type_list & __Type__;
-
-type No_fresh_next = Type_var_list & No_fresh_state;
-
-type Validation_step = Validation_result | No_fresh_next;
-
-pure fn no_fresh_step(ct: __Comptime__, fuel: Type_var_list, state: No_fresh_state) -> Validation_step {
-  __either__[.][__Type_var__ & Type_var_list][Validation_step](
-  , Type_var_list.get(fuel)
-  , .(_done: .) -> Validation_step { __left__[Validation_result][No_fresh_next](validation_ok(ct)) }
-  , .(cell: __Type_var__ & Type_var_list) -> Validation_step {
-      let var = __fst__[__Type_var__][Type_var_list](cell);
-      let params = __fst__[Type_list][__Type__](state);
-      let result = __snd__[Type_list][__Type__](state);
-      __comptime_if_then_else__(ct)(
-      , binder_used_in_type_list(ct, params, var)
-      , .() -> Validation_step {
-          __comptime_if_then_else__(ct)(
-          , binder_used_in_type(ct, result, var)
-          , .() -> Validation_step {
-              __right__[Validation_result][No_fresh_next]((
-              , __snd__[__Type_var__][Type_var_list](cell)
-              , state
-              ))
-            }
-          , .() -> Validation_step {
-              __left__[Validation_result][No_fresh_next](validation_err(
-              , ct
-              , __"derive POC candidate has a fresh binder\n  = help: remove the precondition binder or include it in the result type"__(ct)
-              ))
-            }
-          )
-        }
-      , .() -> Validation_step {
-          __right__[Validation_result][No_fresh_next]((
-          , __snd__[__Type_var__][Type_var_list](cell)
-          , state
-          ))
-        }
-      )
-    }
+pure fn nondecreasing(ct: __Comptime__) -> Validation_result {
+  validation_err(
+  , ct
+  , __"derive POC candidate is not structurally decreasing\n  = help: make every precondition structurally smaller than the result"__(ct)
   )
 }
 
-pure fn validate_no_fresh_binders(
-, ct: __Comptime__
-, binders: Type_var_list
-, params: Type_list
-, result: __Type__
-) -> Validation_result {
-  __structural_recur__(ct)[Type_var_list][No_fresh_state][Validation_result](
+// Substituting a binder adds the replacement's extra nodes at each occurrence.
+// The initial size difference survives if each binder occurs at least as often in the result.
+pure fn validate_rank(ct: __Comptime__, binders: Type_var_list, param: Type_list, result: Type_list) -> Validation_result {
+  __structural_recur__(ct)[Type_var_list][.][Validation_result](
   , binders
-  , (params, result)
-  , .(
-    , loop_recur: (Type_var_list & No_fresh_state) -> Validation_result
-    , loop_fuel: Type_var_list
-    , loop_state: No_fresh_state
-    ) -> Validation_result {
-      __either__[Validation_result][No_fresh_next][Validation_result](
-      , no_fresh_step(ct, loop_fuel, loop_state)
-      , .(done: Validation_result) -> Validation_result { done }
-      , .(next: No_fresh_next) -> Validation_result {
-          loop_recur(
-          , __fst__[Type_var_list][No_fresh_state](next)
-          , __snd__[Type_var_list][No_fresh_state](next)
+  , ()
+  , .(recur: (Type_var_list & .) -> Validation_result, fuel: Type_var_list, _state: .) -> Validation_result {
+      __either__[.][__Type_var__ & Type_var_list][Validation_result](
+      , Type_var_list.get(fuel)
+      , .() -> Validation_result {
+          __comptime_if_then_else__(ct)(
+          , rank_less(ct, param, result)
+          , .() -> Validation_result { validation_ok(ct) }
+          , .() -> Validation_result { nondecreasing(ct) }
           )
         }
-      )
-    }
-  )
-}
-
-type Decreasing_state = __Type__;
-
-type Decreasing_next = Type_list & Decreasing_state;
-
-type Decreasing_step = Validation_result | Decreasing_next;
-
-pure fn decreasing_step(ct: __Comptime__, fuel: Type_list, result: Decreasing_state) -> Decreasing_step {
-  __either__[.][__Type__ & Type_list][Decreasing_step](
-  , Type_list.get(fuel)
-  , .(_done: .) -> Decreasing_step {
-      __left__[Validation_result][Decreasing_next](validation_ok(ct))
-    }
-  , .(cell: __Type__ & Type_list) -> Decreasing_step {
-      __comptime_if_then_else__(ct)(
-      , __type_equal__(ct, __fst__[__Type__][Type_list](cell), result)
-      , .() -> Decreasing_step {
-          __left__[Validation_result][Decreasing_next](validation_err(
-          , ct
-          , __"derive POC candidate is not structurally decreasing\n  = help: make every precondition structurally smaller than the result"__(ct)
-          ))
-        }
-      , .() -> Decreasing_step {
-          __right__[Validation_result][Decreasing_next]((__snd__[__Type__][Type_list](cell), result))
-        }
-      )
-    }
-  )
-}
-
-pure fn validate_decreasing(ct: __Comptime__, params: Type_list, result: __Type__) -> Validation_result {
-  __structural_recur__(ct)[Type_list][Decreasing_state][Validation_result](
-  , params
-  , result
-  , .(
-    , loop_recur: (Type_list & Decreasing_state) -> Validation_result
-    , loop_fuel: Type_list
-    , loop_state: Decreasing_state
-    ) -> Validation_result {
-      __either__[Validation_result][Decreasing_next][Validation_result](
-      , decreasing_step(ct, loop_fuel, loop_state)
-      , .(done: Validation_result) -> Validation_result { done }
-      , .(next: Decreasing_next) -> Validation_result {
-          loop_recur(
-          , __fst__[Type_list][Decreasing_state](next)
-          , __snd__[Type_list][Decreasing_state](next)
+      , .(cell: __Type_var__ & Type_var_list) -> Validation_result {
+          let binder = __type_var__(ct, __fst__[__Type_var__][Type_var_list](cell));
+          let param_mentions = rank_mentions(ct, param, binder);
+          let result_mentions = rank_mentions(ct, result, binder);
+          __comptime_if_then_else__(ct)(
+          , rank_less(ct, result_mentions, param_mentions)
+          , .() -> Validation_result {
+              __either__[.][Rank_cell][Validation_result](
+              , Type_list.get(result_mentions)
+              , .() -> Validation_result {
+                  validation_err(
+                  , ct
+                  , __"derive POC candidate has a fresh binder\n  = help: remove the precondition binder or include it in the result type"__(ct)
+                  )
+                }
+              , .(_present: Rank_cell) -> Validation_result { nondecreasing(ct) }
+              )
+            }
+          , .() -> Validation_result { recur(__snd__[__Type_var__][Type_var_list](cell), ()) }
           )
         }
       )
@@ -747,17 +610,36 @@ pure fn validate_decreasing(ct: __Comptime__, params: Type_list, result: __Type_
 }
 
 pure fn validate_rule(ct: __Comptime__, rule: Rule) -> Validation_result {
-  __either__[.][__Diagnostic_text__][Validation_result](
-  , validate_no_fresh_binders(
-    , ct
-    , rule_binders(ct, rule)
-    , rule_params(ct, rule)
-    , rule_result(ct, rule)
-    )
-  , .(_ok: .) -> Validation_result {
-      validate_decreasing(ct, rule_params(ct, rule), rule_result(ct, rule))
+  let params = rule_params(ct, rule);
+  __either__[.][Rank_cell][Validation_result](
+  , Type_list.get(params)
+  , .() -> Validation_result { validation_ok(ct) }
+  , .(_nonempty: Rank_cell) -> Validation_result {
+      let result_rank = type_rank(ct, rule_result(ct, rule));
+      let binders = rule_binders(ct, rule);
+      __structural_recur__(ct)[Type_list][.][Validation_result](
+      , params
+      , ()
+      , .(recur: (Type_list & .) -> Validation_result, fuel: Type_list, _state: .) -> Validation_result {
+          __either__[.][Rank_cell][Validation_result](
+          , Type_list.get(fuel)
+          , .() -> Validation_result { validation_ok(ct) }
+          , .(cell: Rank_cell) -> Validation_result {
+              __either__[.][__Diagnostic_text__][Validation_result](
+              , validate_rank(
+                , ct
+                , binders
+                , type_rank(ct, __fst__[__Type__][Type_list](cell))
+                , result_rank
+                )
+              , .() -> Validation_result { recur(__snd__[__Type__][Type_list](cell), ()) }
+              , .(message: __Diagnostic_text__) -> Validation_result { validation_err(ct, message) }
+              )
+            }
+          )
+        }
+      )
     }
-  , .(message: __Diagnostic_text__) -> Validation_result { validation_err(ct, message) }
   )
 }
 

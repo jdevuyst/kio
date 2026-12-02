@@ -1,0 +1,11 @@
+mod dnd/main;
+
+import macros/derive { macro derive }
+
+pub type { Base: .; Wrap[A]: .; Duo[A][B]: . }
+
+fn rule[A](_evidence: Duo[A][A]) -> Wrap[Wrap[Wrap[A]]] { Wrap.mk[Wrap[Wrap[A]]](()) }
+
+fn supply() -> Duo[Base][Base] { Duo.mk[Base][Base](()) }
+
+pub fn main() { let _result = derive((rule, supply))[Wrap[Wrap[Wrap[Base]]]]; () }

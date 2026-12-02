@@ -1,0 +1,11 @@
+mod dnd/main;
+
+import macros/derive { macro derive }
+
+pub type { Base: .; Wrap[A]: A }
+
+fn unwrap(value: Wrap[Base]) -> Base { Wrap.get(value) }
+
+fn supply() -> Wrap[Base] { Wrap.mk(Base.mk(())) }
+
+pub fn main() { let _result = derive((unwrap, supply))[Wrap[Base]]; () }

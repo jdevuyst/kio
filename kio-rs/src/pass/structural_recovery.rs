@@ -2747,32 +2747,75 @@ mod tests {
 
     #[test]
     fn closed_either_spine_scans_each_handler_once() {
+        // Construct the compacted Prime spine directly to measure the scan.
+        let span = Span::new(0, 0);
+        let unit_type = || Type::Unit {
+            meta: Meta::new(span),
+        };
+        let path = |name| Expr::Path {
+            occurrence: Default::default(),
+            segments: vec![PathSegment::new(name, span)],
+            meta: Meta::new(span),
+            ext: (),
+        };
+        let handler = |name, ty, body| Expr::FnExpr {
+            occurrence: Default::default(),
+            sig: crate::ast::Signature::new(vec![crate::ast::SignatureParam::Value(
+                crate::ast::Param {
+                    name,
+                    ty: Some(ty),
+                    pattern: (),
+                    meta: Meta::new(span),
+                },
+            )]),
+            ret_ty: Some(unit_type()),
+            body: Box::new(body),
+            meta: Meta::new(span),
+            caps: (),
+        };
+        let unit_handler = || {
+            handler(
+                "_unit".to_owned(),
+                unit_type(),
+                Expr::Unit {
+                    occurrence: Default::default(),
+                    source_trivia: (),
+                    meta: Meta::new(span),
+                },
+            )
+        };
         for depth in [8, 16, 32] {
-            let unit_handler = ".(_unit: .) { () }";
-            let mut right = unit_handler.to_owned();
-            let mut right_ty = ".".to_owned();
+            let mut right = unit_handler();
+            let mut right_ty = unit_type();
             for index in 0..depth {
                 let param = format!("tail{index}");
-                right = format!(
-                    ".({param}: . | {right_ty}) {{ __either__[.][{right_ty}][.]({param}, {unit_handler}, {right}) }}"
+                let tail_ty = Type::Sum {
+                    left: Box::new(unit_type()),
+                    right: Box::new(right_ty.clone()),
+                    meta: Meta::new(span),
+                };
+                let dispatch = Expr::synth_call(
+                    path("__either__".to_owned()),
+                    vec![
+                        CallArg::Type(unit_type()),
+                        CallArg::Type(right_ty),
+                        CallArg::Type(unit_type()),
+                        CallArg::Value(path(param.clone())),
+                        CallArg::Value(unit_handler()),
+                        CallArg::Value(right),
+                    ],
+                    span,
                 );
-                right_ty = format!(". | {right_ty}");
+                right = handler(param, tail_ty.clone(), dispatch);
+                right_ty = tail_ty;
             }
-            let source = format!(
-                "mod x/main; import __intrinsics__; fn pick() -> ({right_ty}) -> . {{ {right} }}"
-            );
-            let module = crate::prime::lower::lower_module(parse(&source).expect("parse"))
-                .expect("lower as Prime");
-            let [Item::FnDef(function)] = module.items.as_slice() else {
-                panic!("expected pick");
-            };
             let ctx = RecoveryCtx::default();
             let mut recoverer = Recoverer::new(&ctx);
-            let mut handler = &function.body;
+            let mut continuation = &right;
             let mut candidates = 0;
-            while let Some((_, _, inner_right)) = immediate_either_continuation(handler) {
-                assert!(!recoverer.either_tail_is_captured(handler));
-                handler = inner_right;
+            while let Some((_, _, inner_right)) = immediate_either_continuation(continuation) {
+                assert!(!recoverer.either_tail_is_captured(continuation));
+                continuation = inner_right;
                 candidates += 1;
             }
             assert_eq!(candidates, depth);

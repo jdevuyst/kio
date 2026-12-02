@@ -9,7 +9,7 @@ type Unit_sum = . | !;
 
 type { Wrapped: . { mk; get } }
 
-type { Unique: . { mk; get } }
+type { Unique[A]: . { mk; get } }
 
 fn unit_fact() { print("unit\n") }
 
@@ -23,9 +23,12 @@ fn sum_fact() -> Unit_sum { print("sum\n"); widen_sum(())[Unit_sum] }
 
 fn wrapped_fact() -> Wrapped { print("wrapped\n"); Wrapped.mk(()) }
 
-fn unique_base() -> Unique { print("unique base\n"); Unique.mk(()) }
+fn unique_base() -> Unique[Unit_sum] { print("unique base\n"); Unique.mk[Unit_sum](()) }
 
-fn unreachable_rival(_precondition: Unit_sum) -> Unique { print("rival\n"); Unique.mk(()) }
+fn unreachable_rival(_precondition: Unit_sum) -> Unique[Unit_sum] {
+  print("rival\n");
+  Unique.mk[Unit_sum](())
+}
 
 fn discard_int(_value: Int) { () }
 
@@ -37,7 +40,7 @@ fn discard_sum(_value: Unit_sum) { () }
 
 fn discard_wrapped(_value: Wrapped) { () }
 
-fn discard_unique(_value: Unique) { () }
+fn discard_unique(_value: Unique[Unit_sum]) { () }
 
 pub fn main() {
   derive(unit_fact)[.];
@@ -46,5 +49,5 @@ pub fn main() {
   discard_product(derive(product_fact)[. & .]);
   discard_sum(derive(sum_fact)[Unit_sum]);
   discard_wrapped(derive(wrapped_fact)[Wrapped]);
-  discard_unique(derive((unique_base, unreachable_rival))[Unique])
+  discard_unique(derive((unique_base, unreachable_rival))[Unique[Unit_sum]])
 }

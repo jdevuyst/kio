@@ -1,0 +1,5 @@
+  pass equiv `product_tail_law` in dnd/main
+  pass equiv `explicit_specialization_law` in dnd/main
+  pass equiv `partial_constructor_law` in dnd/main
+
+result: 3/3 equiv blocks passed

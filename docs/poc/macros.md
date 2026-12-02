@@ -766,6 +766,16 @@ the traversal continues through the right component. Declaration parameter
 grouping does not affect these prerequisites. Thus split parameters, one
 product parameter, and a grouped final product tail obey the same rule.
 
+Every candidate's prerequisites must be structurally smaller than its result
+for every specialization of that candidate's declared type parameters.
+Transparent aliases are unfolded, and each prerequisite is checked separately.
+A type parameter may occur no more often in a prerequisite than in the
+result. This includes occurrences as the head of a type application.
+A product exposed by specialization may split the final slot into smaller
+prerequisites. Validation checks the whole explicit candidate set before
+searching for the target. An explicitly specialized candidate such as
+`rule[Base]` is checked at its own type.
+
 The paired laws exercise both product grouping and a grouped final tail:
 
 ```text
@@ -820,12 +830,11 @@ equiv derive_polymorphic_law() {
 }
 
 equiv derive_functor_law() {
-  Identity.get[String](
-    Functor.get[Identity](derive((box_functor, identity_functor))[Functor[Identity]])[String][String](
-      (.(value) { value }, Identity.mk[String]("derive functor: ok\n"))
-    )
-  );
-  "derive functor: ok\n"
+  Identity.get[String](Functor.get(derive((box_functor, identity_functor))[Functor[Identity]])[String][String]((
+  , .(value) { value }
+  , Identity.mk("derive functor: ok\n")
+  )));
+  "derive functor: ok\n"[String]
 }
 ```
 
