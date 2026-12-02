@@ -79,11 +79,10 @@ shown at the end of this page.
 The package a host loads is the output of compiling a package to the
 `kio-prime` target. `load_package` consumes that tree **as-is**: the
 concatenated text of every emitted `.kio` file — regular modules, host
-modules, and the `.pkg.kio` manifest alike, in any order. Nothing is
-curated away:
+modules, the `.pkg.kio` manifest, and any `.sig.kio` history, in any order:
 
-- Each `mod` / `pkg` header delimits one unit, and the loader
-  topologically orders the modules from their `import` headers.
+- A `mod`, `pkg`, or `sig` header starts a new file. The loader orders the
+  modules by their imports and skips the signature history.
 - A **host module** — all `host fn` / `host type` declarations, no bodies —
   contributes no guest code; its declarations tell the loader which
   imported names are host capabilities the instantiating host serves.
@@ -173,8 +172,8 @@ structural checks do not re-typecheck function bodies.
 
 Loading **trusts the image's function bodies**, exactly as build-time
 linking trusts a compiled artifact — deliberately, so loading is a single
-pass over the text. The loader does not re-typecheck function bodies and does
-not read the package's `.sig.kio` versioning changelog. Use it only with
+pass over the text. The loader skips the version blocks in a `.sig.kio` file
+and derives the live interface from the manifest and modules. Use it only with
 precompiled output whose producer and build process you trust: `kio build
 kio-prime` typechecks the package before emitting the image, but `load_package`
 cannot establish body correctness for source modified or obtained afterward.

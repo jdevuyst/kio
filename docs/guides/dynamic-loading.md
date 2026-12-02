@@ -56,20 +56,21 @@ kio build kio-prime
 
 `out/kio-prime/` now holds the image: one `.kio` file per module, written
 in Kio' — the small, fully-desugared core — plus the emitted `.pkg.kio`
-package manifest. The files are human-readable source you can open and
+package manifest and the package’s `.sig.kio` history if it has one. The files are human-readable source you can open and
 inspect, not an opaque blob. The same source text is what the loader reads.
 
 ## What the loader consumes
 
 `load_package` takes the emitted tree **as-is**: the concatenated
 text of every `.kio` file under the image directory — regular modules,
-host modules, and the `.pkg.kio` manifest alike. You do not curate a
+host modules, the manifest, and any signature history. You do not curate a
 module subset, strip host declarations, or feed an entry point; the loader
 sorts out the roles itself:
 
-- **Module boundaries and order.** Each `mod` / `pkg` header
-  delimits one unit, and the loader topologically orders the modules from
+- **Module boundaries and order.** A `mod`, `pkg`, or `sig` header starts a new file, and the loader topologically orders the modules from
   their `import` headers — the files may arrive in any order.
+- **Signature history.** The loader skips the version blocks in a `.sig.kio` file.
+  Host requirements and exports come from the current modules and manifest.
 - **Host modules.** A module whose declarations are all `host fn` /
   `host type` supplies no bodies; its declarations tell the loader which
   imported names are host capabilities the instantiating host must serve,

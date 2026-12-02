@@ -205,7 +205,7 @@ Use that argument to choose the affected surface area:
 - LSP: diagnostics, formatting, semantic tokens, hover, completion, code actions (including the source they generate), definition, references, prepare-rename, and rename. File-kind routing must follow the shared Kio-family predicates rather than ad hoc suffix lists.
 - REPL: command parsing, scope/output, expression queries, completion, highlighting, and multiline input; distinguish the shared inspector core, terminal front end, and browser wrapper.
 - Editor grammars and extensions: tree-sitter, TextMate, the VS Code extension's bundled grammar/configuration, fixtures, and highlight corpus coverage; keep them consistent with `kio debug tokens` and cover every Kio-family file kind.
-- Contract-surface changelog: `kio sig` records the host/bridge contract surface — a change to the host boundary, exports, or the types they reach moves what a `*.sig.kio` records; see [`specs/versioning.md`](../../specs/versioning.md).
+- Contract-surface changelog: `kio sig` and `kio-prime sig` record the host/bridge contract surface — a change to the host boundary, exports, or the types they reach moves what a `*.sig.kio` records; see [`specs/versioning.md`](../../specs/versioning.md).
 - Public contracts: update `specs/grammar.md`, `specs/language.md`, `specs/prime.md` when the grammar or lowering boundary changes; update `specs/style.md` for formatter behavior and `specs/cli.md` for LSP/editor behavior.
 - Public docs: update affected guides, tutorials, and runnable snippets in `docs/`.
 - Tests: add focused parser/formatter/type/normalizer/LSP/highlight/VS Code coverage plus success and negative goldens for the new behavior and any rejected old behavior.

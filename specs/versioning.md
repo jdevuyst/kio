@@ -150,6 +150,13 @@ root: `<pkg>.sig.kio`. The file **is** an append-only changelog — a sequence o
 per-version blocks. The current interface is not stored as a standalone
 section; it is *derived by replaying* the blocks in version order.
 
+Building the `kio-prime` target includes this file unchanged when the source
+package supplies it. A host backend rebuilding from that output therefore sees
+the same history as a direct build. The runtime loader uses the current package
+manifest and modules. When given the concatenated files, the loader skips the
+changelog’s version blocks. Historical declarations contribute no host requirements
+or exports to the running package.
+
 Properties:
 
 - **Backend-independent.** The recorded signatures are typed Kio' signatures.
@@ -613,7 +620,7 @@ would-be changelog instead of writing the file.
 
 ### Build-time staleness warning
 
-`kio check` and `kio build` emit an **advisory** warning when a package ships a
+Checking a whole package or building it with `kio` or `kio-prime` emits a warning when the package ships a
 `<pkg>.sig.kio` **and** the live source carries an **unrecorded breaking**
 delta against the last sealed contract — the same condition `kio sig status`
 reports as exit `80`. The warning points at `kio sig` for the details. It is
@@ -624,15 +631,17 @@ deliberately narrow and quiet:
 - a merely **nonbreaking** unrecorded drift is **silent** (it is not a
   correctness concern — only `kio sig status` reports it, as exit `81`).
 
-The warning is **advisory**: reporting it does not change the command's exit
-code or emitted artifacts. This does not make the changelog artifact-neutral:
-backends that re-emit deprecated host items still consume its history as a
-[build input](#the-signature-artifact-pkgsigkio). `kio sig status` remains the
-**authoritative, exit-coded CI gate** for unrecorded contract changes.
+By default, the command succeeds with the warning. With `check --deny-warnings`,
+it exits with code 90. The warning itself leaves emitted artifacts unchanged.
+The changelog is a [package build input](#the-signature-artifact-pkgsigkio) for
+backends that use its history. `kio sig status` reports the specific
+compatibility verdict.
 
 ### Package scope
 
-`kio sig` operates per package. With no argument it fans out over every package
+`kio sig` and `kio-prime sig` provide the same history operations. When an
+operation compares the live package, each compiler checks the package in its
+own language mode. Both commands operate per package. With no argument it fans out over every package
 in the current directory — each with its own `<pkg>.sig.kio`, its own
 generation, and an independent report / stage / commit (there is no
 cross-package rollback). It also accepts explicit package-path arguments to

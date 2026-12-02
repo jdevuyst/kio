@@ -1,3 +1,4 @@
+fractional signature generation: dyn_load_prime: malformed image — expected `sig <package> v(<generation>);` at line 1, column 9
 truncated body: dyn_load_prime: parsing module `b`, fn `broken`: expected `,` or `)` in an argument list
 import cycle: dyn_load_prime: malformed image — the module imports form a cycle among: a, b
 unresolvable import: dyn_load_prime: malformed image — module `b` imports `nope` from `a`, which declares no such item

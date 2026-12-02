@@ -37,16 +37,16 @@ use crate::sig::{self, ContractSnapshot, RecordedSurface};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const HELP_TEMPLATE: &str = "Usage: kio sig [<package-path>...]
-       kio sig stage [--force | --stdout] [<package-path>...]
-       kio sig commit [-m <message>] [--stdout] [<package-path>...]
-       kio sig uncommit [--force] [--stdout] [<package-path>...]
-       kio sig status [<package-path>...]
-       kio sig log [--breaking] [--since <version>] [<package-path>...]
+const HELP_TEMPLATE: &str = "Usage: {command} sig [<package-path>...]
+       {command} sig stage [--force] [--stdout] [<package-path>...]
+       {command} sig commit [-m <message>] [--stdout] [<package-path>...]
+       {command} sig uncommit [--force] [--stdout] [<package-path>...]
+       {command} sig status [<package-path>...]
+       {command} sig log [--breaking] [--since <version>] [<package-path>...]
 
 Record and gate a package's versioned contract changelog (`*.sig.kio`).
 
-Bare `kio sig` (no subcommand) prints a non-mutating status summary and
+Bare `{command} sig` (no subcommand) prints a non-mutating status summary and
 writes nothing. `stage` records a backward-compatible delta into the
 current draft version, erroring if the live surface breaks the last
 sealed contract; `stage --force` records a break instead. `commit` seals
@@ -61,21 +61,21 @@ is processed independently. A <package-path> (a directory or a
 `*.pkg.kio` file) scopes a subset.
 
 Options:
-  --force       on `kio sig stage`, record a break vs the sealed contract
-                into the draft; on `kio sig uncommit`, proceed with
+  --force       on `{command} sig stage`, record a break vs the sealed contract
+                into the draft; on `{command} sig uncommit`, proceed with
                 popping a sealed version back into the draft.
   -m <message>, --message <message>
-                (`kio sig commit` only) record a changelog message on the
+                (`{command} sig commit` only) record a changelog message on the
                 sealed version block. Repeat `-m` for multiple lines.
-  --breaking    (`kio sig log` only) show only versions with a breaking
+  --breaking    (`{command} sig log` only) show only versions with a breaking
                 section, and only their breaking entries.
   --since <version>
-                (`kio sig log` only) show only versions after <version>.
+                (`{command} sig log` only) show only versions after <version>.
   --stdout      (write-path commands) print the recomputed changelog to
                 stdout instead of writing the `*.sig.kio` file.
   -h, --help    Show this help and exit.
 
-Exit codes (per {base}/specs/exit-codes.md): `kio sig status` reports 0
+Exit codes (per {base}/specs/exit-codes.md): `{command} sig status` reports 0
 (clean), 80 (breaks the last sealed contract, unrecorded), 81 (stale-
 but-compatible drift), or 82 (a recorded break, not yet sealed). The
 other subcommands exit 0 on success, 40 on a recording / build error,
@@ -85,11 +85,29 @@ Invalid command-line arguments exit 2; I/O or internal errors exit 1.
 See {base}/specs/cli.md#kio-sig-subcommand for full command behavior.";
 
 pub fn run(args: &[String]) -> ExitCode {
-    if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("{}", crate::documentation_help(HELP_TEMPLATE));
-        return ExitCode::Success;
-    }
+    run_in_mode(args, cfg!(not(feature = "surface")))
+}
 
+enum ValueOption {
+    Message,
+    Since,
+}
+
+impl ValueOption {
+    fn from_arg(arg: &str) -> Option<Self> {
+        match arg {
+            "-m" | "--message" => Some(Self::Message),
+            "--since" => Some(Self::Since),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) fn is_value_option(arg: &str) -> bool {
+    ValueOption::from_arg(arg).is_some()
+}
+
+pub(crate) fn run_in_mode(args: &[String], prime_only: bool) -> ExitCode {
     // The subcommand is the first non-flag positional that isn't a
     // package path. `stage`, `commit`, `uncommit`, `status`, `log` are
     // reserved keywords; a bare `kio sig` (no subcommand) is a
@@ -105,51 +123,47 @@ pub fn run(args: &[String]) -> ExitCode {
     let mut parsed_subcommand = false;
     while i < args.len() {
         let arg = &args[i];
-        match arg.as_str() {
-            // `--force` is a flag, parsed independently of the
-            // subcommand; it is honored only on `kio sig stage` (Record),
-            // and rejected with a Usage error on any other subcommand
-            // (see the post-loop guard) so `status --force` never
-            // silently runs a mutating forced record.
-            "--force" => force = true,
-            "--stdout" => stdout = true,
-            // `-m` / `--message` carries the changelog message recorded on
-            // the version block `kio sig commit` seals. The value is the
-            // next token; multiple `-m` flags join with newlines (each
-            // becomes its own `///` line, like `git commit -m … -m …`).
-            "-m" | "--message" => {
-                i += 1;
-                let Some(value) = args.get(i) else {
-                    eprintln!("error: `{arg}` requires a message argument");
-                    return ExitCode::Usage;
+        if let Some(option) = ValueOption::from_arg(arg) {
+            i += 1;
+            let Some(value) = args.get(i) else {
+                let operand = match option {
+                    ValueOption::Message => "message",
+                    ValueOption::Since => "<version>",
                 };
-                match &mut message {
+                eprintln!("error: `{arg}` requires a {operand} argument");
+                return ExitCode::Usage;
+            };
+            match option {
+                ValueOption::Message => match &mut message {
                     Some(existing) => {
                         existing.push('\n');
                         existing.push_str(value);
                     }
                     None => message = Some(value.clone()),
-                }
-            }
-            // `--breaking` / `--since N` are `kio sig log` display filters
-            // (validated against the subcommand in the post-loop guard).
-            "--breaking" => log_breaking = true,
-            "--since" => {
-                i += 1;
-                let Some(value) = args.get(i) else {
-                    eprintln!("error: `--since` requires a <version> argument");
-                    return ExitCode::Usage;
-                };
-                match value.parse::<u32>() {
-                    Ok(v) => log_since = Some(v),
+                },
+                ValueOption::Since => match value.parse::<u32>() {
+                    Ok(version) => log_since = Some(version),
                     Err(_) => {
                         eprintln!(
                             "error: `--since` <version> must be a non-negative integer, got `{value}`"
                         );
                         return ExitCode::Usage;
                     }
-                }
+                },
             }
+            i += 1;
+            continue;
+        }
+        match arg.as_str() {
+            "-h" | "--help" => {
+                let command = if prime_only { "kio-prime" } else { "kio" };
+                let help = HELP_TEMPLATE.replace("{command}", command);
+                println!("{}", crate::documentation_help(&help));
+                return ExitCode::Success;
+            }
+            "--force" => force = true,
+            "--stdout" => stdout = true,
+            "--breaking" => log_breaking = true,
             other if other.starts_with("--") => {
                 eprintln!("error: unknown flag for `kio sig`: {other}");
                 return ExitCode::Usage;
@@ -252,6 +266,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 stdout,
                 message.as_deref(),
                 &log_filter,
+                prime_only,
                 cap,
             )
         },
@@ -414,6 +429,7 @@ fn run_one(
     stdout: bool,
     message: Option<&str>,
     log_filter: &LogFilter,
+    prime_only: bool,
     cap: &mut CapturedOutput,
 ) -> ExitCode {
     // Find the package file + name first; every subcommand needs it.
@@ -436,7 +452,7 @@ fn run_one(
 
     // The remaining commands need the typechecked package. The `1x`
     // typecheck cascade short-circuits here, before any sig comparison.
-    let validated = match typecheck_package(pkg_dir, cap) {
+    let validated = match typecheck_package(pkg_dir, prime_only, cap) {
         Ok(p) => p,
         Err(code) => return code,
     };
@@ -1725,22 +1741,8 @@ fn sig_change_set_names(
     names
 }
 
-/// Emit a build-time advisory warning when a package's `*.sig.kio`
-/// changelog is present **and** the live surface has an **unrecorded
-/// breaking** delta against the last sealed contract — the same `80`
-/// condition [`status_exit_code`] gates on.
-///
-/// Called from the `kio check` / `kio build` paths. It is **advisory**:
-/// it only writes to stderr and never changes the caller's exit code.
-/// It is **silent** when there is no sig file (open-world: a package with
-/// no changelog builds identically), when the drift is only compatible,
-/// when a break is already recorded (the author acknowledged it), and
-/// when the surface is clean.
-///
-/// `package` is the typechecked root package; `pkg_dir` is its package
-/// root (where the `<pkg>.sig.kio` lives). Any I/O / parse / replay
-/// hiccup degrades to silence — this is an advisory, not a gate, so it
-/// must never break a build that would otherwise succeed.
+/// Warn when the live package breaks the last sealed contract and the draft
+/// has not recorded the break. Returns whether the warning was emitted.
 pub fn warn_if_unrecorded_breaking(package: &Package<crate::ast::Prime>, pkg_dir: &Path) -> bool {
     let Some(lines) = unrecorded_breaking_advisory(package, pkg_dir) else {
         return false;
@@ -1826,8 +1828,7 @@ fn unrecorded_breaking_for_existing(
     // (an unrecorded incompatibility): a breaking delta vs the sealed
     // contract that the draft does not already record. A recorded break
     // (82) or a merely-compatible drift (81) does not warn here.
-    let break_recorded = breaking_recorded(Some(existing), &plan.recomputed);
-    if !plan.report.is_breaking() || break_recorded {
+    if !plan.report.is_breaking() || breaking_recorded(Some(existing), &plan.recomputed) {
         return None;
     }
 
@@ -2167,15 +2168,20 @@ fn load_sig_file(
 /// before any sig comparison runs.
 fn typecheck_package(
     pkg_dir: &Path,
+    prime_only: bool,
     cap: &mut CapturedOutput,
 ) -> Result<crate::prime::typer::ValidatedPrimePackage, ExitCode> {
-    let workspace =
-        crate::cmd::check::compile_workspace_at_buffered(pkg_dir, false, false, &mut cap.stderr)?;
+    let workspace = crate::cmd::check::compile_workspace_at_buffered(
+        pkg_dir,
+        prime_only,
+        false,
+        &mut cap.stderr,
+    )?;
     // `skip_ok = false` always materializes the root.
     workspace.root_package.ok_or(ExitCode::Internal)
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::pass::parser::parse_signature_file;
@@ -2715,6 +2721,7 @@ v(2) {
                 false,
                 None,
                 &LogFilter::default(),
+                cfg!(not(feature = "surface")),
                 &mut output,
             );
             assert_eq!(code, expected, "{}\n{}", output.stdout, output.stderr);
@@ -2797,6 +2804,7 @@ v(1) {
             false,
             None,
             &LogFilter::default(),
+            cfg!(not(feature = "surface")),
             &mut output,
         );
         assert_eq!(code, ExitCode::Build, "{}", output.stderr);

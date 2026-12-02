@@ -21,10 +21,6 @@
 #
 # The flow mutates (rewrites `api.kio`, writes `app.sig.kio`), so it runs
 # in a private scratch copy of `workdir`.
-#
-# `kio sig` is surface-only (kio-prime rejects it), so the case carries
-# IS_KIO_PRIME (its module source is Kio'-shaped) plus SKIP_KIO_PRIME_RUN
-# to opt out of the kio-prime run.
 set -u
 
 scratch=$(mktemp -d) || { printf 'cannot make scratch dir\n' >&2; exit 1; }

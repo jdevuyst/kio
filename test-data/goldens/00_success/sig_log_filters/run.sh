@@ -10,9 +10,6 @@
 #
 # Changelog messages are kept generic ("gen N") so the item-name
 # assertions match the declarations themselves, not a message mention.
-#
-# `kio sig` is surface-only (kio-prime rejects it), so the case carries
-# IS_KIO_PRIME plus SKIP_KIO_PRIME_RUN.
 set -u
 
 scratch=$(mktemp -d) || { printf 'cannot make scratch dir\n' >&2; exit 1; }

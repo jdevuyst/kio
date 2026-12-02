@@ -11,10 +11,6 @@
 #
 # Check the advisory during compilation and the independent signature status.
 # Build in a private copy to keep generated files out of the input.
-#
-# `kio sig` is surface-only (kio-prime rejects it), so the case carries
-# IS_KIO_PRIME (its module source is Kio'-shaped) plus SKIP_KIO_PRIME_RUN
-# to opt out of the kio-prime run.
 set -eu
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT

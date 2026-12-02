@@ -12,10 +12,6 @@
 #
 # Both pinned bugs flipped 82 -> 80, a wrong CI gate on realistic input.
 # The case also asserts `commit` succeeds on the reordered recorded break.
-#
-# `kio sig` is surface-only (kio-prime rejects it), so the case carries
-# IS_KIO_PRIME (its module sources are Kio'-shaped) plus
-# SKIP_KIO_PRIME_RUN to opt out of the kio-prime run.
 set -u
 
 scratch=$(mktemp -d) || { printf 'cannot make scratch dir\n' >&2; exit 1; }

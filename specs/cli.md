@@ -189,7 +189,8 @@ callers, so the checker can warn when it is unused.
 Pass `--deny-warnings` to make a successful check exit with code 90 if it
 emitted any warning, including a signature advisory or a cache-write warning.
 Compilation and usage errors keep their own exit codes. A module selector
-validates membership while warnings still cover the whole selected package.
+validates membership. Unused-code warnings still cover the whole selected package.
+The signature advisory applies only to a whole-package check.
 
 ## `kio build`
 
@@ -445,7 +446,9 @@ snippets) so the author can see what was actually compiled.
 
 ## `kio sig <subcommand>`
 
-Records and gates a package's versioned **contract-surface changelog** (`<pkg>.sig.kio`). The full contract — the compatibility relation, the changelog grammar, and the per-subcommand semantics — is specified in [`versioning.md`](versioning.md); this section is the command-line surface.
+Both `kio sig` and `kio-prime sig` inspect and manage a package's history. Commands that typecheck the package use the source language accepted by that compiler.
+
+The command records and gates the package's versioned **contract-surface changelog** (`<pkg>.sig.kio`). The full contract — the compatibility relation, the changelog grammar, and the per-subcommand semantics — is specified in [`versioning.md`](versioning.md); this section is the command-line surface.
 
 Bare `kio sig` is **non-mutating**: it prints the status summary for the package (the same compatibility state `kio sig status` gates on). On a package with no `<pkg>.sig.kio` yet it prints a discoverability line pointing at `kio sig commit` to seal `v(1)`.
 
@@ -461,7 +464,7 @@ The write-path subcommands (`stage`, `commit`, `uncommit`) accept `--stdout` to 
 
 **Package scope.** `kio sig` operates per package: an argument that names an existing path (a directory or a `*.pkg.kio` file) is a **package selector**, anything else is not a valid `kio sig` positional. With no selector it discovers and processes every package in the current directory's subtree, each with its own changelog and generation (no cross-package rollback); with selectors it scopes a subset.
 
-**Build-time staleness warning.** `kio check` and `kio build` emit an advisory warning when a package ships a `<pkg>.sig.kio` **and** the live source carries an unrecorded **breaking** delta. Reporting the warning does not change the command's exit code or emitted artifacts; signature history can still affect deprecated host-item re-emission. A nonbreaking drift is silent; a sig-less package gets no warning. `kio sig status` remains the exit-coded gate. See [`versioning.md` § Build-time staleness warning](versioning.md#build-time-staleness-warning).
+**Build-time staleness warning.** When a package has a `<pkg>.sig.kio`, checking the whole package or building it warns about an unrecorded break against its last sealed contract. The same rule applies to `kio-prime check` and `kio-prime build`. By default the command succeeds with the warning. With `check --deny-warnings`, it exits with code 90. Use `kio sig status` for the detailed compatibility verdict. See [Build-time staleness warning](versioning.md#build-time-staleness-warning).
 
 ## `kio lsp`
 

@@ -280,10 +280,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
     // root materialized to compare the live surface against the sealed
     // contract. A package with no sig keeps the cache fast path
     // (open-world: it builds / checks identically).
-    #[cfg(feature = "surface")]
     let has_sig = selectors.is_empty() && cwd_has_sig_file(&cwd);
-    #[cfg(not(feature = "surface"))]
-    let has_sig = false;
     let skip_ok = selectors.is_empty() && crate::cache::policy::caches_enabled() && !has_sig;
     // Dependencies are materialized at `kio dep fetch`/`update` and committed;
     // analysis walks their re-rooted modules as ordinary source. `check` does
@@ -306,7 +303,6 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         }
     }
 
-    #[cfg(feature = "surface")]
     let signature_warning = selectors.is_empty()
         && typed.root_package.as_ref().is_some_and(|root| {
             let pkg_dir = root
@@ -314,10 +310,8 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
                 .and_then(|f| f.entry().file_path.parent())
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(&cwd);
-            crate::cmd::sig::warn_if_unrecorded_breaking(root.package(), pkg_dir)
+            super::sig::warn_if_unrecorded_breaking(root.package(), pkg_dir)
         });
-    #[cfg(not(feature = "surface"))]
-    let signature_warning = false;
 
     typed.emit_source_warnings();
     let mut operational = typed.operational_warnings;
@@ -334,8 +328,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
 /// the `kio check` no-selector path out of the package-check cache so
 /// the contract-staleness advisory has the typed root to compare. A
 /// discovery hiccup degrades to `false` (keep the cache fast path) — the
-/// advisory is best-effort, never a gate.
-#[cfg(feature = "surface")]
+/// advisory compares the contract only when its history can be read.
 fn cwd_has_sig_file(cwd: &Path) -> bool {
     let Ok(roots) = package_collection::discover_package_roots(cwd) else {
         return false;
@@ -9804,7 +9797,6 @@ fn eprint_error_with_sources(
 /// As [`eprint_error`], but renders into `buf` (with a trailing newline,
 /// matching the `eprintln!` form) rather than printing to stderr. Used by
 /// `cmd::sig`, which captures diagnostics into a buffer.
-#[cfg(feature = "surface")]
 pub(crate) fn render_error(path: &Path, source: &str, err: &Error, buf: &mut String) {
     let color = crate::diagnostic::ColorMode::for_stderr();
     buf.push_str(&crate::diagnostic::render(

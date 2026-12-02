@@ -6,7 +6,14 @@ It is organized in three layers; the Kio' grammar is syntactically nested inside
 
 1. **[Kio' grammar](#kio-grammar)** — the strict subset of Kio specified by [`prime.md`](prime.md); codegen runs against this subset.
 2. **[Kio surface extensions](#kio-surface-extensions)** — everything the full surface ([`language.md`](language.md)) adds on top of Kio'. Each surface form desugars to Kio' (or runs an elaborator pass that elaborates to Kio') before reaching codegen; see the prose pages for the per-form desugaring.
-3. **[Package files](#package-files)** — the package-root file shapes, described in [`package.md`](package.md). A package file (`<name>.pkg.kio`) is an independent file shape: it starts with `pkg <name>;`, admits optional `build` and `bridge { … }` blocks in either order; the latter contains module-path globs that select which modules form the package's host boundary. There is no separate build-file shape. A dependency-declaration file (`<local>.dep.kio`) is a second package-root file shape: it starts with `dep <local>;` and names one cross-package dependency. A dependency lock file (`<local>.lock.kio`) starts with `lock <local>;` and pins the commit a remote `git` dependency's `ref` resolved to.
+3. **[Package files](#package-files)** — the package manifest, signature changelog, dependency declarations and lock files described in [`package.md`](package.md).
+
+The first declaration in every `.kio` file identifies that file within its package.
+Its keyword gives the file kind, and its name gives the module path (`mod`),
+package name (`pkg` or `sig`), or local dependency name (`dep` or `lock`).
+Together they determine the file's path relative to the package root. For example,
+`mod api/users;` belongs in `api/users.kio`, and `sig app v(2);` belongs in
+`app.sig.kio`. The latter also gives the open changelog generation.
 
 A program that parses against the Kio' productions is *syntactically* Kio'. A program that parses against Kio' ∪ Kio surface extensions is *syntactically* Kio. Neither claim implies well-typedness or well-resolvedness — those are separate properties checked by later compiler phases.
 

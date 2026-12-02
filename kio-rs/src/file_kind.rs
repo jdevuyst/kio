@@ -1,7 +1,7 @@
 //! The one recognizer for what kind of `.kio` file a path names.
 //!
-//! Kio has several on-disk file kinds, all sharing the `.kio` extension
-//! and distinguished only by their filename suffix:
+//! The filename suffix selects the expected grammar. The first declaration
+//! identifies the file's kind and name within its package.
 //!
 //! - `<name>.pkg.kio` — a package file (the boundary contract).
 //! - `<name>.sig.kio` — a package-signature changelog (`kio sig`).

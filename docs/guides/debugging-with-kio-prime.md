@@ -84,5 +84,8 @@ containing those surface test declarations is not a Kio' artifact.
 The reduced compiler's `kio-prime check` validates a Prime-only source tree;
 it does not run claims. Selecting one module does not exclude sibling test
 modules from that check, so validate the Prime-only source or emitted artifact
-separately from the test-containing tree. To exercise host/runtime behavior,
+separately from the test-containing tree. To inspect or change the contract
+history of a Kio' package, use `kio-prime sig`. For example, run
+`kio-prime sig status` in the emitted directory to check it against the
+same sealed versions as the source package. To exercise host/runtime behavior,
 build the package and invoke it from its host; `equiv` leaves host calls opaque.

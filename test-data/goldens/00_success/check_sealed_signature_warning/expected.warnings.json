@@ -1,0 +1,13 @@
+{
+  "app": {
+    "reason": "The package removed its sealed export api.serve. Both checking and building report the unrecorded break.",
+    "operations": {
+      "check": {
+        "signature": true
+      },
+      "build": {
+        "signature": true
+      }
+    }
+  }
+}

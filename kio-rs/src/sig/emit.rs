@@ -29,7 +29,7 @@ pub fn emit_signature_file(file: &SignatureFile<Surface>) -> String {
 
 /// Canonical comparison text uses the same projection and ordering as source
 /// rendering, with presentation removed before width-dependent layout.
-#[cfg(all(feature = "cli", feature = "surface"))]
+#[cfg(feature = "cli")]
 pub(crate) fn emit_signature_comparison(file: &SignatureFile<Surface>) -> String {
     SignatureRenderer { trivia: false }.emit_file(file)
 }

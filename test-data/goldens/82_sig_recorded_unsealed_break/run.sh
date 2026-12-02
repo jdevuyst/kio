@@ -12,10 +12,6 @@
 #
 # `kio sig status` writes nothing, so the case runs in the shared
 # `workdir/` without a scratch copy.
-#
-# `kio sig` is surface-only (kio-prime rejects it), so the case carries
-# IS_KIO_PRIME (its module source is Kio'-shaped) plus SKIP_KIO_PRIME_RUN
-# to opt out of the kio-prime run.
 set -u
 cd workdir || exit 1
 exec "$KIO_BIN" sig status

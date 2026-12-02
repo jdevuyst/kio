@@ -18,7 +18,6 @@ pub mod init;
 pub mod module_selector;
 pub mod package_fanout;
 
-#[cfg(feature = "surface")]
 pub mod sig;
 
 #[cfg(feature = "surface")]

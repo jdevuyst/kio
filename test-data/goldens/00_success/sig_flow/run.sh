@@ -9,11 +9,6 @@
 # rather than in `workdir` itself — the harness may run this case on
 # several impls concurrently against one shared `workdir`, and in-place
 # mutation would let them stomp each other.
-#
-# `kio sig` is a surface-only command (kio-prime rejects it), so the
-# case carries IS_KIO_PRIME (its module sources are Kio'-shaped) plus
-# SKIP_KIO_PRIME_RUN to opt out of the kio-prime run while keeping the
-# source biconditional honest.
 set -u
 
 scratch=$(mktemp -d) || { printf 'cannot make scratch dir\n' >&2; exit 1; }

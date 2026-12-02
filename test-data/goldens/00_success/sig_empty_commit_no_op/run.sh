@@ -4,10 +4,6 @@
 # phantom version generation with no block (a non-contiguous changelog).
 # The pinned bug advanced the generation anyway; the fix prints a
 # nothing-to-seal message, exits 0, and writes no `*.sig.kio`.
-#
-# `kio sig` is surface-only (kio-prime rejects it), so the case carries
-# IS_KIO_PRIME (its module sources are Kio'-shaped) plus
-# SKIP_KIO_PRIME_RUN to opt out of the kio-prime run.
 set -u
 
 scratch=$(mktemp -d) || { printf 'cannot make scratch dir\n' >&2; exit 1; }

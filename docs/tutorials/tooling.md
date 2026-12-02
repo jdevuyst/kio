@@ -288,6 +288,8 @@ kio sig status
 - `82` — a break is recorded but not yet sealed (run `kio sig commit`);
 - `80` — the source **breaks** the sealed contract and the break is unrecorded (acknowledge with `kio sig stage --force`, or reconcile the source).
 
+If you remove a sealed export without recording it, a whole-package check or build also warns you. Building the `kio-prime` target carries that history into the output directory. You can run `kio-prime sig status` there and get the same compatibility verdict. Use `check --deny-warnings` to make that warning fail the check.
+
 Right after our `stage` / `commit`, `kio sig status` is clean and exits `0`. Add a new `pub fn` later and it reports `81`; `kio sig stage` then records it and clears the gate again. Bare `kio sig` prints the same status summary without changing anything, so it is the safe command to run when you just want to look.
 
 ## Chapter 8 — The loop, end to end

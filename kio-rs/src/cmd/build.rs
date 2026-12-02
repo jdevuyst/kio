@@ -545,28 +545,20 @@ fn build_one_package(
         None
     };
 
-    // Advisory: if a `*.sig.kio` changelog is present and the live
-    // surface breaks the last sealed contract (unrecorded), warn on
-    // stderr. This never changes the build's exit code — a package with
-    // no sig builds identically (open-world).
-    #[cfg(feature = "surface")]
-    {
-        workspace.operational_warnings.signature = if let Some(prepared) = &prepared_build_signature
-        {
-            crate::cmd::sig::warn_if_unrecorded_breaking_with_prefix_buffered(
-                root_pkg.package(),
-                &prepared.file,
-                &prepared.prefix,
-                &mut cap.stderr,
-            )
-        } else {
-            crate::cmd::sig::warn_if_unrecorded_breaking_buffered(
-                root_pkg.package(),
-                pkg_dir,
-                &mut cap.stderr,
-            )
-        };
-    }
+    workspace.operational_warnings.signature = if let Some(prepared) = &prepared_build_signature {
+        crate::cmd::sig::warn_if_unrecorded_breaking_with_prefix_buffered(
+            root_pkg.package(),
+            &prepared.file,
+            &prepared.prefix,
+            &mut cap.stderr,
+        )
+    } else {
+        crate::cmd::sig::warn_if_unrecorded_breaking_buffered(
+            root_pkg.package(),
+            pkg_dir,
+            &mut cap.stderr,
+        )
+    };
 
     // Phase 4b: resolve the enriched-IR cache from the build block's
     // `cache` field. `cache "<path>";` activates every on-disk
@@ -2970,19 +2962,11 @@ fn kio_prime_backend(
         )));
     }
     let target_dir = cwd.join(out_path);
-    // The sig is a declared build input; fold its bytes into the cache
-    // key for uniformity with the other backends. kio-prime re-emits the
-    // package's Kio′ and does not read the sig, so its output is
-    // unchanged by a sig edit (a spurious-but-sound miss). See
-    // `append_package_fingerprint`.
-    let sig_content = read_sig_content(
-        cwd,
-        &package
-            .package_file()
-            .expect("kio build validates the root package file before backend dispatch")
-            .entry()
-            .package_name,
-    )?;
+    let manifest = package
+        .package_file()
+        .expect("build requires a package file");
+    let package_name = &manifest.entry().package_name;
+    let sig_content = read_sig_content(cwd, package_name)?;
     let artifact_key = artifact_key_for_package_if_enabled(
         artifact_cache,
         "kio-prime",
@@ -3047,18 +3031,15 @@ fn kio_prime_backend(
         .collect::<Result<Vec<()>, _>>()?;
     let emit_write_ms = build_timing::elapsed_ms(emit_write_start);
 
-    // Package file (if the package declares one). Re-emit by
-    // formatting the parsed AST: the typer already validated it. The
-    // re-emitted file carries the package's `build { ... }` block
-    // verbatim (it threads through every phase), so the Kio'-output
-    // directory re-builds as a fresh package without a separate
-    // build-file copy.
     let package_write_start = Instant::now();
-    if let Some(entry) = package.package_file() {
-        let source = kio_prime::emit_package_file(entry);
-        let out_file = target_dir.join(format!("{}.pkg.kio", entry.entry().package_name));
-        fs::write(&out_file, source).map_err(|e| {
-            BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&out_file)))
+    let source = kio_prime::emit_package_file(manifest);
+    let path = target_dir.join(format!("{package_name}.pkg.kio"));
+    fs::write(&path, source)
+        .map_err(|e| BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&path))))?;
+    if let Some(history) = sig_content {
+        let path = target_dir.join(format!("{package_name}.sig.kio"));
+        fs::write(&path, history).map_err(|e| {
+            BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&path)))
         })?;
     }
     let package_write_ms = build_timing::elapsed_ms(package_write_start);

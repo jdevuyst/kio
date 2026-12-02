@@ -413,6 +413,10 @@ declarations. Never reconstruct provenance from generated spelling, and never
 let a history-only item enter loader matching, current-host validation, or an
 execution-capable facade plan.
 
+When testing a rebuild from emitted Kio', use the emitted package directly.
+An original package's changelog must survive the build itself. Supplying
+another copy in the harness can conceal a change to the host interface.
+
 Retained closures keep their own frozen nominal declarations. If one exact
 identity has incompatible snapshots, the live snapshot wins and roots that
 depend on a conflicting retained snapshot are omitted; two conflicting

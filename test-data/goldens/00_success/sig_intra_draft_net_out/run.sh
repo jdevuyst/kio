@@ -9,9 +9,6 @@
 #
 # The flow mutates the package, so it runs in a private scratch copy of
 # `workdir`.
-#
-# `kio sig` is surface-only (kio-prime rejects it), so the case carries
-# IS_KIO_PRIME plus SKIP_KIO_PRIME_RUN.
 set -u
 
 scratch=$(mktemp -d) || { printf 'cannot make scratch dir\n' >&2; exit 1; }

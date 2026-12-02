@@ -101,6 +101,10 @@ fn fuel_diag() -> String {
 /// resulting diagnostic.
 pub fn main() {
   print(diag_of(
+  , "fractional signature generation: "[String]
+  , load_package("sig app v(1.5); mod a;"[String])
+  ));
+  print(diag_of(
   , "truncated body: "[String]
   , load_package("mod hostapi;\n\nhost type I32 role(i32);\n\nhost fn add_i32(p0: I32, p1: "
                  "I32) -> I32;\nmod a;\n\nimport hostapi {type I32; fn add_i32}\n\npub fn ok(x: "

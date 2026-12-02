@@ -1,0 +1,16 @@
+pkg app;
+
+build {
+  target js {
+    out "out/js/";
+    baseline es2020
+  };
+
+  target kio-prime {
+    out "out/kio-prime/"
+  }
+}
+
+bridge {
+  api
+}

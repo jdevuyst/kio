@@ -80,7 +80,7 @@ import loader { type Member_decl; type Members; fn member_info; fn member_name; 
 import loader { type Module; type Modules; type Pgroups; type Pnames }
 import loader { type Recursive_type_scope; fn no_recursive_type_scope; fn recursive_type_scope }
 import loader { type Visibility; fn private_visibility; fn public_visibility; fn scoped_visibility }
-import macros/control { macro if }
+import macros/control { macro if; op_macro _ && .__ }
 import macros/match { macro match }
 import macros/spine_macros { macro widen_sum }
 import parse { fn mk_nt_info; fn ntab_cons; fn ntab_nil }
@@ -107,7 +107,7 @@ import token { type Token; type Toks }
 // name offset, alongside the host-fn and type-introducing name sets. This
 // module produces those records from the **source text the Prime emit
 // writes** (`kio build`'s `kio-prime` target), so a host feeds the emitted
-// tree — every module plus the `.pkg.kio` manifest — and gets a loaded
+// tree, including the manifest and any signature history, and gets a loaded
 // image. The image is human-readable Kio' source, not an opaque blob; this
 // scanner reads its module-level grammar.
 //
@@ -115,7 +115,7 @@ import token { type Token; type Toks }
 // (`specs/grammar.md` § Productions (Kio')):
 //
 //   /// doc                        (line comments — the lexer skips these)
-//   module a/b/c;
+//   mod a/b/c;
 //   import m { fn a; type B }      (selective imports)
 //   import path/to/m as p;        (module aliases)
 //   import __intrinsics__;
@@ -3079,6 +3079,124 @@ fn pscan_bridge(ts: Toks, w: Wip, ms_rev: Modules, bridge: Bridge_scan) -> Pscan
   }
 }
 
+// The lexer removes separators from a numeric token and retains its sign,
+// decimal point and exponent. Signature generations use unsigned integers.
+fn generation_number(number: Tk_num) -> Bool {
+  let text = Tk_num.get(number);
+  loop(
+  , .(offset: I32) {
+      match(string_code_at(text, offset)) {
+        .(code: I32) {
+          if(is_digit(code)) {
+            widen_sum(add_i32(offset, 1[I32]))[I32 | Bool]
+          } else {
+            widen_sum(.f[Bool])[I32 | Bool]
+          }
+        };
+        .() { widen_sum(.t[Bool])[I32 | Bool] }
+      }
+    }
+  , 0[I32]
+  )
+}
+
+fn signature_generation(ts: Toks, delimiter: I32, message: String) -> Toks | Diag {
+  let number = rest(rest(ts));
+  let close = rest(number);
+  let integer =
+    match(peek(number)) {
+      .(t: Token) {
+        match(un_token(t)) {
+          .(n: Tk_num) { generation_number(n) };
+          .() { .f[Bool] }
+        }
+      };
+      .() { .f[Bool] }
+    };
+  if(head_word_is(ts, "v"[String])
+       && head_is(rest(ts), c_lparen())
+       && integer
+       && head_is(close, c_rparen())
+       && head_is(rest(close), delimiter)) {
+    widen_sum(rest(rest(close)))[Toks | Diag]
+  } else {
+    widen_sum(mk_diag_at(message, head_pos(ts)))[Toks | Diag]
+  }
+}
+
+// Version blocks can contain historical module sections. Only braces in the
+// token stream delimit them; braces in strings and comments are data.
+fn skip_signature_history(start: Toks) -> Toks | Diag {
+  loop(
+  , .(cur: Toks, depth: I32) {
+      if(eq_i32(depth, 0[I32])) {
+        if(head_word_is(cur, "v"[String])) {
+          match(signature_generation(
+          , cur
+          , c_lbrace()
+          , "dyn_load_prime: malformed image — expected a signature version block"[String]
+          )) {
+            .(body: Toks) { widen_sum((body, 1[I32]))[(Toks & I32) | Toks | Diag] };
+            .(d: Diag) { widen_sum(d)[(Toks & I32) | Toks | Diag] }
+          }
+        } else {
+          widen_sum(cur)[(Toks & I32) | Toks | Diag]
+        }
+      } else match(peek(cur)) {
+        (
+        , .(_token: Token) {
+            let tail = rest(cur);
+            if(head_is(cur, c_rbrace())) {
+              if(eq_i32(depth, 1[I32])) {
+                widen_sum((drop(tail, c_semi()), 0[I32]))[(Toks & I32) | Toks | Diag]
+              } else {
+                widen_sum((tail, sub_i32(depth, 1[I32])))[(Toks & I32) | Toks | Diag]
+              }
+            } else if(head_is(cur, c_lbrace())) {
+              widen_sum((tail, add_i32(depth, 1[I32])))[(Toks & I32) | Toks | Diag]
+            } else {
+              widen_sum((tail, depth))[(Toks & I32) | Toks | Diag]
+            }
+          }
+        , .() {
+            widen_sum(mk_diag_at(
+            , "dyn_load_prime: malformed image — unterminated signature version block"[String]
+            , head_pos(start)
+            ))[(Toks & I32) | Toks | Diag]
+          }
+        )
+      }
+    }
+  , (start, 0[I32])
+  )
+}
+
+fn pscan_signature(ts: Toks, w: Wip, ms_rev: Modules, bridge: Bridge_scan) -> Pscan_step {
+  let message =
+    "dyn_load_prime: malformed image — expected `sig <package> "
+    "v(<generation>);`"[String];
+  let generation =
+    match(head_word(rest(ts))) {
+      .(_name: String) { signature_generation(rest(rest(ts)), c_semi(), message) };
+      .() { widen_sum(mk_diag_at(message, head_pos(ts)))[Toks | Diag] }
+    };
+  match(generation) {
+    (
+    , .(versions: Toks) {
+        match(skip_signature_history(versions)) {
+          (
+          , .(after: Toks) {
+              widen_sum((after, (fresh_wip(""[String]), (flush_wip(w, ms_rev), bridge))))[Pscan_step]
+            }
+          , .(d: Diag) { widen_sum(pscan_err(d))[Pscan_step] }
+          )
+        }
+      }
+    , .(d: Diag) { widen_sum(pscan_err(d))[Pscan_step] }
+    )
+  }
+}
+
 fn pscan_step(st: Pscan_state) -> Pscan_step {
   match(st) {
     .(ts: Toks, w: Wip, ms_rev: Modules, bridge: Bridge_scan) {
@@ -3116,6 +3234,8 @@ fn pscan_step(st: Pscan_state) -> Pscan_step {
                   }
                 )
               }
+            } else if(head_word_is(ts, "sig"[String])) {
+              pscan_signature(ts, w, ms_rev, bridge)
             } else if(head_word_is(ts, "pkg"[String])) {
               match(head_word(rest(ts))) {
                 (

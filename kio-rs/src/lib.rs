@@ -402,6 +402,7 @@ Subcommands:
   fmt [<path>...]             Format Kio' source files in place.
   cache <subcommand>          Manage the package's Kio-semantic on-disk
                               caches — see `kio --help`.
+  sig [<subcommand>]          Inspect, stage, or seal the package's signature history.
   dep <subcommand>            Manage the package's declared dependencies
                               (`dep fetch` / `dep update`) — see
                               `kio --help`.
@@ -557,17 +558,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         "dep" => cmd::dep::run(&args[1..]),
         #[cfg(feature = "surface")]
         "test" => cmd::test::run(&args[1..], prime_only),
-        #[cfg(feature = "surface")]
-        "sig" => {
-            if prime_only {
-                eprintln!("error: unknown subcommand: sig");
-                eprintln!();
-                eprintln!("{usage}");
-                ExitCode::Usage
-            } else {
-                cmd::sig::run(&args[1..])
-            }
-        }
+        "sig" => cmd::sig::run_in_mode(&args[1..], prime_only),
         #[cfg(feature = "surface")]
         "doc" => {
             if prime_only {
@@ -630,13 +621,11 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
             // mirrors the dispatch arms reachable in this mode/build
             // (the prime binary advertises a smaller set); `debug`
             // stays unadvertised, so it's excluded.
-            let mut candidates: Vec<&str> = vec!["check", "build", "fmt", "cache", "dep"];
+            let mut candidates: Vec<&str> = vec!["check", "build", "fmt", "cache", "dep", "sig"];
             if !prime_only {
                 candidates.extend(["init", "completions"]);
                 #[cfg(feature = "surface")]
                 candidates.push("test");
-                #[cfg(feature = "surface")]
-                candidates.push("sig");
                 #[cfg(feature = "surface")]
                 candidates.push("doc");
                 #[cfg(all(feature = "surface", feature = "lsp"))]
@@ -661,12 +650,12 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
 
 #[cfg(feature = "cli")]
 fn strip_no_cache_flags(args: &[String]) -> Vec<String> {
-    // Package-option values and targets after `--` are literal; an
-    // unconsumed `--no-cache` before `--` remains a global option.
-    let build = args
+    // Command-owned option operands and build targets after `--` are
+    // literal. An unconsumed `--no-cache` remains a global option.
+    let command = args
         .iter()
         .find(|arg| arg.as_str() != "--no-cache")
-        .is_some_and(|arg| arg == "build");
+        .map(String::as_str);
     let mut value = false;
     let mut ended = false;
     args.iter()
@@ -675,9 +664,13 @@ fn strip_no_cache_flags(args: &[String]) -> Vec<String> {
                 value = false;
                 return true;
             }
-            if build {
-                value = cmd::build::is_value_option(arg);
-                ended = arg.as_str() == "--";
+            match command {
+                Some("build") => {
+                    value = cmd::build::is_value_option(arg);
+                    ended = arg.as_str() == "--";
+                }
+                Some("sig") => value = cmd::sig::is_value_option(arg),
+                _ => {}
             }
             arg.as_str() != "--no-cache"
         })

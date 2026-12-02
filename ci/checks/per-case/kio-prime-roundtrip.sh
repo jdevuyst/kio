@@ -163,14 +163,6 @@ if ! (
   exit 1
 fi
 
-# Signature history is a package input, not part of Kio'. Preserve it across
-# the phase boundary so both routes see the same compatibility contract.
-for signature in "$scratch/case"/*.sig.kio; do
-  if [ -f "$signature" ]; then
-    cp "$signature" "$emitted/"
-  fi
-done
-
 if ! (
   cd "$emitted"
   KIO_TEST_WARNING_INPUT=emitted-prime "$KIO_PRIME_BIN" --no-cache build __kio_roundtrip_target --package "$package_name"

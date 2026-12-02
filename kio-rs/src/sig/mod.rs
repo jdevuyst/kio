@@ -39,14 +39,14 @@ mod validate;
 mod verdict;
 
 pub use digest::contract_digest;
-#[cfg(all(feature = "cli", feature = "surface"))]
+#[cfg(feature = "cli")]
 pub(crate) use draft::compute_draft_with_prefix;
 pub use draft::{DraftPlan, compute_draft, replay_through};
-#[cfg(all(feature = "cli", feature = "surface"))]
+#[cfg(feature = "cli")]
 pub(crate) use emit::emit_signature_comparison;
 pub use emit::emit_signature_file;
 pub use record::{RecordedItem, RecordedSurface};
-#[cfg(all(test, feature = "cli", feature = "surface"))]
+#[cfg(all(test, feature = "cli"))]
 pub(crate) use replay::FrozenTypeDeclaration;
 #[cfg(feature = "cli")]
 pub(crate) use replay::ValidatedSignaturePrefix;
