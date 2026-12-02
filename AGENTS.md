@@ -80,6 +80,7 @@ Read the linked topic before acting.
 | --- | --- |
 | Changing Kio terms or reader-facing concepts | [TERMINOLOGY.md](TERMINOLOGY.md), then [owner](ai/topics/docs.md#terminology) |
 | Editing under `specs/` | [`ai/topics/specs.md`](ai/topics/specs.md) |
+| Editing `PROOFS.md` or `verification/`, adding a cache, or changing a reuse rule, guarantee, proof premise or its enforcement | [Proof obligations](ai/topics/specs.md#proof-obligations) |
 | Editing under `docs/` | [`ai/topics/docs.md`](ai/topics/docs.md) — teaching and publication |
 | Packaging or publishing the `kio-lang` source crate | [`ai/topics/docs.md`](ai/topics/docs.md) § Website and offline bundle inputs — automatic preparation, archive completeness and dirty guards |
 | Editing `KIO-FOR-AGENTS.md` | [`ai/topics/kio-authoring.md`](ai/topics/kio-authoring.md) — portable workflow and repository supplement ownership |

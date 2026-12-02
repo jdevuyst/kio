@@ -168,6 +168,12 @@ Classify:
 
 ## 4. On-Disk Cache Layers
 
+Cross-check on-disk caches and in-memory reuse in the compiler and editor
+against the [proof audit](../audit-proofs/SKILL.md). For new or materially
+changed caches, trace the applicable correctness check to the production hit
+and invalidation decisions. Saving work and preserving the result are
+separate claims.
+
 Inventory all Kio-semantic caches and confirm they still participate in the intended command path:
 
 ```sh

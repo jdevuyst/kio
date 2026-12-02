@@ -11,6 +11,7 @@ Existing contracts remain binding while a change is considered.
 This file explains priorities and rationale. The [specifications](specs/)
 define accepted programs, semantics, and compatibility guarantees. Design
 rationale does not authorize exceptions to those contracts.
+The [proof index](PROOFS.md) records the guarantees that need a proof, the arguments that support them, and the limits of the evidence.
 
 ## Composition with static guarantees
 

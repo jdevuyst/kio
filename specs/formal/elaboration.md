@@ -1089,8 +1089,11 @@ primitive operations and the core's computability theorem
 For evaluator errors, use the corresponding open-term, neutral-closed
 computation interpretation: a failed edge yields an inert typed fault neutral
 and records the operation's first fault. This includes an internal neutral at
-bottom, so applying `__absurd__` to it remains inert. It is not a closed bottom
-value in the core interpretation, whose bottom candidate remains empty.
+bottom, so applying `__absurd__` to it remains inert. The core has no
+introduction value for bottom. Its reducibility candidate at bottom contains
+all strongly normalizing computations of that type, including variables and
+opaque host computations. The evaluator extends this interpretation with its
+typed fault neutral.
 Subsequent call-by-value work and symbolic branch probes still terminate under
 the extended interpretation even when ordinary code discards a fault value.
 The outer evaluator operation returns its first such failure; the next
@@ -1240,7 +1243,14 @@ produces ordinary value operands for § 7.4 and is fully consumed with that
 call. Each purely syntactic form has a desugar rule before typing. The set of
 surface-only forms is finite and enumerated; the rules cover every one.
 
-**Corollary (Kio' soundness inheritance).** Type safety, strong normalization, and decidability — proved for Kio' in [`prime.md`](prime.md) §§ 4 / 5 / 6 — apply to every Kio program whose elaboration succeeds. The elaborator's contract is that successful elaboration yields a Kio'-shaped tree; that tree satisfies the residual properties by inheritance.
+**Corollary (Core guarantees for a validated result).** The standalone
+Prime checker validates the assembled package, including its type derivations
+and the declaration restrictions on recursive definitions. For an accepted
+package, the type-safety and strong-normalization arguments apply to its core
+terms under the typing, reduction and host assumptions of
+[Prime §§ 4–5](prime.md#4-type-safety). The decidability argument in § 6
+concerns checking that core input. Termination of surface elaboration and
+preservation of the source program’s meaning are separate obligations.
 
 ## 9. IR-preservation contract
 

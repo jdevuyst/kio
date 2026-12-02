@@ -552,10 +552,10 @@ For a function declaration, `declaration-class` records `pure-fn` exactly when t
 
 ### 3.1. Reduction relation
 
-The reduction relation `e → e'` is small-step. Its compatible closure is
-used for pure normalization; Kio' is confluent and strongly normalizing (see
-§ 4 / § 5), so all sensible normalization strategies reach the same normal
-form. Observable execution uses the call-by-value order specified in
+The small-step relation `e → e'` closes the pure contractions below under
+all term contexts. It has a unique normal form up to binder renaming for each
+closed, well-typed term in a well-formed module (§§ 3.4 and 5). Observable
+execution uses the call-by-value order specified in
 [`../prime.md` § Kio' semantics](../prime.md#kio-semantics): both `λ` and `Λ`
 are values, and execution does not enter either body until the matching
 application. We give the redexes below in the standard context + redex
@@ -583,7 +583,7 @@ N.get[T̄](N.mk[T̄](v))                          →  v                        
                                               T̄ matches both sides)
 
 N.get[T̄](N.mk[T̄][Ū](v)) → Λρ. λ(k: ∀β̄. Payload[T̄][β̄] → ρ). k[Ū](v)   (ι-NewtypeExists)
-                       (where Ū are N's existential witnesses and ρ is fresh)
+                       (where Ū are N's existential witnesses and both ρ and k are fresh)
 
 __if_then_else__[B][A](.t[B], t, e)       →  t(())                              (ι-IfTrue)
 __if_then_else__[B][A](.f[B], t, e)       →  e(())                              (ι-IfFalse)
@@ -594,7 +594,7 @@ __or__[B](.t[B], r)                     →  .t[B]                              
 __or__[B](.f[B], r)                     →  r(())                              (ι-OrFalse)
 ```
 
-The Boolean rules apply after the ordinary left-to-right operand evaluation,
+During observable execution, the Boolean rules apply after left-to-right operand evaluation,
 including evaluation of the expression producing `r`. The skipped case
 returns its original left operand; the literal on the right of each rule
 denotes that same value. At the host boundary a Boolean carrier can contain
@@ -620,7 +620,7 @@ neutral at an opaque host operation, the elimination remains stuck as well
 - An `__if_then_else__` whose condition is a stuck host call (the condition is not a literal `.t[B]` / `.f[B]`, so neither ι rule applies).
 - An `__absurd__` whose argument is a stuck host call (a host function declared `-> !`, applied but not reduced).
 
-These are normal forms by definition; they are precisely the residuals the partial evaluator and equivalence relation in [`equiv.md`](equiv.md) compare structurally.
+When all their subterms are normal, these are core normal forms. [`equiv.md`](equiv.md) also specifies how the partial evaluator represents residuals and splits an opaque sum.
 
 `β-TLam` consumes exactly one abstraction. Thus
 `(Λα. Λβ. e)[U][V]` takes two ordered steps; evaluation exposed by the
@@ -636,8 +636,9 @@ the exposed term reaches a host call.
 contexts: every subterm position is admissible. This full compatible closure
 is what permits normalization under abstractions. It does not override the
 call-by-value operational order for observable execution described above. The
-choice of pure normalization strategy (CBV / normal-order / hybrid) does not
-change the set of programs that converge — see § 5.
+uniqueness result concerns reductions continued until no compatible step
+remains. For example, observable execution can return a lambda whose body
+still contains a redex.
 
 ### 3.2. Substitution
 
@@ -648,6 +649,49 @@ Substitution `e[x := a]` is capture-avoiding term substitution; `T[α := U]` is 
 Host items `h : T` from `host fn` declarations participate in typing (T-App, T-TApp) but have no head-reduction rule. Their argument subterms still reduce under the compatible closure in § 3.1. Once those arguments are normal, an application headed by `h` is a neutral normal form: computation cannot select a result from the opaque host operation. Applying or eliminating that residual may likewise remain neutral. The partial evaluator in [`equiv.md`](equiv.md) compares such residuals structurally (same head, same recursively-equivalent arguments).
 
 This is by design: the host boundary is opaque ([`../language.md`](../language.md#the-host-boundary)), so the language commits to nothing about what host calls compute. The opacity is what lets a host implement, e.g., a `loop` primitive without compromising Kio's SN guarantee on the language-level core (the host is free to diverge; the package can't observe that within the language-level reduction relation).
+
+### 3.4. Confluence of pure core reduction
+
+**Theorem.** Fix the resolved declarations of a well-formed module. If a
+closed, well-typed term reduces in zero or more § 3.1 steps to both `u` and
+`v`, they have a common reduct up to renaming bound variables.
+
+First consider two single steps. At the same position, the outer forms of
+the β rules are distinct. Each ι rule has a fixed eliminator head. The two
+sum injections and the two Boolean literals are distinct, and the resolved
+nominal declaration determines whether its projector is direct or
+existential. Thus at most one rule matches, up to the choice of fresh
+binders. Term steps do not rewrite type arguments. Matching type arguments
+on a nominal or intrinsic remain equal under a common type substitution.
+Disjoint steps commute because each leaves the other's subterm intact.
+
+For nested steps, there is no redex inside the fixed part of an outer
+pattern. A constructor, a literal tag, and `()` each have no head step. The
+inner contraction therefore occurs in a body or an operand. For β-Lam and
+β-Let, a step in the body survives capture-avoiding substitution. A step
+inside a substituted argument has one residual for each free use of its
+parameter in the body. Contract all those copies, possibly none, to join
+the two orders. For example, substituting a reducible argument into
+`__pair__(x, x)` creates two residuals of its step. For β-TLam the analogous body step survives type
+substitution. These substitution facts follow by induction on the inner
+step's context and inspection of its head rule, renaming binders fresh for
+the substitution. For the other rules, take the inner step in each
+retained operand of the contractum. A discarded operand requires no step.
+This includes an unused sum handler and an unselected Boolean thunk. The
+existential projector moves its payload beneath new term and type binders.
+For example, the continuation binder must be fresh for a payload closure
+that already refers to a caller's variable `k`. Freshness preserves that
+reference in both orders. These cases join every local peak.
+
+Strong normalization (§ 5) now gives confluence by well-founded induction
+on proper reducts. Given two nonempty paths from the same term, join their
+first steps at `d` by local confluence. Induction at each first reduct joins
+its path endpoint with `d`; induction at `d` joins those two results. An
+empty path joins at the other endpoint. At normal endpoints this entails
+equality up to binder renaming. Host effects follow the separate execution
+order. Symbolic splitting and comparison of residuals in
+[`equiv`](equiv.md#2-reduction-rules) have additional rules outside this
+theorem.
 
 ## 4. Type safety
 

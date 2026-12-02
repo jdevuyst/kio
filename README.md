@@ -88,6 +88,7 @@ Get the Kio editor extension from the [Visual Studio Marketplace](https://market
 - [Reference libraries and examples](test-data/poc/) — reusable modules and worked examples.
 - [Language specifications](specs/) — authoritative contracts.
 - [Design rationale](DESIGN.md) — goals and design decisions.
+- [Proof obligations](PROOFS.md) — type safety, termination, and other guarantees.
 - [Roadmap](ROADMAP.md) — proposed language and tooling improvements.
 
 ## Development Setup

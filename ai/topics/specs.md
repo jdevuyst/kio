@@ -45,13 +45,60 @@ web URL, with fragments only on the web route.
 - **[`specs/diagnostics.md`](../../specs/diagnostics.md)** — the structured content of a compile-time diagnostic (primary span + message, secondary labels, `help`, `note`, `suggestion`) and its caret/snippet rendered layout. Splits the cross-implementation contract (structured content) from incidental rendered text, the companion to `exit-codes.md`'s category contract.
 - **[`specs/kiodoc.md`](../../specs/kiodoc.md)** — the **Kiodoc** directive contract: the fence-attribute vocabulary (`harness=NAME`, `placeholder=...`, `file`, `accumulate`, `@NAME`, `ignore`, `variant=KIND`, `check_exit_code=N`, `stdout`, `stderr`, `run_exit_code=N`) and HTML-comment hidden-fence form that let Kio source blocks inside Markdown files be validated by `kio doc` and any other consumer of the same contract.
 - **[`specs/backends/`](../../specs/backends/)** — per-backend contracts for the shipping emitters (JS, TypeScript, Python, Java, Rust, Go, Swift, Haskell): output layout, host record shape, package API surface, anything a host needs to call into a kio-built artifact. Shipping backends are presumed to implement the full Kio contract and carry no independent backend version or maturity tier. Each carries the required Host API stability field, which governs compatibility only. A concrete known caveat, if one exists, is stated in a top banner mirrored by the corresponding `docs/hosts/<lang>.md` guide. Cross-backend properties that apply universally or under a semantic capability predicate live in [`specs/backends/README.md`](../../specs/backends/README.md). Today: [`specs/backends/README.md`](../../specs/backends/README.md), [`specs/backends/js.md`](../../specs/backends/js.md), [`specs/backends/ts.md`](../../specs/backends/ts.md), [`specs/backends/python.md`](../../specs/backends/python.md), [`specs/backends/java.md`](../../specs/backends/java.md), [`specs/backends/rust.md`](../../specs/backends/rust.md), [`specs/backends/go.md`](../../specs/backends/go.md), [`specs/backends/swift.md`](../../specs/backends/swift.md), [`specs/backends/haskell.md`](../../specs/backends/haskell.md).
-- **[`specs/formal/`](../../specs/formal/)** — formal companions to the prose specs. Pins the meta-theory (typing rules in inference-rule notation, reduction relations, type safety / strong normalization / decidability statements with proof sketches) into a written-down argument. Today: [`specs/formal/README.md`](../../specs/formal/README.md), [`specs/formal/prime.md`](../../specs/formal/prime.md), [`specs/formal/elaboration.md`](../../specs/formal/elaboration.md), [`specs/formal/equiv.md`](../../specs/formal/equiv.md). The prose pages are the contract; the formal pages are the meta-theory companions kept strictly in step. The reference coercion macros' per-form semantics are not language meta-theory — they live as case studies of the executable POC in [`docs/poc/`](../../docs/poc/).
+- **[`specs/formal/`](../../specs/formal/)** — formal companions to the prose specs. Pins the meta-theory (typing rules in inference-rule notation, reduction relations, type safety / strong normalization / decidability statements with proof sketches) into a written-down argument. Today: [`specs/formal/README.md`](../../specs/formal/README.md), [`specs/formal/prime.md`](../../specs/formal/prime.md), [`specs/formal/elaboration.md`](../../specs/formal/elaboration.md), [`specs/formal/equiv.md`](../../specs/formal/equiv.md). The prose pages are the contract; the formal pages are the meta-theory companions kept strictly in step. The reference coercion macros' per-form semantics are not language meta-theory — they live as case studies of the executable POC in [`docs/poc/`](../../docs/poc/). The [proof audit](../skills/audit-proofs/SKILL.md) checks that the arguments cover the stated guarantees and still apply to the implementation.
 
 [`README.md`](../../README.md) links to [`specs/`](../../specs/) as a whole — one "authoritative contracts" directory pointer for public-facing readers, not a curated per-page subset. The exhaustive per-page list lives here; the README's on-ramp is the directory link. Because the README names no individual page, a spec rename or removal needs no mirrored README edit — only moving or renaming the `specs/` directory itself does.
 
 The `kio` CLI documented in [`cli.md`](../../specs/cli.md) is the *public* command-line surface. The `kio-prime` binary built from the same crate is an **internal** tool: a Kio'-only compiler used as a reference and to gate test goldens that claim Kio'-ness. It is intentionally not specified in `cli.md` and should not be added there.
 
 **Keep every file in `specs/` up to date alongside any change that affects its subject.** The authority baseline is the specification at the start of the user-requested unit of work, before any agent-authored spec or implementation edit for that work. The effective authorized contract adds only specific user instructions or approvals given before implementation that deliberately revise or settle that baseline; otherwise, stop before implementing a contradiction. A normative spec edit needs that prior authority and cannot bootstrap it, even when the spec and implementation are split across commits, branches, sessions, or delegated tasks. Current implementation behavior, a new test, and an audit or review finding are evidence rather than authority, and a spec change whose authority is disputed cannot authorize follow-on work. After-the-fact approval starts a newly authorized work unit; it does not erase the earlier violation or waive a fresh review of the implementation and every required paired artifact. Editorial corrections and clarifications that preserve every normative behavior are not contract changes; state that limited effect when it could be mistaken for one.
+
+## Proof obligations
+
+When a change introduces a guarantee, changes its premises, or replaces an
+algorithm on which it depends, identify what has to be true for the guarantee
+to hold. For example, a cache hit must preserve the observable result of fresh
+evaluation, and a library claiming that recursion succeeds must supply a
+smaller argument at every recursive call. Update the [proof index](../../PROOFS.md) when an obligation, its scope or the evidence for it changes. Follow the claim to its existing
+owner. Reuse an applicable argument, update it when its premises change, or
+record the missing obligation there.
+
+Write the argument and its assumptions before selecting a tool. A short
+written argument can settle a property that follows directly from the rules.
+A proof assistant can check a theorem about a formal model. A verifier that
+analyzes the production Rust can address an implementation-specific claim.
+State the promised behavior from the owning specification, or name the
+internal invariant and the operation that relies on it. Compare that promise
+with the proof's actual premises and conclusion. Identify the production
+paths it covers, where their callers establish the premises, and any part
+of the promise still open. Record input or scheduling bounds for a bounded
+check. Examples can expose a false claim or test the connection to the code.
+
+For a new cache, state when reuse is equivalent to recomputation. Revisit the
+argument when its keys, dependencies, invalidation, or publication rules
+change. Where an adopted verification check covers that class of cache, add
+the production reuse path to the check and exercise it under the owning
+verification target. Check that the assumptions hold at the callers. If a
+claim falls outside the method's scope, record the uncovered property and
+identify a method that establishes it. Where static verification is an
+acceptance condition, an unproved cache remains an open obligation. A passing
+suite for other caches cannot discharge it.
+
+Keep one maintained proof per claim and set of assumptions by default. Apply
+this rule across written arguments, Lean and Verus. Before replacing one
+proof with another, check that every case the old proof covered satisfies
+the new premises and that the new conclusion still establishes the old one.
+If so, cite the covering proof and explain its applicability. For partial
+overlap, record what each proof contributes and retain the argument for
+the remaining cases. A model theorem and an argument connecting that model
+to production code establish different claims. If two proofs deliberately
+establish the same claim independently, state why both are useful, link
+them and revisit both when a shared premise changes.
+
+When the last consumer disappears, remove its proof and references. When an
+existing lemma already covers the property, cite it and retain any premises
+specific to this use. The [proof audit](../skills/audit-proofs/SKILL.md)
+checks these decisions against the live contracts and implementation.
 
 ## What goes into a backend spec
 

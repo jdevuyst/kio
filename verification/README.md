@@ -1,26 +1,6 @@
 # Verification
 
-The [formal semantics](../specs/formal/README.md) states the language rules.
-The suites read the proof sources from the checkout. Lean checks the stated
-theorems about its models. The compiler checks bounded surface programs and
-emits Kio′, which the standalone compiler checks again. Both front ends check
-explicit Kio′ examples against the model’s predictions. The
-Verus drivers extract or check the corresponding Rust decisions against the
-current compiler sources. Each subject describes which code and assumptions
-its proof covers.
-
-| Subject | Checked claim |
-| --- | --- |
-| [Explicit type application](../evidence/prime-type-application.md) | The Lean model computes the entire residual type for its explicit fragment. The compiler comparison exercises the same accepted and rejected examples in both front ends. |
-| [Sum dispatch](../evidence/prime-type-application.md#sum-construction-and-elimination) | Lean characterizes the two required handler types and proves that selecting either injection preserves the result type. Compiler checks distinguish the selected handler from the other well-typed choice. |
-| [Nested surface calls and lets](lean/KioSurface/Ordinary.md) | Lean relates executable and declarative elaboration and derives Kio′ typing for scalar lets, single-binder calls, type-only lambdas and marked macro calls with a Unit callback. It also checks when supplied equations rule out a returned universal. |
-| [Marked macro elaboration](lean/KioSurface/README.md) | Lean derives the quotation and returned fill context for a resolved straight-line macro body and checks strict type observation, satisfiability of linked goal and product equations, and elaboration to well-typed Kio′ terms for the modeled one- and two-callback calls. |
-| [Sum dispatch recovery](verus/either-tail-capture/README.md) | Verus checks the extracted Rust scope and capture decisions, nested handler selection from admitted packets, and the ordered sequence of arguments used to construct the recovered match arms. |
-| [Macro template batches](verus/macro-batch/README.md) | Verus checks how the typechecker selects a template computation for each caller and which caller can first receive a failed computation. |
-| [Editor snapshot reuse](verus/lsp_snapshot/README.md) | Verus checks agreement between retained and fresh overlays under specified premises. Native controls exercise the corresponding production source checks. |
-| [Package-check warning reuse](verus/package-warning-cache/README.md) | Verus checks header admission, selection of cached warning vectors, and exit policy. Compiler controls compare cold and warm diagnostics, including source edits and materialized dependencies. |
-| [Written annotation holes](lean/KioSurface/Ordinary.md#admitting-a-written-annotation-before-checking-it) | Lean tracks written occurrences through substitution of resolved aliases. The compiler comparison checks which hole and which provider binder a diagnostic identifies. |
-| [Surface product lets](lean/surface-let/README.md) | Lean enumerates a bounded family of checking and synthesis positions. The full compiler tests the rendered sources, and the standalone compiler checks the emitted Kio′ for every accepted case. |
+The [proof index](../PROOFS.md) describes the claims checked by Lean and Verus, their assumptions, and the comparisons with production code.
 
 On Linux, ordinary local and hosted `ci/all.sh` runs include
 [`verification/check.sh`](check.sh). Run `sh verification/check.sh` to run

@@ -189,6 +189,7 @@ AGENTS.md ties many implementation changes to specific spec / docs / tooling upd
   change.
 - **`specs/` change** ↔ `docs/` page that teaches it (per ai/topics/docs.md, "`docs/` may lag in coverage but never in correctness").
 - **New language feature** ↔ golden in `test-data/goldens/` (and per `TESTING.md`, possibly generative).
+- **Changed guarantee, algorithm or proof premise** ↔ check its [proof obligations](../../topics/specs.md#proof-obligations). Follow a changed dependency to the claims that rely on it, including when the proof files themselves are untouched.
 - **Repository automation** ↔ applicable-platform classification and evidence per `local-tools.md` § Script portability; a changed shared path must not deepen a known OS-specific dependency.
 
 For each commit cluster, list the *expected* pairings and the *observed* ones. Mismatches are the primary finding.
