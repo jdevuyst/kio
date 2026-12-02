@@ -2,10 +2,9 @@
 //!
 //! Sits between [`super::validate`] and the `kio check` it would
 //! otherwise run for every snippet on every invocation. A snippet
-//! whose `(harness_body, snippet_body)` pair hasn't changed and
-//! whose compiler cache identity matches the cached entry resolves
-//! on the read path with no typechecker call; only a miss runs the
-//! full validator and writes the result on the way out.
+//! is keyed by the validation operation and its exact inputs. Package
+//! checks use the assembled file paths and contents. Parser checks use
+//! the file kind and source text.
 //!
 //! ## Layout
 //!
@@ -33,16 +32,9 @@
 //!
 //! ## Cached result shape
 //!
-//! The validator's only externally-observable outcome is the
-//! `kio check` exit code. The cache stores that integer; the
-//! validator's own diagnostic for a `check_exit_code` mismatch is
-//! a function of the current snippet body, the current snippet's
-//! `open_line`, and the cached exit code — so it re-renders
-//! identically on a hit. `kio check`'s own diagnostics (printed
-//! during the cold call) are *not* cached for replay; every
-//! existing golden that exercises the snippet-fails path declares
-//! `expected.stderr.ignore`, so the warm path's empty stderr from
-//! the typechecker is not user-visible.
+//! Entries store the exit code. When the expected result differs, a package
+//! check runs again so the author gets the underlying compiler diagnostic
+//! for the current snippet.
 //!
 //! ## Hit / miss instrumentation
 //!
@@ -152,6 +144,24 @@ impl DocCache {
         matches!(self.inner, Backend::Active { .. })
     }
 
+    /// Compute the key only when the cache or its explicit probe needs it.
+    pub(super) fn validation_key<'a>(
+        &self,
+        operation: &str,
+        inputs: impl IntoIterator<Item = &'a str>,
+    ) -> Option<DocCacheKey> {
+        if !self.is_enabled() && !probe_enabled() {
+            return None;
+        }
+        let mut h = DocCacheKey::hasher(operation);
+        for input in inputs {
+            write_framed(&mut h, input.as_bytes());
+        }
+        Some(DocCacheKey {
+            hex: h.finalize().to_hex().to_string(),
+        })
+    }
+
     /// Look up a cached result. Returns `Some(result)` only when an
     /// entry exists *and* its header validates against the running
     /// binary's identity. Any I/O failure, format mismatch, or
@@ -223,15 +233,18 @@ pub struct DocCacheKey {
 }
 
 impl DocCacheKey {
-    /// Build a key from the inputs that determine what `kio check`
-    /// would see. The cross-cutting compiler cache identity is folded
-    /// into the hash so a toolchain change invalidates every entry on
-    /// the next read.
-    pub fn new(harness_body: &str, snippet_body: &str, marker_position: Option<usize>) -> Self {
+    fn hasher(operation: &str) -> Hasher {
         let mut h = Hasher::new();
         write_framed(&mut h, CACHE_NAMESPACE.as_bytes());
         write_framed(&mut h, IMPLEMENTATION_TAG.as_bytes());
         write_framed(&mut h, COMPILER_CACHE_ID.as_bytes());
+        write_framed(&mut h, operation.as_bytes());
+        h
+    }
+
+    /// Build a key for a harness template, its snippet, and the marker offset.
+    pub fn new(harness_body: &str, snippet_body: &str, marker_position: Option<usize>) -> Self {
+        let mut h = Self::hasher("template");
         let marker_pos = marker_position.unwrap_or(usize::MAX);
         h.update(&(marker_pos as u64).to_le_bytes());
         write_framed(&mut h, harness_body.as_bytes());
@@ -248,11 +261,7 @@ impl DocCacheKey {
     }
 }
 
-/// The cached outcome of one `kio check` invocation. The validator
-/// uses the exit code to drive its own match-or-mismatch
-/// diagnostic; that diagnostic is re-rendered against the current
-/// snippet body on a hit, so two warm hits against the same
-/// snippet produce byte-identical user-facing output.
+/// Exit code of a completed snippet validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CachedResult {
     /// The exit code `compile_workspace_at` returned (or `0` for a
@@ -499,12 +508,13 @@ fn find_package_file(dir: &Path) -> Result<PathBuf, ()> {
 // Hit / miss logging
 // =========================================================================
 
+fn probe_enabled() -> bool {
+    std::env::var("KIO_DEBUG_DOC_CACHE").is_ok_and(|value| !value.is_empty() && value != "0")
+}
+
 /// Gate the per-snippet hit/miss line on `KIO_DEBUG_DOC_CACHE=1`.
 fn log_probe(kind: &str, key: &DocCacheKey, reason: &str) {
-    let on = std::env::var("KIO_DEBUG_DOC_CACHE")
-        .map(|v| !v.is_empty() && v != "0")
-        .unwrap_or(false);
-    if !on {
+    if !probe_enabled() {
         return;
     }
     if reason.is_empty() {
@@ -555,6 +565,24 @@ mod tests {
         let k3 = DocCacheKey::new("h", "s", None);
         assert_ne!(k1, k2);
         assert_ne!(k1, k3);
+    }
+
+    #[test]
+    fn validation_keys_distinguish_operations_and_file_boundaries() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = DocCache::open(root.path().to_owned()).unwrap();
+        let key = |operation, inputs: &[&str]| {
+            cache
+                .validation_key(operation, inputs.iter().copied())
+                .unwrap()
+        };
+        let two_files = ["a.kio", "first", "b.kio", "second"];
+        let one_file = ["a.kio", "firstb.kiosecond"];
+        assert_ne!(
+            key("check-package", &two_files),
+            key("check-package", &one_file)
+        );
+        assert_ne!(key("check-package", &two_files), key("parse", &two_files));
     }
 
     #[test]

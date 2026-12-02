@@ -374,6 +374,7 @@ jobs:
                   'README.md', 'run.args', 'run.sh', 'run.test-only',
                   'expected.stdout', 'expected.exit',
                   'expected.stderr', 'expected.stderr.ignore', 'expected.stderr.grep',
+                  'expected.warnings.json',
                   'input.stdin', 'IS_KIO_PRIME', 'KNOWN_FAILING',
                 ]);
                 for (const e of entries) {
@@ -383,7 +384,7 @@ jobs:
                     }
                   } else if (e.type === 'file') {
                     if (!ALLOWED_FILES.has(e.name)) {
-                      failures.push(`Unexpected file ${code(e.name)}; allowed: README.md, run.args, run.sh, run.test-only, expected.stdout, expected.exit, one expected.stderr* policy, input.stdin, IS_KIO_PRIME, KNOWN_FAILING.`);
+                      failures.push(`Unexpected file ${code(e.name)}; allowed: README.md, run.args, run.sh, run.test-only, expected.stdout, expected.exit, one expected.stderr* policy, expected.warnings.json, input.stdin, IS_KIO_PRIME, KNOWN_FAILING.`);
                     }
                   } else {
                     failures.push(`Unexpected ${e.type} entry ${code(e.name)}; a contrib case contains only regular files and \`workdir/\`.`);

@@ -188,7 +188,7 @@ impl PackageCheckCacheKey {
     ) -> Self {
         let mut h = Hasher::new();
         write_framed(&mut h, CACHE_NAMESPACE.as_bytes());
-        write_framed(&mut h, b"source-warnings-v1");
+        write_framed(&mut h, b"source-warnings-v2");
         write_framed(&mut h, IMPLEMENTATION_TAG.as_bytes());
         write_framed(&mut h, COMPILER_CACHE_ID.as_bytes());
         write_framed(&mut h, pipeline_tag.as_str().as_bytes());
@@ -214,7 +214,7 @@ impl PackageCheckCacheKey {
 pub fn source_hash(sources: &BTreeMap<PathBuf, String>) -> SourceHash {
     let mut h = Hasher::new();
     for (path, content) in sources {
-        write_framed(&mut h, path.to_string_lossy().as_bytes());
+        write_framed(&mut h, path.as_os_str().as_encoded_bytes());
         write_framed(&mut h, content.as_bytes());
     }
     SourceHash::new(h.finalize().to_hex().to_string())
@@ -466,6 +466,79 @@ mod tests {
         let mut same = BTreeMap::new();
         same.insert(PathBuf::from("a.kio"), "mod a;".to_owned());
         assert_eq!(h_base, source_hash(&same));
+    }
+
+    #[cfg(any(unix, windows))]
+    fn native_paths_with_the_same_display() -> [PathBuf; 2] {
+        #[cfg(unix)]
+        let components = {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+            [
+                OsStr::from_bytes(b"src-\xfe"),
+                OsStr::from_bytes(b"src-\xff"),
+            ]
+        };
+        #[cfg(windows)]
+        let components = {
+            use std::ffi::OsString;
+            use std::os::windows::ffi::OsStringExt;
+            [0xd800, 0xd801].map(|unit| OsString::from_wide(&[b's' as u16, unit]))
+        };
+        components.map(|component| Path::new("root").join(component).join("pkg.kio"))
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn source_hash_distinguishes_native_paths_with_the_same_display() {
+        let [first, second] = native_paths_with_the_same_display();
+        assert_ne!(first, second);
+        assert_eq!(first.to_string_lossy(), second.to_string_lossy());
+        let [left, right] = [first, second]
+            .map(|path| source_hash(&BTreeMap::from([(path, "mod pkg;".to_owned())])));
+        assert_ne!(left, right);
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn package_cache_roundtrips_native_warning_and_manifest_paths() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cache = PackageCheckCache::open(dir.path().join("cache")).expect("open cache");
+        let key = key();
+        let [warning_path, manifest_path] = native_paths_with_the_same_display();
+        let manifest_path = dir.path().join(manifest_path).with_extension("pkg.kio");
+        let span = crate::span::Span::new(0, 3);
+        let entry = PackageCheckEntry::<Prime> {
+            warnings: vec![crate::unused_code::PackageWarning {
+                kind: crate::unused_code::SourceWarningKind::LocalBinding,
+                declaration: None,
+                path: warning_path.clone(),
+                span,
+                line: 1,
+                column: 1,
+                message: "unused binding".to_owned(),
+                hint: None,
+            }],
+            package_file: Some(PackageFileEntry {
+                file_path: manifest_path.clone(),
+                package_name: "pkg".to_owned(),
+                package_file: crate::ast::PackageFile {
+                    name: "pkg".to_owned(),
+                    build: None,
+                    bridge: None,
+                    meta: crate::ast::Meta::new(span),
+                },
+            }),
+        };
+        cache.store(&key, &entry).expect("store native paths");
+        let loaded = cache.lookup::<Prime>(&key).expect("lookup").expect("hit");
+        assert_eq!(loaded.warnings[0].path, warning_path);
+        assert_eq!(loaded.warnings[0].span, span);
+        assert_eq!(loaded.package_file.unwrap().file_path, manifest_path);
+        let json = serde_json::to_string(&entry).expect("encode native paths in JSON");
+        let loaded: PackageCheckEntry<Prime> = serde_json::from_str(&json).expect("decode JSON");
+        assert_eq!(loaded.warnings[0].path, warning_path);
+        assert_eq!(loaded.package_file.unwrap().file_path, manifest_path);
     }
 
     #[test]

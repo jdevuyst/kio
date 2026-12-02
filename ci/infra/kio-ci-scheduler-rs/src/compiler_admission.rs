@@ -402,6 +402,7 @@ impl CompilerAdmission {
             .map_err(Error::trace)?;
         record_trace(&mut trace, current)?;
 
+        let mut retry_delay = Duration::from_millis(5);
         loop {
             match outcome.decision {
                 StoreDecision::Admit => {
@@ -410,7 +411,10 @@ impl CompilerAdmission {
                         class: self.class,
                     });
                 }
-                StoreDecision::Wait => std::thread::sleep(Duration::from_millis(50)),
+                StoreDecision::Wait => {
+                    std::thread::sleep(retry_delay);
+                    retry_delay = (retry_delay * 2).min(Duration::from_millis(50));
+                }
             }
             evaluation = None;
             outcome = store.reconsider(&lease, |snapshot, ticket| {

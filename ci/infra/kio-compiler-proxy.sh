@@ -78,6 +78,34 @@ IFS= read -r admission <"$proxy_dir/admission-path" || {
 # itself independently.
 KIO_CI_SCHEDULE_READINESS=SKIP
 export KIO_CI_SCHEDULE_READINESS
+record_equiv_test() {
+  [ "$subcommand" = test ] && [ -n "${KIO_TEST_EQUIV_SCOPE:-}" ] || return 0
+  for arg do
+    case "$arg" in --help|-h) return 0 ;; esac
+  done
+  {
+    IFS= read -r equiv_workdir
+    IFS= read -r equiv_sources
+    IFS= read -r equiv_status
+  } <"$KIO_TEST_EQUIV_SCOPE/inputs"
+  [ "$status" = "$equiv_status" ] || return 0
+  equiv_cwd=$(pwd -P) || return 1
+  if [ "$equiv_cwd" = "$equiv_workdir" ]; then
+    : >"$KIO_TEST_EQUIV_SCOPE/discharged"
+    return
+  fi
+  # Scratch packages may stage authored sources in a new root. Require a
+  # matching case-owned law at that root rather than accepting an unrelated
+  # successful test. Audits still check which laws a selector reaches.
+  while IFS= read -r equiv_source; do
+    equiv_copy="$equiv_cwd/${equiv_source##*/}"
+    if [ -f "$equiv_copy" ] && cmp -s "$equiv_source" "$equiv_copy"; then
+      : >"$KIO_TEST_EQUIV_SCOPE/discharged"
+      return
+    fi
+  done <"$equiv_sources"
+}
+
 # Only package compilations launched through a corpus proxy participate. The
 # runner and host program retain their ordinary environment and exit status.
 case "$subcommand" in
@@ -108,7 +136,7 @@ case "$subcommand" in
             for arg do
               [ "$arg" != --deny-warnings ] || exit 90
             done
-            exit 0
+            status=0
           fi
         fi
       elif [ "$status" -eq 90 ] || { [ "$status" -eq 0 ] && [ "$report_kind" = emitted ]; }; then
@@ -125,6 +153,7 @@ case "$subcommand" in
             ;;
         esac
       fi
+      record_equiv_test "$@"
       exit "$status"
     fi
     ;;

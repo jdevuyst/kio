@@ -2379,7 +2379,7 @@ pub(crate) fn analyze_module_at_with_overlay_lsp_cancellable_with_memos(
             return None;
         }
         let (context, summary) =
-            match build_package_summary::<FullPipeline>(key, parsed_pkg, &cache_state) {
+            match build_package_summary::<FullPipeline>(key, parsed_pkg, &cache_state, false) {
                 Ok(value) => value,
                 Err(diag) => {
                     return Some(Err(AnalysisFailure::from_error(diag, sources.clone())));
@@ -2917,7 +2917,7 @@ enum PackageTypecheckOutcome {
 
 struct PackagePipelineOutcome<P: crate::ast::Phase> {
     warnings: Vec<crate::unused_code::PackageWarning>,
-    lowered: Option<PackageEntry<P>>,
+    manifest_summary: Option<PackageEntry<P>>,
     typechecked: PackageTypecheckOutcome,
 }
 
@@ -7061,29 +7061,8 @@ where
     let package_cache_state_elapsed = package_cache_state_start
         .map(|start| start.elapsed())
         .unwrap_or(Duration::ZERO);
-    let typed_cache_state_start = log_frontend_timing.then(Instant::now);
-    let typed_cache_state = TypedCacheState::compute(parsed_ws, P::CACHE_TAG);
-    let typed_cache_state_elapsed = typed_cache_state_start
-        .map(|start| start.elapsed())
-        .unwrap_or(Duration::ZERO);
+    let typed_cache_state = std::sync::OnceLock::new();
     let cache_reads_enabled = crate::cache::policy::caches_enabled();
-
-    if log_frontend_timing {
-        log_frontend_workspace_timing_line(
-            &parsed_ws.root,
-            FrontendWorkspaceTiming {
-                walk: walk_elapsed,
-                source_map: source_map_elapsed,
-                package_cache_state: package_cache_state_elapsed,
-                typed_cache_state: typed_cache_state_elapsed,
-                packages: parsed_ws.packages.len(),
-            },
-        );
-    }
-    let mut lowered_workspace = PackageCollection {
-        root: parsed_ws.root.clone(),
-        packages: BTreeMap::new(),
-    };
 
     // Phase 2–5: lower, resolve, validate bridge admission, and
     // typecheck each local package entry.
@@ -7112,7 +7091,7 @@ where
                         };
                         let package_check_lookup = package_check_lookup_start.elapsed();
                         let package_check_skipped = skip_ok && package_check_hit.is_some();
-                        if package_check_skipped && *key == root_key {
+                        if package_check_skipped {
                             if log_frontend_timing {
                                 log_frontend_timing_line(
                                     key,
@@ -7140,52 +7119,24 @@ where
                                 warnings: package_check_hit
                                     .expect("checked package cache hit")
                                     .warnings,
-                                lowered: None,
-                                typechecked: PackageTypecheckOutcome::Skipped,
-                            });
-                        }
-                        if package_check_skipped {
-                            let entry = package_check_hit.expect("checked package cache hit");
-                            if log_frontend_timing {
-                                log_frontend_timing_line(
-                                    key,
-                                    FrontendTiming {
-                                        prepare: Duration::ZERO,
-                                        forced_modules: 0,
-                                        typed_hits: 0,
-                                        typed_misses: 0,
-                                        package_check_lookup,
-                                        typed_cache_lookup: Duration::ZERO,
-                                        typed_cache_store: Duration::ZERO,
-                                        lower_resolve: Duration::ZERO,
-                                        pipeline_typecheck: Duration::ZERO,
-                                        prime_validation: Duration::ZERO,
-                                        prime_stages: Default::default(),
-                                        package_check_skipped: true,
-                                        import_body_type: Duration::ZERO,
-                                        summary_levels: 0,
-                                        summary_max_width: 0,
-                                        user_macro_timing: Default::default(),
-                                    },
-                                );
-                            }
-                            return Ok(PackagePipelineOutcome {
-                                warnings: entry.warnings,
-                                lowered: Some(PackageEntry {
-                                    root_dir: parsed_pkg.root_dir.clone(),
-                                    package: Package::<P::LoweredPhase>::from_parts(
-                                        BTreeMap::new(),
-                                        entry.package_file,
-                                    ),
-                                }),
+                                manifest_summary: None,
                                 typechecked: PackageTypecheckOutcome::Skipped,
                             });
                         }
                         let cached_warnings = package_check_hit.map(|entry| entry.warnings);
+                        let (typed_cache_state, _) = typed_cache_state.get_or_init(|| {
+                            let start = log_frontend_timing.then(Instant::now);
+                            let state = TypedCacheState::compute(parsed_ws, P::CACHE_TAG);
+                            (state, start.map(|t| t.elapsed()).unwrap_or_default())
+                        });
                         let summary_start = Instant::now();
-                        let (lowering_context, mut summary) =
-                            build_package_summary::<P>(key, parsed_pkg, &typed_cache_state)
-                                .map_err(one_stage_error)?;
+                        let (lowering_context, summary) = build_package_summary::<P>(
+                            key,
+                            parsed_pkg,
+                            typed_cache_state,
+                            cached_warnings.is_none(),
+                        )
+                        .map_err(one_stage_error)?;
                         let summary_elapsed = summary_start.elapsed();
                         let typed_hit_count = summary.typed_hit_count;
                         let typed_miss_count = summary.typed_miss_count;
@@ -7193,80 +7144,51 @@ where
                         let summary_levels = summary.levels.len();
                         let summary_max_width =
                             summary.levels.iter().map(Vec::len).max().unwrap_or(0);
-                        let lower_start = Instant::now();
-                        let mut lowered = summary.lowered.clone();
-                        let lower_elapsed = lower_start.elapsed();
                         let pipeline_typecheck_start = Instant::now();
-                        let (
-                            pending_typechecked,
-                            forced_modules,
-                            typed_cache_store,
-                            user_macro_timing,
-                            warnings,
-                        ) = if package_check_skipped {
-                            (None, 0, Duration::ZERO, Default::default(), Vec::new())
-                        } else {
-                            let checked = typecheck_package_with_summary_scheduler::<P>(
-                                key,
-                                parsed_pkg,
-                                &lowering_context,
-                                &mut summary,
-                                &typed_cache_state,
-                                cached_warnings.is_none(),
-                            )?;
-                            lowered = summary.lowered;
-                            (
-                                Some(checked.package),
-                                checked.forced_modules,
-                                checked.typed_cache_store,
-                                checked.user_macro_timing,
-                                cached_warnings.unwrap_or(checked.warnings),
-                            )
-                        };
+                        let checked = typecheck_package_with_summary_scheduler::<P>(
+                            key,
+                            parsed_pkg,
+                            &lowering_context,
+                            summary,
+                            typed_cache_state,
+                            cached_warnings.is_none(),
+                        )?;
                         let pipeline_typecheck = pipeline_typecheck_start.elapsed();
-                        let import_elapsed = Duration::ZERO;
-                        let mut prime_validation = Duration::ZERO;
+                        let validate_start = Instant::now();
                         let mut prime_stages = Default::default();
-                        let typechecked = if let Some(package) = pending_typechecked {
-                            let validate_start = Instant::now();
-                            let validated =
-                                crate::prime::typer::check_normalized_package_with_timing(
-                                    package,
-                                    log_frontend_timing.then_some(&mut prime_stages),
-                                )
-                                .map_err(one_stage_error)?;
-                            prime_validation = validate_start.elapsed();
-                            PackageTypecheckOutcome::Checked(Box::new(validated))
-                        } else {
-                            PackageTypecheckOutcome::Skipped
-                        };
+                        let validated = crate::prime::typer::check_normalized_package_with_timing(
+                            checked.package,
+                            log_frontend_timing.then_some(&mut prime_stages),
+                        )
+                        .map_err(one_stage_error)?;
+                        let prime_validation = validate_start.elapsed();
                         if log_frontend_timing {
                             log_frontend_timing_line(
                                 key,
                                 FrontendTiming {
                                     prepare: summary_elapsed,
-                                    forced_modules,
+                                    forced_modules: checked.forced_modules,
                                     typed_hits: typed_hit_count,
                                     typed_misses: typed_miss_count,
                                     package_check_lookup,
                                     typed_cache_lookup,
-                                    typed_cache_store,
-                                    lower_resolve: lower_elapsed,
+                                    typed_cache_store: checked.typed_cache_store,
+                                    lower_resolve: Duration::ZERO,
                                     pipeline_typecheck,
                                     prime_validation,
                                     prime_stages,
                                     package_check_skipped,
-                                    import_body_type: import_elapsed,
+                                    import_body_type: Duration::ZERO,
                                     summary_levels,
                                     summary_max_width,
-                                    user_macro_timing,
+                                    user_macro_timing: checked.user_macro_timing,
                                 },
                             );
                         }
                         Ok(PackagePipelineOutcome {
-                            warnings,
-                            lowered: Some(lowered),
-                            typechecked,
+                            warnings: cached_warnings.unwrap_or(checked.warnings),
+                            manifest_summary: Some(checked.manifest_summary),
+                            typechecked: PackageTypecheckOutcome::Checked(Box::new(validated)),
                         })
                     })();
                 PackageStageResult {
@@ -7275,11 +7197,26 @@ where
                 }
             })
             .collect();
+    if log_frontend_timing {
+        log_frontend_workspace_timing_line(
+            &parsed_ws.root,
+            FrontendWorkspaceTiming {
+                walk: walk_elapsed,
+                source_map: source_map_elapsed,
+                package_cache_state: package_cache_state_elapsed,
+                typed_cache_state: typed_cache_state
+                    .get()
+                    .map_or(Duration::ZERO, |(_, elapsed)| *elapsed),
+                packages: parsed_ws.packages.len(),
+            },
+        );
+    }
     let errors = package_stage_errors(&package_results);
     if !errors.is_empty() {
         return Err(AnalysisFailure::from_errors(errors, sources));
     }
     let mut warnings_by_package = BTreeMap::new();
+    let mut manifest_summaries = BTreeMap::new();
     for result in package_results {
         let outcome = result
             .result
@@ -7297,10 +7234,8 @@ where
             }
             PackageTypecheckOutcome::Checked(package) => {
                 typed_by_package.insert(result.key.clone(), *package);
+                manifest_summaries.insert(result.key, outcome.manifest_summary);
             }
-        }
-        if let Some(lowered) = outcome.lowered {
-            lowered_workspace.packages.insert(result.key, lowered);
         }
     }
 
@@ -7324,7 +7259,7 @@ where
             crate::maybe_par_iter!(&package_cache_store_keys)
                 .filter(|key| !package_check_skipped.contains(*key))
                 .filter_map(|key| {
-                    let lowered = lowered_workspace.packages.get(key)?;
+                    let summary = manifest_summaries.get(key)?.as_ref()?;
                     let cache = cache_state.cache(key);
                     if !cache.is_enabled() {
                         return None;
@@ -7336,7 +7271,7 @@ where
                     });
                     let entry = cache_state.entry_for::<P::LoweredPhase>(
                         key,
-                        lowered.package.package_file().cloned(),
+                        summary.package.package_file().cloned(),
                         warnings_by_package[key].clone(),
                     );
                     let store_start = Instant::now();
@@ -7546,6 +7481,12 @@ struct ModuleSummary {
     source_index: usize,
     typed_hit: Option<Module<Prime>>,
     typed_miss: bool,
+    warnings: Option<ModuleWarningFacts>,
+}
+
+enum ModuleWarningFacts {
+    Cached(crate::unused_code::ModuleWarningFacts),
+    Fresh(crate::unused_code::ModuleWarningFacts),
 }
 
 struct PackageSummary<P: crate::ast::Phase> {
@@ -7558,13 +7499,14 @@ struct PackageSummary<P: crate::ast::Phase> {
 }
 
 struct ForcedLoweredModule<P: crate::ast::Phase> {
-    warnings: Option<crate::unused_code::ModuleWarnings>,
+    warnings: Option<crate::unused_code::ModuleWarningFacts>,
     module_path: PackageModuleKey,
     entry: ModuleEntry<P>,
 }
 
-struct ScheduledTypecheckResult {
+struct ScheduledTypecheckResult<P: crate::ast::Phase> {
     warnings: Vec<crate::unused_code::PackageWarning>,
+    manifest_summary: PackageEntry<P>,
     package: crate::pass::alpha_normalize::AlphaNormalizedPackage<Prime>,
     forced_modules: usize,
     typed_cache_store: Duration,
@@ -7611,6 +7553,7 @@ fn build_package_summary<P: Pipeline>(
     package_key: &PackageKey,
     parsed_pkg: &ParsedPackage,
     cache_state: &TypedCacheState,
+    collect_warnings: bool,
 ) -> Result<(P::LoweringContext, PackageSummary<P::LoweredPhase>), LocatedError>
 where
     P::LoweredPhase: ResolvePhase,
@@ -7692,6 +7635,7 @@ where
         let module_path = package_storage_module_path(module, package_name.as_ref());
         let mut typed_hit = None;
         let mut typed_miss = false;
+        let mut warnings = None;
         if let Some(key) = cache_state.key_for_active_cache(
             &cache,
             package_key,
@@ -7700,10 +7644,21 @@ where
             file_path,
         ) {
             let lookup_start = Instant::now();
-            typed_hit = cache.lookup(&key);
+            let entry = cache.lookup_entry(&key, collect_warnings);
             typed_cache_lookup += lookup_start.elapsed();
-            if typed_hit.is_some() {
+            if let Some(entry) = entry {
                 typed_hit_count += 1;
+                typed_hit = Some(entry.module);
+                warnings = entry
+                    .warnings
+                    .filter(|facts| {
+                        facts.matches_source(
+                            module_path.as_str(),
+                            &module.path,
+                            &parsed_pkg.sources[file_path],
+                        )
+                    })
+                    .map(ModuleWarningFacts::Cached);
             } else {
                 typed_miss = true;
                 typed_miss_count += 1;
@@ -7716,6 +7671,7 @@ where
                 source_index,
                 typed_hit,
                 typed_miss,
+                warnings,
             },
         );
     }
@@ -7740,10 +7696,10 @@ fn typecheck_package_with_summary_scheduler<P: Pipeline>(
     package_key: &PackageKey,
     parsed_pkg: &ParsedPackage,
     context: &P::LoweringContext,
-    summary: &mut PackageSummary<P::LoweredPhase>,
+    mut summary: PackageSummary<P::LoweredPhase>,
     cache_state: &TypedCacheState,
     collect_warnings: bool,
-) -> Result<ScheduledTypecheckResult, Vec<LocatedError>>
+) -> Result<ScheduledTypecheckResult<P::LoweredPhase>, Vec<LocatedError>>
 where
     P::LoweredPhase: ResolvePhase,
     P::LoweredPhase: crate::ast::Phase<ExprResolved = ()>,
@@ -7771,16 +7727,13 @@ where
     let force_for_miss_consumers =
         force_lower_targets_for_miss_consumers(parsed_pkg, &summary.modules);
     let mut forced_modules = 0;
-    let mut warnings = Vec::new();
     for level in &summary.levels {
         let force_targets: Vec<PackageModuleKey> = level
             .iter()
             .filter(|module_path| {
-                summary
-                    .modules
-                    .get(*module_path)
-                    .is_some_and(|module| module.typed_hit.is_none())
-                    || collect_warnings
+                let module = &summary.modules[*module_path];
+                module.typed_hit.is_none()
+                    || (collect_warnings && module.warnings.is_none())
                     || force_for_miss_consumers.contains(*module_path)
             })
             .cloned()
@@ -7793,7 +7746,7 @@ where
                         context,
                         &summary.modules,
                         module_path,
-                        collect_warnings,
+                        collect_warnings && summary.modules[module_path].warnings.is_none(),
                     )
                     .map_err(one_stage_error);
                     PackageStageResult {
@@ -7811,7 +7764,13 @@ where
             let module = result
                 .result
                 .expect("module errors returned before package update");
-            warnings.extend(module.warnings);
+            if let Some(facts) = module.warnings {
+                summary
+                    .modules
+                    .get_mut(&module.module_path)
+                    .expect("forced module came from summary")
+                    .warnings = Some(ModuleWarningFacts::Fresh(facts));
+            }
             summary
                 .lowered
                 .package
@@ -7819,8 +7778,8 @@ where
         }
     }
 
-    let normalized = crate::pass::alpha_normalize::normalize_package(&summary.lowered.package);
-    summary.lowered.package = normalized.package().clone();
+    let normalized =
+        crate::pass::alpha_normalize::alpha_normalize_owned_package(summary.lowered.package);
     let typecheck_scope =
         crate::pass::typecheck_core::PackageTypecheckScope::fresh_for_normalized_package(
             &normalized,
@@ -7839,7 +7798,6 @@ where
                         .modules
                         .get(module_path)
                         .expect("summary level path came from PackageSummary::modules");
-                    let mut store_elapsed = Duration::ZERO;
                     let typed = match module_summary.typed_hit.clone() {
                         Some(cached) => cached,
                         None => {
@@ -7847,28 +7805,32 @@ where
                                 .package()
                                 .module(module_path.as_str())
                                 .expect("forced module was inserted into package");
-                            let typed = P::typecheck_module_with_typecheck_scope(
+                            P::typecheck_module_with_typecheck_scope(
                                 module_path.as_str(),
                                 entry,
                                 normalized.package(),
                                 typecheck_scope.clone(),
-                            )?;
-                            if module_summary.typed_miss
-                                && let Some(key) = cache_state.key_for_active_cache(
-                                    &cache,
-                                    package_key,
-                                    parsed_pkg,
-                                    module_path,
-                                    &entry.file_path,
-                                )
-                            {
-                                let store_start = Instant::now();
-                                cache.store(&key, &typed);
-                                store_elapsed += store_start.elapsed();
-                            }
-                            typed
+                            )?
                         }
                     };
+                    let mut store_elapsed = Duration::ZERO;
+                    let fresh_warnings = match &module_summary.warnings {
+                        Some(ModuleWarningFacts::Fresh(facts)) => Some(facts),
+                        _ => None,
+                    };
+                    if (module_summary.typed_miss || fresh_warnings.is_some())
+                        && let Some(key) = cache_state.key_for_active_cache(
+                            &cache,
+                            package_key,
+                            parsed_pkg,
+                            module_path,
+                            &module_summary.file_path,
+                        )
+                    {
+                        let store_start = Instant::now();
+                        cache.store_entry(&key, &typed, fresh_warnings, module_summary.typed_miss);
+                        store_elapsed = store_start.elapsed();
+                    }
                     Ok((
                         module_path.clone(),
                         scheduled_typed_module_entry(module_summary.file_path.clone(), typed),
@@ -7894,9 +7856,31 @@ where
         }
     }
     let package_file = P::typecheck_package_file(normalized.package()).map_err(one_stage_error)?;
-    let warnings = crate::unused_code::package_warnings(warnings, parsed_pkg, normalized.package());
+    let warning_facts = if collect_warnings {
+        summary
+            .modules
+            .into_values()
+            .filter_map(|module| match module.warnings {
+                Some(ModuleWarningFacts::Cached(facts) | ModuleWarningFacts::Fresh(facts)) => {
+                    Some((module.file_path, facts))
+                }
+                None => None,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let warnings =
+        crate::unused_code::package_warnings(warning_facts, parsed_pkg, normalized.package());
     Ok(ScheduledTypecheckResult {
         warnings,
+        manifest_summary: PackageEntry {
+            root_dir: summary.lowered.root_dir,
+            package: Package::from_parts(
+                BTreeMap::new(),
+                normalized.package().package_file().cloned(),
+            ),
+        },
         package: assemble_scheduled_typecheck_package(normalized, typed_modules, package_file),
         forced_modules,
         typed_cache_store,
@@ -7947,6 +7931,7 @@ where
             || false,
         )
         .expect("command-line warning analysis cannot be canceled")
+        .into_facts()
     });
     if let Err(error) = crate::pass::resolve::Resolver::check_module(&lowered) {
         return Err(LocatedError {
@@ -8328,6 +8313,41 @@ mod typed_cache_dependency_fingerprint_tests {
             typed_cache_work_counters::snapshot(),
             typed_cache_work_counters::Counts::default()
         );
+    }
+
+    #[cfg(feature = "surface")]
+    #[test]
+    fn whole_package_hit_skips_typed_module_dependency_work() {
+        let root = tempfile::tempdir().expect("temporary package root");
+        let (workspace, _, _, _) = cache_policy_fixture(root.path(), true);
+        let exercise = || {
+            let check = || {
+                analyze_parsed_workspace_with::<FullPipeline>(&workspace, true, Duration::ZERO)
+                    .expect("fixture checks")
+            };
+            typed_cache_work_counters::reset();
+            assert!(check().root_package.is_some(), "first check types the root");
+            assert!(typed_cache_work_counters::snapshot().fingerprints > 0);
+
+            typed_cache_work_counters::reset();
+            assert!(
+                check().root_package.is_none(),
+                "second check skips the root"
+            );
+            assert_eq!(
+                typed_cache_work_counters::snapshot(),
+                typed_cache_work_counters::Counts::default()
+            );
+        };
+        // All dependency work must contribute to the same thread-local counter.
+        #[cfg(feature = "parallel")]
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("single worker for dependency counters")
+            .install(exercise);
+        #[cfg(not(feature = "parallel"))]
+        exercise();
     }
 
     #[cfg(feature = "surface")]
@@ -9672,10 +9692,11 @@ where
     // surfaces, but only the root's summary is kept — `kio test`
     // discharges the root package.
     for (key, parsed_pkg) in &parsed_ws.packages {
-        let (context, summary) = match build_package_summary::<P>(key, parsed_pkg, &cache_state) {
-            Ok(value) => value,
-            Err(diag) => return Err(report_located(&sources, diag)),
-        };
+        let (context, summary) =
+            match build_package_summary::<P>(key, parsed_pkg, &cache_state, false) {
+                Ok(value) => value,
+                Err(diag) => return Err(report_located(&sources, diag)),
+            };
         if key == &parsed_ws.root {
             root_summary = Some((context, summary));
         }
@@ -9699,7 +9720,11 @@ where
             Ok(forced) => forced,
             Err(diag) => return Err(report_located(&sources, diag)),
         };
-        warnings.extend(forced.warnings);
+        warnings.extend(
+            forced
+                .warnings
+                .map(|facts| (forced.entry.file_path.clone(), facts)),
+        );
         summary
             .lowered
             .package
@@ -9710,7 +9735,9 @@ where
         crate::unused_code::package_warnings(warnings, parsed_root, &summary.lowered.package);
     Ok(PreparedTestPackage {
         warnings,
-        package: crate::pass::alpha_normalize::normalize_package(&summary.lowered.package),
+        package: crate::pass::alpha_normalize::alpha_normalize_owned_package(
+            summary.lowered.package,
+        ),
         sources,
     })
 }

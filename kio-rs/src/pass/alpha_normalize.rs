@@ -75,8 +75,14 @@ pub(crate) fn normalize_package<P>(package: &Package<P>) -> AlphaNormalizedPacka
 where
     P: TypecheckVisitPhase + Phase<FnBody = Expr<P>>,
 {
-    let (package, presentation) =
-        normalize_owned_package(package.clone(), true, OccurrencePolicy::Refresh);
+    alpha_normalize_owned_package(package.clone())
+}
+
+pub(crate) fn alpha_normalize_owned_package<P>(package: Package<P>) -> AlphaNormalizedPackage<P>
+where
+    P: TypecheckVisitPhase + Phase<FnBody = Expr<P>>,
+{
+    let (package, presentation) = normalize_owned_package(package, true, OccurrencePolicy::Refresh);
     AlphaNormalizedPackage {
         package,
         presentation: Arc::new(presentation),

@@ -1,21 +1,26 @@
 //! Reachability through source declarations in the selected package.
-use super::{DeclarationGraph, SourceWarning, SourceWarningKind, private_declaration};
+use super::{
+    DeclarationGraph, ModuleWarning, SourceWarning, SourceWarningKind, private_declaration,
+};
 use crate::ast::{Item, Module, ModulePath, TypeMember, Visibility};
 use crate::doc_entry::{DocEntry, documented_entries_for_item};
-use crate::error::{Fix, FixEdit};
+#[cfg(feature = "lsp")]
+use crate::error::Fix;
+use crate::error::FixEdit;
 use crate::pass::lexer::Token;
 use crate::pass::resolve::{IdentityAliasNewtypeIndex, intersect_visibility, is_visible};
 use crate::span::Span;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-struct Declaration {
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Declaration<R> {
     name: String,
-    span: Span,
     head: Span,
     visibility: Visibility,
-    kind: &'static str,
-    removal: Vec<FixEdit>,
+    kind: Cow<'static, str>,
+    removal: R,
     diagnose_private: bool,
 }
 
@@ -66,16 +71,57 @@ impl DeclarationOwners {
     }
 }
 
-pub(crate) struct ModuleWarnings {
-    path: PathBuf,
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ModuleWarningGraph<R> {
     module: String,
     module_path: ModulePath,
-    drivers: Vec<(Span, std::ops::Range<usize>)>,
     member_edges: Vec<(usize, String, String, String)>,
-    declarations: Vec<Declaration>,
-    owners: DeclarationOwners,
+    declarations: Vec<Declaration<R>>,
     edges: Vec<(usize, String, String)>,
     uncertain_docs: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct ModuleWarningFacts {
+    graph: ModuleWarningGraph<bool>,
+    warnings: Vec<ModuleWarning>,
+}
+
+impl ModuleWarningFacts {
+    pub(crate) fn matches_source(&self, name: &str, path: &ModulePath, source: &str) -> bool {
+        let span_in_source = |span: Span| {
+            span.start <= span.end
+                && source.is_char_boundary(span.start as usize)
+                && source.is_char_boundary(span.end as usize)
+        };
+        let graph = &self.graph;
+        let declarations = graph.declarations.len();
+        graph.module == name
+            && graph.module_path == *path
+            && graph
+                .edges
+                .iter()
+                .all(|(owner, _, _)| *owner < declarations)
+            && graph
+                .member_edges
+                .iter()
+                .all(|(owner, _, _, _)| *owner < declarations)
+            && graph
+                .declarations
+                .iter()
+                .all(|decl| span_in_source(decl.head))
+            && self
+                .warnings
+                .iter()
+                .all(|warning| span_in_source(warning.span))
+    }
+}
+
+pub(crate) struct ModuleWarnings {
+    path: PathBuf,
+    graph: ModuleWarningGraph<Vec<FixEdit>>,
+    drivers: Vec<(Span, std::ops::Range<usize>)>,
+    owners: DeclarationOwners,
     pub(super) warnings: Vec<SourceWarning>,
 }
 
@@ -88,6 +134,7 @@ impl ModuleWarnings {
         uncertain_docs: bool,
     ) -> Self {
         let mut declarations = Vec::new();
+        let mut declaration_spans = Vec::new();
         let mut edges = Vec::new();
         let mut drivers = Vec::new();
         let module_name = module.path.segments.join("/");
@@ -95,12 +142,12 @@ impl ModuleWarnings {
             let item_start = declarations.len();
             let private = private_declaration(source, tokens, item);
             if let Item::Equiv(e, _) = item {
+                declaration_spans.push(e.meta.span);
                 declarations.push(Declaration {
                     name: format!("equiv {}", e.name),
-                    span: e.meta.span,
                     head: e.name_span,
                     visibility: Visibility::Public,
-                    kind: "equiv",
+                    kind: Cow::Borrowed("equiv"),
                     removal: Vec::new(),
                     diagnose_private: false,
                 });
@@ -144,12 +191,12 @@ impl ModuleWarnings {
                     |d| (d.name_span, d.kind, d.removals.clone()),
                 );
                 let owner = declarations.len();
+                declaration_spans.push(span);
                 declarations.push(Declaration {
                     name: name.to_owned(),
-                    span,
                     head,
                     visibility: entry.visibility().clone(),
-                    kind,
+                    kind: Cow::Borrowed(kind),
                     removal,
                     diagnose_private: private.is_some(),
                 });
@@ -194,12 +241,12 @@ impl ModuleWarnings {
                             })
                             .unwrap_or(head);
                         edges.push((declarations.len(), module_name.clone(), name.to_owned()));
+                        declaration_spans.push(member_head);
                         declarations.push(Declaration {
                             name: format!("{name}.{role}"),
-                            span: member_head,
                             head: member_head,
                             visibility: effective,
-                            kind,
+                            kind: Cow::Borrowed(kind),
                             removal: Vec::new(),
                             diagnose_private: false,
                         });
@@ -217,15 +264,56 @@ impl ModuleWarnings {
         }
         Self {
             path: file.to_owned(),
-            module: module_name,
-            module_path: module.path.clone(),
-            owners: DeclarationOwners::new(declarations.iter().map(|declaration| declaration.span)),
+            owners: DeclarationOwners::new(declaration_spans),
+            graph: ModuleWarningGraph {
+                module: module_name,
+                module_path: module.path.clone(),
+                declarations,
+                edges,
+                member_edges: Vec::new(),
+                uncertain_docs,
+            },
+            drivers,
+            warnings: Vec::new(),
+        }
+    }
+
+    pub(crate) fn into_facts(self) -> ModuleWarningFacts {
+        let ModuleWarningGraph {
+            module,
+            module_path,
+            member_edges,
             declarations,
             edges,
-            drivers,
-            member_edges: Vec::new(),
             uncertain_docs,
-            warnings: Vec::new(),
+        } = self.graph;
+        ModuleWarningFacts {
+            graph: ModuleWarningGraph {
+                module,
+                module_path,
+                member_edges,
+                declarations: declarations
+                    .into_iter()
+                    .map(|declaration| Declaration {
+                        name: declaration.name,
+                        head: declaration.head,
+                        visibility: declaration.visibility,
+                        kind: declaration.kind,
+                        removal: !declaration.removal.is_empty(),
+                        diagnose_private: declaration.diagnose_private,
+                    })
+                    .collect(),
+                edges,
+                uncertain_docs,
+            },
+            warnings: self
+                .warnings
+                .into_iter()
+                .map(|warning| {
+                    debug_assert_eq!(warning.file_path, self.path);
+                    ModuleWarning::from_source(warning)
+                })
+                .collect(),
         }
     }
 
@@ -241,11 +329,12 @@ impl ModuleWarnings {
         member: Option<&str>,
     ) {
         if let Some(owner) = self.owner(source) {
-            let provider = module.unwrap_or(&self.module);
-            self.edges
+            let provider = module.unwrap_or(&self.graph.module);
+            self.graph
+                .edges
                 .push((owner, provider.to_owned(), name.to_owned()));
             if let Some(member) = member {
-                self.member_edges.push((
+                self.graph.member_edges.push((
                     owner,
                     provider.to_owned(),
                     name.to_owned(),
@@ -258,9 +347,9 @@ impl ModuleWarnings {
             .find(|(driver, _)| driver.start <= source.start && source.end <= driver.end)
         {
             for owner in owners.clone() {
-                self.edges.push((
+                self.graph.edges.push((
                     owner,
-                    module.unwrap_or(&self.module).to_owned(),
+                    module.unwrap_or(&self.graph.module).to_owned(),
                     name.to_owned(),
                 ));
             }
@@ -271,37 +360,88 @@ impl ModuleWarnings {
         let owner = self
             .owner(member.name_span)
             .expect("checked recursive member has a declaration");
-        debug_assert_eq!(self.declarations[owner].name, member.name);
-        self.edges.extend(
+        debug_assert_eq!(self.graph.declarations[owner].name, member.name);
+        self.graph.edges.extend(
             member
                 .calls
                 .into_iter()
-                .map(|(target, _)| (owner, self.module.clone(), target)),
+                .map(|(target, _)| (owner, self.graph.module.clone(), target)),
         );
     }
 
     pub(super) fn local_operator(&mut self, source: Span, target: Span) {
         if let (Some(owner), Some(target)) = (self.owner(source), self.owner(target)) {
-            self.edges.push((
+            self.graph.edges.push((
                 owner,
-                self.module.clone(),
-                self.declarations[target].name.clone(),
+                self.graph.module.clone(),
+                self.graph.declarations[target].name.clone(),
             ));
         }
     }
 }
 
-pub(crate) fn finish_package_warnings(
+#[cfg(feature = "lsp")]
+pub(super) fn finish_package_warnings(
     modules: Vec<ModuleWarnings>,
     aliases: impl FnOnce() -> IdentityAliasNewtypeIndex,
 ) -> Vec<SourceWarning> {
+    finish_warnings(
+        modules
+            .into_iter()
+            .map(|m| (m.path, m.graph, m.warnings))
+            .collect(),
+        aliases,
+        |edits| !edits.is_empty(),
+        |file, warning, removal| SourceWarning {
+            file_path: file.to_owned(),
+            span: warning.span,
+            declaration: warning.declaration,
+            kind: warning.kind,
+            message: warning.message,
+            fixes: warning
+                .hint
+                .zip(removal)
+                .map(|(hint, edits)| Fix::machine_applicable(hint, edits))
+                .into_iter()
+                .collect(),
+        },
+        |warning| (warning.span.start, warning.span.end, warning.kind),
+    )
+    .into_iter()
+    .flat_map(|(_, warnings)| warnings)
+    .collect()
+}
+
+pub(super) fn finish_package_warning_facts(
+    modules: Vec<(PathBuf, ModuleWarningFacts)>,
+    aliases: impl FnOnce() -> IdentityAliasNewtypeIndex,
+) -> Vec<(PathBuf, Vec<ModuleWarning>)> {
+    finish_warnings(
+        modules
+            .into_iter()
+            .map(|(path, m)| (path, m.graph, m.warnings))
+            .collect(),
+        aliases,
+        |removable| *removable,
+        |_, warning, _| warning,
+        |warning| (warning.span.start, warning.span.end, warning.kind),
+    )
+}
+
+fn finish_warnings<R, W>(
+    mut modules: Vec<(PathBuf, ModuleWarningGraph<R>, Vec<W>)>,
+    aliases: impl FnOnce() -> IdentityAliasNewtypeIndex,
+    can_remove: impl Fn(&R) -> bool,
+    render: impl Fn(&Path, ModuleWarning, Option<R>) -> W,
+    sort_key: impl Fn(&W) -> (u32, u32, SourceWarningKind),
+) -> Vec<(PathBuf, Vec<W>)> {
     let aliases = modules
         .iter()
-        .any(|module| !module.member_edges.is_empty())
+        .any(|(_, module, _)| !module.member_edges.is_empty())
         .then(aliases);
     let mut ids = HashMap::new();
     let mut offset = 0;
-    for module in &modules {
+    for (_, module, _) in &modules {
         for (index, declaration) in module.declarations.iter().enumerate() {
             ids.insert(
                 (module.module.as_str(), declaration.name.as_str()),
@@ -312,12 +452,12 @@ pub(crate) fn finish_package_warnings(
     }
     let mut graph = DeclarationGraph::new(offset);
     let mut offset = 0;
-    for module in &modules {
+    for (_, module, _) in &modules {
         for (index, declaration) in module.declarations.iter().enumerate() {
             let externally_live = match &declaration.visibility {
                 Visibility::Public => true,
                 Visibility::Private => module.uncertain_docs,
-                Visibility::PublicIn(_) => modules.iter().any(|other| {
+                Visibility::PublicIn(_) => modules.iter().any(|(_, other, _)| {
                     other.uncertain_docs && is_visible(&declaration.visibility, &other.module_path)
                 }),
             };
@@ -344,11 +484,9 @@ pub(crate) fn finish_package_warnings(
         offset += module.declarations.len();
     }
     let live = graph.reachable();
-    let mut warnings = Vec::new();
     let mut index = 0;
-    for module in modules {
-        warnings.extend(module.warnings);
-        for declaration in module.declarations {
+    for (path, module, warnings) in &mut modules {
+        for declaration in module.declarations.drain(..) {
             let id = index;
             index += 1;
             if live[id] || declaration.name.starts_with('_') {
@@ -364,41 +502,65 @@ pub(crate) fn finish_package_warnings(
                 }
                 Visibility::Public => continue,
             };
-            let fixes = if graph.has_surviving_reference(id) || declaration.removal.is_empty() {
-                Vec::new()
-            } else {
-                vec![Fix::machine_applicable(
-                    format!("Remove transitively unused {label} {}", declaration.kind),
-                    declaration.removal,
-                )]
-            };
-            warnings.push(SourceWarning {
-                file_path: module.path.clone(),
+            let removal = (!graph.has_surviving_reference(id) && can_remove(&declaration.removal))
+                .then_some(declaration.removal);
+            let warning = ModuleWarning {
                 span: declaration.head,
+                hint: removal
+                    .as_ref()
+                    .map(|_| format!("Remove transitively unused {label} {}", declaration.kind)),
                 message: format!(
                     "{label} {} `{}` is transitively unused",
                     declaration.kind, declaration.name
                 ),
                 declaration: Some(declaration.name),
                 kind,
-                fixes,
-            });
+            };
+            warnings.push(render(path, warning, removal));
         }
+        warnings.sort_by_key(&sort_key);
     }
-    warnings.sort_by(|a, b| {
-        (&a.file_path, a.span.start, a.span.end, a.kind).cmp(&(
-            &b.file_path,
-            b.span.start,
-            b.span.end,
-            b.kind,
-        ))
-    });
-    warnings
+    modules.sort_by(|(left, _, _), (right, _, _)| left.cmp(right));
+    modules
+        .into_iter()
+        .map(|(path, _, warnings)| (path, warnings))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "surface")]
+    #[test]
+    fn decoded_warning_facts_reject_foreign_module_owners_and_spans() {
+        let source = "mod main; fn unused() { () } // café";
+        let module = crate::pass::parser::parse(source).unwrap();
+        let facts = super::super::module_warnings(
+            Path::new("main.kio"),
+            &module,
+            source,
+            std::iter::empty(),
+            || false,
+        )
+        .unwrap()
+        .into_facts();
+        let bytes = postcard::to_allocvec(&facts).unwrap();
+        let mut decoded: ModuleWarningFacts = postcard::from_bytes(&bytes).unwrap();
+        assert!(decoded.matches_source("main", &module.path, source));
+        assert!(!decoded.matches_source("other", &module.path, source));
+
+        decoded.graph.edges.push((
+            decoded.graph.declarations.len(),
+            "main".to_owned(),
+            "unused".to_owned(),
+        ));
+        assert!(!decoded.matches_source("main", &module.path, source));
+        decoded.graph.edges.pop();
+        let inside_char = source.find('é').unwrap() as u32 + 1;
+        decoded.graph.declarations[0].head = Span::new(inside_char, inside_char);
+        assert!(!decoded.matches_source("main", &module.path, source));
+    }
 
     #[test]
     fn declaration_owner_matches_the_narrowest_containing_span_in_declaration_order() {

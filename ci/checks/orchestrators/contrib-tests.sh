@@ -438,7 +438,7 @@ validate_contrib_contract() {
         case "$ename" in
           README.md|run.args|run.sh|run.test-only|expected.stdout|expected.exit|expected.stderr|expected.stderr.ignore|expected.stderr.grep|expected.warnings.json|input.stdin|IS_KIO_PRIME|KNOWN_FAILING) ;;
           *)
-            printf 'error: contrib case %s has an unexpected file (%s); allowed: README.md, run.args, run.sh, run.test-only, expected.stdout, expected.exit, one expected.stderr* policy, input.stdin, IS_KIO_PRIME, KNOWN_FAILING\n' \
+            printf 'error: contrib case %s has an unexpected file (%s); allowed: README.md, run.args, run.sh, run.test-only, expected.stdout, expected.exit, one expected.stderr* policy, expected.warnings.json, input.stdin, IS_KIO_PRIME, KNOWN_FAILING\n' \
               "$rel" "$ename" >&2
             ok=0
             ;;
@@ -540,7 +540,7 @@ done <"$TMPDIR_RT_ARGS"
 # discharge needs no wired check: the standard run.args path runs
 # `kio test` as a build prerequisite, so an equiv-discharge regression
 # fails the case anyway (the run.sh discharge gate in
-# ci/checks/repo-lint/equiv-discharge.sh covers run.sh cases, which
+# The regular golden harness checks completion for run.sh cases, which
 # contrib forbids). dep-canonical.sh is omitted too: contrib cases are
 # self-contained by contract (no `*.dep.kio`), so the committed-tree
 # drift check would self-skip on every case. See TESTING.md § Harness

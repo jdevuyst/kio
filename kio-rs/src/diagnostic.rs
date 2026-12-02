@@ -608,11 +608,49 @@ impl Palette {
 /// has always used (see `cmd::check`).
 pub(crate) fn line_col(source: &str, offset: u32) -> (usize, usize) {
     let upto = (offset as usize).min(source.len());
-    let prefix = &source[..upto];
+    prefix_line_col(&source[..upto])
+}
+
+fn prefix_line_col(prefix: &str) -> (usize, usize) {
     let line = prefix.matches('\n').count() + 1;
     let line_start = prefix.rfind('\n').map(|i| i + 1).unwrap_or(0);
-    let col = source[line_start..upto].chars().count() + 1;
+    let col = prefix[line_start..].chars().count() + 1;
     (line, col)
+}
+
+/// Locate a source's diagnostics in nondecreasing byte order, without
+/// rescanning the prefix for each diagnostic.
+#[cfg(any(feature = "cli", test))]
+pub(crate) struct LineColumnCursor<'a> {
+    source: &'a str,
+    offset: usize,
+    line: usize,
+    column: usize,
+}
+
+#[cfg(any(feature = "cli", test))]
+impl<'a> LineColumnCursor<'a> {
+    pub(crate) fn new(source: &'a str) -> Self {
+        Self {
+            source,
+            offset: 0,
+            line: 1,
+            column: 1,
+        }
+    }
+
+    pub(crate) fn advance(&mut self, offset: u32) -> (usize, usize) {
+        let upto = (offset as usize).min(self.source.len());
+        let (line, column) = prefix_line_col(&self.source[self.offset..upto]);
+        self.line += line - 1;
+        if line == 1 {
+            self.column += column - 1;
+        } else {
+            self.column = column;
+        }
+        self.offset = upto;
+        (self.line, self.column)
+    }
 }
 
 /// The text of the 1-based `line_no`-th line of `source`, without its
@@ -631,6 +669,25 @@ mod tests {
 
     fn type_err(span: Span, msg: &str) -> Error {
         Error::type_(span, msg.to_owned())
+    }
+
+    #[test]
+    fn line_column_cursor_matches_single_locations() {
+        let source = "aé\r\nα𐀀\t\nb\rç\n";
+        let mut cursor = LineColumnCursor::new(source);
+        for (byte, _) in source.char_indices() {
+            let offset = byte as u32;
+            let expected = line_col(source, offset);
+            assert_eq!(cursor.advance(offset), expected);
+            assert_eq!(cursor.advance(offset), expected);
+        }
+        assert_eq!(cursor.advance(source.len() as u32), (4, 1));
+        assert_eq!(cursor.advance(u32::MAX), (4, 1));
+
+        let mut cursor = LineColumnCursor::new(source);
+        let b = source.find('b').unwrap() as u32;
+        assert_eq!(cursor.advance(b), (3, 1));
+        assert_eq!(cursor.advance(b + 2), (3, 3));
     }
 
     #[test]

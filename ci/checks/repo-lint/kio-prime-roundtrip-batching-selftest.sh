@@ -470,6 +470,61 @@ if python3 "$checker" unit "$warning_case" "$reports" false 2>"$scratch/selected
 fi
 grep -Fq 'unexercised warning expectation for generated' "$scratch/selected.stderr"
 
+# The checker distinguishes native paths that a display string would merge.
+python3 - "$checker" "$scratch" <<'PY'
+import json
+import os
+from pathlib import Path
+import runpy
+import sys
+
+checker = runpy.run_path(sys.argv[1])
+if os.name == "posix":
+    tag = "Unix"
+    first, second = (os.fsdecode(b"native-\xfe"), os.fsdecode(b"native-\xff"))
+
+    def encode(path):
+        return {tag: list(os.fsencode(path))}
+else:
+    tag = "Windows"
+    first, second = ("native-\ud800", "native-\ud801")
+
+    def encode(path):
+        raw = str(path).encode("utf-16-le", errors="surrogatepass")
+        return {tag: [int.from_bytes(raw[i:i + 2], "little") for i in range(0, len(raw), 2)]}
+
+assert checker["report_path"]("pkg.kio") == Path("pkg.kio")
+for name in first, second:
+    source = Path(name) / "pkg.kio"
+    assert checker["report_path"](encode(source)) == source
+    warning = dict(path=encode(source), kind="LocalBinding", span=dict(start=1, end=2))
+    assert checker["source_key"](warning) == [source.as_posix(), "LocalBinding", 1, 2]
+try:
+    checker["report_path"]({tag: [0x10000]})
+except ValueError:
+    pass
+else:
+    raise AssertionError("an invalid native path unit was accepted")
+
+if os.name == "posix":
+    warning = dict(path=r"dir\with-backslash/pkg.kio", kind="LocalBinding", span=dict(start=1, end=2))
+    assert checker["source_key"](warning)[0] == warning["path"]
+    case = Path(sys.argv[2]).resolve() / "native-warning-case"
+    reports = Path(sys.argv[2]) / "native-reports"
+    reports.mkdir()
+    for name in first, second:
+        root = case / name
+        root.mkdir(parents=True)
+        (root / "pkg.pkg.kio").touch()
+    record = dict(root=encode(case / first), package="pkg", warnings=[], operational={})
+    (reports / "report.check.first").write_text(json.dumps(record) + "\n", encoding="utf-8")
+    invalid = reports / "invalid.second"
+    invalid.write_bytes(os.fsencode(case / second) + b"\n")
+    assert checker["check_unit"](case, reports, "false")
+    invalid.write_bytes(os.fsencode(case / first) + b"\n")
+    assert not checker["check_unit"](case, reports, "false")
+PY
+
 cache_case=$scratch/cache-case
 mkdir -p "$cache_case/workdir" "$cache_case/helper"
 touch "$cache_case/workdir/sample.pkg.kio" "$cache_case/helper/sample.pkg.kio"

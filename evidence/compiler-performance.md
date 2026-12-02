@@ -99,6 +99,85 @@ and 25.28–26.01 CPU seconds. The wall ranges touch. All checks produced
 the same warning report and rendered diagnostics. The selective-alias,
 malformed-import, and macro token snapshots also matched byte for byte.
 
+## Ordered warning locations
+
+A cursor visits each file's source up to its last warning, using the
+same scalar-column and newline rules as individual CLI diagnostics.
+An optimized replay of actual sorted offsets used Rust 1.100.1, opt-level
+2 and 12 runs per arm. The 1,239 emitted dynamic-loader warnings visited
+102.73 MB of cumulative source prefixes with individual lookup and 14.13 MB
+with the cursor. Median location time fell from 46.63 to 6.75 ms. The 785
+locations from the historical authored `petri_net_reachability` source fell
+from 7.14 to 0.78 ms. Every line and column matched. The clean input
+performs no location lookup. The focused unit test also covers equal offsets,
+UTF-8 scalar columns, CRLF and end of input. The timing isolates location
+calculation from package checking and warning rendering. Matched GNU
+cold full-CLI checks preserved the human and structured diagnostics for
+both inputs, plus an empty report for the clean `inventory_cycle_counter`
+castle. Median wall was 21.57 and 21.62 seconds for the loader, and 7.34 and
+7.31 seconds for Petri. The complete checks showed no consistent timing
+change.
+
+## CLI package ownership during alpha normalization
+
+Keep the normalized package available for typechecking and warning
+reachability, and retain only the package-file entry for the cache writer.
+On the 51-module `exec_dict_fold_list_interop` fixture, compare GNU Linux
+compilers built with Rust 1.100.1, the package-only opt-level 2 profile and
+the default Rayon pool. Each warm arm reuses its own typed artifacts.
+Four paired warm authored fallbacks force 51 modules with 51 typed hits in
+both arms. Median wall falls from 0.753 to 0.621 seconds, CPU from 1.626 to
+1.471 seconds and peak RSS from 285,782 to 201,700 KiB. Four paired
+one-file edits force the same 51 modules with 50 typed hits and one miss.
+Wall falls from 2.201 to 1.999 seconds and peak RSS from 321,778 to
+248,470 KiB. Both paths preserve the warning report and package-check
+payload bytes.
+
+Across six fresh `--no-cache` pairs, median wall is 4.036 to 4.050 seconds,
+CPU rises from 12.610 to 12.837 seconds, and peak RSS falls from 390,484 to
+353,100 KiB. The two fresh blocks give opposing wall-time directions.
+Existing cache tests pass against the changed CLI, including path replay
+and invalidation. Failure diagnostics and exit codes match for a malformed
+manifest and a body type error. The timing scope is the fixture's compiler
+commands.
+
+The `kio test` path that discharges equivalence declarations also owns its
+lowered package at normalization. Using the same consuming entry point there
+reduced normalization from 145 to 88 ms on the 53-module Boolean loader
+fixture. The comparison used one instrumented Rust 1.100.1 binary, two runs
+per mode, and `--no-cache test`. All equivalence results and diagnostics
+were byte-identical. Full-command medians were 19.87 and 19.83 s. That small
+wall-time difference does not establish a general command speedup.
+
+## Source warning facts on typed-module hits
+
+On the 51-module `exec_dict_fold_list_interop` fixture, four counterbalanced
+GNU Linux pairs used Rust 1.100.1, the package-only opt-level 2 profile and
+the default Rayon pool. Each arm started with fresh project and typed caches,
+built Python, and applied the same one-file edit in that project. After the
+edit, both arms had 50 typed hits and one miss. Reusing module-local source
+facts reduced forces from 51 to 21, median wall from 2.091 to 1.906 seconds,
+CPU from 3.039 to 2.569 seconds and peak RSS from 246,834 to 210,772 KiB.
+Every pair saved edit CPU. The median cold build plus edit fell from 6.417
+to 6.108 wall seconds and from 16.094 to 15.416 CPU seconds. Cold build
+wall changes ranged from −0.196 to +0.074 seconds.
+
+The selected typed-only check read all 51 entries without forcing bodies.
+Its summed typed lookup medians were 25.06 and 23.55 ms. The unchanged
+whole-package check bypassed typed lookup in both arms. With
+`--no-cache`, median wall was 3.928 and 3.997 seconds and CPU was 12.678
+and 12.717 seconds. Individual pairs moved in both directions. The cold
+three-module control completed in about 10 ms in each arm. Warning reports,
+diagnostics and generated Python bytes agreed across the measurements.
+
+The cold producer's 51 typed files grew from 1,312,113 to 1,475,741 logical
+bytes and from 1,425,408 to 1,601,536 allocated bytes. The level-1 compressed
+facts accounted for 162,750 bytes. The selected check verifies the shared
+body checksum and skips optional decoding when a complete package warning
+report is available. The final package graph still derives alias, visibility
+and reachability results from the current package. This measurement covers
+the selected compiler commands.
+
 ## Settled type slots and checked-call replay
 
 Bounded same-binary debug probes measured type-slot medians of 8.481 → 5.780 µs for a two-leaf product and 75.106 → 44.097 µs for a 32-leaf product; stage assembly measured 2.240 → 2.016 µs for two shallow arguments and 114.302 → 62.279 µs for sixteen depth-16 arguments. These short seam measurements establish no whole-check or memory win.
@@ -486,3 +565,60 @@ after `e347025237f0f5ec239697f83cf5de9dd94e39c4eb1058fdffc4bc0b35f56064`.
 JavaScript SHA-256: before
 `d7a1144bc685c84e2b25dab42ef6698480f8a6b0aa269186c56e692ce5a80229`;
 after `02dfcb10357063428300772f4c344899721c9082147eee4798520679ca558eab`.
+
+## Dependency collection for unused-definition warnings
+
+The warning resolver looks up both ordinary function calls and macro calls in
+the value namespace. It can collect references during the first syntax-tree
+walk. The highlighting path also records token kinds and revisits call heads
+to distinguish macro calls. On a large emitted loader module, the median
+dependency walk fell from 261.6 to 173.3 ms across six interleaved trials per
+mode. Keeping token coloring alone took 203.7 ms. Keeping macro classification
+alone took 235.0 ms. On the authored Petri module `search.kio`, the full and
+dependency-only walks took 0.083 and 0.042 ms. The resolved origins, local
+bindings, nominal member uses and recursive member edges agreed on all four
+measured modules. The highlighting and cross-grammar suites retained their
+token expectations.
+
+For comparison through the CLI, both versions were built in the same checkout
+with the same Rust 1.100.1 compiler and profile. Four alternating uncached
+checks per version on the historical Petri project took 7.313 and 7.285 s
+at the median. Both produced identical output and all 785 warning entries.
+A warning-free castle took 0.718 and 0.719 s. Two earlier comparisons using
+binaries built in different checkout paths found the Petri check 0.15–0.28 s
+slower with the change. These full-command samples establish no consistent
+wall-time gain on Petri. The measured saving is in dependency collection.
+
+## Revalidating the repository manual
+
+The Kiodoc corpus and website build both validate the examples in the
+manual. Its package enables the snippet cache under `docs/out/.kio-cache`.
+With the same manual and support files, `kio doc build --html` took 68.47 s
+with caching disabled, 59.59 s populating an empty cache, and 0.68 s
+reusing it. All 46 rendered files were byte-identical across those runs.
+The final compiler rebuilt the manual in 61.34 s after its cache identity
+changed, then in 0.53 s on a warm run. A warm `kio doc check` took 0.45 s.
+These measurements cover validation and rendering in one checkout.
+
+Changing one fence in the package guide to the wrong parser yielded one
+cache miss, 16 hits and the expected rejection. Restoring the original
+source passed. The focused Kiodoc corpus case `cache_validation_inputs`
+also checks marker changes, doc-comment manifest edits and the diagnostic
+from a repeated failed check.
+
+## Whole-package hits during checking
+
+On the dictionary and list interoperation fixture, a warm whole-package check
+spent 20.6 ms preparing typed-module dependency fingerprints. A validated
+whole-package entry already contains the check result and source warnings.
+Preparing the module cache on first use avoids that work. After editing a
+module, the compiler took the miss path and prepared the fingerprints again.
+
+Across eight interleaved runs per implementation, median warm `kio check`
+elapsed time fell from 97 to 78 ms. The package has equivalence declarations
+only in dependencies, so ordinary `kio test` took the same cache path and
+fell from 138 to 115 ms. Each implementation populated its own cache with a
+build from the same directory and profile. Both commands produced identical
+output, as did a cache-disabled check and checks after valid and invalid edits.
+The unit test counts dependency work on the cold path and on the subsequent
+whole-package hit.

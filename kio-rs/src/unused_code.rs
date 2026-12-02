@@ -1,7 +1,10 @@
 //! Source diagnostics and edits for unused declarations and bindings.
 
 mod reachability;
-pub(crate) use reachability::{ModuleWarnings, finish_package_warnings};
+pub(crate) use reachability::ModuleWarningFacts;
+#[cfg(feature = "lsp")]
+use reachability::finish_package_warnings;
+use reachability::{ModuleWarnings, finish_package_warning_facts};
 
 use crate::ast::{DocComment, Import, ImportItem, ImportKind, Item, Module, TypeRecMember};
 use crate::doc_markup::source::DocSource;
@@ -38,6 +41,7 @@ pub struct SourceWarning {
 pub(crate) struct PackageWarning {
     pub kind: SourceWarningKind,
     pub declaration: Option<String>,
+    #[serde(with = "crate::native_path")]
     pub path: PathBuf,
     pub span: Span,
     pub line: usize,
@@ -46,16 +50,21 @@ pub(crate) struct PackageWarning {
     pub hint: Option<String>,
 }
 
-impl PackageWarning {
-    pub(crate) fn from_source(warning: SourceWarning, path: PathBuf, source: &str) -> Self {
-        let (line, column) = crate::diagnostic::line_col(source, warning.span.start);
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ModuleWarning {
+    kind: SourceWarningKind,
+    declaration: Option<String>,
+    span: Span,
+    message: String,
+    hint: Option<String>,
+}
+
+impl ModuleWarning {
+    fn from_source(warning: SourceWarning) -> Self {
         Self {
             kind: warning.kind,
             declaration: warning.declaration,
-            path,
             span: warning.span,
-            line,
-            column,
             message: warning.message,
             hint: warning
                 .fixes
@@ -67,22 +76,35 @@ impl PackageWarning {
 }
 
 pub(crate) fn package_warnings<P: crate::ast::Phase>(
-    facts: Vec<ModuleWarnings>,
+    facts: Vec<(PathBuf, ModuleWarningFacts)>,
     parsed: &crate::package_collection::ParsedPackage,
     package: &crate::pass::resolve::Package<P>,
 ) -> Vec<PackageWarning> {
-    finish_package_warnings(facts, || {
+    finish_package_warning_facts(facts, || {
         crate::pass::resolve::IdentityAliasNewtypeIndex::build_for_package(package)
     })
     .into_iter()
-    .map(|warning| {
-        let path = warning
-            .file_path
+    .filter(|(_, warnings)| !warnings.is_empty())
+    .flat_map(|(file, warnings)| {
+        let path = file
             .strip_prefix(&parsed.root_dir)
             .expect("warning source belongs to the checked package root")
             .to_owned();
-        let source = &parsed.sources[&warning.file_path];
-        PackageWarning::from_source(warning, path, source)
+        // The reachability pass sorts each file's warnings by starting span.
+        let mut locations = crate::diagnostic::LineColumnCursor::new(&parsed.sources[&file]);
+        warnings.into_iter().map(move |warning| {
+            let (line, column) = locations.advance(warning.span.start);
+            PackageWarning {
+                kind: warning.kind,
+                declaration: warning.declaration,
+                path: path.clone(),
+                span: warning.span,
+                line,
+                column,
+                message: warning.message,
+                hint: warning.hint,
+            }
+        })
     })
     .collect()
 }

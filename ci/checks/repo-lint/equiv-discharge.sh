@@ -1,88 +1,65 @@
 #!/bin/sh
-#
-# Check that every `run.sh` golden whose package declares `equiv` blocks
-# actually discharges them with `kio test`.
-#
-# `kio test` discharges every `equiv` block in a package. The standard
-# `run.args` path runs `kio test` as a build prerequisite (see
-# `ci/run-tests.sh` `execute_case`), so every `run.args` case discharges
-# its `equiv` blocks automatically. A `run.sh` case opts out of that path
-# and owns its own tool invocations — so a `run.sh` golden that declares
-# `equiv` but never runs `kio test` ships those `equiv` laws unexercised.
-# This gate fails on that shape.
-#
-# Reachable-discharge cases only. `kio test` loads + typechecks +
-# discharges, so a case expected to fail before discharge — CLI (2), a
-# non-specific compile error (10), parse (11), use (12), name-resolution
-# (13), type (14), macro (15), totality (16), bridge (20), or
-# dependency (30) error — never reaches discharge and is exempt. Everything else reaches it: success (0), a
-# build/emit error (40, typecheck already passed), a discharge failure
-# (50, which IS a discharge), a runtime exit (90), the sig tiers. The
-# exemption keys on the case's `expected.exit`, NOT its bucket directory,
-# so it is robust to bucket naming and to buckets that mix outcomes
-# (90_runtime_exit holds both exit-90 and exit-1 cases).
-#
-# The POC and castle corpora carry the same obligation through their own
-# maturity checks (`audit-corpus` §§ POC 6, Castle 7), which assert a
-# clean `kio test` on every case; this gate covers the goldens.
-#
-# Gate-enforced counterpart of the `audit-corpus` skill's § 7 and
-# the `TESTING.md` § Test layers per-case-checks contract.
-#
-# POSIX sh only.
-
+# Exercise the compiler proxy's custom golden equiv-discharge observation.
 set -eu
 
-SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../../.." && pwd)
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT HUP INT TERM
+mkdir -p "$scratch/proxy/bin" "$scratch/proxy/real" "$scratch/workdir" \
+  "$scratch/copy" "$scratch/unrelated" "$scratch/equiv" "$scratch/warnings"
+cp "$script_dir/../../infra/kio-compiler-proxy.sh" "$scratch/proxy/bin/kio"
+chmod +x "$scratch/proxy/bin/kio"
 
-cd "$REPO_ROOT"
+cat >"$scratch/admission" <<'STUB'
+#!/bin/sh
+shift 3
+exec "$@"
+STUB
+cat >"$scratch/compiler" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*"
+case "$*" in 'test failing.kio') exit 50 ;; esac
+STUB
+chmod +x "$scratch/compiler"
+printf '%s\n' "$scratch/admission" >"$scratch/proxy/admission-path"
+printf '%s\n' "$scratch/compiler" >"$scratch/proxy/real/kio.path"
+printf '%s\n' 'equiv sample { () == () }' >"$scratch/workdir/law.kio"
+cp "$scratch/workdir/law.kio" "$scratch/copy/law.kio"
+printf '%s\n' "$scratch/workdir/law.kio" >"$scratch/sources"
 
-# `equiv` at statement position: the keyword opening a declaration
-# (`equiv <name>[...](...) { … }`), never a substring of an identifier or
-# text inside a `//` comment.
-EQUIV_DECL='^[[:space:]]*equiv([[:space:]]|[({]|$)'
+export KIO_TEST_EQUIV_SCOPE="$scratch/equiv"
+export KIO_TEST_WARNING_DIR="$scratch/warnings"
+export KIO_TEST_WARNING_CASE="$scratch"
+kio="$scratch/proxy/bin/kio"
+marker="$scratch/equiv/discharged"
 
-# A `kio test` invocation on a non-comment command line. Matches the bare
-# command and shell-variable references to the kio binary, any case, with
-# or without wrapping quotes/braces: `kio test`, `"$KIO_BIN" test`,
-# `${KIO_BIN} test`, `"$kio" test`.
-KIO_TEST='(^|[^A-Za-z_])[Kk][Ii][Oo][A-Za-z_]*[}"]?[[:space:]]+test([[:space:]]|$)'
-
-findings=$(
-  find test-data/goldens -name run.sh | while IFS= read -r sh; do
-    case_dir=$(dirname "$sh")
-
-    # No `equiv` in the case's committed sources → nothing to discharge.
-    grep -rlqE --include='*.kio' --exclude-dir=out --exclude-dir=.kio-cache \
-      "$EQUIV_DECL" "$case_dir" 2>/dev/null || continue
-
-    # Exempt a case expected to fail before discharge (see the header). An
-    # unreadable expected.exit defaults to 0, so the gate applies — a missing
-    # assertion is surfaced, not silently skipped.
-    exit_code=0
-    if [ -r "$case_dir/expected.exit" ]; then
-      IFS= read -r exit_code <"$case_dir/expected.exit" || :
-    fi
-    case "$exit_code" in
-      2|10|11|12|13|14|15|16|20|30) continue ;;
-    esac
-
-    # A `kio test` invocation on a non-comment line discharges the blocks.
-    if ! grep -vE '^[[:space:]]*#' "$sh" | grep -qE "$KIO_TEST"; then
-      printf '%s\n' "$case_dir"
-    fi
-  done
+expect() (
+  directory=$1
+  expected_status=$2
+  expected_marker=$3
+  shift 3
+  rm -f "$marker"
+  printf '%s\n' "$scratch/workdir" "$scratch/sources" "$expected_status" \
+    >"$scratch/equiv/inputs"
+  cd "$scratch/$directory"
+  actual_status=0
+  "$@" >"$scratch/stdout" || actual_status=$?
+  actual_marker=no
+  [ ! -f "$marker" ] || actual_marker=yes
+  if [ "$actual_marker" != "$expected_marker" ]; then
+    printf 'equiv-discharge: %s in %s exited %s, expected evidence %s, got %s\n' \
+      "$*" "$directory" "$actual_status" "$expected_marker" "$actual_marker" >&2
+    exit 1
+  fi
 )
 
-if [ -n "$findings" ]; then
-  echo "equiv-discharge: run.sh goldens that declare \`equiv\` but never run" >&2
-  echo "\`kio test\`, leaving those equiv laws unexercised:" >&2
-  echo "$findings" | sed 's/^/  /' >&2
-  echo >&2
-  echo "Fix each by discharging the equiv blocks in the case's run.sh:" >&2
-  echo "  \"\$KIO_BIN\" test" >&2
-  exit 1
-fi
-
-echo "equiv-discharge: OK (every run.sh golden with equiv runs kio test)"
+expect workdir 0 yes "$kio" --no-cache test law.kio
+grep -Fxq -- '--no-cache test law.kio' "$scratch/stdout"
+expect workdir 0 no echo kio test
+expect unrelated 0 no "$kio" test
+expect workdir 0 no "$kio" test --help
+expect copy 0 yes "$kio" test
+expect workdir 50 yes "$kio" test failing.kio
+expect workdir 50 no "$kio" test
+expect workdir 0 no "$kio" test failing.kio
+printf 'equiv-discharge: proxy controls passed\n'

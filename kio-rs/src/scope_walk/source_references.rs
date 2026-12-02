@@ -358,6 +358,15 @@ mod tests {
         let module = crate::pass::parser::parse(source).unwrap();
         let references = crate::tokens::source_dependencies(source, &module).unwrap();
         let index = SourceBindingIndex::new(&module);
+        let tokens = crate::pass::lexer::lex(source).unwrap();
+        let warning_uses = crate::tokens::source_uses(&tokens, &module);
+        let origins = |references: &[SourceReference]| {
+            references
+                .iter()
+                .map(|reference| (reference.span, index.origin(reference)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(origins(&warning_uses.references), origins(&references));
         let selected: Vec<_> = references
             .iter()
             .filter(|reference| {

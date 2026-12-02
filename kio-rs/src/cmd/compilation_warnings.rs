@@ -2,7 +2,7 @@
 
 use crate::exit_code::ExitCode;
 use crate::unused_code::PackageWarning;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -49,6 +49,30 @@ pub(crate) struct OperationalWarnings {
     pub skipped_targets: Vec<String>,
 }
 
+#[derive(serde::Serialize)]
+struct WarningReport<'a> {
+    package: &'a str,
+    #[serde(serialize_with = "crate::native_path::serialize")]
+    root: &'a Path,
+    arguments: Option<Vec<String>>,
+    warnings: &'a [PackageWarning],
+    operational: &'a OperationalWarnings,
+}
+
+fn append_report(path: &Path, report: &WarningReport<'_>) -> io::Result<()> {
+    // Encode the whole record before appending. Several package roots can
+    // complete in parallel inside this compiler process.
+    let mut data = serde_json::to_vec(report)?;
+    data.push(b'\n');
+    static APPEND: Mutex<()> = Mutex::new(());
+    let _guard = APPEND.lock().expect("warning report writer panicked");
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?
+        .write_all(&data)
+}
+
 impl OperationalWarnings {
     pub fn write_cache_diagnostics(&self, output: &mut String) {
         for warning in &self.cache_write {
@@ -73,25 +97,17 @@ impl OperationalWarnings {
         let report = std::env::var_os("KIO_DEBUG_CORPUS_WARNING_REPORT");
         let strict = deny || report.is_some();
         if let Some(path) = report {
-            // A single compiler process can build multiple package roots in parallel.
-            // The harness gives each process a separate report.
-            static APPEND: Mutex<()> = Mutex::new(());
-            let arguments: Option<Vec<_>> = std::env::args_os()
-                .skip(1)
-                .map(|arg| arg.into_string().ok())
-                .collect();
-            let record = serde_json::json!({
-                "package": package_name, "root": root, "arguments": arguments,
-                "warnings": warnings, "operational": self
-            });
-            let data = format!("{record}\n");
-            let _guard = APPEND.lock().expect("warning report writer panicked");
-            let result = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&path)
-                .and_then(|mut file| file.write_all(data.as_bytes()));
-            if let Err(error) = result {
+            let record = WarningReport {
+                package: package_name,
+                root,
+                arguments: std::env::args_os()
+                    .skip(1)
+                    .map(|arg| arg.into_string().ok())
+                    .collect(),
+                warnings,
+                operational: self,
+            };
+            if let Err(error) = append_report(Path::new(&path), &record) {
                 eprintln!(
                     "error: cannot record corpus warnings in {}: {error}",
                     Path::new(&path).display()

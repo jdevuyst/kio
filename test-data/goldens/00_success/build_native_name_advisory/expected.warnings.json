@@ -2,7 +2,7 @@
   "java": {
     "reason": "A valid reserved JVM package override emits the same naming advisory on a fresh build and a cache hit.",
     "operations": {
-      "build": {
+      "build --package java": {
         "native_naming": [
           {
             "target": "reserved",

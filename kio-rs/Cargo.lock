@@ -442,6 +442,7 @@ dependencies = [
  "crossbeam-channel",
  "file-id",
  "flate2",
+ "libc",
  "lsp-server",
  "lsp-types",
  "notify-debouncer-mini",

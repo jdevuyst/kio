@@ -24,6 +24,7 @@ struct Sample {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Feedback {
+    after_idle: bool,
     target: usize,
     sampled_ms: u64,
     adjusted_ms: u64,
@@ -33,6 +34,7 @@ struct Feedback {
 impl Feedback {
     fn initial(now: u64, sample: Sample) -> Self {
         Self {
+            after_idle: false,
             target: 1,
             sampled_ms: now,
             adjusted_ms: now,
@@ -97,7 +99,9 @@ impl Feedback {
         if bytes.len() as u64 > RECORD_BYTES {
             return None;
         }
-        let fields: Vec<u64> = bytes
+        let idle_record = bytes.strip_prefix("idle ");
+        let fields: Vec<u64> = idle_record
+            .unwrap_or(&bytes)
             .split_ascii_whitespace()
             .map(str::parse)
             .collect::<Result<_, _>>()
@@ -134,6 +138,7 @@ impl Feedback {
             return None;
         }
         Some(Self {
+            after_idle: idle_record.is_some(),
             target: usize::try_from(target).ok()?,
             sampled_ms,
             adjusted_ms,
@@ -159,7 +164,8 @@ impl Feedback {
         // A partial write is a reset, never durable learned capacity. No fsync is needed.
         writeln!(
             File::create(path)?,
-            "1 {} {} {} {} {} {} {} {} {}",
+            "{}1 {} {} {} {} {} {} {} {} {}",
+            if self.after_idle { "idle " } else { "" },
             self.target,
             self.sampled_ms,
             self.adjusted_ms,
@@ -193,18 +199,28 @@ fn target_with(
         let _ = fs::remove_file(path);
         return 1;
     };
-    let old = Feedback::read(path).filter(|old| old.sampled_ms <= now && old.adjusted_ms <= now);
+    let old = Feedback::read(path)
+        .filter(|old| old.sampled_ms <= now && old.adjusted_ms <= now)
+        .map(|mut old| {
+            if idle || old.after_idle {
+                let fresh = now - old.sampled_ms < SAMPLE_MS;
+                let headroom =
+                    !old.sample.pressure && old.sample.available >= old.sample.memory / 5;
+                let same_ceiling = u64::try_from(ceiling).ok() == Some(old.sample.cpus);
+                if !fresh || !headroom || !same_ceiling || old.target == 1 {
+                    old.adjusted_ms = now;
+                    old.target = 1;
+                }
+                old.after_idle = idle && old.target > 1;
+            }
+            old
+        });
     if idle {
-        // Reset learning without turning fast, isolated commands into native probes.
-        let reset = old.map_or_else(
-            || Feedback::initial(now, Sample::default()),
-            |old| Feedback {
-                target: 1,
-                adjusted_ms: now,
-                ..old
-            },
-        );
-        let _ = reset.write(path);
+        // A lone request needs one slot. New demand can use the last native
+        // observation only until its original sampling interval ends.
+        let _ = old
+            .unwrap_or_else(|| Feedback::initial(now, Sample::default()))
+            .write(path);
         return 1;
     }
     if let Some(old) = old
@@ -391,13 +407,75 @@ mod tests {
     }
 
     #[test]
-    fn shared_record_throttles_successive_heads_and_resets_idle_or_torn_state() {
+    fn short_idle_gap_uses_only_the_unexpired_healthy_observation() {
+        let root = root("brief-idle");
+        let path = root.join("feedback");
+        for (resumption, available, pressure, ceiling, expected) in [
+            (6999, 80, false, 8, 4),
+            (6999, 80, false, 2, 1),
+            (7000, 80, false, 8, 1),
+            (7001, 80, false, 8, 1),
+            (6999, 15, false, 8, 1),
+            (6999, 80, true, 8, 1),
+        ] {
+            Feedback {
+                target: 4,
+                ..Feedback::initial(
+                    6000,
+                    Sample {
+                        available,
+                        pressure,
+                        ..sample(6)
+                    },
+                )
+            }
+            .write(&path)
+            .unwrap();
+            for at in [6100, 6800] {
+                assert_eq!(
+                    target_with(&path, 8, true, false, Some(at), || panic!(
+                        "lone request probed"
+                    )),
+                    1
+                );
+            }
+            assert_eq!(
+                target_with(&path, ceiling, false, true, Some(resumption), || Some(
+                    sample(7)
+                )),
+                expected
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn truncated_idle_record_cannot_restore_an_active_high_target() {
+        let root = root("torn-idle");
+        let path = root.join("feedback");
+        Feedback {
+            after_idle: true,
+            target: 4,
+            ..Feedback::initial(6000, sample(6))
+        }
+        .write(&path)
+        .unwrap();
+        let bytes = fs::read(&path).unwrap();
+        for end in 0..=bytes.len() {
+            fs::write(&path, &bytes[..end]).unwrap();
+            assert!(Feedback::read(&path).is_none_or(|record| record.after_idle));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn shared_record_throttles_successive_heads_and_rejects_torn_state() {
         let root = root("record");
         let path = root.join("feedback");
         Feedback::initial(0, sample(0)).write(&path).unwrap();
         assert_eq!(
             target_with(&path, 8, true, true, Some(0), || panic!(
-                "idle reset does not probe"
+                "cold lone request does not probe"
             )),
             1
         );
@@ -423,19 +501,21 @@ mod tests {
         );
         assert_eq!(
             target_with(&path, 8, true, true, Some(6001), || panic!(
-                "idle reset preserves sample cadence"
+                "lone request preserves sample cadence"
             )),
             1
         );
         assert_eq!(
             target_with(&path, 8, false, true, Some(6002), || panic!(
-                "idle reset retained a fresh sample"
+                "renewed demand can use the existing observation"
             )),
-            1
+            4
         );
-        assert_eq!(Feedback::read(&path).unwrap().adjusted_ms, 6001);
+        assert_eq!(Feedback::read(&path).unwrap().adjusted_ms, 6000);
         for bytes in [
             "1 8",
+            "idle ",
+            "idle 1 4 6000 6000 10 100 80 100 8",
             "2 8 0 0 0 0 0 1 1 0",
             "1 0 0 0 0 0 0 1 1 0",
             "1 4 0 1 0 0 80 100 8 0",

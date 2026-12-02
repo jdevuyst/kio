@@ -145,6 +145,11 @@ Performance evidence must include observation/feature/model overhead and retain
 ordinary-gate nonregression evidence when optimizing full-matrix behavior; do
 not credit fewer checks, warmer caches or extra dependencies as an unexplained
 speedup. The existing native-adapter and fixed-override checks still apply.
+For a comparison across revisions, trace the compiler and runner executables
+back to the intended checkout and feature profile. Check how writable target
+paths are isolated and where the gate selects each executable.
+For a claimed warm comparison, check the compiler build and host artifact caches
+separately against the [performance measurement procedure](../../topics/local-performance.md#investigating-broad-gate-performance).
 
 ## 3. Lazy Parse And Forced Work
 
@@ -329,7 +334,7 @@ grep -nE 'live_cpu_ceiling_constrains_feedback_and_fixed_capacity|lower_live_cpu
   ci/infra/kio-ci-scheduler-rs/src/lib.rs
 grep -nE 'portable_trace_token_validation_rejects_paths_and_device_names|produced_lines_are_valid_v6_json_with_the_required_field_types|repeat_tickets_use_unique_process_acquisition_files|trace_records_generic_attribution_without_the_program_path|unchanged_waits_deduplicate_but_semantic_transitions_are_recorded' \
   ci/infra/kio-ci-scheduler-rs/src/compiler_trace.rs
-grep -nE 'sustained_backlog_grows_and_pressure_only_lowers_future_target|pressure_resets_high_target_and_preserves_shared_recovery_cadence|no_backlog_busy_cpu_and_low_memory_do_not_grow|ceilings_bad_clocks_and_incomparable_counters_reset_or_clamp|shared_record_throttles_successive_heads_and_resets_idle_or_torn_state|unwritable_record_rejects_even_a_fresh_high_target|existing_store_lock_serializes_one_feedback_step_and_preserves_holders|linux_counter_units_and_guest_overlap_are_explicit|native_sample_is_valid_or_explicitly_unavailable' \
+grep -nE 'sustained_backlog_grows_and_pressure_only_lowers_future_target|pressure_resets_high_target_and_preserves_shared_recovery_cadence|no_backlog_busy_cpu_and_low_memory_do_not_grow|ceilings_bad_clocks_and_incomparable_counters_reset_or_clamp|short_idle_gap_uses_only_the_unexpired_healthy_observation|truncated_idle_record_cannot_restore_an_active_high_target|shared_record_throttles_successive_heads_and_rejects_torn_state|unwritable_record_rejects_even_a_fresh_high_target|existing_store_lock_serializes_one_feedback_step_and_preserves_holders|linux_counter_units_and_guest_overlap_are_explicit|native_sample_is_valid_or_explicitly_unavailable' \
   ci/infra/kio-ci-scheduler-rs/src/compiler_feedback.rs \
   ci/infra/kio-ci-scheduler-rs/src/compiler_feedback/host.rs
 grep -nE 'readiness_descendants_do_not_retain_scheduler_leases|waits_for_the_complete_process_tree|supervisor_death_terminates_the_complete_process_tree|readiness_descendants_break_away_from_the_owned_job|scheduler_job_nests_inside_an_outer_job|if !stdin_was_open|stdin\(Stdio::null\)' \
@@ -699,6 +704,15 @@ retain the measurement's stated limits.
   (`ci/checks/orchestrators/golden-tests.sh`) — prepare the selected dynamic
   driver's existing publication immediately before dynamic execution, outside
   the failure-catching `run_tests` function. [Recorded comparison and controls](../../../evidence/ci-performance.md#phase-local-dynamic-prime-driver-preparation).
+
+- **Authored golden warning cache reuse** (`ci/run-tests.sh`,
+  `ci/checks/orchestrators/golden-tests.sh`) — trace the regular cold clear,
+  the eligible authored fallback and the sampled-out dynamic result. Check
+  that both phases produce the strict report for the authored root, that
+  changing an authored module or a materialized dependency invalidates the
+  result, and that ineligible routes retain their checks. Compare complete
+  compiler costs and distinguish sampled gate timing from the focused cache
+  controls. [Recorded comparison and controls](../../../evidence/ci-performance.md#populate-the-authored-cache-during-regular-validation).
 
 - **Case-marker shell directory extraction inside shared discovery**
   (`ci/run-tests.sh`) — the combined corpus `find` prints each `expected.exit`

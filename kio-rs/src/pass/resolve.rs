@@ -3887,6 +3887,7 @@ pub struct Package<P: Phase = Lowered> {
     deserialize = "crate::ast::PackageFile<P>: serde::Deserialize<'de>"
 ))]
 pub struct PackageFileEntry<P: Phase = Lowered> {
+    #[serde(with = "crate::native_path")]
     pub file_path: PathBuf,
     pub package_name: String,
     pub package_file: crate::ast::PackageFile<P>,

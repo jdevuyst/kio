@@ -23,6 +23,17 @@ use crate::path_display::DisplayPath;
 
 pub const CACHE_NAMESPACE: &str = "typed-module";
 
+use crate::unused_code::ModuleWarningFacts;
+
+// Keep compressed cache entries from expanding without a bound. Large
+// modules can still use the typed cache without a warning section.
+const MAX_WARNING_FACT_BYTES: usize = 16 * 1024 * 1024;
+
+pub(crate) struct TypedModuleEntry {
+    pub(crate) module: Module<Prime>,
+    pub(crate) warnings: Option<ModuleWarningFacts>,
+}
+
 static TEMPFILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone)]
@@ -58,12 +69,20 @@ impl TypedModuleCache {
     }
 
     pub fn lookup(&self, key: &TypedModuleCacheKey) -> Option<Module<Prime>> {
+        self.lookup_entry(key, false).map(|entry| entry.module)
+    }
+
+    pub(crate) fn lookup_entry(
+        &self,
+        key: &TypedModuleCacheKey,
+        with_warnings: bool,
+    ) -> Option<TypedModuleEntry> {
         match &self.inner {
             Backend::Disabled => {
                 log_probe("miss", key, "cache disabled");
                 None
             }
-            Backend::Active { cache_root, root } => match read_entry(root, key) {
+            Backend::Active { cache_root, root } => match read_entry(root, key, with_warnings) {
                 Ok(Some(module)) => {
                     crate::cache::gc::record_entry_path_access(
                         cache_root,
@@ -87,13 +106,29 @@ impl TypedModuleCache {
     }
 
     pub fn store(&self, key: &TypedModuleCacheKey, module: &Module<Prime>) {
+        self.store_entry(key, module, None, true);
+    }
+
+    pub(crate) fn store_entry(
+        &self,
+        key: &TypedModuleCacheKey,
+        module: &Module<Prime>,
+        warnings: Option<&ModuleWarningFacts>,
+        store_typed: bool,
+    ) {
         let Backend::Active { cache_root, root } = &self.inner else {
             return;
         };
         if !writes_enabled() {
             return;
         }
-        match write_entry(root, key, module) {
+        let warning_body = warnings.and_then(encode_warnings);
+        if !store_typed && warning_body.is_none() {
+            return;
+        }
+        match write_entry_with_rename(root, key, module, warning_body.as_deref(), |from, to| {
+            fs::rename(from, to)
+        }) {
             Ok(()) => {
                 crate::cache::gc::record_entry_path_access(
                     cache_root,
@@ -166,7 +201,11 @@ fn hash_dep_fingerprints(dep_fingerprints: &[TypedModuleDependency]) -> String {
     h.finalize().to_hex().to_string()
 }
 
-fn read_entry(root: &Path, key: &TypedModuleCacheKey) -> Result<Option<Module<Prime>>, String> {
+fn read_entry(
+    root: &Path,
+    key: &TypedModuleCacheKey,
+    with_warnings: bool,
+) -> Result<Option<TypedModuleEntry>, String> {
     let path = entry_path(root, key);
     let mut file = match fs::File::open(&path) {
         Ok(f) => f,
@@ -181,30 +220,75 @@ fn read_entry(root: &Path, key: &TypedModuleCacheKey) -> Result<Option<Module<Pr
     let body = &buf[header_end..];
     validate_header(&header_fields, key, body)
         .map_err(|reason| format!("stale {}: {reason}", DisplayPath(&path)))?;
-    let module = postcard::from_bytes(body)
+    let (typed_body, warning_body) = match header_fields.get("typed_bytes") {
+        Some(typed_bytes) => typed_bytes
+            .parse::<usize>()
+            .ok()
+            .and_then(|len| body.split_at_checked(len))
+            .ok_or_else(|| format!("stale {}: invalid typed section length", DisplayPath(&path)))?,
+        None => (body, &[][..]),
+    };
+    let module = postcard::from_bytes(typed_body)
         .map_err(|e| format!("stale {}: postcard decode failed: {e}", DisplayPath(&path)))?;
-    Ok(Some(module))
+    let warnings = if with_warnings && !warning_body.is_empty() {
+        decode_warnings(warning_body)
+    } else {
+        None
+    };
+    Ok(Some(TypedModuleEntry { module, warnings }))
 }
 
+fn encode_warnings(facts: &ModuleWarningFacts) -> Option<Vec<u8>> {
+    if postcard::experimental::serialized_size(facts).ok()? > MAX_WARNING_FACT_BYTES {
+        return None;
+    }
+    let serialized = postcard::to_allocvec(facts).ok()?;
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(&serialized).ok()?;
+    encoder.finish().ok()
+}
+
+fn decode_warnings(encoded: &[u8]) -> Option<ModuleWarningFacts> {
+    let mut decoder = flate2::bufread::ZlibDecoder::new(encoded);
+    let mut serialized = Vec::new();
+    (&mut decoder)
+        .take((MAX_WARNING_FACT_BYTES + 1) as u64)
+        .read_to_end(&mut serialized)
+        .ok()?;
+    if serialized.len() > MAX_WARNING_FACT_BYTES || !decoder.get_ref().is_empty() {
+        return None;
+    }
+    let (facts, rest) = postcard::take_from_bytes(&serialized).ok()?;
+    rest.is_empty().then_some(facts)
+}
+
+#[cfg(test)]
 fn write_entry(
     root: &Path,
     key: &TypedModuleCacheKey,
     module: &Module<Prime>,
 ) -> Result<(), String> {
-    write_entry_with_rename(root, key, module, |from, to| fs::rename(from, to))
+    write_entry_with_rename(root, key, module, None, |from, to| fs::rename(from, to))
 }
 
 fn write_entry_with_rename(
     root: &Path,
     key: &TypedModuleCacheKey,
     module: &Module<Prime>,
+    warning_body: Option<&[u8]>,
     mut rename: impl FnMut(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<(), String> {
     fs::create_dir_all(root).map_err(|e| format!("mkdir {}: {e}", DisplayPath(root)))?;
     let final_path = entry_path(root, key);
     let tmp_path = tempfile_path(root, key);
-    let body = postcard::to_allocvec(module).map_err(|e| format!("postcard encode failed: {e}"))?;
-    let header = encode_header(key, &body);
+    let mut body =
+        postcard::to_allocvec(module).map_err(|e| format!("postcard encode failed: {e}"))?;
+    let typed_bytes = warning_body.map(|warnings| {
+        let len = body.len();
+        body.extend_from_slice(warnings);
+        len
+    });
+    let header = encode_header(key, &body, typed_bytes);
     {
         let mut f = fs::OpenOptions::new()
             .write(true)
@@ -216,10 +300,21 @@ fn write_entry_with_rename(
         f.write_all(&body)
             .map_err(|e| format!("write {}: {e}", DisplayPath(&tmp_path)))?;
     }
+    let existing_destination = || {
+        let entry = read_entry(root, key, warning_body.is_some())
+            .ok()
+            .flatten()?;
+        if warning_body.is_some() && entry.warnings.is_none() {
+            return Some(Err(
+                "existing typed module kept without warning facts".to_owned()
+            ));
+        }
+        Some(Ok(()))
+    };
     if let Err(rename_error) = rename(&tmp_path, &final_path) {
-        if read_entry(root, key).ok().flatten().is_some() {
+        if let Some(result) = existing_destination() {
             let _ = fs::remove_file(&tmp_path);
-            return Ok(());
+            return result;
         }
         match fs::remove_file(&final_path) {
             Ok(()) => {}
@@ -234,9 +329,9 @@ fn write_entry_with_rename(
             }
         }
         if let Err(retry_error) = rename(&tmp_path, &final_path) {
-            if read_entry(root, key).ok().flatten().is_some() {
+            if let Some(result) = existing_destination() {
                 let _ = fs::remove_file(&tmp_path);
-                return Ok(());
+                return result;
             }
             let _ = fs::remove_file(&tmp_path);
             return Err(format!(
@@ -259,12 +354,15 @@ fn tempfile_path(root: &Path, key: &TypedModuleCacheKey) -> PathBuf {
     root.join(format!("{}.bin.tmp.{pid}-{counter}", key.hex()))
 }
 
-fn encode_header(key: &TypedModuleCacheKey, body: &[u8]) -> String {
+fn encode_header(key: &TypedModuleCacheKey, body: &[u8], typed_bytes: Option<usize>) -> String {
+    let section = typed_bytes
+        .map(|len| format!(" typed_bytes={len}"))
+        .unwrap_or_default();
     format!(
         "KIO-TYPED-MODULE-CACHE namespace={namespace} impl={impl_tag} \
          compiler={compiler} features={features} compiler_cache_id={compiler_cache_id} \
          pipeline={pipeline} package={package} module={module} source={source} deps={deps} \
-         key={hex} body={body_digest}\n",
+         key={hex} body={body_digest}{section}\n",
         namespace = CACHE_NAMESPACE,
         impl_tag = IMPLEMENTATION_TAG,
         compiler = COMPILER_VERSION,
@@ -398,6 +496,98 @@ mod tests {
         ));
         fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[cfg(feature = "surface")]
+    #[test]
+    fn warning_facts_share_typed_entry_and_optional_decode() {
+        let root = tempdir();
+        let cache = TypedModuleCache::open(root.clone()).unwrap();
+        let key = TypedModuleCacheKey::new(
+            PackageName::new("pkg"),
+            PackageModuleKey::new("main"),
+            PipelineTag::new("probe"),
+            b"mod main; fn unused() { () }",
+            &[],
+        );
+        let other_key = TypedModuleCacheKey::new(
+            PackageName::new("pkg"),
+            PackageModuleKey::new("main"),
+            PipelineTag::new("probe"),
+            b"mod main; fn different() { () }",
+            &[],
+        );
+        let module = empty_module();
+        let source = "mod main; fn unused() { () }";
+        let parsed = crate::pass::parser::parse(source).unwrap();
+        let facts = crate::unused_code::module_warnings(
+            Path::new("main.kio"),
+            &parsed,
+            source,
+            std::iter::empty(),
+            || false,
+        )
+        .unwrap()
+        .into_facts();
+        let serialized = postcard::to_allocvec(&facts).unwrap();
+        assert!(!serialized.is_empty());
+
+        cache.store(&key, &module);
+        let typed_only = cache.lookup_entry(&key, true).unwrap();
+        assert_eq!(typed_only.module, module);
+        assert!(typed_only.warnings.is_none());
+        let entry_root = root.join("typed");
+        let typed_only_bytes = fs::read(entry_path(&entry_root, &key)).unwrap();
+
+        // An optional encode that could not supply bytes leaves a typed hit
+        // alone. A non-replacing rename also preserves this valid entry.
+        cache.store_entry(&key, &module, None, false);
+        assert_eq!(
+            fs::read(entry_path(&entry_root, &key)).unwrap(),
+            typed_only_bytes
+        );
+        let encoded = encode_warnings(&facts).unwrap();
+        let err = write_entry_with_rename(&entry_root, &key, &module, Some(&encoded), |_, _| {
+            Err(std::io::ErrorKind::AlreadyExists.into())
+        })
+        .unwrap_err();
+        assert!(err.contains("existing typed module kept"));
+        assert_eq!(
+            fs::read(entry_path(&entry_root, &key)).unwrap(),
+            typed_only_bytes
+        );
+        assert!(fs::read_dir(&entry_root).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".tmp.")
+        }));
+
+        cache.store_entry(&key, &module, Some(&facts), false);
+        let with_facts = cache.lookup_entry(&key, true).unwrap();
+        assert_eq!(with_facts.module, module);
+        assert_eq!(
+            postcard::to_allocvec(&with_facts.warnings.unwrap()).unwrap(),
+            serialized
+        );
+        assert!(cache.lookup_entry(&key, false).unwrap().warnings.is_none());
+
+        fs::copy(
+            entry_path(&entry_root, &key),
+            entry_path(&entry_root, &other_key),
+        )
+        .unwrap();
+        assert!(cache.lookup_entry(&other_key, true).is_none());
+        write_entry_with_rename(&entry_root, &key, &module, Some(b"not zlib"), |from, to| {
+            fs::rename(from, to)
+        })
+        .unwrap();
+        let invalid = cache.lookup_entry(&key, true).unwrap();
+        assert_eq!(invalid.module, module);
+        assert!(invalid.warnings.is_none());
+
+        let _ = fs::remove_dir_all(root);
     }
 
     fn empty_module() -> Module<Prime> {
@@ -584,14 +774,19 @@ mod tests {
         write_entry(&root, &key, &module).unwrap();
         let attempts = std::cell::Cell::new(0);
 
-        write_entry_with_rename(&root, &key, &module, |_, _| {
+        write_entry_with_rename(&root, &key, &module, None, |_, _| {
             attempts.set(attempts.get() + 1);
             Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists))
         })
         .unwrap();
 
         assert_eq!(attempts.get(), 1);
-        assert_eq!(read_entry(&root, &key).unwrap(), Some(module));
+        assert_eq!(
+            read_entry(&root, &key, false)
+                .unwrap()
+                .map(|entry| entry.module),
+            Some(module)
+        );
         assert_no_tempfiles(&root, "accepting a valid peer entry");
         let _ = fs::remove_dir_all(dir);
     }
@@ -606,7 +801,7 @@ mod tests {
         fs::write(entry_path(&root, &key), b"corrupt").unwrap();
         let attempts = std::cell::Cell::new(0);
 
-        write_entry_with_rename(&root, &key, &module, |from, to| {
+        write_entry_with_rename(&root, &key, &module, None, |from, to| {
             let attempt = attempts.get();
             attempts.set(attempt + 1);
             if attempt == 0 {
@@ -618,7 +813,12 @@ mod tests {
         .unwrap();
 
         assert_eq!(attempts.get(), 2);
-        assert_eq!(read_entry(&root, &key).unwrap(), Some(module));
+        assert_eq!(
+            read_entry(&root, &key, false)
+                .unwrap()
+                .map(|entry| entry.module),
+            Some(module)
+        );
         assert_no_tempfiles(&root, "repairing an invalid destination");
         let _ = fs::remove_dir_all(dir);
     }
@@ -632,11 +832,11 @@ mod tests {
         let module = empty_module();
         fs::write(entry_path(&root, &key), b"corrupt").unwrap();
         let peer_body = postcard::to_allocvec(&module).unwrap();
-        let mut peer_entry = encode_header(&key, &peer_body).into_bytes();
+        let mut peer_entry = encode_header(&key, &peer_body, None).into_bytes();
         peer_entry.extend(peer_body);
         let attempts = std::cell::Cell::new(0);
 
-        write_entry_with_rename(&root, &key, &module, |_, to| {
+        write_entry_with_rename(&root, &key, &module, None, |_, to| {
             let attempt = attempts.get();
             attempts.set(attempt + 1);
             if attempt == 1 {
@@ -647,7 +847,12 @@ mod tests {
         .unwrap();
 
         assert_eq!(attempts.get(), 2);
-        assert_eq!(read_entry(&root, &key).unwrap(), Some(module));
+        assert_eq!(
+            read_entry(&root, &key, false)
+                .unwrap()
+                .map(|entry| entry.module),
+            Some(module)
+        );
         assert_no_tempfiles(&root, "accepting the peer that won a repair retry");
         let _ = fs::remove_dir_all(dir);
     }
@@ -734,13 +939,13 @@ mod tests {
         let new_key = key(b"mod main; ", &[]);
         let path = entry_path(&dir.join("typed"), &new_key);
         let body = postcard::to_allocvec(&empty_module()).unwrap();
-        let mut stale = encode_header(&old_key, &body).into_bytes();
+        let mut stale = encode_header(&old_key, &body, None).into_bytes();
         stale.extend_from_slice(&body);
         fs::write(&path, stale).unwrap();
         assert!(cache.lookup(&new_key).is_none());
 
         let malformed_body = b"not a postcard module";
-        let mut malformed = encode_header(&new_key, malformed_body).into_bytes();
+        let mut malformed = encode_header(&new_key, malformed_body, None).into_bytes();
         malformed.extend_from_slice(malformed_body);
         fs::write(path, malformed).unwrap();
         assert!(cache.lookup(&new_key).is_none());
@@ -756,7 +961,7 @@ mod tests {
         let replacement_body = postcard::to_allocvec(&module_named("test")).unwrap();
         assert_ne!(expected_body, replacement_body);
 
-        let mut swapped = encode_header(&key, &expected_body).into_bytes();
+        let mut swapped = encode_header(&key, &expected_body, None).into_bytes();
         swapped.extend(replacement_body);
         fs::write(entry_path(&dir.join("typed"), &key), swapped).unwrap();
 

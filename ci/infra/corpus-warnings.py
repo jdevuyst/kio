@@ -7,9 +7,40 @@ import sys
 from pathlib import Path
 
 
+def report_path(value):
+    if isinstance(value, str):
+        return Path(value)
+    if not isinstance(value, dict) or len(value) != 1:
+        raise ValueError("expected a Unicode path or a tagged native path")
+    (tag, units), = value.items()
+    if os.name == "posix" and tag == "Unix":
+        limit = 0xff
+    elif os.name == "nt" and tag == "Windows":
+        limit = 0xffff
+    else:
+        raise ValueError(f"unexpected native path encoding: {tag}")
+    if not isinstance(units, list) or not all(
+        type(unit) is int and 0 <= unit <= limit for unit in units
+    ):
+        raise ValueError(f"invalid units in {tag} path")
+    if tag == "Unix":
+        return Path(os.fsdecode(bytes(units)))
+    raw = b"".join(unit.to_bytes(2, "little") for unit in units)
+    return Path(raw.decode("utf-16-le", errors="surrogatepass"))
+
+
+def invalid_root(marker):
+    data = marker.read_bytes()
+    if os.name == "nt" and data.endswith(b"\r\n"):
+        data = data.removesuffix(b"\r\n")
+    else:
+        data = data.removesuffix(b"\n")
+    return Path(os.fsdecode(data)).resolve()
+
+
 def source_key(warning):
     span = warning["span"]
-    key = [warning["path"].replace("\\", "/"), warning["kind"], span["start"], span["end"]]
+    key = [report_path(warning["path"]).as_posix(), warning["kind"], span["start"], span["end"]]
     if warning.get("declaration") is not None:
         key.append(warning["declaration"])
     return key
@@ -42,7 +73,7 @@ def load_expectations(case):
 
 
 def expectation_key(case, record, expectations):
-    root = Path(record["root"]).resolve()
+    root = report_path(record["root"]).resolve()
     if root.is_relative_to(case):
         key = (root.relative_to(case) / record["package"]).as_posix()
         if key in expectations:
@@ -122,11 +153,8 @@ def check_unit(case, directory, compiler, cache_workdir=False, checks_only=False
     # A sampled unit may only have formatter or artifact checks. Check each
     # tracked package that had no successful compilation of its actual root.
     expected = load_expectations(case)
-    seen = {Path(record["root"]).resolve() for _, record in records(directory)}
-    invalid = {
-        Path(path.read_text(encoding="utf-8").rstrip("\n")).resolve()
-        for path in directory.glob("invalid.*")
-    }
+    seen = {report_path(record["root"]).resolve() for _, record in records(directory)}
+    invalid = {invalid_root(path) for path in directory.glob("invalid.*")}
     # A Prime case may load the signature of a dependency written in full
     # Kio. Its standalone sources have a distinct, explicit parse-error oracle.
     prime_errors = {
@@ -157,7 +185,7 @@ def check_unit(case, directory, compiler, cache_workdir=False, checks_only=False
             sys.stderr.buffer.write(command.stderr)
             return False
         if command.returncode == 0 and not any(
-            Path(record["root"]).resolve() == root.resolve() for _, record in records(directory)
+            report_path(record["root"]).resolve() == root.resolve() for _, record in records(directory)
         ):
             print(f"{root}: successful package check produced no warning report", file=sys.stderr)
             return False

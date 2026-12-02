@@ -13,7 +13,7 @@ if grep -q '^warning:' "$scratch/check.stderr"; then
 fi
 
 for cache_status in miss hit; do
-    KIO_DEBUG_ARTIFACT_CACHE=1 "$KIO_BIN" build 2>"$scratch/stderr"
+    KIO_DEBUG_ARTIFACT_CACHE=1 "$KIO_BIN" build --package java 2>"$scratch/stderr"
     awk -v expected="$cache_status" '
         $1 == "artifact-cache:" && $3 == "java" && ($2 == "miss" || $2 == "hit") {
             if ($2 == expected) matched++

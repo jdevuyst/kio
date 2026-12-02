@@ -25,9 +25,11 @@ generous hang safeguards and separately justified blowup-regression bounds.
 
 The corpus harness sets `KIO_DEBUG_CORPUS_WARNING_REPORT` on individual
 compiler processes to collect package-relative warning subjects and check strict
-status. The compiler records each successfully checked package root. The
-harness checks outstanding source roots and validates intentional diagnostics
-against the case's exact warning expectations. Only a command that recompiles
+status. The compiler records each successfully checked package root. The private
+report uses JSON strings for Unicode paths and tagged Unix bytes or Windows
+UTF-16 code units for other paths. The harness checks outstanding source roots
+and validates intentional diagnostics against the case's exact warning
+expectations. Only a command that recompiles
 unchanged emitted Kio′ is marked `KIO_TEST_WARNING_INPUT=emitted-prime`.
 Its operational warnings remain strict. See [the corpus
 contract](../../TESTING.md#corpus-and-expected-output-maintenance).
@@ -37,6 +39,13 @@ from its baseline run and other castles in the same harness invocation.
 Selected and sampled-out castles each produce a strict warning report at the
 authored root. Auxiliary roots and cases with explicit warning expectations
 use the uncached fallback.
+
+When the golden orchestrator runs both regular and dynamic Prime goldens,
+ordinary `run.args` cases can record their authored warning proof during the
+regular run. Each sampled-out dynamic case revalidates that proof and
+produces its own warning report. Selected dynamic cases start with the
+ordinary cold cache. Custom scripts, explicit warning expectations and
+additional per-case checks keep the ordinary warning-check path.
 
 ## CI scheduling requirements
 

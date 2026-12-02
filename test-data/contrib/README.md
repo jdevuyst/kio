@@ -52,6 +52,8 @@ directories):
 - exactly one stderr-policy file — usually an empty
   `expected.stderr.ignore`; see
   [`test-data/README.md`](../README.md) for the three policies.
+- `expected.warnings.json` — record the exact source locations and reason
+  when the case exercises a compiler warning. See [`TESTING.md`](../../TESTING.md).
 - `expected.exit` — containing exactly `0`, the *desired* outcome. A
   normal case reaches it; a bug reproducer records the exit it *should*
   reach once fixed (also `0`).

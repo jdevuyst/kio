@@ -674,20 +674,22 @@ run_tests() {
       ;;
     *) set -- "$@" "--sample-cases=$rt_policy" "--case-seed=$CASE_SEED" ;;
   esac
-  rt_reuse_authored_cache=0
-  if [ "$rt_mode" = dyn-load-prime ] && [ "$regular_passed" = 1 ]; then
-    rt_reuse_authored_cache=1
+  rt_authored_cache=
+  if [ "$rt_mode" = regular ]; then
+    rt_authored_cache=regular
+  elif [ "$rt_mode" = dyn-load-prime ] && [ "$regular_passed" = 1 ]; then
+    rt_authored_cache=dynamic
   fi
   while IFS= read -r arg; do
     case "$arg" in
-      --check|--check=*) rt_reuse_authored_cache=0 ;;
+      --check|--check=*) rt_authored_cache= ;;
     esac
     set -- "$@" "$arg"
   done <"$PASSTHROUGH_FILE"
 
   printf '\n========== run-tests (%s) ==========\n' "$rt_mode"
   KIO_DEBUG_SAMPLE_IMPL_SCOPE=checks/orchestrators/golden-tests \
-    KIO_TEST_REUSE_DYNAMIC_AUTHORED_CACHE="$rt_reuse_authored_cache" \
+    KIO_TEST_GOLDEN_AUTHORED_CACHE="$rt_authored_cache" \
     sh ci/run-tests.sh --baseline-environments "$@"
 }
 

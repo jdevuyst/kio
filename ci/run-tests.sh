@@ -1123,6 +1123,7 @@ execute_case() {
   ec_scratch=$7
   ec_run_script=$8
   ec_typed_cache_root=$9
+  ec_equiv_scope=${10}
 
   cd "$ec_case_dir" || exit 1
   if [ "$ec_run_mode" = "standard" ]; then
@@ -1177,6 +1178,7 @@ execute_case() {
     ec_kio_proxy_dir=${ec_kio%/*}
     PATH="$ec_kio_proxy_dir:$COMPILER_PROXY_DIR:$PATH" \
       KIO_DEBUG_TYPED_CACHE_ROOT="$ec_typed_cache_root" \
+      KIO_TEST_EQUIV_SCOPE="$ec_equiv_scope" \
       KIO_BIN="$ec_kio" KIO_RUNNER="$ec_runner" KIO_TARGET="$ec_target" \
       sh "$ec_run_script"
   fi
@@ -1703,6 +1705,14 @@ run_one_case() {
     rc_typed_cache_root=$CUSTOM_TYPED_CACHE_ROOT
   fi
 
+  rc_equiv_scope=
+  if [ -s "$rou_scratch/equiv-sources" ] && [ "$rc_run_mode" = custom ]; then
+    rc_equiv_scope="$rc_scratch/equiv"
+    mkdir -p "$rc_equiv_scope" || return 1
+    printf '%s\n' "$(CDPATH='' cd -- "$rc_execution_dir" && pwd -P)/workdir" \
+      "$rou_scratch/equiv-sources" "$rou_equiv_status" >"$rc_equiv_scope/inputs" || return 1
+  fi
+
   if [ "$rc_show_output" = 1 ]; then
     # Stream stdout/stderr to the terminal AND capture to files for
     # diffing. POSIX-clean approach: a FIFO per stream with a backgrounded
@@ -1733,7 +1743,7 @@ run_one_case() {
       execute_case \
         "$rc_execution_dir" "$rc_proxy_kio" "$rc_effective_runner" "$rc_impl_target" \
         "$rc_run_args_file" "$rc_run_mode" "$rc_scratch" \
-        "$rc_run_script" "$rc_typed_cache_root"
+        "$rc_run_script" "$rc_typed_cache_root" "$rc_equiv_scope"
     ) \
       >"$rc_stdout_pipe" 2>"$rc_stderr_pipe"
     rc_actual_status=$?
@@ -1755,12 +1765,18 @@ run_one_case() {
       execute_case \
         "$rc_execution_dir" "$rc_proxy_kio" "$rc_effective_runner" "$rc_impl_target" \
         "$rc_run_args_file" "$rc_run_mode" "$rc_scratch" \
-        "$rc_run_script" "$rc_typed_cache_root"
+        "$rc_run_script" "$rc_typed_cache_root" "$rc_equiv_scope"
     ) \
       >"$rc_stdout" 2>"$rc_stderr"
     rc_actual_status=$?
   fi
   printf '%s\n' "$rc_actual_status" >"$rc_status"
+
+  if [ -n "$rc_equiv_scope" ] && [ ! -f "$rc_equiv_scope/discharged" ]; then
+    printf '  [%s/%s] run.sh needs a completed kio test (exit %s) for the case package\n' \
+      "$rc_impl_name" "$rc_name" "$rou_equiv_status"
+    rc_ok=0
+  fi
 
   # rc_ok is initialized to 1 at the start; per-check failures may have
   # already cleared it. Score the case run below, reporting all failures
@@ -1945,22 +1961,35 @@ EOF
   else
     rou_clear_cwd="$rou_case_dir"
   fi
-  rou_reuse_authored_cache=0
-  # A sampled-out dynamic unit has no implementation run whose cold cache
-  # needs isolation. The authored fallback still validates the current source
-  # through the compiler's normal package cache and produces its own report.
-  if [ "$CORPUS_WARNINGS" = dynamic ] && [ -z "$rou_impls_blob" ] &&
-     [ -f "$rou_case_dir/run.args" ] && [ ! -f "$rou_case_dir/run.sh" ] &&
-     [ ! -f "$rou_case_dir/expected.warnings.json" ] &&
-     [ ! -f "$rou_case_dir/KNOWN_FAILING" ]; then
-    rou_reuse_authored_cache=1
+  rou_cache_authored_workdir=0
+  rou_retain_authored_cache=0
+  if [ ! -f "$rou_case_dir/run.sh" ] &&
+     [ ! -f "$rou_case_dir/expected.warnings.json" ] && [ ! -f "$rou_case_dir/KNOWN_FAILING" ]; then
+    case "$CORPUS_WARNINGS" in
+      regular)
+        # Both harness-owned modes can reuse validated typed modules from
+        # the regular build, including builds run from a baseline copy.
+        if { [ -f "$rou_case_dir/run.args" ] || [ -f "$rou_case_dir/run.test-only" ]; } &&
+           [ "$KEEP_CACHE" != 1 ] && [ -n "$rou_impls_blob" ]; then
+          rou_cache_authored_workdir=1
+        fi
+        ;;
+      dynamic)
+        # An interpreter run still needs the ordinary cold cache. A
+        # checks-only unit can validate its authored proof and report again.
+        if [ -f "$rou_case_dir/run.args" ] && [ -z "$rou_impls_blob" ]; then
+          rou_cache_authored_workdir=1
+          rou_retain_authored_cache=1
+        fi
+        ;;
+    esac
   fi
   # --keep-cache skips the per-unit clear so a large compile-only sweep
   # reuses warm caches across units; cache correctness is covered by the
   # exec_rlib_cache_* goldens, so skipping the clear here is safe.
   rou_clear_status=0
   # Marked custom cases clear each private execution copy after source checks.
-  if [ "$KEEP_CACHE" != 1 ] && [ "$rou_reuse_authored_cache" != 1 ] &&
+  if [ "$KEEP_CACHE" != 1 ] && [ "$rou_retain_authored_cache" != 1 ] &&
      { [ ! -f "$rou_case_dir/run.sh" ] || [ ! -e "$rou_case_dir/SKIP_DEP_MATERIALIZED" ]; }; then
     (
       cd "$rou_clear_cwd" || exit 1
@@ -2060,6 +2089,29 @@ EOF
       "$CASE_BINARY_CHECKS_FILE" "$RESULTS_FILE" || :
   fi
 
+  if [ "$CHECK_GOLDEN_EQUIV" = 1 ] && [ -n "$rou_impls_blob" ] &&
+     [ -f "$rou_case_dir/run.sh" ] && [ ! -f "$rou_case_dir/IS_KIO_PRIME" ] && [ ! -f "$rou_case_dir/KNOWN_FAILING" ]; then
+    rou_equiv_exit=0
+    if [ -r "$rou_case_dir/expected.exit" ]; then
+      IFS= read -r rou_equiv_exit <"$rou_case_dir/expected.exit" || :
+    fi
+    case "$rou_equiv_exit" in
+      2|10|11|12|13|14|15|16|20|30) ;; # Fails before discharge can run.
+      *)
+        rou_equiv_status=0
+        [ "$rou_equiv_exit" != 50 ] || rou_equiv_status=50
+        # The proxy may run from a scratch package outside the checkout.
+        rou_equiv_case=$(CDPATH='' cd -- "$rou_case_dir" && pwd -P) || return 1
+        find "$rou_equiv_case" \
+          \( -name out -o -name .kio-cache \) -prune -o \
+          -type f -name '*.kio' -exec sh -c '
+            grep -El "^[[:space:]]*equiv([[:space:]]|[({]|$)" "$@"
+            case $? in 0|1) exit 0 ;; *) exit 2 ;; esac
+          ' sh {} + >"$rou_scratch/equiv-sources" || return 1
+        ;;
+    esac
+  fi
+
   # Step 3: sequential impls on this (case, binary) unit. Column four of
   # the worklist joins fixed nine-field implementation tuples with ';'.
   # Ignore any remainder, as the previous field-by-field extraction did.
@@ -2096,7 +2148,7 @@ EOF
     if [ -z "$rou_impls_blob" ]; then
       set -- "$@" --checks-only
     fi
-    if [ "$CORPUS_WARNINGS" = castle ] || [ "$rou_reuse_authored_cache" = 1 ]; then
+    if [ "$CORPUS_WARNINGS" = castle ] || [ "$rou_cache_authored_workdir" = 1 ]; then
       set -- "$@" --cache-workdir
     fi
     if ! python3 "$RUN_TESTS_CI_DIR/infra/corpus-warnings.py" "$@"; then
@@ -2145,6 +2197,7 @@ if [ "${1:-}" = "--__worker" ]; then
   # Hydrate shared globals from the worker env.
   CASES_DIR="$KIO_TEST_WORKER_CASES_DIR"
   CORPUS_WARNINGS=${KIO_TEST_WORKER_CORPUS_WARNINGS:-0}
+  CHECK_GOLDEN_EQUIV=${KIO_TEST_WORKER_CHECK_GOLDEN_EQUIV:-0}
   CACHE_BASE="$KIO_TEST_WORKER_CACHE_BASE"
   KEEP_CACHE="$KIO_TEST_WORKER_KEEP_CACHE"
   UNITS_FILE="$KIO_TEST_WORKER_UNITS_FILE"
@@ -2165,6 +2218,7 @@ if [ "${1:-}" = "--__worker" ]; then
   # receives only its documented case environment and isolated typed root.
   unset KIO_TEST_WORKER_BUFFER_DIR KIO_TEST_WORKER_DONE_DIR
   unset KIO_TEST_WORKER_CASES_DIR KIO_TEST_WORKER_CACHE_BASE KIO_TEST_WORKER_CORPUS_WARNINGS
+  unset KIO_TEST_WORKER_CHECK_GOLDEN_EQUIV
   unset KIO_TEST_WORKER_KEEP_CACHE KIO_TEST_WORKER_UNITS_FILE
   unset KIO_TEST_WORKER_RESULTS_FILE KIO_TEST_WORKER_SCRATCH_BASE
   unset KIO_TEST_WORKER_CB_CHECKS_FILE KIO_TEST_WORKER_IMPL_CHECKS_FILE
@@ -3993,16 +4047,22 @@ corpus_cases=$(CDPATH='' cd -- "$CASES_DIR" && pwd -P)
 case "$corpus_cases" in
   "$corpus_root/castles") export KIO_TEST_WORKER_CORPUS_WARNINGS=castle ;;
   "$corpus_root/goldens")
-    if [ "$DYN_LOAD_PRIME_ONLY" = 1 ] && [ "${KIO_TEST_REUSE_DYNAMIC_AUTHORED_CACHE:-0}" = 1 ]; then
-      export KIO_TEST_WORKER_CORPUS_WARNINGS=dynamic
-    else
-      export KIO_TEST_WORKER_CORPUS_WARNINGS=1
-    fi ;;
+    case "${KIO_TEST_GOLDEN_AUTHORED_CACHE:-}:$PRIME_ONLY:$DYN_LOAD_PRIME_ONLY" in
+      regular:0:0) export KIO_TEST_WORKER_CORPUS_WARNINGS=regular ;;
+      dynamic:0:1) export KIO_TEST_WORKER_CORPUS_WARNINGS=dynamic ;;
+      *) export KIO_TEST_WORKER_CORPUS_WARNINGS=1 ;;
+    esac ;;
   "$corpus_root/emissions"|"$corpus_root/poc"|"$corpus_root/contrib")
     export KIO_TEST_WORKER_CORPUS_WARNINGS=1 ;;
   *) export KIO_TEST_WORKER_CORPUS_WARNINGS=0 ;;
 esac
-unset KIO_TEST_REUSE_DYNAMIC_AUTHORED_CACHE
+unset KIO_TEST_GOLDEN_AUTHORED_CACHE
+KIO_TEST_WORKER_CHECK_GOLDEN_EQUIV=0
+if [ "$corpus_cases" = "$corpus_root/goldens" ] &&
+   [ "$PRIME_ONLY" = 0 ] && [ "$DYN_LOAD_PRIME_ONLY" = 0 ]; then
+  KIO_TEST_WORKER_CHECK_GOLDEN_EQUIV=1
+fi
+export KIO_TEST_WORKER_CHECK_GOLDEN_EQUIV
 export KIO_TEST_WORKER_CASES_DIR="$CASES_DIR"
 export KIO_TEST_WORKER_CACHE_BASE="$CACHE_BASE"
 export KIO_TEST_WORKER_KEEP_CACHE="$KEEP_CACHE"

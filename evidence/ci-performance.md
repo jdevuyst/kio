@@ -12,6 +12,72 @@ location. An omitted identifier or setting remains unrecorded; it must not be
 inferred from the current checkout. Claims apply to the stated experiment and
 assumptions, not to an unspecified current toolchain or whole-gate comparison.
 
+## Compiler demand after short idle periods
+
+A warm corpus worker spent most of six seconds waiting to start four short
+compiler commands. Eight test workers remained active when a momentary gap
+in compiler requests reset the admission limit from six to one. The last
+memory observation was 587 ms old and showed spare capacity. The following
+comparison tested reusing the latest observation across such a gap.
+
+At `fa10061cce`, the comparison covered the 251 regular goldens from
+`00_success/exec_dyn_load_loop_reentry` through
+`00_success/exec_match_per_factor_decomp`, inclusive. The compiler, runners,
+backend assignments and warm native caches were held constant. Each run
+passed all 251 executions, invariant checks and warning checks, including
+the same Java compiler invocation. Eight logical CPUs were available.
+
+| Compiler admission policy | Elapsed seconds | User plus system CPU seconds |
+| --- | --- | --- |
+| Reset after every gap | 254.13, 266.19 | 1578.44, 1704.60 |
+| Reuse within the original sampling interval | 251.46, 243.77 | 1667.30, 1627.44 |
+
+The order was baseline, candidate, candidate, baseline. At one-second
+intervals when at least six workers were active, queued compilers saw a
+limit of one or two in 34 and 30 baseline observations, compared with 15
+and 14 candidate observations. The runs recorded no memory pressure.
+These results cover the selected corpus range.
+
+After adding the CPU-ceiling check and protecting the idle qualifier against
+a partial write, a further baseline run took 265.53 seconds and the final
+implementation took 247.68 seconds. They used 1700.50 and 1671.23 CPU seconds
+respectively and passed the same checks.
+
+With Linux process affinity restricted to two CPUs, the two baseline runs
+of 508 direct Kio′ goldens took 101.53 and 99.36 seconds. Two runs of the
+intermediate implementation took 103.51 and 100.45 seconds. The final
+implementation took 103.81 seconds. Each also passed all 508 invariant
+checks and all 508 warning checks. These runs show no speedup in the smaller
+CPU domain. Simulated pressure, a changed ceiling and the expiry boundary
+are exercised separately by the scheduler's deterministic tests.
+
+## Compiler admission for short corpus jobs
+
+The direct Kio′ suite starts many short-lived compiler processes. A trace of
+508 cases recorded 1,743 compiler requests. With a fixed 50 ms retry, 1,459
+requests observed an empty set of active compilers on at least one wait. A
+queued request still has to wait for its turn in FIFO order. Retrying after
+5 ms and doubling the interval to a ceiling of 50 ms lets the queue advance
+sooner when its head is ready. Longer waits retain the existing cadence.
+
+The comparisons used the same compiler, corpus, native runners and case
+assignments at `fafad041cc`. Only the scheduler executable changed. Runs
+alternated in baseline, candidate, candidate, baseline order. Each direct
+run passed 508 case verdicts, 508 invariant checks and 508 warning checks.
+
+| Workload | Fixed retries, elapsed seconds | Increasing retries, elapsed seconds |
+| --- | ---: | ---: |
+| Direct Kio′ goldens, eight logical CPUs | 59.02, 59.89 | 57.11, 52.93 |
+| 56 ordinary goldens across eight backends | 62.83, 64.10 | 64.44, 62.64 |
+| Direct Kio′ goldens restricted to two CPUs | 103.53, 107.57 | 105.60, 100.84 |
+
+The eight-CPU direct runs were faster in both comparisons. The ordinary and
+two-CPU times overlapped. All ordinary runs reused warm native artifacts.
+The two-CPU comparison restricted process affinity on the same Linux host.
+In a separate trace the sum of acquisition times fell from 204 to 175
+seconds across concurrent requests. Median acquisition rose from 101 to
+126 ms, so individual requests did not uniformly improve.
+
 ## Authored warning checks for castles
 
 The sampled castle receipts at `3722e6451e` and `24f7cfecab` selected the same
@@ -107,8 +173,10 @@ their uncached fallback.
 
 A four-case Linux probe used the full `654ed25457` compiler, Rust 1.99.0 and
 the corpus compiler's package opt-level 2. In each sequence, real `kio test`
-commands ran first on all four authored roots, as in the regular phase. Two
-sequences per arm ran in opposite orders. The control cleared the existing
+commands populated the authored caches of all four packages. Regular native
+baseline variants can compile a private copy, so this probe begins with
+explicitly populated authored caches. Two sequences per arm ran in opposite
+orders. The control cleared the existing
 package caches and used `--no-cache`; the other arm preserved them. Both
 arms checked the same authored source and compared its report with the
 production warning verifier. Warm typed-module data from the producer used
@@ -135,6 +203,128 @@ The opted-in arm retained its exact cache bytes across dependency
 materialization and the warning check. The progress self-test pins this
 dispatch and the cold routes for selected, explicit-warning, custom and
 direct dynamic checks, as well as uncached auxiliary roots.
+
+### Populate the authored cache during regular validation
+
+The regular phase of the golden orchestrator can populate the main authored
+workdir through its warning fallback when the fixture is declarative and has
+a regular implementation. Regular
+units still clear the package cache before their checks. Their baseline build
+can populate the run's typed module store even when it runs in a private
+copy. The authored fallback still checks the original sources and produces a
+fresh report. The later checks-only dynamic phase can reuse that complete
+package result after validating its key. Explicit warning expectations,
+custom and known-failing fixtures, auxiliary roots and independent cold
+checks retain their own paths.
+
+A Linux comparison ran the ordinary Python 3.10 baseline and source checks
+for `exec_dict_fold_list_interop`, followed by its sampled-out dynamic unit.
+The two policy arms used the same compiler, native runner, source inputs,
+warning verifier and selected checks. The measured accounting instrumented
+compiler and runner invocations. Each policy ran twice in alternating order.
+
+| Regular plus dynamic | Wall | Process CPU |
+| --- | ---: | ---: |
+| Uncached regular fallback | 26.27–27.26 s | 65.94 s |
+| Cache-enabled regular fallback | 19.21–19.45 s | 43.18–43.39 s |
+
+Regular fallback CPU fell from 12.35–12.39 s to 1.58–1.64 s. The first
+cache-enabled authored check missed the whole-package entry and reused
+validated typed entries for 51 modules. It wrote one package proof. The
+following dynamic checks forced zero modules and took 0.27–0.32 CPU seconds,
+compared with 51 forced modules and 12.55–12.99 seconds after the uncached
+regular fallback. All eight authored report payloads matched after removing
+the invocation arguments. The ordinary Python host process used less than
+0.1 CPU seconds per run. Independent replay of the captured reports used
+0.02–0.03 seconds wall without a compiler invocation.
+
+A cold check and subsequent hits on two builds of identical compiler sources
+produced the same authored reports and retained the proof bytes. Separate
+changes to the authored module and to a materialized dependency each caused
+a miss and exit 90, reproduced the uncached warning on a renewed hit, and
+returned to a clean report after restoration. The progress self-test also
+pins the regular cold clear, eligible fallback command, and the paths for
+explicit warnings, auxiliary roots and custom cases. This paired comparison
+measures one package.
+
+The first rollout populated this cache for fixtures eligible for the later
+dynamic phase. Matched warm `SAMPLE_IMPL` runs at `bb29e4840f` and
+`3028de5f9d` used Linux, Rust 1.99.0, the same three replay seeds, eight
+work slots and adaptive compiler admission. Both runs passed 92 tasks and
+matched all 3,003 golden plans and 2,376 actual baseline executions. All
+10,477 inventoried golden native cache entries remained unchanged, with no
+new publications. Profile preparation was outside timing and took 1,213
+and 1,108 seconds, respectively.
+
+| Warm gate metric | Before | Cache population |
+| --- | ---: | ---: |
+| Inner gate wall | 2,018 s | 1,821 s |
+| Golden-group process CPU | 8,811.4 s | 7,558.6 s |
+| Observed regular worker span | 1,396.9 s | 1,212.5 s |
+| Observed dynamic worker span | 140.5 s | 87.6 s |
+
+Worker spans include admission and overlap. The paired package probe above
+measures the cache mechanism directly. The later gate ran 241 seconds longer
+than the historical 0.3.1 acceptance reference, which differs in toolchain,
+warning policy, and 82 actual baseline executions.
+
+The same regular reuse applies when a fixture has no dynamic marker. The
+Java 21 `exec_insertion_sort` and standalone JS
+`ffi_host_substituted_unit_callback` goldens both run through ordinary native
+baseline copies. An opt-level 2 Linux probe used identical sources, fixture
+checks, host runners and warning verification with each fallback policy.
+The Java arms started with separate empty runner caches, then repeated in
+reverse order with their respective artifacts retained. Both cold arms
+launched one `javac`; both warm arms retained the prior class archive and
+launched none.
+
+| Regular Java check and runtime | Wall | Process CPU |
+| --- | ---: | ---: |
+| Cold host cache, uncached authored fallback | 12.20 s | 21.30 s |
+| Cold host cache, cache-enabled authored fallback | 9.87 s | 17.32 s |
+| Warm host cache, uncached authored fallback | 10.70 s | 17.06 s |
+| Warm host cache, cache-enabled authored fallback | 8.95 s | 13.93 s |
+
+Each Java authored check missed the whole-package result. The enabled arm
+reused all 21 validated typed modules and wrote one checked package entry.
+It used 0.45–0.46 CPU seconds versus 3.68–3.76 seconds for the uncached
+check, growing the local cache tree to 1,424 bytes. The two-module JS control
+used 9–11 CPU milliseconds across all four alternating arms and grew the
+cache tree to 1,527 bytes in the enabled arms. Its result illustrates the
+small write and storage cost when little compiler work can be recovered.
+Runtime, invariant and authored warning verdicts passed in all arms. The
+authored warning payloads matched after removing invocation arguments.
+These are per-fixture measurements.
+
+A separate run of the production regular route added one unused private
+declaration after the baseline copy had built and run, first in the authored
+module and then in a materialized dependency. The authored fallback recorded
+one and two typed misses respectively, and each strict warning verdict
+failed with the same diagnostic as an independent uncached check. The
+ordinary Java runtime and source invariants passed throughout. Restoring
+the bytes restored both the clean warning report and all 21 typed hits.
+
+The regular fallback also reuses validated results from `run.test-only`
+builds. In an alternating Linux opt-level 2 panel,
+`build_match_arm_condition` used 3.36–3.51 CPU seconds for the uncached
+authored check and 0.44–0.45 CPU seconds with reuse. Whole-unit CPU
+changed from 14.91–14.97 to 12.21–12.36 seconds. The check reused 14
+typed modules and wrote a 1,460-byte package cache tree.
+`test_equiv_literal_reflexive` used 9–11 CPU milliseconds per authored
+check and wrote a 1,337-byte tree in the enabled arms.
+`role_alias_identity_shared` has no package cache and recorded zero
+typed hits or package-cache writes with either policy. The three
+fixtures retained their cold roundtrip checks, compiler invocation
+counts, law test commands, and identical authored warning payloads
+after removing command arguments. No host runner executed. These
+measurements cover individual fixtures.
+
+On the regular dispatch path, a private declaration added after the
+baseline build in either the authored module or a materialized dependency
+failed the authored warning check with the same diagnostic as an
+uncached check. Restoring those files restored the passing warning
+verdict. The separate law fixture discharged all three named equiv
+blocks with the cache-enabled fallback.
 
 ## Runner compile profiles
 

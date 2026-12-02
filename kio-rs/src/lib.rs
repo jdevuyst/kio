@@ -143,6 +143,7 @@ pub mod file_kind;
 pub mod git_dep;
 pub mod host_descriptor;
 mod naming;
+mod native_path;
 mod numeric_literal;
 pub mod pass;
 pub mod path_display;

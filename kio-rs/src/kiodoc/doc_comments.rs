@@ -32,13 +32,11 @@
 
 use crate::path_display::DisplayPath;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use super::scratch::create_scratch_dir;
+use super::validate::{AssembledFile, check_snippet_package};
 use crate::ast::{DocComment, Item, Module};
-use crate::exit_code::ExitCode;
-use crate::kiodoc::cache::{CachedResult, DocCache, DocCacheKey};
+use crate::kiodoc::cache::DocCache;
 use crate::kiodoc::directives;
 use crate::kiodoc::parse;
 use crate::kiodoc::refs;
@@ -604,45 +602,27 @@ pub fn validate_doc_comment_snippet(
     cache: &DocCache,
 ) -> Result<(), DocCommentError> {
     let synthetic_fn_name = make_synthetic_fn_name(snippet);
-    let augmented = build_augmented_source(snippet, &synthetic_fn_name);
-
-    let key = make_cache_key(&augmented, snippet.check_exit_code);
-    let (actual_i32, diagnostic) = match cache.lookup(&key) {
-        Some(cached) => (cached.check_exit_code, None),
-        None => {
-            let scratch = match create_scratch_dir(&snippet.kio_path, snippet.open_line_in_doc) {
-                Ok(p) => p,
-                Err(e) => {
-                    return Err(DocCommentError {
-                        span: snippet.fence_span,
-                        message: format!("could not create scratch directory: {e}"),
-                        assembled: Some(augmented),
-                        diagnostic: None,
-                    });
-                }
-            };
-
-            let (exit, diagnostic) = match run_kio_check(&scratch, snippet, &augmented) {
-                Ok(x) => x,
-                Err(e) => {
-                    return Err(DocCommentError {
-                        span: snippet.fence_span,
-                        message: format!("internal error setting up snippet scratch package: {e}"),
-                        assembled: Some(augmented),
-                        diagnostic: None,
-                    });
-                }
-            };
-            let _ = fs::remove_dir_all(&scratch);
-
-            let exit_i32 = exit.as_i32();
-            cache.store(
-                &key,
-                &CachedResult {
-                    check_exit_code: exit_i32,
-                },
-            );
-            (exit_i32, Some(diagnostic))
+    let augmented = AssembledFile {
+        path: format!("{}.kio", snippet.module_name),
+        body: build_augmented_source(snippet, &synthetic_fn_name),
+    };
+    let support = doc_comment_package_files(snippet);
+    let result = check_snippet_package(
+        cache,
+        &snippet.kio_path,
+        snippet.open_line_in_doc,
+        snippet.check_exit_code,
+        support.iter().chain(std::iter::once(&augmented)),
+    );
+    let (actual_i32, diagnostic) = match result {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            return Err(DocCommentError {
+                span: snippet.fence_span,
+                message: format!("could not prepare snippet scratch package: {e}"),
+                assembled: Some(augmented.body),
+                diagnostic: None,
+            });
         }
     };
 
@@ -669,7 +649,7 @@ pub fn validate_doc_comment_snippet(
                     format!("`check_exit_code={expected}`")
                 }
             ),
-            assembled: Some(augmented),
+            assembled: Some(augmented.body),
             diagnostic: diagnostic.filter(|d| !d.trim().is_empty()),
         })
     }
@@ -713,101 +693,25 @@ fn build_augmented_source(snippet: &DocCommentSnippet, fn_name: &str) -> String 
     out
 }
 
-/// Build a doc-cache key for a doc-comment snippet.  The inputs are
-/// the augmented source text (deterministic given the module source +
-/// snippet body) and the expected exit code.
-fn make_cache_key(augmented_source: &str, check_exit_code: i32) -> DocCacheKey {
-    // Use the augmented source as the "harness body" slot (it's the full
-    // thing the typer sees) and the check_exit_code serialised as the
-    // "snippet body" slot for differentiation.
-    let exit_str = check_exit_code.to_string();
-    DocCacheKey::new(augmented_source, &exit_str, None)
-}
-
-/// Run `kio check` against the augmented source inside `scratch`.
-///
-/// The augmented source is written as a single module file. The
-/// original package's package file is located and copied to the
-/// scratch directory, so env and bridge declarations are available.
-///
-/// Returns the exit code and the diagnostic `kio check` produced (empty
-/// when it accepted the snippet), buffered for the same reason as the
-/// `.md` snippet path — see [`super::validate`]'s `run_kio_check`.
-fn run_kio_check(
-    scratch: &Path,
-    snippet: &DocCommentSnippet,
-    augmented: &str,
-) -> std::io::Result<(ExitCode, String)> {
-    // Derive the package name and module path from the module name.
+/// Reproduce the surrounding package's manifest and root module alongside
+/// the augmented source. A root-module example supplies the root itself.
+fn doc_comment_package_files(snippet: &DocCommentSnippet) -> Vec<AssembledFile> {
     let pkg_name = snippet.module_name.split('/').next().unwrap_or("kiodoc");
-    let mod_segments: Vec<&str> = snippet.module_name.split('/').collect();
-
-    // Locate the original package's package file alongside the source
-    // file. The package file lives in the *package root* directory
-    // (the directory containing the package's module subdirectory).
-    // For a module at `<root>/<pkg>/main.kio`, the package file is
-    // `<root>/<pkg>.pkg.kio`. We find it by searching upward
-    // from `snippet.kio_path`'s parent directory.
-    let package_file_content = find_and_read_package_file(&snippet.kio_path, pkg_name);
-
-    // Write the package file. When the original package carries one,
-    // its content already opens with the required
-    // `package <pkg>;` directive. When there is none (a
-    // doc-comment-only package with no host), synthesize a
-    // bare package file that still carries the directive.
-    let package_file_content = if package_file_content.trim().is_empty() {
-        with_root_bridge_globs(&format!("pkg {pkg_name};\n"), pkg_name)
-    } else {
-        with_root_bridge_globs(&package_file_content, pkg_name)
-    };
-    let package_file_path = scratch.join(format!("{pkg_name}.pkg.kio"));
-    {
-        let mut f = fs::File::create(&package_file_path)?;
-        f.write_all(package_file_content.as_bytes())?;
+    let mut manifest = find_and_read_package_file(&snippet.kio_path, pkg_name);
+    if manifest.trim().is_empty() {
+        manifest = format!("pkg {pkg_name};\n");
     }
-
-    let root_module_path = scratch.join(format!("{pkg_name}.kio"));
-    {
-        let mut f = fs::File::create(&root_module_path)?;
-        f.write_all(format!("mod {pkg_name};\n").as_bytes())?;
+    let mut files = vec![AssembledFile {
+        path: format!("{pkg_name}.pkg.kio"),
+        body: with_root_bridge_globs(&manifest, pkg_name),
+    }];
+    if snippet.module_name != pkg_name {
+        files.push(AssembledFile {
+            path: format!("{pkg_name}.kio"),
+            body: format!("mod {pkg_name};\n"),
+        });
     }
-
-    // Write the augmented module file at the path the module
-    // declaration implies, relative to the package root (the
-    // scratch directory). Per `specs/package.md` § Module-name
-    // rules, the declared segments equal the file's path relative
-    // to the package root — the package name is no longer stripped
-    // at the declaration. So `module pkg/main;` lands at
-    // `<scratch>/pkg/main.kio` (a host-using module under the
-    // package namespace), and `module main;` lands at
-    // `<scratch>/main.kio`.
-    let mut mod_path = scratch.to_path_buf();
-    for seg in &mod_segments[..mod_segments.len().saturating_sub(1)] {
-        mod_path.push(seg);
-    }
-    mod_path.push(format!(
-        "{}.kio",
-        mod_segments.last().copied().unwrap_or("main")
-    ));
-    if let Some(parent) = mod_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    {
-        let mut f = fs::File::create(&mod_path)?;
-        f.write_all(augmented.as_bytes())?;
-    }
-
-    let mut diagnostic = String::new();
-    let exit = match crate::cmd::check::compile_workspace_at_buffered(
-        scratch,
-        false,
-        true,
-        &mut diagnostic,
-    ) {
-        Ok(_) => ExitCode::Success,
-        Err(code) => code,
-    };
-    Ok((exit, diagnostic))
+    files
 }
 
 /// Ensure the package body's `bridge { … }` block selects the package's

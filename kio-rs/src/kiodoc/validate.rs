@@ -52,7 +52,7 @@ use std::path::Path;
 use crate::exit_code::ExitCode;
 use crate::span::Span;
 
-use super::cache::{CachedResult, DocCache, DocCacheKey};
+use super::cache::{CachedResult, DocCache};
 use super::document::{Document, DocumentFileHeader, Harness, Snippet, SnippetPlaceholder};
 use super::scratch::create_scratch_dir;
 use crate::ast::KioFileKind;
@@ -118,14 +118,8 @@ impl ValidationError {
 /// disk, invokes `kio check`, and compares the exit code against
 /// the snippet's declared `check_exit_code`.
 ///
-/// `cache` is consulted before the scratch-dir / `kio check` work:
-/// a cache hit short-circuits to the cached exit code, skipping
-/// the typechecker call entirely. A miss runs the full pipeline
-/// and writes the result on the way out. The disabled cache
-/// (`cache ();` in the build block, or no build block at all) is
-/// represented as a [`DocCache`] whose every lookup misses and
-/// every store is a no-op, so the cached and uncached paths share
-/// one code path.
+/// A cached package verdict can discharge the expected outcome. An
+/// unexpected rejection needs the compiler's diagnostic for this snippet.
 pub fn validate_snippet(
     md_path: &Path,
     md_source: &str,
@@ -154,56 +148,24 @@ pub fn validate_snippet(
         }
     };
 
-    // Cache key built from the inputs `kio check` would see — the
-    // harness body (verbatim, so the marker position is part of it),
-    // the validation body, and the marker offset. The header fields
-    // (compiler cache identity, schema tag) are folded in by the
-    // key constructor.
     let support_files = select_package_support_files(&assembled, support_files);
     let assembled = assembled_with_support_bridges(assembled, &support_files);
-    let key = make_cache_key(document, snippet, &support_files);
-    let (actual_i32, diagnostic) = match cache.lookup(&key) {
-        Some(cached) => (cached.check_exit_code, None),
-        None => {
-            let scratch = match create_scratch_dir(md_path, snippet.open_line) {
-                Ok(p) => p,
-                Err(e) => {
-                    return Err(ValidationError {
-                        span: snippet.span,
-                        message: format!("could not create scratch directory: {e}"),
-                        assembled: Some(assembled),
-                        diagnostic: None,
-                    });
-                }
-            };
-
-            let (exit, diagnostic) =
-                match run_kio_check(&scratch, &assembled, &support_files, md_path, snippet) {
-                    Ok(x) => x,
-                    Err(e) => {
-                        return Err(ValidationError {
-                            span: snippet.span,
-                            message: format!(
-                                "internal error setting up snippet scratch package: {e}"
-                            ),
-                            assembled: Some(assembled),
-                            diagnostic: None,
-                        });
-                    }
-                };
-
-            let _ = fs::remove_dir_all(&scratch);
-
-            let exit_i32 = exit.as_i32();
-            // Persist on the miss path so the next run is warm.
-            // Disabled-cache backends silently no-op here.
-            cache.store(
-                &key,
-                &CachedResult {
-                    check_exit_code: exit_i32,
-                },
-            );
-            (exit_i32, Some(diagnostic))
+    let result = check_snippet_package(
+        cache,
+        md_path,
+        snippet.open_line,
+        snippet.check_exit_code,
+        support_files.iter().chain(&assembled.files),
+    );
+    let (actual_i32, diagnostic) = match result {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            return Err(ValidationError {
+                span: snippet.span,
+                message: format!("could not prepare snippet scratch package: {e}"),
+                assembled: Some(assembled),
+                diagnostic: None,
+            });
         }
     };
 
@@ -269,58 +231,25 @@ pub fn validate_aggregate(
     let support_files = select_package_support_files(&assembled, support_files);
     let assembled = assembled_with_support_bridges(assembled, &support_files);
 
-    // Cache key: every member body folded into the harness shape.
-    // A change to *any* member's body changes the key, so warm
-    // aggregates re-run when membership shifts.
-    let marker_pos = harness.body.find(&harness.placeholder);
-    let mut harness_seed = harness.body.clone();
-    append_support_files_seed(&mut harness_seed, &support_files);
-    let key = DocCacheKey::new(&harness_seed, &concatenated, marker_pos);
-    let (actual_i32, diagnostic) = match cache.lookup(&key) {
-        Some(cached) => (cached.check_exit_code, None),
-        None => {
-            let scratch = match create_scratch_dir(md_path, harness.fence_index) {
-                Ok(p) => p,
-                Err(e) => {
-                    return Err(ValidationError {
-                        span: harness.span,
-                        message: format!(
-                            "could not create scratch directory for accumulating harness \
-                             `{}`: {e}",
-                            harness.name
-                        ),
-                        assembled: Some(assembled),
-                        diagnostic: None,
-                    });
-                }
-            };
-            let (exit, diagnostic) = match run_kio_check_aggregate(
-                &scratch,
-                &assembled,
-                &support_files,
-            ) {
-                Ok(x) => x,
-                Err(e) => {
-                    return Err(ValidationError {
-                        span: harness.span,
-                        message: format!(
-                            "internal error setting up aggregate scratch package for harness `{}`: {e}",
-                            harness.name
-                        ),
-                        assembled: Some(assembled),
-                        diagnostic: None,
-                    });
-                }
-            };
-            let _ = fs::remove_dir_all(&scratch);
-            let exit_i32 = exit.as_i32();
-            cache.store(
-                &key,
-                &CachedResult {
-                    check_exit_code: exit_i32,
-                },
-            );
-            (exit_i32, Some(diagnostic))
+    let result = check_snippet_package(
+        cache,
+        md_path,
+        harness.fence_index,
+        0,
+        support_files.iter().chain(&assembled.files),
+    );
+    let (actual_i32, diagnostic) = match result {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            return Err(ValidationError {
+                span: harness.span,
+                message: format!(
+                    "could not prepare scratch package for accumulating harness `{}`: {e}",
+                    harness.name
+                ),
+                assembled: Some(assembled),
+                diagnostic: None,
+            });
         }
     };
     if actual_i32 == 0 {
@@ -348,12 +277,8 @@ pub fn validate_aggregate(
 /// package-file siphon.
 fn validate_variant_snippet(snippet: &Snippet, cache: &DocCache) -> Result<(), ValidationError> {
     let body = validation_body(snippet);
-    // Cache key — empty harness body, the variant's full snippet
-    // body, no marker. Variant is folded in implicitly via the
-    // body's syntactic shape (a package body won't parse as a module,
-    // etc.).
-    let key = DocCacheKey::new("", &body, None);
-    let actual_i32 = match cache.lookup(&key) {
+    let key = cache.validation_key("parse", [snippet.variant.variant_name(), &body]);
+    let actual_i32 = match key.as_ref().and_then(|key| cache.lookup(key)) {
         Some(cached) => cached.check_exit_code,
         None => {
             let parse_result: Result<(), crate::error::Error> = match snippet.variant {
@@ -376,12 +301,14 @@ fn validate_variant_snippet(snippet: &Snippet, cache: &DocCache) -> Result<(), V
                 Err(err) => err.exit_code(),
             };
             let exit_i32 = exit.as_i32();
-            cache.store(
-                &key,
-                &CachedResult {
-                    check_exit_code: exit_i32,
-                },
-            );
+            if let Some(key) = key {
+                cache.store(
+                    &key,
+                    &CachedResult {
+                        check_exit_code: exit_i32,
+                    },
+                );
+            }
             exit_i32
         }
     };
@@ -421,79 +348,6 @@ fn aggregate_member_bodies(members: &[Snippet]) -> String {
         out.push_str(&validation_body(s));
     }
     out
-}
-
-/// `kio check` over an aggregate program. Same plumbing as
-/// [`run_kio_check`], diagnostic buffering included; factored out
-/// because the aggregate path doesn't carry an originating per-member
-/// span (the diagnostic rolls up under the harness's own span).
-fn run_kio_check_aggregate(
-    scratch: &Path,
-    assembled: &AssembledProgram,
-    support_files: &[AssembledFile],
-) -> std::io::Result<(ExitCode, String)> {
-    write_support_files(scratch, support_files)?;
-    write_assembled_program(scratch, assembled)?;
-    let mut diagnostic = String::new();
-    let exit = match crate::cmd::check::compile_workspace_at_buffered(
-        scratch,
-        false,
-        true,
-        &mut diagnostic,
-    ) {
-        Ok(_) => ExitCode::Success,
-        Err(code) => code,
-    };
-    Ok((exit, diagnostic))
-}
-
-/// Compute the cache key for one snippet. The harness body
-/// (if any) feeds the hash verbatim; the marker position is
-/// the byte offset of the declared placeholder inside the harness
-/// body (or `None` for a standalone snippet).
-fn make_cache_key(
-    document: &Document,
-    snippet: &Snippet,
-    support_files: &[AssembledFile],
-) -> DocCacheKey {
-    let validation_body = validation_body(snippet);
-    let (mut harness_body, marker_pos): (String, Option<usize>) = match &snippet.harness_ref {
-        Some(name) => match document.harnesses.get(name) {
-            Some(h) => {
-                let pos = h.body.find(&h.placeholder);
-                if h.file.is_some() {
-                    (file_backed_cache_seed(document, h), pos)
-                } else {
-                    (h.body.clone(), pos)
-                }
-            }
-            // Should be unreachable — the document builder rejects
-            // snippets referencing an undeclared harness. Fall
-            // back to a key that won't hit a real entry rather
-            // than panic; the validator will surface the real
-            // error on the assemble path immediately below.
-            None => (String::new(), None),
-        },
-        None => (String::new(), None),
-    };
-    append_support_files_seed(&mut harness_body, support_files);
-    DocCacheKey::new(&harness_body, &validation_body, marker_pos)
-}
-
-fn append_support_files_seed(seed: &mut String, support_files: &[AssembledFile]) {
-    if support_files.is_empty() {
-        return;
-    }
-    seed.push_str("\n-- package support files\n");
-    for file in support_files {
-        seed.push_str("-- file ");
-        seed.push_str(&file.path);
-        seed.push('\n');
-        seed.push_str(&file.body);
-        if !file.body.ends_with('\n') {
-            seed.push('\n');
-        }
-    }
 }
 
 fn select_package_support_files(
@@ -864,26 +718,6 @@ fn synthesize_missing_package_files(
     }
 }
 
-fn file_backed_cache_seed(document: &Document, harness: &Harness) -> String {
-    let mut seed = String::new();
-    for file in document.files.values() {
-        seed.push_str("-- file ");
-        seed.push_str(&file.header.path);
-        seed.push('\n');
-        seed.push_str(&file.body);
-        if !file.body.ends_with('\n') {
-            seed.push('\n');
-        }
-    }
-    if let Some(header) = &harness.file {
-        seed.push_str("-- harness file ");
-        seed.push_str(&header.path);
-        seed.push('\n');
-    }
-    seed.push_str(&harness.body);
-    seed
-}
-
 pub(super) fn validation_body(snippet: &Snippet) -> String {
     if snippet.placeholders.is_empty() {
         return snippet.body.clone();
@@ -1100,65 +934,61 @@ fn synthesize_pkg_name(_open_line: usize) -> String {
     SCRATCH_PKG_NAME.to_owned()
 }
 
-/// Run `kio check` against the synthesized package inside `scratch`.
-///
-/// Uses [`crate::cmd::check::compile_workspace_at_buffered`] with the
-/// scratch directory as the explicit workspace root, so the validator
-/// never mutates the process's cwd. Concurrent validations against
-/// different scratch directories are race-free at the file-system
-/// level (each scratch is per-snippet, see [`create_scratch_dir`]).
-///
-/// Returns the exit code and the diagnostic `kio check` produced (empty
-/// when it accepted the snippet). The diagnostic is buffered rather than
-/// printed: a rejection is the *expected* outcome for a snippet declaring
-/// a non-zero `check_exit_code`, and snippets are checked in parallel, so
-/// letting the typechecker write straight to stderr both cried wolf on
-/// success and interleaved worker output. `validate_snippet` decides
-/// whether the buffer is worth showing.
-fn run_kio_check(
-    scratch: &Path,
-    assembled: &AssembledProgram,
-    support_files: &[AssembledFile],
-    md_path: &Path,
-    snippet: &Snippet,
-) -> std::io::Result<(ExitCode, String)> {
-    write_support_files(scratch, support_files)?;
-    write_assembled_program(scratch, assembled)?;
-
-    // The buffered diagnostic names the synthesized scratch path. The
-    // surrounding caller — `validate_snippet` — prefixes any failure
-    // with its own message naming the markdown file + line and
-    // prints the assembled program, so the operator can correlate.
-    let _ = md_path;
-    let _ = snippet;
-    // `prime_only = false`: kio doc validates surface-language Kio.
-    // `skip_ok = true`: discard the typed workspace, only the exit
-    // code matters here.
-    let mut diagnostic = String::new();
-    let exit = match crate::cmd::check::compile_workspace_at_buffered(
-        scratch,
-        false,
-        true,
-        &mut diagnostic,
-    ) {
-        Ok(_) => ExitCode::Success,
-        Err(code) => code,
-    };
-    Ok((exit, diagnostic))
-}
-
-fn write_assembled_program(scratch: &Path, assembled: &AssembledProgram) -> std::io::Result<()> {
-    for file in &assembled.files {
-        write_assembled_file(scratch, file)?;
+/// Check the exact package snapshot used to derive the cache key. The
+/// compiler diagnostic contains scratch paths, so produce it afresh when
+/// the exit code differs from the author's expectation.
+pub(super) fn check_snippet_package<'a>(
+    cache: &DocCache,
+    source: &Path,
+    line: usize,
+    expected: i32,
+    files: impl Iterator<Item = &'a AssembledFile> + Clone,
+) -> std::io::Result<(i32, Option<String>)> {
+    let key = cache.validation_key(
+        "check-package",
+        files
+            .clone()
+            .flat_map(|file| [file.path.as_str(), file.body.as_str()]),
+    );
+    if key
+        .as_ref()
+        .and_then(|key| cache.lookup(key))
+        .is_some_and(|hit| hit.check_exit_code == expected)
+    {
+        return Ok((expected, None));
     }
-    Ok(())
-}
 
-fn write_support_files(scratch: &Path, support_files: &[AssembledFile]) -> std::io::Result<()> {
-    for file in support_files {
-        write_assembled_file(scratch, file)?;
+    let scratch = create_scratch_dir(source, line)?;
+    let checked: std::io::Result<_> = (|| {
+        for file in files {
+            write_assembled_file(&scratch, file)?;
+        }
+        let mut diagnostic = String::new();
+        let exit = match crate::cmd::check::compile_workspace_at_buffered(
+            &scratch,
+            false,
+            true,
+            &mut diagnostic,
+        ) {
+            Ok(_) => ExitCode::Success,
+            Err(code) => code,
+        };
+        Ok((exit, diagnostic))
+    })();
+    let _ = fs::remove_dir_all(&scratch);
+    let (exit, diagnostic) = checked?;
+    let code = exit.as_i32();
+    if let Some(key) = key
+        && exit != ExitCode::Internal
+    {
+        cache.store(
+            &key,
+            &CachedResult {
+                check_exit_code: code,
+            },
+        );
     }
-    Ok(())
+    Ok((code, Some(diagnostic)))
 }
 
 fn write_assembled_file(scratch: &Path, file: &AssembledFile) -> std::io::Result<()> {

@@ -1,6 +1,8 @@
 pkg docs;
 
 build {
+  cache "out/.kio-cache/";
+
   docs {
     md ".";
     support "../test-data/poc/macros/workdir";

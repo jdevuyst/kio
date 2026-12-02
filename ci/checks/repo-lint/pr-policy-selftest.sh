@@ -20,8 +20,14 @@ const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const policy = new AsyncFunction('github', 'context', 'core', source);
 
 async function check({ name, dir, followUp, rejected, library = false,
-  entryMode = '100644', ancestorMode = '040000', truncatedAt, missing = false }) {
+  entryMode = '100644', ancestorMode = '040000', truncatedAt, missing = false,
+  warningFixture = false }) {
   const casePath = `test-data/contrib/${dir}`;
+  const topLevelFiles = [
+    'README.md', library ? 'run.test-only' : 'run.args', 'expected.stdout',
+    'expected.exit', 'expected.stderr'
+  ];
+  if (warningFixture) topLevelFiles.push('expected.warnings.json');
   const added = [], removed = [], failures = [], comments = [];
   const context = {
     repo: { owner: 'upstream', repo: 'project' },
@@ -53,7 +59,9 @@ async function check({ name, dir, followUp, rejected, library = false,
       request(args);
       if (method === listFiles) {
         assert.equal(args.pull_number, 99);
-        return [{ filename: `${casePath}/workdir/main.kio` }];
+        const files = [`${casePath}/workdir/main.kio`];
+        if (warningFixture) files.push(`${casePath}/expected.warnings.json`);
+        return files.map(filename => ({ filename }));
       }
       assert.equal(method, listComments, 'unexpected paginated API');
       assert.equal(args.issue_number, 99);
@@ -85,7 +93,7 @@ async function check({ name, dir, followUp, rejected, library = false,
           }
           assert.equal(args.ref, 'head');
           if (args.path === casePath) return { data: [
-            ...['README.md', library ? 'run.test-only' : 'run.args', 'expected.stdout', 'expected.exit', 'expected.stderr']
+            ...topLevelFiles
               .map(name => ({ name, type: 'file', ...(name === 'README.md' && entryMode === '160000'
                 ? { submodule_git_url: 'https://example.invalid/module.git' } : {}) })),
             { name: 'workdir', type: 'dir', sha: 'tree' }
@@ -109,7 +117,7 @@ async function check({ name, dir, followUp, rejected, library = false,
             const tree = child ? [{ path: child[0], sha: child[1],
               type: args.tree_sha === 'contrib' && ancestorMode !== '040000' ? 'blob' : 'tree',
               mode: args.tree_sha === 'contrib' ? ancestorMode : '040000' }]
-              : ['README.md', library ? 'run.test-only' : 'run.args', 'expected.stdout', 'expected.exit', 'expected.stderr']
+              : topLevelFiles
                 .map(path => ({ path, type: path === 'README.md' && entryMode === '160000' ? 'commit' : 'blob',
                   mode: path === 'README.md' ? entryMode : '100644', sha: path }))
                 .concat({ path: 'workdir', type: 'tree', mode: '040000', sha: 'tree' });
@@ -152,6 +160,7 @@ async function check({ name, dir, followUp, rejected, library = false,
     { name: 'wrong-owner follow-up', dir: 'bob-42', followUp: true, rejected: true },
     { name: 'regular executable file', dir: 'alice-42', entryMode: '100755', rejected: false },
     { name: 'regular library', dir: 'alice-42', library: true, rejected: false },
+    { name: 'regular warning fixture', dir: 'alice-42', warningFixture: true, rejected: false },
     { name: 'top-level gitlink new case', dir: 'alice-42', entryMode: '160000', rejected: true },
     { name: 'top-level gitlink follow-up', dir: 'alice-42', followUp: true, entryMode: '160000', rejected: true },
     { name: 'top-level symlink', dir: 'alice-42', entryMode: '120000', rejected: true },

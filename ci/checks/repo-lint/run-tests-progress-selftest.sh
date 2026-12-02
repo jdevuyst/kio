@@ -565,7 +565,7 @@ printf 'dynamic/selected\n' >"$scratch/dynamic-selected"
 
 if ! KIO_TEST_FAST_CACHE=1 KIO_TEST_WARNING_COMMANDS=$scratch/dynamic-warning-commands \
   KIO_TEST_DYNAMIC_CACHE_TRACE=$scratch/dynamic-cache-trace \
-  KIO_TEST_REUSE_DYNAMIC_AUTHORED_CACHE=1 \
+  KIO_TEST_GOLDEN_AUTHORED_CACHE=dynamic \
   run_cohort_harness "$scratch/dynamic-cache.log" --dyn-load-prime-only \
     --impl-case-set-file="$scratch/dynamic-selected" -- '^dynamic/'; then
   cat "$scratch/dynamic-cache.log" >&2
@@ -598,5 +598,68 @@ if ! KIO_TEST_FAST_CACHE=1 KIO_TEST_WARNING_COMMANDS=$scratch/dynamic-direct-war
 fi
 grep -Fxq "$cohort_cases/dynamic/sampled/workdir${tab}cache clear" "$scratch/dynamic-direct-cache-trace"
 grep -Fxq "$cohort_cases/dynamic/sampled/workdir${tab}--no-cache check" "$scratch/dynamic-direct-cache-trace"
+
+# A selected declarative regular unit can reuse typed modules for the main
+# authored fallback after its initial clear, even without a dynamic marker.
+cp -R "$cohort_cases/dynamic/selected" "$cohort_cases/dynamic/no-marker"
+rm "$cohort_cases/dynamic/no-marker/DYN_LOAD_PRIME"
+cp -R "$cohort_cases/dynamic/no-marker" "$cohort_cases/dynamic/test-only"
+rm "$cohort_cases/dynamic/test-only/run.args"
+: >"$cohort_cases/dynamic/test-only/run.test-only"
+if ! KIO_TEST_FAST_CACHE=1 KIO_TEST_WARNING_COMMANDS=$scratch/regular-warning-commands \
+  KIO_TEST_DYNAMIC_CACHE_TRACE=$scratch/regular-cache-trace \
+  KIO_TEST_GOLDEN_AUTHORED_CACHE=regular \
+  run_cohort_harness "$scratch/regular-cache.log" -- '^dynamic/'; then
+  cat "$scratch/regular-cache.log" >&2
+  printf 'run-tests-progress-selftest: regular cache policy failed\n' >&2
+  exit 1
+fi
+grep -Fxq '  fixture: 6 passed, 0 failed' "$scratch/regular-cache.log"
+for name in selected sampled explicit custom no-marker test-only; do
+  grep -Fxq "PASS [warnings@kio] dynamic/$name" "$scratch/regular-cache.log"
+  grep -Fxq "$cohort_cases/dynamic/$name/workdir${tab}cache clear" "$scratch/regular-cache-trace"
+done
+for name in selected sampled no-marker test-only; do
+  if ! grep -Fxq "$cohort_cases/dynamic/$name/workdir${tab}check" "$scratch/regular-cache-trace"; then
+    printf 'run-tests-progress-selftest: regular authored workdir did not use check for %s\n' "$name" >&2
+    exit 1
+  fi
+done
+for name in explicit custom; do
+  grep -Fxq "$cohort_cases/dynamic/$name/workdir${tab}--no-cache check" "$scratch/regular-cache-trace"
+done
+grep -Fxq "$cohort_cases/dynamic/sampled/auxiliary${tab}--no-cache check" "$scratch/regular-cache-trace"
+
+# Drive the custom case through the real worker and proxy. The scripts both
+# exit zero and match their output snapshots. Only the real test earns credit.
+for name in observed echoed; do
+  equiv_case="$cohort_cases/equiv/$name"
+  mkdir -p "$equiv_case/workdir"
+  : >"$equiv_case/expected.stdout"
+  : >"$equiv_case/expected.stderr.ignore"
+  printf '0\n' >"$equiv_case/expected.exit"
+  cp "$castle_cases/checked-only/workdir/sample.pkg.kio" "$equiv_case/workdir/"
+  printf '%s\n' 'mod law;' 'equiv same() { (); () }' >"$equiv_case/workdir/law.kio"
+done
+cat >"$cohort_cases/equiv/observed/run.sh" <<'EOF'
+#!/bin/sh
+cd workdir || exit
+"$KIO_BIN" test
+EOF
+cat >"$cohort_cases/equiv/echoed/run.sh" <<'EOF'
+#!/bin/sh
+cd workdir || exit
+echo kio test >/dev/null
+EOF
+equiv_status=0
+KIO_TEST_FAST_CACHE=1 KIO_TEST_WARNING_COMMANDS=$scratch/equiv-warning-commands \
+  run_cohort_harness "$scratch/equiv.log" -- '^equiv/' || equiv_status=$?
+if [ "$equiv_status" != 1 ] ||
+   ! grep -Fxq '  fixture: 1 passed, 1 failed' "$scratch/equiv.log" ||
+   ! grep -Fq '[fixture/equiv/echoed] run.sh needs a completed kio test' "$scratch/equiv.log"; then
+  cat "$scratch/equiv.log" >&2
+  printf 'run-tests-progress-selftest: custom equiv discharge did not distinguish invocation from echo\n' >&2
+  exit 1
+fi
 
 printf 'run-tests-progress-selftest: ok\n'

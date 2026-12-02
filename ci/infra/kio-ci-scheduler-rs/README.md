@@ -181,7 +181,14 @@ Omitted capacity uses best-effort aggregate feedback. One bounded transient
 `compiler/feedback-v1` record shares its target and sample cadence under the
 existing claim-store lock. Only the valid FIFO head advances it. Clients
 honor the minimum live adaptive CPU ceiling, shared target, and explicit fixed
-capacity; fixed-only activity bypasses feedback. Idle queues reset learning.
+capacity. Fixed-only activity bypasses feedback.
+
+A lone compiler request always gets one slot without probing the host. If
+another request arrives before the current one-second observation expires,
+it can reuse the previous target when the observed memory headroom is at
+least 20%, pressure is clear, and the live ceiling matches the sampled CPU
+count. Lone requests never extend that deadline. After a longer gap or a
+ceiling change, demand starts again at one.
 
 The target starts at one. Comparable native CPU/memory samples, queued demand,
 and spare capacity permit paced additive growth. Low available memory or an

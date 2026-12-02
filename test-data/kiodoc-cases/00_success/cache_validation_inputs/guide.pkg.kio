@@ -1,0 +1,9 @@
+pkg guide;
+
+build {
+  cache "out/.kio-cache/";
+
+  docs {
+    md "."
+  }
+}

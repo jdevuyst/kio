@@ -175,6 +175,95 @@ fn pkg_root_string_env_module() -> &'static str {
      host type String role(str);\n"
 }
 
+#[cfg(unix)]
+#[test]
+fn check_replays_and_reports_warnings_from_a_non_unicode_package_root() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let parent = tempfile::tempdir().expect("package parent");
+    let pkg = TempPkg(parent.path().join(OsStr::from_bytes(b"native-\xff")));
+    match fs::create_dir(pkg.path()) {
+        Ok(()) => {}
+        Err(error) if error.raw_os_error() == Some(libc::EILSEQ) => {
+            eprintln!("filesystem rejects the non-Unicode package name: {error}");
+            return;
+        }
+        Err(error) => panic!("cannot create the non-Unicode package directory: {error}"),
+    }
+    pkg.write("pkg.pkg.kio", &package_file("pkg", "bridge { pkg }\n"));
+    pkg.write("pkg.kio", "mod pkg;\npub fn run() -> . { () }\n");
+
+    let check = |args: &[&str], report: Option<&Path>| {
+        let mut command = Command::new(test_binary!("kio"));
+        command.args(args).current_dir(pkg.path());
+        command.env("KIO_DEBUG_PACKAGE_CHECK_CACHE", "1");
+        command.env_remove("KIO_DEBUG_CORPUS_WARNING_REPORT");
+        if let Some(path) = report {
+            command.env("KIO_DEBUG_CORPUS_WARNING_REPORT", path);
+        }
+        let output = command.output().expect("run kio check");
+        (
+            output.status.code().expect("process exit code"),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+
+    let strict = ["check", "--deny-warnings"];
+    let (status, stderr) = check(&strict, None);
+    assert_eq!(status, 0, "{stderr}");
+    assert!(
+        stderr.contains("package-check-cache first-write: pkg"),
+        "{stderr}"
+    );
+    let (status, stderr) = check(&strict, None);
+    assert_eq!(status, 0, "{stderr}");
+    assert!(stderr.contains("package-check-cache hit: pkg"), "{stderr}");
+
+    pkg.write(
+        "pkg.kio",
+        "mod pkg;\npub fn run() -> . { let unused = (); () }\n",
+    );
+    let (cold_status, cold) = check(&strict, None);
+    let (warm_status, warm) = check(&strict, None);
+    let (uncached_status, uncached) = check(&["--no-cache", "check", "--deny-warnings"], None);
+    assert_eq!([cold_status, warm_status, uncached_status], [90; 3]);
+    assert!(warm.contains("package-check-cache hit: pkg"), "{warm}");
+    for output in [&cold, &warm, &uncached] {
+        assert_eq!(
+            output
+                .lines()
+                .filter(|line| line.contains("warning:"))
+                .count(),
+            1,
+            "{output}"
+        );
+        assert!(
+            output.contains("warning: unused binding `unused`"),
+            "{output}"
+        );
+    }
+
+    let report = parent.path().join("warnings.jsonl");
+    let (status, stderr) = check(&["check"], Some(&report));
+    assert_eq!(status, 90, "{stderr}");
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(report).expect("read warning report"))
+            .expect("report JSON");
+    let root = pkg.path().canonicalize().expect("canonical package root");
+    assert_eq!(
+        record["root"],
+        serde_json::json!({ "Unix": root.as_os_str().as_bytes() })
+    );
+    assert_eq!(record["warnings"][0]["path"], "pkg.kio");
+    assert_eq!(record["warnings"][0]["kind"], "LocalBinding");
+    assert_eq!(record["operational"]["cache_write"], serde_json::json!([]));
+
+    let (status, stderr) = check(&["check"], Some(parent.path()));
+    assert_eq!(status, 1, "{stderr}");
+    assert!(stderr.contains("cannot record corpus warnings"), "{stderr}");
+}
+
 fn package_check_cache_path(root: &Path, package_name: &str) -> PathBuf {
     kio_lang::cache::package_check::cache_path(
         &root.join("out").join(".kio-cache"),
@@ -539,6 +628,40 @@ fn imported_operator_callable_edit_invalidates_an_importing_consumer() {
             && !edited_log.contains("typed-cache: hit pkg owner")
             && !edited_log.contains("typed-cache: hit pkg consumer"),
         "an imported callable provider edit must move the owner and importing consumer keys: {edited_log}"
+    );
+}
+
+#[test]
+fn removing_the_last_caller_updates_warnings_in_a_cached_module() {
+    let pkg = TempPkg::new();
+    pkg.write(
+        "demo.pkg.kio",
+        &package_file("demo", "bridge { app; app/detail; }\n"),
+    );
+    pkg.write(
+        "app/detail.kio",
+        "mod app/detail;\npub(app) fn helper() -> . { () }\n",
+    );
+    pkg.write(
+        "app.kio",
+        "mod app;\nimport app/detail as detail;\npub fn run() -> . { detail.helper() }\n",
+    );
+    let (status, before) = kio_check(pkg.path());
+    assert_eq!(status, 0, "{before}");
+    assert!(!before.contains("warning:"), "{before}");
+
+    pkg.write("app.kio", "mod app;\npub fn run() -> . { () }\n");
+    let (status, after) =
+        kio_check_with_extra_env(pkg.path(), true, &[("KIO_DEBUG_TYPED_CACHE", "1")]);
+    assert_eq!(status, 0, "{after}");
+    assert!(
+        after.contains("typed-cache: hit demo app/detail "),
+        "{after}"
+    );
+    assert!(after.contains("forced_modules=1 "), "{after}");
+    assert!(
+        after.contains("warning: scoped-public function `helper` is transitively unused"),
+        "{after}"
     );
 }
 

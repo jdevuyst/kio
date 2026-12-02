@@ -1,0 +1,6 @@
+/// ```kio {@}
+/// identity(())
+/// ```
+mod guide/topic;
+
+pub fn identity(value: .) { value }

@@ -30,6 +30,13 @@ matched conditions before attributing a slowdown. Track a recent regression
 until it is explained or repaired, even if an optimization elsewhere brings
 the total gate time below its target.
 
+Qualify warm measurements by layer. Cargo can reuse the compiler build while
+host runners populate a new native-artifact cache. Compare the recorded cache
+identities and check actual native compiler invocations on the affected cases.
+Identical sample seeds or a fast Cargo startup alone cannot establish equal
+cache conditions. When timing varies enough to change a conclusion, bracket
+the candidate with repeated baseline measurements of the same workload.
+
 When a compiler change is implicated, run both compiler revisions directly on
 the same input and operation. Match their build profiles and cache states, and
 use frontend and build timings to locate reproducible differences. Track the
@@ -274,6 +281,14 @@ Shape logging walks the AST only when build timing is enabled. Do not leave it e
 ## Multiple worktrees
 
 Sibling worktrees do not share `target/`, so the first cargo invocation in a fresh worktree pays local artifact construction even when sccache is warm. For a sequence of related Rust work, one long-lived warm worktree usually beats repeatedly creating disposable worktrees.
+
+When comparing revisions, keep each checkout's writable Cargo target directory
+separate, including helper and runner crates. Cargo can report a binary as
+fresh after a different checkout wrote it to the same target path. Sharing
+sccache is compatible with separate targets. Freeze the executables used by
+each run, record the revision and feature profile that built them, and check a
+revision-sensitive behavior if their origin is in doubt. A checksum identifies
+the bytes once the build or behavior has established their provenance.
 
 Sibling worktrees *do* share the test-runner **artifact** cache: the orchestrators default it to a machine-stable shared root, and because the key is path-normalized and the cached binaries are path-neutral, a golden / castle / POC binary compiled in one worktree is reused by another without recompiling. So for the backends (not the `kio-rs` toolchain build itself), a fresh worktree starts warm against whatever a sibling already built. See [`local-tools.md`](local-tools.md) § Compiler cache for the location and the size-LRU bound; clearing that shared cache is machine-wide.
 

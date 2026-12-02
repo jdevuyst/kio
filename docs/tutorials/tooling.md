@@ -164,7 +164,7 @@ kio fmt --check
 
 ## Chapter 4 — Typecheck with `kio check`
 
-`kio check` runs the whole front end — parse, resolve, typecheck — and reports any errors. It writes no output files and touches no network; it is the fast command to run after every edit.
+`kio check` runs the whole front end — parse, resolve, typecheck — and reports any errors. It produces no build output and touches no network; it is the fast command to run after every edit. It can write compiler cache files.
 
 ```sh
 kio check

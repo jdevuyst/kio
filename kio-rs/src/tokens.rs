@@ -101,7 +101,8 @@ pub(crate) fn source_uses(raw: &[LexToken], module: &ast::Module) -> SourceUses 
         source_dependencies: true,
         ..AstOverrides::default()
     };
-    walk_module(module, raw, &mut overrides);
+    // The dependency resolver looks up both macros and ordinary values in the value namespace.
+    walk_module_items(module, raw, &mut overrides);
     SourceUses {
         references: overrides
             .source_references
@@ -337,7 +338,7 @@ fn dump_with_tooling_and_docs(
 ) -> Vec<ClassifiedToken> {
     use crate::pass::parser::{KeywordRole, SourceNameRole, ToolingSyntax};
 
-    let mut overrides = AstOverrides::default();
+    let mut overrides = AstOverrides::for_highlighting();
     for fact in &probe.facts.source_names {
         overrides.insert(
             fact.span.start,
@@ -603,12 +604,12 @@ pub(crate) fn dump_range(
 pub(crate) fn dump_type_fragment(source: &str) -> Result<Vec<ClassifiedToken>, Error> {
     let (raw, trailing) = lex_with_trailing(source)?;
     let ty = crate::pass::parser::parse_type_fragment(source)?;
-    let mut overrides = AstOverrides::default();
+    let mut overrides = AstOverrides::for_highlighting();
     walk_type(&ty, &raw, &mut overrides);
     let mut out = dump_lexical(&raw, &trailing, source);
     for token in &mut out {
-        if let Some(kind) = overrides.get(&token.span.start) {
-            token.kind = *kind;
+        if let Some(kind) = overrides.kind_at(token.span.start) {
+            token.kind = kind;
         }
     }
     Ok(out)
@@ -838,8 +839,7 @@ fn dump_with_ast_overrides_and_docs(
         }
 
         let kind = overrides
-            .get(&raw[i].span.start)
-            .copied()
+            .kind_at(raw[i].span.start)
             .unwrap_or_else(|| classify(&raw[i].kind));
         out.push(ClassifiedToken {
             span: raw[i].span,
@@ -891,7 +891,7 @@ fn dump_with_ast_overrides_and_docs(
 
 #[derive(Default)]
 struct AstOverrides {
-    kinds: HashMap<u32, TokenKind>,
+    kinds: Option<HashMap<u32, TokenKind>>,
     source_references: Option<Vec<SourceReference>>,
     #[cfg(feature = "cli")]
     source_dependencies: bool,
@@ -906,6 +906,23 @@ struct AstOverrides {
 }
 
 impl AstOverrides {
+    fn for_highlighting() -> Self {
+        Self {
+            kinds: Some(HashMap::new()),
+            ..Self::default()
+        }
+    }
+
+    fn insert(&mut self, start: u32, kind: TokenKind) {
+        if let Some(kinds) = &mut self.kinds {
+            kinds.insert(start, kind);
+        }
+    }
+
+    fn kind_at(&self, start: u32) -> Option<TokenKind> {
+        self.kinds.as_ref()?.get(&start).copied()
+    }
+
     #[cfg(feature = "cli")]
     fn source_local(
         &mut self,
@@ -975,22 +992,8 @@ impl AstOverrides {
     }
 }
 
-impl std::ops::Deref for AstOverrides {
-    type Target = HashMap<u32, TokenKind>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.kinds
-    }
-}
-
-impl std::ops::DerefMut for AstOverrides {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.kinds
-    }
-}
-
 fn ast_overrides(module: &ast::Module<ast::Surface>, raw: &[LexToken]) -> AstOverrides {
-    let mut overrides = AstOverrides::default();
+    let mut overrides = AstOverrides::for_highlighting();
     walk_module(module, raw, &mut overrides);
     overrides
 }
@@ -1085,6 +1088,15 @@ fn classify_symbol_run(run: &str) -> TokenKind {
 //   that recovery.
 
 fn walk_module(m: &ast::Module<ast::Surface>, raw: &[LexToken], overrides: &mut AstOverrides) {
+    walk_module_items(m, raw, overrides);
+    mark_macro_calls(crate::scope_walk::macro_calls(m), overrides);
+}
+
+fn walk_module_items(
+    m: &ast::Module<ast::Surface>,
+    raw: &[LexToken],
+    overrides: &mut AstOverrides,
+) {
     mark_keyword(
         raw,
         Span::new(m.meta.span.start, m.path.span.start),
@@ -1101,7 +1113,6 @@ fn walk_module(m: &ast::Module<ast::Surface>, raw: &[LexToken], overrides: &mut 
     for item in &m.items {
         walk_item(item, raw, overrides);
     }
-    mark_macro_calls(crate::scope_walk::macro_calls(m), overrides);
 }
 
 fn mark_macro_calls(calls: crate::scope_walk::MacroCalls, overrides: &mut AstOverrides) {
@@ -2285,7 +2296,7 @@ mod tests {
         let mut observed = super::AstOverrides {
             source_references: Some(Vec::new()),
             source_dependencies: true,
-            ..Default::default()
+            ..super::AstOverrides::for_highlighting()
         };
         super::walk_module(&module, &raw, &mut observed);
         assert_eq!(ordinary.kinds, observed.kinds);
