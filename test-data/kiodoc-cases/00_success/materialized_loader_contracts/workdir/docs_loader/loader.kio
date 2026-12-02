@@ -2,6 +2,7 @@
 /// evaluate exports, and pack them behind an existential surface.
 mod docs_loader/loader;
 
+import docs_loader/chars { fn c_amp; fn c_bar }
 import docs_loader/eval {
   fn env_lookup;
   fn prime_apply;
@@ -55,7 +56,7 @@ import docs_loader/host_descriptor { fn role_from_name }
 import docs_loader/lex { type Lex_err; fn lex }
 import docs_loader/list/core { type List; fn cons; fn nil; fn uncons }
 import docs_loader/list/list { fn append; fn elem; fn length; fn reverse }
-import docs_loader/macros/control { macro if }
+import docs_loader/macros/control { macro if; op_macro _ || .__ }
 import docs_loader/macros/match { macro match }
 import docs_loader/macros/row_macros { macro record }
 import docs_loader/macros/spine_macros { macro widen_sum }
@@ -5958,7 +5959,17 @@ fn canonical_types_have_base_kind(types: Canonical_types) -> Bool {
   )
 }
 
-fn fold_canonical_chain(reversed: Canonical_types, product: Bool) -> Canonical_type {
+type { Chain_operator: I32 }
+
+fn product_operator() -> Chain_operator { Chain_operator.mk(c_amp()) }
+
+fn sum_operator() -> Chain_operator { Chain_operator.mk(c_bar()) }
+
+fn empty_chain(op: Chain_operator) -> Canonical_type {
+  if(eq_i32(Chain_operator.get(op), c_amp())) { canonical_unit() } else { canonical_bottom() }
+}
+
+fn fold_canonical_chain(reversed: Canonical_types, op: Chain_operator) -> Canonical_type {
   match(un_canonical_types(reversed)) {
     (
     , .(last: Canonical_type, rest: Canonical_types) {
@@ -5971,7 +5982,7 @@ fn fold_canonical_chain(reversed: Canonical_types, product: Bool) -> Canonical_t
                   , .(head: Canonical_type, tail: Canonical_types) {
                       widen_sum((
                       , tail
-                      , if(product) {
+                      , if(eq_i32(Chain_operator.get(op), c_amp())) {
                           canonical_product(head, acc)
                         } else {
                           canonical_sum(head, acc)
@@ -5989,9 +6000,7 @@ fn fold_canonical_chain(reversed: Canonical_types, product: Bool) -> Canonical_t
         , (rest, last)
         )
       }
-    , .(_empty: .) {
-        if(product) { canonical_unit() } else { canonical_bottom() }
-      }
+    , .(_empty: .) { empty_chain(op) }
     )
   }
 }
@@ -9390,8 +9399,8 @@ rec {
   type { Ctc_expr_arrow: Canonical_type & Ctp_cont };
   type { Ctc_arrow_atom: Ctp_cont };
   type { Ctc_arrow_rhs: Canonical_type & Ctp_cont };
-  type { Ctc_chain_first: (. | Bool) & Ctp_cont };
-  type { Ctc_chain_item: Bool & Canonical_types & Ctp_cont };
+  type { Ctc_chain_first: (Chain_operator | .) & Ctp_cont };
+  type { Ctc_chain_item: Chain_operator & Canonical_types & Ctp_cont };
   type { Ctc_paren: Ctp_cont };
   type { Ctc_app_arg: Ctp_head & Canonical_types & Ctp_cont };
   type { Ctc_alias_return: Type_env & Toks & Ctp_cont & Type_dependencies };
@@ -9489,63 +9498,55 @@ fn punct_after_arrow(ts: Toks) -> . | Toks {
   }
 }
 
-fn chain_kind(ts: Toks) -> . | Bool {
-  if(sig_head_is(ts, 38[I32])) {
-    widen_sum(.t[Bool])[. | Bool]
-  } else if(sig_head_is(ts, 124[I32])) {
-    widen_sum(.f[Bool])[. | Bool]
+fn chain_kind(ts: Toks) -> Chain_operator | . {
+  if(sig_head_is(ts, c_amp())) {
+    widen_sum(product_operator())[Chain_operator | .]
+  } else if(sig_head_is(ts, c_bar())) {
+    widen_sum(sum_operator())[Chain_operator | .]
   } else {
-    widen_sum(())[. | Bool]
+    widen_sum(())[Chain_operator | .]
   }
 }
 
-fn skip_chain(ts: Toks, product: Bool) -> Toks {
-  if(product) { skip_punct_run(ts, 38[I32]) } else { skip_punct_run(ts, 124[I32]) }
-}
-
-fn opposite_chain(ts: Toks, product: Bool) -> Bool {
-  if(product) { sig_head_is(ts, 124[I32]) } else { sig_head_is(ts, 38[I32]) }
-}
-
-fn finish_chain(reversed: Canonical_types, product: Bool, rest: Toks, cont: Ctp_cont, env: Type_env) ->
-  Ctp_state | Canonical_type_result
-   {
+fn finish_chain(
+, reversed: Canonical_types
+, op: Chain_operator
+, rest: Toks
+, cont: Ctp_cont
+, env: Type_env
+) -> Ctp_state | Canonical_type_result {
   if(canonical_types_have_base_kind(reversed)) {
-    ctp_return_chain(fold_canonical_chain(reversed, product), rest, .t[Bool], cont, env)
+    ctp_return_chain(fold_canonical_chain(reversed, op), rest, .t[Bool], cont, env)
   } else {
     canonical_parse_failure("product and sum operands must have base kind"[String])
   }
 }
 
 fn continue_chain(
-, product: Bool
+, op: Chain_operator
 , reversed: Canonical_types
 , rest: Toks
 , cont: Ctp_cont
 , env: Type_env
 ) -> Ctp_state | Canonical_type_result {
-  if(opposite_chain(rest, product)) {
-    canonical_parse_failure("mixing `&` and `|` requires explicit parentheses"[String])
-  } else match(chain_kind(rest)) {
-    (
-    , .(same: Bool) {
-        if(eq_i32(if(same) { 1[I32] } else { 0[I32] }, if(product) { 1[I32] } else { 0[I32] })) {
-          let after = skip_chain(rest, product);
-          if(canonical_starts_atom(after)) {
-            ctp_parse_atom(
-            , after
-            , Ctp_cont.mk(widen_sum(Ctc_chain_item.mk((product, (reversed, cont))))[Ctp_cont_shape])
-            , env
-            )
-          } else {
-            finish_chain(reversed, product, after, cont, env)
-          }
+  match(chain_kind(rest)) {
+    .(next: Chain_operator) {
+      if(eq_i32(Chain_operator.get(next), Chain_operator.get(op))) {
+        let after = skip_punct_run(rest, Chain_operator.get(op));
+        if(canonical_starts_atom(after)) {
+          ctp_parse_atom(
+          , after
+          , Ctp_cont.mk(widen_sum(Ctc_chain_item.mk((op, (reversed, cont))))[Ctp_cont_shape])
+          , env
+          )
         } else {
-          canonical_parse_failure("mixing `&` and `|` requires explicit parentheses"[String])
+          finish_chain(reversed, op, after, cont, env)
         }
+      } else {
+        canonical_parse_failure("mixing `&` and `|` requires explicit parentheses"[String])
       }
-    , .(_none: .) { finish_chain(reversed, product, rest, cont, env) }
-    )
+    };
+    .(_none: .) { finish_chain(reversed, op, rest, cont, env) }
   }
 }
 
@@ -9926,30 +9927,30 @@ fn ctp_step(state: Ctp_state) -> Ctp_state | Canonical_type_result {
             let ts = Ctp_chain.get(chain);
             match(chain_kind(ts)) {
               (
-              , .(product: Bool) {
-                  let after = skip_chain(ts, product);
-                  if(opposite_chain(after, product)) {
+              , .(op: Chain_operator) {
+                  let after = skip_punct_run(ts, Chain_operator.get(op));
+                  if(sig_head_is(after, c_amp()) || sig_head_is(after, c_bar())) {
                     canonical_parse_failure("mixing `&` and `|` requires explicit parentheses"[String])
                   } else if(canonical_starts_atom(after)) {
                     ctp_parse_arrow(
                     , after
-                    , Ctp_cont.mk(widen_sum(Ctc_chain_first.mk((widen_sum(product)[. | Bool], cont)))[Ctp_cont_shape])
+                    , Ctp_cont.mk(widen_sum(Ctc_chain_first.mk((
+                      , widen_sum(op)[Chain_operator | .]
+                      , cont
+                      )))[Ctp_cont_shape])
                     , env
                     )
                   } else {
-                    ctp_return_chain(
-                    , if(product) { canonical_unit() } else { canonical_bottom() }
-                    , after
-                    , .t[Bool]
-                    , cont
-                    , env
-                    )
+                    ctp_return_chain(empty_chain(op), after, .t[Bool], cont, env)
                   }
                 }
               , .(_none: .) {
                   ctp_parse_arrow(
                   , ts
-                  , Ctp_cont.mk(widen_sum(Ctc_chain_first.mk((widen_sum(())[. | Bool], cont)))[Ctp_cont_shape])
+                  , Ctp_cont.mk(widen_sum(Ctc_chain_first.mk((
+                    , widen_sum(())[Chain_operator | .]
+                    , cont
+                    )))[Ctp_cont_shape])
                   , env
                   )
                 }
@@ -10117,12 +10118,12 @@ fn ctp_step(state: Ctp_state) -> Ctp_state | Canonical_type_result {
                     }
                   , .(first: Ctc_chain_first) {
                       match(Ctc_chain_first.get(first)) {
-                        .(leading: . | Bool, parent: Ctp_cont) {
+                        .(leading: Chain_operator | ., parent: Ctp_cont) {
                           match(leading) {
                             (
-                            , .(product: Bool) {
+                            , .(op: Chain_operator) {
                                 continue_chain(
-                                , product
+                                , op
                                 , canonical_types_cons(value, canonical_types_nil())
                                 , rest
                                 , parent
@@ -10132,9 +10133,9 @@ fn ctp_step(state: Ctp_state) -> Ctp_state | Canonical_type_result {
                             , .(_none: .) {
                                 match(chain_kind(rest)) {
                                   (
-                                  , .(product: Bool) {
+                                  , .(op: Chain_operator) {
                                       continue_chain(
-                                      , product
+                                      , op
                                       , canonical_types_cons(value, canonical_types_nil())
                                       , rest
                                       , parent
@@ -10154,9 +10155,9 @@ fn ctp_step(state: Ctp_state) -> Ctp_state | Canonical_type_result {
                     }
                   , .(item: Ctc_chain_item) {
                       match(Ctc_chain_item.get(item)) {
-                        .(product: Bool, reversed: Canonical_types, parent: Ctp_cont) {
+                        .(op: Chain_operator, reversed: Canonical_types, parent: Ctp_cont) {
                           continue_chain(
-                          , product
+                          , op
                           , canonical_types_cons(value, reversed)
                           , rest
                           , parent
@@ -10403,7 +10404,7 @@ fn canonical_group_slots(domain: Canonical_type) -> I32 {
 }
 
 fn host_group_success(reversed: Canonical_types, rest: Toks, env: Type_env) -> Parsed_host_group_result {
-  widen_sum(Parsed_host_group.mk((fold_canonical_chain(reversed, .t[Bool]), rest, env)))[Parsed_host_group_result]
+  widen_sum(Parsed_host_group.mk((fold_canonical_chain(reversed, product_operator()), rest, env)))[Parsed_host_group_result]
 }
 
 fn parse_host_value_group(subject: String, ts: Toks, initial: Type_env) -> Parsed_host_group_result {

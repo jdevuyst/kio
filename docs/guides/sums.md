@@ -182,6 +182,19 @@ is rejected. The scrutinee is still evaluated once. This differs from `Done`
 above: a nominal type with a Unit payload
 remains a distinct nominal type, so `.(done: Done) { … }` matches that tag only.
 
+## Optional values
+
+For a value that may be absent, put the value first and Unit last. For
+example, `find` on a list returns `A | .`. If `A` is itself Unit, both arms
+carry `()`. Their positions still differ, but a clause matching by payload
+type cannot tell them apart.
+
+The option library defines `Option[A]` as `Present[A] | .`. The `Present`
+name distinguishes a present Unit from absence. It also lets a nested option
+distinguish a present empty option from an absent outer option. When a caller
+needs to know why an operation failed, give the failure its own arm and
+payload. [Using the option and result libraries](using-libraries.md#collection-and-value-libraries).
+
 ## Destructuring product branches
 
 A clause can name multiple value parameters. That matches a product branch positionally:

@@ -24,8 +24,8 @@ use crate::backends::boundary_facade::{
     BoundaryCallableHeadStage, BoundaryFacadePlan, BoundaryFacadeSiteId, BoundaryFacadeSiteOwner,
     BoundaryFacadeSupportOrigin, BoundaryHostBindingOrigin, CallableExecutionLayout,
     CallableExecutionStage, CallableSourceParamAdapter, CallableValueStageLayout, FacadeBinderId,
-    FacadeUse, FacadeUseId, PreparedBoundaryCallableSite, PreparedBoundaryCallableSites,
-    QualifiedTypeName,
+    FacadeKind, FacadeUse, FacadeUseId, PreparedBoundaryCallableSite,
+    PreparedBoundaryCallableSites, QualifiedTypeName,
 };
 use crate::backends::product_rebuild::{
     NominalValueRepresentation, bound_product_rebuild_plan, render_cached_product_rebuild,
@@ -2207,7 +2207,10 @@ fn render_export_method(
                     current = *result;
                 }
                 (CallableExecutionStage::Value(_), ValueUse::Function { domain, result, .. }) => {
-                    let parts = values.plan.right_spine_parts(*domain, args.len(), false);
+                    let parts =
+                        values
+                            .plan
+                            .right_spine_parts(*domain, args.len(), FacadeKind::Product);
                     let witnesses = parts
                         .into_iter()
                         .map(|id| values.witness(id, &witness_scope, values.shapes.host_binder()))
@@ -3412,7 +3415,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         if values.is_empty() {
             return Ok(format!("{}()", self.facade_shapes.global_type("KioUnit")));
         }
-        let witnesses = self.structural_witnesses(ty, values.len(), false)?;
+        let witnesses = self.structural_witnesses(ty, values.len(), FacadeKind::Product)?;
         Ok(swift_product_expression(values, &witnesses))
     }
 
@@ -3420,7 +3423,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         &mut self,
         ty: &Type<Routed>,
         arity: usize,
-        sum: bool,
+        kind: FacadeKind,
     ) -> Result<Vec<String>, EmitError> {
         let plan = self.value_plan(ty)?;
         let scope = plan
@@ -3436,7 +3439,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
 
             origin: BoundaryFacadeSupportOrigin::Live,
         };
-        plan.right_spine_parts(plan.root(), arity, sum)
+        plan.right_spine_parts(plan.root(), arity, kind)
             .into_iter()
             .map(|id| self.planned_witness(&types, id, &scope))
             .collect()
@@ -3549,7 +3552,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         if items.is_empty() {
             return Ok(format!("{}()", self.facade_shapes.global_type("KioUnit")));
         }
-        let witnesses = self.structural_witnesses(synth_ty, items.len(), false)?;
+        let witnesses = self.structural_witnesses(synth_ty, items.len(), FacadeKind::Product)?;
         let construct = |values: &[String]| swift_product_expression(values, &witnesses);
         let item_refs = items.iter().collect::<Vec<_>>();
         if let Some(plan) =
@@ -3596,7 +3599,7 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         synth_ty: &Type<Routed>,
     ) -> Result<String, EmitError> {
         let p = self.emit_expr(payload)?;
-        let witnesses = self.structural_witnesses(synth_ty, variants, true)?;
+        let witnesses = self.structural_witnesses(synth_ty, variants, FacadeKind::Sum)?;
         Ok(format!(
             "__kioInject({p}, {variant}, [{}])",
             witnesses.join(", ")

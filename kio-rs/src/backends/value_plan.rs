@@ -7,7 +7,7 @@
 
 use super::boundary_facade::{
     BoundaryFacadePlan, CallableSourceParamAdapter, CallableSourceParamLayout, FacadeBinder,
-    FacadeBinderId, FacadeUse, FacadeUseId, PreparedSchemeError, QualifiedTypeName,
+    FacadeBinderId, FacadeKind, FacadeUse, FacadeUseId, PreparedSchemeError, QualifiedTypeName,
 };
 use crate::ast::{FnTypeCapabilities, Kind, Module, Routed, Type, TypeParam};
 use crate::pass::resolve::Package;
@@ -193,10 +193,9 @@ impl ValuePlan {
                         args: prefix,
                     }
                 }
-                FacadeUse::Product { args, .. } | FacadeUse::Sum { args, .. } => {
-                    let sum = matches!(source, FacadeUse::Sum { .. });
+                FacadeUse::Product { shell, args, .. } | FacadeUse::Sum { shell, args, .. } => {
                     let args = args.iter().map(|arg| plan.source(*arg)).collect::<Vec<_>>();
-                    let root = plan.binary_spine(&args, sum);
+                    let root = plan.binary_spine(&args, shell.kind());
                     plan.source_uses.push(root);
                     continue;
                 }
@@ -213,7 +212,7 @@ impl ValuePlan {
                     let domain = if slots.is_empty() {
                         plan.push(ValueUse::Unit)
                     } else {
-                        plan.binary_spine(&slots, false)
+                        plan.binary_spine(&slots, FacadeKind::Product)
                     };
                     ValueUse::Function {
                         domain,
@@ -683,7 +682,7 @@ impl ValuePlan {
         &self,
         root: ValueUseId,
         arity: usize,
-        sum: bool,
+        kind: FacadeKind,
     ) -> Vec<ValueUseId> {
         if arity == 0 {
             return Vec::new();
@@ -691,9 +690,9 @@ impl ValuePlan {
         let mut parts = Vec::with_capacity(arity);
         let mut current = root;
         for _ in 1..arity {
-            let (left, right) = match (self.use_at(current), sum) {
-                (ValueUse::Product { left, right }, false)
-                | (ValueUse::Sum { left, right }, true) => (*left, *right),
+            let (left, right) = match (self.use_at(current), kind) {
+                (ValueUse::Product { left, right }, FacadeKind::Product)
+                | (ValueUse::Sum { left, right }, FacadeKind::Sum) => (*left, *right),
                 _ => unreachable!("a resolved structural arity fits its semantic value domain"),
             };
             parts.push(left);
@@ -713,13 +712,12 @@ impl ValuePlan {
         id
     }
 
-    fn binary_spine(&mut self, items: &[ValueUseId], sum: bool) -> ValueUseId {
+    fn binary_spine(&mut self, items: &[ValueUseId], kind: FacadeKind) -> ValueUseId {
         let (last, prefix) = items.split_last().expect("a structural spine is nonempty");
         prefix.iter().rev().fold(*last, |right, left| {
-            self.push(if sum {
-                ValueUse::Sum { left: *left, right }
-            } else {
-                ValueUse::Product { left: *left, right }
+            self.push(match kind {
+                FacadeKind::Product => ValueUse::Product { left: *left, right },
+                FacadeKind::Sum => ValueUse::Sum { left: *left, right },
             })
         })
     }
@@ -1103,7 +1101,7 @@ mod tests {
             let children = (0..width)
                 .map(|index| plan.push(ValueUse::Bound(FacadeBinderId::from_index(index))))
                 .collect::<Vec<_>>();
-            let product = plan.binary_spine(&children, false);
+            let product = plan.binary_spine(&children, FacadeKind::Product);
             plan.root = plan.push(ValueUse::Forall {
                 binder: FacadeBinderId::from_index(width),
                 result: product,

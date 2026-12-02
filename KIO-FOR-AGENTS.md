@@ -69,6 +69,9 @@ or export the tree for browsing and searching with local tools. Run
   and a final symbol completes an atom. Use parentheses where chain claims
   compete. [Collection frames](docs/guides/variadic-operators.md) are bare or
   marked square pairs; element punctuation at a marked edge needs grouping.
+- Use a Boolean for a predicate. When two alternatives represent domain cases
+  that callers need to distinguish, give the cases names. For an optional
+  value, follow the [sums guide](docs/guides/sums.md#optional-values).
 - Reuse a library's public API when shared nominal identity matters. Use
   [the library adoption guide](docs/guides/using-libraries.md) for dependencies;
   do not clone a public abstraction merely to avoid understanding its API.
