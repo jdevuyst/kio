@@ -61,9 +61,23 @@ distributing typing support. Each build supplies everything its stubs need;
 there is no extra package to install and no shared runtime to load. A dynamic
 host can use the runtime module without checking types. Packages combined in one host build use
 the same support implementation. The exact name `kio_static` belongs to this
-generated support and cannot be an explicit Python target namespace. A source
-package named `kio_static` receives the default namespace
-`__kio_pkg_kio_ustatic`.
+generated support and is reserved in the import package field. A source
+package named `kio_static` receives the default import package `kio_static_`.
+A Python keyword takes the same suffix, so `pkg class` gives `import class_`.
+Names in the [portable standard-library inventory](../../specs/backends/python.md#output-layout)
+also take this suffix. For example, install the `calendar` distribution
+built from `pkg calendar` and use `import calendar_`. The host can still
+import Python's own `calendar` module in the same process.
+
+The distribution name appears in dependency metadata and wheel filenames.
+For `pkg con`, the Windows-compatible defaults are the distribution
+`con-package` and `import con_`. Kio warns if you explicitly select a
+distribution with a Windows device name. You can build that wheel on
+another platform and install it. For `pkg my_pkg`, the distribution
+defaults to `my-pkg` and Python source imports
+`my_pkg`. A target can set `naming { distribution "acme-greeter" }` for the
+distribution or `naming { package "billing" }` for the code import. When
+you set only the distribution, existing imports keep their names.
 
 Install the generated local distribution, then import it normally:
 
@@ -118,7 +132,7 @@ through the stub package.
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
-from contacts import create_contacts
+from contacts import create
 
 if TYPE_CHECKING:
     from contacts import Contact, ContactId, Contacts, ContactsHost, LookupResult
@@ -141,7 +155,7 @@ class App:
         return value
 
 host: ContactsHost[str] = App()
-package: Contacts[str] = create_contacts(host)
+package: Contacts[str] = create(host)
 api = package.contacts
 
 for key in ("1", "0"):
@@ -167,14 +181,7 @@ A Python host brings the package online in three steps.
 import greeter as mod
 ```
 
-The module exposes `create_greeter` — the factory is branded from the module
-namespace (`greeter` here). Importing it does not call host
-functions or run package code.
-
-The namespace and factory component retain source snake case: namespace
-`my_pkg` emits `src/my_pkg/__init__.py` with `create_my_pkg`. Reserved defaults and explicit
-host namespaces use disjoint encoded factory components. See [the namespace
-rules](../../specs/backends/python.md#output-layout).
+The module exposes `create`. Importing it does not call host functions.
 
 ### 2. Build the host record
 
@@ -222,7 +229,7 @@ such as `string_to_kio_`.
 ### 3. Instantiate and invoke
 
 ```python
-pkg = mod.create_greeter(host)
+pkg = mod.create(host)
 pkg.greeter.main.main()
 ```
 
@@ -317,7 +324,7 @@ host = types.SimpleNamespace(
     greeter=types.SimpleNamespace(print=write_stdout),
 )
 
-pkg = mod.create_greeter(host)
+pkg = mod.create(host)
 pkg.greeter.main.main()
 ```
 
@@ -351,7 +358,7 @@ node --stack-size=4096 "$(npm root)/pyright/index.js" --project pyrightconfig.js
 A public Kio type such as `_I32_box` keeps its leading underscore in Python.
 Use `from greeter import _I32Box` if the `greeter` package declares it.
 
-The stub exposes `create_greeter`, the generic package handle type `Greeter`,
+The stub exposes `create`, the generic package handle type `Greeter`,
 and the generic host protocol `GreeterHost`. A host selects one Python type for
 each exact nullary Kio host declaration. Here `GreeterHost[str]` selects `str`
 for `greeter.String`; the matching adapter pair is therefore identity. The
@@ -364,7 +371,7 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
-from greeter import create_greeter
+from greeter import create
 
 if TYPE_CHECKING:
     from greeter import GreeterHost  # pyright resolves the stub package
@@ -384,7 +391,7 @@ class Host:
         return value
 
 def run(host: GreeterHost[str]) -> None:
-    pkg = create_greeter(host)
+    pkg = create(host)
     pkg.greeter.main.main()  # checked: nullary, returns None
 
 run(Host())
@@ -430,7 +437,7 @@ order. [Python type views](../../specs/backends/python.md#readable-type-views)
 
 When a package needs no runtime host but exposes a roleless exact type, select
 that type through the expected handle annotation, for example
-`pkg: Library[Token] = create_library()`. The annotation supplies the static
+`pkg: Library[Token] = create()`. The annotation supplies the static
 choice; it adds no runtime argument.
 
 Unit is `None`. A product is `{"left": a, "right": b}`, and a sum is

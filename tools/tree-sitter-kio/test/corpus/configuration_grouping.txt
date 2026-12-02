@@ -35,7 +35,7 @@ build {
   cache (("build/cache"));
   docs { md (("guide.md")); support ("support"); md_out ("out/md"); html (("out/html")) };
   target (rust, (("r" "s"))) { out (("out/rust")); thread_safety ((())) };
-  target ts { out ("out/ts"); namespace (("App")) }
+  target ts { out ("out/ts"); naming { package (("App")) } }
 }
 --------------------------------------------------------------------------------
 
@@ -147,15 +147,19 @@ build {
             (string_literal)
             (bracket_rparen)))
         (separator_semicolon)
-        (config_field
-          (identifier)
-          (grouped_config_value
-            (bracket_lparen)
-            (grouped_config_value
+        (target_naming_block
+          (keyword_declaration)
+          (bracket_lbrace)
+          (config_field
+            (identifier)
+            (grouped_config_string
               (bracket_lparen)
-              (string_literal)
-              (bracket_rparen))
-            (bracket_rparen)))
+              (grouped_config_string
+                (bracket_lparen)
+                (string_literal)
+                (bracket_rparen))
+              (bracket_rparen)))
+          (bracket_rbrace))
         (bracket_rbrace))
       (bracket_rbrace))))
 

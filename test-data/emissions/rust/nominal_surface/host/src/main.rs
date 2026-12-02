@@ -28,7 +28,7 @@ fn exact_nominal_paths(
 }
 
 fn main() {
-    let package = rust_nominal_surface::create_rust_nominal_surface(Host);
+    let package = rust_nominal_surface::create(Host);
 
     let left: &rust_nominal_surface::exports::left::ExtraLeaf<Host> = &package.left.extra_leaf;
     let right: &rust_nominal_surface::exports::right::ExtraLeaf<Host> = &package.right.extra_leaf;

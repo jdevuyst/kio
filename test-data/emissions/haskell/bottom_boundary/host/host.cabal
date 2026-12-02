@@ -4,5 +4,5 @@ version: 0.0.0
 build-type: Simple
 executable bottom-host-test
   main-is: Host.hs
-  build-depends: base, kio-bottom-abi
+  build-depends: base, bottom-boundary
   default-language: Haskell2010

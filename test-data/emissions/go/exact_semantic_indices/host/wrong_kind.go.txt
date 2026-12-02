@@ -1,5 +1,5 @@
 package main
 
-import p "kio/pkg-realpack"
+import p "indices"
 
 var wrongKind p.Applied[numberIndex, numberIndex]

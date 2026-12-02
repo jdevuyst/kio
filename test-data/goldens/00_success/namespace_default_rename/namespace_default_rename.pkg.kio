@@ -6,49 +6,49 @@ build {
   target js {
     out "out/js/";
     baseline es2020;
-    namespace ()
+    naming {}
   };
 
   target ts {
     out "out/ts/";
     baseline v5_0;
-    namespace ()
+    naming {}
   };
 
   target go {
     out "out/go/";
     baseline v1_27;
-    namespace ()
+    naming {}
   };
 
   target python {
     out "out/python/";
     baseline v3_10;
-    namespace ()
+    naming {}
   };
 
   target java {
     out "out/java/";
     baseline v21;
-    namespace ()
+    naming {}
   };
 
   target swift {
     out "out/swift/";
     baseline v6_3;
-    namespace ()
+    naming {}
   };
 
   target haskell {
     out "out/haskell/";
     baseline ghc9_10;
-    namespace ()
+    naming {}
   };
 
   target rust {
     out "out/rust/";
     baseline v1_85;
-    namespace ();
+    naming {};
     thread_safety ()
   }
 }

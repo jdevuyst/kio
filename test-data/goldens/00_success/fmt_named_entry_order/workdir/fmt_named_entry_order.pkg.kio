@@ -9,7 +9,7 @@ bridge {
 build {
   ;; target js {
     ;
-    namespace "example";
+    naming { package "example" };
     out "out/js/" // target tail
     ; // target close
   };

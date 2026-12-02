@@ -1,6 +1,6 @@
 package main
 
-import p "kio/pkg-realpack"
+import p "indices"
 
 func wrongRecursive(pkg *p.Package[int, int, string], list p.List[numberIndex]) {
 	pkg.Api.ReadTree(list)

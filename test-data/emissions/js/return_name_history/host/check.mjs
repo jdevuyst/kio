@@ -1,6 +1,6 @@
 import { pathToFileURL } from "node:url";
-const { createApp } = await import(pathToFileURL(process.argv[2]).href);
-const api = createApp({ unused: { observe: () => null } }).api;
+const { create } = await import(pathToFileURL(process.argv[2]).href);
+const api = create({ unused: { observe: () => null } }).api;
 const expected = process.argv[3];
 const absent = expected === "users" ? "users_" : "users";
 if (typeof api[expected].echo !== "function" || absent in api) throw Error("incorrect history allocation");

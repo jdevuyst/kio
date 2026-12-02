@@ -4,7 +4,9 @@ build {
   target js {
     out "out/js/";
     baseline es2020;
-    namespace "fs"
+    naming {
+      package "kio-fs"
+    }
   }
 }
 

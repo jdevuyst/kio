@@ -5,7 +5,7 @@ from callback_probe import (
     IdentitySource,
     KioFn,
     BoxStorage,
-    create_callback_probe,
+    create,
     kio_lift_stage,
 )
 
@@ -20,7 +20,7 @@ class Callback(IdentitySource):
         return identity
 
 
-package = create_callback_probe()
+package = create()
 callback = kio_lift_stage(Callback())
 same = package.api.echo(package.api.generic(callback))
 boxed = BoxStorage[Identity].from_native(same)

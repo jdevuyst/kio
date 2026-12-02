@@ -4,7 +4,7 @@ version: 0.0.0
 build-type: Simple
 common client
   other-modules: Context
-  build-depends: base, kio-archive
+  build-depends: base, archive
   default-language: Haskell2010
 
 executable nominal-row-history

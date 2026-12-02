@@ -281,7 +281,7 @@ compile_js() {
   executed=0; i=1
   while [ "$i" -le "$nf" ]; do
     f="$hraw/host_$i"; i=$((i + 1))
-    if grep -q '^import .*createGreeter' "$f" && grep -q '^pkg.greeter.main.main();' "$f"; then
+    if grep -q '^import .*create' "$f" && grep -q '^pkg.greeter.main.main();' "$f"; then
       { cat "$f"
         printf '\nif (pkg.greeter.main.main() !== null) throw new Error("main must return Unit as null");\n'
       } > "$cw/worked.mjs"
@@ -354,7 +354,7 @@ compile_python() {
     # it; every other facade import still gets strict type checking below.
     dynamic_host=0
     if grep -qx 'host = types.SimpleNamespace(' "$f" &&
-       grep -qx 'pkg = mod.create_greeter(host)' "$f"; then
+       grep -qx 'pkg = mod.create(host)' "$f"; then
       dynamic_host=1
       d="$cw/dynamic"; rm -rf "$d"; mkdir -p "$d"
       cp -R "$art"/. "$d/"
@@ -440,7 +440,7 @@ compile_rust() {
       { printf 'use greeter::host::greeter::Host;\n#[derive(Clone)] struct MyHost;\n'
         printf 'impl Host for MyHost { type String = String; fn print(&self, s: Self::String) { let _ = s; } }\n'
         printf 'fn main() {\n'
-        grep -q 'let pkg' "$f" || printf 'let pkg = greeter::create_greeter(MyHost);\nlet _ = &pkg;\n'
+        grep -q 'let pkg' "$f" || printf 'let pkg = greeter::create(MyHost);\nlet _ = &pkg;\n'
         cat "$f"; printf '\n}\n'; } > "$cw/d.rs"; ct=bin
     fi
     if run_compiler rustc "$cw/d.rs" --extern greeter="$rlib" \
@@ -457,7 +457,7 @@ compile_go() {
   mkdir -p "$cw/greeter" "$cw/host"
   cp "$art"/*.go "$cw/greeter/"
   cp "$art/go.mod" "$cw/greeter/go.mod"
-  printf 'module ffihost\n\ngo 1.27\n\nrequire kio/pkg-greeter v0.0.0\n\nreplace kio/pkg-greeter => ../greeter\n' > "$cw/host/go.mod"
+  printf 'module ffihost\n\ngo 1.27\n\nrequire greeter v0.0.0\n\nreplace greeter => ../greeter\n' > "$cw/host/go.mod"
   export GOFLAGS=-mod=mod GOPROXY=off GO111MODULE=on GOENV=off GOEXPERIMENT='' GOTOOLCHAIN=local
   export TEST_TELEMETRY_DIR="$cw/.telemetry"
   export GOCACHE="$cw/gocache" GOMODCACHE="$cw/gomodcache"
@@ -719,10 +719,10 @@ compile_ts() {
   v=0; i=1; frags=""
   while [ "$i" -le "$nf" ]; do
     f="$hraw/host_$i"; i=$((i + 1))
-    if grep -q 'export interface' "$f" && grep -q 'export function createGreeter' "$f"; then   # .d.ts shape illustration
+    if grep -q 'export interface' "$f" && grep -q 'export function create' "$f"; then   # .d.ts shape illustration
       cp "$f" "$cw/skin.d.ts"
       if tsc_it skin.d.ts; then v=$((v + 1)); else report_fail ts "$f" "$cw/log"; printf '%s\n' "$v" > "$cw/validated"; return 1; fi
-    elif grep -qE 'createGreeter\(host\)' "$f" && grep -q 'import ' "$f"; then                  # complete program
+    elif grep -qE 'create\(host\)' "$f" && grep -q 'import ' "$f"; then                  # complete program
       cp "$f" "$cw/p.ts"
       if tsc_it __harness.d.ts p.ts; then v=$((v + 1)); else report_fail ts "$f" "$cw/log"; printf '%s\n' "$v" > "$cw/validated"; return 1; fi
     else frags="$frags $f"; fi
@@ -730,7 +730,7 @@ compile_ts() {
   if [ -n "$frags" ]; then
     { # If no fragment imports the facade, add the import the page shows.
       # shellcheck disable=SC2086 # $frags is a deliberate word-split file list
-      grep -hqE "^import .*greeter\.js" $frags || printf "import { createGreeter, Greeter, GreeterHost } from './out/ts/greeter.js';\n"
+      grep -hqE "^import .*greeter\.js" $frags || printf "import { create, Greeter, GreeterHost } from './out/ts/greeter.js';\n"
       for f in $frags; do cat "$f"; printf '\n'; done
     } > "$cw/w.ts"
     if tsc_it __harness.d.ts w.ts; then for f in $frags; do v=$((v + 1)); done
@@ -788,9 +788,9 @@ module contacts-host
 
 go 1.27
 
-require kio/pkg-contacts v0.0.0
+require contacts v0.0.0
 
-replace kio/pkg-contacts => ../package
+replace contacts => ../package
 CONTACT_GO
       ( cd "$contact_cw/host" && GOWORK=off GOPROXY=off GOTOOLCHAIN=local run_compiler go build -o "$contact_cw/client" . ) > "$contact_cw/log" 2>&1 || return 1
       "$contact_cw/client" > "$contact_cw/stdout" 2>> "$contact_cw/log" || return 1 ;;
@@ -826,7 +826,7 @@ version: 0.0.0
 build-type: Simple
 executable contacts-example-host
   main-is: Main.hs
-  build-depends: base, kio-contacts
+  build-depends: base, contacts
   default-language: Haskell2010
 CONTACT_CABAL
       ( cd "$contact_cw/project" && run_compiler cabal v2-build --offline exe:contacts-example-host ) > "$contact_cw/log" 2>&1 || return 1

@@ -56,29 +56,35 @@ build {
 }
 ```
 
-`kio build java` writes the package under its **namespace directory**
-`<out>/<ns dirs>/`, where the namespace defaults to the package name and
-the optional `namespace "<value>"` target key overrides it with a dotted
-chain of Java identifiers, none a reserved word
-([`specs/package.md` § Per-target keys](../package.md#per-target-keys));
-a default that collides with a Java reserved word or whose handle would
-land on an emitted support class (`Shapes`, `KioRuntime`) uses the exact
-`__kio_pkg_<escaped-source>` namespace (`_` → `_u`). For example,
-`shapes` uses namespace `__kio_pkg_shapes` and handle `KioPkg_Shapes`.
-An explicit value whose final segment derives a reserved support handle,
-or no handle at all, is rejected.
-The **handle name** `<Handle>` derives from the effective namespace's final
-segment. Ordinary source-shaped names use title word casing (`greeter` →
-`Greeter`, `com.acme.csv_tools` → `CsvTools`). Affixed source names and
-reserved defaults use the `KioPkg_...` brand; other explicit final segments
-use `KioNs_<hex-UTF-8>`, following [the shared brand encoding](README.md#branded-naming).
-The Java package path retains the effective namespace spelling.
-Four files:
+`kio build java` writes the Java package under `<out>/<package dirs>/`.
+The Java package name defaults to Kio `pkg`.
+Set `naming { package "com.acme.greeter" }` to choose a dotted chain of
+Java identifiers. No segment of an explicit package name may be a Java
+reserved word. A default that collides with a Java reserved word takes a
+trailing underscore. For example, `pkg class` emits `package class_;` and
+keeps the Maven coordinates `class:class:0.0.0`.
+Likewise, `pkg java` defaults to the Java package `java_` and the Maven
+coordinates `java:java:0.0.0`. An explicit package whose first segment is
+`java` is emitted as written with a build warning because the JVM prevents
+ordinary application class loaders from defining its classes. A default
+Windows device name also takes a trailing underscore. An explicit package
+with a device-name segment produces a warning where the directory can be
+created and a path error on Windows.
+
+The handle class and host contract derive from Kio `pkg`. For
+`pkg my_app`, changing the Java package with
+`naming { package "com.acme.Billing" }` produces
+`com.acme.Billing.MyApp` and `com.acme.Billing.MyAppHost`.
+The handle class uses the title form of the package name. When that name
+matches the generated `Shapes` or `KioRuntime` class ignoring case,
+or is a Windows device name, the handle takes a `Package` suffix. For example, `pkg shapes` exposes
+`shapes.ShapesPackage`.
 
 - `<Handle>.java` — the package handle: the typed facade the host
   instantiates and calls (`public final class <Handle>`).
 - `<Handle>Host.java` — the host contract: `public interface
-  <Handle>Host`, one method per `host fn`.
+  <Handle>Host`, with one provider getter per module that supplies host
+  operations. The returned provider has the module's host methods.
 - `Shapes.java` — the boundary shape declarations: one nominal Java
   type per distinct FFI shape (`public final class Shapes`, nested
   types).
@@ -87,19 +93,23 @@ Four files:
   contract.
 
 The output root also contains a Maven `pom.xml` for a local JAR package.
-Its group ID is the full namespace and its artifact ID is the final namespace
-segment, with each `$` replaced by `-` in both coordinates. Java namespaces
-cannot contain `-`, so distinct namespaces retain distinct group IDs. Its
-version is `0.0.0`; the compiler release is the resolved generation baseline.
+The group ID derives from Kio `pkg`. The artifact ID defaults to the same spelling,
+and `naming { artifact "invoices" }` selects a bare Maven artifact ID.
+For `pkg billing`, this generates `billing:invoices:0.0.0` and
+`invoices-0.0.0.jar` while Java source still uses `package billing`.
+A Windows device name takes a trailing underscore in both coordinates
+so its Maven repository paths remain portable. An explicit device name
+for the artifact ID produces a warning about repository installation.
+The version is `0.0.0` and the compiler release is the resolved baseline.
 The Maven compiler retains callable parameter names in class metadata.
 The Maven source set includes the namespace directory only.
 If its first namespace segment is `target` ignoring ASCII case, Maven uses `.kio-maven/` as its
 build directory to keep `mvn clean` from deleting generated source; otherwise
 it uses the default `target/` directory.
 
-Every file carries `package <ns>;`. Two packages with distinct
-namespaces coexist in one host program; their classes are distinct
-Java types.
+Each generated Java source declares its Java package. Choose distinct
+Maven coordinates to resolve dependencies and distinct Java packages when
+the generated class names would otherwise collide on the same classpath.
 
 ## Loading protocol
 
@@ -563,8 +573,8 @@ with an `M_` prefix on each module component, separated by `__`. If the complete
 uses `Ns_H<digest>`, with the 16-digit FNV-1a-64 digest of the complete
 prefixed raw-exact identity. Distinct full identities with the same case-folded
 classfile name are rejected. A namespace that makes its own package component
-or branded `.java` or `.class` filename exceed this limit is rejected. A namespace
-that would produce a Maven JAR filename beyond the same limit is also rejected.
+or branded `.java` or `.class` filename exceed this limit is rejected. The
+limit also applies to the Maven JAR filename formed from the artifact ID.
 
 A first-class `forall` has one canonical Java interface for its normalized
 binder-dependent shape. Captured subtrees become interface type arguments in

@@ -2619,8 +2619,8 @@ type { Reused: .; }; type Alias = Reused;";
     fn tooling_bridge_file_roots_keep_field_keywords_and_inverse_calls_separate() {
         for (source, keyword) in [
             (
-                "pkg package; build { target js { out \"out\"; namespace \"demo\"; } }",
-                "target",
+                "pkg package; build { target js { out \"out\"; naming { package \"demo\" }; } }",
+                "naming",
             ),
             (
                 "sig signature v(1); v(1) { with { mod host/type { host type Text role(str); } }; nonbreaking { add { host/type.Text; } } }",

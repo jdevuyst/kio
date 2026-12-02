@@ -33,6 +33,15 @@ selectors stay fixed. Test that exception, comment preservation, key retraction,
 grouped values, and insertion of suggested values in their actual owner context;
 required fields and conditional source alternatives retain their constraints.
 
+When a target change affects how a host developer builds, imports, or uses
+the output, update the [target contract](../../specs/package.md#per-target-keys)
+and the [public guides](specs.md#what-goes-into-a-backend-spec) that teach
+that workflow. Check what someone following the [backend authoring guidance](emit.md#package-namespace)
+would implement and what the corresponding audit would detect. Amend the
+guidance when the implementation rule changes, and the audit when an existing
+check would let a material defect through. Reuse an existing check if it
+already exercises the changed behavior.
+
 For grouping parentheses, enumerate contexts that consume values or types,
 including configuration defaults and the Kio-family file kinds. Compare an
 accepted value or type with its grouped and nested-grouped spelling: grouping

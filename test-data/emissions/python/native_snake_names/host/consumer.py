@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import native_snake_names
-from native_snake_names import create_native_snake_names
+from native_snake_names import create
 
 
 class Capabilities:
@@ -20,7 +20,7 @@ class Host:
 
 
 assert not hasattr(native_snake_names, "kio_lift")
-package = create_native_snake_names(Host())
+package = create(Host())
 assert package.word_api.round_trip(41) == 42
 value = package.word_api.UserToken.mk(19)
 assert package.word_api.UserToken.get(value) == 19

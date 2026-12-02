@@ -1,5 +1,7 @@
 //! Public Haskell module paths for resolved Kio owners.
 
+use crate::backends::skin::windows_device_component;
+
 /// Preferred source-module suffix shared by each public role's hierarchy.
 ///
 /// `package` and the slash-separated `owner` are source identities, not the
@@ -33,7 +35,7 @@ pub(super) fn module_segment(segment: &str) -> String {
     if segment.starts_with('_') {
         return format!("K'{segment}");
     }
-    if is_windows_device_name(segment) {
+    if windows_device_component(segment) {
         let mut escaped = format!("K'{segment}");
         escaped[2..3].make_ascii_uppercase();
         return escaped;
@@ -41,13 +43,6 @@ pub(super) fn module_segment(segment: &str) -> String {
     let mut result = segment.to_owned();
     result[0..1].make_ascii_uppercase();
     result
-}
-
-fn is_windows_device_name(segment: &str) -> bool {
-    matches!(segment, "con" | "prn" | "aux" | "nul")
-        || (segment.len() == 4
-            && (segment.starts_with("com") || segment.starts_with("lpt"))
-            && matches!(segment.as_bytes()[3], b'1'..=b'9'))
 }
 
 #[cfg(test)]
@@ -102,7 +97,7 @@ mod tests {
 /// A type-owned module segment preserves source word boundaries so paths
 /// remain distinct on case-insensitive filesystems.
 pub(super) fn type_module_segment(source: &str) -> String {
-    if source.starts_with('_') || is_windows_device_name(&source.to_ascii_lowercase()) {
+    if source.starts_with('_') || windows_device_component(source) {
         format!("K'{source}")
     } else {
         source.to_owned()
@@ -216,75 +211,6 @@ mod leaf_tests {
         assert_eq!(type_name("Types", &["Types", "Host"]), "K'Types");
     }
 }
-/// Cabal distribution identity derived from the exact Haskell namespace.
-pub(super) fn cabal_package_name(namespace: &str) -> String {
-    let bytes = namespace.as_bytes();
-    let mut parts = Vec::new();
-    let mut index = 0;
-    while index < bytes.len() {
-        let ch = bytes[index];
-        match ch {
-            b'.' => {
-                parts.push("dot".to_owned());
-                index += 1;
-            }
-            b'_' => {
-                parts.push("under".to_owned());
-                index += 1;
-            }
-            b'\'' => {
-                parts.push("prime".to_owned());
-                index += 1;
-            }
-            b'A'..=b'Z' => {
-                let start = index;
-                index += 1;
-                while index < bytes.len()
-                    && (bytes[index].is_ascii_lowercase() || bytes[index].is_ascii_digit())
-                {
-                    index += 1;
-                }
-                let mut word = namespace[start..index].to_ascii_lowercase();
-                if word.starts_with('x')
-                    || matches!(word.as_str(), "dot" | "under" | "prime")
-                    || word.starts_with("lower")
-                {
-                    word.insert(0, 'x');
-                }
-                parts.push(word);
-            }
-            b'a'..=b'z' | b'0'..=b'9' => {
-                let start = index;
-                while index < bytes.len()
-                    && (bytes[index].is_ascii_lowercase() || bytes[index].is_ascii_digit())
-                {
-                    index += 1;
-                }
-                parts.push(format!("lower{}", &namespace[start..index]));
-            }
-            _ => {
-                unreachable!("a validated Haskell namespace contains only ASCII module characters")
-            }
-        }
-    }
-    format!("kio-{}", parts.join("-"))
-}
-
-#[cfg(test)]
-mod cabal_name_tests {
-    use super::cabal_package_name;
-    #[test]
-    fn namespace_casing_and_punctuation_remain_distinct() {
-        let names = [
-            "Greeter", "FooBar", "Foo.Bar", "Foo_Dot", "Foo_bar", "Foo_Bar", "Foo'Bar", "Xdot",
-            "Dot", "Lowerbar",
-        ];
-        let mut seen = std::collections::BTreeSet::new();
-        for name in names {
-            let package = cabal_package_name(name);
-            assert!(seen.insert(package), "collision for {name}");
-        }
-        assert_eq!(cabal_package_name("Greeter"), "kio-greeter");
-        assert_eq!(cabal_package_name("Foo.Bar"), "kio-foo-dot-bar");
-    }
+pub(crate) fn default_cabal_package_name(package: &str) -> String {
+    package.trim_matches('_').replace('_', "-")
 }

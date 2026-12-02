@@ -1,7 +1,7 @@
 import {
-  createCanonicalValues,
+  create as createCanonicalValues,
 } from "../workdir/out/js/canonical_values.js";
-import { createForeignValues } from "../workdir/foreign/out/js/foreign_values.js";
+import { create as createForeignValues } from "../workdir/foreign/out/js/foreign_values.js";
 
 const trace = [];
 const host = {
@@ -18,7 +18,7 @@ const host = {
 const pkg = createCanonicalValues(host);
 const second = createCanonicalValues(host);
 const separateArtifact = await import("../workdir/out/js/canonical_values.js?separate-artifact");
-const separatelyLoaded = separateArtifact.createCanonicalValues(host);
+const separatelyLoaded = separateArtifact.create(host);
 const foreign = createForeignValues({});
 function check(condition, message) {
   if (!condition) throw new Error(message);

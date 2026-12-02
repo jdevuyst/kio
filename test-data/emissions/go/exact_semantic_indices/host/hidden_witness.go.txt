@@ -1,5 +1,5 @@
 package main
 
-import p "kio/pkg-realpack"
+import p "indices"
 
 var hiddenWitness p.Hidden[numberIndex, p.AtomIndex[bool]]

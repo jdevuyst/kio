@@ -64,7 +64,14 @@ pub(crate) fn config_field_hover(uri: &Uri, position: &Position, source: &str) -
     let field = crate::scope_walk::tooling_keyword_field(&probe, keyword)?;
     let mut description = format!("Configuration value: `{}`", field.value_description());
     if let Some(default) = field.default_description() {
-        description.push_str(&format!("\n\nDefault: `{default}`"));
+        if matches!(
+            field.default,
+            Some(crate::config_fields::FieldDefault::PackageName)
+        ) {
+            description.push_str(&format!("\n\nDefault: {default}"));
+        } else {
+            description.push_str(&format!("\n\nDefault: `{default}`"));
+        }
     }
     Some(Hover {
         contents: HoverContents::Markup(MarkupContent {

@@ -58,40 +58,50 @@ path file; all portions contribute to the shared `kio_static` namespace. Removin
 one distribution therefore does not remove another's support files. Matching
 and disjoint definitions follow the [shared static type declaration contract](README.md#shared-static-type-declarations).
 The `src` directory also retains the support namespace for direct source-path use.
-Distribution names use `kio-s-` and hyphen-separated words for lowercase
-single-underscore-separated namespaces; all other namespaces use `kio-x-`
-followed by their exact UTF-8 bytes in hexadecimal. The two classes are disjoint
-under Python distribution-name normalization.
+The distribution name defaults to the Kio package name with internal
+underscores replaced by hyphens and edge underscores removed. Set
+`naming { distribution "acme-greeter" }` to select the distribution name.
+Python packaging normalizes names for dependency resolution. If the
+normalized default is a Windows device name, the distribution takes a
+`-package` suffix. An explicit name of this kind produces a warning about
+building the wheel from source on Windows. The author can build a wheel
+on another platform for installation.
 
-The directory name `<ns>` is the package's **namespace**: the kio package name by
-default (a collision with a Python keyword or the shared support name
-`kio_static` uses `__kio_pkg_<escaped-name>`,
-where source `_` is escaped as `_u`, so the default is
-always importable), overridden by the `namespace` build-block key
-([`specs/package.md` § Per-target keys](../package.md#per-target-keys)). An
-explicit value must be a Python identifier matching `[A-Za-z_][A-Za-z0-9_]*`
-and not a keyword or the exact name `kio_static`; anything else is a build
-error. The shared support name is escaped by the same rule when it is the
-default package name. Other identifiers, such as `kio_static_tools`, are not
-reserved by this rule.
-This reservation governs newly emitted package names; it does not rename
-previously generated artifacts that used a support name.
-The package's public factory is `create_<value-brand>`, keeping the fixed
-`create_` prefix. A source-shaped namespace retains its snake-case spelling
-(`hello` → `create_hello`, `my_pkg` → `create_my_pkg`). The handle remains
-PascalCase, such as `MyPkg`. A reserved default `__kio_pkg_...` retains that
-exact encoded component (`class` → module `__kio_pkg_class`, factory
-`create___kio_pkg_class`). Other explicit namespaces use `__kio_ns_<hex-UTF-8>`
-as the factory component. The source-shaped, reserved-default, and exact-byte
-classes are disjoint.
-The import name remains the effective namespace, so two packages with
-distinct namespaces load into one host program without a factory-name clash.
+The import package `<ns>` defaults to the Kio package name. A Python keyword,
+the entry module name `__main__`, or the reserved shared support name
+`kio_static` takes a trailing underscore. A default Windows device name
+also takes a trailing underscore, so `pkg con` gives `import con_` and
+the distribution `con-package`. An explicit device name for the import
+package produces a warning where its directory can be created and a path
+error on Windows.
+For example, `pkg class` gives `import class_` and keeps the distribution name
+`class`.
+Set `naming { package "billing" }` to select the import package.
+The explicit name must match `[A-Za-z_][A-Za-z0-9_]*` and may not be a
+Python hard keyword or `kio_static`. The import name determines both the
+runtime and stub directory. The factory exported by that module is `create`.
+For example, `pkg my_pkg` defaults to distribution `my-pkg` and import package
+`my_pkg`. Both names can be set independently in the
+[target's naming block](../package.md#per-target-keys).
 
-A namespace that shadows a standard-library module name (a package named `json`) is
-**not** mangled: which module the name resolves to is the host's to control
-through `sys.path` order, and a host that loads the artifact by file path
-(§ Loading protocol) bypasses the module namespace entirely, so a stdlib-name
-collision is resolvable rather than fatal.
+An import package whose default name matches a CPython standard-library
+root takes a trailing underscore. For example, `pkg calendar` gives
+`import calendar_` and keeps the distribution name `calendar`. A regular
+wheel installation can choose the standard module first. Kio uses the
+union of the cross-platform root inventories in the following CPython
+releases. The list includes platform-only names, such as Windows `winreg`,
+so the default import spelling is the same on each platform.
+[3.10.22](https://github.com/python/cpython/blob/v3.10.22/Python/stdlib_module_names.h),
+[3.11.18](https://github.com/python/cpython/blob/v3.11.18/Python/stdlib_module_names.h),
+[3.12.16](https://github.com/python/cpython/blob/v3.12.16/Python/stdlib_module_names.h),
+[3.13.18](https://github.com/python/cpython/blob/v3.13.18/Python/stdlib_module_names.h),
+[3.14.10](https://github.com/python/cpython/blob/v3.14.10/Python/stdlib_module_names.h),
+and [3.15.2](https://github.com/python/cpython/blob/v3.15.2/Python/stdlib_module_names.h).
+
+Explicitly choosing an inventoried name or the entry module name
+`__main__` preserves the spelling and produces a build warning. For
+other conflicts in the host's import setup, set the `package` field
+to an unused import name.
 
 ### Boundary documentation
 
@@ -119,10 +129,9 @@ A host that wants to call into the package performs three steps in order.
 import hello as mod
 ```
 
-The module exposes a single public factory, `create_<value-brand>` — branded from the
-namespace (§ Output layout), so importing `hello` exposes `create_hello`.
-Importing the module performs no package I/O and calls no host functions; the
-package comes online when the host invokes the factory.
+The public factory is `mod.create`. Importing the module performs no
+package I/O and calls no host functions. The package comes online when the
+host calls the factory.
 
 ### 2. Build the host record
 
@@ -149,13 +158,13 @@ host = types.SimpleNamespace(
 ### 3. Instantiate and invoke
 
 ```python
-pkg = mod.create_hello(host)
+pkg = mod.create(host)
 pkg.hello.main.main()
 ```
 
 ## Package API
 
-`create_<value-brand>(host=None)` — the branded factory (§ Output layout) — returns a
+`create(host=None)` returns a
 namespace tree exposing the bridged modules' `pub` items under their declaring
 module paths. Module and function selectors retain source snake case; public
 newtype handles use the word-cased type name. Selectors that share an object
@@ -248,7 +257,7 @@ the type argument while the stub preserves it for the type checker. General
 `KioApply1` has no construction or storage access methods; it cannot bypass a
 newtype's public-member visibility.
 
-`create_<value-brand>` checks that every declared `host fn` and every live role
+`create` checks that every declared `host fn` and every live role
 conversion exists. A missing function raises
 `RuntimeError("missing host item: <NS>.<name>")`; a missing conversion reports
 its allocated directional method name. A present but
@@ -266,7 +275,7 @@ the old field keeps working. Both the typed-stub package and `.py` are live-only
 removed signature contributes no host root, adapter, parameterized-host or
 public-newtype carrier, method, or transitive support declaration. Adding a
 `host fn` or role-bearing host type is a construction-time contract change:
-hosts must supply the new callable or conversion, or `create_<value-brand>` raises the
+hosts must supply the new callable or conversion, or `create` raises the
 missing-host-item `RuntimeError` described above.
 
 ### History-only generated names are not source-stable on Python
@@ -416,7 +425,7 @@ closure under the [shared static type declaration contract](README.md#shared-sta
 so independently generated packages retain the same static structural
 indices. Package handles, exact nominal declarations and their privacy remain
 package-owned. The stub files contain no runtime code and type exactly the
-public surface `create_<value-brand>` exposes, so a host that runs a static type checker
+public surface `create` exposes, so a host that runs a static type checker
 (pyright or mypy) checks the embedding at author time. The generated stubs carry
 only targeted Pyright suppressions: `reportInvalidTypeVarUse` where Pyright
 would otherwise widen an exact single-use Kio binder, and
@@ -430,21 +439,23 @@ actually produces; checker-only type aliases describe those values. Exact declar
 stages, and constructor relationships remain typed even though the evaluator
 body is dynamic.
 
-Package entry names are branded off the namespace `<ns>` (§ Output layout): `<Handle>`
-is its public title brand, `<Handle>Host` the host contract, `create_<value-brand>` the
-factory.
+The handle and host contract names derive from Kio `pkg`. For
+`pkg my_pkg` they are `MyPkg` and `MyPkgHost`. With
+`naming { package "Billing" }`, the generated package provides
+`Billing.create` at runtime and `Billing.MyPkg` and `Billing.MyPkgHost`
+to type checkers.
 
-- `def create_<value-brand>(host: <Handle>Host[...]) -> <Handle>[...]: ...` — the
+- `def create(host: <Handle>Host[...]) -> <Handle>[...]: ...` — the
   factory carries the same exact nullary host bindings from the input protocol
   to the returned handle. The `| None = None` default is present exactly when
   the package declares neither a `host fn` nor a live role conversion; when
   either is present the argument is required because an absent host makes
-  `create_<value-brand>` raise the missing-host-item `RuntimeError` (§ Host record
+  `create` raise the missing-host-item `RuntimeError` (§ Host record
   contract).
 
   When that default is present and a roleless exact binding has no host member
   from which to infer its selection, an expected result annotation selects it:
-  `pkg: <Handle>[Token] = create_<value-brand>()`. A bare call has no evidence from
+  `pkg: <Handle>[Token] = create()`. A bare call has no evidence from
   which a type checker could infer that exact choice.
 - `<Handle>` is a class whose attribute tree mirrors the package surface
   (§ Package API): nested module and public-type attributes, a
@@ -575,8 +586,8 @@ Source type names, contextual helper names, package brands and common
 support names share Python's package-module namespace. A complete identifier
 that is a hard keyword gains an underscore before collision allocation. For a
 package named `none`, the handle is `None_`, its host protocol is `NoneHost`,
-and its factory is `create_none`. A collision in
-that namespace uses the first available underscore suffix. Sealed history
+and its factory is `create`. A collision in that namespace uses the first
+available underscore suffix. Sealed history
 preserves a surviving name when its original competitor is removed.
 Runtime handles have their own attribute scopes: a module-level `Contact`
 annotation and `api.Contact` row operations can share the source name.
@@ -632,6 +643,6 @@ host = types.SimpleNamespace(
     string_from_kio=lambda value: value,
     hello=types.SimpleNamespace(print=lambda s: (print(s, end=""), None)[1]),
 )
-pkg = mod.create_hello(host)
+pkg = mod.create(host)
 pkg.hello.main.main()
 ```

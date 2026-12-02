@@ -1,6 +1,6 @@
 #!/bin/sh
-# The rust target key `crate_name` was renamed to `namespace`; the
-# old spelling is a build error (exit 40) with a renamed-to hint.
+# The old Rust target key `crate_name` remains a build error.
+# The diagnostic includes the current `naming` syntax for the Rust crate.
 set -u
 cd workdir || exit
 "$KIO_BIN" build

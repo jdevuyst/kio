@@ -1,8 +1,8 @@
 from types import SimpleNamespace
-from stages_first import create_stages_first, kio_lift_stage
+from stages_first import create, kio_lift_stage
 
 events = []
-package = create_stages_first(SimpleNamespace(api=SimpleNamespace(mark=lambda: None)))
+package = create(SimpleNamespace(api=SimpleNamespace(mark=lambda: None)))
 
 
 class Identity:

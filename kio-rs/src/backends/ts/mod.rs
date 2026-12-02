@@ -7,9 +7,8 @@
 //! the same resolved namespace). The only new artifact is a generated
 //! `<ns>.d.ts` sidecar — TypeScript's type-annotations-for-JS mechanism
 //! — which declares the typed FFI skin: the `<Handle>Host<B>` type,
-//! the `create<Handle>` factory, the exported package surface (`<Handle>`),
-//! and the structural shapes that cross the boundary (every name branded
-//! from the artifact stem). The `.d.ts` renderer ([`emit::lower_package_to_dts`])
+//! the `create` factory, the exported package surface (`<Handle>`),
+//! and the structural shapes that cross the boundary. The `.d.ts` renderer ([`emit::lower_package_to_dts`])
 //! consumes the package-complete [`crate::backends::boundary_facade::PreparedBoundaryCallableSites`]
 //! catalog. Sealed signature history may add optional deprecated host
 //! properties and their frozen type dependencies to that declaration skin;

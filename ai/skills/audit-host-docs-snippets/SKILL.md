@@ -73,6 +73,13 @@ If a backend's loading protocol changed (new file layout, new marker, new
 factory spelling) and the script still compiles the old shape, that is a
 finding even while the gate passes.
 
+Check the guide's documented dependency and import path when it changes.
+Distinguish a source-layout, classpath, or checker-path fixture from the
+normal packaged or installed dependency. Credit each check for the form it
+uses, and cite the external-client witness required by
+[Package namespace](../../topics/emit.md#package-namespace) for affected
+consumption paths.
+
 Distinguish the backend spec's concrete ecosystem-native public language floor
 from the exact repository toolchain resolution. Direct tools are declared in
 mise configuration and locked where supported; an installer-managed compiler

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Callable, TypeVar
 
-from keyword_callables import create_keyword_callables
+from keyword_callables import create
 
 if TYPE_CHECKING:
     from keyword_callables import KeywordCallablesHost
@@ -24,7 +24,7 @@ class Host:
 
 
 def check(host: KeywordCallablesHost) -> None:
-    api = create_keyword_callables(host).api
+    api = create(host).api
     number: int = api.return_(3)
     text: str = api.return_("word")
     callback: Callable[[int], int] = api.return___(lambda value: value + 2)

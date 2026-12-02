@@ -54,7 +54,7 @@ For the worked example below, its public entry points include:
 
 ```text
 out/haskell/
-├── kio-greeter.cabal
+├── greeter.cabal
 ├── Greeter.hs                  # Package, HostTypes, create
 └── Greeter/
     ├── Main.hs                 # source module greeter/main
@@ -67,12 +67,18 @@ Cabal exposes the public modules and hides generated implementation modules.
 Add this library to an ordinary host project's `cabal.project`; the complete
 files and commands appear in [the worked example](#worked-example).
 
-The package's Haskell namespace defaults to its title-word-cased Kio package
-name (`greeter` → `Greeter`, `my_pkg` → `MyPkg`). The `namespace` target key
-overrides it with an exact Haskell module path such as `Com.Acme.Greeter`.
-Affixed source names and defaults colliding with `Main` or `Prelude` use an
-exact `KioPkg_...` namespace (`main` → `KioPkg_Main`); see
-[the namespace rules](../../specs/backends/haskell.md#output-layout).
+The root module defaults to the title-word-cased Kio package name
+(`greeter` → `Greeter`, `my_pkg` → `MyPkg`, `_my_app_` → `MyApp_`). Set
+`naming { module "Com.Acme.Greeter" }` to change the prefix used in
+Haskell imports. Set `naming { package "acme-greeter" }` to select the
+library in `build-depends` under that name while keeping `import Greeter`.
+The default Cabal spelling for `pkg my_pkg` is `my-pkg`. For `pkg text`,
+use `build-depends: text-package` and `import Text` to consume the library
+alongside the standard `text` library. See the
+[output contract](../../specs/backends/haskell.md#output-layout) for
+default module names that would collide with `Main` or `Prelude`.
+For `pkg con`, use `build-depends: con-package` and `import Con_` so
+the generated paths work on Windows.
 
 Source ownership determines imports below that namespace. The package's own
 root module lives in `Greeter.Source`; `greeter/api` lives in `Greeter.Api`.
@@ -505,7 +511,7 @@ cabal.project
 host/
 ├── host.cabal
 └── app/Main.hs
-out/haskell/kio-greeter.cabal
+out/haskell/greeter.cabal
 ```
 
 `cabal.project` lists the host and generated library:
@@ -524,12 +530,12 @@ build-type: Simple
 executable greeter-host
   main-is: Main.hs
   hs-source-dirs: app
-  build-depends: base >= 4.20 && < 5, kio-greeter
+  build-depends: base >= 4.20 && < 5, greeter
   default-language: Haskell2010
   ghc-options: -Wall -Werror=missing-methods
 ```
 
-Use the generated manifest's `name` in `build-depends` (`kio-greeter` here).
+Use the generated manifest's `name` in `build-depends` (`greeter` here).
 `host/app/Main.hs` binds `Str` to ordinary `String`, `Output` to a Haskell
 handle, and selects each package instance's output through its context. It
 also constructs and reads the parametric `Box` through its public members:

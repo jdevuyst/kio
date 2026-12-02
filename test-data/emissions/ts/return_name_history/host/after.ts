@@ -1,5 +1,5 @@
-import { createApp } from "../workdir/out/ts/app.js";
-const api = createApp({ unused: { observe: () => null } }).api;
+import { create } from "../workdir/out/ts/app.js";
+const api = create({ unused: { observe: () => null } }).api;
 api.users.echo();
 api.kid.run();
 api.kid_();

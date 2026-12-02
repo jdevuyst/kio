@@ -4,5 +4,5 @@ version: 0.0.0
 build-type: Simple
 executable structural-nominal-host-test
   main-is: Host.hs
-  build-depends: base, kio-catalog
+  build-depends: base, structural-family-nominal-collision
   default-language: Haskell2010

@@ -134,63 +134,9 @@ pub(crate) fn public_type_name(source: &str) -> String {
     }
 }
 
-/// Cabal package identity for an already validated target namespace.
-pub(crate) fn cabal_package_name(namespace: &str) -> String {
-    let mut words = Vec::new();
-    let mut chars = namespace.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '.' => words.push("dot".to_owned()),
-            '_' => words.push("under".to_owned()),
-            '\'' => words.push("prime".to_owned()),
-            'A'..='Z' => {
-                let mut word = ch.to_ascii_lowercase().to_string();
-                while chars
-                    .peek()
-                    .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-                {
-                    word.push(chars.next().unwrap());
-                }
-                if word.starts_with('x')
-                    || matches!(word.as_str(), "dot" | "under" | "prime")
-                    || word.starts_with("lower")
-                {
-                    word.insert(0, 'x');
-                }
-                words.push(word);
-            }
-            'a'..='z' | '0'..='9' => {
-                let mut word = format!("lower{ch}");
-                while chars
-                    .peek()
-                    .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-                {
-                    word.push(chars.next().unwrap());
-                }
-                words.push(word);
-            }
-            _ => unreachable!("validated Haskell namespace"),
-        }
-    }
-    format!("kio-{}", words.join("-"))
-}
-
 #[cfg(test)]
 mod public_name_tests {
-    use super::{cabal_package_name, public_owner_module, public_value_name};
-
-    #[test]
-    fn cabal_names_preserve_namespace_punctuation_and_case() {
-        assert_eq!(cabal_package_name("Greeter"), "kio-greeter");
-        assert_eq!(cabal_package_name("Foo.Bar"), "kio-foo-dot-bar");
-        let inputs = [
-            "FooBar", "Foo.Bar", "Foo_Dot", "Foo_bar", "Foo_Bar", "Foo'Bar", "Xdot", "Dot",
-            "Lowerbar",
-        ];
-        let distinct: std::collections::BTreeSet<_> =
-            inputs.iter().map(|x| cabal_package_name(x)).collect();
-        assert_eq!(distinct.len(), inputs.len());
-    }
+    use super::{public_owner_module, public_value_name};
 
     #[test]
     fn public_names_follow_source_owner_and_affixes() {

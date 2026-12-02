@@ -1,7 +1,7 @@
-import { createFs } from "kio-fs";
-import { createBeta } from "kio-beta";
+import { create as createAlpha } from "kio-fs";
+import { create as createBeta } from "beta";
 const calls: string[] = [];
-const a = createFs({ api: { alpha: () => { calls.push("alpha:alpha"); return null; }, beta: () => { calls.push("alpha:beta"); return null; } } });
+const a = createAlpha({ api: { alpha: () => { calls.push("alpha:alpha"); return null; }, beta: () => { calls.push("alpha:beta"); return null; } } });
 const b = createBeta({ api: { alpha: () => { calls.push("beta:alpha"); return null; }, beta: () => { calls.push("beta:beta"); return null; } } });
 a.api.run();
 b.api.run();

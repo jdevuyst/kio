@@ -1,5 +1,5 @@
 import {
-  createNamedRows,
+  create,
   type Contact,
   type ContactData,
   type BoxedContact,
@@ -24,7 +24,7 @@ function box<T>(value: T): Box<T> {
   return { value, same: other => other };
 }
 
-const contacts = createNamedRows<Bindings>().contacts;
+const contacts = create<Bindings>().contacts;
 const contact: Contact = contacts.Contact.fromFields({ name: "Ada", email: "ada@example.test" });
 const boxed = box(contact);
 const direct: Box<Contact> = contacts.directBox(contacts.genericBox<Contact>(boxed));

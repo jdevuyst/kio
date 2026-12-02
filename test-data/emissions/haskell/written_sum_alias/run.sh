@@ -16,7 +16,7 @@ printf 'packages: out/haskell ../host\nactive-repositories: :none\n' > cabal.pro
 cabal v2-build --offline exe:contacts-author >"$scratch/build.log" 2>&1 || { cat "$scratch/build.log" >&2; exit 1; }
 "$(cabal list-bin --offline exe:contacts-author)"
 info() {
-  cabal v2-exec --offline -- ghci -ignore-dot-ghci -v0 -package kio-contacts >"$scratch/info" 2>&1 <<INFO
+  cabal v2-exec --offline -- ghci -ignore-dot-ghci -v0 -package contacts >"$scratch/info" 2>&1 <<INFO
 :script ../host/public.ghci
 :info $1
 INFO

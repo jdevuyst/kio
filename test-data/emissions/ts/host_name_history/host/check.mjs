@@ -1,5 +1,5 @@
 import { pathToFileURL } from "node:url";
-const { createApp } = await import(pathToFileURL(process.argv[2]).href);
+const { create } = await import(pathToFileURL(process.argv[2]).href);
 const child = process.argv[3];
 const log = [];
 let current = function first() {
@@ -10,7 +10,7 @@ let current = function first() {
 const owner = { get echo() { log.push("echo getter"); return current; } };
 const api = { get [child]() { log.push("child getter"); return owner; } };
 const host = { get api() { log.push("api getter"); return api; } };
-const first = createApp(host);
+const first = create(host);
 const setup = ["api getter", "child getter", "echo getter"];
 if (JSON.stringify(log) !== JSON.stringify(setup)) throw Error(`unexpected getter sequence ${log}`);
 current = function second() {
@@ -19,7 +19,7 @@ current = function second() {
   return null;
 };
 first.api.users.run();
-const second = createApp(host);
+const second = create(host);
 second.api.users.run();
 first.api.users.run();
 const expected = [...setup, "first", ...setup, "second", "first"];

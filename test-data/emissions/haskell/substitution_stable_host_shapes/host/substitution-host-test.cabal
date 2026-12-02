@@ -5,5 +5,5 @@ build-type: Simple
 executable substitution-host-test
   main-is: Host.hs
   ghc-options: -main-is Host.main
-  build-depends: base, kio-substitution-stable-host-shapes
+  build-depends: base, substitution-stable-host-shapes
   default-language: Haskell2010

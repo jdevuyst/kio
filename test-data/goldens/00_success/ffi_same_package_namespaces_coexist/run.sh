@@ -1,8 +1,9 @@
 #!/bin/sh
-# One source package, two named targets for the same backend under two configured
-# artifact namespaces. A single ordinary host loads both outputs through the
-# coexist protocol, proving that distribution configuration—not source package
-# identity—isolates every facade, symbol, runtime helper, and structural mint.
+# One source package is built into two separately loaded artifacts. Native
+# naming differs where the backend exposes a code namespace override; JS and
+# TS use their source-derived module names in two separate output directories.
+# Go uses distinct module paths and the same package clause.
+# One host calls both and checks facade and instance isolation.
 set -u
 
 scratch=$(mktemp -d) || {
@@ -22,6 +23,14 @@ cp -R workdir/. "$scratch/" || exit 1
 ) || exit 1
 
 case "$KIO_TARGET" in
+  js|ts)
+    namespace_a=shared_pkg
+    namespace_b=shared_pkg
+    ;;
+  go)
+    namespace_a=fmt
+    namespace_b=fmt
+    ;;
   swift)
     namespace_a=SharedA
     namespace_b=SharedB

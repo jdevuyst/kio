@@ -1,4 +1,4 @@
-from app import create_app
+from app import create
 
 seen: list[str] = []
 class Token:
@@ -29,7 +29,7 @@ class Host:
     a_b = Flat()
     a = A()
     a_ = AUnderscore()
-package = create_app(Host())
+package = create(Host())
 package.a_b.run(value)
 assert package.a.b.run() is value
 package.a_.b.run()

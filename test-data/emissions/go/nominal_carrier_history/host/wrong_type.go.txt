@@ -1,5 +1,5 @@
 package main
 
-import "kio/pkg-owned"
+import "owned"
 
 var _ owned.Ticket = owned.New(struct{}{}).After.Ticket.Mk()

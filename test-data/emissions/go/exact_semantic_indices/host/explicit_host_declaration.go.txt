@@ -1,6 +1,6 @@
 package main
 
-import p "kio/pkg-realpack"
+import p "indices"
 
 func explicitHostDeclaration(value p.Vault[numberIndex]) {
 	_ = p.Crate[numberIndex](value)

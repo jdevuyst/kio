@@ -9,8 +9,8 @@
 //! `go.mod` and a `main` driver beside them in a temp build dir and
 //! runs `go build` + the binary.
 //!
-//! The corpus harness supplies the source package name and target-local
-//! effective namespace independently. The selected
+//! The dependency and import path comes from the artifact's public go.mod.
+//! The driver binds each module to its own import alias. The selected
 //! protocol is the sole semantic authority: it supplies the exact host types
 //! and functions, their native fixtures and bodies, the export driver, and
 //! whether the artifact is compiled, constructed, or invoked. The runner
@@ -78,7 +78,7 @@ mod runner;
 #[path = "../shared/runner_cache_env.rs"]
 mod runner_cache_env;
 
-use artifact_identity::{ArtifactIdentity, ArtifactIdentityArgs};
+use artifact_identity::ArtifactIdentityArgs;
 use canonical::{ArrayOp, CanonicalKind};
 use compiler_observer::CompilerObserver;
 use go_cache::{GoBuildTree, GoCache, go_identity};
@@ -280,13 +280,10 @@ fn run(args: &[String]) -> i32 {
         }
     };
     let expected_packages = if coexist { 2 } else { 1 };
-    let identities = match identity_args.resolve("go", expected_packages) {
-        Ok(identities) => identities,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return EXIT_USAGE;
-        }
-    };
+    if let Err(e) = identity_args.resolve("go", expected_packages) {
+        eprintln!("error: {e}");
+        return EXIT_USAGE;
+    }
 
     let cache_config = match RunnerCacheConfig::from_env() {
         Ok(c) => c,
@@ -324,7 +321,6 @@ fn run(args: &[String]) -> i32 {
         compiler_observer,
         compiler_admission,
         protocol,
-        identities,
     };
     if let Some(second) = coexist_second {
         return match r.run_coexist(dir, second) {
@@ -343,15 +339,12 @@ struct GoRunner {
     compiler_observer: CompilerObserver,
     compiler_admission: compiler_admission::CompilerAdmission,
     protocol: RunnerProtocol,
-    identities: Vec<ArtifactIdentity>,
 }
 
 impl TestRunner for GoRunner {
     fn host_api(&self) -> HostApi {
-        let ns = self.identities[0].namespace.as_str();
-        let qualifier = go_pkg_qualifier(ns);
         let selection = GoHostBindingSelection::new(self.protocol.contract());
-        go_host_api_for_protocol(self.protocol, &qualifier, &selection)
+        go_host_api_for_protocol(self.protocol, GENERATED_PACKAGE, &selection)
     }
 
     fn execute_artifact(
@@ -360,76 +353,26 @@ impl TestRunner for GoRunner {
         host: &HostApi,
         protocol: RunnerProtocol,
     ) -> Result<i32, String> {
-        let ns = self.identities[0].namespace.as_str();
-        let qual = go_pkg_qualifier(ns);
-        let driver = build_driver(host, protocol, ns, &qual);
-
-        // Assemble the build tree's file set in memory: the emitted
-        // package `.go` files under `<ns>/`, the synthesized driver
-        // under `driver/`, and the two `go.mod`s wiring them. This same
-        // set both defines the cache key and is what `produce` writes to
-        // disk before `go build` — so the keyed and compiled bytes
-        // coincide. The driver `package main` lives in `driver/`,
-        // importing the emitted package via a `replace` directive.
-        let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
-        collect_go_files(output_dir, ns, &mut files)?;
-        files.push((
-            PathBuf::from("go.mod"),
-            format!(
-                "module kiodriver\n\n{GO_DIRECTIVE}\n\nrequire {GO_MODULE_ROOT}/pkg-{ns} v0.0.0\n\nreplace {GO_MODULE_ROOT}/pkg-{ns} => ./{ns}\n"
-            )
-            .into_bytes(),
-        ));
-        files.push((
-            PathBuf::from(format!("{ns}/go.mod")),
-            fs::read(output_dir.join("go.mod"))
-                .map_err(|e| format!("reading emitted go.mod: {e}"))?,
-        ));
-        files.push((PathBuf::from("driver/main.go"), driver.into_bytes()));
-        files.sort_by(|a, b| a.0.cmp(&b.0));
-
+        let artifact = GoArtifact::read(output_dir)?;
+        let driver = build_driver(host, protocol, &artifact.module, GENERATED_PACKAGE);
+        let files = assemble_driver_files(driver, &[("artifact", &artifact)])?;
         self.compile_and_run(files, output_dir)
     }
 }
 
 impl GoRunner {
-    /// The `coexist` protocol's two-artifact execution: one driver
-    /// program hosting both packages (`shared/protocol.rs` § The
-    /// coexist protocol). Each package's `.go` files sit under their
-    /// own module dir wired by `require` + `replace`; the driver
-    /// imports both — the maximal-collision shape the namespace rule
-    /// exists for — and interleaves calls through per-package prefixing
-    /// hosts.
+    /// Link two native module paths into one driver and interleave their calls.
     fn run_coexist(&self, dir_a: &Path, dir_b: &Path) -> Result<i32, String> {
-        let ns_a = self.identities[0].namespace.as_str();
-        let ns_b = self.identities[1].namespace.as_str();
-        if ns_a == ns_b {
+        let first = GoArtifact::read(dir_a)?;
+        let second = GoArtifact::read(dir_b)?;
+        if first.module == second.module {
             return Err(format!(
-                "coexist requires two distinct package namespaces; both artifacts are `{ns_a}`"
+                "coexist requires distinct Go module paths; both artifacts declare `{}`",
+                first.module
             ));
         }
-        let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
-        collect_go_files(dir_a, ns_a, &mut files)?;
-        collect_go_files(dir_b, ns_b, &mut files)?;
-        files.push((
-            PathBuf::from("go.mod"),
-            format!(
-                "module kiodriver\n\n{GO_DIRECTIVE}\n\nrequire (\n\t{GO_MODULE_ROOT}/pkg-{ns_a} v0.0.0\n\t{GO_MODULE_ROOT}/pkg-{ns_b} v0.0.0\n)\n\nreplace {GO_MODULE_ROOT}/pkg-{ns_a} => ./{ns_a}\n\nreplace {GO_MODULE_ROOT}/pkg-{ns_b} => ./{ns_b}\n"
-            )
-            .into_bytes(),
-        ));
-        for (ns, dir) in [(ns_a, dir_a), (ns_b, dir_b)] {
-            files.push((
-                PathBuf::from(format!("{ns}/go.mod")),
-                fs::read(dir.join("go.mod")).map_err(|e| format!("reading emitted go.mod: {e}"))?,
-            ));
-        }
-        files.push((
-            PathBuf::from("driver/main.go"),
-            build_coexist_driver(ns_a, ns_b).into_bytes(),
-        ));
-        files.sort_by(|a, b| a.0.cmp(&b.0));
-
+        let driver = build_coexist_driver(&first.module, &second.module);
+        let files = assemble_driver_files(driver, &[("first", &first), ("second", &second)])?;
         self.compile_and_run(files, dir_a)
     }
 
@@ -496,40 +439,132 @@ impl GoRunner {
     }
 }
 
-/// The `go 1.NN` directive the runner writes into both `go.mod`s. Folded
-/// into the cache key (see the go adapter's `build_flags`) since it can
-/// affect codegen.
+/// The host driver's baseline, included in the build cache key.
 const GO_DIRECTIVE: &str = "go 1.27";
+const GENERATED_PACKAGE: &str = "generated";
 
-/// The module-path root specified by the generated local library contract.
-const GO_MODULE_ROOT: &str = "kio";
+struct GoArtifact<'a> {
+    dir: &'a Path,
+    module: String,
+    manifest: Vec<u8>,
+}
 
-/// The Go source-level qualifier the driver binds the artifact package
-/// to: normally the namespace itself (spelled as an explicit import
-/// alias equal to the package's own name), suffixed only when the
-/// namespace collides with a package the driver itself imports -- the
-/// import path is unaffected.
-fn go_pkg_qualifier(ns: &str) -> String {
-    const DRIVER_IMPORTS: &[&str] = &["big", "bufio", "fmt", "os", "strconv", "strings"];
-    if DRIVER_IMPORTS.contains(&ns) {
-        format!("{ns}_pkg")
-    } else {
-        ns.to_owned()
+impl<'a> GoArtifact<'a> {
+    fn read(dir: &'a Path) -> Result<Self, String> {
+        let path = dir.join("go.mod");
+        let manifest = fs::read(&path).map_err(|e| format!("reading {}: {e}", path.display()))?;
+        let source = std::str::from_utf8(&manifest)
+            .map_err(|e| format!("reading {}: {e}", path.display()))?;
+        let module = source.lines().find_map(|line| {
+            let mut fields = line.split_ascii_whitespace();
+            match fields.next()? {
+                "module" => fields.next(),
+                _ => None,
+            }
+        });
+        let module = module
+            .filter(|module| {
+                module.split('/').all(|segment| {
+                    !segment.is_empty()
+                        && !segment.starts_with('.')
+                        && !segment.ends_with('.')
+                        && segment
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || b".-_~".contains(&byte))
+                })
+            })
+            .ok_or_else(|| format!("no valid module path in {}", path.display()))?
+            .to_owned();
+        Ok(Self {
+            dir,
+            module,
+            manifest,
+        })
     }
 }
 
-/// The `coexist` driver: import both packages, each bound to its own
-/// name (their qualified facade roles never collide — the ergonomics the
-/// protocol witnesses),
-/// instantiate each against a host whose `print` prefixes the package's
-/// namespace, and interleave the calls first → second → first.
-fn build_coexist_driver(ns_a: &str, ns_b: &str) -> String {
-    let (qual_a, qual_b) = (go_pkg_qualifier(ns_a), go_pkg_qualifier(ns_b));
+/// Pick a requirement for a local replace using Go's module-path major suffix.
+fn module_version(module: &str) -> String {
+    let major = if module.starts_with("gopkg.in/") {
+        module
+            .strip_suffix("-unstable")
+            .unwrap_or(module)
+            .rsplit_once(".v")
+            .map(|(_, major)| major)
+    } else {
+        module
+            .rsplit_once("/v")
+            .map(|(_, major)| major)
+            .filter(|major| *major != "0" && *major != "1")
+    };
+    match major.filter(|major| !major.is_empty() && major.bytes().all(|b| b.is_ascii_digit())) {
+        Some(major) => format!("v{major}.0.0"),
+        None => "v0.0.0".to_owned(),
+    }
+}
+
+fn driver_manifest(artifacts: &[(&str, &GoArtifact<'_>)]) -> String {
+    // An import path containing internal restricts callers to its parent tree.
+    // The longest parent also satisfies any enclosing internal scopes.
+    let parent = artifacts
+        .iter()
+        .filter_map(|(_, artifact)| {
+            artifact.module.strip_suffix("/internal").or_else(|| {
+                artifact
+                    .module
+                    .rsplit_once("/internal/")
+                    .map(|(parent, _)| parent)
+            })
+        })
+        .max_by_key(|parent| parent.len());
+    let mut driver_module =
+        parent.map_or_else(|| "kiodriver".to_owned(), |p| format!("{p}/kiodriver"));
+    while artifacts.iter().any(|(_, artifact)| {
+        artifact.module == driver_module || artifact.module == format!("{driver_module}/driver")
+    }) {
+        driver_module.push('_');
+    }
+    let mut manifest = format!("module {driver_module}\n\n{GO_DIRECTIVE}\n");
+    for (stage, artifact) in artifacts {
+        let path = &artifact.module;
+        let version = module_version(path);
+        write!(
+            manifest,
+            "\nrequire {path} {version}\n\nreplace {path} => ./{stage}\n"
+        )
+        .expect("writing to a String");
+    }
+    manifest
+}
+
+fn assemble_driver_files(
+    driver: String,
+    artifacts: &[(&str, &GoArtifact<'_>)],
+) -> Result<Vec<(PathBuf, Vec<u8>)>, String> {
+    let mut files = vec![
+        (
+            PathBuf::from("go.mod"),
+            driver_manifest(artifacts).into_bytes(),
+        ),
+        (PathBuf::from("driver/main.go"), driver.into_bytes()),
+    ];
+    for (stage, artifact) in artifacts {
+        collect_go_files(artifact.dir, stage, &mut files)?;
+        files.push((Path::new(stage).join("go.mod"), artifact.manifest.clone()));
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(files)
+}
+
+/// Bind both imported modules to independent local names and prefix the hosts'
+/// output by artifact order.
+fn build_coexist_driver(module_a: &str, module_b: &str) -> String {
+    let (qual_a, qual_b) = ("firstPackage", "secondPackage");
     let selection = GoHostBindingSelection::new(RunnerProtocol::Coexist.contract());
     let mut out = String::new();
     out.push_str("package main\n\nimport (\n\t\"fmt\"\n\n");
     out.push_str(&format!(
-        "\t{qual_a} \"{GO_MODULE_ROOT}/pkg-{ns_a}\"\n\t{qual_b} \"{GO_MODULE_ROOT}/pkg-{ns_b}\"\n)\n\n"
+        "\t{qual_a} \"{module_a}\"\n\t{qual_b} \"{module_b}\"\n)\n\n"
     ));
     for (tag, prefix) in [("A", "first"), ("B", "second")] {
         out.push_str(&format!(
@@ -1331,13 +1366,11 @@ fn needs_array_runtime(host_types: &[HostTypeBinding]) -> bool {
         .any(|binding| binding.fixture == HostTypeFixture::Array)
 }
 
-fn build_driver(host: &HostApi, protocol: RunnerProtocol, ns: &str, qual: &str) -> String {
+fn build_driver(host: &HostApi, protocol: RunnerProtocol, module: &str, qual: &str) -> String {
     let contract = protocol.contract();
     let selection = GoHostBindingSelection::new(contract);
     if contract.execution == ProtocolExecution::CompileOnly {
-        return format!(
-            "package main\n\nimport _ \"{GO_MODULE_ROOT}/pkg-{ns}\"\n\nfunc main() {{}}\n"
-        );
+        return format!("package main\n\nimport _ \"{module}\"\n\nfunc main() {{}}\n");
     }
     let mut out = String::new();
     out.push_str("// Generated by kio-test-runner-go — do not edit by hand.\n");
@@ -1352,7 +1385,7 @@ fn build_driver(host: &HostApi, protocol: RunnerProtocol, ns: &str, qual: &str) 
     out.push_str("\t\"os\"\n");
     out.push_str("\t\"strconv\"\n");
     out.push_str("\t\"strings\"\n");
-    out.push_str(&format!("\t{qual} \"{GO_MODULE_ROOT}/pkg-{ns}\"\n"));
+    out.push_str(&format!("\t{qual} \"{module}\"\n"));
     out.push_str(")\n\n");
     // Silence unused-import complaints — not every driver uses every pkg.
     out.push_str("var _ = bufio.NewReader\nvar _ = fmt.Sprintf\nvar _ = big.NewInt\nvar _ = os.Stdout\nvar _ = strconv.Itoa\nvar _ = strings.Repeat\n\n");
@@ -3228,15 +3261,51 @@ mod tests {
     }
 
     #[test]
-    fn coexist_driver_selects_exact_roots_and_supplies_role_adapters() {
-        let driver = build_coexist_driver("first_pkg", "second_pkg");
+    fn versioned_module_requirement_matches_go_paths() {
+        for (path, version) in [
+            ("greeter", "v0.0.0"),
+            ("example.com/acme/greeter/v2", "v2.0.0"),
+            ("example.com/acme/greeter/v12", "v12.0.0"),
+            ("example.com/acme/greeter/v2/preview", "v0.0.0"),
+            ("gopkg.in/greeter.v1", "v1.0.0"),
+            ("gopkg.in/greeter.v3-unstable", "v3.0.0"),
+        ] {
+            assert_eq!(module_version(path), version, "{path}");
+        }
+    }
 
+    #[test]
+    fn driver_requires_the_public_module_in_its_internal_scope() {
+        let artifact = GoArtifact {
+            dir: Path::new("unused"),
+            module: "example.com/acme/internal/sample/v2".to_owned(),
+            manifest: Vec::new(),
+        };
+        let manifest = driver_manifest(&[("artifact", &artifact)]);
+        assert_eq!(
+            manifest,
+            "module example.com/acme/kiodriver\n\ngo 1.27\n\nrequire example.com/acme/internal/sample/v2 v2.0.0\n\nreplace example.com/acme/internal/sample/v2 => ./artifact\n"
+        );
+    }
+
+    #[test]
+    fn coexist_driver_selects_exact_roots_and_supplies_role_adapters() {
+        let driver = build_coexist_driver("example.com/first/v2", "example.com/second");
         assert!(
-            driver.contains("first_pkg.New[int32, string](hostA{})"),
+            driver.contains("firstPackage \"example.com/first/v2\""),
             "{driver}"
         );
         assert!(
-            driver.contains("second_pkg.New[int32, string](hostB{})"),
+            driver.contains("secondPackage \"example.com/second\""),
+            "{driver}"
+        );
+
+        assert!(
+            driver.contains("firstPackage.New[int32, string](hostA{})"),
+            "{driver}"
+        );
+        assert!(
+            driver.contains("secondPackage.New[int32, string](hostB{})"),
             "{driver}"
         );
         for receiver in ["hostA", "hostB"] {

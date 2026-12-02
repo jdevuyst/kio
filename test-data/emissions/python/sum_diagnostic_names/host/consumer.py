@@ -1,12 +1,12 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
-from decisions import _OutcomeLeft, create_decisions
+from decisions import _OutcomeLeft, create
 
 if TYPE_CHECKING:
     from decisions import Outcome, Reversed
 
-package = create_decisions()
+package = create()
 row: Reversed[int, str] = {"left": "Ada", "right": 17}
 sent: Outcome[int, str] = {"tag": "left", "value": row}
 received: Outcome[int, str] = package.api.relay(sent)

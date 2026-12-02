@@ -1,9 +1,8 @@
 //! JavaScript backend — profile and lowering entry points.
 //!
 //! Implementation lives in [`emit`], which consumes
-//! `Module<Routed>` (post-resolution-lowering) and writes a branded
-//! `create<Handle>(host)` ES-module factory (the handle is the
-//! PascalCase of the artifact stem). Each `Expr::Low*` variant
+//! `Module<Routed>` (post-resolution-lowering) and writes an ES module
+//! exporting `create(host)`. Each `Expr::Low*` variant
 //! produced by [`crate::pass::route::route_package`] has a per-variant
 //! emit helper in `emit`; the renderer drops to syntactic
 //! templating with no per-call-site classification. This wrapper

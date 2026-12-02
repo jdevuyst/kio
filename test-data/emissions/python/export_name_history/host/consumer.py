@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from app import create_app
+from app import create
 
 if TYPE_CHECKING:
     from app import AppHost
@@ -24,7 +24,7 @@ class Host:
 
 
 def check(host: AppHost, calls: list[str]) -> None:
-    api = create_app(host).api
+    api = create(host).api
     api.return___()
     assert calls == ["first"], calls
     api.return__()

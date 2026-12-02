@@ -514,7 +514,7 @@ fn block_field_missing_peer_separators_offer_exact_reparsable_insertions() {
         ),
         (
             KioFileKind::Package,
-            "pkg app; build { target js { out \"out/js\" namespace \"app\" } }",
+            "pkg app; build { target js { out \"out/js\" naming { package \"app\" } } }",
             "out \"out/js\"",
         ),
         (

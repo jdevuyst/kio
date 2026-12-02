@@ -338,8 +338,20 @@ module.exports = grammar({
         $.target_name,
         seq($.bracket_lparen, $.target_name, $.separator_comma, $._config_string_value, $.bracket_rparen),
       ),
-      semicolonBody($, separated($.config_field, repeat1($.separator_semicolon)), { runs: true, empty: true }),
+      $.bracket_lbrace, repeat($.separator_semicolon), optional($._target_entries), $.bracket_rbrace,
     ),
+    _target_entries: ($) => choice(
+      seq($.config_field, optional(seq(repeat1($.separator_semicolon), optional($._target_entries)))),
+      seq($.target_naming_block, optional(seq(repeat1($.separator_semicolon), optional($._target_fields)))),
+    ),
+    _target_fields: ($) => seq(
+      separated($.config_field, repeat1($.separator_semicolon)), repeat($.separator_semicolon),
+    ),
+    target_naming_block: ($) => seq(
+      alias(kw("naming"), $.keyword_declaration),
+      semicolonBody($, separated(alias($._naming_config_field, $.config_field), repeat1($.separator_semicolon)), { runs: true, empty: true }),
+    ),
+    _naming_config_field: ($) => seq($.identifier, $._config_string_value),
     target_name: ($) => seq($.identifier, repeat(seq(alias("-", $.operator_run), $.identifier))),
     config_field: ($) => seq($.identifier, $._field_value),
     _source_config_field: ($) => configField($, ["path", "git", "ref"]),

@@ -62,9 +62,9 @@ build {
 `kio build swift` writes a self-contained Swift module as a flat
 directory under `out` (compiled as one module — the host `import`s it):
 
-- `Package.swift` — a SwiftPM local library product and target, each named
-  for the module namespace. Its target explicitly lists the five source files
-  below; the manifest is not a source file of that module.
+- `Package.swift` declares the local SwiftPM library product and its target.
+  The target name is the Swift module name and its source list contains the
+  five Swift files below.
 - `pkg.swift` — the module's invocable surface: the package-handle class,
   the `<Ns>.create(host:)` factory, the export-namespace tree, and
   every module fn as a method. Its **first line** is the module-name
@@ -87,6 +87,13 @@ directory under `out` (compiled as one module — the host `import`s it):
   user-modifiable. Its content is **byte-identical across every emitted
   package** — a Swift source carries no module declaration, so nothing
   here binds the namespace (contrast Go's per-file `package <ns>` line).
+
+In the [target's naming block](../package.md#per-target-keys), `product`
+sets both the SwiftPM library product and the manifest's package display name.
+The product name must be nonempty. It defaults to the title-word-cased Kio package name with edge underscores
+removed. `module` sets the compiled module and target name. For
+`pkg my_pkg`, `naming { product "AcmeGreeter" }` selects product
+`AcmeGreeter` while Swift source still uses `import MyPkg`.
 
 SwiftPM derives local dependency identity from the dependency path. Two output
 directories with the same final component require distinct host-visible paths,
@@ -127,30 +134,34 @@ a Swift compiler does not read the marker, so the host's build
 configuration must set `-module-name <Ns>` (or name its SwiftPM target
 `<Ns>`) to match it.
 
-The namespace **defaults** to the title-word-cased Kio package name
-(Swift's UpperCamelCase module convention): package `greeter` → module
-`Greeter`, `csv_reconcile` → `CsvReconcile`. An affixed source name uses
-`KioPkg_` plus the title-word-cased component with remaining `_` escaped as `_u`
-(`_my_pkg` → `KioPkg__uMyPkg`). An unmarked default uses the same `KioPkg_` frame
-when it collides with a Swift reserved word (`Any`, `Self`), a stdlib module
-the artifact or its host imports, or a generated top-level support name. The
-support-name set is `KioUnit`, `KioNative`, `KioNativeConstructor`, the fixed `Product` / `Sum` shells, the numeric
-`KioApplyN` names, and the reserved generated-name classes `KioFacade_...`,
-`KioHostTypeMk_...`, `KioHostTypeIdentity_...`, `KioNewtype_...`,
-`KioNewtypeMk_...`, and `KioForall_...` names. Thus `swift` → `KioPkg_Swift`
-(swiftc reserves the module name `Swift`), `foundation` → `KioPkg_Foundation`
-(a `Foundation` module link-collides for a host that also imports the real
-Foundation), and `kio_unit` → `KioPkg_KioUnit` (the handle would redeclare the
-runtime's `KioUnit`). The exact frame keeps these defaults distinct from
-ordinary source-derived names such as `swift_pkg` → `SwiftPkg`.
+The module name defaults to the title-word-cased Kio package name, as in
+`greeter` → `Greeter` and `csv_reconcile` → `CsvReconcile`. The conversion
+drops a leading underscore and retains trailing underscores
+(`_my_app_` → `MyApp_`). The default inserts `Package` before any trailing
+underscores when the name collides with a reserved Swift word, an imported
+standard module, or a generated support name. For example, `swift` gives
+`SwiftPackage`, `foundation` gives `FoundationPackage`, and `kio_unit`
+gives `KioUnitPackage`. A default module name equal to a Windows device
+name takes a trailing underscore, as in `pkg con` → module `Con_` and
+product `Con`.
 
-The optional **`namespace "<value>"` target key** ([`../package.md`
-§ Per-target keys](../package.md#per-target-keys)) overrides the default.
+The support-name set is `KioUnit`, `KioNative`, `KioNativeConstructor`,
+`Product`, `Sum`, the numeric `KioApplyN` names, and the generated-name
+classes `KioFacade_...`, `KioHostTypeMk_...`, `KioHostTypeIdentity_...`,
+`KioNewtype_...`, `KioNewtypeMk_...`, and `KioForall_...`. A type can
+shadow a same-named module in dot qualification. The name `Swift` is
+reserved by the compiler, and renaming the default for `foundation`
+lets clients also import the standard Foundation module.
+
+The `module` field in the target's `naming` block overrides this default.
 Its grammar is `[A-Z][A-Za-z0-9_]*` — a capital initial (matching the
 default derivation and Swift's module convention), then letters, digits,
 and underscores; a reserved word, a shadowing stdlib module, or any exact
 generated support name from the set above is rejected. The explicit namespace
-is retained exactly, including underscores; it is not word-cased a second time.
+is retained exactly, including underscores. An explicit Windows device
+name produces a warning about SwiftPM build output. A consumer can choose
+another SwiftPM build name through `moduleAliases` while keeping the
+original name in Swift imports.
 
 ### Branded names
 

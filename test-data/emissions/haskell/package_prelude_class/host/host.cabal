@@ -4,5 +4,5 @@ version: 0.0.0
 build-type: Simple
 executable host-test
   main-is: Main.hs
-  build-depends: base, kio-monad
+  build-depends: base, package-prelude-class
   default-language: Haskell2010

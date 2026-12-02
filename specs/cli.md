@@ -231,6 +231,11 @@ either package. Repeated names select the same package or target only once.
 
 The contract for per-backend output layout and incremental behavior is backend-specific and documented alongside each backend in [`specs/backends/`](backends/) ([`backends/js.md`](backends/js.md), [`backends/rust.md`](backends/rust.md)).
 
+For each successfully built target, `kio build` warns when a valid explicit
+name has a known conflict in its host's ordinary import or loading workflow.
+The warning identifies the target, field and reason. A build that restores
+cached output reports the same warning. See the [backend naming contract](backends/README.md#the-package-namespace).
+
 Before any selected output is cleared, written, or restored from cache, one
 invocation-wide preflight rejects overlapping selected target directories and
 outputs containing known input paths, as specified in
@@ -535,15 +540,16 @@ member. This dependency relation determines whether a group is genuinely mutual.
   Closed contextual positions offer exactly the language-defined named choices that can still complete an accepted construct, across module, package, dependency, lock and signature files. Reserved, removed, duplicate, mutually exclusive and order-invalid choices are excluded. Comments, literals and declaration-name positions do not receive unrelated identifier suggestions. Grammar context selects the namespace and eligible operator spellings; language-name matching respects the type/value naming namespace. Qualified paths follow the explicitly selected module or nominal identity, not unrelated providers. The replacement range covers the complete started identifier or operator run. Responses retain every eligible match without a result-count cap.
 
   Scalar configuration field keys describe their accepted source forms in
-  completion detail and hover: for example, `namespace` has `() | String`,
+  completion detail and hover. A field in `naming { … }` has `String`,
   and Rust's `thread_safety` has `() | send | sync | send_sync`. These are
   configuration value contracts, not inferred Kio types. Optional fields also
   describe their default. In a field-value position, completion offers its
-  finite named choices, `()` when admitted, and any concrete default string;
-  it does not invent arbitrary paths or namespace overrides. Grouped values
-  use the same suggestions. Configuration hover requires an authenticated,
-  complete file parse; unknown fields, comments and literal contents do not
-  acquire field-key metadata.
+  finite named choices, `()` when admitted, and any concrete default string.
+  Authors supply arbitrary strings. Grouped values use the same
+  suggestions. The target backend determines whether completion offers the
+  `naming` block and which keys it offers inside the block. Configuration hover requires an
+  authenticated, complete file parse. Unknown fields, comments and literal
+  contents carry no field-key metadata.
 
   At the head of a macro capture entry, completion offers bare type and
   value names admitted by the capture grammar. After a dotted qualifier, only

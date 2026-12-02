@@ -251,9 +251,19 @@ sh ci/infra/check-retained-output.sh LANGUAGE BASELINE EXISTING_RUNNER
 
 Each row uses the concrete selector in the applicability table above and an
 already-built immutable `kio-test-runner-LANGUAGE` that speaks the frozen host
-interface. The Python row uses `kio-test-runner-python` from the 0.2.2 release
-and checks the adjacent published stubs with current strict Pyright. The
-deterministic selftest also proves that a changed artifact hash or unrecorded
+interface. The 0.2.2 runners can all be built from the source commit in the
+fixture's provenance record. Run that checkout's `ci/cargo.sh build --locked`
+against `ci/infra/kio-test-runner-rs/Cargo.toml` with the eight backend binaries
+selected. Record the source revision, lockfile digest, toolchain identity, and
+executable hashes.
+Pass each absolute executable path to `check-retained-output.sh` in the
+candidate checkout so its provisioner selects the current host tools. The
+Python row checks the adjacent published stubs with current strict Pyright.
+The 0.3.2 release preparation used these 0.2.2 drivers for all eight rows.
+They passed on Linux x86-64, including Rust 1.100.1 and strict TypeScript and
+Python declaration checks.
+
+The deterministic selftest also proves that a changed artifact hash or unrecorded
 artifact file rejects the fixture before runner execution. These results establish the retained-output /
 current-tool direction for this bounded public-interface subject, not every
 historical output or every native platform.

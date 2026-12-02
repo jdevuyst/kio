@@ -1,5 +1,5 @@
 package main
-import ("testing"; "fmt"; k "kio/pkg-realpack")
+import ("testing"; "fmt"; k "realpack")
 func TestProductOfFreshArrows(t *testing.T) {
  shared:=&vault{};origin,receiver:=&host{shared:shared},&host{shared:shared};p,q:=k.New[int](origin),k.New[int](receiver)
  p.Api.SaveArrowPair[int]()

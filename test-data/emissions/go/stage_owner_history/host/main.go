@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 
-	k "kio/pkg-stage-store"
+	k "stage_store"
 )
 
 func main() {

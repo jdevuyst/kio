@@ -20,7 +20,7 @@ root = Path(sys.argv[1])
 for file, ns in [(root / 'workdir/stages_first.pkg.kio', 'stages_second'),
                  (root / 'workdir/peer/stages_second.pkg.kio', 'stages_first')]:
     text = file.read_text()
-    file.write_text(text.replace('baseline v3_10', f'baseline v3_10;\n    namespace "{ns}"'))
+    file.write_text(text.replace('baseline v3_10', f'baseline v3_10;\n    naming {{ package "{ns}"; distribution "{ns}" }}'))
 for file in (root / 'host').glob('*.py'):
     text = file.read_text().replace('stages_first', 'STAGES_SWAP')
     file.write_text(text.replace('stages_second', 'stages_first').replace('STAGES_SWAP', 'stages_second'))
@@ -85,8 +85,8 @@ PYCHECK
   if [ "$order" = normal ]; then
     "$host_python" - <<'PYOLD'
 from types import SimpleNamespace
-from stages_first import create_stages_first
-package = create_stages_first(SimpleNamespace(api=SimpleNamespace(mark=lambda: None)))
+from stages_first import create
+package = create(SimpleNamespace(api=SimpleNamespace(mark=lambda: None)))
 assert not hasattr(package.api, "package_refresh_marker")
 PYOLD
     printf '\npub fn package_refresh_marker() { () }\n' >> "$work/api.kio"
@@ -96,16 +96,16 @@ PYOLD
     "$host_python" -m pip install --no-index --force-reinstall "$scratch"/refresh/*.whl > "$scratch/reinstall.log" 2>&1
     "$host_python" - <<'PYNEW'
 from types import SimpleNamespace
-from stages_first import create_stages_first
-package = create_stages_first(SimpleNamespace(api=SimpleNamespace(mark=lambda: None)))
+from stages_first import create
+package = create(SimpleNamespace(api=SimpleNamespace(mark=lambda: None)))
 package.api.package_refresh_marker()
 PYNEW
   fi
-  "$host_python" -m pip uninstall -y kio-s-stages-first > "$scratch/uninstall.log" 2>&1
+  "$host_python" -m pip uninstall -y stages-first > "$scratch/uninstall.log" 2>&1
   "$host_python" - <<'PYHOST'
 from types import SimpleNamespace
-from stages_second import create_stages_second
-package = create_stages_second(SimpleNamespace(api=SimpleNamespace(mark=lambda: None)))
+from stages_second import create
+package = create(SimpleNamespace(api=SimpleNamespace(mark=lambda: None)))
 assert package.api.poly().advance()(19) == 19
 PYHOST
   pyright --project installed.json "$keep" > "$scratch/after.log" 2>&1
@@ -120,7 +120,7 @@ for ns in build setuptools; do
 from pathlib import Path
 import sys
 p = Path(sys.argv[1])
-p.write_text(p.read_text().replace('baseline v3_10', 'baseline v3_10;\n    namespace "' + sys.argv[2] + '"'))
+p.write_text(p.read_text().replace('baseline v3_10', 'baseline v3_10;\n    naming { package "' + sys.argv[2] + '"; distribution "fixture-' + sys.argv[2] + '" }'))
 PYNS
   (cd "$scratch/collision-$ns" && "$KIO_BIN" build "$KIO_TARGET")
   "$build_python" -m pip wheel --no-index --no-build-isolation --no-deps --wheel-dir "$scratch/collision-wheels" "$scratch/collision-$ns/out/python" > "$scratch/collision-build.log" 2>&1
@@ -133,7 +133,7 @@ collision_python="$scratch/collision-venv/bin/python"
 from importlib import import_module
 for name in ('build', 'setuptools'):
     module = import_module(name)
-    assert callable(getattr(module, 'create_' + name))
+    assert callable(getattr(module, 'create'))
 PYIMPORT
 )
 printf 'installed Python packages ok\n'

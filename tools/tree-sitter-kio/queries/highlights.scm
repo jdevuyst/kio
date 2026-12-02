@@ -35,6 +35,7 @@
 (incomplete_role_annotation (keyword_declaration) @keyword.declaration)
 (signature_version (keyword_declaration) @keyword.declaration)
 (target_block (keyword_declaration) @keyword.declaration)
+(target_naming_block (keyword_declaration) @keyword.declaration)
 (variadic_callable_block (keyword_declaration) @keyword.declaration)
 (dependency_file (keyword_dependency) @keyword.declaration)
 (source_block (keyword_source) @keyword.declaration)

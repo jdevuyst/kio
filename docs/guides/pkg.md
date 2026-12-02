@@ -773,13 +773,17 @@ build {
   target (js, "web") {
     out "out/web/";
     baseline es2020;
-    namespace "web_app"
+    naming {
+      package "web-app"
+    }
   };
 
   target (js, "worker") {
     out "out/worker/";
     baseline es2020;
-    namespace "worker_app"
+    naming {
+      package "worker-app"
+    }
   }
 }
 ```
@@ -787,9 +791,20 @@ build {
 `kio build web` builds just `web`;
 `kio build web worker` builds both. Names
 must be unique within the build block. The backend determines the available
-keys, while `namespace` independently controls the generated artifact's name.
+naming fields. Here the two npm packages are called `web-app` and
+`worker-app`. Their JavaScript entry files are both called `app.js`, each
+in its target’s output directory. A consumer can import either by its npm name.
 The bare form `target js` is still a target named `js` using backend `js`;
 `kio build js` does not select all JavaScript targets.
+
+Most targets need only `out` and a generation baseline. Use `naming` when a
+host requires a particular name. For example, a Swift client of `pkg billing;`
+normally selects the library product `Billing` in its manifest and writes
+`import Billing` in its source. With `naming { product "BillingKit" }` it
+selects `BillingKit` and still writes `import Billing`. To change the source
+import as well, add `module "BillingAPI"` inside the same block. Each override
+controls one native name. The [target field table](../../specs/package.md#per-target-keys)
+lists the choices for each host language.
 
 By default, `kio build` discovers packages beneath the current directory.
 Use `--package app` (or `--pkg app`) to select the package declared in

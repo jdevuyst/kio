@@ -16,7 +16,7 @@ impl collision::host::api::Host for Host {
     type BoxStorage = i32;
 }
 fn main() {
-    let pkg = collision::create_collision(Host);
+    let pkg = collision::create(Host);
     let value = HostBox::<Host, KioNative<i32>>::from_storage(BoxStorage(Rc::new(
         KioValue::<KioNative<i32>>::pack(42).into_stored(),
     )));

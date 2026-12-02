@@ -2,14 +2,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Callable, TypeVar, cast
 
-from callable_peer import create_callable_peer
+from callable_peer import create as create_callable_peer
 
 from specialized_callable import (
     KioApply1,
     KioFn,
     BoxConstructor,
     BoxStorage,
-    create_specialized_callable,
+    create as create_specialized_callable,
 )
 
 if TYPE_CHECKING:

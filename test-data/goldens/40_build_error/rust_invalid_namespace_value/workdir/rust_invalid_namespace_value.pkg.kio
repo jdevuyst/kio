@@ -6,7 +6,9 @@ build {
   target rust {
     out "out/rust/";
     baseline v1_85;
-    namespace "9lives"
+    naming {
+      crate "9lives"
+    }
   }
 }
 

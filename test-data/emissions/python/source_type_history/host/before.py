@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from source_history import LookupResult_, Name, create_source_history
+from source_history import LookupResult_, Name, create
 if TYPE_CHECKING:
     from source_history import Address, Contact, ContactFields, LookupResult, SourceHistoryHost
 
@@ -20,7 +20,7 @@ class Host:
 
 
 host: SourceHistoryHost = Host()
-package = create_source_history(host)
+package = create(host)
 api = package.api
 result = api.run(api.Name.mk())
 assert result["tag"] == "left" and api.Contact.fields(result["value"])["email"] is None

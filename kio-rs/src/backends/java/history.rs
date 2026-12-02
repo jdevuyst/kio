@@ -69,14 +69,8 @@ pub(crate) struct JavaHistoryIndex {
 }
 
 impl JavaHistoryIndex {
-    pub(crate) fn new(
-        package: &Package<Prime>,
-        file: &SignatureFile<Surface>,
-        namespace: &str,
-    ) -> Self {
-        let handle = crate::backends::namespace::pascal_case(
-            namespace.rsplit('.').next().unwrap_or(namespace),
-        );
+    pub(crate) fn new(package: &Package<Prime>, file: &SignatureFile<Surface>) -> Self {
+        let handle = super::package_handle_name(&file.pkg);
         let mut candidates = BTreeMap::<String, JavaClaimOwner>::new();
         let mut shape_candidates = BTreeMap::new();
         let mut add_shape = |owner: &str, leaf: &str, kind| {

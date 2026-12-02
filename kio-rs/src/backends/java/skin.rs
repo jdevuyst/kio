@@ -31,7 +31,7 @@ pub(crate) fn role_to_java_type(role: Role) -> &'static str {
         Role::F32 => "float",
         Role::F64 => "double",
         Role::Bool => "boolean",
-        Role::Str => "String",
+        Role::Str => "java.lang.String",
     }
 }
 

@@ -7,6 +7,7 @@ use crate::ast::BlockFieldValue;
 pub(crate) enum FieldDefault {
     Unit,
     String(&'static str),
+    PackageName,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +35,10 @@ impl ConfigField {
     }
 
     pub fn accepts_unit(self) -> bool {
-        self.default.is_some()
+        matches!(
+            self.default,
+            Some(FieldDefault::Unit | FieldDefault::String(_))
+        )
     }
 
     pub const fn with_named_choices(mut self, choices: &'static [&'static str]) -> Self {
@@ -69,6 +73,7 @@ impl ConfigField {
         self.default.map(|default| match default {
             FieldDefault::Unit => "()".to_owned(),
             FieldDefault::String(value) => format!("{value:?}"),
+            FieldDefault::PackageName => "derived from the Kio package name".to_owned(),
         })
     }
 
@@ -79,20 +84,19 @@ impl ConfigField {
             choices.push("()".to_owned());
         }
         choices.extend(self.named_choices.iter().map(|choice| (*choice).to_owned()));
-        if let Some(default) = self.default_description()
-            && !choices.contains(&default)
-        {
-            choices.push(default);
+        if let Some(FieldDefault::String(default)) = self.default {
+            choices.push(format!("{default:?}"));
         }
         choices
     }
 
     #[cfg(feature = "cli")]
     pub fn default_value(self) -> Option<BlockFieldValue> {
-        self.default.map(|default| match default {
-            FieldDefault::Unit => BlockFieldValue::Unit,
-            FieldDefault::String(value) => BlockFieldValue::Str(value.to_owned()),
-        })
+        match self.default {
+            Some(FieldDefault::Unit) => Some(BlockFieldValue::Unit),
+            Some(FieldDefault::String(value)) => Some(BlockFieldValue::Str(value.to_owned())),
+            Some(FieldDefault::PackageName) | None => None,
+        }
     }
 
     #[cfg(all(feature = "surface", feature = "cli"))]

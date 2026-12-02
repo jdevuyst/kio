@@ -1,6 +1,6 @@
 package main
 
-import p "kio/pkg-realpack"
+import p "indices"
 
 func explicitPrepared(pkg *p.Package[int, int, string]) {
 	_ = p.Prepared[countIndex](pkg.Api.NumberView().Prepare(11))

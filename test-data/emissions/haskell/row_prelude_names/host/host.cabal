@@ -4,6 +4,6 @@ version: 0.0.0
 build-type: Simple
 executable row-names-host
   main-is: Main.hs
-  build-depends: base, kio-types
+  build-depends: base, types
   default-language: Haskell2010
   ghc-options: -Werror=incomplete-patterns

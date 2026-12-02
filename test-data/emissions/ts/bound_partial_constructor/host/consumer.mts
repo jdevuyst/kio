@@ -1,5 +1,5 @@
 import {
-  createBoundPartial,
+  create,
   type BoundPartialApply,
   type BoundPartialBind,
   type BoundPartialTypeLambda,
@@ -12,7 +12,7 @@ interface PairLambda extends BoundPartialTypeLambda<readonly [unknown, unknown]>
 type Wrapped<G extends BoundPartialTypeLambda<readonly [unknown]>> = {
   Wrap: BoundPartialApply<G, readonly [null]>;
 };
-const pkg = createBoundPartial();
+const pkg = create();
 type StringPair = BoundPartialBind<PairLambda, readonly [string]>;
 const input: Wrapped<StringPair> = pkg.api.Wrap.mk<StringPair>({ _0: "head", _1: null });
 const output: Wrapped<StringPair> = pkg.api.keep<PairLambda, string>(input);

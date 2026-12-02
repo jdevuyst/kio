@@ -2,9 +2,9 @@
 // its runtime shape. These types deliberately do not derive from the
 // generated declarations: assigning the manual and generated functions in
 // both directions checks the input and return relationships independently.
-import { createBuildTsLabelsBoundarySkin } from "../workdir/out/ts/build_ts_labels_boundary_skin.js";
+import { create } from "../workdir/out/ts/build_ts_labels_boundary_skin.js";
 
-const pkg = createBuildTsLabelsBoundarySkin();
+const pkg = create();
 
 type HostPair = { _0: { Name: string }; _1: { Counter: number } };
 type HostChoice =

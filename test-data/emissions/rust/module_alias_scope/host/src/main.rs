@@ -5,7 +5,7 @@ struct Host;
 
 fn main() {
     let package =
-        build_rust_module_alias_scope_collision::create_build_rust_module_alias_scope_collision(
+        build_rust_module_alias_scope_collision::create(
             Host,
         );
     let a = &package.build_rust_module_alias_scope_collision.a.main;

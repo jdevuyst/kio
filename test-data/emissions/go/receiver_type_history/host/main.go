@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 
-	"kio/pkg-access"
+	"access"
 )
 
 type host struct{}

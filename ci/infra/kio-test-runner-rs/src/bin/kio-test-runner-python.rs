@@ -4,7 +4,7 @@
 //!
 //! The corpus harness supplies the package's artifact namespace
 //! independently of emitted source. The runner uses it to address
-//! `src/<namespace>/__init__.py` and the `create_<value-brand>` factory per
+//! `src/<namespace>/__init__.py` and the `create` factory per
 //! `specs/backends/python.md` § Output layout; it does not scan the
 //! output directory or inspect package source (`.kio` / `.pkg.kio`).
 //! The host API it drives still comes entirely from the **protocol**
@@ -304,8 +304,13 @@ import types
 def _load(path, name):
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
     spec.loader.exec_module(mod)
-    return mod
+
+_load({path_a}, "kio_coexist_first")
+_load({path_b}, "kio_coexist_second")
+from kio_coexist_first import create as create_first
+from kio_coexist_second import create as create_second
 
 def _host(prefix):
     def _print(s):
@@ -320,10 +325,8 @@ def _pair(pkg, label):
     q = getattr(pkg.greeter, {main_selector}).pair()
     sys.stdout.write(label + " pair: " + str(q["left"]) + " " + str(q["right"]) + "\n")
 
-_ma = _load({path_a}, {lit_a})
-_mb = _load({path_b}, {lit_b})
-_pa = getattr(_ma, {factory_a})(_host("first: "))
-_pb = getattr(_mb, {factory_b})(_host("second: "))
+_pa = create_first(_host("first: "))
+_pb = create_second(_host("second: "))
 getattr(_pa.greeter, {main_selector}).main()
 getattr(_pb.greeter, {main_selector}).main()
 getattr(_pa.greeter, {main_selector}).main()
@@ -333,16 +336,6 @@ _pair(_pa, "first")
 "#,
         path_a = python_string_literal(&module_a.display().to_string()),
         path_b = python_string_literal(&module_b.display().to_string()),
-        lit_a = python_string_literal(stem_a),
-        lit_b = python_string_literal(stem_b),
-        factory_a = python_string_literal(&format!(
-            "create_{}",
-            artifact_identity::snake_value_brand(stem_a)
-        )),
-        factory_b = python_string_literal(&format!(
-            "create_{}",
-            artifact_identity::snake_value_brand(stem_b)
-        )),
         main_selector = python_string_literal(&facade_module_selector("main", false)),
     );
     let mut child = Command::new(python_command())
@@ -376,12 +369,7 @@ impl TestRunner for PythonRunner {
         protocol: RunnerProtocol,
     ) -> Result<i32, String> {
         let package_module = package_py_module(output_dir, &self.identity.namespace)?;
-        let script = build_driver_script_with_host(
-            &package_module,
-            &self.identity.namespace,
-            host_api,
-            protocol,
-        );
+        let script = build_driver_script_with_host(&package_module, host_api, protocol);
         let mut child = Command::new(python_command())
             .arg("-c")
             .arg(script)
@@ -398,14 +386,13 @@ impl TestRunner for PythonRunner {
 }
 
 #[cfg(test)]
-fn build_driver_script(package_module: &Path, namespace: &str, protocol: RunnerProtocol) -> String {
+fn build_driver_script(package_module: &Path, protocol: RunnerProtocol) -> String {
     let host_api = host_api::dynamic_host_api(protocol.contract());
-    build_driver_script_with_host(package_module, namespace, &host_api, protocol)
+    build_driver_script_with_host(package_module, &host_api, protocol)
 }
 
 fn build_driver_script_with_host(
     package_module: &Path,
-    namespace: &str,
     host_api: &HostApi,
     protocol: RunnerProtocol,
 ) -> String {
@@ -439,9 +426,6 @@ fn build_driver_script_with_host(
             ));
         }
     }
-    // The package's public factory is `create_<value-brand>`, derived from
-    // the independently supplied artifact identity.
-    let factory = format!("create_{}", artifact_identity::snake_value_brand(namespace));
     let export_root = match protocol.export_root() {
         Some(root) => python_string_literal(&root),
         None => "None".to_owned(),
@@ -978,7 +962,7 @@ if PROTOCOL == "__compile_only__":
 if PROTOCOL == "facade-selector-collisions":
     flat_host = types.SimpleNamespace(read=lambda _left, _right: -1)
     try:
-        module.{factory}(flat_host)
+        module.create(flat_host)
     except RuntimeError as error:
         prefix = "missing host item: "
         message = str(error)
@@ -995,7 +979,7 @@ if PROTOCOL == "facade-selector-collisions":
             raise RuntimeError("unexpected flat-host rejection: " + message)
     else:
         raise RuntimeError("flat host functions satisfied namespaced host items")
-pkg = module.{factory}(HOST)
+pkg = module.create(HOST)
 
 def _base(leaf, instance=pkg):
     selector = MODULE_SELECTORS[leaf]
@@ -1060,7 +1044,7 @@ elif PROTOCOL == "same-artifact-exchange":
     for ns, leaf, body_tag, operation, kind, roles, carrier in HOST_ITEMS:
         if body_tag == "instance-mark":
             _set_host(ns, leaf, lambda n: _print("second: " + str(n) + "\n"), second_host)
-    second_pkg = module.{factory}(second_host)
+    second_pkg = module.create(second_host)
     first_api, second_api = _base("api"), _base("api", second_pkg)
     for origin, recipient, value in ((first_api, second_api, 17), (second_api, first_api, 29)):
         result = recipient.read_hidden(origin.make_hidden(value))
@@ -1779,7 +1763,6 @@ else:
         export_root = export_root,
         host_items = host_items,
         host_types = host_types,
-        factory = factory,
         wide_callable_slot_count = WIDE_CALLABLE_SLOT_COUNT,
         box_frame = python_string_literal(&exact_host_type_frame("testapi", "Box")),
     )
@@ -2213,7 +2196,7 @@ mod tests {
         fs::write(&module_path, module_source).expect("write fake package");
         let output = Command::new(python_command())
             .arg("-c")
-            .arg(build_driver_script(&module_path, "fixture", protocol))
+            .arg(build_driver_script(&module_path, protocol))
             .output()
             .expect("run python driver");
         let _ = fs::remove_dir_all(&dir);
@@ -2236,7 +2219,7 @@ mod tests {
     #[test]
     fn exact_api_main_is_required_and_invoked() {
         let output = run_fixture_driver(
-            "import types\ndef create_fixture(host):\n    return types.SimpleNamespace(api=types.SimpleNamespace(main=lambda: None))\n",
+            "import types\ndef create(host):\n    return types.SimpleNamespace(api=types.SimpleNamespace(main=lambda: None))\n",
             RunnerProtocol::EmptyApiMain,
         );
         assert!(
@@ -2250,7 +2233,6 @@ mod tests {
     fn generated_driver_uses_native_facade_selectors() {
         let script = build_driver_script(
             Path::new("fixture.py"),
-            "fixture",
             RunnerProtocol::NewtypeVisibilityFacade,
         );
         assert!(script.contains("'types': 'types'"));
@@ -2259,11 +2241,7 @@ mod tests {
 
     #[test]
     fn public_word_names_driver_pins_affixes_and_nested_selectors() {
-        let script = build_driver_script(
-            Path::new("fixture.py"),
-            "fixture",
-            RunnerProtocol::PublicWordNames,
-        );
+        let script = build_driver_script(Path::new("fixture.py"), RunnerProtocol::PublicWordNames);
         for literal in [
             "word_api.read_word()",
             "word_api._read_word()",
@@ -2288,7 +2266,6 @@ mod tests {
     fn selector_collision_oracle_checks_each_role_adapter() {
         let script = build_driver_script(
             Path::new("fixture.py"),
-            "fixture",
             RunnerProtocol::FacadeSelectorCollisions,
         );
         assert!(
@@ -2303,7 +2280,6 @@ mod tests {
     fn multilabel_driver_uses_the_exact_type_selector() {
         let script = build_driver_script(
             Path::new("fixture.py"),
-            "fixture",
             RunnerProtocol::ExportMultilabelRoundtrip,
         );
         assert!(script.contains("'A': 'A'"));
@@ -2314,14 +2290,14 @@ mod tests {
     #[test]
     fn missing_or_non_callable_exact_main_is_an_error() {
         let missing = run_fixture_driver(
-            "import types\ndef create_fixture(host):\n    return types.SimpleNamespace(main=types.SimpleNamespace(main=lambda: None))\n",
+            "import types\ndef create(host):\n    return types.SimpleNamespace(main=types.SimpleNamespace(main=lambda: None))\n",
             RunnerProtocol::EmptyApiMain,
         );
         assert!(!missing.status.success());
         assert!(String::from_utf8_lossy(&missing.stderr).contains("missing main module `api`"));
 
         let non_callable = run_fixture_driver(
-            "import types\ndef create_fixture(host):\n    return types.SimpleNamespace(api=types.SimpleNamespace(main=1))\n",
+            "import types\ndef create(host):\n    return types.SimpleNamespace(api=types.SimpleNamespace(main=1))\n",
             RunnerProtocol::EmptyApiMain,
         );
         assert!(!non_callable.status.success());
@@ -2335,17 +2311,14 @@ mod tests {
     fn generated_host_constructs_applicable_protocol_bodies_and_rejects_rust_only() {
         let dir = temp_dir("all-host-bodies");
         let module_path = dir.join("fake_pkg.py");
-        fs::write(
-            &module_path,
-            "def create_fake_pkg(host):\n    return object()\n",
-        )
-        .expect("write fake package");
+        fs::write(&module_path, "def create(host):\n    return object()\n")
+            .expect("write fake package");
 
         for protocol in all_protocols() {
             if protocol.contract().execution == ProtocolExecution::Invoke(ExportDriver::Coexist) {
                 continue;
             }
-            let script = build_driver_script(&module_path, "fixture", *protocol).replace(
+            let script = build_driver_script(&module_path, *protocol).replace(
                 "\nmodule = _load_package(MODULE_PATH)",
                 "\nsys.exit(0)\nmodule = _load_package(MODULE_PATH)",
             );
@@ -2440,7 +2413,7 @@ mod tests {
     #[test]
     fn selected_role_driver_keeps_equal_primitive_roles_distinct() {
         let module = r#"import types
-def create_fixture(host):
+def create(host):
     def main():
         count = host.count_from_kio(40)
         two = host.count_from_kio(2)
@@ -2476,7 +2449,7 @@ class BoxStorage:
     def from_native(cls, value): return cls(value)
     @classmethod
     def to_native(cls, value): return value.value
-def create_fixture(host):
+def create(host):
     def main():
         box = host.testapi.arith.box_make(42)
         if type(box) is not BoxStorage:

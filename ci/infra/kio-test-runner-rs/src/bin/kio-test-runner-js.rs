@@ -27,8 +27,7 @@
 //!       an ES module via `Module::declare`, then `eval()` and
 //!       synchronously drain the resulting promise.
 //!    3. Build the runner's default host record and call the branded
-//!       `create<Handle>(host)` factory — its name derived from the
-//!       effective artifact namespace — to instantiate the package.
+//!       `create(host)` factory to instantiate the package.
 //!    4. If the resulting package value exposes a callable `main`,
 //!       invoke it.
 //!
@@ -79,8 +78,7 @@ Usage: kio-test-runner-js [--protocol <name>] <output-dir>
 
 Evaluate the ES module emitted by `kio build js` in an embedded JS
 engine. The runner instantiates the package via the branded
-`create<Handle>(host)` factory (its name derived from the harness-supplied
-effective artifact namespace) with a small default host record (see the module docs); if the
+`create(host)` factory with a small default host record (see the module docs); if the
 returned package exposes a callable `main`, it's invoked.
 
 Arguments:

@@ -1,0 +1,2 @@
+invalid naming `package`
+a Cargo package name must start with an ASCII letter or underscore

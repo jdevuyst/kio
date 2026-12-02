@@ -16,7 +16,7 @@ impl open::ContinuationImpl<open::Continuation<Action>> for Return {
     }
 }
 fn main() {
-    let pkg = contacts::create_contacts(Host);
+    let pkg = contacts::create(Host);
     assert_eq!(pkg.contacts.run(), "native");
     let ordinary = pkg.contacts.offer();
     assert_eq!(ordinary.call(), "native");

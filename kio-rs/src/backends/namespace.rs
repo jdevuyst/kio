@@ -1,48 +1,20 @@
-//! Package namespaces and their deterministic public facade brands.
-//!
-//! Source-derived artifact/import names follow each host's module convention.
-//! Public brands preserve source word boundaries and underscore affixes.
-//! Fixed host/support conflicts use reserved exact frames, independently of
-//! declaration occupancy. Explicit overrides retain their host validators.
+//! Native module names, their target-specific validation, and source-derived public package types.
 
-use super::public_names::{encode_source_identity, host_name_core};
+use super::public_names::host_name_core;
+use super::skin::windows_device_component;
 
-const DEFAULT_ESCAPE: &str = "__kio_pkg_";
-
-fn escaped_default_namespace(source: &str) -> String {
-    format!("{DEFAULT_ESCAPE}{}", encode_source_identity(source))
-}
-
-fn source_brand(source: &str, force_frame: bool) -> String {
+fn title_case(source: &str) -> String {
     let mut title = host_name_core(source);
     if let Some(index) = title.bytes().position(|byte| byte.is_ascii_alphabetic()) {
         title[index..index + 1].make_ascii_uppercase();
     }
-    if force_frame || source.starts_with('_') || source.ends_with('_') {
-        format!("KioPkg_{}", encode_source_identity(&title))
-    } else {
-        title
-    }
+    title
 }
 
-fn escaped_default_source(namespace: &str) -> Option<String> {
-    let encoded = namespace.strip_prefix(DEFAULT_ESCAPE)?;
-    let mut source = String::new();
-    let mut chars = encoded.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '_' {
-            if chars.next()? != 'u' {
-                return None;
-            }
-            source.push('_');
-        } else {
-            source.push(ch);
-        }
-    }
-    // Only unmarked defaults need keyword/support escaping. Keeping this
-    // domain unmarked separates its forced frame from affixed source brands.
-    (crate::naming::is_value_name(&source) && !source.starts_with('_') && !source.ends_with('_'))
-        .then_some(source)
+/// Name a public handle from its Kio package declaration. A leading underscore
+/// marks a private name in Python, so the public type starts at the first word.
+pub(crate) fn source_package_type_name(source: &str) -> String {
+    title_case(source.trim_start_matches('_'))
 }
 
 /// Rust reserved words (strict + reserved, 2024 edition, plus the
@@ -58,8 +30,7 @@ const RUST_KEYWORDS: &[&str] = &[
     "typeof", "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
 ];
 
-/// Java reserved words (keywords + literals + contextual `var` /
-/// `record`-safe set). A package-declaration segment or generated
+/// Java reserved words and literals. A package-declaration segment or generated
 /// identifier colliding with one is unusable from host code, so the
 /// default derivation mangles and explicit values reject them.
 const JAVA_KEYWORDS: &[&str] = &[
@@ -133,111 +104,49 @@ pub(crate) fn java_member_identifier_ok(name: &str) -> bool {
     java_ident_grammar_ok(name) && !JAVA_KEYWORDS.contains(&name)
 }
 
-/// These file-named support classes share the handle's Java package.
-/// Their identities are reserved independently of the package's declarations.
-const JAVA_SUPPORT_BRANDS: &[&str] = &["KioRuntime", "Shapes"];
-
 pub fn default_java_namespace(pkg_name: &str) -> String {
     if JAVA_KEYWORDS.contains(&pkg_name)
-        || JAVA_SUPPORT_BRANDS.contains(&source_brand(pkg_name, false).as_str())
+        || java_package_import_issue(pkg_name).is_some()
+        || windows_device_component(pkg_name)
     {
-        escaped_default_namespace(pkg_name)
+        format!("{pkg_name}_")
     } else {
         pkg_name.to_owned()
     }
 }
 
-/// Validate an explicit java `namespace` value: a dotted chain of Java
+pub(crate) fn java_package_import_issue(name: &str) -> Option<&'static str> {
+    (name.split('.').next() == Some("java"))
+        .then_some("ordinary JVM applications cannot load classes in packages rooted at `java`")
+}
+
+/// Validate the explicit Java code package: a dotted chain of Java
 /// identifiers (`com.acme.greeter`), no segment a reserved word.
 pub fn validate_java_namespace(value: &str) -> Result<(), String> {
     if value.is_empty() || !value.split('.').all(java_ident_grammar_ok) {
-        return Err(format!(
-            "invalid `namespace` value `{value}` for the `java` backend: a Java package name is a `.`-separated chain of Java identifiers"
-        ));
+        return Err("a Java package name is a `.`-separated chain of Java identifiers".to_owned());
     }
     if let Some(kw) = value.split('.').find(|s| JAVA_KEYWORDS.contains(s)) {
         return Err(format!(
-            "invalid `namespace` value `{value}` for the `java` backend: \
-             segment `{kw}` is a Java reserved word, so the `package` \
+            "segment `{kw}` is a Java reserved word, so the `package` \
              declaration would not compile"
-        ));
-    }
-    let brand = pascal_case(value.rsplit('.').next().unwrap_or(value));
-    if value
-        .rsplit('.')
-        .next()
-        .unwrap_or(value)
-        .trim_matches('_')
-        .is_empty()
-    {
-        return Err(format!(
-            "invalid `namespace` value `{value}` for the `java` backend: \
-             no branded facade name can be derived from its final segment"
-        ));
-    }
-    if JAVA_SUPPORT_BRANDS.contains(&brand.as_str()) {
-        return Err(format!(
-            "invalid `namespace` value `{value}` for the `java` backend: \
-             its handle `{brand}` collides with the emitted support class \
-             `{brand}.java`"
         ));
     }
     Ok(())
 }
 
-/// Source spelling is the crate namespace; fixed keywords use the exact
-/// default-escape class outside the user package-name image.
+pub(crate) fn rust_crate_import_issue(name: &str) -> Option<&'static str> {
+    (name == "std").then_some(
+        "this crate name conflicts with the Rust standard library in ordinary Cargo clients",
+    )
+}
+
 pub fn default_rust_namespace(pkg_name: &str) -> String {
-    if RUST_KEYWORDS.contains(&pkg_name) {
-        escaped_default_namespace(pkg_name)
+    if RUST_KEYWORDS.contains(&pkg_name) || rust_crate_import_issue(pkg_name).is_some() {
+        format!("{pkg_name}_")
     } else {
         pkg_name.to_owned()
     }
-}
-
-/// Derive a public brand from the effective namespace alone. Source-shaped
-/// names use readable word casing and exact affix frames; escaped defaults
-/// reconstruct their unmarked source component. Every other host override
-/// uses an exact byte frame, disjoint from both source-derived brand classes.
-/// Uppercase-module hosts use their effective namespace directly instead.
-pub fn pascal_case(name: &str) -> String {
-    if let Some(source) = escaped_default_source(name) {
-        return source_brand(&source, true);
-    }
-    if crate::naming::is_value_name(name) {
-        return source_brand(name, false);
-    }
-    let mut brand = String::from("KioNs_");
-    for byte in name.bytes() {
-        use std::fmt::Write;
-        write!(&mut brand, "{byte:02x}").expect("writing a string cannot fail");
-    }
-    brand
-}
-
-/// Public package component inside a value-level factory's fixed frame.
-pub fn value_brand(namespace: &str) -> String {
-    let mut brand = pascal_case(namespace);
-    if !brand.starts_with("KioPkg_") && !brand.starts_with("KioNs_") {
-        brand[..1].make_ascii_lowercase();
-    }
-    brand
-}
-
-/// Value-level brand for Rust and Python factories, preserving source snake case.
-pub fn snake_value_brand(namespace: &str) -> String {
-    if let Some(source) = escaped_default_source(namespace) {
-        return format!("__kio_pkg_{}", encode_source_identity(&source));
-    }
-    if crate::naming::is_value_name(namespace) {
-        return namespace.to_owned();
-    }
-    let mut brand = String::from("__kio_ns_");
-    for byte in namespace.bytes() {
-        use std::fmt::Write;
-        write!(&mut brand, "{byte:02x}").expect("writing a string cannot fail");
-    }
-    brand
 }
 
 /// The 25 Go keywords. A Go package named after one is unusable from
@@ -271,18 +180,13 @@ const GO_KEYWORDS: &[&str] = &[
     "var",
 ];
 
-/// Go package names a host cannot import: `main` is the program
-/// package (Go rejects `import "main"`), and `internal` is
-/// import-restricted as a path element. A default deriving one would
-/// emit an artifact no host could load, so they mangle exactly like
-/// keywords.
-const GO_UNIMPORTABLE: &[&str] = &["internal", "main"];
+const GO_MAIN_PACKAGE: &str = "main";
 
 /// Default Go package clauses retain source spelling unless Go rejects the
 /// name as an import qualifier. Public roles are scoped by that qualifier.
 pub fn default_go_namespace(pkg_name: &str) -> String {
-    if GO_KEYWORDS.contains(&pkg_name) || GO_UNIMPORTABLE.contains(&pkg_name) {
-        escaped_default_namespace(pkg_name)
+    if GO_KEYWORDS.contains(&pkg_name) || pkg_name == GO_MAIN_PACKAGE {
+        format!("{pkg_name}_")
     } else {
         pkg_name.to_owned()
     }
@@ -298,26 +202,18 @@ pub fn validate_go_namespace(value: &str) -> Result<(), String> {
         .is_some_and(|c| c.is_ascii_lowercase() || c == '_');
     let rest_ok = chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
     if !(first_ok && rest_ok) {
-        return Err(format!(
-            "invalid `namespace` value `{value}` for the `go` backend: a Go package name matches `[a-z_][a-z0-9_]*`"
-        ));
+        return Err("a Go package name matches `[a-z_][a-z0-9_]*`".to_owned());
     }
     if GO_KEYWORDS.contains(&value) {
         return Err(format!(
-            "invalid `namespace` value `{value}` for the `go` backend: \
-             `{value}` is a Go keyword, so host code could not qualify the package"
+            "`{value}` is a Go keyword, so host code could not qualify the package"
         ));
     }
-    if GO_UNIMPORTABLE.contains(&value) {
-        return Err(format!(
-            "invalid `namespace` value `{value}` for the `go` backend: a Go host cannot import a package named `{value}`"
-        ));
+    if value == GO_MAIN_PACKAGE {
+        return Err(format!("a Go host cannot import a package named `{value}`"));
     }
     if value == "_" {
-        return Err(format!(
-            "invalid `namespace` value `{value}` for the `go` backend: \
-             the blank identifier cannot qualify a package"
-        ));
+        return Err("the blank identifier cannot qualify a package".to_owned());
     }
     Ok(())
 }
@@ -333,23 +229,16 @@ pub fn validate_rust_namespace(value: &str) -> Result<(), String> {
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
     let rest_ok = chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     if !(first_ok && rest_ok) {
-        return Err(format!(
-            "invalid `namespace` value `{value}` for the `rust` backend: \
-             a crate name matches `[A-Za-z_][A-Za-z0-9_-]*`"
-        ));
+        return Err("a crate name matches `[A-Za-z_][A-Za-z0-9_-]*`".to_owned());
     }
     let crate_ident = value.replace('-', "_");
     if RUST_KEYWORDS.contains(&crate_ident.as_str()) {
         return Err(format!(
-            "invalid `namespace` value `{value}` for the `rust` backend: \
-             `{crate_ident}` is a Rust keyword, so host code could not `use` the crate"
+            "`{crate_ident}` is a Rust keyword, so host code could not `use` the crate"
         ));
     }
     if crate_ident.trim_matches('_').is_empty() {
-        return Err(format!(
-            "invalid `namespace` value `{value}` for the `rust` backend: \
-             no branded facade name can be derived from it"
-        ));
+        return Err("a crate name needs at least one letter or digit".to_owned());
     }
     Ok(())
 }
@@ -380,28 +269,32 @@ pub(crate) fn is_python_keyword(name: &str) -> bool {
 
 pub(crate) const PYTHON_STATIC_NAMESPACE: &str = "kio_static";
 
-/// Python module stems retain source spelling; hard keywords and the static
-/// support namespace use the exact
-/// default-escape class so the emitted module remains importable.
-///
-/// A stem that shadows a standard-library module (a package named `json`,
-/// say) is **not** mangled. Python import resolution is the host's to
-/// control — `sys.path` order decides which `json` wins, and a host that
-/// loads the artifact by file path (as the test runner does) sidesteps
-/// the module namespace entirely — so a stdlib-name collision is
-/// resolvable rather than fatal. Mangling it would corrupt the branded
-/// name for a case the host already governs; `specs/backends/python.md`
-/// § Output layout documents the resolution as the host's responsibility.
+const PYTHON_STDLIB_ROOT_NAMES: &[&str] = include!("python/stdlib_root_names.rs");
+
+pub(crate) fn python_package_import_issue(name: &str) -> Option<&'static str> {
+    match name {
+        "__main__" => Some("Python uses this import name for the application's entry module"),
+        name if PYTHON_STDLIB_ROOT_NAMES.binary_search(&name).is_ok() => Some(
+            "a standard CPython module with this name can take precedence over the installed library",
+        ),
+        _ => None,
+    }
+}
+
 pub fn default_python_namespace(pkg_name: &str) -> String {
-    if PYTHON_KEYWORDS.contains(&pkg_name) || pkg_name == PYTHON_STATIC_NAMESPACE {
-        escaped_default_namespace(pkg_name)
+    if PYTHON_KEYWORDS.contains(&pkg_name)
+        || pkg_name == PYTHON_STATIC_NAMESPACE
+        || python_package_import_issue(pkg_name).is_some()
+        || windows_device_component(pkg_name)
+    {
+        format!("{pkg_name}_")
     } else {
         pkg_name.to_owned()
     }
 }
 
 /// Explicit Python module stems use the host's ASCII identifier grammar and
-/// exclude hard keywords and static support. The public factory component uses `snake_value_brand`.
+/// exclude hard keywords and static support.
 pub fn validate_python_namespace(value: &str) -> Result<(), String> {
     let mut chars = value.chars();
     let first_ok = chars
@@ -409,52 +302,32 @@ pub fn validate_python_namespace(value: &str) -> Result<(), String> {
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
     let rest_ok = chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
     if !(first_ok && rest_ok) {
-        return Err(format!(
-            "invalid `namespace` value `{value}` for the `python` backend: a module stem matches `[A-Za-z_][A-Za-z0-9_]*`"
-        ));
+        return Err("a module stem matches `[A-Za-z_][A-Za-z0-9_]*`".to_owned());
     }
     if PYTHON_KEYWORDS.contains(&value) {
         return Err(format!(
-            "invalid `namespace` value `{value}` for the `python` backend: \
-             `{value}` is a Python keyword, so host code could not `import` the module"
+            "`{value}` is a Python keyword, so host code could not `import` the module"
         ));
     }
     if value == PYTHON_STATIC_NAMESPACE {
-        return Err(format!(
-            "invalid `namespace` value `{value}` for the `python` backend: \
-             this name belongs to generated shared type definitions"
-        ));
+        return Err("this name belongs to generated shared type definitions".to_owned());
     }
     Ok(())
 }
 
-/// Default namespace for the js and ts backends: the kio package name is
-/// the artifact stem verbatim (`<ns>.js` / `<ns>.d.ts`), and that stem
-/// doubles as the brand root. A package name is an `IDENT`
-/// (`[A-Za-z_][A-Za-z0-9_]*` — `specs/grammar.md`), so it always starts
-/// an identifier and is therefore always brandable; nothing is mangled.
-///
-/// No reserved-word mangling is needed (unlike Go / Java): the brand is
-/// the *PascalCased* stem, so the handle (`Greeter`) and host type
-/// (`GreeterHost`) capitalize their initial and can never spell a
-/// (lower-case) JS reserved word, and the factory is `create`-prefixed
-/// (`createGreeter`). The stem itself only ever occupies a filename and
-/// object-property positions, where JS admits reserved words.
-///
-/// One `js` pair serves **both** the `js` and `ts` build arms: the
-/// `.d.ts` skin types the same byte-identical `.js`, so both derive the
-/// stem and brand from it identically.
+/// The shared JS/TS file stem follows the Kio package name and escapes
+/// Windows device names. Both targets export `create` from the same ES module.
 pub fn default_js_namespace(pkg_name: &str) -> String {
-    pkg_name.to_owned()
+    if windows_device_component(pkg_name) {
+        format!("{pkg_name}_")
+    } else {
+        pkg_name.to_owned()
+    }
 }
 
 /// Validate an explicit js / ts `namespace` value: a portable module
-/// stem `[A-Za-z_][A-Za-z0-9_]*` — the `<ns>.js` / `<ns>.d.ts` artifact
-/// stem, which must also be brandable (PascalCased into the handle
-/// `<Handle>`, the host type `<Handle>Host`, and the factory
-/// `create<Handle>`). A leading identifier char is guaranteed by the
-/// grammar, so every accepted value is well-formed as a brand root.
-/// Shared by the `js` and `ts` arms — the two artifacts share a stem.
+/// stem `[A-Za-z_][A-Za-z0-9_]*`, shared by the JavaScript implementation
+/// and TypeScript declaration file.
 pub fn validate_js_namespace(value: &str) -> Result<(), String> {
     let mut chars = value.chars();
     let first_ok = chars
@@ -464,9 +337,7 @@ pub fn validate_js_namespace(value: &str) -> Result<(), String> {
     if first_ok && rest_ok {
         return Ok(());
     }
-    Err(format!(
-        "invalid `namespace` value `{value}` for the `js`/`ts` backend: a module stem matches `[A-Za-z_][A-Za-z0-9_]*`"
-    ))
+    Err("a module stem matches `[A-Za-z_][A-Za-z0-9_]*`".to_owned())
 }
 
 /// Swift reserved words. A module name or a generated identifier (the
@@ -532,27 +403,11 @@ const SWIFT_KEYWORDS: &[&str] = &[
     "Any",
 ];
 
-/// Swift stdlib / framework module names whose shadowing breaks
-/// compilation. `Swift` is rejected by swiftc outright (`module name
-/// "Swift" is reserved for the standard library`) and is implicitly
-/// imported by every emitted file; `Foundation` link-collides for any
-/// host that also imports the real Foundation (the test runner's driver
-/// does, and most hosts do). Either is legal-looking but unloadable —
-/// the Swift analogue of Go's `main` / `internal` — so the default
-/// derivation mangles them and explicit values reject them.
+// `Swift` is reserved by swiftc. A module named `Foundation` hides the
+// standard Foundation module in ordinary imports.
 const SWIFT_STDLIB_MODULES: &[&str] = &["Foundation", "Swift"];
 
-/// Whether a PascalCase Swift name collides with a reserved word or a
-/// shadowing stdlib module — the two classes the default derivation
-/// mangles and explicit `namespace` values reject.
-fn swift_name_reserved(name: &str) -> bool {
-    SWIFT_KEYWORDS.contains(&name) || SWIFT_STDLIB_MODULES.contains(&name)
-}
-
-/// Branded handle names colliding with the Swift backend's top-level support
-/// declarations. The exact fixed names and generated-name grammars are
-/// reserved so the handle never redeclares a shape, nominal carrier, abstract
-/// application, or rank-N witness in the artifact module.
+// These generated types can shadow a same-named module in dot qualification.
 const SWIFT_SUPPORT_BRANDS: &[&str] = &[
     "KioUnit",
     "Product",
@@ -580,45 +435,42 @@ fn swift_support_brand_collision(value: &str) -> bool {
 }
 
 pub fn default_swift_namespace(pkg_name: &str) -> String {
-    let base = source_brand(pkg_name, false);
-    if swift_name_reserved(&base) || swift_support_brand_collision(&base) {
-        source_brand(pkg_name, true)
+    let name = source_package_type_name(pkg_name);
+    if SWIFT_KEYWORDS.contains(&name.as_str())
+        || SWIFT_STDLIB_MODULES.contains(&name.as_str())
+        || swift_support_brand_collision(&name)
+    {
+        let stem = name.trim_end_matches('_');
+        let affix = &name[stem.len()..];
+        format!("{stem}Package{affix}")
+    } else if windows_device_component(&name) {
+        format!("{name}_")
     } else {
-        base
+        name
     }
 }
 
-/// Validate an explicit swift `namespace` value: a Swift module name the
-/// host writes in `import <value>`. Requires a **capital initial** (what
-/// the default PascalCase derivation produces — Swift's UpperCamelCase
-/// module convention), then `[A-Za-z0-9_]*`; rejects reserved words and
-/// shadowing stdlib modules. Requiring the capital initial keeps the
-/// branded handle's case split deterministic and the module==handle shape
-/// consistent with the default.
+/// Validate the capital-initial Swift module name the host writes in an import.
 pub fn validate_swift_namespace(value: &str) -> Result<(), String> {
     let mut chars = value.chars();
     let first_ok = chars.next().is_some_and(|c| c.is_ascii_uppercase());
     let rest_ok = chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
     if !(first_ok && rest_ok) {
-        return Err(format!(
-            "invalid `namespace` value `{value}` for the `swift` backend: a Swift module name matches `[A-Z][A-Za-z0-9_]*` (a capital initial, matching the default derivation)"
-        ));
+        return Err("a Swift module name matches `[A-Z][A-Za-z0-9_]*` (a capital initial, matching the default derivation)".to_owned());
     }
     if SWIFT_KEYWORDS.contains(&value) {
         return Err(format!(
-            "invalid `namespace` value `{value}` for the `swift` backend: \
-             `{value}` is a Swift reserved word, so host code could not `import` it"
+            "`{value}` is a Swift reserved word, so host code could not `import` it"
         ));
     }
     if SWIFT_STDLIB_MODULES.contains(&value) {
         return Err(format!(
-            "invalid `namespace` value `{value}` for the `swift` backend: `{value}` shadows a Swift stdlib module the artifact or its host imports"
+            "`{value}` shadows a Swift stdlib module the artifact or its host imports"
         ));
     }
     if swift_support_brand_collision(value) {
         return Err(format!(
-            "invalid `namespace` value `{value}` for the `swift` backend: \
-             it collides with a generated Swift support type named `{value}`"
+            "it collides with a generated Swift support type named `{value}`"
         ));
     }
     Ok(())
@@ -630,14 +482,14 @@ pub fn validate_swift_namespace(value: &str) -> Result<(), String> {
 /// with an uppercase letter, so a keyword collision is impossible.
 const HASKELL_RESERVED_MODULES: &[&str] = &["Main", "Prelude"];
 
-/// Haskell module names use the public brand, including the exact package
-/// frame for affixes and fixed `Main`/`Prelude` conflicts.
 pub fn default_haskell_namespace(pkg_name: &str) -> String {
-    let base = source_brand(pkg_name, false);
-    if HASKELL_RESERVED_MODULES.contains(&base.as_str()) {
-        source_brand(pkg_name, true)
+    let name = source_package_type_name(pkg_name);
+    if HASKELL_RESERVED_MODULES.contains(&name.as_str()) {
+        format!("{name}Package")
+    } else if windows_device_component(&name) {
+        format!("{name}_")
     } else {
-        base
+        name
     }
 }
 
@@ -659,13 +511,11 @@ fn haskell_module_segment_ok(segment: &str) -> bool {
 /// colliding with neither the program `Main` nor the implicit `Prelude`).
 pub fn validate_haskell_namespace(value: &str) -> Result<(), String> {
     if value.is_empty() || !value.split('.').all(haskell_module_segment_ok) {
-        return Err(format!(
-            "invalid `namespace` value `{value}` for the `haskell` backend: a GHC module name is a `.`-separated chain of segments each matching `[A-Z][A-Za-z0-9_']*`"
-        ));
+        return Err("a GHC module name is a `.`-separated chain of segments each matching `[A-Z][A-Za-z0-9_']*`".to_owned());
     }
     if HASKELL_RESERVED_MODULES.contains(&value) {
         return Err(format!(
-            "invalid `namespace` value `{value}` for the `haskell` backend: a module named `{value}` collides with the host's own `{value}` (the program's `Main`, or the implicit `Prelude`)"
+            "a module named `{value}` collides with the host's own `{value}` (the program's `Main`, or the implicit `Prelude`)"
         ));
     }
     Ok(())
@@ -676,10 +526,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn automatic_names_and_brands_preserve_affixes_and_fixed_conflicts() {
+    fn default_module_names_are_valid_for_each_backend() {
         let sources = [
             "foo",
             "_foo",
+            "_my_app_",
+            "_kio_forall_",
             "foo_",
             "foo__",
             "foo_bar",
@@ -721,37 +573,14 @@ mod tests {
             ),
         ];
         for (host, default, validate) in rules {
-            let mut namespaces = std::collections::BTreeSet::new();
-            let mut brands = std::collections::BTreeSet::new();
             for source in sources {
                 let namespace = default(source);
                 assert!(
                     validate(&namespace).is_ok(),
                     "{host}: {source} -> {namespace}"
                 );
-                let brand = if matches!(host, "swift" | "haskell") {
-                    namespace.clone()
-                } else {
-                    pascal_case(&namespace)
-                };
-                assert!(brands.insert(brand), "{host}: brand for {source}");
-                assert!(
-                    namespaces.insert(namespace),
-                    "{host}: namespace for {source}"
-                );
             }
         }
-        for (source, brand) in [
-            ("foo_bar", "FooBar"),
-            ("_foo_bar", "KioPkg__uFooBar"),
-            ("foo_bar_", "KioPkg_FooBar_u"),
-            ("foo_bar__", "KioPkg_FooBar_u_u"),
-            ("__kio_pkg_class", "KioPkg_Class"),
-        ] {
-            assert_eq!(pascal_case(source), brand);
-        }
-        assert_eq!(value_brand("foo_bar"), "fooBar");
-        assert_eq!(value_brand("_foo_bar"), "KioPkg__uFooBar");
     }
 
     #[test]
@@ -767,8 +596,17 @@ mod tests {
 
     #[test]
     fn rust_default_mangles_keyword_collisions() {
-        assert_eq!(default_rust_namespace("match"), "__kio_pkg_match");
-        assert_eq!(default_rust_namespace("crate"), "__kio_pkg_crate");
+        assert_eq!(default_rust_namespace("match"), "match_");
+        assert_eq!(default_rust_namespace("crate"), "crate_");
+    }
+
+    #[test]
+    fn rust_default_avoids_the_ordinary_std_crate_collision() {
+        assert_eq!(default_rust_namespace("std"), "std_");
+        assert!(rust_crate_import_issue("std").is_some());
+        assert!(validate_rust_namespace("std").is_ok());
+        assert_eq!(default_rust_namespace("alloc"), "alloc");
+        assert_eq!(default_rust_namespace("core"), "core");
     }
 
     #[test]
@@ -789,44 +627,6 @@ mod tests {
     }
 
     #[test]
-    fn namespace_brands_preserve_word_and_override_identity() {
-        assert_eq!(pascal_case("greeter"), "Greeter");
-        assert_eq!(pascal_case("csv_reconcile"), "CsvReconcile");
-        assert_eq!(pascal_case("two-part"), "KioNs_74776f2d70617274");
-        assert_eq!(pascal_case("a__b"), "KioNs_615f5f62");
-    }
-
-    #[test]
-    fn explicit_namespaces_cannot_impersonate_another_brand_domain() {
-        let namespaces = [
-            "foo_bar",
-            "FooBar",
-            "a__b",
-            "KioNs_615f5f62",
-            "_foo",
-            "KioPkg__uFoo",
-            "foo_",
-            "__kio_pkg_foo_u",
-            "__kio_pkg__ufoo",
-            "__kio_pkg_foo",
-            "KioPkg_Foo",
-        ];
-        let mut brands = std::collections::BTreeSet::new();
-        let mut factories = std::collections::BTreeSet::new();
-        for namespace in namespaces {
-            assert!(validate_js_namespace(namespace).is_ok());
-            assert!(validate_python_namespace(namespace).is_ok());
-            assert!(validate_java_namespace(namespace).is_ok());
-            assert!(brands.insert(pascal_case(namespace)), "{namespace}");
-            assert!(factories.insert(value_brand(namespace)), "{namespace}");
-        }
-        assert_eq!(pascal_case("FooBar"), "KioNs_466f6f426172");
-        assert_eq!(pascal_case("__kio_pkg_foo"), "KioPkg_Foo");
-        assert!(pascal_case("__kio_pkg_foo_u").starts_with("KioNs_"));
-        assert!(pascal_case("__kio_pkg__ufoo").starts_with("KioNs_"));
-    }
-
-    #[test]
     fn go_default_is_the_package_name() {
         assert_eq!(default_go_namespace("greeter"), "greeter");
         assert_eq!(default_go_namespace("csv_reconcile"), "csv_reconcile");
@@ -834,14 +634,14 @@ mod tests {
 
     #[test]
     fn go_default_mangles_keyword_collisions() {
-        assert_eq!(default_go_namespace("select"), "__kio_pkg_select");
-        assert_eq!(default_go_namespace("type"), "__kio_pkg_type");
+        assert_eq!(default_go_namespace("select"), "select_");
+        assert_eq!(default_go_namespace("type"), "type_");
     }
 
     #[test]
     fn go_default_mangles_unimportable_package_names() {
-        assert_eq!(default_go_namespace("main"), "__kio_pkg_main");
-        assert_eq!(default_go_namespace("internal"), "__kio_pkg_internal");
+        assert_eq!(default_go_namespace("main"), "main_");
+        assert_eq!(default_go_namespace("internal"), "internal");
     }
 
     #[test]
@@ -864,18 +664,24 @@ mod tests {
     #[test]
     fn go_explicit_value_rejects_unimportable_package_names() {
         assert!(validate_go_namespace("main").is_err());
-        assert!(validate_go_namespace("internal").is_err());
+        assert!(validate_go_namespace("internal").is_ok());
     }
 
     #[test]
     fn java_default_is_the_package_name() {
         assert_eq!(default_java_namespace("greeter"), "greeter");
+        assert_eq!(default_java_namespace("java"), "java_");
+        assert!(java_package_import_issue("java.acme").is_some());
+        assert!(validate_java_namespace("java.acme").is_ok());
+        for package in ["javax.acme", "org.java", "java_"] {
+            assert!(java_package_import_issue(package).is_none());
+        }
     }
 
     #[test]
     fn java_default_mangles_keyword_collisions() {
-        assert_eq!(default_java_namespace("package"), "__kio_pkg_package");
-        assert_eq!(default_java_namespace("import"), "__kio_pkg_import");
+        assert_eq!(default_java_namespace("package"), "package_");
+        assert_eq!(default_java_namespace("import"), "import_");
     }
 
     #[test]
@@ -901,26 +707,60 @@ mod tests {
     }
 
     #[test]
-    fn python_default_leaves_soft_keywords_and_stdlib_names_alone() {
-        // Soft keywords import fine, and a stdlib shadow is the host's to
-        // resolve — neither is mangled.
-        assert_eq!(default_python_namespace("match"), "match");
-        assert_eq!(default_python_namespace("main"), "main");
-        assert_eq!(default_python_namespace("json"), "json");
+    fn python_default_keeps_ordinary_names_and_soft_keywords() {
+        for name in ["match", "main", "acme_calendar", "json_", "winreg_"] {
+            assert_eq!(default_python_namespace(name), name);
+            assert_eq!(python_package_import_issue(name), None);
+        }
     }
 
     #[test]
     fn python_default_mangles_keyword_collisions() {
-        assert_eq!(default_python_namespace("import"), "__kio_pkg_import");
-        assert_eq!(default_python_namespace("class"), "__kio_pkg_class");
-        assert_eq!(
-            default_python_namespace("kio_static"),
-            "__kio_pkg_kio_ustatic"
-        );
+        assert_eq!(default_python_namespace("import"), "import_");
+        assert_eq!(default_python_namespace("class"), "class_");
+        assert_eq!(default_python_namespace("class_"), "class_");
+        assert_eq!(default_python_namespace("kio_static"), "kio_static_");
         for name in ["kio_static_v1", "kio_static_tools", "kio_static2"] {
             assert_eq!(default_python_namespace(name), name);
             assert!(validate_python_namespace(name).is_ok());
         }
+    }
+
+    #[test]
+    fn python_default_avoids_stdlib_root_names_on_supported_platforms() {
+        for name in [
+            "sys",
+            "builtins",
+            "_io",
+            "time",
+            "marshal",
+            "errno",
+            "__main__",
+            "calendar",
+            "json",
+            "types",
+            "typing",
+            "winreg",
+            "_scproxy",
+            "posix",
+            "tomllib",
+            "annotationlib",
+            "profiling",
+        ] {
+            assert_eq!(default_python_namespace(name), format!("{name}_"));
+            assert!(python_package_import_issue(name).is_some());
+            assert!(validate_python_namespace(name).is_ok());
+        }
+        assert!(
+            PYTHON_STDLIB_ROOT_NAMES
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+        );
+        assert!(PYTHON_STDLIB_ROOT_NAMES.iter().all(|name| {
+            PYTHON_STDLIB_ROOT_NAMES
+                .binary_search(&format!("{name}_").as_str())
+                .is_err()
+        }));
     }
 
     #[test]
@@ -948,9 +788,6 @@ mod tests {
     fn js_default_is_the_package_name_verbatim() {
         assert_eq!(default_js_namespace("greeter"), "greeter");
         assert_eq!(default_js_namespace("csv_reconcile"), "csv_reconcile");
-        // No reserved-word mangling: the PascalCased brand can't collide
-        // with a JS reserved word, and the stem is only ever a filename /
-        // property key.
         assert_eq!(default_js_namespace("class"), "class");
     }
 
@@ -974,35 +811,17 @@ mod tests {
     }
 
     #[test]
-    fn snake_value_brands_preserve_affixes_and_disjoint_namespace_classes() {
-        let cases = [
-            ("my_pkg", "my_pkg"),
-            ("_my_pkg", "_my_pkg"),
-            ("my_pkg_", "my_pkg_"),
-            ("my_pkg__", "my_pkg__"),
-            ("__kio_pkg_match", "__kio_pkg_match"),
-            ("two-part", "__kio_ns_74776f2d70617274"),
-        ];
-        let mut brands = std::collections::BTreeSet::new();
-        for (namespace, expected) in cases {
-            let brand = snake_value_brand(namespace);
-            assert_eq!(brand, expected);
-            assert!(brands.insert(brand));
-        }
-    }
-
-    #[test]
-    fn js_brand_is_pascal_case_of_the_stem() {
-        // The stem doubles as the brand root: handle `<Handle>`, host
-        // `<Handle>Host`, factory `create<Handle>` all derive from this.
-        assert_eq!(pascal_case("greeter"), "Greeter");
-        assert_eq!(pascal_case("csv_reconcile"), "CsvReconcile");
+    fn public_package_types_start_with_the_first_source_word() {
+        assert_eq!(source_package_type_name("my_app"), "MyApp");
+        assert_eq!(source_package_type_name("_my_app_"), "MyApp_");
     }
 
     #[test]
     fn swift_default_pascal_cases_the_package_name() {
         assert_eq!(default_swift_namespace("greeter"), "Greeter");
         assert_eq!(default_swift_namespace("csv_reconcile"), "CsvReconcile");
+        assert_eq!(default_swift_namespace("_my_app_"), "MyApp_");
+        assert_eq!(default_swift_namespace("my_app_"), "MyApp_");
         assert_eq!(default_swift_namespace("foo123_bar4"), "Foo123Bar4");
         // The golden package named `main` — `main` is not reserved in
         // Swift (no stdlib `Main`), so it derives cleanly, unlike Go.
@@ -1013,16 +832,16 @@ mod tests {
     fn swift_default_mangles_reserved_word_collisions() {
         // The default PascalCases, so the reserved words it can hit are the
         // capital-initial ones: `any` → `Any`, `self` → `Self`.
-        assert_eq!(default_swift_namespace("any"), "KioPkg_Any");
-        assert_eq!(default_swift_namespace("self"), "KioPkg_Self");
+        assert_eq!(default_swift_namespace("any"), "AnyPackage");
+        assert_eq!(default_swift_namespace("self"), "SelfPackage");
     }
 
     #[test]
     fn swift_default_mangles_stdlib_module_shadowing() {
         // `Swift` is reserved by swiftc; `Foundation` link-collides for a
         // host that also imports the real Foundation.
-        assert_eq!(default_swift_namespace("swift"), "KioPkg_Swift");
-        assert_eq!(default_swift_namespace("foundation"), "KioPkg_Foundation");
+        assert_eq!(default_swift_namespace("swift"), "SwiftPackage");
+        assert_eq!(default_swift_namespace("foundation"), "FoundationPackage");
     }
 
     #[test]
@@ -1056,13 +875,15 @@ mod tests {
     fn haskell_default_pascal_cases_the_package_name() {
         assert_eq!(default_haskell_namespace("greeter"), "Greeter");
         assert_eq!(default_haskell_namespace("csv_reconcile"), "CsvReconcile");
+        assert_eq!(default_haskell_namespace("_my_app_"), "MyApp_");
+        assert_eq!(default_haskell_namespace("my_app_"), "MyApp_");
         assert_eq!(default_haskell_namespace("foo123_bar4"), "Foo123Bar4");
     }
 
     #[test]
     fn haskell_default_mangles_main_and_prelude() {
-        assert_eq!(default_haskell_namespace("main"), "KioPkg_Main");
-        assert_eq!(default_haskell_namespace("prelude"), "KioPkg_Prelude");
+        assert_eq!(default_haskell_namespace("main"), "MainPackage");
+        assert_eq!(default_haskell_namespace("prelude"), "PreludePackage");
     }
 
     #[test]
@@ -1089,19 +910,13 @@ mod tests {
     }
 
     #[test]
-    fn java_default_mangles_support_brand_collisions() {
-        assert_eq!(default_java_namespace("shapes"), "__kio_pkg_shapes");
-        assert_eq!(
-            default_java_namespace("kio_runtime"),
-            "__kio_pkg_kio_uruntime"
-        );
-    }
-
-    #[test]
-    fn java_explicit_value_rejects_support_brands_and_empty_brand() {
-        assert!(validate_java_namespace("shapes").is_err());
-        assert!(validate_java_namespace("com.acme.kio_runtime").is_err());
-        assert!(validate_java_namespace("__").is_err());
+    fn java_package_paths_are_independent_of_class_names() {
+        for name in ["shapes", "kio_runtime"] {
+            assert_eq!(default_java_namespace(name), name);
+            assert!(validate_java_namespace(name).is_ok());
+        }
+        assert!(validate_java_namespace("com.acme.kio_runtime").is_ok());
+        assert!(validate_java_namespace("__").is_ok());
         assert!(
             validate_java_namespace("com._.x").is_err(),
             "`_` is a Java 9+ reserved word"
@@ -1127,14 +942,15 @@ mod tests {
 
     #[test]
     fn swift_default_mangles_support_brand_collisions() {
-        assert_eq!(default_swift_namespace("kio_unit"), "KioPkg_KioUnit");
-        assert_eq!(default_swift_namespace("product"), "KioPkg_Product");
-        assert_eq!(default_swift_namespace("sum"), "KioPkg_Sum");
-        assert_eq!(default_swift_namespace("kio_apply1"), "KioPkg_KioApply1");
-        assert_eq!(default_swift_namespace("kio_native"), "KioPkg_KioNative");
+        assert_eq!(default_swift_namespace("kio_unit"), "KioUnitPackage");
+        assert_eq!(default_swift_namespace("_kio_forall_"), "KioForallPackage_");
+        assert_eq!(default_swift_namespace("product"), "ProductPackage");
+        assert_eq!(default_swift_namespace("sum"), "SumPackage");
+        assert_eq!(default_swift_namespace("kio_apply1"), "KioApply1Package");
+        assert_eq!(default_swift_namespace("kio_native"), "KioNativePackage");
         assert_eq!(
             default_swift_namespace("kio_native_constructor"),
-            "KioPkg_KioNativeConstructor"
+            "KioNativeConstructorPackage"
         );
     }
 

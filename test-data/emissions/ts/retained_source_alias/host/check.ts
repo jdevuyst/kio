@@ -1,5 +1,5 @@
 import {
-  createApp,
+  create,
   type AppHost,
   type AppTypes,
   type Previous as Historical,
@@ -13,6 +13,6 @@ const oldHost: AppHost = { api: { old } };
 const current: Current = old({ _0: "left", _1: "right" });
 const historical: Historical = current;
 const newer: New = { _0: null };
-createApp().api.echo(historical);
+create().api.echo(historical);
 void oldHost;
 void newer;

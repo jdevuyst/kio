@@ -4,10 +4,10 @@
 module Main (main) where
 
 import Control.Monad (unless)
-import qualified "kio-catalog" Catalog as P
-import qualified "kio-catalog" Catalog.Interface as I
-import qualified "kio-catalog" Catalog.Modules.Api as Api
-import qualified "kio-catalog" Catalog.Types.Modules.Api.Product as Product
+import qualified "structural-family-nominal-collision" Catalog as P
+import qualified "structural-family-nominal-collision" Catalog.Interface as I
+import qualified "structural-family-nominal-collision" Catalog.Modules.Api as Api
+import qualified "structural-family-nominal-collision" Catalog.Types.Modules.Api.Product as Product
 
 fields :: I.Product '[Int, Bool]
 fields = (17, True)

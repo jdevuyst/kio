@@ -13,6 +13,6 @@ impl head::host::api::Host for Host {
 }
 
 fn main() {
-    assert_eq!(head::create_head(Host).api.exercise(), 98);
+    assert_eq!(head::create(Host).api.exercise(), 98);
     println!("saturated higher-kinded nominal uses its exact descriptor");
 }

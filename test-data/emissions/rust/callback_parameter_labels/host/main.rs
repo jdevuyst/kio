@@ -17,7 +17,7 @@ fn retained_aliases_are_nameable(
 }
 
 fn main() {
-    let package = contacts::create_contacts(Store);
+    let package = contacts::create(Store);
     let bare = bare::Input::<Store> {
         _0: "left".to_owned(),
         _1: "right".to_owned(),

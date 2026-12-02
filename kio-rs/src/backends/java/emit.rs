@@ -2,7 +2,7 @@
 //! interpreter body.
 //!
 //! The emitted artifact is four Java source files under the package
-//! namespace (`specs/backends/java.md` § Output layout): the branded
+//! namespace (`specs/backends/java.md` § Output layout): the source-named
 //! package handle (`<Handle>.java` — nominal namespace classes with one
 //! typed method per export), the host contract (`<Handle>Host.java` — a
 //! nominal interface with one method per `host fn`), the boundary shape
@@ -16,6 +16,7 @@
 //! indices; role adapters run at the exact literal and condition operations.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 use crate::ast::Routed;
 use crate::backends::boundary_facade::{
@@ -27,7 +28,6 @@ use crate::backends::boundary_facade::{
     FacadeKind, FacadeShellId, FacadeUse, FacadeUseId, PreparedBoundaryCallableOriginRef,
     PreparedBoundaryCallableSite, PreparedBoundaryCallableSites, QualifiedTypeName, SemanticKey,
 };
-use crate::backends::namespace::pascal_case;
 use crate::backends::public_names::{
     FacadeSelector, encode_host_identity, host_module_key, host_name_core, role_adapter_suffix,
 };
@@ -200,8 +200,7 @@ impl std::fmt::Display for EmitError {
 
 /// The emitted four-file Java package.
 pub struct JavaPackage {
-    /// The branded handle type name (`Greeter`) — PascalCase of the
-    /// namespace's final segment.
+    /// Public facade class derived from the Kio package declaration.
     pub handle: String,
     /// `<Handle>.java` content.
     pub handle_java: String,
@@ -227,7 +226,11 @@ pub(crate) fn lower_package_with_history(
     sig: Option<&(u32, crate::sig::ReplayedInterface)>,
     history: &[crate::backends::public_names::PublicNameDelta],
 ) -> Result<JavaPackage, EmitError> {
-    let handle = pascal_case(namespace.rsplit('.').next().unwrap_or(namespace));
+    let source_name = package.package_file().map_or_else(
+        || namespace.rsplit('.').next().unwrap_or(namespace),
+        |file| file.package_file.name.as_str(),
+    );
+    let handle = super::package_handle_name(source_name);
     for component in namespace.split('.') {
         if !crate::backends::skin::native_ascii_component_fits(component) {
             return Err(EmitError::internal(format!(
@@ -235,19 +238,6 @@ pub(crate) fn lower_package_with_history(
             )));
         }
     }
-    for filename in [
-        format!("{handle}.java"),
-        format!("{handle}Host.java"),
-        format!("{handle}.class"),
-        format!("{handle}Host.class"),
-    ] {
-        if !crate::backends::skin::native_ascii_component_fits(&filename) {
-            return Err(EmitError::internal(format!(
-                "Java namespace `{namespace}` produces filename `{filename}` exceeding the native filename component limit"
-            )));
-        }
-    }
-
     let prepared =
         PreparedBoundaryCallableSites::collect(package, sig.map(|(_, replayed)| replayed))
             .map_err(|error| EmitError::internal(error.to_string()))?;
@@ -1001,13 +991,13 @@ fn render_java_application(constructor: &str, args: &[String], shapes: &JavaShap
 
 fn boxed_java_type(ty: &str) -> String {
     match ty {
-        "boolean" => "Boolean".to_owned(),
-        "byte" => "Byte".to_owned(),
-        "short" => "Short".to_owned(),
-        "int" => "Integer".to_owned(),
-        "long" => "Long".to_owned(),
-        "float" => "Float".to_owned(),
-        "double" => "Double".to_owned(),
+        "boolean" => "java.lang.Boolean".to_owned(),
+        "byte" => "java.lang.Byte".to_owned(),
+        "short" => "java.lang.Short".to_owned(),
+        "int" => "java.lang.Integer".to_owned(),
+        "long" => "java.lang.Long".to_owned(),
+        "float" => "java.lang.Float".to_owned(),
+        "double" => "java.lang.Double".to_owned(),
         other => other.to_owned(),
     }
 }
@@ -1291,14 +1281,14 @@ fn collect_export_tree(
 /// A lexical role value supplied to its exact declaration-owned adapter.
 fn from_kio(java_ty: &str, expr: &str) -> String {
     match java_ty {
-        "String" => format!("((String) {expr})"),
-        "boolean" => format!("((Boolean) {expr})"),
-        "byte" => format!("((Number) {expr}).byteValue()"),
-        "short" => format!("((Number) {expr}).shortValue()"),
-        "int" => format!("((Number) {expr}).intValue()"),
-        "long" => format!("((Number) {expr}).longValue()"),
-        "float" => format!("((Number) {expr}).floatValue()"),
-        "double" => format!("((Number) {expr}).doubleValue()"),
+        "java.lang.String" => format!("((java.lang.String) {expr})"),
+        "boolean" => format!("((java.lang.Boolean) {expr})"),
+        "byte" => format!("((java.lang.Number) {expr}).byteValue()"),
+        "short" => format!("((java.lang.Number) {expr}).shortValue()"),
+        "int" => format!("((java.lang.Number) {expr}).intValue()"),
+        "long" => format!("((java.lang.Number) {expr}).longValue()"),
+        "float" => format!("((java.lang.Number) {expr}).floatValue()"),
+        "double" => format!("((java.lang.Number) {expr}).doubleValue()"),
         "java.math.BigInteger" => format!("__big({expr})"),
         other => unreachable!("prepared Java host role has unknown body type {other}"),
     }
@@ -1307,9 +1297,9 @@ fn from_kio(java_ty: &str, expr: &str) -> String {
 /// A declaration-owned role adapter's result in the interpreter's scalar form.
 fn to_kio(java_ty: &str, expr: &str) -> String {
     match java_ty {
-        "String" | "java.math.BigInteger" | "boolean" => expr.to_owned(),
+        "java.lang.String" | "java.math.BigInteger" | "boolean" => expr.to_owned(),
         "byte" | "short" | "int" | "long" => format!("java.math.BigInteger.valueOf({expr})"),
-        "float" | "double" => format!("Double.valueOf({expr})"),
+        "float" | "double" => format!("java.lang.Double.valueOf({expr})"),
         other => unreachable!("prepared Java host role has unknown body type {other}"),
     }
 }
@@ -1343,8 +1333,8 @@ fn render_handle(
     out.push_str(&format!(
         "public final class {handle}{root_declaration} {{\n"
     ));
-    out.push_str("  private static final String KIO_IR_JSON = buildKioIrJson();\n\n");
-    out.push_str("  private static String buildKioIrJson() {\n");
+    out.push_str("  private static final java.lang.String KIO_IR_JSON = buildKioIrJson();\n\n");
+    out.push_str("  private static java.lang.String buildKioIrJson() {\n");
     out.push_str(&java_chunked_string_builder(ir_json));
     out.push_str("  }\n\n");
 
@@ -1413,7 +1403,7 @@ fn render_handle(
     out.push_str(&render_host_adapter(handle, prepared, shapes, host_names)?);
 
     out.push_str(
-        "  private static java.math.BigInteger __big(Object value) {\n    return value instanceof java.math.BigInteger big\n        ? big\n        : java.math.BigInteger.valueOf(((Number) value).longValue());\n  }\n\n",
+        "  private static java.math.BigInteger __big(java.lang.Object value) {\n    return value instanceof java.math.BigInteger big\n        ? big\n        : java.math.BigInteger.valueOf(((java.lang.Number) value).longValue());\n  }\n\n",
     );
 
     out.push_str("}\n");
@@ -1442,8 +1432,14 @@ fn claim_facade_class_name(
     let class = namespace_class_name(path, handle);
     let filename = format!("{handle}${class}.class");
     if !crate::backends::skin::native_ascii_component_fits(&filename) {
+        let owner = path
+            .iter()
+            .map(FacadeSelector::source)
+            .collect::<Vec<_>>()
+            .join("/");
         return Err(EmitError::internal(format!(
-            "Java namespace `{handle}` leaves insufficient space for a generated class filename"
+            "Java classfile `{filename}` for module `{owner}` exceeds the native filename component limit of {} bytes",
+            crate::backends::skin::NATIVE_ASCII_COMPONENT_MAX,
         )));
     }
     let key = filename.to_ascii_lowercase();
@@ -2051,9 +2047,10 @@ impl JavaHostNames {
         let type_limit = crate::backends::skin::NATIVE_ASCII_COMPONENT_MAX
             .saturating_sub(format!("{handle}Host$.class").len());
         if type_limit == 0 && !type_claims.is_empty() {
-            return Err(EmitError::internal(
-                "Java host class filename leaves no space for a nested owner",
-            ));
+            return Err(EmitError::internal(format!(
+                "Java host class `{handle}Host` leaves no room for a provider name in `{handle}Host$<provider>.class` within the native {}-byte filename component limit",
+                crate::backends::skin::NATIVE_ASCII_COMPONENT_MAX,
+            )));
         }
         let type_history = history_partition(true);
         let wide = java_owner_wide(
@@ -2136,7 +2133,7 @@ fn render_host_interface(
             if owner.callable {
                 out.push_str(&format!("  {ty}{root_use} {getter}();\n"));
             } else {
-                out.push_str(&format!("  /** Retained for source compatibility; this owner is not acquired. */\n  @java.lang.Deprecated\n  default {ty}{root_use} {getter}() {{ throw new IllegalStateException(\"host owner {path} was removed\"); }}\n"));
+                out.push_str(&format!("  /** Retained for source compatibility; this owner is not acquired. */\n  @java.lang.Deprecated\n  default {ty}{root_use} {getter}() {{ throw new java.lang.IllegalStateException(\"host owner {path} was removed\"); }}\n"));
             }
             if !owner.callable {
                 out.push_str(
@@ -2160,7 +2157,7 @@ fn render_host_interface(
                 binding.name.name()
             );
             if let Some(removed_at) = binding.retained_at {
-                out.push_str(&format!("{indent}/** Host type `{qualified}` was removed at contract v{removed_at}. */\n{indent}@java.lang.Deprecated\n{indent}default {public_type} {from_kio}({body_type} value) {{ throw new IllegalStateException(\"host type {qualified} was removed at contract v{removed_at}\"); }}\n{indent}@java.lang.Deprecated\n{indent}default {body_type} {to_kio}({public_type} value) {{ throw new IllegalStateException(\"host type {qualified} was removed at contract v{removed_at}\"); }}\n"));
+                out.push_str(&format!("{indent}/** Host type `{qualified}` was removed at contract v{removed_at}. */\n{indent}@java.lang.Deprecated\n{indent}default {public_type} {from_kio}({body_type} value) {{ throw new java.lang.IllegalStateException(\"host type {qualified} was removed at contract v{removed_at}\"); }}\n{indent}@java.lang.Deprecated\n{indent}default {body_type} {to_kio}({public_type} value) {{ throw new java.lang.IllegalStateException(\"host type {qualified} was removed at contract v{removed_at}\"); }}\n"));
             } else {
                 out.push_str(&format!("{indent}/** Convert the Kio role value for `{qualified}` to its selected host type. */\n{indent}{public_type} {from_kio}({body_type} value);\n{indent}/** Convert the selected host value for `{qualified}` to its Kio role value. */\n{indent}{body_type} {to_kio}({public_type} value);\n"));
             }
@@ -2194,7 +2191,7 @@ fn render_host_interface(
                 )),
                 PreparedBoundaryCallableOriginRef::Retained(metadata) => {
                     let removed_at = metadata.removed_at_version();
-                    out.push_str(&format!("{indent}/** Removed at contract v{removed_at}; the package no longer calls it. */\n{indent}@java.lang.Deprecated\n{indent}default {method_prefix}{ret} {member}({}) {{ throw new IllegalStateException(\"host fn {path}.{name} was removed at contract v{removed_at}\"); }}\n", decls.join(", ")));
+                    out.push_str(&format!("{indent}/** Removed at contract v{removed_at}; the package no longer calls it. */\n{indent}@java.lang.Deprecated\n{indent}default {method_prefix}{ret} {member}({}) {{ throw new java.lang.IllegalStateException(\"host fn {path}.{name} was removed at contract v{removed_at}\"); }}\n", decls.join(", ")));
                 }
             }
         }
@@ -2286,7 +2283,7 @@ fn render_host_adapter(
             let ret = callable.ret_java.clone();
             let binders = prepared_callable_binders(site, shapes)
                 .into_keys()
-                .map(|binder| (binder, "Object".to_owned()))
+                .map(|binder| (binder, "java.lang.Object".to_owned()))
                 .collect::<BTreeMap<_, _>>();
             let member = host_names.name("fn", &module_path, name);
             let receiver = &owner_vars[&module_path];
@@ -3561,6 +3558,24 @@ fn render_runtime(namespace: &str, names: &super::naming::JavaNominalNames) -> S
     let mut out = String::new();
     out.push_str("// Generated by kio - do not edit by hand.\n");
     out.push_str(&format!("package {namespace};\n\n"));
+    for name in [
+        "Boolean",
+        "Character",
+        "Double",
+        "FunctionalInterface",
+        "IllegalArgumentException",
+        "IllegalStateException",
+        "Integer",
+        "Long",
+        "Number",
+        "Object",
+        "Override",
+        "String",
+        "StringBuilder",
+        "SuppressWarnings",
+    ] {
+        writeln!(out, "import java.lang.{name};").unwrap();
+    }
     out.push_str("import java.math.BigInteger;\n");
     out.push_str("import java.util.ArrayList;\n");
     out.push_str("import java.util.Arrays;\n");
@@ -3833,7 +3848,10 @@ mod tests {
     #[test]
     fn oversized_namespace_reports_the_native_component_limit() {
         let package = build_package(&["mod api; pub fn run() { () }"], "bridge { api; }");
-        let namespace = "a".repeat(250);
+        let mut namespace = "a".repeat(255);
+        lower_package(&package, &namespace, None)
+            .expect("a 255-byte namespace directory component must fit");
+        namespace.push('a');
         let error = match lower_package(&package, &namespace, None) {
             Ok(_) => panic!("an oversized configured namespace must be rejected"),
             Err(error) => error,
@@ -4670,10 +4688,10 @@ v(2) {
         assert!(
             emitted
                 .host_java
-                .contains("default Shapes.Api.Gone goneFromKio(Integer value)")
+                .contains("default Shapes.Api.Gone goneFromKio(java.lang.Integer value)")
                 && emitted
                     .host_java
-                    .contains("default Integer goneToKio(Shapes.Api.Gone value)")
+                    .contains("default java.lang.Integer goneToKio(Shapes.Api.Gone value)")
                 && emitted
                     .host_java
                     .contains("default Shapes.Api.Gone archived(Shapes.Api.Gone value)"),
@@ -5785,7 +5803,7 @@ fn java_string_literal(s: &str) -> String {
 
 fn java_chunked_string_builder(s: &str) -> String {
     const CHUNK_CHARS: usize = 4000;
-    let mut out = format!("    StringBuilder out = new StringBuilder({});\n", s.len());
+    let mut out = format!("    var out = new java.lang.StringBuilder({});\n", s.len());
     let mut chunk = String::new();
     for ch in s.chars() {
         chunk.push(ch);

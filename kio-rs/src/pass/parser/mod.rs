@@ -10363,7 +10363,7 @@ op_var [* *] {{ foldr cons nil; }};"
 
     #[test]
     fn build_block_value_kind_error_precedes_missing_semicolon() {
-        let msg = pb_err("cache ();\ntarget js { out () namespace \"app\" }");
+        let msg = pb_err("cache ();\ntarget js { out () naming { package \"app\" } }");
         assert_eq!(msg, "expected String for `out`");
     }
 
@@ -10384,7 +10384,7 @@ op_var [* *] {{ foldr cons nil; }};"
 
     #[test]
     fn build_block_missing_peer_semicolon_errors() {
-        let msg = pb_err("cache ();\ntarget js { out \"out/\" namespace \"app\" }");
+        let msg = pb_err("cache ();\ntarget js { out \"out/\" naming { package \"app\" } }");
         assert_eq!(msg, "expected `;` between block entries");
     }
 
@@ -10445,7 +10445,7 @@ op_var [* *] {{ foldr cons nil; }};"
             "cache ( }",
             "target js { out ((())) }",
             "target js { thread_safety () }",
-            "target kio-prime { namespace () }",
+            "target rust { naming { crate () } }",
             "docs { md (()) }",
         ] {
             assert!(parse_build_block_body(source).is_err(), "{source}");

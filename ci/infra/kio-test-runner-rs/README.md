@@ -4,12 +4,14 @@ Per-backend test runners that drive the golden corpus through emitted artifacts.
 
 - `kio-test-runner-js` — evaluates JS package modules (`*.js`) under rquickjs (an embedded QuickJS engine).
 - `kio-test-runner-ts` — evaluates the TypeScript backend's package module. `kio build ts` writes the JS backend's `<pkg>.js` byte-identical (`specs/backends/ts.md` § Output layout) plus a `<pkg>.d.ts` typed-skin sidecar; this runner runs the `<pkg>.js` (the `.d.ts` is type-checked separately by `tsc --strict --noEmit` in CI, never by the runner). It therefore runs exactly the same artifact, the same way, as `kio-test-runner-js`, sharing the entire JS execution engine in [`src/shared/js_exec.rs`](src/shared/js_exec.rs) — the host-record builders, native callables, protocol drivers, and exact `<namespace>.js` loading.
-- `kio-test-runner-python` — imports the Python backend's `src/<ns>/__init__.py` module (under the package namespace) with a synthesized protocol host object, instantiates it through the namespace-derived `create_<value-brand>` factory, and invokes the selected export driver. Structural products use binary `left` / `right` dictionaries; sums use `tag` / `value` dictionaries, with longer shapes nested on the right. Newtypes stay sealed and are accessed only through public constructor/projector members. Newly authored callbacks are ordinary Python callables; first-class type binders advance one at a time through `advance()`, with authored stages lifted by `kio_lift_stage`. A first-class function takes one semantic domain, including `None` for Unit; named declaration grouping is unchanged.
+- `kio-test-runner-python` — imports the Python backend's `src/<ns>/__init__.py` module (under the package namespace) with a synthesized protocol host object, instantiates it through its `create` factory, and invokes the selected export driver. Structural products use binary `left` / `right` dictionaries; sums use `tag` / `value` dictionaries, with longer shapes nested on the right. Newtypes stay sealed and are accessed only through public constructor/projector members. Newly authored callbacks are ordinary Python callables; first-class type binders advance one at a time through `advance()`, with authored stages lifted by `kio_lift_stage`. A first-class function takes one semantic domain, including `None` for Unit; named declaration grouping is unchanged.
 - `kio-test-runner-java` — compiles the Java backend's emitted typed facade with a synthesized typed `Driver.java` (a `StubHost` implementing the emitted `<Handle>Host`), then runs the driver under the Java VM.
 - `kio-test-runner-rust` — compiles and runs the emitted Cargo crate via direct `rustc` invocations.
-- `kio-test-runner-go` — compiles and runs the emitted Go package with a synthesized driver.
+- `kio-test-runner-go` — compiles and runs the emitted Go package with a synthesized driver. It uses the artifact’s public module path in go.mod and binds each dependency to a driver-local import alias.
 - `kio-test-runner-swift` — compiles and runs the emitted Swift package with a synthesized driver.
-- `kio-test-runner-haskell` — compiles and runs the emitted Haskell package with a synthesized driver.
+- `kio-test-runner-haskell` — compiles and runs the emitted Haskell package
+  with a synthesized driver. The root Cabal manifest supplies the dependency
+  name and the target descriptor supplies the independent module root.
 - `kio-test-runner-dyn-load-prime` — interprets a golden's Kio' (Prime) image through `dyn_load_prime`'s `prime_eval` evaluator, for the interpreter-vs-compile-and-run differential. It is not per-backend like the runners above: it drives an AOT-compiled driver package vendoring `dyn_load_prime` (a JS module, built by [`dyn-load-prime-driver/build-driver.sh`](dyn-load-prime-driver/build-driver.sh)) under QuickJS as a `dyn_load_prime` host. It resolves the same exact shared protocol as every backend runner, then loads, constructs, invokes `main` in its exact declaring module, or drives a supported export-surface script according to that protocol's execution contract. See its module docs and [`dyn-load-prime-driver/README.md`](dyn-load-prime-driver/README.md). Its interpreter host remains independent of `HostApi` and the native canonical renderers.
 
 A per-backend runner is per *backend*, not per compiler: it doesn't care which compiler produced the artifact, only that the artifact conforms to the per-backend contract in [`specs/backends/`](../../../specs/backends/). The js / ts / python / java / rust / go / swift / haskell bins share exact protocol and runner-support code via files in `src/shared/`, notably [`host_api.rs`](src/shared/host_api.rs), [`protocol.rs`](src/shared/protocol.rs), and [`runner.rs`](src/shared/runner.rs), included into each bin with `#[path]`. Typed-native bins additionally map structured protocol bodies through the [`CanonicalKind`](src/shared/canonical.rs) rendering vocabulary; js / ts share the whole JS execution engine ([`js_exec.rs`](src/shared/js_exec.rs)), since the `ts` backend's `<pkg>.js` is the JS backend's, byte-identical. There is no lib facade — `kio-test-runner-rs` is a bin-only crate.
@@ -39,12 +41,14 @@ detect emitter drift.
 
 ### What runners read from emitted artifacts
 
-The runner reads no package source (`.kio` / `.pkg.kio`) and does not inspect
-generated source, interfaces, manifests, descriptors, or comments to discover
-host declarations, signatures, shapes, roles, fixtures, or package identity.
-The harness supplies package/artifact invocation identity separately; that
-identity addresses the artifact and does not change the protocol's semantic
-host contract.
+The runner reads no Kio package source (`.kio` / `.pkg.kio`). Named
+protocols supply every host declaration, signature, shape, role, and fixture.
+Artifact inputs serve native loading only. The Go runner consumes the public
+module path in `go.mod` and the Haskell runner consumes the public package
+name in the root Cabal manifest. They use those names in ordinary native
+dependency declarations. They derive no protocol information from those
+files. The harness supplies source package identities and code namespace
+overrides to runners that need them.
 
 Runner invocations describe artifacts in positional order. Each descriptor
 starts with `--package-name <source-name>` and may carry one target-local
@@ -317,7 +321,7 @@ The Rust runner starts with the selected protocol's complete exact API.
    protocol-specific bodies explicitly. It never infers behavior from the
    function's name or emitted signature.
 3. **Compile and run.** The harness-supplied artifact identity determines the
-   crate name and branded factory. The runner passes `src/lib.rs` to rustc,
+   crate name and its `create` factory. The runner passes `src/lib.rs` to rustc,
    writes the synthesized driver, links the two, and runs the binary. A
    content-addressed rlib/bin cache skips rustc on warm runs.
 

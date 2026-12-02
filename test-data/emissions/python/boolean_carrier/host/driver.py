@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from boolean_carrier import create_boolean_carrier
+from boolean_carrier import create
 
 
 @dataclass(frozen=True, eq=False)
@@ -40,7 +40,7 @@ class Host:
 
 
 host = Host()
-package = create_boolean_carrier(host)
+package = create(host)
 for left_truth in [False, True]:
     for right_truth in [False, True]:
         left = Flag(left_truth, "left")

@@ -1,3 +1,3 @@
-from row_history import create_row_history
+from row_history import create
 
-create_row_history().api.child.Record
+create().api.child.Record

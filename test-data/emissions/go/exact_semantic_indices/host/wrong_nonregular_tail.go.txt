@@ -1,6 +1,6 @@
 package main
 
-import p "kio/pkg-realpack"
+import p "indices"
 
 func wrongNonregularTail(nest p.Nest[numberIndex]) {
 	_ = p.NestArg0Case2Value[int]{11, nest}

@@ -1,10 +1,10 @@
 {-# LANGUAGE FlexibleContexts, KindSignatures, PackageImports, RankNTypes #-}
 module Main where
 import Data.Kind (Type)
-import qualified "kio-build-haskell-routed-newtype-payload-collision" BuildHaskellRoutedNewtypePayloadCollision as P
-import qualified "kio-build-haskell-routed-newtype-payload-collision" BuildHaskellRoutedNewtypePayloadCollision.Modules.Actual as Actual
-import qualified "kio-build-haskell-routed-newtype-payload-collision" BuildHaskellRoutedNewtypePayloadCollision.Modules.Consumer as Consumer
-import qualified "kio-build-haskell-routed-newtype-payload-collision" BuildHaskellRoutedNewtypePayloadCollision.Types.Modules.Actual.Box as Box
+import qualified "routed-newtype-payload-collision" BuildHaskellRoutedNewtypePayloadCollision as P
+import qualified "routed-newtype-payload-collision" BuildHaskellRoutedNewtypePayloadCollision.Modules.Actual as Actual
+import qualified "routed-newtype-payload-collision" BuildHaskellRoutedNewtypePayloadCollision.Modules.Consumer as Consumer
+import qualified "routed-newtype-payload-collision" BuildHaskellRoutedNewtypePayloadCollision.Types.Modules.Actual.Box as Box
 
 keepBox
   :: forall (h :: Type) (m :: Type -> Type) (a :: Type)

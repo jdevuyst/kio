@@ -21,9 +21,7 @@
 //! backend independently reconstructs the public boundary from raw types.
 //!
 //! What the `.d.ts` declares (`specs/backends/ts.md`) — every name
-//! branded off the artifact stem `<Handle>` (PascalCase of the
-//! namespace, `specs/backends/README.md` § Branded naming), so two
-//! packages' skins never collide in one host program:
+//! derived from the Kio package name `<Handle>` within its ES module:
 //!
 //! - `<Handle>HostTypes` — the declaration-keyed selection map for every
 //!   roleless host type. Nullary slots select a concrete type directly;
@@ -32,7 +30,7 @@
 //!   by the declaring module's runtime namespace (rung 1, the same
 //!   `__host__.<NS>.<fn>` nesting the JS factory expects), with every
 //!   roleless type resolved through `B`.
-//! - `create<Handle><B>(host)` — the JS factory, with hostful inference and
+//! - `create<B>(host)` — the JS factory, with hostful inference and
 //!   hostless explicit selection governed by the generated binding validator.
 //! - `<Handle><B>` and `<Handle>Types<B>` — the exported value surface and
 //!   readable public type catalogue, both retaining the root selection.
@@ -180,8 +178,24 @@ struct TsNames {
     source_alias_names: BTreeSet<String>,
 }
 
+/// Names for the TypeScript package handle and its host contract.
+struct Brand {
+    handle: String,
+    host_ty: String,
+}
+
+impl Brand {
+    fn derive(source_package: &str) -> Self {
+        let handle = crate::backends::namespace::source_package_type_name(source_package);
+        Self {
+            host_ty: format!("{handle}Host"),
+            handle,
+        }
+    }
+}
+
 impl TsNames {
-    fn from_brand(brand: &js::Brand) -> Self {
+    fn from_brand(brand: &Brand) -> Self {
         Self {
             handle: brand.handle.clone(),
             callable: format!("{}Callable", brand.handle),
@@ -244,30 +258,31 @@ impl std::error::Error for EmitError {}
 
 /// Render the package's `<ns>.d.ts` skin: the natural-exact type protocol,
 /// `<Handle>HostTypes`, the validated `<Handle>Host<B>` and `<Handle><B>`
-/// aliases, `<Handle>Types<B>`, and the `create<Handle>` factory.
-/// Every public name is branded off the artifact stem `ns` (the
-/// `namespace` key, else the package name) via [`js::Brand`], the same
-/// derivation the JS factory uses, so the `.d.ts` `create<Handle>`
-/// declaration and the `.js` factory always agree.
+/// aliases, `<Handle>Types<B>`, and the `create` factory.
+/// The Kio package declaration names these types. For a module collection
+/// with no package declaration, the caller supplies the source package name.
 ///
 /// The `.js` that this `.d.ts` annotates is produced separately by the
 /// JS emitter ([`crate::backends::js::emit::lower_package_to_factory_module`]),
 /// byte-identical to `target=js`; the build dispatcher writes both.
-pub fn lower_package_to_dts(package: &Package<Routed>, ns: &str) -> Result<String, EmitError> {
-    lower_package_to_dts_with_signature(package, ns, None)
+pub fn lower_package_to_dts(
+    package: &Package<Routed>,
+    package_name: &str,
+) -> Result<String, EmitError> {
+    lower_package_to_dts_with_signature(package, package_name, None)
 }
 
 /// Render the declaration skin using validated signature chronology.
 pub fn lower_package_to_dts_with_changelog(
     package: &Package<Routed>,
-    ns: &str,
+    package_name: &str,
     source: &str,
 ) -> Result<String, EmitError> {
-    let package_name = package
+    let declared_name = package
         .package_file()
         .map(|file| file.package_name.as_str());
     let file =
-        crate::pass::parser::parse_signature_file(source, package_name).map_err(|error| {
+        crate::pass::parser::parse_signature_file(source, declared_name).map_err(|error| {
             EmitError {
                 message: format!("cannot parse signature changelog: {}", error.diag().1),
             }
@@ -291,7 +306,7 @@ pub fn lower_package_to_dts_with_changelog(
     let sealed = (file.version.saturating_sub(1), prefix.sealed());
     lower_package_to_dts_with_histories(
         package,
-        ns,
+        package_name,
         Some(&sealed),
         &exports.finish(),
         &hosts
@@ -309,30 +324,33 @@ pub fn lower_package_to_dts_with_changelog(
 /// path.
 pub fn lower_package_to_dts_with_signature(
     package: &Package<Routed>,
-    ns: &str,
+    package_name: &str,
     sig: Option<&(u32, crate::sig::ReplayedInterface)>,
 ) -> Result<String, EmitError> {
-    lower_package_to_dts_with_history(package, ns, sig, &[])
+    lower_package_to_dts_with_history(package, package_name, sig, &[])
 }
 
 pub(crate) fn lower_package_to_dts_with_history(
     package: &Package<Routed>,
-    ns: &str,
+    package_name: &str,
     sig: Option<&(u32, crate::sig::ReplayedInterface)>,
     history: &[crate::backends::public_names::PublicNameDelta],
 ) -> Result<String, EmitError> {
-    lower_package_to_dts_with_histories(package, ns, sig, history, &[], &[])
+    lower_package_to_dts_with_histories(package, package_name, sig, history, &[], &[])
 }
 
 pub(crate) fn lower_package_to_dts_with_histories(
     package: &Package<Routed>,
-    ns: &str,
+    package_name: &str,
     sig: Option<&(u32, crate::sig::ReplayedInterface)>,
     history: &[crate::backends::public_names::PublicNameDelta],
     host_history: &[crate::backends::public_names::PublicNameDelta],
     type_catalog_history: &[crate::backends::public_names::PublicNameDelta],
 ) -> Result<String, EmitError> {
-    let brand = js::Brand::derive(ns);
+    let source_name = package
+        .package_file()
+        .map_or(package_name, |file| file.package_file.name.as_str());
+    let brand = Brand::derive(source_name);
     let mut names = TsNames::from_brand(&brand);
     let mut out = String::new();
     out.push_str("// Generated by kio — do not edit by hand.\n");
@@ -479,7 +497,7 @@ fn render_callable_protocol(names: &TsNames, out: &mut String) {
     ));
 }
 
-fn render_type_lambda_protocol(brand: &js::Brand, names: &TsNames, out: &mut String) {
+fn render_type_lambda_protocol(brand: &Brand, names: &TsNames, out: &mut String) {
     let private = format!("__{}", brand.handle);
     out.push_str(&format!(
         r#"
@@ -805,7 +823,7 @@ fn render_deprecated_jsdoc(out: &mut String, indent: &str, message: &str) {
 fn render_host_types(
     package: &Package<Routed>,
     source_stable: &[&BoundaryHostBinding],
-    brand: &js::Brand,
+    brand: &Brand,
     names: &TsNames,
     out: &mut String,
 ) {
@@ -1691,7 +1709,7 @@ mod tests {
     /// [`lower_package_to_dts`] consumes. The TS renderer needs the
     /// typed form (host types, exports), so this runs the real typer
     /// rather than the lowering-only bypass the JS unit tests use.
-    fn build_package(srcs: &[&str], package_file_src: &str) -> Package<Routed> {
+    fn build_package(name: &str, srcs: &[&str], package_file_src: &str) -> Package<Routed> {
         use crate::pass::full::FullPipeline;
         use crate::pass::typecheck_full::check_package;
         use crate::pipeline::Pipeline;
@@ -1704,14 +1722,14 @@ mod tests {
             })
             .collect();
         let parsed_package_file =
-            parse_package_file(&format!("pkg pkg;\n{package_file_src}"), None)
+            parse_package_file(&format!("pkg {name};\n{package_file_src}"), None)
                 .expect("parse package file");
         let (lowered_modules, lowered_package_file) =
             FullPipeline::lower_package(parsed_modules, Some(parsed_package_file))
                 .expect("lower_package");
         let package_file_entry = lowered_package_file.map(|e| PackageFileEntry {
-            file_path: PathBuf::from("x.pkg.kio"),
-            package_name: "x".to_owned(),
+            file_path: PathBuf::from(format!("{name}.pkg.kio")),
+            package_name: name.to_owned(),
             package_file: e,
         });
         let pkg = crate::pass::resolve::Package::build(
@@ -1914,7 +1932,11 @@ v(2) {
 
     #[test]
     fn retained_signature_emits_optional_deprecated_exact_surface_only() {
-        let pkg = build_package(&["mod api; pub fn unit() -> . { () }"], "bridge { api; }");
+        let pkg = build_package(
+            "facade",
+            &["mod api; pub fn unit() -> . { () }"],
+            "bridge { api; }",
+        );
         let live = lower_package_to_dts(&pkg, "facade").expect("render live skin");
         let sig = retained_carrier_signature();
         let retained = lower_package_to_dts_with_signature(&pkg, "facade", Some(&sig))
@@ -1975,6 +1997,7 @@ v(2) {
     #[test]
     fn exported_callable_uses_its_written_public_alias() {
         let package = build_package(
+            "app",
             &["mod api;
                  host type Text role(str);
                  pub type A = Text & Text;
@@ -2021,6 +2044,7 @@ v(2) {
     #[test]
     fn alias_use_projection_preserves_nested_live_applications() {
         let package = build_package(
+            "app",
             &[
                 "mod api;
                  host type Text role(str);
@@ -2109,13 +2133,14 @@ v(2) {
     #[test]
     fn alias_declaration_names_are_readable_and_keep_their_sealed_allocation() {
         let package = build_package(
+            "app",
             &[
                 "mod newer; pub type Contact = . & .; pub fn echo(value: Contact) -> Contact { value }",
                 "mod older; pub type Contact = . | .; pub fn echo(value: Contact) -> Contact { value }",
             ],
             "bridge { newer; older; }",
         );
-        let history = r#"sig x v(3);
+        let history = r#"sig app v(3);
 v(1) {
   nonbreaking { add { mod older { type Contact = . | .; } } }
 }
@@ -2146,6 +2171,7 @@ v(2) {
     #[test]
     fn retained_signature_uses_frozen_transparent_payload_presentation() {
         let pkg = build_package(
+            "facade",
             &["mod api; host type Str role(str); pub fn unit() -> . { () }"],
             "bridge { api; }",
         );
@@ -2169,6 +2195,7 @@ v(2) {
     #[test]
     fn retained_unsaturated_transparent_dependency_declares_deprecated_witness() {
         let pkg = build_package(
+            "facade",
             &["mod api; host type Str role(str); pub fn unit() -> . { () }"],
             "bridge { api; }",
         );
@@ -2197,6 +2224,7 @@ v(2) {
     #[test]
     fn live_callable_provenance_dominates_same_identity_history() {
         let pkg = build_package(
+            "facade",
             &["mod api; host type Str role(str); host fn old(value: Str) -> Str;"],
             "bridge { api; }",
         );
@@ -2237,7 +2265,7 @@ v(2) {
 
     #[test]
     fn natural_exact_protocol_is_structural_fail_closed_and_kind_exact() {
-        let brand = js::Brand::derive("greeter");
+        let brand = Brand::derive("greeter");
         let names = TsNames::from_brand(&brand);
         let mut protocol = String::new();
         render_type_lambda_protocol(&brand, &names, &mut protocol);
@@ -2288,6 +2316,7 @@ v(2) {
     #[test]
     fn returned_forall_values_reach_the_type_surface() {
         let pkg = build_package(
+            "facade",
             &["mod stages; host fn produce(_unit: .) -> [A] A;"],
             "bridge { stages; }",
         );
@@ -2305,7 +2334,11 @@ v(2) {
             "mod plain; host type Token; host type Box[A]; host fn keep(value: Token) -> Token;",
             "mod nested/with_key; host type Token; host fn keep_nested(value: Token) -> Token;",
         ];
-        let base = build_package(&base_sources, "bridge { plain; nested/with_key; }");
+        let base = build_package(
+            "greeter",
+            &base_sources,
+            "bridge { plain; nested/with_key; }",
+        );
         let base_dts = lower_package_to_dts(&base, "greeter").expect("render");
         let host_types = base_dts
             .split("export interface GreeterHostTypes {")
@@ -2333,6 +2366,7 @@ v(2) {
         );
 
         let added = build_package(
+            "greeter",
             &[
                 "mod plain; host type Token; host type Box[A]; host type Added; host fn keep(value: Token) -> Token;",
                 base_sources[1],
@@ -2352,6 +2386,7 @@ v(2) {
     #[test]
     fn prepared_sites_drive_exact_host_bindings_and_direct_generics() {
         let pkg = build_package(
+            "facade",
             &[
                 "mod api; host type Token; host type Box[A]; host fn round_token(value: Token) -> Token; host fn box[A](value: A) -> Box[A]; pub fn keep[A](value: A) -> A { value }",
             ],
@@ -2377,8 +2412,7 @@ v(2) {
         );
         assert!(
             dts.contains("keep: <A>(value: A) => A;")
-                && dts
-                    .contains("export function createFacade<__KioBindings extends FacadeHostTypes"),
+                && dts.contains("export function create<__KioBindings extends FacadeHostTypes"),
             "{dts}"
         );
     }
@@ -2388,6 +2422,7 @@ v(2) {
         // A `host fn` reaches the host nested under its module's JS
         // namespace; each role maps to its TS primitive.
         let pkg = build_package(
+            "greeter",
             &[
                 "mod main; host type Str role(str); host type I64 role(i64); host fn emit(p0: Str, p1: I64) -> .; fn dummy() -> . { () }",
             ],
@@ -2416,6 +2451,7 @@ v(2) {
     #[test]
     fn same_leaf_host_types_keep_exact_roles() {
         let pkg = build_package(
+            "facade",
             &[
                 "mod left; host type Shared role(i32); host fn keep_left(value: Shared) -> Shared;",
                 "mod right; host type Shared role(str); host fn keep_right(value: Shared) -> Shared;",
@@ -2457,6 +2493,7 @@ v(2) {
     #[test]
     fn comptime_prefixed_user_types_keep_exact_boundary_identity() {
         let pkg = build_package(
+            "facade",
             &[
                 "mod main; host type I32 role(i32); host type Comptime_host role(i32); pub type Comptime_alias = I32; pub type { Comptime_bool: I32 { pub mk; pub get; }; }; pub type { Wrapped: Comptime_host { pub mk; pub get; }; }; pub fn round_nominal(value: Comptime_bool) -> Comptime_bool { value } pub fn round_host(value: Comptime_host) -> Comptime_host { value } pub fn round_wrapped(value: Wrapped) -> Wrapped { value } pub fn round_alias(value: Comptime_alias) -> Comptime_alias { value } pub fn keep[Comptime_str](value: Comptime_str) -> Comptime_str { value }",
             ],
@@ -2484,6 +2521,7 @@ v(2) {
     #[test]
     fn returned_function_preserves_product_source_parameter() {
         let pkg = build_package(
+            "facade",
             &[
                 "mod main; host type I32 role(i32); pub fn make() -> (& I32 & I32) -> I32 { .(, left: I32, right: I32) { left } }",
             ],
@@ -2504,6 +2542,7 @@ v(2) {
     #[test]
     fn visible_newtype_payloads_resolve_nested_nominals_in_their_module() {
         let pkg = build_package(
+            "facade",
             &[
                 "mod aaa; pub type { Nested: . { mk; get; }; };",
                 "mod zed; host type I32 role(i32); pub type { Nested: I32 { pub mk; pub get; }; }; pub type { Outer: Nested { pub mk; pub get; }; }; pub fn round(value: Outer) -> Outer { value }",
@@ -2531,7 +2570,7 @@ v(2) {
     fn facade_binders_reserve_support_names_after_word_casing() {
         use crate::naming::{NameRole, NameViolation, validate_user_name};
 
-        let names = TsNames::from_brand(&js::Brand::derive("demo"));
+        let names = TsNames::from_brand(&Brand::derive("demo"));
         let mut scope = TsFacadeScope::default();
         for (index, source) in [
             "Demo",
@@ -2585,7 +2624,7 @@ v(2) {
 
     #[test]
     fn facade_binder_scope_keeps_outer_references_and_nested_private_ids() {
-        let names = TsNames::from_brand(&js::Brand::derive("demo"));
+        let names = TsNames::from_brand(&Brand::derive("demo"));
         let outer_id = FacadeBinderId::from_index(0);
         let mut outer = TsFacadeScope::default();
         assert_eq!(outer.bind(outer_id, "B", &Kind::Star, &names), "__KioType0");
@@ -2612,7 +2651,7 @@ v(2) {
     #[test]
     fn facade_binder_hygiene_preserves_callable_constraints_and_primitive_types() {
         let source = "mod api; host type Text role(str); host fn use[Demo_callable](value: Demo_callable, callback: . -> .) -> Demo_callable; host fn higher[*Demo_type_lambda][Demo_apply](value: Demo_type_lambda[Demo_apply]) -> Demo_type_lambda[Demo_apply]; host fn nested[Demo_poly](value: Demo_poly, callback: [Demo_callable] Demo_callable -> Demo_poly) -> Demo_poly; host fn primitive[String](value: String, text: Text) -> String;";
-        let pkg = build_package(&[source], "bridge { api; }");
+        let pkg = build_package("demo", &[source], "bridge { api; }");
         let dts = lower_package_to_dts(&pkg, "demo").expect("render");
         for signature in [
             "readonly use: <__KioType0>(value: __KioType0, callback: DemoCallable<null, null>) => __KioType0;",
@@ -2623,7 +2662,7 @@ v(2) {
             assert!(dts.contains(signature), "{dts}");
         }
         let extended = format!("{source} pub fn unrelated[A](value: A) -> A {{ value }}");
-        let extended_pkg = build_package(&[&extended], "bridge { api; }");
+        let extended_pkg = build_package("demo", &[&extended], "bridge { api; }");
         let extended_dts = lower_package_to_dts(&extended_pkg, "demo").expect("render extension");
         for signature in dts.lines().filter(|line| {
             line.contains("readonly use:")
@@ -2639,16 +2678,17 @@ v(2) {
 
     #[test]
     fn package_handles_cannot_capture_factory_binders_or_intrinsic_types() {
-        let pkg = build_package(&["mod api; pub fn unit() { () }"], "bridge { api; }");
+        let pkg = build_package("b", &["mod api; pub fn unit() { () }"], "bridge { api; }");
         let dts = lower_package_to_dts(&pkg, "b").expect("render B handle");
         assert!(
-            dts.contains("export function createB<__KioBindings extends BHostTypes")
+            dts.contains("export function create<__KioBindings extends BHostTypes")
                 && dts.contains("): B<__KioBindings>;"),
             "{dts}"
         );
         let signature = retained_carrier_signature();
-        for namespace in ["property_key", "non_nullable"] {
-            let dts = lower_package_to_dts_with_signature(&pkg, namespace, Some(&signature))
+        for name in ["property_key", "non_nullable"] {
+            let pkg = build_package(name, &["mod api; pub fn unit() { () }"], "bridge { api; }");
+            let dts = lower_package_to_dts_with_signature(&pkg, name, Some(&signature))
                 .expect("render intrinsic-named handle");
             assert!(dts.contains("extends globalThis.PropertyKey"), "{dts}");
             assert!(dts.contains("globalThis.NonNullable<B[Module]>"), "{dts}");
@@ -2662,6 +2702,7 @@ v(2) {
     #[test]
     fn exact_type_variables_observe_ordered_and_nested_binder_scope() {
         let pkg = build_package(
+            "greeter",
             &[
                 "mod main; host type Str role(str); pub type { T: Str { pub mk; pub get; }; }; pub type { Box[A]: A { pub mk; pub get; }; }; pub type { Shadow[T]: T & ([T] T -> T) { pub mk; pub get; }; }; pub type { Pack <T>: T { pub mk; pub get; }; }; host fn apply_poly(f: [T] T -> T) -> Str; host fn round_shadow(value: Shadow[Box[Str]]) -> Shadow[Box[Str]]; host fn round_pack(value: Pack) -> Pack; pub fn ordered(value: T)[T](later: T) -> T { later }",
             ],
@@ -2705,6 +2746,7 @@ v(2) {
     #[test]
     fn first_class_callable_protocols_keep_stages_and_unit_domain() {
         let pkg = build_package(
+            "facade",
             &[
                 "mod main; pub fn relay(value: [A] A -> A) -> [A] A -> A { value } pub fn unit(value: . -> .) -> . -> . { value }",
             ],
@@ -2732,7 +2774,11 @@ v(2) {
     fn hostless_package_has_zero_argument_factory_branch() {
         // No package-declared host fns or roleless host types means an empty
         // Host/HostTypes pair and a zero-argument factory branch.
-        let pkg = build_package(&["mod main; pub fn run() -> . { () }"], "bridge { main; }");
+        let pkg = build_package(
+            "greeter",
+            &["mod main; pub fn run() -> . { () }"],
+            "bridge { main; }",
+        );
         let dts = lower_package_to_dts(&pkg, "greeter").expect("render");
         assert!(
             dts.contains("export interface GreeterHostTypes {}"),
@@ -2744,7 +2790,7 @@ v(2) {
         );
         assert!(
             dts.contains(
-                "export function createGreeter<__KioBindings extends GreeterHostTypes = GreeterHostTypes>("
+                "export function create<__KioBindings extends GreeterHostTypes = GreeterHostTypes>("
             ) && dts.contains("? []")
                 && dts.contains("): Greeter<__KioBindings>;"),
             "{dts}"
@@ -2756,6 +2802,7 @@ v(2) {
         // A product-typed source parameter remains one structural JS object;
         // the returned sum keeps its discriminated JS shape.
         let pkg = build_package(
+            "greeter",
             &[
                 "mod main; import __intrinsics__; host type I32 role(i32); host type Str role(str); pub fn split(p: (I32 & Str)) -> (I32 | Str) { __left__[I32][ Str]( __fst__[I32][ Str]( p)) }",
             ],
@@ -2776,6 +2823,7 @@ v(2) {
         // The members consume and produce the same structural newtype shape
         // as an exported fn. An opaque newtype still has an empty namespace.
         let pkg = build_package(
+            "greeter",
             &[
                 "mod main; host type I32 role(i32); pub type { Opaque: I32 { mk; get; }; }; pub fn make_opaque(value: I32) -> Opaque { Opaque.mk(value) } pub fn read_opaque(value: Opaque) -> I32 { Opaque.get(value) } pub type { Constructor_only: I32 { pub mk; get; }; }; pub type { Projector_only: I32 { mk; pub get; }; }; pub type { Counter: I32 { pub mk; pub get; }; };",
             ],
@@ -2839,6 +2887,7 @@ v(2) {
     #[test]
     fn transparent_public_wrapper_keys_case_words_in_every_declaration_surface() {
         let pkg = build_package(
+            "facade",
             &[
                 "mod main; pub type { _Word_box__[Item_type]: Item_type { pub mk; pub get; }; }; pub type { Hidden[Item_type]: . { mk; get; }; }; pub rec type { _Root_word_: Hidden[_Root_word_] { pub mk; pub get; }; }; pub fn keep_word(value: _Root_word_) -> _Root_word_ { value }",
             ],
@@ -2859,6 +2908,7 @@ v(2) {
     #[test]
     fn newtype_namespace_types_follow_parametric_existential_nested_and_recursive_schemes() {
         let pkg = build_package(
+            "facade",
             &[
                 "mod shapes; host type I32 role(i32); pub type { Nested: I32 & (I32 | I32) { pub mk; pub get; }; }; pub type { Box[A]: A { pub mk; pub get; }; }; pub type { Packed <A>: A { pub mk; pub get; }; }; pub type { Field: I32; }; pub rec type { Recursive: . | (I32 & Recursive) { pub mk; pub get; }; };",
             ],
@@ -2911,6 +2961,7 @@ v(2) {
     #[test]
     fn opaque_types_are_exact_nominals_and_nested_payloads_stay_hidden() {
         let pkg = build_package(
+            "facade",
             &[
                 "mod left; type { Secret: . { mk; get; }; }; pub type { Token: Secret { mk; get; }; }; pub fn echo_token(value: Token) -> Token { value } pub fn echo_pair(value: Token & .) -> Token & . { value }",
                 "mod right; pub type { Token: . { mk; get; }; }; pub fn echo_token(value: Token) -> Token { value }",
@@ -2949,6 +3000,7 @@ v(2) {
     #[test]
     fn hidden_generic_argument_keeps_enclosing_newtype_structural() {
         let pkg = build_package(
+            "facade",
             &[
                 "mod main; pub type { Hidden[A]: . { mk; get; }; }; pub rec type { Root: Hidden[Root] { pub mk; pub get; }; }; pub fn keep(value: Root) -> Root { value }",
             ],
@@ -2970,7 +3022,11 @@ v(2) {
 
     #[test]
     fn package_without_host_items_renders_complete_skin() {
-        let pkg = build_package(&["mod main; pub fn run() -> . { () }"], "bridge { main; }");
+        let pkg = build_package(
+            "greeter",
+            &["mod main; pub fn run() -> . { () }"],
+            "bridge { main; }",
+        );
         let dts = lower_package_to_dts(&pkg, "greeter").expect("render");
         assert!(dts.starts_with("// Generated by kio"), "{dts}");
         assert!(dts.contains("export interface GreeterHostTypes"), "{dts}");
@@ -2982,13 +3038,17 @@ v(2) {
             dts.contains("export type Greeter<B extends GreeterHostTypes"),
             "{dts}"
         );
-        assert!(dts.contains("export function createGreeter"), "{dts}");
+        assert!(dts.contains("export function create"), "{dts}");
     }
 
     #[test]
     fn public_changelog_entries_report_invalid_input_without_internal_error() {
-        let pkg = build_package(&["mod main; pub fn run() { () }"], "bridge { main; }");
-        let invalid = "sig x v(2); v(1) { breaking { remove { main.missing; } } }";
+        let pkg = build_package(
+            "greeter",
+            &["mod main; pub fn run() { () }"],
+            "bridge { main; }",
+        );
+        let invalid = "sig greeter v(2); v(1) { breaking { remove { main.missing; } } }";
         let js = crate::backends::js::lower_package_to_factory_module_with_changelog(
             &pkg, "greeter", invalid,
         )
@@ -3004,13 +3064,14 @@ v(2) {
     #[test]
     fn public_changelog_entries_share_retained_host_names() {
         let pkg = build_package(
+            "app",
             &[
                 "mod api;",
                 "mod api/users; host fn echo(); pub fn run() { echo(); }",
             ],
             "bridge { api; api/users; }",
         );
-        let sig = "sig x v(4);
+        let sig = "sig app v(4);
 v(1) { breaking { add { mod api { host fn users(); } } } }
 v(2) { breaking { add { mod api/users { host fn echo(); } } }; nonbreaking { add { mod api/users { pub fn run(); } } } }
 v(3) { nonbreaking { remove { api.users; } } }";
@@ -3169,7 +3230,7 @@ fn render_host_interface(
     package: &Package<Routed>,
     prepared: &PreparedBoundaryCallableSites,
     host_names: &crate::backends::js::return_names::ReturnNames,
-    brand: &js::Brand,
+    brand: &Brand,
     names: &TsNames,
     opaque_types: &mut OpaqueTsTypes,
     out: &mut String,
@@ -3213,7 +3274,7 @@ fn render_package_interface(
     context: &TsDeclarationContext<'_>,
     rows: &[crate::backends::js::rows::RowView<'_>],
     return_names: &crate::backends::js::return_names::ReturnNames,
-    brand: &js::Brand,
+    brand: &Brand,
     opaque_types: &mut OpaqueTsTypes,
     out: &mut String,
 ) -> Result<(), EmitError> {
@@ -4532,18 +4593,18 @@ fn newtype_witness_name(names: &TsNames, name: &QualifiedTypeName) -> String {
 }
 
 // =========================================================================
-// create<Handle> factory
+// create factory
 // =========================================================================
 
-/// Render the validated `create<Handle><B>` declaration. A hostful package
+/// Render the validated `create<B>` declaration. A hostful package
 /// takes `<Handle>Host<B>`, allowing `B` to infer from an annotation. A
 /// hostless package takes no runtime argument but requires explicit `B` while
 /// live roleless slots remain. With no slots, `B` defaults to the empty base
 /// map; the root parameter stays present for removal stability. The factory
-/// name matches the JS module's export through the shared [`js::Brand`].
+/// is also the JS module's named export.
 fn render_create_package(
     prepared: &PreparedBoundaryCallableSites,
-    brand: &js::Brand,
+    brand: &Brand,
     names: &TsNames,
     out: &mut String,
 ) {
@@ -4573,8 +4634,8 @@ fn render_create_package(
     // remain outside the public brand mapping.
     out.push('\n');
     out.push_str(&format!(
-        "export function {}<__KioBindings extends {} = {default}>(\n  ...args: [__KioBindings] extends [never]\n    ? [error: {}<\"host-type bindings must be selected\">]\n    : {private}Errors<__KioBindings> extends never\n      ? {valid_args}\n      : [error: {private}Errors<__KioBindings>]\n): {}<__KioBindings>;\n",
-        brand.factory, names.host_types, names.type_error, brand.handle
+        "export function create<__KioBindings extends {} = {default}>(\n  ...args: [__KioBindings] extends [never]\n    ? [error: {}<\"host-type bindings must be selected\">]\n    : {private}Errors<__KioBindings> extends never\n      ? {valid_args}\n      : [error: {private}Errors<__KioBindings>]\n): {}<__KioBindings>;\n",
+        names.host_types, names.type_error, brand.handle
     ));
 }
 

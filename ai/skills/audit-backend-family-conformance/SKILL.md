@@ -154,6 +154,31 @@ source/artifact identities, target baseline, evidence actually executed, and
 the explicit usability disposition; a source-only review does not establish
 native execution. Apply emit's reporting duty regardless of Host API stability.
 
+For a changed build, installation, or naming path, apply
+[Package namespace](../../topics/emit.md#package-namespace). Trace each
+configured name through the exact dependency declaration, import, and call
+that consume it. Vary one field at a time where native dimensions are
+independent. Follow any ordinary override through the delivered artifact
+and confirm that source symbols and unrelated dimensions retain their
+documented names. Report a field with no native consumer, a manufactured
+collision caused by name flattening or redundant branding, and any local
+build, checker override, or source-layout shortcut credited as installed
+or distributed evidence.
+
+For a reported native name restriction, follow the generated artifact through
+the lookup or loading step that exposes it. Check an ordinary conflicting
+example and a nearby valid name. Verify the proposed scope and diagnostic
+against the [package namespace guidance](../../topics/emit.md#package-namespace)
+and compare other backends with the same host-author problem.
+Check the documented default workflow on every supported platform. When a
+restriction differs by platform, verify that the same target configuration
+produces a default usable on all of them. Trace an explicit choice through
+the diagnostic and the emitted artifact. Record which platforms ran a native
+client, which have authoritative platform evidence, and which remain unverified.
+For explicitly configurable dependency identities, try a plausible spelling
+the native dependency manager rejects in a real consumer, alongside an
+accepted neighbor. A successful producer build can write an unusable manifest.
+
 For a source-derived public interface, include a representative direct build
 and a build from independently reparsed Kio' with the same package inputs.
 Exercise the declaration affected by the change, including a retained
@@ -486,6 +511,12 @@ as the standard for judging the shared and backend-specific instructions.
   on knowing the history of a particular emitter. A deliberate
   target-specific choice is covered when an author can identify what to
   compare and how to validate the result.
+
+For substantive changes, check the review record from both the proposal
+and the emitted artifact. Look for an independent attempt to disprove an
+assumption about the usual host workflow or to exercise a simpler native
+alternative, and verify how the resulting finding was resolved. Reuse that
+host example to check the revised instruction.
 
 Give the guidance its own verdict. Cite the host examples, the instructions
 used, and any missing or misleading step. Repair the owning guidance or its

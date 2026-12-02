@@ -1,9 +1,9 @@
 {-# LANGUAGE KindSignatures, PackageImports #-}
 module NominalHost (check) where
 import Data.Kind (Type)
-import qualified "kio-kio-type-under-lowerapi-under-under-box" KioType_api__Box as P
-import qualified "kio-kio-type-under-lowerapi-under-under-box" KioType_api__Box.Modules.Api as Api
-import qualified "kio-kio-type-under-lowerapi-under-under-box" KioType_api__Box.Types.Modules.Api.Box as Box
+import qualified "nominal-namespace" KioType_api__Box as P
+import qualified "nominal-namespace" KioType_api__Box.Modules.Api as Api
+import qualified "nominal-namespace" KioType_api__Box.Types.Modules.Api.Box as Box
 
 type ExportedBox (h :: Type) (m :: Type -> Type) = Api.Box h m
 

@@ -179,7 +179,7 @@
           "name": "keyword.declaration.kio"
         }
       },
-      "end": "(?<=\\})|(?=;)",
+      "end": "(?<=\\})|(?=;)|(?=^[ \\t]*(?:bridge|target)\\b)",
       "patterns": [
         {
           "include": "#comment-doc"
@@ -1000,6 +1000,37 @@
       ]
     },
     "package-field-body": {
+      "begin": "\\{",
+      "end": "\\}|(?=^[ \\t]*(?:bridge[ \\t]*\\{|target[ \\t]+(?:[a-z][a-z0-9_-]*[ \\t]*\\{|\\()))",
+      "patterns": [
+        { "include": "#comment-doc" },
+        { "include": "#comment" },
+        { "include": "#package-naming" },
+        { "include": "#string" },
+        { "include": "#type-group" },
+        { "include": "#punctuation-separator" },
+        { "include": "#identifier" }
+      ],
+      "beginCaptures": {
+        "0": { "name": "punctuation.bracket.kio" }
+      },
+      "endCaptures": {
+        "0": { "name": "punctuation.bracket.kio" }
+      }
+    },
+    "package-naming": {
+      "begin": "\\bnaming\\b",
+      "beginCaptures": {
+        "0": { "name": "keyword.declaration.kio" }
+      },
+      "end": "(?<=\\})|(?=;|\\})",
+      "patterns": [
+        { "include": "#comment-doc" },
+        { "include": "#comment" },
+        { "include": "#package-naming-body" }
+      ]
+    },
+    "package-naming-body": {
       "begin": "\\{",
       "end": "\\}|(?=^[ \\t]*(?:bridge[ \\t]*\\{|target[ \\t]+(?:[a-z][a-z0-9_-]*[ \\t]*\\{|\\()))",
       "patterns": [

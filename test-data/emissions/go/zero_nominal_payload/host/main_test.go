@@ -3,7 +3,7 @@ package client_test
 import (
 	"testing"
 
-	k "kio/pkg-zero"
+	k "zero"
 )
 
 func TestConstructedValues(t *testing.T) {

@@ -1,0 +1,15 @@
+pkg kind_example;
+
+build {
+  target haskell {
+    out "out/haskell/";
+    baseline ghc9_10;
+    naming {
+      module "Data.Kind"
+    }
+  }
+}
+
+bridge {
+  api
+}

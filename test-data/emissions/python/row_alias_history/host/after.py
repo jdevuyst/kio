@@ -1,6 +1,6 @@
-from row_history import create_row_history
+from row_history import create
 
-api = create_row_history().api
+api = create().api
 assert api.child_() is None
 assert not hasattr(api, "child")
 print("removed alias unreachable; surviving child_ unchanged")

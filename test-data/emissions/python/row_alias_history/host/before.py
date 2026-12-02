@@ -1,6 +1,6 @@
-from row_history import create_row_history
+from row_history import create
 
-api = create_row_history().api
+api = create().api
 value = api.child.Record.from_fields({"name": None, "email": None})
 assert api.child.Record.fields(value) == {"name": None, "email": None}
 assert api.child_() is None

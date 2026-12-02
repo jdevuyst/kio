@@ -4,5 +4,5 @@ version: 0.1.0
 build-type: Simple
 executable contacts-author
   main-is: Main.hs
-  build-depends: base, kio-contacts
+  build-depends: base, contacts
   default-language: Haskell2010

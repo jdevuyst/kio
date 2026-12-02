@@ -5,5 +5,5 @@ build-type: Simple
 executable history-member-view-reintroduction
   main-is: Host.hs
   ghc-options: -Wall -Werror=incomplete-patterns
-  build-depends: base, kio-collision
+  build-depends: base, collision
   default-language: Haskell2010

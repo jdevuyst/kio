@@ -224,22 +224,18 @@ directions are findings:
 - **case-derived adaptation** — accepting per-case semantic declarations or
   fixture choices that should instead be part of the named protocol.
 
-Explicit artifact addressing is not semantic interface adaptation: the
-harness may supply the source package name as the input to the default
-namespace rule, and `run.args` may carry a target-id-qualified namespace
-override already present in the package build contract. The harness selects
-the current target's value; the runner independently applies the specified
-namespace/brand derivation and treats the resulting effective namespace—not
-the package name—as backend artifact identity. It does not inspect emitted
-source to rediscover those inputs.
+Artifact addressing supplies the inputs to native loading. The harness may
+supply the source package name and the target's configured namespace. The
+runner may read documented native package-manager metadata, such as the Go
+module path or Cabal package name, to declare a dependency in the ordinary
+native build. Check that the selected addressing inputs do not change the
+protocol's inventory or fixtures.
 
-Concretely, the runner crate reads **no** `.kio` / `.pkg.kio` source and does
-not inspect emitted interfaces, manifests, or source files to discover
-semantic interface facts or package identity. Ordinary artifact loading and
-generic content-addressed cache hashing remain allowed. Detection is a grep
-over
+The runner crate reads no Kio source (`.kio` or `.pkg.kio`). It receives all
+semantic interface facts from the protocol. Ordinary artifact loading and
+generic content-addressed cache hashing remain allowed. Search
 [`ci/infra/kio-test-runner-rs/src/`](../../../ci/infra/kio-test-runner-rs/src/)
-for reads of known interface/manifest paths or deleted manifest helpers:
+for reads of known interface paths or retired manifest helpers.
 
 ```sh
 grep -rnE 'host_descriptor|host_shape|host_api_from_descriptor_json|validate_against_manifest|read_crate_name|extract_shape_ident|find_host_shape_manifest|host_api_from_manifest' ci/infra/kio-test-runner-rs/src/
@@ -251,7 +247,8 @@ Findings to flag:
 - Any match naming `host_descriptor.json` / `host_shape.json` (the retired sidecars), or any of the deleted manifest helpers — a regression toward the old coupling.
 - Any `fs::read` / `read_to_string` of `host.rs`, `lib.rs`, `shapes.rs`,
   `ffi.rs`, `Cargo.toml`, or another emitted interface/manifest/source file to
-  discover declarations, signatures, shapes, package identity, or fixtures.
+  discover declarations, signatures, shapes, or fixtures. A read of native
+  dependency metadata has the limited loading purpose described above.
 - Any generated comment, associated-type/member declaration, or other emitted
   interface fragment used to discover a typed host declaration inventory,
   recover its arity/role, or select the runner's fixture representation.

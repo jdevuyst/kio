@@ -5,7 +5,7 @@ struct Host;
 fn main() {
     type I = KioNative<i32>;
     type Split = KioFunction2<I, I, I>;
-    let pkg = contacts::create_contacts(Host);
+    let pkg = contacts::create(Host);
     assert_eq!(pkg.contacts.split(2, 3), 3);
     let split = KioFn2::new(|left, right| left + right);
     let get = pkg.contacts.capture::<Split>(split.into());

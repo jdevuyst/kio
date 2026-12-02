@@ -1,5 +1,5 @@
-from app import AppHost, create_app
+from app import AppHost, create
 
 
 def check(host: AppHost) -> None:
-    create_app(host).api.return___(1)
+    create(host).api.return___(1)

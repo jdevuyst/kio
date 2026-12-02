@@ -1,5 +1,5 @@
 package main
-import ("testing"; "fmt"; k "kio/pkg-realpack")
+import ("testing"; "fmt"; k "realpack")
 func hostBoundary(helper bool) (*k.Package[int,int], *host) {
  shared:=&vault{};origin,receiver:=&host{shared:shared},&host{shared:shared};p,q:=k.New[int,int](origin),k.New[int,int](receiver)
  value:=k.Product[int,int]{F0:5,F1:7}

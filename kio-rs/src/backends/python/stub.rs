@@ -34,7 +34,7 @@ use crate::backends::boundary_facade::{
     CallableValueStageLayout, FacadeBinderId, FacadeUseId, PreparedBoundaryAlias,
     PreparedBoundaryCallableSite, PreparedBoundaryCallableSites, QualifiedTypeName, SemanticKey,
 };
-use crate::backends::namespace::{is_python_keyword, pascal_case};
+use crate::backends::namespace::{is_python_keyword, source_package_type_name};
 use crate::backends::public_names::{PublicNameClaim, PublicNameDelta, host_name_core};
 use crate::backends::return_names::ReturnNames;
 use crate::backends::skin::FfiDir;
@@ -98,11 +98,10 @@ impl PythonStubPackage {
 }
 
 /// Render a flat diagnostic view of the package's types: the `<Handle>Host`
-/// protocol, the `create_<value-brand>` factory, and the typed `<Handle>` surface,
+/// protocol, the `create` factory, and the typed `<Handle>` surface,
 /// all from the compiler-prepared callable and nominal plans.
-/// Package brands derive from the effective namespace `ns` through
-/// `crate::backends::namespace`, shared with the `.py` factory, so the stub
-/// and runtime module agree while the artifact stem remains unchanged.
+/// The package handle and host contract derive their names from the Kio
+/// package declaration.
 /// Filesystem consumers use [`lower_package_to_stub_package`] so independently
 /// generated packages resolve callable definitions through the shared inventory.
 pub fn lower_package_to_stub(package: &Package<Routed>, ns: &str) -> Result<String, EmitError> {
@@ -281,11 +280,13 @@ pub(super) fn render_stub_artifact_with_histories(
         .collect();
     let host_names = ReturnNames::host(&prepared, host_history, super::RETURN_NAME_POLICY, claims)
         .map_err(|message| EmitError { message })?;
+    let source_package = package
+        .package_file()
+        .map_or(ns, |entry| entry.package_file.name.as_str());
     let stub = PreparedPythonStub::new(
         package,
         &prepared,
-        pascal_case(ns),
-        ns,
+        source_package_type_name(source_package),
         return_names,
         host_names,
     );
@@ -435,7 +436,6 @@ struct PreparedPythonStub<'a> {
     host_names: ReturnNames,
     role_adapters: BTreeMap<String, RoleAdapters>,
     handle: String,
-    namespace: String,
     root_bindings: BTreeMap<QualifiedTypeName, String>,
     typevars: BTreeMap<String, F>,
     binder_labels: BTreeMap<String, String>,
@@ -461,7 +461,6 @@ impl<'a> PreparedPythonStub<'a> {
         package: &'a Package<Routed>,
         prepared: &'a PreparedBoundaryCallableSites,
         handle: String,
-        namespace: &str,
         return_names: ReturnNames,
         host_names: ReturnNames,
     ) -> Self {
@@ -486,7 +485,6 @@ impl<'a> PreparedPythonStub<'a> {
             host_names,
             role_adapters: BTreeMap::new(),
             handle,
-            namespace: namespace.to_owned(),
             binder_labels: root_bindings
                 .iter()
                 .map(|(name, exact)| (exact.clone(), callback_name_component(name.name())))
@@ -611,12 +609,9 @@ impl<'a> PreparedPythonStub<'a> {
             .map(|(name, target)| (replacements.get(&name).cloned().unwrap_or(name), target))
             .collect();
         let mut public_types = BTreeSet::from([
-            python_type_identifier(self.handle.clone()),
+            python_handle_identifier(&self.handle),
             format!("{}Host", self.handle),
-            format!(
-                "create_{}",
-                crate::backends::namespace::snake_value_brand(&self.namespace)
-            ),
+            "create".into(),
             "KioFn".into(),
             "KioApply1".into(),
             "kio_lift_stage".into(),
@@ -1287,7 +1282,7 @@ impl<'a> PreparedPythonStub<'a> {
         let mut out = Vec::new();
         self.render_prepared_tree(
             &tree,
-            &python_type_identifier(self.handle.clone()),
+            &python_handle_identifier(&self.handle),
             &[],
             &mut out,
         );
@@ -1483,7 +1478,7 @@ impl<'a> PreparedPythonStub<'a> {
     fn render_factory(&self) -> StubDeclaration {
         let roots = symbol_parameters(&self.root_typevars());
         let host_name = apply_symbol(&format!("{}Host", self.handle), &roots);
-        let handle = apply_symbol(&python_type_identifier(self.handle.clone()), &roots);
+        let handle = apply_symbol(&python_handle_identifier(&self.handle), &roots);
         // Current-host construction depends only on live execution sites and
         // live role bindings; see the Python history-omission contract in
         // `specs/backends/python.md` § History-only generated names are not
@@ -1499,14 +1494,10 @@ impl<'a> PreparedPythonStub<'a> {
                 && matches!(binding.origin(), BoundaryHostBindingOrigin::Live)
                 && binding.type_params().is_empty()
         });
-        let name = format!(
-            "create_{}",
-            crate::backends::namespace::snake_value_brand(&self.namespace)
-        );
         let maybe_default = if host_required { "" } else { " | None = None" };
         let body = stub!(
             "def ",
-            F::definition(name.as_str()),
+            F::definition("create"),
             "(host: ",
             host_name,
             maybe_default,
@@ -1514,7 +1505,7 @@ impl<'a> PreparedPythonStub<'a> {
             handle,
             ": ...\n"
         );
-        StubDeclaration::plain(name, body)
+        StubDeclaration::plain("create".to_owned(), body)
     }
 
     fn render_source_aliases(
@@ -2957,6 +2948,14 @@ pub(super) fn source_stage_id(owner: &str, leaf: &str) -> String {
     format!("source:{owner}.{leaf}")
 }
 
+fn python_handle_identifier(name: &str) -> String {
+    // These support types share the stub's public module scope.
+    match name {
+        "KioApply1" | "KioFn" => format!("{name}_"),
+        _ => python_type_identifier(name.to_owned()),
+    }
+}
+
 fn python_type_identifier(name: String) -> String {
     if is_python_keyword(&name) {
         format!("{name}_")
@@ -3653,6 +3652,10 @@ mod tests {
     /// Compile module sources + a package file through the full pipeline
     /// to `Package<Routed>` — the phase [`lower_package_to_stub`] consumes.
     fn build_package(srcs: &[&str], package_file_src: &str) -> Package<Routed> {
+        build_named_package("greeter", srcs, package_file_src)
+    }
+
+    fn build_named_package(name: &str, srcs: &[&str], package_file_src: &str) -> Package<Routed> {
         use crate::pass::full::FullPipeline;
         use crate::pass::typecheck_full::check_package;
         use crate::pipeline::Pipeline;
@@ -3665,14 +3668,14 @@ mod tests {
             })
             .collect();
         let parsed_package_file =
-            parse_package_file(&format!("pkg pkg;\n{package_file_src}"), None)
+            parse_package_file(&format!("pkg {name};\n{package_file_src}"), None)
                 .expect("parse package file");
         let (lowered_modules, lowered_package_file) =
             FullPipeline::lower_package(parsed_modules, Some(parsed_package_file))
                 .expect("lower_package");
         let package_file_entry = lowered_package_file.map(|e| PackageFileEntry {
-            file_path: PathBuf::from("x.pkg.kio"),
-            package_name: "x".to_owned(),
+            file_path: PathBuf::from(format!("{name}.pkg.kio")),
+            package_name: name.to_owned(),
             package_file: e,
         });
         let pkg = crate::pass::resolve::Package::build(
@@ -3928,7 +3931,6 @@ mod tests {
             &pkg,
             &prepared,
             "Greeter".to_owned(),
-            "greeter",
             ReturnNames::new(&prepared, &[], super::super::RETURN_NAME_POLICY)
                 .expect("returned names"),
             ReturnNames::from_allocated(BTreeMap::new()),
@@ -4016,7 +4018,6 @@ mod tests {
             &pkg,
             &prepared,
             "Greeter".to_owned(),
-            "greeter",
             ReturnNames::new(&prepared, &[], super::super::RETURN_NAME_POLICY)
                 .expect("returned names"),
             ReturnNames::from_allocated(BTreeMap::new()),
@@ -4045,7 +4046,6 @@ mod tests {
             &pkg,
             &prepared,
             "Greeter".to_owned(),
-            "greeter",
             ReturnNames::new(&prepared, &[], super::super::RETURN_NAME_POLICY)
                 .expect("returned names"),
             ReturnNames::from_allocated(BTreeMap::new()),
@@ -4115,7 +4115,6 @@ mod tests {
             &pkg,
             &prepared,
             "Greeter".to_owned(),
-            "greeter",
             ReturnNames::new(&prepared, &[], super::super::RETURN_NAME_POLICY)
                 .expect("returned names"),
             ReturnNames::from_allocated(BTreeMap::new()),
@@ -4190,7 +4189,6 @@ mod tests {
             &pkg,
             &prepared,
             "Greeter".to_owned(),
-            "greeter",
             ReturnNames::new(&prepared, &[], super::super::RETURN_NAME_POLICY)
                 .expect("returned names"),
             ReturnNames::from_allocated(BTreeMap::new()),
@@ -4876,7 +4874,7 @@ class Generated:
         );
         assert!(
             stub.contains("def main(self) -> _GreeterHost_main[_Str]: ...")
-                && stub.contains("def create_greeter(host: GreeterHost[_Str])"),
+                && stub.contains("def create(host: GreeterHost[_Str])"),
             "{stub}"
         );
 
@@ -5031,14 +5029,13 @@ class Generated:
                 && stub.contains("def i64_to_kio(self, value: _I64, /) -> int")
                 && stub.contains("def main(self) -> _GreeterHost_main[_I64, _Str]: ...")
                 && stub.contains(&format!(
-                    "def create_greeter(host: GreeterHost[{i64_root}, {str_root}])"
+                    "def create(host: GreeterHost[{i64_root}, {str_root}])"
                 )),
             "{stub}"
         );
-        // host fns present -> required host argument; branded factory.
+        // host fns present -> required host argument.
         assert!(
-            stub.contains("def create_greeter(host: GreeterHost[")
-                && stub.contains(") -> Greeter["),
+            stub.contains("def create(host: GreeterHost[") && stub.contains(") -> Greeter["),
             "{stub}"
         );
     }
@@ -5079,6 +5076,44 @@ class Generated:
     }
 
     #[test]
+    fn package_type_names_follow_the_source_package() {
+        let pkg = build_named_package(
+            "my_app",
+            &["mod api; pub type { My_app: . }; pub fn keep(value: My_app) -> My_app { value }"],
+            "bridge { api; }",
+        );
+        let default = lower_package_to_stub(&pkg, "my_app").expect("default import");
+        let renamed = lower_package_to_stub(&pkg, "Billing").expect("custom import");
+        assert_eq!(renamed, default);
+        assert!(renamed.contains("class MyApp:"), "{renamed}");
+        assert!(renamed.contains("class MyAppHost("), "{renamed}");
+        assert!(renamed.contains("class MyApp_:"), "{renamed}");
+        assert!(renamed.contains("def create(host: MyAppHost | None = None) -> MyApp: ..."));
+    }
+
+    #[test]
+    fn package_handle_can_share_the_module_with_callable_support() {
+        for (package, name) in [("kio_fn", "KioFn"), ("kio_apply1", "KioApply1")] {
+            let pkg = build_named_package(
+                package,
+                &["mod api; pub fn run() { () }"],
+                "bridge { api; }",
+            );
+            let stub = lower_package_to_stub_package(&pkg, "Billing").expect("render");
+            let root = stub.file("__init__.pyi").expect("root stub");
+            assert!(root.contains(&format!("    \"{name}\",")), "{root}");
+            assert!(root.contains(&format!("    \"{name}_\",")), "{root}");
+            let source = stub.files().map(|(_, source)| source).collect::<String>();
+            assert!(
+                source.contains(&format!(
+                    "def create(host: {name}Host | None = None) -> {name}_: ..."
+                )),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
     fn empty_host_makes_host_argument_optional() {
         let pkg = build_package(&["mod main; pub fn run() -> . { () }"], "bridge { main; }");
         let stub = lower_package_to_stub(&pkg, "greeter").expect("render");
@@ -5087,7 +5122,7 @@ class Generated:
             "{stub}"
         );
         assert!(
-            stub.contains("def create_greeter(host: GreeterHost | None = None) -> Greeter: ..."),
+            stub.contains("def create(host: GreeterHost | None = None) -> Greeter: ..."),
             "{stub}"
         );
     }
@@ -5370,7 +5405,7 @@ class Generated:
         assert!(
             stub.contains("def left(self) -> _GreeterHost_left[_I32, _I32_2]: ...")
                 && stub.contains("def right(self) -> _GreeterHost_right[_I32, _I32_2]: ...")
-                && stub.contains("def create_greeter(host: GreeterHost[_I32, _I32_2])"),
+                && stub.contains("def create(host: GreeterHost[_I32, _I32_2])"),
             "{stub}"
         );
 
@@ -5654,7 +5689,7 @@ class Generated:
             &["mod api; pub fn return() { () } pub fn return__() { () }"],
             "bridge { api; }",
         );
-        let sig = "sig x v(4);
+        let sig = "sig greeter v(4);
 v(1) { nonbreaking { add { mod api { pub fn return_(); pub fn return__(); } } } }
 v(2) { nonbreaking { add { mod api { pub fn return(); } } } }
 v(3) { breaking { remove { api.return_; } } }";
@@ -5679,7 +5714,7 @@ v(3) { breaking { remove { api.return_; } } }";
             ],
             "bridge { api; later; }",
         );
-        let signature = "sig x v(3);
+        let signature = "sig greeter v(3);
 v(1) { nonbreaking { add { mod api { host fn apply(callback: [T] T -> T) -> .; } } } }
 v(2) { nonbreaking { add { mod later { pub type Apply_callback = [T] T -> .; } } } }";
         let (runtime, stubs) =
@@ -5703,7 +5738,7 @@ v(2) { nonbreaking { add { mod later { pub type Apply_callback = [T] T -> .; } }
             ],
             "bridge { api; api/users; }",
         );
-        let sig = "sig x v(4);
+        let sig = "sig greeter v(4);
 v(1) { breaking { add { mod api { host fn users(); } } } }
 v(2) { breaking { add { mod api/users { host fn echo(); } } }; nonbreaking { add { mod api/users { pub fn run(); } } } }
 v(3) { nonbreaking { remove { api.users; } } }";
@@ -5727,7 +5762,7 @@ v(3) { nonbreaking { remove { api.users; } } }";
         assert!(stub.starts_with("# Generated by kio"), "{stub}");
         assert!(stub.contains("import typing"), "{stub}");
         assert!(stub.contains("class Greeter:"), "{stub}");
-        assert!(stub.contains("def create_greeter"), "{stub}");
+        assert!(stub.contains("def create"), "{stub}");
     }
 
     #[test]
@@ -5760,7 +5795,7 @@ v(3) { nonbreaking { remove { api.users; } } }";
         assert!(
             stub.contains("class GreeterHost(__kio_typing__.Protocol[")
                 && stub.contains("class Greeter(__kio_typing__.Generic[")
-                && stub.contains("def create_greeter(host: GreeterHost["),
+                && stub.contains("def create(host: GreeterHost["),
             "exact root bindings did not reach Host, handle, and factory:\n{stub}"
         );
         assert!(

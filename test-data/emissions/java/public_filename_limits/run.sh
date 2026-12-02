@@ -6,6 +6,7 @@ trap 'rm -rf "$scratch"' 0 HUP INT TERM
 cp -R workdir "$scratch/workdir"
 cp -R host "$scratch/host"
 cp -R namespace-invalid "$scratch/namespace-invalid"
+cp -R max-package "$scratch/max-package"
 mkdir -p "$scratch/classes"
 (
   cd "$scratch/workdir"
@@ -14,6 +15,12 @@ mkdir -p "$scratch/classes"
 )
 javac -J-Djava.io.tmpdir="$scratch" -cp "$scratch/classes" -d "$scratch/classes" "$scratch/host/Driver.java"
 java -Djava.io.tmpdir="$scratch" -cp "$scratch/classes" Driver
+(
+  cd "$scratch/max-package"
+  "${KIO_BIN:?}" build "${KIO_TARGET:?}"
+  javac -J-Djava.io.tmpdir="$scratch" -d "$scratch/classes" out/java/billing/*.java "$scratch/host/LongHandle.java"
+  java -Djava.io.tmpdir="$scratch" -cp "$scratch/classes" LongHandle
+)
 if (
   cd "$scratch/namespace-invalid"
   "${KIO_BIN:?}" build "${KIO_TARGET:?}"

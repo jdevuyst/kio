@@ -76,9 +76,9 @@ The result still uses one property to indicate which arm of the sum it contains.
 
 <!-- contacts-host -->
 ```js
-import { createContacts } from './out/js/contacts.js';
+import { create } from './out/js/contacts.js';
 
-const api = createContacts({
+const api = create({
   contacts: {
     lookup: id => id.ContactId === '1'
       ? { _0: api.Contact.fromFields({ name: 'Ada', email: 'ada@example.test' }) }
@@ -104,15 +104,27 @@ A JS host brings the package online in three steps.
 ### 1. Import the factory
 
 ```js
-import { createGreeter } from './out/js/greeter.js';
+import { create } from './out/js/greeter.js';
 ```
 
-The single named export is `createGreeter` — the factory, its name branded from the package namespace `greeter` (the default; a `namespace` target key would override it, and the emitted file would be named to match). Importing the module does nothing observable; the package only comes online when you call the factory.
+Use `create` to instantiate the package. You can also install the local
+package with `npm install ./out/js` and use the bare import
+`import { create } from 'greeter'` in an ES module.
 
-Artifact names and public brands are distinct: namespace `my_pkg` keeps
-`my_pkg.js` but exports `createMyPkg`. Affixed source names and explicit
-non-source namespaces have distinct `KioPkg_...` and `KioNs_...` brands;
-see [the namespace rules](../../specs/backends/js.md#output-layout).
+Set `naming { package "@acme/greeter" }` on the target to import the
+installed package by that name. Relative imports still use `greeter.js`.
+If your Kio package is named `fs`, Node's `import 'fs'` loads its own
+filesystem module. Use `'./out/js/fs.js'` for the generated file, or set a
+distinct npm name and use that in the import.
+For `pkg _my_app_`, the default installed name is `my_app_` and the
+relative entry is `_my_app_.js`. For `pkg node_modules`, the installed
+name defaults to `node-modules`. For `pkg con`, Kio writes `con_.js` and
+uses the npm name `con_` so both paths work on Windows. An explicit npm
+name with a Windows device name as its last component can be installed
+under an npm alias.
+If you use two packages, you can import each factory under a local name,
+such as `import { create as createGreeter } from 'greeter'`. Importing
+either one leaves it uninstantiated until you call its factory.
 
 ### 2. Build the host record
 
@@ -178,11 +190,11 @@ method returning the next function or polymorphic stage.
 ### 3. Instantiate and invoke
 
 ```js
-const pkg = createGreeter(host);
+const pkg = create(host);
 pkg.greeter.main.main();
 ```
 
-`createGreeter(host)` checks that required host items are present, freezes an internal copy, evaluates
+`create(host)` checks that required host items are present, freezes an internal copy, evaluates
 the package modules, and returns the package's exposed surface as a plain
 object. Module segments, function names and public newtype handles use word
 casing (`my_module` → `myModule`, `Native_token` → `NativeToken`). Names that
@@ -315,9 +327,9 @@ kio build js
 Save this host as `host.mjs` in the same directory:
 
 ```js
-import { createGreeter } from './out/js/greeter.js';
+import { create } from './out/js/greeter.js';
 
-const pkg = createGreeter({
+const pkg = create({
   greeter: {
     print: (s) => { process.stdout.write(s); return null; },
   },

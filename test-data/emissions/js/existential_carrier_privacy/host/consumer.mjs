@@ -1,11 +1,11 @@
 import {
-  createCarrierPrivacy,
+  create,
 } from "../workdir/out/js/carrier_privacy.js";
 
-const pkg = createCarrierPrivacy({});
-const second = createCarrierPrivacy({});
+const pkg = create({});
+const second = create({});
 const separateArtifact = await import("../workdir/out/js/carrier_privacy.js?separate-artifact");
-const separatelyLoaded = separateArtifact.createCarrierPrivacy({});
+const separatelyLoaded = separateArtifact.create({});
 const secret = { witness: 37 };
 const packed = pkg.api.hold(secret);
 if (Reflect.ownKeys(packed).length !== 0 || "Pack" in packed) {

@@ -37,7 +37,7 @@ fn inspect_forest(value: Forest, expected: i32) {
 }
 
 fn main() {
-    let package = rust_recursive_newtype_boundary::create_rust_recursive_newtype_boundary(Host);
+    let package = rust_recursive_newtype_boundary::create(Host);
     let leaf: Tree = tree_facade(package.recursive_boundary.leaf(41));
     let empty: Forest = forest_facade(package.recursive_boundary.empty());
     assert!(matches!(Forest::get(empty.clone()), Sum::Left(())));

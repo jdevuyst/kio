@@ -30,6 +30,7 @@ pub(crate) use emit::lower_package_with_history;
 pub use emit::{EmitError, HaskellPackage, lower_package, lower_package_with_signature};
 #[cfg(feature = "cli")]
 pub(crate) use history::HaskellHistoryIndex;
+pub(crate) use layout::default_cabal_package_name;
 
 #[derive(Clone, Default)]
 pub(crate) struct HaskellPublicHistory {

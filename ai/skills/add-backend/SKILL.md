@@ -118,9 +118,10 @@ fail the change if violated:
   covering ordinary
   capability setup, package creation, calls and data/callback operations in
   both directions. Use that audit's workflow/necessity record to explain the
-  whole API and remaining ceremony; compiler acceptance is not the usability
-  verdict. At acceptance, reconcile those examples with the actual public
-  declarations and independently authored host evidence.
+  whole API and remaining ceremony. Run the planning check in
+  [Package namespace](../../topics/emit.md#package-namespace) on those examples.
+  At acceptance, reconcile them with the actual public declarations and
+  independently authored host evidence.
   Test the proposed shared rules with the
   [Kio-to-Kio identity check](../../topics/emit.md#kio-to-kio-identity-check):
   target-specific calling, naming and representation machinery must not become
@@ -462,17 +463,11 @@ ABI arity, or another producer-side side channel.
   Apply [Package namespace](../../topics/emit.md#package-namespace) to generated
   runtime/support naming.
   Do not add host-facing adapters merely to retain duplicate static definitions.
-  The package namespace is derived
-  from the package name in
-  [`kio-rs/src/backends/namespace.rs`](../../../kio-rs/src/backends/namespace.rs)
-  (which owns each backend's default derivation, explicit-value validation,
-  and the keyword / unimportable-name mangles — a new backend adds its
-  `default_*_namespace` / `validate_*_namespace` pair there), overridden by
-  the uniform `namespace` target key. Follow § Branded naming's host-specific
-  facade names: brands distinguish selectively imported names, while Go's
-  package-qualified `Package`, `Host` and `New` avoid repeating the qualifier.
-  Fixed role names still require a declaration-local collision argument.
-  Every path below that facade
+  Derive readable native defaults from `pkg` and add a field in `naming`
+  only for a distinct native consumer. Demonstrate the dependency declaration,
+  import, and first call for defaults and for one ordinary custom name. Apply
+  the package-namespace guidance to determine whether a fixed role name in
+  the owning scope serves the caller. Every path below the facade
   preserves exact source module components and their boundaries plus selector
   role (nested module, type, or value) until target-language rendering. Preserve
   those identities when native lookup merges their namespaces, and allocate
@@ -485,12 +480,12 @@ ABI arity, or another producer-side side channel.
   disproportionate host-side ceremony, apply the host-usability and
   trust-boundary judgment in § Optional static typing and runtime erasure of
   [`ai/topics/emit.md`](../../topics/emit.md), retaining all authorized guarantees.
-- **Host record / host-trait descriptor** (§ 8) — one item per `host fn`,
-  one declaration-keyed descriptor entry per `host type`,
-  **module-qualified, never flattened to leaf names** (a `host fn print` in
-  module `a` and one in module `b` are distinct entries; render as a
-  structural hierarchy or a mangled-injective flat surface, never a
-  naive-flat collision). Where the facade exposes host type bindings, those
+- **Host record / host-trait descriptor** (§ 8) — one item per `host fn`
+  and one declaration-keyed descriptor entry per `host type`. A `host fn print`
+  in module `a` and one in module `b` denote distinct entries. Render their
+  keys in the host's natural lookup scopes. A flat spelling can use a readable
+  leaf when available and disambiguate actual collisions using the shared
+  allocation rules. Where the facade exposes host type bindings, those
   entries are separately addressable but their mapping is not injective:
   compatible entries may select the same concrete host type or type
   constructor. Do not invent a wrapper, brand, tag, defined type, `NewType`,
@@ -499,12 +494,12 @@ ABI arity, or another producer-side side channel.
   runner, and emitter code; never recover the declaring module by splitting a
   flattened method name. Adding a backend adds a *renderer* that consumes the
   shared `host_descriptor`; it does not add a module scan of its own.
-- **Products → records, sums → native/sealed** (§ Structural FFI shape
-  conventions, § The right-spine walk) — the shape follows the source-level
-  type walked over the **right spine** (`(A & B & C)` = `(A & (B & C))` →
-  3-slot product; `((A & B) & C)` → 2-slot, first slot itself a 2-slot
-  product). Sums are single-keyed n-slot. Right-associative chains flatten;
-  left-associative nesting is preserved end to end.
+- **Products and sums** (§ Structural FFI shape conventions, § The
+  right-spine walk) — the semantic shape follows the source-level type's right
+  spine. `A & (B & C)` has three slots, while `(A & B) & C` has two with a
+  nested product in the first. Apply the same grouping to sum alternatives.
+  Compare native representations for constructing, inspecting, matching, and
+  passing these values through generic code.
 - **Newtypes** (§ 3-step key fallback, § Higher-kinded types) — keyed by
   bare newtype name, then `<modulepath>.<F>`, then positional `_<n>`;
   nominal entries in unified type declarations key by their declared type name.
@@ -633,12 +628,13 @@ The plug-in points, in the order a new backend fills them:
 6. **Wire it in** — `pub mod <lang>;` in
    [`kio-rs/src/backends/mod.rs`](../../../kio-rs/src/backends/mod.rs), and a
    `<lang>_backend` fn + a `match target.id.as_str()` arm in
-   [`kio-rs/src/cmd/build.rs`](../../../kio-rs/src/cmd/build.rs) (validates
-   target keys — including the uniform `namespace` key: duplicate check,
-   the backend's `validate_*_namespace`, default via `default_*_namespace`;
-   the go arm is the template — creates the output directory, writes the
-   output files, including an embedded runtime-support file when the profile
-   declares one). **Honor the applicable per-module `par_iter` fan-out from
+   [`kio-rs/src/cmd/build.rs`](../../../kio-rs/src/cmd/build.rs). Extend the
+   shared target field catalog for supported keys, validate and derive naming
+   fields under [Package namespace](../../topics/emit.md#package-namespace)
+   so their defaults work across every supported platform,
+   and use the same effective native names in rendering, manifests, and
+   output planning. Write the output files and runtime support if the profile
+   declares one. **Honor the applicable per-module `par_iter` fan-out from
    day one:** drivers emitting per-module host source fan across modules and
    concatenate in deterministic `BTreeMap` order for byte-stable output.
    Whole-IR interpreter serializers such as Java/Python have no per-module
@@ -692,11 +688,9 @@ new subproject, so no new version mirror is needed. The deliverables:
 
 1. **`Cargo.toml`** — a `<lang>` feature (`["dep:tempfile","dep:blake3","dep:fs2"]`
    for a native compiler) + a `[[bin]]` with `required-features = ["<lang>"]`.
-2. **`src/bin/kio-test-runner-<lang>.rs`** — `fn main` (argv parse:
-   `--protocol`, `--package-name`,
-   target-local `--artifact-namespace=<effective-namespace>` attached to the
-   preceding `--package-name`,
-   `<output-dir>`;
+2. **`src/bin/kio-test-runner-<lang>.rs`** — `fn main` (argv: protocol,
+   ordered source-package names, target naming inputs and output directories
+   per the [runner contract](../../../ci/infra/kio-test-runner-rs/README.md),
    `EXIT_USAGE = 2`,
    `EXIT_RUNTIME_FAILURE = 1` per `specs/exit-codes.md`) → a `<Lang>Runner`
    struct → `impl TestRunner` (the thin shared trait in
@@ -713,17 +707,10 @@ new subproject, so no new version mirror is needed. The deliverables:
    comments, or ambient state. If two cases need different typed host
    inventories or fixture choices, define distinct named protocols or use a
    genuinely compile-only route.
-3. **Artifact identity and the coexist protocol.** The harness passes each
-   source package name explicitly with `--package-name` and passes any
-   configured namespace for the current target as
-   `--artifact-namespace=<effective-namespace>` on that ordered artifact
-   descriptor. Package name supplies only the backend's default namespace when
-   that override is absent; it is never an artifact key. The runner
-   independently applies that backend's default namespace and brand transform;
-   it does not parse
-   emitted source, a generated manifest, or an artifact marker to rediscover
-   identity. These arguments carry build-contract identity, not semantic
-   host-interface metadata. The runner also implements
+3. **Artifact identity and the coexist protocol.** Follow the ordered
+   artifact descriptors and independent name resolution in
+   [Package namespace](../../topics/emit.md#package-namespace). Add naming
+   inputs only for documented native lookup. The runner also implements
    `--protocol coexist`, the one two-artifact protocol
    ([`ci/infra/kio-test-runner-rs/README.md`](../../../ci/infra/kio-test-runner-rs/README.md)
    § The coexist protocol): one host program hosting **both** packages
@@ -1262,6 +1249,10 @@ guard (no signal, complement constructible). Drop any one and a whole class
 of "looks done, isn't" hides. **All three must pass for the new column.**
 
 ## The adversarial review
+
+Use the host-workflow review above while the plan can still change. Carry
+its concrete counterexamples into implementation review alongside the
+emitted artifact and host client evidence.
 
 After the corpus is green and the audit set is clean, run an **adversarial
 review** of the new backend — a fresh-eyes red-team pass that assumes the

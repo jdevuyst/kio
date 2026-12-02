@@ -1,6 +1,6 @@
 package main
 
-import p "kio/pkg-realpack"
+import p "indices"
 
 func explicitHostIndex(value p.Vault[numberIndex]) {
 	_ = p.Vault[countIndex](value)

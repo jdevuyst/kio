@@ -27,11 +27,11 @@ fn assert_send_sync<T: Send + Sync>(_: &T) {}
 
 fn main() {
     let clones = Arc::new(AtomicUsize::new(0));
-    let first = context::create_context(Host {
+    let first = context::create(Host {
         id: 11,
         clones: clones.clone(),
     });
-    let second = context::create_context(Host {
+    let second = context::create(Host {
         id: 22,
         clones: clones.clone(),
     });

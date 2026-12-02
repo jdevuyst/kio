@@ -1,0 +1,2 @@
+invalid naming `module` value `example.com/interop/v1`
+a Go module path version suffix must be /v2 or higher

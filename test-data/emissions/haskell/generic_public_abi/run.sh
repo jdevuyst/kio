@@ -22,7 +22,7 @@ expect_public_rejection() {
   epr_identity=$2
   epr_log=$scratch/$epr_host.stderr
   if cabal v2-exec --offline -- ghc -v0 -fforce-recomp -fno-code \
-    -package kio-public-abi -i"$scratch/host" \
+    -package generic-public-abi -i"$scratch/host" \
     "$scratch/host/$epr_host.hs" >"$scratch/$epr_host.stdout" 2>"$epr_log"; then
     printf 'generic_public_abi: %s unexpectedly compiled\n' "$epr_host" >&2
     exit 1

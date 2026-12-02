@@ -1,7 +1,7 @@
 import { strict as assert } from "assert";
-import { createNamedRows } from "../workdir/out/js/named_rows.js";
+import { create } from "../workdir/out/js/named_rows.js";
 
-const contacts = createNamedRows().contacts;
+const contacts = create().contacts;
 const contact = contacts.Contact.fromFields({ name: "Ada", email: "ada@example.test" });
 assert.deepEqual(contacts.echo(contact), { _0: { Name: "Ada" }, _1: { Email: "ada@example.test" } });
 assert.deepEqual(contacts.Contact.fields(contact), { name: "Ada", email: "ada@example.test" });

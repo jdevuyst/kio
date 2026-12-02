@@ -3,7 +3,7 @@ package main
 import (
     "fmt"
     "testing"
-    k "kio/pkg-realpack"
+    k "realpack"
 )
 
 func TestBodySums(t *testing.T) {

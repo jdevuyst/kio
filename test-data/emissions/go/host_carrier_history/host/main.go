@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 
-	k "kio/pkg-store"
+	k "store"
 )
 
 func main() {

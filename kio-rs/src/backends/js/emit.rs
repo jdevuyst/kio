@@ -228,45 +228,12 @@ fn mangle_js_ident(name: &str) -> std::borrow::Cow<'_, str> {
 }
 
 // =========================================================================
-// Branded facade names
-// =========================================================================
-
-/// The branded facade names for one emitted package, all derived from
-/// the effective namespace — the artifact stem (`<ns>.js`), which
-/// defaults to the package name and is set by the `namespace` key. The
-/// JS module exports only the `factory` (`create<Handle>`); JS is
-/// dynamic, so no handle / host *type* exists at its surface. The
-/// `.d.ts` skin ([`crate::backends::ts`]) reuses this same derivation
-/// for its typed `<Handle>` / `<Handle>Host` names and its
-/// `create<Handle>` declaration, so the `.js` factory and the `.d.ts`
-/// always agree. One derivation root means a consumer reconstructs the
-/// whole surface from the artifact stem alone (`specs/backends/js.md`
-/// § Package API, `specs/backends/README.md` § Branded naming).
-pub(crate) struct Brand {
-    pub(crate) handle: String,
-    pub(crate) host_ty: String,
-    pub(crate) factory: String,
-}
-
-impl Brand {
-    pub(crate) fn derive(ns: &str) -> Brand {
-        let handle = crate::backends::namespace::pascal_case(ns);
-        Brand {
-            host_ty: format!("{handle}Host"),
-            factory: format!("create{handle}"),
-            handle,
-        }
-    }
-}
-
-// =========================================================================
 // Public API
 // =========================================================================
 
 /// Emit the package as a single ES module. The module exports one
-/// function — the branded `create<Handle>(host)` factory, where
-/// `<Handle>` is the PascalCase of the artifact stem `ns` — whose call
-/// returns the package's exposed surface. Every Kio module gets inlined
+/// function, `create(host)`, which returns the package's exposed surface.
+/// Every Kio module gets inlined
 /// as a closure-scoped `const <NS> = (() => { ... })();` block inside
 /// the factory body, so cross-module references resolve via lexical
 /// scope rather than `globalThis`.
@@ -283,10 +250,6 @@ impl Brand {
 ///
 /// `host type` declarations are erased at runtime — JS has no type
 /// system at the FFI boundary — so no validation runs for them.
-///
-/// `ns` is the artifact stem the build arm resolved (the `namespace`
-/// key, else the package name); the exported factory is `create<Handle>`
-/// for `<Handle>` = PascalCase of `ns` (see [`Brand`]).
 pub fn lower_package_to_factory_module(
     package: &crate::pass::resolve::Package<Routed>,
     ns: &str,
@@ -297,14 +260,13 @@ pub fn lower_package_to_factory_module(
 /// Render a runtime with names allocated from a validated signature changelog.
 pub fn lower_package_to_factory_module_with_changelog(
     package: &crate::pass::resolve::Package<Routed>,
-    ns: &str,
+    _ns: &str,
     source: &str,
 ) -> Result<String, EmitError> {
     let history = super::return_names::replay_changelog(package, source)
         .map_err(|message| EmitError { message })?;
     lower_package_to_factory_module_with_histories(
         package,
-        ns,
         None,
         "es2020",
         Some(&history.sealed),
@@ -315,23 +277,21 @@ pub fn lower_package_to_factory_module_with_changelog(
 
 pub fn lower_package_to_factory_module_cached(
     package: &crate::pass::resolve::Package<Routed>,
-    ns: &str,
+    _ns: &str,
     emit_cache: Option<&JsEmitCache>,
     baseline: &str,
 ) -> Result<String, EmitError> {
-    lower_package_to_factory_module_with_history(package, ns, emit_cache, baseline, &[])
+    lower_package_to_factory_module_with_history(package, emit_cache, baseline, &[])
 }
 
 pub(crate) fn lower_package_to_factory_module_with_history(
     package: &crate::pass::resolve::Package<Routed>,
-    ns: &str,
     emit_cache: Option<&JsEmitCache>,
     baseline: &str,
     history: &[crate::backends::public_names::PublicNameDelta],
 ) -> Result<String, EmitError> {
     lower_package_to_factory_module_with_histories(
         package,
-        ns,
         emit_cache,
         baseline,
         None,
@@ -342,7 +302,6 @@ pub(crate) fn lower_package_to_factory_module_with_history(
 
 pub(crate) fn lower_package_to_factory_module_with_histories(
     package: &crate::pass::resolve::Package<Routed>,
-    ns: &str,
     emit_cache: Option<&JsEmitCache>,
     baseline: &str,
     sig: Option<&(u32, crate::sig::ReplayedInterface)>,
@@ -374,7 +333,6 @@ pub(crate) fn lower_package_to_factory_module_with_histories(
     )
     .map_err(EmitError::internal)?;
     let emit_cache = enabled_js_emit_cache(emit_cache);
-    let brand = Brand::derive(ns);
     let (factory_body, opaque_helpers) = lower_package_factory_body(
         package,
         emit_cache,
@@ -438,7 +396,7 @@ pub(crate) fn lower_package_to_factory_module_with_histories(
         sections.push(format!("Package exports\n\n{}", export_docs.join("\n\n")));
     }
     out.push_str(&super::super::doc::jsdoc(&sections.join("\n\n")));
-    out.push_str(&format!("export function {}(host) {{\n", brand.factory));
+    out.push_str("export function create(host) {\n");
     out.push_str(&factory_body);
     out.push_str("}\n");
     Ok(out)
@@ -455,7 +413,7 @@ fn prepare_js_boundary(
 }
 
 /// Emit the body of one package's factory — everything between the
-/// `{` and `}` of the `create<Handle>` factory. The body, in order: the
+/// `{` and `}` of the `create` factory. The body, in order: the
 /// `host` default, host-presence validation, the frozen `__host__`
 /// record, every Kio module's IIFE, the export record, and the
 /// `return`. The second result requests artifact-scoped opaque storage.
@@ -4684,7 +4642,7 @@ mod tests {
         assert!(js.contains("!store.has(handle)"), "{js}");
 
         let (artifact, factory) = js
-            .split_once("export function createFacade(host) {")
+            .split_once("export function create(host) {")
             .expect("factory entry");
         for declaration in [
             "const __kioOpaqueStores = new Map();",

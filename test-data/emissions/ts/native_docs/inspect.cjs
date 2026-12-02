@@ -90,7 +90,7 @@ assert(mainDoc.includes('[' + tick + 'literal_code' + tick + ']') && mainDoc.inc
 for (const marker of markers) assert(has(source, marker), 'missing ' + marker);
 for (const marker of ['PRIVATE-DOC', 'MODULE-DOC', 'UNBRIDGED-DOC']) assert(!has(source, marker), 'leaked ' + marker);
 if (file.endsWith('.js')) {
-  const factory = root.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'createNativeDocs');
+  const factory = root.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'create');
   assert(factory);
   const symbol = checker.getSymbolAtLocation(factory.name);
   assert(has(docs(symbol), 'HOST-FN-DOC') && docs(symbol).includes('host.testapi_io.print'));

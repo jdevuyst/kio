@@ -19,8 +19,8 @@ class Host:
 
 left_host = Host()
 right_host = Host()
-left = first.create_stages_first(left_host)
-right = second.create_stages_second(right_host)
+left = first.create(left_host)
+right = second.create(right_host)
 
 forward: second.PolyResult = left.api.poly()
 reverse: first.PolyResult = right.api.poly()

@@ -54,11 +54,24 @@ The runner must bring the package online only through the **published** factory 
 - **Rust** (`build_driver`, the `driver.rs` template it `format!`s). The generated driver must:
   - Implement each live `<crate>::host::<owner path>::Host` trait for
     `StubHost`. Its associated types and methods belong to that owner. The
-    branded aggregate trait is provided for conforming hosts
+    aggregate `<crate>::host::Host` trait is provided for conforming hosts
     (`specs/backends/rust.md` § 2. Implement the host interface).
-  - construct via `<crate>::create_<ident>(StubHost)` — the published branded factory (`specs/backends/rust.md` § 3. Instantiate and invoke).
-  - **Finding:** the driver hardcodes a fixed handle/trait/factory name instead of deriving them from the artifact's published crate name, implements a non-`host` trait, or reaches a `crate::__kio_runtime::…` / `crate::shapes` internal to *stand the host up* (referencing `crate::shapes::…` to spell a parameter type is the published Package API and is fine — see § 5).
-- **JS** (`build_host_record_expression` + the factory call site). The runner must instantiate only via the branded `create<Handle>(host)` factory — its name derived from the effective artifact namespace, not a fixed `createPackage` (`specs/backends/js.md` § 3. Instantiate and invoke) — passing a plain namespaced record (§ 2. Build the host record). Installing native callables (`__kio_host_print__`, …) on the global and referencing them from the record's arrow bodies is an embedding mechanism, **not** a package-internal reach — not a finding. **Finding:** the runner reads or mutates package-internal state (the frozen internal record, evaluated-module internals) instead of going through the factory + the returned surface.
+  - Construct via `<crate>::create(StubHost)` (`specs/backends/rust.md`
+    § 3. Instantiate and invoke).
+  - **Finding:** the driver implements a non-`host` trait or accesses
+    `crate::__kio_runtime::…` or private `crate::shapes` state to set up a host.
+    Published `crate::shapes::…` aliases remain available for parameter types.
+
+- **JS and TS** (`build_host_record_expression` and the factory call site).
+  Use the module's `create(host)` export with a plain namespaced host
+  record. QuickJS global callables such as `__kio_host_print__` supply
+  host behavior through that record. Access to the package's frozen
+  internal host record or evaluated-module internals is a finding.
+- **Python** (the host driver script and the factory call site).
+  Use the module's `create(host)` with the published protocol host object.
+- For JS, TS, Python, and Rust coexistence, each package supplies the
+  same factory spelling from its own scope. The host can bind two
+  factories with ordinary import aliases.
 
 - **Every other backend** — the same two checks against its own published contract (`specs/backends/<lang>.md` § 2. Implement the host interface / § 3. Instantiate and invoke): the runner must implement the published host construct and instantiate only through the published factory. A private constructor, an internal symbol, or an undocumented shortcut at host-setup sites is a finding.
 
@@ -96,16 +109,13 @@ The single highest-value check: the name a host must spell for each `host fn` ha
 
 - **Every other backend** — the same 4-way ladder: the runner-side name helper in [`src/shared/host_api.rs`](../../../ci/infra/kio-test-runner-rs/src/shared/host_api.rs), the emitter's mangler in `kio-rs/src/backends/<lang>/emit.rs`, `specs/backends/<lang>.md` § Host record contract / § Item naming, and `docs/hosts/<lang>.md`.
 
-The same ladder applies to the **package-namespace derivation**: the runner's
-independent transform from the harness-supplied source package name (the
-default-rule input) or current target's effective namespace override ↔ the emitter's
-`default_*_namespace` + brand derivation in
-[`kio-rs/src/backends/namespace.rs`](../../../kio-rs/src/backends/namespace.rs)
-↔ `specs/backends/<lang>.md` § Output layout / § Item naming ↔
-`docs/hosts/<lang>.md`. Compare the transform (PascalCase split, keyword /
-unimportable-name mangles), not just the worked example. Reading an emitted
-manifest, source header, marker, or filename to rediscover identity is an
-independence finding owned by `audit-test-strategy`.
+Apply the same four-way comparison to **native package naming**. Compare
+the dependency name, import name, and entry path under defaults and ordinary
+overrides. For native dependencies read from a public manifest, such as a
+Go module path or a Cabal package name, verify that the runner uses exactly
+the published metadata to populate the same dependency declaration a host
+would write. Trace code names independently. Deriving host declarations
+or fixtures from emitted files is an `audit-test-strategy` finding.
 
 Compare the transform itself — case handling, source `_` versus module `/`,
 path boundaries, the `__` join where used, and target escaping — not just the
@@ -186,15 +196,14 @@ when the Kio signatures differ only in those names.
 
 ## 6. Namespace parity and coexistence-driver realism
 
-The branded facade makes package-level names derived, never fixed (`specs/backends/README.md` § The package facade):
+Check the native consumption and facade contract in
+[`specs/backends/`](../../../specs/backends/). The runner resolves each
+artifact's documented dependency coordinates, import names, and entry paths
+from its own descriptor or public package-manager metadata as applicable.
+Validate any fixed public member such as `create`
+within the native scope that owns it. A default baked into the runner that
+ignores an accepted target override is a finding.
 
-- Every package-level name a runner spells — namespace, handle, host type,
-  factory, artifact file names — must derive independently from the effective
-  namespace supplied or derived from harness inputs. The source package name
-  supplies only the default-namespace input; it is not itself backend artifact
-  identity. A
-  hardcoded package-level name in a runner bin (a fixed module/package/crate
-  constant, a fixed factory string) is a finding.
 - The **coexist driver** ([`ci/infra/kio-test-runner-rs/README.md`](../../../ci/infra/kio-test-runner-rs/README.md) § The coexist protocol) must host both packages the way a real host would: each instance created through its own published factory, each behind its own host, calls genuinely interleaved (first → second → first), no cross-instance state. This is the executable check of `specs/backends/README.md` § 4 Package isolation and § The package facade § Coexistence. A coexist arm that fakes the interleave — one instance reused, cached output replayed, the second package built but never instantiated — is a finding.
 
 ## 7. docs/hosts ⊆ {spec, runner} — contradiction, not omission
@@ -225,7 +234,7 @@ technique. The two are intentionally independent:
 A `HOST_INTERFACE` emission that merely repeats a contract already proved by a
 fixed runner is a placement finding, not required redundancy.
 
-The factory, host-record/trait, namespace derivation, selector navigation, and
+The factory, host-record/trait, native naming, selector navigation, and
 public type spellings used by both should agree with the backend spec without
 sharing producer-derived metadata. Agreement proves two distinct things: the
 protocol runner exercises cross-implementation runtime behavior, while the
@@ -243,10 +252,13 @@ Group findings into:
    via a non-published constructor or internal reach, wrongly requires
    distinct concrete representations for opaque host types, or invents
    configurable entries for a fixed/erased facade (§ 1).
-2. **Mangler / namespace-derivation divergence** — runner / emitter / spec / docs disagree on a host-boundary name or the namespace-and-brand transform, or a prose rule describes a transform the code doesn't perform (§ 2).
+2. **Native naming divergence** — runner, emitter, spec, or guide disagree
+   on a native dependency, import, entry path, or host-boundary name (§ 2).
 3. **Navigation divergence** — the runner calls an export path the spec doesn't document (§ 3).
 4. **Body / shape-naming coupling** — a host body or signature that only works via a non-published coupling (§ 4, § 5).
-5. **Namespace / coexistence divergence** — a hardcoded package-level name in a runner bin, or a coexist arm that doesn't genuinely host two live instances (§ 6).
+5. **Naming / coexistence divergence** — a default baked into a runner that
+   ignores a configured name, or a coexist arm that fails to host two live
+   instances (§ 6).
 6. **docs/hosts contradiction** — a concrete `docs/hosts/` claim that contradicts the spec or emitter; omissions are not findings (§ 7).
 7. **Fixed-host mismatch** — runner and independent `HOST_INTERFACE` evidence
    disagree on the public integration technique, or the emission host derives

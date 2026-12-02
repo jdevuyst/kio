@@ -1,5 +1,5 @@
 import {
-  createTypeOnlyExports,
+  create,
   type TypeOnlyExportsCallable,
   type TypeOnlyExportsHost,
   type TypeOnlyExportsPoly,
@@ -13,7 +13,7 @@ const host: TypeOnlyExportsHost = {
     },
   },
 };
-const main = createTypeOnlyExports(host).testapi.main;
+const main = create(host).testapi.main;
 
 const direct: <A>() => TypeOnlyExportsCallable<A, A> = main.direct;
 const delayed: <A>() => TypeOnlyExportsCallable<A, A> = main.delayed;

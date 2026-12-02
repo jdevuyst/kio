@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from app import create_app
+from app import create
 
 
 @dataclass
@@ -40,7 +40,7 @@ class Host:
 
 
 host = Host()
-pkg = create_app(host)
+pkg = create(host)
 assert pkg.zeta.clear(ZetaFlag(True)) == ZetaFlag(False)
 assert pkg.alpha.clear(AlphaFlag(9)) == AlphaFlag(3)
 pkg.flag_to_kio.call()

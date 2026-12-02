@@ -14,7 +14,11 @@ This guide walks through compiling a Kio package to TypeScript and calling into 
 > TypeScript contract's
 > [incompatible-retained-epochs section](../../specs/backends/ts.md#incompatible-retained-declaration-epochs-are-not-source-stable-on-typescript).
 
-The TypeScript backend is the **typed-skin companion of the JavaScript backend**: `kio build ts` writes the JS backend's `<ns>.js` byte-identical plus a generated `<ns>.d.ts` declaration file that types the FFI boundary (`<ns>` is the artifact namespace — the package name unless a `namespace` target key overrides it). The runtime artifact is the same one a JS host runs (see [Hosting Kio in JavaScript](js.md)); the `.d.ts` adds the types — the standard way a typed npm package ships type annotations for plain JavaScript.
+For `pkg greeter`, `kio build ts` writes `greeter.js` and `greeter.d.ts`.
+The JavaScript is byte-identical to the output of the JS backend. The
+declaration file gives editors and TypeScript the types for the same API.
+The npm package’s export map selects both files, so your host can import
+from the configured package name. See [Hosting Kio in JavaScript](js.md).
 
 ## The build target
 
@@ -56,11 +60,9 @@ The `greeter.js` is the JavaScript backend's output verbatim — the body is
 shared with `target=js` and is drift-proof. The `greeter.d.ts` provides the typed boundary: it exports `GreeterHostTypes`,
 `GreeterHost<B>`, `Greeter<B>`, `GreeterTypes<B>`, the structural
 `GreeterTypeLambda` / `GreeterApply` / `GreeterBind` protocol, and the
-`createGreeter` factory. Those names are branded from the package namespace
-`greeter` (the default; a `namespace` target key overrides it, renaming the
-files and the brand together). The runtime targets ECMAScript 2020 (the JS
-backend's floor); the `.d.ts` targets TypeScript 5.0+ and type-checks under
-`--strict`.
+`create` factory. Its type names and the two entry filenames derive from
+Kio `pkg`. The runtime targets ECMAScript 2020, and the declarations
+support TypeScript 5.0+ under `--strict`.
 
 ### Generated documentation
 
@@ -98,7 +100,7 @@ The `ContactsHost` interface checks both lookup results.
 
 <!-- contacts-host -->
 ```ts
-import { createContacts, type Contact, type ContactsHost } from './out/ts/contacts.js';
+import { create, type Contact, type ContactsHost } from './out/ts/contacts.js';
 
 const host: ContactsHost = {
   contacts: {
@@ -107,7 +109,7 @@ const host: ContactsHost = {
       : { _1: api.NotFound.mk() }
   }
 };
-const api = createContacts(host).contacts;
+const api = create(host).contacts;
 
 for (const key of ['1', '0']) {
   const result = api.findContact(api.ContactId.mk(key));
@@ -128,17 +130,26 @@ A TypeScript host brings the package online in three steps — the same steps a 
 ### 1. Import the factory
 
 ```ts
-import { createGreeter, type Greeter, type GreeterApply, type GreeterHost, type GreeterHostTypes, type GreeterTypeLambda } from './out/ts/greeter.js';
+import { create, type Greeter, type GreeterApply, type GreeterHost, type GreeterHostTypes, type GreeterTypeLambda } from './out/ts/greeter.js';
 ```
 
-The single runtime export is `createGreeter`; every other imported name is a
+The single runtime export is `create`; every other imported name is a
 type. TypeScript resolves the sibling `greeter.d.ts` for `greeter.js`
 automatically. Importing the module does nothing observable; the package only
 comes online when you call the factory.
 
-The artifact stem retains the effective namespace: `my_pkg.js` exports
-`createMyPkg`. The public brand, including the exact `KioPkg_...` and
-`KioNs_...` cases, follows [the JS namespace rules](../../specs/backends/js.md#output-layout).
+For a package-name import, install the output with `npm install ./out/ts`
+and import from `'greeter'`. Set `naming { package "@acme/greeter" }` on
+the target to use that specifier. The same specifier resolves the runtime
+and declaration entry points. Relative imports still use `greeter.js`.
+For a Kio package named `fs`, Node resolves the bare name to its filesystem
+module. Import `'./out/ts/fs.js'` or choose a distinct npm name.
+For example, `pkg con` gives the npm name `con_` and files
+`con_.js` and `con_.d.ts` so they work on Windows. For `pkg _my_app_`,
+Kio gives the default npm name `my_app_` and the
+pair `_my_app_.js` and `_my_app_.d.ts`. See the
+[JavaScript output contract](../../specs/backends/js.md#output-layout)
+for the shared npm naming rules.
 
 ### 2. Build the host record
 
@@ -211,10 +222,10 @@ const boxedText: BoxedText = { value: "hello" };
 For a nested module the outer key stays readable and exact, for example
 `readonly "app/model": { ... }`; this type-only key is independent of the
 mangled runtime host-record key. Role types never need selection. Annotating a
-host as `GreeterHost<AppTypes>` lets `createGreeter(host)` infer the same
+host as `GreeterHost<AppTypes>` lets `create(host)` infer the same
 `AppTypes` for the returned handle. A package with no host functions takes no
 runtime argument; if it still has roleless types, write
-`createGreeter<AppTypes>()` to select them.
+`create<AppTypes>()` to select them.
 
 TypeScript checks every slot in the generated facade. Missing or partial selections,
 `any`, `unknown`, `never`, wrong constructor arity, and constructors without a
@@ -255,11 +266,11 @@ the caveat banner above.
 ### 3. Instantiate and invoke
 
 ```ts
-const pkg = createGreeter(host);
+const pkg = create(host);
 pkg.greeter.main.main();
 ```
 
-`createGreeter(host)` returns a value typed by `Greeter<B>`; `B` is inferred
+`create(host)` returns a value typed by `Greeter<B>`; `B` is inferred
 from an annotated host when the package has roleless types. Its runtime
 behavior is the JavaScript backend's. Module segments, functions and public
 newtype handles use word casing and share their containing object's
@@ -454,7 +465,7 @@ export type Greeter<
   };
 };
 
-export function createGreeter<B extends GreeterHostTypes = GreeterHostTypes>(
+export function create<B extends GreeterHostTypes = GreeterHostTypes>(
   host: GreeterHost<B>,
 ): Greeter<B>;
 ```
@@ -463,7 +474,7 @@ A Node host can run the package using the following `host.ts`, saved beside
 `greeter.pkg.kio`:
 
 ```ts
-import { createGreeter, type GreeterHost } from './out/ts/greeter.js';
+import { create, type GreeterHost } from './out/ts/greeter.js';
 
 const host: GreeterHost = {
   greeter: {
@@ -471,7 +482,7 @@ const host: GreeterHost = {
   },
 };
 
-const pkg = createGreeter(host);
+const pkg = create(host);
 pkg.greeter.main.main();
 // → writes "hello from kio\n" to stdout
 ```

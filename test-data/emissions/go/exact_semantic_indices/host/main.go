@@ -2,7 +2,7 @@ package main
 
 import (
 	"fmt"
-	p "kio/pkg-realpack"
+	p "indices"
 )
 
 type numberIndex = p.Index_api__Number[int]

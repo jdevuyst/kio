@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 
-	k "kio/pkg-realpack"
+	k "realpack"
 )
 
 type host struct{}

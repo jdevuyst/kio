@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, TypeVar, TypedDict, Union
 
 from rich_typed_host import (
-    create_rich_typed_host,
+    create,
     CrateStorage,
     ApplyPolyFSource as PolySource,
     PackGetResultNextArgumentSource as OpenSource,
@@ -93,7 +93,7 @@ class Host:
 
 
 host: RichTypedHostHost[str] = Host()
-pkg = create_rich_typed_host(host)
+pkg = create(host)
 
 assert pkg.api.poly() == "rank-N"
 

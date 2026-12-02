@@ -58,8 +58,7 @@ Evaluate the ES module emitted by `kio build ts` in an embedded JS
 engine. `kio build ts` writes the JS backend's `<ns>.js` byte-identical
 plus a `<ns>.d.ts` typed-skin sidecar; this runner runs the `<ns>.js`
 (the `.d.ts` is type-checked separately by `tsc`). It instantiates the
-package via the branded `create<Handle>(host)` factory (its name derived
-from the harness-supplied effective artifact namespace) with a small default
+package via the module's `create(host)` factory with a small default
 host record (see the module docs); if the returned package exposes a callable
 `main`, it's invoked.
 

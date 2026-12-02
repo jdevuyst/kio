@@ -1,17 +1,17 @@
 import {
-  createDemo,
+  create as createDemo,
   type DemoApply,
   type DemoHost,
   type DemoHostTypes,
   type DemoTypeLambda,
 } from "../workdir/out/ts/demo.js";
-import { createB } from "../workdir/b/out/ts/b.js";
+import { create as createB } from "../workdir/b/out/ts/b.js";
 import {
-  createPropertyKey,
+  create as createPropertyKey,
   type PropertyKeyHost,
 } from "../workdir/property_key/out/ts/property_key.js";
 import {
-  createNonNullable,
+  create as createNonNullable,
   type NonNullableHost,
 } from "../workdir/non_nullable/out/ts/non_nullable.js";
 

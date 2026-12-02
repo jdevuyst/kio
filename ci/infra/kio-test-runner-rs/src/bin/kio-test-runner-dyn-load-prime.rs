@@ -44,9 +44,8 @@
 //! 3. It evaluates the driver module under rquickjs, builds the driver's
 //!    driver host record with the guest image and selected protocol projection
 //!    injected into
-//!    `read_guest_image`, calls the driver's branded `create<Handle>`
-//!    factory (`createDynLoadPrimeDriver`, derived from the artifact's
-//!    effective namespace), and invokes the driver's `main`. The guest's `print`
+//!    `read_guest_image`, calls the driver's `create` factory, and invokes
+//!    the driver's `main`. The guest's `print`
 //!    reaches this process's stdout.
 //!
 //! The runner reads no `kio build` output to learn an interface. The driver's
@@ -79,7 +78,7 @@ mod host_api;
 #[path = "../shared/protocol.rs"]
 mod protocol;
 
-use artifact_identity::{ArtifactIdentityArgs, pascal_case};
+use artifact_identity::ArtifactIdentityArgs;
 use protocol::{ExportDriver, HostTypeFixture, ProtocolExecution, RoleFixture, RunnerProtocol};
 
 const EXIT_USAGE: i32 = 2;
@@ -315,12 +314,6 @@ fn execute(
     let driver_src = fs::read_to_string(driver_js)
         .map_err(|e| format!("cannot read driver JS {}: {e}", driver_js.display()))?;
     let driver_display = driver_js.display().to_string();
-    // The build-driver contract returns the canonical JS artifact path, whose
-    // file stem is the artifact's effective JS namespace. Derive the branded
-    // factory from that namespace just as the ordinary JS runner does; do not
-    // inspect emitted source or hard-code a generated export spelling.
-    let factory_name = driver_factory_name(driver_js)?;
-
     let runtime = Runtime::new().map_err(|e| format!("creating rquickjs runtime: {e}"))?;
     let context = Context::full(&runtime).map_err(|e| format!("creating rquickjs context: {e}"))?;
 
@@ -346,9 +339,9 @@ fn execute(
         })?;
 
         let create_fn: Function = evaluated
-            .get(&*factory_name)
+            .get("create")
             .catch(&ctx)
-            .map_err(|e| format!("reading `{factory_name}` export: {}", format_caught(&e)))?;
+            .map_err(|e| format!("reading `create` export: {}", format_caught(&e)))?;
 
         let host_record: Object = ctx
             .eval(
@@ -360,11 +353,11 @@ fn execute(
         let pkg_value: Value = create_fn
             .call((host_record,))
             .catch(&ctx)
-            .map_err(|e| format!("calling {factory_name}(host): {}", format_caught(&e)))?;
+            .map_err(|e| format!("calling create(host): {}", format_caught(&e)))?;
 
         let pkg_obj = pkg_value
             .into_object()
-            .ok_or_else(|| format!("{factory_name} did not return an object"))?;
+            .ok_or_else(|| "create(host) returned a non-object".to_owned())?;
         let main_fn = find_driver_main(&pkg_obj)?;
         main_fn
             .call::<_, Value>(())
@@ -372,16 +365,6 @@ fn execute(
             .map_err(|e| format!("calling driver main(): {}", format_caught(&e)))?;
         Ok(0)
     })
-}
-
-/// The driver's branded factory export, derived from its effective JS
-/// namespace. `build-driver.sh` returns the canonical `<namespace>.js` path.
-fn driver_factory_name(driver_js: &Path) -> Result<String, String> {
-    let namespace = driver_js
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .ok_or_else(|| format!("cannot read driver namespace from {}", driver_js.display()))?;
-    Ok(format!("create{}", pascal_case(namespace)))
 }
 
 /// Read the guest image from a `kio build kio-prime` output directory: the
@@ -801,14 +784,6 @@ mod tests {
         let dir = ScratchDir::new("empty");
         let err = read_guest_image(dir.path()).expect_err("expected error");
         assert!(err.contains("no .kio files"), "unexpected: {err}");
-    }
-
-    #[test]
-    fn driver_factory_follows_the_artifact_namespace() {
-        assert_eq!(
-            driver_factory_name(Path::new("/build/out/js/dyn_load_prime_driver.js")).as_deref(),
-            Ok("createDynLoadPrimeDriver")
-        );
     }
 
     #[test]

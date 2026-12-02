@@ -1,0 +1,17 @@
+pkg _my_app_;
+
+build {
+  target js {
+    out "out/js/";
+    baseline es2020
+  };
+
+  target ts {
+    out "out/ts/";
+    baseline v5_0
+  }
+}
+
+bridge {
+  app
+}

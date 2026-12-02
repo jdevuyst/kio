@@ -5,7 +5,7 @@ build-type: Simple
 
 common client
   other-modules: Context
-  build-depends: base, kio-row-views
+  build-depends: base, row-views
   default-language: Haskell2010
   ghc-options: -Werror=incomplete-patterns
 

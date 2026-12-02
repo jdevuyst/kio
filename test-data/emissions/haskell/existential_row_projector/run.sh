@@ -15,7 +15,7 @@ printf 'packages: out/haskell ../host\nactive-repositories: :none\n' > cabal.pro
 cabal v2-build --offline exe:inspect-packed >"$scratch/build.log" 2>&1 || { cat "$scratch/build.log" >&2; exit 1; }
 "$(cabal list-bin --offline exe:inspect-packed)"
 for nominal in Packed Choice; do
-  cabal v2-exec --offline -- ghci -ignore-dot-ghci -v0 -package kio-packed >"$scratch/info" <<HS
+  cabal v2-exec --offline -- ghci -ignore-dot-ghci -v0 -package packed >"$scratch/info" <<HS
 import qualified Packed.Types.Modules.Api.$nominal as Value
 :info Value.get
 HS

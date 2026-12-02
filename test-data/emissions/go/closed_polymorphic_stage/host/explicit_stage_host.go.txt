@@ -1,6 +1,6 @@
 package main
 
-import p "kio/pkg-stage"
+import p "stage"
 
 func explicitStageHost(pkg *p.Package[int, string]) {
 	closed := pkg.Api.Outer(p.PrepareAtom("unused"))

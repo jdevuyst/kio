@@ -3740,8 +3740,8 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
     }
 }
 
-/// Render a Kio string value as a Swift double-quoted string literal.
-fn swift_string_lit(value: &str) -> String {
+/// Render a Swift double-quoted string literal.
+pub(crate) fn swift_string_lit(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
     for ch in value.chars() {

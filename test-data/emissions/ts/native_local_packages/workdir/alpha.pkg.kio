@@ -4,7 +4,9 @@ build {
   target ts {
     out "out/ts/";
     baseline v5_0;
-    namespace "fs"
+    naming {
+      package "kio-fs"
+    }
   }
 }
 

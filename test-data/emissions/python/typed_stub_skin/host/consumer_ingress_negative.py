@@ -5,7 +5,7 @@ import sys
 
 from build_python_typed_stub_skin import (
     BuildPythonTypedStubSkinHost,
-    create_build_python_typed_stub_skin,
+    create,
 )
 
 
@@ -32,7 +32,7 @@ class Host:
 
 
 def check(host: BuildPythonTypedStubSkinHost[int, str]) -> None:
-    pkg = create_build_python_typed_stub_skin(host)
+    pkg = create(host)
     labels = pkg.api.labels
 
     pkg.api.main.echo_pair({"left": labels.Name.mk("missing Count")})

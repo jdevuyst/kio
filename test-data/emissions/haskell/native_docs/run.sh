@@ -21,7 +21,7 @@ PY
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 
 printf 'packages: out/haskell\nactive-repositories: :none\n' > cabal.project
-cabal v2-haddock --offline lib:kio-native-docs >"$scratch/haddock.log" 2>&1 || {
+cabal v2-haddock --offline lib:native-docs >"$scratch/haddock.log" 2>&1 || {
   cat "$scratch/haddock.log" >&2
   exit 1
 }

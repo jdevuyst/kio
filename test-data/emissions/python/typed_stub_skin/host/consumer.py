@@ -10,7 +10,7 @@ from typing import NoReturn
 
 from build_python_typed_stub_skin import (
     BuildPythonTypedStubSkinHost,
-    create_build_python_typed_stub_skin,
+    create,
 )
 
 
@@ -41,7 +41,7 @@ def assert_never(value: NoReturn) -> NoReturn:
 
 
 def check(host: BuildPythonTypedStubSkinHost[int, str]) -> None:
-    pkg = create_build_python_typed_stub_skin(host)
+    pkg = create(host)
 
     # A host-backed export: the package calls back into `api.print`.
     pkg.api.main.greet("hello from kio\n")

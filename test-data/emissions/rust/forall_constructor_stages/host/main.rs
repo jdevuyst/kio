@@ -73,7 +73,7 @@ impl ignore::ValueImpl<ignore::Value> for PanickingStage {
 }
 
 fn main() {
-    let package = rust_forall_constructor_stages::create_rust_forall_constructor_stages(Host);
+    let package = rust_forall_constructor_stages::create(Host);
     assert_eq!(package.api.run(), 52);
 
     let count = Rc::new(Cell::new(0));

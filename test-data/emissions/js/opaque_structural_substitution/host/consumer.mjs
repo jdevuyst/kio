@@ -1,9 +1,9 @@
-import { createOpaqueSubstitution } from "../workdir/out/js/opaque_substitution.js";
+import { create } from "../workdir/out/js/opaque_substitution.js";
 
 const pair = { _0: 7, _1: true };
 const boxed = { value: pair };
 let calls = 0;
-const pkg = createOpaqueSubstitution({
+const pkg = create({
   api: {
     unbox: received => {
       if (received !== boxed) throw new Error("opaque container identity changed");

@@ -92,7 +92,7 @@ for (const marker of ['PRIVATE-DOC', 'MODULE-DOC', 'UNBRIDGED-DOC']) assert(!has
 if (file.endsWith('.js')) {
   const module = checker.getSymbolAtLocation(root);
   assert(module);
-  const factory = checker.getExportsOfModule(module).find(symbol => symbol.name === 'createNativeDocs');
+  const factory = checker.getExportsOfModule(module).find(symbol => symbol.name === 'create');
   assert(factory, 'missing public factory');
   const factoryDoc = docs(factory);
   assert(has(factoryDoc, 'HOST-FN-DOC') && factoryDoc.includes(tick + 'host.testapi.io.print' + tick));

@@ -6,7 +6,7 @@
 //! code, while the observable contract stays the family's
 //! (the **Family divergence — body strategy** paragraph in
 //! `specs/backends/java.md`,
-//! `specs/backends/README.md` § Language families). It emits: the branded package handle (`<Handle>.java`), the
+//! `specs/backends/README.md` § Language families). It emits: the source-named package handle (`<Handle>.java`), the
 //! host contract (`<Handle>Host.java`), the boundary shape declarations
 //! (`Shapes.java`), and the interpreter (`KioRuntime.java`), all under
 //! the package namespace's directory. The body evaluates embedded
@@ -27,6 +27,20 @@ pub(crate) use emit::lower_package_with_history;
 pub use emit::{EmitError, JavaPackage, lower_package};
 #[cfg(feature = "cli")]
 pub(crate) use history::JavaHistoryIndex;
+
+/// The host interface and its companion facade must each fit one classfile component.
+fn package_handle_name(source_package: &str) -> String {
+    let mut name = super::namespace::source_package_type_name(source_package);
+    if name.eq_ignore_ascii_case("Shapes")
+        || name.eq_ignore_ascii_case("KioRuntime")
+        || super::skin::windows_device_component(&name)
+    {
+        name.push_str("Package");
+    }
+    let limit = super::skin::NATIVE_ASCII_COMPONENT_MAX - "Host.class".len();
+    name.truncate(name.floor_char_boundary(limit));
+    name
+}
 
 pub fn profile() -> Profile {
     Profile {

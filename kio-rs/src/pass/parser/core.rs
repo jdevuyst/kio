@@ -26,8 +26,8 @@ use crate::ast::{
     RecCallAnnotation, RecCallMode, RecCallSyntax, RecGroup, RehostDecl, RetypeDecl, Role,
     RoleAnnotation, SigChangeSet, SigExportFn, SigItem, SigItemRef, SigModuleSection, SigVersion,
     Signature, SignatureFile, SignatureGroup, SignatureParam, SourceBlock, SourceOrigin, Surface,
-    TargetBlock, TargetEntry, Type, TypeAlias, TypeMember, TypeParam, TypeRecGroup, TypeRecMember,
-    UfcsFlavor, UserMacroDef, VariadicOperator, Visibility,
+    TargetBlock, TargetEntry, TargetNamingBlock, Type, TypeAlias, TypeMember, TypeParam,
+    TypeRecGroup, TypeRecMember, UfcsFlavor, UserMacroDef, VariadicOperator, Visibility,
 };
 use crate::ast::{
     DelimitedTrivia, SignatureTrivia, SignatureTriviaPosition, append_relocated_trivia,
@@ -852,6 +852,7 @@ pub(crate) struct BlockCursor {
 pub(crate) struct TargetCursor {
     pub(crate) id: String,
     pub(crate) fields: Vec<String>,
+    pub(crate) in_naming: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3528,9 +3529,13 @@ impl<'a> Parser<'a> {
         }
         append_relocated_trivia(&mut leading_trivia, self.peek_leading_trivia());
         self.expect_kind(TokenKind::LBrace, "`{`")?;
+        let fields = crate::build_target::BuildTarget::from_id(&backend)
+            .map_or(&[][..], |target| target.fields());
         let mut entries = Vec::new();
+        let mut naming = None;
+        let mut naming_start = None;
         let mut pending_separator_trivia: Vec<Trivia> = Vec::new();
-        self.target_field_cursor(&backend, &entries);
+        self.target_field_cursor(&backend, &entries, naming.is_some(), false);
         while !matches!(self.peek(), Some(TokenKind::RBrace)) {
             let mut entry_trivia = std::mem::take(&mut pending_separator_trivia);
             append_relocated_trivia(&mut entry_trivia, self.skip_semicolon_separators());
@@ -3538,19 +3543,72 @@ impl<'a> Parser<'a> {
                 pending_separator_trivia = entry_trivia;
                 break;
             }
-            entries.push(self.target_entry(&backend, entry_trivia)?);
+            if self.peek_ident_named("naming") {
+                if naming.is_some() {
+                    return Err(self.err_here("duplicate `naming` block in target"));
+                }
+                naming_start = Some(self.peek_span().start);
+                naming = Some(self.target_naming_block(&backend, entry_trivia)?);
+            } else {
+                entries.push(self.target_entry(entry_trivia, fields)?);
+            }
             pending_separator_trivia = self.block_separator(true, false, &[])?;
-            self.target_field_cursor(&backend, &entries);
+            self.target_field_cursor(&backend, &entries, naming.is_some(), false);
         }
         append_relocated_trivia(&mut pending_separator_trivia, self.peek_leading_trivia());
         let end = self.expect_kind(TokenKind::RBrace, "`}`")?.end;
+        self.finish_target_field_cursor(
+            Span::new(start, end),
+            false,
+            naming_start.into_iter().map(|start| ("naming", start)),
+        );
         Ok(TargetBlock {
             trailing_trivia: pending_separator_trivia,
             backend,
             name,
             entries,
+            naming,
             span: Span::new(start, end),
             leading_trivia,
+        })
+    }
+
+    fn target_naming_block(
+        &mut self,
+        backend: &str,
+        mut leading_trivia: Vec<Trivia>,
+    ) -> Result<TargetNamingBlock, Error> {
+        append_relocated_trivia(&mut leading_trivia, self.peek_leading_trivia());
+        let start = self.expect_ident_named("naming")?.start;
+        self.cursor_choices(CursorSlot::Grammar, &[]);
+        append_relocated_trivia(&mut leading_trivia, self.peek_leading_trivia());
+        self.expect_kind(TokenKind::LBrace, "`{` after `naming`")?;
+        let fields = crate::build_target::BuildTarget::from_id(backend)
+            .map_or(&[][..], |target| target.naming_fields());
+        let mut entries = Vec::new();
+        self.target_field_cursor(backend, &entries, false, true);
+        let mut trailing_trivia = self.skip_semicolon_separators();
+        self.target_field_cursor(backend, &entries, false, true);
+        while !matches!(self.peek(), Some(TokenKind::RBrace)) {
+            entries.push(self.target_entry(std::mem::take(&mut trailing_trivia), fields)?);
+            trailing_trivia = self.block_separator(true, false, &[])?;
+            self.target_field_cursor(backend, &entries, false, true);
+        }
+        append_relocated_trivia(&mut trailing_trivia, self.peek_leading_trivia());
+        let end = self
+            .expect_kind(TokenKind::RBrace, "`}` after `naming` fields")?
+            .end;
+        self.finish_target_field_cursor(
+            Span::new(start, end),
+            true,
+            entries
+                .iter()
+                .map(|entry| (entry.key.as_str(), entry.span.start)),
+        );
+        Ok(TargetNamingBlock {
+            entries,
+            leading_trivia,
+            trailing_trivia,
         })
     }
 
@@ -3612,7 +3670,13 @@ impl<'a> Parser<'a> {
         Ok((id, Span::new(first_span.start, end)))
     }
 
-    fn target_field_cursor(&mut self, id: &str, entries: &[TargetEntry]) {
+    fn target_field_cursor(
+        &mut self,
+        id: &str,
+        entries: &[TargetEntry],
+        has_naming: bool,
+        in_naming: bool,
+    ) {
         self.cursor_choices(CursorSlot::TargetField, &[]);
         if let Some(context) = self
             .tooling
@@ -3623,21 +3687,53 @@ impl<'a> Parser<'a> {
         {
             context.target = Some(TargetCursor {
                 id: id.to_owned(),
-                fields: entries.iter().map(|entry| entry.key.clone()).collect(),
+                fields: entries
+                    .iter()
+                    .map(|entry| entry.key.clone())
+                    .chain(has_naming.then(|| "naming".to_owned()))
+                    .collect(),
+                in_naming,
             });
+        }
+    }
+
+    fn finish_target_field_cursor<'entry>(
+        &mut self,
+        owner: Span,
+        in_naming: bool,
+        entries: impl Iterator<Item = (&'entry str, u32)>,
+    ) {
+        let Some(context) = self
+            .tooling
+            .as_mut()
+            .and_then(|tooling| tooling.facts.cursor.as_mut())
+        else {
+            return;
+        };
+        let start = context.atom.replacement.start;
+        if let Some(target) = context.target.as_mut()
+            && target.in_naming == in_naming
+            && owner.start <= start
+            && start < owner.end
+        {
+            for (key, key_start) in entries {
+                if key_start != start && !target.fields.iter().any(|written| written == key) {
+                    target.fields.push(key.to_owned());
+                }
+            }
         }
     }
 
     fn target_entry(
         &mut self,
-        backend: &str,
         leading_trivia: Vec<Trivia>,
+        fields: &[crate::config_fields::ConfigField],
     ) -> Result<TargetEntry, Error> {
-        let fields = crate::build_target::BuildTarget::from_id(backend)
-            .map_or(&[][..], |target| target.fields());
         let field = self.parse_block_field_head(leading_trivia, true, fields)?;
-        let descriptor = crate::build_target::BuildTarget::from_id(backend)
-            .and_then(|target| target.field(&field.key))
+        let descriptor = fields
+            .iter()
+            .copied()
+            .find(|descriptor| descriptor.name == field.key)
             .unwrap_or(crate::config_fields::ConfigField::string("unknown"));
         self.validate_config_field_kind(&field.value, field.value_span, descriptor)?;
         let semi_end = self.syntax_end;

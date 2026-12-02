@@ -1,4 +1,4 @@
-from app import create_app
+from app import create
 
 
 class Unused:
@@ -16,7 +16,7 @@ class Host:
         return value
 
 
-api = create_app(Host()).api
+api = create(Host()).api
 api.users_.echo()
 api.kid.run()
 api.kid_()

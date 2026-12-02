@@ -1,6 +1,6 @@
 package main
 
-import k "kio/pkg-realpack"
+import k "realpack"
 
 type host struct { value k.Value; events []string }
 func (h *host) NumberToKio(v int) int32 { h.events = append(h.events, "number-in"); return int32(v) }

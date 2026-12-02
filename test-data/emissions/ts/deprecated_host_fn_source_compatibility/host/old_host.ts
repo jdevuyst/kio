@@ -1,5 +1,5 @@
 import {
-  createApp,
+  create,
   type AppHost,
   type AppHostTypes,
   type AppTypeLambda,
@@ -35,6 +35,6 @@ const oldHost: AppHost<OldBindings> = {
   },
 };
 
-const pkg = createApp<OldBindings>(oldHost);
+const pkg = create<OldBindings>(oldHost);
 const echoed: string = pkg.api.echo("old host remains valid");
 void echoed;

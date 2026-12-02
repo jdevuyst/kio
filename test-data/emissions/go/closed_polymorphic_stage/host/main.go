@@ -1,7 +1,7 @@
 package main
 
 import (
-	p "kio/pkg-stage"
+	p "stage"
 	"fmt"
 )
 

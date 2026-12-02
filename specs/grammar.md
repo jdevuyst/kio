@@ -704,10 +704,13 @@ BuildEntry        ::= CacheDecl | DocsDecl | TargetBlock
 CacheDecl         ::= 'cache' BlockFieldValue
 DocsDecl          ::= 'docs' '{' SemiRunEntries<DocsKey> '}'
 DocsKey           ::= ('md' | 'support' | 'md_out' | 'html') BlockFieldValue
-TargetBlock       ::= 'target' TargetHeader '{' SemiRunEntries<TargetKey> '}'
+TargetBlock       ::= 'target' TargetHeader '{' SemiRunEntries<TargetEntry> '}'
 TargetHeader      ::= BackendId | '(' BackendId ',' ConfigString ')'
 BackendId         ::= IDENT ('-' IDENT)*                                       (* a bare kebab-case backend id, e.g. rust, js, kio-prime *)
+TargetEntry       ::= TargetKey | NamingBlock
 TargetKey         ::= IDENT BlockFieldValue
+NamingBlock       ::= 'naming' '{' SemiRunEntries<NamingKey> '}'
+NamingKey         ::= IDENT ConfigString
 ```
 
 Notes:
@@ -716,7 +719,8 @@ Notes:
 - The `CacheDecl` is **optional** and may appear at most once, anywhere among the build entries. Omission and `cache ()` both disable caching; formatting preserves either spelling (see [`style.md`](style.md)). A `ConfigString` cache value names a filesystem path (relative to the package root, or absolute). Any other value kind is a parse error.
 - The `DocsDecl` is **optional**, declared at most once, anywhere among the build entries. Its keys are unordered: `md` is required; `support` is repeatable; `md_out` and `html` are optional and may each appear at most once. Every `DocsKey` accepts a `ConfigString` filesystem path; the optional fields also accept `ConfigUnit`, selecting the same output path as omission. See [`package.md` § Build target files](package.md#build-target-files).
 - A `BackendId` is a **bare identifier** naming a backend (`rust`, `js`, `kio-prime`, …). The hyphen-folding lets a kebab-cased backend id like `kio-prime` spell as a single id; each `-` and the following `IDENT` must be flush. In a bare header, the backend spelling is also the target name. A paired header supplies a distinct string name: `target (js, "web")`. The pair is backend first and is not an expression. Target names must be unique within the block, including collisions between bare and paired headers; duplicates are a build error (exit code `40`). Different names may select the same backend. Unknown backends are build errors, not parse errors.
-- Host-target `namespace` accepts `ConfigString` or `ConfigUnit`; the latter selects the same package-derived namespace as omission. Host-target `baseline` accepts a backend's concrete named choices, `latest`, or `ConfigUnit`, as specified in [package.md § Per-target keys](package.md#per-target-keys). Rust's `thread_safety` accepts the bare choices `send`, `sync`, `send_sync`, or `ConfigUnit`, with transparent grouping around a choice. Strings are rejected for `baseline` and `thread_safety`. All other target-key values are `ConfigString`. Unknown keys and unknown well-formed named choices are build errors; an unrecognized malformed word is a parse error.
+- The contextual keyword `naming` introduces a single optional block inside a host target. Each field takes a `ConfigString`, including grouped literals. An empty block is allowed. Omitted keys derive their defaults independently from the Kio package name. The available keys are listed in [package.md § Per-target keys](package.md#per-target-keys). Duplicate `naming` blocks are parse errors. Duplicate or unknown keys and a `naming` block in a `kio-prime` target are build errors.
+- Host-target `baseline` accepts a backend's concrete named choices, `latest`, or `ConfigUnit`, as specified in [package.md § Per-target keys](package.md#per-target-keys). Rust's `thread_safety` accepts the bare choices `send`, `sync`, `send_sync`, or `ConfigUnit`, with transparent grouping around a choice. Strings are rejected for `baseline` and `thread_safety`. All other target-key values are `ConfigString`. Unknown keys and unknown well-formed named choices are build errors; an unrecognized malformed word is a parse error.
 
 The build block's field-value grammar:
 

@@ -1,0 +1,30 @@
+pkg java;
+
+build {
+  cache "out/cache/";
+
+  target java {
+    out "out/default/";
+    baseline v21
+  };
+
+  target (java, "reserved") {
+    out "out/reserved/";
+    baseline v21;
+    naming {
+      package "java.acme"
+    }
+  };
+
+  target (java, "neighbor") {
+    out "out/neighbor/";
+    baseline v21;
+    naming {
+      package "javax.acme"
+    }
+  }
+}
+
+bridge {
+  api
+}

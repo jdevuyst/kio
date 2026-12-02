@@ -48,7 +48,7 @@ impl<A: KioType> relay::ValueStage2Impl<relay::ValueStage2<A>> for Second<A> {
 fn main() {
     let trace = Rc::new(RefCell::new(Vec::new()));
     let package =
-        rust_forall_residual_stages::create_rust_forall_residual_stages(Host(trace.clone()));
+        rust_forall_residual_stages::create(Host(trace.clone()));
 
     let value = package.api.produce();
     assert!(trace.borrow().is_empty());

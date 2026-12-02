@@ -38,8 +38,7 @@ build {
 
   target rust {
     out "out/rust/";
-    baseline v1_85;
-    namespace "greeter"
+    baseline v1_85
   }
 }
 
@@ -49,18 +48,20 @@ bridge {
 }
 ```
 
-`namespace` sets the generated `Cargo.toml` name field; if absent it defaults to the Kio package name.
+Cargo uses the Kio package name for the default dependency and crate
+names. Set `naming { package "acme-greeter" }` to change the dependency
+name in `Cargo.toml` while keeping the Rust call `greeter::create(host)`.
+Set `naming { crate "billing" }` to call `billing::create(host)` while
+keeping the Cargo dependency name. The two fields may appear together.
+A Rust keyword takes a trailing underscore in the crate name, so
+`pkg match` gives `match_::create(host)` and keeps the dependency name `match`.
+For `pkg std`, write `std_::create(host)` and leave the Cargo dependency
+name as `std`.
 
 Omitting `thread_safety`, or writing `thread_safety ()`, uses a local,
 single-threaded value representation. The bare modes `send`, `sync`, and
 `send_sync` select the thread-safe
 representation described in the [thread-safety contract](../../specs/backends/rust.md#thread-safety).
-
-Artifact and public names are distinct: namespace `my_pkg` keeps crate
-`my_pkg`, with handle `MyPkg`, host trait `MyPkgHost`, and factory
-`create_my_pkg`. The fixed `create_` prefix is retained. Affixed source names,
-reserved defaults, and non-source explicit overrides use the exact brands
-specified in [the namespace rules](../../specs/backends/rust.md#output-layout).
 
 `kio build` or `kio build rust` writes a self-contained Cargo crate under `out/rust/`:
 
@@ -96,7 +97,7 @@ greeter = { path = "./out/rust" }
 
 Each bridged module's `Host` trait declares its live host types and
 functions. Implement the owner traits on one host context; the generated
-`GreeterHost` aggregate is implemented automatically. For example, a host
+`greeter::host::Host` aggregate is implemented automatically. For example, a host
 function `print` in module `greeter` belongs to `host::greeter::Host`:
 
 ```kio {variant=module}
@@ -189,11 +190,11 @@ without parameters uses its selected native Rust type directly.
 ### 3. Instantiate and invoke
 
 ```rust
-let pkg = greeter::create_greeter(MyHost);
+let pkg = greeter::create(MyHost);
 pkg.greeter.main.main();
 ```
 
-`create_greeter` returns a `Greeter<MyHost>`. Call the export `main` from
+`create` returns a `greeter::Package<MyHost>`. Call the export `main` from
 module `greeter/main` as `pkg.greeter.main.main()`. To name
 `pkg.greeter.main` in a Rust signature, use
 `greeter::exports::greeter::Main<MyHost>`. The factory takes ownership of
@@ -261,7 +262,7 @@ impl Host for Store {
 }
 
 fn main() {
-    let api = contacts::create_contacts(Store).contacts;
+    let api = contacts::create(Store).contacts;
     for key in ["1", "0"] {
         match api.find_contact(ContactId::mk(key.to_owned())) {
             Sum::Left(contact) => {
@@ -572,8 +573,7 @@ build {
 
   target rust {
     out "out/rust/";
-    baseline v1_85;
-    namespace "greeter"
+    baseline v1_85
   }
 }
 
@@ -602,7 +602,6 @@ build {
 
   target rust {
     out "out/rust/";
-    namespace "greeter";
   }
 }
 
@@ -649,7 +648,7 @@ impl Host for MyHost {
 }
 
 fn main() {
-    let pkg = greeter::create_greeter(MyHost);
+    let pkg = greeter::create(MyHost);
     pkg.greeter.main.main();
 }
 ```

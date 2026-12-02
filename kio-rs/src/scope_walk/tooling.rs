@@ -191,9 +191,17 @@ pub(crate) fn tooling_keywords(probe: &ToolingProbe<'_>) -> Vec<&'static str> {
         && let Some(context) = &cursor.target
         && let Some(target) = crate::build_target::BuildTarget::from_id(&context.id)
     {
-        words.extend(
+        let keys = if context.in_naming {
             target
-                .keys()
+                .naming_fields()
+                .iter()
+                .map(|field| field.name)
+                .collect::<Vec<_>>()
+        } else {
+            target.keys().collect()
+        };
+        words.extend(
+            keys.into_iter()
                 .filter(|key| !context.fields.iter().any(|written| written == key)),
         );
     }
@@ -223,11 +231,17 @@ pub(crate) fn tooling_keyword_field(
     if let Some(owner) = cursor.config_owner {
         owner.field(keyword)
     } else if cursor.slot == CursorSlot::TargetField {
-        cursor
-            .target
-            .as_ref()
-            .and_then(|context| crate::build_target::BuildTarget::from_id(&context.id))
-            .and_then(|target| target.field(keyword))
+        let context = cursor.target.as_ref()?;
+        let target = crate::build_target::BuildTarget::from_id(&context.id)?;
+        if context.in_naming {
+            target
+                .naming_fields()
+                .iter()
+                .copied()
+                .find(|field| field.name == keyword)
+        } else {
+            target.field(keyword)
+        }
     } else {
         None
     }

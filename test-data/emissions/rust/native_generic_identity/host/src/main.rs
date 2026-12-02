@@ -2,7 +2,7 @@
 struct Host;
 
 fn main() {
-    let package = identity::create_identity(Host);
+    let package = identity::create(Host);
     assert_eq!(package.api.relay(42_i32), 42);
     let calls = std::rc::Rc::new(std::cell::Cell::new(0));
     let seen = calls.clone();

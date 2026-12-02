@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 
-	api "kio/pkg-demo"
+	api "demo"
 )
 
 type stored[T any] struct{ value T }

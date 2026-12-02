@@ -1,5 +1,5 @@
 package main
-import ("testing"; "fmt"; k "kio/pkg-realpack")
+import ("testing"; "fmt"; k "realpack")
 type namedCallback func(int) int
 func TestSaved(t *testing.T) { main() }
 func TestOpaqueBox(t *testing.T) {

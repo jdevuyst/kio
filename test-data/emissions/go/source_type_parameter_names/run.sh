@@ -17,7 +17,7 @@ export GOTMPDIR="$scratch/gotmp" TEST_TELEMETRY_DIR="$scratch/telemetry"
 cd "$scratch/host"
 go run .
 
-go doc -all kio/pkg-owned >"$scratch/native-doc"
+go doc -all owned >"$scratch/native-doc"
 grep -Fq 'Identity[Item_ any](value Item_) Item_' "$scratch/native-doc"
 grep -Fq 'Reserve[KioT0_ any](value KioT0_) KioT0_' "$scratch/native-doc"
 grep -Fq 'Spare[KioT32 any](value KioT32) KioT32' "$scratch/native-doc"

@@ -24,9 +24,9 @@ public final class Main {
       throw new AssertionError("generic JAR call");
     }
     alphaApi.ready();
-    target.Target.create(new target.TargetHost() {
-      public target.TargetHost.Api api() {
-        return new target.TargetHost.Api() {
+    target.Beta.create(new target.BetaHost() {
+      public target.BetaHost.Api api() {
+        return new target.BetaHost.Api() {
           public void first() { events.append("beta:first;"); }
           public void second() { events.append("beta:second;"); }
         };

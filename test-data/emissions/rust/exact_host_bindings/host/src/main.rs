@@ -1,4 +1,4 @@
-use ffi_rust_exact_host_bindings::host::FfiRustExactHostBindingsHost;
+use ffi_rust_exact_host_bindings::host::Host as FfiRustExactHostBindingsHost;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -107,7 +107,7 @@ fn main() {
     require_exact_host_contract::<ExactHost>();
     let host = ExactHost::default();
     let calls = Rc::clone(&host.calls);
-    let package = ffi_rust_exact_host_bindings::create_ffi_rust_exact_host_bindings(host);
+    let package = ffi_rust_exact_host_bindings::create(host);
 
     assert_eq!(package.left.keep(41_i64), 41_i64);
     assert_eq!(package.left.literal(), 41_i64);

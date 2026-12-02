@@ -4,9 +4,9 @@ version: 0.0.0
 build-type: Simple
 executable routed-host-test
   main-is: Host.hs
-  build-depends: base, kio-build-haskell-routed-newtype-payload-collision
+  build-depends: base, routed-newtype-payload-collision
   default-language: Haskell2010
 executable wrong-host-test
   main-is: WrongHost.hs
-  build-depends: base, kio-build-haskell-routed-newtype-payload-collision
+  build-depends: base, routed-newtype-payload-collision
   default-language: Haskell2010

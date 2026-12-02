@@ -1,5 +1,5 @@
 import {
-  createApp,
+  create,
   type AppApply,
   type AppTypeError,
   type AppTypeLambda,
@@ -21,4 +21,4 @@ type CatalogRejectsBinding = Assert<
 >;
 
 // @ts-expect-error The selected host constructor resolves to never.
-createApp<Bindings>();
+create<Bindings>();

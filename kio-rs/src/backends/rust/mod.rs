@@ -64,4 +64,6 @@ pub use emit::{
     lower_package_with_signature_file,
 };
 #[cfg(feature = "cli")]
-pub(crate) use emit::{RustNameHistories, RustNameHistory, lower_package_with_history};
+pub(crate) use emit::{
+    RustNameHistories, RustNameHistory, emit_cargo_toml, lower_package_with_history,
+};

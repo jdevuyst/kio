@@ -1,0 +1,20 @@
+pkg go_module_runner;
+
+build {
+  target go {
+    out "out/go/";
+    baseline v1_27;
+    naming {
+      module "example.com/acme/internal/sample/v2";
+      package "internal"
+    }
+  };
+
+  target kio-prime {
+    out "out/kio-prime/"
+  }
+}
+
+bridge {
+  main
+}

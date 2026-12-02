@@ -1,5 +1,5 @@
 import {
-  createOpaqueSubstitution,
+  create,
   type OpaqueSubstitutionHost,
   type OpaqueSubstitutionTypeLambda,
 } from "../workdir/out/ts/opaque_substitution.js";
@@ -17,7 +17,7 @@ function box<T>(value: T): Box<T> {
 const host: OpaqueSubstitutionHost<Bindings> = {
   api: { unbox: <T,>(value: Box<T>): T => value.value },
 };
-const pkg = createOpaqueSubstitution<Bindings>(host);
+const pkg = create<Bindings>(host);
 
 type Pair = { _0: number; _1: boolean };
 type Product = { _0: string; _1: Pair };

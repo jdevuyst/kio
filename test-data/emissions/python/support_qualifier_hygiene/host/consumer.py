@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Callable, NoReturn
 
-from qualifier_hygiene import create_qualifier_hygiene
+from qualifier_hygiene import create
 
 if TYPE_CHECKING:
     from qualifier_hygiene import QualifierHygieneHost
@@ -35,7 +35,7 @@ def requires_bottom(callback: Callable[[], NoReturn]) -> None:
 
 events: list[str] = []
 host: QualifierHygieneHost = Host(events)
-package = create_qualifier_hygiene(host)
+package = create(host)
 package.api.typing()
 requires_bottom(package.api.z_stop)
 try:

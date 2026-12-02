@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from build_python_typed_stub_skin import create_build_python_typed_stub_skin
+from build_python_typed_stub_skin import create
 
 if TYPE_CHECKING:
     from build_python_typed_stub_skin import BuildPythonTypedStubSkinHost
@@ -34,7 +34,7 @@ class Host:
 
 
 def check(host: BuildPythonTypedStubSkinHost[int, str], observed: Host) -> None:
-    pkg = create_build_python_typed_stub_skin(host)
+    pkg = create(host)
     pkg.api.main.greet("hello from kio\n")
     labels = pkg.api.labels
     pair = pkg.api.main.make("kio", 3)

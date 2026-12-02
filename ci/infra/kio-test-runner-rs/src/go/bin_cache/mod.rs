@@ -239,7 +239,7 @@ pub struct GoBuildTree {
     pub go_directive: String,
     /// Path-sorted `(relative path, bytes)` for the whole build tree.
     /// The driver lives at `driver/main.go`, the package at
-    /// `<ns>/<file>.go`, the `go.mod`s at their respective roots —
+    /// `<artifact>/<file>.go`, the `go.mod`s at their respective roots —
     /// the exact relative layout `produce` recreates and `go build`
     /// reads.
     pub files: Vec<(PathBuf, Vec<u8>)>,

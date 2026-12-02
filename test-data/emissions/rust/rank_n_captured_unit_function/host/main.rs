@@ -58,7 +58,7 @@ impl<X: KioType> relay::ValueStage2Impl<relay::ValueStage2<X>> for Inner<X> {
 }
 
 fn main() {
-    let pkg = contacts::create_contacts(Host);
+    let pkg = contacts::create(Host);
     let stored = Stored(Rc::new(UnitFunction::into_stored(
         KioFn0::new(|| Name::mk("stored".into())).into(),
     )));

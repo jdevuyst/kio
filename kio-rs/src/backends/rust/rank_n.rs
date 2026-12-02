@@ -13,9 +13,9 @@ enum Kind {
 }
 
 impl Kind {
-    fn bound(self, host: &str) -> String {
+    fn bound(self) -> String {
         match self {
-            Self::Host => format!("crate::host::{host}"),
+            Self::Host => "crate::host::Host".into(),
             Self::Kio(0) => "crate::shapes::KioType".into(),
             Self::Kio(n) => format!("crate::shapes::KioTypeConstructor{n}"),
         }
@@ -307,7 +307,7 @@ impl Declarations {
             let declarations = names
                 .iter()
                 .zip(&family.parameters)
-                .map(|(name, kind)| format!("{name}: {}", kind.bound(shapes.host_trait())))
+                .map(|(name, kind)| format!("{name}: {}", kind.bound()))
                 .collect::<Vec<_>>();
             let generics = |params: &[String]| {
                 if params.is_empty() {
@@ -320,7 +320,7 @@ impl Declarations {
             let args = generics(&names);
             let phantom = rust_invariant_phantom(&names);
             let kind = family.arity;
-            let bound = Kind::Kio(kind).bound(shapes.host_trait());
+            let bound = Kind::Kio(kind).bound();
             let attr = rust_deprecation_attribute(origin)
                 .map(|s| format!("{s}\n"))
                 .unwrap_or_default();
@@ -337,7 +337,7 @@ impl Declarations {
 }
 
 fn support(k: usize, origin: BoundaryFacadeSupportOrigin) -> String {
-    let bound = Kind::Kio(k).bound("");
+    let bound = Kind::Kio(k).bound();
     let erased = erased_prepared_type_argument(k, "crate");
     let attr = rust_deprecation_attribute(origin)
         .map(|s| format!("{s}\n"))

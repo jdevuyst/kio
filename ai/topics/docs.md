@@ -175,6 +175,12 @@ retain their precision and introduce terms according to their prerequisites.
 
 **Relevance is part of altitude, not just readability.** Prose can clear the plain-English bar and still be wrong for `docs/` when it answers a question the reader never asked — the test is *why should a user care?* A host guide (`docs/hosts/<lang>.md`) is for someone embedding Kio in one language: it must not editorialize about where its backend sits among Kio's backend families, contrast it against other backends' internal machinery (erasure, brand markers, carrier walks), or narrate compiler-internal structure the reader has no referent for. What a host author needs is *what they see and do at the boundary*; where the backend sits in the taxonomy is a link to [`specs/backends/README.md`](../../specs/backends/README.md) § Language families, never editorial prose.
 
+When a target change affects the host guide, show how a normal client
+declares the dependency, imports it, and makes a call. Point to the
+backend spec for defaults, overrides, and restrictions. For changes to the
+consumption path, exercise the artifact form taught by the guide under
+[Package namespace](emit.md#package-namespace).
+
 **Host guides do not version or grade backends.** A shipping backend is presumed to implement the full Kio contract, so `docs/hosts/<lang>.md` carries no backend-specific version, maturity tier, “experimental” label, or “may evolve” banner. It does carry exactly one `Host API stability: evolving|stable` field immediately below the title, formatted like the backend pages and matching the corresponding backend spec, followed by an adjacent link to [`specs/backends/README.md` § Host API stability](../../specs/backends/README.md#host-api-stability). That field is compatibility policy, not a quality or conformance grade. If a concrete known caveat affects that host, state it in a top banner that matches the corresponding `specs/backends/<lang>.md` banner. Name the actual breakage and the host action it requires; a vague warning is not a caveat.
 
 **Give an early, representative view of the host API.** Retain a minimal

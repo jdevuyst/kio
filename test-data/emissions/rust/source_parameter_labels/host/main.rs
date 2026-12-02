@@ -4,7 +4,7 @@ use labels::shapes::Product;
 struct Host;
 
 fn main() {
-    let pkg = labels::create_labels(Host);
+    let pkg = labels::create(Host);
     let Product { _0: (), _1: () } = pkg.api.keep(Product {
         _0: (),
         _1: (),

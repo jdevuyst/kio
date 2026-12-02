@@ -16,7 +16,7 @@ printf '%s' "$host_rs" | grep -q "type Str: Clone + PartialEq + 'static + From<S
   printf 'missing exact live Str associated type\n' >&2
   exit 1
 }
-printf '%s' "$host_rs" | grep -q 'fn open(&self) -> <Self as crate::host::api::Host>::Str where Self: crate::host::AppHost;' || {
+printf '%s' "$host_rs" | grep -q 'fn open(&self) -> <Self as crate::host::api::Host>::Str where Self: crate::host::Host;' || {
   printf 'missing live open requirement\n' >&2
   exit 1
 }
@@ -27,7 +27,7 @@ printf '%s' "$host_rs" \
   exit 1
 }
 printf '%s' "$host_rs" \
-  | grep -Eq 'fn log\(&self, [A-Za-z_][A-Za-z0-9_]*: <Self as crate::host::api::Host>::Str\) where Self: crate::host::AppHost \{' || {
+  | grep -Eq 'fn log\(&self, [A-Za-z_][A-Za-z0-9_]*: <Self as crate::host::api::Host>::Str\) where Self: crate::host::Host \{' || {
   printf 'missing frozen removed method signature\n' >&2
   exit 1
 }

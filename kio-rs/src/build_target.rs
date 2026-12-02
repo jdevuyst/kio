@@ -48,78 +48,20 @@ impl BuildTarget {
 
     pub fn fields(self) -> &'static [ConfigField] {
         const OUT: ConfigField = ConfigField::string("out");
-        const NAMESPACE: ConfigField = ConfigField::optional("namespace", FieldDefault::Unit);
         const BASELINE: ConfigField = ConfigField::optional("baseline", FieldDefault::Unit);
         match self {
             Self::KioPrime => &[OUT],
-            Self::Js => {
-                const {
-                    &[
-                        OUT,
-                        NAMESPACE,
-                        BASELINE.with_named_choices(&["latest", "es2020"]),
-                    ]
-                }
-            }
-            Self::Ts => {
-                const {
-                    &[
-                        OUT,
-                        NAMESPACE,
-                        BASELINE.with_named_choices(&["latest", "v5_0"]),
-                    ]
-                }
-            }
-            Self::Go => {
-                const {
-                    &[
-                        OUT,
-                        NAMESPACE,
-                        BASELINE.with_named_choices(&["latest", "v1_27"]),
-                    ]
-                }
-            }
-            Self::Python => {
-                const {
-                    &[
-                        OUT,
-                        NAMESPACE,
-                        BASELINE.with_named_choices(&["latest", "v3_10"]),
-                    ]
-                }
-            }
-            Self::Java => {
-                const {
-                    &[
-                        OUT,
-                        NAMESPACE,
-                        BASELINE.with_named_choices(&["latest", "v21"]),
-                    ]
-                }
-            }
-            Self::Swift => {
-                const {
-                    &[
-                        OUT,
-                        NAMESPACE,
-                        BASELINE.with_named_choices(&["latest", "v6_3"]),
-                    ]
-                }
-            }
-            Self::Haskell => {
-                const {
-                    &[
-                        OUT,
-                        NAMESPACE,
-                        BASELINE.with_named_choices(&["latest", "ghc9_10"]),
-                    ]
-                }
-            }
+            Self::Js => const { &[OUT, BASELINE.with_named_choices(&["latest", "es2020"])] },
+            Self::Ts => const { &[OUT, BASELINE.with_named_choices(&["latest", "v5_0"])] },
+            Self::Go => const { &[OUT, BASELINE.with_named_choices(&["latest", "v1_27"])] },
+            Self::Python => const { &[OUT, BASELINE.with_named_choices(&["latest", "v3_10"])] },
+            Self::Java => const { &[OUT, BASELINE.with_named_choices(&["latest", "v21"])] },
+            Self::Swift => const { &[OUT, BASELINE.with_named_choices(&["latest", "v6_3"])] },
+            Self::Haskell => const { &[OUT, BASELINE.with_named_choices(&["latest", "ghc9_10"])] },
             Self::Rust => {
                 const {
                     &[
                         OUT,
-                        NAMESPACE,
                         BASELINE.with_named_choices(&["latest", "v1_85"]),
                         ConfigField::optional("thread_safety", FieldDefault::Unit)
                             .with_named_choices(&["send", "sync", "send_sync"]),
@@ -189,7 +131,10 @@ impl BuildTarget {
 
     #[cfg(any(test, feature = "cli"))]
     pub fn keys(self) -> impl Iterator<Item = &'static str> {
-        self.fields().iter().map(|field| field.name)
+        self.fields()
+            .iter()
+            .map(|field| field.name)
+            .chain((!self.naming_fields().is_empty()).then_some("naming"))
     }
 
     pub fn field(self, name: &str) -> Option<ConfigField> {
@@ -199,73 +144,52 @@ impl BuildTarget {
             .find(|field| field.name == name)
     }
 
-    #[cfg(feature = "cli")]
-    pub fn default_namespace(self, package: &str) -> String {
-        (self.namespace_policy().derive)(package)
-    }
-
-    /// A written Unit selects the current package-derived namespace, just like
-    /// omission. An explicit string remains an override across package renames.
-    #[cfg(feature = "cli")]
-    pub fn namespace_override(
-        self,
-        target: &crate::ast::TargetBlock,
-    ) -> Result<Option<&str>, String> {
-        let mut fields = target
-            .entries
-            .iter()
-            .filter(|entry| entry.key == "namespace");
-        let value = fields.next();
-        if fields.next().is_some() {
-            return Err("duplicate key `namespace`".to_owned());
-        }
-        match value.map(|entry| &entry.value) {
-            None | Some(crate::ast::BlockFieldValue::Unit) => Ok(None),
-            Some(crate::ast::BlockFieldValue::Str(value)) => {
-                (self.namespace_policy().validate)(value)?;
-                Ok(Some(value))
-            }
-            _ => unreachable!("the parser validates namespace field value kinds"),
-        }
-    }
-
-    #[cfg(feature = "cli")]
-    fn namespace_policy(self) -> NamespacePolicy {
-        use crate::backends::namespace::*;
+    pub fn naming_fields(self) -> &'static [ConfigField] {
+        const ARTIFACT: ConfigField = ConfigField::optional("artifact", FieldDefault::PackageName);
+        const CRATE: ConfigField = ConfigField::optional("crate", FieldDefault::PackageName);
+        const DISTRIBUTION: ConfigField =
+            ConfigField::optional("distribution", FieldDefault::PackageName);
+        const MODULE: ConfigField = ConfigField::optional("module", FieldDefault::PackageName);
+        const PACKAGE: ConfigField = ConfigField::optional("package", FieldDefault::PackageName);
+        const PRODUCT: ConfigField = ConfigField::optional("product", FieldDefault::PackageName);
         match self {
-            Self::Js | Self::Ts => {
-                NamespacePolicy::new(default_js_namespace, validate_js_namespace)
-            }
-            Self::Go => NamespacePolicy::new(default_go_namespace, validate_go_namespace),
-            Self::Python => {
-                NamespacePolicy::new(default_python_namespace, validate_python_namespace)
-            }
-            Self::Java => NamespacePolicy::new(default_java_namespace, validate_java_namespace),
-            Self::Swift => NamespacePolicy::new(default_swift_namespace, validate_swift_namespace),
-            Self::Haskell => {
-                NamespacePolicy::new(default_haskell_namespace, validate_haskell_namespace)
-            }
-            Self::Rust => NamespacePolicy::new(default_rust_namespace, validate_rust_namespace),
-            Self::KioPrime => unreachable!("the Kio' target has no artifact namespace"),
+            Self::Js | Self::Ts => &[PACKAGE],
+            Self::Rust => &[PACKAGE, CRATE],
+            Self::Go => &[MODULE, PACKAGE],
+            Self::Python => &[DISTRIBUTION, PACKAGE],
+            Self::Java => &[ARTIFACT, PACKAGE],
+            Self::Swift => &[PRODUCT, MODULE],
+            Self::Haskell => &[PACKAGE, MODULE],
+            Self::KioPrime => &[],
         }
+    }
+
+    #[cfg(feature = "cli")]
+    pub(crate) fn unknown_key_message(self, name: &str) -> String {
+        let keys = self
+            .keys()
+            .map(|key| format!("`{key}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut message = format!(
+            "unknown key `{name}` for the `{}` backend (recognized: {keys})",
+            self.id()
+        );
+        let naming_fields = self.naming_fields();
+        if !naming_fields.is_empty() {
+            let choices = naming_fields
+                .iter()
+                .map(|field| format!("`naming {{ {} \"…\" }}`", field.name))
+                .collect::<Vec<_>>()
+                .join(" or ");
+            message.push_str(&format!(". Use {choices} to set a native name."));
+        }
+        message
     }
 
     #[cfg(feature = "cli")]
     pub(crate) fn key(self, name: &str) -> Option<&'static str> {
         self.keys().find(|key| *key == name)
-    }
-}
-
-#[cfg(feature = "cli")]
-struct NamespacePolicy {
-    derive: fn(&str) -> String,
-    validate: fn(&str) -> Result<(), String>,
-}
-
-#[cfg(feature = "cli")]
-impl NamespacePolicy {
-    fn new(derive: fn(&str) -> String, validate: fn(&str) -> Result<(), String>) -> Self {
-        Self { derive, validate }
     }
 }
 
@@ -276,17 +200,14 @@ mod tests {
     #[test]
     fn catalog_preserves_existing_dispatch_ids_and_key_boundaries() {
         let expected = [
-            ("js", &["out", "namespace", "baseline"][..]),
-            ("ts", &["out", "namespace", "baseline"][..]),
-            ("go", &["out", "namespace", "baseline"][..]),
-            ("python", &["out", "namespace", "baseline"][..]),
-            ("java", &["out", "namespace", "baseline"][..]),
-            ("swift", &["out", "namespace", "baseline"][..]),
-            ("haskell", &["out", "namespace", "baseline"][..]),
-            (
-                "rust",
-                &["out", "namespace", "baseline", "thread_safety"][..],
-            ),
+            ("js", &["out", "baseline", "naming"][..]),
+            ("ts", &["out", "baseline", "naming"][..]),
+            ("go", &["out", "baseline", "naming"][..]),
+            ("python", &["out", "baseline", "naming"][..]),
+            ("java", &["out", "baseline", "naming"][..]),
+            ("swift", &["out", "baseline", "naming"][..]),
+            ("haskell", &["out", "baseline", "naming"][..]),
+            ("rust", &["out", "baseline", "thread_safety", "naming"][..]),
             ("kio-prime", &["out"][..]),
         ];
         assert_eq!(BuildTarget::ALL.len(), expected.len());
@@ -294,7 +215,11 @@ mod tests {
             assert_eq!(target.id(), id);
             assert_eq!(BuildTarget::from_id(id), Some(target));
             assert_eq!(target.keys().collect::<Vec<_>>(), keys);
-            assert!(!target.keys().any(|key| key == "crate_name"));
+            assert!(
+                !target
+                    .keys()
+                    .any(|key| matches!(key, "crate_name" | "namespace"))
+            );
             #[cfg(feature = "cli")]
             {
                 for key in keys {
@@ -307,6 +232,24 @@ mod tests {
         for unknown in ["", "JS", "prime", "unknown"] {
             assert_eq!(BuildTarget::from_id(unknown), None);
         }
+    }
+
+    #[cfg(feature = "cli")]
+    #[test]
+    fn unknown_key_messages_show_the_targets_native_names() {
+        let rust = BuildTarget::Rust.unknown_key_message("typo");
+        assert!(rust.contains("unknown key `typo` for the `rust` backend"));
+        assert!(rust.contains("`thread_safety`"));
+        assert!(rust.contains("`naming { package \"…\" }`"));
+        assert!(rust.contains("`naming { crate \"…\" }`"));
+
+        let js = BuildTarget::Js.unknown_key_message("typo");
+        assert!(js.contains("`naming { package \"…\" }`"));
+        assert!(!js.contains("naming { crate"));
+
+        let prime = BuildTarget::KioPrime.unknown_key_message("typo");
+        assert!(prime.contains("recognized: `out`"));
+        assert!(!prime.contains("naming"));
     }
 
     #[test]
@@ -420,70 +363,97 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "cli", feature = "surface"))]
+    #[cfg(feature = "cli")]
     #[test]
-    fn namespace_selection_preserves_absence_and_explicit_overrides() {
+    fn native_naming_fields_are_backend_specific_and_independently_optional() {
         use crate::pass::parser::parse_package_file;
-        for backend in BuildTarget::ALL
-            .iter()
-            .copied()
-            .filter(|b| *b != BuildTarget::KioPrime)
-        {
-            let explicit = if matches!(backend, BuildTarget::Swift | BuildTarget::Haskell) {
-                "Pinned"
-            } else {
-                "pinned"
-            };
-            for setting in [
-                String::new(),
-                "namespace ((()))".to_owned(),
-                format!("namespace {explicit:?}"),
-            ] {
-                for name in ["before", "after"] {
-                    let source = format!(
-                        "pkg {name}; build {{ target {} {{ out \"out\"; {setting} }} }}",
+
+        for (backend, expected) in [
+            (BuildTarget::Js, &["package"][..]),
+            (BuildTarget::Ts, &["package"][..]),
+            (BuildTarget::Rust, &["package", "crate"][..]),
+            (BuildTarget::Go, &["module", "package"][..]),
+            (BuildTarget::Python, &["distribution", "package"][..]),
+            (BuildTarget::Java, &["artifact", "package"][..]),
+            (BuildTarget::Swift, &["product", "module"][..]),
+            (BuildTarget::Haskell, &["package", "module"][..]),
+            (BuildTarget::KioPrime, &[][..]),
+        ] {
+            let fields: Vec<_> = backend
+                .naming_fields()
+                .iter()
+                .map(|field| field.name)
+                .collect();
+            assert_eq!(fields, expected, "{}", backend.id());
+
+            let parse = |settings: &str| {
+                parse_package_file(
+                    &format!(
+                        "pkg app; build {{ target {} {{ out \"out\"; {settings} }} }}",
                         backend.id()
-                    );
-                    let package = parse_package_file(&source, Some(name)).unwrap();
-                    let target = &package.build.as_ref().unwrap().targets[0];
-                    let selected = backend.namespace_override(target).unwrap();
-                    if setting.contains('"') {
-                        assert_eq!(selected, Some(explicit), "{}", backend.id());
-                    } else {
-                        assert_eq!(selected, None, "{}", backend.id());
-                        assert_ne!(
-                            backend.default_namespace("before"),
-                            backend.default_namespace("after")
-                        );
-                    }
+                    ),
+                    Some("app"),
+                )
+            };
+            let omitted = parse("").unwrap().build.unwrap().targets.remove(0);
+            omitted.validate_naming().unwrap();
+            let empty = parse("naming {}").unwrap().build.unwrap().targets.remove(0);
+            if fields.is_empty() {
+                assert!(empty.validate_naming().is_err());
+                continue;
+            }
+            empty.validate_naming().unwrap();
+            for key in expected {
+                let setting = format!("naming {{ {key} ((\"pinned\")) }}");
+                let target = parse(&setting).unwrap().build.unwrap().targets.remove(0);
+                assert_eq!(omitted.naming_override(key).unwrap(), None);
+                assert_eq!(empty.naming_override(key).unwrap(), None);
+                assert_eq!(target.naming_override(key).unwrap(), Some("pinned"));
+                for other in expected.iter().filter(|other| other != &key) {
+                    assert_eq!(target.naming_override(other).unwrap(), None);
                 }
             }
-            for setting in [
-                "namespace (); namespace ()",
-                "namespace (); namespace \"pinned\"",
-                "namespace \"pinned\"; namespace ()",
-            ] {
-                let source = format!(
-                    "pkg app; build {{ target {} {{ out \"out\"; {setting} }} }}",
-                    backend.id()
-                );
-                let package = parse_package_file(&source, Some("app")).unwrap();
-                assert_eq!(
-                    backend.namespace_override(&package.build.unwrap().targets[0]),
-                    Err("duplicate key `namespace`".to_owned())
-                );
-            }
-            let source = format!(
-                "pkg app; build {{ target {} {{ out \"out\"; namespace \"\" }} }}",
-                backend.id()
-            );
-            let package = parse_package_file(&source, Some("app")).unwrap();
-            assert!(
-                backend
-                    .namespace_override(&package.build.unwrap().targets[0])
-                    .is_err()
-            );
         }
-        assert!(BuildTarget::KioPrime.field("namespace").is_none());
+    }
+
+    #[cfg(feature = "cli")]
+    #[test]
+    fn native_naming_validation_rejects_repeated_and_unknown_fields() {
+        use crate::pass::parser::parse_package_file;
+
+        let parse = |settings: &str| {
+            parse_package_file(
+                &format!("pkg app; build {{ target rust {{ out \"out\"; {settings} }} }}"),
+                Some("app"),
+            )
+        };
+        let repeated = parse("naming { crate \"native\"; crate \"other\" }")
+            .unwrap()
+            .build
+            .unwrap()
+            .targets
+            .remove(0);
+        assert!(
+            repeated
+                .naming_override("package")
+                .unwrap_err()
+                .contains("duplicate")
+        );
+        let unknown = parse("naming { module \"native\" }")
+            .unwrap()
+            .build
+            .unwrap()
+            .targets
+            .remove(0);
+        assert!(
+            unknown
+                .naming_override("package")
+                .unwrap_err()
+                .contains("unknown")
+        );
+        assert!(parse("naming {}; naming {}").is_err());
+        assert!(parse("naming { crate (()) }").is_err());
+        assert!(parse("naming { crate rust }").is_err());
+        assert!(parse("naming { crate 12 }").is_err());
     }
 }

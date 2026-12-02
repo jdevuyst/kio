@@ -51,11 +51,10 @@ bridge {
 }
 ```
 
-`kio build java` writes four source files under the package's namespace
-directory — the namespace defaults to the package name (an optional
-`namespace "com.acme.greeter"` key inside the target block overrides
-it), and the branded handle name is the title-word-cased final
-segment for an ordinary source-shaped namespace:
+`kio build java` writes four source files under the Java package directory.
+It defaults to the Kio package name, with a trailing underscore for Java
+reserved words (`pkg class` → `package class_;`). To place the classes under
+`com.acme.greeter`, set `naming { package "com.acme.greeter" }` on the target.
 
 ```text
 out/java/greeter/
@@ -67,19 +66,24 @@ out/java/greeter/
 
 It also writes `out/java/pom.xml`. Run `mvn -f out/java/pom.xml package`
 to build `out/java/target/greeter-0.0.0.jar` for the host's classpath.
-The Maven group ID is the full namespace and the artifact ID is its final
-segment; `$` becomes `-` in these coordinates. The local version is `0.0.0`.
-When the first namespace segment is `target` ignoring ASCII case, Maven writes its build into
-`.kio-maven/` so cleaning it preserves the generated source.
+For `pkg greeter`, the default Maven coordinates are `greeter:greeter:0.0.0`.
+For `pkg con`, import `con_.ConPackage` and use Maven coordinates
+`con_:con_:0.0.0` so the source and repository paths work on Windows.
+Set `naming { artifact "acme-greeter" }` to get `greeter:acme-greeter:0.0.0`
+and `acme-greeter-0.0.0.jar`. The source import stays `greeter.Greeter`.
+For `pkg java`, import `java_.Java`. The JVM reserves packages rooted at
+`java`. If you explicitly choose one, Kio emits it and warns that an
+ordinary Java application cannot load its classes.
+If the first Java package segment is `target` ignoring ASCII case, Maven
+builds in `.kio-maven/` so cleaning preserves the generated source.
 
 The emitted source targets Java 21+ and uses only the standard library.
-Because every top-level name lives under the package namespace, two Kio
-packages load side by side in one host program without conflict.
-
-Namespace `com.acme.my_pkg` keeps that Java package path and uses handle
-`MyPkg`, instantiated by `MyPkg.create(host)`. Affixed source names and fixed
-default collisions use `KioPkg_...` brands; other explicit final segments use
-`KioNs_...`. See [the exact namespace rules](../../specs/backends/java.md#output-layout).
+Choose distinct Maven coordinates and Java package names where your host
+would otherwise resolve the same dependency or class name. For
+`pkg greeter`, the setting `naming { package "com.acme.billing" }` gives
+the import `com.acme.billing.Greeter`. Call `Greeter.create(host)` after
+importing it.
+See the [package and handle rules](../../specs/backends/java.md#output-layout).
 
 ## Loading the package
 

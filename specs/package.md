@@ -658,7 +658,7 @@ build {
 
   target rust {
     out "out/rust/";
-    namespace "my_kiopkg"
+    naming { crate "my_kiopkg" }
   }
 }
 ```
@@ -699,8 +699,8 @@ unique within the build block, including bare/paired collisions. Multiple
 targets may use the same backend, even with the same artifact namespace,
 provided their selected outputs do not conflict. `kio build web` selects the
 target named `web`, not every target using the JavaScript backend. Target
-names do not set artifact namespaces; the `namespace` key retains its usual
-package-name default. There is no `backend` field inside a target body.
+names select builds. Each host target derives its native names from the Kio
+package and accepts the overrides listed below. There is no `backend` field inside a target body.
 Every string literal is an admissible target name; names are opaque labels,
 not filesystem paths. The CLI accepts them as positional arguments; use `--`
 before a name beginning with a hyphen.
@@ -767,20 +767,29 @@ category.
   before the field was introduced. Format the manifest or write a concrete
   baseline to retain its selection. See the shared
   [generation-baseline contract](backends/README.md#generation-baselines).
-- **`namespace`** *(every host backend)* — overrides the per-package
-  namespace the emitted artifact's top-level names live under: the
-  crate name (and the root the branded facade names derive from) on
-  rust, the `package` clause on go, the `package` declaration on java,
-  the module stem on python, the artifact stem (the `<ns>.js` /
-  `<ns>.d.ts` file name, which also roots the branded facade names) on
-  js and ts, the Swift module name (the `// kio-swift-module:` marker)
-  on swift, and the module name `<Ns>` on haskell. Omission and `namespace ()`
-  both select a per-backend derivation of the current package name at build time;
-  each backend page's § Output layout gives the derivation and the
-  accepted value grammar, and a value outside that grammar is a build
-  error.
-  An explicit string is a pinned override and stays unchanged when the package
-  is renamed. The `kio-prime` target has no `namespace` field.
+- **`naming`** is an optional block on host targets. Each member takes a
+  string in the native format for that name. Each omitted member has its own
+  default derived from the Kio `pkg` declaration. Setting one member selects
+  only that name. Each block and each of its members may occur once.
+  `kio fmt` retains an explicit empty block. The Kio′ output target has no
+  native naming settings.
+
+  | Target | Names set in the block |
+  | --- | --- |
+  | `js`, `ts` | `package` names the npm package. |
+  | `go` | `module` sets the Go module path. `package` sets the Go package declaration. |
+  | `haskell` | `package` names the Cabal package and its manifest. `module` sets the Haskell module root. |
+  | `java` | `artifact` sets the Maven artifact ID. Its group comes from the Kio package. `package` sets the Java package declaration. |
+  | `python` | `distribution` names the installable distribution. `package` names the package imported by Python code. |
+  | `rust` | `package` names the Cargo package. `crate` names the library crate. |
+  | `swift` | `product` names the SwiftPM library product and the package in its manifest. `module` names the Swift target and importable module. |
+
+  For example, with `pkg billing;`, the Swift setting
+  `naming { product "BillingKit" }` lets a consumer select the product
+  `BillingKit` and write `import Billing`. The setting
+  `naming { module "BillingAPI" }` gives that consumer the product
+  `Billing` and the import `BillingAPI`. Each backend's output layout
+  specifies its native formats and defaults. [Backend specifications](backends/README.md)
 - **`thread_safety`** *(rust backend)* — opts the emitted crate into a
   thread-safe value representation. Accepted values are the bare named choices
   `send`, `sync`, and `send_sync`; `()` retains the default local representation.

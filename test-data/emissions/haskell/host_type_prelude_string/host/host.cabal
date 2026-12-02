@@ -4,5 +4,5 @@ version: 0.0.0
 build-type: Simple
 executable host-test
   main-is: Main.hs
-  build-depends: base, text, kio-host-string
+  build-depends: base, text, host-type-prelude-string
   default-language: Haskell2010

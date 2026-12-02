@@ -39,7 +39,7 @@ impl RustStructuralSurfaceHost for Host {
 }
 
 fn main() {
-    let package = rust_structural_surface::create_rust_structural_surface(Host);
+    let package = rust_structural_surface::create(Host);
 
     let pair = package.main.make_pair(7, "seven".to_owned());
     assert_eq!(pair._0, 7);

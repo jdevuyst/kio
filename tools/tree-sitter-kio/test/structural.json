@@ -1,7 +1,7 @@
 [
   {
     "name": "configuration_named_choices",
-    "source": "pkg modes;\nbuild { target (rust, \"one\") { out \"out/send\"; thread_safety send }; target (rust, \"two\") { out \"out/sync\"; thread_safety (sync) }; target rust { out \"out/both\"; namespace ((())); thread_safety ((send_sync)) } }\n",
+    "source": "pkg modes;\nbuild { target (rust, \"one\") { out \"out/send\"; thread_safety send }; target (rust, \"two\") { out \"out/sync\"; thread_safety (sync) }; target rust { out \"out/both\"; baseline ((())); thread_safety ((send_sync)) } }\n",
     "targets": [
       {
         "start": 72,
@@ -28,8 +28,8 @@
         ]
       },
       {
-        "start": 207,
-        "end": 216,
+        "start": 206,
+        "end": 215,
         "text": "send_sync",
         "kind": "identifier",
         "owners": [
@@ -37,6 +37,18 @@
         ],
         "textmate": [
           "variable.other.kio"
+        ]
+      },
+      {
+        "start": 182,
+        "end": 183,
+        "text": "(",
+        "kind": "punctuation.bracket",
+        "owners": [
+          "target_block"
+        ],
+        "textmate": [
+          "punctuation.bracket.kio"
         ]
       },
       {
@@ -66,7 +78,7 @@
       {
         "start": 185,
         "end": 186,
-        "text": "(",
+        "text": ")",
         "kind": "punctuation.bracket",
         "owners": [
           "target_block"
@@ -100,9 +112,9 @@
         ]
       },
       {
-        "start": 188,
-        "end": 189,
-        "text": ")",
+        "start": 204,
+        "end": 205,
+        "text": "(",
         "kind": "punctuation.bracket",
         "owners": [
           "target_block"
@@ -124,9 +136,9 @@
         ]
       },
       {
-        "start": 206,
-        "end": 207,
-        "text": "(",
+        "start": 215,
+        "end": 216,
+        "text": ")",
         "kind": "punctuation.bracket",
         "owners": [
           "target_block"
@@ -138,18 +150,6 @@
       {
         "start": 216,
         "end": 217,
-        "text": ")",
-        "kind": "punctuation.bracket",
-        "owners": [
-          "target_block"
-        ],
-        "textmate": [
-          "punctuation.bracket.kio"
-        ]
-      },
-      {
-        "start": 217,
-        "end": 218,
         "text": ")",
         "kind": "punctuation.bracket",
         "owners": [
@@ -789,7 +789,7 @@
   },
   {
     "name": "configuration_scalar_grouping_package",
-    "source": "pkg app;\nbuild { cache ((())); docs { md ((\"guide.md\")); support (\"support\"); md_out (\"out/md\"); html ((\"out/html\")) }; target (rust, ((\"r\" \"s\"))) { out ((\"out/rust\")); thread_safety ((())) }; target ts { out (\"out/ts\"); namespace ((\"App\")) } }\n",
+    "source": "pkg app;\nbuild { cache ((())); docs { md ((\"guide.md\")); support (\"support\"); md_out (\"out/md\"); html ((\"out/html\")) }; target (rust, ((\"r\" \"s\"))) { out ((\"out/rust\")); thread_safety ((())) }; target ts { out (\"out/ts\"); naming { package ((\"App\")) } } }\n",
     "targets": [
       {
         "start": 17,
@@ -1376,46 +1376,12 @@
         ]
       },
       {
-        "start": 231,
-        "end": 232,
-        "text": "(",
-        "kind": "punctuation.bracket",
-        "owners": [
-          "build_block"
-        ],
-        "textmate": [
-          "punctuation.bracket.kio"
-        ]
-      },
-      {
-        "start": 232,
-        "end": 233,
-        "text": "(",
-        "kind": "punctuation.bracket",
-        "owners": [
-          "build_block"
-        ],
-        "textmate": [
-          "punctuation.bracket.kio"
-        ]
-      },
-      {
-        "start": 233,
-        "end": 238,
-        "text": "\"App\"",
-        "kind": "literal.string",
-        "owners": [
-          "grouped_config_value",
-          "config_field"
-        ]
-      },
-      {
         "start": 238,
         "end": 239,
-        "text": ")",
+        "text": "(",
         "kind": "punctuation.bracket",
         "owners": [
-          "build_block"
+          "target_naming_block"
         ],
         "textmate": [
           "punctuation.bracket.kio"
@@ -1424,10 +1390,94 @@
       {
         "start": 239,
         "end": 240,
+        "text": "(",
+        "kind": "punctuation.bracket",
+        "owners": [
+          "target_naming_block"
+        ],
+        "textmate": [
+          "punctuation.bracket.kio"
+        ]
+      },
+      {
+        "start": 240,
+        "end": 245,
+        "text": "\"App\"",
+        "kind": "literal.string",
+        "owners": [
+          "target_naming_block",
+          "grouped_config_string",
+          "config_field"
+        ]
+      },
+      {
+        "start": 245,
+        "end": 246,
         "text": ")",
         "kind": "punctuation.bracket",
         "owners": [
-          "build_block"
+          "target_naming_block"
+        ],
+        "textmate": [
+          "punctuation.bracket.kio"
+        ]
+      },
+      {
+        "start": 246,
+        "end": 247,
+        "text": ")",
+        "kind": "punctuation.bracket",
+        "owners": [
+          "target_naming_block"
+        ],
+        "textmate": [
+          "punctuation.bracket.kio"
+        ]
+      },
+      {
+        "start": 221,
+        "end": 227,
+        "text": "naming",
+        "kind": "keyword.declaration",
+        "owners": [
+          "target_naming_block"
+        ],
+        "textmate": [
+          "keyword.declaration.kio"
+        ]
+      },
+      {
+        "start": 228,
+        "end": 229,
+        "text": "{",
+        "kind": "punctuation.bracket",
+        "owners": [
+          "target_naming_block"
+        ],
+        "textmate": [
+          "punctuation.bracket.kio"
+        ]
+      },
+      {
+        "start": 230,
+        "end": 237,
+        "text": "package",
+        "kind": "identifier",
+        "owners": [
+          "target_naming_block",
+          "config_field"
+        ],
+        "textmate": [
+          "variable.other.kio"
+        ]
+      },
+      {
+        "start": 248,
+        "end": 249,
+        "text": "}",
+        "kind": "punctuation.bracket",
+        "owners": [
+          "target_naming_block"
         ],
         "textmate": [
           "punctuation.bracket.kio"

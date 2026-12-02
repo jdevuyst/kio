@@ -51,35 +51,21 @@ build {
 
 `kio build ts` writes under the `out` directory:
 
-- `<ns>.js` — the package's invocable surface as an ES module. **Byte-identical
-  to the JS backend's `<ns>.js`** (same emitter, same bytes, same resolved
-  namespace): the runtime body is shared with `target=js` and is drift-proof.
-  Its contract is [`js.md`](js.md).
-- `<ns>.d.ts` — the natural-exact FFI skin: TypeScript declarations for the
-  `<ns>.js` surface. It exports `<Handle>HostTypes`, `<Handle>Host<B>`,
-  `<Handle><B>`, `<Handle>Types<B>`, the structural `<Handle>TypeLambda` /
-  `<Handle>Apply` / `<Handle>Bind` protocol, and the `create<Handle>` factory.
-  It provides the TypeScript boundary for the runtime artifact.
+- `<stem>.js` is byte-identical to the [JavaScript backend's ES
+  module](js.md#output-layout) for the same Kio package and runtime baseline.
+- `<stem>.d.ts` declares its TypeScript interface, including `create`,
+  `<Handle>HostTypes`, `<Handle>Host<B>`, `<Handle><B>`, `<Handle>Types<B>`,
+  and the `<Handle>TypeLambda`, `<Handle>Apply`, and `<Handle>Bind` protocol.
+- `package.json` describes the private local npm package and identifies
+  `<stem>.d.ts` through its `types` field and conditional `types` export.
 
-- `package.json` — the private local npm package described by the
-  [JavaScript output contract](js.md#output-layout), with a `types` entry and
-  a conditional `types` export pointing to `<ns>.d.ts` alongside the runtime
-  import entry.
-
-These checker-only declarations remain package-local under the
+The declaration names derive from Kio `pkg`. The file stem and npm name follow the
+[JavaScript output contract](js.md#output-layout), including its Windows device-name defaults,
+installation warning, and
+`naming { package "…" }` override. This override changes the bare
+import specifier and leaves both relative filenames and the declarations
+intact. The declarations remain package-local under the
 [shared static type declaration contract](README.md#shared-static-type-declarations).
-
-`<ns>` is the artifact's **namespace** — its module stem, shared by the `.js`
-and `.d.ts`: the kio package name by default, overridden by the `namespace`
-build-block key ([`specs/package.md` § Per-target keys](../package.md#per-target-keys)),
-an explicit value matching `[A-Za-z_][A-Za-z0-9_]*`. The branded names
-(`<Handle>` = the namespace's public brand, `<Handle>HostTypes`, `<Handle>Host`,
-`<Handle>Types`, `create<Handle>`, and the type-lambda helpers)
-derive from it exactly as on the JS backend
-([`js.md` § Output layout](js.md#output-layout)), so two packages' skins never
-collide in one host program. There is no runtime-support file: the
-`typed-dynamic` skin adds declarations only
-([`README.md` § Runtime-support library](README.md#runtime-support-library)).
 
 ### Boundary documentation
 
@@ -103,16 +89,16 @@ unchanged because the runtime is the same `.js`; the `.d.ts` only adds types.
 
 ```ts
 import {
-  create<Handle>,
+  create,
   type <Handle>,
   type <Handle>Host,
   type <Handle>HostTypes,
   type <Handle>TypeLambda,
-} from './out/ts/<ns>.js';
+} from './out/ts/<stem>.js';
 ```
 
-TypeScript resolves the sibling `<ns>.d.ts` for the imported `<ns>.js`
-automatically. The single runtime export is `create<Handle>`; every other name
+TypeScript resolves the sibling `<stem>.d.ts` for the imported `<stem>.js`
+automatically. The single runtime export is `create`; every other name
 above is type-only.
 
 ### 2. Build the host record
@@ -161,16 +147,16 @@ witness or partial constructor can serve more than one artifact.
 ### 3. Instantiate and invoke
 
 ```ts
-const pkg = create<Handle>(host); // infers AppTypes from the annotated host
+const pkg = create(host); // infers AppTypes from the annotated host
 pkg.app.main.main();
 ```
 
-`create<Handle>(host)` returns `<Handle<AppTypes>>`; the runtime behavior is
+`create(host)` returns `<Handle<AppTypes>>`; the runtime behavior is
 the JS backend's ([`js.md` § Instantiate and invoke](js.md#3-instantiate-and-invoke)).
 
 ## Package API
 
-The value `create<Handle>` returns is typed by **`<Handle<B>>`**: the
+The value `create` returns is typed by **`<Handle<B>>`**: the
 bridged modules' `pub` items under the same word-cased namespaces and
 collision-directed selectors as the JS package surface
 ([`js.md` § Package API](js.md#package-api)). The `.d.ts` types this surface;
@@ -233,10 +219,10 @@ one exact entry in `<Handle>HostTypes`, and every signature indexes the selected
 `B` at that declaration identity.
 
 When host fns are present, the valid factory branch is
-`create<Handle>(host: <Handle>Host<B>)`; an annotated host lets TypeScript infer
+`create(host: <Handle>Host<B>)`; an annotated host lets TypeScript infer
 `B`. When no host fn exists, the valid branch has no argument. If live roleless
 slots exist in that hostless package, the host selects them explicitly with
-`create<Handle<AppTypes>>()`. A bare call is accepted only when there are no
+`create<AppTypes>>()`. A bare call is accepted only when there are no
 live selectable slots. Every factory, Host, Handle, and public type-catalog
 path rejects an inherited base slot, a partial selection, `any`, `unknown`,
 `never`, a wrong constructor arity, or a constructor with no concrete result.
@@ -679,7 +665,7 @@ export type Greeter<
   };
 };
 
-export function createGreeter<B extends GreeterHostTypes = GreeterHostTypes>(
+export function create<B extends GreeterHostTypes = GreeterHostTypes>(
   host: GreeterHost<B>,
 ): Greeter<B>;
 ```
@@ -687,7 +673,7 @@ export function createGreeter<B extends GreeterHostTypes = GreeterHostTypes>(
 A TypeScript host invokes the package as:
 
 ```ts
-import { createGreeter, type GreeterHost } from './out/ts/greeter.js';
+import { create, type GreeterHost } from './out/ts/greeter.js';
 
 const host: GreeterHost = {
   greeter: {
@@ -695,7 +681,7 @@ const host: GreeterHost = {
   },
 };
 
-const pkg = createGreeter(host);
+const pkg = create(host);
 pkg.greeter.main.main();
 // → writes "hello from kio\n" to stdout
 ```
@@ -718,8 +704,8 @@ pub fn pair_swap(p: (I32 & String)) -> (String & I32) {
 ```
 
 ```ts
-import { createPairSwap } from './out/ts/pair_swap.js';
-const pkg = createPairSwap();
+import { create } from './out/ts/pair_swap.js';
+const pkg = create();
 
 const p: { _0: number; _1: string } = { _0: 42, _1: "hello" };
 const q = pkg.pairSwap.main.pairSwap(p); // typed { _0: string; _1: number }

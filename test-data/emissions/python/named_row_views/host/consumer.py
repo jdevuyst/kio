@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, TypeVar, cast
 
-from named_rows import BoxStorage, create_named_rows
+from named_rows import BoxStorage, create
 
 if TYPE_CHECKING:
     from named_rows import Box, NamedRowsHost
@@ -40,7 +40,7 @@ class Host:
 
 host = Host()
 typed: NamedRowsHost[str] = host
-api = create_named_rows(typed).api
+api = create(typed).api
 row = api.Contact.from_fields({"name": "Ada", "email": "ada@example.test"})
 sealed = api.box(row)
 recovered = api.unbox_contact(sealed)

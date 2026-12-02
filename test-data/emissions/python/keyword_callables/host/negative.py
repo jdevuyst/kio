@@ -1,4 +1,4 @@
-from keyword_callables import KeywordCallablesHost, create_keyword_callables
+from keyword_callables import KeywordCallablesHost, create
 
 
 def increment(value: int) -> int:
@@ -6,7 +6,7 @@ def increment(value: int) -> int:
 
 
 def check(host: KeywordCallablesHost) -> None:
-    api = create_keyword_callables(host).api
+    api = create(host).api
     wrong_result: int = api.return_("word")
     api.return__(1)
     api.return___(increment)("word")

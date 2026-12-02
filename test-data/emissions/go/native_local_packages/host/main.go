@@ -3,8 +3,8 @@ package main
 import (
  "fmt"
  "strings"
- "kio/pkg-alpha"
- "kio/pkg-beta"
+ "alpha"
+ "beta"
 )
 type host struct { label string; calls *[]string }
 func (h host) Alpha() { *h.calls = append(*h.calls, h.label+":alpha") }

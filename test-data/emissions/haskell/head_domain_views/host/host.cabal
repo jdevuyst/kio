@@ -5,5 +5,5 @@ build-type: Simple
 executable head-domain-views-test
   main-is: Host.hs
   ghc-options: -Wall -Werror=incomplete-patterns
-  build-depends: base, kio-app
+  build-depends: base, app
   default-language: Haskell2010

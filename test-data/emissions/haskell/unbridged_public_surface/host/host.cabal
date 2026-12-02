@@ -4,9 +4,9 @@ version: 0.0.0
 build-type: Simple
 executable visible-host
   main-is: Host.hs
-  build-depends: base, kio-unbridged-public-surface
+  build-depends: base, unbridged-public-surface
   default-language: Haskell2010
 executable hidden-host
   main-is: HiddenHost.hs
-  build-depends: base, kio-unbridged-public-surface
+  build-depends: base, unbridged-public-surface
   default-language: Haskell2010

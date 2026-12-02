@@ -1,0 +1,16 @@
+pkg kio_fn;
+
+build {
+  target python {
+    out "out/python/";
+    baseline v3_10
+  };
+
+  target kio-prime {
+    out "out/kio-prime/"
+  }
+}
+
+bridge {
+  main
+}

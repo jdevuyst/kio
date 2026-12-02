@@ -6,7 +6,9 @@ build {
   target haskell {
     out "out/haskell/";
     baseline ghc9_10;
-    namespace "BottomAbi"
+    naming {
+      module "BottomAbi"
+    }
   }
 }
 

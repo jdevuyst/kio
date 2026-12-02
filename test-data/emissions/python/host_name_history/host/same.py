@@ -1,4 +1,4 @@
-from app import create_app
+from app import create
 
 calls: list[str] = []
 class UserHost:
@@ -8,7 +8,7 @@ class ApiHost:
     users = UserHost()
 class Host:
     api = ApiHost()
-package = create_app(Host())
+package = create(Host())
 package.api.users.run()
 assert calls == ["same"]
 print("same ok")

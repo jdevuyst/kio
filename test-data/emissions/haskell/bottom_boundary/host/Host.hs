@@ -1,9 +1,9 @@
 {-# LANGUAGE FlexibleInstances, MultiParamTypeClasses, PackageImports #-}
 module Main where
 import qualified Data.Void
-import qualified "kio-bottom-abi" BottomAbi as P
-import qualified "kio-bottom-abi" BottomAbi.Host.Modules.Api as Host
-import qualified "kio-bottom-abi" BottomAbi.Modules.Api as Api
+import qualified "bottom-boundary" BottomAbi as P
+import qualified "bottom-boundary" BottomAbi.Host.Modules.Api as Host
+import qualified "bottom-boundary" BottomAbi.Modules.Api as Api
 
 data Context = Context
 instance Host.Host Context IO where

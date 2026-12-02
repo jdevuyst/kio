@@ -13,7 +13,7 @@
 //! The engine evaluates the package module via rquickjs (Rust bindings
 //! around the QuickJS C engine). The harness supplies the artifact
 //! namespace independently of emitted source; the runner uses it to
-//! address `<ns>.js` and derive the branded `create<Handle>` factory per
+//! address `<ns>.js` and invoke its `create` export per
 //! `specs/backends/js.md` § Output layout. It builds the host record from
 //! the selected **protocol** alone — installing each binding's structured
 //! body at its exact module+leaf identity — and reads no `.kio` source or generated
@@ -36,7 +36,7 @@ use rquickjs::{CatchResultExt, Context, Ctx, Function, Module, Object, Runtime, 
 // them in one bin crate, and break those `crate::`-rooted
 // cross-references). Each bin includes this engine plus those shared
 // shared modules; both run the same `<pkg>.js`.
-use crate::artifact_identity::{ArtifactIdentity, pascal_case};
+use crate::artifact_identity::ArtifactIdentity;
 use crate::host_api::{self, HostApi};
 use crate::protocol::{
     ExportDriver, HostFnBinding, HostFnBodyKind, NUMERIC_LITERAL_SAMPLES, NumericLiteralExpected,
@@ -46,13 +46,10 @@ use crate::runner::TestRunner;
 
 const FLOAT_KINDS: &[&str] = &["f32", "f64"];
 
-fn require_package_object<'js>(
-    value: Value<'js>,
-    factory_name: &str,
-) -> Result<Object<'js>, String> {
+fn require_package_object(value: Value<'_>) -> Result<Object<'_>, String> {
     value
         .into_object()
-        .ok_or_else(|| format!("{factory_name}(host) returned a non-object"))
+        .ok_or_else(|| "create(host) returned a non-object".to_owned())
 }
 
 fn integer_bit_width(kind: &str) -> Option<u32> {
@@ -112,7 +109,6 @@ impl TestRunner for JsRunner {
         // identity. A missing file means the artifact was not built (or
         // the build violated its published output contract).
         let package_module_file = package_js_module(output_dir, &self.identity.namespace)?;
-        let factory_name = js_factory_name(&self.identity.namespace);
         let src = fs::read_to_string(&package_module_file)
             .map_err(|e| format!("cannot read {}: {e}", package_module_file.display()))?;
         let package_module_display = package_module_file.display().to_string();
@@ -150,12 +146,10 @@ impl TestRunner for JsRunner {
                 return Ok(0);
             }
 
-            // Pull the branded `create<Handle>` factory out of the
-            // module's evaluated exports.
             let create_fn: Function = evaluated
-                .get(&*factory_name)
+                .get("create")
                 .catch(&ctx)
-                .map_err(|e| format!("reading `{factory_name}` export: {}", format_caught(&e)))?;
+                .map_err(|e| format!("reading `create` export: {}", format_caught(&e)))?;
 
             if protocol == RunnerProtocol::SameArtifactExchange {
                 run_same_artifact_exchange_js(&ctx, &create_fn, host, protocol)?;
@@ -172,9 +166,9 @@ impl TestRunner for JsRunner {
             let pkg_value: Value = create_fn
                 .call((host_record,))
                 .catch(&ctx)
-                .map_err(|e| format!("calling {factory_name}(host): {}", format_caught(&e)))?;
+                .map_err(|e| format!("calling create(host): {}", format_caught(&e)))?;
 
-            let pkg_obj = require_package_object(pkg_value, &factory_name)?;
+            let pkg_obj = require_package_object(pkg_value)?;
             run_js_protocol(&ctx, protocol, &pkg_obj)?;
             Ok(0)
         })
@@ -183,10 +177,9 @@ impl TestRunner for JsRunner {
 
 /// The `coexist` protocol's two-artifact execution (`protocol.rs`
 /// § The coexist protocol): one QuickJS context evaluates both emitted
-/// modules, instantiates each against a host whose `print` prefixes
-/// the package's namespace, and interleaves the calls first → second →
-/// first. Shared by the js and ts bins (the ts artifact's `.js` is the
-/// JS backend's byte-identical).
+/// modules and instantiates them through separate import aliases. The hosts
+/// prefix `print` by artifact order, and the runner interleaves first → second
+/// → first. The JS and TS runners consume the same runtime format.
 pub fn run_coexist(
     dir_a: &Path,
     identity_a: &ArtifactIdentity,
@@ -195,136 +188,57 @@ pub fn run_coexist(
 ) -> Result<i32, String> {
     let file_a = package_js_module(dir_a, &identity_a.namespace)?;
     let file_b = package_js_module(dir_b, &identity_b.namespace)?;
-    let (ns_a, ns_b) = (&identity_a.namespace, &identity_b.namespace);
-    if ns_a == ns_b {
+    if file_a == file_b {
         return Err(format!(
-            "coexist requires two distinct package namespaces; both artifacts are `{ns_a}`"
+            "coexist requires two package modules; both artifacts resolve to `{}`",
+            file_a.display()
         ));
     }
     let runtime = Runtime::new().map_err(|e| format!("creating rquickjs runtime: {e}"))?;
     let context = Context::full(&runtime).map_err(|e| format!("creating rquickjs context: {e}"))?;
     context.with(|ctx| -> Result<i32, String> {
         install_native_callables(&ctx)?;
-        let instantiate = |file: &Path, ns: &str, prefix: &str| -> Result<Object<'_>, String> {
+        for (file, module_name) in [
+            (&file_a, "kio-coexist-first"),
+            (&file_b, "kio-coexist-second"),
+        ] {
             let src = fs::read_to_string(file)
                 .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-            let module = Module::declare(ctx.clone(), format!("kio-coexist-{ns}"), src.as_bytes())
+            Module::declare(ctx.clone(), module_name, src.as_bytes())
                 .catch(&ctx)
                 .map_err(|e| format!("parsing {}: {}", file.display(), format_caught(&e)))?;
-            let (evaluated, eval_promise) = module
-                .eval()
-                .catch(&ctx)
-                .map_err(|e| format!("evaluating {}: {}", file.display(), format_caught(&e)))?;
-            eval_promise
-                .finish::<()>()
-                .catch(&ctx)
-                .map_err(|e| format!("draining {}: {}", file.display(), format_caught(&e)))?;
-            let factory_name = js_factory_name(ns);
-            let create_fn: Function = evaluated
-                .get(&*factory_name)
-                .catch(&ctx)
-                .map_err(|e| format!("reading `{factory_name}` export: {}", format_caught(&e)))?;
-            let host_record: Object = ctx
-                .eval(
-                    format!(
-                        r#"({{ greeter: {{ print: (s) => __kio_host_print__("{prefix}: " + s) }} }})"#
-                    )
-                    .into_bytes(),
-                )
-                .catch(&ctx)
-                .map_err(|e| format!("building {ns} host record: {}", format_caught(&e)))?;
-            let pkg_value: Value = create_fn
-                .call((host_record,))
-                .catch(&ctx)
-                .map_err(|e| format!("calling {factory_name}(host): {}", format_caught(&e)))?;
-            pkg_value
-                .into_object()
-                .ok_or_else(|| format!("{factory_name}(host) returned a non-object"))
-        };
-        let pkg_a = instantiate(&file_a, ns_a, "first")?;
-        let pkg_b = instantiate(&file_b, ns_b, "second")?;
+        }
         let main_selector = host_api::host_name_core("main");
-        let call_main = |pkg: &Object<'_>, ns: &str| -> Result<(), String> {
-            let greeter: Object = pkg
-                .get("greeter")
-                .catch(&ctx)
-                .map_err(|e| format!("{ns}: reading pkg.greeter: {}", format_caught(&e)))?;
-            let main_ns: Object = greeter
-                .get(main_selector.as_str())
-                .catch(&ctx)
-                .map_err(|e| {
-                    format!("{ns}: reading module `greeter/main`: {}", format_caught(&e))
-                })?;
-            let main_fn: Function = main_ns
-                .get("main")
-                .catch(&ctx)
-                .map_err(|e| {
-                    format!(
-                        "{ns}: reading export `greeter/main.main`: {}",
-                        format_caught(&e)
-                    )
-                })?;
-            main_fn
-                .call::<_, Value>(())
-                .catch(&ctx)
-                .map_err(|e| {
-                    format!(
-                        "{ns}: calling export `greeter/main.main`: {}",
-                        format_caught(&e)
-                    )
-                })?;
-            Ok(())
-        };
-        // The minted-shape half of the witness: both packages export the
-        // same `pair() -> (I32 & String)`, so each artifact mints the
-        // structurally identical positional product; reading `_0` / `_1`
-        // from both in one program proves the mints coexist.
-        let call_pair = |pkg: &Object<'_>, ns: &str, label: &str| -> Result<(), String> {
-            let greeter: Object = pkg
-                .get("greeter")
-                .catch(&ctx)
-                .map_err(|e| format!("{ns}: reading pkg.greeter: {}", format_caught(&e)))?;
-            let main_ns: Object = greeter
-                .get(main_selector.as_str())
-                .catch(&ctx)
-                .map_err(|e| {
-                    format!("{ns}: reading module `greeter/main`: {}", format_caught(&e))
-                })?;
-            let pair_fn: Function = main_ns
-                .get("pair")
-                .catch(&ctx)
-                .map_err(|e| {
-                    format!(
-                        "{ns}: reading export `greeter/main.pair`: {}",
-                        format_caught(&e)
-                    )
-                })?;
-            let q: Object = pair_fn
-                .call(())
-                .catch(&ctx)
-                .map_err(|e| {
-                    format!(
-                        "{ns}: calling export `greeter/main.pair`: {}",
-                        format_caught(&e)
-                    )
-                })?;
-            let n: i32 = q
-                .get("_0")
-                .catch(&ctx)
-                .map_err(|e| format!("{ns}: reading pair()._0: {}", format_caught(&e)))?;
-            let s: String = q
-                .get("_1")
-                .catch(&ctx)
-                .map_err(|e| format!("{ns}: reading pair()._1: {}", format_caught(&e)))?;
-            println!("{label} pair: {n} {s}");
-            Ok(())
-        };
-        call_main(&pkg_a, ns_a)?;
-        call_main(&pkg_b, ns_b)?;
-        call_main(&pkg_a, ns_a)?;
-        call_pair(&pkg_a, ns_a, "first")?;
-        call_pair(&pkg_b, ns_b, "second")?;
-        call_pair(&pkg_a, ns_a, "first")?;
+        let driver = format!(
+            r#"import {{ create as createFirst }} from "kio-coexist-first";
+import {{ create as createSecond }} from "kio-coexist-second";
+
+const host = (label) => ({{ greeter: {{ print: (s) => __kio_host_print__(label + ": " + s) }} }});
+const first = createFirst(host("first")).greeter[{main_selector:?}];
+const second = createSecond(host("second")).greeter[{main_selector:?}];
+first.main();
+second.main();
+first.main();
+
+function printPair(api, label) {{
+  const pair = api.pair();
+  if (typeof pair._0 !== "number" || typeof pair._1 !== "string") {{
+    throw new TypeError("expected pair with numeric _0 and string _1 fields");
+  }}
+  __kio_host_print__(label + " pair: " + pair._0 + " " + pair._1 + "\n");
+}}
+printPair(first, "first");
+printPair(second, "second");
+printPair(first, "first");
+"#
+        );
+        let evaluation = Module::evaluate(ctx.clone(), "kio-coexist-host", driver.as_bytes())
+            .catch(&ctx)
+            .map_err(|e| format!("loading coexist host: {}", format_caught(&e)))?;
+        evaluation
+            .finish::<()>()
+            .catch(&ctx)
+            .map_err(|e| format!("running coexist host: {}", format_caught(&e)))?;
         Ok(0)
     })
 }
@@ -2674,12 +2588,6 @@ fn host_read_ascii_line() -> Option<String> {
     }
 }
 
-/// The branded factory export for an independently supplied artifact
-/// namespace: `greeter` → `Greeter` → `createGreeter`.
-fn js_factory_name(namespace: &str) -> String {
-    format!("create{}", pascal_case(namespace))
-}
-
 fn package_js_module(dir: &Path, namespace: &str) -> Result<PathBuf, String> {
     let path = dir.join(format!("{namespace}.js"));
     if path.is_file() {
@@ -2834,12 +2742,12 @@ mod tests {
         context.with(|ctx| {
             let value: Value<'_> = ctx.eval("42").expect("number");
             assert_eq!(
-                require_package_object(value, "createDemo").expect_err("number is not a package"),
-                "createDemo(host) returned a non-object"
+                require_package_object(value).expect_err("number is not a package"),
+                "create(host) returned a non-object"
             );
 
             let value: Value<'_> = ctx.eval("({})").expect("object");
-            assert!(require_package_object(value, "createDemo").is_ok());
+            assert!(require_package_object(value).is_ok());
         });
     }
 
@@ -2992,7 +2900,7 @@ mod tests {
         let dir = ScratchDir::new("non-object-factory");
         fs::write(
             dir.path().join("pkg.js"),
-            " export function createPkg(_host) { return 42; }\n",
+            " export function create(_host) { return 42; }\n",
         )
         .expect("write package");
         let protocol = RunnerProtocol::Empty;
@@ -3006,7 +2914,7 @@ mod tests {
         let err = runner
             .execute_artifact(dir.path(), &runner.host_api(), protocol)
             .expect_err("non-object package must fail");
-        assert_eq!(err, "createPkg(host) returned a non-object");
+        assert_eq!(err, "create(host) returned a non-object");
     }
 
     #[test]
@@ -3014,7 +2922,7 @@ mod tests {
         let dir = ScratchDir::new("exact-main-module");
         fs::write(
             dir.path().join("pkg.js"),
-            " export function createPkg(_host) { return { main: { main() {} } }; }\n",
+            " export function create(_host) { return { main: { main() {} } }; }\n",
         )
         .expect("write package");
         let protocol = RunnerProtocol::EmptyApiMain;
@@ -3029,23 +2937,6 @@ mod tests {
             .execute_artifact(dir.path(), &runner.host_api(), protocol)
             .expect_err("wrong module main must fail");
         assert_eq!(err, "main module `api` is missing or not an object");
-    }
-
-    /// The factory export name is `create<Handle>` for the PascalCase of
-    /// the independently supplied namespace.
-    #[test]
-    fn js_factory_name_brands_the_namespace() {
-        assert_eq!(js_factory_name("greeter"), "createGreeter");
-        assert_eq!(js_factory_name("csv_reconcile"), "createCsvReconcile");
-    }
-
-    /// The runner's PascalCase agrees with the emitter's derivation, so
-    /// the reconstructed factory name matches the emitted export.
-    #[test]
-    fn pascal_case_matches_the_emitter_derivation() {
-        assert_eq!(pascal_case("greeter"), "Greeter");
-        assert_eq!(pascal_case("csv_reconcile"), "CsvReconcile");
-        assert_eq!(pascal_case("two-part"), "KioNs_74776f2d70617274");
     }
 
     /// A testapi protocol nests each host fn under the exact declaring

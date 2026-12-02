@@ -6,7 +6,7 @@ from typing import NoReturn
 
 from build_python_typed_stub_skin import (
     BuildPythonTypedStubSkinHost,
-    create_build_python_typed_stub_skin,
+    create,
 )
 
 
@@ -37,7 +37,7 @@ def assert_never(value: NoReturn) -> NoReturn:
 
 
 def check(host: BuildPythonTypedStubSkinHost[int, str]) -> None:
-    pkg = create_build_python_typed_stub_skin(host)
+    pkg = create(host)
     labels = pkg.api.labels
     choice = pkg.api.main.echo_choice({
         "tag": "right", "value": {"tag": "right", "value": labels.Right.mk(29)},

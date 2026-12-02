@@ -71,7 +71,7 @@ impl Host for TrackedStore {
 }
 
 fn main() {
-    let pkg = contacts::create_contacts(Store);
+    let pkg = contacts::create(Store);
     let Sum::Left(contact) = pkg.contacts.find_contact(ContactId::mk("1".into())) else {
         panic!("contact missing")
     };

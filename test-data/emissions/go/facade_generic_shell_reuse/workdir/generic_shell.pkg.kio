@@ -6,7 +6,9 @@ build {
   target go {
     out "out/go/";
     baseline v1_27;
-    namespace "shell_alpha"
+    naming {
+      package "shell_alpha"
+    }
   }
 }
 

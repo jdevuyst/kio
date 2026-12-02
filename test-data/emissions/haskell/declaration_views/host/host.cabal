@@ -5,18 +5,18 @@ build-type: Simple
 executable declaration-views-test
   main-is: Host.hs
   ghc-options: -Wall -Werror=incomplete-patterns
-  build-depends: base, kio-substitution-stable-host-shapes
+  build-depends: base, substitution-stable-host-shapes
   default-language: Haskell2010
 executable declaration-views-bad-rank
   main-is: BadRank.hs
-  build-depends: base, kio-substitution-stable-host-shapes
+  build-depends: base, substitution-stable-host-shapes
   default-language: Haskell2010
 executable declaration-views-incomplete
   main-is: Incomplete.hs
   ghc-options: -Werror=incomplete-patterns
-  build-depends: base, kio-substitution-stable-host-shapes
+  build-depends: base, substitution-stable-host-shapes
   default-language: Haskell2010
 executable declaration-views-bad-correlation
   main-is: BadCorrelation.hs
-  build-depends: base, kio-substitution-stable-host-shapes
+  build-depends: base, substitution-stable-host-shapes
   default-language: Haskell2010

@@ -34,7 +34,7 @@ impl KioTypeConstructor1 for ContactOutcome {
 }
 
 fn main() {
-    let pkg = contacts::create_contacts(Store);
+    let pkg = contacts::create(Store);
     let named = pkg.contacts.find_contact(ContactId::mk("1".into()));
     let named: LookupResult<Store> = pkg.directory.roundtrip(named);
     let anonymous: Sum<Contact<Store>, NotFound<Store>> = pkg.contacts.anonymous(named);

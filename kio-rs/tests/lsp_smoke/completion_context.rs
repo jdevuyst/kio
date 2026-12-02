@@ -379,15 +379,48 @@ fn lsp_protocol_named_target_completion_uses_the_header_backend() {
         ),
         (
             "pkg app; build { target (rust, \"web\") { | } }",
-            vec!["baseline", "namespace", "out", "thread_safety"],
+            vec!["baseline", "naming", "out", "thread_safety"],
         ),
         (
             "pkg app; build { target (js, \"rust\") { | } }",
-            vec!["baseline", "namespace", "out"],
+            vec!["baseline", "naming", "out"],
         ),
         (
             "pkg app; build { target js { baseline latest; | } }",
-            vec!["namespace", "out"],
+            vec!["naming", "out"],
+        ),
+        (
+            "pkg app; build { target (rust, \"web\") { naming { | } } }",
+            vec!["crate", "package"],
+        ),
+        (
+            "pkg app; build { target js { naming { | } } }",
+            vec!["package"],
+        ),
+        (
+            "pkg app; build { target js { naming { package \"test\"; | } } }",
+            vec![],
+        ),
+        (
+            "pkg app; build { target rust { naming { crate \"native\"; | } } }",
+            vec!["package"],
+        ),
+        (
+            "pkg app; build { target rust { naming {}; | } }",
+            vec!["baseline", "out", "thread_safety"],
+        ),
+        (
+            "pkg app; build { target rust { |; naming {} } }",
+            vec!["baseline", "out", "thread_safety"],
+        ),
+        (
+            "pkg app; build { target rust { naming { |; crate \"native\" } } }",
+            vec!["package"],
+        ),
+        ("pkg app; build { target kio-prime { | } }", vec!["out"]),
+        (
+            "pkg app; build { target kio-prime { naming { | } } }",
+            vec![],
         ),
         ("pkg app; build { target (js, |", vec![]),
         ("pkg app; build { target (js, \"we|b\") {} }", vec![]),

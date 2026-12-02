@@ -33,7 +33,7 @@ impl KioTypeConstructor1 for Constant {
 }
 type C = CellConstructor<Host>;
 fn main() {
-    let pkg = contacts::create_contacts(Host);
+    let pkg = contacts::create(Host);
     let token = Storage(Rc::new(15));
     let cell = Cell::<Host, KioUnit>::from_storage(token.clone());
     let row: Named<Host> = Product {

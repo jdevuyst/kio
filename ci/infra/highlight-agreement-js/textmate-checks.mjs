@@ -150,10 +150,10 @@ fixture("nominal member words in ordinary parents", "mod members;\nfn mk(get: .)
   ["fn mk", "mk", functionName], ["get:", "get", identifier],
   ["role(", "role", functionName], ["; mk", "mk", identifier],
 ]);
-fixture("named configuration choices and optional Unit scalars", 'pkg modes;\nbuild { docs { md "docs"; md_out ((())); html (()) }; target rust { out "out/rust"; namespace ((())); thread_safety ((send_sync)) } }', [
+fixture("named configuration choices and optional Unit scalars", 'pkg modes;\nbuild { docs { md "docs"; md_out ((())); html (()) }; target rust { out "out/rust"; baseline ((())); thread_safety ((send_sync)) } }', [
   ["md_out ((()))", "md_out", keyword], ["md_out ((()))", "(", "punctuation.bracket.kio"],
-  ["html (())", "html", keyword], ["namespace ((()))", "namespace", identifier],
-  ["namespace ((()))", "(", "punctuation.bracket.kio"], ["((send_sync))", "send_sync", identifier],
+  ["html (())", "html", keyword], ["baseline ((()))", "baseline", identifier],
+  ["baseline ((()))", "(", "punctuation.bracket.kio"], ["((send_sync))", "send_sync", identifier],
   ["((send_sync))", "(", "punctuation.bracket.kio"],
 ]);
 fixture("grouped package configuration scalars", 'pkg app;\nbuild { cache ((())); docs { md (("guide.md")); support ("support"); md_out ("out/md"); html (("out/html")) }; target (rust, (("r" "s"))) { out (("out/rust")); thread_safety ((())) } }', [
@@ -232,12 +232,13 @@ fixture("package field wrong parent", "mod source;\nfn build(cache: ., docs: ., 
   ["fn build", "build", functionName], ["cache:", "cache", identifier], ["docs:", "docs", identifier],
   ["target:", "target", identifier], ["{ cache;", "cache", identifier], ["; docs;", "docs", identifier], ["; target }", "target", identifier],
 ]);
-fixture("named package targets", 'pkg app;\nbuild {\n target (js, "web") { out "out/web"; }\n target (\n rust,\n "worker"\n ) { namespace "app"; }\n}', [
+fixture("named package targets", 'pkg app;\nbuild {\n target (js, "web") { out "out/web"; }\n target (\n rust,\n "worker"\n ) { naming { crate "app" }; out "out/worker"; }\n}', [
   ["target (js", "target", keyword], ["(js,", "js", identifier],
   ["target (js", "(", "punctuation.bracket.kio"],
   ["js,", ",", "punctuation.separator.kio"],
   ["target (\n", "target", keyword], ["rust,", "rust", identifier],
-  ['out "out/web"', 'out', identifier], ['namespace "app"', 'namespace', identifier],
+  ['out "out/web"', 'out', identifier], ['naming {', 'naming', keyword],
+  ['crate "app"', 'crate', identifier], ['out "out/worker"', 'out', identifier],
 ]);
 fixture("named target recovery after incomplete body", 'pkg app;\nbuild {\n target js { out "out/js";\n target (rust, "worker") { out "out/worker"; }\n}', [
   ["target js", "target", keyword], ["target (rust", "target", keyword],

@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 
-	"kio/pkg-owned"
+	"owned"
 )
 
 func main() {

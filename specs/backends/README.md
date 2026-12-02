@@ -556,22 +556,30 @@ there unless they use the shared static-declaration mechanism below. No backend
 places a fixed-name executable or package-owned symbol at the host language's
 global scope.
 
-The namespace defaults to a per-backend derivation of the kio package
-name — documented in each page's § Output layout — and every backend
-accepts the same optional `namespace "<value>"` target key
-([`../package.md` § Per-target keys](../package.md#per-target-keys)) to
-override it. The default derivation is a pure function of the package
-name (never of the target id). Artifact/import namespaces remain distinct
-from public API word casing: JS, TS, Python, Java, Rust, and Go retain the
-source package spelling unless a fixed host or support-name collision requires
-escaping. Those defaults use `__kio_pkg_<escaped-source>`, with source `_`
-encoded as `_u`. Swift and Haskell use the public title brand as their module
-namespace, including the exact `KioPkg_...` frame for affixes and fixed
-collisions. Each backend page names its reserved set and explicit namespace
-grammar. The derivation preserves distinct valid source names and does not
-consult other declarations. An explicit namespace is host configuration, not
-a Kio source identifier; it follows its target's validation and the branding
-rules below. Two packages with the same source name disambiguate with this key.
+Each target uses its host's ordinary unit of lookup. For example, each
+JavaScript ES module owns its exports, and a Java package owns its classes.
+A host can choose a local import alias where its language allows one.
+The host-facing code names and native dependency names have independent
+defaults derived from Kio `pkg`. The optional target `naming` block exposes
+the names that exist in the native workflow. A Java author may set a dotted
+package and a separate Maven artifact ID. A JavaScript author may name the npm
+package. Its export map selects the module that defines the factory.
+See the [target field table](../package.md#per-target-keys) and the target's
+output layout for the accepted spellings.
+If two projects resolve to the same dependency name or code namespace, set
+distinct names in the dimensions where the native host requires them.
+
+Each backend's default names support its documented host workflow on every
+platform it supports. When a native loader or a generated dependency would
+prevent ordinary use on one of those platforms, the backend chooses a
+readable alternative consistently across platforms. An explicit,
+valid name is preserved. If the same known conflict applies, the build warns
+which name to change and why. When the build platform cannot create a path
+component required by an explicit choice, the build reports that component.
+The host resolves imports in the consuming project. In particular, npm and Go
+dependency names default to ordinary package spellings even when a consumer
+would resolve the same import to standard library code. The native dependency
+override gives the author control of that import.
 
 ### Shared static type declarations
 
@@ -694,49 +702,32 @@ native language, compiler or output constraint. A readability preference is
 not a length restriction. Backend pages identify the actual constraints and
 their spelling rules; presentation does not redefine semantic type identity.
 
-### Branded naming
+### Package factories and public types
 
-The facade's public paths are rooted in the effective namespace, which defaults
-to the Kio package name. Where a public name carries a brand, it derives from
-that namespace's final segment. Here, a source-shaped component means
-a valid user-declarable Kio value-name spelling, not a type-name spelling or an
-arbitrary host identifier. On JS, TS, Python, Java, and Rust,
-an ordinary source-shaped namespace component uses title word casing for its
-brand (`my_pkg` → `MyPkg`). A source-shaped component with leading or trailing
-underscores uses `KioPkg_` plus the title-word-cased component with remaining
-`_` escaped as `_u` (`_my_pkg` → `KioPkg__uMyPkg`). A reserved default
-`__kio_pkg_<escaped-source>` decodes its unmarked source component into the
-same forced `KioPkg_` class (`__kio_pkg_class` → `KioPkg_Class`). Every other
-explicit namespace component uses `KioNs_` followed by the lowercase
-hexadecimal UTF-8 bytes (`MyPkg` → `KioNs_4d79506b67`). The classes are disjoint.
-A leading `__` outside the canonical reserved-default frame belongs to this
-explicit `KioNs_` domain, not the user-declarable source-name domain.
-Java takes the final dotted segment. Rust uses its crate identifier after
-Cargo's `-` → `_` mapping. Swift and Haskell preserve their configured module
-namespace when qualifying package members.
+A target’s native package and module names determine how a host locates and
+imports the generated library. Within that library, Python, TypeScript and
+Java name the public handle and host contract from the Kio package declaration.
+For `pkg my_app`, these names are `MyApp` and `MyAppHost`. Importing the
+Python package as `Billing`, for example, gives the caller `Billing.MyApp`
+and `Billing.MyAppHost`. Apply the host's public-name collision rules when
+the preferred name already denotes another declaration in that scope.
 
-For the Rust and Python `create_` factory form, a source-shaped namespace
-retains its exact snake spelling (`my_pkg` → `create_my_pkg`). A reserved
-default uses `__kio_pkg_` followed by the escaped source; any other explicit
-namespace uses `__kio_ns_` followed by lowercase hexadecimal UTF-8 bytes.
-These value-brand classes are disjoint from source-shaped names.
 For a package named `greeter`, the public entry points follow each host's
 module and type conventions.
 
 | Backend | Create the package | Handle and host contract |
 | --- | --- | --- |
-| JavaScript, TypeScript | `createGreeter(host)` | JavaScript uses ordinary objects. TypeScript names the handle `Greeter` and the host contract `GreeterHost`. |
-| Python, Rust | `create_greeter(host)` | `Greeter` is the handle. Python provides a `GreeterHost` protocol. A Rust host implements the traits of its source modules. |
+| JavaScript, TypeScript | `greeter.create(host)` | JavaScript uses ordinary objects. TypeScript names the handle `Greeter` and the host contract `GreeterHost`. |
+| Python | `greeter.create(host)` | `Greeter` is the handle and `GreeterHost` is the host protocol. |
+| Rust | `greeter::create(host)` | `greeter::Package<H>` is the handle. Implementing the required source-module traits satisfies `greeter::host::Host`. |
 | Java | `Greeter.create(host)` | `Greeter` is the handle and `GreeterHost` supplies the module providers. |
 | Go | `greeter.New(host)` | The package exports `Package` and `Host`, subject to the shared name-allocation rules. |
 | Swift | `Greeter.create(host: host)` | The handle is `Greeter.Package<H>` and the host conforms to `GreeterHost`. |
 | Haskell | `Greeter.create context` | The handle is `Greeter.Package h m`. The host provides the required source-module instances. |
 
-Module qualification distinguishes packages even when their dotted namespaces
-end in the same segment. Hosts importing branded names directly can use
-distinct names such as `AlphaHost` and `BetaHost`. Setting different
-`namespace` values separates same-named packages. Changing the component
-that supplies the brand also distinguishes their public factory or type names.
+A caller using two modules can qualify the factory or import it under a local
+name. In JavaScript, for example, `import { create as createBilling } from
+"billing"` binds the module's `create` export to `createBilling`.
 
 ### Coexistence
 
@@ -746,14 +737,15 @@ implementation. Package-owned symbols remain namespace-qualified; shared static
 declarations obey the identity and resolution rules above. Fixed member names
 for package-local support types therefore remain separate, while shared static
 definitions deliberately agree across packages. Neither arrangement merges
-package-owned nominal identities or runtime state. Two packages with the same
-name disambiguate with the `namespace` key. Instance-*state* isolation is § 4's
+package-owned nominal identities or runtime state. A host combining packages with the same
+default dependency or code name selects distinct native names where its
+package manager or language requires them. Instance-*state* isolation is § 4's
 separate guarantee; this one is symbol-level.
 
 ### What this fixes and what stays free
 
-Fixed here: the typed-access floor, the package-namespace rule and the
-`namespace` key, the public facade names above, and coexistence. Still per-backend:
+Fixed here: the typed-access floor, package-owned symbols and the
+target-specific naming fields, the public facade names above, and coexistence. Still per-backend:
 how the namespace construct is spelled, the rung choice for host record
 and export surface, file layout within the applicable package or static-support
 namespace, the host-record

@@ -22,7 +22,7 @@ impl identity::host::api::Host for Host {
 }
 fn main() {
     let host = Host::default();
-    let package = identity::create_identity(host.clone());
+    let package = identity::create(host.clone());
     package
         .api
         .save_any::<KioNative<Pair<Host>>, _>(Pair::<Host>::mk(Product { _0: 4, _1: 9 }));

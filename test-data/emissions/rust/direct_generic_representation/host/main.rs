@@ -55,7 +55,7 @@ impl KioTypeConstructor1 for ClockConstructor {
     type Apply<A: KioType> = KioEncoded<Seconds>;
 }
 
-fn forward<M: KioType, V: KioRepresentation<M>>(pkg: &identity::Identity<Host>, value: V) -> V {
+fn forward<M: KioType, V: KioRepresentation<M>>(pkg: &identity::Package<Host>, value: V) -> V {
     pkg.api.relay::<M, V>(value)
 }
 
@@ -63,7 +63,7 @@ fn main() {
     use identity::host::api::Host as _;
 
     let host = Host::default();
-    let pkg = identity::create_identity(host.clone());
+    let pkg = identity::create(host.clone());
     let offset = 7;
     let closure = pkg.api.relay(move |n: i32| n + offset);
     assert_eq!(closure(5), 12);

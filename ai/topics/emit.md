@@ -13,8 +13,8 @@ through a wider intermediate type.
 ## Where the code lives
 
 - [`kio-rs/src/backends/mod.rs`](../../kio-rs/src/backends/mod.rs) — the framework coordinator. Read its module docstring first: it defines the `Profile` descriptor (what the host language natively expresses — named records, sums-with-payload, pattern matching, GC, …), the `RuntimeSupport` convention (`None` vs `EmbeddedFile`), the **per-module `par_iter` fan-out** every `lower_package_*` entry point must follow (modules lower in parallel, concatenated in deterministic `BTreeMap`-order for byte-stable output), and the runtime-support-library convention.
-- `kio-rs/src/backends/<lang>/` — one submodule per shipping backend (`js/`, `ts/`, `rust/`, `go/`, `swift/`, `haskell/`, `java/`, `python/`); the backend-neutral structural machinery they share sits beside them in [`skin.rs`](../../kio-rs/src/backends/skin.rs), [`product_rebuild.rs`](../../kio-rs/src/backends/product_rebuild.rs), [`reconstruct.rs`](../../kio-rs/src/backends/reconstruct.rs) (see § Runtime model), and [`namespace.rs`](../../kio-rs/src/backends/namespace.rs) (the `namespace` build-block key's per-backend default derivation and validation). Each backend ships a `profile()` plus `lower_*` entry points; two worked examples:
-  - [`js/`](../../kio-rs/src/backends/js/) — `emit::lower_package_to_factory_module(&Package<Routed>, ns)` fans out per module, emitting a single branded `create<Handle>(host)` factory ES module (`<Handle>` = PascalCase of the artifact stem `ns`; the ts arm reuses this with the same `ns`). `RuntimeSupport::None`: dynamic typing makes every helper a one-liner the per-variant emit inlines.
+- `kio-rs/src/backends/<lang>/` — one submodule per shipping backend (`js/`, `ts/`, `rust/`, `go/`, `swift/`, `haskell/`, `java/`, `python/`); the backend-neutral structural machinery they share sits beside them in [`skin.rs`](../../kio-rs/src/backends/skin.rs), [`product_rebuild.rs`](../../kio-rs/src/backends/product_rebuild.rs), [`reconstruct.rs`](../../kio-rs/src/backends/reconstruct.rs) (see § Runtime model), and [`namespace.rs`](../../kio-rs/src/backends/namespace.rs) (per-backend derivation and validation of host artifact names). Each backend ships a `profile()` plus `lower_*` entry points; two worked examples:
+  - [`js/`](../../kio-rs/src/backends/js/) — `emit::lower_package_to_factory_module(&Package<Routed>, ns)` fans out per module, emitting a single ES module with a `create(host)` factory shared by the JS and TS targets. `RuntimeSupport::None`: dynamic typing makes every helper a one-liner the per-variant emit inlines.
   - [`rust/`](../../kio-rs/src/backends/rust/) — `emit::lower_package` / `lower_package_with_options(&Package<Routed>)` produces a `RustCrate` (file-name → content map). `runtime.rs` is the embedded `src/__kio_runtime.rs`; `thread_safety.rs` holds the send/sync classification. The body is **erased** behind opaque `KioStoredValue` tokens; the typed FFI skin consumes the prepared facade catalog to emit the sealed `KioType` marker algebra, exact nominal and application carriers, module-owned host traits with their aggregate, and marker-directed conversions in `emit.rs`. `RuntimeSupport::EmbeddedFile` owns the raw default `Rc<dyn Any>` operations and their thread-safe `Arc<dyn Any + Send + Sync>` transform; public facade code never performs an unchecked downcast.
 - [`kio-rs/src/backends/kio_prime.rs`](../../kio-rs/src/backends/kio_prime.rs) — the Kio' backend (`kio build` selects it via `kio_prime::emit_module` / `emit_package_file`): rebuilds `Module<Prime>` as surface and pretty-prints. Not an FFI backend — its emitted `.kio` is what `ci/infra/kio-prime-check-rs` verifies.
 - [`kio-rs/src/cmd/build.rs`](../../kio-rs/src/cmd/build.rs) — the build-side dispatcher that selects a target's lowering and writes its files (including the embedded runtime-support file) under the build target's output directory.
@@ -326,7 +326,7 @@ Shorten a source-derived public identifier or module path only when a genuine
 documented language, compiler or output constraint requires it. A cosmetic
 readability threshold is not such a constraint. Share constraint handling;
 record each backend's actual limit, encoding and generated filename/path
-overhead. Respect explicit configured namespaces. Environment-dependent path
+overhead. Respect explicit native names. Environment-dependent path
 failures must not silently change the public API between machines. Keep public
 spellings separate from exact semantic identities and private generated names;
 neither a hash nor a per-artifact collision check alone proves cross-artifact
@@ -851,6 +851,12 @@ the normal authority and native-validation gates still apply.
 
 ### Decision record and propagation gate
 
+Before asking for a backend contract decision, identify the host author's
+task and check the existing decisions that govern it. Determine which
+backends and supported platforms share the requirement. Apply a settled
+decision wherever its conditions hold. If a choice remains, present it once
+at that scope and use a concrete host example to explain its consequences.
+
 Authority comes first. An authorized host-observable law belongs in the
 normative specs at its semantic scope. A contract-preserving implementation
 invariant belongs in shared code, tests, and the owning engineering topic. A
@@ -1204,6 +1210,63 @@ Go's erased body is statement-oriented. `go/emit.rs` lowers into a `GoBlock` plu
 
 ## Package namespace
 
+Apply this section when changing any target field or emitted layout that
+affects how a host builds, installs, finds, imports, or calls a package.
+Start with the exact dependency declaration, import, capability
+implementation, and first call an external host author would write. Show
+both the default and an ordinary explicit customization. A field in
+`naming` needs a distinct native consumer, such as a package manager,
+language import, or build-system product selector. Use the spelling that
+consumer accepts. Identify which omitted defaults derive from the Kio
+`pkg` and verify that changing one field leaves independent dimensions
+alone. A generated filename or private build key needs its own rationale
+before it becomes a public option.
+
+Use the native lookup scope to distinguish package-owned symbols. A factory
+exported from the owning module can be called `create` and qualified or
+aliased through the ordinary host import. Repeating the package identity in
+every public name, or encoding a valid explicit name to make that repetition
+injective, adds ceremony where the import already distinguishes the packages.
+Require a real native collision or admission constraint before escaping a
+readable name. Keep the shared historical allocation and private hygiene
+checks at the scopes where they apply.
+
+For a questionable native name, test the operation the host author needs:
+install, import, load or call as applicable. Locate who controls the conflict
+(the language, loader, package manager or consumer’s dependency graph).
+Distinguish an unusable default from an explicit choice that works in a
+supported configuration. Compare a readable default, a targeted error or
+warning, and leaving resolution to the host. A warning needs a reliable
+trigger and a useful action. Reuse an existing native name check when it
+detects the same condition.
+For explicitly configured dependency names, check that a consuming native
+project can declare the dependency. Include a realistic invalid spelling and
+a closely related valid one. Distinguish invalid dependency syntax from a
+valid name that the consuming project must disambiguate.
+Every backend's defaults must let a host author build, install or link,
+import, and call the generated library on every platform that backend
+supports, using its documented workflow. If a default name fails on even
+one supported platform, derive one readable spelling that works across
+them. The same target configuration must give the same public name wherever
+Kio runs. Preserve a valid explicit choice and warn about a known conflict,
+identifying the affected workflow or platform and the field the author can
+change. Check a neighboring usable name as a control.
+
+For a new backend or a redesign of the public interface, independently
+challenge the proposed host code while the design can still change. Compare
+a natural alternative against the native constraint and revisit that choice
+on the generated artifact. For a change to an existing workflow, test from
+the point where its effects become visible. An installation or import change
+needs an external client that selects the dependency and calls it. A change
+confined to an exported signature can use the existing typed client that
+exercises that signature. A source-tree compile can prove callability
+but cannot prove distribution contents or installed import and type
+resolution. Reuse an existing witness when it follows the same path. The
+[family audit](../skills/audit-backend-family-conformance/SKILL.md#3-human-usable-host-facade)
+owns the usability verdict and the
+[coexistence audit](../skills/audit-package-coexistence/SKILL.md) owns the
+two-live-artifact witness.
+
 Package-owned names and runtime-support items remain beneath the per-package
 namespace. Immutable, package-independent type declarations may share a
 static-only support namespace under
@@ -1237,36 +1300,26 @@ that namespace. The implementation has one home per concern:
   key; neither emitters nor runners recover ownership by splitting a flattened
   string.
 - [`kio-rs/src/backends/namespace.rs`](../../kio-rs/src/backends/namespace.rs)
-  owns each backend's `default_<lang>_namespace` / `validate_<lang>_namespace`
-  pair, reserved-word tables, and **unimportable-name** mangles — names legal
-  as identifiers but unloadable in the host (Go's `main` / `internal`,
-  Haskell's `Main` / `Prelude`, Swift's `Swift` / `Foundation`). A new backend
-  asks the same question for its language. Public facade names follow the
-  shared spec's § Branded naming: some derive a brand from that namespace;
-  Go uses package-qualified `Package`, `Host` and `New`. Keep namespace
-  validation tied to actual host restrictions and collisions, not obsolete
-  member-name derivations.
-- [`BuildTarget`](../../kio-rs/src/build_target.rs) owns the target field catalog
-  and dispatches namespace derivation and validation. Its shared
-  `namespace_override` treats omission or written Unit as no override and
-  validates explicit strings. Build dispatch and output planning derive the
-  current package default when no override is present; a new backend extends
-  the catalog and policy table,
-  not a copied field parser in each build arm.
+  owns native default derivation and validation. Compare identifiers and
+  coordinates under the relevant tool's rules, including reserved,
+  normalized-equal, or unloadable names. Check the complete artifact path
+  when a native tool requires a particular filename.
+- [`BuildTarget`](../../kio-rs/src/build_target.rs) owns the target field
+  catalog and configuration validation. Share the catalog with parsing and
+  tooling. Build dispatch and output planning use the same effective native
+  names for each selected target.
 - Runtime-support content is a function of emitter version, documented
   representation-affecting target options, and namespace binding: the support
   file's namespace-bearing header line is substituted per package, everything
   below it stays byte-identical across packages built with those same options,
   and the file lives inside the package's namespace
   (`specs/backends/README.md` § Runtime-support library).
-- The corpus harness supplies each test runner with the Kio source-package
-  name and the current target's effective namespace override. The package name
-  is only the input to the backend's public default derivation when no
-  override exists; backend artifact identity is the resulting effective
-  namespace. The runner never
-  parses emitted source, a manifest, marker, header, or artifact stem to
-  rediscover that input. These arguments identify the artifact; they do not
-  carry semantic host-interface data.
+- The corpus harness passes each runner the source package name and code
+  namespace override as applicable. Go and Haskell use their public native
+  manifests for dependency names that a client needs in its build.
+  Keep both inputs attached to the ordered artifact. The named protocol
+  supplies all semantic host-interface data independently of artifact
+  addressing.
   [`audit-runner-host-fidelity`](../skills/audit-runner-host-fidelity/SKILL.md)
   § 6 sweeps this boundary and hardcoded-name failures.
 

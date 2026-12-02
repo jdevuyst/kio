@@ -79,10 +79,8 @@ impl EmitError {
 }
 
 /// Lower a typed (post-recovery) Kio package to a single Python module.
-/// `namespace` is the effective package namespace (`src/<namespace>/__init__.py`), from which
-/// the public factory's value brand derives. The default namespace derives
-/// from the package name via `default_python_namespace`; the `namespace`
-/// build-block key supplies an explicit override.
+/// The Kio package declaration supplies the facade type names. The
+/// namespace is the fallback for a package without a manifest.
 pub fn lower_package_to_module(
     package: &crate::pass::resolve::Package<Routed>,
     namespace: &str,
@@ -100,7 +98,7 @@ pub fn lower_package_to_module_with_signature(
 ) -> Result<String, EmitError> {
     let stub = super::stub::render_stub_artifact(package, namespace, sig)
         .map_err(|error| EmitError::internal(error.message))?;
-    lower_runtime_module(package, namespace, sig, &stub)
+    lower_runtime_module(package, sig, &stub)
 }
 
 /// Render runtime and checker views together. The stub records the exact stage
@@ -166,7 +164,7 @@ pub(crate) fn lower_package_with_histories(
         host_history,
     )
     .map_err(|error| EmitError::internal(error.message))?;
-    let module = lower_runtime_module(package, namespace, None, &stub)?;
+    let module = lower_runtime_module(package, None, &stub)?;
     let stub = stub
         .into_package()
         .map_err(|error| EmitError::internal(error.message))?;
@@ -175,7 +173,6 @@ pub(crate) fn lower_package_with_histories(
 
 fn lower_runtime_module(
     package: &crate::pass::resolve::Package<Routed>,
-    namespace: &str,
     sig: Option<&(u32, crate::sig::ReplayedInterface)>,
     stub: &super::stub::RenderedPythonStub,
 ) -> Result<String, EmitError> {
@@ -230,13 +227,9 @@ fn lower_runtime_module(
         ));
     }
     out.push('\n');
-    let factory = format!(
-        "create_{}",
-        crate::backends::namespace::snake_value_brand(namespace)
-    );
-    out.push_str(&format!("def {factory}(host=None):\n"));
+    out.push_str("def create(host=None):\n");
     out.push_str("    return _KIO_PACKAGE.create(host)\n\n");
-    let exports = [factory.as_str(), "KioApply1", "KioFn", "kio_lift_stage"]
+    let exports = ["create", "KioApply1", "KioFn", "kio_lift_stage"]
         .into_iter()
         .chain(stub.public_aliases.keys().map(String::as_str));
     super::write_public_exports(&mut out, exports);

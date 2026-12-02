@@ -26,7 +26,9 @@ build {
   target rust {
     out "out/rust/";
     baseline v1_85;
-    namespace "packet_frame_decoder"
+    naming {
+      crate "packet_frame_decoder"
+    }
   };
 
   target go {

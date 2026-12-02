@@ -42,7 +42,7 @@ fn main() {
 
     let host = Host::default();
     let seen = Rc::clone(&host.seen);
-    let package = rust_host_trait_surface::create_rust_host_trait_surface(host);
+    let package = rust_host_trait_surface::create(host);
 
     package.main.say_hello("hello".to_owned());
     package.main.enqueue_value("queued".to_owned());

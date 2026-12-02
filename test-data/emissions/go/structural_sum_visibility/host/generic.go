@@ -1,6 +1,6 @@
 package main
 
-import api "kio/pkg-demo"
+import api "demo"
 
 func verifyNamedGenericArms(pkg *api.Package) {
 	type unit = api.KioIndexUnit

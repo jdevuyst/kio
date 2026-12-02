@@ -5,5 +5,5 @@ build-type: Simple
 executable namespace-host-test
   main-is: Host.hs
   other-modules: NominalHost
-  build-depends: base, kio-type, kio-kio-type-under-lowerapi-under-under-box
+  build-depends: base, namespace-facade-collision, nominal-namespace
   default-language: Haskell2010

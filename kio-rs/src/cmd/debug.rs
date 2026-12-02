@@ -290,6 +290,7 @@ fn prepare_kio_prime_roundtrip_package(
             trailing_trivia: Vec::new(),
             backend: "kio-prime".to_owned(),
             name: Some(ROUNDTRIP_PRIME_NAME.to_owned()),
+            naming: None,
             entries: vec![TargetEntry {
                 key: "out".to_owned(),
                 value: crate::ast::BlockFieldValue::Str(ROUNDTRIP_PRIME_OUT.to_owned()),
@@ -585,7 +586,7 @@ build {
     #[test]
     fn roundtrip_named_targets_do_not_confuse_names_with_backends() {
         let source = r#"pkg app; build {
-            target (ts, "kio-prime") { out "old"; namespace "app" };
+            target (ts, "kio-prime") { out "old"; naming { package "@example/app" } };
             target (js, "__kio_roundtrip_target") { out "decoy" };
             target (js, "__kio_roundtrip_prime") { out "other" }
         }"#;
@@ -599,12 +600,11 @@ build {
         assert_eq!(build.targets.len(), 2);
         assert_eq!(build.targets[0].backend, "ts");
         assert_eq!(build.targets[0].name(), ROUNDTRIP_TARGET_NAME);
-        assert!(
-            build.targets[0]
-                .entries
-                .iter()
-                .any(|entry| entry.key == "namespace" && entry.string_value() == "app")
+        assert_eq!(
+            build.targets[0].naming_override("package").unwrap(),
+            Some("@example/app")
         );
+        assert!(build.targets[1].naming.is_none());
         assert_eq!(build.targets[1].backend, "kio-prime");
         assert_eq!(build.targets[1].name(), ROUNDTRIP_PRIME_NAME);
         assert!(

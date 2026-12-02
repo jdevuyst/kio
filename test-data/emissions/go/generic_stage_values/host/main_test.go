@@ -2,7 +2,7 @@ package main
 import (
 	"testing"
 
-	k "kio/pkg-realpack"
+	k "realpack"
 )
 func TestLocal(t *testing.T) { local() }
 func TestNested(t *testing.T) { nested() }

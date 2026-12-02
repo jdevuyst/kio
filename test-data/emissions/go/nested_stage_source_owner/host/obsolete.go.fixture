@@ -1,6 +1,6 @@
 package client_test
 
-import k "kio/pkg-stages"
+import k "stages"
 
 var _ = k.NewRelayValueF1Stage
 var _ = k.NewRoundValueF1Stage

@@ -6,7 +6,7 @@ from stage_history import (
     ApplyCallbackSource_,
     ApplyCallback_,
     KioFn,
-    create_stage_history,
+    create,
     kio_lift_stage,
 )
 
@@ -47,5 +47,5 @@ for_int: KioFn[int, None] = new.advance()
 assert for_str("text") == "text"
 for_int(42)
 assert sink.calls == [42]
-create_stage_history(Host()).api.call()
+create(Host()).api.call()
 print("sealed callback names ok")

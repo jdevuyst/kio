@@ -244,7 +244,7 @@ impl
 }
 
 fn main() {
-    let package = ffi_rust_function_newtype_facades::create_ffi_rust_function_newtype_facades(Host);
+    let package = ffi_rust_function_newtype_facades::create(Host);
     type Atom = I32<Host>;
     type TailProduct = KioProduct<Atom, Atom>;
     type WholeProduct = KioProduct<Atom, TailProduct>;

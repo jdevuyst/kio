@@ -146,7 +146,7 @@ impl unit::RowField2Impl<unit::RowField2<Host>> for UnitAction {
 }
 
 fn main() {
-    let pkg = contacts::create_contacts(Host);
+    let pkg = contacts::create(Host);
     let calls = Arc::new(AtomicUsize::new(0));
     let row: WithPoly<Host> = WithPolyFields {
         name: "Ada".to_owned(),

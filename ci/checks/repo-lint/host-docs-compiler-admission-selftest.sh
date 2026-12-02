@@ -97,7 +97,7 @@ PY
 import os
 from types import SimpleNamespace
 
-def create_greeter(host):
+def create(host):
     def main():
         host.greeter.print(os.environ.get("KIO_TEST_GREETING", "hello from kio\n"))
     return SimpleNamespace(greeter=SimpleNamespace(main=SimpleNamespace(main=main)))
@@ -312,7 +312,7 @@ pkg greeter;
 
 ```ts
 export interface Greeter { missing: UndefinedType; }
-export function createGreeter(): Greeter;
+export function create(): Greeter;
 ```
 EOF
 append_contacts "$fake_repo/docs/hosts/ts.md" ts "console.log('Ada <ada@example.test>'); console.log('Contact not found');"
@@ -350,7 +350,7 @@ pkg greeter;
 ```
 
 ```python
-from greeter import create_greeter
+from greeter import create
 host = unresolved_fragment_host
 ```
 
@@ -358,7 +358,7 @@ host = unresolved_fragment_host
 from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
-from greeter import create_greeter
+from greeter import create
 if TYPE_CHECKING:
     from greeter import GreeterHost
 class GreeterCapabilities:
@@ -367,7 +367,7 @@ class GreeterCapabilities:
 class Host:
     greeter = GreeterCapabilities()
 def run(host: GreeterHost[str]) -> None:
-    create_greeter(host).greeter.main.main()
+    create(host).greeter.main.main()
 run(Host())
 ```
 
@@ -378,7 +378,7 @@ import types
 host = types.SimpleNamespace(
     greeter=types.SimpleNamespace(print=sys.stdout.write),
 )
-pkg = mod.create_greeter(host)
+pkg = mod.create(host)
 pkg.greeter.main.main()
 ```
 
@@ -426,7 +426,7 @@ if KIO_TEST_CONTACTS_PYRIGHT_FAIL=1 run_python_fixture >"$scratch/python-contact
 fi
 grep -q 'injected contacts type error' "$scratch/python-contacts-type.log"
 
-sed 's/from greeter import create_greeter/from greeter import GreeterHost, create_greeter/' \
+sed 's/from greeter import create/from greeter import GreeterHost, create/' \
   "$scratch/python-good.md" >"$fake_repo/docs/hosts/python.md"
 if run_python_fixture >"$scratch/python-import.log" 2>&1; then
   printf 'host-docs-compiler-admission-selftest: stub-only runtime import passed\n' >&2
@@ -450,7 +450,7 @@ if run_python_fixture >"$scratch/python-selection.log" 2>&1; then
 fi
 grep -q 'expected one executable typed host, found 0' "$scratch/python-selection.log"
 
-sed '/^pkg = mod.create_greeter(host)$/d' "$scratch/python-good.md" >"$fake_repo/docs/hosts/python.md"
+sed '/^pkg = mod.create(host)$/d' "$scratch/python-good.md" >"$fake_repo/docs/hosts/python.md"
 if run_python_fixture >"$scratch/python-dynamic-selection.log" 2>&1; then
   printf 'host-docs-compiler-admission-selftest: unselected dynamic host passed\n' >&2
   exit 1

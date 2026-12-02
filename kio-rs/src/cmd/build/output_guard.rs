@@ -132,6 +132,8 @@ pub(super) fn validate(plans: &BTreeMap<PathBuf, PackagePlan>) -> Result<(), Str
             if BuildTarget::from_id(&target.backend).is_none() {
                 continue;
             }
+            NativeNames::resolve(target, &inputs.manifest.package_file.name)
+                .map_err(|error| format!("target `{}`: {error}", target.name().escape_debug()))?;
             let mut entries = target.entries.iter().filter(|entry| entry.key == "out");
             let Some(entry) = entries.next() else {
                 continue;
@@ -223,13 +225,7 @@ pub(super) fn describe_outputs(
             // its access path; the conflict preflight separately checks aliases.
             let output_dir = inputs.root.join(entry.string_value());
             let namespace = if matches!(target.backend.as_str(), "ts" | "python") {
-                let backend = BuildTarget::from_id(&target.backend)
-                    .expect("typed-sidecar backends are registered build targets");
-                let value = backend
-                    .namespace_override(target)?
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| backend.default_namespace(&package.name));
-                Some(value)
+                NativeNames::resolve(target, &package.name)?.map(|names| names.code)
             } else {
                 None
             };

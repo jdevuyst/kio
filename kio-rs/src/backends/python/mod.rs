@@ -6,13 +6,12 @@
 //! backend contract: products and sums cross as keyed dictionaries,
 //! every explicit newtype crosses as a declaration-specific sealed nominal
 //! carrier, function values are bridged at call time, and the package
-//! exposes a branded `create_<value-brand>(host)` factory (the module stem is the
-//! package namespace — the kio package name by default, or the `namespace`
-//! build-block key).
+//! exposes a module-level `create(host)` factory. The module stem is the
+//! effective Python import namespace.
 //!
 //! The generated import package pairs runtime `__init__.py` with the typed
 //! entry `__init__.pyi` and private stub shards ([`stub`]). The stubs describe
-//! the same `create_<value-brand>` surface so Pyright and mypy can check host
+//! the same `create` surface so Pyright and mypy can check host
 //! integrations without analyzing the embedded interpreter.
 
 use super::{FieldAccessStyle, Profile, RuntimeSupport};

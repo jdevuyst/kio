@@ -98,6 +98,15 @@ Each `specs/backends/<lang>.md` is a contract for a single backend — how a hos
 8. **Item naming.** Whether the backend imposes name mangling visible at the FFI surface (e.g. reserved-word collisions, illegal characters). State the rule, or state explicitly that no mangling is needed.
 9. **Worked example.** A minimal end-to-end snippet exercising the above.
 
+For a target option that changes host consumption, put its syntax in the
+[package contract](../../specs/package.md#per-target-keys) and its native
+meaning in the affected backend spec under Output layout, Loading protocol,
+and Item naming as applicable. Give each dependency coordinate, native import
+name, and output path its own rule where the host distinguishes them. In the host
+guide, show the ordinary external dependency declaration, import, and first
+call using the delivered artifact. Follow
+[Package namespace](emit.md#package-namespace) for the authoring and review checks.
+
 **Protection and host responsibilities are public contract material.** Within
 the FFI surface, state which relationships the host type system enforces, which
 values are checked at runtime, and which obligations remain with the host

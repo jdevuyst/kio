@@ -34,7 +34,7 @@ impl app::host::api::Host for OldHost {
 }
 
 #[allow(dead_code, deprecated, unreachable_code)]
-fn retained_source_must_compile<H: app::host::AppHost>(host: &H) {
+fn retained_source_must_compile<H: app::host::Host>(host: &H) {
     app::host::api::Host::log(host, panic!("compile-time-only retained method witness"));
     let _ = app::host::api::Host::archived(
         host,
@@ -44,11 +44,11 @@ fn retained_source_must_compile<H: app::host::AppHost>(host: &H) {
 }
 
 fn main() {
-    let pkg = app::create_app(LiveHost);
+    let pkg = app::create(LiveHost);
     let input = String::from("live");
     assert_eq!(pkg.api.echo(input.clone()), input);
 
-    let old_pkg = app::create_app(OldHost);
+    let old_pkg = app::create(OldHost);
     let old_input = String::from("old host");
     assert_eq!(old_pkg.api.echo(old_input.clone()), old_input);
 }

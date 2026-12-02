@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Generic, Literal, TypeAlias, TypeVar, TypedDict, cast
 
 from opaque_substitution import (
-    create_opaque_substitution,
+    create,
     KioApply1,
     BoxConstructor,
     BoxStorage,
@@ -81,7 +81,7 @@ class Host:
 
 host = Host()
 typed_host: OpaqueSubstitutionHost[int, str] = host
-pkg = create_opaque_substitution(typed_host)
+pkg = create(typed_host)
 direct: Pair = {"left": 173, "right": 409}
 relayed: Pair = {"left": 291, "right": 617}
 direct_box = BoxStorage[Pair].from_native(direct)

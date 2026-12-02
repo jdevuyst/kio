@@ -1,0 +1,9 @@
+cabal-version: 2.4
+name: standard-module-root
+version: 0.0.0
+build-type: Simple
+
+executable standard-module-root
+  main-is: Main.hs
+  build-depends: base, kind-example
+  default-language: Haskell2010

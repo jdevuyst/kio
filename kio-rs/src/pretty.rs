@@ -4302,8 +4302,14 @@ fn doc_target_block(t: &TargetBlock, materialize_baselines: bool) -> Doc {
             ));
         }
     }
-    fields.sort_by(|a, b| (a.0 != "out", a.0).cmp(&(b.0 != "out", b.0)));
-    let entries: Vec<Doc> = fields.into_iter().map(doc_config_entry).collect();
+    let mut entries: Vec<_> = fields
+        .into_iter()
+        .map(|field| (field.0, doc_config_entry(field)))
+        .collect();
+    if let Some(naming) = &t.naming {
+        entries.push(("naming", doc_target_naming_block(naming)));
+    }
+    entries.sort_by(|a, b| (a.0 != "out", a.0).cmp(&(b.0 != "out", b.0)));
     doc_braced_block(
         concat(
             doc_inline_leading_trivia(&t.leading_trivia),
@@ -4317,9 +4323,35 @@ fn doc_target_block(t: &TargetBlock, materialize_baselines: bool) -> Doc {
             },
         ),
         append_block_trailing(
-            (!entries.is_empty()).then(|| join(concat(text(";"), hardline()), entries)),
+            (!entries.is_empty()).then(|| {
+                join(
+                    concat(text(";"), hardline()),
+                    entries.into_iter().map(|(_, doc)| doc),
+                )
+            }),
             &t.trailing_trivia,
         ),
+        false,
+    )
+}
+
+fn doc_target_naming_block(naming: &crate::ast::TargetNamingBlock) -> Doc {
+    let mut entries: Vec<_> = naming.entries.iter().collect();
+    entries.sort_by_key(|entry| &entry.key);
+    let body = (!entries.is_empty()).then(|| {
+        join(
+            concat(text(";"), hardline()),
+            entries.into_iter().map(|entry| {
+                doc_config_entry((&entry.key, entry.value.clone(), &entry.leading_trivia))
+            }),
+        )
+    });
+    doc_braced_block(
+        concat(
+            doc_inline_leading_trivia(&naming.leading_trivia),
+            text("naming"),
+        ),
+        append_block_trailing(body, &naming.trailing_trivia),
         false,
     )
 }
@@ -4449,7 +4481,7 @@ mod tests {
         );
         assert!(!formatted.contains("html \"out/html\";"), "{formatted}");
         assert!(!formatted.contains("module_format \"esm\";"), "{formatted}");
-        assert!(!formatted.contains("namespace \"pkg\";"), "{formatted}");
+        assert!(!formatted.contains("naming {"), "{formatted}");
     }
 
     #[test]
@@ -8605,7 +8637,7 @@ html // html value
 \"out/html/\"
 }};
 target rust {{ out // target value
-\"out/rust/\"; baseline v1_85; namespace \"pkg\"; thread_safety () }}
+\"out/rust/\"; baseline v1_85; naming {{ package \"pkg\" }}; thread_safety () }}
 }}
 bridge // bridge opener
 {{ main }}"
@@ -8633,13 +8665,13 @@ bridge // bridge opener
     #[test]
     fn config_value_comments_follow_their_reordered_keys() {
         let printed = package_roundtrip(
-            "build { target rust { namespace // namespace value\n\"demo\"; \
+            "build { target rust { naming { package // package value\n\"demo\" }; \
              out // output value\n\"out/rust/\" }; cache // cache value\n(); }",
         );
         let markers = [
             "// cache value\n  cache ();",
             "// output value\n    out \"out/rust/\";",
-            "// namespace value\n    namespace \"demo\"",
+            "// package value\n      package \"demo\"",
         ];
         let mut previous = 0;
         for marker in markers {
@@ -8837,7 +8869,7 @@ bridge // bridge opener
             "cache ()",
             "md_out \"out/docs-md/\"",
             "html \"out/docs/\"",
-            "namespace ()",
+            "naming {",
             "thread_safety ()",
         ] {
             assert!(!output.contains(field), "invented {field}:\n{output}");
@@ -8863,13 +8895,13 @@ bridge // bridge opener
             !dependency_roundtrip("dep dep; source { path \"dep.pkg.kio\" }").contains("path ()")
         );
         let explicit = package_roundtrip(
-            "build { cache (); docs { md \"docs\"; md_out (); html \"out/docs/\" }; target rust { out \"out\"; namespace (); thread_safety ((send_sync)) } }",
+            "build { cache (); docs { md \"docs\"; md_out (); html \"out/docs/\" }; target rust { out \"out\"; naming {}; thread_safety ((send_sync)) } }",
         );
         for field in [
             "cache ()",
             "md_out ()",
             "html \"out/docs/\"",
-            "namespace ()",
+            "naming {}",
             "thread_safety send_sync",
         ] {
             assert!(explicit.contains(field), "lost {field}:\n{explicit}");
@@ -8969,14 +9001,58 @@ bridge // bridge opener
     fn build_target_keys_are_canonicalized() {
         let pp = build_roundtrip(
             "cache ();\n\
-             target rust { thread_safety send_sync; namespace \"demo\"; out \"out/rust/\"; }",
+             target rust { thread_safety send_sync; naming { package \"demo\" }; out \"out/rust/\"; }",
         );
         let out_at = pp.find("out \"out/rust/\";").unwrap();
-        let namespace_at = pp.find("namespace \"demo\";").unwrap();
+        let naming_at = pp.find("naming {").unwrap();
         let thread_safety_at = pp.find("thread_safety send_sync").unwrap();
         assert!(
-            out_at < namespace_at && namespace_at < thread_safety_at,
+            out_at < naming_at && naming_at < thread_safety_at,
             "got:\n{pp}"
+        );
+    }
+
+    #[test]
+    fn naming_block_conserves_comments_at_group_and_separator_boundaries() {
+        let source = r#"target rust {
+            naming // opener
+            { ; // first field
+              ; package // key
+                (("my-" // chunk
+                  "package")) // between entries
+              ; ; crate "native" // after value
+              ; // close
+            }; out "out"
+        }"#;
+        let printed = build_roundtrip(source);
+        for comment in [
+            "opener",
+            "first field",
+            "key",
+            "chunk",
+            "between entries",
+            "after value",
+            "close",
+        ] {
+            assert_eq!(
+                printed.matches(&format!("// {comment}\n")).count(),
+                1,
+                "{printed}"
+            );
+        }
+        let opener = printed.find("// opener").unwrap();
+        let naming = printed.find("naming {").unwrap();
+        let crate_key = printed.find(r#"crate "native";"#).unwrap();
+        let first_field = printed.find("// first field").unwrap();
+        let package_key = printed.find(r#"package "my-package""#).unwrap();
+        let close = printed.find("// close").unwrap();
+        assert!(
+            opener < naming
+                && naming < crate_key
+                && crate_key < first_field
+                && first_field < package_key
+                && package_key < close,
+            "{printed}"
         );
     }
 
@@ -9013,7 +9089,7 @@ bridge // bridge opener
         }
         let sparse = build_roundtrip("target rust { out \"out\" }");
         assert!(
-            !sparse.contains("namespace") && !sparse.contains("thread_safety"),
+            !sparse.contains("naming") && !sparse.contains("thread_safety"),
             "{sparse}"
         );
         let prime = build_roundtrip("target kio-prime { out \"out\" }");
@@ -9039,15 +9115,15 @@ bridge // bridge opener
                thread_safety send_sync; \
                // output path\n\
                out \"out/rust/\"; \
-               namespace \"demo\"; \
+               naming { package \"demo\" }; \
              }",
         );
         let output_comment = pp.find("// output path").unwrap();
         let out_at = pp.find("out \"out/rust/\";").unwrap();
-        let namespace_at = pp.find("namespace \"demo\";").unwrap();
+        let naming_at = pp.find("naming {").unwrap();
         let thread_safety_at = pp.find("thread_safety send_sync").unwrap();
         assert!(
-            output_comment < out_at && out_at < namespace_at && namespace_at < thread_safety_at,
+            output_comment < out_at && out_at < naming_at && naming_at < thread_safety_at,
             "expected target entry comment to move with `out`; got:\n{pp}"
         );
     }
@@ -9062,7 +9138,7 @@ bridge // bridge opener
     #[test]
     fn build_named_target_headers_roundtrip() {
         let pp = build_roundtrip(
-            r#"target(js,"web") { namespace "demo"; out "web" };
+            r#"target(js,"web") { naming { package "demo" }; out "web" };
             target (kio-prime, "archive") {}; target (js, "js") {}"#,
         );
         assert!(pp.contains(r#"target (js, "web") {"#), "{pp}");

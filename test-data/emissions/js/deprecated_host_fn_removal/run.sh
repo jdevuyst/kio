@@ -18,10 +18,10 @@ fi
 cp out/js/app.js app.mjs
 node --input-type=module <<'JS'
 import { strict as assert } from 'assert';
-import { createApp } from './app.mjs';
+import { create } from './app.mjs';
 
-assert.throws(() => createApp({ api: {} }), /^Error: missing host item: api[.]open$/);
-const app = createApp({
+assert.throws(() => create({ api: {} }), /^Error: missing host item: api[.]open$/);
+const app = create({
   api: {
     open: () => 'open',
     get log() { assert.fail('read removed host fn log'); },

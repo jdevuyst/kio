@@ -1,6 +1,6 @@
-import { createJrpg } from '../out/js/jrpg.js';
+import { create } from '../out/js/jrpg.js';
 
-const pkg = createJrpg({});
+const pkg = create({});
 if (pkg.jrpg.main.return() !== 'ok') {
   throw new Error('reserved public item returned the wrong value');
 }

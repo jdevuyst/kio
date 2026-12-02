@@ -329,22 +329,23 @@ impl TestRunner for HaskellRunner {
     ) -> Result<i32, String> {
         let ns = self.identities[0].namespace.as_str();
         let host_types = contract_host_types(protocol);
+        let mut files = Vec::new();
+        collect_haskell_files(output_dir, &mut files)?;
+        let dependency = cabal_dependency(&files)?.to_owned();
         let driver = build_driver(
             host,
             protocol,
             ns,
             &self.identities[0].package_name,
+            &dependency,
             &host_types,
         )?;
 
-        // Key and compile the same emitted source and manifest bytes.
-        let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
-        collect_haskell_files(output_dir, &mut files)?;
         for (path, _) in &mut files {
             *path = PathBuf::from("package0").join(&*path);
         }
         files.push((PathBuf::from("host/Main.hs"), driver.into_bytes()));
-        add_host_project(&mut files, &[ns]);
+        add_host_project(&mut files, &[&dependency]);
         files.sort_by(|a, b| a.0.cmp(&b.0));
 
         let ghc_id = ghc_identity().map_err(|e| format!("probing ghc identity: {e}"))?;
@@ -412,21 +413,30 @@ impl HaskellRunner {
         let mut package_b = Vec::new();
         collect_haskell_files(dir_a, &mut package_a)?;
         collect_haskell_files(dir_b, &mut package_b)?;
+        let dependency_a = cabal_dependency(&package_a)?.to_owned();
+        let dependency_b = cabal_dependency(&package_b)?.to_owned();
+        if dependency_a == dependency_b {
+            return Err(format!(
+                "coexist requires distinct Cabal package names; both artifacts declare `{dependency_a}`"
+            ));
+        }
         let all_source_files: Vec<_> = package_a.iter().chain(&package_b).cloned().collect();
         let (host_module_a, host_module_b) = coexist_host_module_names(&all_source_files);
         let driver = coexist_driver_source(
-            (
-                ns_a,
-                &self.identities[0].package_name,
-                &host_module_a,
-                &host_types_a,
-            ),
-            (
-                ns_b,
-                &self.identities[1].package_name,
-                &host_module_b,
-                &host_types_b,
-            ),
+            CoexistingPackage {
+                namespace: ns_a,
+                source_package: &self.identities[0].package_name,
+                dependency: &dependency_a,
+                host_module: &host_module_a,
+                host_types: &host_types_a,
+            },
+            CoexistingPackage {
+                namespace: ns_b,
+                source_package: &self.identities[1].package_name,
+                dependency: &dependency_b,
+                host_module: &host_module_b,
+                host_types: &host_types_b,
+            },
         )?;
         let mut files: Vec<(PathBuf, Vec<u8>)> = package_a
             .into_iter()
@@ -446,7 +456,7 @@ impl HaskellRunner {
             PathBuf::from(format!("host/{host_module_b}.hs")),
             driver.host_b.into_bytes(),
         ));
-        add_host_project(&mut files, &[ns_a, ns_b]);
+        add_host_project(&mut files, &[&dependency_a, &dependency_b]);
         files.sort_by(|a, b| a.0.cmp(&b.0));
 
         let ghc_id = ghc_identity().map_err(|e| format!("probing ghc identity: {e}"))?;
@@ -468,19 +478,15 @@ impl HaskellRunner {
 
 /// Assemble an isolated native Cabal host project around emitted libraries.
 /// Its manifest and project bytes participate in the binary cache key.
-fn add_host_project(files: &mut Vec<(PathBuf, Vec<u8>)>, namespaces: &[&str]) {
-    let packages = (0..namespaces.len())
+fn add_host_project(files: &mut Vec<(PathBuf, Vec<u8>)>, dependencies: &[&str]) {
+    let packages = (0..dependencies.len())
         .map(|index| format!("package{index}"))
         .chain(std::iter::once("host".to_owned()))
         .collect::<Vec<_>>()
         .join(" ");
     // Only the linked host executable is published to the runner cache.
     let project = format!("packages: {packages}\nactive-repositories: :none\nshared: False\n");
-    let dependencies = namespaces
-        .iter()
-        .map(|ns| haskell_abi::cabal_package_name(ns))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let dependencies = dependencies.join(", ");
     let other_modules = files
         .iter()
         .filter_map(|(path, _)| {
@@ -509,6 +515,34 @@ fn add_host_project(files: &mut Vec<(PathBuf, Vec<u8>)>, namespaces: &[&str]) {
         PathBuf::from("host/kio-runner.cabal"),
         manifest.into_bytes(),
     ));
+}
+
+/// Select the public dependency declared by the root Cabal manifest.
+fn cabal_dependency(files: &[(PathBuf, Vec<u8>)]) -> Result<&str, String> {
+    let mut manifests = files.iter().filter(|(path, _)| {
+        path.components().count() == 1 && path.extension().is_some_and(|ext| ext == "cabal")
+    });
+    let (path, bytes) = manifests
+        .next()
+        .ok_or("emitted Haskell package has no root Cabal manifest")?;
+    if manifests.next().is_some() {
+        return Err("emitted Haskell package has more than one root Cabal manifest".to_owned());
+    }
+    let source = std::str::from_utf8(bytes)
+        .map_err(|error| format!("reading Cabal manifest {}: {error}", path.display()))?;
+    let name = source
+        .lines()
+        .find_map(|line| line.strip_prefix("name:"))
+        .map(str::trim)
+        .ok_or_else(|| format!("Cabal manifest {} does not declare a name", path.display()))?;
+    if name.split('-').any(|word| {
+        word.is_empty()
+            || !word.chars().all(char::is_alphanumeric)
+            || word.bytes().all(|byte| byte.is_ascii_digit())
+    }) {
+        return Err(format!("invalid Cabal package name in {}", path.display()));
+    }
+    Ok(name)
 }
 
 /// Collect emitted source and Cabal metadata as opaque compiler inputs.
@@ -626,14 +660,32 @@ fn coexist_host_module_names(files: &[(PathBuf, Vec<u8>)]) -> (String, String) {
     (host_a, host_b)
 }
 
+struct CoexistingPackage<'a> {
+    namespace: &'a str,
+    source_package: &'a str,
+    dependency: &'a str,
+    host_module: &'a str,
+    host_types: &'a [ContractHostType],
+}
+
 fn coexist_driver_source(
-    a: (&str, &str, &str, &[ContractHostType]),
-    b: (&str, &str, &str, &[ContractHostType]),
+    a: CoexistingPackage<'_>,
+    b: CoexistingPackage<'_>,
 ) -> Result<CoexistDriverSources, String> {
-    let (ns_a, package_a, host_module_a, host_types_a) = a;
-    let (ns_b, package_b, host_module_b, host_types_b) = b;
-    let ca = haskell_abi::cabal_package_name(ns_a);
-    let cb = haskell_abi::cabal_package_name(ns_b);
+    let CoexistingPackage {
+        namespace: ns_a,
+        source_package: package_a,
+        dependency: ca,
+        host_module: host_module_a,
+        host_types: host_types_a,
+    } = a;
+    let CoexistingPackage {
+        namespace: ns_b,
+        source_package: package_b,
+        dependency: cb,
+        host_module: host_module_b,
+        host_types: host_types_b,
+    } = b;
     let api_a = haskell_abi::public_owner_module(ns_a, package_a, "greeter/main");
     let api_b = haskell_abi::public_owner_module(ns_b, package_b, "greeter/main");
     let main = format!(
@@ -660,8 +712,8 @@ main = do
     );
     Ok(CoexistDriverSources {
         main,
-        host_a: coexist_host_type_module(host_module_a, ns_a, package_a, host_types_a)?,
-        host_b: coexist_host_type_module(host_module_b, ns_b, package_b, host_types_b)?,
+        host_a: coexist_host_type_module(host_module_a, ns_a, package_a, ca, host_types_a)?,
+        host_b: coexist_host_type_module(host_module_b, ns_b, package_b, cb, host_types_b)?,
     })
 }
 
@@ -669,12 +721,12 @@ fn coexist_host_type_module(
     module: &str,
     namespace: &str,
     package: &str,
+    cabal: &str,
     host_types: &[ContractHostType],
 ) -> Result<String, String> {
     let owner = haskell_abi::public_owner_module(namespace, package, "greeter");
     let suffix = owner.strip_prefix(namespace).expect("namespace prefix");
     let capability = format!("{namespace}.Host{suffix}");
-    let cabal = haskell_abi::cabal_package_name(namespace);
     let mut out = format!(
         r#"{{-# LANGUAGE FlexibleInstances, MultiParamTypeClasses, PackageImports, TypeFamilies #-}}
 module {module} (KioRunnerHostTypes(..)) where
@@ -1209,6 +1261,7 @@ fn build_driver(
     protocol: RunnerProtocol,
     ns: &str,
     package: &str,
+    cabal_name: &str,
     host_types: &[ContractHostType],
 ) -> Result<String, String> {
     let contract = protocol.contract();
@@ -1220,8 +1273,7 @@ fn build_driver(
     let needs_impredicative_identity = protocol == RunnerProtocol::HostPolyUnitPayloadRoundtrip;
     if contract.execution == ProtocolExecution::CompileOnly {
         return Ok(format!(
-            "{{-# LANGUAGE PackageImports #-}}\nmodule Main (main) where\n\nimport qualified \"{}\" {ns} as Pkg\n\nmain :: IO ()\nmain = pure ()\n",
-            haskell_abi::cabal_package_name(ns)
+            "{{-# LANGUAGE PackageImports #-}}\nmodule Main (main) where\n\nimport qualified \"{cabal_name}\" {ns} as Pkg\n\nmain :: IO ()\nmain = pure ()\n"
         ));
     }
     let classified: Vec<_> = host
@@ -1242,7 +1294,6 @@ fn build_driver(
     out.push_str("{-# LANGUAGE FlexibleInstances #-}\n");
     out.push_str("{-# LANGUAGE MultiParamTypeClasses #-}\n");
     out.push_str("module Main (main) where\n\n");
-    let cabal_name = haskell_abi::cabal_package_name(ns);
     out.push_str(&format!("import qualified \"{cabal_name}\" {ns} as Pkg\n"));
     let owner_names: std::collections::BTreeSet<&str> = contract
         .host_types
@@ -2935,13 +2986,28 @@ mod tests {
     #[test]
     fn executable_project_disables_shared_libraries_for_all_local_packages() {
         let mut files = Vec::new();
-        add_host_project(&mut files, &["First", "Second"]);
+        add_host_project(&mut files, &["first-library", "second-library"]);
         let (_, bytes) = files
             .iter()
             .find(|(path, _)| path == Path::new("cabal.project"))
             .unwrap();
         let project = std::str::from_utf8(bytes).unwrap();
         assert!(project.lines().any(|line| line == "shared: False"));
+    }
+
+    #[test]
+    fn cabal_dependency_uses_the_declared_name() {
+        let files = vec![
+            (
+                PathBuf::from("Imports.hs"),
+                b"module Imports where".to_vec(),
+            ),
+            (
+                PathBuf::from("local-name.cabal"),
+                b"cabal-version: 2.4\nname: native-dependency\n".to_vec(),
+            ),
+        ];
+        assert_eq!(cabal_dependency(&files), Ok("native-dependency"));
     }
 
     #[test]
@@ -2988,8 +3054,15 @@ mod tests {
             let host =
                 haskell_host_api_for_protocol(protocol, &PublicOwners::new(namespace, "testapi"));
             let host_types = contract_host_types(protocol);
-            let driver = build_driver(&host, protocol, namespace, "testapi", &host_types)
-                .unwrap_or_else(|error| panic!("{protocol:?}: {error}"));
+            let driver = build_driver(
+                &host,
+                protocol,
+                namespace,
+                "testapi",
+                "testapi-package",
+                &host_types,
+            )
+            .unwrap_or_else(|error| panic!("{protocol:?}: {error}"));
 
             for private_name in ["RunnerFixture.Runtime", "KioRuntime", "KioOpaque"] {
                 for method in host.methods() {
@@ -3108,12 +3181,27 @@ mod tests {
         }
     }
 
+    fn coexisting_package<'a>(
+        namespace: &'a str,
+        dependency: &'a str,
+        host_module: &'a str,
+        host_types: &'a [ContractHostType],
+    ) -> CoexistingPackage<'a> {
+        CoexistingPackage {
+            namespace,
+            source_package: "greeter",
+            dependency,
+            host_module,
+            host_types,
+        }
+    }
+
     #[test]
     fn coexist_driver_uses_owner_modules_and_distinct_contexts() {
         let types = contract_host_types(RunnerProtocol::Coexist);
         let src = coexist_driver_source(
-            ("Com.Acme.Alpha", "greeter", "HostA", &types),
-            ("Com.Acme.Beta", "greeter", "HostB", &types),
+            coexisting_package("Com.Acme.Alpha", "acme-local-alpha", "HostA", &types),
+            coexisting_package("Com.Acme.Beta", "acme-local-beta", "HostB", &types),
         )
         .unwrap();
         assert!(
@@ -3141,8 +3229,8 @@ mod tests {
     fn coexist_driver_disambiguates_standard_package_modules() {
         let types = contract_host_types(RunnerProtocol::Coexist);
         let src = coexist_driver_source(
-            ("Data.Text", "greeter", "HostA", &types),
-            ("Data.Text.Runtime", "greeter", "HostB", &types),
+            coexisting_package("Data.Text", "local-text-client", "HostA", &types),
+            coexisting_package("Data.Text.Runtime", "local-text-runtime", "HostB", &types),
         )
         .unwrap();
         assert!(
@@ -3151,11 +3239,12 @@ mod tests {
         );
         assert!(
             src.main
-                .contains("import qualified \"kio-data-dot-text\" Data.Text as PkgA")
+                .contains("import qualified \"local-text-client\" Data.Text as PkgA")
         );
-        assert!(src.main.contains(
-            "import qualified \"kio-data-dot-text-dot-runtime\" Data.Text.Runtime as PkgB"
-        ));
+        assert!(
+            src.main
+                .contains("import qualified \"local-text-runtime\" Data.Text.Runtime as PkgB")
+        );
     }
 
     #[test]
@@ -3166,8 +3255,8 @@ mod tests {
         assert_eq!(host_b, "KioRunnerHostB");
         let types = contract_host_types(RunnerProtocol::Coexist);
         let src = coexist_driver_source(
-            ("KioRunnerHostA", "greeter", &host_a, &types),
-            ("PkgBeta", "greeter", &host_b, &types),
+            coexisting_package("KioRunnerHostA", "local-alpha", &host_a, &types),
+            coexisting_package("PkgBeta", "local-beta", &host_b, &types),
         )
         .unwrap();
         assert!(
@@ -3269,6 +3358,7 @@ mod tests {
             protocol,
             owners.namespace,
             owners.package,
+            "same-leaf",
             &host_types,
         )
         .unwrap();

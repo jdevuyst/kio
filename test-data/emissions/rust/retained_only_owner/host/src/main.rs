@@ -18,7 +18,7 @@ use app::host::api;
 fn retired_trait<H: api::Host>() {}
 
 fn main() {
-    let package = app::create_app(Host);
+    let package = app::create(Host);
     package.api.run();
     package.live.run();
     println!("live host excludes retired owner");

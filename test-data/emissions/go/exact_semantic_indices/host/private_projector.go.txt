@@ -1,6 +1,6 @@
 package main
 
-import p "kio/pkg-realpack"
+import p "indices"
 
 func privateProjector(pkg *p.Package[int, int, string]) {
 	_ = pkg.Api.Box.Get(pkg.Api.Number(11))

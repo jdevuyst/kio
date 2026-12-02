@@ -52,6 +52,7 @@ single flat directory built as one Swift module (the host `import`s it):
 
 ```text
 out/swift/
+├── Package.swift      // local SwiftPM library and source list
 ├── pkg.swift          // surface: the Package handle + Greeter.create(host:) + export namespaces
 ├── host.swift         // the GreeterHost protocol the host conforms to
 ├── shapes.swift       // nominal and polymorphic callable carriers
@@ -71,29 +72,35 @@ a marker:
 
 Build the package under that name (`swiftc -module-name Greeter`, or a
 SwiftPM target named `Greeter`) and `import Greeter`. The default module
-name is the title-word-cased package name (`my_pkg` → `MyPkg`); affixed
-source names use an exact `KioPkg_...` brand. The `namespace "<value>"`
-target key overrides it (a capital-initial Swift module name), retained
-exactly as the module name.
+name is the title-word-cased package name (`my_pkg` → `MyPkg`,
+`_my_app_` → `MyApp_`). Set
+`naming { module "Billing" }` to use `import Billing` and
+`Billing.create(host: …)`.
 
 When another import exposes a type with the same name as the package module,
 use Swift’s explicit module selector. With both `import Foundation` and
 `import Host`, write `Host::create(host: app)` and `Host::Package<MyHost>`.
 
+For `pkg con`, the module is `Con_` so SwiftPM can write its build files
+on Windows. The product name remains `Con`.
 A default name that collides with Swift, an imported stdlib module, or an
-emitted support type uses the exact `KioPkg_...` frame (`swift` → `KioPkg_Swift`);
-an explicit override with the
-same collision is rejected. Support collisions include `KioUnit`, `Product`,
+emitted support name takes a `Package` suffix before any trailing
+underscores (`foundation` → `FoundationPackage`). An explicit override with
+the same collision is rejected. Support collisions include `KioUnit`, `Product`,
 `Sum`, `KioNative`, `KioNativeConstructor`, the numeric `KioApplyN` names, and the reserved generated-name classes
 `KioFacade_...`, `KioHostTypeMk_...`, `KioNewtype_...`,
 `KioNewtypeMk_...`, `KioHostTypeIdentity_...`, and `KioForall_...` names.
 
-The output also contains a `Package.swift` for a local SwiftPM library. Its
-product and target use the module namespace. To use two generated outputs in
-one SwiftPM host, give their dependency paths distinct final directory names;
-SwiftPM uses those names as local dependency identities. Distinct output paths
-or host-owned symlinks both provide distinct identities. The manifest is not
-included when compiling the five generated source files directly.
+For a SwiftPM client, add `.package(path: "out/swift")` and select
+`.product(name: "Greeter", package: "swift")`. The product defaults to
+the title-word-cased Kio package name. Set
+`naming { product "AcmeGreeter" }` to select `AcmeGreeter` in that
+dependency entry while keeping `import Greeter`.
+
+SwiftPM identifies the local dependency by its directory basename,
+`swift` here. To use multiple generated packages in one SwiftPM host, give
+their dependency paths distinct basenames. You can choose different output
+directory names or use distinct symlink names.
 
 ## How Swift hosts the package
 

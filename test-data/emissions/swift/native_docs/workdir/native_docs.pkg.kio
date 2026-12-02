@@ -6,7 +6,9 @@ build {
   target swift {
     out "out/swift/";
     baseline v6_3;
-    namespace "NativeDocs"
+    naming {
+      module "NativeDocs"
+    }
   }
 }
 

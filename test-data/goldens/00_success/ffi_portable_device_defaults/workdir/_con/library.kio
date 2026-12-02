@@ -1,0 +1,3 @@
+mod _con/library;
+
+pub fn available() { () }

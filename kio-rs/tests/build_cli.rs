@@ -718,14 +718,14 @@ fn haskell_multifile_artifacts_replace_stale_output_on_build_and_restore() {
         };
         let out = package.path().join("out/haskell");
         assert_success(label, &build());
-        assert!(out.join("kio-app.cabal").is_file());
+        assert!(out.join("app.cabal").is_file());
         assert!(out.join("App/Interface.hs").is_file());
         write(&out.join("old/Old.hs"), "obsolete");
         let warm = build();
         assert_success(label, &warm);
         assert!(String::from_utf8_lossy(&warm.stderr).contains("artifact_hit=1"));
         assert!(!out.join("old/Old.hs").exists());
-        assert!(out.join("kio-app.cabal").is_file());
+        assert!(out.join("app.cabal").is_file());
         write(&out.join("old/Old.hs"), "obsolete again");
         write(
             &package.path().join("main.kio"),

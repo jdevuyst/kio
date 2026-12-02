@@ -36,7 +36,9 @@ build {
   target swift {
     out "out/swift/";
     baseline v6_3;
-    namespace "Testapi"
+    naming {
+      module "Testapi"
+    }
   };
 
   target haskell {

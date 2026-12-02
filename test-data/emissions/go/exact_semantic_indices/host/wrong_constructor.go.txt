@@ -1,6 +1,6 @@
 package main
 
-import p "kio/pkg-realpack"
+import p "indices"
 
 func wrongConstructor(pkg *p.Package[int, int, string]) {
 	raw := &storage{pkg.Api.NumberView().Prepare(11).Erase()}

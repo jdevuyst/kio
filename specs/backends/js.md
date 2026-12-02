@@ -39,34 +39,28 @@ build {
 
 `kio build js` writes under the `out` directory:
 
-- `<ns>.js` — the package's invocable surface as an ES module.
-  Always exactly one. No internal sibling files; every Kio module gets
-  inlined into the entry's `create<Handle>` factory body.
+- `<stem>.js` is the package's ES module. Its single named export is
+  `create`. The factory contains the runtime for the whole package.
+- `package.json` declares a private local npm package, with ES-module
+  type, version `0.0.0`, and an export pointing to `<stem>.js`.
 
-- `package.json` — a private local npm package, with ES-module type and an
-  export pointing to `<ns>.js`. Its local name is `kio-<ns>` when the
-  namespace begins with a lowercase letter and contains only lowercase letters,
-  digits, and underscores; otherwise it is `kio-x-` followed by the lowercase
-  hex bytes of the namespace. The prefix avoids Node built-in module names. The version is `0.0.0` for local dependency resolution.
-  The host chooses its own dependency mapping; Kio does not install or publish it.
+The file stem defaults to Kio `pkg`. A Windows device name such as `con`
+takes a trailing underscore in the file stem and in the default npm name.
 
-`<ns>` is the artifact's **namespace** — its module stem: the kio
-package name by default, overridden by the `namespace` build-block key
-([`specs/package.md` § Per-target keys](../package.md#per-target-keys)).
-An explicit value must match `[A-Za-z_][A-Za-z0-9_]*`; anything else is
-a build error. A package name is always a legal stem, so the default
-never needs escaping.
+The npm dependency name defaults to `<pkg>` with leading underscores
+removed, since npm rejects a leading underscore in an unscoped package
+name. If this gives the reserved npm name `node_modules`, the default is
+`node-modules`. For example, `pkg _my_app_` produces the npm name
+`my_app_` and the relative entry `_my_app_.js`.
 
-The factory is `create<Handle>`, using the
-[shared public brand](README.md#branded-naming) of the effective namespace,
-not the source package name after an override. Namespace `my_pkg` retains
-artifact `my_pkg.js` and exports `createMyPkg`; `_my_pkg` exports
-`createKioPkg__uMyPkg`; explicit `MyPkg` exports `createKioNs_4d79506b67`.
-Because the one
-exported name carries the brand, two kio packages with distinct
-namespaces load into one host program without collision (JS is dynamic —
-the package handle and host record are plain values, so only the factory
-name is a top-level symbol).
+Set `naming { package "@acme/greeter" }` to choose an explicit local npm
+package name. Its spelling must be valid in npm. This setting changes the
+bare import after installation. Relative imports keep `<stem>.js`, and both
+forms expose `create`. Node resolves the bare specifier `fs` to its built-in
+module. A generated package named `fs` can be loaded by relative path or
+installed under a distinct npm name. For an explicit npm name whose leaf is a Windows
+device name, Kio warns about the install directory. A host can install
+the dependency under an npm alias. See [target naming keys](../package.md#per-target-keys).
 
 ### Boundary documentation
 
@@ -87,11 +81,10 @@ A host that wants to call into the package performs three steps in order.
 ### 1. Import the factory
 
 ```js
-import { create<Handle> } from './out/js/<ns>.js';
+import { create } from './out/js/<stem>.js';
 ```
 
-The single named export is the branded `create<Handle>` factory
-(§ Output layout) — synchronous and side-effect-free. Importing the
+The `create` factory is synchronous and side-effect-free. Importing the
 module produces no observable effect on the host — no globals are
 written, no I/O runs. The package only comes online when the factory is
 invoked.
@@ -119,11 +112,11 @@ const host = {
 ### 3. Instantiate and invoke
 
 ```js
-const pkg = create<Handle>(host);
+const pkg = create(host);
 pkg.app.main.main();
 ```
 
-`create<Handle>(host)` checks that required host items are present, copies the items it
+`create(host)` checks that required host items are present, copies the items it
 cares about into a frozen internal record, evaluates the package's modules
 in dependency order, and returns the package's exposed surface as a plain
 record. Module segments and public newtype handles use their word-cased source
@@ -169,7 +162,7 @@ checked numeric values, and their encoding at the FFI boundary (see
 below); it does not require the host to install any functions and does
 not create a canonical JS-side type object.
 
-**Construction-time completeness.** The `create<Handle>` factory looks up
+**Construction-time completeness.** The `create` factory looks up
 every declared `host fn` on its module provider using ordinary JavaScript
 property access, including inherited properties. An undefined lookup throws
 `Error("missing host item: <NS>.<name>")`. A present non-callable value raises
@@ -521,7 +514,7 @@ These carve-outs are stable across implementations.
 
 ## Package API
 
-The value returned by `create<Handle>(host)` exposes the bridged modules'
+The value returned by `create(host)` exposes the bridged modules'
 `pub` items under their declaring module path. Module segments, public newtype
 handles and function leaves use word casing. Entries sharing an object follow
 the [public-name allocation rule](README.md#public-name-allocation); source
@@ -673,9 +666,9 @@ pub fn main() { print("hello\n"[String]) }
 A Node host invokes the package as:
 
 ```js
-import { createHello } from './out/js/hello.js';
+import { create } from './out/js/hello.js';
 
-const pkg = createHello({
+const pkg = create({
   hello: {
     print: (s) => { process.stdout.write(s); return null; },
   },
@@ -722,8 +715,8 @@ pub fn pair_swap(p: (I32 & String)) -> (String & I32) {
 ```
 
 ```js
-import { createPairSwap } from './out/js/pair_swap.js';
-const pkg = createPairSwap({});
+import { create } from './out/js/pair_swap.js';
+const pkg = create({});
 
 const p = { _0: 42, _1: "hello" };               // construct an (I32 & String)
 const q = pkg.pairSwap.main.pairSwap(p); // (String & I32)
@@ -754,8 +747,8 @@ A browser host loads it the same way:
 
 ```html
 <script type="module">
-  import { createHello } from './hello.js';
-  const pkg = createHello({
+  import { create } from './hello.js';
+  const pkg = create({
     hello: {
       print: (s) => { document.body.append(s); return null; },
     },

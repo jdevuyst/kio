@@ -1,0 +1,12 @@
+pkg time;
+
+build {
+  target python {
+    out "out/python/";
+    baseline v3_10
+  }
+}
+
+bridge {
+  main
+}

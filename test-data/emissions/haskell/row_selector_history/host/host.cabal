@@ -5,5 +5,5 @@ build-type: Simple
 executable row-selector-history
   main-is: Host.hs
   ghc-options: -Wall -Werror=incomplete-patterns
-  build-depends: base, kio-address
+  build-depends: base, address
   default-language: Haskell2010

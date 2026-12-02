@@ -1,5 +1,5 @@
 import {
-  createRichTypedHost,
+  create,
   type RichTypedHostApply,
   type RichTypedHostHost,
   type RichTypedHostTypeLambda,
@@ -42,7 +42,7 @@ const nativeHost: NativeHost = {
 
 const generatedHost: RichTypedHostHost = nativeHost;
 const generatedAsNative: NativeHost = generatedHost;
-const pkg = createRichTypedHost(generatedHost);
+const pkg = create(generatedHost);
 
 if (pkg.api.poly() !== "rank-N") {
   throw new Error("rank-N host callback lost its result");

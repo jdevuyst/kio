@@ -3,7 +3,7 @@ package client_test
 import (
 	"testing"
 
-	k "kio/pkg-stages"
+	k "stages"
 )
 
 type host struct {

@@ -15,7 +15,7 @@ impl ApiHost for Host {
 fn main() {
     fn descriptor<T: KioType>() {}
     descriptor::<Token<Host, KioUnit>>();
-    let package = direct_carrier::create_direct_carrier(Host);
+    let package = direct_carrier::create(Host);
     assert_eq!(package.api.identity(42_i32), 42);
     let f = package.api.identity(|x: i32| x + 1);
     assert_eq!(f(41), 42);

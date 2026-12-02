@@ -1,6 +1,6 @@
 package main
 
-import p "kio/pkg-realpack"
+import p "indices"
 
 func privateConstructor(pkg *p.Package[int, int, string]) {
 	_ = pkg.Api.Hidden.Mk(pkg.Api.NumberView().Prepare(11))

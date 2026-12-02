@@ -22,10 +22,10 @@ for namespace, selector in (
     del owner[selector]
     expected = f"missing host item: {namespace}.{selector}"
     try:
-        missing_host_selector.create_missing_host_selector(host)
+        missing_host_selector.create(host)
     except RuntimeError as error:
         assert str(error) == expected, (str(error), expected)
     else:
         raise AssertionError(f"missing {namespace}.{selector} was accepted")
 
-missing_host_selector.create_missing_host_selector(supplied())
+missing_host_selector.create(supplied())

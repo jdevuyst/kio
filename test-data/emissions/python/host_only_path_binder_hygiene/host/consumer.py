@@ -1,4 +1,4 @@
-from app import create_app
+from app import create
 
 class First:
     def first(self) -> None:
@@ -15,5 +15,5 @@ class AUnderscore:
 class Host:
     a = A()
     a_ = AUnderscore()
-create_app(Host())
+create(Host())
 print("host only paths ok")

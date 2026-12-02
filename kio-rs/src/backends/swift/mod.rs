@@ -33,9 +33,9 @@ pub mod skin;
 mod stages;
 mod value;
 
-#[cfg(feature = "cli")]
-pub(crate) use emit::lower_package_with_history;
 pub use emit::{EmitError, SwiftPackage, lower_package, lower_package_with_signature};
+#[cfg(feature = "cli")]
+pub(crate) use emit::{lower_package_with_history, swift_string_lit};
 #[cfg(feature = "cli")]
 pub(crate) use history::SwiftHistoryIndex;
 pub use runtime::{RUNTIME_SUPPORT_FILE_CONTENT, RUNTIME_SUPPORT_FILE_PATH};

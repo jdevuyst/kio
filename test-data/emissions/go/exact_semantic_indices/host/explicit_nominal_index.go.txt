@@ -1,6 +1,6 @@
 package main
 
-import p "kio/pkg-realpack"
+import p "indices"
 
 func explicitNominalIndex(pkg *p.Package[int, int, string]) {
 	_ = p.Box[countIndex](pkg.Api.Number(11))

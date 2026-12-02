@@ -35,6 +35,8 @@ use crate::pass::resolve::Package;
 mod native_package;
 mod output_guard;
 
+use native_package::NativeNames;
+
 #[cfg(test)]
 mod cache_work_counters {
     use std::cell::Cell;
@@ -511,45 +513,20 @@ fn build_one_package(
             .package_file()
             .expect("validated package")
             .package_name;
-        let haskell_namespaces = selected
-            .iter()
-            .filter_map(|target| {
-                (BuildTarget::from_id(&target.backend) == Some(BuildTarget::Haskell))
-                    .then(|| BuildTarget::Haskell.namespace_override(target).ok())
-                    .flatten()
-                    .map(|namespace| {
-                        namespace
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| BuildTarget::Haskell.default_namespace(package_name))
-                    })
-            })
-            .collect::<std::collections::BTreeSet<_>>();
-        let swift_namespaces = selected
-            .iter()
-            .filter_map(|target| {
-                (BuildTarget::from_id(&target.backend) == Some(BuildTarget::Swift))
-                    .then(|| BuildTarget::Swift.namespace_override(target).ok())
-                    .flatten()
-                    .map(|namespace| {
-                        namespace
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| BuildTarget::Swift.default_namespace(package_name))
-                    })
-            })
-            .collect::<std::collections::BTreeSet<_>>();
-        let java_namespaces = selected
-            .iter()
-            .filter_map(|target| {
-                (BuildTarget::from_id(&target.backend) == Some(BuildTarget::Java))
-                    .then(|| BuildTarget::Java.namespace_override(target).ok())
-                    .flatten()
-                    .map(|namespace| {
-                        namespace
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| BuildTarget::Java.default_namespace(package_name))
-                    })
-            })
-            .collect::<std::collections::BTreeSet<_>>();
+        let namespaces_for = |backend: BuildTarget| {
+            selected
+                .iter()
+                .filter(|target| BuildTarget::from_id(&target.backend) == Some(backend))
+                .map(|target| {
+                    NativeNames::resolve(target, package_name)
+                        .expect("preflight validates native names")
+                        .expect("host targets have native names")
+                        .code
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let haskell_namespaces = namespaces_for(BuildTarget::Haskell);
+        let swift_namespaces = namespaces_for(BuildTarget::Swift);
         let backends = selected
             .iter()
             .filter_map(|target| BuildTarget::from_id(&target.backend))
@@ -559,7 +536,6 @@ fn build_one_package(
             pkg_dir,
             &haskell_namespaces,
             &swift_namespaces,
-            &java_namespaces,
             &backends,
         )
     } else {
@@ -673,7 +649,34 @@ fn build_one_package(
     );
     for (target, result) in selected.iter().zip(results) {
         match result {
-            Ok(()) => {}
+            Ok(()) => {
+                if let Some(naming) = &target.naming {
+                    for entry in &naming.entries {
+                        let field = &entry.key;
+                        let name = entry.string_value();
+                        if let Some(reason) =
+                            native_package::explicit_import_issue(&target.backend, field, name)
+                        {
+                            cap_errln!(
+                                cap,
+                                "warning: target `{}`: {reason}. Choose a different `{field}` in the `naming` block to import this library normally (configured: `{}`).",
+                                target.name().escape_debug(),
+                                name.escape_debug()
+                            );
+                        }
+                        if let Some(reason) =
+                            native_package::explicit_windows_issue(&target.backend, field, name)
+                        {
+                            cap_errln!(
+                                cap,
+                                "warning: target `{}`: {reason}. Choose a different `{field}` in the `naming` block for portable use (configured: `{}`).",
+                                target.name().escape_debug(),
+                                name.escape_debug()
+                            );
+                        }
+                    }
+                }
+            }
             Err(BackendError::UnknownBackend(msg)) => {
                 if skip_unsupported && !explicit {
                     cap_errln!(
@@ -935,13 +938,22 @@ fn dispatch_target(
     }
 }
 
-/// JS backend. Validates target keys, creates the output directory,
-/// and emits a single `<ns>.js` ES module exporting the branded
-/// `create<Handle>(host)` factory. The namespace (the artifact stem)
-/// defaults to the kio package name; the `namespace` key overrides it.
-/// Every Kio module gets inlined into the factory body as a
-/// closure-scoped IIFE; nothing escapes to `globalThis`. See
-/// `specs/backends/js.md` § Output layout.
+fn native_names(
+    target: &TargetBlock,
+    package: &crate::prime::typer::ValidatedPrimePackage,
+) -> Result<NativeNames, BackendError> {
+    let source_name = &package
+        .package_file()
+        .expect("kio build validates the package before dispatch")
+        .entry()
+        .package_name;
+    Ok(NativeNames::resolve(target, source_name)
+        .map_err(BackendError::Build)?
+        .expect("host targets have native names"))
+}
+
+/// The npm export map points at the generated ES module. Its `create` factory
+/// keeps each package instance's module bindings in its own closure.
 fn js_backend(
     cwd: &Path,
     target: &TargetBlock,
@@ -957,9 +969,6 @@ fn js_backend(
         .expect("kio build passes skip_ok = false, so the root is always typechecked");
     let package_label = build_timing::package_label(package.package());
     let mut out_dir: Option<&str> = None;
-    let namespace = BuildTarget::Js
-        .namespace_override(target)
-        .map_err(BackendError::Build)?;
     for entry in &target.entries {
         match BuildTarget::Js.key(&entry.key) {
             Some("out") => {
@@ -968,13 +977,11 @@ fn js_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("namespace" | "baseline") => {}
+            Some("naming" | "baseline") => {}
             _ => {
-                let other = &entry.key;
-                return Err(BackendError::Build(format!(
-                    "unknown key `{other}` for the `js` backend \
-                     (recognized: `out`, `namespace`, `baseline`)"
-                )));
+                return Err(BackendError::Build(
+                    BuildTarget::Js.unknown_key_message(&entry.key),
+                ));
             }
         }
     }
@@ -986,6 +993,10 @@ fn js_backend(
             "`out` must be a path relative to the package root, got `{out}`"
         )));
     }
+    let NativeNames {
+        code: ns,
+        dependency: native_name,
+    } = native_names(target, package)?;
     let target_dir = cwd.join(out_path);
     // The signature supplies historic name claims and participates in the
     // artifact key even when a retired host property has no live reader.
@@ -1028,9 +1039,6 @@ fn js_backend(
         .entry()
         .package_name
         .clone();
-    let ns: String = namespace
-        .map(|s| s.to_owned())
-        .unwrap_or_else(|| BuildTarget::Js.default_namespace(&pkg_name));
 
     // The recover → optimize → route → annotate prefix is backend-agnostic
     // and computed once for the whole build (see `SharedRoutedPackage`),
@@ -1051,7 +1059,6 @@ fn js_backend(
     let emit_start = Instant::now();
     let js = backends::js::lower_package_to_factory_module_with_histories(
         recovered_routed,
-        &ns,
         Some(emit_cache),
         javascript_runtime_baseline(target),
         sig,
@@ -1071,9 +1078,11 @@ fn js_backend(
         BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&out_file)))
     })?;
     let manifest = target_dir.join("package.json");
-    fs::write(&manifest, native_package::npm_manifest(&ns, false)).map_err(|e| {
-        BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&manifest)))
-    })?;
+    fs::write(
+        &manifest,
+        native_package::npm_manifest(&native_name, &ns, false),
+    )
+    .map_err(|e| BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&manifest))))?;
     let write_ms = build_timing::elapsed_ms(write_start);
 
     let artifact_store_start = Instant::now();
@@ -1102,7 +1111,7 @@ fn js_backend(
 /// **byte-identical** to `target=js`, plus a generated `<ns>.d.ts`
 /// sidecar — the typed FFI skin (`backends::ts::lower_package_to_dts`).
 /// The namespace (the shared artifact stem) defaults to the kio package
-/// name; the `namespace` key overrides it. No separate body emitter: the
+/// name. No separate body emitter: the
 /// body *is* the JS backend's, and the `.d.ts` is type annotations for it
 /// (per `specs/backends/ts.md`).
 fn ts_backend(
@@ -1120,9 +1129,6 @@ fn ts_backend(
         .expect("kio build passes skip_ok = false, so the root is always typechecked");
     let package_label = build_timing::package_label(package.package());
     let mut out_dir: Option<&str> = None;
-    let namespace = BuildTarget::Ts
-        .namespace_override(target)
-        .map_err(BackendError::Build)?;
     for entry in &target.entries {
         match BuildTarget::Ts.key(&entry.key) {
             Some("out") => {
@@ -1131,13 +1137,11 @@ fn ts_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("namespace" | "baseline") => {}
+            Some("naming" | "baseline") => {}
             _ => {
-                let other = &entry.key;
-                return Err(BackendError::Build(format!(
-                    "unknown key `{other}` for the `ts` backend \
-                     (recognized: `out`, `namespace`, `baseline`)"
-                )));
+                return Err(BackendError::Build(
+                    BuildTarget::Ts.unknown_key_message(&entry.key),
+                ));
             }
         }
     }
@@ -1149,6 +1153,10 @@ fn ts_backend(
             "`out` must be a path relative to the package root, got `{out}`"
         )));
     }
+    let NativeNames {
+        code: ns,
+        dependency: native_name,
+    } = native_names(target, package)?;
     let target_dir = cwd.join(out_path);
     // Both artifacts use the same historic names. The declaration file also
     // retains optional deprecated host properties and their type dependencies.
@@ -1191,9 +1199,6 @@ fn ts_backend(
         .entry()
         .package_name
         .clone();
-    let ns: String = namespace
-        .map(|s| s.to_owned())
-        .unwrap_or_else(|| BuildTarget::Ts.default_namespace(&pkg_name));
 
     let recovered_routed = routed.get();
 
@@ -1209,15 +1214,12 @@ fn ts_backend(
     let host_history = &names.host;
 
     // The `.js` is the JS backend's, byte-identical: the *same* emitter
-    // entry point, same shared `Package<Routed>`, same emit cache, same
-    // resolved namespace (so the branded factory bytes match). The
-    // `.d.ts` is the only TS-specific artifact. It renders the live FFI skin
-    // plus the optional deprecated source facade prepared from sealed history,
-    // all branded off the same `ns`.
+    // entry point, same shared `Package<Routed>`, and same emit cache. The
+    // `.d.ts` renders the live typed facade and any optional deprecated
+    // declarations from sealed history.
     let emit_start = Instant::now();
     let js = backends::js::lower_package_to_factory_module_with_histories(
         recovered_routed,
-        &ns,
         Some(emit_cache),
         javascript_runtime_baseline(target),
         sig,
@@ -1232,7 +1234,7 @@ fn ts_backend(
     })?;
     let dts = backends::ts::lower_package_to_dts_with_histories(
         recovered_routed,
-        &ns,
+        &pkg_name,
         sig,
         history,
         host_history,
@@ -1256,9 +1258,11 @@ fn ts_backend(
         BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&dts_file)))
     })?;
     let manifest = target_dir.join("package.json");
-    fs::write(&manifest, native_package::npm_manifest(&ns, true)).map_err(|e| {
-        BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&manifest)))
-    })?;
+    fs::write(
+        &manifest,
+        native_package::npm_manifest(&native_name, &ns, true),
+    )
+    .map_err(|e| BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&manifest))))?;
     let write_ms = build_timing::elapsed_ms(write_start);
 
     let artifact_store_start = Instant::now();
@@ -1285,8 +1289,7 @@ fn ts_backend(
 /// emits a self-contained multi-file Go package (`pkg.go`, `host.go`,
 /// `shapes.go`, `ffi.go`, `kio_runtime.go`, all declaring the package's
 /// namespace as their `package` clause) exposing `New(host)`.
-/// The namespace defaults to the kio
-/// package name; the `namespace` key overrides it. Every emitted file
+/// The Go package clause and module path resolve independently. Every emitted file
 /// lives flat at the top of the output directory (a Go package is one
 /// directory). See `specs/backends/go.md` § Output layout.
 fn go_backend(
@@ -1303,9 +1306,6 @@ fn go_backend(
         .expect("kio build passes skip_ok = false, so the root is always typechecked");
     let package_label = build_timing::package_label(package.package());
     let mut out_dir: Option<&str> = None;
-    let namespace = BuildTarget::Go
-        .namespace_override(target)
-        .map_err(BackendError::Build)?;
     for entry in &target.entries {
         match BuildTarget::Go.key(&entry.key) {
             Some("out") => {
@@ -1314,13 +1314,11 @@ fn go_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("namespace" | "baseline") => {}
+            Some("naming" | "baseline") => {}
             _ => {
-                let other = &entry.key;
-                return Err(BackendError::Build(format!(
-                    "unknown key `{other}` for the `go` backend \
-                     (recognized: `out`, `namespace`, `baseline`)"
-                )));
+                return Err(BackendError::Build(
+                    BuildTarget::Go.unknown_key_message(&entry.key),
+                ));
             }
         }
     }
@@ -1332,6 +1330,10 @@ fn go_backend(
             "`out` must be a path relative to the package root, got `{out}`"
         )));
     }
+    let NativeNames {
+        code: ns,
+        dependency: native_name,
+    } = native_names(target, package)?;
     let target_dir = cwd.join(out_path);
     let sig_content = read_sig_content(
         cwd,
@@ -1372,9 +1374,6 @@ fn go_backend(
         .entry()
         .package_name
         .clone();
-    let ns: String = namespace
-        .map(|s| s.to_owned())
-        .unwrap_or_else(|| BuildTarget::Go.default_namespace(&pkg_name));
 
     let recovered_root = routed.get();
 
@@ -1413,7 +1412,10 @@ fn go_backend(
         .resolve_baseline(target)
         .map_err(BackendError::Build)?
         .expect("Go has a generation baseline");
-    write("go.mod", &native_package::go_manifest(&ns, baseline))?;
+    write(
+        "go.mod",
+        &native_package::go_manifest(&native_name, baseline),
+    )?;
     let write_ms = build_timing::elapsed_ms(write_start);
 
     let artifact_store_start = Instant::now();
@@ -1441,10 +1443,6 @@ type PythonNameDeltas = (
     Vec<crate::backends::public_names::PublicNameDelta>,
 );
 
-/// Python backend. Validates target keys, creates the output directory,
-/// and emits a local distribution with a branded `create_<ns>(host)` factory
-/// and typed stubs. The namespace defaults to the Kio package name; the
-/// `namespace` key overrides it. See `specs/backends/python.md` § Output layout.
 struct PreparedBuildSignature {
     source: String,
     file: crate::ast::SignatureFile<crate::ast::Surface>,
@@ -1456,10 +1454,7 @@ struct PreparedBuildSignature {
     go_history: Option<Result<Vec<crate::backends::public_names::PublicNameDelta>, String>>,
     rust_name_history: Option<crate::backends::rust::RustNameHistories>,
     python_history: Option<Result<PythonNameDeltas, String>>,
-    java_history: std::collections::BTreeMap<
-        String,
-        Result<Vec<crate::backends::public_names::PublicNameDelta>, String>,
-    >,
+    java_history: Option<Result<Vec<crate::backends::public_names::PublicNameDelta>, String>>,
     swift_history: std::collections::BTreeMap<
         String,
         Result<Vec<crate::backends::public_names::PublicNameDelta>, String>,
@@ -1475,7 +1470,6 @@ fn prepare_build_signature_for_targets(
     cwd: &Path,
     namespaces: &std::collections::BTreeSet<String>,
     swift_namespaces: &std::collections::BTreeSet<String>,
-    java_namespaces: &std::collections::BTreeSet<String>,
     backends: &[BuildTarget],
 ) -> Option<PreparedBuildSignature> {
     let package_name = &package.package_file()?.package_name;
@@ -1499,15 +1493,9 @@ fn prepare_build_signature_for_targets(
             )
         })
         .collect::<Vec<_>>();
-    let mut java_indexes = java_namespaces
-        .iter()
-        .map(|namespace| {
-            (
-                namespace.clone(),
-                crate::backends::java::JavaHistoryIndex::new(package, &file, namespace),
-            )
-        })
-        .collect::<Vec<_>>();
+    let mut java_index = backends
+        .contains(&BuildTarget::Java)
+        .then(|| crate::backends::java::JavaHistoryIndex::new(package, &file));
     let ts = backends.contains(&BuildTarget::Ts);
     let js_ts = ts || backends.contains(&BuildTarget::Js);
     let go = backends.contains(&BuildTarget::Go);
@@ -1531,7 +1519,7 @@ fn prepare_build_signature_for_targets(
         for (_, index) in &mut swift_indexes {
             index.observe(generation, epoch);
         }
-        for (_, index) in &mut java_indexes {
+        if let Some(index) = &mut java_index {
             index.observe(generation, epoch);
         }
         if let Some(index) = &mut js_ts_index {
@@ -1568,10 +1556,7 @@ fn prepare_build_signature_for_targets(
             .into_iter()
             .map(|(namespace, index)| (namespace, index.finish()))
             .collect(),
-        java_history: java_indexes
-            .into_iter()
-            .map(|(namespace, index)| (namespace, index.finish()))
-            .collect(),
+        java_history: java_index.map(|index| index.finish()),
         js_ts_history: js_ts_index.map(|index| index.finish()),
         ts_catalog_history: type_catalog.map(|index| index.finish_checked()),
         js_ts_host_history: js_ts_host_index.map(|index| index.finish_checked()),
@@ -1585,6 +1570,8 @@ fn prepare_build_signature_for_targets(
     })
 }
 
+/// The wheel's distribution name and the import package that owns `create`
+/// resolve independently.
 fn python_backend(
     cwd: &Path,
     target: &TargetBlock,
@@ -1600,9 +1587,6 @@ fn python_backend(
         .expect("kio build passes skip_ok = false, so the root is always typechecked");
     let package_label = build_timing::package_label(package.package());
     let mut out_dir: Option<&str> = None;
-    let namespace = BuildTarget::Python
-        .namespace_override(target)
-        .map_err(BackendError::Build)?;
     for entry in &target.entries {
         match BuildTarget::Python.key(&entry.key) {
             Some("out") => {
@@ -1611,13 +1595,11 @@ fn python_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("namespace" | "baseline") => {}
+            Some("naming" | "baseline") => {}
             _ => {
-                let other = &entry.key;
-                return Err(BackendError::Build(format!(
-                    "unknown key `{other}` for the `python` backend \
-                     (recognized: `out`, `namespace`, `baseline`)"
-                )));
+                return Err(BackendError::Build(
+                    BuildTarget::Python.unknown_key_message(&entry.key),
+                ));
             }
         }
     }
@@ -1629,6 +1611,10 @@ fn python_backend(
             "`out` must be a path relative to the package root, got `{out}`"
         )));
     }
+    let NativeNames {
+        code: ns,
+        dependency: native_name,
+    } = native_names(target, package)?;
     let target_dir = cwd.join(out_path);
     let pkg_name = package
         .package_file()
@@ -1673,9 +1659,6 @@ fn python_backend(
     prepare_target_dir(&target_dir)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
-    let ns: String = namespace
-        .map(|s| s.to_owned())
-        .unwrap_or_else(|| BuildTarget::Python.default_namespace(&pkg_name));
     let recovered_routed = routed.get();
 
     let emit_start = Instant::now();
@@ -1730,7 +1713,8 @@ fn python_backend(
         .resolve_baseline(target)
         .map_err(BackendError::Build)?
         .expect("Python has a generation baseline");
-    let (manifest, setup, source_manifest, pth) = native_package::python_metadata(&ns, baseline);
+    let (manifest, setup, source_manifest, pth) =
+        native_package::python_metadata(&native_name, &ns, baseline);
     for (relative, contents) in [
         ("pyproject.toml", manifest.as_str()),
         ("setup.py", setup.as_str()),
@@ -1785,9 +1769,6 @@ fn java_backend(
         .expect("kio build passes skip_ok = false, so the root is always typechecked");
     let package_label = build_timing::package_label(package.package());
     let mut out_dir: Option<&str> = None;
-    let namespace = BuildTarget::Java
-        .namespace_override(target)
-        .map_err(BackendError::Build)?;
     for entry in &target.entries {
         match BuildTarget::Java.key(&entry.key) {
             Some("out") => {
@@ -1796,13 +1777,11 @@ fn java_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("namespace" | "baseline") => {}
+            Some("naming" | "baseline") => {}
             _ => {
-                let other = &entry.key;
-                return Err(BackendError::Build(format!(
-                    "unknown key `{other}` for the `java` backend \
-                     (recognized: `out`, `namespace`, `baseline`)"
-                )));
+                return Err(BackendError::Build(
+                    BuildTarget::Java.unknown_key_message(&entry.key),
+                ));
             }
         }
     }
@@ -1814,6 +1793,10 @@ fn java_backend(
             "`out` must be a path relative to the package root, got `{out}`"
         )));
     }
+    let NativeNames {
+        code: namespace_str,
+        dependency: native_name,
+    } = native_names(target, package)?;
     let target_dir = cwd.join(out_path);
     let pkg_name = package
         .package_file()
@@ -1821,17 +1804,6 @@ fn java_backend(
         .entry()
         .package_name
         .clone();
-    let namespace_str: String = namespace
-        .map(|s| s.to_owned())
-        .unwrap_or_else(|| BuildTarget::Java.default_namespace(&pkg_name));
-    let jar = native_package::java_archive_filename(&namespace_str);
-    if !crate::backends::skin::native_ascii_component_fits(&jar) {
-        return Err(BackendError::Build(format!(
-            "Java namespace `{namespace_str}` produces Maven JAR filename `{jar}` of {} bytes, exceeding the native filename component limit of {} bytes",
-            jar.len(),
-            crate::backends::skin::NATIVE_ASCII_COMPONENT_MAX
-        )));
-    }
     let sig_content = read_sig_content(
         cwd,
         &package
@@ -1861,9 +1833,6 @@ fn java_backend(
         );
         return Ok(());
     }
-    let prepare_start = Instant::now();
-    prepare_target_dir(&target_dir)?;
-    let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let recovered_routed = routed.get();
 
@@ -1872,7 +1841,6 @@ fn java_backend(
             let (sig, history) = replay_java_history_for_build(
                 content,
                 &pkg_name,
-                &namespace_str,
                 package.package(),
                 routed.signature,
             )?;
@@ -1894,6 +1862,10 @@ fn java_backend(
         ))
     })?;
     let emit_ms = build_timing::elapsed_ms(emit_start);
+
+    let prepare_start = Instant::now();
+    prepare_target_dir(&target_dir)?;
+    let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let write_start = Instant::now();
     let ns_dir = namespace_str
@@ -1918,7 +1890,7 @@ fn java_backend(
     let manifest = target_dir.join("pom.xml");
     fs::write(
         &manifest,
-        native_package::java_manifest(&namespace_str, baseline),
+        native_package::java_manifest(&pkg_name, &native_name, &namespace_str, baseline),
     )
     .map_err(|e| BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&manifest))))?;
     let write_ms = build_timing::elapsed_ms(write_start);
@@ -1943,15 +1915,8 @@ fn java_backend(
     Ok(())
 }
 
-/// Swift backend. Validates target keys, creates the output directory, and
-/// emits a self-contained multi-file Swift package (`pkg.swift`,
-/// `host.swift`, `shapes.swift`, `ffi.swift`, `kio_runtime.swift`) exposing
-/// a branded `create<Handle>(host:)` factory. The module name is the
-/// package's namespace (published in the `pkg.swift` marker, imposed at
-/// compile time via `-module-name`, since Swift sources carry no module
-/// declaration); it defaults to the PascalCase of the kio package name and
-/// the `namespace` key overrides it. See `specs/backends/swift.md`
-/// § Output layout.
+/// SwiftPM selects the library by product name. Host code imports the module
+/// that exposes `create(host:)`.
 fn swift_backend(
     cwd: &Path,
     target: &TargetBlock,
@@ -1966,9 +1931,6 @@ fn swift_backend(
         .expect("kio build passes skip_ok = false, so the root is always typechecked");
     let package_label = build_timing::package_label(package.package());
     let mut out_dir: Option<&str> = None;
-    let namespace = BuildTarget::Swift
-        .namespace_override(target)
-        .map_err(BackendError::Build)?;
     for entry in &target.entries {
         match BuildTarget::Swift.key(&entry.key) {
             Some("out") => {
@@ -1977,13 +1939,11 @@ fn swift_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("namespace" | "baseline") => {}
+            Some("naming" | "baseline") => {}
             _ => {
-                let other = &entry.key;
-                return Err(BackendError::Build(format!(
-                    "unknown key `{other}` for the `swift` backend \
-                     (recognized: `out`, `namespace`, `baseline`)"
-                )));
+                return Err(BackendError::Build(
+                    BuildTarget::Swift.unknown_key_message(&entry.key),
+                ));
             }
         }
     }
@@ -1995,6 +1955,10 @@ fn swift_backend(
             "`out` must be a path relative to the package root, got `{out}`"
         )));
     }
+    let NativeNames {
+        code: ns,
+        dependency: native_name,
+    } = native_names(target, package)?;
     let target_dir = cwd.join(out_path);
     let sig_content = read_sig_content(
         cwd,
@@ -2035,10 +1999,6 @@ fn swift_backend(
         .entry()
         .package_name
         .clone();
-
-    let ns: String = namespace
-        .map(|s| s.to_owned())
-        .unwrap_or_else(|| BuildTarget::Swift.default_namespace(&pkg_name));
 
     let recovered_root = routed.get();
 
@@ -2083,7 +2043,7 @@ fn swift_backend(
         .expect("Swift has a generation baseline");
     write(
         "Package.swift",
-        &native_package::swift_manifest(&ns, baseline),
+        &native_package::swift_manifest(&native_name, &ns, baseline),
     )?;
     let write_ms = build_timing::elapsed_ms(write_start);
 
@@ -2107,14 +2067,8 @@ fn swift_backend(
     Ok(())
 }
 
-/// Haskell backend. Validates target keys, creates the output directory,
-/// and emits one self-contained Haskell facade (`<Ns>.hs`) exposing a branded
-/// `create<Handle>` factory. The namespace defaults to the package name
-/// PascalCased; the `namespace` key overrides it. GHC's module-name = path
-/// rule maps a dotted namespace to directories. Haskell is the native-HKT
-/// family — the body renders the IR at native Haskell types, and every
-/// emitted function is monad-polymorphic. See `specs/backends/haskell.md`
-/// § Output layout.
+/// The Cabal library exposes the root module containing `create` and the
+/// source-owned public modules. Dotted module names map to directories.
 fn haskell_backend(
     cwd: &Path,
     target: &TargetBlock,
@@ -2129,9 +2083,6 @@ fn haskell_backend(
         .expect("kio build passes skip_ok = false, so the root is always typechecked");
     let package_label = build_timing::package_label(package.package());
     let mut out_dir: Option<&str> = None;
-    let namespace = BuildTarget::Haskell
-        .namespace_override(target)
-        .map_err(BackendError::Build)?;
     for entry in &target.entries {
         match BuildTarget::Haskell.key(&entry.key) {
             Some("out") => {
@@ -2140,13 +2091,11 @@ fn haskell_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("namespace" | "baseline") => {}
+            Some("naming" | "baseline") => {}
             _ => {
-                let other = &entry.key;
-                return Err(BackendError::Build(format!(
-                    "unknown key `{other}` for the `haskell` backend \
-                     (recognized: `out`, `namespace`, `baseline`)"
-                )));
+                return Err(BackendError::Build(
+                    BuildTarget::Haskell.unknown_key_message(&entry.key),
+                ));
             }
         }
     }
@@ -2158,6 +2107,10 @@ fn haskell_backend(
             "`out` must be a path relative to the package root, got `{out}`"
         )));
     }
+    let NativeNames {
+        code: ns,
+        dependency: native_name,
+    } = native_names(target, package)?;
     let target_dir = cwd.join(out_path);
     let sig_content = read_sig_content(
         cwd,
@@ -2188,9 +2141,6 @@ fn haskell_backend(
         );
         return Ok(());
     }
-    let prepare_start = Instant::now();
-    prepare_target_dir(&target_dir)?;
-    let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let pkg_name = package
         .package_file()
@@ -2198,10 +2148,6 @@ fn haskell_backend(
         .entry()
         .package_name
         .clone();
-
-    let ns: String = namespace
-        .map(|s| s.to_owned())
-        .unwrap_or_else(|| BuildTarget::Haskell.default_namespace(&pkg_name));
 
     let recovered_root = routed.get();
 
@@ -2222,11 +2168,16 @@ fn haskell_backend(
     let haskell_pkg = backends::haskell::lower_package_with_history(
         recovered_root,
         &ns,
+        Some(&native_name),
         sig.as_deref(),
         &history,
     )
     .map_err(|e| BackendError::Build(format!("cannot emit package for `{pkg_name}`: {e}")))?;
     let emit_ms = build_timing::elapsed_ms(emit_start);
+
+    let prepare_start = Instant::now();
+    prepare_target_dir(&target_dir)?;
+    let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let write_start = Instant::now();
     // The dotted namespace maps to a directory path (GHC's module-name =
@@ -2903,17 +2854,16 @@ fn replay_swift_history_for_build<'a>(
 fn replay_java_history_for_build<'a>(
     source: &str,
     package_name: &str,
-    namespace: &str,
     package: &Package<crate::ast::Prime>,
     prepared: Option<&'a PreparedBuildSignature>,
 ) -> BuildHistoryReplay<'a, BuildNameDeltas> {
-    if let Some(prepared) = prepared.filter(|prepared| {
-        prepared.source == source
-            && prepared.file.pkg == package_name
-            && prepared.java_history.contains_key(namespace)
+    if let Some((prepared, history)) = prepared.and_then(|candidate| {
+        (candidate.source == source && candidate.file.pkg == package_name)
+            .then_some(candidate)
+            .zip(candidate.java_history.as_ref())
     }) {
         check_build_signature_prefix(&prepared.file, &prepared.prefix)?;
-        let history = prepared.java_history[namespace].as_ref().map_err(|error| {
+        let history = history.as_ref().map_err(|error| {
             BackendError::Build(format!(
                 "cannot plan Java names for `{package_name}`: {error}"
             ))
@@ -2924,7 +2874,7 @@ fn replay_java_history_for_build<'a>(
         ));
     }
     let file = parse_build_history_signature(source, package_name)?;
-    let mut index = crate::backends::java::JavaHistoryIndex::new(package, &file, namespace);
+    let mut index = crate::backends::java::JavaHistoryIndex::new(package, &file);
     let prefix = replay_build_signature_history(&file, |generation, epoch| {
         index.observe(generation, epoch);
     })?;
@@ -2990,10 +2940,9 @@ fn kio_prime_backend(
                 out_dir = Some(entry.string_value());
             }
             _ => {
-                let other = &entry.key;
-                return Err(BackendError::Build(format!(
-                    "unknown key `{other}` for the `kio-prime` backend (only `out` is recognized)"
-                )));
+                return Err(BackendError::Build(
+                    BuildTarget::KioPrime.unknown_key_message(&entry.key),
+                ));
             }
         }
     }
@@ -3181,9 +3130,6 @@ fn rust_backend(
         .expect("kio build passes skip_ok = false, so the root is always typechecked");
     let package_label = build_timing::package_label(root_package.package());
     let mut out_dir: Option<&str> = None;
-    let namespace = BuildTarget::Rust
-        .namespace_override(target)
-        .map_err(BackendError::Build)?;
     // The `thread_safety` build-block key. Absent ⇒ the historical
     // single-threaded `Rc<dyn …>` default; the three opt-in values
     // (`send` / `sync` / `send_sync`) select the `Arc`-flavored shape.
@@ -3205,14 +3151,7 @@ fn rust_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("namespace" | "baseline") => {}
-            None if entry.key == "crate_name" => {
-                return Err(BackendError::Build(
-                    "unknown key `crate_name` for the `rust` backend — renamed to \
-                     `namespace` (same meaning: sets the emitted crate's name)"
-                        .to_owned(),
-                ));
-            }
+            Some("naming" | "baseline") => {}
             Some("thread_safety") => {
                 if thread_safety_set {
                     return Err(BackendError::Build(
@@ -3223,11 +3162,9 @@ fn rust_backend(
                 thread_safety_set = true;
             }
             _ => {
-                let other = &entry.key;
-                return Err(BackendError::Build(format!(
-                    "unknown key `{other}` for the `rust` backend \
-                     (recognized: `out`, `namespace`, `baseline`, `thread_safety`)"
-                )));
+                return Err(BackendError::Build(
+                    BuildTarget::Rust.unknown_key_message(&entry.key),
+                ));
             }
         }
     }
@@ -3239,6 +3176,10 @@ fn rust_backend(
             "`out` must be a path relative to the package root, got `{out}`"
         )));
     }
+    let NativeNames {
+        code: crate_name,
+        dependency: native_name,
+    } = native_names(target, root_package)?;
     let target_dir = cwd.join(out_path);
     // The sig is a declared build input — the Rust backend re-emits a
     // removed `host fn` as a `#[deprecated]` trait method from it, so
@@ -3285,10 +3226,12 @@ fn rust_backend(
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let setup_start = Instant::now();
-    let pkg_name: String = pick_rust_package_name(root_package.package())?;
-    let crate_name: String = namespace
-        .map(|s| s.to_owned())
-        .unwrap_or_else(|| BuildTarget::Rust.default_namespace(&pkg_name));
+    let pkg_name = root_package
+        .package()
+        .package_file()
+        .expect("kio build validates the package before dispatch")
+        .package_name
+        .clone();
 
     let setup_ms = build_timing::elapsed_ms(setup_start);
 
@@ -3364,7 +3307,10 @@ fn rust_backend(
         fs::write(&path, content)
             .map_err(|e| BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&path))))
     };
-    write("Cargo.toml", &root_krate.cargo_toml)?;
+    write(
+        "Cargo.toml",
+        &backends::rust::emit_cargo_toml(&native_name, &crate_name),
+    )?;
     write("src/lib.rs", &root_krate.lib_rs)?;
     write("src/host.rs", &root_krate.host_rs)?;
     write("src/shapes.rs", &root_krate.shapes_rs)?;
@@ -3406,16 +3352,6 @@ fn rust_backend(
     Ok(())
 }
 
-fn pick_rust_package_name<P: crate::ast::Phase>(
-    package: &Package<P>,
-) -> Result<String, BackendError> {
-    Ok(package
-        .package_file()
-        .expect("kio build validates the root package file before backend dispatch")
-        .package_name
-        .clone())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3452,7 +3388,7 @@ mod tests {
             (
                 "a",
                 "alpha",
-                "target (ts, \"chosen\") { out \"typed space/\"; namespace \"Custom\" }; \
+                "target (ts, \"chosen\") { out \"typed space/\"; naming { package \"@acme/custom\" } }; \
                  target ts { out \"unselected/\" }",
             ),
             (
@@ -3477,10 +3413,10 @@ mod tests {
         assert_eq!(plan[0].package_root, root.join("a"));
         assert_eq!(plan[0].target, "chosen");
         assert_eq!(plan[0].backend, "ts");
-        assert_eq!(plan[0].namespace.as_deref(), Some("Custom"));
+        assert_eq!(plan[0].namespace.as_deref(), Some("alpha"));
         assert_eq!(plan[0].output_dir, root.join("a/typed space"));
         assert_eq!(plan[1].backend, "python");
-        assert_eq!(plan[1].namespace.as_deref(), Some("__kio_pkg_class"));
+        assert_eq!(plan[1].namespace.as_deref(), Some("class_"));
         assert_eq!(plan[1].output_dir, root.join("b/../python view"));
         assert_eq!(plan[2].backend, "js");
         assert_eq!(plan[2].namespace, None);
@@ -3489,8 +3425,8 @@ mod tests {
         }
         let encoded = serde_json::to_string(&plan).unwrap();
         let decoded: serde_json::Value = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded[0]["namespace"], "Custom");
-        assert_eq!(decoded[1]["namespace"], "__kio_pkg_class");
+        assert_eq!(decoded[0]["namespace"], "alpha");
+        assert_eq!(decoded[1]["namespace"], "class_");
         assert_eq!(decoded[2]["namespace"], serde_json::Value::Null);
         assert!(selected_output_plan(&root, "absent").is_err());
         let default_ts = selected_output_plan(&root, "ts").unwrap();
@@ -3499,44 +3435,40 @@ mod tests {
     }
 
     #[test]
-    fn selected_output_plan_derives_unit_namespace_from_current_package() {
+    fn selected_output_plan_derives_sidecar_path_independently_of_dependency_name() {
         let dir = tempfile::tempdir().unwrap();
-        for backend in ["ts", "python"] {
-            for setting in ["", "; namespace ()", "; namespace \"pinned\""] {
-                for name in ["before", "after"] {
-                    let manifest = dir.path().join(format!("{name}.pkg.kio"));
-                    fs::write(
-                        &manifest,
-                        format!(
-                            "pkg {name}; build {{ target {backend} {{ out \"out\"{setting} }} }}"
-                        ),
-                    )
-                    .unwrap();
-                    let plan = selected_output_plan(dir.path(), backend).unwrap();
-                    let expected = if setting.contains('"') {
-                        "pinned"
-                    } else {
-                        name
-                    };
-                    assert_eq!(plan[0].namespace.as_deref(), Some(expected));
-                    fs::remove_file(manifest).unwrap();
-                }
-            }
+        for (backend, setting, code_name) in [
+            ("ts", "", "alpha"),
+            ("ts", r#"; naming { package "@acme/alpha" }"#, "alpha"),
+            (
+                "python",
+                r#"; naming { distribution "acme-alpha" }"#,
+                "alpha",
+            ),
+            ("python", r#"; naming { package "Billing" }"#, "Billing"),
+        ] {
+            let manifest = dir.path().join("alpha.pkg.kio");
+            fs::write(
+                manifest,
+                format!(r#"pkg alpha; build {{ target {backend} {{ out "out"{setting} }} }}"#),
+            )
+            .unwrap();
+            let plan = selected_output_plan(dir.path(), backend).unwrap();
+            assert_eq!(plan[0].namespace.as_deref(), Some(code_name));
         }
     }
 
     #[test]
-    fn selected_output_plan_rejects_conflicts_and_invalid_typed_namespaces() {
+    fn selected_output_plan_rejects_conflicts_and_invalid_typed_names() {
         let dir = tempfile::tempdir().unwrap();
         let manifest = dir.path().join("app.pkg.kio");
         for source in [
-            "pkg app; build { target ts { out \"api.kio\" } }",
-            "pkg app; build { target ts { out \"out\"; namespace \"bad-name\" } }",
-            "pkg app; build { target ts { out \"out\"; namespace \"a\"; namespace \"b\" } }",
-            "pkg app; build { target ts { out \"out\"; namespace (); namespace () } }",
-            "pkg app; build { target ts { out \"out\"; namespace (); namespace \"a\" } }",
-            "pkg app; build { target ts { out \"out\"; namespace \"a\"; namespace () } }",
-            "pkg app; build { target ts { out \"out\"; out \"other\" } }",
+            r#"pkg app; build { target ts { out "api.kio" } }"#,
+            r#"pkg app; build { target ts { out "out"; namespace "old" } }"#,
+            r#"pkg app; build { target ts { out "out"; naming { package "@bad" } } }"#,
+            r#"pkg app; build { target ts { out "out"; naming { package "a"; package "b" } } }"#,
+            r#"pkg app; build { target ts { out "out"; naming { crate "a" } } }"#,
+            r#"pkg app; build { target ts { out "out"; out "other" } }"#,
         ] {
             fs::write(&manifest, source).unwrap();
             fs::write(dir.path().join("api.kio"), "mod api;").unwrap();
@@ -3676,8 +3608,29 @@ mod tests {
             backend: id.to_owned(),
             name: None,
             entries: Vec::new(),
+            naming: None,
             span: crate::span::Span { start: 0, end: 0 },
             leading_trivia: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn native_build_defaults_preserve_only_portable_device_stems() {
+        for (backend, code, dependency) in [
+            ("js", "con_", "con_"),
+            ("ts", "con_", "con_"),
+            ("rust", "con", "con"),
+            ("go", "con", "con_"),
+            ("python", "con_", "con-package"),
+            ("java", "con_", "con_"),
+            ("swift", "Con_", "Con"),
+            ("haskell", "Con_", "con-package"),
+        ] {
+            let names = NativeNames::resolve(&target(backend), "con")
+                .unwrap()
+                .unwrap();
+            assert_eq!(names.code, code, "{backend}");
+            assert_eq!(names.dependency, dependency, "{backend}");
         }
     }
 
@@ -4121,7 +4074,6 @@ v(1) { nonbreaking { add { mod api { pub fn lost(); } } } }";
             &dir,
             &Default::default(),
             &Default::default(),
-            &Default::default(),
             &[BuildTarget::Go, BuildTarget::Python],
         )
         .expect("validated prefix");
@@ -4150,7 +4102,6 @@ v(1) { nonbreaking { add { mod api { pub fn lost(); } } } }";
         let prepared = prepare_build_signature_for_targets(
             root.package(),
             &dir,
-            &Default::default(),
             &Default::default(),
             &Default::default(),
             &[BuildTarget::Go],
@@ -4182,7 +4133,6 @@ v(2) { breaking { remove { api.ghost; } } }";
         let prepared = prepare_build_signature_for_targets(
             root.package(),
             &dir,
-            &Default::default(),
             &Default::default(),
             &Default::default(),
             &[BuildTarget::Python],
@@ -4763,9 +4713,9 @@ v(1) {
         let package = crate::prime::typer::check_package(&package).expect("validate empty package");
         let build = crate::pass::parser::parse_build_block_body(
             r#"
-            target (js, "web") { out "out/web"; namespace "app" };
-            target (js, "worker") { out "out/worker"; namespace "app" };
-            target (js, "web") { out "out/web"; namespace "changed" }
+            target (js, "web") { out "out/web"; naming { package "app" } };
+            target (js, "worker") { out "out/worker"; naming { package "app" } };
+            target (js, "web") { out "out/web"; naming { package "changed" } }
         "#,
         )
         .unwrap();

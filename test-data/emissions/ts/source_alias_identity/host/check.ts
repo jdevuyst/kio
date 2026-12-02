@@ -1,8 +1,8 @@
-import { createApp, type AppApply, type AppTypeError, type AppTypeLambda, type AppTypes } from "../workdir/out/ts/app.js";
+import { create, type AppApply, type AppTypeError, type AppTypeLambda, type AppTypes } from "../workdir/out/ts/app.js";
 
 const left: AppTypes["api"]["A"] = { _0: "a", _1: "b" };
 const right: AppTypes["api"]["B"] = left;
-const result: AppTypes["api"]["B"] = createApp().api.echo(right);
+const result: AppTypes["api"]["B"] = create().api.echo(right);
 const pair: AppApply<AppTypes["api"]["Pair"], readonly [string]> = result;
 void pair;
 

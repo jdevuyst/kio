@@ -6,7 +6,9 @@ build {
   target java {
     out "out/java/";
     baseline v21;
-    namespace "com.import.x"
+    naming {
+      package "com.import.x"
+    }
   }
 }
 

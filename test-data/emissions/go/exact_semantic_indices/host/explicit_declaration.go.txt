@@ -1,6 +1,6 @@
 package main
 
-import p "kio/pkg-realpack"
+import p "indices"
 
 func explicitDeclaration(list p.List[numberIndex]) {
 	_ = p.Tree[numberIndex](list)

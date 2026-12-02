@@ -118,7 +118,7 @@ mod rlib_cache;
 #[path = "../shared/runner.rs"]
 mod runner;
 
-use artifact_identity::{ArtifactIdentity, ArtifactIdentityArgs, pascal_case};
+use artifact_identity::{ArtifactIdentity, ArtifactIdentityArgs};
 use canonical::{ArrayOp, CanonicalKind};
 use compiler_observer::CompilerObserver;
 use host_api::{AssocType, HostApi, TraitMethod};
@@ -245,9 +245,7 @@ fn run_coexist(
     // binary `Product` facade; reading `._0` / `._1` from both in one
     // program proves the independent crates coexist.
     driver.push_str(&format!(
-        "fn main() {{\n    let pa = {name_a}::create_{factory_a}(HostA);\n    let pb = {name_b}::create_{factory_b}(HostB);\n    pa.greeter.main.main();\n    pb.greeter.main.main();\n    pa.greeter.main.main();\n    let qa = pa.greeter.main.pair();\n    println!(\"first pair: {{}} {{}}\", qa._0, qa._1);\n    let qb = pb.greeter.main.pair();\n    println!(\"second pair: {{}} {{}}\", qb._0, qb._1);\n    let qa = pa.greeter.main.pair();\n    println!(\"first pair: {{}} {{}}\", qa._0, qa._1);\n}}\n",
-        factory_a = artifact_identity::snake_value_brand(name_a),
-        factory_b = artifact_identity::snake_value_brand(name_b),
+        "use {name_a}::create as create_first;\nuse {name_b}::create as create_second;\n\nfn main() {{\n    let pa = create_first(HostA);\n    let pb = create_second(HostB);\n    pa.greeter.main.main();\n    pb.greeter.main.main();\n    pa.greeter.main.main();\n    let qa = pa.greeter.main.pair();\n    println!(\"first pair: {{}} {{}}\", qa._0, qa._1);\n    let qb = pb.greeter.main.pair();\n    println!(\"second pair: {{}} {{}}\", qb._0, qb._1);\n    let qa = pa.greeter.main.pair();\n    println!(\"first pair: {{}} {{}}\", qa._0, qa._1);\n}}\n",
     ));
     linked_input = linked_input.with_bytes(driver.len() as u64);
     fs::write(build.path().join("driver.rs"), driver)
@@ -2111,15 +2109,6 @@ fn build_driver(
     main_body: &str,
     protocol: RunnerProtocol,
 ) -> String {
-    // Branded facade names, reconstructed from the crate name the same
-    // way the emitter derives them (`specs/backends/rust.md` § Output
-    // layout): the host contract is the handle + `Host`, the factory is
-    // `create_<ident>`. The `host` module keeps its fixed name.
-    let host_trait = format!("{}Host", pascal_case(crate_name));
-    let factory = format!(
-        "create_{}",
-        artifact_identity::snake_value_brand(crate_name)
-    );
     let mut impl_bodies = std::collections::BTreeMap::<&str, String>::new();
     // Track whether the runner's declaration-owned invariant storage needs to
     // be emitted (only when the package declares `host type Array[T]`).
@@ -2354,7 +2343,7 @@ fn build_driver(
 
     let second_instance = if protocol == RunnerProtocol::SameArtifactExchange {
         format!(
-            "    let pkgSecond = {crate_name}::{factory}(StubHost {{ exchange_label: \"second\" }});\n"
+            "    let pkgSecond = {crate_name}::create(StubHost {{ exchange_label: \"second\" }});\n"
         )
     } else {
         String::new()
@@ -2408,7 +2397,6 @@ fn build_driver(
          #![allow(unused_imports)]\n\
          #![allow(non_camel_case_types)]\n\
          \n\
-         use {crate_name}::host::{host_trait};\n\
          {selected_i32_decl}\n\
          {selected_string_decl}\n\
          {array_storage_decl}\n\
@@ -2422,7 +2410,7 @@ fn build_driver(
          {impl_body}\
          \n\
          fn main() {{\n\
-         \x20   let pkg = {crate_name}::{factory}({stub_host_ctor});\n\
+         \x20   let pkg = {crate_name}::create({stub_host_ctor});\n\
          {second_instance}\
          {main_body}\
          }}\n"
@@ -3335,7 +3323,7 @@ mod tests {
                 "impl test_pkg::host::right::Host for StubHost {\n    type Shared = i32;"
             )
         );
-        assert!(!driver.contains("impl TestPkgHost for StubHost"));
+        assert!(!driver.contains("impl test_pkg::host::Host for StubHost"));
     }
 
     #[test]

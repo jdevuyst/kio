@@ -61,7 +61,21 @@ fn configuration_fields_publish_shared_value_descriptions() {
     ] {
         let mut expected = vec![("out", Some("String"))];
         if target != "kio-prime" {
-            expected.push(("namespace", Some("() | String")));
+            expected.push(("naming", None));
+            let fields: &[&str] = match target {
+                "js" | "ts" => &["package"],
+                "rust" => &["crate", "package"],
+                "go" | "haskell" => &["module", "package"],
+                "python" => &["distribution", "package"],
+                "java" => &["artifact", "package"],
+                "swift" => &["module", "product"],
+                _ => unreachable!(),
+            };
+            cases.push((
+                ".pkg",
+                format!("pkg app; build {{ target {target} {{ naming {{ "),
+                fields.iter().map(|name| (*name, Some("String"))).collect(),
+            ));
             expected.push((
                 "baseline",
                 Some(match target {
@@ -105,9 +119,12 @@ fn configuration_fields_publish_shared_value_descriptions() {
             assert_eq!(item["kind"], 14, "{source}: {item}");
             assert_eq!(item["detail"].as_str(), detail, "{source}: {item}");
             let default = match label {
-                "cache" | "namespace" | "baseline" | "thread_safety" | "path" => Some("()"),
+                "cache" | "baseline" | "thread_safety" | "path" => Some("()"),
                 "md_out" => Some("\"out/docs-md/\""),
                 "html" => Some("\"out/docs/\""),
+                "artifact" | "crate" | "distribution" | "module" | "package" | "product" => {
+                    Some("derived from the Kio package name")
+                }
                 _ => None,
             };
             assert_eq!(
@@ -133,7 +150,7 @@ fn configuration_fields_publish_shared_value_descriptions() {
 #[test]
 fn configuration_field_hover_tracks_owner_overlay_and_parse_validity() {
     let dir = TempDir::new("configuration-field-hover");
-    dir.write("app.kio", "mod app;\nfn namespace() { () }\n");
+    dir.write("app.kio", "mod app;\nfn naming() { () }\n");
     let disk = "pkg app; build { target kio-prime { out \"out\" } }";
     let uri = path_to_file_uri(&dir.write("app.pkg.kio", disk));
     let mut lsp = LspProcess::spawn();
@@ -145,9 +162,9 @@ fn configuration_field_hover_tracks_owner_overlay_and_parse_validity() {
             Some("() | latest | es2020"),
         ),
         (
-            "pkg app; build { target js { out \"out\"; namespace ((())) } }",
-            "namespace",
-            Some("() | String"),
+            "pkg app; build { target js { out \"out\"; naming { package ((\"demo\")) } } }",
+            "package",
+            Some("String"),
         ),
         (
             "pkg app; build { cache (()); docs { md \"docs\"; md_out \"out-md\"; html \"out-html\"; support \"assets\" } }",
@@ -160,28 +177,28 @@ fn configuration_field_hover_tracks_owner_overlay_and_parse_validity() {
             Some("() | String"),
         ),
         (
-            "pkg app; build { target kio-prime { out \"out\"; namespace \"literal\" } }",
-            "namespace",
+            "pkg app; build { target kio-prime { out \"out\"; naming { package \"literal\" } } }",
+            "package",
             None,
         ),
         (
-            "pkg other; build { target js { out \"out\"; namespace () } }",
-            "namespace",
+            "pkg other; build { target js { out \"out\"; naming { package \"demo\" } } }",
+            "package",
             None,
         ),
         (
-            "pkg app; build { target js { out \"out\"; namespace (",
-            "namespace",
+            "pkg app; build { target js { out \"out\"; naming { package (",
+            "package",
             None,
         ),
         (
-            "pkg app; build { target js { out \"namespace\" } }",
-            "namespace",
+            "pkg app; build { target js { out \"naming\" } }",
+            "naming",
             None,
         ),
         (
-            "pkg app; build { target js { out \"out\"; // namespace\n } }",
-            "namespace",
+            "pkg app; build { target js { out \"out\"; // naming\n } }",
+            "naming",
             None,
         ),
     ];
@@ -194,14 +211,14 @@ fn configuration_field_hover_tracks_owner_overlay_and_parse_validity() {
         if let Some(expected) = expected {
             assert_eq!(
                 hover["contents"]["value"],
-                format!(
-                    "Configuration value: `{expected}`\n\nDefault: `{}`",
-                    if *key == "md_out" {
-                        "\"out/docs-md/\""
-                    } else {
-                        "()"
-                    }
-                ),
+                match *key {
+                    "package" => format!(
+                        "Configuration value: `{expected}`\n\nDefault: derived from the Kio package name"
+                    ),
+                    "md_out" =>
+                        format!("Configuration value: `{expected}`\n\nDefault: `\"out/docs-md/\"`"),
+                    _ => format!("Configuration value: `{expected}`\n\nDefault: `()`"),
+                },
                 "{source}: {hover}"
             );
             assert_eq!(
@@ -266,7 +283,7 @@ fn configuration_value_choices_insert_defaults_and_named_modes() {
     dir.write("app.kio", "mod app;\n");
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
-    let mut cases = vec![
+    let cases = vec![
         (".pkg", "pkg app; build { cache | }".to_owned(), vec!["()"], "() | String"),
         (".pkg", "pkg app; build { docs { md \"docs\"; md_out | } }".to_owned(), vec!["\"out/docs-md/\"", "()"], "() | String"),
         (".pkg", "pkg app; build { docs { md \"docs\"; html ((|)) } }".to_owned(), vec!["\"out/docs/\"", "()"], "() | String"),
@@ -279,20 +296,12 @@ fn configuration_value_choices_insert_defaults_and_named_modes() {
         (".dep", "dep app; source { git \"https://example.invalid/dep\"; ref \"main\"; path | }".to_owned(), vec!["()"], "() | String"),
         (".lock", "lock app; resolved { git \"https://example.invalid/dep\"; ref \"main\"; commit \"abc\"; sig \"digest\"; path | }".to_owned(), vec!["()"], "() | String"),
         (".pkg", "pkg app; build { target js { out | } }".to_owned(), vec![], "String"),
+        (".pkg", "pkg app; build { target js { naming { package ((|)) } } }".to_owned(), vec![], "String"),
+        (".pkg", "pkg app; build { target rust { naming { crate | } } }".to_owned(), vec![], "String"),
         (".pkg", "pkg app; build { docs { md | } }".to_owned(), vec![], "String"),
         (".pkg", "pkg app; build { target rust { out \"out\"; thread_safety \"se|nd\" } }".to_owned(), vec![], ""),
         (".pkg", "pkg app; build { target rust { out \"out\"; thread_safety // se|nd\n } }".to_owned(), vec![], ""),
     ];
-    for target in [
-        "go", "haskell", "java", "js", "python", "rust", "swift", "ts",
-    ] {
-        cases.push((
-            ".pkg",
-            format!("pkg app; build {{ target {target} {{ out \"out\"; namespace | }} }}"),
-            vec!["()"],
-            "() | String",
-        ));
-    }
     for (index, (kind, marked, expected, description)) in cases.iter().enumerate() {
         let uri = path_to_file_uri(&dir.path().join(format!("app{kind}.kio")));
         let cursor = marked.find('|').unwrap();
@@ -738,12 +747,7 @@ fn closed_cases() -> Vec<ClosedCase> {
     ] {
         let mut keys = vec![("out", " \"out\"; } }")];
         if target != "kio-prime" {
-            let namespace = if matches!(target, "swift" | "haskell") {
-                " \"App\"; } }"
-            } else {
-                " \"app\"; } }"
-            };
-            keys.push(("namespace", namespace));
+            keys.push(("naming", " {} } }"));
             keys.push(("baseline", " () } }"));
         }
         if target == "rust" {
@@ -761,6 +765,14 @@ fn closed_cases() -> Vec<ClosedCase> {
             &keys,
         );
     }
+    add(
+        ".pkg",
+        "pkg app; build { target rust { naming { ",
+        &[
+            ("crate", " \"native\" } } }"),
+            ("package", " \"cargo-package\" } } }"),
+        ],
+    );
     add(
         ".pkg",
         "pkg app; build { docs { ",

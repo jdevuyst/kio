@@ -4,5 +4,5 @@ version: 0.0.0
 build-type: Simple
 executable long-owner-filename-test
   main-is: Host.hs
-  build-depends: base, kio-long-names
+  build-depends: base, long-names
   default-language: Haskell2010

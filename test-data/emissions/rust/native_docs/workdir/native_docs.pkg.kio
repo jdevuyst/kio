@@ -6,7 +6,9 @@ build {
   target rust {
     out "out/rust/";
     baseline v1_85;
-    namespace "NativeDocs"
+    naming {
+      crate "NativeDocs"
+    }
   }
 }
 

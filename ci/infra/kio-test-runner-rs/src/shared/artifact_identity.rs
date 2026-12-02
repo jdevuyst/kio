@@ -100,6 +100,9 @@ const JAVA_KEYWORDS: &[&str] = &[
     "while",
 ];
 
+const PYTHON_STDLIB_ROOT_NAMES: &[&str] =
+    include!("../../../../../kio-rs/src/backends/python/stdlib_root_names.rs");
+
 const PYTHON_KEYWORDS: &[&str] = &[
     "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue",
     "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import",
@@ -318,54 +321,67 @@ fn resolve(
         });
     }
     let namespace = match backend {
-        "js" | "ts" => package_name.to_owned(),
+        "js" | "ts" => portable_stem(package_name.to_owned()),
         "python" => {
-            if PYTHON_KEYWORDS.contains(&package_name) || python_static_namespace(package_name) {
-                escape_default(package_name)
-            } else {
-                package_name.to_owned()
-            }
-        }
-        "java" => {
-            if JAVA_KEYWORDS.contains(&package_name)
-                || matches!(
-                    source_brand(package_name, false).as_str(),
-                    "KioRuntime" | "Shapes"
-                )
+            if PYTHON_KEYWORDS.contains(&package_name)
+                || python_static_namespace(package_name)
+                || PYTHON_STDLIB_ROOT_NAMES
+                    .binary_search(&package_name)
+                    .is_ok()
             {
-                escape_default(package_name)
+                format!("{package_name}_")
             } else {
-                package_name.to_owned()
+                portable_stem(package_name.to_owned())
             }
         }
+        "java" if package_name == "java" => "java_".to_owned(),
+        "java" => portable_stem(keyword_escape(package_name, JAVA_KEYWORDS)),
+        "rust" if package_name == "std" => "std_".to_owned(),
         "rust" => keyword_escape(package_name, RUST_KEYWORDS),
         "go" => {
-            if GO_KEYWORDS.contains(&package_name) || matches!(package_name, "internal" | "main") {
-                escape_default(package_name)
+            if GO_KEYWORDS.contains(&package_name) || package_name == "main" {
+                format!("{package_name}_")
             } else {
                 package_name.to_owned()
             }
         }
         "swift" => {
-            let base = source_brand(package_name, false);
+            let base = source_package_type_name(package_name);
             if SWIFT_RESERVED.contains(&base.as_str()) || swift_support_brand_collision(&base) {
-                source_brand(package_name, true)
+                let stem = base.trim_end_matches('_');
+                format!("{stem}Package{}", &base[stem.len()..])
             } else {
-                base
+                portable_stem(base)
             }
         }
         "haskell" => {
-            let base = source_brand(package_name, false);
+            let base = source_package_type_name(package_name);
             if matches!(base.as_str(), "Main" | "Prelude") {
-                source_brand(package_name, true)
+                format!("{base}Package")
             } else {
-                base
+                portable_stem(base)
             }
         }
         "kio-prime" => package_name.to_owned(),
         _ => return Err(format!("unknown runner backend `{backend}`")),
     };
     Ok(namespace)
+}
+
+/// Artifact identities here are ASCII identifiers without extensions.
+pub(crate) fn windows_device_stem(name: &str) -> bool {
+    let lowercase = name.to_ascii_lowercase();
+    matches!(lowercase.as_str(), "con" | "prn" | "aux" | "nul")
+        || (lowercase.starts_with("com") || lowercase.starts_with("lpt"))
+            && lowercase.len() == 4
+            && matches!(lowercase.as_bytes()[3], b'1'..=b'9')
+}
+
+fn portable_stem(mut name: String) -> String {
+    if windows_device_stem(&name) {
+        name.push('_');
+    }
+    name
 }
 
 fn ascii_ident(value: &str) -> bool {
@@ -404,21 +420,9 @@ fn validate_explicit_namespace(backend: &str, value: &str) -> Result<(), String>
                 && !PYTHON_KEYWORDS.contains(&value)
                 && !python_static_namespace(value)
         }
-        "java" => {
-            let segments_ok = value.split('.').all(java_ident);
-            let brand = pascal_case(value.rsplit('.').next().unwrap_or(value));
-            segments_ok
-                && !value
-                    .split('.')
-                    .any(|segment| JAVA_KEYWORDS.contains(&segment))
-                && !value
-                    .rsplit('.')
-                    .next()
-                    .unwrap_or(value)
-                    .trim_matches('_')
-                    .is_empty()
-                && !matches!(brand.as_str(), "KioRuntime" | "Shapes")
-        }
+        "java" => value
+            .split('.')
+            .all(|segment| java_ident(segment) && !JAVA_KEYWORDS.contains(&segment)),
         "rust" => {
             let mut chars = value.chars();
             let grammar_ok = chars
@@ -436,10 +440,7 @@ fn validate_explicit_namespace(backend: &str, value: &str) -> Result<(), String>
                 .next()
                 .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
                 && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-            grammar_ok
-                && !GO_KEYWORDS.contains(&value)
-                && !matches!(value, "internal" | "main")
-                && value != "_"
+            grammar_ok && !GO_KEYWORDS.contains(&value) && value != "main" && value != "_"
         }
         "swift" => {
             let mut chars = value.chars();
@@ -477,43 +478,20 @@ fn java_ident(value: &str) -> bool {
 
 fn keyword_escape(name: &str, keywords: &[&str]) -> String {
     if keywords.contains(&name) {
-        escape_default(name)
+        format!("{name}_")
     } else {
         name.to_owned()
     }
 }
 
-pub(crate) fn pascal_case(name: &str) -> String {
-    if let Some(encoded) = name.strip_prefix("__kio_pkg_") {
-        let decoded = encoded.replace("_u", "_");
-        if kio_package_name(&decoded)
-            && !decoded.starts_with('_')
-            && !decoded.ends_with('_')
-            && escape_default(&decoded) == name
-        {
-            return source_brand(&decoded, true);
-        }
-    }
-    if kio_package_name(name) {
-        return source_brand(name, false);
-    }
-    format!(
-        "KioNs_{}",
-        name.bytes()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
-    )
-}
-
-fn escape_default(name: &str) -> String {
-    format!("__kio_pkg_{}", name.replace('_', "_u"))
-}
-
-fn source_brand(name: &str, force_frame: bool) -> String {
-    let leading = name.len() - name.trim_start_matches('_').len();
+#[allow(dead_code)] // Only runners with source-named package types need this spelling.
+pub(crate) fn source_package_type_name(name: &str) -> String {
     let trailing = name.len() - name.trim_end_matches('_').len();
-    let words = name
-        .trim_matches('_')
+    format!("{}{}", title_words(name), "_".repeat(trailing))
+}
+
+fn title_words(name: &str) -> String {
+    name.trim_matches('_')
         .split('_')
         .map(|word| {
             let mut chars = word.chars();
@@ -522,49 +500,7 @@ fn source_brand(name: &str, force_frame: bool) -> String {
                 .map(|first| first.to_ascii_uppercase().to_string() + chars.as_str())
                 .unwrap_or_default()
         })
-        .collect::<String>();
-    let title = format!("{}{words}{}", "_".repeat(leading), "_".repeat(trailing));
-    if force_frame || leading > 0 || trailing > 0 {
-        format!("KioPkg_{}", title.replace('_', "_u"))
-    } else {
-        title
-    }
-}
-
-#[cfg(any(feature = "rust", feature = "python", test))]
-#[allow(dead_code)] // Each binary compiles this module with the workspace's feature set.
-pub(crate) fn value_brand(namespace: &str) -> String {
-    let brand = pascal_case(namespace);
-    if brand.starts_with("KioPkg_") || brand.starts_with("KioNs_") {
-        brand
-    } else {
-        brand[..1].to_ascii_lowercase() + &brand[1..]
-    }
-}
-
-#[cfg(any(feature = "rust", feature = "python", test))]
-#[allow(dead_code)]
-pub(crate) fn snake_value_brand(namespace: &str) -> String {
-    if let Some(encoded) = namespace.strip_prefix("__kio_pkg_") {
-        let decoded = encoded.replace("_u", "_");
-        if kio_package_name(&decoded)
-            && !decoded.starts_with('_')
-            && !decoded.ends_with('_')
-            && escape_default(&decoded) == namespace
-        {
-            return format!("__kio_pkg_{}", decoded.replace('_', "_u"));
-        }
-    }
-    if kio_package_name(namespace) {
-        return namespace.to_owned();
-    }
-    format!(
-        "__kio_ns_{}",
-        namespace
-            .bytes()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-    )
+        .collect::<String>()
 }
 
 fn python_static_namespace(name: &str) -> bool {
@@ -577,7 +513,6 @@ fn swift_support_brand_collision(name: &str) -> bool {
         "KioUnit" | "KioNative" | "KioNativeConstructor" | "Product" | "Sum"
     ) || [
         "KioFacade_",
-        "KioHostType_",
         "KioHostTypeMk_",
         "KioHostTypeIdentity_",
         "KioNewtype_",
@@ -596,67 +531,65 @@ mod tests {
     use super::*;
 
     #[test]
-    fn explicit_namespaces_keep_disjoint_brand_domains() {
-        let namespaces = [
-            "foo_bar",
-            "FooBar",
-            "a__b",
-            "KioNs_615f5f62",
-            "_foo",
-            "KioPkg__uFoo",
-            "foo_",
-            "__kio_pkg_foo_u",
-            "__kio_pkg__ufoo",
-            "__kio_pkg_foo",
-            "KioPkg_Foo",
-        ];
-        let mut brands = std::collections::BTreeSet::new();
-        let mut factories = std::collections::BTreeSet::new();
-        for namespace in namespaces {
-            for backend in ["js", "python", "java"] {
-                validate_explicit_namespace(backend, namespace).unwrap();
-            }
-            assert!(brands.insert(pascal_case(namespace)), "{namespace}");
-            assert!(factories.insert(value_brand(namespace)), "{namespace}");
-        }
-        assert_eq!(pascal_case("foo_bar"), "FooBar");
-        assert_eq!(pascal_case("FooBar"), "KioNs_466f6f426172");
-        assert_eq!(pascal_case("__kio_pkg_foo"), "KioPkg_Foo");
-        assert!(pascal_case("__kio_pkg_foo_u").starts_with("KioNs_"));
-        assert!(pascal_case("__kio_pkg__ufoo").starts_with("KioNs_"));
-    }
-
-    #[test]
     fn fixed_default_vectors_match_the_public_backend_contract() {
         let vectors = [
             ("js", "greeter", "greeter"),
+            ("js", "con", "con_"),
+            ("ts", "con", "con_"),
+            ("python", "con", "con_"),
+            ("java", "con", "con_"),
+            ("go", "con", "con"),
+            ("rust", "con", "con"),
+            ("swift", "_con", "Con_"),
+            ("haskell", "_con", "Con_"),
             ("ts", "greeter", "greeter"),
             ("python", "match", "match"),
-            ("python", "class", "__kio_pkg_class"),
-            ("python", "kio_static", "__kio_pkg_kio_ustatic"),
+            ("python", "class", "class_"),
+            ("python", "class_", "class_"),
+            ("python", "sys", "sys_"),
+            ("python", "builtins", "builtins_"),
+            ("python", "_io", "_io_"),
+            ("python", "time", "time_"),
+            ("python", "marshal", "marshal_"),
+            ("python", "errno", "errno_"),
+            ("python", "calendar", "calendar_"),
+            ("python", "json", "json_"),
+            ("python", "typing", "typing_"),
+            ("python", "winreg", "winreg_"),
+            ("python", "tomllib", "tomllib_"),
+            ("python", "profiling", "profiling_"),
+            ("python", "acme_calendar", "acme_calendar"),
+            ("python", "kio_static", "kio_static_"),
             ("python", "kio_static_v1", "kio_static_v1"),
             ("python", "kio_static_tools", "kio_static_tools"),
-            ("java", "package", "__kio_pkg_package"),
-            ("java", "shapes", "__kio_pkg_shapes"),
+            ("java", "package", "package_"),
+            ("java", "shapes", "shapes"),
             ("rust", "two_part", "two_part"),
-            ("rust", "match", "__kio_pkg_match"),
-            ("go", "select", "__kio_pkg_select"),
-            ("go", "main", "__kio_pkg_main"),
+            ("rust", "match", "match_"),
+            ("rust", "std", "std_"),
+            ("rust", "core", "core"),
+            ("go", "select", "select_"),
+            ("go", "main", "main_"),
+            ("go", "internal", "internal"),
             ("go", "unit", "unit"),
             ("go", "product", "product"),
             ("go", "sum", "sum"),
             ("go", "kio_sum", "kio_sum"),
             ("swift", "csv_reconcile", "CsvReconcile"),
-            ("swift", "foundation", "KioPkg_Foundation"),
-            ("swift", "kio_native", "KioPkg_KioNative"),
+            ("swift", "foundation", "FoundationPackage"),
+            ("swift", "_my_app_", "MyApp_"),
+            ("swift", "_kio_forall_", "KioForallPackage_"),
+            ("swift", "kio_native", "KioNativePackage"),
             (
                 "swift",
                 "kio_native_constructor",
-                "KioPkg_KioNativeConstructor",
+                "KioNativeConstructorPackage",
             ),
             ("swift", "kio_native_extra", "KioNativeExtra"),
             ("haskell", "csv_reconcile", "CsvReconcile"),
-            ("haskell", "main", "KioPkg_Main"),
+            ("haskell", "main", "MainPackage"),
+            ("haskell", "prelude", "PreludePackage"),
+            ("haskell", "_my_app_", "MyApp_"),
         ];
         for (backend, package, expected) in vectors {
             assert_eq!(resolve(backend, package, None).as_deref(), Ok(expected));
@@ -774,11 +707,17 @@ mod tests {
         for (backend, accepted) in [
             ("js", "pkg_name"),
             ("python", "pkg_name"),
+            ("python", "sys"),
+            ("python", "builtins"),
+            ("python", "_io"),
+            ("python", "__main__"),
             ("python", "kio_static_v1"),
             ("python", "kio_static_tools"),
             ("java", "com.acme.pkg"),
             ("rust", "acme-pkg"),
+            ("rust", "std"),
             ("go", "acme_pkg"),
+            ("go", "internal"),
             ("go", "unit"),
             ("go", "product"),
             ("go", "sum"),
@@ -788,6 +727,7 @@ mod tests {
             ("swift", "KioNativeExtra"),
             ("swift", "KioNativeConstructorExtra"),
             ("swift", "KioHostTypeIdentity"),
+            ("swift", "KioHostType_Example"),
             ("haskell", "Com.Acme.Pkg"),
         ] {
             validate_explicit_namespace(backend, accepted)

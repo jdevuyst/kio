@@ -1,8 +1,8 @@
 {-# LANGUAGE KindSignatures, PackageImports #-}
 module Main where
 import Data.Kind (Type)
-import qualified "kio-type" Type as P
-import qualified "kio-type" Type.Modules.Main as Api
+import qualified "namespace-facade-collision" Type as P
+import qualified "namespace-facade-collision" Type.Modules.Main as Api
 import qualified NominalHost
 
 type Identity (a :: Type) = a

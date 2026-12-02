@@ -111,13 +111,15 @@ build {
 
 `kio build haskell` writes a Cabal library under `out`. Its public namespace
 `<Ns>` defaults to the title-word-cased Kio package name (`csv_reconcile` →
-`CsvReconcile`). A default colliding with `Main` or `Prelude` uses an exact
-`KioPkg_` frame (`main` → `KioPkg_Main`); leading/trailing source underscores
-use that frame too, with remaining `_` escaped as `_u` after title word casing
-(`_my_pkg` → `KioPkg__uMyPkg`). The `namespace` target key
-([per-target keys](../package.md#per-target-keys)) preserves an explicit dotted
-GHC module path exactly. Every segment matches `[A-Z][A-Za-z0-9_']*`, and
-the whole is neither `Main` nor `Prelude`; invalid values are build errors.
+`CsvReconcile`). The conversion drops a leading underscore and retains
+trailing underscores (`_my_app_` → `MyApp_`). The defaults for `main` and
+`prelude` are `MainPackage` and `PreludePackage`, respectively. The
+`module` field in the [target naming block](../package.md#per-target-keys)
+sets an exact dotted GHC module path. Every segment matches `[A-Z][A-Za-z0-9_']*`, and
+the whole is neither `Main` nor `Prelude`. A default module named after a
+Windows device takes a trailing underscore. An explicit module with a
+device-name segment produces a warning where the path can be created and
+a path error on Windows.
 
 The output includes:
 
@@ -139,13 +141,22 @@ module-path directories. Private implementation modules appear only in
 Cabal's `other-modules`; hosts depend on the library's exposed modules.
 All generated files are rewritten by builds and are not host-editable inputs.
 
-For namespace `Greeter`, the library manifest is `kio-greeter.cabal` and its
-Cabal `name` is `kio-greeter`. Hosts use the generated manifest's `name` as
-their `build-depends` entry. The generated library version is `0.0.0`; it is
-not inferred from Kio signature-history generations. Add the generated output
-directory and the host project to a normal `cabal.project`. The library declares
-its `base` and `text` dependencies. Distinct package outputs retain their own
-artifact directories; they are not merged into one source directory.
+The Cabal library name defaults to the Kio package name with internal
+underscores replaced by hyphens and edge underscores removed. The default
+takes a `-package` suffix for `base` and `text`, the generated library's
+own dependencies. Explicitly choosing either name preserves it in the emitted
+manifest and produces a build warning. The default also adds `-package`
+for Windows device names. An explicit device name produces a warning where
+the Cabal file can be created and a path error on Windows. Set
+`naming { package "acme-greeter" }` to select a Cabal name. Cabal names
+consist of hyphen-separated alphanumeric words, each containing a nondigit.
+For `pkg greeter`, the default is `greeter.cabal`. With the override,
+`acme-greeter.cabal` declares `name: acme-greeter` while the default
+public module remains `Greeter`.
+
+Use the manifest's name in `build-depends`. The local version is
+`0.0.0`. Add both the generated output directory and host project to
+`cabal.project`. The library declares `base` and `text` as dependencies.
 
 ## Loading protocol
 
@@ -706,10 +717,10 @@ pub type { Box[A]: A { pub mk; pub get } }
 pub fn main() { print(stdout(), "hello\n"[Str]) }
 ```
 
-The generated `kio-greeter.cabal` exposes `Greeter`, `Greeter.Main`,
+The generated `greeter.cabal` exposes `Greeter`, `Greeter.Main`,
 `Greeter.Host.Source`, and `Greeter.Types.Main.Box`, alongside package-interface
 and host-type support modules. The host includes `out/haskell` in
-`cabal.project` and depends on `kio-greeter`:
+`cabal.project` and depends on `greeter`:
 
 ```haskell
 {-# LANGUAGE TypeFamilies, MultiParamTypeClasses, FlexibleInstances, KindSignatures #-}

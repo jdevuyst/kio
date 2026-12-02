@@ -241,9 +241,11 @@ source; retained prior output requires its own provenance-backed witness.
 The frozen [published 0.2.2 fixture](ci/infra/backend-compatibility/retained/0.2.2/PROVENANCE.md)
 is consumed without regeneration by
 `sh ci/infra/check-retained-output.sh <language> <baseline> <immutable-runner>`.
-The runner uses the frozen artifact's published host interface. For Python,
-use the 0.2.2 runner to consume the flat module. The checker uses the adjacent
-frozen stub package. The hash check protects archived inputs and output,
+Use an immutable runner that implements the fixture's published host
+interface. The 0.2.2 runners for JS, TS, Python, and Rust use the factory
+spellings in the frozen artifacts. The 0.2.2 Python runner also consumes
+the flat module, and the checker uses the adjacent frozen stub package.
+The hash check protects archived inputs and output,
 and the fixed protocol checks runtime results alongside current TS/Python
 declaration checking. For JS/TS a small independent public host also imports
 the untouched runtime on the selected current Node, separately from the

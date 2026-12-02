@@ -1,5 +1,5 @@
 package main
-import k "kio/pkg-realpack"
+import k "realpack"
 type vault struct { value k.Value; seed k.Value }
 type host struct { shared *vault; events []string }
 func (h *host) NumberToKio(v int) int32 {h.events=append(h.events,"number-in");return int32(v+10)}

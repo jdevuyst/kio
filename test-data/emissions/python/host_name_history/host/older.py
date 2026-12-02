@@ -1,4 +1,4 @@
-from app import create_app
+from app import create
 
 calls: list[str] = []
 
@@ -22,9 +22,9 @@ class Host:
         return self._api
 
 host = Host()
-package = create_app(host)
+package = create(host)
 other_host = Host()
-other_package = create_app(other_host)
+other_package = create(other_host)
 package.api.users.run()
 class Replacement(UserHost):
     def echo(self) -> None:

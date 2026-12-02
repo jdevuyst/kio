@@ -15,7 +15,9 @@ build {
   target ts {
     out "out/ts/";
     baseline v5_0;
-    namespace "pinned"
+    naming {
+      package "pinned"
+    }
   };
 
   target go {
@@ -50,7 +52,7 @@ build {
     // output end
     out "out/rust/";
     baseline v1_85;
-    namespace ();
+    naming {};
     thread_safety send_sync
   };
 

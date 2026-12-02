@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import parcel
-from parcel import _Packet, create_parcel
+from parcel import _Packet, create
 
 if TYPE_CHECKING:
     from parcel import PairResult
@@ -17,7 +17,7 @@ class Host:
         return value
 
 
-pkg = create_parcel(Host())
+pkg = create(Host())
 packet: _Packet[str] = pkg.api.seal("enclosed")
 assert type(packet) is _Packet
 assert pkg.api.open(packet) == "enclosed"

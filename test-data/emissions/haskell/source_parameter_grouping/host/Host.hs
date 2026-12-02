@@ -1,11 +1,11 @@
 {-# LANGUAGE FlexibleInstances, MultiParamTypeClasses, PackageImports, RankNTypes, TypeApplications, TypeFamilies #-}
 module Main (main) where
 import Data.IORef
-import "kio-source-parameters" SourceParameters.Host.Modules.Api (Types(..))
-import qualified "kio-source-parameters" SourceParameters.Host.Modules.Api as H
-import qualified "kio-source-parameters" SourceParameters as P
-import qualified "kio-source-parameters" SourceParameters.Modules.Api as Api
-import qualified "kio-source-parameters" SourceParameters.Types.Modules.Api.Pair as Pair
+import "source-parameter-grouping" SourceParameters.Host.Modules.Api (Types(..))
+import qualified "source-parameter-grouping" SourceParameters.Host.Modules.Api as H
+import qualified "source-parameter-grouping" SourceParameters as P
+import qualified "source-parameter-grouping" SourceParameters.Modules.Api as Api
+import qualified "source-parameter-grouping" SourceParameters.Types.Modules.Api.Pair as Pair
 
 data Context = Context (IORef [String])
 instance H.Types Context where

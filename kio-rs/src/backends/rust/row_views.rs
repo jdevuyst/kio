@@ -543,9 +543,8 @@ impl<T> __KioRowField<T> for T {
             projector,
         } = field;
         let bounds = format!(
-            "<{RUST_HOST_PARAMETER}: {}::host::{} + {owner}<{associated} = {primitive}>>",
-            shapes.crate_root(),
-            shapes.host_trait()
+            "<{RUST_HOST_PARAMETER}: {}::host::Host + {owner}<{associated} = {primitive}>>",
+            shapes.crate_root()
         );
         writeln!(
             out,
@@ -613,10 +612,7 @@ pub(super) fn render(
         let dependencies = prepared_alias_dependencies(&alias.plan, root);
         let mut declarations = Vec::new();
         if dependencies.host {
-            declarations.push(format!(
-                "{RUST_HOST_PARAMETER}: {crate_root}::host::{}",
-                shapes.host_trait()
-            ));
+            declarations.push(format!("{RUST_HOST_PARAMETER}: {crate_root}::host::Host",));
         }
         for binder in dependencies.binders {
             let local = scope.binders[&binder].clone();
@@ -699,10 +695,7 @@ pub(super) fn render(
             .collect::<Vec<_>>();
         conversions(
             fields,
-            &format!(
-                "{RUST_HOST_PARAMETER}: {crate_root}::host::{}",
-                shapes.host_trait()
-            ),
+            &format!("{RUST_HOST_PARAMETER}: {crate_root}::host::Host",),
             view_name,
             &field_names.into_iter().zip(params).collect::<Vec<_>>(),
             &types,

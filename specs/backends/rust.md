@@ -43,7 +43,6 @@ build {
 
   target rust {
     out "out/rust/";
-    namespace "my_kiopkg";
   }
 }
 ```
@@ -51,13 +50,10 @@ build {
 `kio build rust` writes a self-contained Cargo crate under the
 `out` directory:
 
-- `Cargo.toml` — crate manifest; `name = "my_kiopkg"` (from the
-  `namespace` build-block key, defaulting to the kio package name
-  if absent; a default that collides with a Rust keyword uses
-  `__kio_pkg_<escaped-source>`, with `_` escaped as `_u`),
-  `edition = "2024"`, zero external dependencies.
+- `Cargo.toml` declares the local Cargo package and its library crate,
+  with `edition = "2024"` and zero external dependencies.
 - `src/lib.rs` — the package's invocable surface. A single
-  `pub fn create_my_kiopkg<H: MyKiopkgHost>(host: H) -> MyKiopkg<H>`
+  `pub fn create<H: host::Host>(host: H) -> Package<H>`
   factory returns the root handle. That handle exposes one field per bridged
   top-level module, and each `export` entry is a method on its generated module
   namespace handle. Packages with callable exports expose their receiver types
@@ -71,7 +67,7 @@ build {
   `shapes::nominal::<declaring module path>::<TypeName>`. Both mappings are
   deterministic and independent.
 - `src/host.rs` — module-owned `Host` traits and the automatically implemented
-  `MyKiopkgHost` aggregate (see [§ Host record contract](#host-record-contract)).
+  `host::Host` aggregate (see [§ Host record contract](#host-record-contract)).
 - `src/ffi.rs` — a generated convenience module naming each non-Unit,
   nameable Rust type at a host-`fn` / `export`-`fn` boundary slot via a type alias
   (reached as `crate::ffi::env::<source module>::<member>::<slot>` /
@@ -92,32 +88,25 @@ build {
   and its content is the same byte-for-byte across packages built in the same
   thread-safety mode.
 
-The rust backend accepts a `namespace` build-block key setting the
-crate name — see
-[`specs/package.md` § Per-target keys](../package.md#per-target-keys).
-An explicit value must match `[A-Za-z_][A-Za-z0-9_-]*` and must not
-collide with a Rust keyword after Cargo's `-` → `_` mapping; a value
-outside that grammar is a build error.
+In the [target's naming block](../package.md#per-target-keys), `package`
+sets Cargo's `[package].name` and `crate` sets `[lib].name`. Each defaults
+from Kio `pkg`. A default crate name that collides with a Rust keyword takes
+a trailing underscore. For example, `pkg match` gives `match_::create(host)`
+while keeping the Cargo package name `match`.
+The default crate name for `pkg std` is `std_` so Cargo clients retain their
+standard-library prelude. The Cargo package name remains `std`. Explicitly
+choosing `crate "std"` preserves that crate name and produces a build warning.
+An explicit crate name matches `[A-Za-z_][A-Za-z0-9_]*`, contains a letter
+or digit, and is distinct from a Rust keyword. A Cargo package name starts
+with an ASCII letter or underscore. Its remaining characters can be ASCII
+letters, digits, underscores, or hyphens. For example, a target for
+`pkg my_kiopkg` can set `naming { package "acme-my-kiopkg" }` and a host
+still calls `my_kiopkg::create(host)`.
 
-The facade's branded public names derive from the effective namespace after
-Cargo's `-` → `_` crate-identifier mapping. An ordinary source-shaped name
-uses title word casing for the handle (`my_kiopkg` → `MyKiopkg`); the host
-contract is the handle + `Host` (`MyKiopkgHost`). The factory keeps the
-fixed `create_` prefix followed by the value brand (`create_my_kiopkg`).
-Affixed source-shaped names and reserved defaults use `KioPkg_...` brands;
-other explicit namespaces use `KioNs_<hex-UTF-8>` as in
-[the shared brand encoding](README.md#branded-naming). Factories instead use the snake value-brand classes: for default package
-`match`, whose crate is `__kio_pkg_match`, the factory is
-`create___kio_pkg_match`. One derivation root means a host — which authored
-the manifest, so it knows the crate name without reading build output —
-can derive these branded names from the crate's published name. The public
-`host`, `shapes`, `ffi`, and `exports` modules and the private
-`__kio_runtime` module keep fixed names. The trait lives at `crate::host::MyKiopkgHost`. Generic facade
-support names derive from their exact declaration or site identities, and
-export-namespace struct names derive from exact module paths; both remain
-scoped by the branded crate. Because no emitted type or factory carries a fixed
-package-independent name, two crates with distinct namespaces coexist in one
-host build without collision.
+The crate exports the `Package<H>` handle and the `create` factory.
+The aggregate trait is `host::Host`. A declaring module's trait keeps
+its source path, such as `host::app::Host`. The `host`, `shapes`, `ffi`,
+and `exports` modules are public, and `__kio_runtime` is private.
 
 The emitted crate compiles with `cargo build` from inside the
 output directory; it has no external `[dependencies]` beyond the
@@ -158,7 +147,7 @@ Sync` marker bounds throughout:
 
 - `KioStoredValue` uses `Arc<dyn Any + Send + Sync>` rather than
   `Rc<dyn Any>`, and `KioFnN::new` requires a `Send + Sync` closure;
-- the host trait header becomes `MyKiopkgHost: Clone + Send + Sync +
+- the host trait header becomes `host::Host: Clone + Send + Sync +
   'static`, associated types `Clone + PartialEq + Send + Sync +
   'static` plus any unchanged `From<primitive>` bound, and both direct
   generic value types and `KioType` facades satisfy
@@ -204,7 +193,7 @@ adding it by version like any ordinary crate.
 
 Each bridged module with host declarations has its own trait at
 `my_kiopkg::host::<module path>::Host`. Implement each live owner trait on the
-same host context. The generated `MyKiopkgHost` aggregate is automatically
+same host context. The generated `host::Host` aggregate is automatically
 implemented when all live owner traits are present.
 
 ```rust
@@ -225,11 +214,11 @@ impl app::Host for MyHost {
 ### 3. Instantiate and invoke
 
 ```rust
-let pkg = my_kiopkg::create_my_kiopkg(MyHost);
+let pkg = my_kiopkg::create(MyHost);
 pkg.app.main.main();
 ```
 
-`create_my_kiopkg` returns a `MyKiopkg<MyHost>` whose surface mirrors the
+`create` returns a `Package<MyHost>` whose surface mirrors the
 bridged exports under their module namespace: an export `main` from module
 `app/main` is reached as `pkg.app.main.main()`. The host is moved into
 the package; the package owns the host for its lifetime.
@@ -247,7 +236,7 @@ name. Module paths keep owners distinct: `data_api.do_work` belongs to
 `host::data_api::Host`, while `data/api.do_work` belongs to
 `host::data::api::Host`.
 
-The aggregate `MyKiopkgHost` requires every live owner trait and is implemented
+The aggregate `host::Host` requires every live owner trait and is implemented
 automatically. It retains `Clone + 'static` even with no live owners.
 Retained-only owners remain available without adding a bound to the aggregate.
 A history-only owner trait and a module path used only by retained declarations
@@ -360,7 +349,7 @@ A nullary `host type Foo;` emits as `type Foo: …;` in its owner trait; a
 parameterized `host type D[A];` emits its storage entry as `type D: …;`. When either declaration
 is removed, no retained method is emitted if its frozen signature still needs
 that associated entry; this spares a *new* host from declaring history. But the
-*existing* host's `impl MyKiopkgHost` still contains
+*existing* host's implementation of the owner trait still contains
 `type Foo = …;` for an associated type the trait no longer declares —
 which is itself a Rust compile error (E0437, the orphan-associated-type
 direction). The host must delete that `type … = …;` line by hand. Rust has no
@@ -417,7 +406,7 @@ Rust-specific instantiations.
   implementation returns. The package runs on whichever thread
   invoked it and inherits the host's threading model. Re-entrancy
   is permitted: a host method invoked from a package call may call
-  back into `MyKiopkg<H>` methods.
+  back into `Package<H>` methods.
 - **[§ 2 Type erasure.](README.md#2-type-erasure-at-the-ffi)**
   Generic host methods use representation markers. A `[A]`-quantified
   `host fn` `host fn id[A](v: A) -> A;` in module `m` emits
@@ -528,12 +517,12 @@ pub trait Host: Clone + 'static {
         &self,
         a: crate::shapes::app::Array<Self, A>,
         v: A::Facade,
-    ) where Self: MyKiopkgHost;
+    ) where Self: crate::host::Host;
 }
 
-pub struct Array<H: MyKiopkgHost, A: KioType>(/* private */);
+pub struct Array<H: crate::host::Host, A: KioType>(/* private */);
 
-impl<H: MyKiopkgHost, A: KioType> Array<H, A> {
+impl<H: crate::host::Host, A: KioType> Array<H, A> {
     pub fn from_storage(value: <H as crate::host::app::Host>::Array) -> Self;
     pub fn storage(&self) -> <H as crate::host::app::Host>::Array;
     pub fn into_storage(self) -> <H as crate::host::app::Host>::Array;
@@ -889,7 +878,7 @@ facade by value.
 
 ## Package API
 
-The `pub struct MyKiopkg<H: MyKiopkgHost>` returned from `create_my_kiopkg`
+The `pub struct Package<H: host::Host>` returned from `create`
 exposes one field per bridged top-level module. Those fields lead to the
 generated namespace handles described below.
 
@@ -1349,7 +1338,7 @@ impl Host for MyHost {
 }
 
 fn main() {
-    let pkg = hello::create_hello(MyHost);
+    let pkg = hello::create(MyHost);
     pkg.hello.main.main();
 }
 ```

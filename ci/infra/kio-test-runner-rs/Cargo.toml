@@ -49,9 +49,8 @@ rust = ["typed-native", "dep:tempfile", "dep:blake3", "dep:fs2", "compiler-admis
 # like the rust runner.
 go = ["typed-native", "dep:tempfile", "dep:blake3", "dep:fs2", "compiler-admission"]
 # The `python` runner imports the emitted `src/<ns>/__init__.py` module in a
-# Python subprocess with a synthesized protocol host object, deriving
-# the `create_<value-brand>` factory from the harness-supplied effective
-# artifact namespace.
+# Python subprocess and calls its `create` factory with a synthesized
+# protocol host object.
 python = []
 # The `java` runner compiles the emitted typed facade (`<Handle>.java`
 # and its siblings) with a synthesized typed `Driver.java`, then runs

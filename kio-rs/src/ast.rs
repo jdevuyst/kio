@@ -5947,6 +5947,7 @@ pub struct TargetBlock {
     /// Keep insertion order so repeat-key diagnostics name the second
     /// occurrence at its actual source position.
     pub entries: Vec<TargetEntry>,
+    pub naming: Option<TargetNamingBlock>,
     pub span: Span,
     pub leading_trivia: Vec<crate::pass::lexer::Trivia>,
 }
@@ -5956,6 +5957,54 @@ impl TargetBlock {
     pub fn name(&self) -> &str {
         self.name.as_deref().unwrap_or(&self.backend)
     }
+
+    #[cfg(feature = "cli")]
+    pub fn validate_naming(&self) -> Result<(), String> {
+        let Some(naming) = &self.naming else {
+            return Ok(());
+        };
+        let fields = crate::build_target::BuildTarget::from_id(&self.backend)
+            .map_or(&[][..], |backend| backend.naming_fields());
+        if fields.is_empty() {
+            return Err(format!(
+                "the `{}` backend has no `naming` block",
+                self.backend
+            ));
+        }
+        let mut seen = Vec::new();
+        for entry in &naming.entries {
+            if !fields.iter().any(|field| field.name == entry.key) {
+                return Err(format!(
+                    "unknown `naming` key `{}` for the `{}` backend",
+                    entry.key, self.backend
+                ));
+            }
+            if seen.contains(&entry.key.as_str()) {
+                return Err(format!("duplicate `naming` key `{}`", entry.key));
+            }
+            seen.push(entry.key.as_str());
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "cli")]
+    pub fn naming_override(&self, key: &str) -> Result<Option<&str>, String> {
+        self.validate_naming()?;
+        Ok(self.naming.as_ref().and_then(|naming| {
+            naming
+                .entries
+                .iter()
+                .find(|entry| entry.key == key)
+                .map(TargetEntry::string_value)
+        }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TargetNamingBlock {
+    pub entries: Vec<TargetEntry>,
+    pub leading_trivia: Vec<crate::pass::lexer::Trivia>,
+    pub trailing_trivia: Vec<crate::pass::lexer::Trivia>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

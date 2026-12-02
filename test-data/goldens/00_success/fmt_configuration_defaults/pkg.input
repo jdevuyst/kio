@@ -2,7 +2,7 @@ pkg pkg;
 build {
   docs { md (("do" "cs")); md_out ((())); html "out/docs/" };
   target js { out ("out/js/") };
-  target ts { out "out/ts/"; namespace "pinned" };
+  target ts { out "out/ts/"; naming { package (("pin" "ned")) } };
   target go { out "out/go/" };
   target python { out "out/python/" };
   target java { out "out/java/" };
@@ -11,6 +11,6 @@ build {
   target (rust, // target name
     (("native"))) { out ( // output
       "out/rust/" // output end
-    ); namespace ((())); thread_safety ((send_sync)) };
+    ); naming {}; thread_safety ((send_sync)) };
   target kio-prime { out "out/prime/" }
 }

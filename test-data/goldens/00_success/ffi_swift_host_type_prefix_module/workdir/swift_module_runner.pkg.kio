@@ -1,0 +1,19 @@
+pkg swift_module_runner;
+
+build {
+  target swift {
+    out "out/swift/";
+    baseline v6_3;
+    naming {
+      module "KioHostType_Example"
+    }
+  };
+
+  target kio-prime {
+    out "out/kio-prime/"
+  }
+}
+
+bridge {
+  main
+}

@@ -67,26 +67,30 @@ build {
 ```
 
 `kio build go` writes a self-contained Go package as a flat directory
-under `out` (a Go package is one directory). Every file declares the
-package's **namespace** as its `package` clause: the kio package name by
-default (a collision with a Go keyword or with an unimportable Go
-package name — `main`, the program package, or the import-restricted
-`internal` — uses `__kio_pkg_<escaped-source>`, with `_` escaped as `_u`,
-so the default is always importable),
-overridden by the `namespace` build-block key
-([`specs/package.md` § Per-target keys](../package.md#per-target-keys)).
-An explicit value must match `[a-z_][a-z0-9_]*` and must not be `_`, a Go
-keyword, or one of those unimportable names. The package-qualified public
-roles are always `Package`, `Host`, and `New`: hosts write
-`greeter.New(host)` and name `greeter.Package` or `greeter.Host`. Import
-qualification supplies the package identity, including when a host chooses
-an import alias. Names such as `unit`, `product`, `sum`, `kio_sum`, and
-`my_pkg` are valid namespaces; package clauses do not compete with exported
-type names in the package block.
+under `out`. In the [target's naming block](../package.md#per-target-keys),
+`module` sets the module path in `go.mod` and `package` sets the clause
+in each `.go` file. Each defaults independently from Kio `pkg`.
+A Go keyword or the program package `main` takes a trailing underscore in
+the package clause. The default module path for `pkg main` is also `main_`,
+because Go rejects imports of the exact path `main`. If explicitly configured
+as a module path, `main` is written to `go.mod` and the build warns about
+that import restriction. A default module path equal to a Windows device
+name takes a trailing underscore, as in `pkg con` → `module con_` and
+`package con`. Go rejects any module path segment whose stem before the
+first dot is a Windows device name, even on other operating systems.
+An explicit package clause matches `[a-z_][a-z0-9_]*` and excludes Go keywords, `main`, and the
+blank identifier `_`. Hosts use this qualifier or a local import alias to
+name `Package`, `Host`, and `New`.
 
-- `go.mod` — a local module named `kio/pkg-<ns>` with `go 1.27`. The
-  path is a local module identity, not a repository location. The host uses
-  its own `require` and local `replace` or workspace configuration.
+- `go.mod` declares the local module path and Go baseline. For example,
+  `pkg greeter` gives `module greeter`; `naming { module "example.com/acme/greeter/v2" }`
+  changes the dependency and import path while keeping `package greeter`.
+  The host can use a local `replace` and a compatible requirement such as
+  `v2.0.0` for that path. An ordinary numeric major suffix is `/vN`
+  for `N >= 2` without leading zeroes or dots. Major versions 0 and 1
+  use the unsuffixed path. A path under `gopkg.in/` instead ends in
+  `.vN` without leading zeroes, including `.v0` and `.v1`. Its
+  `-unstable` suffix is accepted for positive major versions.
 - `pkg.go` — the package's invocable surface: the generic `Package[...]`
   handle, the `New[...](host)` factory, the export-namespace tree, ordinary
   exported methods, including generic methods. **The entry point.**
@@ -778,7 +782,7 @@ pub fn main() { print("hello\n"[Str]) }
 ```
 
 `kio build go` writes `out/go/{go.mod, pkg.go, host.go, shapes.go, ffi.go,
-kio_runtime.go}`, each declaring `package greet`; the handle is `Package`,
+kio_runtime.go}`, with `package greet` in the Go sources; the handle is `Package`,
 the host contract `Host`, the factory `New`.
 
 Place the host's `go.mod` beside `greet.pkg.kio`:
@@ -788,9 +792,9 @@ module greet-host
 
 go 1.27
 
-require kio/pkg-greet v0.0.0
+require greet v0.0.0
 
-replace kio/pkg-greet => ./out/go
+replace greet => ./out/go
 ```
 
 Build the generated local module:
@@ -804,7 +808,7 @@ Save the following host as `main.go` beside the host's `go.mod`:
 ```go
 package main
 
-import "kio/pkg-greet"
+import "greet"
 
 type Stdout struct{}
 

@@ -66,12 +66,24 @@ out/go/
 └── kio_runtime.go  // internal: the canonical Unit
 ```
 
-Every file declares `package greeter` — the package's **namespace**,
-which defaults to the Kio package name and is overridden by the
-`namespace` target key. You wrote the manifest, so you already know it.
-Go keywords and unimportable `main` / `internal` receive an escaped default
-namespace; explicit namespaces cannot use those names or the blank identifier
-`_`. Names such as `unit`, `product`, and `my_pkg` stay unchanged.
+Each Go file in this example declares `package greeter`. A Go keyword or
+`main` takes a trailing underscore in the package clause, so `pkg main`
+gives `package main_`. For `pkg con`, the module path is `con_` and
+the package qualifier is `con`. Go rejects Windows device names in
+module paths on every platform. The default module path for `pkg main`
+is also `main_` because Go
+rejects imports of the exact path `main`. Set
+`naming { package "billing" }` to change the qualifier in Go source
+to `billing.New(host)`. Set `naming { module "example.com/acme/greeter/v2" }`
+to change the path in `go.mod` and the quoted import. Both names default
+from Kio `pkg`. If your Kio package is named `fmt`, a bare import can
+conflict with Go's standard `fmt` package even with a local `replace`.
+Set a distinct module path, for example `naming { module "example.com/app/fmt" }`,
+and use that path in the import and in the consuming module's `go.mod`.
+
+A module path ending in `/v2` uses a matching requirement such as
+`v2.0.0` with a local `replace`. Use the unsuffixed path for v0 and v1.
+For `gopkg.in` paths, use `.vN` even for v0 and v1.
 
 The public roles are always `Package`, `Host`, and `New`. Hosts write
 `greeter.New(host)`, name `greeter.Package` and implement `greeter.Host`.
@@ -111,13 +123,15 @@ module ffihost
 
 go 1.27
 
-require kio/pkg-greeter v0.0.0
-replace kio/pkg-greeter => ./out/go
+require greeter v0.0.0
+replace greeter => ./out/go
 ```
 
-Kio writes `out/go/go.mod` with module path `kio/pkg-greeter` and
-`go 1.27`. The generated path is a local identity; the host's `replace`
-points it at the output directory. The Go package qualifier remains `greeter`.
+Kio writes `out/go/go.mod` with module path `greeter` and
+`go 1.27`. Your `replace` points the module path at the generated directory.
+For a path ending in `/v2`, use a matching `require` version such as
+`v2.0.0`. Use the name from `package` in calls unless you choose an
+import alias.
 
 ### 2. Implement the host interface
 
@@ -140,7 +154,7 @@ host fn print(p0: String);
 ```go
 package main
 
-import "kio/pkg-greeter"
+import "greeter"
 
 type HostString string
 
@@ -277,7 +291,7 @@ package main
 import (
     "fmt"
 
-    "kio/pkg-contacts"
+    "contacts"
 )
 
 type app struct{}
@@ -602,7 +616,7 @@ Save this host as `main.go` beside the Kio package manifest. Create the host's
 ```go
 package main
 
-import "kio/pkg-greeter"
+import "greeter"
 
 type HostString string
 

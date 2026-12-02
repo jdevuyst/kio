@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHostSnapshot } from '../out/js/host_snapshot.js';
+import { create } from '../out/js/host_snapshot.js';
 
 let ownerReads = 0;
 let pickReads = 0;
@@ -28,7 +28,7 @@ const host = {
   },
 };
 
-const packageHandle = createHostSnapshot(host);
+const packageHandle = create(host);
 assert.deepEqual([ownerReads, pickReads, peekReads, calls], [1, 1, 1, 0]);
 Object.defineProperty(owner, 'pick', { value: () => 'changed after creation' });
 assert.equal(packageHandle.api.read(), 'first');
@@ -52,8 +52,8 @@ class Provider {
 const left = new Provider('left');
 const right = new Provider('right');
 const leftHost = { api: left };
-const leftPackage = createHostSnapshot(leftHost);
-const rightPackage = createHostSnapshot({ api: right });
+const leftPackage = create(leftHost);
+const rightPackage = create({ api: right });
 assert.equal(leftPackage.api.read(), 'left:1');
 assert.equal(rightPackage.api.read(), 'right:1');
 left.pick = () => 'replacement';
@@ -70,11 +70,11 @@ const callable = new Proxy(function () { return this.label; }, {
   },
 });
 const proxyOwner = { label: 'proxy', pick: callable, peek: () => 'peek' };
-assert.equal(createHostSnapshot({ api: proxyOwner }).api.read(), 'proxy');
+assert.equal(create({ api: proxyOwner }).api.read(), 'proxy');
 
-const wrongShape = createHostSnapshot({ api: { pick: 17, peek: () => 'peek' } });
+const wrongShape = create({ api: { pick: 17, peek: () => 'peek' } });
 assert.equal(wrongShape.api.look(), 'peek');
 assert.throws(() => wrongShape.api.read(), TypeError);
-assert.throws(() => createHostSnapshot({ api: {} }), /missing host item: api.peek/);
-assert.throws(() => createHostSnapshot({}), /missing host item: api.peek/);
+assert.throws(() => create({ api: {} }), /missing host item: api.peek/);
+assert.throws(() => create({}), /missing host item: api.peek/);
 console.log('host acquisition ok');

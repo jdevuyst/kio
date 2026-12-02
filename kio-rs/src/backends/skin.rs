@@ -150,6 +150,29 @@ pub fn three_step_candidates(resolved: Option<(String, String)>, index: usize) -
 /// The bound includes every generated prefix, separator, and extension.
 pub(crate) const NATIVE_ASCII_COMPONENT_MAX: usize = 255;
 
+/// Win32 reserves these case-insensitive device stems even with an extension.
+pub(crate) fn windows_device_component(component: &str) -> bool {
+    let stem = component
+        .split('.')
+        .next()
+        .unwrap_or(component)
+        .trim_end_matches(' ');
+    if ["CON", "PRN", "AUX", "NUL"]
+        .iter()
+        .any(|device| stem.eq_ignore_ascii_case(device))
+    {
+        return true;
+    }
+    let Some(prefix) = stem.get(..3) else {
+        return false;
+    };
+    (prefix.eq_ignore_ascii_case("COM") || prefix.eq_ignore_ascii_case("LPT"))
+        && matches!(
+            &stem[3..],
+            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+        )
+}
+
 /// Check a complete filename component, not an identifier or a whole path.
 pub(crate) fn native_ascii_component_fits(component: &str) -> bool {
     component.is_ascii() && component.len() <= NATIVE_ASCII_COMPONENT_MAX

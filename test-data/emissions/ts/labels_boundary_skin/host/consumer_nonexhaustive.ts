@@ -1,6 +1,6 @@
-import { createBuildTsLabelsBoundarySkin } from "../workdir/out/ts/build_ts_labels_boundary_skin.js";
+import { create } from "../workdir/out/ts/build_ts_labels_boundary_skin.js";
 
-const pkg = createBuildTsLabelsBoundarySkin();
+const pkg = create();
 type GeneratedChoice = ReturnType<typeof pkg.api.main.echoChoice>;
 
 function readChoiceNonexhaustively(value: GeneratedChoice): string {

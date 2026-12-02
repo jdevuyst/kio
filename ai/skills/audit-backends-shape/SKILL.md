@@ -45,9 +45,17 @@ For each `specs/backends/*.md` file other than `README.md`, check the page cover
    this policy, report a direct contradiction between an emitted feature and
    the declared floor, but do not demand a newly invented floor-toolchain lane
    absent authority for that work.
-3. **Output layout** — files `kio build <id>` writes, which is the entry point, which are internal — **and the package-namespace derivation** (`specs/backends/README.md` § The package facade § The package namespace): file and namespace names derive from the package name, with the `namespace` key as the override. A fixed, package-independent top-level name presented as the current layout is a finding.
-4. **Loading protocol** — steps a host performs to bring the package online.
-5. **Package API** — exported items + generic intrinsic API for constructing / inspecting opaque structural values. Documents methods, not value shapes. Must present the **branded typed facade** — handle / `<Handle>Host` / factory per § The package facade § Branded naming; a statically-typed backend page documenting string-keyed lookup or host-side casts as the current surface is a finding.
+3. **Output layout** — emitted entry points, public packaging files, and
+   internal support files by role. Verify the default and override of each
+   documented native naming dimension and distinguish output paths from native
+   dependency names.
+4. **Loading protocol** — the host's dependency declaration, import, and
+   steps to bring the package online.
+5. **Package API** — exported items, the native loading entry, and the public
+   interfaces for constructing and inspecting values. Check the names and
+   their owning scopes against the shared facade contract. A typed backend
+   that requires undocumented string-keyed lookup or host-side casts is a
+   finding.
 6. **Host record contract** — how `host fn` declarations map to host-supplied callables. Spelled out so users don't read a value-layout table as a host-item checklist.
 7. **FFI surface** — atomic types, structural and nominal types, carve-outs.
    Check the protection/host-responsibility division required by
@@ -56,7 +64,11 @@ For each `specs/backends/*.md` file other than `README.md`, check the page cover
    obligations. The matching host guide explains how to use those guarantees
    correctly. Flag omitted or contradictory promises without inferring a
    uniform checking policy or treating unchecked behavior as contract authority.
-8. **Item naming** — name-mangling rules at the FFI surface, or explicit "no mangling needed" — **and the namespace derivation** (the default from the package name plus the backend's keyword / unimportable-name mangles).
+8. **Item naming** — how each native spelling is derived, what the host's
+   scope and equivalence rules are, and when disambiguation is necessary.
+   A package coordinate, language import, and public member name can have
+   different rules. Use the shared [spec authoring
+   guidance](../../topics/specs.md#what-goes-into-a-backend-spec).
 9. **Worked example** — minimal end-to-end snippet.
 
 Flag pages missing any section.
@@ -155,13 +167,14 @@ If a new `specs/backends/*.md` has landed (`git log --since="3 months ago" --dif
 
 ## 6. Namespace conformance sweep
 
-The facade is package-branded (`specs/backends/README.md` § The package facade). Grep every backend page for legacy fixed singletons used as **current normative text** — `kio_pkg`, `KioPkg`, `KioPackage`, `createPackage`:
-
-```
-grep -nE 'kio_pkg|KioPkg|KioPackage|createPackage' specs/backends/*.md
-```
-
-A page presenting a fixed, package-independent name as the current surface is a finding. Historical notes, deprecation narratives, and explicit contrast mentions ("not a fixed `createPackage`") are exempt — read the hit in context.
+Verify each public factory and supporting declaration in its actual native
+scope against [the shared facade contract](../../../specs/backends/README.md#the-package-facade).
+JS, TS, Python, and Rust publish `create` within the package's module or
+crate. Verify that native import aliases distinguish two artifacts and that
+the generated implementation resolves any genuine collision in its own scope.
+For every backend, confirm that both independently built packages remain
+directly usable from one host. Flag legacy factory spellings used as current
+normative text and unqualified generated bindings that collide across artifacts.
 
 ## How to report
 
