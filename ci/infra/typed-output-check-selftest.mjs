@@ -23,7 +23,9 @@ import path from 'node:path';
 const [tool, ...args] = process.argv.slice(2);
 if (tool === 'mise') {
   if (args[0] !== 'which') process.exit(98);
-  console.log(args[1] === 'node' ? process.execPath : path.join(process.env.TYPED_TEST_BIN, args[1]));
+  if (args[1] === 'node') console.log(process.execPath);
+  else if (args[1] === 'pyright') console.log(process.env.TYPED_TEST_PYRIGHT);
+  else console.log(path.join(process.env.TYPED_TEST_BIN, args[1]));
 } else if (tool === 'kio') {
   const config = JSON.parse(fs.readFileSync('fixture.json', 'utf8'));
   if (args[0] === 'debug' && args[1] === 'build-output-plan') {
@@ -65,7 +67,7 @@ if (tool === 'mise') {
     if (policy.typeCheckingMode !== 'strict' || policy.pythonVersion !== '3.10') process.exit(98);
   }
   const input = args.at(-1);
-  fs.appendFileSync(process.env.TYPED_TEST_EVENTS, JSON.stringify({ input }) + '\\n');
+  fs.appendFileSync(process.env.TYPED_TEST_EVENTS, JSON.stringify({ input, raisedStack: process.execArgv.includes('--stack-size=4096') }) + '\\n');
   const text = fs.readFileSync(input, 'utf8');
   if (text === 'invalid') process.exit(1);
 }
@@ -78,7 +80,7 @@ if (tool === 'mise') {
     KIO_BIN: path.join(bin, 'kio'), TYPED_TEST_BIN: bin, TYPED_TEST_NODE: process.execPath,
     TYPED_TEST_MOCK: mock, TYPED_TEST_EVENTS: events,
   };
-  function run(backend, name, config, expected, checkerCalls, setup = () => {}) {
+  function run(backend, name, config, expected, checkerCalls, setup = () => {}, pyright = path.join(bin, 'pyright')) {
     if (selectedControl && selectedControl !== name) return [];
     const caseDir = path.join(fixture, `${backend}-${name}`);
     const workdir = path.join(caseDir, 'workdir');
@@ -88,7 +90,7 @@ if (tool === 'mise') {
     fs.writeFileSync(events, '');
     const script = backend === 'ts' ? 'tsc-strict.sh' : 'pyright-strict.sh';
     const result = spawnSync('sh', [path.join(consumerDir, script)], {
-      cwd: caseDir, env: { ...env, KIO_TARGET: backend }, encoding: 'utf8',
+      cwd: caseDir, env: { ...env, KIO_TARGET: backend, TYPED_TEST_PYRIGHT: pyright }, encoding: 'utf8',
     });
     assert.equal(result.status, expected, `${backend}/${name}: ${result.stderr}`);
     const calls = fs.readFileSync(events, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
@@ -120,6 +122,46 @@ if (tool === 'mise') {
         fs.mkdirSync(path.join(workdir, 'pkg a'));
         fs.writeFileSync(path.join(workdir, 'pkg a', 'pyrightconfig.json'), '{ "typeCheckingMode": "off" }');
       });
+    }
+    if (backend === 'python' && process.platform !== 'win32') {
+      // Model the launcher separately from the npm package and verify which one ran.
+      const modules = path.join(fixture, 'node_modules');
+      const npmPackage = path.join(modules, 'store', 'node_modules', 'pyright');
+      const launcher = path.join(modules, '.bin', 'pyright');
+      const binEntry = path.join(npmPackage, 'index.js');
+      const manifest = path.join(npmPackage, 'package.json');
+      fs.mkdirSync(npmPackage, { recursive: true });
+      fs.mkdirSync(path.dirname(launcher), { recursive: true });
+      fs.symlinkSync(npmPackage, path.join(modules, 'pyright'));
+      fs.writeFileSync(binEntry, `
+process.argv.splice(2, 0, 'pyright');
+import(process.env.TYPED_TEST_MOCK);
+`);
+      const checkLauncher = (name, command, raisedStack) => {
+        const calls = run(backend, name, { rows: [rows[0]] }, 0, 1, () => {}, command);
+        if (!selectedControl || selectedControl === name) {
+          assert.equal(calls.find(call => call.input).raisedStack, raisedStack, name);
+        }
+      };
+      fs.writeFileSync(manifest, JSON.stringify({ name: 'pyright', bin: { pyright: 'index.js' } }));
+      const legacy = path.join(fixture, 'pyright-legacy');
+      fs.symlinkSync(binEntry, legacy);
+      checkLauncher('npm-legacy-symlink', legacy, true);
+      const shell = '#!/bin/sh\n';
+      const fallback = 'exec "$TYPED_TEST_NODE" "$TYPED_TEST_MOCK" pyright "$@"\n';
+      const marker = '# aube-bin-shim v2 target=';
+      const target = '../store/node_modules/pyright/index.js';
+      const writeLauncher = (line = '') => fs.writeFileSync(launcher, shell + line + fallback, { mode: 0o755 });
+      writeLauncher(marker + target + '\n');
+      checkLauncher('aube-bin-shim', launcher, true);
+      writeLauncher();
+      checkLauncher('npm-external-wrapper', launcher, false);
+      writeLauncher(marker + '../pyright/other.js\n');
+      fs.copyFileSync(binEntry, path.join(npmPackage, 'other.js'));
+      checkLauncher('npm-wrapper-target-mismatch', launcher, false);
+      writeLauncher(marker + target + '\n');
+      fs.writeFileSync(manifest, JSON.stringify({ name: 'other', bin: { pyright: 'index.js' } }));
+      checkLauncher('npm-wrapper-package-mismatch', launcher, false);
     }
     run(backend, 'stale-noop', { rows: [rows[0]], noop: true }, 1, 0, workdir => {
       const out = path.join(workdir, rows[0].output);

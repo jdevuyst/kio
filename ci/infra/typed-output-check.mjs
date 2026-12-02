@@ -59,7 +59,19 @@ function npmPyrightEntry(command) {
   if (process.platform === 'win32' || !path.isAbsolute(command)) return null;
   try {
     const entry = fs.realpathSync(command);
-    return entry.endsWith('/node_modules/pyright/index.js') ? entry : null;
+    if (entry.endsWith('/node_modules/pyright/index.js')) return entry;
+    if (!entry.endsWith('/node_modules/.bin/pyright') || !regular(entry)) return null;
+    // Aube installs a shell launcher. Accept its target only if the adjacent
+    // npm package independently declares that same executable.
+    const match = /^#!\/bin\/sh\r?\n# aube-bin-shim v2 target=([^\r\n]+)\r?\n/.exec(fs.readFileSync(entry, 'utf8'));
+    if (!match || path.isAbsolute(match[1])) return null;
+    const binDir = path.dirname(entry);
+    const packageDir = path.join(path.dirname(binDir), 'pyright');
+    const manifest = JSON.parse(fs.readFileSync(path.join(packageDir, 'package.json'), 'utf8'));
+    if (manifest.name !== 'pyright' || typeof manifest.bin?.pyright !== 'string') return null;
+    const declared = fs.realpathSync(path.join(packageDir, manifest.bin.pyright));
+    const target = fs.realpathSync(path.join(binDir, match[1]));
+    return target === declared && target.endsWith('/node_modules/pyright/index.js') ? target : null;
   } catch {
     return null;
   }
