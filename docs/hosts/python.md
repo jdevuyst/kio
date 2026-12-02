@@ -60,8 +60,10 @@ additional files as the package needs them. Keep the complete output tree when
 distributing typing support. Each build supplies everything its stubs need;
 there is no extra package to install and no shared runtime to load. A dynamic
 host can use the runtime module without checking types. Packages combined in one host build use
-the same support implementation. The exact name `kio_static` belongs to this
-generated support and is reserved in the import package field. A source
+the same support implementation. The source tree places the import package beside
+`src/kio_static/`. The import package field therefore reserves `kio_static`
+in every capitalization, so both directories survive when the source
+distribution is unpacked on a case-insensitive filesystem. A source
 package named `kio_static` receives the default import package `kio_static_`.
 A Python keyword takes the same suffix, so `pkg class` gives `import class_`.
 Names in the [portable standard-library inventory](../../specs/backends/python.md#output-layout)

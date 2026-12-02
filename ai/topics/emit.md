@@ -1252,6 +1252,18 @@ Kio runs. Preserve a valid explicit choice and warn about a known conflict,
 identifying the affected workflow or platform and the field the author can
 change. Check a neighboring usable name as a control.
 
+Trace the paths that coexist in the generated source tree, build output
+and installed library. Include intermediate directories, support files and
+native build outputs. Two directories with different spellings can merge
+on a supported destination even when their files have different names.
+Check a portable package through copying or unpacking when that operation
+exposes a collision. If an explicit naming override collides with required
+package contents, identify both paths and give a usable spelling.
+
+Authors choose each target's `out` directory. These paths need to coexist
+on the filesystem used for that build. The [build preflight](../../specs/package.md#build-target-files)
+owns this check across selected targets.
+
 For a new backend or a redesign of the public interface, independently
 challenge the proposed host code while the design can still change. Compare
 a natural alternative against the native constraint and revisit that choice

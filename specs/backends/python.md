@@ -78,7 +78,9 @@ For example, `pkg class` gives `import class_` and keeps the distribution name
 `class`.
 Set `naming { package "billing" }` to select the import package.
 The explicit name must match `[A-Za-z_][A-Za-z0-9_]*` and may not be a
-Python hard keyword or `kio_static`. The import name determines both the
+Python hard keyword. The support directory reserves every ASCII capitalization of
+`kio_static` for the import package, including on case-sensitive build hosts.
+The import name determines both the
 runtime and stub directory. The factory exported by that module is `create`.
 For example, `pkg my_pkg` defaults to distribution `my-pkg` and import package
 `my_pkg`. Both names can be set independently in the

@@ -283,7 +283,7 @@ pub(crate) fn python_package_import_issue(name: &str) -> Option<&'static str> {
 
 pub fn default_python_namespace(pkg_name: &str) -> String {
     if PYTHON_KEYWORDS.contains(&pkg_name)
-        || pkg_name == PYTHON_STATIC_NAMESPACE
+        || pkg_name.eq_ignore_ascii_case(PYTHON_STATIC_NAMESPACE)
         || python_package_import_issue(pkg_name).is_some()
         || windows_device_component(pkg_name)
     {
@@ -309,8 +309,10 @@ pub fn validate_python_namespace(value: &str) -> Result<(), String> {
             "`{value}` is a Python keyword, so host code could not `import` the module"
         ));
     }
-    if value == PYTHON_STATIC_NAMESPACE {
-        return Err("this name belongs to generated shared type definitions".to_owned());
+    if value.eq_ignore_ascii_case(PYTHON_STATIC_NAMESPACE) {
+        return Err(format!(
+            "`{value}` conflicts with the `{PYTHON_STATIC_NAMESPACE}` directory for generated shared type definitions on case-insensitive filesystems. Use `{value}_`"
+        ));
     }
     Ok(())
 }
@@ -781,7 +783,19 @@ mod tests {
         assert!(validate_python_namespace("a.b").is_err());
         assert!(validate_python_namespace("import").is_err());
         assert!(validate_python_namespace("None").is_err());
-        assert!(validate_python_namespace("kio_static").is_err());
+    }
+
+    #[test]
+    fn python_support_directory_is_reserved_across_filesystems() {
+        for name in ["kio_static", "KIO_STATIC", "Kio_Static"] {
+            let neighbor = format!("{name}_");
+            assert!(
+                validate_python_namespace(name)
+                    .unwrap_err()
+                    .contains(&neighbor)
+            );
+            assert!(validate_python_namespace(&neighbor).is_ok());
+        }
     }
 
     #[test]

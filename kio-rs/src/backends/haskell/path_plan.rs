@@ -1,6 +1,8 @@
 //! Allocate exact Haskell module files within a package.
 
-use crate::backends::public_names::{PublicNameClaim, PublicNameDelta, allocate_public_names};
+use crate::backends::public_names::{
+    PublicNameClaim, PublicNameDelta, allocate_public_name_epoch, allocate_public_names,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Stable IDs are semantic identities, never module spellings. The caller
@@ -13,6 +15,19 @@ pub(super) struct ModuleClaim {
     pub source_module: bool,
     /// Whether the module path participates in the host-facing identity.
     pub public_identity: bool,
+}
+
+impl ModuleClaim {
+    fn into_name_claim(self) -> PublicNameClaim {
+        PublicNameClaim {
+            id: self.id,
+            scope: String::new(),
+            preferred: self.preferred,
+            is_module: self.source_module,
+            is_source: self.source_module,
+            forbidden_keys: BTreeSet::new(),
+        }
+    }
 }
 
 const MODULE_FILE_SUFFIXES: &[&str] = &[
@@ -50,6 +65,7 @@ fn module_leaf_fits(name: &str) -> bool {
 /// require semantic history projection.
 pub(super) struct CandidateIndex {
     wide_directories: BTreeSet<String>,
+    competing_parents: BTreeSet<String>,
     pub(super) affected: BTreeSet<String>,
 }
 
@@ -78,12 +94,33 @@ impl CandidateIndex {
                 wide_directories.insert(directory.clone());
             }
         }
+        let mut preferred_directories = BTreeMap::new();
+        let mut competing_parents = BTreeSet::new();
+        for claim in &claims {
+            for (parent, component) in directory_components(&claim.preferred) {
+                let key = (parent, component.to_ascii_lowercase());
+                if preferred_directories
+                    .insert(key, component)
+                    .is_some_and(|earlier| earlier != component)
+                {
+                    competing_parents.insert(parent.to_owned());
+                }
+            }
+        }
         let mut index = Self {
             wide_directories,
+            competing_parents,
             affected: BTreeSet::new(),
         };
         let mut families = BTreeMap::<String, BTreeMap<String, String>>::new();
         for claim in claims {
+            // Reserve every sibling's preferred directory during replay.
+            // A bounded fallback can collide beyond the initial case pair.
+            if directory_components(&claim.preferred)
+                .any(|(parent, _)| index.competing_parents.contains(parent))
+            {
+                index.affected.insert(claim.id.clone());
+            }
             families
                 .entry(index.family(&claim.preferred))
                 .or_default()
@@ -112,6 +149,122 @@ impl CandidateIndex {
     }
 }
 
+fn directory_components(name: &str) -> impl Iterator<Item = (&str, &str)> {
+    name.match_indices('.').map(|(end, _)| {
+        let prefix = &name[..end];
+        prefix.rsplit_once('.').unwrap_or(("", prefix))
+    })
+}
+
+type AllocatedDirectories = BTreeMap<String, BTreeMap<String, String>>;
+
+fn allocate_directory_epoch<'a>(
+    claims: impl IntoIterator<Item = &'a PublicNameClaim>,
+    competing_parents: &BTreeSet<String>,
+    allocated: &mut AllocatedDirectories,
+) -> Result<(), String> {
+    let mut by_parent = BTreeMap::<&str, BTreeMap<String, PublicNameClaim>>::new();
+    for claim in claims {
+        for (parent, component) in directory_components(&claim.preferred) {
+            if !competing_parents.contains(parent) {
+                continue;
+            }
+            let directory = by_parent
+                .entry(parent)
+                .or_default()
+                .entry(component.to_owned())
+                .or_insert_with(|| PublicNameClaim {
+                    id: component.to_owned(),
+                    scope: parent.to_owned(),
+                    preferred: component.to_owned(),
+                    is_module: false,
+                    is_source: false,
+                    forbidden_keys: BTreeSet::new(),
+                });
+            directory.is_module |= claim.is_module;
+            directory.is_source |= claim.is_source;
+        }
+    }
+    // A parent lives for as long as any of its modules does. Replacing a
+    // sibling in the same epoch does not interrupt the shared directory.
+    allocated.retain(|parent, _| by_parent.contains_key(parent.as_str()));
+    for (parent, directories) in by_parent {
+        let unavailable = directories
+            .values()
+            .filter(|claim| !crate::backends::skin::native_ascii_component_fits(&claim.preferred))
+            .map(|claim| claim.preferred.to_ascii_lowercase())
+            .collect();
+        let names = allocated.entry(parent.to_owned()).or_default();
+        let exhausted = allocate_public_name_epoch(
+            &directories,
+            names,
+            &unavailable,
+            &str::to_ascii_lowercase,
+            |claim, index| {
+                crate::backends::skin::bounded_stem_ordinal(
+                    &claim.preferred,
+                    crate::backends::skin::NATIVE_ASCII_COMPONENT_MAX,
+                    '\'',
+                    index.checked_add(1)?,
+                )
+            },
+        );
+        if let Some(component) = exhausted.first() {
+            return Err(format!(
+                "no legal Haskell module directory component remains for `{parent}.{component}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn allocate_directories(
+    public: &[PublicNameClaim],
+    history: &[PublicNameDelta],
+    private: &[PublicNameClaim],
+    competing_parents: &BTreeSet<String>,
+    names: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
+    if competing_parents.is_empty() {
+        return Ok(());
+    }
+
+    let mut allocated = BTreeMap::new();
+    let mut active = BTreeMap::new();
+    for delta in history {
+        for id in &delta.removed {
+            active.remove(id.as_str());
+        }
+        for claim in &delta.added {
+            active.insert(claim.id.as_str(), claim);
+        }
+        allocate_directory_epoch(active.values().copied(), competing_parents, &mut allocated)?;
+    }
+    allocate_directory_epoch(public, competing_parents, &mut allocated)?;
+    allocate_directory_epoch(
+        public.iter().chain(private),
+        competing_parents,
+        &mut allocated,
+    )?;
+
+    // File allocation has already preserved the historical leaf spellings.
+    // Replace directory components using their original, exact parent scopes.
+    for name in names.values_mut() {
+        let mut components = directory_components(name)
+            .map(|(parent, component)| {
+                allocated
+                    .get(parent)
+                    .and_then(|names| names.get(component))
+                    .map_or(component, String::as_str)
+            })
+            .collect::<Vec<_>>();
+        components.push(name.rsplit('.').next().expect("module file leaf"));
+        *name = components.join(".");
+    }
+
+    Ok(())
+}
+
 pub(super) struct ModulePlan {
     names: BTreeMap<String, String>,
 }
@@ -126,16 +279,14 @@ impl ModulePlan {
     ) -> Result<Self, String> {
         let (public, private): (Vec<_>, Vec<_>) =
             current.into_iter().partition(|claim| claim.public_identity);
-        let convert = |claim: ModuleClaim| PublicNameClaim {
-            id: claim.id,
-            scope: String::new(),
-            preferred: claim.preferred,
-            is_module: claim.source_module,
-            is_source: claim.source_module,
-            forbidden_keys: std::collections::BTreeSet::new(),
-        };
-        let public: Vec<_> = public.into_iter().map(convert).collect();
-        let private: Vec<_> = private.into_iter().map(convert).collect();
+        let public: Vec<_> = public
+            .into_iter()
+            .map(ModuleClaim::into_name_claim)
+            .collect();
+        let private: Vec<_> = private
+            .into_iter()
+            .map(ModuleClaim::into_name_claim)
+            .collect();
         for claim in public.iter().chain(&private) {
             let mut segments = claim.preferred.split('.').peekable();
             while let Some(segment) = segments.next() {
@@ -207,6 +358,13 @@ impl ModulePlan {
                 ));
             }
         }
+        allocate_directories(
+            &public,
+            history,
+            &private,
+            &index.competing_parents,
+            &mut names,
+        )?;
         Ok(Self { names })
     }
 
@@ -360,6 +518,110 @@ mod tests {
         ];
         let retained = ModulePlan::new(vec![claim("view", path, false)], &history).unwrap();
         assert_eq!(retained.module("view"), format!("{path}'"));
+    }
+
+    #[test]
+    fn directory_collisions_share_exact_parents_and_reserve_neighbors() {
+        let claims = vec![
+            claim("source", "Example.View.K'_token.Other", true),
+            claim("source-peer", "Example.View.K'_token.Read", true),
+            claim("get", "Example.View.K'_Token.Get", false),
+            claim("mk", "Example.View.K'_Token.Mk", false),
+            claim("neighbor", "Example.View.K'_Token'.More", false),
+            claim("parent-file", "Example.View", true),
+            claim("unrelated", "Example.Other.Leaf", false),
+        ];
+        let potentials = claims
+            .iter()
+            .cloned()
+            .map(ModuleClaim::into_name_claim)
+            .collect::<Vec<_>>();
+        let index = CandidateIndex::new(&potentials);
+        assert_eq!(
+            index.affected,
+            ["source", "source-peer", "get", "mk", "neighbor"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        );
+
+        let plan = ModulePlan::new(claims, &[]).unwrap();
+        assert_eq!(plan.module("source"), "Example.View.K'_token.Other");
+        assert_eq!(plan.module("source-peer"), "Example.View.K'_token.Read");
+        assert_eq!(plan.module("get"), "Example.View.K'_Token''.Get");
+        assert_eq!(plan.module("mk"), "Example.View.K'_Token''.Mk");
+        assert_eq!(plan.module("neighbor"), "Example.View.K'_Token'.More");
+        assert_eq!(plan.module("parent-file"), "Example.View");
+        assert_eq!(plan.module("unrelated"), "Example.Other.Leaf");
+    }
+
+    #[test]
+    fn directory_history_preserves_the_parent_until_its_last_child_leaves() {
+        let get = claim("get", "Example.View.K'_Token.Get", false);
+        let source = claim("source", "Example.View.K'_token.Other", true);
+        let peer = claim("peer", "Example.View.K'_token.Read", true);
+        let mut history = vec![
+            PublicNameDelta {
+                generation: 1,
+                added: vec![get.clone().into_name_claim()],
+                removed: vec![],
+            },
+            PublicNameDelta {
+                generation: 2,
+                added: vec![source.clone().into_name_claim()],
+                removed: vec![],
+            },
+        ];
+        let both = ModulePlan::new(vec![source.clone(), get.clone()], &history).unwrap();
+        assert_eq!(both.module("get"), get.preferred);
+        assert_eq!(both.module("source"), "Example.View.K'_token'.Other");
+
+        history.push(PublicNameDelta {
+            generation: 3,
+            added: vec![peer.clone().into_name_claim()],
+            removed: vec!["get".into(), "source".into()],
+        });
+        let surviving = ModulePlan::new(vec![peer.clone()], &history).unwrap();
+        assert_eq!(surviving.module("peer"), "Example.View.K'_token'.Read");
+
+        history.push(PublicNameDelta {
+            generation: 4,
+            added: vec![],
+            removed: vec!["peer".into()],
+        });
+        let reintroduced = ModulePlan::new(vec![source.clone()], &history).unwrap();
+        assert_eq!(reintroduced.module("source"), source.preferred);
+    }
+
+    #[test]
+    fn directory_fallbacks_fit_and_do_not_displace_public_claims() {
+        let limit = crate::backends::skin::NATIVE_ASCII_COMPONENT_MAX;
+        let public_component = format!("K{}", "A".repeat(limit - 1));
+        let private_component = format!("K{}", "a".repeat(limit - 1));
+        let public_path = format!("Example.View.{public_component}.Expose");
+        let private_path = format!("Example.View.{private_component}.Hide");
+        let neighbor_path = format!(
+            "Example.View.{}'1.Neighbor",
+            &private_component[..limit - 2]
+        );
+        let mut private = claim("private", &private_path, true);
+        private.public_identity = false;
+
+        let plan = ModulePlan::new(
+            vec![
+                private,
+                claim("public", &public_path, false),
+                claim("neighbor", &neighbor_path, true),
+            ],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(plan.module("public"), public_path);
+        assert_eq!(plan.module("neighbor"), neighbor_path);
+        assert_eq!(
+            plan.module("private"),
+            format!("Example.View.{}'2.Hide", &private_component[..limit - 2]),
+        );
     }
 
     #[test]

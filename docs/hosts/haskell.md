@@ -356,8 +356,12 @@ package also exports `<Ns>.Interface.Product` and `<Ns>.Interface.Sum` for
 the general folds above.
 
 The [item-naming rules](../../specs/backends/haskell.md#item-naming) describe
-nested callback/application views, nominal field keys, and actual module
-name collisions.
+nested callback/application views and nominal field keys. Haskell module
+names also reflect directory collisions. If two sibling directories differ
+only in case, the compiler allocates distinct spellings and uses them in
+the published Cabal module names. Use those names in host imports. Earlier
+sealed allocations keep priority, and a source module wins a tie with a
+generated view.
 
 ## Host types and literals
 

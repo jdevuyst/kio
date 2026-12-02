@@ -358,6 +358,11 @@ paths.
 
 ## Boundary semantics
 
+The shared rules for [FFI additivity](README.md#3-ffi-additivity),
+[well-foundedness inheritance](README.md#6-well-foundedness-inheritance),
+and [behavioral additivity](README.md#7-behavioral-additivity) apply to the
+Java facade and interpreter.
+
 Calls in both directions are synchronous and re-entrant
 ([`README.md` § 1](README.md#1-synchronous-single-threaded-re-entrant-calling-convention)).
 Exceptions propagate unchanged in both directions
@@ -518,6 +523,9 @@ witnesses. See the shared
 [polymorphic-newtype payload contract](README.md#polymorphic-newtype-payloads).
 
 ## Item naming
+
+See [public-name allocation](README.md#public-name-allocation) for the shared
+history and collision rules.
 
 At the package surface, a root module and ordinary function/member leaves use
 [shared word casing](README.md#source-derived-public-names) (`do_work` → `doWork`,

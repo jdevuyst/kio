@@ -7,7 +7,7 @@ build {
     out "out/python/";
     baseline v3_10;
     naming {
-      package "kio_static"
+      package "KIO_STATIC"
     }
   }
 }

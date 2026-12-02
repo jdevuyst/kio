@@ -134,7 +134,7 @@ exact nameable relationship, private body erasure does not authorize replacing
 it with `any`, `Any`, `Object`, or an unchecked cast. The current combinations
 are:
 
-- **native-HKT** — the host's own type system has higher-kinded types, so Kio maps a kind-`*→*` type constructor directly to a host type constructor (`F[A]` → `f a`); no wrapper, no boundary erasure. **Haskell is the first member** (`RankNTypes` carries rank-N payloads; closed type families and patterns present structural values); the other static hosts whose type systems admit HKT and rank-N polymorphism (PureScript, Scala, Idris) would carry this same strategy. A native-HKT host that is *lazy* (Haskell) additionally forces Kio's strict evaluation in its body — the per-backend runtime concern, not an HKT one.
+- **native-HKT** — the host's own type system has higher-kinded types, so Kio maps a kind-`*→*` type constructor directly to a host type constructor (`F[A]` → `f a`) without wrapping or erasing constructor applications at the boundary. In Haskell, `RankNTypes` carries rank-N payloads and closed type families and patterns present structural values. The Haskell body forces Kio's strict evaluation because the host is lazy.
 - **type-erased body** — a host whose universal value carries higher-kinded values. A dynamic host (JS) is type-erased throughout. A *static* host with a genuine dynamic universal carrier can erase the body to that carrier (Java's `Object`, Go's `interface{}` / `[]any`, Swift's `Any`, Rust's opaque reference-counted `Any` token). Type application does not itself traverse or rewrap an opaque value; ordinary nominal construction and projection still follow the backend's representation contract. Erasure does not prove that an arbitrary native facade application has the same type as the erased value, or eliminate the typed conversion at the facade boundary. The erased-static FFI restores every host-nameable exact constructor/application relation with the host's ordinary generic, marker, witness, or declaration-owned carrier mechanisms.
 - **natural-exact skin** — the runtime remains type-erased, but a paired static
   declaration skin preserves each higher-kinded binder and application as an
@@ -657,8 +657,13 @@ raw exact fallback bytes likewise remain unchanged while its cosmetic suffix
 uses word casing. Each backend's § Item naming specifies its host syntax and
 role-framing realization.
 
-Names within one artifact that become separate filesystem entries must also
-remain distinct under case-insensitive filename comparison. Java uses word
+Distinct files and directories within a delivered artifact must remain distinct
+on every supported destination filesystem. This applies at each level of the
+path, including intermediate directories, generated support files and outputs
+from the native compiler. For example, two sibling directories that differ
+only in case can merge even when their files have different names.
+
+Java uses word
 casing for source modules and nominal types: `contacts/Contact_id` becomes
 `Shapes.Contacts.ContactId`. Two candidates that would produce the same
 classfile use the shared collision rule. Generated facade class names that

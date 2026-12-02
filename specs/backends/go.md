@@ -91,6 +91,10 @@ name `Package`, `Host`, and `New`.
   use the unsuffixed path. A path under `gopkg.in/` instead ends in
   `.vN` without leading zeroes, including `.v0` and `.v1`. Its
   `-unstable` suffix is accepted for positive major versions.
+  Go's import visibility rules also apply to the chosen path. For example,
+  `example.com/acme/internal/greeter` is importable by consumers under
+  `example.com/acme`. Use a path such as `example.com/acme/greeter` to make
+  the package importable from outside that prefix.
 - `pkg.go` — the package's invocable surface: the generic `Package[...]`
   handle, the `New[...](host)` factory, the export-namespace tree, ordinary
   exported methods, including generic methods. **The entry point.**

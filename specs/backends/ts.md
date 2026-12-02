@@ -20,7 +20,9 @@ declaration file (`.d.ts`) that types the FFI boundary, so a TypeScript host
 calls into the package with full type-checking while the runtime artifact is
 the same one a JS host runs. This page describes the surface a TypeScript host
 calls against; everything about the runtime `.js` is governed by
-[`js.md`](js.md), which this page does not restate.
+[`js.md`](js.md). See [JavaScript boundary semantics](js.md#boundary-semantics)
+for the shared calling and execution rules. The typed facade also follows
+[FFI additivity](README.md#3-ffi-additivity) for recorded public interfaces.
 
 ## Language version
 

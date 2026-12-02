@@ -1,0 +1,3 @@
+mod app/interface/views/members/api/_token/other;
+
+pub fn ping() { () }

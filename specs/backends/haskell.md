@@ -681,12 +681,22 @@ representation identifiers are not host API entry points.
 
 Module allocation uses actual emitted file paths and the native filesystem's
 component constraints. A public source owner and an emitted view module that
-prefer the same path receive distinct paths. A claim that survives a sealed
-signature boundary keeps its allocation; a new source module wins a tie with a
-new generated claim. A removed and reintroduced declaration starts a new
-claim for its declaration-owned view. Shared owner modules remain continuous
-while present at both boundaries. Private implementation files are allocated
-after the public claims.
+prefer the same file path receive distinct paths. Directory components also
+compete under ASCII case folding within their parent directory. Modules with
+the same exact preferred directory share its allocation. A displaced
+directory component takes the first available apostrophe suffix, reserving
+its siblings' preferred names and using a bounded stem and ordinal when
+necessary to fit the native component limit. Every descendant uses the
+allocated directory spelling in its module name and file path.
+
+A claim that survives a sealed signature boundary keeps its allocation.
+A new source module wins a tie with a new generated claim. A shared
+directory uses the priority of its highest-priority contributing module
+when the directory is first allocated. It keeps its allocation for as
+long as it has a public descendant at every recorded boundary. Once all
+its descendants have been withdrawn, a later claim starts a new allocation.
+Private implementation files and directories are allocated after the public
+claims.
 
 ## Worked example
 

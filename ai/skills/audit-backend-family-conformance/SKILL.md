@@ -175,6 +175,12 @@ restriction differs by platform, verify that the same target configuration
 produces a default usable on all of them. Trace an explicit choice through
 the diagnostic and the emitted artifact. Record which platforms ran a native
 client, which have authoritative platform evidence, and which remain unverified.
+Inspect source, native build and installed layouts at each directory level.
+Check whether case-insensitive lookup merges distinct directories, overwrites
+a sibling file or places a file where a directory is required. Include support
+artifacts sharing the destination. Verify that an intentional shared directory
+still works and that an unrelated neighboring spelling remains available when
+that distinction matters.
 For explicitly configurable dependency identities, try a plausible spelling
 the native dependency manager rejects in a real consumer, alongside an
 accepted neighbor. A successful producer build can write an unusable manifest.

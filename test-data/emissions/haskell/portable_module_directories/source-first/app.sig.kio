@@ -1,0 +1,24 @@
+sig app v(3);
+
+v(1) {
+  nonbreaking {
+    add {
+      mod app/interface/views/members/api/_token/other {
+        pub fn ping()
+      };
+      mod app/types/api/_token {
+        pub fn read()
+      }
+    }
+  }
+}
+
+v(2) {
+  nonbreaking {
+    add {
+      mod app/api {
+        pub type { _Token: . | . | . { pub mk; pub get } }
+      }
+    }
+  }
+}
