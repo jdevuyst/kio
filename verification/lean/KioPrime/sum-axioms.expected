@@ -1,0 +1,5 @@
+'Kio.Prime.Sums.elimination_after_one' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.Sums.elimination_after_two' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.Sums.injection_iff' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.Sums.elimination_iff' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.Sums.dispatch_preserves' depends on axioms: [propext, Quot.sound]

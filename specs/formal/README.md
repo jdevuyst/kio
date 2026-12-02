@@ -2,7 +2,7 @@
 
 This directory holds the formal companion to the prose specs in [`../`](../). Most pages here pin Kio'-level meta-theory (typing, reduction, equivalence); [`elaboration.md`](elaboration.md) is the page whose subject is the **surface-to-core boundary** — how a Kio surface program becomes a Kio' tree. The prose pages remain the contract; the pages here pin down the meta-theory the prose claims, as inference rules and proof sketches. The per-form semantics and soundness arguments of the reference coercion-macro libraries (the algebraic and spine palettes, `match`, `derive`) are not language meta-theory — they are documented as case studies of the executable proof-of-concept package those libraries live in; see [`../../docs/poc/macros.md`](../../docs/poc/macros.md) and [`../../docs/poc/optics.md`](../../docs/poc/optics.md).
 
-The level of formality is "rigorous enough that a careful PLT reader can re-derive everything." The pages are not mechanized in a proof assistant — existence of a written-down argument is the bar.
+The complete rules and metatheorems below have written arguments. A [Lean development](../../verification/lean/KioPrime/Typing.lean) checks a fragment with explicit type arguments and annotated lambda parameters. Within that fragment the executable kind and type checkers agree with their declarative judgments, and a sequence of type applications preserves the complete residual type specified by substitution. The [scope and correspondence record](../../evidence/prime-type-application.md) explains how those results are checked against the compilers.
 
 ## Pages
 

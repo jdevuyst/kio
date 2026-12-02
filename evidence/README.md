@@ -12,6 +12,7 @@ workload.
 - [Compiler performance](compiler-performance.md) — checking, representation and language-tooling measurements.
 - [Generation baselines](generation-baselines.md) — compiler selection, harness ownership, and bounded native compatibility validation.
 - [Operator grouping](operator-grouping.md) — slot usefulness, structural grouping, and provider-independence arguments.
+- [Explicit Kio′ type application](prime-type-application.md) — checked residual types, the explicit typing fragment and correspondence with the compilers.
 
 These records support engineering decisions, not new behavioral authority.
 The [specifications](../specs/) define the language and host contracts;

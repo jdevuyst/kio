@@ -1,0 +1,7 @@
+'Kio.Prime.HasType.weakenType' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.HasType.substituteValues' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.ValueHeadStep.preserves' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.HasType.substituteType' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.TypeHeadStep.preserves' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.CompatibleStep.preserves' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.HasType.progress' depends on axioms: [propext]

@@ -1,0 +1,6 @@
+'Kio.Prime.specialize_iff' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.free_replaced' depends on axioms: [propext]
+'Kio.Prime.subst_kind' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.infer_iff' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.HasType.result_kind' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.admissibleSchemes_iff' depends on axioms: [propext]

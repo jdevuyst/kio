@@ -298,6 +298,12 @@ T-TApp never implies T-App. For `nil : ∀α. Unit → List[α]`,
 Declaration grouping, provenance and private ABI metadata cannot add an
 application, and structural equality cannot move T-App across T-TApp.
 
+For the explicit fragment, the Lean theorem `specialize_iff` checks the complete
+residual type after any sequence of type arguments. For example, in a caller
+that binds `Y`, specializing `[X][Y] (X & Y) -> X` at the caller's `Y` gives
+`[Z] (Y & Z) -> Y`. Renaming the remaining binder makes the two scopes visible.
+[Checked substitution rules](../../verification/lean/KioPrime/Types.lean)
+
 T-Lam requires concrete parameter types at the point where it checks the
 lambda body. Ordinary bidirectional checking may recover an absent annotation
 from an expected function type at the lambda's position, in both Kio and Kio'.
@@ -653,6 +659,10 @@ This is by design: the host boundary is opaque ([`../language.md`](../language.m
    eliminations, or an expression statement waiting on that item (see § 3.3).
 
 Furthermore, if `· ⊢ e : T` and `e → e'`, then `· ⊢ e' : T` (preservation).
+
+For ι-LeftEither and ι-RightEither, inverting the typing of the primitive applications recovers the payload type and both handler types. Applying the selected handler to its payload therefore preserves the result type in the same lexical context. The [Lean proof](../../verification/lean/KioPrime/Sums.lean) checks these two preservation cases for the explicit fragment.
+
+The Lean model checks head-step preservation for [β-Lam and scalar β-Let](../../verification/lean/KioPrime/ValueReduction.lean) and [β-TLam](../../verification/lean/KioPrime/TypeReduction.lean) in the explicit fragment, using capture-avoiding substitution into the term.
 
 **Proof sketch.** Standard progress + preservation by induction on the typing derivation. The two non-standard pieces:
 
