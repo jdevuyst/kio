@@ -1,0 +1,5 @@
+mod provider;
+
+pub fn ready() { () }
+
+pub fn missing() { () }

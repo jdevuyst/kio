@@ -361,6 +361,12 @@ impl StoredAnalysis {
     pub fn analysis(&self) -> &LspAnalysis {
         &self.analysis
     }
+
+    pub(crate) fn source_matches_disk(&self, path: &Path) -> bool {
+        self.analysis.sources.get(path).is_some_and(|source| {
+            std::fs::read(path).is_ok_and(|bytes| bytes.as_slice() == source.as_bytes())
+        })
+    }
 }
 
 /// One open document's focused-analysis lifecycle. URI identity survives
@@ -764,11 +770,7 @@ impl ServerState {
         file_path: &Path,
         uri: &Uri,
     ) -> Option<&LspAnalysis> {
-        let open_sources: BTreeMap<_, _> = self
-            .documents
-            .iter()
-            .map(|(uri, document)| (uri, (document, uri_to_canonical(uri))))
-            .collect();
+        let open_sources = self.open_sources();
         let current =
             |entry: &StoredAnalysis| self.entry_sources_are_current(entry, uri, &open_sources);
         let full = self
@@ -790,6 +792,24 @@ impl ServerState {
                 })
             })
             .map(StoredAnalysis::analysis)
+    }
+
+    pub(crate) fn rename_analysis_for_file(
+        &self,
+        file_path: &Path,
+        uri: &Uri,
+    ) -> Option<&StoredAnalysis> {
+        let entry = self.analysis_entry_for_file(file_path)?;
+        (self.entry_sources_are_current(entry, uri, &self.open_sources())
+            && (self.document(uri).is_some() || entry.source_matches_disk(file_path)))
+        .then_some(entry)
+    }
+
+    fn open_sources(&self) -> BTreeMap<&Uri, (&OpenDocument, Option<PathBuf>)> {
+        self.documents
+            .iter()
+            .map(|(uri, document)| (uri, (document, uri_to_canonical(uri))))
+            .collect()
     }
 
     fn entry_sources_are_current(
@@ -873,12 +893,7 @@ impl ServerState {
         ) {
             return true;
         }
-        let open_sources = self
-            .documents
-            .iter()
-            .map(|(uri, document)| (uri, (document, uri_to_canonical(uri))))
-            .collect();
-        self.entry_sources_are_current(entry, uri, &open_sources)
+        self.entry_sources_are_current(entry, uri, &self.open_sources())
     }
 
     /// Return a full-package analysis only when it covers the exact current

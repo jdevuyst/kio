@@ -1,0 +1,5 @@
+mod main;
+
+import provider { fn provide }
+
+pub fn main() { let other = (); let value = (); let _ = value; provide(); () }

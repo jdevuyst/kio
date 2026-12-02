@@ -1,0 +1,13 @@
+{
+  "auto_import": {
+    "reason": "An unused local signals completion of the initial full analysis.",
+    "source": [
+      [
+        "main.kio",
+        "LocalBinding",
+        60,
+        66
+      ]
+    ]
+  }
+}

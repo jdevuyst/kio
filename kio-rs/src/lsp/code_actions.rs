@@ -143,7 +143,11 @@ fn diagnostic_matches_document_version(
         == Some(current_version)
 }
 
-pub fn handle_code_action_resolve(action: CodeAction) -> CodeAction {
+pub(super) fn handle_code_action_resolve(
+    mut action: CodeAction,
+    state: &super::state::ServerState,
+    workspace_root: Option<&Path>,
+) -> CodeAction {
     let Some(data) = action.data.clone() else {
         return action;
     };
@@ -151,7 +155,10 @@ pub fn handle_code_action_resolve(action: CodeAction) -> CodeAction {
         return action;
     };
     match kind {
-        "autoImport" => resolve_auto_import(action, &data),
+        "autoImport" => {
+            action.edit = resolve_auto_import(&data, state, workspace_root);
+            action
+        }
         "addStub" => resolve_add_stub(action, &data),
         _ => action,
     }
@@ -772,12 +779,13 @@ fn auto_import_actions(
     analysis: Option<&LspAnalysis>,
     document_version: Option<i32>,
 ) -> Vec<CodeActionOrCommand> {
-    let (Some(module), Some(analysis)) = (module, analysis) else {
+    let (Some(module), Some(analysis), Some(source)) = (module, analysis, source) else {
         return Vec::new();
     };
-    let Some(insert_range) = source.and_then(|source| import_insert_range(module, source)) else {
+    if import_insert_range(module, source).is_none() {
         return Vec::new();
-    };
+    }
+    let source_digest = blake3::hash(source.as_bytes()).to_hex();
     let current_path = module_path_string(module);
     let mut candidates = exported_modules(analysis, name);
     candidates.retain(|(path, _)| path != &current_path);
@@ -810,11 +818,9 @@ fn auto_import_actions(
                 "name": name,
                 "modulePath": candidate,
                 "selectorKind": selector_kind,
-                "alias": alias,
-                "aliasCollision": alias_collision,
                 "diagnosticRange": diagnostic.range,
                 "documentVersion": document_version,
-                "insertRange": insert_range,
+                "sourceDigest": source_digest.as_str(),
             })),
             ..Default::default()
         }));
@@ -851,63 +857,78 @@ fn add_stub_action(
     }));
 }
 
-fn resolve_auto_import(mut action: CodeAction, data: &serde_json::Value) -> CodeAction {
-    let Some(uri) = data
-        .get("uri")
-        .and_then(|v| v.as_str())
-        .and_then(Uri::from_str_lossy)
-    else {
-        return action;
+fn resolve_auto_import(
+    data: &serde_json::Value,
+    state: &super::state::ServerState,
+    workspace_root: Option<&Path>,
+) -> Option<lsp_types::WorkspaceEdit> {
+    let uri = Uri::from_str_lossy(data.get("uri")?.as_str()?)?;
+    let name = data.get("name")?.as_str()?;
+    let module_path = data.get("modulePath")?.as_str()?;
+    let selector_kind = data.get("selectorKind")?.as_str()?;
+    let source_digest = data.get("sourceDigest")?.as_str()?;
+    let diagnostic_range =
+        serde_json::from_value::<Range>(data.get("diagnosticRange")?.clone()).ok()?;
+    let lexical_path = match super::util::file_uri_path(&uri) {
+        super::util::FileUriPath::Path(path) => path,
+        _ => return None,
     };
-    let Some(name) = data.get("name").and_then(|v| v.as_str()) else {
-        return action;
+    let path = super::util::uri_to_canonical(&uri)?;
+    let document = state.document(&uri);
+    let version = document_version(data);
+    if document.map(super::state::OpenDocument::version) != version {
+        return None;
+    }
+    let source = if let Some(document) = document {
+        document.text().to_owned()
+    } else {
+        std::fs::read_to_string(lexical_path).ok()?
     };
-    let Some(module_path) = data.get("modulePath").and_then(|v| v.as_str()) else {
-        return action;
+    if blake3::hash(source.as_bytes()).to_hex().as_str() != source_digest {
+        return None;
+    }
+    let (module, source) = match super::request_syntax_module_direct(&uri, source) {
+        super::RequestSyntaxModule::Contextual { module, source }
+        | super::RequestSyntaxModule::AuthenticatedLazy { module, source } => (module, source),
+        _ => return None,
     };
-    let Some(alias) = data.get("alias").and_then(|v| v.as_str()) else {
-        return action;
-    };
-    let alias_collision = data
-        .get("aliasCollision")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let insert_range = data
-        .get("insertRange")
-        .and_then(|v| serde_json::from_value::<Range>(v.clone()).ok())
-        .unwrap_or_default();
-    let diagnostic_range = data
-        .get("diagnosticRange")
-        .and_then(|v| serde_json::from_value::<Range>(v.clone()).ok());
+    let index = LineIndex::new(&source);
+    let start = exact_byte_offset(&index, diagnostic_range.start)?;
+    let end = exact_byte_offset(&index, diagnostic_range.end)?;
+    if source.get(start..end) != Some(name) || module_path_string(&module) == module_path {
+        return None;
+    }
+    let provider =
+        super::completion::current_provider_module(state, &path, workspace_root, module_path)?;
+    if exported_selector_kind(&provider, name) != Some(selector_kind) {
+        return None;
+    }
+    let alias = module_path.rsplit('/').next()?;
+    let alias_collision = module.imports.iter().any(|import_| {
+        matches!(&import_.kind, ImportKind::Qualified { alias: existing, .. } if existing == alias)
+    });
+    let insert_range = import_insert_range(&module, &source)?;
     let mut edits = Vec::new();
     if alias_collision {
-        let Some(kind @ ("fn" | "type")) =
-            data.get("selectorKind").and_then(|value| value.as_str())
-        else {
-            return action;
-        };
         edits.push(TextEdit {
             range: insert_range,
-            new_text: format!("\nimport {module_path} {{{kind} {name}}}"),
+            new_text: format!("\nimport {module_path} {{{selector_kind} {name}}}"),
         });
     } else {
         edits.push(TextEdit {
             range: insert_range,
             new_text: format!("\nimport {module_path} as {alias};"),
         });
-        if let Some(range) = diagnostic_range {
-            edits.push(TextEdit {
-                range,
-                new_text: format!("{alias}.{name}"),
-            });
-        }
+        edits.push(TextEdit {
+            range: diagnostic_range,
+            new_text: format!("{alias}.{name}"),
+        });
     }
-    let versions = document_versions(&uri, document_version(data));
-    action.edit = Some(workspace_edit_from_changes(
+    let versions = document_versions(&uri, version);
+    Some(workspace_edit_from_changes(
         HashMap::from([(uri, edits)]),
         versions.as_ref(),
-    ));
-    action
+    ))
 }
 
 fn resolve_add_stub(mut action: CodeAction, data: &serde_json::Value) -> CodeAction {
@@ -1095,27 +1116,37 @@ fn unresolved_name(diagnostic: &Diagnostic) -> Option<&str> {
 fn exported_modules(analysis: &LspAnalysis, name: &str) -> Vec<(String, &'static str)> {
     let mut modules = Vec::new();
     for (module_path, entry) in analysis.root_package_lowered.modules() {
-        for item in &entry.module.items {
-            crate::pass::resolve::for_each_item_declaration(item, |declaration| {
-                if declaration
-                    .fn_def()
-                    .is_some_and(|d| d.name == name && d.vis.is_pub())
-                    || declaration.host_fn().is_some_and(|h| h.name == name)
-                {
-                    modules.push((module_path.to_owned(), "fn"));
-                }
-                if declaration
-                    .newtype()
-                    .is_some_and(|n| n.name == name && n.vis.is_pub())
-                {
-                    modules.push((module_path.to_owned(), "type"));
-                }
-            });
+        if let Some(kind) = exported_selector_kind(&entry.module, name) {
+            modules.push((module_path.to_owned(), kind));
         }
     }
     modules.sort();
     modules.dedup();
     modules
+}
+
+fn exported_selector_kind<P: crate::ast::Phase>(
+    module: &Module<P>,
+    name: &str,
+) -> Option<&'static str> {
+    let mut kind = None;
+    for item in &module.items {
+        crate::pass::resolve::for_each_item_declaration(item, |declaration| {
+            if declaration
+                .fn_def()
+                .is_some_and(|d| d.name == name && d.vis.is_pub())
+                || declaration.host_fn().is_some_and(|h| h.name == name)
+            {
+                kind = Some("fn");
+            } else if declaration
+                .newtype()
+                .is_some_and(|n| n.name == name && n.vis.is_pub())
+            {
+                kind = Some("type");
+            }
+        });
+    }
+    kind
 }
 
 fn module_path_string(module: &Module<Surface>) -> String {

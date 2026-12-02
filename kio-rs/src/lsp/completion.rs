@@ -159,6 +159,21 @@ struct CompletionSources<'a> {
     state: Option<&'a crate::lsp::state::ServerState>,
 }
 
+pub(super) fn current_provider_module(
+    state: &crate::lsp::state::ServerState,
+    file_path: &std::path::Path,
+    workspace_root: Option<&std::path::Path>,
+    name: &str,
+) -> Option<Module<Surface>> {
+    CompletionSources {
+        local: None,
+        catalog: None,
+        declarations: state.declarations_for_file(Some(file_path), workspace_root),
+        state: Some(state),
+    }
+    .provider_syntax(name)
+}
+
 #[cfg(test)]
 thread_local! {
     static COMPLETION_PROVIDER_READS: std::cell::RefCell<Vec<String>> = const {

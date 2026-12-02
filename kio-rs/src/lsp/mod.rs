@@ -847,7 +847,6 @@ fn dispatch_request_inner(
                 };
             let uri = &params.text_document.uri;
             let position = &params.position;
-            schedule_foreground_analysis_if_stale(state, scheduler, workspace_root, uri, false);
             let current_module = parsed_module_with_syntax_context(state, uri);
             let overlay_parsed = with_overlay_parsed_module(state, uri, |_, _| ()).is_some();
             let overlay_text = state.document(uri).map(|d| d.text().to_owned());
@@ -855,18 +854,27 @@ fn dispatch_request_inner(
                 source,
                 parsed: overlay_parsed,
             });
-            let result = uri_to_canonical(uri)
-                .and_then(|canonical| state.current_full_analysis_entry_for_file(&canonical, uri))
-                .filter(|entry| state.block_label_query_is_current(entry, uri, position))
-                .and_then(|entry| {
-                    handle_prepare_rename_with_module(
-                        uri,
-                        position,
-                        entry.analysis(),
-                        overlay,
-                        current_module.as_ref(),
-                    )
-                });
+            let entry = uri_to_canonical(uri)
+                .and_then(|canonical| state.rename_analysis_for_file(&canonical, uri));
+            let result = if let Some(entry) = entry {
+                handle_prepare_rename_with_module(
+                    uri,
+                    position,
+                    entry.analysis(),
+                    overlay,
+                    current_module.as_ref(),
+                )
+            } else {
+                schedule_analysis(
+                    state,
+                    scheduler,
+                    workspace_root,
+                    uri,
+                    WorkPriority::Foreground,
+                    false,
+                );
+                None
+            };
             let json = serde_json::to_value(result).unwrap_or(serde_json::Value::Null);
             lsp_server::Response {
                 id,
@@ -889,7 +897,6 @@ fn dispatch_request_inner(
             let uri = &params.text_document_position.text_document.uri;
             let position = &params.text_document_position.position;
             let new_name = &params.new_name;
-            schedule_foreground_analysis_if_stale(state, scheduler, workspace_root, uri, false);
             let current_module = parsed_module_with_syntax_context(state, uri);
             let overlay_parsed = with_overlay_parsed_module(state, uri, |_, _| ()).is_some();
             let overlay_text = state.document(uri).map(|d| d.text().to_owned());
@@ -900,12 +907,17 @@ fn dispatch_request_inner(
             let pkg_root =
                 rename_package_root(uri, workspace_root).unwrap_or_else(|| PathBuf::from("."));
             let entry = uri_to_canonical(uri)
-                .and_then(|canonical| state.current_full_analysis_entry_for_file(&canonical, uri))
-                .filter(|entry| state.block_label_query_is_current(entry, uri, position));
+                .and_then(|canonical| state.rename_analysis_for_file(&canonical, uri));
             match entry {
                 None => {
-                    // No analysis available — return null (rename not
-                    // possible without a type-checked snapshot).
+                    schedule_analysis(
+                        state,
+                        scheduler,
+                        workspace_root,
+                        uri,
+                        WorkPriority::Foreground,
+                        false,
+                    );
                     lsp_server::Response {
                         id,
                         result: Some(serde_json::Value::Null),
@@ -926,6 +938,22 @@ fn dispatch_request_inner(
                         entry.snapshot().versions(),
                     ) {
                         Ok(result) => {
+                            let result = if result
+                                .as_ref()
+                                .is_some_and(|edit| !rename_edit_sources_match_disk(edit, entry))
+                            {
+                                schedule_analysis(
+                                    state,
+                                    scheduler,
+                                    workspace_root,
+                                    uri,
+                                    WorkPriority::Foreground,
+                                    false,
+                                );
+                                None
+                            } else {
+                                result
+                            };
                             let json =
                                 serde_json::to_value(result).unwrap_or(serde_json::Value::Null);
                             lsp_server::Response {
@@ -1039,7 +1067,7 @@ fn dispatch_request_inner(
                     );
                 }
             };
-            let result = handle_code_action_resolve(action);
+            let result = handle_code_action_resolve(action, state, workspace_root);
             let json = serde_json::to_value(result).unwrap_or(serde_json::Value::Null);
             lsp_server::Response {
                 id,
@@ -1062,6 +1090,20 @@ fn lsp_timing_enabled() -> bool {
 
 fn duration_ms(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1000.0
+}
+
+fn rename_edit_sources_match_disk(
+    edit: &lsp_types::WorkspaceEdit,
+    entry: &state::StoredAnalysis,
+) -> bool {
+    let Some(lsp_types::DocumentChanges::Edits(changes)) = &edit.document_changes else {
+        unreachable!("versioned rename produces document edits");
+    };
+    changes.iter().all(|change| {
+        change.text_document.version.is_some()
+            || uri_to_canonical(&change.text_document.uri)
+                .is_some_and(|path| entry.source_matches_disk(&path))
+    })
 }
 
 // Rename is a typed whole-package operation, so this is package membership,
