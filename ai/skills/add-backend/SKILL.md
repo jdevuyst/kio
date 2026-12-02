@@ -909,6 +909,18 @@ the emitted artifact from that natural host code. The host must not be
 generated, repaired, or extended by reading current output. Expected public
 selectors may pin the documented ABI; private helper spellings may not.
 
+Exercise the documented native integration path with a fixed consumer. From a
+separate host project or process, make the generated package available using
+the native dependency, install, or loading mechanism the host guide teaches,
+import its public entry point, supply any host capabilities, create the
+package, and invoke an export with an observable result. Use the same
+`HOST_INTERFACE` case when it fits, or add a distinct case for the native
+integration. Run the exact case with `FULL_IMPL_MATRIX --all-cases` and record
+the case path, native load/import and factory call, and result. The emissions
+corpus lint checks the spec roster and the presence of a host case. Review
+its source and exact execution to verify that it actually uses the public
+integration path.
+
 Also prove non-injective opaque host-type binding with evidence appropriate
 to the facade. For configurable type entries, compile a host that binds two
 compatible Kio `host type` declarations to the same concrete host type or
@@ -1127,8 +1139,9 @@ Concretely, the definition-of-done is:
   build-only pass does not. This is what makes "a build-only / stubbed shape
   can never hide" structural rather than a matter of remembering to check.
 - **Emission evidence is complete but separate.** The new backend has an
-  independent `HOST_INTERFACE` case, plus `ARTIFACT_SHAPE` cases only for
-  durable spec/measurement facts. No emission is credited to a runtime cell.
+  independent `HOST_INTERFACE` case with exact native consumption evidence
+  from Step 5, plus `ARTIFACT_SHAPE` cases only for durable spec/measurement
+  facts. No emission is credited to a runtime cell.
 - **The internal polymorphic application-stage witness is green** for the new
   backend: adjacent direct type arguments, a singular type application on a
   returned or computed value, adjacent type applications on one first-class
@@ -1264,6 +1277,11 @@ adversary role explicitly) and hunt for:
   audit § 1 shape and trace it to a *runtime* golden + protocol that crosses
   it on this backend; a `build { ... }` listing without a crossing protocol is
   the false-coverage trap.
+- **A native integration step supplied by the harness** — follow the
+  documented host path from an independent consumer and check that native
+  resolution, the import, package creation, and an export call are exercised
+  in the exact Step 5 run. A host build that bypasses a documented package
+  descriptor or loading step leaves that step unverified.
 - **A guard that narrows and identity-passes the complement** — for each
   `convert_*` hook and body arm, name the constructible shape it routes to
   the catch-all and find the golden that distinguishes a correct emission

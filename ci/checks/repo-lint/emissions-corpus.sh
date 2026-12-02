@@ -19,7 +19,7 @@ EMISSIONS_CONTRACT_PREFIX=emissions-corpus
 export EMISSIONS_CONTRACT_PREFIX
 CORPUS_ROOT=${KIO_EMISSIONS_CORPUS_ROOT:-$REPO_ROOT/test-data/emissions}
 
-if emissions_validate_corpus "$CORPUS_ROOT"; then
+if emissions_validate_corpus "$CORPUS_ROOT" "$REPO_ROOT/specs/backends"; then
   printf 'emissions-corpus: OK\n'
 else
   exit 1

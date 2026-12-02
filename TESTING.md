@@ -184,6 +184,8 @@ The exception is **deliberate narrowing**: a harness may scope itself to a subse
 
 Each harness's `$ALL_IMPLS` carries a short header comment pointing here. Adding a new harness with an implementation list means copying that header in.
 
+The emissions orchestrator and corpus lint check the ordered emissions roster against the per-backend spec files in `specs/backends/`. The roster supplies the implementation records and each backend bucket must contain a `HOST_INTERFACE` case. This is a structural check. The new-backend acceptance run must exercise an independently authored client through the documented native integration path, even if a sampled emissions run selected a different case.
+
 The same parity discipline applies to the **verification passes** wired through the `--check=` pipeline rather than `$ALL_IMPLS`. Case-binary-routed checks such as `fmt-canonical.sh`, `dep-canonical.sh`, and `prime-marker.sh` produce synthesized rows; impl-routed checks such as `kio-prime-roundtrip.sh` and emitted-skin/cache checks contribute to a backend impl's verdict. `dep-canonical.sh` is wired into each language corpus that can carry a committed dependency tree — goldens, POCs, and castles. `kiodoc-tests.sh` wires no per-case checks. `castle-tests.sh` and `contrib-tests.sh` carry the source/phase checks appropriate to their contracts. `emissions-tests.sh` deliberately wires only source formatting and a runner tripwire: each success-only `run.sh` owns its backend build and public-host/artifact assertion, and accidentally falling back to an ordinary synthesized runner is a contract error. When adding a check, wire it into every corpus whose subject it actually governs rather than assuming all harnesses have the same evidence role.
 
 ## Local iteration

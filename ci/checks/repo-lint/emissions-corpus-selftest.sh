@@ -6,18 +6,23 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../../.." && pwd)
-LINT=$REPO_ROOT/ci/checks/repo-lint/emissions-corpus.sh
-BACKENDS='js ts python java rust go swift haskell'
-
 scratch_parent=${TMPDIR:-"$REPO_ROOT/target"}
 mkdir -p "$scratch_parent"
 scratch=$(mktemp -d "$scratch_parent/emissions-corpus-selftest.XXXXXX") || exit 2
 trap 'rm -rf "$scratch"' EXIT INT TERM HUP
 
+repo=$scratch/repo
+mkdir -p "$repo/ci/checks/repo-lint" "$repo/ci/checks/orchestrators/lib" "$repo/specs/backends"
+LINT=$repo/ci/checks/repo-lint/emissions-corpus.sh
+cp "$REPO_ROOT/ci/checks/repo-lint/emissions-corpus.sh" "$LINT"
+cp "$REPO_ROOT/ci/checks/orchestrators/lib/emissions-contract.sh" "$repo/ci/checks/orchestrators/lib/"
+cp "$REPO_ROOT"/specs/backends/*.md "$repo/specs/backends/"
+
 make_case() {
   mc_root=$1
   mc_backend=$2
-  mc_case=$mc_root/$mc_backend/case
+  mc_case=$mc_root/$mc_backend/${3:-case}
+  mc_subject=${4:-HOST_INTERFACE}
   mkdir -p "$mc_case/workdir"
   printf 'build {\n  target %s {\n    out "out/%s/";\n  }\n}\n' \
     "$mc_backend" "$mc_backend" >"$mc_case/workdir/case.pkg.kio"
@@ -33,19 +38,28 @@ make_case() {
   : >"$mc_case/expected.stdout"
   : >"$mc_case/expected.stderr.ignore"
   printf '0\n' >"$mc_case/expected.exit"
-  if [ "$mc_backend" = js ]; then
-    : >"$mc_case/HOST_INTERFACE"
+  : >"$mc_case/$mc_subject"
+  if [ "$mc_subject" = HOST_INTERFACE ]; then
     mkdir "$mc_case/host"
-    : >"$mc_case/host/host.js"
-  else
-    : >"$mc_case/ARTIFACT_SHAPE"
+    : >"$mc_case/host/client"
   fi
 }
 
 baseline=$scratch/baseline
 mkdir "$baseline"
 : >"$baseline/README.md"
-for backend in $BACKENDS; do make_case "$baseline" "$backend"; done
+for spec in "$repo"/specs/backends/*.md; do
+  backend=${spec##*/}
+  backend=${backend%.md}
+  case "$backend" in
+    README) ;;
+    ts|python)
+      make_case "$baseline" "$backend" case ARTIFACT_SHAPE
+      make_case "$baseline" "$backend" host_interface
+      ;;
+    *) make_case "$baseline" "$backend" ;;
+  esac
+done
 
 fixture=$scratch/fixture
 reset_fixture() {
@@ -78,6 +92,17 @@ expect_fail() {
 
 reset_fixture
 expect_pass 'baseline corpus'
+
+: >"$repo/specs/backends/roster_probe.md"
+expect_fail 'new backend spec with stale emissions roster' 'backend spec has no emissions roster entry: roster_probe'
+rm "$repo/specs/backends/roster_probe.md"
+
+mv "$repo/specs/backends/rust.md" "$scratch/rust.md"
+expect_fail 'stale emissions roster entry' 'emissions roster entry has no backend spec: rust'
+mv "$scratch/rust.md" "$repo/specs/backends/rust.md"
+
+rm -rf "$fixture/ts/host_interface"
+expect_fail 'backend with artifact-shape evidence only' 'ts must contain at least one HOST_INTERFACE case'
 
 reset_fixture
 sed 's/target js/target (js, "js")/' "$fixture/js/case/workdir/case.pkg.kio" \

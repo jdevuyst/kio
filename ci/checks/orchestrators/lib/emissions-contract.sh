@@ -2,6 +2,8 @@
 # shellcheck disable=SC2016
 # Conventional structural checks shared by the emissions orchestrator and lint.
 
+# Keep the established execution order. The corpus gate checks membership
+# against the per-backend contracts in specs/backends/.
 EMISSIONS_BACKENDS='js ts python java rust go swift haskell'
 
 emissions_contract_fail() {
@@ -15,6 +17,31 @@ emissions_backend_is_known() {
     [ "$emissions_known_backend" = "$emissions_known_wanted" ] && return 0
   done
   return 1
+}
+
+emissions_validate_backends() {
+  emissions_specs=$1
+  for emissions_spec in "$emissions_specs"/*.md; do
+    [ -f "$emissions_spec" ] || continue
+    emissions_spec_name=${emissions_spec##*/}
+    [ "$emissions_spec_name" = README.md ] && continue
+    emissions_spec_backend=${emissions_spec_name%.md}
+    if ! emissions_backend_is_known "$emissions_spec_backend"; then
+      emissions_contract_fail "backend spec has no emissions roster entry: $emissions_spec_backend"
+    fi
+  done
+  emissions_seen_backends=
+  for emissions_roster_backend in $EMISSIONS_BACKENDS; do
+    if [ ! -f "$emissions_specs/$emissions_roster_backend.md" ]; then
+      emissions_contract_fail "emissions roster entry has no backend spec: $emissions_roster_backend"
+    fi
+    case " $emissions_seen_backends " in
+      *" $emissions_roster_backend "*)
+        emissions_contract_fail "duplicate emissions roster entry: $emissions_roster_backend"
+        ;;
+    esac
+    emissions_seen_backends="$emissions_seen_backends $emissions_roster_backend"
+  done
 }
 
 emissions_validate_manifest() {
@@ -181,6 +208,7 @@ EOF
 emissions_validate_corpus() {
   emissions_root=$1
   emissions_contract_status=0
+  emissions_validate_backends "$2"
   if [ ! -d "$emissions_root" ] || [ -L "$emissions_root" ]; then
     emissions_contract_fail "missing emissions corpus directory: $emissions_root"
     return 1
@@ -204,6 +232,7 @@ emissions_validate_corpus() {
       continue
     fi
     emissions_case_count=0
+    emissions_host_interface=0
     for emissions_case in "$emissions_backend_dir"/* "$emissions_backend_dir"/.[!.]* "$emissions_backend_dir"/..?*; do
       [ -e "$emissions_case" ] || [ -L "$emissions_case" ] || continue
       emissions_case_name=${emissions_case##*/}
@@ -219,9 +248,14 @@ emissions_validate_corpus() {
       fi
       emissions_case_count=$((emissions_case_count + 1))
       emissions_validate_case "$emissions_case" "$emissions_backend" "$emissions_root"
+      if [ "$emissions_marker" = HOST_INTERFACE ]; then
+        emissions_host_interface=1
+      fi
     done
     if [ "$emissions_case_count" -eq 0 ]; then
       emissions_contract_fail "$emissions_backend must contain at least one emissions case"
+    elif [ "$emissions_host_interface" -eq 0 ]; then
+      emissions_contract_fail "$emissions_backend must contain at least one HOST_INTERFACE case"
     fi
   done
   return "$emissions_contract_status"

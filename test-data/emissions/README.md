@@ -24,7 +24,7 @@ test-data/emissions/<backend>/<case>/
   expected.stderr.ignore | expected.stderr.grep | expected.stderr
 ```
 
-The backend buckets are `js`, `ts`, `python`, `java`, `rust`, `go`, `swift`, and `haskell`. The filesystem is the registry: do not add a separate marker or case catalogue.
+Each per-backend spec in [`specs/backends/`](../../specs/backends/README.md) has a matching backend bucket with at least one `HOST_INTERFACE` case. The filesystem is the case registry.
 
 Every case satisfies all of these structural rules:
 

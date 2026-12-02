@@ -34,14 +34,10 @@ CASE_SEED=
 # Keep this implementation list aligned under TESTING.md § Harness impl-list
 # parity. Each case declares exactly its bucket's one target, so every case has
 # one applicable record even when the configured cohort contains several impls.
-ALL_IMPLS="kio@js${TAB}${REPO_ROOT}/kio-rs/target/debug/kio${TAB}${TRIPWIRE_RUNNER}${TAB}js
-kio@ts${TAB}${REPO_ROOT}/kio-rs/target/debug/kio${TAB}${TRIPWIRE_RUNNER}${TAB}ts
-kio@python${TAB}${REPO_ROOT}/kio-rs/target/debug/kio${TAB}${TRIPWIRE_RUNNER}${TAB}python
-kio@java${TAB}${REPO_ROOT}/kio-rs/target/debug/kio${TAB}${TRIPWIRE_RUNNER}${TAB}java
-kio@rust${TAB}${REPO_ROOT}/kio-rs/target/debug/kio${TAB}${TRIPWIRE_RUNNER}${TAB}rust
-kio@go${TAB}${REPO_ROOT}/kio-rs/target/debug/kio${TAB}${TRIPWIRE_RUNNER}${TAB}go
-kio@swift${TAB}${REPO_ROOT}/kio-rs/target/debug/kio${TAB}${TRIPWIRE_RUNNER}${TAB}swift
-kio@haskell${TAB}${REPO_ROOT}/kio-rs/target/debug/kio${TAB}${TRIPWIRE_RUNNER}${TAB}haskell"
+ALL_IMPLS=$(for backend in $EMISSIONS_BACKENDS; do
+  printf 'kio@%s\t%s\t%s\t%s\n' \
+    "$backend" "$REPO_ROOT/kio-rs/target/debug/kio" "$TRIPWIRE_RUNNER" "$backend"
+done)
 
 # Read across the common.sh source boundary.
 # shellcheck disable=SC2034
@@ -103,7 +99,7 @@ Validate test-data/emissions and run its success-only custom run.sh cases.
 Each case belongs to one backend bucket and declares exactly that build target.
 
 Implementation coverage:
-  --impls=FULL_IMPL_MATRIX  all eight backend records (default)
+  --impls=FULL_IMPL_MATRIX  all backend records (default)
   --impls=SAMPLE_IMPL       one applicable impl per case
   --impls=<list>            named comma-separated impl cohort
 
@@ -156,7 +152,7 @@ done
 
 EMISSIONS_CONTRACT_PREFIX=emissions-tests
 export EMISSIONS_CONTRACT_PREFIX
-emissions_validate_corpus "$EMISSIONS_DIR" || exit 1
+emissions_validate_corpus "$EMISSIONS_DIR" "$REPO_ROOT/specs/backends" || exit 1
 
 validate_impls_against_list "$ALL_IMPLS"
 SELECTED=$(filter_impls "$ALL_IMPLS")
