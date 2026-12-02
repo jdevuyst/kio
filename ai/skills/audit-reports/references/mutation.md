@@ -1,6 +1,6 @@
 # Mutation audit
 
-Drive [`reports/mutation.sh`](../../../../reports/mutation.sh) over the kio-rs **semantic core**: the typer (`typecheck_core` + `typecheck_full` and its production submodules), the macro registry, the substitute pass, the normalizer (`normalization`), the backend-neutral optimizer, and the Prime path (`src/prime/`). cargo-mutants applies small syntactic edits ("mutants") to the source and runs the test suite; a mutant that survives — passes the suite unchanged — names a place where the test corpus is too weak to catch a behavioral change.
+Drive [`reports/mutation.sh`](../../../../reports/mutation.sh) over the kio-rs **semantic core**: the typer (`typecheck_core` + `typecheck_full` and its production submodules), the macro registry, the substitute pass, the normalizer, the backend-neutral optimizer, and the Prime path (`src/prime/`). The broad report includes `normalization.rs` and the [semantic normalizer submodules](../../../../reports/normalizer-semantic-sources.txt). Its scope check discovers both and excludes test-only modules, optional counters and residual-value rendering. cargo-mutants applies small syntactic edits ("mutants") to the source and runs the test suite. A surviving mutant needs review to determine whether it exposes a test gap.
 
 Anchors: AGENTS.md § Universal rules — "Optimizations are justified, not assumed" names this audit as the firing / no-op sweep for optimization coverage, and the harness charter lives above `MUTATION_TARGETS` in `reports/mutation.sh`.
 
@@ -18,7 +18,7 @@ Pre-req: `cargo-mutants` (`sh ci/impl-toolchain.sh install-report-tools`).
 
 The harness's reach is `MUTATION_TARGETS` in [`reports/mutation.sh`](../../../../reports/mutation.sh), governed by the charter comment directly above it: mutate the **semantic core** — the passes and algorithms where a subtle behavioral change is a soundness or normalization bug that fuzz, the golden corpus, the Prime verifier, and the backend coverage matrix would not reliably catch. The target list rots silently (a pass is added, a file moves out from under a glob), so each audit run starts by re-deriving it:
 
-1. Run `sh reports/mutation.sh --scope-self-test`. It derives the claimed production source inventory, excluding the explicit test-only include below `typecheck_full/`, proves every source is reached by a target, and compares the optimizer firing inventory with the actual catalog in `optimize_expr_in_mode`.
+1. Run `sh reports/mutation.sh --scope-self-test`. It derives the claimed production source inventory, checks the normalizer list against the discovered semantic sources, and proves every claimed source is reached by a target. It also compares the optimizer firing inventory with the actual catalog in `optimize_expr_in_mode`.
 2. Inspect the inventories with `sh reports/mutation.sh --print-targets`, `--print-production-sources`, and `--print-firing-sites`. Also enumerate the surrounding pass/algorithm modules (`ls kio-rs/src/pass/ kio-rs/src/prime/`) so a new semantic component outside the existing claimed roots is still classified deliberately.
 3. Apply the charter to the diff, in both directions:
    - **Gap** — a module that fits the charter but no glob reaches it (a new pass, a file that moved out from under its glob). Finding: propose adding a glob.

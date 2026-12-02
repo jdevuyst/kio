@@ -55,8 +55,8 @@ REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)
 #     type-soundness core;
 #   - the substitute pass (src/pass/substitute/**) — the
 #     Lowered → Prime elaboration-baking boundary;
-#   - the normalizer (src/normalization.rs) — the reducer behind `equiv`,
-#     `:normalize`, and compile-time macro evaluation; the
+#   - the normalizer (src/normalization.rs and its semantic submodules) —
+#     the reducer behind `equiv`, `:normalize`, and compile-time macro evaluation; the
 #     strong-normalization guarantee lives here;
 #   - the backend-neutral optimizer (src/pass/optimize.rs) — its catalog is
 #     behavior-preserving performance machinery, so private firing must not
@@ -98,6 +98,8 @@ src/pass/substitute/**
 src/normalization.rs
 src/pass/optimize.rs
 src/prime/**'
+MUTATION_TARGETS="$MUTATION_TARGETS
+$(cat "$SCRIPT_DIR/normalizer-semantic-sources.txt")"
 
 # Exact source files outside a claimed directory tree. Source trees are
 # discovered below, so a new production submodule automatically joins the
@@ -110,12 +112,21 @@ src/pass/optimize.rs'
 MUTATION_PRODUCTION_DIRS='src/pass/typecheck_core
 src/pass/typecheck_full
 src/pass/substitute
+src/normalization
 src/prime'
 
-# This file is included only by typecheck_full.rs's #[cfg(test)] module. It is
-# deliberately not evidence that the adjacent production publication module
-# is selected.
-MUTATION_TEST_ONLY_SOURCES='src/pass/typecheck_full/annotation_plan_public_tests.rs'
+# The production inventory excludes test modules, optional evaluator metrics,
+# and residual-value rendering. Metrics and rendering do not choose reductions.
+MUTATION_EXCLUDED_SOURCES='src/pass/typecheck_full/annotation_plan_public_tests.rs
+src/normalization/execution/type_depth_tests.rs
+src/normalization/metrics.rs
+src/normalization/render.rs
+src/normalization/replay/tests.rs
+src/normalization/tests/differential_oracle.rs
+src/normalization/tests/nf_eq_properties.rs
+src/normalization/tests/reflection_memo.rs
+src/normalization/tests/render.rs
+src/normalization/tests/template_canonicalization.rs'
 
 # These names are checked against the actual optimizer catalog below and then
 # against cargo-mutants' real candidate manifest by smoke-reports.sh. Keeping
@@ -164,13 +175,13 @@ die() {
   exit 2
 }
 
-is_test_only_mutation_source() {
+is_excluded_mutation_source() {
   itoms_source=$1
   itoms_oldifs=$IFS
   set -f
   IFS='
 '
-  for itoms_excluded in $MUTATION_TEST_ONLY_SOURCES; do
+  for itoms_excluded in $MUTATION_EXCLUDED_SOURCES; do
     if [ "$itoms_source" = "$itoms_excluded" ]; then
       set +f
       IFS=$itoms_oldifs
@@ -201,9 +212,9 @@ validate_mutation_source_roots() {
       vmsr_bad=1
     fi
   done
-  for vmsr_excluded in $MUTATION_TEST_ONLY_SOURCES; do
+  for vmsr_excluded in $MUTATION_EXCLUDED_SOURCES; do
     if [ ! -f "$REPO_ROOT/kio-rs/$vmsr_excluded" ]; then
-      printf 'error: claimed test-only mutation exclusion is missing: %s\n' \
+      printf 'error: claimed mutation exclusion is missing: %s\n' \
         "$vmsr_excluded" >&2
       vmsr_bad=1
     fi
@@ -230,7 +241,7 @@ print_mutation_production_sources_unchecked() {
     IFS=$pmps_oldifs
   ) || return 1
   printf '%s\n' "$pmps_sources" | LC_ALL=C sort -u | while IFS= read -r pmps_source; do
-    if ! is_test_only_mutation_source "$pmps_source"; then
+    if ! is_excluded_mutation_source "$pmps_source"; then
       printf '%s\n' "$pmps_source"
     fi
   done
@@ -303,6 +314,11 @@ validate_declared_mutation_scope() {
   fi
 
   vdms_production_sources=$(print_mutation_production_sources_unchecked) || return 1
+  vdms_normalizer_sources=$(printf '%s\n' "$vdms_production_sources" | sed -n '/^src\/normalization\//p')
+  if [ "$vdms_normalizer_sources" != "$(cat "$SCRIPT_DIR/normalizer-semantic-sources.txt")" ]; then
+    printf 'error: normalizer source inventory disagrees with semantic mutation scope\n' >&2
+    vdms_bad=1
+  fi
   while IFS= read -r vdms_source; do
     if [ ! -f "$REPO_ROOT/kio-rs/$vdms_source" ]; then
       printf 'error: claimed mutation source is missing: %s\n' "$vdms_source" >&2

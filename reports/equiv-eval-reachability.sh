@@ -1,18 +1,18 @@
 #!/bin/sh
-# Informational production-source reachability locator for normalization.rs.
+# Informational reachability locator for the semantic normalizer.
 # Findings exit zero; incomplete or malformed evidence exits nonzero.
 set -eu
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)
 ANALYZER=$SCRIPT_DIR/lib/equiv-eval-reachability.mjs
-MANIFEST=$SCRIPT_DIR/equiv-eval-reachability-goldens.txt
+SOURCES=$SCRIPT_DIR/normalizer-semantic-sources.txt
 # shellcheck disable=SC1091
 . "$REPO_ROOT/ci/checks/orchestrators/lib/common.sh"
 
 usage() {
   printf 'Usage: sh %s [--self-test]\n' "$0"
-  printf 'Locate unexecuted production normalization.rs functions and source-line ranges.\n'
+  printf 'Locate unexecuted functions and source-line ranges in the semantic normalizer.\n'
 }
 
 case "${1:-}" in
@@ -20,7 +20,7 @@ case "${1:-}" in
   --self-test)
     [ "$#" -eq 1 ] || { usage >&2; exit 2; }
     command -v node >/dev/null 2>&1 || { printf 'error: Node.js is required\n' >&2; exit 2; }
-    node "$ANALYZER" self-test "$REPO_ROOT/kio-rs/src/normalization.rs"
+    node "$ANALYZER" self-test "$REPO_ROOT/kio-rs/src/normalization.rs" "$SOURCES"
     exit 0
     ;;
   -h|--help) usage; exit 0 ;;
@@ -81,7 +81,7 @@ KIO_CI_SCHEDULER_BIN=$(
   sh "$REPO_ROOT/ci/schedule.sh" --prepare
 ) || exit $?
 export KIO_CI_SCHEDULER_BIN
-counts=$(node "$ANALYZER" inventory "$REPO_ROOT/test-data/goldens" "$MANIFEST" "$REPO_ROOT/test-data/poc" "$RUN_DIR")
+counts=$(node "$ANALYZER" inventory "$REPO_ROOT/test-data/goldens" "$REPO_ROOT/test-data/poc" "$RUN_DIR")
 GOLDENS=${counts%% *}
 POCS=${counts#* }
 [ "$counts" = "$GOLDENS $POCS" ] || { printf 'error: invalid inventory cardinalities: %s\n' "$counts" >&2; exit 1; }
@@ -210,6 +210,18 @@ if [ -s "$RUN_DIR/locator.txt" ]; then cat "$RUN_DIR/locator.txt"; fi
 if [ -s "$RUN_DIR/equiv-eval-reachability.json" ]; then
   printf 'machine-readable evidence: %s\n' "$RUN_DIR/equiv-eval-reachability.json"
 fi
+module_status=0
+node "$ANALYZER" analyze-modules "$RUN_DIR/coverage-union.lcov" "$RUN_DIR/coverage-union.json" \
+  "$REPO_ROOT/kio-rs" "$(native "$REPO_ROOT/kio-rs")" "$SOURCES" \
+  "$RUN_DIR/equiv-eval-submodules.json" >"$RUN_DIR/submodules-locator.txt" || module_status=$?
+if [ -s "$RUN_DIR/submodules-locator.txt" ]; then cat "$RUN_DIR/submodules-locator.txt"; fi
+if [ -s "$RUN_DIR/equiv-eval-submodules.json" ]; then
+  printf 'machine-readable submodule evidence: %s\n' "$RUN_DIR/equiv-eval-submodules.json"
+fi
 printf 'evidence directory: %s\n' "$RUN_DIR"
+for status in "$analysis_status" "$module_status"; do
+  case $status in 0|2) ;; *) exit "$status" ;; esac
+done
 [ "$analysis_status" -eq 0 ] || exit "$analysis_status"
+[ "$module_status" -eq 0 ] || exit "$module_status"
 COMPLETE=1

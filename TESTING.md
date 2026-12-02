@@ -350,7 +350,7 @@ The broad gate normally retains the dynamic-Prime sample of 50 cases per bucket,
 
 ## Coverage tracking
 
-The optional kio-gen coverage audit runs `cargo-llvm-cov` over the goldens harness twice (alone, then with a fresh kio-gen batch) and reports kio-gen's *additional* line coverage on top of hand-written goldens.
+The optional kio-gen coverage audit runs the hand-written goldens once. It uses `cargo-llvm-cov` to measure their profile alone and the same profile combined with the separate profile of a fresh kio-gen batch. The difference is kio-gen's *additional* line coverage for those selected workloads.
 
 - **Measures:** kio-gen's contribution to overall line coverage on a 500-case batch.
 - **Doesn't measure:** total coverage, per-test coverage, per-module thresholds.

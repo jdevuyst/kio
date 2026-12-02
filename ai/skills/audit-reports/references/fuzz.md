@@ -6,14 +6,16 @@ Pre-req: nightly Rust toolchain (installed by the pinned Rust postinstall) and `
 
 ## 1. Snapshot prior findings
 
-`kio-rs/fuzz/artifacts/<target>/` accumulates crashing inputs across runs. Record the set of files there *before* running so step 3's diff distinguishes new findings from already-known ones:
+Keep the paths of previously retained inputs so you can compare an observation from this run with its earlier evidence.
 
 ```sh
 snap=$(mktemp -d)
-find kio-rs/fuzz/artifacts -type f 2>/dev/null | sort > "$snap/before.txt"
+if [ -d kio-rs/fuzz/artifacts ]; then
+  find kio-rs/fuzz/artifacts -type f > "$snap/prior-paths"
+else
+  : > "$snap/prior-paths"
+fi
 ```
-
-(A `mktemp`-owned directory keeps parallel sessions from clobbering each other's snapshots.)
 
 ## 2. Run the harness
 
@@ -27,14 +29,11 @@ A non-zero exit from `reports/fuzz.sh` means a real harness failure (cargo-fuzz 
 
 To target a single fuzz target or extend the budget for local triage, use the script's flags: `sh reports/fuzz.sh --target=parse --timeout=600`.
 
-## 3. Diff to find new findings
+## 3. Identify new findings
 
-```sh
-find kio-rs/fuzz/artifacts -type f 2>/dev/null | sort > "$snap/after.txt"
-diff "$snap/before.txt" "$snap/after.txt"
-```
+Use the artifact paths printed by this invocation. Each run has its own directory, so the same input can have several evidence paths. Compare each reported input with the retained files for the same target in `$snap/prior-paths` and with inputs already classified in this run. Compare file contents (`cmp -s "$prior" "$reported"` or a SHA-256 digest).
 
-Any file in the "after" set that wasn't in "before" is a new finding from this run. Files that were already there are previously-known and don't need re-triage unless the user asks.
+The same target, identical bytes and the same outcome (crash, timeout or out of memory) are a repeat. Record the new evidence path alongside the earlier one. Different bytes, a different target, or a changed outcome require triage. If earlier evidence is unavailable, record that the comparison could not be made.
 
 ## 4. Classify each new finding
 

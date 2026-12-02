@@ -3,9 +3,8 @@
 # Measure kio-gen's marginal line-coverage contribution over the
 # hand-written goldens harness.
 #
-# This reporting harness runs two instrumented kio-rs passes:
-#   1. test-data/goldens alone
-#   2. test-data/goldens plus a fresh kio-gen batch
+# The harness runs the authored goldens once. It measures their profile
+# alone and then together with the separate profile of a fresh kio-gen batch.
 #
 # It reports line coverage for each pass and the delta. The number is
 # informational: it is a generator-health signal, not a CI gate.
@@ -36,7 +35,7 @@ Run a cargo-llvm-cov coverage-delta report for kio-gen.
 
 --count controls generated case count (default 500).
 --seed makes the generated batch reproducible. Default uses current time.
---impls chooses regular implementations for both passes.
+--impls chooses regular implementations for the goldens and generated batch.
 --jobs is forwarded to ci/run-tests.sh (default auto).
 --keep-work preserves target/reports/kio-gen-coverage-delta/<run>/.
 EOF
@@ -349,38 +348,40 @@ coverage_report() {
   line_coverage_from_lcov "$out_lcov"
 }
 
-run_pass() {
-  label=$1
-  include_gen=$2
-  printf 'coverage-delta: running %s pass\n' "$label" >&2
-  run_tests_for_cases \
-    "$REPO_ROOT/test-data/goldens" \
-    "$RUN_DIR/cache-$label-goldens" \
-    "$RUN_DIR/$label-goldens.log" \
-    1 \
-    "$label-golden"
-  preserve_profiles "$label" "$label-golden"
-  awk '/^(pass|warn) \[/ { print }' "$RUN_DIR/$label-goldens.log" | LC_ALL=C sort >"$RUN_DIR/$label-goldens-selected.txt"
-  [ -s "$RUN_DIR/$label-goldens-selected.txt" ] || { printf 'error: no successful golden rows\n' >&2; exit 1; }
-  if [ "$include_gen" = 1 ] && [ "$COUNT" -gt 0 ]; then
-    run_tests_for_cases \
-      "$BATCH" \
-      "$RUN_DIR/cache-$label-gen" \
-      "$RUN_DIR/$label-kio-gen.log" \
-      0 \
-      "$label-gen"
-    preserve_profiles "$label" "$label-gen"
-  fi
-  coverage_report "$label"
+record_selection() {
+  log_base=$1
+  awk '/^(pass|warn) \[kio@/ { print }' "$log_base.log" | LC_ALL=C sort >"$log_base-selected.txt"
+  [ -s "$log_base-selected.txt" ] || { printf 'error: no successful %s rows\n' "$2" >&2; exit 1; }
 }
 
 build_instrumented_kio
-baseline=$(run_pass baseline 0)
+printf 'coverage-delta: running authored goldens\n' >&2
+run_tests_for_cases \
+  "$REPO_ROOT/test-data/goldens" \
+  "$RUN_DIR/cache-baseline-goldens" \
+  "$RUN_DIR/baseline-goldens.log" \
+  1 \
+  baseline-golden
+preserve_profiles baseline baseline-golden
+record_selection "$RUN_DIR/baseline-goldens" golden
+baseline=$(coverage_report baseline)
+
 clear_profiles
-with_gen=$(run_pass with-kio-gen 1)
-cmp "$RUN_DIR/baseline-goldens-selected.txt" "$RUN_DIR/with-kio-gen-goldens-selected.txt" || {
-  printf 'error: golden execution selections differ between passes\n' >&2; exit 1
-}
+if [ "$COUNT" -gt 0 ]; then
+  printf 'coverage-delta: running generated batch\n' >&2
+  run_tests_for_cases \
+    "$BATCH" \
+    "$RUN_DIR/cache-with-kio-gen-gen" \
+    "$RUN_DIR/with-kio-gen-kio-gen.log" \
+    0 \
+    with-kio-gen-gen
+  preserve_profiles with-kio-gen with-kio-gen-gen
+  record_selection "$RUN_DIR/with-kio-gen-kio-gen" generated
+fi
+# Restore exactly the golden input of the baseline measurement. The active
+# profiles now contain that baseline and only the added generated cohort.
+cp "$RUN_DIR/baseline-profiles/"*.profraw "$COV/"
+with_gen=$(coverage_report with-kio-gen)
 cmp "$RUN_DIR/baseline-denominator.txt" "$RUN_DIR/with-kio-gen-denominator.txt" || {
   printf 'error: coverage denominators differ between passes\n' >&2; exit 1
 }

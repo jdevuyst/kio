@@ -1,0 +1,17 @@
+src/normalization/artifact.rs
+src/normalization/checked_bindings.rs
+src/normalization/checked_traversal.rs
+src/normalization/execution.rs
+src/normalization/execution/branch_callback.rs
+src/normalization/execution/callback.rs
+src/normalization/execution/comparison.rs
+src/normalization/execution/reflection.rs
+src/normalization/nominal.rs
+src/normalization/ownership.rs
+src/normalization/projected_observation.rs
+src/normalization/quoted_rec.rs
+src/normalization/reflection_bindings.rs
+src/normalization/replay.rs
+src/normalization/structural_recursion.rs
+src/normalization/type_arguments.rs
+src/normalization/type_traversal.rs

@@ -20,7 +20,8 @@ printf 'ordinary target sentinel\n' >"$scratch/sentinel"
 cp "$scratch/sentinel" "$scratch/ordinary-target/sentinel"
 ln -s "$scratch/ordinary-target" "$fake/kio-rs/target"
 STUB_LOG=$scratch/cargo.log
-export STUB_LOG
+SELECTION_LOG=$scratch/selection.log
+export STUB_LOG SELECTION_LOG
 cat >"$fake/ci/schedule.sh" <<'EOF'
 #!/bin/sh
 set -eu
@@ -42,14 +43,18 @@ case "$*" in
     ;;
   'llvm-cov --release report --lcov --failure-mode=any')
     total=10
-    hit=5
-    for raw in "$CARGO_TARGET_DIR/with-kio-gen-"*.profraw; do
+    hit=0
+    for raw in "$CARGO_TARGET_DIR/"*.profraw; do
       [ -e "$raw" ] || continue
-      hit=5
-      for generated in "$CARGO_TARGET_DIR/with-kio-gen-gen-"*.profraw; do
-        [ ! -e "$generated" ] || hit=6
-      done
-      [ "${SCENARIO:-}" != denominator ] || total=11
+      case "$(cat "$raw")" in
+        golden) hit=$((hit + 5)) ;;
+        repeated-golden) hit=$((hit + 6)) ;;
+        generated)
+          hit=$((hit + 1))
+          [ "${SCENARIO:-}" != denominator ] || total=11
+          ;;
+        *) exit 89 ;;
+      esac
     done
     printf 'SF:src/normalization.rs\nDA:1,%s\nLF:%s\nLH:%s\nend_of_record\n' "$hit" "$total" "$hit"
     ;;
@@ -99,26 +104,34 @@ for arg in "$@"; do
     --impl-def=*) compiler=${arg#*,kio=}; compiler=${compiler%%,*} ;;
   esac
 done
-if [ "${SCENARIO:-}" = zero-count ]; then
-  case "$cases" in */kio-gen-batch) printf 'no cases found\n'; exit 0 ;; esac
-fi
 case "$compiler" in */run-*/bin/*/kio) ;; *) printf 'ordinary compiler executed\n' >&2; exit 96 ;; esac
 case "$(sed -n '$p' "$compiler")" in "exec '"*"/run-"*"/bin/kio' "*) ;; *) exit 97 ;; esac
 cohort=$(basename "$(dirname "$compiler")")
 profile=$(sed -n "s/^LLVM_PROFILE_FILE='\(.*\)'$/\1/p" "$compiler")
 [ "${profile##*/}" = "$cohort-%m.profraw" ] || { printf 'unbounded or foreign cohort profile pattern\n' >&2; exit 99; }
-sh "$compiler"
 name=golden
 case "$cases" in */kio-gen-batch) name=generated ;; esac
-case "${SCENARIO:-}:$compiler:$name" in
-  selection:*with-kio-gen*:golden) name=different ;;
+printf '%s\n' "$name" >>"$SELECTION_LOG"
+sh "$compiler"
+profile_kind=$name
+# Identical implementation/case rows can reach different lines on repeated
+# executions, for example in cache hit/miss code.
+case "$name:$cohort" in
+  golden:with-kio-gen-*) profile_kind=repeated-golden ;;
 esac
-printf 'pass [kio@js] %s\n  kio@js: 1 passed, 0 failed\n' "$name"
+if [ -f "$profile" ]; then
+  printf '%s\n' "$profile_kind" >"$profile"
+fi
+case "${SCENARIO:-}:$name" in
+  no-golden-rows:golden|no-gen-rows:generated) ;;
+  *) printf 'pass [kio@js] %s\n  kio@js: 1 passed, 0 failed\n' "$name" ;;
+esac
 printf 'pass [invariants@%s] %s\n' "$(basename "$compiler")" "$name"
 EOF
 
-for SCENARIO in good zero-count wrong-target no-profiles no-gen-profiles selection denominator; do
+for SCENARIO in good zero-count wrong-target no-profiles no-gen-profiles no-golden-rows no-gen-rows denominator; do
   export SCENARIO
+  : >"$SELECTION_LOG"
   count=1
   [ "$SCENARIO" != zero-count ] || count=0
   status=0
@@ -128,7 +141,24 @@ for SCENARIO in good zero-count wrong-target no-profiles no-gen-profiles selecti
     [ "$status" = 0 ] || { cat "$scratch/$SCENARIO.log" >&2; exit 1; }
     delta=10.00
     [ "$SCENARIO" != zero-count ] || delta=0.00
-    grep -q "kio-gen delta: +$delta%" "$scratch/$SCENARIO.log"
+    if ! grep -Fxq "  kio-gen delta: +$delta%" "$scratch/$SCENARIO.log"; then
+      cat "$scratch/$SCENARIO.log" >&2
+      printf 'incorrect same-cohort delta in %s\n' "$SCENARIO" >&2
+      exit 1
+    fi
+    printf 'golden\n' >"$scratch/expected-selection"
+    run_dir=$(sed -n 's/^  logs: //p' "$scratch/$SCENARIO.log")
+    grep -Fxq 'pass [kio@js] golden' "$run_dir/baseline-goldens-selected.txt"
+    grep -Fxq 'golden' "$run_dir/baseline-profiles/"*.profraw
+    if [ "$SCENARIO" = good ]; then
+      printf 'generated\n' >>"$scratch/expected-selection"
+      grep -Fxq 'pass [kio@js] generated' "$run_dir/with-kio-gen-kio-gen-selected.txt"
+      grep -Fxq 'generated' "$run_dir/with-kio-gen-profiles/"*.profraw
+    else
+      [ ! -e "$run_dir/with-kio-gen-profiles" ]
+      cmp "$run_dir/baseline.lcov" "$run_dir/with-kio-gen.lcov"
+    fi
+    cmp "$scratch/expected-selection" "$SELECTION_LOG"
     [ ! -e "$STUB_LOG" ]
     cmp "$scratch/sentinel" "$scratch/ordinary-target/sentinel"
   else
@@ -137,7 +167,8 @@ for SCENARIO in good zero-count wrong-target no-profiles no-gen-profiles selecti
       wrong-target) message='coverage target differs from isolated target' ;;
       no-profiles) message='missing baseline-golden profiles' ;;
       no-gen-profiles) message='missing with-kio-gen-gen profiles' ;;
-      selection) message='golden execution selections differ between passes' ;;
+      no-golden-rows) message='no successful golden rows' ;;
+      no-gen-rows) message='no successful generated rows' ;;
       denominator) message='coverage denominators differ between passes' ;;
     esac
     grep -q "$message" "$scratch/$SCENARIO.log" || { cat "$scratch/$SCENARIO.log" >&2; exit 1; }

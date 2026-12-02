@@ -10,10 +10,10 @@ sh reports/kio-gen-coverage-delta.sh --impls=kio@js --keep-work
 
 Pre-req: `cargo-llvm-cov` (`sh ci/impl-toolchain.sh install-report-tools`).
 
-The script computes the delta between two `cargo-llvm-cov` runs:
+The script runs the goldens once and the generated batch separately. It computes the delta between two `cargo-llvm-cov` measurements:
 
-1. **Baseline** — the hand-written goldens harness alone.
-2. **With kio-gen** — the same goldens harness plus a freshly generated kio-gen batch.
+1. **Baseline** — the hand-written goldens profile alone.
+2. **With kio-gen** — the exact same goldens profile combined with the freshly generated batch's profile.
 
 `delta = (with-kio-gen) - (baseline)` is the additional line coverage kio-gen contributes.
 
@@ -25,11 +25,11 @@ sh reports/kio-gen-coverage-delta.sh --impls=kio@js --count=25
 sh reports/kio-gen-coverage-delta.sh --impls=kio@js --seed=42 --keep-work
 ```
 
-The default count is 500 generated cases. Use a smaller count only to validate harness health; report the count and seed with the result. The script currently configures only JS and Rust, even for its `FULL_IMPL_MATRIX` label; do not claim all-backend evidence. Its no-flag default runs both implementations across both broad workloads. Review aggregate cost and obtain explicit user direction for effectively corpus-wide full-matrix work under AGENTS.md; an unqualified report invocation does not authorize it.
+The default count is 500 generated cases. Use a smaller count only to validate harness health; report the count and seed with the result. With `--count=0`, both measurements use the goldens profile alone and the delta is zero. The script currently configures only JS and Rust, even for its `FULL_IMPL_MATRIX` label; do not claim all-backend evidence. Its no-flag default runs both implementations across both workloads. Review aggregate cost and obtain explicit user direction for effectively corpus-wide full-matrix work under AGENTS.md; an unqualified report invocation does not authorize it.
 
-`--seed` seeds the generator only. `SAMPLE_IMPL` independently chooses backend assignments in each pass, so its delta can include selection noise. Prefer a fixed `--impls=kio@js` (or another justified fixed supported subset), state that backend scope, and verify that both goldens passes have identical selections before attributing a delta to generation. Keep `--keep-work` so logs survive for interpretation.
+`--seed` seeds the generator only. `SAMPLE_IMPL` independently chooses backend assignments for each cohort. The paired measurements reuse the exact same goldens profile even under sampling. When comparing separate reports, prefer a fixed `--impls=kio@js` or another justified fixed supported subset, state the backend scope, and check the recorded execution selections. Keep `--keep-work` so logs and both cohorts' raw profiles survive for interpretation.
 
-Before accepting a real run, inspect the retained compiler identity, default-feature release build log, coverage environment, cohort wrappers, and raw profiles. The script builds one instrumented compiler in an isolated target, executes its retained snapshot in both passes, and requires profiles from each golden cohort and, for a nonempty generated batch, the generated cohort. Cohort `%m` merge pools bound raw-profile growth by binary signature rather than invocation count. It compares the golden execution rows and source/line coverage denominators before reporting a delta. The reduced Kio' compiler and host tools remain uninstrumented support. These checks establish workload identity and evidence integrity, not semantic conformance; source inspection or the stub self-test cannot replace the real run. Failed runs preserve their isolated state and evidence for diagnosis.
+Before accepting a real run, inspect the retained compiler identity, default-feature release build log, coverage environment, cohort wrappers, and raw profiles. The script builds one instrumented compiler in an isolated target and executes its retained snapshot in both cohorts. It records actual execution rows and requires raw data from the goldens and from any nonempty generated batch. Cohort `%m` merge pools bound raw-profile growth by binary signature. The script restores the saved goldens profile for the combined measurement and compares the source/line denominators before reporting a delta. The reduced Kio' compiler and host tools remain uninstrumented support. These checks establish workload identity and evidence integrity; source inspection and the stub self-test alone cannot substantiate a real coverage result. Failed runs preserve their isolated state and evidence for diagnosis.
 
 ## Interpretation
 
@@ -41,7 +41,7 @@ These thresholds are rough workload heuristics, not acceptance criteria or evide
 
 If the delta is unexpectedly low, inspect the preserved logs with `--keep-work` and check:
 
-- Did both goldens and generated batches pass?
+- Did the goldens and generated batch pass?
 - Did `cargo llvm-cov` produce nonzero `*.profraw` data?
 - Is the generated batch typecheck-clean under the selected implementations?
 - Did the selected implementation set cover the code areas under discussion?

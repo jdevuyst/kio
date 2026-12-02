@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
+import { tmpdir } from "node:os";
 const LOGICAL = "kio-rs/src/normalization.rs";
 const REMAPPED = "src/normalization.rs";
 const PARITY = "00_success/repl_normalize_discharges_macros";
@@ -70,9 +71,8 @@ function caseFile(root, relative) {
   return dir;
 }
 
-function inventory([goldens, manifestFile, pocs, out]) {
-  need(out, "inventory requires GOLDENS MANIFEST POCS OUT");
-  const discovered = [];
+function discoverGoldens(goldens) {
+  const selected = [];
   for (const bucket of dirNames(goldens, "golden corpus")) {
     need(SAFE.test(bucket), `unsafe golden bucket: ${bucket}`);
     for (const name of dirNames(path.join(goldens, bucket), `golden bucket ${bucket}`)) {
@@ -81,18 +81,17 @@ function inventory([goldens, manifestFile, pocs, out]) {
       const dir = path.join(goldens, bucket, name);
       if (name.includes("equiv") || containsEquiv(dir) || relative === PARITY) {
         caseFile(goldens, relative);
-        discovered.push(relative);
+        selected.push(relative);
       }
     }
   }
-  discovered.sort();
-  regular(manifestFile, "golden inventory");
-  const selected = text(manifestFile).replace(/\r/g, "").trimEnd().split("\n");
-  need(selected.length && selected[0], "golden inventory is empty");
-  selected.forEach((entry) => caseFile(goldens, entry));
-  need(new Set(selected).size === selected.length, "golden inventory contains duplicates");
-  need(selected.join("\n") === [...selected].sort().join("\n"), "golden inventory is not sorted");
-  need(selected.join("\n") === discovered.join("\n"), "golden inventory differs from fresh discovery");
+  need(selected.includes(PARITY), `missing REPL normalization case: ${PARITY}`);
+  return selected.sort();
+}
+
+function inventory([goldens, pocs, out]) {
+  need(out, "inventory requires GOLDENS POCS OUT");
+  const selected = discoverGoldens(goldens);
   const pocNames = dirNames(pocs, "POC corpus");
   need(pocNames.length > 0, "POC inventory is empty");
   for (const name of pocNames) {
@@ -103,13 +102,12 @@ function inventory([goldens, manifestFile, pocs, out]) {
     regular(exitFile, `${name}/expected.exit`);
     need(text(exitFile).replace(/\s/g, "") === "0", `POC expected.exit is not 0: ${name}`);
   }
+  process.stdout.write(`${selected.length} ${pocNames.length}\n`);
   const selectors = (entries) => entries.map((entry) => `^${entry.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`).join("\n") + "\n";
-  write(path.join(out, "discovered-goldens.txt"), discovered.join("\n") + "\n");
   write(path.join(out, "selected-goldens.txt"), selected.join("\n") + "\n");
   write(path.join(out, "selected-pocs.txt"), pocNames.join("\n") + "\n");
   write(path.join(out, "golden-selectors.txt"), selectors(selected));
   write(path.join(out, "poc-selectors.txt"), selectors(pocNames));
-  process.stdout.write(`${selected.length} ${pocNames.length}\n`);
 }
 
 function summary([file, expectedText, label]) {
@@ -153,14 +151,15 @@ function normalize(input) {
   return prefix + parts.join("/");
 }
 
-function sourceInfo(source) {
+function sourceInfo(source, requireTerminalTests = true) {
   const lines = source.replace(/\r/g, "").split("\n");
-  const fnPattern = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|const|unsafe)\s+)*(?:extern(?:\s+"[^"]*")?\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\b/;
+  const fnPattern = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|const|unsafe)\s+)*(?:extern(?:\s+"[^"]*")?\s+)?fn\s+(\$?[A-Za-z_][A-Za-z0-9_]*)\b/;
   const markers = [];
   for (let i = 0; i + 1 < lines.length; i++) if (lines[i] === "#[cfg(test)]" && lines[i + 1] === "mod tests {") markers.push(i + 1);
   const last = lines.findLastIndex((line) => line.trim());
-  need(markers.length === 1 && lines[last] === "}" && lines.slice(markers[0] + 1, last).every((line) => !line.trim() || /^\s/.test(line)), "missing or non-terminal #[cfg(test)] mod tests");
-  const cutoff = markers[0], exclusions = [], declarations = new Map();
+  if (requireTerminalTests) need(markers.length === 1 && lines[last] === "}" && lines.slice(markers[0] + 1, last).every((line) => !line.trim() || /^\s/.test(line)), "missing or non-terminal #[cfg(test)] mod tests");
+  const cutoff = requireTerminalTests ? markers[0] : lines.length + 1;
+  const exclusions = [], declarations = new Map();
   const functionEnd = (start) => {
     let depth = 0, opened = false;
     for (let i = start - 1; i < cutoff - 1; i++) {
@@ -188,7 +187,9 @@ function sourceInfo(source) {
   lines.slice(0, cutoff - 1).forEach((line, index) => {
     const match = fnPattern.exec(line); if (!match) return;
     let brace = index; while (brace < cutoff && !lines[brace].includes("{")) brace++;
-    for (let signature = index; signature <= brace; signature++) declarations.set(signature + 1, { name: match[1], startLine: index + 1, ...functionEnd(index + 1) });
+    const declaration = { name: match[1], startLine: index + 1, ...functionEnd(index + 1) };
+    if (match[1].startsWith("$")) declaration.templateColumn = Buffer.byteLength(/^\s*/.exec(line)[0]) + 1;
+    for (let signature = index; signature <= brace; signature++) declarations.set(signature + 1, declaration);
   });
   let replCfg = 0;
   for (let i = 0; i < cutoff - 1; i++) {
@@ -210,21 +211,21 @@ function sourceInfo(source) {
     need(end < cutoff, `cannot bound cfg(test) construct at line ${i + 1}`);
     exclusions.push({ startLine: i + 1, endLine: end });
   }
-  exclusions.push({ startLine: cutoff, endLine: lines.length });
+  if (requireTerminalTests) exclusions.push({ startLine: cutoff, endLine: lines.length });
   return { lines, cutoff, exclusions, declarations, replCfg };
 }
 
 const excluded = (line, info) => info.exclusions.some((range) => line >= range.startLine && line <= range.endLine);
-function acceptedPath(filename, aliases, label) {
+function acceptedPath(filename, aliases, label, suffix) {
   need(typeof filename === "string" && filename && !filename.includes("\0"), `${label}: invalid coverage path`);
-  if (filename.replace(/\\/g, "/").split("/").at(-1) !== "normalization.rs") return false;
+  const portablePath = filename.replace(/\\/g, "/");
+  if (!portablePath.endsWith(`/${suffix}`) && portablePath !== suffix) return false;
   const value = normalize(filename);
   if (aliases.has(value)) return true;
-  need(!value.endsWith("/normalization.rs") && value !== "normalization.rs", `${label}: ambiguous target-like path ${filename}`);
-  return false;
+  bad(`${label}: ambiguous target-like path ${filename}`);
 }
 
-function lcovLines(lcov, aliases, info, unknownRegions) {
+function lcovLines(lcov, aliases, info, unknownRegions, suffix) {
   need(lcov.trim().endsWith("end_of_record"), "malformed or empty LCOV export");
   let targets = 0; const hits = new Map();
   for (const block of lcov.split("end_of_record")) {
@@ -232,7 +233,7 @@ function lcovLines(lcov, aliases, info, unknownRegions) {
     const rows = block.replace(/\r/g, "").trim().split("\n");
     const sf = rows.filter((line) => line.startsWith("SF:"));
     need(sf.length === 1, "LCOV record does not have exactly one SF entry");
-    if (!acceptedPath(sf[0].slice(3), aliases, "LCOV")) continue;
+    if (!acceptedPath(sf[0].slice(3), aliases, "LCOV", suffix)) continue;
     targets++;
     for (const row of rows.filter((line) => line.startsWith("DA:"))) {
       const match = /^DA:([0-9]+),([0-9]+)(?:,.*)?$/.exec(row);
@@ -259,7 +260,7 @@ function lcovLines(lcov, aliases, info, unknownRegions) {
   return { zeroRanges: ranges(false), unknownRanges: ranges(null) };
 }
 
-function jsonFunctions(raw, aliases, info, countTokens) {
+function jsonFunctions(raw, aliases, info, countTokens, suffix) {
   need(raw?.type === "llvm.coverage.json.export" && typeof raw.version === "string" && /^(?:2|3)\.[0-9]+\.[0-9]+$/.test(raw.version) && Array.isArray(raw.data) && raw.data.length, "empty or unsupported LLVM JSON export");
   const groups = new Map(), mappedSpans = [], unmapped = [], unknownRegions = [];
   for (const [di, data] of raw.data.entries()) {
@@ -267,7 +268,7 @@ function jsonFunctions(raw, aliases, info, countTokens) {
     for (const [fi, fn] of data.functions.entries()) {
       need(typeof fn?.name === "string" && Array.isArray(fn.filenames) && Array.isArray(fn.regions), `malformed function data[${di}][${fi}]`);
       const ids = new Set();
-      fn.filenames.forEach((name, id) => { if (acceptedPath(name, aliases, `function ${fn.name}`)) ids.add(id); });
+      fn.filenames.forEach((name, id) => { if (acceptedPath(name, aliases, `function ${fn.name}`, suffix)) ids.add(id); });
       if (!ids.size) continue;
       const targetCode = [];
       for (const [ri, tuple] of fn.regions.entries()) {
@@ -287,14 +288,22 @@ function jsonFunctions(raw, aliases, info, countTokens) {
       if (!targetCode.length) continue;
       const code = targetCode.filter(({ sl, el }) => !info.exclusions.some((range) => sl >= range.startLine && el <= range.endLine));
       if (!code.length) continue;
-      const roots = code.filter((region) => info.declarations.has(region.sl)).sort((a, b) => a.sl - b.sl || a.sc - b.sc || b.el - a.el || b.ec - a.ec);
+      const roots = code.filter((region) => {
+        const declaration = info.declarations.get(region.sl);
+        return declaration && (!declaration.templateColumn ||
+          region.sl === declaration.startLine && region.sc === declaration.templateColumn);
+      }).sort((a, b) => a.sl - b.sl || a.sc - b.sc || b.el - a.el || b.ec - a.ec);
       if (!roots.length) { unmapped.push({ name: fn.name, code }); continue; }
-      const root = roots[0], declaration = info.declarations.get(root.sl), key = `${declaration.startLine}:${declaration.name}`;
+      const root = roots[0], declaration = info.declarations.get(root.sl);
+      // LLVM can give several expansions the same source declaration. Only
+      // identical full symbols can share one template execution record.
+      const template = declaration.templateColumn && { llvmFunction: fn.name, templateLine: declaration.startLine, ownership: "declaration" };
+      const key = template ? JSON.stringify([declaration.startLine, fn.name, template.ownership]) : `${declaration.startLine}:${declaration.name}`;
       need(code.every((region) => region.sl > root.sl || region.sl === root.sl && region.sc >= root.sc), `mapped function ${fn.name} has code before its declaration region`);
       need(code.every((region) => region.el < declaration.endLine || region.el === declaration.endLine && region.ec <= declaration.endColumn), `mapped function ${fn.name} has code beyond its source function`);
       const end = code.reduce((best, region) => region.el > best.el || region.el === best.el && region.ec > best.ec ? region : best, root);
       const span = { ...root, el: end.el, ec: end.ec };
-      const group = groups.get(key) || { name: declaration.name, startLine: declaration.startLine, endLine: root.el, llvmRecords: 0, hit: false, unknown: false };
+      const group = groups.get(key) || { name: declaration.name, startLine: declaration.startLine, endLine: root.el, ...template, llvmRecords: 0, hit: false, unknown: false };
       mappedSpans.push({ ...span, key });
       group.endLine = Math.max(group.endLine, span.el); group.llvmRecords++; group.hit ||= code.some((region) => region.count !== null && region.count > 0); group.unknown ||= code.some((region) => region.count === null); groups.set(key, group);
     }
@@ -305,24 +314,47 @@ function jsonFunctions(raw, aliases, info, countTokens) {
   for (const record of unmapped) {
     const owners = mappedSpans.filter((span) => record.code.every((inner) => contains(span, inner)));
     need(owners.length, `unmapped target function ${record.name} is not strictly nested in a mapped production function`);
-    owners.forEach((owner) => { groups.get(owner.key).unknown ||= record.code.some((region) => region.count === null); });
+    const declaration = owners.map((owner) => groups.get(owner.key)).find((group) => group.templateLine);
+    if (!declaration) {
+      owners.forEach((owner) => { groups.get(owner.key).unknown ||= record.code.some((region) => region.count === null); });
+      continue;
+    }
+    need(owners.every((owner) => groups.get(owner.key).templateLine === declaration.templateLine),
+      `unmapped target function ${record.name} has ambiguous source templates`);
+    // Source containment identifies the template, while several emitted
+    // expansions may have these coordinates. Keep the nested record independent.
+    const key = JSON.stringify([declaration.templateLine, record.name, "unresolved"]);
+    const startLine = Math.min(...record.code.map(({ sl }) => sl));
+    const endLine = Math.max(...record.code.map(({ el }) => el));
+    const group = groups.get(key) || { name: declaration.name, startLine, endLine, llvmFunction: record.name,
+      templateLine: declaration.templateLine, ownership: "unresolved", llvmRecords: 0, hit: false, unknown: false };
+    group.startLine = Math.min(group.startLine, startLine);
+    group.endLine = Math.max(group.endLine, endLine);
+    group.llvmRecords++;
+    group.hit ||= record.code.some(({ count }) => count !== null && count > 0);
+    group.unknown ||= record.code.some(({ count }) => count === null);
+    groups.set(key, group);
   }
   return { functions: [...groups.values()].sort((a, b) => a.startLine - b.startLine), unknownRegions };
 }
 
-function analyzeValues(lcov, raw, source, aliases, countTokens) {
-  const info = sourceInfo(source), { functions, unknownRegions } = jsonFunctions(raw, aliases, info, countTokens);
-  const lines = lcovLines(lcov, aliases, info, unknownRegions);
+function analyzeValues(lcov, raw, source, aliases, countTokens, logical = LOGICAL) {
+  const suffix = logical.slice("kio-rs/src/".length);
+  const info = sourceInfo(source, logical === LOGICAL);
+  const { functions, unknownRegions } = jsonFunctions(raw, aliases, info, countTokens, suffix);
+  const lines = lcovLines(lcov, aliases, info, unknownRegions, suffix);
   functions.forEach((fn) => { fn.unknown ||= lines.unknownRanges.some((range) => fn.startLine <= range.endLine && fn.endLine >= range.startLine); });
+  const templateRecords = functions.filter((fn) => fn.templateLine)
+    .map(({ hit, unknown, ...fn }) => ({ ...fn, execution: hit ? "hit" : unknown ? "unknown" : "zero" }));
   const zeroFunctions = functions.filter((fn) => !fn.hit && !fn.unknown).map(({ hit, unknown, ...fn }) => fn);
   const unknownFunctions = functions.filter((fn) => !fn.hit && fn.unknown).map(({ hit, unknown, ...fn }) => fn);
   const annotate = (ranges) => ranges.map((range) => ({
     ...range,
-    functions: functions.filter((fn) => fn.startLine <= range.endLine && fn.endLine >= range.startLine).map((fn) => fn.name),
+    functions: functions.filter((fn) => fn.startLine <= range.endLine && fn.endLine >= range.startLine).map((fn) => fn.name).filter((name, index, names) => names.indexOf(name) === index),
   }));
   const zeroRanges = annotate(lines.zeroRanges), unknownRanges = annotate(lines.unknownRanges);
   const displayRanges = zeroRanges.filter((range) => range.lineCount >= 5 && !zeroFunctions.some((fn) => fn.startLine <= range.startLine && fn.endLine >= range.endLine));
-  return { schemaVersion: 2, target: LOGICAL, cohorts: ["all-feature-lib-unit", "focused-equiv-goldens", "all-pocs"], claim: "informational union reachability locator; not a confidence gate", evidenceStatus: unknownRegions.length || unknownRanges.length ? "incomplete" : "complete", retainedReplCoreCfgSites: info.replCfg, zeroExecutedFunctions: zeroFunctions, zeroExecutableLineRanges: zeroRanges, displayedLargeRanges: displayRanges, unknownExecutionRegions: unknownRegions, unknownExecutionFunctions: unknownFunctions, unknownExecutableLineRanges: unknownRanges };
+  return { schemaVersion: 2, target: logical, cohorts: ["all-feature-lib-unit", "focused-equiv-goldens", "all-pocs"], claim: "informational union reachability locator; not a confidence gate", evidenceStatus: unknownRegions.length || unknownRanges.length ? "incomplete" : "complete", retainedReplCoreCfgSites: info.replCfg, zeroExecutedFunctions: zeroFunctions, zeroExecutableLineRanges: zeroRanges, displayedLargeRanges: displayRanges, unknownExecutionRegions: unknownRegions, unknownExecutionFunctions: unknownFunctions, unknownExecutableLineRanges: unknownRanges, ...(templateRecords.length ? { templateRecords } : {}) };
 }
 
 function analyze([lcovFile, jsonFile, sourceFile, nativeSource, out]) {
@@ -344,7 +376,53 @@ function analyze([lcovFile, jsonFile, sourceFile, nativeSource, out]) {
   if (result.evidenceStatus === "incomplete") process.exitCode = 2;
 }
 
-function selfTest([productionSource]) {
+function semanticModules(manifest) {
+  const files = text(manifest).replace(/\r/g, "").trimEnd().split("\n");
+  need(files.length && files.every((file) => /^src\/normalization\/(?:[a-z_]+\/)*[a-z_]+\.rs$/.test(file)), "invalid semantic normalizer source path");
+  need(new Set(files).size === files.length && files.join("\n") === [...files].sort().join("\n"), "semantic normalizer sources must be sorted and unique");
+  return files;
+}
+
+function analyzeModules([lcovFile, jsonFile, crateRoot, nativeCrateRoot, manifest, out]) {
+  need(out, "analyze-modules requires LCOV JSON CRATE NATIVE_CRATE MANIFEST OUT");
+  const files = semanticModules(manifest);
+  const lcov = text(lcovFile), { raw, countTokens } = parseCoverageJson(text(jsonFile));
+  const results = files.map((file) => {
+    const sourceFile = path.join(crateRoot, file), logical = `kio-rs/${file}`;
+    regular(sourceFile, logical);
+    const aliases = new Set([sourceFile, `${nativeCrateRoot}/${file}`, logical, file].map(normalize));
+    try { return analyzeValues(lcov, raw, text(sourceFile), aliases, countTokens, logical); }
+    catch (error) { bad(`${logical}: ${error.message}`); }
+  });
+  json(out, results);
+  for (const result of results) {
+    process.stdout.write(`${result.target}: ${result.evidenceStatus}, ${result.zeroExecutedFunctions.length} zero-hit functions, ${result.zeroExecutableLineRanges.length} zero-hit ranges\n`);
+    if (result.templateRecords) {
+      const unresolved = result.templateRecords.filter((record) => record.ownership === "unresolved").length;
+      process.stdout.write(`  ${result.templateRecords.length} template execution records; ${unresolved} nested with unresolved expansion ownership\n`);
+    }
+  }
+  if (results.some((result) => result.evidenceStatus === "incomplete")) process.exitCode = 2;
+}
+
+function testGoldenSelection() {
+  const cases = fs.mkdtempSync(path.join(tmpdir(), "kio-report-selection-"));
+  try {
+    for (const name of [PARITY, "00_success/equiv_example", "00_success/ordinary", "00_success/unrelated"]) {
+      write(path.join(cases, name, "expected.exit"), "0\n");
+    }
+    write(path.join(cases, "00_success/ordinary/workdir/laws.kio"), "mod laws;\n  equiv check() { f(); g() }\n");
+    write(path.join(cases, "00_success/unrelated/workdir/comments.kio"), "// equiv check() {}\n");
+    write(path.join(cases, "00_success/unrelated/out/generated.kio"), "equiv generated() {}\n");
+    const expected = ["00_success/equiv_example", "00_success/ordinary", PARITY];
+    need(discoverGoldens(cases).join("\n") === expected.join("\n"), "incorrect reachability golden selection");
+  } finally {
+    fs.rmSync(cases, { recursive: true, force: true });
+  }
+}
+
+function selfTest([productionSource, manifest]) {
+  testGoldenSelection();
   const source = ["fn hit() {", "  work();", "}", "fn cold() {", "  a();", "  b();", "  c();", "  d();", "  e();", "} // padding", "#[cfg(test)]", "fn helper() {", "  test();", "}", '#[cfg(any(feature = "repl-core", test))]', "fn repl() {", "  work();", "}", "#[cfg(test)]", "mod tests {", "  fn ignored() {}", "}", ""].join("\n");
   const sf = "/repo/kio-rs/src/normalization.rs", aliases = new Set([normalize(sf), LOGICAL, REMAPPED]);
   const make = (cold) => ({ type: "llvm.coverage.json.export", version: "2.0.1", data: [{ functions: [
@@ -432,7 +510,62 @@ function selfTest([productionSource]) {
   const before = make(0); before.data[0].functions[1].regions.push([3,1,3,2,1,0,0,0]); need(fails(() => analyzeValues(lcov(0), before, source, aliases)), "mapped record before its declaration did not fail");
   const sameLine = make(0); sameLine.data[0].functions[1].regions.push([10,3,10,8,1,0,0,0]); need(fails(() => analyzeValues(lcov(0), sameLine, source, aliases)), "mapped record beyond its same-line closing brace did not fail");
   const unmapped = make(0); unmapped.data[0].functions.push({ name: "_RNCNvCs5678_3kio13normalization7escaped0B3_", filenames: [sf], regions: [[15,1,15,2,0,0,0,0]] }); need(fails(() => analyzeValues(lcov(0), unmapped, source, aliases)), "uncontained raw-v0 target function did not fail");
+  const moduleSource = ["fn hot() {}", "#[cfg(test)]", "mod tests {", "  fn ignored() {}", "}", "fn cold() {}", ""].join("\n");
+  const modulePath = "src/normalization/nominal.rs", moduleLogical = `kio-rs/${modulePath}`;
+  const moduleAliases = new Set([modulePath, moduleLogical]);
+  const moduleCoverage = make(0);
+  moduleCoverage.data[0].functions = [
+    { name: "crate::hot", filenames: [modulePath], regions: [[1,1,1,12,1,0,0,0]] },
+    { name: "crate::tests::ignored", filenames: [modulePath], regions: [[4,3,4,18,0,0,0,0]] },
+    { name: "crate::cold", filenames: [modulePath], regions: [[6,1,6,13,0,0,0,0]] },
+    { name: "unrelated::cold", filenames: ["/other/nominal.rs"], regions: [[6,1,6,13,9,0,0,0]] },
+  ];
+  const moduleLcov = `SF:${modulePath}\nDA:1,1\nDA:4,0\nDA:6,0\nend_of_record\n`;
+  const submodule = analyzeValues(moduleLcov, moduleCoverage, moduleSource, moduleAliases, undefined, moduleLogical);
+  need(submodule.target === moduleLogical && submodule.zeroExecutedFunctions.length === 1 && submodule.zeroExecutedFunctions[0].name === "cold" && submodule.zeroExecutableLineRanges[0].startLine === 6, "semantic submodule coverage did not isolate its production lines");
+  need(fails(() => analyzeValues(moduleLcov.replace(modulePath, `/other/${modulePath}`), moduleCoverage, moduleSource, moduleAliases, undefined, moduleLogical)), "foreign semantic-submodule profile was accepted");
+  const templateSource = [
+    "macro_rules! remake {",
+    "  ($target:ident ; $item:ty) => {",
+    "    pub(super) fn $target(",
+    "      item: $item,",
+    "    ) {",
+    "      let closure = || item;",
+    "      closure();",
+    "    }",
+    "  };",
+    "}",
+    "remake!(expand_one; usize);",
+    "remake!(expand_two; bool);",
+    "fn live() {}",
+  ].join("\n");
+  const templateCoverage = make(0);
+  templateCoverage.data[0].functions = [
+    { name: "expand.one.full", filenames: [modulePath], regions: [[3,5,8,6,1,0,0,0]] },
+    { name: "expand.two.full", filenames: [modulePath], regions: [[3,5,8,6,0,0,0,0]] },
+    { name: "closure.with.opaque.identity", filenames: [modulePath], regions: [[6,21,6,28,2,0,0,0]] },
+    { name: "live", filenames: [modulePath], regions: [[13,1,13,13,1,0,0,0]] },
+  ];
+  const templateLcov = `SF:${modulePath}\nDA:3,1\nDA:6,2\nDA:13,1\nend_of_record\n`;
+  const analyzeTemplate = () => analyzeValues(templateLcov, templateCoverage, templateSource, moduleAliases, undefined, moduleLogical);
+  const template = analyzeTemplate();
+  const bySymbol = new Map(template.templateRecords.map((record) => [record.llvmFunction, record]));
+  const nested = bySymbol.get("closure.with.opaque.identity");
+  need(bySymbol.size === 3 && bySymbol.get("expand.one.full").execution === "hit" &&
+       bySymbol.get("expand.two.full").execution === "zero" && nested.execution === "hit" &&
+       nested.ownership === "unresolved" && nested.name === "$target" && nested.templateLine === 3 &&
+       template.zeroExecutedFunctions.map((fn) => fn.llvmFunction).join() === "expand.two.full",
+    "template bounds merged distinct symbol counts or claimed expansion ownership");
+  templateCoverage.data[0].functions[2].regions[0][4] = oversized;
+  need(analyzeTemplate().templateRecords.find((record) => record.ownership === "unresolved").execution === "unknown",
+    "template nesting hid an unknown execution count");
+  templateCoverage.data[0].functions[2].regions[0] = [9,1,9,4,0,0,0,0];
+  need(fails(analyzeTemplate), "template record escaped all mapped source bounds");
   if (productionSource) sourceInfo(text(productionSource));
+  if (manifest) {
+    const root = path.dirname(path.dirname(productionSource));
+    for (const file of semanticModules(manifest)) sourceInfo(text(path.join(root, file)), false);
+  }
   process.stdout.write("equiv-eval-reachability synthetic self-test: OK\n");
 }
 
@@ -442,8 +575,9 @@ try {
   else if (command === "summary") summary(args);
   else if (command === "profiles") profiles(args);
   else if (command === "analyze") analyze(args);
+  else if (command === "analyze-modules") analyzeModules(args);
   else if (command === "self-test") selfTest(args);
-  else bad("usage: equiv-eval-reachability.mjs inventory|summary|profiles|analyze|self-test ...");
+  else bad("usage: equiv-eval-reachability.mjs inventory|summary|profiles|analyze|analyze-modules|self-test ...");
 } catch (error) {
   process.stderr.write(`error: equiv-eval-reachability: ${error.message}\n`);
   process.exitCode = 1;
