@@ -27,6 +27,11 @@ delegated-toolchain handler. A manager's mise entry does not cover its child's
 version. Cargo, npm, mise, delegated toolchains/bootstrap, and GitHub Actions
 are handled; any other real kind needs a handler or a stated exemption.
 
+Check the Lean and Verus release pins under `verification/` against
+`verification/proofs-linux.sha256`. Confirm that `verification/check.sh`
+selects those versions, checks downloaded archives against their digests and
+runs Verus with the Rust toolchain declared by its release.
+
 Inspect generated native package descriptors for external build-tool
 requirements that tracked-manifest discovery cannot see. Verify the
 upgrade route and generated-package checks for Java's Maven compiler plugin

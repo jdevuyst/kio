@@ -1,0 +1,15 @@
+name = "kio_proofs"
+version = "0.3.3"
+license = "MIT OR Apache-2.0"
+enableArtifactCache = true
+restoreAllArtifacts = true
+moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_lib]]
+name = "KioPrime"
+
+[[lean_lib]]
+name = "KioSurface"
+
+[[lean_lib]]
+name = "Correspondence"

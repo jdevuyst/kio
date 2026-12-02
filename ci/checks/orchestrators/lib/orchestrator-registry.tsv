@@ -17,5 +17,6 @@ poc-tests.sh	poc	COMPLETE
 runner-cache-hermeticity.sh	-	COMPLETE
 rust-output-determinism.sh	-	COMPLETE
 smoke-reports.sh	-	COMPLETE
+verify-proofs.sh	-	COMPLETE
 vscode-e2e.sh	-	COMPLETE
 website-e2e.sh	-	COMPLETE

@@ -93,6 +93,10 @@ machine-specific timing target into a universal CI deadline.
 
 `sh ci/all.sh SAMPLE_IMPL` runs the same check categories as the Linux GitHub gate. Each selected matrix case chooses an applicable backend, a concrete generation baseline, and one distinct execution endpoint, then runs once. Prepare the pool explicitly with `sh ci/install-target-language-toolchains.sh --supported-set --for-tests`; ordinary language/set setup installs development tools. Each check is also invocable individually as `sh ci/checks/<bucket>/<name>.sh` (see [`ai/topics/repo-layout.md`](repo-layout.md) for the `ci/` bucket structure).
 
+The Linux GitHub gate and ordinary local `ci/all.sh` runs discover
+[proof verification](../../verification/README.md) with the other checks.
+The hosted macOS and Windows jobs run their selected portability checks.
+
 `ci/all.sh` is intentionally discovery-based over the standard check buckets, not a hand-maintained scheduler list. Keep that shape when changing broad-gate reporting or scheduling: adding a new orchestrator, repo-lint check, or hygiene check in the bucket layout should make the broad gate pick it up without another edit. Leaf work is admitted by `ci/schedule.sh`: corpus `(case, binary)` units consume work slots, while top-level Cargo and other compiler-producing commands use the independent compiler resource. Early-error visibility belongs in compact progress/failure events, not in a bespoke scheduler list or full live log streaming: `ci/run-tests.sh` emits live `FAIL [...]` markers for completed failing parallel units, while `ci/all.sh` keeps final task logs buffered and deterministic.
 
 `sh ci/all.sh FULL_IMPL_MATRIX` runs the full implementation matrix and is much heavier. When backend-divergence coverage matters, a focused golden run with `--impls=FULL_IMPL_MATRIX` is usually narrower than a repository-wide `ci/all.sh FULL_IMPL_MATRIX`.

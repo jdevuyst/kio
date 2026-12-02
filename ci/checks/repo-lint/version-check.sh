@@ -7,6 +7,7 @@
 #   - kio-rs/Cargo.toml
 #   - kio-rs/dist/Cargo.toml
 #   - kio-repl-wasm/Cargo.toml
+#   - verification/lean/lakefile.toml
 #   - website/package.json
 #   - ci/infra/kio-gen-rs/Cargo.toml
 #   - ci/infra/kio-ci-scheduler-rs/Cargo.toml
@@ -81,6 +82,7 @@ mirrors="\
 kio-rs/Cargo.toml${TAB}/^version *= *\"/{s/.*\"\\(.*\\)\".*/\\1/p;q;}
 kio-rs/dist/Cargo.toml${TAB}/^version *= *\"/{s/.*\"\\(.*\\)\".*/\\1/p;q;}
 kio-repl-wasm/Cargo.toml${TAB}/^version *= *\"/{s/.*\"\\(.*\\)\".*/\\1/p;q;}
+verification/lean/lakefile.toml${TAB}/^version *= *\"/{s/.*\"\\(.*\\)\".*/\\1/p;q;}
 website/package.json${TAB}/^  \"version\":/{s/.*\"version\" *: *\"\\([^\"]*\\)\".*/\\1/p;q;}
 ci/infra/kio-gen-rs/Cargo.toml${TAB}/^version *= *\"/{s/.*\"\\(.*\\)\".*/\\1/p;q;}
 ci/infra/kio-ci-scheduler-rs/Cargo.toml${TAB}/^version *= *\"/{s/.*\"\\(.*\\)\".*/\\1/p;q;}

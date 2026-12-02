@@ -150,6 +150,7 @@ explicit-oracle checks, and rejection of a successful run without its warning
 report. That check covers harness policy separately from the Rust proof.
 [Harness self-test](../../../ci/checks/repo-lint/kio-prime-roundtrip-batching-selftest.sh)
 
-To run this proof, set `TMPDIR` and `VERUS` to the pinned verifier environment and
+Run `sh verification/check.sh` to use the ordinary proof entry. To run just
+this subject, set `TMPDIR` and `VERUS` to the pinned verifier environment and
 run `sh verification/verus/package-warning-cache/check.sh`. Provide both
 `KIO` and `KIO_PRIME` to include native comparisons.

@@ -9,6 +9,7 @@
 #   - kio-rs/Cargo.toml
 #   - kio-rs/dist/Cargo.toml
 #   - kio-repl-wasm/Cargo.toml
+#   - verification/lean/lakefile.toml
 #   - ci/infra/kio-gen-rs/Cargo.toml
 #   - ci/infra/kio-ci-scheduler-rs/Cargo.toml
 #   - ci/infra/kio-prime-check-rs/Cargo.toml
@@ -74,9 +75,10 @@ for f in LICENSE LICENSE.md LICENSE.txt COPYING COPYRIGHT; do
   fi
 done
 
-cargo_mirrors='kio-rs/Cargo.toml
+toml_mirrors='kio-rs/Cargo.toml
 kio-rs/dist/Cargo.toml
 kio-repl-wasm/Cargo.toml
+verification/lean/lakefile.toml
 ci/infra/kio-gen-rs/Cargo.toml
 ci/infra/kio-ci-scheduler-rs/Cargo.toml
 ci/infra/kio-prime-check-rs/Cargo.toml
@@ -88,7 +90,7 @@ tools/tree-sitter-kio/tree-sitter.json
 tools/vscode-kio/package.json
 ci/infra/highlight-agreement-js/package.json'
 
-printf '%s\n' "$cargo_mirrors" | while read -r f; do
+printf '%s\n' "$toml_mirrors" | while read -r f; do
   [ -n "$f" ] || continue
   if [ ! -f "$f" ]; then
     printf 'license-check: mirror not found: %s\n' "$f" >&2
@@ -114,12 +116,12 @@ done
 
 # A tracked manifest outside the mirror list means a new subproject
 # landed without joining the license (and likely version) mirrors.
-git ls-files 'Cargo.toml' '*/Cargo.toml' 'package.json' '*/package.json' | while read -r f; do
+git ls-files 'Cargo.toml' '*/Cargo.toml' 'package.json' '*/package.json' 'lakefile.toml' '*/lakefile.toml' | while read -r f; do
   case "$f" in
     kio-rs/fuzz/Cargo.toml) ;;
     test-data/emissions/*/*/host/Cargo.toml|test-data/emissions/*/*/host/package.json) ;;
     ci/infra/backend-compatibility/retained/0.2.2/artifacts/rust/Cargo.toml) ;;
-    kio-rs/Cargo.toml|kio-rs/dist/Cargo.toml|kio-repl-wasm/Cargo.toml) ;;
+    kio-rs/Cargo.toml|kio-rs/dist/Cargo.toml|kio-repl-wasm/Cargo.toml|verification/lean/lakefile.toml) ;;
     ci/infra/kio-gen-rs/Cargo.toml|ci/infra/kio-ci-scheduler-rs/Cargo.toml|ci/infra/kio-prime-check-rs/Cargo.toml|ci/infra/kio-test-runner-rs/Cargo.toml) ;;
     website/package.json|tools/tree-sitter-kio/package.json|tools/vscode-kio/package.json|ci/infra/highlight-agreement-js/package.json) ;;
     *)

@@ -88,6 +88,13 @@ maintains minimum/current-tested endpoint evidence; that distinct task does not
 relax this skill's reason-driven upgrade policy or authorize raising a generation
 baseline's public floor.
 
+Proof tools have native release pins in `verification/lean/lean-toolchain` and
+`verification/verus/verus-version`. For a justified update, refresh the matching
+official Linux archive checksums in `verification/proofs-linux.sha256`. The
+Verus release also selects a matching Rust compiler. Run the proofs, axiom
+checks, deliberate mutations and compiler correspondence checks with those
+exact releases.
+
 Historical compatibility-test endpoints are deliberate test subjects, not
 development-tool recommendations. Do not apply security or EOL upgrades to
 them automatically: replacing an old endpoint loses evidence for that version.

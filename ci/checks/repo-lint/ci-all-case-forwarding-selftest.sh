@@ -200,11 +200,15 @@ chmod +x \
   "$fixture/bin/non-gnu-time"
 
 real_sed=$(command -v sed)
+# The fixture creates one job per registered orchestrator. Five of those jobs
+# take only ordinary implementations and are skipped for a fixed-only selector.
+registered_tasks=$(awk 'END { print NR - 1 }' "$fixture/ci/checks/orchestrators/lib/orchestrator-registry.tsv")
+fixed_only_tasks=$((registered_tasks - 5))
 
 gnu_cpu_summary_valid() {
   gcv_log=$1
   gcv_tasks=$2
-  gcv_cpu=$3
+  gcv_cpu=$(LC_ALL=C awk -v tasks="$gcv_tasks" 'BEGIN { printf "%.1f", tasks * 1.5 }')
   gcv_headers=$(grep -Ec '^========== .* \([0-9]+s wall, [0-9]+\.[0-9]s cpu, [0-9]+→[0-9]+\) ==========$' \
     "$gcv_log" || true)
   [ "$gcv_headers" -eq "$gcv_tasks" ] &&
@@ -216,8 +220,7 @@ run_all() {
   ra_label=$1
   ra_time=$2
   ra_tasks=$3
-  ra_cpu=$4
-  shift 4
+  shift 3
   ra_capability=non-gnu
   if "$ra_time" -f '' true >/dev/null 2>&1; then
     ra_capability=gnu
@@ -262,7 +265,7 @@ run_all() {
   fi
   case "$ra_capability" in
     gnu)
-      if ! gnu_cpu_summary_valid "$ra_log" "$ra_tasks" "$ra_cpu"; then
+      if ! gnu_cpu_summary_valid "$ra_log" "$ra_tasks"; then
         cat "$ra_log" >&2
         printf 'ci-all-case-forwarding-selftest: %s GNU CPU summary is invalid\n' \
           "$ra_label" >&2
@@ -395,7 +398,7 @@ for workflow_impl_policy in "$workflow_default" full; do
     set --
     while IFS= read -r workflow_arg; do set -- "$@" "$workflow_arg"; done <"$scratch/workflow.args"
     run_all "workflow-$workflow_impl_policy-$workflow_case_policy" \
-      "$fixture/bin/gnu-time" 20 30.0 "$@" --case-seed=fixed \
+      "$fixture/bin/gnu-time" "$registered_tasks" "$@" --case-seed=fixed \
       --jobs=1 --compiler-jobs=1 --no-live
     case_flag=--sample-cases
     [ "$workflow_case_policy" != full ] || case_flag=--all-cases
@@ -550,7 +553,7 @@ for workflow_seed in '' 'replay seed *; $(exit 97)'; do
   assert_args "$scratch/replay-castles.args" "$@"
 done
 
-run_all github-sampled "$fixture/bin/gnu-time" 20 30.0 \
+run_all github-sampled "$fixture/bin/gnu-time" "$registered_tasks" \
   kio@js --sample-cases --impl-verification=dyn-load-prime \
   --case-coverage=dyn-load-prime:10 --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
@@ -598,7 +601,7 @@ assert_args "$arbitrary_arg_dir/golden-tests.args" \
   --impls=kio@js --sample-cases --case-seed=fixed
 
 # Mutate the copied aggregate helper to read only the first CPU record. The
-# broad wrapper still completes, but the exact 30.0-second oracle
+# broad wrapper still completes, but the expected aggregate over all jobs
 # must go red at 1.5 seconds; restoring the helper must restore the oracle.
 cpu_sum_canonical=$scratch/ci-time-cpu-sum.canonical
 cp "$fixture/ci/infra/ci-time-cpu-sum.sh" "$cpu_sum_canonical"
@@ -620,7 +623,7 @@ if ! PATH="$fixture/bin:$PATH" \
   printf 'ci-all-case-forwarding-selftest: CPU aggregate mutant failed to run\n' >&2
   exit 1
 fi
-if gnu_cpu_summary_valid "$mutant_log" 20 30.0 ||
+if gnu_cpu_summary_valid "$mutant_log" "$registered_tasks" ||
    ! grep -Eq '^total wall: [0-9]+s   total cpu: 1[.]5s$' "$mutant_log"; then
   cat "$mutant_log" >&2
   printf 'ci-all-case-forwarding-selftest: single-file CPU aggregate mutant did not go red\n' >&2
@@ -631,20 +634,20 @@ if ! cmp -s "$cpu_sum_canonical" "$fixture/ci/infra/ci-time-cpu-sum.sh"; then
   printf 'ci-all-case-forwarding-selftest: CPU aggregate helper was not restored\n' >&2
   exit 1
 fi
-run_all cpu-aggregate-restored "$fixture/bin/gnu-time" 20 30.0 \
+run_all cpu-aggregate-restored "$fixture/bin/gnu-time" "$registered_tasks" \
   kio@js --sample-cases --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
 
 # The same ci/all.sh probe selects the portable no-CPU summary when GNU time
 # formatting is unavailable. Case forwarding remains identical.
-run_all non-gnu-time "$fixture/bin/non-gnu-time" 20 30.0 \
+run_all non-gnu-time "$fixture/bin/non-gnu-time" "$registered_tasks" \
   kio@js --sample-cases --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
 assert_args "$LAST_ARG_DIR/emissions-tests.args" \
   --impls=kio@js --sample-cases --case-seed=fixed
 
 # A per-corpus numeric override wins over the global all-cases choice.
-run_all all-with-emissions-sample "$fixture/bin/gnu-time" 20 30.0 \
+run_all all-with-emissions-sample "$fixture/bin/gnu-time" "$registered_tasks" \
   FULL_IMPL_MATRIX --all-cases --case-coverage=emissions:1 --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
 assert_args "$LAST_ARG_DIR/golden-tests.args" \
@@ -654,7 +657,7 @@ assert_args "$LAST_ARG_DIR/emissions-tests.args" \
 
 # The inverse override is equally important: emissions remain exhaustive when
 # every other corpus is sampled.
-run_all sample-with-all-emissions "$fixture/bin/gnu-time" 20 30.0 \
+run_all sample-with-all-emissions "$fixture/bin/gnu-time" "$registered_tasks" \
   SAMPLE_IMPL --sample-cases --case-coverage=emissions:all --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
 assert_args "$LAST_ARG_DIR/golden-tests.args" \
@@ -664,7 +667,7 @@ assert_args "$LAST_ARG_DIR/emissions-tests.args" \
 
 # Explicit regular implementations remain byte-for-byte the same set for all
 # matrix owners when no fixed verifier is requested.
-run_all explicit-baseline "$fixture/bin/gnu-time" 20 30.0 \
+run_all explicit-baseline "$fixture/bin/gnu-time" "$registered_tasks" \
   kio@js,kio@rust --sample-cases --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
 for owner in golden emissions generative poc castle contrib; do
@@ -680,7 +683,7 @@ done
 
 # Preserve caller order as well as membership; a registry union must not sort
 # or otherwise rewrite an unrelated explicit implementation list.
-run_all explicit-reverse-order "$fixture/bin/gnu-time" 20 30.0 \
+run_all explicit-reverse-order "$fixture/bin/gnu-time" "$registered_tasks" \
   kio@rust,kio@js --sample-cases --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
 for owner in golden emissions generative poc castle contrib; do
@@ -696,7 +699,7 @@ done
 
 # Ordinary duplicates are caller-owned bytes, not fixed-verifier duplicates;
 # every matrix owner must receive them unchanged.
-run_all explicit-duplicate "$fixture/bin/gnu-time" 20 30.0 \
+run_all explicit-duplicate "$fixture/bin/gnu-time" "$registered_tasks" \
   kio@js,kio@js,kio@rust --sample-cases --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
 for owner in golden emissions generative poc castle contrib; do
@@ -712,7 +715,7 @@ done
 
 # Augmentation preserves the same duplicate regular list while adding one
 # owner-private fixed row exactly once.
-run_all explicit-duplicate-augment "$fixture/bin/gnu-time" 20 30.0 \
+run_all explicit-duplicate-augment "$fixture/bin/gnu-time" "$registered_tasks" \
   kio@js,kio@js,kio@rust --sample-cases \
   --impl-verification=dyn-load-prime --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
@@ -740,7 +743,7 @@ for augment_label in explicit-augment repeat-augment; do
       ;;
   esac
   # shellcheck disable=SC2086 # fixture deliberately expands one or two args.
-  run_all "$augment_label" "$fixture/bin/gnu-time" 20 30.0 \
+  run_all "$augment_label" "$fixture/bin/gnu-time" "$registered_tasks" \
     kio@rust,kio@js --sample-cases $augment_args --case-seed=fixed \
     --jobs=1 --compiler-jobs=1 --no-live
   assert_args "$LAST_ARG_DIR/golden-tests.args" \
@@ -759,7 +762,7 @@ for augment_label in explicit-augment repeat-augment; do
 done
 
 # Repeated activation and an already-selected fixed name both deduplicate.
-run_all repeat-fixed "$fixture/bin/gnu-time" 20 30.0 \
+run_all repeat-fixed "$fixture/bin/gnu-time" "$registered_tasks" \
   kio@js,dyn-load-prime@kio-prime --sample-cases \
   --impl-verification=dyn-load-prime \
   --impl-verification=dyn-load-prime --case-seed=fixed \
@@ -779,7 +782,7 @@ done
 
 # SAMPLE_IMPL already retains every fixed verification group; requesting one
 # cannot add a second copy or perturb any owner's ordinary sample mode.
-run_all sample-dedupe "$fixture/bin/gnu-time" 20 30.0 \
+run_all sample-dedupe "$fixture/bin/gnu-time" "$registered_tasks" \
   SAMPLE_IMPL --impl-verification=dyn-load-prime --sample-cases \
   --case-seed=fixed --jobs=1 --compiler-jobs=1 --no-live
 for owner in golden emissions generative poc castle contrib; do
@@ -793,7 +796,7 @@ for owner in golden emissions generative poc castle contrib; do
 done
 
 # The debug replay seed is validated once by ci/all.sh and reaches only every
-run_all public-impl-seed "$fixture/bin/gnu-time" 20 30.0 \
+run_all public-impl-seed "$fixture/bin/gnu-time" "$registered_tasks" \
   SAMPLE_IMPL --impl-seed=17 --case-seed=fixed --jobs=1 --compiler-jobs=1 --no-live
 grep -Fq 'sample-impl: seed = 17;' "$ra_log" || {
   printf 'ci-all-case-forwarding-selftest: explicit implementation seed was not retained\n' >&2
@@ -810,7 +813,7 @@ done
 # SAMPLE_IMPL corpus task with an exact task scope. Selection-domain behavior
 # is covered by run-tests-predispatch-selftest; this fixture proves forwarding.
 KIO_TEST_ALL_DEBUG_SAMPLE_IMPL_SEED=4294967295 \
-  run_all sample-debug-seed "$fixture/bin/gnu-time" 20 30.0 \
+  run_all sample-debug-seed "$fixture/bin/gnu-time" "$registered_tasks" \
     SAMPLE_IMPL --sample-cases --case-seed=fixed \
     --jobs=1 --compiler-jobs=1 --no-live
 unset KIO_TEST_ALL_DEBUG_SAMPLE_IMPL_SEED
@@ -883,7 +886,7 @@ fi
 # A private fixed implementation routes only to its owner. Other
 # implementation-matrix jobs receive an empty set and do not launch; null-root
 # checks remain part of the aggregate gate.
-run_all fixed-owner-only "$fixture/bin/gnu-time" 15 22.5 \
+run_all fixed-owner-only "$fixture/bin/gnu-time" "$fixed_only_tasks" \
   dyn-load-prime@kio-prime --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
 assert_args "$LAST_ARG_DIR/golden-tests.args" \
@@ -897,7 +900,7 @@ for owner in emissions generative poc castle contrib; do
 done
 
 # Root policy maps to the owner's direct spelling; leaf policy stays scoped.
-run_all root-sample "$fixture/bin/gnu-time" 20 30.0 \
+run_all root-sample "$fixture/bin/gnu-time" "$registered_tasks" \
   kio@js --all-cases --case-coverage goldens:sample \
   --impl-verification dyn-load-prime \
   --case-coverage=dyn-load-prime:smoke --case-seed=fixed \
@@ -906,13 +909,13 @@ assert_args "$LAST_ARG_DIR/golden-tests.args" \
   --impls=kio@js,dyn-load-prime@kio-prime --sample-cases \
   --case-seed=fixed --case-coverage=dyn-load-prime:smoke
 
-run_all root-numeric "$fixture/bin/gnu-time" 20 30.0 \
+run_all root-numeric "$fixture/bin/gnu-time" "$registered_tasks" \
   kio@js --sample-cases --case-coverage=goldens:7 --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
 assert_args "$LAST_ARG_DIR/golden-tests.args" \
   --impls=kio@js --case-count=7 --case-seed=fixed
 
-run_all local-default "$fixture/bin/gnu-time" 20 30.0 \
+run_all local-default "$fixture/bin/gnu-time" "$registered_tasks" \
   SAMPLE_IMPL --case-seed=fixed --jobs=1 --compiler-jobs=1 --no-live
 assert_args "$LAST_ARG_DIR/golden-tests.args" \
   --impls=SAMPLE_IMPL --case-seed=fixed
@@ -922,20 +925,20 @@ for full_order in first last; do
     first) set -- --case-coverage=dyn-load-prime:all --sample-cases ;;
     last) set -- --sample-cases --case-coverage=dyn-load-prime:all ;;
   esac
-  run_all "leaf-full-$full_order" "$fixture/bin/gnu-time" 20 30.0 \
+  run_all "leaf-full-$full_order" "$fixture/bin/gnu-time" "$registered_tasks" \
     SAMPLE_IMPL "$@" --case-seed=fixed --jobs=1 --compiler-jobs=1 --no-live
   assert_args "$LAST_ARG_DIR/golden-tests.args" \
     --impls=SAMPLE_IMPL --sample-cases --case-seed=fixed \
     --case-coverage=dyn-load-prime:all
 done
 
-run_all root-full "$fixture/bin/gnu-time" 20 30.0 \
+run_all root-full "$fixture/bin/gnu-time" "$registered_tasks" \
   SAMPLE_IMPL --sample-cases --case-coverage=goldens:all \
   --case-seed=fixed --jobs=1 --compiler-jobs=1 --no-live
 assert_args "$LAST_ARG_DIR/golden-tests.args" \
   --impls=SAMPLE_IMPL --all-cases --case-seed=fixed
 
-run_all full-dedupe "$fixture/bin/gnu-time" 20 30.0 \
+run_all full-dedupe "$fixture/bin/gnu-time" "$registered_tasks" \
   FULL_IMPL_MATRIX --impl-verification=dyn-load-prime --all-cases \
   --case-seed=fixed --jobs=1 --compiler-jobs=1 --no-live
 assert_args "$LAST_ARG_DIR/golden-tests.args" \
@@ -986,4 +989,5 @@ run_all_rejected empty-coverage '--case-coverage requires a value' \
 run_all_rejected old-migration \
   'use --case-coverage=emissions:1' kio@js --emissions=1
 
-printf 'ci-all-case-forwarding-selftest: ok (registry routing; exact 20-task CPU 30.0s; single-file 1.5s mutant rejected and restored)\n'
+printf 'ci-all-case-forwarding-selftest: ok (registry routing; exact CPU sum for %s jobs; single-file 1.5s mutant rejected and restored)\n' \
+  "$registered_tasks"

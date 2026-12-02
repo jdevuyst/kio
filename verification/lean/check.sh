@@ -1,7 +1,7 @@
 #!/bin/sh
 # Check the pinned proofs and compare modeled explicit applications with both front ends.
 set -eu
-suite=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+suite=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 resolve() {
     found=$(command -v -- "$1") || { echo "missing executable: $1" >&2; return 1; }
     case "$found" in
@@ -29,45 +29,34 @@ esac
 
 build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
-mkdir -p "$build/KioPrime" "$build/KioSurface"
-export LEAN_PATH="$build"
-"$lean" -DwarningAsError=true -o "$build/KioPrime/Types.olean" KioPrime/Types.lean
-"$lean" -DwarningAsError=true -o "$build/KioPrime/TypeSubstitution.olean" KioPrime/TypeSubstitution.lean
-"$lean" -DwarningAsError=true -o "$build/KioPrime/Source.olean" KioPrime/Source.lean
-"$lean" -DwarningAsError=true -o "$build/KioPrime/Kinding.olean" KioPrime/Kinding.lean
-"$lean" -DwarningAsError=true -o "$build/KioPrime/Typing.olean" KioPrime/Typing.lean
-"$lean" -DwarningAsError=true -o "$build/KioPrime/Render.olean" KioPrime/Render.lean
-"$lean" -DwarningAsError=true -o "$build/KioPrime/Sums.olean" KioPrime/Sums.lean
-"$lean" -DwarningAsError=true --run Correspondence.lean "$build/cases" > "$build/axioms"
+# Restore the imports of these executable proofs into a fresh Lake project.
+# Only this run's dependencies are available to Lean and the mutation checks.
+lake=$("$lean" --print-prefix)/bin/lake
+cp -R KioPrime KioSurface Correspondence.lean lakefile.toml lake-manifest.json lean-toolchain "$build/"
+export LEAN_PATH="$build/.lake/build/lib/lean"
+# Each source driver prints the transitive axiom lists and writes its examples.
+check_axioms() {
+  expected=$1
+  shift
+  module=$(printf '%s' "${1%.lean}" | tr '/' '.')
+  LAKE_CACHE_DIR=${LAKE_CACHE_DIR-"$suite/../../target/verification/lean-cache"} \
+    "$lake" -d "$build" --no-cache --rehash build "+$module:deps"
+  "$lean" -DwarningAsError=true --run "$@" > "$build/axioms" || {
+    status=$?
+    cat "$build/axioms" >&2
+    return "$status"
+  }
+  diff -u "$expected" "$build/axioms"
+}
+check_axioms axioms.expected Correspondence.lean "$build/cases"
 cat "$build/axioms"
-# Print every dependency of each named theorem. An unreviewed admission or a
-# newly introduced axiom changes this output and fails the check.
-diff -u axioms.expected "$build/axioms"
-
-"$lean" -DwarningAsError=true --run KioPrime/SumExamples.lean "$build/cases" > "$build/sum-axioms"
-diff -u KioPrime/sum-axioms.expected "$build/sum-axioms"
-
-"$lean" -DwarningAsError=true -o "$build/KioPrime/ValueReduction.olean" KioPrime/ValueReduction.lean
-"$lean" -DwarningAsError=true -o "$build/KioPrime/TypeReduction.olean" KioPrime/TypeReduction.lean
-"$lean" -DwarningAsError=true -o "$build/KioPrime/CompatibleReduction.olean" KioPrime/CompatibleReduction.lean
-"$lean" -DwarningAsError=true --run KioPrime/HeadReductionExamples.lean "$build/cases" > "$build/head-reduction-axioms"
-diff -u KioPrime/head-reduction-axioms.expected "$build/head-reduction-axioms"
-
-# The surface model shares the explicit Kio′ term and typing judgments.
-"$lean" -DwarningAsError=true -o "$build/KioSurface/Macros.olean" KioSurface/Macros.lean
-"$lean" -DwarningAsError=true -o "$build/KioSurface/Implementation.olean" KioSurface/Implementation.lean
-"$lean" -DwarningAsError=true -o "$build/KioSurface/Equations.olean" KioSurface/Equations.lean
-"$lean" -DwarningAsError=true --run KioSurface/PairExamples.lean "$build/macro-pairs.tsv" > "$build/pair-axioms"
-diff -u KioSurface/pair-axioms.expected "$build/pair-axioms"
-"$lean" -DwarningAsError=true --run KioSurface/MacroExamples.lean "$build/macro-examples.tsv" > "$build/macro-axioms"
-diff -u KioSurface/axioms.expected "$build/macro-axioms"
-"$lean" -DwarningAsError=true -o "$build/KioSurface/Ordinary.olean" KioSurface/Ordinary.lean
-"$lean" -DwarningAsError=true -o "$build/KioSurface/ReturnedStage.olean" KioSurface/ReturnedStage.lean
-"$lean" -DwarningAsError=true --run KioSurface/OrdinaryExamples.lean "$build/ordinary.tsv" "$build/returned-stage.tsv" > "$build/ordinary-axioms"
-diff -u KioSurface/ordinary-axioms.expected "$build/ordinary-axioms"
-"$lean" -DwarningAsError=true -o "$build/KioSurface/Annotation.olean" KioSurface/Annotation.lean
-"$lean" -DwarningAsError=true --run KioSurface/AnnotationCases.lean "$build/annotations.tsv" > "$build/annotation-axioms"
-diff -u KioSurface/annotation-axioms.expected "$build/annotation-axioms"
+check_axioms KioPrime/sum-axioms.expected KioPrime/SumExamples.lean "$build/cases"
+check_axioms KioPrime/head-reduction-axioms.expected KioPrime/HeadReductionExamples.lean "$build/cases"
+check_axioms KioSurface/pair-axioms.expected KioSurface/PairExamples.lean "$build/macro-pairs.tsv"
+check_axioms KioSurface/axioms.expected KioSurface/MacroExamples.lean "$build/macro-examples.tsv"
+check_axioms KioSurface/ordinary-axioms.expected KioSurface/OrdinaryExamples.lean \
+  "$build/ordinary.tsv" "$build/returned-stage.tsv"
+check_axioms KioSurface/annotation-axioms.expected KioSurface/AnnotationCases.lean "$build/annotations.tsv"
 if [ "$model_only" = false ]; then
     python3 KioSurface/check_macros.py "$full" "$prime" "$build"
     python3 -B KioSurface/check_pairs.py "$full" "$prime" "$build"
