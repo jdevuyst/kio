@@ -29,7 +29,7 @@ esac
 
 build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
-mkdir -p "$build/KioPrime"
+mkdir -p "$build/KioPrime" "$build/KioSurface"
 export LEAN_PATH="$build"
 "$lean" -DwarningAsError=true -o "$build/KioPrime/Types.olean" KioPrime/Types.lean
 "$lean" -DwarningAsError=true -o "$build/KioPrime/TypeSubstitution.olean" KioPrime/TypeSubstitution.lean
@@ -53,6 +53,27 @@ diff -u KioPrime/sum-axioms.expected "$build/sum-axioms"
 "$lean" -DwarningAsError=true --run KioPrime/HeadReductionExamples.lean "$build/cases" > "$build/head-reduction-axioms"
 diff -u KioPrime/head-reduction-axioms.expected "$build/head-reduction-axioms"
 
+# The surface model shares the explicit Kio′ term and typing judgments.
+"$lean" -DwarningAsError=true -o "$build/KioSurface/Macros.olean" KioSurface/Macros.lean
+"$lean" -DwarningAsError=true -o "$build/KioSurface/Implementation.olean" KioSurface/Implementation.lean
+"$lean" -DwarningAsError=true -o "$build/KioSurface/Equations.olean" KioSurface/Equations.lean
+"$lean" -DwarningAsError=true --run KioSurface/PairExamples.lean "$build/macro-pairs.tsv" > "$build/pair-axioms"
+diff -u KioSurface/pair-axioms.expected "$build/pair-axioms"
+"$lean" -DwarningAsError=true --run KioSurface/MacroExamples.lean "$build/macro-examples.tsv" > "$build/macro-axioms"
+diff -u KioSurface/axioms.expected "$build/macro-axioms"
+"$lean" -DwarningAsError=true -o "$build/KioSurface/Ordinary.olean" KioSurface/Ordinary.lean
+"$lean" -DwarningAsError=true -o "$build/KioSurface/ReturnedStage.olean" KioSurface/ReturnedStage.lean
+"$lean" -DwarningAsError=true --run KioSurface/OrdinaryExamples.lean "$build/ordinary.tsv" "$build/returned-stage.tsv" > "$build/ordinary-axioms"
+diff -u KioSurface/ordinary-axioms.expected "$build/ordinary-axioms"
+"$lean" -DwarningAsError=true -o "$build/KioSurface/Annotation.olean" KioSurface/Annotation.lean
+"$lean" -DwarningAsError=true --run KioSurface/AnnotationCases.lean "$build/annotations.tsv" > "$build/annotation-axioms"
+diff -u KioSurface/annotation-axioms.expected "$build/annotation-axioms"
+if [ "$model_only" = false ]; then
+    python3 KioSurface/check_macros.py "$full" "$prime" "$build"
+    python3 -B KioSurface/check_pairs.py "$full" "$prime" "$build"
+    python3 -B KioSurface/check_ordinary.py "$full" "$prime" "$build"
+    python3 -B KioSurface/check_annotations.py "$full" "$prime" "$build"
+fi
 python3 check_mutations.py "$lean" "$build"
 if [ "$model_only" = false ]; then
     failures=0

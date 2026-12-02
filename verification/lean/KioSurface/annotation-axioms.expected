@@ -1,0 +1,5 @@
+'Kio.Surface.Annotation.routes_plug' depends on axioms: [propext]
+'Kio.Surface.Annotation.diagnose_iff' depends on axioms: [propext, Quot.sound]
+'Kio.Surface.Annotation.admitted_iff' depends on axioms: [propext, Quot.sound]
+'AnnotationCases.rows_complete' depends on axioms: [propext]
+'AnnotationCases.rows_unique' does not depend on any axioms

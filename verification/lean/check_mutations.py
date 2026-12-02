@@ -134,12 +134,39 @@ example : ¬ PureValue identity ∧ ∀ reduct, ¬ CompatibleStep identity reduc
                    theorem="theorem HasType.progress", until="end Kio.Prime")
 
 
+def check_result_head(lean, build):
+    check_mutation(lean, build, "treat-free-result-slot-as-fixed",
+                   "| none, .slot _ => false", "| none, .slot _ => true",
+                   """example : resultHasNoReturnedForall (.slot 0) none = true := rfl
+
+example : hasNonForallHead ((Shape.slot 0).value
+    (fun _ => .all .star (.binary .arrow (.bound 0) (.bound 0)))) = false := rfl
+""",
+                   module="KioSurface/Ordinary.lean", namespace="Kio.Surface.Ordinary",
+                   theorem="theorem resultHasNoReturnedForall_iff",
+                   until="theorem resolvedResultHasNoReturnedForall_iff")
+
+
+def check_returned_stage(lean, build):
+    check_mutation(lean, build, "choose-phantom-returned-binder",
+                   "let arg ← (← selectType eqs)",
+                   "let chosen ← selectType eqs\n        let arg := chosen.getD .unit",
+                   """example : finishReturned (fun _ => none) [] (.var 0) (.all .star .unit)
+    (some .unit) = some (.tapp (.var 0) .unit, .unit) := rfl
+""",
+                   module="KioSurface/ReturnedStage.lean", namespace="Kio.Surface.Ordinary",
+                   theorem="theorem finishReturned_preserves",
+                   until="theorem Elaborates.finish_value_call")
+
+
 if __name__ == "__main__":
     exe, workspace = sys.argv[1:]
     check_value_substitution(exe, Path(workspace))
     check_type_substitution(exe, Path(workspace))
     check_compatible_step(exe, Path(workspace))
     check_progress(exe, Path(workspace))
+    check_result_head(exe, Path(workspace))
+    check_returned_stage(exe, Path(workspace))
     check_mutation(exe, Path(workspace), "captured-index",
                    "substAt (slot+1) (liftAt 0 arg) body",
                    "substAt (slot+1) arg body",
@@ -180,3 +207,109 @@ if __name__ == "__main__":
 """,
                    module="KioPrime/Sums.lean", namespace="Kio.Prime.Sums",
                    theorem="theorem elimination_iff", until="theorem dispatch_preserves")
+
+    surface = {"module": "KioSurface/Macros.lean", "namespace": "Kio.Surface"}
+    check_mutation(exe, Path(workspace), "invent-callback-result",
+                   "(complete atoms ks (.unit :: ctx) none body).map Prod.snd",
+                   "((complete atoms ks (.unit :: ctx) none body).map Prod.snd).orElse "
+                   "fun _ => some .unit",
+                   "example : (Body.lambda (.explicit (.var 0))).independentResult "
+                   "(fun _ => none) [] [] = some .unit := rfl",
+                   theorem="theorem Body.independentResult_iff", until="inductive Failure",
+                   **surface)
+    check_mutation(exe, Path(workspace), "eager-fill",
+                   "let x ← execute header next",
+                   "let x ← execute (match c with | .target => header | .fixed t => some t) next",
+                   "example : (execute none (.relate (.fixed .unit) "
+                   "(.inspect (.give .unit) (.give .unit)))).isSome = true := rfl",
+                   theorem="theorem execute_characterization", until="theorem read_after_relations",
+                   **surface)
+    check_mutation(exe, Path(workspace), "dropped-fill",
+                   "let some expect := adopt (anchors header x.fills)",
+                   "let some expect := adopt header.toList",
+                   "example : (match prepareMacro none (.relate (.fixed .bottom) (.give .unit)) with "
+                   "| .ok (_, none) => true | _ => false) = true := rfl",
+                   theorem="theorem prepareMacro_iff", until="def elaborate",
+                   **surface)
+
+    equations = {"module": "KioSurface/Equations.lean", "namespace": "Kio.Surface.Equations"}
+    check_mutation(exe, Path(workspace), "ignore-link",
+                   "if previous i = previous a then previous b else previous i",
+                   "if previous i = previous a then previous i else previous b",
+                   "example : representative [(0,1)] 0 ≠ representative [(0,1)] 1 := by decide",
+                   theorem="theorem representative_links", until="theorem representative_factors",
+                   **equations)
+    check_mutation(exe, Path(workspace), "invent-child-view",
+                   "(header i).map knownView",
+                   "some (knownView ((header i).getD .unit))",
+                   "example : (view (fun _ => none) (.slot 0)).isSome = true := rfl",
+                   theorem="theorem view_agrees", until="def consistent", **equations)
+
+    ordinary = {"module": "KioSurface/Ordinary.lean", "namespace": "Kio.Surface.Ordinary",
+                "theorem": "theorem elab_sound", "until": "theorem elab_complete"}
+    check_mutation(exe, Path(workspace), "guess-universal-argument",
+                   "supplied == some t && admissibleSchemes t",
+                   "(supplied.isNone || supplied == some t) && admissibleSchemes t",
+                   "example : supportedArgument none (.all .star (.binary .arrow "
+                   "(.bound 0) (.bound 0))) = true := rfl",
+                   module=ordinary["module"], namespace=ordinary["namespace"],
+                   theorem="theorem supportedArgument_iff", until="def Frame.wholeArgument")
+    check_mutation(exe, Path(workspace), "let-inherits-tail",
+                   "let (rhs,t) ← elaborate atoms ks ctx written init",
+                   "let (rhs,t) ← elaborate atoms ks ctx (written.orElse (fun _ => expected)) init",
+                   "example : (elaborate (fun _ => none) [] [] (some (.binary .arrow .unit .unit)) "
+                   "(.letE none (.body (.lambda (.explicit (.var 0)))) "
+                   "(.body (.explicit (.var 0))))).isOk = true := rfl", **ordinary)
+    check_mutation(exe, Path(workspace), "missing-specialization",
+                   ".ok (.app (.tapp f t) q, result)", ".ok (.app f q, result)",
+                   "example : (match elaborate (fun _ => none) [] "
+                   "[.all .star (.binary .arrow (.bound 0) (.bound 0))] none "
+                   "(.call (.var 0) none (.body (.explicit .unit))) with "
+                   "| .ok (.app (.var 0) .unit, .unit) => true | _ => false) = true := rfl",
+                   **ordinary)
+    check_mutation(exe, Path(workspace), "ignore-callback-equations",
+                   "elaborate atoms ks (.unit :: ctx) goal body",
+                   "elaborate atoms ks (.unit :: ctx) (goal.bind (fun _ => header)) body",
+                   "example : (match elaborate (fun _ => none) [] [] none "
+                   "(.callback (.marked callbackScheme "
+                   "(.relate (.fixed (.binary .arrow .unit .unit)) (.give .invoke))) none "
+                   "(.body (.lambda (.explicit (.var 0))))) with | .error .typing => true "
+                   "| _ => false) = true := rfl", **ordinary)
+
+    check_mutation(exe, Path(workspace), "capture-type-lambda-argument",
+                   "elaborate atoms (k :: ks) (ctx.map (liftAt 0)) target body",
+                   "elaborate atoms (k :: ks) ctx target body",
+                   "example : (match elaborate (fun _ => none) [.star] [.bound 0] none "
+                   "(.typeLambda .star none (.body (.explicit (.var 0)))) with "
+                   "| .ok (_, .all .star (.bound 0)) => true | _ => false) = true := rfl",
+                   **ordinary)
+
+    check_mutation(exe, Path(workspace), "reverse-source-hole-priority",
+                   "map (fun b => (h, b))) written", "map (fun b => (h, b))) written.reverse",
+                   "example : diagnose [10, 20] (.binary (.binder 40 (.slot 20)) "
+                   "(.binder 30 (.slot 10))) = some (20, 40) := rfl",
+                   module="KioSurface/Annotation.lean", namespace="Kio.Surface.Annotation",
+                   theorem="theorem diagnose_iff", until="theorem admitted_iff")
+
+    implementation = {"module": "KioSurface/Implementation.lean",
+                      "namespace": "Kio.Surface.Implementation"}
+    check_mutation(exe, Path(workspace), "manufacture-first-header",
+                   "let a ← execute header first", "let a ← execute (some (header.getD .unit)) first",
+                   "example : sequenceSharedActions none strictReader (resultSupplier .unit) = "
+                   "some (some .unit) := rfl",
+                   module="KioSurface/Macros.lean", namespace="Kio.Surface",
+                   theorem="private theorem strict_first_without_evidence",
+                   until="private theorem returned_evidence_before_read")
+    check_mutation(exe, Path(workspace), "ignore-discarded-observation",
+                   "chain (analyze env rhs) fun v => analyze (v :: env) body",
+                   "(analyze env rhs).bind fun entry => analyze (entry.1 :: env) body",
+                   "example : analyze [.primitive .typeView, .proof, .type (.candidate .target)] "
+                   "(.letE (.app (.var 0) (.pair (.var 1) (.var 2))) .unit) = "
+                   "some (.unit, false) := rfl",
+                   **implementation, theorem="theorem evaluates_iff", until="theorem discarded_observation")
+    check_mutation(exe, Path(workspace), "return-parent-from-fill",
+                   "yieldVal (.context (base ++ [c]))", "yieldVal (.context (base ++ List.replicate 0 c))",
+                   "example : applyPrimitive (.primitive .fillResult) "
+                   "(.pair .proof (.pair (.context []) (.type (.candidate .target)))) = "
+                   "some (.context [], false) := rfl",
+                   **implementation, theorem="theorem select_context", until="end Kio.Surface.Implementation")

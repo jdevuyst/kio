@@ -16,7 +16,9 @@ embedded type to bind a scheme ending in a function, after any further
 universals. For example, `[*F] .` has proper kind and fails scheme
 admissibility. The executable scheme check visits each universal and both
 children of a binary type. `admissibleSchemes_iff` proves that this check
-implements the recursive judgment on resolved type trees.
+implements the recursive judgment on resolved type trees. It shares the
+function-tail check with the
+[surface type-only lambda rule](../verification/lean/KioSurface/Ordinary.md#type-only-lambda-expressions).
 
 The correspondence oracle checks scheme admissibility on the declared
 parameter and return types, each written type argument and the expected
