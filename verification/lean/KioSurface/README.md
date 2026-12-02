@@ -259,7 +259,7 @@ numbers refer to the [elaboration specification](../../../specs/formal/elaborati
 | §11. Other phases | — | Fixed examples use the actual parser, resolver and package loader. | Visibility and import graphs, early rewrites, invalid block contents, reference macro libraries and backend contracts have their own owners. §12 provides references. |
 
 [Explicit Kio′ development](../../../evidence/prime-type-application.md) ·
-[Ordinary judgment and witnesses](Ordinary.md)
+[Ordinary judgment and witnesses](Ordinary.md) · [Product-pattern generation](../surface-let/README.md)
 
 ### Two actions sharing an unresolved result
 

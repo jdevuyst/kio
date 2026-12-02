@@ -4,3 +4,6 @@
 'Kio.Prime.infer_iff' depends on axioms: [propext, Quot.sound]
 'Kio.Prime.HasType.result_kind' depends on axioms: [propext, Quot.sound]
 'Kio.Prime.admissibleSchemes_iff' depends on axioms: [propext]
+'Witness.Bounded.rows_complete' depends on axioms: [propext, Quot.sound]
+'Witness.Bounded.rows_unique' does not depend on any axioms
+'Witness.Bounded.oracle_matches' depends on axioms: [propext, Quot.sound]

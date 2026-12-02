@@ -1,0 +1,4 @@
+'PatternLet.admit_iff' depends on axioms: [propext]
+'PatternLet.rows_complete' depends on axioms: [propext, Quot.sound]
+'PatternLet.rows_unique' does not depend on any axioms
+'PatternLet.row_counts' does not depend on any axioms

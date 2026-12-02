@@ -49,7 +49,8 @@ resolved before this model starts. Extending an unrelated module leaves
 the judgments unchanged when the same resolved declarations and lexical
 context remain visible. The model omits multi-binder or higher-kinded call
 inference, polymorphic solutions assembled from partial operands, partial expected types, retained
-sibling operands, and inferred calls inside bare lambda bodies.
+sibling operands, and inferred calls inside bare lambda bodies. Destructuring
+bindings have a separate finite [two-leaf study](../surface-let/README.md).
 Combining arbitrary surface forms, or proving that the Rust elaborator
 implements all the judgments, requires a broader correspondence argument.
 

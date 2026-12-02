@@ -90,6 +90,81 @@ def cases : List Case := Id.run do
 
 example : cases.all (fun c => agrees c == c.expected) = true := by decide
 
+namespace Bounded
+
+inductive Slot where
+  | unit | caller | remaining
+  deriving DecidableEq
+
+/-- Two ordinary callee binders, one caller binder, and one explicit bracket.
+    The callee body is an arrow or product with its two binders in order.
+    Each annotated residual leaf can independently name Unit, the caller's
+    binder, or the remaining callee binder. -/
+structure Row where
+  arrowBody : Bool
+  reuseName : Bool
+  callerArgument : Bool
+  left : Slot
+  right : Slot
+  deriving DecidableEq
+
+private def flags := [false, true]
+private def slots := [Slot.unit, .caller, .remaining]
+
+private theorem flag_mem (b : Bool) : b ∈ flags := by cases b <;> decide
+private theorem slot_mem (s : Slot) : s ∈ slots := by cases s <;> decide
+
+def rows : List Row :=
+  flags.flatMap fun arrowBody =>
+    flags.flatMap fun reuseName =>
+      flags.flatMap fun callerArgument =>
+        slots.flatMap fun left =>
+          slots.map fun right => ⟨arrowBody, reuseName, callerArgument, left, right⟩
+
+theorem rows_complete (r : Row) : r ∈ rows := by
+  rcases r with ⟨arrowBody, reuseName, callerArgument, left, right⟩
+  simp only [rows, List.mem_flatMap, List.mem_map]
+  exact ⟨arrowBody, flag_mem _, reuseName, flag_mem _, callerArgument, flag_mem _,
+    left, slot_mem _, right, slot_mem _, rfl⟩
+
+theorem rows_unique : rows.Nodup := by decide
+
+private def slotType : Slot → Ty
+  | .unit => .unit
+  | .caller => .bound 1
+  | .remaining => .bound 0
+
+private def slotLabel : Slot → String
+  | .unit => "unit"
+  | .caller => "caller"
+  | .remaining => "remaining"
+
+def toCase (r : Row) : Case :=
+  let shape := if r.arrowBody then "arrow" else "product"
+  let binary := if r.arrowBody then arrow else prod
+  let spelling := if r.reuseName then "reused" else "fresh"
+  let arg := if r.callerArgument then "caller" else "unit"
+  let argSlot := if r.callerArgument then Slot.caller else Slot.unit
+  { name := s!"bounded-{shape}-{spelling}-{arg}-{slotLabel r.left}-{slotLabel r.right}"
+    calleeBinders := [("X", .star), ("Y", .star)]
+    body := binary (.bound 1) (.bound 0)
+    callerBinders := [(if r.reuseName then "Y" else "Q", .star)]
+    args := [if r.callerArgument then .bound 0 else .unit]
+    resultBinders := [("Z", .star)]
+    resultBody := binary (slotType r.left) (slotType r.right)
+    expected := decide (r.left = argSlot ∧ r.right = .remaining) }
+
+/-- Check the finite model against the direct component-wise prediction.
+    The prediction uses no modeled substitution or inference. -/
+theorem oracle_matches (r : Row) : agrees (toCase r) = (toCase r).expected := by
+  have checked : rows.all (fun r => agrees (toCase r) == (toCase r).expected) = true := by decide
+  have matchRow := List.all_eq_true.mp checked r (rows_complete r)
+  exact beq_iff_eq.mp matchRow
+
+example : rows.length = 72 ∧ (rows.filter fun r => (toCase r).expected).length = 8 := by decide
+
+end Bounded
+
 -- The term under the inner type abstraction still refers to the outer type.
 example : infer (fun _ => none) [] []
     (.tlam .star (.lam (.bound 0) (.tlam .star (.var 0)))) =
@@ -123,14 +198,24 @@ end Witness
 #print axioms Kio.Prime.infer_iff
 #print axioms Kio.Prime.HasType.result_kind
 #print axioms Kio.Prime.admissibleSchemes_iff
+#print axioms Witness.Bounded.rows_complete
+#print axioms Witness.Bounded.rows_unique
+#print axioms Witness.Bounded.oracle_matches
 
 /-- Emit each compiler input and the model's answer for it. -/
 def main (args : List String) : IO Unit := do
   let [dir] := args | throw (IO.userError "expected a witness output directory")
-  for c in Witness.cases do
+  let fixed := Witness.cases.map fun c => (c, false)
+  let exhaustive := Witness.Bounded.rows.map fun r => (Witness.Bounded.toCase r, true)
+  let mut sources := []
+  for (c, bounded) in fixed ++ exhaustive do
     let out := System.FilePath.mk dir / c.name
     if ← out.pathExists then throw (IO.userError s!"witness directory already exists: {out}")
     let input := Witness.source c
+    if bounded then
+      if sources.contains input then
+        throw (IO.userError s!"duplicate bounded witness source: {c.name}")
+      sources := input :: sources
     IO.FS.createDirAll out
     IO.FS.writeFile (out / "api.kio") input
     IO.FS.writeFile (out / "probe.pkg.kio") "pkg probe;\nbridge { api }\n"

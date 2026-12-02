@@ -76,6 +76,7 @@ if [ "$model_only" = false ]; then
 fi
 python3 check_mutations.py "$lean" "$build"
 if [ "$model_only" = false ]; then
+    python3 surface-let/check.py "$lean" "$build" "$full" "$prime"
     failures=0
     for sample in "$build"/cases/*; do
         expected=$(cat "$sample/expected.exit")
@@ -97,4 +98,6 @@ if [ "$model_only" = false ]; then
     done
     [ "$failures" -eq 0 ]
     python3 check_sum_branches.py "$full" "$build/cases"
+else
+    python3 surface-let/check.py "$lean" "$build"
 fi
