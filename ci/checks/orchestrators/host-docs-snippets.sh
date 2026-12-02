@@ -944,7 +944,7 @@ for page in $PAGES; do
 
   case "$page" in
     ts) contact_baseline=v5_0 ;; js) contact_baseline=es2020 ;;
-    python) contact_baseline=v3_10 ;; rust) contact_baseline=v1_85 ;;
+    python) contact_baseline=v3_10 ;; rust) contact_baseline=v1_100 ;;
     java) contact_baseline=v21 ;; haskell) contact_baseline=ghc9_10 ;;
     go) contact_baseline=v1_27 ;; swift) contact_baseline=v6_3 ;;
   esac

@@ -1,0 +1,11 @@
+mod main;
+
+import __intrinsics__;
+
+host fn stop() -> !;
+
+pub fn impossible(value: !) { __absurd__[.](value) }
+
+pub fn stop_now() -> ! { stop() }
+
+pub fn keep(value: . | !) -> . | ! { value }

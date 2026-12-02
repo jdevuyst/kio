@@ -8,6 +8,6 @@ build {
 
   target (rust, "js") {
     out "out/native/";
-    baseline v1_85
+    baseline v1_100
   }
 }

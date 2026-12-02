@@ -390,7 +390,7 @@ url = "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14
 url = "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-pc-windows-msvc.zip"
 
 [[tools.rust]]
-version = "1.99.0"
+version = "1.100.1"
 backend = "core:rust"
 
 [tools.rust.options]

@@ -8665,7 +8665,7 @@ html // html value
 \"out/html/\"
 }};
 target rust {{ out // target value
-\"out/rust/\"; baseline v1_85; naming {{ package \"pkg\" }}; thread_safety () }}
+\"out/rust/\"; baseline v1_100; naming {{ package \"pkg\" }}; thread_safety () }}
 }}
 bridge // bridge opener
 {{ main }}"

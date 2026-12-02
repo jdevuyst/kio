@@ -8,7 +8,7 @@ cp -R host "$scratch/host"
 cd "$scratch/workdir"
 for policy in local send_sync; do
     if [ "$policy" = send_sync ]; then
-        sed 's/baseline v1_85/baseline v1_85; thread_safety send_sync/' identity.pkg.kio >identity.pkg.new
+        sed 's/baseline v1_100/baseline v1_100; thread_safety send_sync/' identity.pkg.kio >identity.pkg.new
         mv identity.pkg.new identity.pkg.kio
     fi
     "${KIO_BIN:?}" build "${KIO_TARGET:?}"

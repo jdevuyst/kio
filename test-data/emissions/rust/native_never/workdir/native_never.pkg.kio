@@ -1,0 +1,12 @@
+pkg native_never;
+
+build {
+  target rust {
+    out "out/rust/";
+    baseline v1_100
+  }
+}
+
+bridge {
+  main
+}

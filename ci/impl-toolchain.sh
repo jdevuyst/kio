@@ -207,8 +207,7 @@ print_report_mise_tools() {
 }
 
 install_report_mise_tools() {
-  sh "$SCRIPT_DIR/impl-toolchain.sh" toolchain-install rust
-  sh "$SCRIPT_DIR/impl-toolchain.sh" toolchain-install rust --environment fuzz
+  sh "$SCRIPT_DIR/impl-toolchain.sh" toolchain-install rust,python
   # shellcheck disable=SC2086
   sh "$SCRIPT_DIR/impl-toolchain.sh" toolchain-general-install rust --environment optional -- $REPORT_MISE_TOOLS
 }

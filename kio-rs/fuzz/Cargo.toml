@@ -1,9 +1,4 @@
-# Cargo-fuzz harness for kio-rs. Separate package (and its own
-# workspace) so the libfuzzer-sys runtime and the nightly-only
-# compiler flags don't leak into the parent kio-rs build.
-#
-# Build via `cargo +nightly fuzz run <target> -- -max_total_time=<N>`
-# from the kio-rs/ directory; reports/fuzz.sh wraps the invocation.
+# Separate workspace for the libFuzzer targets used by reports/fuzz.sh.
 
 [package]
 name = "kio-rs-fuzz"

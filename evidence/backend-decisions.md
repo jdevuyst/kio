@@ -28,6 +28,18 @@ requires a separate API decision. Current public contracts remain in the
 backend specifications; an upstream capability is evidence for reassessment,
 not authority to change an existing baseline.
 
+### Rust: the never type in public facades
+
+Rust 1.85 allowed `!` as a return type but did not allow it in generic
+arguments or associated types. The earlier baseline therefore used
+`std::convert::Infallible` for Kio's bottom type. Rust 1.100 stabilized
+[`!` in all type positions](https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/)
+and made `Infallible` an alias for it. The `v1_100` baseline uses `!`
+directly; Rust 1.100 is the minimum for generated code. The compiler's
+internal serializable phase witness remains a separate local type because
+the pinned Serde exposes its implementations for `!` only behind an
+unstable feature.
+
 ### Swift: module-qualified names under shadowing
 
 - **Baseline constraint:** Swift 6.0's ordinary module qualification can be

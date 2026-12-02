@@ -101,7 +101,7 @@ build {
 
   target rust {
     out \"out/rust/\";
-    baseline v1_85
+    baseline v1_100
   }
 }
 ";
@@ -817,7 +817,7 @@ build {
 
   target rust {
     out "out/rust/";
-    baseline v1_85
+    baseline v1_100
   }
 }
 "#

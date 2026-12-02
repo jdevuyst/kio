@@ -62,7 +62,7 @@ impl BuildTarget {
                 const {
                     &[
                         OUT,
-                        BASELINE.with_named_choices(&["latest", "v1_85"]),
+                        BASELINE.with_named_choices(&["latest", "v1_100"]),
                         ConfigField::optional("thread_safety", FieldDefault::Unit)
                             .with_named_choices(&["send", "sync", "send_sync"]),
                     ]
@@ -280,6 +280,13 @@ mod tests {
                 .named_choices
                 .contains(&"v6_0")
         );
+        assert!(
+            !BuildTarget::Rust
+                .field("baseline")
+                .unwrap()
+                .named_choices
+                .contains(&"v1_85")
+        );
     }
 
     #[cfg(all(feature = "cli", feature = "surface"))]
@@ -290,7 +297,7 @@ mod tests {
             (BuildTarget::Js, "es2020"),
             (BuildTarget::Ts, "v5_0"),
             (BuildTarget::Python, "v3_10"),
-            (BuildTarget::Rust, "v1_85"),
+            (BuildTarget::Rust, "v1_100"),
             (BuildTarget::Go, "v1_27"),
             (BuildTarget::Java, "v21"),
             (BuildTarget::Swift, "v6_3"),
@@ -352,7 +359,7 @@ mod tests {
             BuildTarget::Ts.javascript_runtime_baseline("v5_0")
         );
         for source in [
-            "pkg app; build { target rust { out \"out\"; thread_safety v1_85 } }",
+            "pkg app; build { target rust { out \"out\"; thread_safety v1_100 } }",
             "pkg app; build { target js { out \"out\"; baseline v5_0 } }",
             "pkg app; build { target ts { out \"out\"; baseline v9_9 } }",
         ] {

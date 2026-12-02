@@ -22,11 +22,11 @@ page describes the surface a Rust host calls against.
 
 ## Language version
 
-The generation baseline is `v1_85`; see
+The generation baseline is `v1_100`; see
 [baseline selection](../package.md#per-target-keys).
 
-Emitted code targets **Rust 2024 edition** (Rust 1.85+). Kio's bottom type uses
-the stable `std::convert::Infallible` facade.
+Emitted code targets **Rust 2024 edition** (Rust 1.100+). Kio's bottom type uses
+the native never type `!`.
 
 All other constructs use stable Rust: tuple structs, generic type parameters,
 associated types, sealed trait emulation via a private supertrait, and derived
@@ -51,7 +51,7 @@ build {
 `out` directory:
 
 - `Cargo.toml` declares the local Cargo package and its library crate,
-  with `edition = "2024"` and zero external dependencies.
+  with `edition = "2024"`, `rust-version = "1.100"`, and zero external dependencies.
 - `src/lib.rs` — the package's invocable surface. A single
   `pub fn create<H: host::Host>(host: H) -> Package<H>`
   factory returns the root handle. That handle exposes one field per bridged
@@ -670,7 +670,7 @@ appended to find an available spelling. A source module at the reserved
 The marker/facade leaves map as follows:
 
 - Canonical Unit and Bottom have generated local markers whose facades are
-  `()` and `Infallible` respectively.
+  `()` and `!` respectively.
 - An exact nullary host atom has a generated marker whose facade is the host's
   module-qualified associated type. A parameterized host application uses its
   generated source-owned carrier as its own descriptor.

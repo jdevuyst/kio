@@ -16,13 +16,15 @@ This guide walks through compiling a Kio package to Rust and calling into it fro
 > references. See the contract's
 > [incompatible-retained-epochs section](../../specs/backends/rust.md#incompatible-retained-declaration-epochs-are-not-source-stable-on-rust).
 
-The generated crate uses the **Rust 2024 edition** and requires **Rust 1.85
-or newer**. Its `Cargo.toml` declares the edition; the host selects its own
-edition independently.
+The generated crate uses the **Rust 2024 edition** and requires **Rust 1.100
+or newer**. Its `Cargo.toml` declares the edition and minimum Rust version;
+the host selects its own edition independently.
+Kio's bottom type is the native Rust never type `!`, including in generic
+arguments and associated types.
 
 ## The build target
 
-The concrete generation baseline is `v1_85`. Write `baseline v1_85`
+The concrete generation baseline is `v1_100`. Write `baseline v1_100`
 to keep that compatibility contract across compiler upgrades, or `baseline latest`
 to follow the compiler's newest baseline. Omission and `baseline ()` also follow
 the newest baseline until `kio fmt` pins them to its concrete name. See
@@ -38,7 +40,7 @@ build {
 
   target rust {
     out "out/rust/";
-    baseline v1_85
+    baseline v1_100
   }
 }
 
@@ -573,7 +575,7 @@ build {
 
   target rust {
     out "out/rust/";
-    baseline v1_85
+    baseline v1_100
   }
 }
 

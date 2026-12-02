@@ -51,8 +51,7 @@ npm_ci_dir() {
   fi
 }
 
-# Rust workspaces. The fuzz crate (kio-rs/fuzz) requires nightly Rust
-# and is a reporting harness, not a dev-loop crate — skip it.
+# Rust workspaces used in the ordinary development loop.
 cargo_fetch_workspace kio-rs
 cargo_fetch_workspace ci/infra/kio-ci-scheduler-rs
 cargo_fetch_workspace ci/infra/kio-gen-rs

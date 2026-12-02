@@ -277,10 +277,7 @@ toolchain_verify_selected() {
         tc_rustc=$(toolchain_real_path "$tc_rustc")
         case "$tc_rustc" in "$TC_ROOT/rustup/toolchains/"*/bin/rustc*) ;; *) toolchain_fail 'Rust compiler escaped its owned root' ;; esac
         tc_observed=$("$tc_rustc" --version)
-        case "$tc_version" in
-          nightly-*) printf '%s\n' "$tc_observed" | grep -q '^rustc .*nightly ' || toolchain_fail 'Rust nightly version mismatch' ;;
-          *) printf '%s\n' "$tc_observed" | grep -q "^rustc $tc_version " || toolchain_fail 'Rust version mismatch' ;;
-        esac
+        printf '%s\n' "$tc_observed" | grep -q "^rustc $tc_version " || toolchain_fail 'Rust version mismatch'
         tc_bin=${tc_rustc%/*}
         export RUSTC="$tc_rustc"
         RUSTDOC="$tc_bin/rustdoc"

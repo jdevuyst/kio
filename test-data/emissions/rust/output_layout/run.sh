@@ -15,6 +15,7 @@ for path in Cargo.toml src/lib.rs src/host.rs src/shapes.rs src/ffi.rs src/__kio
 done
 grep -qF 'name = "rust_output_layout"' out/rust/Cargo.toml
 grep -qF 'edition = "2024"' out/rust/Cargo.toml
+grep -qF 'rust-version = "1.100"' out/rust/Cargo.toml
 grep -qF 'pub trait Host' out/rust/src/host.rs
 grep -qF 'pub fn create' out/rust/src/lib.rs
 (

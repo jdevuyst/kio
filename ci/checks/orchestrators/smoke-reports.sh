@@ -11,11 +11,9 @@
 # Each smoke exercises the specific machinery its harness depends on and
 # that a plain build does not cover — not just "is the tool installed":
 #
-#   cargo-fuzz       — `cargo fuzz list` in the pinned fuzz environment.
-#                      Confirms cargo-fuzz and nightly are installed, and
-#                      kio-rs/fuzz/Cargo.toml lists its targets. (Building
-#                      the targets is a full ASAN recompile — too heavy
-#                      for a smoke; audit-reports builds and runs them.)
+#   cargo-fuzz       — verifies the child status protocol without building.
+#                      The optional `cargo fuzz list` smoke checks the actual
+#                      target manifest with the pinned stable tools.
 #   cargo-mutants    — a dependency-free scope self-test always proves that
 #                      every claimed production source is reached and the
 #                      optimizer firing inventory matches its real catalog.
@@ -98,22 +96,18 @@ if ! grep -q 'llvm-cov --profile=dev --all-features show-env' "$REPO_ROOT/report
 fi
 
 smoke_fuzz() {
+  _fuzz_python=$(command -v python3 || command -v python) || {
+    printf 'smoke-fuzz: Python is required for the status self-test\n' >&2
+    return 1
+  }
+  "$_fuzz_python" -B "$REPO_ROOT/reports/lib/fuzz_report_selftest.py"
   if ! command -v cargo-fuzz >/dev/null 2>&1; then
     printf 'smoke-fuzz: cargo-fuzz not installed; skipping\n'
     return 0
   fi
-  _fuzz_plan=$(sh "$REPO_ROOT/ci/impl-toolchain.sh" toolchain-plan rust --environment fuzz)
-  _fuzz_store=$(printf '%s\n' "$_fuzz_plan" | sed -n 's/^store: //p')
-  _fuzz_version=$(printf '%s\n' "$_fuzz_plan" | sed -n 's/^rust@//p')
-  _fuzz_installed=$(RUSTUP_HOME="$_fuzz_store/rustup" rustup toolchain list) || return $?
-  if ! printf '%s\n' "$_fuzz_installed" | awk -v version="$_fuzz_version" \
-      'index($1, version "-") == 1 { found = 1 } END { exit !found }'; then
-    printf 'smoke-fuzz: pinned fuzz toolchain %s not installed; skipping\n' "$_fuzz_version"
-    return 0
-  fi
   cd "$REPO_ROOT/kio-rs"
   printf 'smoke-fuzz: listing fuzz targets\n'
-  sh "$REPO_ROOT/ci/impl-toolchain.sh" toolchain-exec rust --environment fuzz --helpers cargo:cargo-fuzz -- \
+  sh "$REPO_ROOT/ci/impl-toolchain.sh" toolchain-exec rust --environment optional --helpers cargo:cargo-fuzz -- \
     sh "$REPO_ROOT/ci/cargo.sh" fuzz list
   cd - >/dev/null
 }

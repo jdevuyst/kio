@@ -57,7 +57,7 @@ build {
 
   target (rust, "rust-a") {
     out "out/rust-a/";
-    baseline v1_85;
+    baseline v1_100;
     naming {
       crate "shared_a"
     }
@@ -65,7 +65,7 @@ build {
 
   target (rust, "rust-b") {
     out "out/rust-b/";
-    baseline v1_85;
+    baseline v1_100;
     naming {
       crate "shared_b"
     }

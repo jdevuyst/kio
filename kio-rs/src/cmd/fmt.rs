@@ -764,7 +764,7 @@ mod tests {
     fn format_one_canonicalizes_naming_in_both_package_modes() {
         let path = Path::new("app.pkg.kio");
         let source = r#"pkg app; build { target rust { naming { package (("my-" "package")); crate "native" }; out "out" } }"#;
-        let expected = "pkg app;\n\nbuild {\n  target rust {\n    out \"out\";\n    baseline v1_85;\n    naming {\n      crate \"native\";\n      package \"my-package\"\n    }\n  }\n}\n";
+        let expected = "pkg app;\n\nbuild {\n  target rust {\n    out \"out\";\n    baseline v1_100;\n    naming {\n      crate \"native\";\n      package \"my-package\"\n    }\n  }\n}\n";
         for prime_only in [false, true] {
             let formatted = format_one(path, source, prime_only).unwrap();
             assert_eq!(formatted, expected);

@@ -1421,14 +1421,10 @@ impl<'a> SubstituteVisitor<'a> {
         let Some(module) = self.module else {
             return false;
         };
-        if !module
+        module
             .imports
             .iter()
             .any(|usage| matches!(usage.kind, ImportKind::Comptime))
-        {
-            return false;
-        }
-        true
     }
 
     fn runtime_comptime_erased_path_kind(

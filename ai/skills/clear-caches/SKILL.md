@@ -44,7 +44,7 @@ The default run is worktree-local only. **Never** touches:
 | Path | What rebuilds it |
 | --- | --- |
 | `kio-rs/target/` | `cargo build` against `~/.cargo/registry/` (local). |
-| `kio-rs/fuzz/target/` (if present) | `cargo +nightly fuzz build`. |
+| `kio-rs/fuzz/target/` (if present) | Stable `reports/fuzz.sh` build output. |
 | `kio-repl-wasm/target/` | Native and WebAssembly builds in that workspace. |
 | `ci/infra/kio-ci-scheduler-rs/target/` | `cargo build` in the crate. |
 | `ci/infra/kio-gen-rs/target/` | `cargo build` in the crate. |

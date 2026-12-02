@@ -399,3 +399,23 @@ A staged-inventory simulation failed before that exclusion, passed afterward,
 and still rejected an unrelated unregistered manifest. The historical source's
 formatting exemption is likewise restricted to the retained fixture tree;
 hash verification continues to protect its bytes.
+
+## Rust `v1_100` endpoint witnesses
+
+On Linux x86-64, Rust 1.100.0 and 1.100.1 each compiled fresh output
+and ran the independently authored host in
+[`native_never_host`](../test-data/emissions/rust/native_never_host/).
+The host implements a never-returning method and checks the inhabited arm of
+`Sum<(), !>`. The [`native_never`](../test-data/emissions/rust/native_never/)
+artifact witness checks native `!` in a public return, a generic argument, and
+the bottom marker's associated facade, as well as the emitted minimum version.
+The existing [`host_trait_surface`](../test-data/emissions/rust/host_trait_surface/)
+host also compiled and ran unchanged on both endpoints. These are bounded
+examples, not evidence for every supported Rust version or platform.
+
+The published 0.2.2 Rust artifact was separately checksum-verified and consumed
+without regeneration on both endpoints. Its independent runner was built from
+recorded source commit `3774beac81faa78c85eee7da45afb35b07742a24`, using
+Rust 1.100.1 and the source's locked dependencies; its executable SHA-256 was
+`aa09f75e78e24b76fc65b1c1e240e643d27300cce391d6ab734d88e2c9fda5bc`.
+The retained `export-poly-roundtrip` client produced all expected values.

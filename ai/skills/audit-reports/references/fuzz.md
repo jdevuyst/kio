@@ -2,7 +2,7 @@
 
 Drive [`reports/fuzz.sh`](../../../../reports/fuzz.sh) against the parser and lexer entry points (libFuzzer via cargo-fuzz), then triage any inputs that crash. A surviving crash names a parser or lexer bug: well-formed input must produce a `Module` / token vector, ill-formed input must produce a structured `Error` per [`specs/exit-codes.md`](../../../../specs/exit-codes.md), neither should panic, loop, or stack-overflow.
 
-Pre-req: nightly Rust toolchain (installed by the pinned Rust postinstall) and `cargo-fuzz` (`sh ci/impl-toolchain.sh install-report-tools`). The fuzz crate at [`kio-rs/fuzz/`](../../../../kio-rs/fuzz/) is the libFuzzer entry-point package; see [`ai/topics/repo-layout.md`](../../../topics/repo-layout.md).
+Install the pinned report tools with `sh ci/impl-toolchain.sh install-report-tools`. The report uses the stable development Rust and Python toolchains. Cargo-fuzz builds the targets in its default optimized profile with coverage feedback and `--sanitizer none`. The fuzz crate at [`kio-rs/fuzz/`](../../../../kio-rs/fuzz/) is the libFuzzer entry-point package.
 
 ## 1. Snapshot prior findings
 
@@ -19,13 +19,15 @@ fi
 
 ## 2. Run the harness
 
-Invoke the script with its default budget (180s per target) unless the user asked for longer:
+Invoke the script with its default fuzzing budget (180s per target) unless the user asked for a different budget:
 
 ```sh
 sh reports/fuzz.sh
 ```
 
-A non-zero exit from `reports/fuzz.sh` means a real harness failure (cargo-fuzz can't build, nightly missing, etc.) — surface it and stop. A crash detection during fuzzing exits 0 from the script; the crash lands as a file under `kio-rs/fuzz/artifacts/<target>/`.
+A clean report and a completed report with child findings both exit 0. Findings require a matching fresh crash, timeout, or out-of-memory artifact in `kio-rs/fuzz/artifacts/<target>/run-*/`. A tool or build failure, an unexplained child exit, and a watchdog stop are incomplete reports with a nonzero exit. The input limit is the smaller of three seconds and the fuzzing budget. The watchdog allows the fuzzing budget, one input limit, and two seconds of startup grace. The target build runs before these per-target limits.
+
+The regular report checks the parser and lexer with coverage feedback. AddressSanitizer is a separate memory-error check with a different build configuration.
 
 To target a single fuzz target or extend the budget for local triage, use the script's flags: `sh reports/fuzz.sh --target=parse --timeout=600`.
 
@@ -39,9 +41,9 @@ The same target, identical bytes and the same outcome (crash, timeout or out of 
 
 For each new crashing input:
 
-1. **Read the input bytes.** `xxd kio-rs/fuzz/artifacts/<target>/<file>` or equivalent. Most libFuzzer findings are short (sub-256-byte) byte sequences that violate some lexer / parser invariant.
+1. **Read the input bytes.** Use `xxd` or an equivalent tool on the reported artifact path. Most libFuzzer findings are short (sub-256-byte) byte sequences that violate some lexer / parser invariant.
 2. **Reproduce locally.** Pipe the bytes through `kio` to see what category of failure manifests:
-   - `cat kio-rs/fuzz/artifacts/<target>/<file> | kio check -` (if `kio check` accepts stdin in your build) — or write the bytes to a temp `*.kio` file and run `kio check <path>`.
+   - Use the reported artifact as input to `kio check` or copy its bytes to a temporary `*.kio` file first.
    - Note the exit code and stderr category. Map to a `specs/exit-codes.md` bucket if the panic was caught and turned into a structured error; otherwise the panic itself is the bug.
 3. **Decide the category:**
    - **Panic / abort / stack-overflow** — parser or lexer bug. Always a finding; propose a regression golden under `test-data/goldens/<NN_category>/` where `<NN_>` matches the exit code the parser *should* have produced for this input.

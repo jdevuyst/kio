@@ -3,7 +3,7 @@ pkg rust_forall_constructor_stages;
 build {
   target rust {
     out "out/rust/";
-    baseline v1_85
+    baseline v1_100
   }
 }
 

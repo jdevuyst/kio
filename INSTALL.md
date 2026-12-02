@@ -147,12 +147,13 @@ Install optional report/audit harness tools only when you need them:
 sh ci/impl-toolchain.sh install-report-tools
 ```
 
-This installs `cargo-fuzz`, `cargo-mutants`, `cargo-llvm-cov`, and
-`cargo-audit` via mise's `cargo:` backend. It is deliberately separate
-from core setup because those CLIs may source-build. It also prepares the
-pinned fuzz Rust environment. Use
+This prepares the pinned development Rust and Python toolchains and installs
+`cargo-fuzz`, `cargo-mutants`, `cargo-llvm-cov`, and `cargo-audit` via mise's
+`cargo:` backend. It is separate from core setup because those CLIs may
+source-build. Use
 `toolchain-exec rust --environment optional --reports -- COMMAND`
-for stable report/audit commands; fuzzing selects its separate pinned environment.
+for report and audit commands. `reports/fuzz.sh` selects the stable Rust and
+Python toolchains and the pinned cargo-fuzz helper.
 
 If mise reports GitHub API rate-limit errors while resolving release
 metadata, authenticate with the GitHub CLI (`gh auth login`) or set

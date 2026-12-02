@@ -44,8 +44,7 @@ cargo_build_tests_workspace() {
   fi
 }
 
-# Rust workspaces. The fuzz crate (kio-rs/fuzz) requires nightly Rust
-# and is a reporting harness, not a dev-loop crate — skip it.
+# Rust workspaces used in the ordinary development loop.
 cargo_build_tests_workspace kio-rs
 cargo_build_tests_workspace ci/infra/kio-ci-scheduler-rs
 cargo_build_tests_workspace ci/infra/kio-gen-rs

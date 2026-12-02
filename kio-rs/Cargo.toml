@@ -2,7 +2,7 @@
 name = "kio-lang"
 version = "0.3.2"
 edition = "2024"
-rust-version = "1.96"
+rust-version = "1.100"
 description = "Rust implementation of Kio — compiler and CLI."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/jdevuyst/kio"

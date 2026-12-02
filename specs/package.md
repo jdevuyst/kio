@@ -744,7 +744,7 @@ category.
   | `js` | `es2020` |
   | `ts` | `v5_0` |
   | `python` | `v3_10` |
-  | `rust` | `v1_85` |
+  | `rust` | `v1_100` |
   | `go` | `v1_27` |
   | `java` | `v21` |
   | `swift` | `v6_3` |
@@ -755,7 +755,7 @@ category.
   fixed table. Installed tools, network state, and module declarations do not
   participate in selection. `kio fmt` writes the selected concrete name for
   omission and Unit; an explicit `latest` stays floating, and a concrete name
-  stays unchanged. Grouping such as `baseline ((v1_85))` is transparent;
+  stays unchanged. Grouping such as `baseline ((v1_100))` is transparent;
   quoted strings are rejected. Unknown well-formed names and duplicate settings
   are build errors; an unrecognized malformed word is a parse error. Recognized
   choices are configuration words, not ordinary value identifiers. The

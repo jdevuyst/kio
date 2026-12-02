@@ -2475,7 +2475,7 @@ fn render_prepared_use_with_owner(
             }
             PreparedRustTypePosition::Value
             | PreparedRustTypePosition::Parameter
-            | PreparedRustTypePosition::Storage => "::std::convert::Infallible".to_owned(),
+            | PreparedRustTypePosition::Storage => "!".to_owned(),
         },
         FacadeUse::Bound { binder, .. } => {
             let marker = context
@@ -4054,7 +4054,7 @@ impl BodyShapeRegistry {
                 let _ = (ctx, outer_tparams, outer_order);
                 Ok(format!("_T{i}"))
             }
-            Type::Bottom { .. } => Ok("::std::convert::Infallible".to_owned()),
+            Type::Bottom { .. } => Ok("!".to_owned()),
             Type::Path { .. } => {
                 // Each Path-typed leaf consumes one position. The
                 // shape struct stores `_T<idx>`; the use-site
@@ -4167,7 +4167,7 @@ impl BodyShapeRegistry {
         let host_param = ctx.host_param();
         match ty {
             Type::Unit { .. } => Ok("()".to_owned()),
-            Type::Bottom { .. } => Ok("::std::convert::Infallible".to_owned()),
+            Type::Bottom { .. } => Ok("!".to_owned()),
             Type::Path { segments, args, .. } => {
                 if segments.len() == 1 && args.is_empty() && segments[0].as_str() == "_" {
                     return Ok("_".to_owned());
@@ -4588,7 +4588,7 @@ impl BodyShapeRegistry {
         {
             return Ok(out);
         }
-        // Sum shapes carry `Infallible`-typed slots when the source
+        // Sum shapes carry `!`-typed slots when the source
         // sum includes `!`; the Clone / PartialEq match arms for those
         // slots are syntactically present but semantically unreachable
         // (uninhabited), which rustc flags as `unreachable_code`. The
@@ -6303,6 +6303,7 @@ pub(crate) fn emit_cargo_toml(package_name: &str, crate_name: &str) -> String {
          name = \"{package_name}\"\n\
          version = \"0.0.0\"\n\
          edition = \"2024\"\n\
+         rust-version = \"1.100\"\n\
          publish = false\n\
          \n\
          [lib]\n\
@@ -9147,7 +9148,7 @@ impl Clone for KioBottom {
 impl __kio_type_private::Sealed for KioBottom {}
 
 impl KioType for KioBottom {
-    type Facade = ::std::convert::Infallible;
+    type Facade = !;
 
     fn into_stored(value: Self::Facade) -> KioStoredValue {
         match value {}

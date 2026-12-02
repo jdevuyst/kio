@@ -5,7 +5,7 @@ case "$KIO_TARGET" in
   js) baseline=es2020 ;;
   ts) baseline=v5_0 ;;
   python) baseline=v3_10 ;;
-  rust) baseline=v1_85 ;;
+  rust) baseline=v1_100 ;;
   go) baseline=v1_27 ;;
   java) baseline=v21 ;;
   swift) baseline=v6_3 ;;

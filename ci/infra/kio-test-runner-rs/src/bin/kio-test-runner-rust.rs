@@ -1064,13 +1064,8 @@ fn rust_host_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> 
         }
         HostFnBodyKind::Print { string } => method(&[role(string)], "()"),
         HostFnBodyKind::Eprint { string } => method(&[role(string)], "()"),
-        // The emitter renders a `-> !` host fn as
-        // `-> ::std::convert::Infallible` (the Rust trait method's
-        // never-type stand-in); the runner's body is a `process::exit`
-        // whose `!` coerces to it.
-        HostFnBodyKind::Exit { status_i32 } => {
-            method(&[role(status_i32)], "::std::convert::Infallible")
-        }
+        // The generated trait and this runner use the native never type.
+        HostFnBodyKind::Exit { status_i32 } => method(&[role(status_i32)], "!"),
         HostFnBodyKind::PrintI32 { value } | HostFnBodyKind::InstanceMark { value } => {
             method(&[role(value)], "()")
         }

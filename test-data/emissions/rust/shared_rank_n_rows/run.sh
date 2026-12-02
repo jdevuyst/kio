@@ -8,7 +8,7 @@ cp -R host "$scratch/host"
 cd "$scratch/workdir"
 for threading in local shared; do
     if [ "$threading" = shared ]; then
-        sed 's/baseline v1_85/baseline v1_85; thread_safety send_sync/' contacts.pkg.kio > threaded.kio.new
+        sed 's/baseline v1_100/baseline v1_100; thread_safety send_sync/' contacts.pkg.kio > threaded.kio.new
         mv threaded.kio.new contacts.pkg.kio
     fi
     "${KIO_BIN:?}" build "${KIO_TARGET:?}"
