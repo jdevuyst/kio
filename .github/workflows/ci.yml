@@ -5,12 +5,12 @@
 # ci/impl-toolchain.sh installs the backend sampling pool and its
 # mise-brokered system packages. The job does not consume the published
 # dev container image. Optional Cargo-backed audit/report tools stay in
-# mise.optional.toml and are installed only when a deep audit needs them.
+# mise/config.optional.toml and are installed only when a deep audit needs them.
 # Ordinary runs sample implementations per case and cases per corpus.
 # workflow_dispatch can request either coverage axis in full.
 #
 # macOS / Windows run one narrower portability job each, directly on
-# the hosted runner, with mise reading the same root toolchain pins as
+# the hosted runner, with mise reading the same project toolchain pins as
 # the dev container where a no-source-build runner route exists. That
 # job intentionally reuses one checkout and one Cargo target directory
 # instead of duplicating the selected Linux gate.
@@ -90,7 +90,7 @@ jobs:
     # portability jobs.
     env:
       # We install what the gate needs explicitly; don't let mise
-      # auto-install the rest of mise.toml (all backend extras) at
+      # auto-install the rest of mise/config.toml (all backend extras) at
       # harness runtime.
       MISE_AUTO_INSTALL: "0"
     steps:
@@ -338,7 +338,7 @@ jobs:
     # Bound the sampled portability check while allowing an explicit full
     # case-coverage run enough time for its larger compile sweep.
     timeout-minutes: ${{ inputs.case_coverage == 'full' && 180 || 90 }}
-    # mise's auto_install (default on) reconciles the whole mise.toml
+    # mise's auto_install (default on) reconciles the whole mise/config.toml
     # when the harness runs under mise activation, pulling in tools
     # beyond `install_args` — including `pipx` (aqua:pypa/pipx), which
     # has no Windows build and hard-fails the run. `install_args` below

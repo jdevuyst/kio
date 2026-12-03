@@ -107,7 +107,7 @@ ENV KIO_TOOLCHAINS_ROOT=/opt/kio-toolchain/.toolchains \
     BASH_ENV=/opt/kio-toolchain/activate.sh
 
 WORKDIR /opt/kio-toolchain
-COPY mise*.toml mise*.lock ./
+COPY mise/ mise/
 COPY ci/impl-toolchain.sh ci/impl-toolchain.sh
 COPY tools/toolchains tools/toolchains
 COPY .devcontainer/activate.sh activate.sh

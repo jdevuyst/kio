@@ -49,7 +49,7 @@ script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 . "$script_dir/../../infra/typed-checker.sh"
 if ! PYRIGHT=$(resolve_typed_checker "$script_dir" pyright); then
   # shellcheck disable=SC2016 # backticks are literal text
-  printf 'pyright-strict: no `pyright` on PATH (install it; mise.toml pins npm:pyright@1.1.411)\n' >&2
+  printf 'pyright-strict: no `pyright` on PATH (install it; mise/config.toml pins npm:pyright@1.1.411)\n' >&2
   exit 2
 fi
 

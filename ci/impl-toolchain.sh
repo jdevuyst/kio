@@ -29,7 +29,7 @@ Commands:
   toolchain-env|toolchain-github-env <languages> [--environment ID] [--core|--reports]
       Verify and export the selection for a shell or later GitHub steps.
   toolchain-environments
-      List native mise environments; development uses the root configuration.
+      List native mise environments; development uses the base configuration.
   supported-languages|portability-languages
       Print the corresponding development setup set for this operating system.
   core-impls
@@ -465,9 +465,9 @@ case "$cmd" in
     toolchain_dispatch "$cmd" "$@" ;;
   toolchain-environments)
     printf '%s\n' development
-    for config in "$REPO_ROOT"/mise.*.toml; do
+    for config in "$REPO_ROOT"/mise/config.*.toml; do
       [ -f "$config" ] || continue
-      environment=${config##*/mise.}
+      environment=${config##*/config.}
       printf '%s\n' "${environment%.toml}"
     done ;;
   supported-languages) toolchain_languages supported ;;

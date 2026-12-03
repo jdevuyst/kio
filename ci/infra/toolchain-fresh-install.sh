@@ -27,7 +27,7 @@ trap 'exit 143' TERM
   printf 'cache-policy: empty owned manager, download, and installation state\n'
   df -k "$KIO_TOOLCHAINS_ROOT"
 } >"$receipt/receipt.txt"
-for input in mise*.toml mise*.lock tools/toolchains/* ci/impl-toolchain.sh ci/infra/toolchain-install-smoke.sh ci/infra/toolchain-fresh-install.sh; do
+for input in mise/config*.toml mise/mise*.lock tools/toolchains/* ci/impl-toolchain.sh ci/infra/toolchain-install-smoke.sh ci/infra/toolchain-fresh-install.sh; do
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$input"; else shasum -a 256 "$input"; fi
 done >"$receipt/inputs.sha256"
 sh ci/impl-toolchain.sh toolchain-bootstrap

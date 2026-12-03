@@ -4,8 +4,8 @@ This directory defines the Kio dev container: a core image consumed by
 local VS Code "Reopen in Container", GitHub Codespaces, and the Pages build.
 The Linux test gate instead installs the shared mise tool pins directly
 on its hosted runner.
-The shared owner verifies the pinned mise bootstrap; the repository root `mise.toml` and
-`mise.lock` pin both the core tools the image installs and the target
+The shared owner verifies the pinned mise bootstrap; the project configuration `mise/config.toml` and
+`mise/mise.lock` pin both the core tools the image installs and the target
 extras CI installs on demand. The lifecycle hooks wired in
 `devcontainer.json` (`on-create.sh`, `update-content.sh`,
 `post-attach.sh`) reconcile the mounted checkout's core environment with the image's
@@ -128,7 +128,7 @@ on top of it. One Dockerfile build per change, not two.
 The GHCR image carries the mise-managed core toolchain (`cargo`, `node`,
 Python, tree-sitter, lints, etc.) **plus** the pre-built vscode-kio
 extension (`.vsix`). Go, Swift, Java, and Haskell stay pinned in
-`mise.toml` / `mise.lock` as backend extras; Linux CI selects them with
+`mise/config.toml` / `mise/mise.lock` as backend extras; Linux CI selects them with
 `ci/install-target-language-toolchains.sh` before invoking `ci/all.sh`. When those extras
 need distro shared libraries, the script installs them through
 `mise bootstrap packages apply apt:...`.
@@ -178,8 +178,7 @@ Trigger — `File and directory paths`:
 **/Cargo.lock
 **/package-lock.json
 tools/vscode-kio/**
-mise.toml
-mise.lock
+mise/**
 ```
 
 Branch: `main`.

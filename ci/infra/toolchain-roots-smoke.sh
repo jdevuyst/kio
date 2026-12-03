@@ -11,7 +11,8 @@ trap 'exit 129' HUP
 mkdir -p "$work/unfixed/ci" "$work/unfixed/tools" "$work/empty-goroot"
 cp "$repo_root/ci/impl-toolchain.sh" "$work/unfixed/ci/"
 cp -R "$repo_root/tools/toolchains" "$work/unfixed/tools/"
-cp "$repo_root"/mise*.toml "$repo_root"/mise*.lock "$work/unfixed/"
+mkdir "$work/unfixed/mise"
+cp "$repo_root"/mise/config*.toml "$repo_root"/mise/mise*.lock "$work/unfixed/mise/"
 # shellcheck disable=SC2016 # Remove the literal implementation lines in the private copy.
 sed '/export GOROOT="\$tc_install"/d; /export RUSTC="\$tc_rustc"/d; /^[[:space:]]*unset PYTHONHOME$/d' "$repo_root/tools/toolchains/provision.sh" >"$work/unfixed/tools/toolchains/provision.sh"
 store=$(sh "$repo_root/ci/impl-toolchain.sh" toolchain-plan go | sed -n 's/^store: //p')

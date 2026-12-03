@@ -18,7 +18,7 @@ unless the user separately requests setup or validation that requires it.
 ## 1. References and command contracts
 
 Check every setup path/link and code-block command against the checkout.
-Include root/optional mise configurations and locks, delegated manifests,
+Include base and optional mise configurations and locks, delegated manifests,
 `ci/install-target-language-toolchains.sh`, container lifecycle scripts, and
 native CI jobs. Confirm referenced environment IDs exist with matching
 configuration/lock pairs. Exercise non-mutating help/list/plan operations where
@@ -44,7 +44,7 @@ must agree between help, implementation, INSTALL.md, and install-dev-env.
 
 Trace exact tool requests to native mise config/lock files or explicit delegated
 manifests, not a duplicated workflow/script version table. Inspect root and
-`mise.<environment>.toml` overlays with their locks, `tools/toolchains/mise.version`
+`mise/config.<environment>.toml` overlays with their locks, `tools/toolchains/mise.version`
 and checksums, `rustup.toml`, and `ghcup.toml`. Check both manager and child pins,
 verified download identities, and required compiler options/components/targets.
 A manager pin alone does not identify its compiler. Installation receipts are

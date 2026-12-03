@@ -1,6 +1,6 @@
 **
-!mise*.toml
-!mise*.lock
+!mise/config*.toml
+!mise/mise*.lock
 !ci/
 !ci/impl-toolchain.sh
 !tools/

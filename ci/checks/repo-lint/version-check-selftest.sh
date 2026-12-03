@@ -56,12 +56,12 @@ for component in major minor patch; do
 done
 
 write_metadata "$major" "$minor" "$patch"
-for file in dist-workspace.toml mise.optional.toml mise.optional.lock; do
+for file in dist-workspace.toml mise/config.optional.toml mise/mise.optional.lock; do
   cp "$fixture/$file" "$scratch/dist-original"
   case "$file" in
     dist-workspace.toml) sed '/^cargo-dist-version *=/s/"[^"]*"/"0.0.0"/' "$scratch/dist-original" >"$fixture/$file" ;;
-    mise.optional.toml) sed '/axodotdev\/cargo-dist/s/= *"[^"]*"/= "0.0.0"/' "$scratch/dist-original" >"$fixture/$file" ;;
-    mise.optional.lock) sed '/^\[\[tools[.]"aqua:axodotdev\/cargo-dist"\]\]$/{n;s/^version = "[^"]*"$/version = "0.0.0"/;}' "$scratch/dist-original" >"$fixture/$file" ;;
+    mise/config.optional.toml) sed '/axodotdev\/cargo-dist/s/= *"[^"]*"/= "0.0.0"/' "$scratch/dist-original" >"$fixture/$file" ;;
+    mise/mise.optional.lock) sed '/^\[\[tools[.]"aqua:axodotdev\/cargo-dist"\]\]$/{n;s/^version = "[^"]*"$/version = "0.0.0"/;}' "$scratch/dist-original" >"$fixture/$file" ;;
   esac
   if sh "$check" >"$scratch/dist-mismatch.log" 2>&1; then
     printf 'version-check-selftest: accepted mismatched dist version in %s\n' "$file" >&2
@@ -71,12 +71,12 @@ for file in dist-workspace.toml mise.optional.toml mise.optional.lock; do
   cp "$scratch/dist-original" "$fixture/$file"
 done
 
-sed '/^\[\[tools[.]"aqua:axodotdev\/cargo-dist"\]\]$/{n;d;}' "$fixture/mise.optional.lock" >"$scratch/missing-lock-version"
-cp "$scratch/missing-lock-version" "$fixture/mise.optional.lock"
+sed '/^\[\[tools[.]"aqua:axodotdev\/cargo-dist"\]\]$/{n;d;}' "$fixture/mise/mise.optional.lock" >"$scratch/missing-lock-version"
+cp "$scratch/missing-lock-version" "$fixture/mise/mise.optional.lock"
 if sh "$check" >"$scratch/missing-lock-version.log" 2>&1; then
   printf 'version-check-selftest: accepted missing locked dist version\n' >&2
   exit 1
 fi
-grep -F 'mise.optional.lock: dist-version extractor matched no line' "$scratch/missing-lock-version.log" >/dev/null
+grep -F 'mise/mise.optional.lock: dist-version extractor matched no line' "$scratch/missing-lock-version.log" >/dev/null
 
 printf 'version-check-selftest: pass (parser metadata and dist version mirrors; mismatches and missing dist lock pin rejected)\n'

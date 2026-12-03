@@ -63,7 +63,7 @@ toolchain_digest() {
       fi
       if command -v ldd >/dev/null 2>&1; then ldd --version 2>&1 | head -1; fi
     fi
-    for tc_file in "$REPO_ROOT"/mise*.toml "$REPO_ROOT"/mise*.lock \
+    for tc_file in "$REPO_ROOT"/mise/config*.toml "$REPO_ROOT"/mise/mise*.lock \
         "$REPO_ROOT"/tools/toolchains/* "$REPO_ROOT/ci/impl-toolchain.sh"; do
       [ -f "$tc_file" ] || continue
       printf '%s ' "${tc_file#"$REPO_ROOT/"}"
@@ -101,13 +101,13 @@ toolchain_scalar() {
 
 toolchain_tool_config() {
   tc_tool=$1
-  tc_config="$REPO_ROOT/mise.toml"
+  tc_config="$REPO_ROOT/mise/config.toml"
   if [ "$TC_ENVIRONMENT" != development ] && \
-      toolchain_scalar "tools.$tc_tool" "$REPO_ROOT/mise.$TC_ENVIRONMENT.toml" >/dev/null 2>&1; then
-    tc_config="$REPO_ROOT/mise.$TC_ENVIRONMENT.toml"
+      toolchain_scalar "tools.$tc_tool" "$REPO_ROOT/mise/config.$TC_ENVIRONMENT.toml" >/dev/null 2>&1; then
+    tc_config="$REPO_ROOT/mise/config.$TC_ENVIRONMENT.toml"
   elif ! toolchain_scalar "tools.$tc_tool" "$tc_config" >/dev/null 2>&1 && \
-      toolchain_scalar "tools.$tc_tool" "$REPO_ROOT/mise.optional.toml" >/dev/null 2>&1; then
-    tc_config="$REPO_ROOT/mise.optional.toml"
+      toolchain_scalar "tools.$tc_tool" "$REPO_ROOT/mise/config.optional.toml" >/dev/null 2>&1; then
+    tc_config="$REPO_ROOT/mise/config.optional.toml"
   fi
   printf '%s\n' "$tc_config"
 }
@@ -137,23 +137,20 @@ toolchain_lock() {
 
 toolchain_snapshot() {
   TC_SNAPSHOT="$TC_ROOT/config/$TC_DIGEST"
-  if [ ! -f "$TC_SNAPSHOT/mise.toml" ]; then
+  if [ ! -f "$TC_SNAPSHOT/mise/config.toml" ]; then
     case "$TC_OPERATION" in toolchain-install|toolchain-general-install) ;; *) toolchain_fail 'configuration changed; install the selected environment before execution' ;; esac
     mkdir -p "$TC_ROOT/config"
     tc_staging=$(mktemp -d "$TC_ROOT/config/staging.XXXXXX")
-    cp "$REPO_ROOT/mise.toml" "$REPO_ROOT/mise.lock" "$tc_staging/"
-    for tc_config in "$REPO_ROOT"/mise.*.toml "$REPO_ROOT"/mise.*.lock; do
-      [ -f "$tc_config" ] || continue
-      cp "$tc_config" "$tc_staging/"
-    done
+    mkdir "$tc_staging/mise"
+    cp "$REPO_ROOT"/mise/config*.toml "$REPO_ROOT"/mise/mise*.lock "$tc_staging/mise/"
     if [ "$TC_ENVIRONMENT" != development ]; then
       mkdir "$tc_staging/selected"
-      cp "$REPO_ROOT/mise.$TC_ENVIRONMENT.toml" "$tc_staging/selected/mise.toml"
-      cp "$REPO_ROOT/mise.$TC_ENVIRONMENT.lock" "$tc_staging/selected/mise.lock"
+      cp "$REPO_ROOT/mise/config.$TC_ENVIRONMENT.toml" "$tc_staging/selected/mise.toml"
+      cp "$REPO_ROOT/mise/mise.$TC_ENVIRONMENT.lock" "$tc_staging/selected/mise.lock"
     fi
     mkdir "$tc_staging/optional"
-    cp "$REPO_ROOT/mise.optional.toml" "$tc_staging/optional/mise.toml"
-    cp "$REPO_ROOT/mise.optional.lock" "$tc_staging/optional/mise.lock"
+    cp "$REPO_ROOT/mise/config.optional.toml" "$tc_staging/optional/mise.toml"
+    cp "$REPO_ROOT/mise/mise.optional.lock" "$tc_staging/optional/mise.lock"
     : >"$tc_staging/empty.toml"
     mv "$tc_staging" "$TC_SNAPSHOT"
   fi
@@ -168,7 +165,7 @@ toolchain_controlled_environment() {
   export MISE_SYSTEM_CONFIG_DIR="$TC_ROOT/mise/system-config" MISE_SYSTEM_DATA_DIR="$TC_ROOT/mise/system-data"
   export MISE_TMP_DIR="$TC_ROOT/mise/tmp"
   export MISE_GLOBAL_CONFIG_ROOT="$TC_SNAPSHOT" MISE_USE_TOML=1
-  export MISE_SYSTEM_CONFIG_FILE="$TC_SNAPSHOT/mise.toml"
+  export MISE_SYSTEM_CONFIG_FILE="$TC_SNAPSHOT/mise/config.toml"
   case "$TC_ENVIRONMENT" in
     development) MISE_GLOBAL_CONFIG_FILE="$TC_SNAPSHOT/empty.toml" ;;
     *) MISE_GLOBAL_CONFIG_FILE="$TC_SNAPSHOT/selected/mise.toml" ;;
@@ -343,10 +340,12 @@ toolchain_verify_selected() {
       java)
         export JAVA_HOME="$tc_install"
         tc_config=$(toolchain_tool_config java)
+        tc_config_suffix=${tc_config#"$REPO_ROOT/mise/config"}
+        tc_java_lock="$REPO_ROOT/mise/mise${tc_config_suffix%.toml}.lock"
         tc_java_url=$(awk -v section="[tools.java.\"platforms.$TC_PLATFORM\"]" '
           /^\[/ { active = ($0 == section) }
           active && /^url = / { sub(/^url = "/, ""); sub(/"$/, ""); print; exit }
-        ' "${tc_config%.toml}.lock")
+        ' "$tc_java_lock")
         tc_java=$(printf '%s' "$tc_java_url" | sed -n 's@.*/releases/download/jdk-\([^/]*\)/.*@\1@p' | sed 's/%2B/+/g')
         [ -n "$tc_java" ] || toolchain_fail 'the Java lock has no recognized exact Temurin artifact'
         tc_java_path=$("$TC_MISE" which java --tool "java@$tc_version")
@@ -503,7 +502,7 @@ toolchain_dispatch() {
   fi
   case "$TC_ENVIRONMENT" in ''|*[!a-zA-Z0-9_-]*) toolchain_fail 'invalid environment ID' ;; esac
   if [ "$TC_ENVIRONMENT" != development ]; then
-    if [ ! -f "$REPO_ROOT/mise.$TC_ENVIRONMENT.toml" ] || [ ! -f "$REPO_ROOT/mise.$TC_ENVIRONMENT.lock" ]; then
+    if [ ! -f "$REPO_ROOT/mise/config.$TC_ENVIRONMENT.toml" ] || [ ! -f "$REPO_ROOT/mise/mise.$TC_ENVIRONMENT.lock" ]; then
       toolchain_fail "unknown or unlocked environment: $TC_ENVIRONMENT"
     fi
   fi

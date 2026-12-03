@@ -23,10 +23,10 @@ For a local setup without the dev container, run
 
 ## Tool ownership and storage
 
-`mise.toml`, `mise.optional.toml`, `mise.lock`, and
-`mise.optional.lock` own exact tool requests and resolved downloads.
-Additional exact environments use `mise.<environment>.toml` and their
-matching lock files. `development` selects the root configuration.
+`mise/config.toml`, `mise/config.optional.toml`, `mise/mise.lock`, and
+`mise/mise.optional.lock` own exact tool requests and resolved downloads.
+Additional exact environments use `mise/config.<environment>.toml` and their
+matching lock files. `development` selects the base configuration.
 These exact environments are distinct from a generated-code baseline.
 
 Swift uses native mise archive selection, not a checked-in per-archive digest.
@@ -297,7 +297,7 @@ runtime; a TypeScript checker pass supplies a different kind of evidence.
 
 The Python backend's test runner imports emitted packages with the local
 Python interpreter: `python3` on Linux/macOS, `python` on Windows.
-`mise.toml` pins Python. Core development and Python-backend execution reuse
+`mise/config.toml` pins Python. Core development and Python-backend execution reuse
 that project-owned installation through `toolchain-exec`.
 
 GHCup is an explicit delegated route: GHC and cabal-install versions are pinned

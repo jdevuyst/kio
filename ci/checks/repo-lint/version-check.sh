@@ -61,8 +61,8 @@
 # own version, unrelated to the repo version, so it is NOT in the mirror
 # list above). It is pinned in three places that must agree:
 #   - dist-workspace.toml            (`cargo-dist-version`)
-#   - mise.optional.toml             (`aqua:axodotdev/cargo-dist`)
-#   - mise.optional.lock             (the same tool's locked version)
+#   - mise/config.optional.toml       (`aqua:axodotdev/cargo-dist`)
+#   - mise/mise.optional.lock         (the same tool's locked version)
 # Release jobs select this helper through shared toolchain setup, so its
 # mise request and lock must agree with the dist configuration. The fourth
 # pass below compares these owners without a hard-coded expected version.
@@ -175,8 +175,8 @@ fi
 # `dist` versions independently of the repo.
 dist_mirrors="\
 dist-workspace.toml${TAB}/^cargo-dist-version *= *\"/{s/.*\"\\(.*\\)\".*/\\1/p;q;}
-mise.optional.toml${TAB}/axodotdev\\/cargo-dist/{s/.*= *\"\\([^\"]*\\)\".*/\\1/p;q;}
-mise.optional.lock${TAB}/^\\[\\[tools[.]\"aqua:axodotdev\\/cargo-dist\"\\]\\]$/{n;s/^version = \"\\([^\"]*\\)\"$/\\1/p;q;}"
+mise/config.optional.toml${TAB}/axodotdev\\/cargo-dist/{s/.*= *\"\\([^\"]*\\)\".*/\\1/p;q;}
+mise/mise.optional.lock${TAB}/^\\[\\[tools[.]\"aqua:axodotdev\\/cargo-dist\"\\]\\]$/{n;s/^version = \"\\([^\"]*\\)\"$/\\1/p;q;}"
 
 dist_expected=""
 dist_expected_file=""

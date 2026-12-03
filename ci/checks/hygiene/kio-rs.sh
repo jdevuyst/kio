@@ -44,9 +44,9 @@ command -v node >/dev/null 2>&1 || {
 node src/backends/js/value_runtime.test.mjs
 
 # rg must exist, or the `|| true` below swallows exit 127 and the gate
-# passes vacuously. Pinned in mise.toml.
+# passes vacuously. Pinned in mise/config.toml.
 command -v rg >/dev/null 2>&1 || {
-  printf '%s\n' "hygiene/kio-rs: rg (ripgrep) not found — the negative-feature-gate check cannot run (pinned in mise.toml; run mise install)." >&2
+  printf '%s\n' "hygiene/kio-rs: rg (ripgrep) not found — the negative-feature-gate check cannot run (pinned in mise/config.toml; run mise install)." >&2
   exit 1
 }
 

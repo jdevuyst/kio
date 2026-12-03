@@ -25,7 +25,7 @@ checkout root:
 
 ```sh
 repo_mise=$(sh ci/impl-toolchain.sh toolchain-bootstrap)
-"$repo_mise" trust mise.toml
+"$repo_mise" trust mise/config.toml
 MISE_AUTO_INSTALL=0 MISE_EXEC_AUTO_INSTALL=0 "$repo_mise" outdated --bump --local
 MISE_AUTO_INSTALL=0 MISE_EXEC_AUTO_INSTALL=0 "$repo_mise" -E optional outdated --bump --local
 ```
@@ -59,11 +59,11 @@ Don't trust a baked-in list; *discover* the surface each run, so a newly-added c
 | --- | --- | --- |
 | Cargo | every tracked `Cargo.toml` | edit the manifest, then run `sh <repo-root>/ci/cargo.sh update -p <crate>` from that workspace |
 | npm | every tracked `package.json` (outside `node_modules/`) | edit the manifest, regenerate `package-lock.json` |
-| mise | tracked `mise*.toml [tools]` files | edit the mise config, then `mise lock` or the matching `mise -E <env> lock` |
+| mise | tracked `mise/config*.toml [tools]` files | edit the mise config, then `mise lock` or the matching `mise -E <env> lock` |
 | Delegated toolchains and bootstrap | tracked manifests and bootstrap pins under `tools/toolchains/` | update the owning native manager/child request and verified upstream artifact or metadata identities; use the shared provisioning handler |
 | GitHub Actions | `uses:` pins in `.github/workflows/*.yml` | repin the SHA / tag |
 
-Discover with e.g. `git ls-files '*Cargo.toml' '*package.json' 'mise*.toml' 'tools/toolchains/*'`, each mise `[tools]` table, delegated handlers' manifest reads, and the workflows' `uses:` lines — never a hard-coded path list. Include exact native environment overlays and their locks. The handler set above is all that's fixed, and [`audit-upgrade-deps`](../audit-upgrade-deps/SKILL.md) pins it against reality: every real manifest *kind* has a handler, and every handler still resolves to a real manifest.
+Discover with e.g. `git ls-files '*Cargo.toml' '*package.json' 'mise/config*.toml' 'tools/toolchains/*'`, each mise `[tools]` table, delegated handlers' manifest reads, and the workflows' `uses:` lines — never a hard-coded path list. Include exact native environment overlays and their locks. The handler set above is all that's fixed, and [`audit-upgrade-deps`](../audit-upgrade-deps/SKILL.md) pins it against reality: every real manifest *kind* has a handler, and every handler still resolves to a real manifest.
 
 Mise's manager pin does not cover delegated child tools: discover those
 requests and their metadata/checksum owners separately, including GHCup/GHC/cabal-install and
@@ -117,7 +117,7 @@ When a reason *does* force a move, prefer the **LTS** line where the toolchain h
 
 Explicitly **don't**: routinely bump a patch/minor of an otherwise-fine maintained dep, or chase a new *major* while your current line is still maintained — *unless* a reason (almost always Security) calls for it.
 
-Discover candidates with the mise commands above, `npm outdated`, and `sh <repo-root>/ci/cargo.sh update --dry-run` from each Cargo workspace, plus the advisory / EOL sources above — then filter to the ones with a reason. Security and unmaintained advisories come from `npm audit` (built into npm) and Cargo's `cargo audit`, invoked from the relevant workspace as `sh <repo-root>/ci/cargo.sh audit`. `cargo audit` isn't part of cargo and isn't a standing core toolchain tool; it is pinned as `cargo:cargo-audit` in `mise.optional.toml` and installed on demand with the optional Cargo-backed tools ([`local-tools.md`](../../topics/local-tools.md) § Toolchain provisioning policy): `sh ci/impl-toolchain.sh install-report-tools`. It runs *only* here, never as a CI gate — a security advisory is external, time-varying state, so gating `ci/all.sh` on it would redden unrelated PRs the day an advisory drops.
+Discover candidates with the mise commands above, `npm outdated`, and `sh <repo-root>/ci/cargo.sh update --dry-run` from each Cargo workspace, plus the advisory / EOL sources above — then filter to the ones with a reason. Security and unmaintained advisories come from `npm audit` (built into npm) and Cargo's `cargo audit`, invoked from the relevant workspace as `sh <repo-root>/ci/cargo.sh audit`. `cargo audit` isn't part of cargo and isn't a standing core toolchain tool; it is pinned as `cargo:cargo-audit` in `mise/config.optional.toml` and installed on demand with the optional Cargo-backed tools ([`local-tools.md`](../../topics/local-tools.md) § Toolchain provisioning policy): `sh ci/impl-toolchain.sh install-report-tools`. It runs *only* here, never as a CI gate — a security advisory is external, time-varying state, so gating `ci/all.sh` on it would redden unrelated PRs the day an advisory drops.
 
 **"No reason" is a checked conclusion, not a default.** It means *no reason detected after running every detector you have* (the audits, `endoflife.date` / the release-policy page, the deprecation linters) — never a proof of safety. "`npm audit` clean" is "no *published* advisory," not "secure"; `endoflife.date` silence is "maintained" *or* "not tracked." A detector that's missing or inconclusive (no EOL data, an unqueryable advisory source, a transitive dep's unknown maintenance) is an **unknown** — it routes to the blind-spot fallback or gets flagged, it does *not* count as clear. So the per-candidate check is mandatory, and the report names which detectors ran — a "stayed put" must mean "checked and clear," not "didn't look."
 

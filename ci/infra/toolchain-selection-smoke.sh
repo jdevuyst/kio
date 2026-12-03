@@ -36,7 +36,8 @@ snapshot_trust_smoke() {
   mkdir -p "$trust_checkout/ci" "$trust_checkout/tools" "$trust_store/mise/data/installs/node"
   cp "$owner" "$trust_checkout/ci/"
   cp -R "$repo_root/tools/toolchains" "$trust_checkout/tools/"
-  cp "$repo_root"/mise*.toml "$repo_root"/mise*.lock "$trust_checkout/"
+  mkdir "$trust_checkout/mise"
+  cp "$repo_root"/mise/config*.toml "$repo_root"/mise/mise*.lock "$trust_checkout/mise/"
   cp -R "$original_store/bootstrap" "$trust_store/"
   cp -R "$original_store/mise/data/installs/node/$node_version" "$trust_store/mise/data/installs/node/"
   ln -s "$trust_store" "$trust_main/.toolchains"
@@ -46,14 +47,14 @@ snapshot_trust_smoke() {
   selected_trust_owner toolchain-install js >"$work/trust-first.log" 2>&1
   # shellcheck disable=SC2016 # Expand the selected child's configuration path.
   selected_trust_owner toolchain-exec js -- sh -ec 'mise trust --untrust "$MISE_SYSTEM_CONFIG_FILE"' >"$work/trust-untrust.log" 2>&1
-  printf '\n' >>"$trust_checkout/mise.toml"
+  printf '\n' >>"$trust_checkout/mise/config.toml"
   if ! selected_trust_owner toolchain-install js >"$work/trust-second.log" 2>&1; then
     sed -n '1,100p' "$work/trust-second.log" >&2
     printf 'error: retained snapshot trust failed through a shared worktree store\n' >&2
     exit 1
   fi
   selected_trust_owner toolchain-install js >"$work/trust-reuse.log" 2>&1
-  set -- "$trust_store"/config/*/mise.toml
+  set -- "$trust_store"/config/*/mise/config.toml
   [ "$#" -eq 2 ]
   [ "$(cat "$trust_store/mise/state/incomplete-installs/control/1/incomplete")" = retained ]
   trust_native_store=$(selected_trust_owner toolchain-plan js | sed -n 's/^store: //p')

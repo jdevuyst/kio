@@ -21,8 +21,8 @@ For each changed script, review its actual callers, state applicable platforms, 
 
 `.devcontainer/` is the canonical core build and test environment for Kio.
 The container and hosted CI use the shared provisioning owner described below.
-Exact tool requests remain in root mise configuration/locks; optional Cargo-backed
-audit/report tools use [`mise.optional.toml`](../../mise.optional.toml) so they
+Exact tool requests remain in the project mise configuration and locks; optional Cargo-backed
+audit/report tools use [`mise/config.optional.toml`](../../mise/config.optional.toml) so they
 stay out of the default active environment.
 
 Three audiences consume the same image:
@@ -40,7 +40,7 @@ compatibility endpoint refreshes follow their separate maintenance owner.
 
 The core mise tool `http:kio-firefox` installs one pinned Playwright Firefox
 revision on Linux x64/arm64, macOS x64/arm64, and Windows x64. Its native ZIP
-archives and SHA256 checksums live in `mise.toml`/`mise.lock`; the matching
+archives and SHA256 checksums live in `mise/config.toml`/`mise/mise.lock`; the matching
 `playwright-core` driver is pinned in `website/package.json`. Update that pair
 together. There is no separate browser cache installer or system browser lookup.
 See [`INSTALL.md`](../../INSTALL.md) for runtime floors and the mise-bootstrap
@@ -116,7 +116,7 @@ explicit full-matrix execution. `SAMPLE_IMPL` chooses from every configured
 implementation, so omitting a toolchain would leave an invalid sampling pool.
 `ci/impl-toolchain.sh tooling-impls` closes requested tool lists over ambient
 host compilers used by availability-driven checks. An ambient system compiler
-or executable shim is not a substitute for installation from the root mise
+or executable shim is not a substitute for installation from the project mise
 pins. Tool availability and per-case execution multiplicity are separate axes.
 
 ### Ownership and installation
@@ -139,9 +139,9 @@ to development environments; `--for-tests --plan` inspects additional requiremen
 General runtimes, package managers, linters, formatters, and helper CLIs start
 from tracked mise configuration. Target-language toolchains use mise directly
 where suitable and bounded ecosystem-manager handlers where needed. Exact
-requests and route-specific download identities belong to root `mise.toml`/`mise.lock`, native
-`mise.<environment>.toml`/lock overlays, and the delegated manifests under
-`tools/toolchains/`. `development` selects the root configuration. The shared
+requests and route-specific download identities belong to `mise/config.toml`/`mise/mise.lock`, native
+`mise/config.<environment>.toml`/lock overlays, and the delegated manifests under
+`tools/toolchains/`. `development` selects the base configuration. The shared
 `ci/impl-toolchain.sh` owner maps languages and implementation selectors to
 dependencies; its handlers own setup and verification. Do not introduce another
 language/version table in a facade, workflow, or documentation.
@@ -168,7 +168,7 @@ such as `apt:libgmp-dev`; privileged system-package work remains visible.
 
 Source builds are visible cost, not the default. An intentional source-building
 route needs an explicit reason and tracked mechanism/pins. Optional Cargo-backed
-report/audit tools may compile from source; `mise.optional.toml` owns their
+report/audit tools may compile from source; `mise/config.optional.toml` owns their
 versions and `sh ci/impl-toolchain.sh install-report-tools` installs them on
 demand. They stay out of ordinary core setup.
 
