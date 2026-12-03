@@ -1,0 +1,20 @@
+pkg app;
+
+build {
+  target (kio-prime, "safe") {
+    out "out/other/"
+  };
+
+  target (kio-prime, "upper") {
+    out "out/Render/"
+  };
+
+  target (js, "lower") {
+    out "out/render/";
+    baseline es2020
+  }
+}
+
+bridge {
+  app
+}

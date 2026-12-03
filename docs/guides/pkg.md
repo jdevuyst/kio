@@ -826,13 +826,16 @@ Use `--` before a target name beginning with a hyphen, as in
 `kio build -- --help`. Target names that look like paths are still names;
 package selection never interprets a directory or file path.
 
-Give targets separate output directories, such as `out/js` and `out/rust` above.
-Building both into `out`, or placing one output inside another, is rejected
-before either directory changes. The same check covers packages built together
-and prevents an output from containing their known source or configuration
-inputs. Only selected targets are compared. Output directories are replaced
-on a build, including cache restores, so keep other files you want to retain
-outside them.
+Give targets separate output directories, such as `out/js` and `out/rust`.
+Kio rejects outputs that coincide, contain each other, or contain a known
+source or configuration file. This applies across packages built together.
+For example, building one target into `out/Render` and one into `out/render`
+warns on a filesystem that distinguishes the names. On a filesystem where they
+refer to the same directory, the build fails before either target publishes its
+artifacts. Kio briefly creates a temporary file in each selected output directory
+to check the actual destination. Selecting either target alone produces no
+portability warning. A build replaces the contents of its output directory
+even on a cache hit, so keep unrelated files outside it.
 
 ## See also
 

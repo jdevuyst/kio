@@ -28,10 +28,23 @@ pub(crate) struct NativeNamingWarning {
     pub issue: NativeNamingIssue,
 }
 
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct OutputPortabilityWarning {
+    pub target: String,
+    pub out: String,
+    pub other_package: String,
+    #[serde(skip)]
+    pub other_root: std::path::PathBuf,
+    pub other_target: String,
+    pub other_out: String,
+}
+
 #[derive(Default, serde::Serialize)]
 pub(crate) struct OperationalWarnings {
     pub cache_write: Vec<CacheWriteWarning>,
     pub native_naming: Vec<NativeNamingWarning>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub output_portability: Vec<OutputPortabilityWarning>,
     pub signature: bool,
     pub skipped_targets: Vec<String>,
 }
@@ -90,6 +103,7 @@ impl OperationalWarnings {
             && (!warnings.is_empty()
                 || !self.cache_write.is_empty()
                 || !self.native_naming.is_empty()
+                || !self.output_portability.is_empty()
                 || self.signature
                 || !self.skipped_targets.is_empty())
         {

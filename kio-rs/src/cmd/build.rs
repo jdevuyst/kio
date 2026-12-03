@@ -243,20 +243,15 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         eprintln!("error: {message}");
         return ExitCode::Build;
     }
-    if let Err(message) = output_guard::validate(&plans) {
-        eprintln!("error: {message}");
-        return ExitCode::Build;
-    }
+    let output_guard =
+        match output_guard::validate(&plans).and_then(output_guard::OutputGuard::admit) {
+            Ok(guard) => guard,
+            Err(message) => {
+                eprintln!("error: {message}");
+                return ExitCode::Build;
+            }
+        };
 
-    // Build each discovered package, rooted at its own directory.
-    // Packages are independent — own workspace, own typecheck, own
-    // codegen, disjoint `out/` — so the fan-out runs them in parallel
-    // (`cmd::package_fanout`), buffering each package's diagnostics and
-    // replaying them in input order. A later package still builds after
-    // an earlier one fails; the overall exit code is the first failure
-    // (build-error tier) so CI sees a non-zero result. First-failure is
-    // order-independent, so the chosen code does not depend on which
-    // package's worker finished first.
     crate::cmd::package_fanout::run(
         &package_dirs,
         "kio build",
@@ -277,8 +272,8 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
             build_one_package(
                 inputs,
                 selected,
-                !target_ids.is_empty(),
-                options.skip_unsupported,
+                &output_guard,
+                options.skip_unsupported && target_ids.is_empty(),
                 prime_only,
                 build_total_start,
                 cap,
@@ -394,7 +389,7 @@ pub(super) fn selected_output_plan(
     }
     output_guard::validate_target_names(&plans, &names)
         .and_then(|()| output_guard::validate(&plans))
-        .and_then(|()| output_guard::describe_outputs(&plans))
+        .and_then(|_| output_guard::describe_outputs(&plans))
         .map_err(|message| {
             eprintln!("error: {message}");
             ExitCode::Build
@@ -433,7 +428,7 @@ fn package_marker(pkg_dir: &Path, cap: &mut CapturedOutput) -> Result<PathBuf, E
 fn build_one_package(
     inputs: &crate::package_collection::PreparedBuildInputs,
     selected_indices: &[usize],
-    explicit: bool,
+    output_guard: &output_guard::OutputGuard,
     skip_unsupported: bool,
     prime_only: bool,
     build_total_start: Instant,
@@ -626,8 +621,8 @@ fn build_one_package(
     // collected in input order so diagnostics and the chosen exit code
     // stay deterministic regardless of execution order.
     let dispatch_start = Instant::now();
-    let results: Vec<Result<(), BackendError>> = crate::maybe_par_iter!(selected)
-        .map(|target| {
+    let dispatch = |target: &&TargetBlock| {
+        output_guard.dispatch(pkg_dir, target.name(), || {
             dispatch_target(
                 pkg_dir,
                 target,
@@ -637,7 +632,8 @@ fn build_one_package(
                 &artifact_cache,
             )
         })
-        .collect();
+    };
+    let results: Vec<_> = crate::maybe_par_iter!(selected).map(dispatch).collect();
     let dispatch_ms = build_timing::elapsed_ms(dispatch_start);
     build_timing::log_workspace(
         &root_label,
@@ -648,7 +644,22 @@ fn build_one_package(
     );
     for (target, result) in selected.iter().zip(results) {
         match result {
-            Ok(()) => {
+            Ok(portability_warnings) => {
+                for warning in portability_warnings {
+                    cap_errln!(
+                        cap,
+                        "warning: target `{}` (out `{}`) and target `{}` in `{}` (out `{}`) have output paths that coincide or nest under Unicode case-insensitive comparison. Choose distinct directory names for a portable build.",
+                        warning.target.escape_debug(),
+                        warning.out.escape_debug(),
+                        warning.other_target.escape_debug(),
+                        DisplayPath(&warning.other_root),
+                        warning.other_out.escape_debug()
+                    );
+                    workspace
+                        .operational_warnings
+                        .output_portability
+                        .push(warning);
+                }
                 if let Some(naming) = &target.naming {
                     for entry in &naming.entries {
                         let field = &entry.key;
@@ -693,7 +704,7 @@ fn build_one_package(
                 }
             }
             Err(BackendError::UnknownBackend(msg)) => {
-                if skip_unsupported && !explicit {
+                if skip_unsupported {
                     workspace
                         .operational_warnings
                         .skipped_targets
@@ -788,6 +799,7 @@ fn check_unique_ids(bf: &BuildBlock) -> Result<(), String> {
 /// loop in `run()` may treat it as a skip under
 /// `--skip-unsupported-targets`, and otherwise surfaces it as a build
 /// error.
+#[cfg_attr(test, derive(Debug))]
 enum BackendError {
     Build(String),
     UnknownBackend(String),
@@ -2327,30 +2339,12 @@ fn module_file_relpath(declared_path: &crate::ast::ModulePath) -> PathBuf {
 /// shared cache (e.g. `out/.kio-cache/`) sits at a sibling path
 /// outside any one target's `out =` value and is also untouched.
 fn prepare_target_dir(target_dir: &Path) -> Result<(), BackendError> {
-    // `remove_dir_all` is the right primitive: it succeeds on a
-    // missing directory (the common case for a fresh checkout) and
-    // recursively removes everything otherwise. We translate any
-    // other I/O error to a `BackendError::Build` with the path so
-    // the user sees what couldn't be cleaned.
-    match fs::remove_dir_all(target_dir) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => {
-            return Err(BackendError::Build(format!(
-                "cannot clean target dir `{}`: {e}",
-                DisplayPath(target_dir)
-            )));
-        }
-    }
-    fs::create_dir_all(target_dir).map_err(|e| {
+    crate::cache::prepare_output_directory(target_dir).map_err(|error| {
         BackendError::Build(format!(
-            "cannot create target dir `{}`: {e}",
+            "cannot prepare target directory `{}`: {error}",
             DisplayPath(target_dir)
         ))
     })?;
-    // Mark this generated-output directory so package discovery prunes
-    // it by path identity, not just by the `out` / `target` name
-    // heuristic (a custom emit path would otherwise be re-discovered).
     crate::package_collection::mark_generated_dir(target_dir);
     Ok(())
 }
@@ -3884,35 +3878,18 @@ pub fn unit() -> . { () }
     }
 
     #[cfg(feature = "surface")]
-    fn expect_go_build(result: Result<(), BackendError>) {
-        match result {
-            Ok(()) => {}
-            Err(BackendError::Build(message)) => panic!("Go build failed: {message}"),
-            Err(BackendError::UnknownBackend(message)) => {
-                panic!("unexpected backend error: {message}")
-            }
-        }
-    }
-
-    #[cfg(feature = "surface")]
-    fn expect_python_build(result: Result<(), BackendError>) {
-        match result {
-            Ok(()) => {}
-            Err(BackendError::Build(message)) => panic!("Python build failed: {message}"),
-            Err(BackendError::UnknownBackend(message)) => {
-                panic!("unexpected backend error: {message}")
-            }
-        }
-    }
-
-    #[cfg(feature = "surface")]
+    #[track_caller]
     fn expect_backend_build(backend: &str, result: Result<(), BackendError>) {
+        result.unwrap_or_else(|error| panic!("{backend} build failed: {error:?}"));
+    }
+
+    #[cfg(feature = "surface")]
+    #[track_caller]
+    fn expect_build_error<T>(result: Result<T, BackendError>, unexpected_success: &str) -> String {
         match result {
-            Ok(()) => {}
-            Err(BackendError::Build(message)) => panic!("{backend} build failed: {message}"),
-            Err(BackendError::UnknownBackend(message)) => {
-                panic!("unexpected backend error: {message}")
-            }
+            Err(BackendError::Build(message)) => message,
+            Err(error) => panic!("expected Build, got {error:?}"),
+            Ok(_) => panic!("{unexpected_success}"),
         }
     }
 
@@ -4032,24 +4009,14 @@ pub fn unit() -> . { () }
         let routed = SharedRoutedPackage::new(root, &enriched_cache, &label);
         let artifact_cache = crate::cache::artifact::ArtifactCache::disabled();
 
-        expect_go_build(go_backend(
-            &dir,
-            &target,
-            &workspace,
-            &routed,
-            &artifact_cache,
-        ));
+        go_backend(&dir, &target, &workspace, &routed, &artifact_cache)
+            .expect("Go build should succeed");
         let without_signature = go_artifact_bytes(&dir);
 
         fs::write(dir.join("app.sig.kio"), OPEN_HOST_REMOVAL_SIG)
             .expect("write open-draft signature");
-        expect_go_build(go_backend(
-            &dir,
-            &target,
-            &workspace,
-            &routed,
-            &artifact_cache,
-        ));
+        go_backend(&dir, &target, &workspace, &routed, &artifact_cache)
+            .expect("Go build should succeed");
         let with_open_draft = go_artifact_bytes(&dir);
         assert_eq!(
             without_signature, with_open_draft,
@@ -4058,13 +4025,8 @@ pub fn unit() -> . { () }
 
         fs::write(dir.join("app.sig.kio"), SEALED_RETAINED_HOST_SIG)
             .expect("write retained signature");
-        expect_go_build(go_backend(
-            &dir,
-            &target,
-            &workspace,
-            &routed,
-            &artifact_cache,
-        ));
+        go_backend(&dir, &target, &workspace, &routed, &artifact_cache)
+            .expect("Go build should succeed");
         let with_retained_root = go_artifact_bytes(&dir);
         assert_ne!(
             without_signature, with_retained_root,
@@ -4197,14 +4159,8 @@ v(2) { breaking { remove { api.ghost; } } }";
         let routed = SharedRoutedPackage::new(root, &enriched_cache, &label);
         let artifact_cache = crate::cache::artifact::ArtifactCache::disabled();
 
-        expect_python_build(python_backend(
-            &dir,
-            &target,
-            &workspace,
-            &routed,
-            &artifact_cache,
-            None,
-        ));
+        python_backend(&dir, &target, &workspace, &routed, &artifact_cache, None)
+            .expect("Python build should succeed");
         assert!(dir.join("out/python/src/app/__init__.py").is_file());
         assert!(dir.join("out/python/src/app/__init__.pyi").is_file());
         assert!(dir.join("out/python/src/app/_kio_stub_0000.pyi").is_file());
@@ -4220,14 +4176,8 @@ v(2) { breaking { remove { api.ghost; } } }";
 
         fs::write(dir.join("app.sig.kio"), OPEN_HOST_REMOVAL_SIG)
             .expect("write open-draft signature");
-        expect_python_build(python_backend(
-            &dir,
-            &target,
-            &workspace,
-            &routed,
-            &artifact_cache,
-            None,
-        ));
+        python_backend(&dir, &target, &workspace, &routed, &artifact_cache, None)
+            .expect("Python build should succeed");
         assert!(
             !stale_shard.exists(),
             "Python build retained an obsolete stub shard"
@@ -4254,14 +4204,8 @@ v(2) { breaking { remove { api.ghost; } } }";
 
         fs::write(dir.join("app.sig.kio"), SEALED_RETAINED_HOST_SIG)
             .expect("write retained signature");
-        expect_python_build(python_backend(
-            &dir,
-            &target,
-            &workspace,
-            &routed,
-            &artifact_cache,
-            None,
-        ));
+        python_backend(&dir, &target, &workspace, &routed, &artifact_cache, None)
+            .expect("Python build should succeed");
         let with_retained_root = python_artifact_bytes(&dir);
         assert_eq!(
             without_signature, with_retained_root,
@@ -4285,14 +4229,8 @@ v(2) { breaking { remove { api.ghost; } } }";
         let warm_cache = crate::cache::artifact::ArtifactCache::open(dir.join("warm-cache"))
             .expect("open fresh Python warm cache");
         warm_cache.store(&history_key, &dir.join("out/python"));
-        expect_python_build(python_backend(
-            &dir,
-            &target,
-            &workspace,
-            &routed,
-            &warm_cache,
-            None,
-        ));
+        python_backend(&dir, &target, &workspace, &routed, &warm_cache, None)
+            .expect("Python build should succeed");
         assert_eq!(
             fs::read_to_string(dir.join("out/python/cache_witness"))
                 .expect("unchanged validated history reuses its artifact"),
@@ -4301,13 +4239,10 @@ v(2) { breaking { remove { api.ghost; } } }";
 
         fs::write(dir.join("app.sig.kio"), "sig app v(1)\n")
             .expect("write malformed changed signature");
-        let err = match python_backend(&dir, &target, &workspace, &routed, &artifact_cache, None) {
-            Ok(()) => panic!("malformed signature incorrectly accepted a Python cache hit"),
-            Err(BackendError::Build(message)) => message,
-            Err(BackendError::UnknownBackend(message)) => {
-                panic!("unexpected backend error: {message}")
-            }
-        };
+        let err = expect_build_error(
+            python_backend(&dir, &target, &workspace, &routed, &artifact_cache, None),
+            "malformed signature incorrectly accepted a Python cache hit",
+        );
         assert!(err.contains("failed to parse"), "got: {err}");
 
         fs::write(
@@ -4325,13 +4260,10 @@ v(1) {
 ",
         )
         .expect("write replay-incoherent changed signature");
-        let err = match python_backend(&dir, &target, &workspace, &routed, &artifact_cache, None) {
-            Ok(()) => panic!("incoherent signature incorrectly accepted a Python cache hit"),
-            Err(BackendError::Build(message)) => message,
-            Err(BackendError::UnknownBackend(message)) => {
-                panic!("unexpected backend error: {message}")
-            }
-        };
+        let err = expect_build_error(
+            python_backend(&dir, &target, &workspace, &routed, &artifact_cache, None),
+            "incoherent signature incorrectly accepted a Python cache hit",
+        );
         assert!(err.contains("failed to replay"), "got: {err}");
         assert!(err.contains("never added"), "got: {err}");
         let _ = fs::remove_dir_all(&dir);
@@ -4503,13 +4435,8 @@ v(1) {
     #[cfg(feature = "surface")]
     #[test]
     fn build_signature_replay_excludes_the_open_draft() {
-        let (version, replayed) = match replay_sig_for_build(OPEN_HOST_REMOVAL_SIG, "app") {
-            Ok(replayed) => replayed,
-            Err(BackendError::Build(message)) => panic!("signature replay failed: {message}"),
-            Err(BackendError::UnknownBackend(message)) => {
-                panic!("unexpected backend error: {message}")
-            }
-        };
+        let (version, replayed) = replay_sig_for_build(OPEN_HOST_REMOVAL_SIG, "app")
+            .expect("signature replay should succeed");
 
         assert_eq!(
             version, 1,
@@ -4532,13 +4459,10 @@ v(1) {
   nonbreaking { add { api.Bad; } }
 }
 "#;
-        let message = match replay_sig_for_build(malformed, "app") {
-            Err(BackendError::Build(message)) => message,
-            Err(BackendError::UnknownBackend(message)) => {
-                panic!("unexpected backend error: {message}")
-            }
-            Ok(_) => panic!("build accepted a malformed sealed signature before projection"),
-        };
+        let message = expect_build_error(
+            replay_sig_for_build(malformed, "app"),
+            "build accepted a malformed sealed signature before projection",
+        );
         assert!(message.contains("failed to replay"), "got: {message}");
         assert!(message.contains("strictly positive"), "got: {message}");
     }
@@ -4554,19 +4478,16 @@ v(1) {
         let enriched_cache = crate::cache::enriched::EnrichedCache::disabled();
         let routed = SharedRoutedPackage::new(root, &enriched_cache, &label);
 
-        let err = match go_backend(
-            &dir,
-            &target,
-            &workspace,
-            &routed,
-            &crate::cache::artifact::ArtifactCache::disabled(),
-        ) {
-            Ok(()) => panic!("malformed signature unexpectedly built"),
-            Err(BackendError::Build(message)) => message,
-            Err(BackendError::UnknownBackend(message)) => {
-                panic!("unexpected backend error: {message}")
-            }
-        };
+        let err = expect_build_error(
+            go_backend(
+                &dir,
+                &target,
+                &workspace,
+                &routed,
+                &crate::cache::artifact::ArtifactCache::disabled(),
+            ),
+            "malformed signature unexpectedly built",
+        );
         assert!(err.contains("failed to parse"), "got: {err}");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -4592,13 +4513,8 @@ v(1) {
         let label = build_timing::package_label(root.package());
         let enriched_cache = crate::cache::enriched::EnrichedCache::disabled();
         let routed = SharedRoutedPackage::new(root, &enriched_cache, &label);
-        expect_go_build(go_backend(
-            &dir,
-            &target,
-            &workspace,
-            &routed,
-            &artifact_cache,
-        ));
+        go_backend(&dir, &target, &workspace, &routed, &artifact_cache)
+            .expect("Go build should succeed");
 
         assert_eq!(
             fs::read_to_string(target_dir.join("cached")).expect("restored cached artifact"),
@@ -4660,15 +4576,8 @@ v(1) {
         let disabled = crate::cache::emit::EmitCache::disabled();
 
         cache_work_counters::reset();
-        let disabled_output = match emit_kio_prime_module_cached(entry, &disabled) {
-            Ok(output) => output,
-            Err(BackendError::Build(message)) => {
-                panic!("disabled-cache emit failed: {message}")
-            }
-            Err(BackendError::UnknownBackend(message)) => {
-                panic!("unexpected backend error: {message}")
-            }
-        };
+        let disabled_output = emit_kio_prime_module_cached(entry, &disabled)
+            .expect("disabled-cache emit should succeed");
         assert_eq!(disabled_output, expected);
         assert_eq!(
             cache_work_counters::snapshot(),
@@ -4678,15 +4587,8 @@ v(1) {
         let active =
             crate::cache::emit::EmitCache::open(dir.join("cache-emit")).expect("open emit cache");
         cache_work_counters::reset();
-        let active_output = match emit_kio_prime_module_cached(entry, &active) {
-            Ok(output) => output,
-            Err(BackendError::Build(message)) => {
-                panic!("active-cache emit failed: {message}")
-            }
-            Err(BackendError::UnknownBackend(message)) => {
-                panic!("unexpected backend error: {message}")
-            }
-        };
+        let active_output =
+            emit_kio_prime_module_cached(entry, &active).expect("active-cache emit should succeed");
         assert_eq!(active_output, expected);
         let counts = cache_work_counters::snapshot();
         assert_eq!(counts.prime_emit_serializations, 1);

@@ -711,22 +711,36 @@ it is the universally meaningful target key, and other keys are
 backend-specific. `out` must be a path **relative** to the package root —
 an absolute path is rejected as a build error.
 
-Before writing any selected target output, `kio build` checks output paths
-across all selected packages. Distinct selected targets cannot have equal or
-nested output directories, and an output cannot contain an input path found
-by the selected packages' ordinary source inventories (including package,
-dependency, lock, and signature files). These conflicts are build errors,
-including when an output would be restored from cache. Unselected targets and
-unsupported targets that are skipped contribute no output directory.
+Selected targets must have separate output directories, including across selected
+packages. An output must also be separate from every known input in those
+packages’ ordinary source inventories, including package, dependency, lock,
+and signature files. An output that contains an input or physically equals or
+contains another selected output is a build error. These checks cover cache
+restores. Only selected, supported targets contribute output directories.
 
-Paths are compared by components after resolving existing filesystem prefixes
-and normalizing the remaining relative components. Existing symlink aliases
-are checked conservatively, including a terminal symlink whose replacement
-would remove only the link. Both the access path and resolved referent of an
-input symlink are protected. This is a configuration check, not a transactional
-filesystem or ownership guarantee. Other content placed under an output
-directory remains the programmer's responsibility. Relative paths outside the
-package root remain valid when they cause none of these conflicts.
+Path comparison resolves existing filesystem prefixes and normalizes remaining
+relative components. Both the access path and resolved referent of an input
+symlink are protected. A terminal output symlink is checked conservatively
+even when replacing it would remove only the link. Before publishing any
+artifacts, the build prepares the selected output directories
+and checks their relationship on the actual filesystem. A temporary file created
+exclusively in an output directory identifies it through alternate access paths,
+including from the ancestors of a known input. The build removes its temporary
+files before emission or cache restore. A failure to prepare a directory is a
+build error and identifies the filesystem operation that failed.
+
+A successful build warns when two selected output paths are equal or nested
+under component-wise Unicode canonical caseless matching, even on a filesystem
+that stores them separately. For example, `out/Report` and `out/report`
+produce a portability warning on a case-sensitive filesystem and conflict on
+one that equates the two spellings. Selecting either target alone is quiet.
+The check uses canonical normalization and full default case folding for
+Unicode components (Unicode 18.0). Non-Unicode native components retain their exact spelling.
+
+These checks do not transact against concurrent filesystem changes. Other
+content under an output directory remains the programmer’s responsibility.
+Relative output paths outside the package root are valid when they satisfy
+these checks.
 
 The build block is local to the package. A package file with no build block
 declares no compilation targets, and `kio build` exits at the build-error

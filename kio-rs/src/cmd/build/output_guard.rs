@@ -3,6 +3,9 @@ use crate::package_collection::{PreparedBuildInputs, prepare_build_inputs};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Component;
 
+mod destinations;
+pub(super) use destinations::OutputGuard;
+
 pub(super) enum PackagePlan {
     Ready {
         inputs: Box<PreparedBuildInputs>,
@@ -112,7 +115,7 @@ pub(super) fn validate_target_names(
     Ok(())
 }
 
-pub(super) fn validate(plans: &BTreeMap<PathBuf, PackagePlan>) -> Result<(), String> {
+pub(super) fn validate(plans: &BTreeMap<PathBuf, PackagePlan>) -> Result<OutputGuard, String> {
     let mut outputs = Vec::new();
     for plan in plans.values() {
         let PackagePlan::Ready { inputs, selected } = plan else {
@@ -149,25 +152,16 @@ pub(super) fn validate(plans: &BTreeMap<PathBuf, PackagePlan>) -> Result<(), Str
                     target.name().escape_debug()
                 )
             })?;
-            let label = format!(
-                "target `{}` in `{}` (out `{}`)",
-                target.name().escape_debug(),
-                DisplayPath(&inputs.root),
-                entry.string_value()
-            );
-            outputs.push((path, label));
+            outputs.push(destinations::Output {
+                root: inputs.root.clone(),
+                target: target.name().to_owned(),
+                package: inputs.manifest.package_file.name.clone(),
+                configured: entry.string_value().to_owned(),
+                path,
+            });
         }
     }
-    outputs.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-    for pair in outputs.windows(2) {
-        if pair[1].0.starts_with(&pair[0].0) {
-            return Err(format!(
-                "conflicting output directories: {} and {}",
-                pair[0].1, pair[1].1
-            ));
-        }
-    }
-    let outputs: BTreeMap<_, _> = outputs.into_iter().collect();
+    let mut guard = OutputGuard::new(outputs)?;
     let mut seen = BTreeSet::new();
     for plan in plans.values() {
         for path in plan.paths() {
@@ -184,18 +178,11 @@ pub(super) fn validate(plans: &BTreeMap<PathBuf, PackagePlan>) -> Result<(), Str
                 if !seen.insert(input.clone()) {
                     continue;
                 }
-                for ancestor in input.ancestors() {
-                    if let Some(target) = outputs.get(ancestor) {
-                        return Err(format!(
-                            "output directory for {target} contains input `{}`",
-                            DisplayPath(path)
-                        ));
-                    }
-                }
+                guard.protect_input(&input, path)?;
             }
         }
     }
-    Ok(())
+    Ok(guard)
 }
 
 /// Describe the same selected manifests without parsing or checking module bodies.
@@ -248,6 +235,10 @@ pub(super) fn describe_outputs(
 /// filesystem creation. Leaf symlinks intentionally receive the same conservative
 /// alias check as existing parent directories.
 fn normalize(path: &Path) -> std::io::Result<PathBuf> {
+    resolve_prefixes(path, &mut BTreeSet::new())
+}
+
+fn resolve_prefixes(path: &Path, following: &mut BTreeSet<PathBuf>) -> std::io::Result<PathBuf> {
     // In particular, a Windows drive-relative prefix can replace the absolute
     // package root when joined; it must not escape absolute-path comparison.
     if !path.is_absolute() {
@@ -268,7 +259,29 @@ fn normalize(path: &Path) -> std::io::Result<PathBuf> {
                 result.push(name);
                 match fs::canonicalize(&result) {
                     Ok(canonical) => result = canonical,
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        // A dangling link can become live when an earlier target
+                        // creates its referent. Its declared destination is already
+                        // known, even though canonicalize cannot follow it yet.
+                        match fs::read_link(&result) {
+                            Ok(target) => {
+                                if !following.insert(result.clone()) {
+                                    return Err(std::io::Error::other(
+                                        "output path contains a symlink cycle",
+                                    ));
+                                }
+                                let destination = result
+                                    .parent()
+                                    .expect("a normal component has a parent")
+                                    .join(target);
+                                let resolved = resolve_prefixes(&destination, following)?;
+                                following.remove(&result);
+                                result = resolved;
+                            }
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                            Err(error) => return Err(error),
+                        }
+                    }
                     Err(error) => return Err(error),
                 }
             }

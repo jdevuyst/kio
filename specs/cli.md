@@ -249,13 +249,13 @@ name has a known conflict in its host's ordinary import or loading workflow.
 The warning identifies the target, field and reason. A build that restores
 cached output reports the same warning. See the [backend naming contract](backends/README.md#the-package-namespace).
 
-Before any selected output is cleared, written, or restored from cache, one
-invocation-wide preflight rejects overlapping selected target directories and
-outputs containing known input paths, as specified in
-[`package.md` § Build target files](package.md#build-target-files). A conflict
-returns build error `40` without mutating any selected output. Unselected
-targets are ignored.
-Independent later package failures still do not roll back successful packages.
+Before replacing any selected output contents, the build prepares the selected
+output directories and checks them together for overlaps with one another and
+with known input paths. It removes its temporary claim files before emission
+or cache restore. A confirmed conflict returns build error `40` and preserves
+the existing contents of all selected outputs. Only selected, supported targets
+participate. Independent later package failures still do not roll back
+successful packages. See [Build target files](package.md#build-target-files).
 
 ## `kio test [<module>...]`
 

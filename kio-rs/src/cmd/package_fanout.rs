@@ -88,22 +88,23 @@ where
     let multi = package_dirs.len() > 1;
     let total = package_dirs.len();
 
-    let mut results: Vec<(usize, ExitCode, CapturedOutput)> = crate::maybe_par_iter!(package_dirs)
+    let visit = |(i, dir): (usize, &PathBuf)| {
+        let mut cap = CapturedOutput::new();
+        if multi {
+            let _ = writeln!(
+                cap.stderr,
+                "{banner_verb}: package {} of {} at {}",
+                i + 1,
+                total,
+                DisplayPath(dir)
+            );
+        }
+        let code = worker(dir, &mut cap);
+        (i, code, cap)
+    };
+    let mut results: Vec<_> = crate::maybe_par_iter!(package_dirs)
         .enumerate()
-        .map(|(i, dir)| {
-            let mut cap = CapturedOutput::new();
-            if multi {
-                let _ = writeln!(
-                    cap.stderr,
-                    "{banner_verb}: package {} of {} at {}",
-                    i + 1,
-                    total,
-                    DisplayPath(dir)
-                );
-            }
-            let code = worker(dir, &mut cap);
-            (i, code, cap)
-        })
+        .map(visit)
         .collect();
 
     results.sort_by_key(|(i, _, _)| *i);

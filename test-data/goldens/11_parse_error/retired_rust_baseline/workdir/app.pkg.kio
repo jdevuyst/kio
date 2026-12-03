@@ -1,0 +1,10 @@
+pkg app;
+
+build {
+  target js { out "out/js/" };
+
+  target rust {
+    out "out/rust/";
+    baseline v1_85
+  }
+}

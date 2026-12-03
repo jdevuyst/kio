@@ -234,10 +234,12 @@ fn write_entry_with_rename(
 }
 
 fn replace_dir(target_dir: &Path, source_tree: &Path) -> Result<(), String> {
-    crate::cache::remove_path_if_exists(target_dir)
-        .map_err(|e| format!("remove `{}`: {e}", DisplayPath(target_dir)))?;
-    fs::create_dir_all(target_dir)
-        .map_err(|e| format!("mkdir `{}`: {e}", DisplayPath(target_dir)))?;
+    crate::cache::prepare_output_directory(target_dir).map_err(|error| {
+        format!(
+            "prepare output directory `{}`: {error}",
+            DisplayPath(target_dir)
+        )
+    })?;
     copy_dir_contents(source_tree, target_dir)
 }
 

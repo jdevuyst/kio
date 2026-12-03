@@ -115,6 +115,31 @@ pub(crate) fn remove_path_if_exists(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Keep the selected directory entry stable while replacing its contents.
+/// A terminal symlink is replaced as an entry, leaving its referent intact.
+pub(crate) fn prepare_output_directory(path: &Path) -> std::io::Result<()> {
+    // OS metadata calls can follow a terminal symlink when its spelling ends
+    // in a separator or in `/.`. Preserve intermediate symlink and `..` traversal.
+    let path = path.components().as_path();
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => {
+            for entry in fs::read_dir(path)? {
+                remove_path_if_exists(&entry?.path())?;
+            }
+            Ok(())
+        }
+        Ok(meta) if meta.file_type().is_symlink() => {
+            remove_path_if_exists(path)?;
+            fs::create_dir_all(path)
+        }
+        Ok(_) => Err(std::io::Error::other(
+            "the destination exists and is not a directory",
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => fs::create_dir_all(path),
+        Err(error) => Err(error),
+    }
+}
+
 fn remove_existing_path(
     path: &Path,
     is_directory: bool,

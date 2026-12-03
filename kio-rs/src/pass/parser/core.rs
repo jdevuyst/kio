@@ -2250,7 +2250,18 @@ impl<'a> Parser<'a> {
             }
             Some(TokenKind::Ident(_)) => {
                 let (word, span) = self.expect_ident()?;
-                if !field.is_some_and(|field| field.named_choices.contains(&word.as_str())) {
+                if let Some(field) = field.filter(|field| !field.named_choices.is_empty()) {
+                    if !field.accepts_word(&word) && !crate::naming::is_value_name(&word) {
+                        return Err(self.err(
+                            span,
+                            format!(
+                                "invalid value `{word}` for `{}` (expected {})",
+                                field.name,
+                                field.value_description()
+                            ),
+                        ));
+                    }
+                } else {
                     Self::validate_value_name(&word, span)?;
                 }
                 Ok((BlockFieldValue::Word(word), span))

@@ -168,9 +168,8 @@ Kio-owned debug, profiling, and timing-only switches use `kio debug ...`, `KIO_D
 
 `kio debug build-output-plan <target-name>` is the read-only configuration
 inventory used by the strict TS/Python artifact checks. It reuses build package
-discovery, manifest preparation, exact target-name selection and output-conflict
-validation without typechecking module bodies, emitting artifacts or writing
-caches. Its JSON rows contain `package_root`, `target`, actual `backend`,
+discovery, manifest preparation, exact target-name selection and read-only path validation. Actual output-directory
+admission runs during the build. Its JSON rows contain `package_root`, `target`, actual `backend`,
 `output_dir` (the absolute configured access path) and `namespace` (the effective
 TS/Python namespace, or `null` for other backends). Rows are plans, not proof of
 emission. The checks validate private scratch ownership before clearing selected

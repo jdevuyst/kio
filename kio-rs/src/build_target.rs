@@ -358,15 +358,28 @@ mod tests {
             BuildTarget::Js.javascript_runtime_baseline("es2020"),
             BuildTarget::Ts.javascript_runtime_baseline("v5_0")
         );
-        for source in [
-            "pkg app; build { target rust { out \"out\"; thread_safety v1_100 } }",
-            "pkg app; build { target js { out \"out\"; baseline v5_0 } }",
-            "pkg app; build { target ts { out \"out\"; baseline v9_9 } }",
+        for (backend, field, invalid, expected) in [
+            (
+                "rust",
+                "thread_safety",
+                "v1_100",
+                "() | send | sync | send_sync",
+            ),
+            ("js", "baseline", "v5_0", "() | latest | es2020"),
+            ("ts", "baseline", "v9_9", "() | latest | v5_0"),
         ] {
-            assert!(parse_package_file(source, Some("app")).is_err(), "{source}");
+            let source = format!(
+                "pkg app; build {{ target {backend} {{ out \"out\"; {field} ({invalid}) }} }}"
+            );
+            let error = parse_package_file(&source, Some("app")).unwrap_err();
+            let (span, message) = error.diag();
+            assert_eq!(&source[span.start as usize..span.end as usize], invalid);
+            assert!(message.contains(expected), "{message}");
+            assert!(error.diagnostic().fixes().is_empty());
         }
         for source in ["mod main; fn v5_0() {}", "mod main; fn value() { v5_0 }"] {
-            assert!(crate::pass::parser::parse(source).is_err(), "{source}");
+            let error = crate::pass::parser::parse(source).unwrap_err();
+            assert!(error.diag().1.contains("value name `v5_0`"));
         }
     }
 

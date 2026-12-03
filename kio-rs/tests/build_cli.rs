@@ -588,6 +588,208 @@ fn selected_output_overlap_is_global_but_unselected_targets_are_ignored() {
 }
 
 #[test]
+fn selected_outputs_follow_the_destination_filesystem_even_on_cache_hits() {
+    for (label, binary) in binaries() {
+        let work = TempDir::new().unwrap();
+        let root = work.path();
+        write_skip_package(
+            root,
+            "app",
+            r#"
+            target (kio-prime, "upper") { out "out/Render" };
+            target (js, "lower") { out "out/render" }
+        "#,
+        );
+        write(
+            &root.join("main.kio"),
+            "mod main;\n\npub fn empty() -> . { () }\n",
+        );
+        let manifest = root.join("app.pkg.kio");
+        write(
+            &manifest,
+            &fs::read_to_string(&manifest)
+                .unwrap()
+                .replace("cache ();", "cache \"cache\";"),
+        );
+        let upper = root.join("out/Render");
+        let lower = root.join("out/render");
+        fs::create_dir_all(&upper).unwrap();
+        let same = lower.is_dir();
+        fs::remove_dir(&upper).unwrap();
+        for (name, dir) in [("upper", &upper), ("lower", &lower)] {
+            let only = run(&binary, root, &["build", name]);
+            assert_success(label, &only);
+            assert!(!String::from_utf8_lossy(&only.stderr).contains("portable build"));
+            fs::remove_dir_all(dir).unwrap();
+        }
+        let together = Command::new(&binary)
+            .current_dir(root)
+            .args(["build", "upper", "lower"])
+            .env("KIO_DEBUG_TIMING", "build")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&together.stderr);
+        if same {
+            assert_build_rejected(label, &together, "conflicting output directories");
+            assert!(!upper.exists(), "{label}: {stderr}");
+            fs::create_dir(&upper).unwrap();
+            assert!(!lower.join("app.js").is_file());
+            write(&upper.join("keep"), "first");
+            assert_build_rejected(
+                label,
+                &run(&binary, root, &["build", "upper", "lower"]),
+                "conflicting output directories",
+            );
+            assert_eq!(fs::read(upper.join("keep")).unwrap(), b"first");
+        } else {
+            assert_success(label, &together);
+            assert!(upper.join("app.pkg.kio").is_file(), "{label}: {stderr}");
+            assert!(stderr.contains("artifact_hit=1"), "{label}: {stderr}");
+            assert!(lower.join("app.js").is_file());
+            assert_eq!(
+                stderr.matches("portable build").count(),
+                1,
+                "{label}: {stderr}"
+            );
+            let report = root.join("warnings.jsonl");
+            let strict = Command::new(&binary)
+                .current_dir(root)
+                .args(["build", "upper", "lower"])
+                .env("KIO_DEBUG_CORPUS_WARNING_REPORT", &report)
+                .output()
+                .unwrap();
+            assert_eq!(strict.status.code(), Some(90), "{label}");
+            let record: serde_json::Value =
+                serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+            assert_eq!(record["warnings"], serde_json::json!([]));
+            assert_eq!(
+                record["operational"]["output_portability"],
+                serde_json::json!([{"target":"lower","out":"out/render","other_package":"app","other_target":"upper","other_out":"out/Render"}])
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_inaccessible_selected_output_preserves_independent_builds() {
+    use std::os::unix::fs::PermissionsExt;
+    for (label, binary) in binaries() {
+        let work = TempDir::new().unwrap();
+        let package = work.path().join("app");
+        write_skip_package(
+            &package,
+            "app",
+            r#"target (kio-prime, "valid") { out "good" }; target (kio-prime, "denied") { out "../denied" }"#,
+        );
+        let denied = work.path().join("denied");
+        fs::create_dir(&denied).unwrap();
+        fs::set_permissions(&denied, fs::Permissions::from_mode(0o000)).unwrap();
+        let denied_lookup = fs::symlink_metadata(denied.join("unused"))
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied);
+        let result = run(&binary, &package, &["build"]);
+        fs::set_permissions(&denied, fs::Permissions::from_mode(0o755)).unwrap();
+        // Privileged users can create files even in a mode-000 directory.
+        if denied_lookup {
+            assert_build_rejected(label, &result, "denied");
+            assert_eq!(fs::read_dir(&denied).unwrap().count(), 0);
+        } else {
+            assert_success(label, &result);
+        }
+        assert!(package.join("good/main.kio").is_file(), "{label}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn replacing_a_terminal_output_link_preserves_its_referent_with_a_trailing_separator() {
+    use std::os::unix::fs::symlink;
+    for (label, binary) in binaries() {
+        let work = TempDir::new().unwrap();
+        let package = work.path().join("app");
+        write_skip_package(&package, "app", r#"target js { out "out-link/" }"#);
+        let referent = work.path().join("neighbor");
+        write(&referent.join("note"), "original data");
+        let link = package.join("out-link");
+        symlink(&referent, &link).unwrap();
+
+        assert_success(label, &run(&binary, &package, &["build"]));
+        assert!(fs::symlink_metadata(&link).unwrap().is_dir());
+        assert!(link.join("app.js").is_file(), "{label}");
+        assert_eq!(fs::read(referent.join("note")).unwrap(), b"original data");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn existing_dangling_output_link_cannot_be_activated_by_an_earlier_build() {
+    use std::os::unix::fs::symlink;
+    for (label, binary) in binaries() {
+        let work = TempDir::new().unwrap();
+        let package = work.path().join("app");
+        write_skip_package(
+            &package,
+            "app",
+            r#"
+            target (kio-prime, "first") { out "../shared" };
+            target (js, "second") { out "alias/sub" }
+        "#,
+        );
+        symlink("alias_target", package.join("alias")).unwrap();
+        symlink("../shared", package.join("alias_target")).unwrap();
+        let together = run(&binary, &package, &["build"]);
+        assert_build_rejected(label, &together, "conflicting output directories");
+        assert!(
+            !work.path().join("shared").exists(),
+            "a selected target wrote before preflight"
+        );
+        assert_success(label, &run(&binary, &package, &["build", "first"]));
+        assert!(package.join("alias/main.kio").is_file());
+    }
+}
+
+#[test]
+fn cross_package_portable_ancestors_are_checked_before_publication() {
+    for (label, binary) in binaries() {
+        for (first, second) in [("Render/child", "render"), ("Render", "render/child")] {
+            let work = TempDir::new().unwrap();
+            let root = work.path();
+            write_skip_package(
+                &root.join("a"),
+                "a",
+                &format!("target kio-prime {{ out \"../out/{first}\" }}"),
+            );
+            write_skip_package(
+                &root.join("b"),
+                "b",
+                &format!("target kio-prime {{ out \"../out/{second}\" }}"),
+            );
+            fs::create_dir_all(root.join("out/VolumeProbe")).unwrap();
+            let same = root.join("out/volumeprobe").is_dir();
+            let together = run(&binary, root, &["build", "--pkg", "a", "--pkg", "b"]);
+            let stderr = String::from_utf8_lossy(&together.stderr);
+            if same {
+                assert_build_rejected(label, &together, "conflicting output directories");
+                assert!(!root.join("out").join(first).exists(), "{label}: {stderr}");
+                assert!(!root.join("out").join(second).exists(), "{label}: {stderr}");
+            } else {
+                assert_success(label, &together);
+                assert!(
+                    root.join("out").join(first).join("a.pkg.kio").is_file(),
+                    "{label}: {stderr}"
+                );
+                assert!(root.join("out").join(second).join("b.pkg.kio").is_file());
+                assert_eq!(
+                    stderr.matches("portable build").count(),
+                    1,
+                    "{label}: {stderr}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn cross_package_preflight_protects_outputs_and_other_package_inputs() {
     for (label, binary) in binaries() {
         let workspace = TempDir::new().unwrap();
