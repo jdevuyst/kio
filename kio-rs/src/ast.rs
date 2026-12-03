@@ -4706,7 +4706,7 @@ pub enum Type<P: Phase = Surface> {
     /// A transient, call-owned type-inference goal.
     ///
     /// `goal` identifies one slot in one explicit inference domain. `args`
-    /// retains applications to an unresolved higher-kinded head, so `F(A)`
+    /// retains applications to an unresolved higher-kinded head, so `F[A]`
     /// remains one head goal plus its ordinary arguments rather than being
     /// encoded as a generated path. The form is inhabited only at
     /// [`Lowered`] while the typer is planning; it has no source spelling and

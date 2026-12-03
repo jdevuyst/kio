@@ -61,12 +61,6 @@ pub const PRIME_INTRINSICS: &[&str] = &[
     "__or__",
     "__absurd__",
 ];
-// Higher-kinded types are expressed directly — `F(A)` for a kind-`*→*`
-// binder, `Either(String)` for a partially-applied multi-arity
-// newtype — with no `__App__` type former and no `__inj__` / `__prj__`
-// brand-crossing intrinsics. The kind discipline (see `specs/grammar.md`
-// § Kind grammar) decides admissibility; brand crossing routes through
-// a newtype's own constructor / projector or a threaded instance value.
 
 /// Returns true if `name` is in scope as an intrinsic.
 fn is_intrinsic_in_scope(name: &str) -> bool {
@@ -6628,7 +6622,7 @@ impl<'m> Resolver<'m> {
                 let head = segments[0].as_str();
                 self.lookup_type_name(head, segments[0].span, locals)?;
                 // A bound type-parameter `[*F]` of kind `*→*`-or-higher
-                // is callable in type position: `F(A)` is the direct
+                // is callable in type position: `F[A]` is the direct
                 // application form. Whether the binder's kind is high
                 // enough to be applied to the supplied arguments is a
                 // kind-checking concern, decided by the typer's

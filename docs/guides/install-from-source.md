@@ -19,12 +19,12 @@ The `kio` binary is produced by the Rust crate in `kio-rs/`. From the repository
 root, build it in the selected Rust environment:
 
 ```sh
-sh ci/impl-toolchain.sh toolchain-exec rust -- cargo build --manifest-path kio-rs/Cargo.toml --release --bin kio
+sh ci/impl-toolchain.sh toolchain-exec rust -- sh ci/cargo.sh build --manifest-path kio-rs/Cargo.toml --release --bin kio
 ```
 
 The compiled binary lands at `kio-rs/target/release/kio`.
 
-The default Cargo features — `surface`, `prime`, `lsp`, `repl`, `parallel`, and `cli` — include `lsp`, which provides the `kio lsp` subcommand the editor spawns to serve diagnostics and other language features. A `cargo build --release --bin kio` build gives you everything the extension needs. If you build with `--no-default-features` for a trimmed binary, re-add `lsp` (for example `--no-default-features --features surface,cli,lsp`) or the editor will have nothing to talk to.
+The default Cargo features — `surface`, `prime`, `lsp`, `repl`, `parallel`, and `cli` — include `lsp`, which provides the `kio lsp` subcommand the editor spawns to serve diagnostics and other language features. If you build with `--no-default-features` for a trimmed binary, include `lsp` (for example `--no-default-features --features surface,cli,lsp`) for editor language features.
 
 The user-facing surface of the language server is documented in [`specs/cli.md` § `kio lsp`](../../specs/cli.md#kio-lsp).
 
@@ -49,7 +49,7 @@ The extension looks for the `kio` binary in three places, in this order:
 2. The `KIO_BIN` environment variable.
 3. `kio` on your `PATH`.
 
-The first nonempty explicit selection wins; otherwise the extension searches `PATH`. If you built with `cargo build --release --bin kio` and haven't put the binary on your `PATH`, set `kio.server.path` to its absolute location in your VS Code settings:
+The first nonempty explicit selection wins; otherwise the extension searches `PATH`. If the binary you built is outside your `PATH`, set `kio.server.path` to its absolute location in your VS Code settings:
 
 ```jsonc
 "kio.server.path": "/absolute/path/to/kio-rs/target/release/kio"

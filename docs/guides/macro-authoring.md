@@ -467,12 +467,12 @@ pure fn known_result(value: .) -> . {
   first_result(.() { value })(.() { value })
 }
 
-pure fn open_first(value: .) -> . {
+pure fn open_first(value: .) {
   let selected = first_result(.() { identity[_] })(.() -> (. -> .) { identity[.] });
   selected(value)
 }
 
-pure fn concrete_first(value: .) -> . {
+pure fn concrete_first(value: .) {
   let selected = first_result(.() -> (. -> .) { identity[.] })(.() { identity[_] });
   selected(value)
 }

@@ -69,11 +69,20 @@ Mise's manager pin does not cover delegated child tools: discover those
 requests and their metadata/checksum owners separately, including GHCup/GHC/cabal-install and
 Rustup bootstrap. Reinstall/verify affected environments through the shared
 owner, retaining side-by-side selection and configuration/default nonmutation.
-Also review build-tool dependencies pinned in generated native package
-descriptors: the Maven compiler plugin version is emitted by
-`kio-rs/src/cmd/build/native_package.rs`, not a tracked `pom.xml`. When a
-reason calls for changing it, update that owner and verify an emitted Java
-package with the selected Maven and JDK, including its configured release.
+Review external build-tool requirements in generated native package
+descriptors. The canonical owner is `kio-rs/src/cmd/build/native_package.rs`.
+
+- Java's Maven compiler plugin has an exact emitted version. When a reason
+  calls for changing it, verify an emitted Java package with the selected
+  Maven and JDK, including its configured release.
+- Python emits a setuptools lower bound in `pyproject.toml` and uses its
+  build hooks. Check upstream advisories and supported Python versions before
+  changing the requirement. Check exact setuptools selections in Python
+  emission fixtures separately from the emitted lower bound. Verify source
+  distributions, installed wheels, and their native consumers on the
+  supported minimum and development Python via
+  `test-data/emissions/python/native_packages` and
+  `test-data/emissions/python/portable_wheel_imports`.
 The [compatibility refresh](../refresh-target-language-compatibility/SKILL.md)
 maintains minimum/current-tested endpoint evidence; that distinct task does not
 relax this skill's reason-driven upgrade policy or authorize raising a generation

@@ -1,7 +1,7 @@
 //! Haskell backend — the **native `f a`** body (native-HKT family).
 //!
 //! Renders the Routed IR at its native Haskell types: an abstract
-//! kind-`*→*` application `F(A)` becomes `f a`, products are tuples, sums
+//! kind-`*→*` application `F[A]` becomes `f a`, products are tuples, sums
 //! are right-nested `Either`, and scalars retain their exact host-selected
 //! types.
 //!
@@ -1658,7 +1658,7 @@ impl<'a> NativeCtx<'a> {
 
     /// Render a type where every name in `scope` is a Haskell tyvar
     /// (lower-cased). A single-segment name in scope applied to args
-    /// (`F(A)`) renders as application `f a`; a sum is right-nested
+    /// (`F[A]`) renders as application `f a`; a sum is right-nested
     /// `Either`; products are tuples; arrows curry the value group as one
     /// tuple argument. Names not in scope resolve through exact host-type
     /// associated families and nominal newtypes.
@@ -7055,7 +7055,7 @@ fn rendered_mentions_type(rendered: &str, ty: &str) -> bool {
 /// bare lower-case would map to `m` and unify with the host monad) and
 /// against the package's other reserved identifiers. Used uniformly at
 /// every site a Kio type param becomes a Haskell tyvar (carrier / dict
-/// decl heads, rank-N `forall` binders, applied `F(A)` heads), so a
+/// decl heads, rank-N `forall` binders, applied `F[A]` heads), so a
 /// carrier's `f a` and a dict's `forall a b.` stay consistent.
 fn hs_tyvar(name: &str) -> String {
     super::skin::haskell_type_var(name)

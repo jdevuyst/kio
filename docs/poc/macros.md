@@ -996,8 +996,14 @@ materializes the selected modules under `macros/`; the lock records the selected
 path and commit. A consumer of `if` uses the concrete Boolean type declared
 by `macros/control`:
 
-```kio {ignore}
-import macros/control {type Bool; macro if}
+<!--kio {harness=imports_check placeholder="__INSERT_CODE_HERE__"}
+bridge { kiodoc; }
+mod kiodoc;
+__INSERT_CODE_HERE__
+-->
+
+```kio {@imports_check}
+import macros/control { type Bool; macro if }
 ```
 
 Use `Bool` for conditions and the host functions that produce them. To share
@@ -1023,9 +1029,9 @@ the shared `macro_util` module transitively; callers do not import it
 directly. With `macros` declared under
 the local name `macros`, the modules re-root beneath it:
 
-```kio {ignore}
-import macros/spine_macros {macro fit}
-import macros/match {macro match}
+```kio {@imports_check}
+import macros/match { macro match }
+import macros/spine_macros { macro fit }
 ```
 
 Select each macro with `macro name`; calls use the local name directly.

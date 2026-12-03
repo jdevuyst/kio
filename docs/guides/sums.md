@@ -9,10 +9,16 @@ are library macros: `widen_sum` constructs a chosen arm and `match`
 builds exhaustive dispatch. They are not keywords or ambient builtins. A real
 module must depend on the library and select their macro declarations explicitly:
 
-```kio {ignore}
-import macros/match {macro match}
-import macros/spine_macros {macro widen_sum}
-import macros/tuple_macros {macro concat}
+<!--kio {harness=imports_check placeholder="__INSERT_CODE_HERE__"}
+bridge { kiodoc; }
+mod kiodoc;
+__INSERT_CODE_HERE__
+-->
+
+```kio {@imports_check}
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import macros/tuple_macros { macro concat }
 ```
 
 Here `macros` is the configured dependency name. Follow

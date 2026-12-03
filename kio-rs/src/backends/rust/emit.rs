@@ -1044,7 +1044,7 @@ fn type_is_function(ty: &Type<Routed>) -> bool {
 /// type is a `Type::Function`, return the collected binders and the
 /// inner function type; otherwise return `None`. Used to detect the
 /// "polymorphic-function newtype payload" shape — e.g.
-/// `Monad[*F] : [A][B](F(A), (A) -> F(B)) -> F(B)` — where the
+/// `Monad[*F] : [A][B] (F[A] & (A -> F[B])) -> F[B]` — where the
 /// newtype's per-call type-params (`[A]`, `[B]`) parameterise the
 /// stored fn rather than the newtype itself.
 ///
@@ -1092,7 +1092,7 @@ fn higher_kinded_param_indices(nt: &Newtype<Routed>) -> std::collections::HashSe
 }
 
 /// The 0-based indices of `nt`'s higher-kinded parameters whose payload
-/// actually applies them as `F(…)`.
+/// actually applies them as `F[…]`.
 ///
 /// Unlike [`higher_kinded_param_indices`], this is a payload reachability
 /// predicate used by [`BodyShapeRegistry`]. It remains separate because only a
@@ -3446,7 +3446,7 @@ impl BodyShapeRegistry {
     /// non-`PartialEq` inner field. Type aliases are unfolded; Path
     /// arguments, structural compounds, and `Forall` bodies recurse; a
     /// per-path newtype key set breaks recursive-newtype cycles
-    /// (`List[A] : . | (A & List(A))`).
+    /// (`List[A] : . | (A & List[A])`).
     fn type_reaches_non_partial_eq_leaf(
         &self,
         ty: &Type<Routed>,
@@ -3911,8 +3911,8 @@ impl BodyShapeRegistry {
                     return Ok(());
                 }
                 if segments.len() == 1 && tparams.contains(segments[0].as_str()) {
-                    // Abstract higher-kinded application `F(A)`: the binder
-                    // head mints no shape (the erased body holds `F(A)` as
+                    // Abstract higher-kinded application `F[A]`: the binder
+                    // head mints no shape (the erased body holds `F[A]` as
                     // an ordinary `Rc<dyn Any>`), but the argument may
                     // reference shapes that must register.
                     for a in args {
@@ -4096,7 +4096,7 @@ impl BodyShapeRegistry {
             }
             Type::Forall { .. } => {
                 // Rank-N (`forall`-quantified) slot — a Church-encoded
-                // `List(A)` / `Nat` or any other polymorphic value
+                // `List[A]` / `Nat` or any other polymorphic value
                 // crossing a shape boundary. Opaque at the shape mint,
                 // exactly like `Type::Function`: it consumes one
                 // positional leaf. The use-site `render_use`'s
@@ -4189,11 +4189,11 @@ impl BodyShapeRegistry {
                 }
                 if segments.len() == 1 && !args.is_empty() && tparams.contains(segments[0].as_str())
                 {
-                    // Abstract higher-kinded application `F(A1, …, An)`
+                    // Abstract higher-kinded application `F[A1]…[An]`
                     // where the kind-`*→…→*` binder `f` is still in scope
                     // (a polymorphic newtype payload or fn signature —
-                    // e.g. a `Functor[*F]` dictionary applying `F(A)`, a
-                    // `Bifunctor[**F]` applying `F(A, C)`). In the erased
+                    // e.g. a `Functor[*F]` dictionary applying `F[A]`, a
+                    // `Bifunctor[**F]` applying `F[A][C]`). In the erased
                     // body a higher-kinded carrier has no representation
                     // distinct from the universal `Rc<dyn Any>`, so the
                     // application renders as the open universal — no
@@ -4717,7 +4717,7 @@ impl BodyShapeRegistry {
     /// Public live and retained carriers are emitted by
     /// [`Self::render_prepared_newtype`] and never reach this function. Its
     /// header keeps only kind-`*` parameters; every higher-kinded declaration
-    /// slot is erased even when phantom, because `F(A)` has no representation
+    /// slot is erased even when phantom, because `F[A]` has no representation
     /// distinct from `Rc<dyn Any>` in the body. Polymorphic-function payload
     /// binders and existential slots likewise erase in body storage.
     fn render_newtype(&self, record: &NewtypeRecord, out: &mut String) -> Result<(), EmitError> {
@@ -4751,7 +4751,7 @@ impl BodyShapeRegistry {
             .collect();
         // The payload's tparam scope includes **every** type param —
         // the kept universals render as themselves, and the higher-kinded
-        // params stay in scope so an applied `F(A)` hits `render_use`'s
+        // params stay in scope so an applied `F[A]` hits `render_use`'s
         // abstract-HKT arm (→ `Rc<dyn Any>`) rather than falling through to
         // a structural lookup. Only the struct *header* drops the
         // higher-kinded params (they carry no runtime generic).
@@ -4788,7 +4788,7 @@ impl BodyShapeRegistry {
         let payload_declaration_renamed =
             apply_subst(&payload_existentials_erased, &declaration_subst);
         // A polymorphic-function payload (`Monad[*F] : [A][B](…) ->
-        // F(B)`): erase the per-call binders `[A]`, `[B]` to the
+        // F[B]`): erase the per-call binders `[A]`, `[B]` to the
         // sentinel so the stored fn type is a concrete
         // `Rc<dyn Fn(Rc<dyn Any>, …) -> Rc<dyn Any>>`.
         let polymorphic_fn_payload: Option<(Vec<crate::ast::TypeParam>, Type<Routed>)> =
@@ -4817,7 +4817,7 @@ impl BodyShapeRegistry {
         // Render the payload shape. A function payload becomes
         // `Rc<dyn Fn(…) -> …>` (a closure can't sit in a struct field as
         // `impl Fn`); any other payload is `Box`ed so a recursive newtype
-        // (`List[A] : . | (A & List(A))`) has finite Rust size. A
+        // (`List[A] : . | (A & List[A])`) has finite Rust size. A
         // body-local product / sum payload uses the registry's private
         // internal shape.
         let host_param = "__KioHost";
@@ -4898,7 +4898,7 @@ impl BodyShapeRegistry {
         out.push_str("#[allow(non_camel_case_types)]\n");
         // The phantom binds `H` plus every universal — a universal that
         // appears in the payload only through an erased higher-kinded
-        // position (`F(A)` → `Rc<dyn Any>`) is otherwise unused, which
+        // position (`F[A]` → `Rc<dyn Any>`) is otherwise unused, which
         // Rust rejects (E0392). `fn() -> (…)` keeps the struct covariant
         // and imposes no auto-trait obligations on the phantom args.
         let phantom_args: String = {
@@ -4924,7 +4924,7 @@ impl BodyShapeRegistry {
         // reaching payload (`Rc<dyn Fn>` is not `PartialEq`), an
         // existential payload, and any payload whose erased field type
         // reaches the universal `Rc<dyn Any>` (an abstract higher-kinded
-        // `F(A)` carrier — `dyn Any` is not `PartialEq`).
+        // `F[A]` carrier — `dyn Any` is not `PartialEq`).
         let payload_has_existential = !newtype.existential_params.is_empty();
         let payload_field_is_erased = payload_field_ty.contains("dyn ::std::any::Any");
         if !payload_has_existential && !payload_lacks_partial_eq && !payload_field_is_erased {
@@ -5394,7 +5394,7 @@ fn collect_leaf_args_opaque(ty: &Type<Routed>, out: &mut Vec<Type<Routed>>) {
 
 /// Walk `ty` and collect every tparam name (drawn from `tparams`)
 /// that appears in a **brand position** — the head of an applied
-/// higher-kinded binder `F(A)` (a single-segment `Type::Path` whose
+/// higher-kinded binder `F[A]` (a single-segment `Type::Path` whose
 /// head is in `tparams` and which carries arguments). The erased Rust
 /// backend uses this payload reachability separately from nominal header
 /// erasure: `payload_hkt_param_indices` decides whether the stored field
@@ -5416,7 +5416,7 @@ fn collect_brand_tparams_in_type(
         }
         Type::Forall { body, .. } => collect_brand_tparams_in_type(body, tparams, out),
         Type::Path { segments, args, .. } => {
-            // Applied higher-kinded binder `F(A)`: the single-segment
+            // Applied higher-kinded binder `F[A]`: the single-segment
             // head `f` marks a brand position, so its slot is dropped
             // from the erased struct's generics.
             if segments.len() == 1 && !args.is_empty() && tparams.contains(segments[0].as_str()) {
@@ -5590,7 +5590,7 @@ fn canonical_walk(
         Type::Path { segments, args, .. } => {
             // Every Path-typed leaf — tparam reference (`A`), host
             // type (`Int`, `String`), or newtype application
-            // (`List(A)`) — becomes its own positional `_T<N>`
+            // (`List[A]`) — becomes its own positional `_T<N>`
             // placeholder. The use-site `render` pass instantiates
             // each placeholder with the concrete Rust type. Each
             // *occurrence* gets its own slot (no dedup by key), so
@@ -5635,7 +5635,7 @@ fn canonical_walk(
         }
         Type::Forall { .. } => {
             // A rank-N (`forall`-quantified) type — a Church-encoded
-            // `List(A) = forall R. …`, a `Nat`, or any other polymorphic
+            // `List[A] = forall R. …`, a `Nat`, or any other polymorphic
             // value crossing a shape boundary — is opaque to the shape
             // canonical, exactly like `Type::Function`. It consumes one
             // positional leaf; `render_for_slot`'s `Type::Forall` arm
@@ -7044,7 +7044,7 @@ fn emit_internal_fn_method(
 /// The erased body carries **no** typed-shape threading: every value is
 /// `Rc<dyn Any>`, closures box a `Rc<dyn Fn(Rc<dyn Any>, …) -> Rc<dyn
 /// Any>>`, products / sums ride the nested-binary erased rep, and a
-/// higher-kinded carrier `F(A)` is an ordinary erased value — so the
+/// higher-kinded carrier `F[A]` is an ordinary erased value — so the
 /// fields that the old typed-carrier body threaded (per-slot expected
 /// types, `Rc<dyn Fn>`-storage flags, brand bounds, rank-N erasure
 /// state, turbofish scope) are all gone. What survives is the same set

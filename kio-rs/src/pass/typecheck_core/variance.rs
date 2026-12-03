@@ -561,7 +561,7 @@ where
                     v_slot.compose(v_arg)
                 })
                 .fold(Variance::Unused, Variance::join);
-            // Abstract brand application `F(A)` where the kind-`*→*`
+            // Abstract brand application `F[A]` where the kind-`*→*`
             // binder `f` *is* the variance parameter: the brand's
             // variance is unknown, so the head occurrence contributes
             // `Inv` conservatively (the same treatment unknown / host

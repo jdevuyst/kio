@@ -10636,6 +10636,30 @@ pub macro common3 : [First] First -> [Second] Second -> [Third] Third -> [Target
         check_package(&package).map(|_| ()).map_err(|e| e.error)
     }
 
+    #[cfg(feature = "cli")]
+    #[test]
+    fn documented_builtin_signatures_check_as_kio_types() {
+        use crate::builtin_docs::{BuiltinSignature, doc_for_label};
+        use crate::comptime::PUBLIC_COMPTIME_NAMES;
+        use crate::pass::resolve::PRIME_INTRINSICS;
+
+        for &name in PRIME_INTRINSICS.iter().chain(PUBLIC_COMPTIME_NAMES) {
+            let doc = doc_for_label(name).unwrap_or_else(|| panic!("missing doc for {name}"));
+            let signature = match &doc.signature {
+                BuiltinSignature::Type => name,
+                BuiltinSignature::Value(signature) => signature,
+                BuiltinSignature::ModuleImport => panic!("{name} documented as a module"),
+            };
+            let source = format!(
+                "mod signatures;\n{}\npub type Signature = {signature};",
+                doc.module.import_line()
+            );
+            check_package_sources(&[&source]).unwrap_or_else(|error| {
+                panic!("documented type for {name}: {signature}\n{error:?}")
+            });
+        }
+    }
+
     #[test]
     fn projected_condition_calls_advance_selected_layers_without_replay() {
         let package = lowered_control_package(&[(
@@ -18519,12 +18543,8 @@ fn generic_last() -> . {
 
     #[test]
     fn rec_list_projector_unfolds_at_boundary() {
-        // The projector's return type, taken as written, is
-        //   [A](value: List(A)) -> . | (A & List(A))
-        // After the iso-recursive boundary unfold, `List(A)`
-        // becomes `List(A)`; the synthesized return type therefore
-        // matches a `fn` whose declared return spells out the
-        // unfolded sum directly.
+        // The projector's result unfolds the nominal payload at the
+        // boundary, matching the declared sum `. | (A & List[A])`.
         ok(
             "mod x; rec type { List[A]: (. | (A & (List[A]))) { pub mk; pub get; }; }; fn destruct[A](l: List[A]) -> (. | (A & List[A])) { List.get[A](l) }",
         );
@@ -19510,9 +19530,9 @@ fn generic_last() -> . {
 
     #[test]
     fn type_arg_inference_through_app_binds_payload() {
-        // `peel`'s parameter is `Box(A)` (a kind-`*→*` brand applied
+        // `peel`'s parameter is `Box[A]` (a kind-`*→*` brand applied
         // to the binder `A`); the call site's value-arg has type
-        // `Box(.)`. `unify_pattern` must recurse through the applied
+        // `Box[.]`. `unify_pattern` must recurse through the applied
         // `Type::Path` (head against head, arg against arg) to bind
         // `[A] := .`. Without the arg-recursion the unifier falls
         // through to `require_type_equiv`, which rejects the
@@ -21243,10 +21263,10 @@ fn generic_last() -> . {
     #[test]
     fn deferred_lambda_pins_from_body_in_partial_slot() {
         // `bind` is the canonical monadic bind shape:
-        // `[A][B] (Box(A) & (A -> Box(B))) -> Box(B)`. Slot 0
-        // (`Box.mk(., ())` of type `Box(.)`) pins `[A] = .`,
+        // `[A][B] (Box[A] & (A -> Box[B])) -> Box[B]`. Slot 0
+        // (`pure[.](())` of type `Box[.]`) pins `[A] = .`,
         // leaving `[B]` free in the second slot's expected type
-        // `. -> Box(B)`. The deferred lambda routes through the
+        // `. -> Box[B]`. The deferred lambda routes through the
         // partial-slot path: synth the body, unify against the
         // expected return, pin `[B]`.
         ok(
@@ -21348,9 +21368,9 @@ fn generic_last() -> . {
     #[test]
     fn deferred_lambda_body_mismatch_surfaces_error() {
         // Same partial-slot shape as above, but the lambda's body
-        // returns a `Foo(.)` while the slot expects `Box(B)`. The
-        // partial-slot path's `unify_pattern` against `Box(B)` and
-        // `Foo(.)` rejects (no shared head). The diagnostic surfaces
+        // returns a `Foo` while the slot expects `Box[B]`. The
+        // partial-slot path's `unify_pattern` against `Box[B]` and
+        // `Foo` rejects (no shared head). The diagnostic surfaces
         // as a type mismatch.
         let msg = err(
             "mod x; type { Box[A]: A { pub mk; pub get; }; }; type { Foo: . { pub mk; pub get; }; }; fn pure[A](x: A) -> Box[A] { Box.mk[A](x) } fn bind[A][B](m: Box[A], k: A -> Box[B]) -> Box[B] { k(Box.get[A](m)) } fn run() -> Box[.] { bind(, pure[.](()), .(a) { Foo.mk(()) }) }",
@@ -21514,11 +21534,11 @@ fn generic_last() -> . {
 
     #[test]
     fn check_mode_let_threads_expected_into_body() {
-        // `caller` returns `Box(.)`. The body `let _ = (); pure(())`
+        // `caller` returns `Box[.]`. The body `let _ = (); pure(())`
         // (after parse) sets up: synth `()`, push `_`, check the
-        // body against `Box(.)`. The body is `pure(())` — a
+        // body against `Box[.]`. The body is `pure(())` — a
         // polymorphic call whose `[A]` is only solvable from the
-        // expected return `Box(.)` (the value arg `()` does also
+        // expected return `Box[.]` (the value arg `()` does also
         // pin it, here, but the test still exercises the let-check-
         // mode arm).
         ok(
@@ -21584,10 +21604,10 @@ fn generic_last() -> . {
 
     #[test]
     fn fn_body_push_pins_binder_from_expected_return() {
-        // `make_box()` has expected return `Box(.)`. The body is
-        // `pure(())` — `pure: [A] A -> Box(A)`. The value arg `()`
+        // `make_box()` has expected return `Box[.]`. The body is
+        // `pure(())` — `pure: [A] A -> Box[A]`. The value arg `()`
         // pins `[A] = .` here too, but the check-mode body push
-        // also feeds the expected `Box(.)` through to the call's
+        // also feeds the expected `Box[.]` through to the call's
         // inference engine, exercising the threaded path.
         ok(
             "mod x; type { Box[A]: A { pub mk; pub get; }; }; fn pure[A](x: A) -> Box[A] { Box.mk[A](x) } fn make_box() -> Box[.] { pure(()) }",
@@ -21609,11 +21629,11 @@ fn generic_last() -> . {
 
     #[test]
     fn fn_body_push_through_let_to_call() {
-        // The body is `let _ = (); pure(())` against expected `Box(.)`.
+        // The body is `let _ = (); pure(())` against expected `Box[.]`.
         // Two layers of check-mode threading: the fn-body push lands
         // the expected at `let`, which threads through to `pure(())`.
         // Without either layer, the inner call's type-arg inference
-        // loses `Box(.)` and surfaces "cannot infer".
+        // loses `Box[.]` and surfaces "cannot infer".
         ok(
             "mod x; type { Box[A]: A { pub mk; pub get; }; }; fn pure[A](x: A) -> Box[A] { Box.mk[A](x) } fn caller() -> Box[.] { let _ = (); pure(()) }",
         );
@@ -21637,7 +21657,7 @@ fn generic_last() -> . {
     #[test]
     fn rec_under_covariant_newtype_arg_accepted() {
         // `Box[A] : A` makes `A` covariant, so the self-reference in
-        // `Rec : Box(Rec)` lands at variance `+` and passes strict
+        // `Rec : Box[Rec]` lands at variance `+` and passes strict
         // positivity. An all-invariant (empty / `Default`) variance env
         // would compose the slot to `*` and wrongly reject.
         ok(
@@ -21890,8 +21910,8 @@ fn generic_last() -> . {
 
     #[test]
     fn fn_param_annotation_with_hole_matches_expected_signature() {
-        // A matching lambda param annotation carrying a `_` (`Box(_)`
-        // against expected `Box(Foo)`) passes: the same nominal head and
+        // A matching lambda param annotation carrying a `_` (`Box[_]`
+        // against expected `Box[Foo]`) passes: the same nominal head and
         // arity, with the `_` slot filled by the expected subtree.
         ok(
             "mod x; type { Foo: . { pub mk; pub get; }; }; type { Box[A]: A { pub mk; pub get; }; }; fn apply(k: (Box[Foo] -> .)) -> . { () } fn run() -> . { apply(.(x: Box[_]) { () }) }",

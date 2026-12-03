@@ -141,9 +141,15 @@ compile-time helpers that generate the value-level glue to build and take
 apart structural types. The library's import block is its whole dependency
 list:
 
-```kio {ignore}
-import macros/spine_macros {macro flatten_sum; macro narrow_sum; macro one_prod; macro one_sum; macro widen_sum}
-import macros/match {macro match}
+<!--kio {harness=imports_check placeholder="__INSERT_CODE_HERE__"}
+bridge { kiodoc; }
+mod kiodoc;
+__INSERT_CODE_HERE__
+-->
+
+```kio {@imports_check}
+import macros/match { macro match }
+import macros/spine_macros { macro one_prod; macro widen_sum }
 ```
 
 Two of these carry almost the entire library:
@@ -155,11 +161,8 @@ Two of these carry almost the entire library:
   injection that builds an `(A | .)` "hit", drops to the `()` "miss" arm, or
   lands a value at a chosen arm of a sum.
 
-The library's import line names five spine forms (`flatten_sum`,
-`narrow_sum`, `one_prod`, `one_sum`, `widen_sum`). Only `one_prod` and
-`widen_sum` are used in `optics.kio` itself; the others ride along in the
-import because they are part of the spine palette an adopter typically keeps
-in scope. The row-update operator in `demo/testapi/main` adds `narrow_prod`. No
+The library imports `one_prod` and `widen_sum` for `optics.kio`. The
+row-update operator in `demo/testapi/main` also imports `narrow_prod`. No
 algebraic macro (`iso`, `into`, `onto`, `align`, `ease`, `atom`)
 and no raw `__intrinsics__` appear anywhere in the library — a deliberate
 constraint the library header states: the optic vocabulary is built from the

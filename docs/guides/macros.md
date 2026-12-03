@@ -533,7 +533,7 @@ pure fn make_identity_impl(ct: __Comptime__, typ: __Type__, value: __Checked_ter
 
 macro make_identity : [A] A -> A { impl make_identity_impl }
 
-pure fn exercise(value: .) -> . { make_identity(value) }
+pure fn exercise(value: .) { make_identity(value) }
 -->
 
 ```kio {@macro_helper}
@@ -688,11 +688,10 @@ ordinary function. A generated pure term is allowed in either.
 
 ## Total compile-time recursion
 
-Use the ordinary helper call `__structural_recur__(...)` for recursive walks.
-It receives an initial `fuel`, an `input`, and a step callback. The callback's
-first parameter is itself a callback of type `(fuel & input) -> result`,
-followed by the current fuel and input. Every path must return the same
-`result` type.
+Use `__structural_recur__(...)` for recursive walks. It takes an initial fuel
+value, an input, and a step function. The step receives the recursive callback
+of type `(Fuel & Input) -> Result`, followed by the current fuel and input.
+Every path through the step returns a value of type `Result`.
 
 The evaluator measures the root fuel and checks every recursive callback:
 

@@ -970,7 +970,7 @@ where
     /// `type`, or `newtype`. Treated as a rigid type variable;
     /// equality is by name. Carries the binder's kind (the default
     /// `*` for an unannotated binder) so the kind-checking pass can
-    /// resolve `F(A)` against `F`'s declared kind. `binder_id` is the
+    /// resolve `F[A]` against `F`'s declared kind. `binder_id` is the
     /// phase-local proof that distinguishes shadowed or reconstructed binders
     /// independently of their spelling and source span.
     TypeParam {

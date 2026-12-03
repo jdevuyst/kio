@@ -30,6 +30,17 @@ matched conditions before attributing a slowdown. Track a recent regression
 until it is explained or repaired, even if an optimization elsewhere brings
 the total gate time below its target.
 
+When a compiler change is implicated, run both compiler revisions directly on
+the same input and operation. Match their build profiles and cache states, and
+use frontend and build timings to locate reproducible differences. Track the
+compiler result separately from improvements to orchestration or native tools.
+
+For sampled gates, record the seeds for case, implementation and generated
+input selection and compare the actual case, backend and execution environment
+assignments. Eligibility changes can alter a draw even with identical seeds.
+Report added coverage separately. If a result appears to depend on a particular
+backend mix, replay those assignments or check another representative seed.
+
 ## Machine shape and contention
 
 On constrained CPU or memory, start with the scoped checks named in [`local-ci.md`](local-ci.md) before launching a broad gate. Focused corpus commands and `ci/all.sh` share Git-common work admission; standalone Cargo does not consume work slots, while top-level Cargo invocations, compiler-producing Kio commands, and actual native compiler commands share best-effort adaptive admission. Its aggregate feedback reduces new admissions under observed memory pressure but cannot bound an arbitrary command's allocation burst. A deliberately lower fixed compiler cap can constrain concurrent producers; `CARGO_BUILD_JOBS` separately constrains one Cargo invocation's internal fan-out. Neither is an ordinary default recommendation or a universal memory guarantee.

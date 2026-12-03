@@ -96,25 +96,23 @@ grep -qF '## Failure handling' ai/topics/local-performance.md ||
   echo 'local-performance.md missing failure-handling guidance'
 grep -qiE 'process tree you launched|specific process you launched' ai/topics/local-performance.md ||
   echo 'local-performance.md missing owned-process termination guidance'
-agents_authority_scope='(^|[.!?][[:space:]]+)a missing approval blocks only actions that depend on that approval:'
-agents_authority_safe_work='a missing approval blocks only actions that depend on that approval:[[:space:]]+continue safe read-only work'
+# AGENTS.md carries the short rule and routes to the lifecycle section that
+# defines which action is blocked and which work can continue.
+agents_lifecycle=$(grep -F -- '- **Delegated and background work remains owned until reconciled.**' AGENTS.md)
+agents_authority='(^|[.!?][[:space:]]+)continue independent work during approval waits[.]'
 performance_authority_scope='(^|[.!?][[:space:]]+)an authority wait is scoped to the action that needs the unanswered decision[.]'
 performance_authority_safe_work='record that blocked action and the decision or event that releases it,[[:space:]]+then[[:space:]]+continue work that does not prejudge the answer:[[:space:]]+read-only investigation'
-tr '\n' ' ' < AGENTS.md | grep -qiE "$agents_authority_scope" ||
-  echo 'AGENTS.md missing scoped authority-wait rule'
-tr '\n' ' ' < AGENTS.md | grep -qiE "$agents_authority_safe_work" ||
-  echo 'AGENTS.md missing safe work during authority waits'
+printf '%s\n' "$agents_lifecycle" | grep -qiE "$agents_authority" ||
+  echo 'AGENTS.md missing independent work during approval waits'
+printf '%s\n' "$agents_lifecycle" | grep -qF '(ai/topics/local-performance.md)' ||
+  echo 'AGENTS.md no longer routes the ownership rule to local-performance.md'
 tr '\n' ' ' < ai/topics/local-performance.md | grep -qiE "$performance_authority_scope" ||
   echo 'local-performance.md missing scoped authority-wait rule'
 tr '\n' ' ' < ai/topics/local-performance.md | grep -qiE "$performance_authority_safe_work" ||
   echo 'local-performance.md missing safe work during authority waits'
-if printf '%s\n' 'It is false that a missing approval blocks only actions that depend on that approval.' |
-    grep -qiE "$agents_authority_scope"; then
-  echo 'authority-wait scope anchor accepts inverted AGENTS.md wording'
-fi
-if printf '%s\n' 'A missing approval blocks only actions that depend on that approval: do not continue safe read-only work.' |
-    grep -qiE "$agents_authority_safe_work"; then
-  echo 'authority-wait safe-work anchor accepts inverted AGENTS.md wording'
+if printf '%s\n' 'Do not continue independent work during approval waits.' |
+    grep -qiE "$agents_authority"; then
+  echo 'authority-wait anchor accepts inverted AGENTS.md wording'
 fi
 if printf '%s\n' 'An authority wait is never scoped to the action that needs the unanswered decision.' |
     grep -qiE "$performance_authority_scope"; then

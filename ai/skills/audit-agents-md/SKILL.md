@@ -10,16 +10,43 @@ AGENTS.md is the always-loaded entry point for every agent in this repo. It carr
 
 Read AGENTS.md before starting.
 
-## 1. Size cap
+## 1. Instruction loading
 
-`wc -c AGENTS.md` must be `≤ 40000`. If above, that's the headline finding — agents pay the size on every prompt, so the cap is load-bearing.
+Run the repository gate and report its largest root-to-directory chain in bytes:
 
 ```sh
-size=$(wc -c < AGENTS.md)
-[ "$size" -le 40000 ] || echo "AGENTS.md is $size characters (cap: 40000)"
+sh ci/checks/repo-lint/agent-instruction-budget.sh
 ```
 
-Report the actual byte count alongside the pass/fail. When over cap, the fix is to migrate the longest universal-rules paragraph or a section that crept in.
+[Codex discovers instructions](https://developers.openai.com/codex/guides/agents-md/)
+from the global configuration and the project root through the working directory.
+Its default project-document budget is 32 KiB. Kio budgets 24 KiB for the
+repository on any one path, leaving 8 KiB for global instructions and framing.
+The gate counts tracked and non-ignored working-tree files and their separators, includes nested instructions, and
+budgets for either spelling where an override coexists with an ordinary file.
+Review changes to the supported clients, discovery names or settings against
+the gate. Personal instructions can exceed the reserve. Ignored local overrides, custom fallback filenames and client limits require checking the actual loaded chain.
+
+During this audit, verify the actual loaded instructions from the repository
+root and any directory with a distinct instruction chain. Repeat from the
+affected working directory when investigating a warning. A successful CI
+budget check certifies only the repository-controlled share. With Codex,
+`codex debug prompt-input` renders the input locally. Compare the full expected
+global and project text, including the last rule, against the instruction
+message. A reference elsewhere in the prompt does not establish that the rule
+loaded. Inspect representative nested paths and overrides when present.
+Keep private prompt contents out of repository reports. Distinguish truncation
+of one file from truncation of the combined instructions. If the combined
+input still exceeds the active client's limit, identify the contributing layer.
+A fresh render verifies discovery in the current checkout. An inherited
+conversation may still carry an earlier or truncated instruction message.
+Compare that message with the applicable files on disk and report the two
+results separately.
+
+Keep approval gates and other first-action rules in the root. Give detailed
+procedures a short, explicit route to their existing owner, and check that all
+requirements remain reachable after moving them. Recheck the rendered input
+and the portable budget at the end of the repair.
 
 ## 2. Trigger / pointer files exist
 
@@ -139,7 +166,7 @@ nor the measured win. `audit-skills` checks the same boundary inside skills.
 
 Group findings into:
 
-1. **Size cap breach** — `AGENTS.md` over 40,000 characters. Report actual size and the section most likely worth migrating.
+1. **Instruction loading** — report the largest repository chain, the affected layer and any missing instruction text. Identify a topic owner for details that should move.
 2. **Broken trigger / pointer links** — AGENTS.md links to a non-existent `ai/topics/<file>.md`.
 3. **Orphan topic files** — `ai/topics/<file>.md` present but not referenced from AGENTS.md.
 4. **Stale cross-references** — `AGENTS.md § <X>` citations whose target no longer exists in AGENTS.md.

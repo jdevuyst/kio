@@ -26,7 +26,7 @@ import __intrinsics__;
 #### `__left__`
 
 ```kio {ignore}
-__left__ : [a][b] a -> (a | b)
+__left__ : [A][B] A -> (A | B)
 ```
 
 Constructs the left branch of a sum value.
@@ -36,7 +36,7 @@ The two type arguments fix the complete `A | B` result and the value must have t
 #### `__right__`
 
 ```kio {ignore}
-__right__ : [a][b] b -> (a | b)
+__right__ : [A][B] B -> (A | B)
 ```
 
 Constructs the right branch of a sum value.
@@ -46,7 +46,7 @@ The two type arguments fix the complete `A | B` result and the value must have t
 #### `__either__`
 
 ```kio {ignore}
-__either__ : [a][b][c] ((a | b) & (a -> c) & (b -> c)) -> c
+__either__ : [A][B][C] ((A | B) & (A -> C) & (B -> C)) -> C
 ```
 
 Eliminates a sum by applying the left handler or the right handler to the carried value.
@@ -56,7 +56,7 @@ The scrutinee must have type `A | B`; the two handlers receive `A` and `B` respe
 #### `__pair__`
 
 ```kio {ignore}
-__pair__ : [a][b] (a & b) -> (a & b)
+__pair__ : [A][B] (A & B) -> (A & B)
 ```
 
 Constructs a product value from its two fields.
@@ -66,7 +66,7 @@ The two argument types determine the ordered product `A & B`. This constructor n
 #### `__fst__`
 
 ```kio {ignore}
-__fst__ : [a][b] (a & b) -> a
+__fst__ : [A][B] (A & B) -> A
 ```
 
 Projects the first field from a product value.
@@ -76,7 +76,7 @@ The value must have exactly the product type `A & B`; the result is its left com
 #### `__snd__`
 
 ```kio {ignore}
-__snd__ : [a][b] (a & b) -> b
+__snd__ : [A][B] (A & B) -> B
 ```
 
 Projects the second field from a product value.
@@ -86,7 +86,7 @@ The value must have exactly the product type `A & B`; the result is its right co
 #### `__if_then_else__`
 
 ```kio {ignore}
-__if_then_else__ : [B][A](B & (. -> A) & (. -> A)) -> A
+__if_then_else__ : [B][A] (B & (. -> A) & (. -> A)) -> A
 ```
 
 Checks a concrete Boolean specialization before branching. The true and false branches are thunks so only the selected branch is invoked.
@@ -96,7 +96,7 @@ The first type argument `B` must resolve to a concrete `role(bool)` host type fr
 #### `__and__`
 
 ```kio {ignore}
-__and__ : [B](B & (. -> B)) -> B
+__and__ : [B] (B & (. -> B)) -> B
 ```
 
 Returns the original false left value, or invokes the right thunk once.
@@ -106,7 +106,7 @@ The type argument `B` must resolve to a concrete `role(bool)` host type from exp
 #### `__or__`
 
 ```kio {ignore}
-__or__ : [B](B & (. -> B)) -> B
+__or__ : [B] (B & (. -> B)) -> B
 ```
 
 Returns the original true left value, or invokes the right thunk once.
@@ -116,7 +116,7 @@ The type argument `B` must resolve to a concrete `role(bool)` host type from exp
 #### `__absurd__`
 
 ```kio {ignore}
-__absurd__ : [a] ! -> a
+__absurd__ : [A] ! -> A
 ```
 
 Eliminates a bottom value into any requested result type.
@@ -238,7 +238,7 @@ The compiler supplies one fresh context as the second argument of an `impl(fills
 #### `__reflect_type__`
 
 ```kio {ignore}
-__reflect_type__ : __Comptime__ -> [a] __Type__
+__reflect_type__ : __Comptime__ -> [A] __Type__
 ```
 
 Reflects a type argument into an opaque `__Type__` handle. Macros use it when they need to inspect a type parameter, compare types, or pass a type into checked-term construction.
@@ -491,7 +491,7 @@ Returns a compile-time boolean comparing two opaque arity values numerically. It
 #### `__type_product_spine_fold__`
 
 ```kio {ignore}
-__type_product_spine_fold__ : __Comptime__ -> [r] (__Type__ & r & ((r & __Type__) -> r)) -> r
+__type_product_spine_fold__ : __Comptime__ -> [R] (__Type__ & R & ((R & __Type__) -> R)) -> R
 ```
 
 Folds over the member types of a reflected product spine.
@@ -517,7 +517,7 @@ fn product_arity(ct: __Comptime__, typ: __Type__) -> __Type_arity__ {
 #### `__type_sum_spine_fold__`
 
 ```kio {ignore}
-__type_sum_spine_fold__ : __Comptime__ -> [r] (__Type__ & r & ((r & __Type__) -> r)) -> r
+__type_sum_spine_fold__ : __Comptime__ -> [R] (__Type__ & R & ((R & __Type__) -> R)) -> R
 ```
 
 Folds over the branch types of a reflected sum spine.
@@ -527,7 +527,7 @@ Unfolds aliases, walks a right-associated sum from left to right, and calls `ste
 #### `__type_args_fold__`
 
 ```kio {ignore}
-__type_args_fold__ : __Comptime__ -> [r] (__Type__ & r & ((r & __Type__) -> r)) -> r
+__type_args_fold__ : __Comptime__ -> [R] (__Type__ & R & ((R & __Type__) -> R)) -> R
 ```
 
 Folds over the type arguments applied to a reflected type head.
@@ -537,7 +537,7 @@ Walks the applied arguments of a reflected named type from left to right and cal
 #### `__type_forall_prefix_fold__`
 
 ```kio {ignore}
-__type_forall_prefix_fold__ : __Comptime__ -> [r] (__Type__ & r & ((r & __Type_var__) -> r)) -> (r & __Type__)
+__type_forall_prefix_fold__ : __Comptime__ -> [R] (__Type__ & R & ((R & __Type_var__) -> R)) -> (R & __Type__)
 ```
 
 Folds over leading universal binders and returns the remaining type.
@@ -547,7 +547,7 @@ Unfolds aliases and visits the immutable leading forall prefix, calling `step(ac
 #### `__type_arity_fold__`
 
 ```kio {ignore}
-__type_arity_fold__ : __Comptime__ -> [r] (__Type_arity__ & r & (r -> r)) -> r
+__type_arity_fold__ : __Comptime__ -> [R] (__Type_arity__ & R & (R -> R)) -> R
 ```
 
 Runs a step function once for each slot in a reflected arity.
@@ -557,7 +557,7 @@ Calls `step(acc)` exactly once per slot in `arity`, starting from `init`. It is 
 #### `__type_name_param_arities_fold__`
 
 ```kio {ignore}
-__type_name_param_arities_fold__ : __Comptime__ -> [r] (__Type_name__ & r & ((r & __Type_arity__) -> r)) -> r
+__type_name_param_arities_fold__ : __Comptime__ -> [R] (__Type_name__ & R & ((R & __Type_arity__) -> R)) -> R
 ```
 
 Folds over the parameter arities declared by a reflected type name.
@@ -631,7 +631,7 @@ Concatenates two diagnostic fragments without inserting whitespace or punctuatio
 #### `__comptime_if_then_else__`
 
 ```kio {ignore}
-__comptime_if_then_else__ : __Comptime__ -> [a] (Comptime_bool & (. -> a) & (. -> a)) -> a
+__comptime_if_then_else__ : __Comptime__ -> [A] (Comptime_bool & (. -> A) & (. -> A)) -> A
 ```
 
 Invokes one of two thunks according to a compile-time Boolean.
@@ -681,14 +681,14 @@ Returns a checked-term error sentinel carrying the message. When selected as the
 #### `__structural_recur__`
 
 ```kio {ignore}
-__structural_recur__ : __Comptime__ -> [fuel][input][result] (& fuel
-& input
-& ((((fuel & input) -> result) & fuel & input) -> result)) -> result
+__structural_recur__ : __Comptime__ -> [Fuel][Input][Result] (& Fuel
+& Input
+& ((((Fuel & Input) -> Result) & Fuel & Input) -> Result)) -> Result
 ```
 
 Runs fuel-checked compile-time structural recursion through an ordinary helper call.
 
-Runs `step(recur, fuel, input)` after measuring the initial `fuel`. Unit, literals, structurally determined reflected values, arities, diagnostic text, checked terms, and finite constructor trees with measurable children are measurable; closures, opaque atoms, stuck terms, case splits, and recursive callbacks are not. An initial projected type uses its authenticated alias-unfolded structural carrier as a conservative lower bound; its exact scoped snapshot remains available for whole-handle reflection and fills. An unresolved outer carrier is unmeasurable, and a direct projected value used on a recursive edge must be complete. Every semantic reflected type nested inside ordinary data counts as one atom, whether closed, projected, or completely opaque. Its contents do not contribute to either initial or recursive data measurement. Removing data constructors can decrease fuel while a carried type grows; shrinking only a type inside a fixed-size tuple does not. Use the type directly as fuel for structural type descent. A structurally determined child can remain measurable even when its parent is open. `recur(next_fuel, next_input)` must give the callback a recursive fuel measure strictly below both the current measure and its stored root measure. Evaluator-created callbacks maintain `current ≤ root`; both bounds are checked independently for a callback constructed directly through the evaluator API. The helper's three operands and the callback's two operands may be written as flattened arguments or as one right-folded product packet. After all operands are evaluated, every fresh invocation uses the initial measure and starts an independent callback root, including nested calls through the same helper and higher-order use. Saved callbacks retain their immutable bounds after the creating invocation returns; sibling applications do not consume each other's bounds. On a callback edge, equal-measure fuel is rejected regardless of value identity, representation, or whether it contains a projected handle. The callback has type `(fuel & input) -> result`, and every path returns the one `result` type. Unmeasurable initial or recursive fuel, a callback that does not strictly descend from its current measure or stay below its stored root leaves the evaluator stuck and is reported as a totality error (exit 16) with root/current/next measures when available. If both callback bounds fail, the diagnostic reports the current edge; the root-specific diagnostic applies only when the current edge descends but the root bound fails. Once an evaluated edge fails, enclosing compile-time computation cannot discard it; that evaluation reports its first totality failure.
+Runs `step(recur, fuel, input)` after measuring the initial `fuel`. Unit, literals, structurally determined reflected values, arities, diagnostic text, checked terms, and finite constructor trees with measurable children are measurable; closures, opaque atoms, stuck terms, case splits, and recursive callbacks are not. An initial projected type uses its authenticated alias-unfolded structural carrier as a conservative lower bound; its exact scoped snapshot remains available for whole-handle reflection and fills. An unresolved outer carrier is unmeasurable, and a direct projected value used on a recursive edge must be complete. Every semantic reflected type nested inside ordinary data counts as one atom, whether closed, projected, or completely opaque. Its contents do not contribute to either initial or recursive data measurement. Removing data constructors can decrease fuel while a carried type grows; shrinking only a type inside a fixed-size tuple does not. Use the type directly as fuel for structural type descent. A structurally determined child can remain measurable even when its parent is open. `recur(next_fuel, next_input)` must give the callback a recursive fuel measure strictly below both the current measure and its stored root measure. Evaluator-created callbacks maintain `current ≤ root`; both bounds are checked independently for a callback constructed directly through the evaluator API. The helper's three operands and the callback's two operands may be written as flattened arguments or as one right-folded product packet. After all operands are evaluated, every fresh invocation uses the initial measure and starts an independent callback root, including nested calls through the same helper and higher-order use. Saved callbacks retain their immutable bounds after the creating invocation returns; sibling applications do not consume each other's bounds. On a callback edge, equal-measure fuel is rejected regardless of value identity, representation, or whether it contains a projected handle. The callback has type `(Fuel & Input) -> Result`, and every path returns the one `Result` type. Unmeasurable initial or recursive fuel, a callback that does not strictly descend from its current measure or stay below its stored root leaves the evaluator stuck and is reported as a totality error (exit 16) with root/current/next measures when available. If both callback bounds fail, the diagnostic reports the current edge; the root-specific diagnostic applies only when the current edge descends but the root bound fails. Once an evaluated edge fails, enclosing compile-time computation cannot discard it; that evaluation reports its first totality failure.
 
 ##### Checked example: `__structural_recur__`
 

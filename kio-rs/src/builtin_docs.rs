@@ -1,6 +1,5 @@
 use std::fmt::Write as _;
 
-use crate::ast::Surface;
 use crate::comptime::{ComptimeBuiltin, PUBLIC_COMPTIME_NAMES};
 use crate::pass::resolve::PRIME_INTRINSICS;
 use crate::span::Span;
@@ -59,7 +58,7 @@ impl BuiltinSignature {
     pub fn reference_line(&self, name: &str) -> String {
         match self {
             #[cfg(any(feature = "lsp", feature = "repl", test))]
-            Self::ModuleImport => format!("use {name};"),
+            Self::ModuleImport => format!("import {name};"),
             Self::Type => format!("type {name}"),
             Self::Value(scheme) => format!("{name} : {scheme}"),
         }
@@ -211,14 +210,8 @@ fn intrinsic_doc(label: &str) -> Option<BuiltinDoc> {
 }
 
 fn intrinsic_scheme(label: &str) -> Option<String> {
-    if matches!(label, "__and__" | "__or__") {
-        return Some("[B](B & (. -> B)) -> B".to_owned());
-    }
-    if label == "__if_then_else__" {
-        return Some("[B][A](B & (. -> A) & (. -> A)) -> A".to_owned());
-    }
     let scheme =
-        crate::pass::typecheck_core::intrinsic_scheme::<Surface>(label, Span::new(0, 0))?.ok()?;
+        crate::pass::typecheck_core::intrinsic_reference_scheme(label, Span::new(0, 0))?.ok()?;
     Some(crate::pretty::pretty_type(&scheme.ty))
 }
 
@@ -301,8 +294,8 @@ fn comptime_builtin(label: &str) -> Option<ComptimeBuiltin> {
 }
 
 fn comptime_scheme(builtin: ComptimeBuiltin) -> Option<String> {
-    let scheme = crate::pass::typecheck_core::comptime_scheme::<Surface>(builtin, Span::new(0, 0))
-        .ok()??;
+    let scheme =
+        crate::pass::typecheck_core::comptime_reference_scheme(builtin, Span::new(0, 0)).ok()??;
     Some(crate::pretty::pretty_type(&scheme.ty))
 }
 
@@ -607,7 +600,7 @@ fn comptime_details(builtin: ComptimeBuiltin) -> &'static str {
             "Returns a checked-term error sentinel carrying the message. When selected as the macro result, the call fails in the ordinary type-error category (exit 14) at the macro call site. It does not construct a runtime term."
         }
         StructuralRecur => {
-            "Runs `step(recur, fuel, input)` after measuring the initial `fuel`. Unit, literals, structurally determined reflected values, arities, diagnostic text, checked terms, and finite constructor trees with measurable children are measurable; closures, opaque atoms, stuck terms, case splits, and recursive callbacks are not. An initial projected type uses its authenticated alias-unfolded structural carrier as a conservative lower bound; its exact scoped snapshot remains available for whole-handle reflection and fills. An unresolved outer carrier is unmeasurable, and a direct projected value used on a recursive edge must be complete. Every semantic reflected type nested inside ordinary data counts as one atom, whether closed, projected, or completely opaque. Its contents do not contribute to either initial or recursive data measurement. Removing data constructors can decrease fuel while a carried type grows; shrinking only a type inside a fixed-size tuple does not. Use the type directly as fuel for structural type descent. A structurally determined child can remain measurable even when its parent is open. `recur(next_fuel, next_input)` must give the callback a recursive fuel measure strictly below both the current measure and its stored root measure. Evaluator-created callbacks maintain `current ≤ root`; both bounds are checked independently for a callback constructed directly through the evaluator API. The helper's three operands and the callback's two operands may be written as flattened arguments or as one right-folded product packet. After all operands are evaluated, every fresh invocation uses the initial measure and starts an independent callback root, including nested calls through the same helper and higher-order use. Saved callbacks retain their immutable bounds after the creating invocation returns; sibling applications do not consume each other's bounds. On a callback edge, equal-measure fuel is rejected regardless of value identity, representation, or whether it contains a projected handle. The callback has type `(fuel & input) -> result`, and every path returns the one `result` type. Unmeasurable initial or recursive fuel, a callback that does not strictly descend from its current measure or stay below its stored root leaves the evaluator stuck and is reported as a totality error (exit 16) with root/current/next measures when available. If both callback bounds fail, the diagnostic reports the current edge; the root-specific diagnostic applies only when the current edge descends but the root bound fails. Once an evaluated edge fails, enclosing compile-time computation cannot discard it; that evaluation reports its first totality failure."
+            "Runs `step(recur, fuel, input)` after measuring the initial `fuel`. Unit, literals, structurally determined reflected values, arities, diagnostic text, checked terms, and finite constructor trees with measurable children are measurable; closures, opaque atoms, stuck terms, case splits, and recursive callbacks are not. An initial projected type uses its authenticated alias-unfolded structural carrier as a conservative lower bound; its exact scoped snapshot remains available for whole-handle reflection and fills. An unresolved outer carrier is unmeasurable, and a direct projected value used on a recursive edge must be complete. Every semantic reflected type nested inside ordinary data counts as one atom, whether closed, projected, or completely opaque. Its contents do not contribute to either initial or recursive data measurement. Removing data constructors can decrease fuel while a carried type grows; shrinking only a type inside a fixed-size tuple does not. Use the type directly as fuel for structural type descent. A structurally determined child can remain measurable even when its parent is open. `recur(next_fuel, next_input)` must give the callback a recursive fuel measure strictly below both the current measure and its stored root measure. Evaluator-created callbacks maintain `current ≤ root`; both bounds are checked independently for a callback constructed directly through the evaluator API. The helper's three operands and the callback's two operands may be written as flattened arguments or as one right-folded product packet. After all operands are evaluated, every fresh invocation uses the initial measure and starts an independent callback root, including nested calls through the same helper and higher-order use. Saved callbacks retain their immutable bounds after the creating invocation returns; sibling applications do not consume each other's bounds. On a callback edge, equal-measure fuel is rejected regardless of value identity, representation, or whether it contains a projected handle. The callback has type `(Fuel & Input) -> Result`, and every path returns the one `Result` type. Unmeasurable initial or recursive fuel, a callback that does not strictly descend from its current measure or stay below its stored root leaves the evaluator stuck and is reported as a totality error (exit 16) with root/current/next measures when available. If both callback bounds fail, the diagnostic reports the current edge; the root-specific diagnostic applies only when the current edge descends but the root bound fails. Once an evaluated edge fails, enclosing compile-time computation cannot discard it; that evaluation reports its first totality failure."
         }
         TermType => {
             "Reads the exact reflected type stored on a checked term, qualifying host identities consistently with reflected call types. Error sentinels and non-term compile-time values cannot be inspected as terms."

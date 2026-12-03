@@ -1789,10 +1789,10 @@ fn fresh_provider_alias(module: &crate::ast::Module, to: &crate::ast::ModulePath
 }
 
 /// Rewrite a `host type T[..]` into the transparent alias
-/// `pub type T[..] = <provider>.T(..)`. The alias keeps the host type's
+/// `pub type T[..] = <provider>.T[..]`. The alias keeps the host type's
 /// own type parameters and applies them to the provider's type so a
 /// parametric host type (`host type Box[T]`) rebinds correctly
-/// (`pub type Box[T] = <provider>.Box(T)`).
+/// (`pub type Box[T] = <provider>.Box[T]`).
 #[cfg(feature = "cli")]
 fn host_type_to_alias(h: &crate::ast::HostType, provider_alias: &str) -> crate::ast::TypeAlias {
     let span = h.meta.span;
@@ -1891,13 +1891,13 @@ fn host_fn_to_wrapper(h: &crate::ast::HostFn, provider_alias: &str) -> crate::as
 }
 
 /// Build the visibility-preserving re-export alias
-/// `pub(<scope>) type <name>[..] = <counterpart_alias>.<name>(..)` a
+/// `pub(<scope>) type <name>[..] = <counterpart_alias>.<name>[..]` a
 /// `retype` injects so a remapped `newtype` remains importable from exactly
 /// the source declaration's re-rooted scope. The alias is transparent (it
 /// unfolds to the counterpart's type), so it preserves the counterpart's
 /// identity-exact nominal — a consumer importing `<name>` from this module
 /// gets the one shared type, not a fresh nominal. A parametric newtype
-/// re-exports as `pub type Box[A] = <alias>.Box(A)`, applying its own
+/// re-exports as `pub type Box[A] = <alias>.Box[A]`, applying its own
 /// binders to the counterpart (mirroring [`host_type_to_alias`]); the
 /// universal-binder arity matches the counterpart's by construction
 /// ([`validate_retype_congruence`] rejects a mismatch).

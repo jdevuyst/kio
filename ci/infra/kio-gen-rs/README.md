@@ -109,7 +109,7 @@ The mutator labels each corruption with the error category it intends to fire (p
 
 Layer (2) of the self-tests asserts that the corpus hits every **coverable** exit code at least once. The discipline this enforces: when a new code lands in [`specs/exit-codes.md`](../../../specs/exit-codes.md), layer (2) fails until either (a) a matching mutator lands, or (b) the new code joins the non-coverable list below with reasoning. Keeps spec and test surface in sync.
 
-**Coverable codes today: 0, 11, 12, 13, 14, 15.**
+**Coverable codes: 0, 11, 12, 13, 14, 15.**
 
 - **0 (success)** — every valid program; trivially hit.
 - **11 (parse error)** — mutator corrupts source syntactically (a stray `@`).

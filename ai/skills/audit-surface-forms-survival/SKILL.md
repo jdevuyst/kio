@@ -122,7 +122,7 @@ Walk every node type that survives into Prime (`Item::FnDef`, `Item::Alias`, `It
 
 Known examples in the current tree to use as exemplars (counterfactual-failures that motivated narrowing):
 
-- `FnDef.ret_elided: bool` — flag for "the return type was elided in the surface." At Prime, narrowed to `()` via `Phase::FnDefRetElided`: the value is uninhabited there, so the round-trip on the Prime AST is trivially preserved and the kio-prime emit writes the canonical `-> .` shape.
+- `FnDef.ret_elided` records return-type omission in surface syntax. At Prime its type is `()` through `Phase::FnDefRetElided`. Its single possible value carries no information about how the source was written.
 - `Labels.type_alias_name: Option<String>` — the current Surface carrier also records the alias of a compact type declaration. Verify that lowering consumes it before Prime.
 
 Counterfactual-survivors (fields with surface flavour that round-trip via source text — keep them as-is):
@@ -195,7 +195,7 @@ Check:
 - A boundary adapter may consume typed Lowered terms plus `Elaborations` only before reduction begins, and only by writing the known elaborations into the Kio'-shaped evaluator input.
 - The reducer and its caches do not consume Lowered or surface AST nodes, `Elaborations`, `TypeCtx`, resolver tables, or any other typer-only state after evaluator input construction.
 - The same reduction semantics are shared across the entry points; wrappers may prepare terms, configure primitives, compare results, or reify diagnostics, but must not fork a second evaluator with different redex coverage.
-- The full `kio` path's substituted Prime artifact is validated before emission, caching, or downstream use. `kio-prime` checking standalone Kio' input does not by itself validate Prime produced by the full Kio substitution path.
+- Trace both fresh and cached modules through the receiving package validator on the full `kio` path. Intermediate modules may be memoized. Emission and other consumers that require an accepted package must receive the validator's result for the assembled artifact and its dependencies. Check the standalone `kio-prime` path independently.
 
 Mechanical starting points:
 

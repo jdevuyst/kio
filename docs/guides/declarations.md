@@ -7,7 +7,7 @@ and ordinary-function purity are separate parts of a function's contract.
 The examples assume host-provided `Int` and `String` types, with the `i32`
 and `str` literal roles respectively. Recursive sum construction also uses
 the imported `widen_sum` macro; [Using libraries](using-libraries.md#the-macro-library)
-shows how to add its library and import `macros/spine_macros(macro widen_sum)`.
+shows how to add its library and write `import macros/spine_macros {macro widen_sum}`.
 
 <!--kio {harness=declarations placeholder="__INSERT_CODE_HERE__"}
 bridge {

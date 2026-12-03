@@ -428,11 +428,8 @@ To reuse the HKT pieces in your own package:
 2. Supply a host that provides `String`, `print`, and `string_concat` (or
    adjust the program to your host's capabilities), replacing the `testapi`
    scaffolding.
-3. To use `derive`, depend on the
-   [`macros` POC](../guides/using-libraries.md), which carries the
-   `derive` macro, and import it with `import macros/derive {macro derive}`.
-   Declaring a dependency is documented once in
-   [`pkg.md` § Dependency files](../guides/pkg.md#dependency-files).
+3. To use `derive`, follow the [macro library setup](macros.md#adopting-the-macros).
+   After fetching the dependency, add `import macros/derive {macro derive}`.
 
 The generic operations work with another arity-1 type constructor when you
 can supply the dictionaries each operation requires. `rebrand` needs `Pure`

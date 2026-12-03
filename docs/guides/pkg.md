@@ -305,8 +305,14 @@ Either way, the dependency's modules are re-rooted under the local name, so a
 module that was `mod match;` in the dependency is imported as `macros/match` by
 the consumer:
 
-```kio {ignore}
-import macros/match {macro match}
+<!--kio {harness=imports_check placeholder="__INSERT_CODE_HERE__"}
+bridge { kiodoc; }
+mod kiodoc;
+__INSERT_CODE_HERE__
+-->
+
+```kio {@imports_check}
+import macros/match { macro match }
 import macros/spine_macros as spine;
 ```
 

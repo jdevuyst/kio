@@ -11,7 +11,7 @@ Run every `audit-*` skill in this repo and combine the findings into a single pr
 
 This is the umbrella entry point: **every `audit-*` skill is intended to be invoked by `/audit`**. When a new `audit-*` skill is added, wire it into § 2 (Order) below so the umbrella keeps running it. The `audit-skills` skill cross-checks this — every `audit-*` directory under `ai/skills/` must be referenced here.
 
-Tiers 1–6 are static-analysis skills that run quickly and have no external pre-reqs; the umbrella runs them by default. Tier 7 is harness-running skills (cargo-fuzz, cargo-mutants, cargo-llvm-cov) that take significant wall-clock time and require their respective tools to be installed locally. Tier 7 is **opt-in** — skip unless the user explicitly asked for the deep harness audit, e.g. by invoking with `--with-harnesses` or naming the harness skills directly.
+Run Tiers 1–6 by default. Tier 7 runs four potentially expensive reports with pinned tools: mutation testing, fuzzing, generated-test coverage and normalizer reachability. An explicit request for all reports (or `--with-harnesses`) includes all four at their bounded defaults. Run a named subset when requested. Apply the shared [optional-check scope rule](../../topics/local-ci.md#scope-of-optional-checks) to these reports and any other applicable expensive audit checks.
 
 ## 1. Discover
 

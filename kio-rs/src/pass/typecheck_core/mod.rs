@@ -233,6 +233,8 @@ pub use synth::{
     synth_top_fn_def, synth_value_arg, unify_pattern,
 };
 pub(crate) use synth::{check_prime_fn_against, synth_closed_fn_with_source_plan};
+#[cfg(all(feature = "surface", feature = "cli"))]
+pub(crate) use synth::{comptime_reference_scheme, intrinsic_reference_scheme};
 #[cfg(all(feature = "surface", feature = "lsp"))]
 pub(crate) use synth::{
     newtype_member_scheme_in_module, synth_env_fn_def_in_module, synth_top_fn_def_in_module,

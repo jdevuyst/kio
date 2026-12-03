@@ -700,8 +700,8 @@ pub trait SurfaceToPrime {
                     .map(|a| self.walk_type(a))
                     .collect::<Result<_, _>>()?;
                 // Higher-kinded type application is the ordinary
-                // `Type::Path` with args — `F(A)` for a kind-`*→*`
-                // binder, `Either(String)` for a partially-applied
+                // `Type::Path` with args — `F[A]` for a kind-`*→*`
+                // binder, `Either[String]` for a partially-applied
                 // newtype. The kind discipline (typer post-pass)
                 // decides admissibility.
                 Ok(Type::synth_path_segments(segments, args, span))

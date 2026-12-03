@@ -6,7 +6,7 @@
 //! ## Body representation
 //!
 //! The native body ([`super::native`]) renders Routed IR at its Haskell
-//! types: an abstract application `F(A)` becomes `f a`, parametric source
+//! types: an abstract application `F[A]` becomes `f a`, parametric source
 //! newtypes retain declaration-stable nominal heads, and host types remain
 //! exact associated-family applications. Private universal carriers and
 //! their conversions support the typed FFI skin ([`super::runtime`]).

@@ -133,7 +133,18 @@ Build the package:
 kio build
 ```
 
-The output is an ES module at `out/js/hello.js`. A JavaScript host imports its `createHello` factory (branded from the package namespace `hello`), supplies the host record (the `print` function the package's `host fn` declared), and invokes the package's `main`. Running the result prints:
+The output is an ES module at `out/js/hello.js`. A JavaScript host imports its
+`create` factory and supplies `print` under the declaring `hello` module.
+Save this host as `host.mjs` at the package root:
+
+```js
+import { create } from './out/js/hello.js';
+
+const api = create({ hello: { print: text => process.stdout.write(text) } });
+api.hello.main.main();
+```
+
+Run `node host.mjs`. It prints:
 
 ```text
 hello

@@ -4,6 +4,16 @@ Pointer: read before running Kio's check scripts locally, invoking `cargo` throu
 
 This page explains how Kio's local check infrastructure works. It does not cover third-party tool wiring; see [`local-tools.md`](local-tools.md). It does not prescribe local performance strategy; see [`local-performance.md`](local-performance.md).
 
+## Scope of optional checks
+
+When a user asks for a full or thorough audit or test run, check the owning
+procedures for applicable slow or expensive optional checks. If the requested
+scope leaves their inclusion unclear, ask once, grouping the choices and
+explaining what each would establish and its likely cost. Record the answer
+with the run plan. Use an existing explicit choice directly. When adding an
+expensive optional check, list it in the procedure where people choose their
+coverage, with its purpose and cost, so it is included in this discussion.
+
 ## Test determinism
 
 When adding or changing tests or harness assertions, apply

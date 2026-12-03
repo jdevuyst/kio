@@ -924,7 +924,7 @@ loaded providers.
 
 ## `kio cache <subcommand>`
 
-`kio cache` is a subcommand container for managing the package's Kio-semantic on-disk caches — the caches whose reads and writes the `--no-cache` global flag suppresses. Three children today: `kio cache clear`, `kio cache path`, and `kio cache gc`.
+`kio cache` is a subcommand container for managing the package's Kio-semantic on-disk caches — the caches whose reads and writes the `--no-cache` global flag suppresses. Its three subcommands are: `kio cache clear`, `kio cache path`, and `kio cache gc`.
 
 Kio records cache-entry access metadata under the configured cache root. A successful cache-using command may run a throttled garbage-collection pass for that root; failed commands do not trigger automatic GC. Retention is cache-family relative: for a cache family such as `typed`, `emit`, `doc`, or `equiv`, entries not accessed within the three days before that family's latest successful use may be removed. Host-toolchain caches outside the `--no-cache` contract are not pruned by this policy.
 
@@ -990,7 +990,7 @@ Garbage-collects stale Kio-semantic entries in the cache directory declared by t
 
 ## `kio dep <subcommand>`
 
-`kio dep` is a subcommand container for managing the current package's declared [dependencies](package.md#dependency-files) — the `<local>.dep.kio` files at the package root and the `<local>.lock.kio` pins beside them. Three children today: `kio dep fetch`, `kio dep update`, and `kio dep clean`. All are run from a package root. Materialization is a `kio dep fetch` / `kio dep update` step; `kio build` / `kio check` / `kio test` consume the materialized `<local>/…` trees as ordinary source, so the analysis pipeline stays dependency-agnostic. The materialized tree is **committed** to version control — a consumer ships its dependency's materialized closure (see [`package.md` § Dependency files](package.md#dependency-files)), so a fresh checkout already carries it.
+`kio dep` is a subcommand container for managing the current package's declared [dependencies](package.md#dependency-files) — the `<local>.dep.kio` files at the package root and the `<local>.lock.kio` pins beside them. Its three subcommands are: `kio dep fetch`, `kio dep update`, and `kio dep clean`. All are run from a package root. Materialization is a `kio dep fetch` / `kio dep update` step; `kio build` / `kio check` / `kio test` consume the materialized `<local>/…` trees as ordinary source, so the analysis pipeline stays dependency-agnostic. The materialized tree is **committed** to version control — a consumer ships its dependency's materialized closure (see [`package.md` § Dependency files](package.md#dependency-files)), so a fresh checkout already carries it.
 
 ### `kio dep fetch [--force] [<name>...]`
 

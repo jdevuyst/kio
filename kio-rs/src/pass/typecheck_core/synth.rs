@@ -369,8 +369,8 @@ where
             && p_args.len() == t_args.len() =>
         {
             // Abstract higher-kinded brand application: the pattern
-            // `F(A)` has a kind-`*→*` binder `F` in head position,
-            // matched against a concrete brand application `Box(T)`.
+            // `F[A]` has a kind-`*→*` binder `F` in head position,
+            // matched against a concrete brand application `Box[T]`.
             // Bind the head binder `f := Box` (the target's nominal
             // head — its full identity-exact `(module, name)` path now
             // that brand heads are qualified), then unify each
@@ -3010,6 +3010,27 @@ pub fn comptime_scheme<P>(builtin: ComptimeBuiltin, span: Span) -> Result<Option
 where
     P: crate::ast::Phase + Clone,
 {
+    comptime_scheme_with_type_names(builtin, span, ["a", "r", "fuel", "input", "result"])
+}
+
+// Reference signatures use names admissible in authored types. The compiler's
+// schemes keep names outside the source type-binder namespace.
+#[cfg(all(feature = "surface", feature = "cli"))]
+pub(crate) fn comptime_reference_scheme(
+    builtin: ComptimeBuiltin,
+    span: Span,
+) -> Result<Option<Synth<crate::ast::Surface>>, Error> {
+    comptime_scheme_with_type_names(builtin, span, ["A", "R", "Fuel", "Input", "Result"])
+}
+
+fn comptime_scheme_with_type_names<P>(
+    builtin: ComptimeBuiltin,
+    span: Span,
+    [a_name, r_name, fuel_name, input_name, result_name]: [&str; 5],
+) -> Result<Option<Synth<P>>, Error>
+where
+    P: crate::ast::Phase + Clone,
+{
     if builtin.is_type_name() {
         return Ok(None);
     }
@@ -3020,23 +3041,23 @@ where
     let type_name_ty = || refl_type_name_ty(span);
     let type_arity_ty = || refl_type_arity_ty(span);
     let diagnostic_ty = || diagnostic_text_ty(span);
-    let r_ty = || ty_path::<P>("r", span);
-    let fuel_ty = || ty_path::<P>("fuel", span);
-    let input_ty = || ty_path::<P>("input", span);
-    let result_ty = || ty_path::<P>("result", span);
+    let r_ty = || ty_path::<P>(r_name, span);
+    let fuel_ty = || ty_path::<P>(fuel_name, span);
+    let input_ty = || ty_path::<P>(input_name, span);
+    let result_ty = || ty_path::<P>(result_name, span);
 
     let scheme = match name {
         "__comptime_if_then_else__" => refl_scheme_from_parts(
             vec![
-                tp("a", span),
+                tp(a_name, span),
                 vp("condition", ty_path("Comptime_bool", span), span),
-                vp("then", ty_func(vec![], ty_path("a", span), span), span),
-                vp("else", ty_func(vec![], ty_path("a", span), span), span),
+                vp("then", ty_func(vec![], ty_path(a_name, span), span), span),
+                vp("else", ty_func(vec![], ty_path(a_name, span), span), span),
             ],
-            ty_path("a", span),
+            ty_path(a_name, span),
             span,
         ),
-        "__reflect_type__" => refl_scheme_from_parts(vec![tp("a", span)], type_ty(), span),
+        "__reflect_type__" => refl_scheme_from_parts(vec![tp(a_name, span)], type_ty(), span),
         "__type_view__" => {
             refl_scheme_from_parts(vec![vp("typ", type_ty(), span)], type_view_ty(span), span)
         }
@@ -3138,7 +3159,7 @@ where
         "__type_product_spine_fold__" | "__type_sum_spine_fold__" | "__type_args_fold__" => {
             refl_scheme_from_parts(
                 vec![
-                    tp("r", span),
+                    tp(r_name, span),
                     vp("typ", type_ty(), span),
                     vp("init", r_ty(), span),
                     vp("step", ty_func(vec![r_ty(), type_ty()], r_ty(), span), span),
@@ -3149,7 +3170,7 @@ where
         }
         "__type_forall_prefix_fold__" => refl_scheme_from_parts(
             vec![
-                tp("r", span),
+                tp(r_name, span),
                 vp("typ", type_ty(), span),
                 vp("init", r_ty(), span),
                 vp(
@@ -3163,7 +3184,7 @@ where
         ),
         "__type_arity_fold__" => refl_scheme_from_parts(
             vec![
-                tp("r", span),
+                tp(r_name, span),
                 vp("arity", type_arity_ty(), span),
                 vp("init", r_ty(), span),
                 vp("step", ty_func(vec![r_ty()], r_ty(), span), span),
@@ -3173,7 +3194,7 @@ where
         ),
         "__type_name_param_arities_fold__" => refl_scheme_from_parts(
             vec![
-                tp("r", span),
+                tp(r_name, span),
                 vp("name", type_name_ty(), span),
                 vp("init", r_ty(), span),
                 vp(
@@ -3221,9 +3242,9 @@ where
         ),
         "__structural_recur__" => refl_scheme_from_parts(
             vec![
-                tp("fuel", span),
-                tp("input", span),
-                tp("result", span),
+                tp(fuel_name, span),
+                tp(input_name, span),
+                tp(result_name, span),
                 vp("fuel", fuel_ty(), span),
                 vp("input", input_ty(), span),
                 vp(
@@ -3441,29 +3462,48 @@ pub fn intrinsic_scheme<P>(name: &str, span: Span) -> Option<Result<Synth<P>, Er
 where
     P: crate::ast::Phase + Clone,
 {
-    let a = || ty_path::<P>("a", span);
-    let b = || ty_path::<P>("b", span);
-    let c = || ty_path::<P>("c", span);
+    intrinsic_scheme_with_type_names(name, span, ["a", "b", "c"])
+}
+
+#[cfg(all(feature = "surface", feature = "cli"))]
+pub(crate) fn intrinsic_reference_scheme(
+    name: &str,
+    span: Span,
+) -> Option<Result<Synth<crate::ast::Surface>, Error>> {
+    intrinsic_scheme_with_type_names(name, span, ["A", "B", "C"])
+}
+
+fn intrinsic_scheme_with_type_names<P>(
+    name: &str,
+    span: Span,
+    [a_name, b_name, c_name]: [&str; 3],
+) -> Option<Result<Synth<P>, Error>>
+where
+    P: crate::ast::Phase + Clone,
+{
+    let a = || ty_path::<P>(a_name, span);
+    let b = || ty_path::<P>(b_name, span);
+    let c = || ty_path::<P>(c_name, span);
     let sum_ab = || ty_sum(a(), b(), span);
     let prod_ab = || ty_product(a(), b(), span);
 
     let (params, ret) = match name {
         // __left__ : [A][B](x: A) -> A | B
         "__left__" => (
-            vec![tp("a", span), tp("b", span), vp("x", a(), span)],
+            vec![tp(a_name, span), tp(b_name, span), vp("x", a(), span)],
             sum_ab(),
         ),
         // __right__ : [A][B](x: B) -> A | B
         "__right__" => (
-            vec![tp("a", span), tp("b", span), vp("x", b(), span)],
+            vec![tp(a_name, span), tp(b_name, span), vp("x", b(), span)],
             sum_ab(),
         ),
         // __either__ : [A][B][C] ((A | B) & (A -> C) & (B -> C)) -> C
         "__either__" => (
             vec![
-                tp("a", span),
-                tp("b", span),
-                tp("c", span),
+                tp(a_name, span),
+                tp(b_name, span),
+                tp(c_name, span),
                 vp("s", sum_ab(), span),
                 vp("fl", ty_func(vec![a()], c(), span), span),
                 vp("fr", ty_func(vec![b()], c(), span), span),
@@ -3473,8 +3513,8 @@ where
         // __pair__ : [A][B](x: A, y: B) -> A & B
         "__pair__" => (
             vec![
-                tp("a", span),
-                tp("b", span),
+                tp(a_name, span),
+                tp(b_name, span),
                 vp("x", a(), span),
                 vp("y", b(), span),
             ],
@@ -3482,18 +3522,18 @@ where
         ),
         // __fst__ : [A][B](p: A & B) -> A
         "__fst__" => (
-            vec![tp("a", span), tp("b", span), vp("p", prod_ab(), span)],
+            vec![tp(a_name, span), tp(b_name, span), vp("p", prod_ab(), span)],
             a(),
         ),
         // __snd__ : [A][B](p: A & B) -> B
         "__snd__" => (
-            vec![tp("a", span), tp("b", span), vp("p", prod_ab(), span)],
+            vec![tp(a_name, span), tp(b_name, span), vp("p", prod_ab(), span)],
             b(),
         ),
         // __absurd__ : [A](x: !) -> A
         "__absurd__" => (
             vec![
-                tp("a", span),
+                tp(a_name, span),
                 vp(
                     "x",
                     crate::ast::Type::Bottom {
@@ -3508,8 +3548,8 @@ where
             let unit_to_a = || ty_func(vec![], a(), span);
             (
                 vec![
-                    tp("b", span),
-                    tp("a", span),
+                    tp(b_name, span),
+                    tp(a_name, span),
                     vp("c", b(), span),
                     vp("t", unit_to_a(), span),
                     vp("e", unit_to_a(), span),
@@ -3519,7 +3559,7 @@ where
         }
         "__and__" | "__or__" => (
             vec![
-                tp("b", span),
+                tp(b_name, span),
                 vp("left", b(), span),
                 vp("right", ty_func(vec![], b(), span), span),
             ],

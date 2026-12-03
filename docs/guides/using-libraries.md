@@ -66,9 +66,15 @@ Materialization places the dependency's module tree below the consumer-chosen
 local name. If the dependency declares `mod match;`, a consumer that names
 it `macros` imports it as `macros/match`:
 
-```kio {ignore}
-import macros/match {macro match}
-import macros/spine_macros {macro widen_sum; macro one_prod}
+<!--kio {harness=imports_check placeholder="__INSERT_CODE_HERE__"}
+bridge { kiodoc; }
+mod kiodoc;
+__INSERT_CODE_HERE__
+-->
+
+```kio {@imports_check}
+import macros/match { macro match }
+import macros/spine_macros { macro one_prod; macro widen_sum }
 ```
 
 Type imports retain the original declaration identity and its literal-admission
@@ -115,7 +121,7 @@ is strongly normalizing.
   two-list representation, with amortized O(1) enqueue/dequeue behavior and
   explicit invariant helpers.
 - [`result`](../../test-data/poc/result/) is a right-biased structural
-  `Result[T][ E] = T | E` with construction, folding, mapping, binding,
+  `Result[T][E] = T | E` with construction, folding, mapping, binding,
   recovery, and operator vocabulary.
 - [`vec`](../../test-data/poc/vec/) is a persistent indexed vector backed by a
   binary digit trie, with logarithmic lookup, update, and append paths.
@@ -124,13 +130,13 @@ With a local name matching the package name, typical imports are rooted at its
 public module:
 
 ```kio {ignore}
-import dict/dict {type Dict; fn empty; fn insert}
+import dict/dict {type Dict; fn empty as empty_dict; fn insert}
 import list/core {type List; fn cons; fn nil}
 import option/core {type Option; fn none; fn some}
-import queue/core {type Queue; fn empty}
+import queue/core {type Queue; fn empty as empty_queue}
 import queue/queue {fn enqueue}
 import result/result {type Result; fn ok; fn err}
-import vec/vec {type Vec; fn empty; fn push_back}
+import vec/vec {type Vec; fn empty as empty_vec; fn push_back}
 ```
 
 Select only the names the application uses. The package source and generated
@@ -323,13 +329,13 @@ a consumer can import a narrow vocabulary:
 
 For example:
 
-```kio {ignore}
-import macros/match {macro match}
-import macros/control {type Bool; macro if; macro scope}
-import macros/sequence {type Bind; type Sequence; macro do}
-import macros/lookup {macro contains; macro lookup}
-import macros/spine_macros {macro fit; macro widen_sum}
-import macros/row_macros {macro record; macro record_; macro select; macro with; macro with_}
+```kio {@imports_check}
+import macros/control { type Bool; macro if; macro scope }
+import macros/lookup { macro contains; macro lookup }
+import macros/match { macro match }
+import macros/row_macros { macro record; macro record_; macro select; macro with; macro with_ }
+import macros/sequence { type Bind; type Sequence; macro do }
+import macros/spine_macros { macro fit; macro widen_sum }
 ```
 
 `control` declares the concrete `Bool` host type used by its Boolean operations.

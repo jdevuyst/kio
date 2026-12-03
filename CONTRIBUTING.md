@@ -23,7 +23,7 @@ The flow:
 2. **Create `test-data/contrib/<your-github-username>-<N>/`** following the case contract in [`test-data/contrib/README.md`](test-data/contrib/README.md).
 3. **Open a pull request** that touches only that directory, with `Closes #N` in the body.
 
-A PR that touches only `test-data/contrib/` and links its issue stays open; anything else is closed automatically (see [What happens to other PRs](#what-happens-to-other-prs)). A status check runs on the PR immediately: it verifies the directory name against your username and linked issue plus the file-level case contract, labels the PR `contrib case` once it's in shape, and comments with anything that needs fixing. Review beyond that checks the case contract, not design taste — this lane is deliberately low-friction. A few practical notes:
+A new contributed case needs a linked issue. When you update your existing case directory, you can omit the link. The PR check verifies the directory name, ownership, and case files. Once the checks pass, it adds the `contrib case` label. If a check fails, it explains what to fix. Review beyond that checks the case contract, not design taste — this lane is deliberately low-friction. A few practical notes:
 
 - One case per PR, and keep your branch up to date with `main` by rebasing, not merging. Only you can open follow-up PRs against your own case directory.
 - Commits need DCO sign-off like everything else — see [below](#developer-certificate-of-origin-dco).

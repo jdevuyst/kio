@@ -1540,7 +1540,7 @@ fn publish_type_binders_inner<'t, 'm, 'e, P>(
             // application in its expected kind position. This second walk
             // records binder metadata only; requiring every argument to have
             // kind `*` here would incorrectly reject a constructor argument
-            // such as the `F` in `Monad(F)`.
+            // such as the `F` in `Monad[F]`.
             for a in args {
                 publish_type_binders_inner(a, tcx, record_binder);
             }
