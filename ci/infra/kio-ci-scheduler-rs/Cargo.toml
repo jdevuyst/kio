@@ -1,6 +1,6 @@
 [package]
 name = "kio-ci-scheduler"
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 description = "Shared CI scheduling authority for Kio. Private test artifact."
 license = "MIT OR Apache-2.0"
