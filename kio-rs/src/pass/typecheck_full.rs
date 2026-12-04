@@ -818,6 +818,14 @@ impl<'m> PreparedUserMacroAction<'m> {
         tcx: &TypeCtx<'_, '_>,
     ) -> ProjectedUserMacroAbiPlan {
         let mut substitutions = HashMap::new();
+        let whole_result = match self.layout.result_ty.as_type() {
+            Type::Path { segments, args, .. } if segments.len() == 1 && args.is_empty() => {
+                Some(segments[0].as_str())
+            }
+            _ => None,
+        };
+        let mut terminal_source = None;
+        let mut result_is_fixed = true;
         let mut lexical_binders = Vec::new();
         let mut reserved =
             generated_macro_type_names_projected(&self.layout, &call.observed_types, tcx);
@@ -858,6 +866,9 @@ impl<'m> PreparedUserMacroAction<'m> {
                                 "a fills projected type slot was absent at action readiness"
                             )
                         });
+                    if !shadowed && whole_result == Some(param.name.as_str()) {
+                        terminal_source = resolved.requirement_source().cloned();
+                    }
                     substitutions.insert(param.name.clone(), resolved.clone_type());
                     generated_type_params.push(None);
                     None
@@ -880,14 +891,17 @@ impl<'m> PreparedUserMacroAction<'m> {
                     })
                 };
                 let mode = self.type_slot_modes[generated_type_params.len() - 1];
+                let result_focus = mode != UserMacroTypeSlotMode::NaturalResult
+                    && !shadowed
+                    && type_mentions_free_param(self.layout.result_ty.as_type(), &param.name);
+                result_is_fixed &=
+                    !result_focus && (shadowed || mode != UserMacroTypeSlotMode::NaturalResult);
                 slots.push(ProjectedUserMacroSlot::Type {
                     layer: layer_index,
                     slot: layer_slot,
                     natural_result: mode == UserMacroTypeSlotMode::NaturalResult,
                     required_result: mode == UserMacroTypeSlotMode::RequiredResult,
-                    result_focus: mode != UserMacroTypeSlotMode::NaturalResult
-                        && !shadowed
-                        && type_mentions_free_param(self.layout.result_ty.as_type(), &param.name),
+                    result_focus,
                     residual,
                 });
             }
@@ -945,11 +959,19 @@ impl<'m> PreparedUserMacroAction<'m> {
         assert_eq!(slots.len(), type_count + value_count);
         assert_eq!(generated_type_params.len(), type_count);
         assert_eq!(bound_value_names.len(), value_count);
+        if result_is_fixed {
+            let path = self.macro_module.map(module_path_string);
+            terminal_source = tcx.written_requirement_source(
+                path.as_deref().unwrap_or(&tcx.env.module_path),
+                self.macro_def.call_ty.span(),
+            );
+        }
         let terminal_result = ProjectedResidualTypeInput {
             ty: InternedType::fresh_with_identity(
                 subst_type(self.layout.result_ty.as_type(), &substitutions),
                 self.layout.result_ty.identity_is_canonical(),
-            ),
+            )
+            .with_requirement_source(terminal_source),
             lexical_binders,
         };
         ProjectedUserMacroAbiPlan {
@@ -11121,8 +11143,8 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
             let work = crate::pass::typecheck_core::apply::fills::fill_relation_work();
             assert_eq!(
                 crate::pass::typecheck_core::apply::context_wakes(),
-                6,
-                "each newly concrete retained expectation is consumed once: {work:?}"
+                4,
+                "the four remaining context wakes cover the two projected calls: {work:?}"
             );
             assert_eq!(scope.memo().user_macro_template_executions(), 2);
             validate_substituted_package(checked.substituted())
@@ -14687,8 +14709,8 @@ fn explicit(value: Token) -> Token { generic[Token](value) }
                 scope
                     .memo()
                     .user_macro_template_executions_for("control", "if"),
-                1,
-                "conditional action must execute; diagnostic: {error:#?}"
+                0,
+                "independently incompatible branch types precede the conditional action: {error:#?}"
             );
         } else {
             assert_eq!(
@@ -14700,12 +14722,12 @@ fn explicit(value: Token) -> Token { generic[Token](value) }
             );
             let work = crate::pass::typecheck_core::apply::fills::fill_relation_work();
             assert!(
-                work.batch_attempts >= 1
-                    && work.equations_submitted >= 2
+                work.batch_attempts == 0
+                    && work.equations_submitted == 0
                     && work.batch_commits == 0
                     && work.accepted_producers == 0
                     && work.physical_closes == 0,
-                "the conflicting relation wave must reject all producers without a commit: {work:?}"
+                "incompatible known headers must reject before any producer is accepted: {work:?}"
             );
         }
     }
@@ -14977,10 +14999,17 @@ fn explicit(value: Token) -> Token { generic[Token](value) }
 
     #[test]
     fn fills_relation_restart_completes_a_three_producer_two_wave_cohort() {
-        let main = "mod main; import common {macro common3} import macros {macro finish} host fn make[A]() -> A; fn run() -> . { let _selected = common3( .() { make() })(.() { make() })(.() { finish(())[_] } ); () }";
+        let supplier = "mod supplier; import __comptime__;
+            pure fn finish(ct: __Comptime__, fills: __Fill_ctx__, target: __Type__, callback: __Checked_term__) -> __Checked_term__ & __Fill_ctx__ {
+                let unit = __type_unit__(ct);
+                let result = __term_call__(ct, __term_type__(ct, callback), callback, __term_unit__(ct));
+                (result, __fill__(ct, fills, target, unit))
+            }
+            pub macro resolve : [R] (. -> R) -> R { impl(fills) finish }";
+        let main = "mod main; import common {macro common3} import supplier {macro resolve} host fn make[A]() -> A; fn run() -> . { let _selected = common3(.() { make() })(.() { make() })(.() { resolve(.() { make() }) }); () }";
         let package = lowered_package(&[
             ("common.kio", COMMON_RESULT_FILLS),
-            ("macros.kio", FINAL_SUCCESSOR_MACROS),
+            ("supplier.kio", supplier),
             ("main.kio", main),
         ]);
         crate::pass::typecheck_core::apply::fills::reset_fill_relation_work();
@@ -15019,8 +15048,8 @@ fn explicit(value: Token) -> Token { generic[Token](value) }
         );
         assert_eq!(
             crate::pass::typecheck_core::apply::context_wakes(),
-            2,
-            "the two newly concrete producer expectations each wake once: {work:?}"
+            0,
+            "the stored continuations consume both wave results without a separate wake: {work:?}"
         );
         assert!(
             work.producer_request_visits <= 18,
@@ -15950,13 +15979,13 @@ fn generic_last() -> . {
             ),
         ] {
             let source = format!(
-                "mod main; import __comptime__; pure fn solve_impl( ct: __Comptime__, fills: __Fill_ctx__, a: __Type__, b: __Type__, fixed: __Type__, _first: __Checked_term__, _second: __Checked_term__, value: __Checked_term__ ) -> (__Checked_term__ & __Fill_ctx__) {{ ( __intrinsic_pair__( ct, __term_unit__(ct), __intrinsic_pair__(ct, __term_unit__(ct), value) ), {relations} ) }} macro solve : [A] [B] [Fixed] (. -> A) -> (. -> B) -> Fixed -> (A & B & Fixed) {{ impl(fills) solve_impl; }}; fn run() -> . {{ let _result = solve(.() {{ () }})(.() {{ () }})(()); () }}"
+                "mod main; import __comptime__; pure fn solve_impl( ct: __Comptime__, fills: __Fill_ctx__, a: __Type__, b: __Type__, fixed: __Type__, _first: __Checked_term__, _second: __Checked_term__, value: __Checked_term__ ) -> (__Checked_term__ & __Fill_ctx__) {{ ( __intrinsic_pair__( ct, __term_unit__(ct), __intrinsic_pair__(ct, __term_unit__(ct), value) ), {relations} ) }} macro solve : [A] [B] [Fixed] (. -> A) -> (. -> B) -> Fixed -> (A & B & Fixed) {{ impl(fills) solve_impl; }}; host fn provide[T]() -> T; fn run() -> . {{ let _result = solve(.() {{ provide() }})(.() {{ provide() }})(()); () }}"
             );
             let package = lowered_package(&[("main.kio", &source)]);
             let original = retained_call_at(
                 &package,
                 "main",
-                source_span(&source, "solve(.() { () })(.() { () })(())"),
+                source_span(&source, "solve(.() { provide() })(.() { provide() })(())"),
             );
             let observer =
                 crate::pass::typecheck_core::apply::fills::observe_returned_fill_relations_at(
@@ -22888,26 +22917,6 @@ fn generic_last() -> . {
         );
     }
 
-    fn assert_marked_polymorphic_return_error(errors: &[Error], span: Span) {
-        assert_eq!(
-            errors.len(),
-            1,
-            "the missing result anchor must be the only diagnostic: {errors:#?}"
-        );
-        let Error::Type(diagnostic) = &errors[0] else {
-            panic!("the missing result anchor must be a type error: {errors:#?}")
-        };
-        assert_eq!(diagnostic.span, span);
-        assert_eq!(
-            diagnostic.message,
-            "this polymorphic `fn` needs an independently known result type before its body is checked"
-        );
-        assert_eq!(
-            diagnostic.help(),
-            Some("write a concrete return annotation or provide an enclosing expected result")
-        );
-    }
-
     #[test]
     fn retained_fixed_result_macro_closes_and_evaluates_once() {
         check_package_sources(&["mod main; host type I32; host fn witness() -> I32; fn identity[T](value: T) -> T { value } fn consume[T](_f: T -> T, _value: T) -> . { () } fn run() -> . { consume(.(value) { identity(value) }, witness()) }"])
@@ -23574,6 +23583,31 @@ fn generic_last() -> . {
     }
 
     #[test]
+    fn public_callback_result_after_a_computed_parameter_is_available_to_the_action() {
+        let macros = "mod macros; import __comptime__;
+            pure fn natural_impl(_c: __Comptime__, _s: __Type__, value: __Checked_term__, _r: .) -> __Checked_term__ { value }
+            pub macro natural : [S] S -> [R] R { impl natural_impl }
+            pure fn project(ct: __Comptime__, fills: __Fill_ctx__, _s: __Type__, r: __Type__, value: __Checked_term__, cb: __Checked_term__) -> __Checked_term__ & __Fill_ctx__ {
+                let _shape = __type_view__(ct, r);
+                (__term_call__(ct, __term_type__(ct, cb), cb, value), fills)
+            }
+            pub macro contextual : [S] [R] S -> (S -> R) -> R { impl(fills) project }";
+        let main = "mod main; import macros { macro natural; macro contextual }
+            fn identity[A](x: A) -> A { x }
+            fn supply() -> [A] A -> A { identity }
+            fn run() -> . { let _result = contextual(natural(()))(.(_x) { supply() }); () }";
+        let package = lowered_package(&[("macros.kio", macros), ("main.kio", main)]);
+        crate::pass::typecheck_core::apply::reset_lambda_body_entries("main");
+        let (checked, scope) = check_retained_success(&package);
+        validate_substituted_package(checked.substituted())
+            .expect("late callback passes standalone Prime");
+        assert_eq!(scope.memo().user_macro_template_executions(), 2);
+        let entries = crate::pass::typecheck_core::apply::take_lambda_body_entries();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].span, source_span(main, ".(_x) { supply() }"));
+    }
+
+    #[test]
     fn fills_pre_input_result_selects_a_contextual_header_without_entering_its_body() {
         let callback = ".(value) { value }";
         for call in [
@@ -24185,7 +24219,13 @@ fn generic_last() -> . {
             "fill(make(), .() { () })",
             "make()",
         );
-        assert!(crate::pass::typecheck_core::apply::take_lambda_body_entries().is_empty());
+        assert_eq!(
+            crate::pass::typecheck_core::apply::take_lambda_body_entries(),
+            vec![crate::pass::typecheck_core::apply::LambdaBodyEntry {
+                span: source_span(main, ".() { () }"),
+                macro_executions: 0
+            }]
+        );
     }
 
     #[test]
@@ -24997,7 +25037,7 @@ fn generic_last() -> . {
     }
 
     #[test]
-    fn fills_linked_factory_header_selects_unentered_lambda_once() {
+    fn fills_linked_factory_header_checks_the_selected_lambda_once() {
         use crate::pass::typecheck_core::apply::fills::{
             ProjectedHeaderPhase as Phase, ProjectedHeaderWorkEvent as Event,
         };
@@ -25041,7 +25081,7 @@ fn generic_last() -> . {
                 crate::pass::typecheck_core::apply::take_lambda_body_entries(),
                 vec![crate::pass::typecheck_core::apply::LambdaBodyEntry {
                     span: source_span(&main, ".(identity) { identity(()) }"),
-                    macro_executions: 1,
+                    macro_executions: 0,
                 }],
             );
             let events = crate::pass::typecheck_core::apply::fills::projected_header_work();
@@ -25148,6 +25188,7 @@ fn generic_last() -> . {
                 Event::Work(Phase::Install, 1),
                 Event::Link(0),
                 Event::Link(1),
+                Event::Work(Phase::SelectLinkedHeaders, 0),
                 Event::Seal(0),
                 Event::Seal(1),
             ],
@@ -25714,7 +25755,123 @@ fn generic_last() -> . {
     }
 
     #[test]
-    fn fills_ambient_polymorphic_unanchored_result_stops_before_body_entry() {
+    fn ordinary_argument_holes_receive_the_connected_result_expectation() {
+        let declarations = "mod main; fn keep[T](a: T) -> T { a } fn identity[A](a: A) -> A { a }";
+        for expression in [
+            "keep(identity[_])",
+            "keep(keep(identity[_]))",
+            "keep(.(x) { x })",
+        ] {
+            let main = format!("{declarations} fn witness() -> . -> . {{ {expression} }}");
+            let package = lowered_package(&[("main.kio", &main)]);
+            let (checked, _) = check_retained_success(&package);
+            validate_substituted_package(checked.substituted())
+                .expect("ordinary result context passes standalone Prime");
+        }
+        let main =
+            format!("{declarations} fn witness() -> . -> . {{ let v = identity[_]; keep(v) }}");
+        let package = lowered_package(&[("main.kio", &main)]);
+        let (_, _, errors) = check_retained_module_error(&package, "main");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.diag().1.contains("cannot infer type argument"))
+        );
+    }
+
+    #[test]
+    fn surrounding_call_context_reaches_only_returned_components() {
+        let declarations = "mod main; type Mono = . -> .; fn keep[T](a: T) -> T { a }
+            fn identity[A](a: A) -> A { a }
+            host fn ordered[A][B](_a: A, _b: B) -> B -> A;
+            host fn nested[A][B](_a: A, _b: B) -> ((A -> A) -> .) -> B;
+            host fn fixed[A]() -> . -> A;
+            host fn use_one[A](f: . -> A) -> A;
+            host fn consumes[A](f: . -> A) -> .;
+            host fn supply[A]() -> A;
+            host fn ignores[A][B](_a: A, _b: B) -> A;";
+        for (result, expression) in [
+            ("Mono", "use_one(keep(fixed()))"),
+            ("Mono", "keep(.() { supply() })"),
+            (". -> Mono", "keep(ordered(identity[_], ()))"),
+            ("Mono -> .", "keep(ordered((), identity[_]))"),
+            ("Mono -> Mono", "keep(ordered(identity[_], identity[_]))"),
+            (
+                "((Mono -> Mono) -> .) -> .",
+                "keep(nested(identity[_], ()))",
+            ),
+        ] {
+            let main = format!("{declarations} fn witness() -> {result} {{ {expression} }}");
+            let package = lowered_package(&[("main.kio", &main)]);
+            let (checked, _) = check_retained_success(&package);
+            validate_substituted_package(checked.substituted())
+                .expect("retained result component passes standalone Prime");
+        }
+        for expression in [
+            "keep(ignores((), identity[_]))",
+            "consumes(keep(fixed()))",
+            "let f = keep(fixed()); let _ = use_one(f); ()",
+        ] {
+            let main = format!("{declarations} fn witness() -> . {{ {expression} }}");
+            let package = lowered_package(&[("main.kio", &main)]);
+            let (_, _, errors) = check_retained_module_error(&package, "main");
+            assert!(
+                errors
+                    .iter()
+                    .any(|error| error.diag().1.contains("cannot infer type argument"))
+            );
+        }
+    }
+
+    #[test]
+    fn nested_inferred_and_written_callback_results_share_the_ordinary_driver() {
+        use crate::pass::typecheck_core::apply::{
+            reset_lambda_body_entries, take_callback_driver_peak, take_lambda_body_entries,
+        };
+        let macros = "mod macros; import __comptime__;
+            pure fn inspect(ct: __Comptime__, fills: __Fill_ctx__, target: __Type__, callback: __Checked_term__) -> (__Checked_term__ & __Fill_ctx__) {
+                let _shape = __type_view__(ct, target);
+                (__term_call__(ct, __term_type__(ct, callback), callback, __term_unit__(ct)), fills)
+            }
+            pub macro inspect_callback : [T] (. -> T) -> T { impl(fills) inspect }";
+        for opening in ["inspect_callback(.{ ", "inspect_callback[.](.() -> . { "] {
+            let mut first_depth = None;
+            for depth in [2, 64] {
+                let calls = format!("{}(){}", opening.repeat(depth), " })".repeat(depth));
+                let main = format!(
+                    "mod main; import macros {{ macro inspect_callback }} fn run() -> . {{ let result = {calls}; result }}"
+                );
+                // Recursive-descent parsing is separate from the callback driver's stack bound.
+                let package = std::thread::Builder::new()
+                    .stack_size(8 * 1024 * 1024)
+                    .spawn(move || lowered_package(&[("macros.kio", macros), ("main.kio", &main)]))
+                    .unwrap()
+                    .join()
+                    .unwrap();
+                reset_lambda_body_entries("main");
+                take_callback_driver_peak();
+                let (checked, scope) = check_retained_success(&package);
+                validate_substituted_package(checked.substituted())
+                    .expect("the nested result passes standalone Prime");
+                assert_eq!(scope.memo().user_macro_template_executions(), depth);
+                let entries = take_lambda_body_entries();
+                assert_eq!(entries.len(), depth);
+                let distinct: std::collections::HashSet<_> =
+                    entries.iter().map(|event| event.span).collect();
+                assert_eq!(distinct.len(), depth);
+                let peak = take_callback_driver_peak();
+                assert!(peak > 0);
+                assert_eq!(
+                    *first_depth.get_or_insert(peak),
+                    peak,
+                    "native driver depth grows with callback nesting"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fills_independent_generic_result_is_available_to_the_action() {
         crate::pass::typecheck_core::apply::reset_terminal_public_layer_work();
         crate::pass::typecheck_core::apply::fills::reset_projected_header_work();
         crate::pass::typecheck_core::apply::reset_lambda_body_entries("main");
@@ -25726,19 +25883,18 @@ fn generic_last() -> . {
             "main",
             source_span(main, "relay(.[A](value: A) { value })(())"),
         );
-        let (elaborations, scope, errors) = check_retained_module_error(&package, "main");
-
-        assert_marked_polymorphic_return_error(
-            &errors,
-            source_span(main, ".[A](value: A) { value }"),
-        );
-        assert_retained_call_unpublished(&elaborations, "main", &original);
+        let (checked, scope) = check_retained_success(&package);
+        assert_retained_call_published(checked.elaborations(), "main", &original);
+        validate_substituted_package(checked.substituted())
+            .expect("the independent generic result retains its lexical binders in Prime");
+        assert_eq!(scope.memo().user_macro_template_executions(), 1);
         assert_eq!(
-            scope.memo().user_macro_template_executions(),
-            1,
-            "the header permits the action, but its transcript supplies no result anchor"
+            crate::pass::typecheck_core::apply::take_lambda_body_entries(),
+            vec![crate::pass::typecheck_core::apply::LambdaBodyEntry {
+                span: source_span(main, ".[A](value: A) { value }"),
+                macro_executions: 0
+            }]
         );
-        assert!(crate::pass::typecheck_core::apply::take_lambda_body_entries().is_empty());
         use crate::pass::typecheck_core::apply::fills::{
             ProjectedHeaderPhase as Phase, ProjectedHeaderWorkEvent as Event,
         };
@@ -25756,12 +25912,12 @@ fn generic_last() -> . {
                 Event::Seal(0),
                 Event::Seal(1),
             ],
-            "complete headers precede the action without admitting body-derived result synthesis"
+            "the independent result precedes ordinary header reservation and sealing"
         );
     }
 
     #[test]
-    fn fills_ambient_interleaved_higher_kinded_lambda_requires_result_anchor() {
+    fn fills_independent_higher_kinded_result_retains_interleaved_binders() {
         crate::pass::typecheck_core::apply::fills::reset_projected_header_work();
         crate::pass::typecheck_core::apply::reset_lambda_body_entries("main");
         let main = "mod main; import macros {macro relay} fn run() -> . { relay(.[*F](first: F[.])[A](second: A) -> _ { second })(()) }";
@@ -25769,15 +25925,18 @@ fn generic_last() -> . {
         let package =
             lowered_package(&[("macros.kio", CROSS_LAYER_FILLS_MACRO), ("main.kio", main)]);
         let original = retained_call_at(&package, "main", source_span(main, call));
-        let (elaborations, scope, errors) = check_retained_module_error(&package, "main");
-
-        assert_marked_polymorphic_return_error(
-            &errors,
-            source_span(main, ".[*F](first: F[.])[A](second: A) -> _ { second }"),
-        );
-        assert_retained_call_unpublished(&elaborations, "main", &original);
+        let (checked, scope) = check_retained_success(&package);
+        assert_retained_call_published(checked.elaborations(), "main", &original);
+        validate_substituted_package(checked.substituted())
+            .expect("the independent generic result retains its lexical binders in Prime");
         assert_eq!(scope.memo().user_macro_template_executions(), 1);
-        assert!(crate::pass::typecheck_core::apply::take_lambda_body_entries().is_empty());
+        assert_eq!(
+            crate::pass::typecheck_core::apply::take_lambda_body_entries(),
+            vec![crate::pass::typecheck_core::apply::LambdaBodyEntry {
+                span: source_span(main, ".[*F](first: F[.])[A](second: A) -> _ { second }"),
+                macro_executions: 0
+            }]
+        );
         use crate::pass::typecheck_core::apply::fills::{
             ProjectedHeaderPhase as Phase, ProjectedHeaderWorkEvent as Event,
         };
@@ -25820,7 +25979,7 @@ fn generic_last() -> . {
     }
 
     #[test]
-    fn fills_ambient_polymorphic_result_enters_one_body_after_action() {
+    fn fills_ambient_polymorphic_result_checks_one_independent_body() {
         for (signature, lambda) in [
             ("fn run() -> [B] B -> String", ".[A](value: A) { \"ok\" }"),
             (
@@ -25848,9 +26007,9 @@ fn generic_last() -> . {
                 crate::pass::typecheck_core::apply::take_lambda_body_entries(),
                 vec![crate::pass::typecheck_core::apply::LambdaBodyEntry {
                     span: source_span(&main, lambda),
-                    macro_executions: 1,
+                    macro_executions: 0,
                 }],
-                "the generic source body must enter once, after the finite fill action"
+                "the generic source body supplies its independently checked return once"
             );
             assert_retained_call_published(checked.elaborations(), "main", &original);
             validate_substituted_package(checked.substituted())
@@ -25879,7 +26038,7 @@ fn generic_last() -> . {
             crate::pass::typecheck_core::apply::take_lambda_body_entries(),
             vec![crate::pass::typecheck_core::apply::LambdaBodyEntry {
                 span: source_span(&main, lambda),
-                macro_executions: 1,
+                macro_executions: 0,
             }]
         );
         assert_retained_call_unpublished(&elaborations, "main", &original);
@@ -26313,7 +26472,7 @@ fn generic_last() -> . {
             &canonical_source,
             &canonical_call,
             &[left, right],
-            &[1, 1],
+            &[0, 0],
             vec![
                 leaf(&[0], 0, None),
                 leaf(&[1, 0], 1, Some(0)),
@@ -26354,7 +26513,7 @@ fn generic_last() -> . {
             "certified canonical pair from FinalPreflight",
             &bypass_spanned_source,
             &[left, right],
-            &[1, 1],
+            &[0, 0],
         );
 
         reset_observations(bypass_projected_span);
@@ -26423,7 +26582,7 @@ fn generic_last() -> . {
             &contextual_source,
             &contextual_call,
             &[contextual_left, contextual_right],
-            &[1, 1],
+            &[0, 0],
             vec![
                 leaf(&[0], 0, None),
                 leaf(&[1, 0], 1, Some(0)),
@@ -26473,7 +26632,7 @@ fn generic_last() -> . {
             "certified contextual pair from FinalPreflight",
             &contextual_spanned_source,
             &[contextual_left, contextual_right],
-            &[1, 1],
+            &[0, 0],
         );
 
         reset_observations(contextual_packet_span);
@@ -26547,7 +26706,7 @@ fn generic_last() -> . {
             &nested_source,
             &nested_call,
             &[left, middle, right],
-            &[1, 1, 1],
+            &[0, 0, 0],
             vec![
                 leaf(&[0], 0, None),
                 leaf(&[1, 0], 1, Some(0)),

@@ -638,6 +638,21 @@ where
         }
     }
 
+    /// Give the written occurrence a distinct snapshot identity. Its semantic key
+    /// already supplied the node’s hash when this handle was created.
+    #[cfg(feature = "surface")]
+    pub(super) fn fresh_occurrence(&self) -> Self {
+        Self {
+            node: Arc::new(InternedTypeNode {
+                hash: self.node.hash,
+                ty: self.as_type().clone(),
+            }),
+            exact: None,
+            identity_canonical: self.identity_canonical,
+            requirement_source: self.requirement_source.clone(),
+        }
+    }
+
     fn from_shared_node(node: Arc<InternedTypeNode<P>>, ty: &Type<P>) -> Self {
         let exact = (!representation_exact(&node.ty, ty)).then(|| Arc::new(ty.clone()));
         Self {

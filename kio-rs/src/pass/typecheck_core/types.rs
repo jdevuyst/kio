@@ -47,11 +47,33 @@ pub fn type_contains_infer<P>(ty: &crate::ast::Type<P>) -> bool
 where
     P: crate::ast::Phase,
 {
+    type_tree_contains(ty, |node| matches!(node, crate::ast::Type::Infer { .. }))
+}
+
+/// The solver resolves inference goals and rejects surviving source placeholders.
+#[cfg(feature = "surface")]
+pub(super) fn type_requires_zonking(ty: &crate::ast::Type<crate::ast::Lowered>) -> bool {
+    type_tree_contains(ty, |node| {
+        matches!(
+            node,
+            crate::ast::Type::Goal { .. } | crate::ast::Type::Infer { .. }
+        )
+    })
+}
+
+fn type_tree_contains<P: crate::ast::Phase>(
+    ty: &crate::ast::Type<P>,
+    predicate: impl Fn(&crate::ast::Type<P>) -> bool,
+) -> bool {
     let mut pending = vec![ty];
     while let Some(ty) = pending.pop() {
+        if predicate(ty) {
+            return true;
+        }
         match ty {
-            crate::ast::Type::Infer { .. } => return true,
-            crate::ast::Type::Unit { .. } | crate::ast::Type::Bottom { .. } => {}
+            crate::ast::Type::Infer { .. }
+            | crate::ast::Type::Unit { .. }
+            | crate::ast::Type::Bottom { .. } => {}
             crate::ast::Type::Function { param, ret, .. } => {
                 pending.push(ret);
                 pending.push(param);

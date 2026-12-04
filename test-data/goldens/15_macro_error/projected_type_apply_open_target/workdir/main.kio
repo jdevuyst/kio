@@ -2,7 +2,9 @@ mod main;
 
 import macros { macro inspect_apply }
 
+host fn unknown[T]() -> T;
+
 fn witness() {
-  let _inspected = inspect_apply(.{ () });
+  let _inspected = inspect_apply(.{ unknown() });
   ()
 }

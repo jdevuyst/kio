@@ -524,6 +524,7 @@ pub(crate) fn record_lambda_body_entry(span: Span, tcx: &TypeCtx<'_, '_, crate::
         if *module_path != tcx.env.module_path {
             return;
         }
+        CALLBACK_DRIVER_PEAK.update(|peak| peak.max(NATIVE_DRIVER_DEPTH.get()));
         entries.push(LambdaBodyEntry {
             span,
             macro_executions: tcx.env.memo.user_macro_template_executions(),
@@ -5056,6 +5057,24 @@ struct OpenGoalCall<'m> {
 
 #[cfg(feature = "surface")]
 impl<'m> OpenGoalCall<'m> {
+    fn transcript_type_argument(
+        &self,
+        owner: crate::ast::TypeGoalOwner,
+        index: usize,
+        tcx: &TypeCtx<'m, '_, crate::ast::Lowered>,
+    ) -> Option<InternedType<crate::ast::Lowered>> {
+        let binder = &self.shape.binders[index];
+        let ty = self.replacements.get(owner, &binder.name)?;
+        match self.shape.type_args.get(index).copied() {
+            Some(CallArgRef::Type(written))
+                if !matches!(written, crate::ast::Type::Infer { .. }) =>
+            {
+                Some(tcx.written_requirement(ty, written.span()))
+            }
+            _ => Some(ty),
+        }
+    }
+
     fn begin(
         shape: GoalCallShape<'m>,
         owner: crate::ast::TypeGoalOwner,
@@ -5687,6 +5706,7 @@ type OrdinaryDriverBridgeResume<'m> = Box<
 #[cfg(feature = "surface")]
 enum OrdinaryDriverBridge<'m> {
     Direct(frontier::OpenRetainedPremise<'m>),
+    Callback(frontier::OpenRetainedPremise<'m>),
     Chain(Vec<frontier::OpenRetainedPremise<'m>>),
 }
 
@@ -5694,14 +5714,14 @@ enum OrdinaryDriverBridge<'m> {
 impl<'m> OrdinaryDriverBridge<'m> {
     fn owners(&self) -> &[frontier::OpenRetainedPremise<'m>] {
         match self {
-            Self::Direct(owner) => std::slice::from_ref(owner),
+            Self::Direct(owner) | Self::Callback(owner) => std::slice::from_ref(owner),
             Self::Chain(owners) => owners,
         }
     }
 
     fn owners_mut(&mut self) -> &mut [frontier::OpenRetainedPremise<'m>] {
         match self {
-            Self::Direct(owner) => std::slice::from_mut(owner),
+            Self::Direct(owner) | Self::Callback(owner) => std::slice::from_mut(owner),
             Self::Chain(owners) => owners,
         }
     }
@@ -5752,9 +5772,24 @@ type OrdinaryDriverAncestorResume<'m> = Box<
 >;
 
 #[cfg(feature = "surface")]
+type OrdinaryDriverProducerResume<'m> = Box<
+    dyn for<'a, 'e> FnOnce(
+            Box<fills::ProducerTurn<'m>>,
+            OpenOrdinaryChildAdvance<'m>,
+            &mut frontier::ConnectedCallFrontier<'a, 'm>,
+            &mut TypeCtx<'m, 'e, crate::ast::Lowered>,
+        ) -> Result<OrdinaryDriverStep<'m>, Error>
+        + 'm,
+>;
+
+#[cfg(feature = "surface")]
 enum OrdinaryDriverHandoff<'m> {
     Current(OrdinaryDriverCurrentResume<'m>),
     Open(OrdinaryDriverOpenResume<'m>),
+    Producer {
+        turn: Box<fills::ProducerTurn<'m>>,
+        resume: OrdinaryDriverProducerResume<'m>,
+    },
     Bridge {
         bridge: OrdinaryDriverBridge<'m>,
         resume: OrdinaryDriverBridgeResume<'m>,
@@ -5818,6 +5853,15 @@ impl<'m> OrdinaryDriverStep<'m> {
                             step.and_then(frontier, tcx, next)
                         }))
                     }
+                    OrdinaryDriverHandoff::Producer { turn, resume } => {
+                        OrdinaryDriverHandoff::Producer {
+                            turn,
+                            resume: Box::new(move |turn, result, frontier, tcx| {
+                                let step = resume(turn, result, frontier, tcx)?;
+                                step.and_then(frontier, tcx, next)
+                            }),
+                        }
+                    }
                     OrdinaryDriverHandoff::Bridge { bridge, resume } => {
                         OrdinaryDriverHandoff::Bridge {
                             bridge,
@@ -5865,6 +5909,7 @@ struct ActiveOrdinaryDriverChild<'m> {
 
 #[cfg(feature = "surface")]
 struct OrdinaryDriverFrame<'m> {
+    policy: OrdinaryDriverPolicy,
     parent: frontier::OpenRetainedPremise<'m>,
     next_mode: frontier::FrontierMode,
     inherited_mode: frontier::FrontierMode,
@@ -5880,12 +5925,15 @@ enum OrdinaryDriverAncestorLocation {
     Current,
     Parent(usize),
     Bridge(usize, usize),
+    Producer(usize),
 }
 
 #[cfg(feature = "surface")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OrdinaryCompletionDemand {
     GoalFreeValue,
+    /// Preserve a returned call’s forall until the projected callback can use peer evidence.
+    CallbackResult,
     ImmediateCallee,
     PublicHeader,
 }
@@ -5895,6 +5943,43 @@ enum OrdinaryCompletionDemand {
 enum OrdinaryActionPolicy {
     Ordinary,
     PreInput,
+    IndependentCallback,
+}
+
+#[cfg(feature = "surface")]
+#[derive(Clone, Copy)]
+struct OrdinaryDriverPolicy {
+    actions: OrdinaryActionPolicy,
+    public_header_only: bool,
+}
+
+#[cfg(all(test, feature = "surface"))]
+thread_local! {
+    static NATIVE_DRIVER_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static CALLBACK_DRIVER_PEAK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(all(test, feature = "surface"))]
+struct NativeDriverEntry;
+
+#[cfg(all(test, feature = "surface"))]
+impl NativeDriverEntry {
+    fn enter() -> Self {
+        NATIVE_DRIVER_DEPTH.update(|depth| depth + 1);
+        Self
+    }
+}
+
+#[cfg(all(test, feature = "surface"))]
+impl Drop for NativeDriverEntry {
+    fn drop(&mut self) {
+        NATIVE_DRIVER_DEPTH.update(|depth| depth - 1);
+    }
+}
+
+#[cfg(all(test, feature = "surface"))]
+pub(crate) fn take_callback_driver_peak() -> usize {
+    CALLBACK_DRIVER_PEAK.replace(0)
 }
 
 #[cfg(feature = "surface")]
@@ -5982,6 +6067,7 @@ enum EquationProgress {
 #[cfg(feature = "surface")]
 struct PendingExpectedResult {
     expected: OwnerBoundType,
+    context_wait: Option<Box<RetainedCompletionWait>>,
     progress: EquationProgress,
 }
 
@@ -5990,6 +6076,7 @@ impl PendingExpectedResult {
     fn new(expected: OwnerBoundType) -> Self {
         Self {
             expected,
+            context_wait: None,
             progress: EquationProgress::Initial,
         }
     }
@@ -6340,6 +6427,51 @@ impl Drop for RetainedCompletionWait {
 impl OrdinaryChildContinuation<'_> {
     fn is_completion_wait(&self) -> bool {
         matches!(self.suspension, OrdinarySuspension::Completion)
+    }
+
+    fn requests_result_context(
+        &self,
+        store: &GoalStore,
+        span: Span,
+        tcx: &TypeCtx<'_, '_, crate::ast::Lowered>,
+        needed: impl Fn(crate::ast::TypeGoalRef) -> bool,
+    ) -> Result<bool, Error> {
+        let delta = self.child.completion_delta();
+        if let PlannedOrdinaryValue::Lambda(PlannedOrdinaryLambda {
+            state:
+                OrdinaryLambdaState::Body {
+                    body,
+                    selection:
+                        OrdinaryLambdaSelection::Synthesizing {
+                            annotated_return: None,
+                        },
+                    ..
+                },
+            ..
+        }) = self.cursor.planned.observed()
+            && body.cursor.can_accept_result_context()
+            && let Some(expected) = &self.cursor.expected
+        {
+            let expected = expected
+                .clone()
+                .into_scoped(self.child.owner(), store, span)?;
+            let expected = store.zonk_for_progress(delta, expected, tcx)?;
+            if let crate::ast::Type::Goal { goal, args, .. } = expected.ty().as_type()
+                && args.is_empty()
+                && needed(*goal)
+                && store
+                    .completion_wait_for_goal(delta, *goal, span)?
+                    .is_some()
+            {
+                return Ok(true);
+            }
+        }
+        self.cursor
+            .visit_completion_waits(delta, |wait, origin, _| {
+                Ok(store
+                    .current_completion_goal(wait, origin, span)?
+                    .is_some_and(&needed))
+            })
     }
 }
 
@@ -6821,7 +6953,7 @@ struct OrdinaryValueCursor<'m> {
 enum CompletionNode<'a, 'm> {
     Value(&'a OrdinaryValueCursor<'m>, &'a GoalDelta),
     Lambda(&'a PlannedOrdinaryLambda<'m>),
-    Call(&'a OrdinaryCallContinuation<'m>),
+    Call(&'a OrdinaryCallContinuation<'m>, &'a GoalDelta),
 }
 
 #[cfg(feature = "surface")]
@@ -6834,6 +6966,7 @@ impl<'m> OrdinaryValueCursor<'m> {
         mut visit: impl FnMut(
             super::goals::CompletionWait,
             &super::goals::GoalDelta,
+            Option<&AdvancingOrdinaryCall<'m>>,
         ) -> Result<bool, Error>,
     ) -> Result<bool, Error> {
         let mut nodes = vec![CompletionNode::Value(self, delta)];
@@ -6864,7 +6997,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                         let origin = lambda_owners.owners.last().expect("retained lambda owner");
                         #[cfg(test)]
                         record_completion_work(|work| work.origin_visits += 1);
-                        if visit(wait.0, origin.completion_delta())? {
+                        if visit(wait.0, origin.completion_delta(), None)? {
                             return Ok(true);
                         }
                     }
@@ -6875,13 +7008,21 @@ impl<'m> OrdinaryValueCursor<'m> {
                     | OrdinaryLambdaState::Unselected
                     | OrdinaryLambdaState::Waiting(_) => {}
                 },
-                CompletionNode::Call(call) => {
+                CompletionNode::Call(call, delta) => {
                     let open = match call {
                         OrdinaryCallContinuation::Advancing(advancing)
                         | OrdinaryCallContinuation::AdvancingLayer(AdvancingOrdinaryLayer {
                             advancing,
                             ..
                         }) => {
+                            if let Some(wait) = advancing
+                                .pending_expected_result
+                                .as_ref()
+                                .and_then(|pending| pending.context_wait.as_deref())
+                                && visit(wait.0, delta, Some(advancing))?
+                            {
+                                return Ok(true);
+                            }
                             for pending in &advancing.pending {
                                 nodes.push(CompletionNode::Value(
                                     &pending.child.cursor,
@@ -6942,19 +7083,26 @@ impl<'m> OrdinaryValueCursor<'m> {
                 CompletionNode::Value(cursor, delta) => match cursor.planned.observed() {
                     PlannedOrdinaryValue::Lambda(lambda) => {
                         if let OrdinaryLambdaState::Waiting(wait) = &lambda.state
-                            && visit(wait.0, delta)?
+                            && visit(wait.0, delta, None)?
                         {
                             return Ok(true);
                         }
                         nodes.push(CompletionNode::Lambda(lambda))
                     }
-                    PlannedOrdinaryValue::Call(call) => nodes.push(CompletionNode::Call(call)),
+                    PlannedOrdinaryValue::Call(call) => {
+                        nodes.push(CompletionNode::Call(call, delta))
+                    }
                     PlannedOrdinaryValue::UserMacro(call) => match &call.state {
                         PlannedUserMacroCallState::Advancing(call) => {
-                            nodes.push(CompletionNode::Call(call))
+                            nodes.push(CompletionNode::Call(call, delta))
                         }
                         PlannedUserMacroCallState::Fills(state) => {
-                            state.push_completion_nodes(&mut nodes)
+                            if let Some(wait) = state.terminal_wait()
+                                && visit(wait, delta, None)?
+                            {
+                                return Ok(true);
+                            }
+                            state.push_completion_nodes(delta, &mut nodes)
                         }
                         PlannedUserMacroCallState::Completed {
                             completion_wait: Some(wait),
@@ -6962,7 +7110,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                         } => {
                             #[cfg(test)]
                             record_completion_work(|work| work.origin_visits += 1);
-                            if visit(wait.0, delta)? {
+                            if visit(wait.0, delta, None)? {
                                 return Ok(true);
                             }
                         }
@@ -7032,7 +7180,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                     PlannedOrdinaryValue::Literal(Some(wait)) => {
                         #[cfg(test)]
                         record_completion_work(|work| work.origin_visits += 1);
-                        if visit(wait.0, delta)? {
+                        if visit(wait.0, delta, None)? {
                             return Ok(true);
                         }
                     }
@@ -7060,13 +7208,13 @@ impl<'m> OrdinaryValueCursor<'m> {
     }
 
     fn completion_changed(&self, delta: &GoalDelta, store: &GoalStore) -> Result<bool, Error> {
-        self.visit_completion_waits(delta, |wait, delta| {
+        self.visit_completion_waits(delta, |wait, delta, _| {
             store.completion_wait_changed(wait, delta, self.source.span())
         })
     }
 
     fn has_completion_wait(&self, delta: &GoalDelta) -> bool {
-        self.visit_completion_waits(delta, |_, _| Ok(true))
+        self.visit_completion_waits(delta, |_, _, _| Ok(true))
             .expect("infallible wait visit")
     }
 
@@ -7075,19 +7223,33 @@ impl<'m> OrdinaryValueCursor<'m> {
         delta: &GoalDelta,
         boundary: crate::ast::TypeGoalOwner,
         store: &GoalStore,
+        tcx: &TypeCtx<'_, '_, crate::ast::Lowered>,
     ) -> Result<(), Error> {
-        self.visit_completion_waits(delta, |wait, delta| {
+        let mut relayed = None;
+        self.visit_completion_waits(delta, |wait, delta, call| {
             store.validate_completion_wait_origin(wait, delta, self.source.span())?;
             assert!(
                 !store.completion_wait_changed(wait, delta, self.source.span())?,
                 "a source barrier tested stale completion evidence"
             );
             if !store.completion_wait_outside_boundary(wait, boundary, self.source.span())? {
+                if let Some(call) = call {
+                    if !call.pending.is_empty() {
+                        // This equation relays an operand’s request. Prefer
+                        // the originating premise when it is also blocked.
+                        relayed.get_or_insert(wait);
+                        return Ok(false);
+                    }
+                    store.require_goal_free_after_delta(delta, call.result.clone(), tcx)?;
+                }
                 return Err(store.completion_wait_error(wait, self.source.span()));
             }
             Ok(false)
         })?;
-        Ok(())
+        match relayed {
+            Some(wait) => Err(store.completion_wait_error(wait, self.source.span())),
+            None => Ok(()),
+        }
     }
 }
 
@@ -7851,6 +8013,38 @@ impl<'m> OrdinaryValueCursor<'m> {
                 | PlannedOrdinaryValue::RecOrder(_)
                 | PlannedOrdinaryValue::RecQuote(_)
                 | PlannedOrdinaryValue::Recursive(_) => return false,
+            }
+        }
+    }
+
+    fn awaits_returned_forall(&self) -> bool {
+        let mut cursor = self;
+        loop {
+            let call = match cursor.planned.observed() {
+                PlannedOrdinaryValue::Let(LetContinuation::Body { body, .. })
+                | PlannedOrdinaryValue::Sequence(SequenceContinuation::Body(body))
+                | PlannedOrdinaryValue::ComputedCall(ComputedCallContinuation::Application {
+                    application: body,
+                    ..
+                }) => {
+                    cursor = &body.cursor;
+                    continue;
+                }
+                PlannedOrdinaryValue::Call(call)
+                | PlannedOrdinaryValue::UserMacro(PlannedUserMacroCall {
+                    state: PlannedUserMacroCallState::Advancing(call),
+                    ..
+                }) => Some(call),
+                PlannedOrdinaryValue::UserMacro(PlannedUserMacroCall {
+                    state: PlannedUserMacroCallState::Fills(state),
+                    ..
+                }) => state.project_call(),
+                _ => None,
+            };
+            match call {
+                Some(OrdinaryCallContinuation::AwaitingReturnedForall { .. }) => return true,
+                Some(OrdinaryCallContinuation::Successor(child)) => cursor = &child.cursor,
+                _ => return false,
             }
         }
     }
@@ -10420,7 +10614,9 @@ impl<'m> OrdinaryValueCursor<'m> {
                         && !matches!(expected, crate::ast::Type::Goal { args, .. } if args.is_empty())
                 });
                 if matches!(returned_head, crate::ast::Type::Forall { .. })
-                    && expected_is_open_whole_goal
+                    && (expected_is_open_whole_goal
+                        || (effective_expected.is_none()
+                            && demand == OrdinaryCompletionDemand::CallbackResult))
                     && mode != frontier::FrontierMode::Final
                 {
                     return Ok(FinishedSelectedLayer::Ready(OrdinaryValueAdvance::pending(
@@ -12032,13 +12228,34 @@ impl<'m> OrdinaryValueCursor<'m> {
             }));
         }
         if expected.is_none() || demand == OrdinaryCompletionDemand::PublicHeader {
-            let goal_free = {
-                let (store, _owner, delta, _publication) = frontier.parts_mut();
-                store
-                    .try_zonk_goal_free(delta, completed.result.clone(), tcx)?
-                    .is_some()
-            };
-            if !goal_free {
+            let (store, _, delta, _) = frontier.parts_mut();
+            let goal_free = store.try_zonk_goal_free(delta, completed.result.clone(), tcx)?;
+            if let Some(result) = goal_free {
+                if demand == OrdinaryCompletionDemand::CallbackResult
+                    && expected.is_none()
+                    && mode != frontier::FrontierMode::Final
+                {
+                    let binders = tcx.in_scope_type_param_binders();
+                    let (head, _) = super::aliases::unfold_and_qualify_state(
+                        result.ty().as_type(),
+                        &tcx.binder_alias_ctx(&binders),
+                        result.ty().identity_is_canonical(),
+                    );
+                    if matches!(head, crate::ast::Type::Forall { .. }) {
+                        let split_after = completed.call.next_slot_offset();
+                        return Ok(OrdinaryValueAdvance::pending(Self {
+                            source,
+                            expected,
+                            planned: PlannedOrdinaryValue::Call(
+                                OrdinaryCallContinuation::AwaitingReturnedForall {
+                                    completed,
+                                    split_after,
+                                },
+                            ),
+                        }));
+                    }
+                }
+            } else {
                 if demand == OrdinaryCompletionDemand::ImmediateCallee
                     && let Some(progress) =
                         Self::retain_callable_progress(&mut completed.result, frontier, tcx)?
@@ -12876,6 +13093,55 @@ impl<'m> OrdinaryValueCursor<'m> {
                     )?;
                     let header_advance =
                         projection.advance_declared_headers(action.span(), mode, frontier, tcx)?;
+                    if let fills::ProjectedHeaderAdvance::Callback(callback) = header_advance {
+                        let fills::ProjectedCallback {
+                            child,
+                            owner,
+                            scope,
+                        } = *callback;
+                        return Ok(OrdinaryDriverStep::Descend(OrdinaryDriverDescend {
+                            child,
+                            inherited_mode: frontier::FrontierMode::RelationProbe,
+                            demand: OrdinaryCompletionDemand::CallbackResult,
+                            handoff: OrdinaryDriverHandoff::Bridge {
+                                bridge: OrdinaryDriverBridge::Callback(owner),
+                                resume: Box::new(move |bridge, body, _, _| {
+                                    let OrdinaryDriverBridge::Callback(owner) = bridge else {
+                                        unreachable!("a callback lost its lexical owner")
+                                    };
+                                    projection.finish_callback(owner, body);
+                                    let continuation = PlannedUserMacroCall {
+                                        action: None,
+                                        state: PlannedUserMacroCallState::Fills(Box::new(
+                                            fills::MarkedCallState::completed(
+                                                action,
+                                                output,
+                                                inferred_type_arg_suffix,
+                                                transcript,
+                                                expected_application,
+                                                projection,
+                                            ),
+                                        )),
+                                    };
+                                    Ok(OrdinaryDriverStep::Continue(Box::new(
+                                        move |frontier, tcx| {
+                                            Self::advance_user_macro_step(
+                                                source,
+                                                expected,
+                                                continuation,
+                                                mode,
+                                                demand,
+                                                action_policy,
+                                                frontier,
+                                                tcx,
+                                            )
+                                        },
+                                    )))
+                                }),
+                            },
+                            scope_exit: OrdinaryDriverScopeExit::RestoreBeforeResume(scope),
+                        }));
+                    }
                     if let fills::ProjectedHeaderAdvance::AtAncestor(request) = header_advance {
                         let owner = request.parent;
                         return Ok(OrdinaryDriverStep::AtAncestor {
@@ -12958,47 +13224,40 @@ impl<'m> OrdinaryValueCursor<'m> {
                     }
                     match projection.advance_pre_inputs(source.span(), mode, frontier, tcx)? {
                         fills::PreInputAdvance::Producer(request) => {
-                            let owner = request.parent;
-                            return Ok(OrdinaryDriverStep::AtAncestor {
-                                owner,
-                                resume: Box::new(move |producer_frontier, tcx| {
-                                    let resumed = projection.resume_pre_input_producer(
-                                        request,
-                                        producer_frontier,
+                            return Ok(projection.drive_producer(
+                                request,
+                                OrdinaryActionPolicy::PreInput,
+                                Box::new(move |mut projection, resumed, frontier, tcx| {
+                                    projection.accept_pre_input_producer(
+                                        &resumed,
+                                        source.span(),
+                                        frontier,
                                         tcx,
                                     )?;
-                                    Ok(Box::new(move |frontier, tcx| {
-                                        projection.accept_pre_input_producer(
-                                            &resumed,
-                                            source.span(),
-                                            frontier,
-                                            tcx,
-                                        )?;
-                                        Self::advance_user_macro_step(
-                                            source,
-                                            expected,
-                                            PlannedUserMacroCall {
-                                                action: None,
-                                                state: PlannedUserMacroCallState::Fills(Box::new(
-                                                    fills::MarkedCallState::completed(
-                                                        action,
-                                                        output,
-                                                        inferred_type_arg_suffix,
-                                                        transcript,
-                                                        expected_application,
-                                                        projection,
-                                                    ),
-                                                )),
-                                            },
-                                            mode,
-                                            demand,
-                                            action_policy,
-                                            frontier,
-                                            tcx,
-                                        )
-                                    }))
+                                    Self::advance_user_macro_step(
+                                        source,
+                                        expected,
+                                        PlannedUserMacroCall {
+                                            action: None,
+                                            state: PlannedUserMacroCallState::Fills(Box::new(
+                                                fills::MarkedCallState::completed(
+                                                    action,
+                                                    output,
+                                                    inferred_type_arg_suffix,
+                                                    transcript,
+                                                    expected_application,
+                                                    projection,
+                                                ),
+                                            )),
+                                        },
+                                        mode,
+                                        demand,
+                                        action_policy,
+                                        frontier,
+                                        tcx,
+                                    )
                                 }),
-                            });
+                            ));
                         }
                         fills::PreInputAdvance::Header { parent } => {
                             return Ok(OrdinaryDriverStep::AtAncestor {
@@ -13061,7 +13320,13 @@ impl<'m> OrdinaryValueCursor<'m> {
                         }
                         fills::PreInputAdvance::Complete => {}
                     }
-                    if action_policy == OrdinaryActionPolicy::PreInput && !mode.executes_actions() {
+                    let open_independent_input = action_policy
+                        == OrdinaryActionPolicy::IndependentCallback
+                        && !projection.public_inputs_settled(&transcript, frontier, tcx)?;
+                    if open_independent_input
+                        || (action_policy == OrdinaryActionPolicy::PreInput
+                            && !mode.executes_actions())
+                    {
                         if mode.is_final_check() {
                             projection.preflight_declared_inputs(frontier, tcx)?;
                         }
@@ -13096,6 +13361,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                         fills,
                         tcx,
                     )?;
+
                     let evaluation =
                         crate::pass::typecheck_full::evaluate_ready_projected_user_macro_action(
                             ready, tcx,
@@ -13154,6 +13420,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                         frontier,
                         tcx,
                     )?;
+                    adoption.terminal_wait = None;
                     let advance = adoption.advance(
                         &mut projection,
                         &mut checked,
@@ -13216,7 +13483,48 @@ impl<'m> OrdinaryValueCursor<'m> {
                             CompletedInFrame::Value(closed_result, inferred_type_arg_suffix),
                         )));
                     }
+                    let wants_parent =
+                        matches!(advance, fills::FillAdoptionAdvance::TerminalContext);
                     let request = match advance {
+                        fills::FillAdoptionAdvance::TerminalContext => {
+                            let span = source.span();
+                            let wait = if let Some(expected) = &expected {
+                                let (store, owner, delta, _) = frontier.parts_mut();
+                                let expected = expected.clone().into_scoped(owner, store, span)?;
+                                let expected = store.zonk_for_progress(delta, expected, tcx)?;
+                                match expected.ty().as_type() {
+                                    crate::ast::Type::Goal { goal, args, .. }
+                                        if args.is_empty() =>
+                                    {
+                                        store.completion_wait_for_goal(delta, *goal, span)?
+                                    }
+                                    _ => None,
+                                }
+                            } else {
+                                None
+                            };
+                            let Some(wait) = wait else {
+                                return Self::continue_projected_adoption_after_producer(
+                                    source,
+                                    expected,
+                                    ready,
+                                    checked,
+                                    adoption,
+                                    projection,
+                                    output,
+                                    inferred_type_arg_suffix,
+                                    expected_application,
+                                    mode,
+                                    demand,
+                                    action_policy,
+                                    frontier,
+                                    tcx,
+                                );
+                            };
+                            RetainedCompletionWait::retain(&mut adoption.terminal_wait, wait);
+
+                            None
+                        }
                         fills::FillAdoptionAdvance::Producer(request) => Some(request),
                         fills::FillAdoptionAdvance::Pending => None,
                         fills::FillAdoptionAdvance::BarrierApplied => {
@@ -13242,78 +13550,25 @@ impl<'m> OrdinaryValueCursor<'m> {
                         }
                     };
                     if let Some(request) = request {
-                        let owner = request.parent;
-                        return Ok(OrdinaryDriverStep::AtAncestor {
-                            owner,
-                            resume: Box::new(move |producer_frontier, tcx| {
-                                let resumed =
-                                    projection.resume_producer(request, producer_frontier, tcx)?;
-                                Ok(Box::new(move |frontier, tcx| {
-                                    let accept_immediately =
-                                        adoption.accepts_resumed_producer_immediately();
-                                    if accept_immediately {
-                                        projection.accept_resumed_producer(
-                                            &resumed,
-                                            source.span(),
-                                            frontier,
-                                            tcx,
-                                        )?;
-                                    }
-                                    adoption.record_producer(&resumed);
-                                    if accept_immediately {
-                                        return Self::continue_projected_adoption_after_producer(
-                                            source,
-                                            expected,
-                                            ready,
-                                            checked,
-                                            adoption,
-                                            projection,
-                                            output,
-                                            inferred_type_arg_suffix,
-                                            expected_application,
-                                            mode,
-                                            demand,
-                                            action_policy,
-                                            frontier,
-                                            tcx,
-                                        );
-                                    }
-                                    let continuation = PlannedUserMacroCall {
-                                        action: None,
-                                        state: PlannedUserMacroCallState::Fills(Box::new(
-                                            fills::MarkedCallState::adopting_fills(
-                                                ready,
-                                                checked,
-                                                adoption,
-                                                projection,
-                                                output,
-                                                inferred_type_arg_suffix,
-                                                expected_application,
-                                            ),
-                                        )),
-                                    };
-                                    Self::advance_user_macro_step(
-                                        source,
-                                        expected,
-                                        continuation,
-                                        mode,
-                                        demand,
-                                        action_policy,
+                        return Ok(projection.drive_producer(
+                            request,
+                            OrdinaryActionPolicy::Ordinary,
+                            Box::new(move |mut projection, resumed, frontier, tcx| {
+                                let accept_immediately =
+                                    adoption.accepts_resumed_producer_immediately();
+                                if accept_immediately {
+                                    projection.accept_resumed_producer(
+                                        &resumed,
+                                        source.span(),
                                         frontier,
                                         tcx,
-                                    )
-                                }))
-                            }),
-                        });
-                    }
-                    return Ok(OrdinaryDriverStep::Ready(OrdinaryValueAdvance::pending(
-                        Self {
-                            source,
-                            expected,
-                            planned: PlannedOrdinaryValue::UserMacro(PlannedUserMacroCall {
-                                action: None,
-                                state: PlannedUserMacroCallState::Fills(Box::new(
-                                    fills::MarkedCallState::adopting_fills(
+                                    )?;
+                                }
+                                adoption.record_producer(&resumed);
+                                if accept_immediately {
+                                    return Self::continue_projected_adoption_after_producer(
+                                        source,
+                                        expected,
                                         ready,
                                         checked,
                                         adoption,
@@ -13321,11 +13576,63 @@ impl<'m> OrdinaryValueCursor<'m> {
                                         output,
                                         inferred_type_arg_suffix,
                                         expected_application,
-                                    ),
-                                )),
+                                        mode,
+                                        demand,
+                                        action_policy,
+                                        frontier,
+                                        tcx,
+                                    );
+                                }
+                                let continuation = PlannedUserMacroCall {
+                                    action: None,
+                                    state: PlannedUserMacroCallState::Fills(Box::new(
+                                        fills::MarkedCallState::adopting_fills(
+                                            ready,
+                                            checked,
+                                            adoption,
+                                            projection,
+                                            output,
+                                            inferred_type_arg_suffix,
+                                            expected_application,
+                                        ),
+                                    )),
+                                };
+                                Self::advance_user_macro_step(
+                                    source,
+                                    expected,
+                                    continuation,
+                                    mode,
+                                    demand,
+                                    action_policy,
+                                    frontier,
+                                    tcx,
+                                )
                             }),
-                        },
-                    )));
+                        ));
+                    }
+                    let cursor = Self {
+                        source,
+                        expected,
+                        planned: PlannedOrdinaryValue::UserMacro(PlannedUserMacroCall {
+                            action: None,
+                            state: PlannedUserMacroCallState::Fills(Box::new(
+                                fills::MarkedCallState::adopting_fills(
+                                    ready,
+                                    checked,
+                                    adoption,
+                                    projection,
+                                    output,
+                                    inferred_type_arg_suffix,
+                                    expected_application,
+                                ),
+                            )),
+                        }),
+                    };
+                    return Ok(OrdinaryDriverStep::Ready(if wants_parent {
+                        OrdinaryValueAdvance::Waiting(Box::new(cursor))
+                    } else {
+                        OrdinaryValueAdvance::pending(cursor)
+                    }));
                 }
             },
             PlannedUserMacroCallState::Advancing(call) => (action, call, None),
@@ -13782,6 +14089,7 @@ impl<'m> OrdinaryValueCursor<'m> {
         }
         #[cfg(all(test, feature = "surface"))]
         record_lambda_body_entry(source.span(), tcx);
+
         let mark = tcx.save();
         push_ordinary_lambda_scope(sig, &prepared.value_param_types, retained_binders, tcx);
         let mut lambda_frontier =
@@ -14063,6 +14371,16 @@ impl<'m> OrdinaryValueCursor<'m> {
         } else {
             None
         };
+        // A projected callback can start synthesizing while its checked header
+        // is already selected. Reuse its source-aligned result when that same
+        // body reaches a contextual boundary.
+        if body.cursor.expected.is_none()
+            && let OrdinaryLambdaSelection::Check { body_type } = &selection
+            && body.cursor.can_accept_result_context()
+        {
+            body.cursor.supply_result_context(body_type.clone());
+            body.next_mode = frontier::FrontierMode::ExpectedOnly;
+        }
         let scope_mark = tcx.save();
         push_ordinary_lambda_scope(sig, &value_param_types, &retained_binders, tcx);
         let prepared = (|| {
@@ -14094,6 +14412,7 @@ impl<'m> OrdinaryValueCursor<'m> {
             return Err(error);
         }
         assert!(!lambda_owners.owners.is_empty());
+        let synthesized_without_context = body.cursor.expected.is_none();
         let bridge = OrdinaryDriverBridge::Chain(std::mem::take(&mut lambda_owners.owners));
         Ok(OrdinaryDriverStep::Descend(OrdinaryDriverDescend {
             child: body,
@@ -14128,6 +14447,14 @@ impl<'m> OrdinaryValueCursor<'m> {
                             let selection = match selection {
                                 OrdinaryLambdaSelection::Synthesizing { annotated_return } => {
                                     OrdinaryLambdaSelection::Synth { annotated_return }
+                                }
+                                OrdinaryLambdaSelection::Check { .. }
+                                    if synthesized_without_context =>
+                                {
+                                    // The independently synthesized function is compared to the whole public slot on close.
+                                    OrdinaryLambdaSelection::Synth {
+                                        annotated_return: None,
+                                    }
                                 }
                                 check @ OrdinaryLambdaSelection::Check { .. } => check,
                                 OrdinaryLambdaSelection::Synth { .. } => {
@@ -14662,12 +14989,43 @@ impl<'m> OrdinaryValueCursor<'m> {
             }
         }
 
+        fn retained_driver_owner<'a, 'm>(
+            frames: &'a mut [OrdinaryDriverFrame<'m>],
+            owner: crate::ast::TypeGoalOwner,
+        ) -> Option<&'a mut frontier::OpenRetainedPremise<'m>> {
+            for frame in frames.iter_mut().rev() {
+                if frame.parent.owner() == owner {
+                    return Some(&mut frame.parent);
+                }
+                match &mut frame.handoff {
+                    OrdinaryDriverHandoff::Bridge { bridge, .. } => {
+                        if let Some(found) =
+                            bridge.owners_mut().iter_mut().find(|p| p.owner() == owner)
+                        {
+                            return Some(found);
+                        }
+                    }
+                    OrdinaryDriverHandoff::Producer { turn, .. }
+                        if turn.owns_parent() && turn.physical_parent == owner =>
+                    {
+                        return turn.pair_parent();
+                    }
+                    _ => {}
+                }
+            }
+            None
+        }
+
         fn rec_order_runtime_for_use_from_causal_ancestors<'m>(
             frames: &mut [OrdinaryDriverFrame<'m>],
             frontier: &mut impl OrdinaryFrontierReentry<'m>,
             source: &'m crate::ast::Expr<crate::ast::Lowered>,
         ) -> Option<(crate::ast::TypeGoalOwner, ScopedType)> {
-            for frame in frames.iter_mut().rev() {
+            let producer_root = frames
+                .iter()
+                .rposition(|frame| matches!(frame.handoff, OrdinaryDriverHandoff::Producer { .. }));
+            let first = producer_root.map_or(0, |index| index + 1);
+            for frame in frames[first..].iter_mut().rev() {
                 if let OrdinaryDriverHandoff::Bridge { bridge, .. } = &mut frame.handoff {
                     for owner in bridge.owners_mut().iter_mut().rev() {
                         let found = {
@@ -14681,6 +15039,15 @@ impl<'m> OrdinaryValueCursor<'m> {
                         }
                     }
                 }
+                if matches!(
+                    &frame.handoff,
+                    OrdinaryDriverHandoff::Bridge {
+                        bridge: OrdinaryDriverBridge::Callback(_),
+                        ..
+                    }
+                ) {
+                    return None;
+                }
                 let found = {
                     let parent_frontier = frontier.ordinary_child_frontier(&mut frame.parent);
                     parent_frontier
@@ -14690,6 +15057,23 @@ impl<'m> OrdinaryValueCursor<'m> {
                 if found.is_some() {
                     return found;
                 }
+            }
+            if let Some(index) = producer_root {
+                let OrdinaryDriverHandoff::Producer { turn, .. } = &frames[index].handoff else {
+                    unreachable!("a producer root lost its retained parent")
+                };
+                let owner = turn.physical_parent;
+                if let Some(parent) = retained_driver_owner(&mut frames[..=index], owner) {
+                    let parent = frontier.ordinary_child_frontier(parent);
+                    return parent
+                        .rec_order_runtime_for_use(source)
+                        .map(|checked| (owner, checked));
+                }
+                assert_eq!(
+                    frontier.owner(),
+                    owner,
+                    "a producer lost its causal recursion root"
+                );
             }
             frontier
                 .rec_order_runtime_for_use(source)
@@ -14715,6 +15099,7 @@ impl<'m> OrdinaryValueCursor<'m> {
             Error,
         > {
             let OrdinaryDriverFrame {
+                policy: _,
                 mut parent,
                 next_mode,
                 inherited_mode,
@@ -14724,7 +15109,10 @@ impl<'m> OrdinaryValueCursor<'m> {
                 relation_probe,
             } = frame;
             if public_header_only
-                && !matches!(handoff, OrdinaryDriverHandoff::Open(_))
+                && !matches!(
+                    handoff,
+                    OrdinaryDriverHandoff::Open(_) | OrdinaryDriverHandoff::Producer { .. }
+                )
                 && let OpenOrdinaryChildAdvance::Pending(child) = &mut child
             {
                 #[cfg(test)]
@@ -14738,7 +15126,9 @@ impl<'m> OrdinaryValueCursor<'m> {
                     OrdinaryDriverHandoff::Current(_) => {
                         frontier.ordinary_child_frontier(&mut parent)
                     }
-                    OrdinaryDriverHandoff::Open(_) => unreachable!("open handoffs are unchanged"),
+                    OrdinaryDriverHandoff::Open(_) | OrdinaryDriverHandoff::Producer { .. } => {
+                        unreachable!("open handoffs retain their headers")
+                    }
                 };
                 contribute_pending_header(child, &mut parent_frontier, tcx)?;
                 #[cfg(test)]
@@ -14781,6 +15171,11 @@ impl<'m> OrdinaryValueCursor<'m> {
                         let mut parent_frontier = frontier.ordinary_child_frontier(&mut parent);
                         resume(child, &mut parent_frontier, tcx)
                     }
+                }
+                OrdinaryDriverHandoff::Producer { turn, resume } => {
+                    restore_before_resume(scope_exit, tcx);
+                    let mut parent_frontier = frontier.ordinary_child_frontier(&mut parent);
+                    resume(turn, child, &mut parent_frontier, tcx)
                 }
                 OrdinaryDriverHandoff::Open(resume) => {
                     restore_before_resume(scope_exit, tcx);
@@ -14853,9 +15248,14 @@ impl<'m> OrdinaryValueCursor<'m> {
         }
 
         let entry_mark = tcx.save();
-        let public_header_only = demand == OrdinaryCompletionDemand::PublicHeader;
+        let mut policy = OrdinaryDriverPolicy {
+            actions: action_policy,
+            public_header_only: demand == OrdinaryCompletionDemand::PublicHeader,
+        };
+        #[cfg(test)]
+        let _native_driver = NativeDriverEntry::enter();
         assert!(
-            !public_header_only
+            !policy.public_header_only
                 || matches!(
                     mode,
                     frontier::FrontierMode::ExpectedOnly | frontier::FrontierMode::FinalPreflight
@@ -14941,18 +15341,40 @@ impl<'m> OrdinaryValueCursor<'m> {
                                 active.child.completion_delta(),
                                 active.child.owner(),
                                 frontier.store(),
+                                tcx,
                             )?;
                         }
                     }
                     if active.child.is_independent_source() && !active.completion_wait {
                         return Ok(false);
                     }
-                    let contributed = if let Some(frame) = frames.last_mut() {
+                    let producer_parent = frames.last().and_then(|frame| match &frame.handoff {
+                        OrdinaryDriverHandoff::Producer { turn, .. } => Some(turn.physical_parent),
+                        _ => None,
+                    });
+                    let contributed = if let Some(owner) = producer_parent {
+                        assert_eq!(owner, active.child.parent_owner());
+                        if let Some(parent) = retained_driver_owner(&mut frames, owner) {
+                            frontier
+                                .ordinary_child_frontier(parent)
+                                .forward_rec_order_entries(&mut active.child, tcx)?
+                        } else {
+                            assert_eq!(
+                                owner,
+                                frontier.owner(),
+                                "a producer lost its recursion-export parent"
+                            );
+                            frontier.forward_rec_order_entries(&mut active.child, tcx)?
+                        }
+                    } else if let Some(frame) = frames.last_mut() {
                         match &mut frame.handoff {
                             OrdinaryDriverHandoff::Current(_) | OrdinaryDriverHandoff::Open(_) => {
                                 frontier
                                     .ordinary_child_frontier(&mut frame.parent)
                                     .forward_rec_order_entries(&mut active.child, tcx)?
+                            }
+                            OrdinaryDriverHandoff::Producer { .. } => {
+                                unreachable!("a producer has an explicit physical parent")
                             }
                             OrdinaryDriverHandoff::Bridge { bridge, .. } => {
                                 #[cfg(test)]
@@ -14962,6 +15384,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                                     .forward_rec_order_entries(&mut active.child, tcx)?;
                                 #[cfg(test)]
                                 let mut contributing_edges = usize::from(contributed);
+                                let isolated = matches!(bridge, OrdinaryDriverBridge::Callback(_));
                                 let owners = bridge.owners_mut();
                                 for index in (1..owners.len()).rev() {
                                     let (parents, children) = owners.split_at_mut(index);
@@ -14974,9 +15397,13 @@ impl<'m> OrdinaryValueCursor<'m> {
                                         contributing_edges += usize::from(edge_contributed);
                                     }
                                 }
-                                let edge_contributed = frontier
-                                    .ordinary_child_frontier(&mut frame.parent)
-                                    .forward_rec_order_entries(&mut owners[0], tcx)?;
+                                let edge_contributed = if isolated {
+                                    false
+                                } else {
+                                    frontier
+                                        .ordinary_child_frontier(&mut frame.parent)
+                                        .forward_rec_order_entries(&mut owners[0], tcx)?
+                                };
                                 contributed |= edge_contributed;
                                 #[cfg(test)]
                                 if is_chain {
@@ -15036,10 +15463,12 @@ impl<'m> OrdinaryValueCursor<'m> {
                 if frames.is_empty() {
                     return Ok(OpenOrdinaryChildAdvance::Pending(pending));
                 }
+                let frame = frames.pop().expect("the driver frame was checked above");
+                let child_policy = std::mem::replace(&mut policy, frame.policy);
                 let resumed_frame = resume_frame(
-                    frames.pop().expect("the driver frame was checked above"),
+                    frame,
                     OpenOrdinaryChildAdvance::Pending(pending),
-                    public_header_only,
+                    child_policy.public_header_only,
                     frontier,
                     tcx,
                 );
@@ -15074,7 +15503,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                         .expect("an active driver child retains its cursor");
                     let current = active.next_mode;
                     let advanced = (|| {
-                        if public_header_only {
+                        if policy.public_header_only {
                             let body_free = match cursor.planned.observed() {
                                 PlannedOrdinaryValue::Leaf(_)
                                 | PlannedOrdinaryValue::Literal(_) => true,
@@ -15165,7 +15594,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                         }
                         let mut child_frontier =
                             frontier.ordinary_child_frontier(&mut active.child);
-                        let demand = if public_header_only
+                        let demand = if policy.public_header_only
                             && matches!(
                                 cursor.planned.observed(),
                                 PlannedOrdinaryValue::UserMacro(_)
@@ -15177,7 +15606,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                         (*cursor).advance_step(
                             current,
                             demand,
-                            action_policy,
+                            policy.actions,
                             &mut child_frontier,
                             tcx,
                         )
@@ -15210,9 +15639,23 @@ impl<'m> OrdinaryValueCursor<'m> {
                     let completion_wait = matches!(suspension, OrdinarySuspension::Completion)
                         && !cursor
                             .completion_changed(child.completion_delta(), frontier.store())?;
-                    let child_relation_probe = active.relation_probe;
+                    let callback = matches!(
+                        &handoff,
+                        OrdinaryDriverHandoff::Bridge {
+                            bridge: OrdinaryDriverBridge::Callback(_),
+                            ..
+                        }
+                    );
+                    let (child_actions, child_relation_probe) = match &handoff {
+                        OrdinaryDriverHandoff::Producer { turn, .. } => {
+                            (Some(turn.policy), turn.relation_probe())
+                        }
+                        _ if callback => (Some(OrdinaryActionPolicy::IndependentCallback), true),
+                        _ => (None, active.relation_probe),
+                    };
                     let parent = std::mem::replace(&mut active.child, child);
                     frames.push(OrdinaryDriverFrame {
+                        policy,
                         parent,
                         next_mode: active.next_mode,
                         inherited_mode: active.inherited_mode,
@@ -15226,10 +15669,16 @@ impl<'m> OrdinaryValueCursor<'m> {
                         work.max_driver_frames = work.max_driver_frames.max(frames.len());
                     });
                     ancestor_locations = None;
+                    if let Some(actions) = child_actions {
+                        policy = OrdinaryDriverPolicy {
+                            actions,
+                            public_header_only: false,
+                        };
+                    }
                     active.cursor = Some(cursor);
                     active.next_mode = next_mode;
                     active.inherited_mode = inherited_mode;
-                    active.demand = if public_header_only
+                    active.demand = if policy.public_header_only
                         && demand == OrdinaryCompletionDemand::GoalFreeValue
                     {
                         OrdinaryCompletionDemand::PublicHeader
@@ -15289,10 +15738,12 @@ impl<'m> OrdinaryValueCursor<'m> {
                     if frames.is_empty() {
                         return Ok(completed);
                     }
+                    let frame = frames.pop().expect("the driver frame was checked above");
+                    let child_policy = std::mem::replace(&mut policy, frame.policy);
                     let resumed_frame = resume_frame(
-                        frames.pop().expect("the driver frame was checked above"),
+                        frame,
                         completed,
-                        public_header_only,
+                        child_policy.public_header_only,
                         frontier,
                         tcx,
                     );
@@ -15351,6 +15802,18 @@ impl<'m> OrdinaryValueCursor<'m> {
                                     .is_none(),
                                 "an ordinary driver retained one owner in two parent frames"
                             );
+                            if let OrdinaryDriverHandoff::Producer { turn, .. } = &frame.handoff
+                                && turn.owns_parent()
+                            {
+                                assert!(
+                                    locations
+                                        .insert(
+                                            turn.physical_parent,
+                                            OrdinaryDriverAncestorLocation::Producer(index)
+                                        )
+                                        .is_none()
+                                );
+                            }
                             if let OrdinaryDriverHandoff::Bridge { bridge, .. } = &frame.handoff {
                                 for (owner_index, owner) in bridge.owners().iter().enumerate() {
                                     assert!(
@@ -15392,6 +15855,25 @@ impl<'m> OrdinaryValueCursor<'m> {
                                 .get_mut(index)
                                 .expect("the ancestor-owner index named a missing parent frame");
                             let mut parent = frontier.ordinary_child_frontier(&mut frame.parent);
+                            resume(&mut parent, tcx)
+                        }
+                        OrdinaryDriverAncestorLocation::Producer(index) => {
+                            assert!(
+                                frames[index + 1..].iter().all(|frame| matches!(
+                                    frame.scope_exit,
+                                    OrdinaryDriverScopeExit::None
+                                )),
+                                "a producer request crossed an inactive scope"
+                            );
+                            let OrdinaryDriverHandoff::Producer { turn, .. } =
+                                &mut frames[index].handoff
+                            else {
+                                unreachable!("the producer frame was replaced")
+                            };
+                            let mut parent = frontier.ordinary_child_frontier(
+                                turn.pair_parent()
+                                    .expect("a producer frame lost its pair owner"),
+                            );
                             resume(&mut parent, tcx)
                         }
                         OrdinaryDriverAncestorLocation::Bridge(index, owner_index) => {
@@ -15544,6 +16026,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                                         prefix.child.completion_delta(),
                                         prefix.child.owner(),
                                         frontier.store(),
+                                        tcx,
                                     )?;
                                 }
                                 if mode == frontier::FrontierMode::Final
@@ -15688,6 +16171,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                                         prefix.child.completion_delta(),
                                         prefix.child.owner(),
                                         frontier.store(),
+                                        tcx,
                                     )?;
                                 }
                                 if mode == frontier::FrontierMode::Final
@@ -17967,8 +18451,8 @@ fn advance_path_unit_goal_call<'m>(
         .is_some_and(|transcript| transcript.immediate_result.is_none())
     {
         let mut type_slots = Vec::with_capacity(call.shape.binders.len());
-        for binder in &call.shape.binders {
-            let Some(ty) = call.replacements.get(goal_owner, &binder.name) else {
+        for (index, binder) in call.shape.binders.iter().enumerate() {
+            let Some(ty) = call.transcript_type_argument(goal_owner, index, tcx) else {
                 type_slots.push(None);
                 continue;
             };
@@ -18158,8 +18642,8 @@ fn begin_general_goal_call<'m>(
         .is_some_and(|transcript| transcript.immediate_result.is_none())
     {
         let mut type_slots = Vec::with_capacity(call.shape.binders.len());
-        for binder in &call.shape.binders {
-            let Some(ty) = call.replacements.get(goal_owner, &binder.name) else {
+        for (index, binder) in call.shape.binders.iter().enumerate() {
+            let Some(ty) = call.transcript_type_argument(goal_owner, index, tcx) else {
                 type_slots.push(None);
                 continue;
             };
@@ -18455,10 +18939,65 @@ fn pending_expected_equation_snapshot<'m>(
 fn try_apply_pending_expected_result<'m>(
     frontier: &mut impl OrdinaryFrontierReentry<'m>,
     advancing: &mut AdvancingOrdinaryCall<'m>,
+    await_operand_evidence: bool,
     tcx: &mut TypeCtx<'m, '_, crate::ast::Lowered>,
 ) -> Result<bool, Error> {
     if advancing.pending_expected_result.is_none() {
         return Ok(true);
+    }
+    if advancing.call.shape.has_value_layer
+        && advancing.call.immediate_lambda.is_none()
+        && matches!(advancing.result.ty().as_type(), crate::ast::Type::Goal { args, .. } if args.is_empty())
+    {
+        let span = advancing.call.call_site.span;
+        let expected = advancing
+            .pending_expected_result
+            .as_ref()
+            .unwrap()
+            .expected
+            .clone();
+        let (store, owner, delta, _) = frontier.parts_mut();
+        let returned = store.zonk_for_progress(delta, advancing.result.clone(), tcx)?;
+        let expected = expected.into_scoped(owner, store, span)?;
+        let expected = store.zonk_for_progress(delta, expected, tcx)?;
+        let binders = tcx.in_scope_type_param_binders();
+        let aliases = tcx.binder_alias_ctx(&binders);
+        let (want, _) = super::aliases::unfold_and_qualify_state(
+            expected.ty().as_type(),
+            &aliases,
+            expected.ty().identity_is_canonical(),
+        );
+        if !matches!(
+            want,
+            crate::ast::Type::Forall { .. } | crate::ast::Type::Goal { .. }
+        ) {
+            let (head, _) = super::aliases::unfold_and_qualify_state(
+                returned.ty().as_type(),
+                &aliases,
+                returned.ty().identity_is_canonical(),
+            );
+            if matches!(head, crate::ast::Type::Forall { .. }) {
+                // The completed value layer owns the returned-polymorphic successor.
+                advancing.pending_expected_result = None;
+                return Ok(true);
+            }
+            if await_operand_evidence
+                && let crate::ast::Type::Goal { goal, args, .. } = head
+                && args.is_empty()
+            {
+                let mut requests = false;
+                for pending in &advancing.pending {
+                    let child = &pending.child;
+                    if child.requests_result_context(store, span, tcx, |needed| needed == goal)? {
+                        requests = true;
+                        break;
+                    }
+                }
+                if !requests {
+                    return Ok(false);
+                }
+            }
+        }
     }
     let applied = try_apply_expected_result_equation(
         frontier,
@@ -19050,7 +19589,8 @@ fn advance_general_goal_call_mode_driver<'m>(
         Some(EquationProgress::Initial)
     );
     if initial_attempted {
-        let _ = try_apply_pending_expected_result(frontier, &mut advancing, tcx)?;
+        let _ =
+            try_apply_pending_expected_result(frontier, &mut advancing, had_pending_children, tcx)?;
     } else if advancing.pending_expected_result.is_some() {
         let snapshot = expected_equation_snapshot(frontier, &advancing, tcx)?;
         let progressed = match advancing
@@ -19064,7 +19604,12 @@ fn advance_general_goal_call_mode_driver<'m>(
             }
         };
         if progressed {
-            let _ = try_apply_pending_expected_result(frontier, &mut advancing, tcx)?;
+            let _ = try_apply_pending_expected_result(
+                frontier,
+                &mut advancing,
+                had_pending_children,
+                tcx,
+            )?;
         }
     }
     let prioritize_contextual_returned_forall = advancing.pending.iter().any(|pending| {
@@ -19281,7 +19826,12 @@ fn advance_general_goal_call_driver_after_immediate<'m>(
             IMMEDIATE_POST_BODY_EXPECTED_EQUATIONS
                 .with(|attempts| attempts.set(attempts.get() + 1));
         }
-        let _ = try_apply_pending_expected_result(frontier, &mut state.advancing, tcx)?;
+        let _ = try_apply_pending_expected_result(
+            frontier,
+            &mut state.advancing,
+            state.had_pending_children,
+            tcx,
+        )?;
     }
     if state.contextual_returned_forall_boundary.is_some()
         && let Some(returned) =
@@ -19300,6 +19850,62 @@ fn advance_general_goal_call_driver_after_immediate<'m>(
         );
     }
     advance_general_goal_call_driver_deferred(state, newly_initial, frontier, tcx, next)
+}
+
+/// Keep the request at the equation that actually consumes the surrounding
+/// type. A wrapper relays a child’s wait only when its goal occurs in the
+/// public result, including under a function or product constructor.
+#[cfg(feature = "surface")]
+fn retained_result_context_wait<'m>(
+    advancing: &AdvancingOrdinaryCall<'m>,
+    frontier: &mut frontier::ConnectedCallFrontier<'_, 'm>,
+    tcx: &TypeCtx<'m, '_, crate::ast::Lowered>,
+) -> Result<Option<super::goals::CompletionWait>, Error> {
+    let Some(equation) = &advancing.pending_expected_result else {
+        return Ok(None);
+    };
+    let span = advancing.call.call_site.span;
+    let (store, owner, delta, _) = frontier.parts_mut();
+    let expected = equation.expected.clone().into_scoped(owner, store, span)?;
+    let expected = store.zonk_for_progress(delta, expected, tcx)?;
+    let crate::ast::Type::Goal { goal, args, .. } = expected.ty().as_type() else {
+        return Ok(None);
+    };
+    if !args.is_empty() {
+        return Ok(None);
+    }
+    let Some(wait) = store.completion_wait_for_goal(delta, *goal, span)? else {
+        return Ok(None);
+    };
+    let returned = store.zonk_for_progress(delta, advancing.result.clone(), tcx)?;
+    let binders = tcx.in_scope_type_param_binders();
+    let aliases = tcx.binder_alias_ctx(&binders);
+    let (head, _) = super::aliases::unfold_and_qualify_state(
+        returned.ty().as_type(),
+        &aliases,
+        returned.ty().identity_is_canonical(),
+    );
+    if matches!(
+        head,
+        crate::ast::Type::Infer { .. } | crate::ast::Type::Forall { .. }
+    ) {
+        return Ok(None);
+    }
+    let returned_goals = super::goals::goal_refs(returned.ty().as_type());
+    if returned_goals.is_empty() {
+        return Ok(None);
+    }
+    if advancing.pending.is_empty() {
+        let unresolved_whole = matches!(head, crate::ast::Type::Goal { .. });
+        return Ok((!unresolved_whole).then_some(wait));
+    }
+    for pending in &advancing.pending {
+        let child = &pending.child;
+        if child.requests_result_context(store, span, tcx, |goal| returned_goals.contains(&goal))? {
+            return Ok(Some(wait));
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(feature = "surface")]
@@ -19333,8 +19939,30 @@ fn advance_general_goal_call_driver_deferred<'m>(
     }
     if state.advancing.pending_expected_result.is_some() {
         let descendants_closed = state.had_pending_children && state.advancing.pending.is_empty();
-        if descendants_closed && !newly_initial {
-            let _ = try_apply_pending_expected_result(frontier, &mut state.advancing, tcx)?;
+        // A whole result can stay Initial while its operands supply independent
+        // evidence. Closing the last operand permits the actual first attempt.
+        let never_attempted = state
+            .advancing
+            .pending_expected_result
+            .as_ref()
+            .is_some_and(|equation| matches!(equation.progress, EquationProgress::Initial));
+        if descendants_closed && (!newly_initial || never_attempted) {
+            let _ = try_apply_pending_expected_result(frontier, &mut state.advancing, false, tcx)?;
+        }
+        if state.mode.is_final_check()
+            && let Some(wait) = retained_result_context_wait(&state.advancing, frontier, tcx)?
+        {
+            let equation = state
+                .advancing
+                .pending_expected_result
+                .as_mut()
+                .expect("a result-context wait lost its equation");
+            RetainedCompletionWait::retain(&mut equation.context_wait, wait);
+            return next(
+                GeneralGoalCallAdvance::Pending(state.advancing),
+                frontier,
+                tcx,
+            );
         }
         if state.advancing.pending.is_empty()
             && let Some(pending_expected_result) = state.advancing.pending_expected_result.as_ref()
@@ -19609,6 +20237,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                             next.child.completion_delta(),
                             frontier.owner(),
                             frontier.store(),
+                            tcx,
                         )?;
                         unreachable!("a root completion wait escaped its inference domain")
                     }
@@ -23036,7 +23665,7 @@ mod tests {
             std::mem::size_of::<SelectingOrdinaryCall<'_>>()
         );
         assert_eq!(std::mem::size_of::<ComputedCallContinuation<'_>>(), 400);
-        assert_eq!(std::mem::size_of::<PairedComputedCall<'_>>(), 576);
+        assert_eq!(std::mem::size_of::<PairedComputedCall<'_>>(), 584);
         assert_eq!(std::mem::size_of::<frontier::FrontierMode>(), 1);
         assert_eq!(std::mem::size_of::<ActiveOrdinaryDriverChild<'_>>(), 104);
         assert_eq!(std::mem::size_of::<PlannedOrdinaryValue<'_>>(), 912);
@@ -26035,7 +26664,7 @@ mod tests {
             }
             cases.push((format!("marked-depth-{depth}"), format!(
                 "fn result() -> . {{ let chosen = choose_lazy(.t[Flag])(.() {{ {nested} }})(.() {{ infer_unit() }}); chosen }}"
-            ), depth + 2, depth + 2, true));
+            ), depth + 2, depth + 2, false));
         }
         for width in [4, 16, 64] {
             let parameters = (0..width)
@@ -27493,8 +28122,21 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
             }))
             .expect("Final deferral must report an input error, not panic");
             let error = match outcome {
-                Ok(_) => panic!("Final must not discard a deferred result equation"),
                 Err(error) => error,
+                Ok(OrdinaryChildAdvance::Pending(next)) => {
+                    assert!(!reverse && next.is_completion_wait());
+                    next.cursor
+                        .require_completion_outside(
+                            next.child.completion_delta(),
+                            root,
+                            frontier.store(),
+                            &tcx,
+                        )
+                        .expect_err("the owning root has no further context to supply")
+                }
+                Ok(OrdinaryChildAdvance::Complete(_)) => {
+                    panic!("Final discarded an unresolved result equation")
+                }
             };
             assert_eq!(
                 error.diagnostic().message,

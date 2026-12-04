@@ -1,0 +1,13 @@
+pkg inferred_conflict_imported_requirement;
+
+build {
+  target js {
+    out "out/js";
+    baseline es2020
+  }
+}
+
+bridge {
+  main;
+  values
+}

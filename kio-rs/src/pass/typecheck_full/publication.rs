@@ -1679,7 +1679,14 @@ impl ClosedPublicationDelta {
         payloads: &mut std::vec::IntoIter<ClosedPublicationValue>,
         elaborations: &mut Elaborations,
     ) {
-        for entry in shape.entries {
+        let mut entries = shape.entries.into_iter();
+        let mut siblings = Vec::new();
+        loop {
+            let Some(entry) = entries.next() else {
+                let Some(next) = siblings.pop() else { break };
+                entries = next;
+                continue;
+            };
             #[cfg(test)]
             record_publication_work(|work| work.final_shape_visits += 1);
             let command = match entry {
@@ -1694,7 +1701,12 @@ impl ClosedPublicationDelta {
                     command.materialize(type_slots)
                 }
                 PublicationShapeEntry::Branch(shape) => {
-                    Self::commit_shape(module_path, *shape, payloads, elaborations);
+                    if !shape.entries.is_empty() {
+                        if !entries.as_slice().is_empty() {
+                            siblings.push(entries);
+                        }
+                        entries = shape.entries.into_iter();
+                    }
                     continue;
                 }
             };
@@ -2439,6 +2451,45 @@ mod tests {
     }
 
     #[test]
+    fn deeply_nested_publication_commits_its_closed_payload() {
+        const DEPTH: usize = 4096;
+        let mut store = GoalStore::new();
+        let owner = root_owner(&mut store, 0);
+        let delta = store.begin_delta(owner, span(0)).unwrap();
+        let mut builder = PublicationBuilder::new(&store, &delta);
+        let site = fresh_site(span(1));
+        builder.record_type_resolution(site, 0, scoped_type(&store, owner, unit(1)));
+        let mut prepared = builder
+            .finish()
+            .prepare_root(&store, delta, Vec::new(), &TestContext)
+            .unwrap();
+        let plan = &mut prepared.publication.plan;
+        let mut entries = std::mem::take(&mut plan.shape.entries);
+        for _ in 0..DEPTH {
+            entries = vec![
+                PublicationShapeEntry::Branch(Box::new(PublicationShape { entries })),
+                PublicationShapeEntry::Branch(Box::new(PublicationShape {
+                    entries: Vec::new(),
+                })),
+            ];
+        }
+        plan.shape.entries = entries;
+
+        let mut elaborations = Elaborations::new();
+        reset_publication_work();
+        assert!(
+            prepared
+                .commit_without_rec_order(&mut store, &mut elaborations)
+                .is_empty()
+        );
+        assert_eq!(publication_work().final_shape_visits, 2 * DEPTH + 1);
+        let resolved = elaborations
+            .type_resolution_for("<test>", site.id, 0)
+            .unwrap();
+        assert!(matches!(resolved.resolved, Type::Unit { .. }));
+    }
+
+    #[test]
     fn deep_publication_closes_payloads_without_rewalking_command_shape() {
         const DEPTH: usize = 64;
 
@@ -2537,7 +2588,7 @@ mod tests {
                 final_shape_visits: DEPTH * 3 - 1,
                 command_materializations: DEPTH * 2,
             },
-            "the final commit must be the sole recursive command-shape walk"
+            "the final commit must be the sole command-shape walk"
         );
     }
 }

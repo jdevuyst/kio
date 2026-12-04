@@ -1,0 +1,14 @@
+pkg fill_declared_result_requirement;
+
+build {
+  target js {
+    out "out/js";
+    baseline es2020
+  }
+}
+
+bridge {
+  main;
+  factory;
+  values
+}

@@ -1,4 +1,4 @@
-//! Inferred conflicts describe the type at the primary expression.
+//! Inference diagnostics locate mismatched and unresolved types in the source.
 
 #![cfg(all(feature = "surface", feature = "cli"))]
 
@@ -99,5 +99,37 @@ fn matching_results_and_arguments_remain_valid() {
     ] {
         let (status, stderr) = check(source);
         assert_eq!(status, 0, "{stderr}");
+    }
+}
+
+#[test]
+fn unresolved_call_results_point_to_the_parameter_that_needs_a_type() {
+    for (expression, parameter, span) in [
+        ("one(Item.mk(make()))", "Payload", "Item.mk(make())"),
+        (r#"one(Item.mk("text"))"#, "Payload", r#"Item.mk("text")"#),
+        (
+            "one(Item.mk(Item.mk(make())))",
+            "Payload",
+            "Item.mk(make())",
+        ),
+        ("one(make())", "Source", "one(make())"),
+    ] {
+        let source = format!(
+            "mod main;\nhost type String role(str);\nhost fn make[Created]() -> Created;\n\
+             type {{ Item[Payload]: Payload {{ mk; get }} }}\n\
+             fn one[Source](_value: Source) -> String {{ make[String]() }}\n\
+             fn read() -> String {{\n  {expression}\n}}\n"
+        );
+        let (status, stderr) = check(&source);
+        assert_eq!(status, 14, "{stderr}");
+        let column = 3 + expression.find(span).unwrap();
+        assert!(
+            stderr.starts_with(&format!(
+                "main.kio:7:{column}: error: cannot infer type argument `{parameter}`"
+            )),
+            "{stderr}"
+        );
+        let caret = format!("| {}{}\n", " ".repeat(column - 1), "^".repeat(span.len()));
+        assert!(stderr.contains(&caret), "{stderr}");
     }
 }

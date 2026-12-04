@@ -1435,7 +1435,14 @@ where
     check_fn_signature_with_ctx(d, &mut tcx)?;
     tcx.pure_context = d.purity.is_pure_fn();
     // The declaration's return type is the body's expected type.
-    <P::Typer as Typer<P>>::check_value_against(&d.body, &d.ret, &mut tcx)
+    let expected = super::InternedType::fresh(d.ret.clone());
+    let expected =
+        if d.ret_elided != <P::FnDefRetElided as crate::ast::PhaseBridge<bool>>::bridge(true) {
+            tcx.written_requirement(expected, d.ret.span())
+        } else {
+            expected
+        };
+    <P::Typer as Typer<P>>::check_value_against_interned(&d.body, &expected, &mut tcx)
 }
 
 fn check_fn_signature<'m, P>(

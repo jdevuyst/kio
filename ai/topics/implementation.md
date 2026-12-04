@@ -225,19 +225,17 @@ remain available. Semicolons separate clauses, and a trailing separator leaves t
 result unchanged; the separator itself is not a universal inference barrier
 for every block descriptor. Marked `impl(fills)`
 staging may retain a lambda body after its structural header is available. A
-directly synthesized lambda with explicit type binders and a complete written
-parameter header may reserve an omitted or `_` final result in its ambient
-premise owner, outside the newly introduced binders. Prepared header export
-authenticates the exact child delta and follows every ordinary direct-parent
-scope check. The action may observe this open result, but an independent
-expectation or finite fill relation must determine it before the one generic
-body enters checking. An internal open header, including a lifted recursive
-header, cannot establish that anchor. A new binder-dependent result requires
-the existing concrete-annotation or complete-expected-function route.
-`match` follows this generic schedule through its ordinary result fills, not
-a special clause inference rule. Named or already-typed polymorphic values
-remain admissible when their types are closed; ordinary synthesis and top-level
-unit return defaults are unchanged.
+direct lambda with known parameter types may synthesize its independent body
+under its existing lexical binders. Retain the whole scoped result, or the
+blocked ordinary cursor and the authenticated result occurrence that can
+receive contextual evidence. The driver prepares a callback as ordinary
+child work, retaining its lexical owner, local action policy and the owning
+header phase through descent and resumption. Readiness follows only the
+written operands, resolved public type and locally available constraints.
+Sibling results join the finite common-result relation symmetrically. A
+strict observation executes once on immutable inputs; a missing required
+fact produces the ordinary macro diagnostic. A declared binder is rigid;
+its presence in a synthesized result does not make the result open.
 
 Written groups select applications before inference. Explicit type arguments
 use nonempty square groups; every ordinary parenthesized value group supplies

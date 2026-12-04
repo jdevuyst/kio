@@ -1,0 +1,5 @@
+mod main;
+
+import factory { macro make }
+
+pub fn caller() { let _v = make(()); () }

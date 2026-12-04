@@ -639,3 +639,55 @@ six runs per implementation in balanced order, median elapsed time was
 19.04 and 18.88 s, and median peak resident memory was 1,400 and 1,407 MiB.
 Separate instrumented runs counted all 53 module warning walks on valid
 input and confirmed that the failed module accounted for the skipped walk.
+
+## Resolving already-closed callback types
+
+Checking a callback can require the solver to revisit its argument and return
+types after another argument supplies a constraint. For a type with neither
+an inference goal nor a source placeholder, substitution leaves every node
+unchanged. Its binders still belong to the same scopes. The readiness check
+can reuse the occurrence it has just canonicalized. Where the solver needs
+a fresh snapshot, it copies the *written* occurrence and its diagnostic
+source into a distinct node, reusing the hash of its semantic key. This
+preserves the spelling of two differently written but alpha-equivalent types.
+
+Two unit tests compare the new path with the general substitution and count
+binder-scope reconstruction. They check shadowing, the exact occurrence,
+and fresh snapshot identities. A third checks that an unresolved source
+placeholder still reaches the existing internal invariant check.
+
+On the 53-module `exec_dyn_load_binding_origins` golden, a single-threaded
+`kio --no-cache check` made 711,805,258 allocations requesting 47.20 GB
+before reusing resolved types and 678,470,737 requesting 45.84 GB afterward.
+Reallocation calls, counted separately, rose from 21,436,493 to 22,546,552.
+The released 0.3.3 compiler made 679,827,865 allocations requesting 45.88 GB
+on the same sources. All eight smaller compound-type and macro workloads
+also requested fewer allocation bytes on the changed compiler.
+
+In a separate wall-time comparison, one CPU ran the same uncached check with
+Rust 1.100.1, package optimization level 2, and debug assertions enabled.
+Two runs in opposite order took 53.37 and 55.08 s before the change, and
+52.44 and 51.61 s with the closed-type change alone. The combined compiler,
+which also commits nested callback results iteratively, took 51.75 and
+53.71 s. Released 0.3.3 took 52.02 and 50.49 s. Both combined runs improved
+on the corresponding earlier 0.3.4 run. These pairs do not establish equal
+performance with 0.3.3 across projects.
+
+Six additional pairs used the same binaries (0.3.3 at `29e54c8425` and
+the combined compiler at `a4073d2a4c`), project and single-core settings.
+Each revision ran first in three pairs. Mean elapsed time was 50.55 s and
+51.14 s respectively. The paired differences ranged from 0.76 s faster
+to 2.21 s slower for the combined compiler, averaging 0.59 s slower (1.2%).
+All twelve checks produced identical diagnostics.
+
+In two separately profiled pairs, the compiler spent an average of 43.78 s
+and 45.24 s respectively in surface typechecking, and 7.61 s and 7.60 s in
+subsequent Kio′ validation. Both versions checked 53 modules, scheduled 4,071
+macro batch obligations and visited 27,689,968 macro expressions. The profiled
+runs include the cost of collecting timers and samples.
+
+A trial checked the root of each type before allocating space to visit its
+children. On the same input it saved 2.03 million allocations and 1.36
+million reallocations. In four pairs the existing traversal averaged 51.38 s
+and the trial averaged 52.06 s. The existing traversal was faster in three
+pairs and was retained.

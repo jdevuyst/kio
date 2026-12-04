@@ -1,0 +1,22 @@
+mod api;
+
+import __comptime__;
+
+pure fn apply_callback(
+, ct: __Comptime__
+, fills: __Fill_ctx__
+, _result: __Type__
+, callback: __Checked_term__
+) -> __Checked_term__ & __Fill_ctx__ {
+  (__term_call__(ct, __term_type__(ct, callback), callback, __term_unit__(ct)), fills)
+}
+
+macro choose : [R] (. -> R) -> R { impl(fills) apply_callback }
+
+fn identity[A](value: A) -> A { value }
+
+fn supply() -> [A] A -> A { identity }
+
+pub fn example() -> . -> . {
+  choose(.{ supply() })
+}

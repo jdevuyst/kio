@@ -1322,7 +1322,7 @@ impl AnnotationPlan<'_, Lowered> {
             "an annotation with an unresolved retained occurrence needs an equation"
         );
         if self.is_closed_borrowed() {
-            tcx.intern_type(written)
+            tcx.written_requirement(tcx.intern_type(written), written.span())
         } else {
             InternedType::fresh_with_identity(self.ty().clone(), self.identity_canonical)
         }
@@ -1381,7 +1381,7 @@ impl AnnotationPlan<'_, Lowered> {
         tcx: &TypeCtx<'m, '_, Lowered>,
     ) -> Result<ReservedAnnotation, Error> {
         self.require_admitted()?;
-        let written_view = tcx.intern_type(written);
+        let written_view = tcx.written_requirement(tcx.intern_type(written), written.span());
         if self.holes.is_empty() {
             let ty = self.validated_type(written, tcx);
             let binder_events = self.binder_events;
@@ -3053,7 +3053,7 @@ pub(crate) fn synth_let_bound_type<'m>(
     drop(lexical);
     plan.require_admitted()?;
     if plan.is_closed_borrowed() {
-        let expected = tcx.intern_type(annotation);
+        let expected = tcx.written_requirement(tcx.intern_type(annotation), annotation.span());
         <<Lowered as TyperPhase>::Typer as super::Typer<Lowered>>::check_value_against_interned(
             value, &expected, tcx,
         )?;

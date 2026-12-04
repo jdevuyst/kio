@@ -180,7 +180,11 @@ ordinary driver may export a closed result to an enclosing call while keeping
 the callback body pending. This is preparation before the immutable snapshot,
 not evaluator-driven work. Missing annotations, callback bodies and nested
 macro actions do not supply information in that header-only pass; the
-retained bodies must still check before atomic publication.
+retained bodies must still check before atomic publication. A directly staged
+ordinary lambda with known parameters may supply its independently determined
+body result under its lexical binders. A blocked body retains its checking
+work until the corresponding public slot or returned relation supplies the
+needed type. Each macro request and callback body runs once.
 
 Open-world follows from the same boundary. Evaluation and later adoption use
 only the resolved call, explicit captures, authenticated structural

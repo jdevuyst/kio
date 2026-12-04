@@ -259,8 +259,16 @@ fn whole_result_fill_preserves_context_and_symmetric_candidate_producers() {
         .unwrap();
     }
     check(&format!("{prefix} fn witness() -> (. | .) {{ common(.(_u: .) {{ __left__(()) }})(.(_u: .) {{ __right__(()) }}) }}")).unwrap();
-    let all_open = check(&format!("{prefix} fn witness() {{ let result = common(.(_u: .) {{ __left__(()) }})(.(_u: .) {{ __left__(()) }}); let _ = result; () }}")).unwrap_err();
-    assert!(all_open.contains("cannot infer"), "{all_open}");
+    let open_call = "common(.(_u: .) { __left__(()) })(.(_u: .) { __left__(()) })";
+    let at_stage = |brackets: &str| {
+        check(&format!(
+            "{prefix} fn witness() {{ let result = {open_call}{brackets}; let _ = result; () }}"
+        ))
+    };
+    assert!(at_stage("").is_err());
+    let missing = at_stage("[_]").unwrap_err();
+    assert!(missing.contains("cannot infer type argument"), "{missing}");
+    at_stage("[. | .]").unwrap();
 }
 
 #[test]

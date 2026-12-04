@@ -382,24 +382,18 @@ callback without checking the callback body first. For example, given
 `R` as `Done`, just as passing a named function of that type does. This works
 through enclosing ordinary calls too. The body is still checked before the
 elaborated call is accepted, even if the implementation discards its value.
-A missing parameter or result annotation cannot be discovered from the body
-to make an unfinished producer ready for the macro.
+When a direct callback's parameter types are known, an independently typed body
+supplies its whole result. For example, `.[A](x: A) { x }` has type `[A] A -> A`
+whether you write it inline or assign it to a local first. In
+`match(()) { .[A](x: A) { x } }`, the branch is generic and `match` selects
+it at Unit. A written `-> A` expresses the same result explicitly.
 
-A polymorphic lambda literal can omit its return annotation, or write `-> _`,
-when its type binders and parameter types are written completely and the result
-can be determined without reading its body. For example, a surrounding
-`String` result can constrain the result of `.[A](boxed: Box[A]) { label(boxed) }`
-through the macro's fills. The implementation runs over the provisional
-header first; then the compiler checks the one generic body against that
-independently determined result. Ignoring a source does not excuse checking
-its body, and an undetermined result is rejected before the body is entered.
-
-This provisional result can use types from the surrounding scope, but cannot
-depend on the lambda's new `A`. Write a concrete `-> A` annotation, or supply a
-complete expected function type, for a result that depends on that binder.
-Those existing routes and monomorphic lambda inference are unchanged. An
-omitted return on a top-level `fn` still means unit; this rule does not infer
-top-level return types or unfinished results of ordinary producer calls.
+A callback whose result still needs context can learn it through a compatible
+sibling or an enclosing expected type connected to that result. A concrete
+result annotation checks the body against the type you wrote. A later use of
+an unannotated local cannot choose a type for its initializer. If a macro
+inspects a type whose required shape is still unknown, the diagnostic points
+to the observation; a type argument or annotation at that input can supply it.
 
 `__fill__(ct, fills, destination, candidate)` returns a new context with one
 relation appended. Thread that returned context explicitly: the order of those

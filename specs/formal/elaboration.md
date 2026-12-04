@@ -799,23 +799,19 @@ Evaluation proceeds as follows:
    prefix; in particular, one product-valued parameter remains one slot rather
    than being flattened. Reject the first other open value source as
    a type error at that source before the enclosing implementation action or
-   publication. Direct lambda bodies remain pending through this check. A lambda literal with explicit type binders may
-   obtain this frontier from E-FnCheck or a concrete return annotation. When
-   marked staging instead synthesizes an omitted or `_` return with a complete
-   written binder and parameter prefix, reserve its provisional final result
-   in the surrounding premise scope, outside the newly introduced binders.
-   Abstract the written binders over the header and export it through each
-   direct parent with the ordinary scope and free-variable checks. The
-   implementation may observe that open header. Before entering the one
-   generic body, the enclosing expectation or adopted finite fills must
-   independently determine its result and select E-FnCheck; an internally
-   retained open header alone is not such evidence. Reject an undetermined
-   result at the source before body entry or publication, including for an
-   ignored source. The provisional result cannot depend on the newly
-   introduced binders; dependent results retain the concrete-annotation and
-   complete-expected-type routes. E-FnSynth remains unchanged outside this
-   marked dependency-closing step, as does the unit default for an omitted
-   top-level function return.
+   publication. For a direct lambda whose parameters have determined types and
+   whose final result is open, advance its ordinary body derivation under the
+   captured lexical environment and its written binders. An independent result
+   contributes the whole abstraction, including references to those binders.
+   If that derivation is blocked, retain it and the identity of the needed
+   result. A provisional result exported outside the new binders belongs to
+   the surrounding premise. A connected public expectation or an authenticated
+   relation returned by the action may constrain that occurrence. Adopt the
+   independent results of related candidates symmetrically before using an
+   enclosing expectation for a still-open candidate. Check a concrete written
+   result against the body. Each derivation is consumed once and its scope
+   and ordinary direct-parent checks apply on every handoff. The ordinary
+   Unit default still applies to an omitted top-level function return.
 5. Build exactly one request using the selected ABI:
 
    ```text
@@ -1184,11 +1180,9 @@ parameter type, then relates returned occurrences through the authenticated
 fill transcript. Every written clause participates in validation, including
 a later shadowed clause. Compatible polymorphic specializations are recorded
 in source-branch order, without giving that order inference priority. The
-marked-lambda staging rules of § 7.4 apply to inline clauses: an independently
-known result may check an omitted return before entering the body; a return
-depending on a newly introduced clause binder requires a concrete annotation
-or a complete expected function type. A surrounding common result checks
-clause bodies without supplying dispatch-pattern parameter types. First-fit
+marked-lambda staging rules of § 7.4 apply to inline clauses. A completed
+ordinary body supplies its scoped result, including a reference to a written
+clause binder. A surrounding common result checks still-open clause bodies without supplying dispatch-pattern parameter types. First-fit
 dispatch remains a separate library operation; its algorithm is documented in
 [`../../docs/poc/macros.md`](../../docs/poc/macros.md).
 

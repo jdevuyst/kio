@@ -33,7 +33,7 @@ use super::canonicalize_for_comparison;
 use super::persistent_exact::PersistentExactNameMap;
 use super::types::{
     NominalHeadBinding, collect_free_type_vars, fresh_type_var_with, resolve_nominal_head_kind,
-    type_contains_goal, type_contains_infer,
+    type_contains_goal, type_contains_infer, type_requires_zonking,
 };
 use super::{InternedType, RetainedTypeBinder, TypeCtx, append_type_args, subst_type};
 
@@ -797,8 +797,12 @@ impl EquationProvenance<'_> {
         span: Span,
     ) -> Error {
         delta.mark_relation_incompatible();
-        let found = store.materialize_diagnostic_view(self.found, delta);
-        let expected = store.materialize_diagnostic_view(self.expected, delta);
+        let found = store.materialize_diagnostic_view(self.found, delta, None);
+        let expected = store.materialize_diagnostic_view(
+            self.expected,
+            delta,
+            ctx.unqualified_requirement_site(),
+        );
         ctx.mismatch(&found, &expected, span)
     }
 }
@@ -2302,6 +2306,12 @@ pub(crate) trait GoalTypeContext {
         None
     }
 
+    /// A returned fill can compare types assembled in several source modules.
+    /// This site owns the mismatch when the whole requirement has no source.
+    fn unqualified_requirement_site(&self) -> Option<Span> {
+        None
+    }
+
     fn mismatch(&self, found: &ScopedType, expected: &ScopedType, span: Span) -> Error;
 
     fn handle_rigid_equation(
@@ -2321,6 +2331,7 @@ type RigidEquation<'a> = dyn Fn(&ScopedType, &ScopedType, Span) -> Option<Result
 /// Other rigid mismatches follow the ordinary equation diagnostic.
 pub(crate) struct RigidEquationContext<'a, C> {
     pub(crate) context: &'a C,
+    pub(crate) unqualified_requirement_site: Option<Span>,
     pub(crate) handle: &'a RigidEquation<'a>,
 }
 
@@ -2363,6 +2374,9 @@ impl<C: GoalTypeContext> GoalTypeContext for RigidEquationContext<'_, C> {
         scope: &RigidScope,
     ) -> Option<super::aliases::AliasCompleteSchemeAnalysis> {
         self.context.complete_scheme_frontier(ty, identity, scope)
+    }
+    fn unqualified_requirement_site(&self) -> Option<Span> {
+        self.unqualified_requirement_site
     }
     fn mismatch(&self, found: &ScopedType, expected: &ScopedType, span: Span) -> Error {
         self.context.mismatch(found, expected, span)
@@ -3673,16 +3687,6 @@ impl GoalStore {
                 },
             );
         }
-        for (&goal, binding) in &self.producer_view(id).writes {
-            self.bind_goal(
-                &mut trial,
-                goal,
-                binding.value.clone(),
-                None,
-                binding.span,
-                ctx,
-            )?;
-        }
         for (&goal, meet) in &context_policies {
             self.require_goal_usable_in_delta(&trial, goal, meet.span)?;
             let policy = self
@@ -3696,7 +3700,9 @@ impl GoalStore {
                 },
             );
         }
-        for (&goal, binding) in &context_writes {
+        // A shared requirement has already been accepted. A producer's local
+        // proposal supplies the incoming expression and its diagnostic span.
+        for (&goal, binding) in context_writes.iter().chain(&self.producer_view(id).writes) {
             self.bind_goal(
                 &mut trial,
                 goal,
@@ -4349,6 +4355,19 @@ impl GoalStore {
         self.is_strict_ancestor(wait.deepest.owner(), boundary, span)
     }
 
+    pub(crate) fn current_completion_goal(
+        &self,
+        wait: CompletionWait,
+        delta: &GoalDelta,
+        span: Span,
+    ) -> Result<Option<TypeGoalRef>, Error> {
+        self.validate_completion_wait_origin(wait, delta, span)?;
+        Ok(self
+            .binding(wait.deepest, Some(delta))
+            .is_none()
+            .then_some(wait.deepest))
+    }
+
     pub(crate) fn completion_wait_changed(
         &self,
         wait: CompletionWait,
@@ -4646,7 +4665,12 @@ impl GoalStore {
         self.require_delta_owner(delta, value.ty.span())?;
         self.require_scoped_goal_chain(delta.owner, &value, value.ty.span())?;
         let value = self.canonical_scoped(value, ctx);
-        let zonked = self.zonk_with_delta(&value, delta)?;
+        // Canonicalization already created a fresh snapshot of this occurrence.
+        let zonked = if type_requires_zonking(value.ty.as_type()) {
+            self.zonk_with_delta(&value, delta)?
+        } else {
+            value
+        };
         assert!(
             zonked.ty.identity_is_canonical(),
             "goal-free readiness probe lost canonical nominal identity"
@@ -6052,6 +6076,7 @@ impl GoalStore {
         &self,
         scoped: ScopedTypeView<'_>,
         delta: &GoalDelta,
+        unqualified_site: Option<Span>,
     ) -> ScopedType {
         use crate::pass::visit_mut::{TypecheckVisitMut, walk_type};
 
@@ -6089,6 +6114,7 @@ impl GoalStore {
             }
         }
 
+        let mut requirement = scoped.requirement_source.cloned();
         let zonked = self
             .zonk_raw(
                 scoped.ty,
@@ -6097,13 +6123,21 @@ impl GoalStore {
                 Some(delta),
                 &mut BTreeSet::new(),
                 true,
+                Some(&mut requirement),
             )
             .expect("diagnostic equation could not zonk a validated solver state");
         let mut ty = zonked.ty;
         DiagnosticGoalNames { store: self }.visit_type(&mut ty);
+        if requirement.is_none()
+            && let Some(site) = unqualified_site
+        {
+            // An unqualified component of a computed fill can carry byte
+            // offsets from any input module. Its equation belongs to the call.
+            ty.meta_mut().span = site;
+        }
         ScopedType::new(
             InternedType::fresh_with_identity(ty, zonked.identity_canonical)
-                .with_requirement_source(scoped.requirement_source.cloned()),
+                .with_requirement_source(requirement),
             zonked.scope,
         )
     }
@@ -6149,6 +6183,7 @@ impl GoalStore {
                     Some(delta),
                     &mut BTreeSet::new(),
                     false,
+                    None,
                 )?
                 .into_scoped();
             return self.constrain_views(
@@ -6171,6 +6206,7 @@ impl GoalStore {
                     Some(delta),
                     &mut BTreeSet::new(),
                     false,
+                    None,
                 )?
                 .into_scoped();
             return self.constrain_views(
@@ -7401,23 +7437,31 @@ impl GoalStore {
         delta: Option<&GoalDelta>,
         visiting: &mut BTreeSet<TypeGoalRef>,
     ) -> Result<ScopedType, Error> {
-        self.zonk_raw(
+        if !type_requires_zonking(scoped.ty.as_type()) {
+            return Ok(ScopedType::new(
+                scoped.ty.fresh_occurrence(),
+                scoped.scope.clone(),
+            ));
+        }
+        let mut source = scoped.ty.requirement_source().cloned();
+        let raw = self.zonk_raw(
             scoped.ty.as_type(),
             &scoped.scope,
             scoped.ty.identity_is_canonical(),
             delta,
             visiting,
             false,
-        )
-        .map(|raw| {
-            let mut result = raw.into_scoped();
-            if !matches!(scoped.ty.as_type(), Type::Goal { .. }) {
-                result.ty = result.ty.preserving_requirement_from(&scoped.ty);
-            }
-            result
-        })
+            Some(&mut source),
+        )?;
+        let mut result = raw.into_scoped();
+        result.ty = result.ty.with_requirement_source(source);
+        Ok(result)
     }
 
+    /// The caller may retain the source of the whole resolved type. Only a
+    /// bare goal denotes its solution unchanged; structural children and
+    /// applied goal heads retain their own independent locations.
+    #[allow(clippy::too_many_arguments)]
     fn zonk_raw(
         &self,
         ty: &Type<Lowered>,
@@ -7426,6 +7470,7 @@ impl GoalStore {
         delta: Option<&GoalDelta>,
         visiting: &mut BTreeSet<TypeGoalRef>,
         allow_source_infer: bool,
+        root_source: Option<&mut Option<std::sync::Arc<super::intern::RequirementSource>>>,
     ) -> Result<RawScopedType, Error> {
         let rebuilt = match ty {
             Type::Goal {
@@ -7435,8 +7480,15 @@ impl GoalStore {
                 let mut args_identity = true;
                 let mut combined_scope = scope.clone();
                 for arg in args {
-                    let arg =
-                        self.zonk_raw(arg, scope, identity, delta, visiting, allow_source_infer)?;
+                    let arg = self.zonk_raw(
+                        arg,
+                        scope,
+                        identity,
+                        delta,
+                        visiting,
+                        allow_source_infer,
+                        None,
+                    )?;
                     args_identity &= arg.identity_canonical;
                     combined_scope = combined_scope.merged(&arg.scope).map_err(|()| {
                         Error::type_(
@@ -7453,6 +7505,11 @@ impl GoalStore {
                             "cyclic inference-goal solution encountered while zonking",
                         ));
                     }
+                    let mut inherited =
+                        root_source.filter(|source| args.is_empty() && source.is_none());
+                    if let Some(source) = inherited.as_deref_mut() {
+                        *source = solution.ty.requirement_source().cloned();
+                    }
                     let solution = self.zonk_raw(
                         solution.ty.as_type(),
                         &solution.scope,
@@ -7460,6 +7517,7 @@ impl GoalStore {
                         delta,
                         visiting,
                         allow_source_infer,
+                        inherited,
                     )?;
                     visiting.remove(goal);
                     self.append_goal_args_raw(
@@ -7489,10 +7547,24 @@ impl GoalStore {
                 abi_arity,
                 caps,
             } => {
-                let param =
-                    self.zonk_raw(param, scope, identity, delta, visiting, allow_source_infer)?;
-                let ret =
-                    self.zonk_raw(ret, scope, identity, delta, visiting, allow_source_infer)?;
+                let param = self.zonk_raw(
+                    param,
+                    scope,
+                    identity,
+                    delta,
+                    visiting,
+                    allow_source_infer,
+                    None,
+                )?;
+                let ret = self.zonk_raw(
+                    ret,
+                    scope,
+                    identity,
+                    delta,
+                    visiting,
+                    allow_source_infer,
+                    None,
+                )?;
                 let scope = param.scope.merged(&ret.scope).map_err(|()| {
                     Error::type_(
                         meta.span,
@@ -7514,10 +7586,24 @@ impl GoalStore {
                 }
             }
             Type::Product { left, right, meta } | Type::Sum { left, right, meta } => {
-                let left =
-                    self.zonk_raw(left, scope, identity, delta, visiting, allow_source_infer)?;
-                let right =
-                    self.zonk_raw(right, scope, identity, delta, visiting, allow_source_infer)?;
+                let left = self.zonk_raw(
+                    left,
+                    scope,
+                    identity,
+                    delta,
+                    visiting,
+                    allow_source_infer,
+                    None,
+                )?;
+                let right = self.zonk_raw(
+                    right,
+                    scope,
+                    identity,
+                    delta,
+                    visiting,
+                    allow_source_infer,
+                    None,
+                )?;
                 let scope = left.scope.merged(&right.scope).map_err(|()| {
                     Error::type_(
                         meta.span,
@@ -7554,8 +7640,15 @@ impl GoalStore {
                 let mut combined_scope = scope.clone();
                 let mut args_identity = true;
                 for arg in args {
-                    let arg =
-                        self.zonk_raw(arg, scope, identity, delta, visiting, allow_source_infer)?;
+                    let arg = self.zonk_raw(
+                        arg,
+                        scope,
+                        identity,
+                        delta,
+                        visiting,
+                        allow_source_infer,
+                        None,
+                    )?;
                     args_identity &= arg.identity_canonical;
                     combined_scope = combined_scope.merged(&arg.scope).map_err(|()| {
                         Error::type_(
@@ -7580,6 +7673,7 @@ impl GoalStore {
                     delta,
                     visiting,
                     allow_source_infer,
+                    None,
                 )?;
                 RawScopedType {
                     ty: Type::Forall {
@@ -7834,6 +7928,7 @@ pub(crate) fn solve_isolated_specialization<T>(
     let mut delta = store.begin_delta(owner, span)?;
     let relation_context = RigidEquationContext {
         context: ctx,
+        unqualified_requirement_site: None,
         handle: &|left, right, span| {
             rigid_mismatch
                 .and_then(|diagnose| diagnose(left, right, span))
@@ -7985,7 +8080,7 @@ pub(crate) fn solve_canonical_specialization_by_name(
     )
 }
 
-fn goal_refs(ty: &Type<Lowered>) -> BTreeSet<TypeGoalRef> {
+pub(super) fn goal_refs(ty: &Type<Lowered>) -> BTreeSet<TypeGoalRef> {
     let mut refs = BTreeSet::new();
     for_each_type_event(ty, false, &mut |event| {
         if let TypeWalkEvent::Goal(goal) = event {
@@ -16048,6 +16143,88 @@ mod tests {
     }
 
     #[test]
+    fn resolved_probe_preserves_the_raw_type_without_rebuilding_its_binder_scope() {
+        use super::super::intern::RequirementSource;
+        use super::super::persistent_exact::persistent_exact_work;
+
+        let context = ctx();
+        let mut store = GoalStore::new();
+        let owner = owner(
+            &mut store,
+            RigidScope::new().with_binding("A", Kind::Star, 7),
+        );
+        let delta = store.begin_delta(owner, sp()).unwrap();
+        let written =
+            crate::pass::parser::parse_type_fragment("A & ([A] (A & m.Box[A]) -> (A | .))")
+                .expect("parse a free A alongside a function that binds its own A");
+        let ty = InternedType::fresh(crate::ast::convert_type(&written)).with_requirement_source(
+            Some(Arc::new(RequirementSource {
+                file: PathBuf::from("provider.kio"),
+                span: Span::new(21, 28),
+            })),
+        );
+        let input = store.scoped_type(owner, ty, sp()).unwrap();
+        let canonical = store.canonical_scoped(input.clone(), &context);
+        let mut source = input.ty.requirement_source().cloned();
+        let before = persistent_exact_work().0;
+        let raw = store
+            .zonk_raw(
+                canonical.ty.as_type(),
+                &canonical.scope,
+                canonical.ty.identity_is_canonical(),
+                Some(&delta),
+                &mut BTreeSet::new(),
+                false,
+                Some(&mut source),
+            )
+            .unwrap();
+        let mut expected = raw.into_scoped();
+        expected.ty = expected.ty.with_requirement_source(source);
+        let after_raw = persistent_exact_work().0;
+        assert!(
+            after_raw > before,
+            "the raw walk must rebuild the shadowing binder scope"
+        );
+
+        let probe = || {
+            store
+                .try_zonk_goal_free(&delta, input.clone(), &context)
+                .unwrap()
+                .unwrap()
+        };
+        let actual = probe();
+        let again = probe();
+        assert_eq!(
+            persistent_exact_work().0,
+            after_raw,
+            "a resolved probe rebuilt its binder scope"
+        );
+        assert!(actual.representation_is_exact(&expected));
+        assert!(again.representation_is_exact(&expected));
+        assert!(
+            !actual.same_snapshot(&again),
+            "separate probes produce fresh canonical snapshots"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "a source `_` placeholder")]
+    fn resolved_probe_rejects_a_nested_source_placeholder() {
+        let mut store = GoalStore::new();
+        let owner = owner(&mut store, RigidScope::new());
+        let delta = store.begin_delta(owner, sp()).unwrap();
+        let ty = product(
+            unit(),
+            Type::Infer {
+                meta: Meta::new(sp()),
+                ext: (),
+            },
+        );
+        let input = scoped_canonical(&store, owner, ty);
+        let _ = store.try_zonk_goal_free(&delta, input, &ctx());
+    }
+
+    #[test]
     fn canonical_composite_identity_survives_constraint_descent_and_zonking() {
         let mut store = GoalStore::new();
         let owner = owner(&mut store, RigidScope::new());
@@ -16079,6 +16256,48 @@ mod tests {
             )
             .unwrap();
         assert!(goal_free(&closed.outputs()[0]).ty().identity_is_canonical());
+    }
+
+    #[test]
+    fn zonking_interned_schemes_preserves_each_occurrence_in_a_fresh_snapshot() {
+        use super::super::intern::{RequirementSource, TypeInterner};
+        use super::super::persistent_exact::persistent_exact_work;
+
+        let scheme = |name: &str| forall(name, path(&[name], Vec::new()));
+        let interner = TypeInterner::default();
+        let first = interner.intern(&scheme("Original"));
+        let written = scheme("Reader");
+        let second = interner.intern(&written);
+        assert!(first.ptr_eq(&second));
+        assert!(!first.representation_is_exact(&second));
+        let expected_hash = InternedType::fresh(written).handle_hash();
+        let second = second
+            .with_canonical_identity()
+            .with_requirement_source(Some(Arc::new(RequirementSource {
+                file: "provider.kio".into(),
+                span: Span::new(4, 10),
+            })));
+
+        let mut store = GoalStore::new();
+        let owner = owner(
+            &mut store,
+            RigidScope::new().with_binding("Reader", Kind::Star, 7),
+        );
+        let delta = store.begin_delta(owner, sp()).unwrap();
+        let input = store.scoped_type(owner, second, sp()).unwrap();
+        let before = persistent_exact_work().0;
+        let result = store.zonk_with_delta(&input, &delta).unwrap();
+        let again = store.zonk_with_delta(&input, &delta).unwrap();
+
+        assert_eq!(
+            persistent_exact_work().0,
+            before,
+            "rebuilt the shadowed binder scope"
+        );
+        assert!(result.representation_is_exact(&input));
+        assert_eq!(result.ty().handle_hash(), expected_hash);
+        assert!(!result.ty().ptr_eq(input.ty()));
+        assert!(!result.ty().ptr_eq(again.ty()));
     }
 
     fn alias_frontier_package() -> crate::pass::resolve::Package<Lowered> {

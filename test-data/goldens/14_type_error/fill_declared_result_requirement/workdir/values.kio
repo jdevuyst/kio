@@ -1,0 +1,7 @@
+mod values;
+
+host type Left;
+
+host type Right;
+
+host fn right() -> Right;

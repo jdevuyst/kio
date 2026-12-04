@@ -884,17 +884,19 @@ The formal boundary is specified in
 [macro evaluation](formal/elaboration.md#74-macro-calls). During this
 staging, a directly synthesized lambda with explicit type binders may omit its
 return annotation or write `-> _` when its written binder and parameter header
-is complete. Its provisional final result belongs to the surrounding scope,
-outside the lambda's newly introduced type binders. The implementation may
-observe that open header and return ordinary fills, but an independently known
-result must select checking before the lambda body is entered. An enclosing
-expected result or the finite fill relations may supply that result; the body
-does not infer it, and an ignored source still needs it. If the result remains
-undetermined, reject at the lambda before body checking or publication.
-A result depending on a newly introduced lambda binder instead requires a
-concrete return annotation or a complete expected function type. Both existing
-routes, monomorphic lambda synthesis, and the unit default for omitted
-top-level function returns are unchanged. This staging is
+is complete. The checker types an independently determined body under those
+binders. Its whole callback type becomes available to the macro, including a
+result that mentions a callback binder. For example, `.[A](x: A) { x }`
+supplies `[A] A -> A`, as it does when bound to an ordinary local. A written
+result annotation supplies the expected result for the body.
+
+When the result remains open, the provisional final result belongs to the
+surrounding premise. An independently determined sibling or a connected
+expected type may constrain that result through the public slot or an
+adopted fill equation. Every independently determined candidate must agree.
+The ordinary action receives its immutable inputs once; an operation that
+actually needs a still-unknown type shape raises the specified macro error.
+This staging is
 selected only by `impl(fills)`: the private ABI never changes the public call
 plan, grouping, residualization, UFCS placement, or inferred call type.
 
@@ -2077,13 +2079,10 @@ slot entirely (`.(x) { … }`). `-> _` and a dropped slot are treated
 identically — the body's synthesized type drives the `fn`'s return type. A
 concrete `-> R` instead supplies the body's expected type and checks the body
 against it; the same `R` must agree with any expected return type supplied at
-the lambda's position. During `impl(fills)` operand-header staging, a lambda
-with explicit type binders and no complete expected function type must write
-that concrete `-> R` when the result depends on the lambda's own type binders.
-An omitted return or `-> _` is also admitted when independently available
-surrounding information or returned fill relations determine a result in the
-enclosing scope before the body is checked. The body does not determine that
-provisional result, and an unanchored result is rejected before body entry.
+the lambda's position. A callback with known parameter types may synthesize its
+result under its own binders in an `impl(fills)` operand. An independently
+determined result contributes its whole type. An open result may receive a
+matching contextual or sibling constraint.
 See [Macros are imported, not ambient](#macros-are-imported-not-ambient)
 for this marked-staging boundary; ordinary calls and monomorphic lambdas retain
 their own inference rules.
@@ -2365,10 +2364,11 @@ Type-parameter declarations (`[A]`) written in a clause `fn` work exactly as in 
 
 An inline polymorphic clause follows the marked-lambda staging rules in
 [Macros are imported, not ambient](#macros-are-imported-not-ambient).
-Its written binder and parameter header is complete before staging. A result
-that depends on a newly introduced clause type binder requires a concrete
-return annotation or a complete expected function type; an independently
-known common result may check an omitted result before its body is entered.
+Its binder and parameter header is complete before the body is prepared. A
+clause whose body independently returns its argument can therefore infer a
+result containing its own binder. For example, `.[A](x: A) { x }` contributes
+`[A] A -> A` to dispatch. A connected common result can check a clause whose
+body still needs an expected type.
 A named or otherwise already-typed polymorphic clause value retains its type.
 
 **Result type.** Every clause function must return the same result type. The

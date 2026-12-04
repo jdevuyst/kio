@@ -14,7 +14,9 @@ pure fn unstable_impl(
 
 macro unstable : [T] (. -> T) -> T { impl(fills) unstable_impl }
 
+host fn unknown[T]() -> T;
+
 fn run() {
-  let value = unstable(.{ () });
+  let value = unstable(.{ unknown() });
   value
 }

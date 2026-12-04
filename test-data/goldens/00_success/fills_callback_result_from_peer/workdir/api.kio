@@ -1,0 +1,35 @@
+mod api;
+
+import __comptime__;
+
+pure fn take_first(
+, ct: __Comptime__
+, fills: __Fill_ctx__
+, _result: __Type__
+, left: __Checked_term__
+, _right: __Checked_term__
+) -> __Checked_term__ & __Fill_ctx__ {
+  (__term_call__(ct, __term_type__(ct, left), left, __term_unit__(ct)), fills)
+}
+
+macro first : [R] (. -> R) -> (. -> R) -> R { impl(fills) take_first }
+
+fn identity[A](value: A) -> A { value }
+
+fn supply() -> [A] A -> A { identity }
+
+pub fn use_first[A](value: A) -> A {
+  let selected =
+    first(.{ supply() })(.{
+      .(v: A) -> A { v }
+    });
+  selected(value)
+}
+
+pub fn use_second[A](value: A) -> A {
+  let selected =
+    first(.{
+      .(v: A) -> A { v }
+    })(.{ supply() });
+  selected(value)
+}

@@ -1,0 +1,12 @@
+pkg fills_contextual_result_specializes_callback;
+
+build {
+  target js {
+    out "out/js/";
+    baseline es2020
+  }
+}
+
+bridge {
+  api
+}

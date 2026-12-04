@@ -1,0 +1,26 @@
+mod main;
+
+import __comptime__;
+import values { fn left; fn right }
+
+pure fn first_field_type(ct: __Comptime__, pair: __Checked_term__) -> __Type__ {
+  __term_type__(ct, __intrinsic_fst__(ct, __term_type__(ct, pair), pair))
+}
+
+pure fn unify(
+, ct: __Comptime__
+, fills: __Fill_ctx__
+, _l: __Type__
+, left: __Checked_term__
+, _r: __Type__
+, right: __Checked_term__
+, _result: .
+) -> __Checked_term__ & __Fill_ctx__ {
+  let first = __fill_result__(ct, fills, first_field_type(ct, left));
+  let both = __fill_result__(ct, first, first_field_type(ct, right));
+  (__intrinsic_fst__(ct, __term_type__(ct, left), left), both)
+}
+
+macro shared : [L] L -> [R] R -> [Result] Result { impl(fills) unify }
+
+pub fn caller() { let _selection = shared((left(), ()))((right(), ())); () }

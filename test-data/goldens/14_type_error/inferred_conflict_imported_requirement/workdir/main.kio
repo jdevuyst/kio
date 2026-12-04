@@ -1,0 +1,15 @@
+mod main;
+
+import __comptime__;
+import values { fn left; fn right }
+
+pure fn stop(ct: __Comptime__, fills: __Fill_ctx__, _result: __Type__, _branches: __Checked_term__) ->
+  __Checked_term__ & __Fill_ctx__
+   { (__macro_error__(ct, __"the private action ran"__(ct)), fills) }
+
+macro choose : [R] ((. -> R) & (. -> R)) -> R { impl(fills) stop }
+
+pub fn caller() {
+  let _selection = choose((.{ left() }, .{ right() }));
+  ()
+}
