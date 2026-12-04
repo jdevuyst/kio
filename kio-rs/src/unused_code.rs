@@ -1,13 +1,14 @@
 //! Source diagnostics and edits for unused declarations and bindings.
 
+mod doc_links;
 mod reachability;
+pub use doc_links::DocumentationLink;
 pub(crate) use reachability::ModuleWarningFacts;
 #[cfg(feature = "lsp")]
 use reachability::finish_package_warnings;
 use reachability::{ModuleWarnings, finish_package_warning_facts};
 
-use crate::ast::{DocComment, Import, ImportItem, ImportKind, Item, Module, TypeRecMember};
-use crate::doc_markup::source::DocSource;
+use crate::ast::{Import, ImportItem, ImportKind, Item, Module};
 use crate::error::{Fix, FixEdit};
 use crate::pass::lexer::{Token, TokenKind, Trivia};
 use crate::span::Span;
@@ -26,6 +27,7 @@ pub enum SourceWarningKind {
 
 #[derive(Debug, Clone)]
 pub struct SourceWarning {
+    pub documentation_link: Option<DocumentationLink>,
     pub kind: SourceWarningKind,
     /// A compact nominal can declare its type, constructor and projector at one span.
     pub declaration: Option<String>,
@@ -39,6 +41,7 @@ pub struct SourceWarning {
 /// checked package so cached diagnostics remain usable in another checkout.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct PackageWarning {
+    pub documentation_link: Option<DocumentationLink>,
     pub kind: SourceWarningKind,
     pub declaration: Option<String>,
     #[serde(with = "crate::native_path")]
@@ -52,6 +55,7 @@ pub(crate) struct PackageWarning {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ModuleWarning {
+    documentation_link: Option<DocumentationLink>,
     kind: SourceWarningKind,
     declaration: Option<String>,
     span: Span,
@@ -62,6 +66,7 @@ struct ModuleWarning {
 impl ModuleWarning {
     fn from_source(warning: SourceWarning) -> Self {
         Self {
+            documentation_link: warning.documentation_link,
             kind: warning.kind,
             declaration: warning.declaration,
             span: warning.span,
@@ -95,6 +100,14 @@ pub(crate) fn package_warnings<P: crate::ast::Phase>(
         warnings.into_iter().map(move |warning| {
             let (line, column) = locations.advance(warning.span.start);
             PackageWarning {
+                documentation_link: warning.documentation_link.map(|mut link| {
+                    link.path = link
+                        .path
+                        .strip_prefix(&parsed.root_dir)
+                        .expect("warning documentation belongs to the package")
+                        .to_owned();
+                    link
+                }),
                 kind: warning.kind,
                 declaration: warning.declaration,
                 path: path.clone(),
@@ -102,7 +115,18 @@ pub(crate) fn package_warnings<P: crate::ast::Phase>(
                 line,
                 column,
                 message: warning.message,
-                hint: warning.hint,
+                hint: warning.hint.map(|title| match warning.kind {
+                    SourceWarningKind::UnusedImport => {
+                        "If you remove this import, update any documentation that uses it"
+                            .to_owned()
+                    }
+                    SourceWarningKind::UnusedPrivateDeclaration
+                    | SourceWarningKind::UnusedScopedDeclaration => {
+                        "If you remove this declaration, update any documentation that uses it"
+                            .to_owned()
+                    }
+                    SourceWarningKind::LocalBinding => title,
+                }),
             }
         })
     })
@@ -121,6 +145,16 @@ pub(crate) fn write_source_warnings(warnings: &[PackageWarning], output: &mut St
             warning.message
         )
         .expect("writing to a String succeeds");
+        if let Some(link) = &warning.documentation_link {
+            writeln!(
+                output,
+                "  note: documentation links here at {}:{}:{}",
+                crate::path_display::DisplayPath(&link.path),
+                link.line,
+                link.column
+            )
+            .expect("writing to a String succeeds");
+        }
         if let Some(hint) = &warning.hint {
             writeln!(output, "  help: {hint}").expect("writing to a String succeeds");
         }
@@ -159,6 +193,7 @@ fn unused_local_warning(
         ));
     }
     SourceWarning {
+        documentation_link: None,
         kind: SourceWarningKind::LocalBinding,
         declaration: None,
         file_path: file.to_owned(),
@@ -204,6 +239,11 @@ pub(crate) fn source_warnings(
     }))
 }
 
+#[cfg(all(test, feature = "surface"))]
+thread_local! {
+    pub(crate) static MODULE_WARNING_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) fn module_warnings<'a>(
     file_path: &std::path::Path,
     module: &Module,
@@ -213,14 +253,14 @@ pub(crate) fn module_warnings<'a>(
 ) -> Option<ModuleWarnings> {
     use crate::scope_walk::{CandidateOrigin, ResolvedOperatorOrigin, SourceBindingIndex};
 
+    #[cfg(all(test, feature = "surface"))]
+    MODULE_WARNING_WALKS.set(MODULE_WARNING_WALKS.get() + 1);
     let mut warnings = Vec::new();
-    let (tokens, trailing) =
-        crate::pass::lexer::lex_with_trailing(source).expect("checked source lexes successfully");
-    let uncertain_docs = !doc_dependency_uncertainty(source, &tokens, &trailing, module).is_empty();
+    let tokens = crate::pass::lexer::lex(source).expect("checked source lexes successfully");
     let source_uses = crate::tokens::source_uses(&tokens, module);
     let mut used_locals = HashSet::new();
     let bindings = SourceBindingIndex::new(module);
-    let mut facts = ModuleWarnings::new(file_path, module, &tokens, source, uncertain_docs);
+    let mut facts = ModuleWarnings::new(file_path, module, &tokens, source);
     let mut used_imports = HashSet::new();
     let mut mark_origin = |reference: &crate::tokens::SourceReference, origin| {
         let member = source_uses.members.get(&reference.span).map(String::as_str);
@@ -334,10 +374,6 @@ pub(crate) fn module_warnings<'a>(
             }
         }
     }
-    if uncertain_docs {
-        facts.warnings = warnings;
-        return Some(facts);
-    }
     for import in &module.imports {
         let items: Vec<_> = match &import.kind {
             ImportKind::Selective { items, .. } => items
@@ -371,6 +407,7 @@ pub(crate) fn module_warnings<'a>(
                 .map(|edits| vec![Fix::machine_applicable("Remove unused import", edits)])
                 .unwrap_or_default();
             warnings.push(SourceWarning {
+                documentation_link: None,
                 kind: SourceWarningKind::UnusedImport,
                 declaration: None,
                 file_path: file_path.to_owned(),
@@ -382,123 +419,6 @@ pub(crate) fn module_warnings<'a>(
     }
     facts.warnings = warnings;
     Some(facts)
-}
-
-/// Eligibility is separate from resolved dependency edges. Documentation's
-/// checker validates snippets and references without retaining binding origins
-/// in the ordinary typed snapshot; it therefore cannot prove an item unused.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct DocDependencyUncertainty {
-    pub(crate) executable_snippet: bool,
-    pub(crate) structured_reference: bool,
-}
-
-impl DocDependencyUncertainty {
-    pub(crate) fn is_empty(&self) -> bool {
-        !self.executable_snippet && !self.structured_reference
-    }
-}
-
-pub(crate) fn doc_dependency_uncertainty(
-    source: &str,
-    tokens: &[Token],
-    trailing: &[Trivia],
-    module: &Module,
-) -> DocDependencyUncertainty {
-    use crate::doc_markup::{attrs, directives, parse, refs};
-
-    let mut attached = Vec::new();
-    let mut attach = |doc: Option<&DocComment>| {
-        if let Some(doc) = doc {
-            attached.push(doc.span);
-        }
-    };
-    attach(module.doc.as_ref());
-    for item in &module.items {
-        match item {
-            Item::FnDef(def) => attach(def.doc.as_ref()),
-            Item::TypeAlias(def) => attach(def.doc.as_ref()),
-            Item::Newtype(def) => attach(def.doc.as_ref()),
-            Item::LiteralAlias(def, _) => attach(def.doc.as_ref()),
-            Item::Labels(def, _) => attach(def.doc.as_ref()),
-
-            Item::Macro(def, _) => attach(def.doc.as_ref()),
-            Item::Op(def, _) => attach(def.doc.as_ref()),
-            Item::VariadicOperator(def, _) => attach(def.doc.as_ref()),
-            Item::HostFn(def) => attach(def.doc.as_ref()),
-            Item::HostType(def) => attach(def.doc.as_ref()),
-            Item::RecGroup(group, _) => {
-                for member in &group.members {
-                    attach(member.doc.as_ref());
-                }
-            }
-            Item::TypeRecGroup(group) => {
-                attach(group.doc.as_ref());
-                for member in &group.members {
-                    match member {
-                        TypeRecMember::TypeAlias(def) => attach(def.doc.as_ref()),
-                        TypeRecMember::Newtype(def) => attach(def.doc.as_ref()),
-                        TypeRecMember::Labels(def, _) => attach(def.doc.as_ref()),
-                    }
-                }
-            }
-            Item::Equiv(_, _) => {}
-        }
-    }
-    attached.sort_by_key(|span| span.start);
-    let scope = refs::module_scope_from_surface(module);
-    let mut uncertainty = DocDependencyUncertainty::default();
-    for doc in DocSource::from_tokens(source, tokens, trailing) {
-        let Some(first_payload) = doc.logical_to_source(0) else {
-            continue;
-        };
-        let after = attached.partition_point(|span| span.start as usize <= first_payload);
-        if after == 0 || first_payload > attached[after - 1].end as usize {
-            continue;
-        }
-        for block in crate::doc_markup::fences::scan_blocks(&doc.text) {
-            let crate::doc_markup::fences::Block::Fence(fence) = block else {
-                continue;
-            };
-            let (lang, attrs_text) =
-                crate::doc_markup::generated::fence_info_parts(fence.info.text);
-            if lang != "kio" {
-                continue;
-            }
-            let Some(attrs) = attrs::parse(attrs_text).ok() else {
-                continue;
-            };
-            // These are the active self-harness forms admitted by Kiodoc's
-            // doc-comment extractor, including expected-rejection examples.
-            if attrs.self_ref
-                && attrs.harness_ref.is_none()
-                && attrs.bare.is_empty()
-                && attrs
-                    .kvs
-                    .iter()
-                    .all(|kv| kv.key == "check_exit_code" && kv.value.parse::<i32>().is_ok())
-            {
-                uncertainty.executable_snippet = true;
-            }
-        }
-        let overrides = refs::collect_ref_overrides(&doc.text);
-        let prose = parse::blank_fences(&doc.text);
-        let unresolved_origin = |name: &str| {
-            !overrides.contains(name)
-                && refs::resolve_in_module(name, &scope) == refs::RefOutcome::Resolved
-        };
-        uncertainty.structured_reference |= refs::scan_refs(&prose)
-            .iter()
-            .any(|reference| unresolved_origin(&reference.name));
-        directives::visit_directives(
-            &prose,
-            |directive| {
-                uncertainty.structured_reference |= unresolved_origin(&directive.term);
-            },
-            |_, _, _| {},
-        );
-    }
-    uncertainty
 }
 
 pub(crate) struct DeclarationGraph {
@@ -774,72 +694,6 @@ mod tests {
         result
     }
 
-    fn doc_uncertainty(doc: &str) -> DocDependencyUncertainty {
-        let source = format!("mod main;\n{doc}\nfn helper() {{ () }}\n");
-        let module = parser::parse(&source).expect("valid source");
-        let (tokens, trailing) = lexer::lex_with_trailing(&source).expect("valid tokens");
-        doc_dependency_uncertainty(&source, &tokens, &trailing, &module)
-    }
-
-    #[test]
-    fn executable_docs_withhold_candidates_even_for_trivial_or_rejected_bodies() {
-        for doc in [
-            "/// ```kio {@}\n/// helper(); ()\n/// ```",
-            "/// ```kio {@}\n/// ()\n/// ```",
-            "/// <!--kio {@ check_exit_code=14}\n/// let x = 1; ()\n/// -->",
-        ] {
-            assert_eq!(
-                doc_uncertainty(doc),
-                DocDependencyUncertainty {
-                    executable_snippet: true,
-                    structured_reference: false,
-                }
-            );
-        }
-    }
-
-    #[test]
-    fn ordinary_comments_prose_ignored_and_non_kio_fences_do_not_withhold() {
-        for doc in [
-            "// ```kio {@}\n// helper(); ()\n// ```",
-            "/// helper appears in plain prose with a {@} marker",
-            "/// ```kio {ignore}\n/// helper(); ()\n/// ```",
-            "/// ```kio {@ ignore}\n/// helper(); ()\n/// ```",
-            "/// ```text {@}\n/// helper(); ()\n/// ```",
-            "/// ```kio {@ other=1}\n/// helper(); ()\n/// ```",
-            "/// ```kio {@ check_exit_code=wrong}\n/// helper(); ()\n/// ```",
-            "/// ```kio {}\n/// helper(); ()\n/// ```",
-            "/// ```kio {@harness}\n/// helper(); ()\n/// ```",
-        ] {
-            assert!(doc_uncertainty(doc).is_empty(), "{doc}");
-        }
-    }
-
-    #[test]
-    fn structured_doc_dependencies_are_uncertainty_not_plain_prose_uses() {
-        for doc in [
-            "/// See [`helper`].",
-            "/// [`@source helper`]",
-            "/// [`@type helper`]",
-        ] {
-            assert_eq!(
-                doc_uncertainty(doc),
-                DocDependencyUncertainty {
-                    executable_snippet: false,
-                    structured_reference: true,
-                }
-            );
-        }
-        for doc in [
-            "/// See helper.",
-            "/// See [`helper`].\n/// [helper]: https://example.com/",
-            "/// ```kio {ignore}\n/// [`helper`]\n/// ```",
-            "/// See [`missing`].",
-        ] {
-            assert!(doc_uncertainty(doc).is_empty(), "{doc}");
-        }
-    }
-
     #[test]
     fn dead_cycles_do_not_become_live_from_their_own_references() {
         let mut graph = DeclarationGraph::new(6);
@@ -885,9 +739,9 @@ mod tests {
         assert_eq!(
             messages,
             [
-                "private function `dead` is transitively unused",
-                "private type `Dead` is transitively unused",
-                "scoped-public type `Scoped` is transitively unused"
+                "private function `dead` is unused by package code",
+                "private type `Dead` is unused by package code",
+                "scoped-public type `Scoped` is unused by package code"
             ]
         );
     }
@@ -1168,9 +1022,9 @@ mod tests {
         assert_eq!(
             messages,
             [
-                "scoped-public macro `construct` is transitively unused",
-                "scoped-public operator `op_var [% %]` is transitively unused",
-                "scoped-public lit `marker` is transitively unused",
+                "scoped-public macro `construct` is unused by package code",
+                "scoped-public operator `op_var [% %]` is unused by package code",
+                "scoped-public lit `marker` is unused by package code",
             ]
         );
         assert_eq!(new_warnings(&analysis)[1].0, "op_var");
@@ -1196,8 +1050,8 @@ mod tests {
         assert_eq!(
             messages,
             [
-                "scoped-public projector `Token.get` is transitively unused",
-                "scoped-public constructor `Other.mk` is transitively unused"
+                "scoped-public projector `Token.get` is unused by package code",
+                "scoped-public constructor `Other.mk` is unused by package code"
             ]
         );
     }
@@ -1319,20 +1173,44 @@ rec(loop) {
     }
 
     #[test]
+    fn docs_in_a_sibling_leave_unused_imports_and_scoped_declarations_visible() {
+        let analysis = analyze_sources(&[
+            ("app/detail", "mod app/detail; pub(app) fn helper() { () }"),
+            (
+                "app/main",
+                "mod app/main; import app/detail {fn helper}\n/// See [`helper`].\npub fn run() { () }",
+            ),
+        ]);
+        let kinds: Vec<_> = new_warnings(&analysis)
+            .into_iter()
+            .map(|(_, warning)| warning.kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                SourceWarningKind::UnusedScopedDeclaration,
+                SourceWarningKind::UnusedImport,
+            ]
+        );
+    }
+
+    #[test]
     fn private_removal_does_not_reattach_unowned_executable_documentation() {
         let source = "mod main; fn dead() -> . { () }\n/// ```kio {@}\n/// dead(); ()\n/// ```\n; pub fn live() -> . { () }";
         let parsed = parser::parse(source).unwrap();
-        let (tokens, trailing) = lexer::lex_with_trailing(source).unwrap();
-        assert!(doc_dependency_uncertainty(source, &tokens, &trailing, &parsed).is_empty());
+        let live_doc = |module: &Module| {
+            crate::doc_entry::documented_items_module(module)
+                .iter()
+                .find(|entry| entry.name() == "live")
+                .unwrap()
+                .doc()
+                .is_some()
+        };
+        assert!(!live_doc(&parsed));
         let unsafe_edit = source
             .replace("fn dead() -> . { () }", "")
             .replace("; pub fn", " pub fn");
-        let repaired = parser::parse(&unsafe_edit).unwrap();
-        let (tokens, trailing) = lexer::lex_with_trailing(&unsafe_edit).unwrap();
-        assert!(
-            doc_dependency_uncertainty(&unsafe_edit, &tokens, &trailing, &repaired)
-                .executable_snippet
-        );
+        assert!(live_doc(&parser::parse(&unsafe_edit).unwrap()));
         let analysis = analyze_sources(&[("main", source)]);
         let warnings = new_warnings(&analysis);
         assert_eq!(warnings.len(), 1, "{:?}", analysis.warnings);

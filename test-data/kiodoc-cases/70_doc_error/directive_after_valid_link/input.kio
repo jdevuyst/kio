@@ -1,0 +1,6 @@
+mod pkg/input;
+
+fn linked() { () }
+
+/// See [`linked`], [`@signature missing`].
+pub fn documented() { () }

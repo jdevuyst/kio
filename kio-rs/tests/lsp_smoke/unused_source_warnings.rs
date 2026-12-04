@@ -103,7 +103,7 @@ fn private_removal_owns_docs_and_allows_a_new_unused_import_warning() {
     let private = diagnostics
         .iter()
         .find(|diagnostic| {
-            diagnostic["message"] == "private function `dead` is transitively unused"
+            diagnostic["message"] == "private function `dead` is unused by package code"
         })
         .expect("private declaration warning");
     assert_warning_range(private, &source, "dead");
@@ -141,20 +141,153 @@ fn private_removal_owns_docs_and_allows_a_new_unused_import_warning() {
 }
 
 #[test]
-fn active_executable_docs_withhold_only_the_new_source_warnings() {
-    let dir = TempDir::new("unused-source-doc-uncertainty");
-    dir.write(
-        "pkg/provider.kio",
-        "mod pkg/provider; pub fn unused() -> . { () }",
+fn surviving_checked_docs_protect_only_the_removals_they_need() {
+    let dir = TempDir::new("unused-source-surviving-docs");
+    let source = concat!(
+        "mod pkg/main;\n",
+        "import pkg as alias;\n",
+        "fn called() { () }\n",
+        "fn linked() { () }\n",
+        "fn embedded() { () }\n",
+        "fn ignored() { () }\n",
+        "fn overridden() { () }\n",
+        "/// ```kio {@}\n/// owned()\n/// ```\nfn owned() { () }\n",
+        "/// See [`linked`], [`@signature embedded`] and [`alias.run`].\n",
+        "/// See [`overridden`].\n/// [overridden]: /elsewhere\n",
+        "/// ```kio {@}\n/// called()\n/// ```\n",
+        "/// ```kio {ignore}\n/// ignored()\n/// ```\n",
+        "pub fn live() { () }\n",
     );
-    let source = "mod pkg/main;\nimport pkg/provider {fn unused}\n/// ```kio {@}\n/// ()\n/// ```\nfn dead() -> . { let local = (); () }\n";
     let (mut lsp, uri) = open(&dir, source);
     let publish = wait_for_publish_version(&mut lsp, &uri, 1);
-    let diagnostics = publish["diagnostics"].as_array().unwrap();
-    assert_eq!(diagnostics.len(), 1, "{publish}");
-    assert_eq!(diagnostics[0]["message"], "unused binding `local`");
-    assert_eq!(diagnostics[0]["severity"], 2);
-    assert!(diagnostics[0].get("tags").is_none());
+    let warnings = publish["diagnostics"].as_array().unwrap();
+    assert_eq!(warnings.len(), 7, "{publish}");
+    for (line, allowed) in [
+        (1, false),
+        (2, false),
+        (3, false),
+        (4, false),
+        (5, true),
+        (6, true),
+        (10, true),
+    ] {
+        let warning = warnings
+            .iter()
+            .find(|d| d["range"]["start"]["line"] == line)
+            .unwrap();
+        let response = send_code_action(&mut lsp, &uri, warning);
+        assert_eq!(
+            !response["result"].as_array().unwrap().is_empty(),
+            allowed,
+            "line {line}: {response}"
+        );
+    }
+    let response = send_code_actions_for_kind(&mut lsp, &uri, warnings, "source.fixAll");
+    let actions = response["result"].as_array().unwrap();
+    assert_eq!(actions.len(), 1, "{response}");
+    let (edits, _) = action_edits_for_uri(&actions[0], &uri);
+    let expected = source
+        .replace("fn ignored() { () }\n", "")
+        .replace("fn overridden() { () }\n", "")
+        .replace(
+            "/// ```kio {@}\n/// owned()\n/// ```\nfn owned() { () }\n",
+            "",
+        );
+    assert_eq!(apply_lsp_text_edits(source, edits), expected);
+    assert_eq!(lsp.shutdown(), 0);
+}
+
+#[test]
+fn fix_all_can_remove_a_helper_together_with_its_only_documentation_caller() {
+    let helper = "fn helper() { () }\n";
+    let owner = "/// ```kio {@}\n/// helper()\n/// ```\nfn owner() { () }\n";
+    let survivor = "/// See [`protected`].\npub fn live() { () }\n";
+    for (first, second) in [(helper, owner), (owner, helper)] {
+        for (protected_body, fixed_body, count) in
+            [("()", "()", 3), ("let x = (); ()", "let _x = (); ()", 4)]
+        {
+            let dir = TempDir::new("unused-doc-fix-all-surviving-owner");
+            let source = format!(
+                "mod pkg/main;\nfn protected() {{ {protected_body} }}\n{first}{second}{survivor}"
+            );
+            let expected = format!("mod pkg/main;\nfn protected() {{ {fixed_body} }}\n{survivor}");
+            let (mut lsp, uri) = open(&dir, &source);
+            let publish = wait_for_publish_version(&mut lsp, &uri, 1);
+            let warnings = publish["diagnostics"].as_array().unwrap();
+            assert_eq!(warnings.len(), count, "{publish}");
+            for context in [
+                json!({"diagnostics": warnings}),
+                json!({"diagnostics": warnings, "only": ["source.fixAll"]}),
+            ] {
+                let id = lsp.send_request("textDocument/codeAction", json!({"textDocument": {"uri": uri}, "range": warnings[0]["range"], "context": context}));
+                let response = lsp.recv_matching(|v| v["id"].as_i64() == Some(id));
+                let fix_all = response["result"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|action| action["kind"] == "source.fixAll")
+                    .unwrap_or_else(|| panic!("{response}"));
+                let (edits, _) = action_edits_for_uri(fix_all, &uri);
+                assert_eq!(apply_lsp_text_edits(&source, edits), expected, "{source}");
+            }
+            assert_eq!(lsp.shutdown(), 0);
+        }
+    }
+}
+
+#[test]
+fn removing_a_doc_dependency_cannot_substitute_another_expected_rejection() {
+    let dir = TempDir::new("unused-source-expected-rejection");
+    let source = "mod pkg/main;\nfn helper() { () }\nfn spare() { () }\npub fn live() { () }\n";
+    let (mut lsp, uri) = open(&dir, source);
+    let _ = wait_for_publish_version(&mut lsp, &uri, 1);
+    let overlay = source.replace(
+        "pub fn live",
+        "/// ```kio {@ check_exit_code=13}\n/// helper(); missing()\n/// ```\npub fn live",
+    );
+    send_full_text_change(&mut lsp, &uri, 2, &overlay);
+    let publish = wait_for_publish_version(&mut lsp, &uri, 2);
+    let warnings = publish["diagnostics"].as_array().unwrap();
+    assert_eq!(warnings.len(), 2, "{publish}");
+    let helper = send_code_action(&mut lsp, &uri, &warnings[0]);
+    assert_eq!(helper["result"], json!([]), "{helper}");
+    let spare = send_code_action(&mut lsp, &uri, &warnings[1]);
+    assert_eq!(spare["result"].as_array().unwrap().len(), 1, "{spare}");
+    assert_eq!(lsp.shutdown(), 0);
+}
+
+#[test]
+fn expected_missing_provider_in_the_kiodoc_harness_protects_the_import() {
+    let dir = TempDir::new("unused-doc-example-package");
+    dir.write("pkg/provider.kio", "mod pkg/provider; pub fn run() { () }");
+    let source = "mod pkg/main;\nimport pkg/provider as alias;\n/// ```kio {@ check_exit_code=12}\n/// ()\n/// ```\npub fn live() { () }\n";
+    let (mut lsp, uri) = open(&dir, source);
+    let publish = wait_for_publish_version(&mut lsp, &uri, 1);
+    let warnings = publish["diagnostics"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{publish}");
+    let response = send_code_action(&mut lsp, &uri, &warnings[0]);
+    assert_eq!(response["result"], json!([]), "{response}");
+    assert_eq!(lsp.shutdown(), 0);
+}
+
+#[test]
+fn fix_all_keeps_a_protected_declaration_and_applies_compatible_nested_and_sibling_fixes() {
+    let dir = TempDir::new("unused-doc-fix-all-overlap");
+    let source = "mod pkg/main;\nfn keep() { let x = (); () }\nfn spare() { () }\n/// See [`keep`].\npub fn live() { () }\n";
+    let (mut lsp, uri) = open(&dir, source);
+    let publish = wait_for_publish_version(&mut lsp, &uri, 1);
+    let warnings = publish["diagnostics"].as_array().unwrap();
+    assert_eq!(warnings.len(), 3, "{publish}");
+    let response = send_code_actions_for_kind(&mut lsp, &uri, warnings, "source.fixAll");
+    let actions = response["result"].as_array().unwrap();
+    assert_eq!(actions.len(), 1, "{response}");
+    let (edits, _) = action_edits_for_uri(&actions[0], &uri);
+    assert_eq!(
+        apply_lsp_text_edits(source, edits),
+        source
+            .replace("let x", "let _x")
+            .replace("fn spare() { () }\n", "")
+    );
     assert_eq!(lsp.shutdown(), 0);
 }
 

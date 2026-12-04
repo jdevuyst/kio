@@ -1,0 +1,3 @@
+mod main/first;
+
+pub(main) fn shared() { () }

@@ -1,0 +1,29 @@
+mod main;
+
+fn linked() { () }
+
+fn example_only() { () }
+
+fn unrelated() { () }
+
+/// See [`self_only`].
+fn self_only() { () }
+
+fn fenced() { () }
+
+fn overridden() { () }
+
+/// Compare [`linked`].
+/// Visit [`overridden`].
+/// [overridden]: https://example.com/guide
+///
+/// ```text
+/// [`fenced`]
+/// ```
+///
+/// ```kio {@}
+/// example_only();
+/// ```
+///
+/// See [`outside.unrelated`].
+pub fn run() { () }

@@ -107,13 +107,13 @@ impl TypeLevelKind {
 
 /// A resolved or overridden reference — the outcome of
 /// [`check_refs`] for one `` [`name`] `` form.
+#[cfg(feature = "surface")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefOutcome {
     /// The name was found in the active scope.
     Resolved,
     /// A Markdown reference-link definition overrode the auto-resolution
     /// for this key — no further checking is performed.
-    #[cfg(feature = "surface")]
     Overridden,
     /// The name was not found in any scope.
     Unresolved,
@@ -223,6 +223,17 @@ pub fn collect_ref_overrides(text: &str) -> std::collections::HashSet<String> {
 
 // ---- Resolution against a module scope -------------------------------------
 
+/// The binding selected by a module doc link or directive. Qualified source
+/// paths without a local binding are admitted optimistically by Kiodoc.
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub(crate) enum ModuleRefTarget {
+    Declaration,
+    Import,
+    AliasRoot,
+    Intrinsic,
+    External,
+}
+
 /// Check whether `name` is in scope in a Kio module, given the
 /// pre-collected [`ModuleScope`]. Returns the resolution outcome.
 ///
@@ -230,9 +241,21 @@ pub fn collect_ref_overrides(text: &str) -> std::collections::HashSet<String> {
 /// doc-comment: names brought in by `import`, top-level declarations,
 /// qualified-import aliases, and (when `import __intrinsics__` is
 /// present) the intrinsic names.
+#[cfg(feature = "surface")]
 pub fn resolve_in_module(name: &str, scope: &ModuleScope) -> RefOutcome {
-    if scope.top_level.iter().any(|n| n == name) || scope.imported.iter().any(|n| n == name) {
-        return RefOutcome::Resolved;
+    if module_ref_target(name, scope).is_some() {
+        RefOutcome::Resolved
+    } else {
+        RefOutcome::Unresolved
+    }
+}
+
+pub(crate) fn module_ref_target(name: &str, scope: &ModuleScope) -> Option<ModuleRefTarget> {
+    if scope.top_level.iter().any(|n| n == name) {
+        return Some(ModuleRefTarget::Declaration);
+    }
+    if scope.imported.iter().any(|n| n == name) {
+        return Some(ModuleRefTarget::Import);
     }
 
     // Qualified path: `prefix<sep>rest`. An alias-rooted member
@@ -242,33 +265,43 @@ pub fn resolve_in_module(name: &str, scope: &ModuleScope) -> RefOutcome {
     if let Some(sep) = name.find(['/', '.']) {
         let prefix = &name[..sep];
         if scope.qualified_aliases.iter().any(|a| a == prefix) {
-            return RefOutcome::Resolved;
+            return Some(ModuleRefTarget::AliasRoot);
         }
         // Not a known alias prefix → fall through to plain name check.
         // A fully-qualified path with a package prefix (e.g. `pkg/mod.name`)
         // can't be validated without the package graph; accept it optimistically
         // if it looks like a valid qualified path (no spaces, valid ident segments).
         if looks_like_qualified_path(name) {
-            return RefOutcome::Resolved;
+            return Some(ModuleRefTarget::External);
         }
-        return RefOutcome::Unresolved;
+        return None;
     }
 
     if scope.intrinsics_in_scope && is_intrinsic(name) {
-        return RefOutcome::Resolved;
+        return Some(ModuleRefTarget::Intrinsic);
     }
 
-    RefOutcome::Unresolved
+    None
 }
 
 // ---- Scope builders ---------------------------------------------------------
+
+/// Query aliases select a declaration without replacing its canonical identity.
+pub(crate) fn documented_entry_matches_reference(
+    entry: &crate::doc_entry::DocEntry<'_>,
+    name: &str,
+) -> bool {
+    entry.name() == name
+        || matches!(entry, crate::doc_entry::DocEntry::Op(op, _)
+            if operator_token_name(op).as_deref() == Some(name))
+}
 
 pub(crate) fn operator_token_name(op: &crate::ast::Op) -> Option<String> {
     let crate::ast::OpBody::Normal { pattern, .. } = &op.body;
     operator_pattern_token_name(pattern)
 }
 
-fn operator_pattern_token_name(pattern: &[crate::ast::OpPart]) -> Option<String> {
+pub(crate) fn operator_pattern_token_name(pattern: &[crate::ast::OpPart]) -> Option<String> {
     let tokens = pattern
         .iter()
         .filter_map(|part| match part {

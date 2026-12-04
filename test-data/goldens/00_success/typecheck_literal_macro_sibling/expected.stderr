@@ -1,12 +1,12 @@
-main.kio:9:9: warning: private function `natural_impl` is transitively unused
-main.kio:15:9: warning: private function `ignore_impl` is transitively unused
-main.kio:24:4: warning: private function `run` is transitively unused
-  help: Remove transitively unused private function
-main.kio:26:4: warning: private function `hidden_left` is transitively unused
-  help: Remove transitively unused private function
-main.kio:28:4: warning: private function `hidden_right` is transitively unused
-  help: Remove transitively unused private function
-main.kio:30:4: warning: private function `hidden_pair_left` is transitively unused
-  help: Remove transitively unused private function
-main.kio:32:4: warning: private function `hidden_pair_right` is transitively unused
-  help: Remove transitively unused private function
+main.kio:9:9: warning: private function `natural_impl` is unused by package code
+main.kio:15:9: warning: private function `ignore_impl` is unused by package code
+main.kio:24:4: warning: private function `run` is unused by package code
+  help: If you remove this declaration, update any documentation that uses it
+main.kio:26:4: warning: private function `hidden_left` is unused by package code
+  help: If you remove this declaration, update any documentation that uses it
+main.kio:28:4: warning: private function `hidden_right` is unused by package code
+  help: If you remove this declaration, update any documentation that uses it
+main.kio:30:4: warning: private function `hidden_pair_left` is unused by package code
+  help: If you remove this declaration, update any documentation that uses it
+main.kio:32:4: warning: private function `hidden_pair_right` is unused by package code
+  help: If you remove this declaration, update any documentation that uses it

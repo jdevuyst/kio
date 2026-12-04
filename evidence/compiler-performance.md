@@ -622,3 +622,20 @@ build from the same directory and profile. Both commands produced identical
 output, as did a cache-disabled check and checks after valid and invalid edits.
 The unit test counts dependency work on the cold path and on the subsequent
 whole-package hit.
+
+## Time to report an unresolved name
+
+The CLI checks a module's names before collecting its unused-code warnings.
+A resolution error already determines the diagnostic for that module. A unit
+test counts one warning walk through a valid module and zero after replacing
+its return expression with an unresolved call.
+
+In the dynamic-loader POC, changing one call to a misspelled name made
+`kio --no-cache check` exit with status 13. Across three interleaved runs
+per implementation, the median time to the first diagnostic fell from 593 to
+539 ms. Process completion fell from 626 to 565 ms. The diagnostic and
+structured output were byte-identical. With the original valid source and
+six runs per implementation in balanced order, median elapsed time was
+19.04 and 18.88 s, and median peak resident memory was 1,400 and 1,407 MiB.
+Separate instrumented runs counted all 53 module warning walks on valid
+input and confirmed that the failed module accounted for the skipped walk.

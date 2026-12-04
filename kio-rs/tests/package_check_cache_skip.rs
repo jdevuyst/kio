@@ -640,7 +640,7 @@ fn removing_the_last_caller_updates_warnings_in_a_cached_module() {
     );
     pkg.write(
         "app/detail.kio",
-        "mod app/detail;\npub(app) fn helper() -> . { () }\n",
+        "mod app/detail;\npub(app) fn helper() -> . { () }\n/// See [`helper`].\npub fn guide() -> . { () }\n",
     );
     pkg.write(
         "app.kio",
@@ -660,7 +660,11 @@ fn removing_the_last_caller_updates_warnings_in_a_cached_module() {
     );
     assert!(after.contains("forced_modules=1 "), "{after}");
     assert!(
-        after.contains("warning: scoped-public function `helper` is transitively unused"),
+        after.contains("warning: scoped-public function `helper` is unused by package code"),
+        "{after}"
+    );
+    assert!(
+        after.contains("note: documentation links here at app/detail.kio:3:11"),
         "{after}"
     );
 }

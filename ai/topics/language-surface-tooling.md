@@ -265,6 +265,12 @@ capability or resolve ambiguous intent just to offer a fix. Mark scaffolding or
 potentially intent-changing edits with the appropriate applicability rather
 than treating them as automatic repairs.
 
+Check warning eligibility independently of edit safety. A documentation
+reference may prevent automatic removal of a declaration even when the
+declaration merits an unused-code warning. Exercise a second, unrelated
+declaration in the same scope so a coarse guard cannot hide its warning or
+disable its safe edit.
+
 Test the structured edit, actual LSP discovery and application, the resulting
 diagnostics, and relevant stale or invalid-repair refusals. Editor presentation
 claims additionally need the real editor provider with other extensions

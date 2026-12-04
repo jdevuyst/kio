@@ -510,6 +510,7 @@ mod tests {
         let span = crate::span::Span::new(0, 3);
         let entry = PackageCheckEntry::<Prime> {
             warnings: vec![crate::unused_code::PackageWarning {
+                documentation_link: None,
                 kind: crate::unused_code::SourceWarningKind::LocalBinding,
                 declaration: None,
                 path: warning_path.clone(),

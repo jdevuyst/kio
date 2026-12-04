@@ -1,8 +1,8 @@
 //! Shared source-neutral documentation syntax and inert presentation.
 
-#[cfg(feature = "cli")]
+#[cfg(all(feature = "surface", feature = "cli"))]
 pub mod attrs;
-#[cfg(feature = "cli")]
+#[cfg(all(feature = "surface", feature = "cli"))]
 pub mod directives;
 #[cfg(feature = "cli")]
 pub mod parse;

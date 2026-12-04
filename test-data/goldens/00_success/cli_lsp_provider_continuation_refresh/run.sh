@@ -78,7 +78,7 @@ function receive(message) {
         tags: diagnostic.tags,
         version: diagnostic.data?.kioDocumentVersion,
       })), [{
-        message: 'private function `run` is transitively unused',
+        message: 'private function `run` is unused by package code',
         severity: 2,
         source: 'kio',
         range: {

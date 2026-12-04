@@ -1,0 +1,16 @@
+pkg sample;
+
+build {
+  docs {
+    md "."
+  };
+
+  target js {
+    out "out/js/";
+    baseline es2020
+  }
+}
+
+bridge {
+  main
+}

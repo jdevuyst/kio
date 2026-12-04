@@ -466,9 +466,19 @@ pub(crate) fn compile_prepared_build_buffered(
     let elapsed = start.elapsed();
     let result = match prime_only {
         #[cfg(feature = "prime")]
-        true => analyze_parsed_workspace_with::<PrimePipeline>(&parsed, false, elapsed),
+        true => analyze_parsed_workspace_with::<PrimePipeline>(
+            &parsed,
+            false,
+            elapsed,
+            crate::cache::policy::caches_enabled(),
+        ),
         #[cfg(feature = "surface")]
-        false => analyze_parsed_workspace_with::<FullPipeline>(&parsed, false, elapsed),
+        false => analyze_parsed_workspace_with::<FullPipeline>(
+            &parsed,
+            false,
+            elapsed,
+            crate::cache::policy::caches_enabled(),
+        ),
         #[cfg(not(all(feature = "surface", feature = "prime")))]
         _ => unreachable!("build selected a pipeline absent from this compiler"),
     };
@@ -505,6 +515,18 @@ pub fn analyze_workspace_at_with_overlay(
     overlay: &package_collection::SourceOverlay,
 ) -> Result<TypedPackageCollection, AnalysisFailure> {
     analyze_workspace_with_at::<FullPipeline>(root, skip_ok, overlay)
+}
+
+/// Run the complete checker on a transient, fully assembled package without
+/// reading or replacing the user's semantic cache entries.
+#[cfg(feature = "lsp")]
+pub(crate) fn check_ephemeral_package(
+    root: &Path,
+    overlay: &package_collection::SourceOverlay,
+) -> Result<(), AnalysisFailure> {
+    let parsed = package_collection::walk_with_overlay(root, overlay)
+        .map_err(|(error, sources)| AnalysisFailure::from_walk_error(error, sources))?;
+    analyze_parsed_workspace_with::<FullPipeline>(&parsed, false, Duration::ZERO, false).map(drop)
 }
 
 /// LSP-specific analysis result produced by
@@ -6283,6 +6305,31 @@ pub fn other(value: .) { () }";
 
     #[cfg(feature = "surface")]
     #[test]
+    fn resolution_error_skips_unused_code_analysis() {
+        let root = tempfile::tempdir().expect("temporary package");
+        std::fs::write(root.path().join("app.pkg.kio"), "pkg app; bridge { main }")
+            .expect("write package");
+        for (body, expected_error, expected_walks) in
+            [("()", None, 1), ("missing()", Some(ExitCode::NameRes), 0)]
+        {
+            std::fs::write(
+                root.path().join("main.kio"),
+                format!("mod main; pub fn run() -> . {{ {body} }}"),
+            )
+            .expect("write module");
+            let workspace = package_collection::walk(root.path()).expect("parse package");
+            let before = crate::unused_code::MODULE_WARNING_WALKS.get();
+            let result = prepare_resolved_package_from_walked::<FullPipeline>(&workspace);
+            assert_eq!(result.err(), expected_error);
+            assert_eq!(
+                crate::unused_code::MODULE_WARNING_WALKS.get() - before,
+                expected_walks
+            );
+        }
+    }
+
+    #[cfg(feature = "surface")]
+    #[test]
     fn analysis_collects_independent_fn_body_errors_in_one_module() {
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::create_dir_all(dir.path().join("pkg")).expect("create module dir");
@@ -7011,7 +7058,12 @@ where
     let workspace_walk_elapsed = workspace_walk_start
         .map(|start| start.elapsed())
         .unwrap_or(Duration::ZERO);
-    analyze_parsed_workspace_with::<P>(&parsed_ws, skip_ok, workspace_walk_elapsed)
+    analyze_parsed_workspace_with::<P>(
+        &parsed_ws,
+        skip_ok,
+        workspace_walk_elapsed,
+        crate::cache::policy::caches_enabled(),
+    )
 }
 
 /// Analyze a workspace that has already been walked and parsed — the
@@ -7025,6 +7077,7 @@ pub(crate) fn analyze_parsed_workspace_with<P: Pipeline>(
     parsed_ws: &package_collection::ParsedPackageCollection,
     skip_ok: bool,
     walk_elapsed: Duration,
+    caches_enabled: bool,
 ) -> Result<TypedPackageCollection, AnalysisFailure>
 where
     P::LoweredPhase: ResolvePhase,
@@ -7057,12 +7110,12 @@ where
     // skip-eligible iff one on-disk entry validates against that
     // fingerprint and carries the lowered package-file summary.
     let package_cache_state_start = log_frontend_timing.then(Instant::now);
-    let cache_state = PackageCheckCacheState::compute(parsed_ws, P::CACHE_TAG);
+    let cache_state =
+        PackageCheckCacheState::compute_with_policy(parsed_ws, P::CACHE_TAG, caches_enabled);
     let package_cache_state_elapsed = package_cache_state_start
         .map(|start| start.elapsed())
         .unwrap_or(Duration::ZERO);
     let typed_cache_state = std::sync::OnceLock::new();
-    let cache_reads_enabled = crate::cache::policy::caches_enabled();
 
     // Phase 2–5: lower, resolve, validate bridge admission, and
     // typecheck each local package entry.
@@ -7084,7 +7137,7 @@ where
                 let result: Result<PackagePipelineOutcome<P::LoweredPhase>, Vec<LocatedError>> =
                     (|| {
                         let package_check_lookup_start = Instant::now();
-                        let package_check_hit = if cache_reads_enabled {
+                        let package_check_hit = if caches_enabled {
                             cache_state.load_entry::<P::LoweredPhase>(key)
                         } else {
                             None
@@ -7126,7 +7179,11 @@ where
                         let cached_warnings = package_check_hit.map(|entry| entry.warnings);
                         let (typed_cache_state, _) = typed_cache_state.get_or_init(|| {
                             let start = log_frontend_timing.then(Instant::now);
-                            let state = TypedCacheState::compute(parsed_ws, P::CACHE_TAG);
+                            let state = TypedCacheState::compute_with_policy(
+                                parsed_ws,
+                                P::CACHE_TAG,
+                                caches_enabled,
+                            );
                             (state, start.map(|t| t.elapsed()).unwrap_or_default())
                         });
                         let summary_start = Instant::now();
@@ -7252,7 +7309,7 @@ where
     // is skipped entirely so the cache stays cold (no stale entries
     // accumulate on disk between development edits).
     let mut operational_warnings = super::compilation_warnings::OperationalWarnings::default();
-    if crate::cache::policy::caches_enabled() {
+    if caches_enabled {
         let package_cache_store_keys: Vec<PackageKey> =
             parsed_ws.packages.keys().cloned().collect();
         let mut package_cache_store_results: Vec<_> =
@@ -7358,13 +7415,6 @@ impl TypedCacheState {
             module_deps: BTreeMap::new(),
             cache_tag: PipelineTag::new(cache_tag),
         }
-    }
-
-    fn compute(
-        parsed_ws: &package_collection::ParsedPackageCollection,
-        cache_tag: &'static str,
-    ) -> Self {
-        Self::compute_with_policy(parsed_ws, cache_tag, crate::cache::policy::caches_enabled())
     }
 
     fn compute_with_policy(
@@ -7922,17 +7972,6 @@ where
         surface,
         collect_warnings.then_some(&mut operator_uses),
     )?;
-    let warnings = source_module.map(|source_module| {
-        crate::unused_code::module_warnings(
-            &summary.file_path,
-            &source_module,
-            &parsed_pkg.sources[&summary.file_path],
-            operator_uses.iter(),
-            || false,
-        )
-        .expect("command-line warning analysis cannot be canceled")
-        .into_facts()
-    });
     if let Err(error) = crate::pass::resolve::Resolver::check_module(&lowered) {
         return Err(LocatedError {
             file_path: summary.file_path.clone(),
@@ -7944,6 +7983,17 @@ where
             file_path: summary.file_path.clone(),
             error,
         })?;
+    let warnings = source_module.map(|source_module| {
+        crate::unused_code::module_warnings(
+            &summary.file_path,
+            &source_module,
+            &parsed_pkg.sources[&summary.file_path],
+            operator_uses.iter(),
+            || false,
+        )
+        .expect("command-line warning analysis cannot be canceled")
+        .into_facts()
+    });
     Ok(ForcedLoweredModule {
         warnings,
         module_path: module_path.clone(),
@@ -8322,8 +8372,13 @@ mod typed_cache_dependency_fingerprint_tests {
         let (workspace, _, _, _) = cache_policy_fixture(root.path(), true);
         let exercise = || {
             let check = || {
-                analyze_parsed_workspace_with::<FullPipeline>(&workspace, true, Duration::ZERO)
-                    .expect("fixture checks")
+                analyze_parsed_workspace_with::<FullPipeline>(
+                    &workspace,
+                    true,
+                    Duration::ZERO,
+                    crate::cache::policy::caches_enabled(),
+                )
+                .expect("fixture checks")
             };
             typed_cache_work_counters::reset();
             assert!(check().root_package.is_some(), "first check types the root");
@@ -9162,13 +9217,6 @@ fn public_surface_entries(module: &Module<Surface>) -> Vec<String> {
 impl PackageCheckCacheState {
     /// Compute source hashes for cache-enabled packages in the parsed
     /// workspace. `cache_tag` is the running pipeline's [`Pipeline::CACHE_TAG`].
-    fn compute(
-        parsed_ws: &package_collection::ParsedPackageCollection,
-        cache_tag: &'static str,
-    ) -> Self {
-        Self::compute_with_policy(parsed_ws, cache_tag, crate::cache::policy::caches_enabled())
-    }
-
     fn compute_with_policy(
         parsed_ws: &package_collection::ParsedPackageCollection,
         cache_tag: &'static str,

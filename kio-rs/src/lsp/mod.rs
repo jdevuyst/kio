@@ -1828,19 +1828,43 @@ fn collect_worker_warnings(
     analysis: &LspAnalysis,
     new_diags: &mut BTreeMap<Uri, Vec<Diagnostic>>,
 ) {
-    for warning in &analysis.warnings {
-        let source = match analysis.sources.get(&warning.file_path) {
-            Some(source) => source,
-            None => continue,
-        };
-        let Some(uri) = path_to_uri(&warning.file_path, package_root) else {
+    let mut related_indexes = HashMap::new();
+    for group in analysis
+        .warnings
+        .chunk_by(|a, b| a.file_path == b.file_path)
+    {
+        let path = &group[0].file_path;
+        let (Some(source), Some(uri)) =
+            (analysis.sources.get(path), path_to_uri(path, package_root))
+        else {
             continue;
         };
-        let line_index = LineIndex::new(source);
-        new_diags
-            .entry(uri)
-            .or_default()
-            .push(warning_to_diagnostic(warning, &line_index));
+        let index = LineIndex::new(source);
+        let diagnostics = new_diags.entry(uri).or_default();
+        for warning in group {
+            let mut diagnostic = warning_to_diagnostic(warning, &index);
+            if let Some(link) = &warning.documentation_link
+                && let Some(link_source) = analysis.sources.get(&link.path)
+                && let Some(uri) = path_to_uri(&link.path, package_root)
+            {
+                let link_index = if link.path == *path {
+                    &index
+                } else {
+                    related_indexes
+                        .entry(&link.path)
+                        .or_insert_with(|| LineIndex::new(link_source))
+                };
+                diagnostic.related_information =
+                    Some(vec![lsp_types::DiagnosticRelatedInformation {
+                        location: lsp_types::Location {
+                            uri,
+                            range: diagnostics::span_to_range(link.span, link_index),
+                        },
+                        message: "Referenced by this documentation link".to_owned(),
+                    }]);
+            }
+            diagnostics.push(diagnostic);
+        }
     }
 }
 

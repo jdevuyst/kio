@@ -154,16 +154,6 @@ pub fn check_refs_in_package(
     errors
 }
 
-/// Query aliases select a declaration without replacing its canonical identity.
-pub(crate) fn documented_entry_matches_reference(
-    entry: &crate::doc_entry::DocEntry<'_>,
-    name: &str,
-) -> bool {
-    entry.name() == name
-        || matches!(entry, crate::doc_entry::DocEntry::Op(op, _)
-            if operator_token_name(op).as_deref() == Some(name))
-}
-
 /// Package-page names come only from exact public declarations and public roles.
 pub fn module_scope_from_surface_for_boundary(
     module: &crate::ast::Module<crate::ast::Surface>,

@@ -1,2 +1,2 @@
-ifnobool/main.kio:8:4: warning: private function `pick` is transitively unused
-  help: Remove transitively unused private function
+ifnobool/main.kio:8:4: warning: private function `pick` is unused by package code
+  help: If you remove this declaration, update any documentation that uses it

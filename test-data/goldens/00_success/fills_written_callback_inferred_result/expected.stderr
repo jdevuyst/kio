@@ -1,2 +1,2 @@
-main.kio:13:4: warning: private function `run` is transitively unused
-  help: Remove transitively unused private function
+main.kio:13:4: warning: private function `run` is unused by package code
+  help: If you remove this declaration, update any documentation that uses it

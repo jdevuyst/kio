@@ -16,6 +16,8 @@ mod support;
 
 #[path = "lsp_smoke/recovery.rs"]
 mod recovery;
+#[path = "lsp_smoke/unused_documentation_notes.rs"]
+mod unused_documentation_notes;
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -2441,7 +2443,7 @@ fn assert_unused_private_diagnostics(diagnostics: &Value, expected: &[(&str, &st
         .collect::<Vec<_>>();
     let mut expected = expected
         .iter()
-        .map(|(kind, name)| format!("private {kind} `{name}` is transitively unused"))
+        .map(|(kind, name)| format!("private {kind} `{name}` is unused by package code"))
         .collect::<Vec<_>>();
     actual.sort_unstable();
     expected.sort_unstable();
@@ -5523,7 +5525,7 @@ fn assert_scoped_unused_warnings(publish: &Value, names: &[&str]) {
     actual.sort_unstable();
     let mut expected = names
         .iter()
-        .map(|name| format!("scoped-public {name} is transitively unused"))
+        .map(|name| format!("scoped-public {name} is unused by package code"))
         .collect::<Vec<_>>();
     expected.sort_unstable();
     assert_eq!(actual, expected, "{publish}");

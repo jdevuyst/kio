@@ -1,0 +1,3 @@
+mod main/decoy;
+
+pub(main) fn shared() { () }

@@ -1,0 +1,18 @@
+{
+  "sample": {
+    "reason": "Documentation links and examples leave the imports and declarations unused by package code, including a same-named function in each of three modules.",
+    "source": [
+      ["main/decoy.kio", "UnusedScopedDeclaration", 30, 36, "shared"],
+      ["main/first.kio", "UnusedScopedDeclaration", 30, 36, "shared"],
+      ["main/guide.kio", "UnusedImport", 37, 57],
+      ["main/guide.kio", "UnusedImport", 60, 88],
+      ["main/second.kio", "UnusedScopedDeclaration", 31, 37, "shared"],
+      ["main.kio", "UnusedPrivateDeclaration", 14, 20, "linked"],
+      ["main.kio", "UnusedPrivateDeclaration", 34, 46, "example_only"],
+      ["main.kio", "UnusedPrivateDeclaration", 60, 69, "unrelated"],
+      ["main.kio", "UnusedPrivateDeclaration", 106, 115, "self_only"],
+      ["main.kio", "UnusedPrivateDeclaration", 129, 135, "fenced"],
+      ["main.kio", "UnusedPrivateDeclaration", 149, 159, "overridden"]
+    ]
+  }
+}

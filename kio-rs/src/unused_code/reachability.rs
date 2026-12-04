@@ -1,6 +1,7 @@
 //! Reachability through source declarations in the selected package.
 use super::{
-    DeclarationGraph, ModuleWarning, SourceWarning, SourceWarningKind, private_declaration,
+    DeclarationGraph, DocumentationLink, ModuleWarning, SourceWarning, SourceWarningKind,
+    private_declaration,
 };
 use crate::ast::{Item, Module, ModulePath, TypeMember, Visibility};
 use crate::doc_entry::{DocEntry, documented_entries_for_item};
@@ -8,7 +9,7 @@ use crate::doc_entry::{DocEntry, documented_entries_for_item};
 use crate::error::Fix;
 use crate::error::FixEdit;
 use crate::pass::lexer::Token;
-use crate::pass::resolve::{IdentityAliasNewtypeIndex, intersect_visibility, is_visible};
+use crate::pass::resolve::{IdentityAliasNewtypeIndex, intersect_visibility};
 use crate::span::Span;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -73,12 +74,12 @@ impl DeclarationOwners {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ModuleWarningGraph<R> {
+    doc_links: Vec<super::doc_links::LinkUse>,
     module: String,
     module_path: ModulePath,
     member_edges: Vec<(usize, String, String, String)>,
     declarations: Vec<Declaration<R>>,
     edges: Vec<(usize, String, String)>,
-    uncertain_docs: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -98,6 +99,10 @@ impl ModuleWarningFacts {
         let declarations = graph.declarations.len();
         graph.module == name
             && graph.module_path == *path
+            && graph
+                .doc_links
+                .iter()
+                .all(|link| span_in_source(link.span) && link.import.is_none_or(span_in_source))
             && graph
                 .edges
                 .iter()
@@ -126,13 +131,7 @@ pub(crate) struct ModuleWarnings {
 }
 
 impl ModuleWarnings {
-    pub(super) fn new(
-        file: &Path,
-        module: &Module,
-        tokens: &[Token],
-        source: &str,
-        uncertain_docs: bool,
-    ) -> Self {
+    pub(super) fn new(file: &Path, module: &Module, tokens: &[Token], source: &str) -> Self {
         let mut declarations = Vec::new();
         let mut declaration_spans = Vec::new();
         let mut edges = Vec::new();
@@ -266,12 +265,12 @@ impl ModuleWarnings {
             path: file.to_owned(),
             owners: DeclarationOwners::new(declaration_spans),
             graph: ModuleWarningGraph {
+                doc_links: super::doc_links::links(module, source, tokens),
                 module: module_name,
                 module_path: module.path.clone(),
                 declarations,
                 edges,
                 member_edges: Vec::new(),
-                uncertain_docs,
             },
             drivers,
             warnings: Vec::new(),
@@ -280,15 +279,16 @@ impl ModuleWarnings {
 
     pub(crate) fn into_facts(self) -> ModuleWarningFacts {
         let ModuleWarningGraph {
+            doc_links,
             module,
             module_path,
             member_edges,
             declarations,
             edges,
-            uncertain_docs,
         } = self.graph;
         ModuleWarningFacts {
             graph: ModuleWarningGraph {
+                doc_links,
                 module,
                 module_path,
                 member_edges,
@@ -304,7 +304,6 @@ impl ModuleWarnings {
                     })
                     .collect(),
                 edges,
-                uncertain_docs,
             },
             warnings: self
                 .warnings
@@ -393,6 +392,7 @@ pub(super) fn finish_package_warnings(
         aliases,
         |edits| !edits.is_empty(),
         |file, warning, removal| SourceWarning {
+            documentation_link: warning.documentation_link,
             file_path: file.to_owned(),
             span: warning.span,
             declaration: warning.declaration,
@@ -405,6 +405,7 @@ pub(super) fn finish_package_warnings(
                 .into_iter()
                 .collect(),
         },
+        |warning, link| warning.documentation_link = Some(link),
         |warning| (warning.span.start, warning.span.end, warning.kind),
     )
     .into_iter()
@@ -424,6 +425,7 @@ pub(super) fn finish_package_warning_facts(
         aliases,
         |removable| *removable,
         |_, warning, _| warning,
+        |warning, link| warning.documentation_link = Some(link),
         |warning| (warning.span.start, warning.span.end, warning.kind),
     )
 }
@@ -433,11 +435,19 @@ fn finish_warnings<R, W>(
     aliases: impl FnOnce() -> IdentityAliasNewtypeIndex,
     can_remove: impl Fn(&R) -> bool,
     render: impl Fn(&Path, ModuleWarning, Option<R>) -> W,
+    attach_link: impl Fn(&mut W, DocumentationLink),
     sort_key: impl Fn(&W) -> (u32, u32, SourceWarningKind),
 ) -> Vec<(PathBuf, Vec<W>)> {
     let aliases = modules
         .iter()
-        .any(|(_, module, _)| !module.member_edges.is_empty())
+        .any(|(_, module, _)| {
+            !module.member_edges.is_empty()
+                || module.doc_links.iter().any(|link| {
+                    link.declaration
+                        .as_ref()
+                        .is_some_and(|(_, name)| name.contains('.'))
+                })
+        })
         .then(aliases);
     let mut ids = HashMap::new();
     let mut offset = 0;
@@ -445,7 +455,7 @@ fn finish_warnings<R, W>(
         for (index, declaration) in module.declarations.iter().enumerate() {
             ids.insert(
                 (module.module.as_str(), declaration.name.as_str()),
-                offset + index,
+                (offset + index, &declaration.visibility),
             );
         }
         offset += module.declarations.len();
@@ -454,19 +464,12 @@ fn finish_warnings<R, W>(
     let mut offset = 0;
     for (_, module, _) in &modules {
         for (index, declaration) in module.declarations.iter().enumerate() {
-            let externally_live = match &declaration.visibility {
-                Visibility::Public => true,
-                Visibility::Private => module.uncertain_docs,
-                Visibility::PublicIn(_) => modules.iter().any(|(_, other, _)| {
-                    other.uncertain_docs && is_visible(&declaration.visibility, &other.module_path)
-                }),
-            };
-            if externally_live {
+            if declaration.visibility == Visibility::Public {
                 graph.add_root(offset + index);
             }
         }
         for (owner, provider, name) in &module.edges {
-            if let Some(target) = ids.get(&(provider.as_str(), name.as_str())) {
+            if let Some((target, _)) = ids.get(&(provider.as_str(), name.as_str())) {
                 graph.add_dependency(offset + owner, *target);
             }
         }
@@ -476,16 +479,63 @@ fn finish_warnings<R, W>(
                     .terminal_key(provider, name)
                     .map_or((provider, name), |(module, name)| (module, name));
                 let name = format!("{name}.{member}");
-                if let Some(target) = ids.get(&(provider.as_str(), name.as_str())) {
+                if let Some((target, _)) = ids.get(&(provider.as_str(), name.as_str())) {
                     graph.add_dependency(offset + owner, *target);
                 }
             }
         }
         offset += module.declarations.len();
     }
+    let mut notes = HashMap::new();
+    let mut import_notes = HashMap::new();
+    for (path, module, _) in &modules {
+        for link in &module.doc_links {
+            let location = DocumentationLink {
+                path: path.clone(),
+                span: link.span,
+                line: link.line,
+                column: link.column,
+            };
+            if let Some(span) = link.import {
+                import_notes
+                    .entry((path.clone(), span))
+                    .or_insert_with(|| location.clone());
+            }
+            if let Some((provider, name)) = &link.declaration {
+                let visible_target = |provider: &str, name: &str| {
+                    let (id, visibility) = ids.get(&(provider, name))?;
+                    (provider == module.module
+                        || crate::pass::resolve::is_visible(visibility, &module.module_path))
+                    .then_some(*id)
+                };
+                let target = visible_target(provider, name).or_else(|| {
+                    let (owner, member) = name.split_once('.')?;
+                    visible_target(provider, owner)?;
+                    let (provider, owner) = aliases.as_ref()?.terminal_key(provider, owner)?;
+                    visible_target(provider, &format!("{owner}.{member}"))
+                });
+                if let Some(id) = target {
+                    let first = notes.entry(id).or_insert_with(|| location.clone());
+                    if (&location.path, location.span.start) < (&first.path, first.span.start) {
+                        *first = location;
+                    }
+                }
+            }
+        }
+    }
     let live = graph.reachable();
     let mut index = 0;
     for (path, module, warnings) in &mut modules {
+        if !import_notes.is_empty() {
+            for warning in warnings.iter_mut() {
+                let (start, end, kind) = sort_key(warning);
+                if kind == SourceWarningKind::UnusedImport
+                    && let Some(link) = import_notes.remove(&(path.clone(), Span::new(start, end)))
+                {
+                    attach_link(warning, link);
+                }
+            }
+        }
         for declaration in module.declarations.drain(..) {
             let id = index;
             index += 1;
@@ -505,12 +555,13 @@ fn finish_warnings<R, W>(
             let removal = (!graph.has_surviving_reference(id) && can_remove(&declaration.removal))
                 .then_some(declaration.removal);
             let warning = ModuleWarning {
+                documentation_link: notes.remove(&id),
                 span: declaration.head,
                 hint: removal
                     .as_ref()
                     .map(|_| format!("Remove transitively unused {label} {}", declaration.kind)),
                 message: format!(
-                    "{label} {} `{}` is transitively unused",
+                    "{label} {} `{}` is unused by package code",
                     declaration.kind, declaration.name
                 ),
                 declaration: Some(declaration.name),

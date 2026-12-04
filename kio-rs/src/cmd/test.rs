@@ -228,10 +228,14 @@ fn run_inner(
             // contract-staleness advisory; `kio test` emits no such
             // advisory and discards the typed result, so it honors the
             // package-check cache whenever caches are enabled.
-            let skip_ok = crate::cache::policy::caches_enabled();
-            let checked =
-                analyze_parsed_workspace_with::<FullPipeline>(&parsed_ws, skip_ok, walk_elapsed)
-                    .map_err(|failure| report_analysis_failure(&failure))?;
+            let caches_enabled = crate::cache::policy::caches_enabled();
+            let checked = analyze_parsed_workspace_with::<FullPipeline>(
+                &parsed_ws,
+                caches_enabled,
+                walk_elapsed,
+                caches_enabled,
+            )
+            .map_err(|failure| report_analysis_failure(&failure))?;
             checked.operational_warnings.emit_cache_diagnostics();
             checked.emit_source_warnings();
             eprint_dependency_skip_note(skipped_dep);

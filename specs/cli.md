@@ -184,7 +184,9 @@ An unused value parameter or local binding can be marked intentional by
 prefixing its name with `_`. Reachability includes the package's public API
 and its `equiv` tests. A plain `pub` declaration may have callers outside
 the package. A declaration with `pub(path)` has a known set of possible
-callers, so the checker can warn when it is unused.
+callers, so the checker can warn when it is unused. A warning can point to
+a documentation link that refers to the declaration or its import. Use
+`kio doc check` to validate documentation links and examples.
 
 Pass `--deny-warnings` to make a successful check exit with code 90 if it
 emitted any warning, including a signature advisory or a cache-write warning.
@@ -775,7 +777,7 @@ An import is used when a resolved source construct refers through that exact bin
 
 Selective-import warnings cover the unused selection; “Remove unused import” removes it and an adjacent semicolon, or the whole statement when it is the only selection. Other unused imports receive whole-statement removals. Private-declaration warnings cover the source name. “Remove transitively unused private function/type” removes only that declaration and its attached documentation, preserving unrelated comments. Removal is withheld when another surviving declaration still refers to it or source ownership cannot be preserved. Every removal action authenticates the exact compiler-produced edits against the current snapshot and fully rechecks the edited package. A successful removal may expose new unused warnings; it never removes additional declarations on that basis.
 
-Executable documentation and validated documentation references have separate dependency checking. An attached active `{@}` example, a resolved structured documentation reference, or a resolved code-embedding directive may use names that ordinary source analysis cannot trace. The checker withholds unused-import and private-declaration warnings in that module and treats scoped-public declarations visible there as potentially used. Ordinary prose, ignored examples and unattached comments contribute no dependency. Local bindings are checked independently.
+Unused-code warnings describe references from package code. A declaration used only in a documentation link, embedding directive or checked example still receives the applicable unused warning. If a surviving local documentation link resolves to the warned declaration or import, the warning points to the first such link in source path and position order. The CLI shows its source location and the editor exposes it as related information. `kio doc check` validates references and examples separately. Before offering an import or declaration removal, the editor also checks that the edit preserves surviving documentation references and checked examples in the edited module. Documentation attached to a removed declaration is removed with it.
 
 **Position encoding.** UTF-16 only, the LSP default for `Position.character`.
 

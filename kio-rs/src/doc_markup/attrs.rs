@@ -54,7 +54,6 @@ pub struct FenceAttrs {
     /// Source span the `{...}` covered inside the original markdown,
     /// for diagnostics. Set by the document layer; the parser leaves
     /// this at the default-zero span and the caller patches it.
-    #[cfg(feature = "surface")]
     pub span: Span,
 }
 
@@ -65,7 +64,6 @@ impl Default for FenceAttrs {
             self_ref: false,
             bare: Vec::new(),
             kvs: Vec::new(),
-            #[cfg(feature = "surface")]
             span: Span::new(0, 0),
         }
     }
@@ -77,7 +75,6 @@ pub struct BareAttr {
     /// Byte range *inside the attribute text* (not the markdown
     /// source). Caller adds the offset of the `{` to convert to a
     /// markdown-source span when reporting.
-    #[cfg(any(test, feature = "surface"))]
     pub local_span: Span,
 }
 
@@ -85,14 +82,12 @@ pub struct BareAttr {
 pub struct KvAttr {
     pub key: String,
     pub value: String,
-    #[cfg(any(test, feature = "surface"))]
     pub local_span: Span,
 }
 
 /// Structured error from the attribute parser. The `message` is a
 /// short, author-facing description; `local_span` is the byte range
 /// inside the attribute text that triggered it.
-#[cfg(any(test, feature = "surface"))]
 #[derive(Debug, Clone)]
 pub struct AttrError {
     pub kind: AttrErrorKind,
@@ -100,20 +95,12 @@ pub struct AttrError {
     pub message: String,
 }
 
-#[cfg(not(any(test, feature = "surface")))]
-pub type AttrError = ();
-
 fn attr_error(kind: AttrErrorKind, local_span: Span, message: String) -> AttrError {
-    #[cfg(any(test, feature = "surface"))]
-    {
-        AttrError {
-            kind,
-            local_span,
-            message,
-        }
+    AttrError {
+        kind,
+        local_span,
+        message,
     }
-    #[cfg(not(any(test, feature = "surface")))]
-    let _ = (kind, local_span, message);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,7 +229,6 @@ pub fn parse(input: &str) -> Result<FenceAttrs, AttrError> {
                     out.kvs.push(KvAttr {
                         key,
                         value,
-                        #[cfg(any(test, feature = "surface"))]
                         local_span: Span::new(start as u32, idx as u32),
                     });
                 } else {
@@ -255,7 +241,6 @@ pub fn parse(input: &str) -> Result<FenceAttrs, AttrError> {
                     }
                     out.bare.push(BareAttr {
                         name: key,
-                        #[cfg(any(test, feature = "surface"))]
                         local_span: Span::new(start as u32, idx as u32),
                     });
                 }

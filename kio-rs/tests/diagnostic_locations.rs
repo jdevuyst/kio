@@ -10,6 +10,77 @@ use support::test_binary;
 use tempfile::TempDir;
 
 #[test]
+fn operator_links_and_builtin_links_identify_their_enabling_declarations_and_imports() {
+    let fixture = TempDir::new().unwrap();
+    let root = fixture.path();
+    fs::create_dir(root.join("main")).unwrap();
+    fs::write(
+        root.join("sample.pkg.kio"),
+        "pkg sample;\nbridge { main; }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("main/ops.kio"),
+        r#"mod main/ops;
+pub fn combine(left: ., _right: .) { left }
+pub(main) op _ ++ _ { impl combine }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.kio"),
+        r#"mod main;
+import __intrinsics__;
+import __intrinsics__;
+import __comptime__;
+import main/ops {op _ ++ _ as _ %% _}
+pub fn choose(left: ., _right: .) { left }
+/// See [`op _ - _`].
+pub(main) op _ - _ { impl choose }
+pub(main) op _ + _ { impl choose }
+/// Use [`+`].
+/// Compare [`%%`].
+/// See [`__left__`].
+/// Inspect [`__term_unit__`].
+pub fn run() { () }
+"#,
+    )
+    .unwrap();
+    let output = Command::new(test_binary!("kio"))
+        .args(["check", "--no-cache"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    fn file_line(location: &str) -> &str {
+        location.rsplit_once(':').unwrap().0
+    }
+    let mut subject = "";
+    let mut notes = Vec::new();
+    for line in stderr.lines() {
+        if let Some((location, _)) = line.split_once(": warning: ") {
+            subject = file_line(location);
+        } else if line.trim_start().starts_with("note:") {
+            notes.push((subject, file_line(line.split_whitespace().last().unwrap())));
+        }
+    }
+    notes.sort_unstable();
+    assert_eq!(
+        notes,
+        [
+            ("main.kio:2", "main.kio:12"),
+            ("main.kio:3", "main.kio:12"),
+            ("main.kio:4", "main.kio:13"),
+            ("main.kio:5", "main.kio:11"),
+            ("main.kio:9", "main.kio:10"),
+            ("main/ops.kio:3", "main.kio:11"),
+        ],
+        "{stderr}"
+    );
+}
+
+#[test]
 fn tabbed_type_mismatch_excerpts_align_without_changing_source_columns() {
     for binary in [test_binary!("kio"), test_binary!("kio-prime")] {
         for (annotation, body, expected_column) in [("W", "\t()", 2), ("\tW", " \t\t()", 4)] {
@@ -110,12 +181,12 @@ fn scoped_nominal_payload_uses_belong_to_the_nested_declarations() {
             .filter(|line| line.contains(": warning: "))
             .collect::<Vec<_>>(),
         [
-            "app/detail.kio:3:15: warning: scoped-public type `Dead_payload` is transitively unused",
-            "app/detail.kio:4:15: warning: scoped-public type `Choice` is transitively unused",
-            "app/detail.kio:4:26: warning: scoped-public projector `Live.get` is transitively unused",
-            "app/detail.kio:4:51: warning: scoped-public type `Dead` is transitively unused",
-            "app/detail.kio:4:51: warning: scoped-public constructor `Dead.mk` is transitively unused",
-            "app/detail.kio:4:51: warning: scoped-public projector `Dead.get` is transitively unused",
+            "app/detail.kio:3:15: warning: scoped-public type `Dead_payload` is unused by package code",
+            "app/detail.kio:4:15: warning: scoped-public type `Choice` is unused by package code",
+            "app/detail.kio:4:26: warning: scoped-public projector `Live.get` is unused by package code",
+            "app/detail.kio:4:51: warning: scoped-public type `Dead` is unused by package code",
+            "app/detail.kio:4:51: warning: scoped-public constructor `Dead.mk` is unused by package code",
+            "app/detail.kio:4:51: warning: scoped-public projector `Dead.get` is unused by package code",
         ]
     );
 

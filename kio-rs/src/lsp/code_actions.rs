@@ -7,6 +7,9 @@
 //! package can add or remove suggestions, but it never changes how
 //! existing code resolves unless the user applies an edit.
 
+mod removal_docs;
+use removal_docs::RemovalDocChecks;
+
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -38,6 +41,7 @@ pub(crate) fn handle_code_action(
     fix_validation: Option<FixValidationContext<'_>>,
 ) -> Option<CodeActionResponse> {
     let mut actions = Vec::new();
+    let mut docs = RemovalDocChecks::default();
     if code_action_kind_requested(&params.context, &CodeActionKind::REFACTOR_REWRITE)
         && let (Some(source), Some(module), Some(analysis), Some(version)) =
             (source, module, refactoring_analysis, document_version)
@@ -73,6 +77,7 @@ pub(crate) fn handle_code_action(
                 document_version,
                 source,
                 fix_validation,
+                &mut docs,
             );
             if let Some(name) = unresolved_name(diagnostic) {
                 let auto_imports = auto_import_actions(
@@ -107,6 +112,7 @@ pub(crate) fn handle_code_action(
             document_version,
             source,
             fix_validation,
+            &mut docs,
         );
     }
     Some(actions)
@@ -164,13 +170,14 @@ pub(super) fn handle_code_action_resolve(
     }
 }
 
-fn add_eager_fix_actions(
+fn add_eager_fix_actions<'s>(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Uri,
     diagnostic: &Diagnostic,
     document_version: Option<i32>,
-    source: Option<&str>,
+    source: Option<&'s str>,
     fix_validation: Option<FixValidationContext<'_>>,
+    docs: &mut RemovalDocChecks<'s>,
 ) {
     let Some(fixes) = diagnostic_fixes(diagnostic, source) else {
         return;
@@ -189,7 +196,8 @@ fn add_eager_fix_actions(
                     validation,
                     std::slice::from_ref(diagnostic),
                     fix.follow_on_reanalysis_outside.as_ref(),
-                )
+                    docs,
+                ) == FixCheck::Valid
             };
             if !valid {
                 continue;
@@ -217,32 +225,114 @@ fn add_eager_fix_actions(
     }
 }
 
-fn add_fix_all_action(
+fn add_fix_all_action<'s>(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Uri,
     diagnostics: &[Diagnostic],
     document_version: Option<i32>,
-    source: Option<&str>,
+    source: Option<&'s str>,
     fix_validation: Option<FixValidationContext<'_>>,
+    docs: &mut RemovalDocChecks<'s>,
 ) {
     let (Some(source), Some(validation)) = (source, fix_validation) else {
         return;
     };
+    let candidates: Vec<_> = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic_matches_document_version(diagnostic, document_version))
+        .filter_map(|diagnostic| {
+            let fix = diagnostic_fixes(diagnostic, Some(source))?
+                .into_iter()
+                .find(|fix| fix.machine_applicable)?;
+            Some((diagnostic.clone(), fix.edits))
+        })
+        .collect();
+    if candidates.len() < 2 {
+        return;
+    }
+    let mut pending: Vec<_> = candidates.iter().collect();
     let mut targets = Vec::new();
     let mut edits = Vec::new();
-    for diagnostic in diagnostics {
-        if !diagnostic_matches_document_version(diagnostic, document_version) {
-            continue;
-        }
-        let Some(fix) = diagnostic_fixes(diagnostic, Some(source))
-            .and_then(|fixes| fixes.into_iter().find(|fix| fix.machine_applicable))
-        else {
-            continue;
-        };
+    let mut blocked = Vec::new();
+    let line_index = LineIndex::new(source);
+    for (diagnostic, candidate) in &candidates {
         targets.push(diagnostic.clone());
-        edits.extend(fix.edits);
+        edits.extend_from_slice(candidate);
     }
-    if targets.len() < 2 || !fix_rechecks(source, &edits, validation, &targets, None) {
+    // Overlapping fixes remain incompatible unless an authenticated removal
+    // must be excluded for its surviving docs. In that case the inner repair
+    // (for example an unused local) can coexist with independent removals.
+    if byte_edits(&line_index, &edits).is_none() {
+        if !removal_docs::may_have_checked_docs(source) {
+            return;
+        }
+        targets.clear();
+        edits.clear();
+        pending.retain(|candidate| {
+            let (target, changes) = *candidate;
+            if let FixCheck::ChangesDocs(span) = fix_rechecks(
+                source,
+                changes,
+                validation,
+                std::slice::from_ref(target),
+                None,
+                docs,
+            ) {
+                blocked.push((span, *candidate));
+                false
+            } else {
+                targets.push(target.clone());
+                edits.extend_from_slice(changes);
+                true
+            }
+        });
+        if blocked.is_empty() || pending.is_empty() {
+            return;
+        }
+    }
+    match fix_rechecks(source, &edits, validation, &targets, None, docs) {
+        FixCheck::Valid => pending.clear(),
+        FixCheck::Invalid => return,
+        FixCheck::ChangesDocs(_) => {
+            targets.clear();
+            edits.clear();
+        }
+    }
+    loop {
+        for candidate in pending.drain(..) {
+            let keep_len = edits.len();
+            targets.push(candidate.0.clone());
+            edits.extend_from_slice(&candidate.1);
+            let result = fix_rechecks(source, &edits, validation, &targets, None, docs);
+            if result != FixCheck::Valid {
+                targets.pop();
+                edits.truncate(keep_len);
+                if let FixCheck::ChangesDocs(span) = result {
+                    blocked.push((span, candidate));
+                }
+            }
+        }
+        if blocked.is_empty() {
+            break;
+        }
+        // A subsequent removal can delete the particular comment that prevented
+        // an earlier edit. Recheck that edit in the combined overlay. A retry
+        // requires its previous blocking comment to be gone.
+        let accepted = byte_edits(&line_index, &edits).expect("validated fix ranges");
+        blocked.retain(|(span, candidate)| {
+            let removed = accepted
+                .iter()
+                .any(|edit| edit.start <= span.start as usize && span.end as usize <= edit.end);
+            if removed {
+                pending.push(*candidate);
+            }
+            !removed
+        });
+        if pending.is_empty() {
+            break;
+        }
+    }
+    if targets.is_empty() {
         return;
     }
     let versions = document_versions(uri, document_version);
@@ -273,20 +363,28 @@ struct ByteEdit {
     replacement_len: usize,
 }
 
-fn fix_rechecks(
-    source: &str,
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum FixCheck {
+    Valid,
+    Invalid,
+    ChangesDocs(crate::span::Span),
+}
+
+fn fix_rechecks<'s>(
+    source: &'s str,
     edits: &[TextEdit],
     validation: FixValidationContext<'_>,
     targets: &[Diagnostic],
     follow_on_reanalysis_outside: Option<&Range>,
-) -> bool {
+    docs: &mut RemovalDocChecks<'s>,
+) -> FixCheck {
     let Some(repaired_source) = apply_text_edits(source, edits) else {
-        return false;
+        return FixCheck::Invalid;
     };
 
     let line_index = LineIndex::new(source);
     let Some(byte_edits) = byte_edits(&line_index, edits) else {
-        return false;
+        return FixCheck::Invalid;
     };
     let follow_on_scope = follow_on_reanalysis_outside.and_then(|range| {
         Some(crate::span::Span::new(
@@ -295,7 +393,7 @@ fn fix_rechecks(
         ))
     });
     if follow_on_reanalysis_outside.is_some() && follow_on_scope.is_none() {
-        return false;
+        return FixCheck::Invalid;
     }
 
     // Authenticate the diagnostic set against the same exact overlay used to
@@ -310,7 +408,7 @@ fn fix_rechecks(
         // A successful analysis publishes warnings; a failed analysis
         // publishes errors. One authentic response therefore never mixes the
         // two channels.
-        return false;
+        return FixCheck::Invalid;
     }
     let original = if targets_are_warnings {
         crate::cmd::check::analyze_workspace_at_with_overlay_lsp(
@@ -353,7 +451,7 @@ fn fix_rechecks(
         })
     {
         // A clean recheck cannot authorize deleting extra declarations.
-        return false;
+        return FixCheck::Invalid;
     }
     let original_was_clean = match &original {
         Err(failure) => {
@@ -383,7 +481,7 @@ fn fix_rechecks(
                     let Some(span) = map_unaffected_span(diagnostic.span, &byte_edits) else {
                         // An individual action must not rewrite an independent
                         // diagnostic. A combined fix lists every affected target.
-                        return false;
+                        return FixCheck::Invalid;
                     };
                     diagnostic.span = span;
                 }
@@ -423,7 +521,7 @@ fn fix_rechecks(
                         continue;
                     }
                     let Some(span) = map_unaffected_span(diagnostic.span, &byte_edits) else {
-                        return false;
+                        return FixCheck::Invalid;
                     };
                     diagnostic.span = span;
                 }
@@ -433,7 +531,7 @@ fn fix_rechecks(
         }
     };
     if matched_targets.iter().any(|matched| !matched) {
-        return false;
+        return FixCheck::Invalid;
     }
 
     let mut overlay = validation.overlay.clone();
@@ -448,7 +546,7 @@ fn fix_rechecks(
         )
     };
     let actual = match (original_was_clean, repaired) {
-        (false, Ok(_)) => return true,
+        (false, Ok(_)) => return FixCheck::Valid,
         (false, Err(failure)) => failure
             .errors
             .iter()
@@ -456,13 +554,32 @@ fn fix_rechecks(
             .collect::<Vec<_>>(),
         // Removing an authenticated unused declaration/import can expose new
         // unused diagnostics. The full overlay must still typecheck cleanly.
-        (true, Ok(_)) if authenticated_removals.is_some() => return true,
+        (true, Ok(_)) if let Some(removed) = &authenticated_removals => {
+            if !removal_docs::may_have_checked_docs(source) {
+                return FixCheck::Valid;
+            }
+            let check = |docs: &mut RemovalDocChecks<'s>| {
+                docs.check(
+                    source,
+                    &repaired_source,
+                    validation,
+                    &overlay,
+                    &byte_edits,
+                    removed,
+                )
+            };
+            return if targets.len() == 1 {
+                docs.check_single_edit_set(edits, check)
+            } else {
+                check(docs)
+            };
+        }
         (true, Ok(analysis)) => analysis
             .warnings
             .iter()
             .map(|warning| rechecked_warning(validation.package_root, warning))
             .collect::<Vec<_>>(),
-        (true, Err(_)) => return false,
+        (true, Err(_)) => return FixCheck::Invalid,
     };
     for actual in actual {
         if let Some(index) = expected.iter().position(|candidate| candidate == &actual) {
@@ -470,22 +587,22 @@ fn fix_rechecks(
             continue;
         }
         let Some(scope) = follow_on_scope else {
-            return false;
+            return FixCheck::Invalid;
         };
         if !same_path(&actual.file, validation.focus_file) {
-            return false;
+            return FixCheck::Invalid;
         }
         let Some(original_span) = map_repaired_unaffected_span(actual.span, &byte_edits) else {
-            return false;
+            return FixCheck::Invalid;
         };
         if spans_overlap(original_span, scope)
             || source.get(original_span.start as usize..original_span.end as usize)
                 != repaired_source.get(actual.span.start as usize..actual.span.end as usize)
         {
-            return false;
+            return FixCheck::Invalid;
         }
     }
-    true
+    FixCheck::Valid
 }
 
 fn authenticated_unused_removals(
@@ -1280,6 +1397,7 @@ mod tests {
             overlay: &overlay,
         };
         let mut warning = LspWarning {
+            documentation_link: None,
             kind: LspWarningKind::UnusedPrivateDeclaration,
             declaration: Some("dead".to_owned()),
             file_path: PathBuf::from("main.kio"),

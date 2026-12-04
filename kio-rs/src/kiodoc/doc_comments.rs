@@ -30,12 +30,13 @@
 //!   a tutorial in a `.md` file instead.
 //! - **`harness=NAME`** — rejected for the same reason.
 
+use crate::package_collection::SourceOverlay;
 use crate::path_display::DisplayPath;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::validate::{AssembledFile, check_snippet_package};
-use crate::ast::{DocComment, Item, Module};
+use crate::ast::{DocComment, Module};
 use crate::kiodoc::cache::DocCache;
 use crate::kiodoc::directives;
 use crate::kiodoc::parse;
@@ -47,12 +48,12 @@ use crate::span::Span;
 /// A single `kio` fence extracted from a `///` doc-comment, ready for
 /// validation.
 #[derive(Debug, Clone)]
-pub struct DocCommentSnippet {
+pub struct DocCommentSnippet<S = String> {
     /// Absolute path to the source `.kio` file.
     pub kio_path: PathBuf,
     /// Original source text of the `.kio` file — used to build the
     /// augmented source and map errors back to the source line.
-    pub kio_source: String,
+    pub kio_source: S,
     /// The module name component (e.g., `fmt_doc_comments.main`).
     pub module_name: String,
     /// Name of the documented item — empty string for the module-level
@@ -167,92 +168,17 @@ fn extract_doc_snippets_from_module(
     // doc-comments in this file.
     let scope = refs::module_scope_from_surface(module);
 
-    // Module-level doc-comment.
-    if let Some(doc) = &module.doc {
+    for (name, doc) in attached_comments(module) {
         extract_from_doc(
             kio_path,
             kio_source,
             &module_name,
-            "",
+            name,
             doc,
             &mut snippets,
             &mut errors,
         );
-        // Validate intra-doc refs in the module-level doc-comment prose.
         check_doc_comment_refs(kio_source, doc, &scope, &mut errors);
-    }
-
-    // Per-item doc-comments.
-    for item in &module.items {
-        if let Item::RecGroup(group, _) = item {
-            for member in &group.members {
-                if let Some(doc) = &member.doc {
-                    extract_from_doc(
-                        kio_path,
-                        kio_source,
-                        &module_name,
-                        &member.name,
-                        doc,
-                        &mut snippets,
-                        &mut errors,
-                    );
-                    check_doc_comment_refs(kio_source, doc, &scope, &mut errors);
-                }
-            }
-        } else if let Item::TypeRecGroup(group) = item {
-            if let Some(doc) = &group.doc {
-                extract_from_doc(
-                    kio_path,
-                    kio_source,
-                    &module_name,
-                    "",
-                    doc,
-                    &mut snippets,
-                    &mut errors,
-                );
-                check_doc_comment_refs(kio_source, doc, &scope, &mut errors);
-            }
-            for member in &group.members {
-                let (item_name, doc) = match member {
-                    crate::ast::TypeRecMember::TypeAlias(alias) => {
-                        (alias.name.as_str(), alias.doc.as_ref())
-                    }
-                    crate::ast::TypeRecMember::Newtype(newtype) => {
-                        (newtype.name.as_str(), newtype.doc.as_ref())
-                    }
-                    crate::ast::TypeRecMember::Labels(labels, _) => (
-                        labels.type_alias_name.as_deref().unwrap_or(""),
-                        labels.doc.as_ref(),
-                    ),
-                };
-                if let Some(doc) = doc {
-                    extract_from_doc(
-                        kio_path,
-                        kio_source,
-                        &module_name,
-                        item_name,
-                        doc,
-                        &mut snippets,
-                        &mut errors,
-                    );
-                    check_doc_comment_refs(kio_source, doc, &scope, &mut errors);
-                }
-            }
-        } else {
-            let (item_name, doc) = item_name_and_doc(item);
-            if let Some(doc) = doc {
-                extract_from_doc(
-                    kio_path,
-                    kio_source,
-                    &module_name,
-                    item_name.as_ref(),
-                    doc,
-                    &mut snippets,
-                    &mut errors,
-                );
-                check_doc_comment_refs(kio_source, doc, &scope, &mut errors);
-            }
-        }
     }
 
     if errors.is_empty() {
@@ -261,6 +187,8 @@ fn extract_doc_snippets_from_module(
         Err(errors)
     }
 }
+
+pub(crate) use crate::doc_entry::attached_comments;
 
 /// Scan the prose text of a doc-comment for `` [`name`] `` intra-doc
 /// references and `` [`@KEYWORD(term)`] `` directives, validating each
@@ -370,35 +298,15 @@ fn line_number_in(text: &str, offset: usize) -> usize {
     text[..upto].matches('\n').count() + 1
 }
 
-/// The name and doc-comment of an [`Item`], if it has one.
-fn item_name_and_doc(item: &Item) -> (std::borrow::Cow<'_, str>, Option<&DocComment>) {
-    let (name, doc) = match item {
-        Item::FnDef(f) => (f.name.as_str(), f.doc.as_ref()),
-        Item::TypeAlias(a) => (a.name.as_str(), a.doc.as_ref()),
-        Item::Newtype(n) => (n.name.as_str(), n.doc.as_ref()),
-        Item::LiteralAlias(l, _) => (l.name.as_str(), l.doc.as_ref()),
-        Item::Labels(t, _) => (t.type_alias_name.as_deref().unwrap_or(""), t.doc.as_ref()),
-        Item::Op(o, _) => ("", o.doc.as_ref()),
-        Item::VariadicOperator(f, _) => ("", f.doc.as_ref()),
-        Item::Macro(s, _) => (s.name.as_str(), s.doc.as_ref()),
-        Item::HostType(h) => (h.name.as_str(), h.doc.as_ref()),
-        Item::HostFn(h) => (h.name.as_str(), h.doc.as_ref()),
-        Item::RecGroup(_, _) => ("", None),
-        Item::TypeRecGroup(_) => ("", None),
-        Item::Equiv(_, _) => ("", None),
-    };
-    (name.into(), doc)
-}
-
 /// Walk the doc-comment body, run the fence scanner over it, and
 /// collect `kio` fences as snippets (or errors).
-fn extract_from_doc(
+pub(crate) fn extract_from_doc<'s, S: From<&'s str>>(
     kio_path: &Path,
-    kio_source: &str,
+    kio_source: &'s str,
     module_name: &str,
     item_name: &str,
     doc: &DocComment,
-    snippets: &mut Vec<DocCommentSnippet>,
+    snippets: &mut Vec<DocCommentSnippet<S>>,
     errors: &mut Vec<DocCommentError>,
 ) {
     // Reassemble the doc-comment body as a contiguous string —
@@ -577,7 +485,7 @@ fn extract_from_doc(
             per_item += 1;
             snippets.push(DocCommentSnippet {
                 kio_path: kio_path.to_path_buf(),
-                kio_source: kio_source.to_owned(),
+                kio_source: kio_source.into(),
                 module_name: module_name.to_owned(),
                 item_name: item_name.to_owned(),
                 snippet_index: idx,
@@ -601,12 +509,7 @@ pub fn validate_doc_comment_snippet(
     snippet: &DocCommentSnippet,
     cache: &DocCache,
 ) -> Result<(), DocCommentError> {
-    let synthetic_fn_name = make_synthetic_fn_name(snippet);
-    let augmented = AssembledFile {
-        path: format!("{}.kio", snippet.module_name),
-        body: build_augmented_source(snippet, &synthetic_fn_name),
-    };
-    let support = doc_comment_package_files(snippet);
+    let (augmented, support) = snippet_package(snippet, &SourceOverlay::empty());
     let result = check_snippet_package(
         cache,
         &snippet.kio_path,
@@ -665,7 +568,7 @@ pub fn validate_doc_comment_snippet(
 /// paths, operators, affixes, and type case remain distinct. The prefix is
 /// chosen to be a valid Kio user identifier (does not start with
 /// `__`, which is reserved for compiler-generated names).
-fn make_synthetic_fn_name(snippet: &DocCommentSnippet) -> String {
+fn make_synthetic_fn_name<S>(snippet: &DocCommentSnippet<S>) -> String {
     let mod_part = crate::naming::encode_name_component(&snippet.module_name);
     let decl_part = crate::naming::encode_name_component(&snippet.item_name);
     format!(
@@ -679,8 +582,9 @@ fn make_synthetic_fn_name(snippet: &DocCommentSnippet) -> String {
 /// The synthetic fn has no parameters and a fixed `.` (unit) return
 /// type — it is emitted as `fn <name>() -> . { <body> }`. We append it
 /// after the last line of the existing source.
-fn build_augmented_source(snippet: &DocCommentSnippet, fn_name: &str) -> String {
-    let mut out = snippet.kio_source.clone();
+fn augmented_source<S: AsRef<str>>(snippet: &DocCommentSnippet<S>) -> String {
+    let fn_name = make_synthetic_fn_name(snippet);
+    let mut out = snippet.kio_source.as_ref().to_owned();
     // Ensure there's at least one newline before the synthetic fn.
     if !out.ends_with('\n') {
         out.push('\n');
@@ -693,11 +597,25 @@ fn build_augmented_source(snippet: &DocCommentSnippet, fn_name: &str) -> String 
     out
 }
 
+pub(crate) fn snippet_package<S: AsRef<str>>(
+    snippet: &DocCommentSnippet<S>,
+    overlay: &SourceOverlay,
+) -> (AssembledFile, Vec<AssembledFile>) {
+    let augmented = AssembledFile {
+        path: format!("{}.kio", snippet.module_name),
+        body: augmented_source(snippet),
+    };
+    (augmented, doc_comment_package_files(snippet, overlay))
+}
+
 /// Reproduce the surrounding package's manifest and root module alongside
 /// the augmented source. A root-module example supplies the root itself.
-fn doc_comment_package_files(snippet: &DocCommentSnippet) -> Vec<AssembledFile> {
+fn doc_comment_package_files<S>(
+    snippet: &DocCommentSnippet<S>,
+    overlay: &SourceOverlay,
+) -> Vec<AssembledFile> {
     let pkg_name = snippet.module_name.split('/').next().unwrap_or("kiodoc");
-    let mut manifest = find_and_read_package_file(&snippet.kio_path, pkg_name);
+    let mut manifest = find_and_read_package_file(&snippet.kio_path, pkg_name, overlay);
     if manifest.trim().is_empty() {
         manifest = format!("pkg {pkg_name};\n");
     }
@@ -753,21 +671,21 @@ fn bridge_lists_glob_literal(package_file: &str, glob: &str) -> bool {
 /// Returns the package file's contents, or an empty string if not
 /// found or unreadable. An empty package file is valid Kio — the
 /// `compile_workspace_at` call just won't resolve any host items.
-fn find_and_read_package_file(kio_path: &Path, pkg_name: &str) -> String {
+fn find_and_read_package_file(kio_path: &Path, pkg_name: &str, overlay: &SourceOverlay) -> String {
     let export_name = format!("{pkg_name}.pkg.kio");
 
     // Check the immediate parent directory first.
     if let Some(parent) = kio_path.parent() {
         let candidate = parent.join(&export_name);
-        if candidate.is_file() {
-            return fs::read_to_string(&candidate).unwrap_or_default();
+        if overlay.get(&candidate).is_some() || candidate.is_file() {
+            return overlay.read(&candidate).unwrap_or_default();
         }
         // Check one level up (the package root, for modules in a
         // subdirectory like `<root>/<pkg>/main.kio`).
         if let Some(grandparent) = parent.parent() {
             let candidate2 = grandparent.join(&export_name);
-            if candidate2.is_file() {
-                return fs::read_to_string(&candidate2).unwrap_or_default();
+            if overlay.get(&candidate2).is_some() || candidate2.is_file() {
+                return overlay.read(&candidate2).unwrap_or_default();
             }
         }
     }
@@ -891,10 +809,8 @@ mod tests {
     #[test]
     fn build_augmented_appends_fn() {
         let s = make_snippet("pkg", "f", 0);
-        let name = "kiodoc_example_mpkg_df_i0";
-        let asm = build_augmented_source(&s, name);
-        assert!(asm.contains(name));
-        assert!(asm.contains("fn kiodoc_example_mpkg_df_i0() -> ."));
+        let asm = augmented_source(&s);
+        assert!(asm.contains(&format!("fn {}() -> .", make_synthetic_fn_name(&s))));
     }
 
     #[test]

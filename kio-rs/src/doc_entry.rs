@@ -287,6 +287,65 @@ fn labels_entries<'a>(labels: &'a Labels, group: Option<&'a TypeRecGroup>) -> Ve
     entries
 }
 
+/// Kiodoc owners in source order, including unnamed recursive type groups.
+#[cfg(feature = "cli")]
+pub(crate) fn attached_comments<'a>(module: &'a Module) -> Vec<(&'a str, &'a DocComment)> {
+    let mut comments = Vec::new();
+    let mut add = |name: &'a str, doc: Option<&'a DocComment>| {
+        if let Some(doc) = doc {
+            comments.push((name, doc));
+        }
+    };
+    add("", module.doc.as_ref());
+    for item in &module.items {
+        match item {
+            Item::RecGroup(group, _) => {
+                for member in &group.members {
+                    add(&member.name, member.doc.as_ref());
+                }
+            }
+            Item::TypeRecGroup(group) => {
+                add("", group.doc.as_ref());
+                for member in &group.members {
+                    match member {
+                        crate::ast::TypeRecMember::TypeAlias(d) => add(&d.name, d.doc.as_ref()),
+                        crate::ast::TypeRecMember::Newtype(d) => add(&d.name, d.doc.as_ref()),
+                        crate::ast::TypeRecMember::Labels(d, _) => {
+                            add(d.type_alias_name.as_deref().unwrap_or(""), d.doc.as_ref())
+                        }
+                    }
+                }
+            }
+            _ => {
+                let (name, doc) = item_name_and_doc(item);
+                add(name, doc);
+            }
+        }
+    }
+    comments
+}
+
+/// The name and doc-comment of an [`Item`], if it has one.
+#[cfg(feature = "cli")]
+fn item_name_and_doc(item: &Item) -> (&str, Option<&DocComment>) {
+    let (name, doc) = match item {
+        Item::FnDef(f) => (f.name.as_str(), f.doc.as_ref()),
+        Item::TypeAlias(a) => (a.name.as_str(), a.doc.as_ref()),
+        Item::Newtype(n) => (n.name.as_str(), n.doc.as_ref()),
+        Item::LiteralAlias(l, _) => (l.name.as_str(), l.doc.as_ref()),
+        Item::Labels(t, _) => (t.type_alias_name.as_deref().unwrap_or(""), t.doc.as_ref()),
+        Item::Op(o, _) => ("", o.doc.as_ref()),
+        Item::VariadicOperator(f, _) => ("", f.doc.as_ref()),
+        Item::Macro(s, _) => (s.name.as_str(), s.doc.as_ref()),
+        Item::HostType(h) => (h.name.as_str(), h.doc.as_ref()),
+        Item::HostFn(h) => (h.name.as_str(), h.doc.as_ref()),
+        Item::RecGroup(_, _) => ("", None),
+        Item::TypeRecGroup(_) => ("", None),
+        Item::Equiv(_, _) => ("", None),
+    };
+    (name, doc)
+}
+
 /// Resolve one exact documentable declaration represented by `item`.
 pub fn doc_entry_for_name<'a>(item: &'a Item<Surface>, name: &str) -> Option<DocEntry<'a>> {
     documented_entries_for_item(item)

@@ -1,0 +1,8 @@
+mod main/guide;
+
+import main/first { fn shared as renamed }
+import main/second as other;
+
+/// See [`renamed`].
+/// See [`other.shared`].
+pub fn compare() { () }

@@ -1,3 +1,3 @@
-main.kio:5:4: warning: private function `exact` is transitively unused
-main.kio:7:4: warning: private function `result` is transitively unused
-  help: Remove transitively unused private function
+main.kio:5:4: warning: private function `exact` is unused by package code
+main.kio:7:4: warning: private function `result` is unused by package code
+  help: If you remove this declaration, update any documentation that uses it

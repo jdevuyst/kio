@@ -307,7 +307,7 @@ pub(super) fn fixes_data(fixes: &[Fix], line_index: &LineIndex) -> Option<serde_
     (!fixes.is_empty()).then_some(serde_json::json!(fixes))
 }
 
-fn span_to_range(span: crate::span::Span, line_index: &LineIndex) -> Range {
+pub(super) fn span_to_range(span: crate::span::Span, line_index: &LineIndex) -> Range {
     let range_pos = line_index.to_range(span);
     Range {
         start: Position {
@@ -432,6 +432,7 @@ mod tests {
             LspWarningKind::UnusedPrivateDeclaration,
         ] {
             let warning = LspWarning {
+                documentation_link: None,
                 kind,
                 declaration: None,
                 file_path: PathBuf::from("main.kio"),

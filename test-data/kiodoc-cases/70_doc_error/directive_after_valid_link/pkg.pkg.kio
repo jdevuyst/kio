@@ -1,0 +1,11 @@
+pkg pkg;
+
+build {
+  docs {
+    md "."
+  }
+}
+
+bridge {
+  brokendir/**
+}

@@ -1,0 +1,4 @@
+private function `linked` is unused by package code
+private function `example_only` is unused by package code
+private function `unrelated` is unused by package code
+help: If you remove this declaration, update any documentation that uses it

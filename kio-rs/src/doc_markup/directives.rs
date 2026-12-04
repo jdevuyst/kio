@@ -96,9 +96,9 @@ pub(crate) fn visit_directives(
         i += 1;
         // Must be followed by `@`.
         if i >= len || bytes[i] != b'@' {
-            // Not a directive; rewind to let the ref scanner pick up
-            // a plain `` [`name`] `` if applicable. We just skip past
-            // the `[` — the ref scanner is separate.
+            // Let the inline-code scanner consume the entire backtick span;
+            // its closing backtick must not swallow a following directive.
+            i = bracket_start + 1;
             continue;
         }
         let at_pos = i;

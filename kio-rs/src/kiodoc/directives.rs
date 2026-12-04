@@ -275,6 +275,19 @@ mod tests {
     }
 
     #[test]
+    fn directive_after_an_intra_doc_link_is_checked() {
+        let text = "See [`linked`], [`@signature missing`].";
+        let (directives, unknown) = scan_directives(text);
+        assert!(unknown.is_empty());
+        assert_eq!(directives.len(), 1);
+        assert_eq!(directives[0].term, "missing");
+        assert_eq!(
+            directives[0].offset,
+            text.find("[`@signature").unwrap() as u32
+        );
+    }
+
+    #[test]
     fn inline_code_shields_directive_patterns() {
         let text = "`` [`@signature missing`] [`@unknown missing`] ``; [`@signature present`]";
         let (dirs, unknown) = scan_directives(text);

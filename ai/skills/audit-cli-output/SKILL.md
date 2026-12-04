@@ -101,6 +101,11 @@ fixes with no application/reanalysis evidence. Do not infer an action from a
 help string or require a fix for every error. A focused review states its
 diagnostic families and does not claim this skill's full CLI coverage.
 
+For unused-code diagnostics, check both a documented private declaration and an
+unrelated declaration in the same module. Verify that a documentation note points
+to a link to the warned binding in the CLI and editor, including across imports.
+Compare the warnings with the safe edits offered individually and by Fix All.
+
 ### A3. Rendering shows source context
 
 Confirm the diagnostic renderer draws the offending source line with a

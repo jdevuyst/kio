@@ -172,7 +172,7 @@ kio check
 
 A clean run is **silent and exits `0`**. If you have a type error, `kio check` prints it and exits with a code identifying the *category* of error (parse, type, name resolution, …) so scripts can branch on the kind of failure without scraping messages; the table is in [`specs/exit-codes.md`](../../specs/exit-codes.md).
 
-Unused-code warnings normally let the check succeed. Run `kio check --deny-warnings` in CI to require a warning-free package.
+Unused-code warnings normally let the check succeed. A private function used only in documentation still gets a warning, even if a checked example calls it. If another declaration links to the function, the warning points to that link so you can update the documentation before removing the function. Use `kio doc check` to validate the links and examples. Run `kio check --deny-warnings` in CI to require a warning-free package.
 
 Try breaking it on purpose: pass `greeting` an integer instead of a string and re-run `kio check`. You will get a type error pointing at the offending call. Fix it back, re-run, and you get silence again.
 
