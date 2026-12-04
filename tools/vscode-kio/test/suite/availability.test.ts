@@ -286,10 +286,12 @@ suite("Kio extension — availability and recovery", () => {
 
   test("an unsupported optional version probe leaves a connected server available", async () => {
     fs.writeFileSync(control, JSON.stringify({ mode: "healthy", omitServerVersion: true, versionProbe: "unsupported" }));
-    const running = await host(fixture, control, { extensionVersion: "0.6.0" });
+    const running = await host(fixture, control, { extensionVersion: "0.6.0", holdVersionDeadline: true });
     try {
+      await until(() => running.startupChildren.some(child =>
+        child.spawnargs.includes("--version") && child.exitCode === 2
+      ), "the fixture reports that --version is unsupported");
       await documentWithDiagnostic(running);
-      await until(() => fs.existsSync(`${control}.versions`), "optional version probe attempted");
       assert.strictEqual(running.notifications.length, 0);
       assert.strictEqual(running.statuses[0].severity, vscode.LanguageStatusSeverity.Information);
     } finally { await running.close(); }

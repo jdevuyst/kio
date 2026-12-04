@@ -643,7 +643,7 @@ fn lsp_block_label_repairs_and_missing_block_scaffolds_reanalyse() {
     let diagnostic = &published["diagnostics"][0];
     let changed = provider.replace("sequence after;", "sequence later;");
     send_full_text_change(&mut lsp, &provider_uri, 2, &changed);
-    let _ = wait_for_publish_version(&mut lsp, &uri, 6);
+    wait_for_dependent_publish(&mut lsp, &provider_uri, 2, &uri, 6);
     let stale = send_code_action(&mut lsp, &uri, diagnostic);
     assert!(stale["result"].as_array().unwrap().is_empty(), "{stale}");
     assert_eq!(lsp.shutdown(), 0);
@@ -699,9 +699,13 @@ fn lsp_trailing_labels_retract_after_provider_only_edits() {
         (4, provider.replace(" trailing product fallback;", "")),
     ] {
         send_full_text_change(&mut lsp, &provider_uri, version, &changed);
-        let diagnostic = wait_for_publish_version(&mut lsp, &uri, 1);
+        let diagnostic = wait_for_dependent_publish(&mut lsp, &provider_uri, version, &uri, 1);
         assert!(
-            !diagnostic["diagnostics"].as_array().unwrap().is_empty(),
+            diagnostic["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["severity"] == 1),
             "the unchanged consumer must reject the changed descriptor: {diagnostic}"
         );
         for method in methods {
@@ -716,7 +720,7 @@ fn lsp_trailing_labels_retract_after_provider_only_edits() {
             "ordinary unchanged-consumer navigation retains its existing policy"
         );
         send_full_text_change(&mut lsp, &provider_uri, version + 1, provider);
-        let restored = wait_for_publish_version(&mut lsp, &uri, 1);
+        let restored = wait_for_dependent_publish(&mut lsp, &provider_uri, version + 1, &uri, 1);
         assert_unused_private_diagnostics(&restored["diagnostics"], &[("function", "run")]);
         for method in methods {
             let response = query(&mut lsp, method);

@@ -380,6 +380,37 @@ fn wait_for_publish_version(lsp: &mut LspProcess, uri: &str, version: i64) -> Va
     }
 }
 
+// A provider edit keeps the consumer's document version. Observe the completed
+// provider analysis, then read the latest consumer publication up to a response
+// on the same protocol stream.
+fn wait_for_dependent_publish(
+    lsp: &mut LspProcess,
+    provider: &str,
+    provider_version: i32,
+    consumer: &str,
+    consumer_version: i64,
+) -> Value {
+    wait_for_analysis_event(&lsp.analysis_events, provider, provider_version);
+    let fence = lsp.send_request(
+        "textDocument/semanticTokens/full",
+        json!({"textDocument": {"uri": consumer}}),
+    );
+    let mut latest = None;
+    loop {
+        let message = lsp.recv().expect("analysis publication fence");
+        if message["method"] == "textDocument/publishDiagnostics"
+            && message["params"]["uri"] == consumer
+        {
+            assert_eq!(message["params"]["version"], consumer_version, "{message}");
+            latest = Some(message["params"].clone());
+        }
+        if message["id"].as_i64() == Some(fence) {
+            assert!(message.get("error").is_none(), "{message}");
+            return latest.expect("provider edit must publish consumer diagnostics");
+        }
+    }
+}
+
 #[test]
 fn lsp_initialize_and_shutdown_cleanly() {
     let dir = TempDir::new("init");
@@ -10245,7 +10276,7 @@ fn lsp_imported_parameter_diagnostics_retain_signature_owner_across_overlays() {
         assert_signature(&initial, provider);
         let shifted = provider.replace("pub fn take", "// 😀 shifted signature\n\npub fn take");
         send_full_text_change(&mut lsp, &provider_uri, 2, &shifted);
-        let refreshed = wait_for_publish_version(&mut lsp, &uri, 1);
+        let refreshed = wait_for_dependent_publish(&mut lsp, &provider_uri, 2, &uri, 1);
         assert_signature(&refreshed, &shifted);
         assert_eq!(fs::read_to_string(provider_path).unwrap(), provider);
         let corrected = source.replace(&format!("{callee}(())"), "()");
@@ -10335,28 +10366,7 @@ fn lsp_rec_loop_diagnostics_select_written_path_and_related_signature() {
         let repaired =
             "mod pkg/provider;\n\nhost fn selected[S][R](step: S -> (S | R), state: S) -> R;\n";
         send_full_text_change(&mut lsp, &provider_uri, 2, repaired);
-        wait_for_analysis_event(&lsp.analysis_events, &provider_uri, 2);
-        // Provider edits preserve the consumer's version. Fence the accepted
-        // provider snapshot so queued earlier publications cannot satisfy it.
-        let fence = lsp.send_request(
-            "textDocument/semanticTokens/full",
-            json!({"textDocument": {"uri": uri}}),
-        );
-        let mut cleared = None;
-        loop {
-            let message = lsp.recv().expect("analysis publication fence");
-            if message["method"] == "textDocument/publishDiagnostics"
-                && message["params"]["uri"] == uri
-            {
-                assert_eq!(message["params"]["version"], 1, "{message:?}");
-                cleared = Some(message["params"].clone());
-            }
-            if message["id"].as_i64() == Some(fence) {
-                assert!(message.get("error").is_none(), "{message:?}");
-                break;
-            }
-        }
-        let cleared = cleared.expect("provider repair must publish consumer diagnostics");
+        let cleared = wait_for_dependent_publish(&mut lsp, &provider_uri, 2, &uri, 1);
         assert!(
             cleared["diagnostics"]
                 .as_array()
