@@ -2,7 +2,7 @@
 
 use crate::codes::ProblemCode;
 use crate::exit_code::ExitCode;
-use crate::unused_code::PackageWarning;
+use crate::unused_code::{PackageWarning, SourceWarningSelection};
 use std::fmt::{self, Write as _};
 use std::io::{self, Write};
 use std::path::Path;
@@ -54,6 +54,17 @@ impl WarningPolicy {
             }
         }
         Ok((policy, remaining))
+    }
+
+    pub(crate) fn source_selection(&self) -> SourceWarningSelection {
+        if std::env::var_os("KIO_DEBUG_CORPUS_WARNING_REPORT").is_some()
+            && std::env::var_os("KIO_DEBUG_CORPUS_WARNING_SCOPE").as_deref()
+                != Some(std::ffi::OsStr::new("operational-only"))
+        {
+            SourceWarningSelection::ALL
+        } else {
+            SourceWarningSelection::for_policy(self)
+        }
     }
 
     pub(crate) fn visible(&self, code: ProblemCode) -> bool {

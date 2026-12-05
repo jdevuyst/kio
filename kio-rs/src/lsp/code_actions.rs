@@ -264,7 +264,7 @@ fn add_fix_all_action<'s>(
     // must be excluded for its surviving docs. In that case the inner repair
     // (for example an unused local) can coexist with independent removals.
     if byte_edits(&line_index, &edits).is_none() {
-        if !removal_docs::may_have_checked_docs(source) {
+        if !crate::kiodoc::doc_comments::may_have_checked_docs(source) {
             return;
         }
         targets.clear();
@@ -558,7 +558,7 @@ fn fix_rechecks<'s>(
         // Removing an authenticated unused declaration/import can expose new
         // unused diagnostics. The full overlay must still typecheck cleanly.
         (true, Ok(_)) if let Some(removed) = &authenticated_removals => {
-            if !removal_docs::may_have_checked_docs(source) {
+            if !crate::kiodoc::doc_comments::may_have_checked_docs(source) {
                 return FixCheck::Valid;
             }
             let check = |docs: &mut RemovalDocChecks<'s>| {

@@ -30,6 +30,6 @@ Pass `--ignore-warning unused-import` to omit that warning for one invocation. R
 - [unimportable-target-name](entries/unimportable-target-name.md) — a native name interferes with loading the generated library.
 - [unrecorded-signature-break](entries/unrecorded-signature-break.md) — a public contract changed without a signature record.
 - [unused-binding](entries/unused-binding.md) — an unused local binding or parameter.
-- [unused-import](entries/unused-import.md) — an import supplies no references.
+- [unused-import](entries/unused-import.md) — package code does not use this import.
 - [unused-private-declaration](entries/unused-private-declaration.md) — a private declaration is unreachable.
 - [unused-scoped-declaration](entries/unused-scoped-declaration.md) — a declaration with restricted visibility is unreachable.

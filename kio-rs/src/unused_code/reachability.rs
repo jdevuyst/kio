@@ -5,7 +5,7 @@ use super::{
 };
 use crate::ast::{Item, Module, ModulePath, TypeMember, Visibility};
 use crate::doc_entry::{DocEntry, documented_entries_for_item};
-#[cfg(feature = "lsp")]
+#[cfg(any(feature = "lsp", all(feature = "surface", not(target_arch = "wasm32"))))]
 use crate::error::Fix;
 use crate::error::FixEdit;
 use crate::pass::lexer::Token;
@@ -73,6 +73,14 @@ impl DeclarationOwners {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
+struct DeclarationRemoval {
+    available: bool,
+    #[cfg(all(feature = "surface", not(target_arch = "wasm32")))]
+    #[serde(skip)]
+    edits: Vec<FixEdit>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
 struct ModuleWarningGraph<R> {
     doc_links: Vec<super::doc_links::LinkUse>,
     module: String,
@@ -84,7 +92,7 @@ struct ModuleWarningGraph<R> {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct ModuleWarningFacts {
-    graph: ModuleWarningGraph<bool>,
+    graph: ModuleWarningGraph<DeclarationRemoval>,
     warnings: Vec<ModuleWarning>,
 }
 
@@ -131,13 +139,24 @@ pub(crate) struct ModuleWarnings {
 }
 
 impl ModuleWarnings {
-    pub(super) fn new(file: &Path, module: &Module, tokens: &[Token], source: &str) -> Self {
+    pub(super) fn new(
+        file: &Path,
+        module: &Module,
+        tokens: &[Token],
+        source: &str,
+        selection: super::SourceWarningSelection,
+    ) -> Self {
         let mut declarations = Vec::new();
         let mut declaration_spans = Vec::new();
         let mut edges = Vec::new();
         let mut drivers = Vec::new();
         let module_name = module.path.segments.join("/");
-        for item in &module.items {
+        let items = if selection.declarations() {
+            module.items.as_slice()
+        } else {
+            &[]
+        };
+        for item in items {
             let item_start = declarations.len();
             let private = private_declaration(source, tokens, item);
             if let Item::Equiv(e, _) = item {
@@ -265,7 +284,13 @@ impl ModuleWarnings {
             path: file.to_owned(),
             owners: DeclarationOwners::new(declaration_spans),
             graph: ModuleWarningGraph {
-                doc_links: super::doc_links::links(module, source, tokens),
+                doc_links: if selection.declarations()
+                    || selection.contains(SourceWarningKind::UnusedImport)
+                {
+                    super::doc_links::links(module, source, tokens, selection)
+                } else {
+                    Vec::new()
+                },
                 module: module_name,
                 module_path: module.path.clone(),
                 declarations,
@@ -277,7 +302,7 @@ impl ModuleWarnings {
         }
     }
 
-    pub(crate) fn into_facts(self) -> ModuleWarningFacts {
+    pub(crate) fn into_facts(self, keep_fixes: bool) -> ModuleWarningFacts {
         let ModuleWarningGraph {
             doc_links,
             module,
@@ -299,7 +324,15 @@ impl ModuleWarnings {
                         head: declaration.head,
                         visibility: declaration.visibility,
                         kind: declaration.kind,
-                        removal: !declaration.removal.is_empty(),
+                        removal: DeclarationRemoval {
+                            available: !declaration.removal.is_empty(),
+                            #[cfg(all(feature = "surface", not(target_arch = "wasm32")))]
+                            edits: if keep_fixes {
+                                declaration.removal
+                            } else {
+                                Vec::new()
+                            },
+                        },
                         diagnose_private: declaration.diagnose_private,
                     })
                     .collect(),
@@ -310,7 +343,7 @@ impl ModuleWarnings {
                 .into_iter()
                 .map(|warning| {
                     debug_assert_eq!(warning.file_path, self.path);
-                    ModuleWarning::from_source(warning)
+                    ModuleWarning::from_source(warning, keep_fixes)
                 })
                 .collect(),
         }
@@ -389,6 +422,7 @@ pub(super) fn finish_package_warnings(
             .into_iter()
             .map(|m| (m.path, m.graph, m.warnings))
             .collect(),
+        super::SourceWarningSelection::WITH_FIXES,
         aliases,
         |edits| !edits.is_empty(),
         |file, warning, removal| SourceWarning {
@@ -415,6 +449,7 @@ pub(super) fn finish_package_warnings(
 
 pub(super) fn finish_package_warning_facts(
     modules: Vec<(PathBuf, ModuleWarningFacts)>,
+    selection: super::SourceWarningSelection,
     aliases: impl FnOnce() -> IdentityAliasNewtypeIndex,
 ) -> Vec<(PathBuf, Vec<ModuleWarning>)> {
     finish_warnings(
@@ -422,9 +457,24 @@ pub(super) fn finish_package_warning_facts(
             .into_iter()
             .map(|(path, m)| (path, m.graph, m.warnings))
             .collect(),
+        selection,
         aliases,
-        |removable| *removable,
-        |_, warning, _| warning,
+        |removal| removal.available,
+        |_, warning, _removal| {
+            #[cfg(all(feature = "surface", not(target_arch = "wasm32")))]
+            let warning = {
+                let mut warning = warning;
+                if let Some((hint, removal)) = warning.hint.as_ref().zip(_removal)
+                    && !removal.edits.is_empty()
+                {
+                    warning
+                        .fixes
+                        .push(Fix::machine_applicable(hint.clone(), removal.edits));
+                }
+                warning
+            };
+            warning
+        },
         |warning, link| warning.documentation_link = Some(link),
         |warning| (warning.span.start, warning.span.end, warning.kind),
     )
@@ -432,12 +482,45 @@ pub(super) fn finish_package_warning_facts(
 
 fn finish_warnings<R, W>(
     mut modules: Vec<(PathBuf, ModuleWarningGraph<R>, Vec<W>)>,
+    selection: super::SourceWarningSelection,
     aliases: impl FnOnce() -> IdentityAliasNewtypeIndex,
     can_remove: impl Fn(&R) -> bool,
     render: impl Fn(&Path, ModuleWarning, Option<R>) -> W,
     attach_link: impl Fn(&mut W, DocumentationLink),
     sort_key: impl Fn(&W) -> (u32, u32, SourceWarningKind),
 ) -> Vec<(PathBuf, Vec<W>)> {
+    if selection.contains(SourceWarningKind::UnusedImport) {
+        for (path, module, warnings) in &mut modules {
+            if module.doc_links.is_empty() || warnings.is_empty() {
+                continue;
+            }
+            let mut first_links = HashMap::new();
+            for link in &module.doc_links {
+                if let Some(span) = link.import {
+                    first_links.entry(span).or_insert(link);
+                }
+            }
+            for warning in warnings {
+                let (start, end, kind) = sort_key(warning);
+                if kind == SourceWarningKind::UnusedImport
+                    && let Some(link) = first_links.get(&Span::new(start, end))
+                {
+                    attach_link(warning, link.location(path));
+                }
+            }
+        }
+    }
+    if !selection.declarations() {
+        modules.sort_by(|(left, _, _), (right, _, _)| left.cmp(right));
+        return modules
+            .into_iter()
+            .map(|(path, _, mut warnings)| {
+                warnings.retain(|w| selection.contains(sort_key(w).2));
+                warnings.sort_by_key(&sort_key);
+                (path, warnings)
+            })
+            .collect();
+    }
     let aliases = modules
         .iter()
         .any(|(_, module, _)| {
@@ -487,20 +570,8 @@ fn finish_warnings<R, W>(
         offset += module.declarations.len();
     }
     let mut notes = HashMap::new();
-    let mut import_notes = HashMap::new();
     for (path, module, _) in &modules {
         for link in &module.doc_links {
-            let location = DocumentationLink {
-                path: path.clone(),
-                span: link.span,
-                line: link.line,
-                column: link.column,
-            };
-            if let Some(span) = link.import {
-                import_notes
-                    .entry((path.clone(), span))
-                    .or_insert_with(|| location.clone());
-            }
             if let Some((provider, name)) = &link.declaration {
                 let visible_target = |provider: &str, name: &str| {
                     let (id, visibility) = ids.get(&(provider, name))?;
@@ -515,6 +586,7 @@ fn finish_warnings<R, W>(
                     visible_target(provider, &format!("{owner}.{member}"))
                 });
                 if let Some(id) = target {
+                    let location = link.location(path);
                     let first = notes.entry(id).or_insert_with(|| location.clone());
                     if (&location.path, location.span.start) < (&first.path, first.span.start) {
                         *first = location;
@@ -526,16 +598,6 @@ fn finish_warnings<R, W>(
     let live = graph.reachable();
     let mut index = 0;
     for (path, module, warnings) in &mut modules {
-        if !import_notes.is_empty() {
-            for warning in warnings.iter_mut() {
-                let (start, end, kind) = sort_key(warning);
-                if kind == SourceWarningKind::UnusedImport
-                    && let Some(link) = import_notes.remove(&(path.clone(), Span::new(start, end)))
-                {
-                    attach_link(warning, link);
-                }
-            }
-        }
         for declaration in module.declarations.drain(..) {
             let id = index;
             index += 1;
@@ -552,6 +614,9 @@ fn finish_warnings<R, W>(
                 }
                 Visibility::Public => continue,
             };
+            if !selection.contains(kind) {
+                continue;
+            }
             let removal = (!graph.has_surviving_reference(id) && can_remove(&declaration.removal))
                 .then_some(declaration.removal);
             let warning = ModuleWarning {
@@ -571,6 +636,9 @@ fn finish_warnings<R, W>(
             };
             warnings.push(render(path, warning, removal));
         }
+        if selection.bits() != super::SourceWarningSelection::ALL.bits() {
+            warnings.retain(|w| selection.contains(sort_key(w).2));
+        }
         warnings.sort_by_key(&sort_key);
     }
     modules.sort_by(|(left, _, _), (right, _, _)| left.cmp(right));
@@ -586,6 +654,69 @@ mod tests {
 
     #[cfg(feature = "surface")]
     #[test]
+    fn only_declaration_warnings_build_the_reachability_graph() {
+        use super::super::{SourceWarningSelection, module_warnings};
+        use crate::cmd::compilation_warnings::WarningPolicy;
+        let source = "mod main; fn hidden() { () } pub fn test(unused: .) -> . { hidden() }";
+        let module = crate::pass::parser::parse(source).unwrap();
+        let mut policy = WarningPolicy::default();
+        for keyword in ["unused-private-declaration", "unused-scoped-declaration"] {
+            policy.ignore(Some(keyword)).unwrap();
+            let selection = SourceWarningSelection::for_policy(&policy);
+            let facts = module_warnings(
+                Path::new("main.kio"),
+                &module,
+                source,
+                std::iter::empty(),
+                selection,
+                || false,
+            )
+            .unwrap()
+            .into_facts(false);
+            let scoped_enabled = policy.visible(crate::codes::ProblemCode::UnusedScopedDeclaration);
+            assert_eq!(!facts.graph.declarations.is_empty(), scoped_enabled);
+            assert_eq!(!facts.graph.edges.is_empty(), scoped_enabled);
+            assert!(
+                facts
+                    .warnings
+                    .iter()
+                    .any(|w| w.kind == SourceWarningKind::LocalBinding)
+            );
+        }
+    }
+
+    #[cfg(feature = "surface")]
+    #[test]
+    fn typed_module_cache_leaves_warning_links_to_package_resolution() {
+        let source = "mod main; pub fn run(unused: .) -> . { () }";
+        let module = crate::pass::parser::parse(source).unwrap();
+        let mut facts = super::super::module_warnings(
+            Path::new("main.kio"),
+            &module,
+            source,
+            std::iter::empty(),
+            super::super::SourceWarningSelection::ALL,
+            || false,
+        )
+        .unwrap()
+        .into_facts(false);
+        let [warning] = facts.warnings.as_mut_slice() else {
+            panic!("expected an unused binding")
+        };
+        warning.documentation_link = Some(DocumentationLink {
+            path: PathBuf::from("a-different-package/main.kio"),
+            span: warning.span,
+            line: 1,
+            column: 1,
+        });
+        let bytes = postcard::to_allocvec(&facts).unwrap();
+        let decoded: ModuleWarningFacts = postcard::from_bytes(&bytes).unwrap();
+        assert!(decoded.matches_source("main", &module.path, source));
+        assert!(decoded.warnings[0].documentation_link.is_none());
+    }
+
+    #[cfg(feature = "surface")]
+    #[test]
     fn decoded_warning_facts_reject_foreign_module_owners_and_spans() {
         let source = "mod main; fn unused() { () } // café";
         let module = crate::pass::parser::parse(source).unwrap();
@@ -594,10 +725,11 @@ mod tests {
             &module,
             source,
             std::iter::empty(),
+            super::super::SourceWarningSelection::ALL,
             || false,
         )
         .unwrap()
-        .into_facts();
+        .into_facts(false);
         let bytes = postcard::to_allocvec(&facts).unwrap();
         let mut decoded: ModuleWarningFacts = postcard::from_bytes(&bytes).unwrap();
         assert!(decoded.matches_source("main", &module.path, source));

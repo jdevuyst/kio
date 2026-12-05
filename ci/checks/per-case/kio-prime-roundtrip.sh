@@ -165,7 +165,10 @@ fi
 
 if ! (
   cd "$emitted"
-  KIO_TEST_WARNING_INPUT=emitted-prime "$KIO_PRIME_BIN" --no-cache build __kio_roundtrip_target --package "$package_name"
+  KIO_TEST_WARNING_INPUT=emitted-prime "$KIO_PRIME_BIN" --no-cache build \
+    --ignore-warning unused-binding --ignore-warning unused-import \
+    --ignore-warning unused-private-declaration --ignore-warning unused-scoped-declaration \
+    __kio_roundtrip_target --package "$package_name"
 ) >"$scratch/reduced.log" 2>&1; then
   printf 'kio-prime-roundtrip: reduced compiler failed to build %s:\n' "$KIO_TARGET" >&2
   cat "$scratch/reduced.log" >&2

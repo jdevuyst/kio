@@ -152,6 +152,10 @@ set -eu
 [ "${1:-}" = --no-cache ] && shift
 [ "${1:-}" = build ] || exit 81
 shift
+for kind in unused-binding unused-import unused-private-declaration unused-scoped-declaration; do
+  [ "${1:-}" = --ignore-warning ] && [ "${2:-}" = "$kind" ] || exit 81
+  shift 2
+done
 target=$1
 [ "$#" -eq 3 ] && [ "$2" = --package ] || exit 81
 mode=ok
@@ -423,11 +427,13 @@ exec "$@"
 EOF
 cat >"$proxy/compiler" <<'EOF'
 #!/bin/sh
+[ "$KIO_DEBUG_CORPUS_WARNING_SCOPE" = "$KIO_TEST_EXPECTED_SCOPE" ] || exit 81
 cp "$KIO_TEST_RAW_WARNING_FIXTURE" "$KIO_DEBUG_CORPUS_WARNING_REPORT"
 EOF
 chmod +x "$proxy/bin/kio" "$proxy/compiler"
 status=0
-KIO_TEST_RAW_WARNING_FIXTURE="$reports/report.check.authored" \
+KIO_DEBUG_CORPUS_WARNING_SCOPE=operational-only KIO_TEST_EXPECTED_SCOPE=full \
+  KIO_TEST_RAW_WARNING_FIXTURE="$reports/report.check.authored" \
   KIO_TEST_WARNING_DIR="$proxy/reports" KIO_TEST_WARNING_CASE="$warning_case" \
   "$proxy/bin/kio" check --deny-warnings --ignore-warning unused-binding 2>"$proxy/stderr" || status=$?
 [ "$status" -eq 1 ] && grep -q 'warning set differs' "$proxy/stderr" || {
@@ -442,6 +448,15 @@ if python3 "$checker" unit "$warning_case" "$reports" false 2>/dev/null; then
   exit 1
 fi
 printf '%s\n' '{"root":".","package":"sample","warnings":[],"operational":{"signature":true}}' >"$reports/emitted.build.prime"
+status=0
+KIO_TEST_WARNING_INPUT=emitted-prime KIO_DEBUG_CORPUS_WARNING_SCOPE=full \
+  KIO_TEST_EXPECTED_SCOPE=operational-only KIO_TEST_RAW_WARNING_FIXTURE="$reports/emitted.build.prime" \
+  KIO_TEST_WARNING_DIR="$proxy/reports" KIO_TEST_WARNING_CASE="$warning_case" \
+  "$proxy/bin/kio" build --ignore-warning unused-import --ignore-warning unrecorded-signature-break js 2>"$proxy/stderr" || status=$?
+[ "$status" -eq 1 ] && grep -q 'warning set differs' "$proxy/stderr" || {
+  printf 'ignored operational warning bypassed the emitted artifact check\n' >&2
+  exit 1
+}
 if python3 "$checker" build "$warning_case" "$reports/emitted.build.prime" 2>/dev/null; then
   printf 'unexpected operational warning on an emitted artifact was accepted\n' >&2
   exit 1

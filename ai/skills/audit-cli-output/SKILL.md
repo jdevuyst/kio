@@ -29,6 +29,8 @@ layout; `cli.md` pins the command surface).
 
 Trace a published keyword from a real failing input or warning through the terminal, the editor where applicable, and `kio explain`. Check the reported condition against its handbook article. For a selective warning, verify that ignoring it leaves independent warnings, validation rules and cached results intact. The catalogue inventory checks coverage of articles and numeric status links.
 
+Trace suppression to the work that produces the warning. Exercise a shared analysis with one consumer enabled and with all its consumers disabled. Check firing evidence for each path. Re-enable the warnings in the same cache directory and compare diagnostics with a fresh check. A full corpus report must still contain suppressed findings from authored input. For the unchanged emitted-source round trip, check that the receiving compiler validates the artifact and reports operational warnings.
+
 ### The diagnostic rubric
 
 A great Kio diagnostic:

@@ -648,7 +648,7 @@ fn removing_the_last_caller_updates_warnings_in_a_cached_module() {
     );
     let (status, before) = kio_check(pkg.path());
     assert_eq!(status, 0, "{before}");
-    assert!(!before.contains("warning:"), "{before}");
+    assert!(!before.contains("warning["), "{before}");
 
     pkg.write("app.kio", "mod app;\npub fn run() -> . { () }\n");
     let (status, after) =
@@ -660,7 +660,7 @@ fn removing_the_last_caller_updates_warnings_in_a_cached_module() {
     );
     assert!(after.contains("forced_modules=1 "), "{after}");
     assert!(
-        after.contains("warning: scoped-public function `helper` is unused by package code"),
+        after.contains("warning[unused-scoped-declaration]: scoped-public function `helper` is unused by package code"),
         "{after}"
     );
     assert!(

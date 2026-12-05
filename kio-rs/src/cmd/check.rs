@@ -22,6 +22,7 @@
 // off the sequential arm needs no import and rayon is absent.
 use super::compilation_warnings::WarningPolicy;
 use crate::path_display::{DisplayPath, display_path_from_root};
+use crate::unused_code::SourceWarningSelection;
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 #[cfg(feature = "lsp")]
@@ -292,10 +293,11 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
     // Dependencies are materialized at `kio dep fetch`/`update` and committed;
     // analysis walks their re-rooted modules as ordinary source. `check` does
     // not re-materialize.
-    let typed = match analyze_workspace_in_mode(&cwd, prime_only, skip_ok) {
-        Ok(typed) => typed,
-        Err(failure) => return report_analysis_failure(&failure),
-    };
+    let typed =
+        match analyze_workspace_in_mode(&cwd, prime_only, skip_ok, policy.source_selection()) {
+            Ok(typed) => typed,
+            Err(failure) => return report_analysis_failure(&failure),
+        };
     typed.operational_warnings.emit_cache_diagnostics(&policy);
     if !selectors.is_empty() {
         let root = typed
@@ -427,7 +429,7 @@ pub fn compile_workspace_at(
     prime_only: bool,
     skip_ok: bool,
 ) -> Result<TypedPackageCollection, ExitCode> {
-    analyze_workspace_in_mode(root, prime_only, skip_ok)
+    analyze_workspace_in_mode(root, prime_only, skip_ok, SourceWarningSelection::ALL)
         .inspect(|typed| {
             typed
                 .operational_warnings
@@ -440,13 +442,28 @@ pub(crate) fn analyze_workspace_in_mode(
     root: &Path,
     prime_only: bool,
     skip_ok: bool,
+    selection: SourceWarningSelection,
 ) -> Result<TypedPackageCollection, AnalysisFailure> {
     let overlay = package_collection::SourceOverlay::empty();
+    let (parsed, elapsed) = walk_timed_workspace(root, &overlay)?;
+    let caches_enabled = crate::cache::policy::caches_enabled();
     match prime_only {
         #[cfg(feature = "prime")]
-        true => analyze_workspace_with_at::<PrimePipeline>(root, skip_ok, &overlay),
+        true => analyze_parsed_workspace_with::<PrimePipeline>(
+            &parsed,
+            skip_ok,
+            elapsed,
+            caches_enabled,
+            selection,
+        ),
         #[cfg(feature = "surface")]
-        false => analyze_workspace_with_at::<FullPipeline>(root, skip_ok, &overlay),
+        false => analyze_parsed_workspace_with::<FullPipeline>(
+            &parsed,
+            skip_ok,
+            elapsed,
+            caches_enabled,
+            selection,
+        ),
         #[cfg(not(all(feature = "surface", feature = "prime")))]
         _ => panic!("compiler selected a pipeline absent from this build"),
     }
@@ -463,7 +480,7 @@ pub fn compile_workspace_at_buffered(
     skip_ok: bool,
     buf: &mut String,
 ) -> Result<TypedPackageCollection, ExitCode> {
-    let typed = analyze_workspace_in_mode(root, prime_only, skip_ok)
+    let typed = analyze_workspace_in_mode(root, prime_only, skip_ok, SourceWarningSelection::ALL)
         .map_err(|fail| render_analysis_failure(&fail, buf))?;
     typed
         .operational_warnings
@@ -474,6 +491,7 @@ pub fn compile_workspace_at_buffered(
 pub(crate) fn compile_prepared_build_buffered(
     inputs: &package_collection::PreparedBuildInputs,
     prime_only: bool,
+    selection: SourceWarningSelection,
     buf: &mut String,
 ) -> Result<TypedPackageCollection, ExitCode> {
     let start = Instant::now();
@@ -488,6 +506,7 @@ pub(crate) fn compile_prepared_build_buffered(
             false,
             elapsed,
             crate::cache::policy::caches_enabled(),
+            selection,
         ),
         #[cfg(feature = "surface")]
         false => analyze_parsed_workspace_with::<FullPipeline>(
@@ -495,6 +514,7 @@ pub(crate) fn compile_prepared_build_buffered(
             false,
             elapsed,
             crate::cache::policy::caches_enabled(),
+            selection,
         ),
         #[cfg(not(all(feature = "surface", feature = "prime")))]
         _ => unreachable!("build selected a pipeline absent from this compiler"),
@@ -541,7 +561,14 @@ pub(crate) fn check_ephemeral_package(
 ) -> Result<(), AnalysisFailure> {
     let parsed = package_collection::walk_with_overlay(root, overlay)
         .map_err(|(error, sources)| AnalysisFailure::from_walk_error(error, sources))?;
-    analyze_parsed_workspace_with::<FullPipeline>(&parsed, false, Duration::ZERO, false).map(drop)
+    analyze_parsed_workspace_with::<FullPipeline>(
+        &parsed,
+        false,
+        Duration::ZERO,
+        false,
+        SourceWarningSelection::NONE,
+    )
+    .map(drop)
 }
 
 /// LSP-specific analysis result produced by
@@ -2503,7 +2530,7 @@ pub(crate) fn analyze_module_at_with_overlay_lsp_cancellable_with_memos(
                 context,
                 &summary.modules,
                 module_path,
-                false,
+                SourceWarningSelection::NONE,
             )
         })?;
     if forced_results.iter().any(Result::is_err) {
@@ -2952,6 +2979,7 @@ struct PackageStageResult<T> {
 
 enum PackageTypecheckOutcome {
     Skipped,
+    RefreshedWarnings,
     Checked(Box<crate::prime::typer::ValidatedPrimePackage>),
 }
 
@@ -6337,12 +6365,42 @@ pub fn other(value: .) { () }";
             .expect("write module");
             let workspace = package_collection::walk(root.path()).expect("parse package");
             let before = crate::unused_code::MODULE_WARNING_WALKS.get();
-            let result = prepare_resolved_package_from_walked::<FullPipeline>(&workspace);
+            let result = prepare_resolved_package_from_walked::<FullPipeline>(
+                &workspace,
+                SourceWarningSelection::ALL,
+            );
             assert_eq!(result.err(), expected_error);
             assert_eq!(
                 crate::unused_code::MODULE_WARNING_WALKS.get() - before,
                 expected_walks
             );
+        }
+    }
+
+    #[cfg(feature = "surface")]
+    #[test]
+    fn suppressing_all_source_warnings_skips_the_module_walk() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("app.pkg.kio"), "pkg app; bridge { main }").unwrap();
+        std::fs::write(
+            root.path().join("main.kio"),
+            "mod main; pub fn run(unused: .) -> . { () }",
+        )
+        .unwrap();
+        let workspace = package_collection::walk(root.path()).unwrap();
+        for (selection, expected) in [
+            (SourceWarningSelection::NONE, 0),
+            (SourceWarningSelection::ALL, 1),
+        ] {
+            let before = crate::unused_code::MODULE_WARNING_WALKS.get();
+            let result =
+                prepare_resolved_package_from_walked::<FullPipeline>(&workspace, selection)
+                    .unwrap();
+            assert_eq!(
+                crate::unused_code::MODULE_WARNING_WALKS.get() - before,
+                expected
+            );
+            assert_eq!(result.warnings.len(), expected);
         }
     }
 
@@ -7070,6 +7128,20 @@ where
     <crate::ast::Prime as crate::ast::Phase>::FnPurity:
         crate::ast::PhaseBridge<<P::LoweredPhase as crate::ast::Phase>::FnPurity>,
 {
+    let (parsed_ws, workspace_walk_elapsed) = walk_timed_workspace(root, overlay)?;
+    analyze_parsed_workspace_with::<P>(
+        &parsed_ws,
+        skip_ok,
+        workspace_walk_elapsed,
+        crate::cache::policy::caches_enabled(),
+        SourceWarningSelection::ALL,
+    )
+}
+
+fn walk_timed_workspace(
+    root: &Path,
+    overlay: &package_collection::SourceOverlay,
+) -> Result<(package_collection::ParsedPackageCollection, Duration), AnalysisFailure> {
     // Phase 1: collect and parse every local package source file.
     let log_frontend_timing = frontend_timing_log_enabled();
     let workspace_walk_start = log_frontend_timing.then(Instant::now);
@@ -7082,12 +7154,7 @@ where
     let workspace_walk_elapsed = workspace_walk_start
         .map(|start| start.elapsed())
         .unwrap_or(Duration::ZERO);
-    analyze_parsed_workspace_with::<P>(
-        &parsed_ws,
-        skip_ok,
-        workspace_walk_elapsed,
-        crate::cache::policy::caches_enabled(),
-    )
+    Ok((parsed_ws, workspace_walk_elapsed))
 }
 
 /// Analyze a workspace that has already been walked and parsed — the
@@ -7102,6 +7169,7 @@ pub(crate) fn analyze_parsed_workspace_with<P: Pipeline>(
     skip_ok: bool,
     walk_elapsed: Duration,
     caches_enabled: bool,
+    selection: SourceWarningSelection,
 ) -> Result<TypedPackageCollection, AnalysisFailure>
 where
     P::LoweredPhase: ResolvePhase,
@@ -7161,12 +7229,16 @@ where
                 let result: Result<PackagePipelineOutcome<P::LoweredPhase>, Vec<LocatedError>> =
                     (|| {
                         let package_check_lookup_start = Instant::now();
+                        let package_cache = cache_state.cache(key);
                         let package_check_hit = if caches_enabled {
-                            cache_state.load_entry::<P::LoweredPhase>(key)
+                            cache_state.load_entry::<P::LoweredPhase>(
+                                &package_cache,
+                                key,
+                                selection,
+                            )
                         } else {
                             None
                         };
-                        let package_check_lookup = package_check_lookup_start.elapsed();
                         let package_check_skipped = skip_ok && package_check_hit.is_some();
                         if package_check_skipped {
                             if log_frontend_timing {
@@ -7177,7 +7249,7 @@ where
                                         forced_modules: 0,
                                         typed_hits: 0,
                                         typed_misses: 0,
-                                        package_check_lookup,
+                                        package_check_lookup: package_check_lookup_start.elapsed(),
                                         typed_cache_lookup: Duration::ZERO,
                                         typed_cache_store: Duration::ZERO,
                                         lower_resolve: Duration::ZERO,
@@ -7201,6 +7273,20 @@ where
                             });
                         }
                         let cached_warnings = package_check_hit.map(|entry| entry.warnings);
+                        let requested = if cached_warnings.is_some() {
+                            SourceWarningSelection::NONE
+                        } else {
+                            selection
+                        };
+                        let reuse_validation = skip_ok
+                            && cached_warnings.is_none()
+                            && requested != SourceWarningSelection::NONE
+                            && cache_state.has_validated_partial::<P::LoweredPhase>(
+                                &package_cache,
+                                key,
+                                requested,
+                            );
+                        let package_check_lookup = package_check_lookup_start.elapsed();
                         let (typed_cache_state, _) = typed_cache_state.get_or_init(|| {
                             let start = log_frontend_timing.then(Instant::now);
                             let state = TypedCacheState::compute_with_policy(
@@ -7215,7 +7301,7 @@ where
                             key,
                             parsed_pkg,
                             typed_cache_state,
-                            cached_warnings.is_none(),
+                            requested != SourceWarningSelection::NONE,
                         )
                         .map_err(one_stage_error)?;
                         let summary_elapsed = summary_start.elapsed();
@@ -7232,17 +7318,27 @@ where
                             &lowering_context,
                             summary,
                             typed_cache_state,
-                            cached_warnings.is_none(),
+                            requested,
+                            reuse_validation,
                         )?;
                         let pipeline_typecheck = pipeline_typecheck_start.elapsed();
-                        let validate_start = Instant::now();
                         let mut prime_stages = Default::default();
-                        let validated = crate::prime::typer::check_normalized_package_with_timing(
-                            checked.package,
-                            log_frontend_timing.then_some(&mut prime_stages),
-                        )
-                        .map_err(one_stage_error)?;
-                        let prime_validation = validate_start.elapsed();
+                        let (typechecked, prime_validation) = match checked.package {
+                            Some(package) => {
+                                let start = Instant::now();
+                                let validated =
+                                    crate::prime::typer::check_normalized_package_with_timing(
+                                        package,
+                                        log_frontend_timing.then_some(&mut prime_stages),
+                                    )
+                                    .map_err(one_stage_error)?;
+                                (
+                                    PackageTypecheckOutcome::Checked(Box::new(validated)),
+                                    start.elapsed(),
+                                )
+                            }
+                            None => (PackageTypecheckOutcome::RefreshedWarnings, Duration::ZERO),
+                        };
                         if log_frontend_timing {
                             log_frontend_timing_line(
                                 key,
@@ -7269,7 +7365,7 @@ where
                         Ok(PackagePipelineOutcome {
                             warnings: cached_warnings.unwrap_or(checked.warnings),
                             manifest_summary: Some(checked.manifest_summary),
-                            typechecked: PackageTypecheckOutcome::Checked(Box::new(validated)),
+                            typechecked,
                         })
                     })();
                 PackageStageResult {
@@ -7313,6 +7409,15 @@ where
                     );
                 }
             }
+            PackageTypecheckOutcome::RefreshedWarnings => {
+                if log_status {
+                    eprintln!(
+                        "package-check-cache refreshed warnings: {} (validation reused)",
+                        result.key.package_name
+                    );
+                }
+                manifest_summaries.insert(result.key, outcome.manifest_summary);
+            }
             PackageTypecheckOutcome::Checked(package) => {
                 typed_by_package.insert(result.key.clone(), *package);
                 manifest_summaries.insert(result.key, outcome.manifest_summary);
@@ -7345,7 +7450,7 @@ where
                     if !cache.is_enabled() {
                         return None;
                     }
-                    let cache_key = cache_state.cache_key(key);
+                    let cache_key = cache_state.cache_key(key, selection);
                     let status = log_status.then(|| match cache.entry_path(&cache_key) {
                         Some(path) if path.exists() => "miss (re-checked)",
                         _ => "first-write",
@@ -7581,7 +7686,7 @@ struct ForcedLoweredModule<P: crate::ast::Phase> {
 struct ScheduledTypecheckResult<P: crate::ast::Phase> {
     warnings: Vec<crate::unused_code::PackageWarning>,
     manifest_summary: PackageEntry<P>,
-    package: crate::pass::alpha_normalize::AlphaNormalizedPackage<Prime>,
+    package: Option<crate::pass::alpha_normalize::AlphaNormalizedPackage<Prime>>,
     forced_modules: usize,
     typed_cache_store: Duration,
     user_macro_timing: crate::pass::typecheck_core::UserMacroTimingSnapshot,
@@ -7772,7 +7877,8 @@ fn typecheck_package_with_summary_scheduler<P: Pipeline>(
     context: &P::LoweringContext,
     mut summary: PackageSummary<P::LoweredPhase>,
     cache_state: &TypedCacheState,
-    collect_warnings: bool,
+    selection: SourceWarningSelection,
+    reuse_validation: bool,
 ) -> Result<ScheduledTypecheckResult<P::LoweredPhase>, Vec<LocatedError>>
 where
     P::LoweredPhase: ResolvePhase,
@@ -7782,6 +7888,7 @@ where
     Package<P::LoweredPhase>: Sync,
     crate::ast::Type<P::LoweredPhase>: Send + Sync,
 {
+    let collect_warnings = selection != SourceWarningSelection::NONE;
     let cache = cache_state.cache_for(package_key);
     let mut typed_modules: BTreeMap<String, ModuleEntry<Prime>> = BTreeMap::new();
     let mut typed_cache_store = Duration::ZERO;
@@ -7798,15 +7905,18 @@ where
     // this set is empty and the warm fast path is unaffected. Materialize the
     // complete set before constructing the typecheck scope: its content memos
     // and evaluator artifacts describe one immutable lowered package snapshot.
-    let force_for_miss_consumers =
-        force_lower_targets_for_miss_consumers(parsed_pkg, &summary.modules);
+    let force_for_miss_consumers = if reuse_validation {
+        Default::default()
+    } else {
+        force_lower_targets_for_miss_consumers(parsed_pkg, &summary.modules)
+    };
     let mut forced_modules = 0;
     for level in &summary.levels {
         let force_targets: Vec<PackageModuleKey> = level
             .iter()
             .filter(|module_path| {
                 let module = &summary.modules[*module_path];
-                module.typed_hit.is_none()
+                (!reuse_validation && module.typed_hit.is_none())
                     || (collect_warnings && module.warnings.is_none())
                     || force_for_miss_consumers.contains(*module_path)
             })
@@ -7820,7 +7930,11 @@ where
                         context,
                         &summary.modules,
                         module_path,
-                        collect_warnings && summary.modules[module_path].warnings.is_none(),
+                        if summary.modules[module_path].warnings.is_none() {
+                            selection
+                        } else {
+                            SourceWarningSelection::NONE
+                        },
                     )
                     .map_err(one_stage_error);
                     PackageStageResult {
@@ -7854,42 +7968,43 @@ where
 
     let normalized =
         crate::pass::alpha_normalize::alpha_normalize_owned_package(summary.lowered.package);
-    let typecheck_scope =
+    let typecheck_scope = (!reuse_validation).then(|| {
         crate::pass::typecheck_core::PackageTypecheckScope::fresh_for_normalized_package(
             &normalized,
             std::sync::Arc::new(crate::pass::typecheck_core::TypeInterner::default()),
-        );
+        )
+    });
     for level in &summary.levels {
-        let typecheck_results: Vec<
-            PackageStageResult<(PackageModuleKey, ModuleEntry<Prime>, Duration)>,
-        > = crate::maybe_par_iter!(level)
+        let typecheck_results: Vec<PackageStageResult<_>> = crate::maybe_par_iter!(level)
             .map(|module_path| {
-                let result: Result<
-                    (PackageModuleKey, ModuleEntry<Prime>, Duration),
-                    Vec<LocatedError>,
-                > = (|| {
+                let result = (|| {
                     let module_summary = summary
                         .modules
                         .get(module_path)
                         .expect("summary level path came from PackageSummary::modules");
-                    let typed = match module_summary.typed_hit.clone() {
-                        Some(cached) => cached,
-                        None => {
+                    let typed = match (&module_summary.typed_hit, &typecheck_scope) {
+                        (Some(cached), _) => std::borrow::Cow::Borrowed(cached),
+                        (None, None) => return Ok((module_path.clone(), None, Duration::ZERO)),
+                        (None, Some(scope)) => {
                             let entry = normalized
                                 .package()
                                 .module(module_path.as_str())
                                 .expect("forced module was inserted into package");
-                            P::typecheck_module_with_typecheck_scope(
+                            std::borrow::Cow::Owned(P::typecheck_module_with_typecheck_scope(
                                 module_path.as_str(),
                                 entry,
                                 normalized.package(),
-                                typecheck_scope.clone(),
-                            )?
+                                scope.clone(),
+                            )?)
                         }
                     };
                     let mut store_elapsed = Duration::ZERO;
                     let fresh_warnings = match &module_summary.warnings {
-                        Some(ModuleWarningFacts::Fresh(facts)) => Some(facts),
+                        Some(ModuleWarningFacts::Fresh(facts))
+                            if selection.bits() == SourceWarningSelection::ALL.bits() =>
+                        {
+                            Some(facts)
+                        }
                         _ => None,
                     };
                     if (module_summary.typed_miss || fresh_warnings.is_some())
@@ -7907,7 +8022,12 @@ where
                     }
                     Ok((
                         module_path.clone(),
-                        scheduled_typed_module_entry(module_summary.file_path.clone(), typed),
+                        typecheck_scope.as_ref().map(|_| {
+                            scheduled_typed_module_entry(
+                                module_summary.file_path.clone(),
+                                typed.into_owned(),
+                            )
+                        }),
                         store_elapsed,
                     ))
                 })();
@@ -7926,26 +8046,36 @@ where
                 .result
                 .expect("typecheck errors returned before typed package update");
             typed_cache_store += store_elapsed;
-            typed_modules.insert(module_path.into_string(), entry);
+            if let Some(entry) = entry {
+                typed_modules.insert(module_path.into_string(), entry);
+            }
         }
     }
-    let package_file = P::typecheck_package_file(normalized.package()).map_err(one_stage_error)?;
+    let package_file = typecheck_scope
+        .as_ref()
+        .map(|_| P::typecheck_package_file(normalized.package()))
+        .transpose()
+        .map_err(one_stage_error)?;
     let warning_facts = if collect_warnings {
         summary
             .modules
             .into_values()
-            .filter_map(|module| match module.warnings {
-                Some(ModuleWarningFacts::Cached(facts) | ModuleWarningFacts::Fresh(facts)) => {
-                    Some((module.file_path, facts))
-                }
-                None => None,
+            .map(|module| {
+                let (ModuleWarningFacts::Cached(facts) | ModuleWarningFacts::Fresh(facts)) = module
+                    .warnings
+                    .expect("every module was forced or had cached warning facts");
+                (module.file_path, facts)
             })
             .collect()
     } else {
         Vec::new()
     };
-    let warnings =
-        crate::unused_code::package_warnings(warning_facts, parsed_pkg, normalized.package());
+    let warnings = crate::unused_code::package_warnings(
+        warning_facts,
+        selection,
+        parsed_pkg,
+        normalized.package(),
+    );
     Ok(ScheduledTypecheckResult {
         warnings,
         manifest_summary: PackageEntry {
@@ -7955,10 +8085,14 @@ where
                 normalized.package().package_file().cloned(),
             ),
         },
-        package: assemble_scheduled_typecheck_package(normalized, typed_modules, package_file),
+        package: package_file
+            .map(|file| assemble_scheduled_typecheck_package(normalized, typed_modules, file)),
         forced_modules,
         typed_cache_store,
-        user_macro_timing: typecheck_scope.user_macro_timing_snapshot(),
+        user_macro_timing: typecheck_scope
+            .as_ref()
+            .map(|scope| scope.user_macro_timing_snapshot())
+            .unwrap_or_default(),
     })
 }
 
@@ -7967,7 +8101,7 @@ fn force_and_lower_module<P: Pipeline>(
     context: &P::LoweringContext,
     summaries: &BTreeMap<PackageModuleKey, ModuleSummary>,
     module_path: &PackageModuleKey,
-    collect_warnings: bool,
+    selection: SourceWarningSelection,
 ) -> Result<ForcedLoweredModule<P::LoweredPhase>, LocatedError>
 where
     P::LoweredPhase: ResolvePhase,
@@ -7989,12 +8123,12 @@ where
             .expect("module summary source index came from ParsedPackage::modules"),
     };
     let mut operator_uses = Vec::new();
-    let source_module = collect_warnings.then(|| surface.clone());
+    let source_module = (selection != SourceWarningSelection::NONE).then(|| surface.clone());
     let lowered = P::lower_module_with_context(
         context,
         summary.file_path.clone(),
         surface,
-        collect_warnings.then_some(&mut operator_uses),
+        selection.operators().then_some(&mut operator_uses),
     )?;
     if let Err(error) = crate::pass::resolve::Resolver::check_module(&lowered) {
         return Err(LocatedError {
@@ -8013,10 +8147,11 @@ where
             &source_module,
             &parsed_pkg.sources[&summary.file_path],
             operator_uses.iter(),
+            selection,
             || false,
         )
         .expect("command-line warning analysis cannot be canceled")
-        .into_facts()
+        .into_facts(selection.keep_fixes)
     });
     Ok(ForcedLoweredModule {
         warnings,
@@ -8401,6 +8536,7 @@ mod typed_cache_dependency_fingerprint_tests {
                     true,
                     Duration::ZERO,
                     crate::cache::policy::caches_enabled(),
+                    SourceWarningSelection::ALL,
                 )
                 .expect("fixture checks")
             };
@@ -9278,11 +9414,16 @@ impl PackageCheckCacheState {
         self.cache_roots.root_for(key)
     }
 
-    fn cache_key(&self, key: &PackageKey) -> crate::cache::package_check::PackageCheckCacheKey {
-        crate::cache::package_check::PackageCheckCacheKey::new(
+    fn cache_key(
+        &self,
+        key: &PackageKey,
+        selection: SourceWarningSelection,
+    ) -> crate::cache::package_check::PackageCheckCacheKey {
+        crate::cache::package_check::PackageCheckCacheKey::for_warnings(
             PackageName::from_package_key(key),
             self.cache_tag,
             self.source_hash(key),
+            selection,
         )
     }
 
@@ -9296,17 +9437,54 @@ impl PackageCheckCacheState {
 
     fn load_entry<P>(
         &self,
+        cache: &crate::cache::package_check::PackageCheckCache,
         key: &PackageKey,
+        selection: SourceWarningSelection,
     ) -> Option<crate::cache::package_check::PackageCheckEntry<P>>
     where
         P: crate::ast::Phase + serde::Serialize + serde::de::DeserializeOwned,
     {
-        self.cache_root(key)?;
-        let cache = self.cache(key);
         if !cache.is_enabled() {
             return None;
         }
-        cache.lookup(&self.cache_key(key)).ok().flatten()
+        let lookup = |selection| {
+            cache
+                .lookup::<P>(&self.cache_key(key, selection))
+                .ok()
+                .flatten()
+        };
+        let exact = lookup(selection);
+        if exact.is_some() || selection.bits() == SourceWarningSelection::ALL.bits() {
+            return exact;
+        }
+        let mut complete = lookup(SourceWarningSelection::ALL)?;
+        complete
+            .warnings
+            .retain(|warning| selection.contains(warning.kind));
+        Some(complete)
+    }
+
+    /// Any successfully decoded entry for these sources and this pipeline
+    /// witnesses validation. Its diagnostics belong to its own warning policy.
+    fn has_validated_partial<P>(
+        &self,
+        cache: &crate::cache::package_check::PackageCheckCache,
+        key: &PackageKey,
+        requested: SourceWarningSelection,
+    ) -> bool
+    where
+        P: crate::ast::Phase + serde::Serialize + serde::de::DeserializeOwned,
+    {
+        cache.is_enabled()
+            && SourceWarningSelection::partial_selections()
+                .filter(|candidate| candidate.bits() != requested.bits())
+                .any(|candidate| {
+                    cache
+                        .lookup::<P>(&self.cache_key(key, candidate))
+                        .ok()
+                        .flatten()
+                        .is_some()
+                })
     }
 
     fn entry_for<P>(
@@ -9745,6 +9923,7 @@ pub(crate) fn walk_or_report(
 #[cfg(feature = "surface")]
 pub(crate) fn prepare_resolved_package_from_walked<P: Pipeline>(
     parsed_ws: &package_collection::ParsedPackageCollection,
+    selection: SourceWarningSelection,
 ) -> Result<PreparedTestPackage<P::LoweredPhase>, ExitCode>
 where
     P::LoweredPhase: ResolvePhase,
@@ -9787,7 +9966,7 @@ where
             &context,
             &summary.modules,
             &module_path,
-            true,
+            selection,
         ) {
             Ok(forced) => forced,
             Err(diag) => return Err(report_located(&sources, diag)),
@@ -9803,8 +9982,12 @@ where
             .replace_module(forced.module_path.into_string(), forced.entry);
     }
 
-    let warnings =
-        crate::unused_code::package_warnings(warnings, parsed_root, &summary.lowered.package);
+    let warnings = crate::unused_code::package_warnings(
+        warnings,
+        selection,
+        parsed_root,
+        &summary.lowered.package,
+    );
     Ok(PreparedTestPackage {
         warnings,
         package: crate::pass::alpha_normalize::alpha_normalize_owned_package(

@@ -257,6 +257,7 @@ fn analyze(
         false,
         Duration::ZERO,
         false,
+        crate::unused_code::SourceWarningSelection::WITH_FIXES,
     )
     .map_err(|failure| analysis_error(root, failure))
 }
@@ -267,18 +268,44 @@ fn source_warnings(
     checked: &TypedPackageCollection,
 ) -> Vec<Diagnostic> {
     let parsed_package = &parsed.packages[&parsed.root];
+    let mut checked_docs = HashMap::new();
     let mut warnings = checked
         .warnings
         .iter()
         .map(|warning| {
             let mut payload = crate::error::Diagnostic::new(warning.span, warning.message.clone());
-            if warning.hint.is_some() || !warning.fixes.is_empty() {
+            let file = checked.root_key.canonical_dir.join(&warning.path);
+            if warning.hint.is_some()
+                || !warning.fixes.is_empty()
+                || warning.documentation_link.is_some()
+            {
                 let mut extra = crate::error::DiagExtra::default();
                 extra.help = warning.hint.clone();
                 extra.fixes = warning.fixes.clone();
+                if let Some(link) = &warning.documentation_link {
+                    extra.secondary.push(crate::error::SecondaryLabel::in_file(
+                        checked.root_key.canonical_dir.join(&link.path),
+                        link.span,
+                        "Referenced by this documentation link",
+                    ));
+                }
+                // API clients receive the edit before an editor has checked
+                // surviving documentation against the revised source.
+                if !extra.fixes.is_empty()
+                    && warning.kind != crate::unused_code::SourceWarningKind::LocalBinding
+                    && (warning.documentation_link.is_some()
+                        || *checked_docs.entry(&warning.path).or_insert_with(|| {
+                            crate::kiodoc::doc_comments::may_have_checked_docs(
+                                &parsed_package.sources[&file],
+                            )
+                        }))
+                {
+                    for fix in &mut extra.fixes {
+                        fix.applicability = crate::error::Applicability::MaybeIncorrect;
+                    }
+                }
                 payload.extra = Some(Box::new(extra));
             }
-            let file = checked.root_key.canonical_dir.join(&warning.path);
             Diagnostic::from_payload(
                 Severity::Warning,
                 warning.kind.code(),

@@ -31,7 +31,9 @@ UTF-16 code units for other paths. The harness checks outstanding source roots
 and validates intentional diagnostics against the case's exact warning
 expectations. Only a command that recompiles
 unchanged emitted Kio′ is marked `KIO_TEST_WARNING_INPUT=emitted-prime`.
-Its operational warnings remain strict. See [the corpus
+The harness suppresses all four unused-source warning kinds on that command
+and sets the private report scope to operational-only. Its operational warnings
+remain strict. Authored or edited Kio′ receives the full inventory. See [the corpus
 contract](../../TESTING.md#corpus-and-expected-output-maintenance).
 
 The fallback check of a castle's authored workdir can reuse typed modules

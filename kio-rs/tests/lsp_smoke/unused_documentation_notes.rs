@@ -6,14 +6,14 @@ fn doc_link_notes_point_to_the_surviving_reference_for_each_warning() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../test-data/goldens/00_success/check_unused_documented_functions/workdir");
     let modules = [
-        ("main.kio", 6),
-        ("main/guide.kio", 2),
-        ("main/first.kio", 1),
-        ("main/second.kio", 1),
-        ("main/decoy.kio", 1),
+        ("main.kio", 6, "unused-private-declaration"),
+        ("main/guide.kio", 2, "unused-import"),
+        ("main/first.kio", 1, "unused-scoped-declaration"),
+        ("main/second.kio", 1, "unused-scoped-declaration"),
+        ("main/decoy.kio", 1, "unused-scoped-declaration"),
     ];
     for file in modules
-        .map(|(file, _)| file)
+        .map(|(file, _, _)| file)
         .into_iter()
         .chain(["sample.pkg.kio"])
     {
@@ -28,7 +28,7 @@ fn doc_link_notes_point_to_the_surviving_reference_for_each_warning() {
         json!({"textDocument": {"publishDiagnostics": {"relatedInformation": true}}}),
     );
     let mut notes = Vec::new();
-    for (file, warning_count) in modules {
+    for (file, warning_count, expected_code) in modules {
         let path = dir.path().join(file);
         let uri = path_to_file_uri(&path);
         lsp.send_notification(
@@ -40,6 +40,7 @@ fn doc_link_notes_point_to_the_surviving_reference_for_each_warning() {
         assert_eq!(diagnostics.len(), warning_count, "{publish}");
         for warning in diagnostics {
             assert_eq!(warning["severity"], 2, "{publish}");
+            assert_eq!(warning["code"], expected_code, "{publish}");
             for entry in warning["relatedInformation"]
                 .as_array()
                 .into_iter()

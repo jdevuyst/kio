@@ -44,6 +44,75 @@ fn a_closed_source_map_reports_authored_locations_and_fixes() {
 }
 
 #[test]
+fn an_unused_private_declaration_exposes_its_removal_edit() {
+    let source = "mod api; fn retired() -> . { () } pub fn demo() -> . { () }";
+    let report = typecheck(&Sources::from_files([("api.kio", source)]).unwrap()).unwrap();
+    let [warning] = report.warnings() else {
+        panic!("expected one private declaration warning")
+    };
+    assert_eq!(warning.code(), Some("unused-private-declaration"));
+    let fix = warning
+        .fixes()
+        .iter()
+        .find(|fix| fix.is_machine_applicable())
+        .unwrap();
+    let [edit] = fix.edits() else {
+        panic!("expected the declaration removal")
+    };
+    assert!(edit.replacement().is_empty());
+    assert!(source[edit.location().byte_range().unwrap()].contains("fn retired()"));
+}
+
+#[test]
+fn an_unused_declaration_reports_its_documentation_reference_in_another_file() {
+    let provider = "mod api/lib; pub(api) fn hidden() { () }";
+    let client = "mod api; import api/lib { fn hidden as renamed }
+/// See [`renamed`].
+pub fn guide() { () }";
+    let sources = Sources::from_files([("api.kio", client), ("api/lib.kio", provider)]).unwrap();
+    let report = typecheck(&sources).unwrap();
+    let warning = report
+        .warnings()
+        .iter()
+        .find(|diagnostic| diagnostic.code() == Some("unused-scoped-declaration"))
+        .unwrap();
+    let primary = warning.location().unwrap();
+    assert_eq!(primary.file(), Some(Path::new("api/lib.kio")));
+    let [(reference, _)] = warning.related().collect::<Vec<_>>()[..] else {
+        panic!("expected the documentation link as a related location")
+    };
+    assert_eq!(reference.file(), Some(Path::new("api.kio")));
+    assert_eq!(&client[reference.byte_range().unwrap()], "renamed");
+    let import = report
+        .warnings()
+        .iter()
+        .find(|diagnostic| diagnostic.code() == Some("unused-import"))
+        .unwrap();
+    let [removal] = import.fixes() else {
+        panic!("expected an import removal candidate")
+    };
+    assert!(!removal.is_machine_applicable());
+}
+
+#[test]
+fn an_unchecked_removal_in_a_documented_example_requires_review() {
+    let source = "mod api; fn retired() { () }
+/// ```kio {@}
+/// retired()
+/// ```
+pub fn guide() { () }";
+    let report = typecheck(&Sources::from_files([("api.kio", source)]).unwrap()).unwrap();
+    let [warning] = report.warnings() else {
+        panic!("expected the unused private declaration")
+    };
+    assert_eq!(warning.related().count(), 0);
+    let [removal] = warning.fixes() else {
+        panic!("expected a removal candidate")
+    };
+    assert!(!removal.is_machine_applicable());
+}
+
+#[test]
 fn a_closed_project_does_not_create_its_configured_cache() {
     let scratch = tempfile::tempdir().unwrap();
     let cache = scratch.path().join("configured-cache");

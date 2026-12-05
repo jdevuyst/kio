@@ -17,9 +17,13 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def run(compiler, cwd, args, expected, report=None, event=None, timing=False, *, operational=None):
+def run(compiler, cwd, args, expected, report=None, event=None, timing=False, *, operational=None,
+        report_scope=None, forbid_refresh=False):
     env = os.environ.copy()
     env.pop("KIO_DEBUG_TYPED_CACHE_ROOT", None)
+    env.pop("KIO_DEBUG_CORPUS_WARNING_SCOPE", None)
+    if report_scope is not None:
+        env["KIO_DEBUG_CORPUS_WARNING_SCOPE"] = report_scope
     env["KIO_DEBUG_PACKAGE_CHECK_CACHE"] = "1"
     env["KIO_DEBUG_FRONTEND_TIMING"] = "1" if timing else "0"
     if report is None:
@@ -32,6 +36,9 @@ def run(compiler, cwd, args, expected, report=None, event=None, timing=False, *,
             f"{compiler} {args}: expected {expected}, got {result.returncode}\n{result.stdout}{result.stderr}")
     trace = result.stderr.splitlines(keepends=True)
     events = [line for line in trace if line.startswith("package-check-cache ")]
+    if forbid_refresh:
+        require(not any(line.startswith("package-check-cache refreshed warnings:") for line in events),
+                f"{args}: unexpectedly reused package validation\n{result.stderr}")
     if event == "disabled":
         require(not events, f"{args}: unexpectedly used the cache\n{result.stderr}")
     elif event is not None:
@@ -238,6 +245,20 @@ def check_documentation(compiler, root):
         require(stderr.count("documentation links here at " + position) == 2,
                 "both unused-code diagnostics must locate the first documentation link")
 
+        # Either diagnostic can survive on its own, including the import when no
+        # declaration graph was requested. Full-cache fallback must match a fresh pass.
+        for ignored, wanted in [
+            (["unused-private-declaration", "unused-scoped-declaration"], expected(note, note)[1:]),
+            (["unused-import"], expected(note, note)[:1]),
+        ]:
+            args = ["check", *(arg for kind in ignored for arg in ("--ignore-warning", kind))]
+            for options, event in [(["--no-cache"], "disabled"), ([], "hit:")]:
+                (_, shown, subset), _ = run(compiler, root, [*args, *options], 90, report,
+                                            event=event, report_scope="operational-only")
+                require(subset["warnings"] == wanted, f"{args}: filtered warning lost its link")
+                require(shown.count("documentation links here at " + position) == 1,
+                        f"{args}: filtered diagnostic must locate its link")
+
     # The provider path sorts before the client path. Only the declaration
     # can use that earlier same-module note; the import keeps its own link.
     original_provider = (root / provider).read_text(encoding="utf-8")
@@ -291,6 +312,109 @@ def check_policy(compiler, root):
     check(ignore_write, 90, ["unused-binding"], operational=raw_write)
     check([*ignore_binding, *ignore_write], 0, [], operational=raw_write)
 
+def check_requested_cache(compiler, root):
+    root.mkdir()
+    (root / "app.pkg.kio").write_text(MANIFEST, encoding="utf-8")
+    (root / "api.kio").write_text(
+        "mod api; host fn effect() -> .; pub fn run() -> . { let kept = effect(); () }\n",
+        encoding="utf-8",
+    )
+    ignored = ["--ignore-warning", "unused-binding"]
+    wanted = [warning(root, "api.kio", "kept")]
+    report = root.parent / f"{root.name}-requests.jsonl"
+
+    # Start with a subset produced by normal user-facing suppression.
+    run(compiler, root, ["check", *ignored], 0, event="first-write:")
+    cache = root / "out/cache/package-check/app"
+    [subset] = cache.glob("warnings-*/*.bin")
+    valid_subset = subset.read_bytes()
+    # This Postcard payload is incomplete, but its BLAKE3 checksum is correct.
+    # A validated header alone cannot certify that this package checked.
+    header, _ = header_bytes(subset)
+    empty_digest = b"af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+    header, replacements = re.subn(rb"(?<= body=)[0-9a-f]{64}", empty_digest, header)
+    require(replacements == 1, "could not replace the partial receipt's body checksum")
+    subset.write_bytes(header + b"\n")
+    fresh, _ = run(compiler, root, ["check"], 90, report, event="first-write:", forbid_refresh=True)
+    require(fresh[2]["warnings"] == wanted, "invalid partial receipt blocked fresh collection")
+    [full] = cache.glob("*.bin")
+    full.unlink()
+    subset.write_bytes(valid_subset)
+    checked, _ = run(compiler, root, ["check", "api"], 90, report, event="first-write:", forbid_refresh=True)
+    require(checked == fresh, "a selector under a partial receipt changed the checked result")
+    full.unlink()
+    for flags, result, raw, event, scope in (
+        (ignored, 0, [], "hit:", "operational-only"),
+        (ignored, 0, wanted, "refreshed warnings:", None),
+        ([], 90, wanted, "hit:", None),
+        (ignored, 0, [], "hit:", "operational-only"),
+    ):
+        (_, stderr, record), _ = run(compiler, root, ["check", *flags], result, report,
+                                     event=event, report_scope=scope)
+        require(record["warnings"] == raw, f"source selection replayed the wrong records: {record}")
+        require(bool(re.search(r"warning\[unused-binding\]", stderr)) == (result == 90),
+                f"source selection changed visible warnings: {stderr}")
+
+    full.write_bytes(subset.read_bytes())
+    (_, _, record), _ = run(compiler, root, ["check", *ignored], 0, report, event="refreshed warnings:")
+    require(record["warnings"] == wanted, "a subset entry was admitted under the full request key")
+
+    # Each refresh may be the sole witness for the next one. Its own warnings
+    # differ from the next request, even when the validating entry is gone.
+    full.unlink()
+    next_args = ["check", "--ignore-warning", "unused-import"]
+    middle, _ = run(compiler, root, next_args, 90, report, event="refreshed warnings:",
+                    report_scope="operational-only")
+    require(middle[2]["warnings"] == wanted, "the middle receipt lost its newly requested warning")
+    subset.unlink()
+    [middle_entry] = cache.glob("warnings-*/*.bin")
+    last_args = ["check", *ignored, "--ignore-warning", "unused-private-declaration"]
+    cold, _ = run(compiler, root, [*last_args, "--no-cache"], 0, report, event="disabled",
+                  report_scope="operational-only")
+    valid_middle = middle_entry.read_bytes()
+    replace_header_field(middle_entry, b"source")
+    recovered, _ = run(compiler, root, last_args, 0, report, event="first-write:",
+                       report_scope="operational-only", forbid_refresh=True)
+    require(recovered == cold, "a stale middle receipt changed the checked result")
+    [last_entry] = set(cache.glob("warnings-*/*.bin")) - {middle_entry}
+    last_entry.unlink()
+    middle_entry.write_bytes(valid_middle)
+    last, _ = run(compiler, root, last_args, 0, report, event="refreshed warnings:",
+                  report_scope="operational-only")
+    require(last == cold and not last[2]["warnings"], "a chained refresh replayed the middle vector")
+
+
+def check_full_to_subset(compiler, root):
+    root.mkdir()
+    (root / "app.pkg.kio").write_text(MANIFEST, encoding="utf-8")
+    (root / "api.kio").write_text(
+        "mod api; host fn effect() -> .; fn spare(x: .) -> . { x }\n"
+        "pub fn run() -> . { let first = effect(); let second = effect(); () }\n",
+        encoding="utf-8",
+    )
+    report = root.parent / f"{root.name}.jsonl"
+    (_, _, full), _ = run(compiler, root, ["check"], 90, report, event="first-write:")
+    require(len(full["warnings"]) == 3, f"expected mixed source warnings: {full}")
+    locals_only = [warning(root, "api.kio", name) for name in ("first", "second")]
+    for ignored, expected in (
+        ("unused-private-declaration", locals_only),
+        ("unused-binding", [w for w in full["warnings"] if w["kind"] == "UnusedPrivateDeclaration"]),
+    ):
+        require(expected, f"full record missing expected warning class: {full}")
+        args = ["check", "--ignore-warning", ignored]
+        fresh, _ = run(compiler, root, [*args, "--no-cache"], 90, report, report_scope="operational-only")
+        hit, _ = run(compiler, root, args, 90, report, event="hit:", report_scope="operational-only")
+        require(fresh[2]["warnings"] == hit[2]["warnings"] == expected,
+                f"full-to-subset replay changed the ordered diagnostics: {fresh}, {hit}")
+        require(hit[1] == fresh[1], f"full-to-subset replay changed human diagnostics: {fresh}, {hit}")
+
+    [full_entry] = (root / "out/cache/package-check/app").glob("*.bin")
+    replace_header_field(full_entry, b"body")
+    args = ["check", "--ignore-warning", "unused-import"]
+    (_, _, recovered), _ = run(compiler, root, args, 90, report, event="first-write:",
+                                report_scope="operational-only")
+    require(recovered["warnings"] == full["warnings"], "invalid full entry displaced fresh analysis")
+
 
 if __name__ == "__main__":
     full, prime = map(Path, sys.argv[1:])
@@ -300,4 +424,6 @@ if __name__ == "__main__":
         for name, compiler in [("full", full), ("prime", prime)]:
             check_documentation(compiler.resolve(), work / (name + "-links"))
             check_policy(compiler.resolve(), work / name)
+            check_requested_cache(compiler.resolve(), work / (name + "-requests"))
+            check_full_to_subset(compiler.resolve(), work / (name + "-reuse"))
     print("package warnings: cold and warm raw inventories, suppression, locations and exit policy agree")

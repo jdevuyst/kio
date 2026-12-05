@@ -21,7 +21,8 @@ at least one visible advisory.
    therefore change the framed input. The manifest also determines cache
    eligibility and location. [Source walk](../../../kio-rs/src/package_collection.rs) · [Cache roots](../../../kio-rs/src/cache/roots.rs)
 2. The key frames the cache namespace and source warning schema, package name,
-   phase, compiler identity and source fingerprint. The build script derives
+   phase, compiler identity, source fingerprint and requested source-warning
+   mask. The build script derives
    compiler cache identity from the implementation, crate version, selected
    feature flags, Cargo manifest, lockfile, build script and Rust source files. The
    human-readable header version and feature fields are descriptive. The
@@ -32,34 +33,52 @@ at least one visible advisory.
 3. The fresh pass collects warning facts from the surface, resolved operator
    uses and the current package declarations. It orders the warnings and
    materializes positions from that same source snapshot. The root and other
-   package entries are kept distinct. The producer reaches cache publication
-   only after successful package analysis and Prime validation. A valid
-   existing vector may be republished after a check that still needs a typed
-   package. Its provenance traces back to fresh collection for the same key.
+   package entries are kept distinct. Initial publication follows successful
+   package analysis and Prime validation. The writer may also publish the
+   current request's warnings using a validated receipt for the same program.
+   Each refresh inherits that validation and collects the requested warnings.
+   The original entry can be evicted between successive refreshes.
    [Producer, scheduler and reader](../../../kio-rs/src/cmd/check.rs) · [Warning ordering](../../../kio-rs/src/unused_code/reachability.rs)
 4. A cache entry contains an explicit vector. Absence of an entry schedules
-   package warning analysis. A typed-module entry can supply the facts for
-   its module under the matching cache key. The reader decodes the optional
-   facts and checks their module identity, edge indices and source spans.
+   analysis for the source warning kinds requested by the caller. A full
+   corpus report requests every kind. Ordinary commands and the corpus
+   proxy’s operational-only report request the visible kinds. The package
+   key includes this mask. Partial masks have separate entry directories.
+   The reader tries the exact key first. On a partial-mask miss, it may use
+   a validated entry under the full mask for the same package and snapshot.
+   It retains the requested kinds in their original order. These two lookups
+   are the only sources of replayed records. If both miss and the caller
+   permits skipping, a nonempty request may reuse validation from a different
+   partial mask. Each candidate goes through the same key, header, digest
+   and Postcard checks. The scheduler collects this invocation's warnings
+   and reports them under its own mask. Without such a receipt it performs
+   normal validation. A consumer requesting a typed package always receives
+   the result of the typed pipeline.
+   A typed-module entry can supply facts for its module under the matching
+   cache key. The reader decodes the optional facts and checks their module
+   identity, edge indices and source spans. Module facts keep the inputs for
+   resolving documentation links. The package pass chooses the related location
+   from those inputs, including when only unused imports are requested.
    When requested facts are missing or fail those checks, the scheduler
-   forces that module and collects its facts again. A present package entry authorizes
-   replay. With `skip_ok` the package may skip typing altogether. Without
-   `skip_ok` the scheduler still supplies the typed package and the caller
-   receives the cached warnings. A cached empty vector follows the same path
-   as a nonempty one. [Warning selection](../../../kio-rs/src/cmd/check.rs)
+   forces that module and collects the requested facts again. Only full module
+   facts are eligible for publication in the typed cache. During a refresh
+   the scheduler may add freshly collected full facts to a valid typed entry.
+   A typed miss supplies fresh facts to the warning pass without creating a
+   typed entry. A cached empty vector has the same replay rules as a nonempty
+   one. [Warning selection](../../../kio-rs/src/cmd/check.rs)
 5. The common CLI reporter consumes the selected package's vector and today's
    warning flags. The structured report also holds the command arguments and
    operational warnings. Cache-write failures, signature staleness and build
    warnings such as selected-output portability belong to the invocation
    that observes them. They can differ independently of the unused-code
-   warning vector. `finish` passes the full source vector and all operational
+   warning vector. `finish` passes the requested source vector and all operational
    fields to the structured report before it decides the strict exit status.
    Human diagnostics and that verdict use the invocation's ignored-code set.
    Source and native naming records carry a code per entry. Each other
    operational field carries one code for the whole category. A visible
    advisory can therefore trigger strict failure independently of suppressed
-   advisories in the same report. An all-suppressed report retains every raw
-   record and the check succeeds. Frontend errors return before successful
+   advisories in the same report. A full corpus report retains every raw
+   record when all advisories are suppressed, and the check succeeds. Frontend errors return before successful
    warning reporting. [Warning policy](../../../kio-rs/src/cmd/compilation_warnings.rs)
 
 For a fixed host and toolchain, the key hashes each native `OsStr` byte
@@ -77,7 +96,11 @@ The corpus checker reconstructs paths with the host's filesystem encoding.
 The argument assumes honest cache writers, unchanged inputs throughout each
 check, no collision for the compared digests, and a complete source map and
 compiler identity. It also assumes the host path codec and warning producer
-faithfully preserve the contents of the diagnostic vector. For example, the
+faithfully preserve the contents of the diagnostic vector and that a valid
+typed-cache hit contains the checked module for that key. The validation
+lineage starts with a successful normal check. Each subsequent link is a
+successful publication admitted for the preceding entry's program identity.
+Receipt availability and filesystem operations are inputs to this argument. For example, the
 Unix CLI regression checks that a warning-free package under a non-UTF-8
 directory writes a cache entry and then hits it, and that an actual warning
 has the same strict outcome across uncached, first-write and hit checks.
@@ -115,16 +138,32 @@ workspace warning selection and warning exit policy. The projection models
 parsed header fields as optional opaque identities. It models decoded warning
 vectors as sequences whose elements stand for complete diagnostic records.
 This preserves order, duplicates and the distinction between an empty vector
-and a miss. The package decision reads the Boolean arguments passed to
-summary construction and to the scheduler. The module decision checks which
-modules the scheduler forces and when it requests fresh facts. It assumes
-admitted facts describe the current module and trusts fresh fact production.
+and a miss. The proof checks the raw-report selection against the ordinary
+visible mask. Source checks relate that mask to the declared warning kinds
+and the package cache key. A separate obligation checks exact-key precedence
+and the ordered subset selected from a validated full entry. Removing
+the fallback or replaying all its records fails that obligation. The mask
+models persisted source warning kinds.
+The API’s in-memory fix edits are outside this cache proof. The workspace
+proof reads the requests passed
+to summary construction and to the scheduler. The module proof checks which
+modules the scheduler forces, the mask passed for fresh collection, and
+when fresh facts may be published in a shared typed entry on either path.
+It assumes admitted facts describe the current module and trusts fresh fact
+production.
 The native comparisons exercise both sources of facts. Verus establishes that
 the header accepts exactly the declared identities, that disabled or missing
-entries request fresh analysis, and that accepted vectors are returned
-unchanged through both skip and typed-package paths. The combined theorem
-assumes the admitted decoded vector agrees with the fresh vector. The separate
-exit-policy proof takes the invocation's ignored codes and begins after
+entries request the caller’s mask, and that accepted vectors are returned
+unchanged through both skip and typed-package paths. On a replay miss, the
+proof checks that a refresh requires a nonempty request, permission to skip
+and a decoded entry under a different partial key for the same snapshot.
+The production projection checks the handoffs to ordinary Prime validation,
+current-mask warning collection and the package writer. Induction over any
+finite sequence of these receipts preserves the originally validated compiler,
+phase, package and source identity, even after earlier entries are removed.
+The combined theorem assumes an exact or full-subset replay vector agrees
+with fresh analysis. The warnings in an alternate-mask receipt are unrestricted.
+The separate exit-policy proof takes the invocation's ignored codes and begins after
 successful report handling and valid frontend results. It abstracts the code
 of each source or native naming record as an input. It derives the expected
 operational conditions from every field declared in `OperationalWarnings`
@@ -140,8 +179,12 @@ and encoding are outside the Verus exit theorem.
 
 The mutation checks remove the source guard or body guard, convert a cached
 empty vector to a miss, discard a replayed warning vector, disable lookup of
-module facts, omit forcing or collecting required module facts, disable strict
-behavior for a requested report, or omit selected-output portability
+module facts, widen the requested mask, filter a full report, allow partial
+typed facts to be published, reuse facts on a typed miss, skip receipt decoding,
+authorize a typed consumer to refresh, or omit forcing or collecting required
+module facts. Admitting a different source in both the receipt rule and its
+implementation still breaks the lineage proof. Reporter mutations disable
+strict behavior for a requested report or omit selected-output portability
 warnings. Counting a suppressed source, native naming or cache-write
 advisory also falsifies the exit theorem. The source check rejects losing
 either raw inventory during report construction. A new field first requires
@@ -164,7 +207,17 @@ A separate comparison for both compilers suppresses a source advisory before
 first publication and re-enables it on a cache hit. A forced cache-write
 failure supplies a second advisory. Suppressing either advisory or both
 checks the visible keywords and exit status while comparing the complete raw
-source and operational payloads against independent expectations.
+source and operational payloads against independent expectations. Another
+comparison first publishes a filtered vector through an ordinary command,
+then alternates operational-only and full reports under suppression. A full
+entry supplies two previously unseen partial requests with the same ordered
+records as fresh analysis. A damaged full entry forces fresh collection, and
+copying a valid partial entry into the full location fails key validation.
+A checksum-correct, undecodable partial payload and a typed selector both
+take the ordinary path. Two successive refreshes with different warning
+records exercise inheritance after the original entry has been deleted.
+Changing the sole remaining receipt's source identity forces ordinary
+validation again. The final refresh agrees with a cache-disabled check.
 [Compiler comparison](native.py)
 
 The Python corpus harness has its own check using a recording compiler. It

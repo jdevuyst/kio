@@ -7,7 +7,7 @@ use crate::pass::lexer::Token;
 use crate::span::Span;
 use std::cell::OnceCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Paths in the package-check cache are relative to the package root.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -30,7 +30,23 @@ pub(super) struct LinkUse {
     pub column: usize,
 }
 
-pub(super) fn links(module: &Module, source: &str, tokens: &[Token]) -> Vec<LinkUse> {
+impl LinkUse {
+    pub(super) fn location(&self, path: &Path) -> DocumentationLink {
+        DocumentationLink {
+            path: path.to_owned(),
+            span: self.span,
+            line: self.line,
+            column: self.column,
+        }
+    }
+}
+
+pub(super) fn links(
+    module: &Module,
+    source: &str,
+    tokens: &[Token],
+    selection: super::SourceWarningSelection,
+) -> Vec<LinkUse> {
     if !source.contains("[`") {
         return Vec::new();
     }
@@ -59,7 +75,7 @@ pub(super) fn links(module: &Module, source: &str, tokens: &[Token]) -> Vec<Link
             }
             let target = refs::module_ref_target(&link.name, &scope);
             let targets = match target {
-                Some(refs::ModuleRefTarget::Declaration) => {
+                Some(refs::ModuleRefTarget::Declaration) if selection.declarations() => {
                     let entries = entries.get_or_init(|| documented_items_module(module));
                     let mut matches = entries.iter().filter(|entry| {
                         refs::documented_entry_matches_reference(entry, &link.name)
@@ -81,7 +97,7 @@ pub(super) fn links(module: &Module, source: &str, tokens: &[Token]) -> Vec<Link
                     kind @ (refs::ModuleRefTarget::Import
                     | refs::ModuleRefTarget::AliasRoot
                     | refs::ModuleRefTarget::Intrinsic),
-                ) => import_targets(module, tokens, &link.name, kind)
+                ) => import_targets(module, tokens, &link.name, kind, selection)
                     .into_iter()
                     .map(|(span, decl)| (Some(span), decl))
                     .collect(),
@@ -116,6 +132,7 @@ fn import_targets(
     tokens: &[Token],
     term: &str,
     kind: refs::ModuleRefTarget,
+    selection: super::SourceWarningSelection,
 ) -> Vec<ImportedTarget> {
     let builtin = match kind {
         refs::ModuleRefTarget::Intrinsic => Some(ImportKind::Intrinsics),
@@ -143,7 +160,9 @@ fn import_targets(
                 {
                     candidates.push((
                         import.span,
-                        Some((path.segments.join("/"), member.to_owned())),
+                        selection
+                            .declarations()
+                            .then(|| (path.segments.join("/"), member.to_owned())),
                     ));
                 } else if term
                     .split_once('/')
@@ -171,7 +190,12 @@ fn import_targets(
                         _ => continue,
                     };
                     if let Some(span) = super::import_item_syntax(tokens, item) {
-                        candidates.push((span, Some((from.segments.join("/"), source_name))));
+                        candidates.push((
+                            span,
+                            selection
+                                .declarations()
+                                .then(|| (from.segments.join("/"), source_name)),
+                        ));
                     }
                 }
             }

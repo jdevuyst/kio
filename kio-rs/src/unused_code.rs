@@ -38,6 +38,68 @@ impl SourceWarningKind {
     }
 }
 
+/// The source diagnostics a consumer needs from this analysis.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SourceWarningSelection {
+    kinds: u8,
+    pub(crate) keep_fixes: bool,
+}
+
+impl SourceWarningSelection {
+    pub(crate) const NONE: Self = Self {
+        kinds: 0,
+        keep_fixes: false,
+    };
+    pub(crate) const ALL: Self = Self {
+        kinds: 0b1111,
+        keep_fixes: false,
+    };
+    #[cfg(any(feature = "lsp", all(feature = "surface", not(target_arch = "wasm32"))))]
+    pub(crate) const WITH_FIXES: Self = Self {
+        keep_fixes: true,
+        ..Self::ALL
+    };
+
+    pub(crate) fn partial_selections() -> impl Iterator<Item = Self> {
+        (0..Self::ALL.bits()).map(|kinds| Self {
+            kinds,
+            ..Self::NONE
+        })
+    }
+
+    pub(crate) fn for_policy(policy: &WarningPolicy) -> Self {
+        let mut selection = Self::NONE;
+        for kind in [
+            SourceWarningKind::LocalBinding,
+            SourceWarningKind::UnusedImport,
+            SourceWarningKind::UnusedPrivateDeclaration,
+            SourceWarningKind::UnusedScopedDeclaration,
+        ] {
+            if policy.visible(kind.code()) {
+                selection.kinds |= 1 << kind as u8;
+            }
+        }
+        selection
+    }
+
+    pub(crate) fn contains(self, kind: SourceWarningKind) -> bool {
+        self.kinds & (1 << kind as u8) != 0
+    }
+
+    pub(crate) fn declarations(self) -> bool {
+        self.contains(SourceWarningKind::UnusedPrivateDeclaration)
+            || self.contains(SourceWarningKind::UnusedScopedDeclaration)
+    }
+
+    pub(crate) fn operators(self) -> bool {
+        self.declarations() || self.contains(SourceWarningKind::UnusedImport)
+    }
+
+    pub(crate) fn bits(self) -> u8 {
+        self.kinds
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SourceWarning {
     pub documentation_link: Option<DocumentationLink>,
@@ -71,6 +133,8 @@ pub(crate) struct PackageWarning {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ModuleWarning {
+    // Links are resolved across the package after module facts are loaded.
+    #[serde(skip)]
     documentation_link: Option<DocumentationLink>,
     kind: SourceWarningKind,
     declaration: Option<String>,
@@ -83,7 +147,7 @@ struct ModuleWarning {
 }
 
 impl ModuleWarning {
-    fn from_source(warning: SourceWarning) -> Self {
+    fn from_source(warning: SourceWarning, _keep_fixes: bool) -> Self {
         Self {
             documentation_link: warning.documentation_link,
             kind: warning.kind,
@@ -96,17 +160,22 @@ impl ModuleWarning {
                 .find(|fix| fix.applicability == crate::error::Applicability::MachineApplicable)
                 .map(|fix| fix.title.clone()),
             #[cfg(all(feature = "surface", not(target_arch = "wasm32")))]
-            fixes: warning.fixes,
+            fixes: if _keep_fixes {
+                warning.fixes
+            } else {
+                Vec::new()
+            },
         }
     }
 }
 
 pub(crate) fn package_warnings<P: crate::ast::Phase>(
     facts: Vec<(PathBuf, ModuleWarningFacts)>,
+    selection: SourceWarningSelection,
     parsed: &crate::package_collection::ParsedPackage,
     package: &crate::pass::resolve::Package<P>,
 ) -> Vec<PackageWarning> {
-    finish_package_warning_facts(facts, || {
+    finish_package_warning_facts(facts, selection, || {
         crate::pass::resolve::IdentityAliasNewtypeIndex::build_for_package(package)
     })
     .into_iter()
@@ -261,6 +330,7 @@ pub(crate) fn source_warnings(
             module,
             &sources[path],
             uses,
+            SourceWarningSelection::WITH_FIXES,
             &is_cancelled,
         )?);
     }
@@ -281,6 +351,7 @@ pub(crate) fn module_warnings<'a>(
     module: &Module,
     source: &str,
     operator_uses: impl Iterator<Item = &'a crate::scope_walk::ResolvedOperatorUse>,
+    selection: SourceWarningSelection,
     is_cancelled: impl Fn() -> bool,
 ) -> Option<ModuleWarnings> {
     use crate::scope_walk::{CandidateOrigin, ResolvedOperatorOrigin, SourceBindingIndex};
@@ -289,37 +360,54 @@ pub(crate) fn module_warnings<'a>(
     MODULE_WARNING_WALKS.set(MODULE_WARNING_WALKS.get() + 1);
     let mut warnings = Vec::new();
     let tokens = crate::pass::lexer::lex(source).expect("checked source lexes successfully");
+    let declarations = selection.declarations();
+    let imports = selection.contains(SourceWarningKind::UnusedImport);
+    let locals = selection.contains(SourceWarningKind::LocalBinding);
     let source_uses = crate::tokens::source_uses(&tokens, module);
     let mut used_locals = HashSet::new();
     let bindings = SourceBindingIndex::new(module);
-    let mut facts = ModuleWarnings::new(file_path, module, &tokens, source);
+    let mut facts = ModuleWarnings::new(file_path, module, &tokens, source, selection);
     let mut used_imports = HashSet::new();
     let mut mark_origin = |reference: &crate::tokens::SourceReference, origin| {
-        let member = source_uses.members.get(&reference.span).map(String::as_str);
+        let member = || source_uses.members.get(&reference.span).map(String::as_str);
         match origin {
             CandidateOrigin::Declaration(_) => {
-                facts.reference(reference.span, None, &reference.path, member)
+                if declarations {
+                    facts.reference(reference.span, None, &reference.path, member());
+                }
             }
             CandidateOrigin::Import {
                 provider,
                 source,
                 span,
             } => {
-                used_imports.insert(span);
-                facts.reference(reference.span, Some(&provider), &source, member);
+                if imports {
+                    used_imports.insert(span);
+                }
+                if declarations {
+                    facts.reference(reference.span, Some(&provider), &source, member());
+                }
             }
             CandidateOrigin::QualifiedImport(import_span) => {
-                used_imports.insert(import_span);
-                if let Some((_, name)) = reference.path.split_once('.')
+                if imports {
+                    used_imports.insert(import_span);
+                }
+                if declarations
+                    && let Some((_, name)) = reference.path.split_once('.')
                     && let Some(Import {
                         kind: ImportKind::Qualified { path, .. },
                         ..
                     }) = module.imports.iter().find(|i| i.span == import_span)
                 {
-                    facts.reference(reference.span, Some(&path.segments.join("/")), name, member);
+                    facts.reference(
+                        reference.span,
+                        Some(&path.segments.join("/")),
+                        name,
+                        member(),
+                    );
                 }
             }
-            CandidateOrigin::Builtin(name) => {
+            CandidateOrigin::Builtin(name) if imports => {
                 // Repeated compiler-block imports form one idempotent set.
                 // Their resolver has no distinguished enabling occurrence.
                 for import in &module.imports {
@@ -332,10 +420,13 @@ pub(crate) fn module_warnings<'a>(
                     }
                 }
             }
-            CandidateOrigin::Local(binding) => {
+            CandidateOrigin::Local(binding) if locals => {
                 used_locals.insert(binding);
             }
-            CandidateOrigin::Placeholder(_) | CandidateOrigin::NumberedBinding(_) => {}
+            CandidateOrigin::Builtin(_)
+            | CandidateOrigin::Local(_)
+            | CandidateOrigin::Placeholder(_)
+            | CandidateOrigin::NumberedBinding(_) => {}
         }
     };
     for reference in source_uses.references {
@@ -349,38 +440,49 @@ pub(crate) fn module_warnings<'a>(
             mark_origin(&reference, origin);
         }
     }
-    for member in source_uses.recursive_members {
-        facts.recursive_calls(member);
+    if declarations {
+        for member in source_uses.recursive_members {
+            facts.recursive_calls(member);
+        }
     }
     let mut reported = HashSet::new();
     let mut names_by_item = HashMap::new();
-    for local in source_uses.locals {
-        if !used_locals.contains(&local.binding_span) && reported.insert(local.name_span) {
-            let item_index = module
-                .items
-                .partition_point(|item| item.span().end < local.name_span.start);
-            let occupied = names_by_item.entry(item_index).or_insert_with(|| {
-                let item = module.items[item_index].span();
-                let start = tokens.partition_point(|t| t.span.start < item.start);
-                tokens[start..]
-                    .iter()
-                    .take_while(|t| t.span.start < item.end)
-                    .filter_map(|t| match &t.kind {
-                        TokenKind::Ident(name) if name.starts_with('_') => Some(name.clone()),
-                        _ => None,
-                    })
-                    .collect()
-            });
-            warnings.push(unused_local_warning(file_path, source, &local, occupied));
+    if locals {
+        for local in source_uses.locals {
+            if !used_locals.contains(&local.binding_span) && reported.insert(local.name_span) {
+                let item_index = module
+                    .items
+                    .partition_point(|item| item.span().end < local.name_span.start);
+                let occupied = names_by_item.entry(item_index).or_insert_with(|| {
+                    let item = module.items[item_index].span();
+                    let start = tokens.partition_point(|t| t.span.start < item.start);
+                    tokens[start..]
+                        .iter()
+                        .take_while(|t| t.span.start < item.end)
+                        .filter_map(|t| match &t.kind {
+                            TokenKind::Ident(name) if name.starts_with('_') => Some(name.clone()),
+                            _ => None,
+                        })
+                        .collect()
+                });
+                warnings.push(unused_local_warning(file_path, source, &local, occupied));
+            }
         }
     }
     for usage in operator_uses {
         match usage.origin {
             ResolvedOperatorOrigin::Local { declaration_span } => {
-                facts.local_operator(usage.use_span, declaration_span)
+                if declarations {
+                    facts.local_operator(usage.use_span, declaration_span);
+                }
             }
             ResolvedOperatorOrigin::Import { import_span } => {
-                used_imports.insert(import_span);
+                if imports {
+                    used_imports.insert(import_span);
+                }
+                if !declarations {
+                    continue;
+                }
                 for import in &module.imports {
                     if let ImportKind::Selective { from, items } = &import.kind {
                         for item in items {
@@ -405,6 +507,10 @@ pub(crate) fn module_warnings<'a>(
                 }
             }
         }
+    }
+    if !imports {
+        facts.warnings = warnings;
+        return Some(facts);
     }
     for import in &module.imports {
         let items: Vec<_> = match &import.kind {
@@ -761,6 +867,7 @@ mod tests {
             &module,
             source,
             std::iter::empty(),
+            SourceWarningSelection::WITH_FIXES,
             || false,
         )
         .unwrap();

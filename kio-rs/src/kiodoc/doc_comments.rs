@@ -43,6 +43,11 @@ use crate::kiodoc::parse;
 use crate::kiodoc::refs;
 use crate::span::Span;
 
+/// Whether an edit could affect a checked example, directive or documentation link.
+pub(crate) fn may_have_checked_docs(source: &str) -> bool {
+    source.contains("///") && (source.contains('@') || source.contains("[`"))
+}
+
 // ---- public types -----------------------------------------------------------
 
 /// A single `kio` fence extracted from a `///` doc-comment, ready for

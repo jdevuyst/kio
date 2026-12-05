@@ -7,6 +7,6 @@ printf '%s\n' "$warnings" >&2
 test "$status" -eq 90
 printf '%s\n' "$warnings" | awk '
   function file_line(location) { gsub(/\\/, "/", location); sub(/:[0-9]+:?$/, "", location); return location }
-  /: warning: / { subject = file_line($1) }
+  /: warning\[unused-[a-z-]+\]: / { subject = file_line($1) }
   /^[[:space:]]*note:/ { print subject, file_line($NF) }
 ' | LC_ALL=C sort

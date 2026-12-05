@@ -525,10 +525,11 @@ mod tests {
             &parsed,
             source,
             std::iter::empty(),
+            crate::unused_code::SourceWarningSelection::ALL,
             || false,
         )
         .unwrap()
-        .into_facts();
+        .into_facts(false);
         let serialized = postcard::to_allocvec(&facts).unwrap();
         assert!(!serialized.is_empty());
 

@@ -241,6 +241,7 @@ fn run_inner(
                 caches_enabled,
                 walk_elapsed,
                 caches_enabled,
+                policy.source_selection(),
             )
             .map_err(|failure| report_analysis_failure(&failure))?;
             checked.operational_warnings.emit_cache_diagnostics(policy);
@@ -267,7 +268,10 @@ fn run_inner(
     // (no second walk), then diverge from `kio check` at the typer call
     // by collecting elaborations *without* running substitute, so
     // `Item::Equiv` survives for the runner to read.
-    let prepared = prepare_resolved_package_from_walked::<FullPipeline>(&parsed_ws)?;
+    let prepared = prepare_resolved_package_from_walked::<FullPipeline>(
+        &parsed_ws,
+        policy.source_selection(),
+    )?;
     let package = prepared.package;
     let sources = prepared.sources;
     let checked = match check_normalized_package_collect_errors(package) {

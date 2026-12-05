@@ -1908,7 +1908,8 @@ fn collect_worker_warnings(
         for warning in group {
             let mut diagnostic = warning_to_diagnostic(warning, &index);
             if code_descriptions {
-                diagnostic.code_description = Some(diagnostics::code_description(warning.kind.code()));
+                diagnostic.code_description =
+                    Some(diagnostics::code_description(warning.kind.code()));
             }
             if let Some(link) = &warning.documentation_link
                 && let Some(link_source) = analysis.sources.get(&link.path)

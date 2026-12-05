@@ -115,23 +115,33 @@ case "$subcommand" in
       deny_warnings=0
       value=0
       for arg do
-        if [ "$value" -eq 1 ]; then value=0; continue; fi
+        if [ "$value" = warning ]; then
+          case "${KIO_TEST_WARNING_INPUT:-}:$arg" in
+            emitted-prime:unused-binding|emitted-prime:unused-import|emitted-prime:unused-private-declaration|emitted-prime:unused-scoped-declaration) ;;
+            *) check_raw=1 ;;
+          esac
+          value=0
+          continue
+        fi
+        if [ "$value" = 1 ]; then value=0; continue; fi
         case "$subcommand:$arg" in
           build:--) break ;;
           build:--package|build:--pkg) value=1 ;;
-          *:--ignore-warning) check_raw=1; value=1 ;;
+          *:--ignore-warning) value=warning ;;
           check:--deny-warnings) deny_warnings=1 ;;
           *:--help|*:-h) exec sh "$admission" --resource compiler -- "$real_tool" "$@" ;;
         esac
       done
       report_kind=report
+      source_inventory=full
       if [ "${KIO_TEST_WARNING_INPUT:-}" = emitted-prime ]; then
         report_kind=emitted
+        source_inventory=operational-only
         unset KIO_TEST_WARNING_INPUT
       fi
       report=$(mktemp "$KIO_TEST_WARNING_DIR/$report_kind.$subcommand.XXXXXXXX") || exit 2
       status=0
-      KIO_DEBUG_CORPUS_WARNING_REPORT="$report" \
+      KIO_DEBUG_CORPUS_WARNING_SCOPE="$source_inventory" KIO_DEBUG_CORPUS_WARNING_REPORT="$report" \
         sh "$admission" --resource compiler -- "$real_tool" "$@" || status=$?
       if [ -s "$report" ]; then
         if [ "$status" -ne 0 ] || [ "$check_raw" -eq 1 ] || [ -f "$KIO_TEST_WARNING_CASE/expected.warnings.json" ]; then

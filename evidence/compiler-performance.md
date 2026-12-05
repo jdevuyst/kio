@@ -12,6 +12,104 @@ location. An omitted identifier or setting remains unrecorded; it must not be
 inferred from the current checkout. Claims apply to the stated experiment and
 assumptions, not to an unspecified current toolchain or whole-gate comparison.
 
+## Selective source warning analysis
+
+The direct JavaScript build of the dynamic loader was compared with a build
+from its 32 emitted Kio′ modules (21,135,532 source bytes). The independent
+grammar verifier accepted all 32 before the reduced compiler ran. Every
+reduced build produced the same three files as the direct build, including
+all 1,840,643 output bytes. The four source-warning kinds were suppressed in
+both arms. The control collected all source facts and the candidate collected
+the requested kinds. Both reported the same operational diagnostics and exited
+successfully.
+
+| Build order | Source analysis | Wall seconds | CPU seconds | Peak RSS (KiB) | Source records |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Full inventory | 24.55 | 29.84 | 1,975,796 | 1,239 |
+| 2 | Requested kinds | 20.03 | 27.53 | 1,819,712 | 0 |
+| 3 | Requested kinds | 12.90 | 27.01 | 1,632,300 | 0 |
+| 4 | Full inventory | 14.69 | 28.57 | 1,978,156 | 1,239 |
+
+Both reduced binaries used Rust 1.100.1, the package-only opt-level 2
+development profile, the default parallel configuration and an uncached
+build. The compiler used 1.94 fewer median CPU seconds on this operation.
+Wall times varied with concurrent work. The measurements cover the reduced
+build of unchanged emitted source.
+
+The compiler tests count module warning walks and inspect whether the
+declaration graph was built. The [warning cache proof](../verification/verus/package-warning-cache/README.md)
+and its native controls exercise complete and filtered reports, reuse in both
+directions, and recovery from incomplete or corrupt entries.
+
+### Checking authored source and changing warning settings
+
+A 53-module dynamic-loader project was checked with the full compiler. The
+control collected all four warning categories even when the caller hid them.
+Both builds used the same compiler sources for the measured path, Rust
+1.100.1, package optimization level 2, and the default worker count. Each
+selection ran twice per build in opposite orders. All visible diagnostics
+matched byte for byte.
+
+| Uncached check | Warnings shown | Median wall seconds, eager | Median wall seconds, selective |
+| --- | ---: | ---: | ---: |
+| All warnings enabled | 583 | 18.18 | 17.98 |
+| Private declaration warnings ignored | 516 | 18.39 | 18.60 |
+| Both declaration warnings ignored | 516 | 18.28 | 18.52 |
+| All four warnings ignored | 0 | 18.87 | 18.17 |
+
+On this workload, suppressing all four categories saved a median 1.62 CPU
+seconds. Suppressing only declaration warnings showed no timing improvement
+in these two repetitions.
+
+A separate sequence started each build with an empty cache. After a check
+with all four categories ignored, a repeat with the same settings took
+0.11 s on the eager build and 0.12 s on the selective build. Turning all
+warnings back on took 0.11 s and 4.40 s respectively. The eager build had
+already cached all 583 warnings. The selective build reused all 53 typed
+modules, ran Prime validation again, and produced the complete report on
+this first request. Repeating the enabled check or selecting a subset then
+took about 0.12 s on the selective build.
+
+### Reusing a validated package after a warning-policy change
+
+When only the warning policy changes, a successfully decoded package entry
+for the same compiler, pipeline and sources can establish that validation
+succeeded. A check that needs additional warnings now collects the requested
+facts and preserves complete facts alongside existing typed modules. A build
+that needs the typed package still constructs it.
+
+The same 53-module authored project was checked with the full compiler from
+`365db34521` and the revised compiler. Both used Rust 1.100.1, a development
+build with package optimization level 2, and the default worker count. Each
+sequence started with a fresh project cache. The final block ran the revised,
+baseline, baseline and revised compilers in that order. The table gives the
+median of the two observations per compiler.
+
+| Operation | Baseline wall seconds | Revised wall seconds |
+| --- | ---: | ---: |
+| Check from cold with all four warning categories ignored | 19.041 | 18.758 |
+| Enable all four warning categories | 4.383 | 1.450 |
+| Repeat the enabled check | 0.118 | 0.115 |
+| Add an unused binding to the body of `vright` in `value.kio` and check | 16.547 | 17.041 |
+| Repeat the edited check | 0.128 | 0.128 |
+
+Enabling warnings used 1.96 CPU seconds and 498 MiB peak RSS, compared with
+11.15 CPU seconds and 741 MiB before the change. The 583 warnings and strict
+exit status matched. The edited check reported the new 584th warning and
+matched an uncached check byte for byte. It took 0.49 s longer on the revised
+compiler. Both compilers spent 0.4 ms looking up the package entry, reused
+43 typed modules, missed 10 and forced 37. The additional time was in ordinary
+typechecking. An earlier block in the opposite order, before lint cleanup,
+also measured faster warning collection (4.21 to 1.50 s) and a slower edited
+check (16.34 to 16.97 s). The cause of the latter difference remains open.
+These measurements cover this project and edit.
+
+The full and standalone compilers each matched uncached diagnostics and exit
+status for all 256 pairs of prior and requested warning sets. The
+[warning-cache verification](../verification/verus/package-warning-cache/README.md)
+also checks successive refreshes, damaged entries and consumers that need
+a typed package.
+
 ## Source warning costs on standalone Kio′
 
 The `3722e6451e` full compiler emitted the dynamic-loader POC as 32 Kio′

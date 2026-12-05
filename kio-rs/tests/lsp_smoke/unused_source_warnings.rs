@@ -321,6 +321,11 @@ fn forged_unused_removal_cannot_delete_a_public_declaration() {
     let valid = send_code_action(&mut lsp, &uri, original);
     assert_eq!(valid["result"].as_array().unwrap().len(), 1, "{valid}");
 
+    let mut mislabeled = original.clone();
+    mislabeled["code"] = json!("unused-import");
+    let response = send_code_action(&mut lsp, &uri, &mislabeled);
+    assert_eq!(response["result"], json!([]), "{response}");
+
     let mut forged = original.clone();
     forged["data"]["fixes"][0]["edits"][0]["range"]["end"] = json!({"line": 3, "character": 0});
     let response = send_code_action(&mut lsp, &uri, &forged);

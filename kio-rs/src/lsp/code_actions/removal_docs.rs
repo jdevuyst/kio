@@ -106,10 +106,6 @@ impl<'s> CheckedDocs<'s> {
     }
 }
 
-pub(super) fn may_have_checked_docs(source: &str) -> bool {
-    source.contains("///") && (source.contains('@') || source.contains("[`"))
-}
-
 impl<'s> RemovalDocChecks<'s> {
     /// A quick fix and a Fix All fallback can ask about the very same repair.
     /// A newly added edit can remove the documenting owner, so only an exact

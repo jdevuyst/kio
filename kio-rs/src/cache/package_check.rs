@@ -177,6 +177,7 @@ pub struct PackageCheckCacheKey {
     package_name: PackageName,
     pipeline_tag: PipelineTag,
     source_hash: SourceHash,
+    warning_kinds: u8,
     hex: String,
 }
 
@@ -186,9 +187,24 @@ impl PackageCheckCacheKey {
         pipeline_tag: PipelineTag,
         source_hash: SourceHash,
     ) -> Self {
+        Self::for_warnings(
+            package_name,
+            pipeline_tag,
+            source_hash,
+            crate::unused_code::SourceWarningSelection::ALL,
+        )
+    }
+
+    pub(crate) fn for_warnings(
+        package_name: PackageName,
+        pipeline_tag: PipelineTag,
+        source_hash: SourceHash,
+        selection: crate::unused_code::SourceWarningSelection,
+    ) -> Self {
         let mut h = Hasher::new();
         write_framed(&mut h, CACHE_NAMESPACE.as_bytes());
-        write_framed(&mut h, b"source-warnings-v2");
+        write_framed(&mut h, b"source-warnings-v3");
+        write_framed(&mut h, &[selection.bits()]);
         write_framed(&mut h, IMPLEMENTATION_TAG.as_bytes());
         write_framed(&mut h, COMPILER_CACHE_ID.as_bytes());
         write_framed(&mut h, pipeline_tag.as_str().as_bytes());
@@ -198,6 +214,7 @@ impl PackageCheckCacheKey {
             package_name,
             pipeline_tag,
             source_hash,
+            warning_kinds: selection.bits(),
             hex: h.finalize().to_hex().to_string(),
         }
     }
@@ -309,7 +326,12 @@ where
 }
 
 fn entry_dir(root: &Path, key: &PackageCheckCacheKey) -> PathBuf {
-    root.join(sanitize_path_component(key.package_name.as_str()))
+    let package = root.join(sanitize_path_component(key.package_name.as_str()));
+    if key.warning_kinds == crate::unused_code::SourceWarningSelection::ALL.bits() {
+        package
+    } else {
+        package.join(format!("warnings-{:02x}", key.warning_kinds))
+    }
 }
 
 fn entry_path(root: &Path, key: &PackageCheckCacheKey) -> PathBuf {

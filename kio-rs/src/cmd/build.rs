@@ -459,11 +459,15 @@ fn build_one_package(
     // form for codegen, so it never skips re-typechecking via the
     // package-check cache.
     let typecheck_start = Instant::now();
-    let mut workspace =
-        match check::compile_prepared_build_buffered(inputs, prime_only, &mut cap.stderr) {
-            Ok(w) => w,
-            Err(code) => return code,
-        };
+    let mut workspace = match check::compile_prepared_build_buffered(
+        inputs,
+        prime_only,
+        policy.source_selection(),
+        &mut cap.stderr,
+    ) {
+        Ok(w) => w,
+        Err(code) => return code,
+    };
     workspace
         .operational_warnings
         .write_cache_diagnostics(&mut cap.stderr, policy);

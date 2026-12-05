@@ -2182,8 +2182,13 @@ fn typecheck_package(
     policy: &WarningPolicy,
     cap: &mut CapturedOutput,
 ) -> Result<crate::prime::typer::ValidatedPrimePackage, ExitCode> {
-    let workspace = crate::cmd::check::analyze_workspace_in_mode(pkg_dir, prime_only, false)
-        .map_err(|failure| crate::cmd::check::render_analysis_failure(&failure, &mut cap.stderr))?;
+    let workspace = crate::cmd::check::analyze_workspace_in_mode(
+        pkg_dir,
+        prime_only,
+        false,
+        crate::unused_code::SourceWarningSelection::NONE,
+    )
+    .map_err(|failure| crate::cmd::check::render_analysis_failure(&failure, &mut cap.stderr))?;
     workspace
         .operational_warnings
         .write_cache_diagnostics(&mut cap.stderr, policy);
