@@ -184,6 +184,18 @@ if __name__ == "__main__":
                    "signal (fun _ => ()) .currentBound := rfl",
                    module="KioSurface/StructuralRecursion.lean", namespace="Kio.StructuralRecursion",
                    theorem="theorem firstFault", until="def Computes")
+    variance = {"module": "KioPrime/Variance.lean", "namespace": "Kio.Prime.Positivity"}
+    check_mutation(exe, Path(workspace), "lose-double-reversal",
+                   "| .neg, .neg => .pos\n  | _, _ => .inv",
+                   "| .neg, .neg => .neg\n  | _, _ => .inv",
+                   "example : compose .neg .neg = .neg := rfl",
+                   **variance, theorem="theorem compose_iff", until="theorem join_iff")
+    check_mutation(exe, Path(workspace), "assume-unknown-covariant",
+                   "| .unknown => .inv", "| .unknown => .pos",
+                   "example : check (positions []) .pos "
+                   "(.node (.argument .unknown) (.fixed 0) (.member 0)) = true := rfl",
+                   module="KioPrime/PositivityRules.lean", namespace="Kio.Prime.Positivity",
+                   theorem="theorem unknown_slot", until="private theorem positions_mono")
     check_result_head(exe, Path(workspace))
     check_returned_stage(exe, Path(workspace))
     check_mutation(exe, Path(workspace), "captured-index",

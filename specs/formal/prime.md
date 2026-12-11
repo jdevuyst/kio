@@ -408,6 +408,8 @@ is the only elimination form. The continuation's `∀β₁ … βₙ.` binders a
 
 ### 2.5. Strict positivity
 
+The [variance and positivity proofs](variance-positivity.md) check the finite parameter analysis, the recursive-occurrence test and its semantic monotonicity conclusion on resolved payloads.
+
 Strict positivity is stated as a side condition on nominal declarations. Let `αᵢ` be the i-th type-parameter of a parametric nominal `N[α₁]...[αₘ]`. The **variance** of `αᵢ` in `N`'s payload is computed by mutual fixpoint over the finite set of nominal declarations reachable through written type references:
 
 ```text
@@ -805,7 +807,9 @@ Thus the `+`/`0`
 recursive-occurrence condition makes the simultaneous operator
 `(Φ_N₁, …, Φ_Nₖ)` monotone. Two arrow-domain reversals preserve inclusion;
 they are not excluded by a stronger syntactic rule. Its least fixed point
-supplies the recursive family interpretation. The general positive
+supplies the recursive family interpretation. Lean checks the
+[simultaneous least-fixed-point implication](variance-positivity.md#semantic-consequence)
+under the stated hypotheses on the candidate order and interpreted constructors. The general positive
 fixed-point candidate construction is the subject of
 [Mendler 1991](https://doi.org/10.1016/0168-0072(91)90069-X); the nominal
 constructor condition above is the iso-recursive boundary needed here.

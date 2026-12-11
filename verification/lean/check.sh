@@ -53,6 +53,7 @@ cat "$build/axioms"
 check_axioms KioPrime/sum-axioms.expected KioPrime/SumExamples.lean "$build/cases"
 check_axioms KioPrime/head-reduction-axioms.expected KioPrime/HeadReductionExamples.lean "$build/cases"
 check_axioms KioPrime/execution-axioms.expected KioPrime/ExecutionExamples.lean
+check_axioms KioPrime/positivity-axioms.expected KioPrime/PositivityExamples.lean "$build/variance.tsv" "$build/cases"
 check_axioms KioSurface/pair-axioms.expected KioSurface/PairExamples.lean "$build/macro-pairs.tsv"
 check_axioms KioSurface/axioms.expected KioSurface/MacroExamples.lean "$build/macro-examples.tsv"
 check_axioms KioSurface/ordinary-axioms.expected KioSurface/OrdinaryExamples.lean \
@@ -89,6 +90,7 @@ if [ "$model_only" = false ]; then
     done
     [ "$failures" -eq 0 ]
     python3 check_sum_branches.py "$full" "$build/cases"
+    python3 check_variance.py "$build/variance.tsv" "$build"
 else
     python3 surface-let/check.py "$lean" "$build"
 fi
