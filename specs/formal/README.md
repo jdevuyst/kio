@@ -12,6 +12,7 @@ The repository’s [proof index](../../PROOFS.md) links the guarantees below to 
 | [`elaboration.md`](elaboration.md) | Builds on `prime.md`. | The bidirectional elaborator from Kio surface to Kio': two modes ⇑ / ⇓, source-bounded exact type-argument inference, shallow skolemization, positional type-args, no let-generalization, shared callable-layer selection for ordinary and user-macro calls, the named-callable registry for ordinary intrinsics, and the IR-preservation contract. Builds on PJ-V-W-S 2007. |
 | [`equiv.md`](equiv.md) | Builds on `prime.md`. | The reduction strategy and equivalence relation `kio test` uses to discharge `equiv` items. |
 | [Host-free evaluation](host-free-evaluation.md) | Builds on core type safety and normalization. | Closed CBV evaluation, executable dependencies and the bottom and loop corollaries. |
+| [Macro termination](macro-termination.md) | Builds on core computability. | Composition of bounded callbacks, primitive termination and first-fault observation. |
 
 ## Reading order
 

@@ -1,0 +1,6 @@
+'Kio.StructuralRecursion.firstFault' depends on axioms: [propext]
+'Kio.StructuralRecursion.edgeAccepts' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.StructuralRecursion.computesFold' depends on axioms: [propext]
+'Kio.StructuralRecursion.approx_eq_invoke' depends on axioms: [propext, Quot.sound]
+'Kio.StructuralRecursion.computesEnter' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.StructuralRecursion.Programs.fundamental' depends on axioms: [propext, Classical.choice, Quot.sound]

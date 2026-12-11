@@ -171,6 +171,19 @@ if __name__ == "__main__":
                    "example : Contracts .inert (.binder (.both (.decl 77) .inert)) := .projectExists",
                    module="KioPrime/ExecutableReferences.lean", namespace="Kio.Prime.Execution.RefTree",
                    theorem="theorem Contracts.derives", until="inductive Move")
+    check_mutation(exe, Path(workspace), "measure-recursive-edge-as-entry",
+                   "match m.recursive fuel with", "match m.initial fuel with",
+                   "example : (edge (F := Unit) ⟨fun _ => some 0, fun _ => none⟩ "
+                   "1 1 ()).toOption.isSome = true := rfl",
+                   module="KioSurface/StructuralRecursion.lean", namespace="Kio.StructuralRecursion",
+                   theorem="theorem edgeAccepts", until="variable (m : Measures F)")
+    check_mutation(exe, Path(workspace), "discard-first-operation-fault",
+                   "a.first.or b.first", "b.first.or a.first",
+                   "example : bind (signal (fun _ => ()) .recursive) "
+                   "(fun _ => signal (fun _ => ()) .currentBound) = "
+                   "signal (fun _ => ()) .currentBound := rfl",
+                   module="KioSurface/StructuralRecursion.lean", namespace="Kio.StructuralRecursion",
+                   theorem="theorem firstFault", until="def Computes")
     check_result_head(exe, Path(workspace))
     check_returned_stage(exe, Path(workspace))
     check_mutation(exe, Path(workspace), "captured-index",

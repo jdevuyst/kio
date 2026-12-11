@@ -58,6 +58,7 @@ check_axioms KioSurface/axioms.expected KioSurface/MacroExamples.lean "$build/ma
 check_axioms KioSurface/ordinary-axioms.expected KioSurface/OrdinaryExamples.lean \
   "$build/ordinary.tsv" "$build/returned-stage.tsv"
 check_axioms KioSurface/annotation-axioms.expected KioSurface/AnnotationCases.lean "$build/annotations.tsv"
+check_axioms KioSurface/termination-axioms.expected KioSurface/TerminationExamples.lean
 if [ "$model_only" = false ]; then
     python3 KioSurface/check_macros.py "$full" "$prime" "$build"
     python3 -B KioSurface/check_pairs.py "$full" "$prime" "$build"
