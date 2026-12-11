@@ -1,0 +1,11 @@
+'Kio.Prime.Execution.CBV.compatible' does not depend on any axioms
+'Kio.Prime.Execution.progress' depends on axioms: [propext]
+'Kio.Prime.Execution.returnsValue' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.Execution.noClosedBottom' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.Execution.loopTrialBottom' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.Execution.RefTree.Contracts.derives' does not depend on any axioms
+'Kio.Prime.Execution.RefTree.Move.preserves' depends on axioms: [propext]
+'Kio.Prime.Execution.RefTree.Depends.allowed' does not depend on any axioms
+'Kio.Prime.Execution.RefTree.pureHostFree' does not depend on any axioms
+'Kio.Prime.Execution.RefTree.Move.hostFree' depends on axioms: [propext]
+'Kio.Prime.Execution.closedHostFreeReturns' depends on axioms: [propext]

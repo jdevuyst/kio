@@ -165,6 +165,12 @@ if __name__ == "__main__":
     check_type_substitution(exe, Path(workspace))
     check_compatible_step(exe, Path(workspace))
     check_progress(exe, Path(workspace))
+    check_mutation(exe, Path(workspace), "introduce-host-in-projector",
+                   "(.binder (.both (.localVar 0) (rename Nat.succ payload)))",
+                   "(.binder (.both (.decl 77) (rename Nat.succ payload)))",
+                   "example : Contracts .inert (.binder (.both (.decl 77) .inert)) := .projectExists",
+                   module="KioPrime/ExecutableReferences.lean", namespace="Kio.Prime.Execution.RefTree",
+                   theorem="theorem Contracts.derives", until="inductive Move")
     check_result_head(exe, Path(workspace))
     check_returned_stage(exe, Path(workspace))
     check_mutation(exe, Path(workspace), "captured-index",

@@ -52,6 +52,7 @@ check_axioms axioms.expected Correspondence.lean "$build/cases"
 cat "$build/axioms"
 check_axioms KioPrime/sum-axioms.expected KioPrime/SumExamples.lean "$build/cases"
 check_axioms KioPrime/head-reduction-axioms.expected KioPrime/HeadReductionExamples.lean "$build/cases"
+check_axioms KioPrime/execution-axioms.expected KioPrime/ExecutionExamples.lean
 check_axioms KioSurface/pair-axioms.expected KioSurface/PairExamples.lean "$build/macro-pairs.tsv"
 check_axioms KioSurface/axioms.expected KioSurface/MacroExamples.lean "$build/macro-examples.tsv"
 check_axioms KioSurface/ordinary-axioms.expected KioSurface/OrdinaryExamples.lean \
