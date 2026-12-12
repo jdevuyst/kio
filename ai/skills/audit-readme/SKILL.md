@@ -16,12 +16,12 @@ Read [`ai/topics/readme.md`](../../topics/readme.md), AGENTS.md § About Kio, an
 
 ## 1. Documentation section: top-level-home index
 
-The README's § Documentation is a **top-level-home index** — one bullet per important entry-point location in the repo, each with a one-line gloss. The canonical four are `docs/` (pedagogical material), `specs/` (authoritative contracts), `test-data/poc/` (reference modules adopters can copy verbatim), and `ROADMAP.md` (in-flight design threads). Bullets do not duplicate the per-home README's own subarticle enumeration — readers click through to see what each home contains.
+The README's § Documentation is a **top-level-home index** — one bullet per important entry-point location in the repo, each with a one-line gloss. The canonical homes are `docs/` (pedagogical material), `specs/` (authoritative contracts), and `test-data/poc/` (reference modules adopters can copy verbatim). Bullets do not duplicate the per-home README's own subarticle enumeration — readers click through to see what each home contains.
 
 Check:
 
 - Every bullet points at a real top-level directory or file at the repo root.
-- The canonical four homes (`docs/`, `specs/`, `test-data/poc/`, `ROADMAP.md`) are all present. If a new top-level home worth a passer-by's attention has landed (a new corpus, tooling directory, etc.) and isn't here, surface as a finding.
+- The canonical homes (`docs/`, `specs/`, `test-data/poc/`) are all present. If a new top-level home worth a passer-by's attention has landed (a new corpus, tooling directory, etc.) and isn't here, surface as a finding.
 - Each bullet's gloss is a single line — no enumeration of subarticles. A bullet like `docs/` followed by `(tutorials, guides, host integrations)` is admissible as part of the gloss; a bullet that *links* into `docs/tutorials/`, `docs/guides/`, etc. as separate sub-items is over-enumeration and is a finding.
 - No bullet links directly at a specific `docs/<subdir>/<page>.md`, `specs/<page>.md`, or other deep file — those are the home's job to enumerate. If a specific spec needs surfacing to passers-by, the right move is a Features bullet or a `docs/` guide that quotes it.
 - Per-link verification: each bullet's link resolves to an existing path.
@@ -45,13 +45,13 @@ Disagreement is a finding. The README is the one that drifts; AGENTS.md § About
 
 ## 3. Features bullets — settled-in-spec only
 
-ai/topics/readme.md: "When a `ROADMAP.md` thread settles into a spec, consider adding a Features bullet — but only for properties a passer-by would care about (type-system guarantees, design pillars, portability claims), not implementation details."
+ai/topics/readme.md: "When a feature discussed in an issue ships, consider adding a Features bullet — but only for properties a passer-by would care about (type-system guarantees, design pillars, portability claims), not implementation details."
 
 For each Features bullet:
 
 - Does the property have a spec section pinning it? Check `specs/` for prose that backs the bullet's claim. A bullet whose claim isn't in any spec is over-committing — flag.
 - Is the property still a Features-level claim? (e.g. would a passer-by care?) Implementation details that crept in are findings.
-- Conversely: are there ROADMAP threads that have since settled into spec and would warrant a new Features bullet? Surface as a suggestion, not a finding — ai/topics/readme.md says "consider" adding, not "must."
+- Conversely: are there recently shipped features that would warrant a new Features bullet? Surface as a suggestion, not a finding — ai/topics/readme.md says "consider" adding, not "must."
 
 ## 4. Brevity
 
@@ -68,9 +68,9 @@ Each is a finding. The README's job is to point readers at the right downstream 
 
 AGENTS.md § Universal rules — Versioning makes the README's version line a mirror point. `audit-versioning` already covers this — surface it here only if `audit-versioning` hasn't been run in the same audit pass, otherwise defer.
 
-## 6. ROADMAP overlap (suggestion-only)
+## 6. Recently shipped features (suggestion-only)
 
-When a ROADMAP entry settles into a spec, the README *may* gain a Features bullet. Walk the recent `ROADMAP.md` history (`git log --since="3 months ago" --diff-filter=D -- ROADMAP.md`) and check for entries that have been removed (signal: thread settled into a spec). For each, check whether the README's Features list has gained or should gain a bullet.
+Review recently shipped issue work against the Features list. Suggest a bullet only where it would help a new reader understand Kio.
 
 This is judgment-only: ai/topics/readme.md says "consider" adding. Surface candidates rather than asserting.
 
@@ -111,7 +111,7 @@ Group findings into:
 2. **About Kio framing drift** — README lead-paragraph disagrees with AGENTS.md § About Kio.
 3. **Unbacked Features bullets** — README claims a property no `specs/` section pins.
 4. **Brevity violations** — tutorial / build-instructions / reference material in the README.
-5. **Suggested Features bullets** — ROADMAP-settled threads not yet reflected in the README (judgment-only).
+5. **Suggested Features bullets** — shipped features not yet reflected in the README (judgment-only).
 6. **Listing README violations** — a crate/extension listing page drifts from the anchor, omits the opening homepage link, duplicates platform metadata, half-explains the language, or re-hosts install instructions (per § 7).
 7. **Entry-point drift** — README and landing-page claims or examples disagree, or introductory examples lack essential nearby explanation.
 

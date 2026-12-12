@@ -15,7 +15,7 @@ These are mostly small, mechanical greps. Worth their own skill because the rule
 The rule governs the **public artifacts** only. Restrict every grep to:
 
 - `specs/`, `evidence/`, `docs/` except `docs/blog/*.md`, `test-data/`, `kio-rs/`, `ci/`
-- `README.md`, `ROADMAP.md`, `INSTALL.md`, `CONTRIBUTING.md`, `TESTING.md`, `KIO-FOR-AGENTS.md`, `TERMINOLOGY.md`
+- `README.md`, `INSTALL.md`, `CONTRIBUTING.md`, `TESTING.md`, `KIO-FOR-AGENTS.md`, `TERMINOLOGY.md`
 - listing READMEs: `kio-rs/README.md`, `tools/vscode-kio/README.md`
 - commit messages (sweep the unpushed window, `git log @{u}..HEAD`, when reviewing a branch)
 
@@ -97,7 +97,7 @@ Public reader-facing files must not point readers into the agent-guidance layer:
 
 ```sh
 git grep -nE '(^|[^A-Za-z0-9_-])AGENTS\.md|ai/topics/|ai/skills/' -- \
-  README.md ROADMAP.md INSTALL.md CONTRIBUTING.md TESTING.md KIO-FOR-AGENTS.md \
+  README.md INSTALL.md CONTRIBUTING.md TESTING.md KIO-FOR-AGENTS.md \
   TERMINOLOGY.md kio-rs/README.md tools/vscode-kio/README.md \
   ':(glob)specs/**/*.md' ':(glob)docs/**/*.md' \
   ':(glob)evidence/**/*.md' \
@@ -119,7 +119,7 @@ Anchors that meant something only during the authoring session:
 git grep -niE '\b(today|yesterday|this (session|week|sprint)|as of (this|now)|right now|currently|recently|just (landed|added|fixed))\b' -- $PUB
 ```
 
-Findings: "today", "this week", "currently", "as of this session", "recently". A published file is read at an unknown future time. State the durable fact (a version, an unconditional present-tense description), not the relative one. Judgment: "currently" describing a *true present-tense* invariant of the system can be fine; the leak is the *session-relative* anchor that ages out. The `ROADMAP` in-flight / bookkeeping form is also covered by `audit-roadmap`.
+Findings: "today", "this week", "currently", "as of this session", "recently". A published file is read at an unknown future time. State the durable fact (a version, an unconditional present-tense description), not the relative one. Judgment: "currently" describing a *true present-tense* invariant of the system can be fine; the leak is the *session-relative* anchor that ages out.
 
 ## 8. Agent-guidance layer — portability classes
 

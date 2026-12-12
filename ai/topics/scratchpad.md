@@ -1,10 +1,27 @@
-# `scratchpad/`
+# Local working notes
 
-Trigger: editing under `scratchpad/`, or referencing scratchpad content from a checked-in file.
+Read this topic when working with `scratchpad/` or considering a reference to a local note.
 
-`scratchpad/` is a gitignored, local-only design-notes directory. Holds **pre-settled** material — proposals under discussion, deferred items, motivation that doesn't belong in a public spec. `specs/` is what's settled; `scratchpad/` is the rest.
+The scratchpad is gitignored. Choose descriptive names for local notes and follow the scratchpad creation rule in [AGENTS.md](../../AGENTS.md). A checkout may have no local notes. Record settled contracts in the relevant specifications. Retain private research or discussion for as long as it serves a purpose. Public issues, project documentation and commit messages must stand on their own. [Public-content guidance](no-leak.md)
 
-- One file per thread, named descriptively (`<topic>.md`).
-- When a thread settles, migrate its content into the appropriate `specs/` page in the same change and delete the scratchpad file. Don't leave parallel sources.
-- If `scratchpad/` isn't present in your working copy, that just means no local notes exist. Never invent files based on assumed content.
-- **Nothing checked into the repo may link to or reference `scratchpad/`** — not `README.md`, not `ROADMAP.md`, not `specs/`, not `docs/`, not `test-data/`, not source comments, not commit messages. The directory is gitignored, so any such reference is broken for external readers (clones, GitHub) and leaks internal naming. If a checked-in file would benefit from naming a scratchpad doc, the right move is to migrate the content out of `scratchpad/` first. This is the scratchpad-specific case of the general no-leak rule — see [`no-leak.md`](no-leak.md) for the principle and the other leak classes.
+Use the root README to help readers find local notes. Keep session handoffs, release decisions and their supporting records in `scratchpad/continue/`. Its README should let a fresh session locate the current handoff, check live work, and resume with the recorded approvals and holds.
+
+Use `scratchpad/ai/` for an agent's own observations worth revisiting. Describe what was observed and where the evidence came from. A note can point out a promising experiment without adding it to a release or committing the maintainer to a decision.
+
+Use `scratchpad/orphaned/` for shelved proposals and notes whose original work has finished. Preserve their decision history, including any hold on implementation. When moving a note, update the local links that lead to it. If part of it informs an issue, summarize the relevant finding in the issue's private notes and cite the source section. Distinguish an observed result from a proposal or a superseded decision.
+
+## Notes about issues
+
+Ideas and open debates may stay private indefinitely. Under `scratchpad/issues/`, group an issue’s local material in a folder named for the topic. Prefix the folder with its issue number after publication and update incoming links. A simple GitHub issue may need no local folder.
+
+- `notes.md` holds private discussion, evidence, and decisions about wording or publication.
+- `draft.md` holds the proposed title and body, body edit, or comment. An issue may have a pending draft even after it has been published.
+- `published.md` is a snapshot of the title and body fetched from GitHub, with its source URL and upstream update time. Refresh it before reviewing or posting an edit. After an authorized issue edit, fetch the published revision and refresh the corresponding snapshot. Update any affected decisions or implementation notes in the same issue folder and retire the posted part of the draft. Preserve other pending edits.
+
+When GitHub confirms an issue has closed, refresh its published snapshot and record the closure date and reason in `notes.md` when available. Move its whole local folder from `scratchpad/issues/<number>-<slug>/` to `scratchpad/orphaned/issues/<number>-<slug>/`. Update links to the folder and relative links from it, including shared research and release handoffs. If GitHub reopens the issue, move the folder back and refresh its snapshot and notes. Issues without local material need no archive entry.
+
+Put supporting files owned by an issue in its `notes/` subdirectory and link to them from `notes.md`. Use descriptive names and record where copied evidence came from. For material maintained elsewhere, link to its owner.
+
+Keep research with the issue that owns it and link to it from other issues. When several issues share the question itself, keep one topic-named file in `issues/shared/`. Link to it from each issue’s notes and link back from the shared file. Decisions and public drafts specific to one issue belong in its own folder.
+
+Show the maintainer the exact proposed change and obtain approval and publication authority. If the live issue has changed in a way that affects the draft, agree on the revised wording before posting. Several developments can go into one public update. [Issue authoring and publication](issues.md)

@@ -61,7 +61,7 @@ jobs:
           const license = fs.readFileSync(path.join(root, 'LICENSE.txt'), 'utf8');
           assert(license.includes('MIT License') && license.includes('Apache License'));
           for (const file of fs.readdirSync(process.argv[2], {recursive: true})) {
-            assert(!file.split(path.sep).some(part => ['.vscode', '.codex', '.claude', 'AGENTS.md', 'settings.json', '.env'].includes(part)));
+            assert(!file.split(path.sep).some(part => ['.vscode', '.agents', '.codex', '.claude', 'AGENTS.md', 'settings.json', '.env'].includes(part)));
           }
           NODE
           echo "sha256=$(sha256sum kio.vsix | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"

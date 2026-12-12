@@ -1,0 +1,20 @@
+---
+name: audit-issues
+description: Check public project proposals against their documented scope, published releases and standing checklist status
+allowed-tools: Read, Grep, Glob, Bash
+---
+
+# Audit project issues
+
+Read [issue guidance](../../topics/issues.md). Inspect the relevant open and closed issues in the project tracker. Distinguish ordinary proposals, completed work, and standing checklists.
+
+- Project-authored proposals should explain the problem and identify illustrative designs as such. Report private working notes or inaccessible links in a project-authored description. When reviewing an issue update, compare the published revision with the wording authorized for publication and its local snapshot, if present. Check that any affected implementation notes reflect the edit. Private deliberations and pending drafts are expected to differ from the live issue.
+- When reviewing a new proposal, check that its title asks a question ending in a question mark if the implementation decision was open when the issue was drafted.
+- When reviewing issue creation, check that the draft included a label recommendation and the published labels match the maintainer’s decision. For labels that affect automation, verify the stated effect against the current workflow. If the decision record is unavailable, report that limit.
+- For issues with local material, compare their live state with the [issue notes and archive](../../topics/scratchpad.md#notes-about-issues). Check that closed issues are archived, reopened issues are back with active work, and moved snapshots, supporting files and links can still be followed.
+- Trace a claim that a feature shipped to the published tag, its specifications and checks. Flag a prematurely closed issue or a shipped, fully satisfied issue left open. Check partial deliveries and standing issues against their own scope.
+- Check that shipped backends have the corresponding box marked in the [host-language checklist](https://github.com/jdevuyst/kio/issues/4). Use the release guide’s [publication procedure](../publish-release/SKILL.md#publish-and-verify) for the applicable timing.
+
+For a release with issue-backed changes, sample its [commit references](../implement-issue/SKILL.md#commit-references) and follow them to the published version named on each issue. Check a complete and a partial or standing issue when available. Look for an issue closed on merge before publication, a lost reference after consolidation, a duplicate release notice, and a completion claim reverted before shipping. Workflow-maintained incident alerts have their own closure rules.
+
+Report the issues and releases examined, any discrepancies and the limits of available evidence. Follow the [audit repair policy](../../topics/audit-fix-mode.md) when acting on findings.

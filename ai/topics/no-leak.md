@@ -4,8 +4,8 @@ Pointer: read when writing or reviewing any checked-in **public** file other tha
 
 The repo already states three specific cases of this rule:
 
-- **`scratchpad/` references** — [`scratchpad.md`](scratchpad.md): nothing checked in may name the gitignored notes directory.
-- **`ROADMAP` hygiene** — [`roadmap.md`](roadmap.md): no bookkeeping phrasing, no session-relative framing.
+- **`scratchpad/` references** — [`scratchpad.md`](scratchpad.md): public artifacts must stand on their own. Repository-maintenance guidance may describe the convention for local notes.
+- **GitHub Issues** — [Issue guidance](issues.md) covers the public description and private working notes.
 - **Comment discipline** — [`comments.md`](comments.md): no task/fix/caller context, no historical residue.
 
 This page is the general principle those three specialize, plus the full catalogue of leak classes and the scope the rule governs.
@@ -17,7 +17,7 @@ The rule governs the **public project artifacts** — the files a clone publishe
 - `specs/`
 - `evidence/`
 - `docs/` except `docs/blog/*.md`
-- `README.md`, `ROADMAP.md`, `INSTALL.md`, `KIO-FOR-AGENTS.md`, `TERMINOLOGY.md`
+- `README.md`, `INSTALL.md`, `KIO-FOR-AGENTS.md`, `TERMINOLOGY.md`
 - `kio-rs/` source and its comments (and any future compiler crate)
 - `ci/`
 - `test-data/`
@@ -46,7 +46,7 @@ Each class below is context that belongs to the session/machine/user, not to the
 - **User identity and private rationale** — the user's name or email in prose; the *why-the-user-wanted-it* (cost, business pressure, personal preference, "to save money", "because the user dislikes X"). Describe what changed and the technical reason, never the user's private motive. The comment-discipline case names the comment-specific form ([`comments.md`](comments.md): no task/fix/caller context); this generalizes it to every public artifact and to private *motive*, not just task context.
 - **Agent-orchestration mechanics** — "we ran N agents", "the integration agent merged", agent/session IDs, fan-out narration, "in parallel across worktrees". The artifact records *what the code does*, not *how the work was coordinated*. Orchestration belongs in the agent-guidance layer (for local running, [`local-performance.md`](local-performance.md)), not in a spec, comment, or commit message.
 - **Agent-guidance links from public docs** — outside the exempt blog post bodies, public reader-facing files must not point readers into `AGENTS.md`, `ai/topics/`, or `ai/skills/`. Those files are for agents and maintainers operating inside this repo, not part of the public documentation surface. If the target material is genuinely user-facing, move or summarize it in `specs/`, `docs/`, `README.md`, `TESTING.md`, or `CONTRIBUTING.md`; otherwise omit the link.
-- **Session-relative dates and framing** — "today", "this week", "currently", "as of this session", "recently", "now we". A published file is read at an unknown future time; a session-relative anchor is stale the moment the session ends. State the durable fact (a version, a concrete date when one is genuinely needed, an unconditional present-tense description), not the relative one. The `ROADMAP` case ([`roadmap.md`](roadmap.md)) names the in-flight / bookkeeping form of this.
+- **Session-relative dates and framing** — "today", "this week", "currently", "as of this session", "recently", "now we". A published file is read at an unknown future time; a session-relative anchor is stale the moment the session ends. State the durable fact (a version, a concrete date when one is genuinely needed, an unconditional present-tense description), not the relative one.
 - **Machine-state diagnoses phrased as guidance** — "X isn't on PATH here, so export …", a fixed remedy for one box's filesystem layout, an env-var recipe that assumes one machine's cache location. The durable form is symptom-conditional ("if mise-provisioned tools aren't found in non-interactive shells, check that the shims directory is on that shell's PATH") or a pointer to the owning tooling doc; the machine-state instance belongs in the session report or untracked local notes, never in the repo.
 - **Maintainer-preference mandates** — one person's workflow choice stated as a universal rule: "always develop in sibling worktrees", "never run more than one build", an alias or personal global skill assumed present. Different maintainers on different machines have different workflows; tracked guidance states repo facts and conditional advice, not one workflow as law.
 

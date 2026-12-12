@@ -15,7 +15,7 @@ Authenticate the working-tree state, intended branch/remote and published bounda
 Inventory subjects, authors, net diffs and dependencies economically. Prefer far fewer large coherent commits while keeping the major outcomes below separate. Other related fixes, optimizations and refactors can share one reviewed outcome; separate unrelated compiler/CI changes when useful. Local checkpoint or finding counts do not dictate publication commit counts. Include paired specs/docs/tests/migrations with their implementation, and retain mandated metadata such as Host API stability transition trailers. Reorder within the proposed unpublished range when useful, preserving dependencies and meaningful intermediate states; do not hide unsupported partial work or erase behavioral authority.
 
 Each major new feature or major change gets its own standalone publication
-commit; new backends and implemented `ROADMAP.md` features always qualify.
+commit; new backends always qualify.
 Keep its related implementation fixes/refactors and paired specs, docs, tests
 and migrations together. Do not combine separate major outcomes or fold
 unrelated work into their commits. Shared prerequisites may precede them in
@@ -26,6 +26,8 @@ Each blog post gets its own standalone publication commit. Include only that
 post and its directly required assets or harnesses, not other posts or unrelated
 release, implementation or documentation work. Revisions to a published post
 also stay separate from unrelated changes.
+
+Inventory issue references alongside attribution. Carry the [issue trailers](../implement-issue/SKILL.md#commit-references) onto the consolidated commits that deliver the corresponding work. Review earlier plain references and preserve their meaning. Compare the old and new issue lists by group as part of the final trailer check. Combining, splitting or reverting work can change which commit completes an issue; justify that against the final tree. A partial fix or standing checklist keeps its contribution reference.
 
 Present a concrete old-to-new grouping, boundary, order and proposed messages before execution, identifying the major outcomes that receive standalone commits. Subjects are short and name salient features, breaks, fixes, optimizations or refactors; bodies add only necessary technical impact, rationale and validation. Never put session links, scratchpad/evidence paths, orchestration or private context in messages. Relevant public technical references and required attribution/metadata remain appropriate. Keep detailed authority/review receipts separately available to the reviewer.
 

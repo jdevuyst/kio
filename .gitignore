@@ -13,6 +13,9 @@
 # Local planning scratchpad
 /scratchpad/
 
+# Local Codex configuration
+/.codex/
+
 # Build artifacts emitted by `kio build` test cases
 test-data/goldens/**/out/
 test-data/emissions/**/out/

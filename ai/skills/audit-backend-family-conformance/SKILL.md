@@ -557,8 +557,7 @@ If a new family row has been added to the README's Language families table since
 
 - At least one shipping per-backend page declares the new family. An empty row
   presents an unbuilt public family as current and is a finding under
-  AGENTS.md § Universal rules — Aspirational content lives only in
-  `ROADMAP.md`.
+  AGENTS.md § Universal rules — Public proposals belong in GitHub Issues.
 - If the new family's defining traits overlap heavily with an existing family, surface the overlap — the taxonomy refinement may have introduced redundancy.
 
 ## 7. Stale family declarations

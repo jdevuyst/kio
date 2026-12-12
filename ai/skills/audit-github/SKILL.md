@@ -110,6 +110,12 @@ recovery machinery retained after its stated purpose has ended.
   Verify complete generated workflow freshness through `release-workflow.cjs`,
   not a partial changed-line comparison. Failed, cancelled and skipped preflight
   must block hosting despite the generated host's `always()` condition.
+- Compare checked [host-language backends](https://github.com/jdevuyst/kio/issues/4)
+  with the latest published compiler’s host targets. An accepted backend on
+  an unreleased branch stays unchecked. Trace the handoff from
+  [backend acceptance](../add-backend/SKILL.md#acceptance-and-reporting)
+  to [release verification](../publish-release/SKILL.md#publish-and-verify).
+  If the live issue is unavailable, report the comparison as unverified.
 - Locate the first irreversible publication, including immutable GitHub release
   assets, and verify that it is explicitly identified as the point of no return.
   Trace actual `needs` edges and conditions through generated/reusable workflows:

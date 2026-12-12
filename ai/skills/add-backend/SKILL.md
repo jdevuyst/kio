@@ -1492,6 +1492,13 @@ not hidden) and the backend does not land through this skill. If the host can
 express the shape, fix the emitter; if it genuinely cannot, stop and surface
 the caveat to the user.
 
+In the release handoff, identify the new target’s entry in the
+[host-language backend checklist](https://github.com/jdevuyst/kio/issues/4).
+Its checkbox means that users can obtain a release containing the backend.
+Leave it unchecked while implementing, accepting and merging the backend.
+The [release skill](../publish-release/SKILL.md#publish-and-verify) owns the
+update after publication.
+
 Report: the release decision (stable line, ecosystem-native public floor,
 gating features and stable source/manifest language modes, exact repository
 resolution including delegated sub-toolchains, and floor/resolution evidence),

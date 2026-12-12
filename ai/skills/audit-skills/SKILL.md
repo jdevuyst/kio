@@ -17,7 +17,7 @@ Read AGENTS.md before starting; navigate to relevant `ai/topics/<topic>.md` file
 Walk AGENTS.md and every file under `ai/topics/` and identify sections that read as **contracts** — sections whose violation would be considered a bug rather than a style nit. Heuristics:
 
 - Sections whose heading or body contains "non-negotiable", "hard rule", "must never", "must", "MUST", "is non-negotiable", "is forbidden".
-- Sections that name a file as a contract (e.g. `ai/topics/roadmap.md` carries explicit rules; `ai/topics/specs.md` says specs are contracts).
+- Sections that name a file as a contract (e.g. `ai/topics/issues.md` carries explicit rules; `ai/topics/specs.md` says specs are contracts).
 - The numbered structural rules sprinkled throughout (open-world checks, partial-implementation rules, surface-form removal, etc.).
 
 Compile the list. Each entry should map to one or more audit skills.

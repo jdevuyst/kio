@@ -33,7 +33,7 @@ Also scan tracked files for stale links:
 
 ```sh
 git grep -nE 'ai/topics/(dev-env|ci|parallel-agents)\.md|dev-env\.md|parallel-agents\.md' -- \
-  AGENTS.md ai/ ci/ .github/ docs/ specs/ README.md ROADMAP.md CONTRIBUTING.md TESTING.md |
+  AGENTS.md ai/ ci/ .github/ docs/ specs/ README.md CONTRIBUTING.md TESTING.md |
   grep -v 'ai/skills/audit-local-running-guidance/SKILL.md'
 ```
 

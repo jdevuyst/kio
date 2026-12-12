@@ -12,7 +12,7 @@ Read [`ai/topics/open-world.md`](../../topics/open-world.md) and `specs/language
 
 ## 1. Suspect language in prose
 
-Grep `specs/`, `docs/`, `ROADMAP.md`, `README.md`, and `kio-rs/` doc-comments for resolution-shape phrasing that is hard to make open-world:
+Grep `specs/`, `docs/`, `README.md`, and `kio-rs/` doc-comments for resolution-shape phrasing that is hard to make open-world:
 
 - "longest match" / "longest prefix" / "most specific"
 - "unique X" / "the only" / "the single"

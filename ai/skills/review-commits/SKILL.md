@@ -33,7 +33,7 @@ For each commit in the window:
 - **Authorship** — Check the Git author and co-author trailers against the people and agent types that authored the change. For consolidated work, compare each commit with the attribution in its approved group and archived inputs, grouping model variants under their agent type. Verify that the final outgoing commits still carry those credits after signing.
 - **DCO sign-off** — unsigned commits are normal on unpushed/local work; sign-off is added only when the user asks, immediately before a push (AGENTS.md § Universal rules — Commits, sign-off, and push). Don't flag a missing `Signed-off-by:` as a hygiene defect — just report whether the window is fully signed, since it must be before it can be pushed.
 - **Message accuracy** — does the message accurately describe the diff? Watch for overclaim ("fix issue #X" when only one of X's sub-cases is handled), generic verbs that hide content ("update", "tweak"), and missing scope prefixes if the repo uses them.
-- **Granularity** — prefer far fewer large coherent publication commits. Each major new feature or major change needs its own standalone publication commit; new backends and implemented `ROADMAP.md` features always qualify. Include its related fixes/refactors and paired specs/docs/tests/migrations, not unrelated work or separate major outcomes. Judge significance by meaning, not diff size or checkpoint count. Other related changes may share a coherent commit; shared prerequisites may occupy earlier commits. Local checkpoints are allowed, but prepare them before publication with [`prepare-commits`](../prepare-commits/SKILL.md), never an unapproved rewrite.
+- **Granularity** — prefer far fewer large coherent publication commits. Each major new feature or major change needs its own standalone publication commit; new backends always qualify. Include its related fixes/refactors and paired specs/docs/tests/migrations, not unrelated work or separate major outcomes. Judge significance by meaning, not diff size or checkpoint count. Other related changes may share a coherent commit; shared prerequisites may occupy earlier commits. Local checkpoints are allowed, but prepare them before publication with [`prepare-commits`](../prepare-commits/SKILL.md), never an unapproved rewrite.
 - **Messages** — concise subjects name salient features, breaks, fixes, optimizations or refactors; bodies retain necessary technical impact/rationale/validation, not every checkpoint. No session links or private context. Neighboring verbose history is not authority to repeat it. Required public metadata trailers and author attribution remain intact.
 
 ## 3. Behavioral-contract authority
@@ -278,12 +278,11 @@ Look at the diff for the window:
 - Commit messages claiming "fix issue #X" — verify the full issue is handled, not just a slice. If incremental, the commit message should say so.
 - New `unreachable!` / "not supported" arms without a spec rule backing them.
 
-## 6. ROADMAP and authorization
+## 6. Issue scope and authority
 
-Check `ROADMAP.md` changes in the window:
+Compare issue-backed changes with the published issue and its accepted scope. Check implementation and validation before treating the work as complete. Publication of a proposal alone establishes no authority to implement a disputed contract.
 
-- Threads that settled into `specs/` should have had their ROADMAP entry removed in the same commit. Flag mismatches.
-- New ROADMAP entries — does the available authority record establish the explicit exact-text approval required by AGENTS.md and ai/topics/roadmap.md? Preserve that evidence for review without requiring session links or approval narration in the commit message.
+For issue-backed commits, verify the number, contribution or completion status, and retention through consolidation against the original groups and net released changes. Flag premature closing keywords. See [issue trailers](../implement-issue/SKILL.md#commit-references).
 
 ## 7. Scope / velocity smells
 
@@ -325,7 +324,7 @@ Structure the report as a narrative, not a flat list. Suggested shape:
 4. **Contract-authority and scope ledger** — each normative behavior delta and its authority, any unverified/unauthorized blocker, and each material finding’s disposition or unresolved scope decision.
 5. **Pairing gaps** — implementation that landed without its expected spec / docs / test / version-mirror counterpart.
 6. **Partial work introduced** — TODOs, carve-outs, overclaimed fixes.
-7. **ROADMAP / authorization** — settled threads still listed, new entries without paper trail.
+7. **Issue scope and authority** — changes that exceed an accepted proposal or misstate its completion.
 8. **Recommended follow-up audits** — which `audit-*` skills are worth running now.
 9. **Working-tree context** — what else is in flight locally.
 
