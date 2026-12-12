@@ -39,7 +39,7 @@ content identity; it never reads replacement documentation from the current
 directory.
 
 The bare command gives a short entry point identifying the bundled version and
-content identity, naming the four operations, and pointing to
+content identity, naming the available operations, and pointing to
 `kio manual cat docs/README.md`, `kio manual cat KIO-FOR-AGENTS.md`, and
 `kio manual tree`. There is no search or partial-read operation: export the tree
 to use ordinary local tools.
@@ -50,6 +50,7 @@ to use ordinary local tools.
 kio manual ls [path]
 kio manual tree [path]
 kio manual cat <path>
+kio manual skill
 kio manual export [--format=tar.gz-concat|tar|tar.gz]
 ```
 
@@ -64,6 +65,12 @@ kio manual export [--format=tar.gz-concat|tar|tar.gz]
   directory.
 - `cat` requires one regular-file path and writes that complete file's exact
   bytes to stdout, without a banner, decoration, or appended newline.
+- `skill` takes no operands and writes a complete UTF-8 `SKILL.md` to stdout,
+  including on a terminal. Its YAML header names the skill `kio` and
+  describes when to use it. The body directs the agent to run
+  `kio manual cat KIO-FOR-AGENTS.md` with the project’s compiler. The command
+  creates no files. The skill is a separate output, outside the manual tree
+  and its archives.
 - `export` writes the complete archive to stdout and refuses binary output to
   a terminal. The format option accepts either `--format=VALUE` or
   `--format VALUE`; the default is `tar.gz-concat`.

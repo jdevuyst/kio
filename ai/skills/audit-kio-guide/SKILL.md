@@ -28,6 +28,11 @@ bundle, not the consuming project's filesystem. Check the guide's manual
 commands against the actual binary and use `audit-bundled-docs` for full
 inventory, packaging, and native extraction acceptance.
 
+Check `kio manual skill` for the name `kio`, a description that
+covers working with Kio code, packages and tools, and a working command to read this guide
+with the installed compiler. Keep the workflow in the guide so installed
+skills do not freeze a copy of it.
+
 ## 2. Portable workflow versus repository maintenance
 
 The root guide must make sense in an unrelated project with an installed

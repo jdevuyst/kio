@@ -207,7 +207,7 @@ for container in doc cache dep sig manual; do
     || fail "kio $container --help: non-zero exit"
   [ -n "$kids" ] || fail "kio $container --help: no child subcommands parsed (help-parse regression?)"
   if [ "$container" = manual ]; then
-    for operation in ls tree cat export; do
+    for operation in ls tree cat skill export; do
       printf '%s\n' "$kids" | grep -qxF "$operation" \
         || fail "manual help omits operation $operation"
     done

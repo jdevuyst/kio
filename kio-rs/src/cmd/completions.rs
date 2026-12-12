@@ -273,7 +273,7 @@ fn render_bash() -> String {
         if s.name == "manual" {
             out.push_str("        manual)\n");
             out.push_str("            if (( cword == i + 1 )); then\n");
-            out.push_str("                COMPREPLY=( $(compgen -W 'ls tree cat export -h --help' -- \"$cur\") )\n");
+            out.push_str("                COMPREPLY=( $(compgen -W 'ls tree cat skill export -h --help' -- \"$cur\") )\n");
             out.push_str("            elif [ \"${words[i+1]}\" = export ]; then\n");
             out.push_str("                if [ \"$prev\" = --format ]; then\n");
             out.push_str("                    COMPREPLY=( $(compgen -W 'tar.gz-concat tar tar.gz' -- \"$cur\") )\n");
@@ -384,7 +384,9 @@ fn render_zsh() -> String {
             out.push_str(
                 "                    if (( original_current == manual_index + 1 )); then\n",
             );
-            out.push_str("                        _values 'manual operation' ls tree cat export\n");
+            out.push_str(
+                "                        _values 'manual operation' ls tree cat skill export\n",
+            );
             out.push_str(
                 "                    elif [[ $original_words[manual_index+1] == export ]]; then\n",
             );
@@ -490,7 +492,7 @@ fn render_fish() -> String {
     }
     for s in grammar::subcommands() {
         if s.name == "manual" {
-            out.push_str("complete -c kio -n '__fish_seen_subcommand_from manual; and not __fish_seen_subcommand_from ls tree cat export' -a 'ls tree cat export'\n");
+            out.push_str("complete -c kio -n '__fish_seen_subcommand_from manual; and not __fish_seen_subcommand_from ls tree cat skill export' -a 'ls tree cat skill export'\n");
             out.push_str("complete -c kio -n '__fish_seen_subcommand_from manual; and __fish_seen_subcommand_from export' -l format -r -a 'tar.gz-concat tar tar.gz'\n");
             continue;
         }

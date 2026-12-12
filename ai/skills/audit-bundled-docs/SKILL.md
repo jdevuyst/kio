@@ -30,6 +30,12 @@ for all-file parity, long paths, binary assets, empty bodies, malformed paths,
 wrong entry kinds, output failures, and terminal archive refusal. Inspect
 causal negative evidence rather than relying only on a green check.
 
+Verify that `kio manual skill` emits a standalone `kio/SKILL.md`
+from an unrelated directory without installing files. Check terminal and
+redirected output, invalid arguments, and write failures. Confirm that the
+skill is absent from the virtual tree and archive and that its guide command
+reads the exact bundled source.
+
 ## Freshness and packaging
 
 Inspect the ordinary CI freshness check and its shared packer implementation.

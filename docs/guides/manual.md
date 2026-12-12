@@ -18,6 +18,24 @@ For a keyword from the terminal or editor, run `kio explain unused-import` with 
 
 For precise language rules, read `kio manual cat specs/language.md`.
 
+## Giving a coding agent the Kio guide
+
+Run `kio manual skill` to print a complete [Agent Skill](https://agentskills.io/specification).
+It tells the agent to read the guide from the project’s installed Kio
+compiler, so the guidance follows the compiler version.
+
+Save the output as `kio/SKILL.md` under a directory your agent scans
+for skills. For example, for a project that uses `.agents/skills/`, first
+check that you will not overwrite an existing skill, then run:
+
+```sh
+mkdir -p .agents/skills/kio
+kio manual skill > .agents/skills/kio/SKILL.md
+```
+
+The agent needs access to the project’s `kio` executable. You can also
+read the guide directly with `kio manual cat KIO-FOR-AGENTS.md`.
+
 ## Discovering and reading files
 
 ```sh

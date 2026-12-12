@@ -17,6 +17,13 @@ mkdir "$workspace/unrelated"
 cd "$workspace/unrelated"
 
 git -C "$root" ls-files -- docs specs KIO-FOR-AGENTS.md TERMINOLOGY.md | LC_ALL=C sort >../inventory
+"$KIO_BIN" manual skill >../skill
+"$KIO_BIN" --no-cache manual skill --no-cache >../skill-repeat
+cmp ../skill ../skill-repeat
+[ "$(sed -n '1p' ../skill)" = '---' ] || fail 'skill lacks YAML frontmatter'
+grep -Fx 'name: kio' ../skill >/dev/null || fail 'missing skill name'
+grep -F 'kio manual cat KIO-FOR-AGENTS.md' ../skill >/dev/null || fail 'missing guide command'
+[ -z "$(ls -A)" ] || fail 'skill wrote into the current directory'
 "$KIO_BIN" manual ls >../root-list
 printf 'KIO-FOR-AGENTS.md\nTERMINOLOGY.md\ndocs/\nspecs/\n' >../expected-list
 cmp ../expected-list ../root-list
@@ -79,6 +86,8 @@ reject cat docs/missing.md
 reject ls KIO-FOR-AGENTS.md
 reject tree docs extra
 reject search
+reject skill extra
+reject skill --format=tar
 reject export --format=zip
 reject export extra
 
@@ -96,10 +105,13 @@ check() {
   _kio
 }
 check kio manual ''
-for operation in ls tree cat export; do
+for operation in ls tree cat skill export; do
   [[ " ${COMPREPLY[*]} " == *" $operation "* ]] || exit 1
 done
 [[ " ${COMPREPLY[*]} " != *--format* ]]
+check kio manual skill ''
+[[ " ${COMPREPLY[*]} " != *--format* ]]
+[[ " ${COMPREPLY[*]} " != *' export '* ]]
 check kio manual export --format ''
 [[ " ${COMPREPLY[*]} " == *' tar.gz-concat '* ]]
 [[ " ${COMPREPLY[*]} " == *' tar '* ]]

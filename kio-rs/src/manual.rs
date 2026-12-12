@@ -4,8 +4,10 @@ use std::io::{self, IsTerminal, Write};
 const INDEX: &str = include_str!(concat!(env!("OUT_DIR"), "/index.tsv"));
 const PAYLOAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/payload.tar.gz-concat"));
 
+const KIO_SKILL: &str = include_str!("kio-skill.md");
+
 const HELP: &str =
-    "Usage: kio manual [ls [path] | tree [path] | cat <path> | export [--format=FORMAT]]
+    "Usage: kio manual [ls [path] | tree [path] | cat <path> | skill | export [--format=FORMAT]]
 
 Read bundled documentation offline.
 
@@ -13,21 +15,23 @@ Subcommands:
   ls       List immediate children (default: virtual root).
   tree     List the complete subtree (default: virtual root).
   cat      Write one complete file's original bytes to stdout.
+  skill    Write the Kio agent skill to stdout.
   export   Write the complete archive to stdout; refuses a terminal.
 
 Options:
   -h, --help    Show this help and exit.
 
 Start reading:
-  kio manual cat docs/README.md
-  kio manual cat KIO-FOR-AGENTS.md
-  kio manual cat TERMINOLOGY.md
+  {base}/docs/README.md
+  {base}/KIO-FOR-AGENTS.md
+  {base}/TERMINOLOGY.md
 
 Discover contents: kio manual tree
 Archive formats and extraction: kio manual export --help";
 
 fn help(operation: Option<&str>) -> String {
     let body = match operation {
+        Some("skill") => "Usage: kio manual skill\n\nWrite the complete kio/SKILL.md to stdout. The skill directs an agent to\nread {base}/KIO-FOR-AGENTS.md with the project's compiler. No files are installed.".into(),
         Some("export") => EXPORT_HELP.to_owned(),
         Some("cat") => "Usage: kio manual cat <path>\n\nWrite one complete bundled file's exact bytes to stdout.\nDiscover paths: kio manual tree".into(),
         Some("ls") => "Usage: kio manual ls [path]\n\nList immediate children of a bundled directory, one per line.\nThe default is the virtual root; directory names end with /.".into(),
@@ -267,8 +271,25 @@ fn execute(args: &[String], output: &mut impl Write, terminal: bool) -> Result<(
     let usage = |message: String| (2, message);
     let io_error = |error: io::Error| (1, format!("reading or writing bundled manual: {error}"));
     let Some(operation) = args.first().map(String::as_str) else {
-        writeln!(output, "Bundled documentation for {} (bundle {})\n\nOperations: ls, tree, cat, export\nRead: kio manual cat docs/README.md\nAgent workflow: kio manual cat KIO-FOR-AGENTS.md\nDiscover: kio manual tree\nHelp: kio manual --help",
-            kio_lang::version_line(false), INDEX.lines().last().expect("manual identity").strip_prefix("identity\t").expect("manual identity field")).map_err(io_error)?;
+        let identity = INDEX
+            .lines()
+            .last()
+            .expect("manual identity")
+            .strip_prefix("identity\t")
+            .expect("manual identity field");
+        let entry = kio_lang::documentation_help(
+            "Operations: ls, tree, cat, skill, export
+Read: {base}/docs/README.md
+Agent workflow: {base}/KIO-FOR-AGENTS.md
+Discover: kio manual tree
+Help: kio manual --help",
+        );
+        writeln!(
+            output,
+            "Bundled documentation for {} (bundle {identity})\n\n{entry}",
+            kio_lang::version_line(false)
+        )
+        .map_err(io_error)?;
         return Ok(());
     };
     if matches!(operation, "-h" | "--help") && args.len() == 1 {
@@ -276,11 +297,16 @@ fn execute(args: &[String], output: &mut impl Write, terminal: bool) -> Result<(
         return Ok(());
     }
     if args.len() == 2 && matches!(args[1].as_str(), "-h" | "--help") {
-        if !matches!(operation, "export" | "ls" | "tree" | "cat") {
+        if !matches!(operation, "export" | "ls" | "tree" | "cat" | "skill") {
             return Err(usage(format!("unknown manual operation {operation:?}")));
         }
         writeln!(output, "{}", help(Some(operation))).map_err(io_error)?;
         return Ok(());
+    }
+    if operation == "skill" && args.len() == 1 {
+        return output
+            .write_all(KIO_SKILL.as_bytes())
+            .map_err(io_error);
     }
     let entries = entries();
     match operation {
@@ -395,6 +421,55 @@ mod tests {
             false,
         )?;
         Ok(output)
+    }
+
+    #[test]
+    fn reading_suggestions_pair_manual_commands_with_release_links() {
+        let entry = String::from_utf8(invoke(&[]).unwrap()).unwrap();
+        let help = String::from_utf8(invoke(&["--help"]).unwrap()).unwrap();
+        for path in ["docs/README.md", "KIO-FOR-AGENTS.md", "TERMINOLOGY.md"] {
+            let link = format!(
+                "kio manual cat {path} ({}/{path})",
+                kio_lang::KIO_DOCS_BASE_URL
+            );
+            assert!(help.contains(&link), "{help}");
+            if path != "TERMINOLOGY.md" {
+                assert!(entry.contains(&link), "{entry}");
+            }
+            assert!(!invoke(&["cat", path]).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn skill_is_ready_to_save_and_reads_the_bundled_guide() {
+        let bytes = invoke(&["skill"]).unwrap();
+        let mut terminal = Vec::new();
+        execute(&["skill".into()], &mut terminal, true).unwrap();
+        assert_eq!(terminal, bytes);
+        let text = std::str::from_utf8(&bytes).unwrap();
+        let (header, body) = text
+            .strip_prefix("---\n")
+            .unwrap()
+            .split_once("\n---\n")
+            .unwrap();
+        let mut fields = header.lines();
+        assert_eq!(fields.next(), Some("name: kio"));
+        assert!(
+            fields
+                .next()
+                .unwrap()
+                .strip_prefix("description: ")
+                .is_some_and(|s| !s.trim().is_empty())
+        );
+        let path = body
+            .split_once("`kio manual cat ")
+            .unwrap()
+            .1
+            .split_once('`')
+            .unwrap()
+            .0;
+        assert_eq!(path, "KIO-FOR-AGENTS.md");
+        assert!(!invoke(&["cat", path]).unwrap().is_empty());
     }
 
     #[test]
@@ -517,6 +592,8 @@ mod tests {
             vec!["cat", "docs/missing.md"],
             vec!["cat", "docs/README.md/"],
             vec!["search"],
+            vec!["skill", "extra"],
+            vec!["skill", "--format=tar"],
             vec!["export", "--format=zip"],
             vec!["export", "extra"],
             vec!["tree", "docs", "extra"],
@@ -554,6 +631,7 @@ mod tests {
             vec!["ls"],
             vec!["tree"],
             vec!["cat", "docs/README.md"],
+            vec!["skill"],
             vec!["export"],
             vec!["export", "--format=tar"],
             vec!["export", "--format=tar.gz"],
