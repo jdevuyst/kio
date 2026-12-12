@@ -78,6 +78,11 @@ This is judgment-only: ai/topics/readme.md says "consider" adding. Surface candi
 
 Two READMEs are **listing pages** for a package registry / marketplace, not repo entry points: `kio-rs/README.md` (the crates.io page for `kio-lang`) and `tools/vscode-kio/README.md` (the VS Code Marketplace / Open VSX page). Both are approval-gated (AGENTS.md § Universal rules) and follow rules the root README does not:
 
+For the `kio-lang` listing, compare the described binaries with the Cargo
+manifest and the Rust library operations with the supported `kio_lang::api`
+module. Follow the Rust API guide link to the crate-root introduction and
+check that its quick start uses the supported import path.
+
 - **Anchor-sourced from the landing page and root README.** The prose draws from the website landing page (`website/.vitepress/theme/components/Landing.vue`, the accessible voice) and the root `README.md` (the expert voice), preferring the landing page's phrasing. Both open on the shared anchor — "Kio is an ultra-portable, embeddable programming language that compiles to host languages — write a package once and run it in any of them" — with the first "Kio" linked to the website. A drifted anchor or a missing opening link is a finding.
 - **Only what the platform doesn't already render.** crates.io and the Marketplace surface `homepage`, `repository`, and `license` from the manifest (`Cargo.toml` / `package.json`) in their own chrome. A listing README that repeats them — a "see the website / GitHub" paragraph, a license restatement beyond the conventional one-liner — is redundant; flag it. The README carries the one thing the manifest can't: a real sentence about what the artifact is.
 - **Describe the artifact; don't half-explain the language.** A listing README says what *this* package is (the crate is the `kio` compiler / CLI; the extension is editor support) and links out for the rest. An arbitrary subset of language features or guarantees — "why just these three?" — is a finding. Usage the artifact itself genuinely needs is fine: the extension's Features / Requirements / Settings describe the extension, not the language.

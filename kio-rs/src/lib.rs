@@ -1,6 +1,48 @@
 #![forbid(dead_code)]
 
-//! Library entry point for the `kio-rs` implementation.
+//! Embed the Kio compiler through [`api`].
+//!
+//! ```
+//! # #[cfg(all(feature = "surface", feature = "cli", not(target_arch = "wasm32")))]
+//! # fn main() -> Result<(), kio_lang::api::Error> {
+//! use kio_lang::api::{compile, typecheck, Sources};
+//! use std::path::Path;
+//!
+//! let files = [
+//!     ("app.pkg.kio", r#"pkg app; bridge { api } build {
+//!         target (js, "web") { out "out/web"; }
+//!     }"#),
+//!     ("api.kio", "mod api; pub fn run() -> . { () }"),
+//! ];
+//! let sources = Sources::from_files(files)?;
+//! let report = typecheck(&sources)?;
+//! assert!(report.warnings().is_empty());
+//! let package = compile(&sources, Path::new("app.pkg.kio"), "web")?;
+//! assert!(package.files().iter().any(|file| file.path() == Path::new("package.json")));
+//! # Ok(())
+//! # }
+//! # #[cfg(not(all(feature = "surface", feature = "cli", not(target_arch = "wasm32"))))]
+//! # fn main() {}
+//! ```
+//!
+//! The example uses the supported application interface described under
+//! [API stability](#api-stability).
+//!
+//! ## API stability
+//!
+//! [`api`] is the supported application-facing interface for native builds
+//! with the `surface` and `cli` features, which are enabled by default. From
+//! its first release, compatible Cargo versions preserve its documented API
+//! and behavior, including the public types reached through its signatures.
+//! Diagnostics retain their documented structure. Wording and the set of
+//! diagnostics or highlight classes may evolve as compiler tooling improves.
+//!
+//! Public interfaces elsewhere in this crate expose evolving compiler
+//! implementation details. Applications that depend on those details should
+//! pin the compiler crate version. Kio source syntax, command-line interfaces,
+//! and generated host APIs have their own compatibility contracts.
+//!
+//! ## Compiler front ends
 //!
 //! Two binary front-ends share the bulk of the compiler:
 //!
@@ -114,26 +156,38 @@
 mod par;
 mod timing;
 
+#[cfg(all(feature = "surface", feature = "cli", not(target_arch = "wasm32")))]
+pub mod api;
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod ast;
 pub(crate) mod build_target;
 #[cfg(all(feature = "surface", feature = "cli"))]
 pub(crate) mod builtin_docs;
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod codes;
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod comptime;
 pub(crate) mod config_fields;
 // `package_collection` holds core type definitions and the workspace-walk
 // cluster used by the CLI drivers while keeping pure types available
 // with `cli` off.
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod package_collection;
 // `doc` / `doc_entry` are the pure doc-comment AST (`DocComment`,
 // `DocBlock`, …) the pretty-printer and the Kiodoc renderer both
 // consume; they carry no fs / process, so they stay core.
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod diagnostic;
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod doc;
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod doc_entry;
 mod doc_markup;
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod error;
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod exit_code;
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod file_kind;
 // `git_dep` resolves a `source { git; ref }` dependency: it drives `git`
 // to clone into the per-user cache and check out the locked / resolved
@@ -141,26 +195,37 @@ pub mod file_kind;
 // the same command-level materialization step as `package_collection`,
 // so it is `cli`-gated alongside it.
 #[cfg(feature = "cli")]
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod git_dep;
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod host_descriptor;
 mod naming;
 mod native_path;
 mod numeric_literal;
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod pass;
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod path_display;
 // The `Pipeline` trait the two binaries' front-ends impl. Pure — it
 // references only `package_collection` core types and the phase AST — so it
 // stays core; the fs-coupled compile drivers that *use* it live in
 // the `cli`-gated `cmd` layer.
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod backends;
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod pipeline;
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod pretty;
 // The lexical scope walk over the Surface AST — the shared "what names
 // are in scope at this byte offset?" candidate source behind LSP and
 // REPL completion. Pure over the always-compiled AST, so it stays core.
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod scope_walk;
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod sig;
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod span;
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod tokens;
 #[cfg(feature = "cli")]
 mod unused_code;
@@ -173,20 +238,25 @@ mod unused_code;
 // entirely, leaving only the parse → typecheck → elaborate → eval
 // pipeline. Gated together with `crate::run` below.
 #[cfg(feature = "cli")]
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod cache;
 #[cfg(feature = "cli")]
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod cmd;
 
 // Full-surface support modules, including shared compile-time normalization
 // and the source adapters that prepare its input.
 #[cfg(all(feature = "surface", feature = "cli"))]
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod kiodoc;
 #[cfg(feature = "surface")]
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod normalization;
 // In-memory normalization for embedding hosts. Reachable with `surface`
 // alone — no `cli` / `repl` — because it feeds source into the pipeline in
 // memory and never links the fs/process driver layer.
 #[cfg(feature = "surface")]
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod normalize_source;
 
 // Prime modules. `prime::typer`, `prime::canonical`, and the pure strict-Kio'
@@ -196,6 +266,7 @@ pub mod normalize_source;
 // validator and statement-spine normalizer after `prime::lower`.
 // `prime::pipeline` stays behind the `prime` feature so the kio-prime driver
 // remains out of the surface-only compiler slice.
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod prime;
 
 // LSP server scaffold (`kio lsp`). Diagnostics-on-save over
@@ -204,18 +275,21 @@ pub mod prime;
 // when `full` is also on; the `lsp` cargo feature gates the
 // module and the `kio lsp` subcommand alike.
 #[cfg(all(feature = "surface", feature = "lsp", feature = "cli"))]
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod lsp;
 
 // Shared REPL inspector core. This excludes terminal dependencies so
 // browser wrappers can reuse command parsing and session state without
 // reedline / notify.
 #[cfg(feature = "repl-core")]
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod repl_core;
 
 // Module inspector (`kio repl`). An interactive prompt over `repl_core`.
 // The `repl` cargo feature implies `repl-core`, so the terminal UI and
 // wasm wrapper share command/session behavior.
 #[cfg(feature = "repl")]
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod repl;
 
 pub use exit_code::ExitCode;

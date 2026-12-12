@@ -519,6 +519,8 @@ mod tests {
                 column: 1,
                 message: "unused binding".to_owned(),
                 hint: None,
+                #[cfg(all(feature = "surface", not(target_arch = "wasm32")))]
+                fixes: Vec::new(),
             }],
             package_file: Some(PackageFileEntry {
                 file_path: manifest_path.clone(),

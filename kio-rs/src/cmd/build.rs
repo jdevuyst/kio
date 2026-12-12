@@ -503,54 +503,12 @@ fn build_one_package(
 
     // Share one exact sealed prefix across signature-consuming targets and
     // the advisory. A target still validates its draft at its usual point.
-    let prepared_build_signature = if selected.iter().any(|target| {
-        matches!(
-            BuildTarget::from_id(&target.backend),
-            Some(
-                BuildTarget::Js
-                    | BuildTarget::Ts
-                    | BuildTarget::Go
-                    | BuildTarget::Python
-                    | BuildTarget::Java
-                    | BuildTarget::Swift
-                    | BuildTarget::Haskell
-                    | BuildTarget::Rust
-            )
-        )
-    }) {
-        let package_name = &root_pkg
-            .package()
-            .package_file()
-            .expect("validated package")
-            .package_name;
-        let namespaces_for = |backend: BuildTarget| {
-            selected
-                .iter()
-                .filter(|target| BuildTarget::from_id(&target.backend) == Some(backend))
-                .map(|target| {
-                    NativeNames::resolve(target, package_name)
-                        .expect("preflight validates native names")
-                        .expect("host targets have native names")
-                        .code
-                })
-                .collect::<std::collections::BTreeSet<_>>()
-        };
-        let haskell_namespaces = namespaces_for(BuildTarget::Haskell);
-        let swift_namespaces = namespaces_for(BuildTarget::Swift);
-        let backends = selected
-            .iter()
-            .filter_map(|target| BuildTarget::from_id(&target.backend))
-            .collect::<Vec<_>>();
-        prepare_build_signature_for_targets(
-            root_pkg.package(),
-            pkg_dir,
-            &haskell_namespaces,
-            &swift_namespaces,
-            &backends,
-        )
-    } else {
-        None
-    };
+    let prepared_build_signature = prepare_signature_for_selected_targets(
+        root_pkg.package(),
+        pkg_dir,
+        &selected,
+        TargetIo::DISK,
+    );
 
     let advisory = if let Some(prepared) = &prepared_build_signature {
         crate::cmd::sig::unrecorded_breaking_for_existing(
@@ -666,43 +624,13 @@ fn build_one_package(
                         .output_portability
                         .push(warning);
                 }
-                if let Some(naming) = &target.naming {
-                    for entry in &naming.entries {
-                        let field = &entry.key;
-                        let name = entry.string_value();
-                        if let Some(reason) =
-                            native_package::explicit_import_issue(&target.backend, field, name)
-                        {
-                            workspace.operational_warnings.native_naming.push(
-                                NativeNamingWarning {
-                                    target: target.name().to_owned(),
-                                    field: field.clone(),
-                                    value: name.to_owned(),
-                                    issue: NativeNamingIssue::Import,
-                                },
-                            );
-                            policy.write(&mut cap.stderr, NativeNamingIssue::Import.code(), format_args!("target `{}`: {reason}. Choose a different `{field}` in the `naming` block to import this library normally (configured: `{}`).",
-                                target.name().escape_debug(),
-                                name.escape_debug()
-                            ));
-                        }
-                        if let Some(reason) =
-                            native_package::explicit_windows_issue(&target.backend, field, name)
-                        {
-                            workspace.operational_warnings.native_naming.push(
-                                NativeNamingWarning {
-                                    target: target.name().to_owned(),
-                                    field: field.clone(),
-                                    value: name.to_owned(),
-                                    issue: NativeNamingIssue::Windows,
-                                },
-                            );
-                            policy.write(&mut cap.stderr, NativeNamingIssue::Windows.code(), format_args!("target `{}`: {reason}. Choose a different `{field}` in the `naming` block for portable use (configured: `{}`).",
-                                target.name().escape_debug(),
-                                name.escape_debug()
-                            ));
-                        }
-                    }
+                for (warning, message) in target_naming_advisories(target) {
+                    policy.write(
+                        &mut cap.stderr,
+                        warning.issue.code(),
+                        format_args!("{message}"),
+                    );
+                    workspace.operational_warnings.native_naming.push(warning);
                 }
             }
             Err(BackendError::UnknownBackend(msg)) => {
@@ -849,6 +777,7 @@ struct SharedRoutedPackage<'a> {
     package_label: &'a str,
     routed: std::sync::OnceLock<Package<crate::ast::Routed>>,
     signature: Option<&'a PreparedBuildSignature>,
+    io: TargetIo<'a>,
 }
 
 impl<'a> SharedRoutedPackage<'a> {
@@ -863,6 +792,7 @@ impl<'a> SharedRoutedPackage<'a> {
             package_label,
             routed: std::sync::OnceLock::new(),
             signature: None,
+            io: TargetIo::DISK,
         }
     }
 
@@ -924,6 +854,122 @@ impl<'a> SharedRoutedPackage<'a> {
     }
 }
 
+pub(crate) fn target_naming_advisories(target: &TargetBlock) -> Vec<(NativeNamingWarning, String)> {
+    let mut warnings = Vec::new();
+    let Some(naming) = &target.naming else {
+        return warnings;
+    };
+    for entry in &naming.entries {
+        let field = &entry.key;
+        let name = entry.string_value();
+        for (issue, reason, action) in [
+            (
+                NativeNamingIssue::Import,
+                native_package::explicit_import_issue(&target.backend, field, name),
+                "to import this library normally",
+            ),
+            (
+                NativeNamingIssue::Windows,
+                native_package::explicit_windows_issue(&target.backend, field, name),
+                "for portable use",
+            ),
+        ] {
+            if let Some(reason) = reason {
+                let message = format!(
+                    "target `{}`: {reason}. Choose a different `{field}` in the `naming` block {action} (configured: `{}`).",
+                    target.name().escape_debug(),
+                    name.escape_debug()
+                );
+                warnings.push((
+                    NativeNamingWarning {
+                        target: target.name().to_owned(),
+                        field: field.clone(),
+                        value: name.to_owned(),
+                        issue,
+                    },
+                    message,
+                ));
+            }
+        }
+    }
+    warnings
+}
+
+/// A target's signature input and output destination. The disk path keeps
+/// the existing cache and preflight; a collected target touches neither.
+#[derive(Clone, Copy)]
+struct TargetIo<'a> {
+    memory: Option<&'a MemoryOutput<'a>>,
+}
+
+#[derive(Default)]
+struct MemoryOutput<'a> {
+    signature: Option<&'a str>,
+    files: std::sync::Mutex<std::collections::BTreeMap<PathBuf, Vec<u8>>>,
+}
+
+impl TargetIo<'_> {
+    const DISK: Self = Self { memory: None };
+
+    fn read_signature(self, cwd: &Path, package: &str) -> Result<Option<String>, BackendError> {
+        if let Some(output) = self.memory {
+            return Ok(output.signature.map(str::to_owned));
+        }
+        read_sig_content(cwd, package)
+    }
+
+    fn prepare(self, path: &Path) -> Result<(), BackendError> {
+        if self.memory.is_none() {
+            prepare_target_dir(path)?;
+        }
+        Ok(())
+    }
+
+    fn create_dir(self, path: &Path) -> Result<(), BackendError> {
+        if self.memory.is_none() {
+            fs::create_dir_all(path).map_err(|error| {
+                BackendError::Build(format!("cannot create `{}`: {error}", DisplayPath(path)))
+            })?;
+        }
+        Ok(())
+    }
+
+    fn write(
+        self,
+        root: &Path,
+        path: &Path,
+        content: impl AsRef<[u8]>,
+    ) -> Result<(), BackendError> {
+        if let Some(output) = self.memory {
+            let relative = path
+                .strip_prefix(root)
+                .expect("emitted file belongs to this target");
+            assert!(
+                relative
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)))
+            );
+            let mut files = output
+                .files
+                .lock()
+                .expect("target output collector owns the write");
+            if files
+                .insert(relative.to_owned(), content.as_ref().to_vec())
+                .is_some()
+            {
+                return Err(BackendError::Build(format!(
+                    "target emits `{}` more than once",
+                    DisplayPath(relative)
+                )));
+            }
+            return Ok(());
+        }
+        fs::write(path, content).map_err(|error| {
+            BackendError::Build(format!("cannot write `{}`: {error}", DisplayPath(path)))
+        })
+    }
+}
+
 /// Hand a target block off to the backend named by its header.
 fn dispatch_target(
     cwd: &Path,
@@ -965,7 +1011,7 @@ fn dispatch_target(
             haskell_backend(cwd, target, workspace, routed, artifact_cache)
         }
         Some(BuildTarget::KioPrime) => {
-            kio_prime_backend(cwd, target, root, emit_cache, artifact_cache)
+            kio_prime_backend(cwd, target, root, emit_cache, artifact_cache, routed.io)
         }
         Some(BuildTarget::Rust) => rust_backend(cwd, target, workspace, routed, artifact_cache),
         None => Err(BackendError::UnknownBackend(format!(
@@ -978,6 +1024,78 @@ fn dispatch_target(
                 .join(", "),
         ))),
     }
+}
+
+#[cfg(all(feature = "surface", not(target_arch = "wasm32")))]
+pub(crate) fn target_for_collection<'a>(
+    inputs: &'a crate::package_collection::PreparedBuildInputs,
+    name: &str,
+) -> Result<&'a TargetBlock, String> {
+    let selected = output_guard::select(inputs, &[name.to_owned()])?;
+    let Some(&index) = selected.first() else {
+        return Err(format!(
+            "unknown target name `{}` in the selected package",
+            name.escape_debug()
+        ));
+    };
+    let target = &inputs
+        .manifest
+        .package_file
+        .build
+        .as_ref()
+        .expect("selected build block")
+        .targets[index];
+    NativeNames::resolve(target, &inputs.manifest.package_file.name)?;
+    Ok(target)
+}
+
+#[cfg(all(feature = "surface", not(target_arch = "wasm32")))]
+pub(crate) fn collect_target(
+    cwd: &Path,
+    target: &TargetBlock,
+    workspace: &mut check::TypedPackageCollection,
+    signature: Option<&str>,
+) -> Result<std::collections::BTreeMap<PathBuf, Vec<u8>>, String> {
+    workspace
+        .root_package
+        .as_mut()
+        .expect("a build always checks the root package")
+        .prune_to_bridge_reachable();
+    let root = workspace
+        .root_package
+        .as_ref()
+        .expect("a build always checks the root package");
+    let label = build_timing::package_label(root.package());
+    let enriched_cache = crate::cache::enriched::EnrichedCache::disabled();
+    let emit_cache = crate::cache::emit::EmitCache::disabled();
+    let artifact_cache = crate::cache::artifact::ArtifactCache::disabled();
+    let output = MemoryOutput {
+        signature,
+        ..MemoryOutput::default()
+    };
+    let io = TargetIo {
+        memory: Some(&output),
+    };
+    let prepared = prepare_signature_for_selected_targets(root.package(), cwd, &[target], io);
+    let mut routed =
+        SharedRoutedPackage::new(root, &enriched_cache, &label).with_signature(prepared.as_ref());
+    routed.io = io;
+    dispatch_target(
+        cwd,
+        target,
+        workspace,
+        &routed,
+        &emit_cache,
+        &artifact_cache,
+    )
+    .map_err(|error| match error {
+        BackendError::Build(message) | BackendError::UnknownBackend(message) => message,
+    })?;
+    drop(routed);
+    Ok(output
+        .files
+        .into_inner()
+        .expect("target output collector owns all writes"))
 }
 
 fn native_names(
@@ -1004,6 +1122,7 @@ fn js_backend(
     emit_cache: &crate::cache::emit::EmitCache,
     artifact_cache: &crate::cache::artifact::ArtifactCache,
 ) -> Result<(), BackendError> {
+    let io = routed.io;
     let build_start = Instant::now();
     let package = workspace
         .root_package
@@ -1042,7 +1161,7 @@ fn js_backend(
     let target_dir = cwd.join(out_path);
     // The signature supplies historic name claims and participates in the
     // artifact key even when a retired host property has no live reader.
-    let sig_content = read_sig_content(
+    let sig_content = io.read_signature(
         cwd,
         &package
             .package_file()
@@ -1072,7 +1191,7 @@ fn js_backend(
         return Ok(());
     }
     let prepare_start = Instant::now();
-    prepare_target_dir(&target_dir)?;
+    io.prepare(&target_dir)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let pkg_name = package
@@ -1116,15 +1235,13 @@ fn js_backend(
     let emit_ms = build_timing::elapsed_ms(emit_start);
     let out_file = target_dir.join(format!("{ns}.js"));
     let write_start = Instant::now();
-    fs::write(&out_file, js).map_err(|e| {
-        BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&out_file)))
-    })?;
+    io.write(&target_dir, &out_file, js)?;
     let manifest = target_dir.join("package.json");
-    fs::write(
+    io.write(
+        &target_dir,
         &manifest,
         native_package::npm_manifest(&native_name, &ns, false),
-    )
-    .map_err(|e| BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&manifest))))?;
+    )?;
     let write_ms = build_timing::elapsed_ms(write_start);
 
     let artifact_store_start = Instant::now();
@@ -1164,6 +1281,7 @@ fn ts_backend(
     emit_cache: &crate::cache::emit::EmitCache,
     artifact_cache: &crate::cache::artifact::ArtifactCache,
 ) -> Result<(), BackendError> {
+    let io = routed.io;
     let build_start = Instant::now();
     let package = workspace
         .root_package
@@ -1202,7 +1320,7 @@ fn ts_backend(
     let target_dir = cwd.join(out_path);
     // Both artifacts use the same historic names. The declaration file also
     // retains optional deprecated host properties and their type dependencies.
-    let sig_content = read_sig_content(
+    let sig_content = io.read_signature(
         cwd,
         &package
             .package_file()
@@ -1232,7 +1350,7 @@ fn ts_backend(
         return Ok(());
     }
     let prepare_start = Instant::now();
-    prepare_target_dir(&target_dir)?;
+    io.prepare(&target_dir)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let pkg_name = package
@@ -1292,19 +1410,15 @@ fn ts_backend(
 
     let write_start = Instant::now();
     let js_file = target_dir.join(format!("{ns}.js"));
-    fs::write(&js_file, js).map_err(|e| {
-        BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&js_file)))
-    })?;
+    io.write(&target_dir, &js_file, js)?;
     let dts_file = target_dir.join(format!("{ns}.d.ts"));
-    fs::write(&dts_file, dts).map_err(|e| {
-        BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&dts_file)))
-    })?;
+    io.write(&target_dir, &dts_file, dts)?;
     let manifest = target_dir.join("package.json");
-    fs::write(
+    io.write(
+        &target_dir,
         &manifest,
         native_package::npm_manifest(&native_name, &ns, true),
-    )
-    .map_err(|e| BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&manifest))))?;
+    )?;
     let write_ms = build_timing::elapsed_ms(write_start);
 
     let artifact_store_start = Instant::now();
@@ -1341,6 +1455,7 @@ fn go_backend(
     routed: &SharedRoutedPackage,
     artifact_cache: &crate::cache::artifact::ArtifactCache,
 ) -> Result<(), BackendError> {
+    let io = routed.io;
     let build_start = Instant::now();
     let package = workspace
         .root_package
@@ -1377,7 +1492,7 @@ fn go_backend(
         dependency: native_name,
     } = native_names(target, package)?;
     let target_dir = cwd.join(out_path);
-    let sig_content = read_sig_content(
+    let sig_content = io.read_signature(
         cwd,
         &package
             .package_file()
@@ -1407,7 +1522,7 @@ fn go_backend(
         return Ok(());
     }
     let prepare_start = Instant::now();
-    prepare_target_dir(&target_dir)?;
+    io.prepare(&target_dir)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let pkg_name = package
@@ -1442,8 +1557,7 @@ fn go_backend(
     let write_start = Instant::now();
     let write = |rel: &str, content: &str| -> Result<(), BackendError> {
         let path = target_dir.join(rel);
-        fs::write(&path, content)
-            .map_err(|e| BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&path))))
+        io.write(&target_dir, &path, content)
     };
     write("pkg.go", &go_pkg.pkg_go)?;
     write("host.go", &go_pkg.host_go)?;
@@ -1507,6 +1621,62 @@ struct PreparedBuildSignature {
     >,
 }
 
+fn prepare_signature_for_selected_targets(
+    package: &Package<crate::ast::Prime>,
+    pkg_dir: &Path,
+    selected: &[&TargetBlock],
+    io: TargetIo<'_>,
+) -> Option<PreparedBuildSignature> {
+    if selected.iter().any(|target| {
+        matches!(
+            BuildTarget::from_id(&target.backend),
+            Some(
+                BuildTarget::Js
+                    | BuildTarget::Ts
+                    | BuildTarget::Go
+                    | BuildTarget::Python
+                    | BuildTarget::Java
+                    | BuildTarget::Swift
+                    | BuildTarget::Haskell
+                    | BuildTarget::Rust
+            )
+        )
+    }) {
+        let package_name = &package
+            .package_file()
+            .expect("validated package")
+            .package_name;
+        let namespaces_for = |backend: BuildTarget| {
+            selected
+                .iter()
+                .filter(|target| BuildTarget::from_id(&target.backend) == Some(backend))
+                .map(|target| {
+                    NativeNames::resolve(target, package_name)
+                        .expect("preflight validates native names")
+                        .expect("host targets have native names")
+                        .code
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let haskell_namespaces = namespaces_for(BuildTarget::Haskell);
+        let swift_namespaces = namespaces_for(BuildTarget::Swift);
+        let backends = selected
+            .iter()
+            .filter_map(|target| BuildTarget::from_id(&target.backend))
+            .collect::<Vec<_>>();
+        prepare_build_signature_from_source(
+            package,
+            io.read_signature(pkg_dir, package_name).ok()??,
+            &haskell_namespaces,
+            &swift_namespaces,
+            &backends,
+        )
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
 fn prepare_build_signature_for_targets(
     package: &Package<crate::ast::Prime>,
     cwd: &Path,
@@ -1516,6 +1686,17 @@ fn prepare_build_signature_for_targets(
 ) -> Option<PreparedBuildSignature> {
     let package_name = &package.package_file()?.package_name;
     let source = read_sig_content(cwd, package_name).ok()??;
+    prepare_build_signature_from_source(package, source, namespaces, swift_namespaces, backends)
+}
+
+fn prepare_build_signature_from_source(
+    package: &Package<crate::ast::Prime>,
+    source: String,
+    namespaces: &std::collections::BTreeSet<String>,
+    swift_namespaces: &std::collections::BTreeSet<String>,
+    backends: &[BuildTarget],
+) -> Option<PreparedBuildSignature> {
+    let package_name = &package.package_file()?.package_name;
     let file = crate::pass::parser::parse_signature_file(&source, Some(package_name)).ok()?;
     let mut indexes = namespaces
         .iter()
@@ -1622,6 +1803,7 @@ fn python_backend(
     artifact_cache: &crate::cache::artifact::ArtifactCache,
     prepared: Option<&PreparedBuildSignature>,
 ) -> Result<(), BackendError> {
+    let io = routed.io;
     let build_start = Instant::now();
     let package = workspace
         .root_package
@@ -1664,7 +1846,7 @@ fn python_backend(
         .entry()
         .package_name
         .clone();
-    let sig_content = read_sig_content(cwd, &pkg_name)?;
+    let sig_content = io.read_signature(cwd, &pkg_name)?;
     // Export spellings can depend on sealed history. Validate the complete
     // changelog before cache lookup and include its bytes in the key.
     let (export_history, host_history) = match &sig_content {
@@ -1698,7 +1880,7 @@ fn python_backend(
         return Ok(());
     }
     let prepare_start = Instant::now();
-    prepare_target_dir(&target_dir)?;
+    io.prepare(&target_dir)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let recovered_routed = routed.get();
@@ -1721,36 +1903,22 @@ fn python_backend(
     let write_start = Instant::now();
     let source_dir = target_dir.join("src");
     let stub_dir = source_dir.join(&ns);
-    fs::create_dir_all(&stub_dir).map_err(|e| {
-        BackendError::Build(format!("cannot create `{}`: {e}", DisplayPath(&stub_dir)))
-    })?;
+    io.create_dir(&stub_dir)?;
     let py_file = stub_dir.join("__init__.py");
-    fs::write(&py_file, py).map_err(|e| {
-        BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&py_file)))
-    })?;
+    io.write(&target_dir, &py_file, py)?;
     for (relative, content) in stub.files() {
         let stub_file = stub_dir.join(relative);
-        fs::write(&stub_file, content).map_err(|e| {
-            BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&stub_file)))
-        })?;
+        io.write(&target_dir, &stub_file, content)?;
     }
     for (relative, content) in stub.companion_files() {
         let file = source_dir.join(relative);
         let parent = file
             .parent()
             .expect("a static companion has its support directory");
-        fs::create_dir_all(parent).map_err(|e| {
-            BackendError::Build(format!("cannot create `{}`: {e}", DisplayPath(parent)))
-        })?;
-        fs::write(&file, content).map_err(|e| {
-            BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&file)))
-        })?;
+        io.create_dir(parent)?;
+        io.write(&target_dir, &file, content)?;
     }
-    fs::create_dir_all(source_dir.join("kio_static")).map_err(|e| {
-        BackendError::Build(format!(
-            "cannot create Python static support directory: {e}"
-        ))
-    })?;
+    io.create_dir(&source_dir.join("kio_static"))?;
     let baseline = BuildTarget::Python
         .resolve_baseline(target)
         .map_err(BackendError::Build)?
@@ -1765,12 +1933,9 @@ fn python_backend(
         ("src/kio_static/py.typed", ""),
     ] {
         let path = target_dir.join(relative);
-        fs::write(&path, contents).map_err(|e| {
-            BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&path)))
-        })?;
+        io.write(&target_dir, &path, contents)?;
     }
-    fs::write(stub_dir.join("py.typed"), "")
-        .map_err(|e| BackendError::Build(format!("cannot write Python typing marker: {e}")))?;
+    io.write(&target_dir, &stub_dir.join("py.typed"), "")?;
     let write_ms = build_timing::elapsed_ms(write_start);
 
     let artifact_store_start = Instant::now();
@@ -1804,6 +1969,7 @@ fn java_backend(
     routed: &SharedRoutedPackage,
     artifact_cache: &crate::cache::artifact::ArtifactCache,
 ) -> Result<(), BackendError> {
+    let io = routed.io;
     let build_start = Instant::now();
     let package = workspace
         .root_package
@@ -1846,7 +2012,7 @@ fn java_backend(
         .entry()
         .package_name
         .clone();
-    let sig_content = read_sig_content(
+    let sig_content = io.read_signature(
         cwd,
         &package
             .package_file()
@@ -1906,20 +2072,17 @@ fn java_backend(
     let emit_ms = build_timing::elapsed_ms(emit_start);
 
     let prepare_start = Instant::now();
-    prepare_target_dir(&target_dir)?;
+    io.prepare(&target_dir)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let write_start = Instant::now();
     let ns_dir = namespace_str
         .split('.')
         .fold(target_dir.clone(), |dir, seg| dir.join(seg));
-    fs::create_dir_all(&ns_dir).map_err(|e| {
-        BackendError::Build(format!("cannot create `{}`: {e}", DisplayPath(&ns_dir)))
-    })?;
+    io.create_dir(&ns_dir)?;
     let write = |name: &str, content: &str| -> Result<(), BackendError> {
         let path = ns_dir.join(name);
-        fs::write(&path, content)
-            .map_err(|e| BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&path))))
+        io.write(&target_dir, &path, content)
     };
     write(&format!("{}.java", java.handle), &java.handle_java)?;
     write(&format!("{}Host.java", java.handle), &java.host_java)?;
@@ -1930,11 +2093,11 @@ fn java_backend(
         .map_err(BackendError::Build)?
         .expect("Java has a generation baseline");
     let manifest = target_dir.join("pom.xml");
-    fs::write(
+    io.write(
+        &target_dir,
         &manifest,
         native_package::java_manifest(&pkg_name, &native_name, &namespace_str, baseline),
-    )
-    .map_err(|e| BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&manifest))))?;
+    )?;
     let write_ms = build_timing::elapsed_ms(write_start);
 
     let artifact_store_start = Instant::now();
@@ -1966,6 +2129,7 @@ fn swift_backend(
     routed: &SharedRoutedPackage,
     artifact_cache: &crate::cache::artifact::ArtifactCache,
 ) -> Result<(), BackendError> {
+    let io = routed.io;
     let build_start = Instant::now();
     let package = workspace
         .root_package
@@ -2002,7 +2166,7 @@ fn swift_backend(
         dependency: native_name,
     } = native_names(target, package)?;
     let target_dir = cwd.join(out_path);
-    let sig_content = read_sig_content(
+    let sig_content = io.read_signature(
         cwd,
         &package
             .package_file()
@@ -2032,7 +2196,7 @@ fn swift_backend(
         return Ok(());
     }
     let prepare_start = Instant::now();
-    prepare_target_dir(&target_dir)?;
+    io.prepare(&target_dir)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let pkg_name = package
@@ -2068,8 +2232,7 @@ fn swift_backend(
     let write_start = Instant::now();
     let write = |rel: &str, content: &str| -> Result<(), BackendError> {
         let path = target_dir.join(rel);
-        fs::write(&path, content)
-            .map_err(|e| BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&path))))
+        io.write(&target_dir, &path, content)
     };
     write("pkg.swift", &swift_pkg.pkg_swift)?;
     write("host.swift", &swift_pkg.host_swift)?;
@@ -2118,6 +2281,7 @@ fn haskell_backend(
     routed: &SharedRoutedPackage,
     artifact_cache: &crate::cache::artifact::ArtifactCache,
 ) -> Result<(), BackendError> {
+    let io = routed.io;
     let build_start = Instant::now();
     let package = workspace
         .root_package
@@ -2154,7 +2318,7 @@ fn haskell_backend(
         dependency: native_name,
     } = native_names(target, package)?;
     let target_dir = cwd.join(out_path);
-    let sig_content = read_sig_content(
+    let sig_content = io.read_signature(
         cwd,
         &package
             .package_file()
@@ -2218,7 +2382,7 @@ fn haskell_backend(
     let emit_ms = build_timing::elapsed_ms(emit_start);
 
     let prepare_start = Instant::now();
-    prepare_target_dir(&target_dir)?;
+    io.prepare(&target_dir)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let write_start = Instant::now();
@@ -2229,12 +2393,9 @@ fn haskell_backend(
     let write = |rel: &Path, content: &str| -> Result<(), BackendError> {
         let path = target_dir.join(rel);
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| {
-                BackendError::Build(format!("cannot create `{}`: {e}", DisplayPath(parent)))
-            })?;
+            io.create_dir(parent)?;
         }
-        fs::write(&path, content)
-            .map_err(|e| BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&path))))
+        io.write(&target_dir, &path, content)
     };
     write(&ns_path.with_extension("hs"), &haskell_pkg.root_module)?;
     for (module, content) in &haskell_pkg.owner_type_modules {
@@ -2951,6 +3112,7 @@ fn kio_prime_backend(
     package: &crate::prime::typer::ValidatedPrimePackage,
     emit_cache: &crate::cache::emit::EmitCache,
     artifact_cache: &crate::cache::artifact::ArtifactCache,
+    io: TargetIo<'_>,
 ) -> Result<(), BackendError> {
     let build_start = Instant::now();
     let package_label = build_timing::package_label(package.package());
@@ -2983,7 +3145,7 @@ fn kio_prime_backend(
         .package_file()
         .expect("build requires a package file");
     let package_name = &manifest.entry().package_name;
-    let sig_content = read_sig_content(cwd, package_name)?;
+    let sig_content = io.read_signature(cwd, package_name)?;
     let artifact_key = artifact_key_for_package_if_enabled(
         artifact_cache,
         "kio-prime",
@@ -3006,7 +3168,7 @@ fn kio_prime_backend(
         return Ok(());
     }
     let prepare_start = Instant::now();
-    prepare_target_dir(&target_dir)?;
+    io.prepare(&target_dir)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     // One `*.kio` file per regular module. The file lives at the
@@ -3037,13 +3199,9 @@ fn kio_prime_backend(
             let source = emit_kio_prime_module_cached(entry, emit_cache)?;
             let out_file = target_dir.join(module_file_relpath(&entry.module().path));
             if let Some(parent) = out_file.parent() {
-                fs::create_dir_all(parent).map_err(|e| {
-                    BackendError::Build(format!("cannot create `{}`: {e}", DisplayPath(parent)))
-                })?;
+                io.create_dir(parent)?;
             }
-            fs::write(&out_file, source).map_err(|e| {
-                BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&out_file)))
-            })
+            io.write(&target_dir, &out_file, source)
         })
         .collect::<Result<Vec<()>, _>>()?;
     let emit_write_ms = build_timing::elapsed_ms(emit_write_start);
@@ -3051,13 +3209,10 @@ fn kio_prime_backend(
     let package_write_start = Instant::now();
     let source = kio_prime::emit_package_file(manifest);
     let path = target_dir.join(format!("{package_name}.pkg.kio"));
-    fs::write(&path, source)
-        .map_err(|e| BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&path))))?;
+    io.write(&target_dir, &path, source)?;
     if let Some(history) = sig_content {
         let path = target_dir.join(format!("{package_name}.sig.kio"));
-        fs::write(&path, history).map_err(|e| {
-            BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&path)))
-        })?;
+        io.write(&target_dir, &path, history)?;
     }
     let package_write_ms = build_timing::elapsed_ms(package_write_start);
 
@@ -3136,6 +3291,7 @@ fn rust_backend(
     routed: &SharedRoutedPackage,
     artifact_cache: &crate::cache::artifact::ArtifactCache,
 ) -> Result<(), BackendError> {
+    let io = routed.io;
     let build_start = Instant::now();
     let root_package = workspace
         .root_package
@@ -3201,7 +3357,7 @@ fn rust_backend(
     // signature artifact) so a sealed sig change on otherwise-fixed
     // source regenerates a different crate rather than serving a stale
     // one. Parse + replay happens after the cache check, on a miss.
-    let sig_content = read_sig_content(
+    let sig_content = io.read_signature(
         cwd,
         &root_package
             .package_file()
@@ -3231,11 +3387,9 @@ fn rust_backend(
         return Ok(());
     }
     let prepare_start = Instant::now();
-    prepare_target_dir(&target_dir)?;
+    io.prepare(&target_dir)?;
     let src_dir = target_dir.join("src");
-    fs::create_dir_all(&src_dir).map_err(|e| {
-        BackendError::Build(format!("cannot create `{}`: {e}", DisplayPath(&src_dir)))
-    })?;
+    io.create_dir(&src_dir)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let setup_start = Instant::now();
@@ -3317,8 +3471,7 @@ fn rust_backend(
     let write_start = Instant::now();
     let write = |rel: &str, content: &str| -> Result<(), BackendError> {
         let path = target_dir.join(rel);
-        fs::write(&path, content)
-            .map_err(|e| BackendError::Build(format!("cannot write `{}`: {e}", DisplayPath(&path))))
+        io.write(&target_dir, &path, content)
     };
     write(
         "Cargo.toml",

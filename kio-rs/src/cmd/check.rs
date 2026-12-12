@@ -7447,7 +7447,6 @@ impl TypedCacheState {
         caches_enabled: bool,
     ) -> Self {
         let cache_tag = PipelineTag::new(cache_tag);
-        let cache_roots = crate::cache::roots::SemanticCacheRoots::compute(parsed_ws);
         if !caches_enabled {
             return Self {
                 cache_roots: crate::cache::roots::SemanticCacheRoots::empty(),
@@ -7456,6 +7455,7 @@ impl TypedCacheState {
                 cache_tag,
             };
         }
+        let cache_roots = crate::cache::roots::SemanticCacheRoots::compute(parsed_ws);
         let debug_shared_root = std::env::var_os("KIO_DEBUG_TYPED_CACHE_ROOT")
             .filter(|root| !root.is_empty())
             .map(PathBuf::from)

@@ -566,6 +566,8 @@ fn finish_warnings<R, W>(
                 ),
                 declaration: Some(declaration.name),
                 kind,
+                #[cfg(all(feature = "surface", not(target_arch = "wasm32")))]
+                fixes: Vec::new(),
             };
             warnings.push(render(path, warning, removal));
         }

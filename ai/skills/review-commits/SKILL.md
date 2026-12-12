@@ -96,6 +96,16 @@ because it already carries a version label.
 
 Review findings under AGENTS.md § Universal rules — “Account for findings.” Check the user's task and session instructions for repair scope, including read-only limits. Do not flag a clear, bounded repair solely because the defect predates the task. Verify that each material finding was repaired, placed in an authorized tracker, or explicitly reported with its unresolved disposition; flag silently dropped findings and substantial unrelated work without authority. Keep behavioral-contract, protected-content, tracking and publication approvals distinct from ordinary repair scope.
 
+### Rust compiler library compatibility
+
+For a change to `kio_lang::api` or a type or operation reachable through its
+public signatures, compare the crate's [API stability policy](../../../kio-rs/src/lib.rs)
+at the authority baseline and the candidate. Confirm the specific authority
+for any compatibility break. Use the supported import path in the external
+client check and review the crate-root example and listing for current
+availability. This policy concerns the compiler crate. Its generated Rust host
+API is reviewed under the separate backend rules below.
+
 ### Host API stability transitions
 
 For every host-backend API change, read the backend's status at the authority

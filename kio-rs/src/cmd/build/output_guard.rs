@@ -58,7 +58,10 @@ pub(super) fn prepare(pkg_dir: &Path, target_ids: &[String]) -> PackagePlan {
     }
 }
 
-fn select(inputs: &PreparedBuildInputs, target_ids: &[String]) -> Result<Vec<usize>, String> {
+pub(super) fn select(
+    inputs: &PreparedBuildInputs,
+    target_ids: &[String],
+) -> Result<Vec<usize>, String> {
     let Some(block) = inputs.manifest.package_file.build.as_ref() else {
         return if target_ids.is_empty() {
             Err(format!(

@@ -64,6 +64,9 @@ pub(crate) struct PackageWarning {
     pub column: usize,
     pub message: String,
     pub hint: Option<String>,
+    #[cfg(all(feature = "surface", not(target_arch = "wasm32")))]
+    #[serde(skip)]
+    pub(crate) fixes: Vec<Fix>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -74,6 +77,9 @@ struct ModuleWarning {
     span: Span,
     message: String,
     hint: Option<String>,
+    #[cfg(all(feature = "surface", not(target_arch = "wasm32")))]
+    #[serde(skip)]
+    fixes: Vec<Fix>,
 }
 
 impl ModuleWarning {
@@ -86,9 +92,11 @@ impl ModuleWarning {
             message: warning.message,
             hint: warning
                 .fixes
-                .into_iter()
+                .iter()
                 .find(|fix| fix.applicability == crate::error::Applicability::MachineApplicable)
-                .map(|fix| fix.title),
+                .map(|fix| fix.title.clone()),
+            #[cfg(all(feature = "surface", not(target_arch = "wasm32")))]
+            fixes: warning.fixes,
         }
     }
 }
@@ -140,6 +148,8 @@ pub(crate) fn package_warnings<P: crate::ast::Phase>(
                     }
                     SourceWarningKind::LocalBinding => title,
                 }),
+                #[cfg(all(feature = "surface", not(target_arch = "wasm32")))]
+                fixes: warning.fixes,
             }
         })
     })

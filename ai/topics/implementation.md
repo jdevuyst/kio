@@ -7,6 +7,23 @@ Trigger: editing under `kio-rs/`.
 - Standard Rust tooling applies; from inside `kio-rs/`, invoke it through the repository wrapper (`sh ../ci/cargo.sh build`, `test`, `fmt`, or `clippy`) so concurrent work shares the configured scheduler resources.
 - When adding or changing actionable diagnostics, follow [the native-fix assessment and evidence requirements](language-surface-tooling.md#actionable-diagnostics-and-native-fixes).
 
+## Rust compiler library
+
+The supported Rust application interface is `kio_lang::api`. Read the crate's
+[API stability policy](../../kio-rs/src/lib.rs) before changing its signatures
+or documented behavior. Follow the normal public-contract review for a change
+that affects this interface, including behavior or a signature type defined
+in another module. Rust visibility alone does not promote an implementation
+interface to the supported API. Generated Rust host bindings have a separate
+contract in the [Rust backend specification](../../specs/backends/rust.md).
+
+Keep the crate-root example and the standalone dependent test working through
+ordinary public imports. Reuse the same compiler, diagnostics, formatting and
+highlighting behavior across callers. Check closed source ownership and the
+complete file inventory when changing source or target I/O. Use
+[`audit-spec-drift`](../skills/audit-spec-drift/SKILL.md#rust-compiler-library)
+to trace type and behavior compatibility to the supported interface.
+
 ## Numeric literal values
 
 Keep numeric spelling, the selected host type, and the numeric value distinct.

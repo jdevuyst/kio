@@ -336,6 +336,18 @@ This check closes that gap by forcing a manual discharge per claimed contract li
 2. **For each, force the discharge question:** *is this GENUINELY impossible — the host's escape hatch is exhausted — or is it fixable work presented as a limitation?* The escape-hatch standard is [`ai/topics/emit.md`](../../topics/emit.md) § The escape hatch: a shortcoming is genuinely impossible only when the host language has **no** escape hatch (no `unsafe`, no FFI, no unchecked cast — e.g. Elm). Where an escape hatch exists, the default is to fix it with the safe / idiomatic construct; "the safe path is hard" is not "impossible." A safe fix that was simply not yet attempted is a partial implementation (cross-ref [`audit-partial-implementations`](../audit-partial-implementations/SKILL.md) § 6), not a limitation.
 3. **Report each claimed limitation with its discharge verdict** — `genuine` (escape hatch exhausted or absent; both banners and the exact emitter citation are present) or `fixable` (a safe path exists that wasn't taken). A `fixable` verdict is a finding even though all three sites are intact, because the limitation is false. This step is **report-only**: it lists the claimed limitations and records the manual verdict; it does not auto-verify impossibility and cannot pass/fail on the claim itself.
 
+## Rust compiler library
+
+Trace `kio_lang::api` and every input and result type through its public
+signatures to the [crate's compatibility policy](../../../kio-rs/src/lib.rs).
+Check the documented feature conditions and whether a raw implementation type,
+enum, writable field or newly promised behavior crosses the intended boundary.
+Verify that the crate-root quick start and a separate dependent exercise the
+supported paths with real compiler operations. Check source ownership,
+warning/error information and the complete selected package output when those
+operations change. Verify that evolving public modules point to the canonical
+policy. This check is separate from the generated Rust host API.
+
 ## 8. Recent commits
 
 Run `git log --since="3 months ago" --stat -- kio-rs/src/` and look for commits that touch implementation files matching a spec topic (CLI, parser, typer, format, backend) *without* touching the relevant `specs/*.md`. Each such commit is a candidate for drift.

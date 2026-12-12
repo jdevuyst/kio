@@ -134,7 +134,11 @@ run_kio() {
     cat "$RUN_DIR/$log" >&2; return 1
   fi
 }
-run_kio lib-build.log sh "$REPO_ROOT/ci/cargo.sh" test --no-run --lib --profile=dev --all-features
+build_unit() {
+  sh "$REPO_ROOT/ci/cargo.sh" test --no-run --lib --profile=dev --all-features \
+    --message-format=json-render-diagnostics >"$RUN_DIR/lib-build.jsonl"
+}
+run_kio lib-build.log build_unit
 run_kio bins-build.log sh "$REPO_ROOT/ci/cargo.sh" build --bin kio --bin kio-prime --profile=dev --all-features
 mv "$COV/debug/kio$exe" "$ORCHESTRATOR_TMP/bin/coverage-kio$exe"
 mv "$COV/debug/kio-prime$exe" "$ORCHESTRATOR_TMP/bin/coverage-kio-prime$exe"
@@ -184,6 +188,7 @@ run_cohort() {
 }
 run_cohort focused-equiv-goldens test-data/goldens "$RUN_DIR/golden-selectors.txt" "$GOLDENS" golden
 run_cohort all-pocs test-data/poc "$RUN_DIR/poc-selectors.txt" "$POCS" poc
+node "$ANALYZER" stage-unit "$RUN_DIR/lib-build.jsonl" "$COV_NATIVE"
 node "$ANALYZER" profiles "$COV" complete >"$RUN_DIR/profile-counts.txt"
 mkdir "$RUN_DIR/profiles"
 for raw in "$COV"/*.profraw; do

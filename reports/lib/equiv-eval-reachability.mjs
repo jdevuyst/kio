@@ -122,6 +122,23 @@ function summary([file, expectedText, label]) {
     `${label}: expected ${expected} passed, 0 failed, 0 warnings`);
 }
 
+// Cargo can put test binaries under build/<crate>/<hash>/out. The pinned
+// cargo-llvm-cov ignores every out directory when discovering objects.
+function stageUnit([messages, target]) {
+  const artifacts = text(messages).trim().split("\n").map((line) => JSON.parse(line)).filter((m) =>
+    m.reason === "compiler-artifact" && m.profile?.test && m.target?.kind?.includes("lib") && m.executable);
+  need(artifacts.length === 1, "expected exactly one library test executable from Cargo");
+  const binary = artifacts[0].executable;
+  regular(binary, "library test executable");
+  const debug = path.join(target, "debug");
+  const relative = path.relative(fs.realpathSync(debug), fs.realpathSync(binary));
+  const parts = relative.split(path.sep);
+  need(!path.isAbsolute(relative) && parts[0] !== "..", "library test executable escaped the coverage target");
+  if (parts.includes("out")) {
+    fs.copyFileSync(binary, path.join(debug, path.basename(binary)), fs.constants.COPYFILE_EXCL);
+  }
+}
+
 function profiles([dir, phase]) {
   directory(dir, "coverage target");
   const found = { unit: 0, golden: 0, poc: 0 };
@@ -227,7 +244,7 @@ function acceptedPath(filename, aliases, label, suffix) {
 
 function lcovLines(lcov, aliases, info, unknownRegions, suffix) {
   need(lcov.trim().endsWith("end_of_record"), "malformed or empty LCOV export");
-  let targets = 0; const hits = new Map();
+  let targets = 0, unitHit = false; const hits = new Map();
   for (const block of lcov.split("end_of_record")) {
     if (!block.trim()) continue;
     const rows = block.replace(/\r/g, "").trim().split("\n");
@@ -241,12 +258,14 @@ function lcovLines(lcov, aliases, info, unknownRegions, suffix) {
       need(BigInt(match[2]) <= 0xffffffffffffffffn, "LCOV count exceeds uint64");
       const line = Number(match[1]), count = executionCount(Number(match[2]), "LCOV count"); integer(line, "LCOV line", true);
       need(line <= info.lines.length, `LCOV line ${line} exceeds source length`);
+      if (line > info.cutoff && count !== null && count > 0) unitHit = true;
       if (!excluded(line, info)) {
         const unknown = count === null || hits.get(line) === null || unknownRegions.some((region) => line >= region.startLine && line <= region.endLine);
         hits.set(line, unknown ? null : (hits.get(line) || false) || count > 0);
       }
     }
   }
+  need(info.cutoff > info.lines.length || unitHit, "LCOV lacks executed library tests in the terminal test module");
   need(targets > 0 && hits.size > 0, `expected a nonempty target LCOV record, got ${targets}`);
   const ranges = (state) => {
     const result = [];
@@ -262,6 +281,7 @@ function lcovLines(lcov, aliases, info, unknownRegions, suffix) {
 
 function jsonFunctions(raw, aliases, info, countTokens, suffix) {
   need(raw?.type === "llvm.coverage.json.export" && typeof raw.version === "string" && /^(?:2|3)\.[0-9]+\.[0-9]+$/.test(raw.version) && Array.isArray(raw.data) && raw.data.length, "empty or unsupported LLVM JSON export");
+  let unitHit = false;
   const groups = new Map(), mappedSpans = [], unmapped = [], unknownRegions = [];
   for (const [di, data] of raw.data.entries()) {
     need(Array.isArray(data?.functions), `data[${di}].functions is missing`);
@@ -283,6 +303,7 @@ function jsonFunctions(raw, aliases, info, countTokens, suffix) {
           llvmFunction: fn.name, dataIndex: di, functionIndex: fi, regionIndex: ri, kind,
           startLine: sl, startColumn: sc, endLine: el, endColumn: ec,
         });
+        if (kind === 0 && sl > info.cutoff && count !== null && count > 0) unitHit = true;
         if (kind === 0) targetCode.push({ sl, sc, el, ec, count });
       }
       if (!targetCode.length) continue;
@@ -335,6 +356,7 @@ function jsonFunctions(raw, aliases, info, countTokens, suffix) {
     group.unknown ||= record.code.some(({ count }) => count === null);
     groups.set(key, group);
   }
+  need(info.cutoff > info.lines.length || unitHit, "LLVM JSON lacks executed library tests in the terminal test module");
   return { functions: [...groups.values()].sort((a, b) => a.startLine - b.startLine), unknownRegions };
 }
 
@@ -421,7 +443,27 @@ function testGoldenSelection() {
   }
 }
 
+function testUnitDiscovery() {
+  const target = fs.mkdtempSync(path.join(tmpdir(), "kio-report-target-"));
+  try {
+    const messages = path.join(target, "build.jsonl");
+    for (const dir of ["deps", "build/kio-lang/hash/out"]) {
+      const executable = path.join(target, "debug", dir, "kio_lang-1234");
+      const staged = path.join(target, "debug", path.basename(executable));
+      write(executable, "library test");
+      const artifact = { reason: "compiler-artifact", profile: { test: true }, target: { kind: ["lib"] }, executable };
+      write(messages, JSON.stringify(artifact) + "\n");
+      stageUnit([messages, target]);
+      if (dir === "deps") need(!fs.existsSync(staged), "duplicated visible unit binary");
+      else need(text(staged) === text(executable), "hidden library test binary missing from report");
+    }
+  } finally {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+}
+
 function selfTest([productionSource, manifest]) {
+  testUnitDiscovery();
   testGoldenSelection();
   const source = ["fn hit() {", "  work();", "}", "fn cold() {", "  a();", "  b();", "  c();", "  d();", "  e();", "} // padding", "#[cfg(test)]", "fn helper() {", "  test();", "}", '#[cfg(any(feature = "repl-core", test))]', "fn repl() {", "  work();", "}", "#[cfg(test)]", "mod tests {", "  fn ignored() {}", "}", ""].join("\n");
   const sf = "/repo/kio-rs/src/normalization.rs", aliases = new Set([normalize(sf), LOGICAL, REMAPPED]);
@@ -431,8 +473,9 @@ function selfTest([productionSource, manifest]) {
     { name: "_RNCNvCs1234_3kio13normalization4cold0B3_", filenames: [sf], regions: [[5,3,9,4,cold,0,0,0]] },
     { name: "crate::helper", filenames: [sf], regions: [[12,1,14,2,0,0,0,0]] },
     { name: "crate::repl", filenames: [sf], regions: [[16,1,18,2,1,0,0,0]] },
+    { name: "crate::tests::hit", filenames: [sf], regions: [[21,3,21,16,1,0,0,0]] },
   ] }] });
-  const lcov = (cold) => `TN:\nSF:${sf}\nDA:1,1\nDA:2,1\nDA:3,1\n${[4,5,6,7,8,9,10].map((line) => `DA:${line},${cold}`).join("\n")}\nDA:12,0\nDA:13,0\nDA:14,0\nDA:16,1\nDA:17,1\nDA:18,1\nDA:21,0\nend_of_record\n`;
+  const lcov = (cold) => `TN:\nSF:${sf}\nDA:1,1\nDA:2,1\nDA:3,1\n${[4,5,6,7,8,9,10].map((line) => `DA:${line},${cold}`).join("\n")}\nDA:12,0\nDA:13,0\nDA:14,0\nDA:16,1\nDA:17,1\nDA:18,1\nDA:21,1\nend_of_record\n`;
   const uncovered = analyzeValues(lcov(0), make(0), source, aliases);
   need(uncovered.zeroExecutedFunctions.length === 1 && uncovered.zeroExecutedFunctions[0].name === "cold" && uncovered.zeroExecutableLineRanges[0].lineCount === 7 && uncovered.retainedReplCoreCfgSites === 1, "uncovered/test-exclusion fixture failed");
   const clear = analyzeValues(lcov(1), make(1), source, aliases);
@@ -467,6 +510,10 @@ function selfTest([productionSource, manifest]) {
   const windows = "C:\\repo\\kio-rs\\src\\normalization.rs"; aliases.add(normalize(windows)); need(analyzeValues(lcov(0).replace(sf, windows), at(windows), source, aliases).zeroExecutedFunctions.length === 1, "Windows path fixture failed");
   need(analyzeValues(lcov(0).replace(sf, REMAPPED), at(REMAPPED), source, aliases).zeroExecutedFunctions.length === 1, "remapped path fixture failed");
   const fails = (action) => { try { action(); } catch { return true; } return false; };
+  const noLibraryTests = make(0);
+  noLibraryTests.data[0].functions = noLibraryTests.data[0].functions.filter((fn) => fn.name !== "crate::tests::hit");
+  need(fails(() => analyzeValues(lcov(0), noLibraryTests, source, aliases)), "JSON without unit coverage was accepted");
+  need(fails(() => analyzeValues(lcov(0).replace("DA:21,1", "DA:21,0"), make(0), source, aliases)), "LCOV without unit coverage was accepted");
   for (const invalid of [-1, 0.5, Infinity, NaN, "1", null, 1e20]) {
     const invalidCount = make(0); invalidCount.data[0].functions[1].regions[0][4] = invalid;
     need(fails(() => analyzeValues(lcov(0), invalidCount, source, aliases)), "malformed execution count was accepted as unknown");
@@ -573,11 +620,12 @@ try {
   const [command, ...args] = process.argv.slice(2);
   if (command === "inventory") inventory(args);
   else if (command === "summary") summary(args);
+  else if (command === "stage-unit") stageUnit(args);
   else if (command === "profiles") profiles(args);
   else if (command === "analyze") analyze(args);
   else if (command === "analyze-modules") analyzeModules(args);
   else if (command === "self-test") selfTest(args);
-  else bad("usage: equiv-eval-reachability.mjs inventory|summary|profiles|analyze|analyze-modules|self-test ...");
+  else bad("usage: equiv-eval-reachability.mjs inventory|summary|stage-unit|profiles|analyze|analyze-modules|self-test ...");
 } catch (error) {
   process.stderr.write(`error: equiv-eval-reachability: ${error.message}\n`);
   process.exitCode = 1;

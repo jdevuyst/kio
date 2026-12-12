@@ -1,0 +1,204 @@
+//! Exercise the application API through the same imports as a Rust dependent.
+#![cfg(all(feature = "surface", feature = "cli", not(target_arch = "wasm32")))]
+
+mod support;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use kio_lang::api::{Sources, compile, format, highlight, typecheck};
+use support::test_binary;
+
+#[test]
+fn a_closed_source_map_reports_authored_locations_and_fixes() {
+    let source = "mod api; pub fn demo() -> . { let unused = (); () }";
+    let files = BTreeMap::from([("api.kio", source), ("photo.png", "not Kio source")]);
+    let report = typecheck(&Sources::from_files(files).unwrap()).unwrap();
+    let [warning] = report.warnings() else {
+        panic!("expected one warning")
+    };
+    assert_eq!(warning.code(), Some("unused-binding"));
+    let location = warning.location().unwrap();
+    assert_eq!(location.file(), Some(Path::new("api.kio")));
+    assert_eq!(&source[location.byte_range().unwrap()], "unused");
+    let fix = warning
+        .fixes()
+        .iter()
+        .find(|fix| fix.is_machine_applicable())
+        .expect("expected the authored unused-binding fix");
+    let [edit] = fix.edits() else {
+        panic!("expected one binding edit")
+    };
+    assert_eq!(edit.replacement(), "_unused");
+
+    let broken = "mod api; pub fn demo() -> . { missing }";
+    let errors = typecheck(&Sources::from_files([("api.kio", broken)]).unwrap()).unwrap_err();
+    let diagnostic = &errors.diagnostics()[0];
+    let location = diagnostic.location().unwrap();
+    assert_eq!(location.file(), Some(Path::new("api.kio")));
+    assert_eq!(&broken[location.byte_range().unwrap()], "missing");
+    assert!(Sources::from_files([("./api.kio", source), ("api.kio", source)]).is_err());
+    assert!(Sources::from_files([("../escaped.kio", source)]).is_err());
+}
+
+#[test]
+fn a_closed_project_does_not_create_its_configured_cache() {
+    let scratch = tempfile::tempdir().unwrap();
+    let cache = scratch.path().join("configured-cache");
+    let manifest = format!(
+        "pkg app; bridge {{ api }} build {{ cache {:?}; target js {{ out \"out/js\"; }} }}",
+        cache.to_string_lossy(),
+    );
+    let input = Sources::from_files([
+        ("app.pkg.kio", manifest.as_str()),
+        ("api.kio", "mod api; pub fn run() -> . { () }"),
+    ])
+    .unwrap();
+    assert!(typecheck(&input).is_ok());
+    assert!(compile(&input, Path::new("app.pkg.kio"), "js").is_ok());
+    assert!(!cache.exists());
+}
+
+#[test]
+fn the_directory_observes_saved_edits_and_preserves_package_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let disk = Sources::from_dir(dir.path()).unwrap();
+    let src = dir.path().join("api.kio");
+    write(&src, "mod api; pub fn demo() -> . { () }");
+    write(&dir.path().join("nested/nested.pkg.kio"), "pkg nested;");
+    write(&dir.path().join("nested/bad.kio"), "not a Kio module");
+    assert!(typecheck(&disk).is_ok());
+    write(&src, "mod api; pub fn demo() -> . { missing }");
+    assert!(typecheck(&disk).is_err());
+    fs::write(&src, [0xff]).unwrap();
+    let error = typecheck(&disk).unwrap_err();
+    let location = error.diagnostics()[0].location().unwrap();
+    assert_eq!(location.file(), Some(Path::new("api.kio")));
+    assert!(location.byte_range().is_none());
+}
+
+#[test]
+fn formatting_and_highlighting_accept_a_standalone_buffer() {
+    let source = "mod api;pub fn demo()->. {() }";
+    let formatted = format("api.kio", source).unwrap();
+    assert_ne!(formatted, source);
+    assert_eq!(format("api.kio", &formatted).unwrap(), formatted);
+    let tokens = highlight(source).unwrap();
+    assert!(tokens.iter().any(|token| {
+        token.class() == "keyword.declaration" && &source[token.byte_range()] == "fn"
+    }));
+}
+
+#[test]
+fn every_target_compiles_to_the_cli_package_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let kio = test_binary!("kio");
+    let targets = [
+        "js",
+        "ts",
+        "rust",
+        "go",
+        "python",
+        "java",
+        "swift",
+        "haskell",
+        "kio-prime",
+    ];
+    let declarations = targets
+        .iter()
+        .map(|target| format!(r#"target {target} {{ out "out/{target}"; }};"#))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let manifest = format!("pkg app; bridge {{ api }} build {{ cache (); {declarations} }}");
+    let api = "mod api; import util/helper { fn unit }; pub fn demo() -> . { unit() }";
+    let helper = "mod util/helper; pub fn unit() -> . { () }";
+    write(&root.join("app.pkg.kio"), &manifest);
+    write(&root.join("api.kio"), api);
+    write(&root.join("util/helper.kio"), helper);
+    run(&kio, root, &["sig", "stage"]);
+    run(&kio, root, &["sig", "commit"]);
+    let signature = fs::read_to_string(root.join("app.sig.kio")).unwrap();
+    let input = Sources::from_files([
+        ("packages/one/app.pkg.kio", manifest.as_str()),
+        ("packages/one/app.sig.kio", signature.as_str()),
+        ("packages/one/api.kio", api),
+        ("packages/one/util/helper.kio", helper),
+        ("packages/two/app.pkg.kio", "pkg app;"),
+        ("packages/two/bad.kio", "not a Kio module"),
+    ])
+    .unwrap();
+    let manifest_path = Path::new("packages/one/app.pkg.kio");
+    assert!(compile(&input, manifest_path, "unknown").is_err());
+    let disk = Sources::from_dir(root).unwrap();
+    for target in targets {
+        let report = compile(&input, manifest_path, target).unwrap();
+        let collected: BTreeMap<_, _> = report
+            .files()
+            .iter()
+            .map(|file| (file.path().to_owned(), file.bytes().to_vec()))
+            .collect();
+        assert!(!collected.is_empty(), "{target}");
+        assert!(
+            report.warnings().is_empty(),
+            "{target}: {:?}",
+            report.warnings()
+        );
+        if target == "kio-prime" {
+            assert!(collected.contains_key(Path::new("util/helper.kio")));
+            assert!(collected.contains_key(Path::new("app.sig.kio")));
+        }
+        if target == "ts" {
+            let files = compile(&disk, Path::new("app.pkg.kio"), target).unwrap();
+            assert!(
+                files
+                    .files()
+                    .iter()
+                    .any(|file| file.path().extension().is_some_and(|ext| ext == "ts"))
+            );
+        }
+        run(&kio, root, &["build", target]);
+        let output = root.join("out").join(target);
+        assert_eq!(collected, emitted_files(&output), "{target}");
+    }
+}
+
+fn write(file: &Path, text: &str) {
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, text).unwrap();
+}
+
+fn run(binary: &Path, root: &Path, args: &[&str]) {
+    let output = Command::new(binary)
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn emitted_files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    fn add(root: &Path, dir: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                add(root, &path, files);
+            } else if entry.file_name() != ".kio-generated" {
+                files.insert(
+                    path.strip_prefix(root).unwrap().to_owned(),
+                    fs::read(path).unwrap(),
+                );
+            }
+        }
+    }
+    let mut files = BTreeMap::new();
+    add(root, root, &mut files);
+    files
+}

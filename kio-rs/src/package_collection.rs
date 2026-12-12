@@ -51,6 +51,7 @@ thread_local! {
 pub struct SourceOverlay {
     files: BTreeMap<PathBuf, String>,
     complete_root: Option<PathBuf>,
+    closed: bool,
 }
 
 #[cfg(all(test, feature = "cli"))]
@@ -110,6 +111,15 @@ impl SourceOverlay {
         Self {
             files,
             complete_root: Some(root),
+            closed: false,
+        }
+    }
+
+    #[cfg(all(feature = "surface", not(target_arch = "wasm32")))]
+    pub(crate) fn closed(root: PathBuf, files: BTreeMap<PathBuf, String>) -> Self {
+        Self {
+            closed: true,
+            ..Self::complete(root, files)
         }
     }
 
@@ -136,7 +146,7 @@ impl SourceOverlay {
         import_grammar_observe_source_read(path)?;
         if let Some(s) = self.files.get(path) {
             Ok(s.clone())
-        } else if self.is_complete_for(path) || self.path_is_under_complete_root(path) {
+        } else if self.closed || self.path_is_under_complete_root(path) {
             Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 format!("source overlay has no entry for {}", path.display()),
@@ -147,16 +157,13 @@ impl SourceOverlay {
     }
 
     pub fn complete_root_for(&self, cwd: &Path) -> Option<PathBuf> {
-        let root = self.complete_root.as_ref()?;
-        if root == cwd {
-            Some(root.clone())
-        } else {
-            None
-        }
+        self.is_complete_for(cwd).then(|| cwd.to_owned())
     }
 
     pub fn is_complete_for(&self, root: &Path) -> bool {
-        self.complete_root.as_deref() == Some(root)
+        self.complete_root
+            .as_deref()
+            .is_some_and(|base| base == root || (self.closed && root.starts_with(base)))
     }
 
     fn path_is_under_complete_root(&self, path: &Path) -> bool {
@@ -166,11 +173,35 @@ impl SourceOverlay {
     }
 
     pub fn kio_files_under(&self, root: &Path) -> Vec<PathBuf> {
+        // A closed workspace may contain several separate packages. Just
+        // like the disk walker, select this package's paths without reading
+        // bodies underneath another package's manifest.
+        let nested_roots: BTreeSet<_> = if self.closed {
+            self.files
+                .keys()
+                .filter_map(|path| {
+                    let filename = path.file_name()?.to_str()?;
+                    let parent = path.parent()?;
+                    (parent != root
+                        && parent.starts_with(root)
+                        && crate::file_kind::is_package_file(filename))
+                    .then_some(parent)
+                })
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
         let mut files: Vec<PathBuf> = self
             .files
             .keys()
             .filter(|path| {
                 path.starts_with(root)
+                    && (!self.closed
+                        || !path
+                            .ancestors()
+                            .skip(1)
+                            .take_while(|parent| *parent != root)
+                            .any(|parent| nested_roots.contains(parent)))
                     && path
                         .file_name()
                         .and_then(|s| s.to_str())
@@ -451,10 +482,23 @@ pub(crate) fn prepare_build_inputs(
     manifest_path: &Path,
     known_paths: &mut Vec<PathBuf>,
 ) -> Result<PreparedBuildInputs, WalkError> {
-    let root = canonicalize(cwd).map_err(|source| WalkError::CanonicalizeRoot {
-        path: cwd.to_path_buf(),
-        source,
-    })?;
+    prepare_build_inputs_with_overlay(cwd, manifest_path, known_paths, &SourceOverlay::empty())
+}
+
+#[cfg(feature = "cli")]
+pub(crate) fn prepare_build_inputs_with_overlay(
+    cwd: &Path,
+    manifest_path: &Path,
+    known_paths: &mut Vec<PathBuf>,
+    overlay: &SourceOverlay,
+) -> Result<PreparedBuildInputs, WalkError> {
+    let root = match overlay.complete_root_for(cwd) {
+        Some(root) => root,
+        None => canonicalize(cwd).map_err(|source| WalkError::CanonicalizeRoot {
+            path: cwd.to_path_buf(),
+            source,
+        })?,
+    };
     let manifest_path = root.join(
         manifest_path
             .file_name()
@@ -462,10 +506,14 @@ pub(crate) fn prepare_build_inputs(
     );
     known_paths.clear();
     known_paths.push(manifest_path.clone());
-    collect_kio_files(&root, &root, known_paths)?;
+    if overlay.is_complete_for(&root) {
+        known_paths.extend(overlay.kio_files_under(&root));
+    } else {
+        collect_kio_files(&root, &root, known_paths)?;
+    }
     known_paths.sort();
     known_paths.dedup();
-    let source = SourceOverlay::empty()
+    let source = overlay
         .read(&manifest_path)
         .map_err(|source| WalkError::ReadFile {
             path: manifest_path.clone(),
@@ -484,9 +532,17 @@ pub(crate) fn prepare_build_inputs(
 pub(crate) fn walk_prepared_build(
     inputs: &PreparedBuildInputs,
 ) -> Result<ParsedPackageCollection, (WalkError, BTreeMap<PathBuf, String>)> {
+    walk_prepared_build_with_overlay(inputs, &SourceOverlay::empty())
+}
+
+#[cfg(feature = "cli")]
+pub(crate) fn walk_prepared_build_with_overlay(
+    inputs: &PreparedBuildInputs,
+    overlay: &SourceOverlay,
+) -> Result<ParsedPackageCollection, (WalkError, BTreeMap<PathBuf, String>)> {
     parse_package_file_list(
         &inputs.root,
-        &SourceOverlay::empty(),
+        overlay,
         &inputs.files,
         Some((&inputs.manifest, &inputs.manifest_source)),
     )
