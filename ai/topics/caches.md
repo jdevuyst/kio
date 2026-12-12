@@ -5,6 +5,7 @@ Pointer: read when reasoning about build/test caches or under disk pressure. Thi
 | Cache | Accelerates | Location | Blast radius | Clearing | Mechanics live in |
 | --- | --- | --- | --- | --- | --- |
 | Kio semantic build caches (package-check, typed-module, equiv, enriched-IR, emit/artifact, Kiodoc snippet) | warm `kio check` / `build` / `test` / `doc` | `out/.kio-cache/` per package workdir (`kio cache path` prints it) | worktree-local | `kio cache clear` at the package root; `kio cache gc` sweeps; `--no-cache` bypasses per run | [`specs/cli.md`](../../specs/cli.md) § `kio cache <subcommand>` (user contract); [`local-ci.md`](local-ci.md) § Kio-semantic caches (keying, CI isolation); [`implementation.md`](implementation.md) § Compiler performance architecture (layer inventory) |
+| Shared Git downloads | dependencies and license templates | [per-user Git store](#shared-git-downloads) | per user | selected mirrors only | [CLI](../../specs/cli.md#kio-cache-clear) |
 | Test-runner artifact cache | compiled per-golden binaries, reused across runs and sibling worktrees | `$XDG_CACHE_HOME/kio/<suite>/<target>/`, else `~/.cache/kio/…` | machine-shared | rarely — [`clear-caches`](../skills/clear-caches/SKILL.md) § Shared test-runner artifact cache is the deliberate separate step; `KIO_TEST_RUNNER_BUILD_CACHE_SIZE` bounds it, `--cache-base` pins a run worktree-local | [`ci/infra/kio-test-runner-rs/README.md`](../../ci/infra/kio-test-runner-rs/README.md) § Runner build cache and compiler wrappers; [`local-tools.md`](local-tools.md) § Compiler cache; user-facing note in [`INSTALL.md`](../../INSTALL.md) § Caches |
 | sccache | object-level `rustc` caching (Cargo builds and the Rust runner's artifact-cache misses) | `~/.cache/sccache` (or `$XDG_CACHE_HOME/sccache`) | machine-shared daemon | rarely; stop the server first, never restart it mid-build | [`local-tools.md`](local-tools.md) § Compiler cache (opt-in wiring, `SCCACHE_*` knobs, the daemon discipline) |
 | Cargo `target/` dirs | incremental Rust rebuilds | `kio-rs/target/`, `kio-rs/fuzz/target/`, `kio-repl-wasm/target/`, `ci/infra/*/target/` (including dedicated `target/kio-corpus-tools/` subtrees) | worktree-local unless explicitly linked elsewhere | [`clear-caches`](../skills/clear-caches/SKILL.md) default wipe removes paths, never follows cache symlinks | [`clear-caches`](../skills/clear-caches/SKILL.md) § What it clears; [`local-tools.md`](local-tools.md) § Scheduler-native Cargo serialization; [`local-ci.md`](local-ci.md) § Shared work, Cargo, and compiler admission |
@@ -27,6 +28,16 @@ provisioning policy). GitHub CI's Cargo caching (`Swatinem/rust-cache`) is
 CI-managed rather than local cleanup state; see local-tools § Compiler cache.
 
 Not persistent dev-loop caches, so they get no row above: the per-compile toolchain caches a test runner's compile writes (Go's `GOCACHE`, Haskell's Cabal configuration and store, and swiftc's clang module cache), and emission-case build outputs. The runner pins each toolchain cache under its staging tempdir and discards it with the tempdir — the runner-hygiene norm keeps that machine-shared write inside the runner's cache root rather than a compiler default like `~/.cache/go-build` or `~/.cache/clang/ModuleCache`. Each emission script likewise copies its immutable `workdir/` below the harness-provided `TMPDIR`, while the orchestrator pins `--cache-base` below its own temporary root; both disappear with the run and emissions do not use the shared runner artifact cache. The Go emission cases share Go’s compiler object cache only inside that invocation root. Direct scripts retain their native cache defaults. [`ci/checks/orchestrators/runner-cache-hermeticity.sh`](../../ci/checks/orchestrators/runner-cache-hermeticity.sh) checks for writes to redirected XDG cache locations outside the runner cache root; see [`ci/infra/kio-test-runner-rs/README.md`](../../ci/infra/kio-test-runner-rs/README.md) § Runner build cache and compiler wrappers and [`test-data/emissions/README.md`](../../test-data/emissions/README.md) § Running.
+
+## Shared Git downloads
+
+Git dependencies and the Choose a License catalog use the per-user
+`git-deps` store under `KIO_CACHE_HOME`, `XDG_CACHE_HOME/kio` or
+`HOME/.cache/kio`. Keep this separate from worktree cleanup. A mirror
+may serve several projects. To inspect one, use `kio cache path dep/repo/<id>`.
+Only clear a selected mirror with authority to lose its offline contents.
+The license list prints its specific selector. Preserve unrelated mirrors,
+checkouts and project files. Use an isolated store for tests and audits.
 
 ## Disk pressure
 

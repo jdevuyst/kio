@@ -64,6 +64,24 @@ The greeting needs no external libraries. For a new package that uses
 the macro library with Git, which may need network access. You can also
 [add it later](language.md#adding-the-macro-library).
 
+### Choosing a license
+
+You can leave the choice for later. Run `kio setup --license` to see
+the list or `kio setup -i --license` to choose interactively. Both
+`init` and `setup` also accept a license ID. For example, preview
+an MIT license with a sample copyright holder.
+
+```sh
+kio setup --license=MIT --copyright-holder "Example Ltd" --dry-run
+```
+
+To create `LICENSE`, supply the actual holder and omit `--dry-run`.
+Kio leaves existing licenses in place. Git downloads the catalog from
+[Choose a License](https://github.com/github/choosealicense.com) on the
+first request. Later requests can use the cached copy offline. Kio checks
+for updates after 30 days. A preview uses temporary storage if it needs
+a download.
+
 ### What the package file declares
 
 `greeter.pkg.kio` is the package file. Its filename stem (`greeter`) is the package name.

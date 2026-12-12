@@ -161,7 +161,7 @@ pub(super) enum Git {
     Blocked,
 }
 
-fn git(root: &Path) -> Process {
+pub(super) fn git(root: &Path) -> Process {
     let mut command = Process::new("git");
     command.current_dir(root).stdin(Stdio::null());
     for key in [
@@ -217,6 +217,7 @@ impl Git {
 pub(super) struct Project {
     pub git: Git,
     pub readme_present: bool,
+    pub license_present: bool,
     pub skill: Integration,
     pub agents: Integration,
 }
@@ -258,6 +259,7 @@ impl Project {
         Ok(Self {
             git: Git::inspect(root)?,
             readme_present,
+            license_present: super::license::present(root)?,
             skill: Integration::inspect(root, SKILL_PATH),
             agents: Integration::inspect(root, AGENTS),
         })
@@ -282,6 +284,12 @@ impl Project {
                 State::Review => "Review",
             };
             row(label, &item.description());
+        }
+        if self.license_present {
+            row("Keep", "Existing license file");
+        } else {
+            row("Optional", "LICENSE");
+            hint("Choose a license with `kio setup -i --license`.");
         }
         println!();
         if self.git == Git::Available || self.skill.state == State::Missing {
@@ -350,11 +358,17 @@ impl Project {
 pub(super) struct Plan {
     package: Option<Package>,
     init_git: bool,
+    license: Option<(String, String)>,
     edits: Vec<Edit>,
     notes: Vec<(&'static str, String)>,
 }
 
 impl Plan {
+    pub fn with_license(&mut self, license: super::license::License) {
+        self.license = Some((license.source, license.refresh));
+        self.edits.push(license.edit);
+    }
+
     pub fn is_empty(&self) -> bool {
         self.edits.is_empty() && !self.init_git
     }
@@ -400,6 +414,12 @@ impl Plan {
         for (label, detail) in &self.notes {
             row(verb(label), detail);
         }
+        if let Some((source, refresh)) = &self.license {
+            row("Source", source);
+            if !refresh.is_empty() {
+                hint(refresh);
+            }
+        }
         if self.is_empty() {
             println!("No changes needed.");
         }
@@ -423,6 +443,9 @@ impl Plan {
             .is_some_and(|p| p.starter_deps.is_some())
         {
             super::starter::check_destinations(root)?;
+        }
+        if self.license.is_some() && super::license::present(root)? {
+            return Err(Error::usage("a license appeared after setup was planned"));
         }
         files::apply(root, &self.edits, || {
             if self.init_git {

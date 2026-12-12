@@ -23,7 +23,7 @@
 //! intentionally preserved by `kio cache clear` (it can be the
 //! biggest by far, and re-populating it is expensive). The
 //! per-user git-clone fetch cache at `$KIO_CACHE_HOME` is a
-//! separate concept and is unaffected.
+//! separate store selected explicitly by a repository name.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -36,17 +36,12 @@ use crate::path_display::{DisplayPath, report_path};
 const HELP_CACHE_TEMPLATE: &str = "\
 Usage: kio cache <subcommand>
 
-Manage the Kio-semantic on-disk caches for the current package.
+Manage package caches and shared Git downloads.
 
 Subcommands:
-  clear         Clear the contents of the cache directory declared
-                by the package's `build { cache \"<path>\"; }`
-                block. Preserves the rlib cache subdirectory (which
-                is content-addressed by rustc inputs and stays
-                valid across Kio compiler edits).
-  path          Print the absolute path of the cache directory to
-                stdout.
-  gc            Garbage-collect stale Kio-semantic cache entries.
+  clear         Clear a package cache or a named shared Git repository.
+  path          Print the absolute path to the selected directory.
+  gc            Collect stale package cache entries.
 
 Options:
   -h, --help    Show this help and exit.
@@ -56,46 +51,39 @@ usage error (missing / unknown subcommand).
 
 See {base}/specs/cli.md#kio-cache-subcommand for full command behavior.";
 
-const HELP_CLEAR_TEMPLATE: &str = "Usage: kio cache clear
+const HELP_CLEAR_TEMPLATE: &str = "Usage: kio cache clear [dep/repo/<id>]
 
-Clear the Kio-semantic on-disk caches for the current package.
+Clear the current package cache or a named shared Git repository.
 
-Reads `<name>.pkg.kio` at the current directory, resolves the
-`build { cache \"<path>\"; }` directive, and removes the contents of
-that directory. Preserves the rlib cache subdirectory and the cache
-root's `.gitignore`. A build block that declares `cache ();` (no
-cache), or a package file with no `build { ... }` block, exits 0
-with `no cache configured`.
+With dep/repo/<id>, remove only that shared Git repository. Existing
+checkouts remain. A future download may need the network. This works
+outside a package. Use the name and digest shown by the catalog.
 
-Must be run from a package root (one `<name>.pkg.kio` at the
-current directory).
+Without a selector, read the package file in the current directory.
+Clear its configured cache, preserving rlib/ and the root .gitignore.
+A package with caching disabled has nothing to clear.
 
 Options:
   -h, --help    Show this help and exit.
 
 Exit codes (per {base}/specs/exit-codes.md): 0 on success / no-op /
-disabled cache; 2 on CLI usage error (no package file, positional
-args, unknown flag); 11 on a malformed package file;
+disabled cache; 2 on CLI usage error (missing package, invalid
+selector or flag); 11 on a malformed package file;
 1 on internal error (unreadable package file,
 filesystem failure).
 
 See {base}/specs/cli.md#kio-cache-clear for full command behavior.";
 
-const HELP_PATH_TEMPLATE: &str = "Usage: kio cache path
+const HELP_PATH_TEMPLATE: &str = "Usage: kio cache path [dep/repo/<id>]
 
-Print the absolute path of the package's cache directory to stdout.
+Print the absolute path to a cache directory.
 
-Reads `<name>.pkg.kio` at the current directory and resolves
-its `build { cache \"<path>\"; }` directive. Relative paths print
-joined to the package root; absolute paths print verbatim. The path is
-the same directory `kio cache clear` operates on; the directory need
-not exist yet (a fresh checkout never built will see the would-be
-path).
+With dep/repo/<id>, print the location of that shared Git repository.
+This works outside a package.
 
-Must be run from a package root (one `<name>.pkg.kio` at the
-current directory). A package file with no `build { ... }` block,
-or a build block that declares `cache ()`, exits with the
-build-error category.
+Without a selector, use the package file in the current directory.
+Print the configured cache path even when the directory does not
+exist yet. A package with caching disabled has no path to report.
 
 Options:
   -h, --help    Show this help and exit.
@@ -103,7 +91,7 @@ Options:
 Exit codes (per {base}/specs/exit-codes.md): 0 on success; 40 (build
 error) when no `<name>.pkg.kio` is at the package root, the
 package file has no `build { ... }` block, or the block declares
-`cache ()`; 2 on CLI usage error (positional args, unknown flag);
+`cache ()`; 2 on CLI usage error (invalid selector or flag);
 11 on a malformed package file; 1 on internal error.
 
 See {base}/specs/cli.md#kio-cache-path for full command behavior.";
@@ -128,8 +116,8 @@ Options:
   -h, --help    Show this help and exit.
 
 Exit codes (per {base}/specs/exit-codes.md): 0 on success / no-op /
-disabled cache; 2 on CLI usage error (no package file, positional
-args, unknown flag); 11 on a malformed package file;
+disabled cache; 2 on CLI usage error (missing package, invalid
+selector or flag); 11 on a malformed package file;
 1 on internal error (unreadable package file,
 filesystem failure).
 
@@ -191,6 +179,11 @@ fn run_path(prime_only: bool, args: &[String]) -> ExitCode {
         crate::help::print(HELP_PATH_TEMPLATE, prime_only);
         return ExitCode::Success;
     }
+    if let [name] = args
+        && let Some(id) = name.strip_prefix("dep/repo/")
+    {
+        return repository(id, false);
+    }
     if !args.is_empty() {
         eprintln!("error: `kio cache path` does not accept arguments");
         return ExitCode::Usage;
@@ -251,6 +244,11 @@ fn run_clear(prime_only: bool, args: &[String]) -> ExitCode {
         crate::help::print(HELP_CLEAR_TEMPLATE, prime_only);
         return ExitCode::Success;
     }
+    if let [name] = args
+        && let Some(id) = name.strip_prefix("dep/repo/")
+    {
+        return repository(id, true);
+    }
     if !args.is_empty() {
         eprintln!("error: `kio cache clear` does not accept arguments");
         return ExitCode::Usage;
@@ -263,6 +261,26 @@ fn run_clear(prime_only: bool, args: &[String]) -> ExitCode {
         }
     };
     clear_at(&cwd)
+}
+
+fn repository(id: &str, clear: bool) -> ExitCode {
+    use crate::git_dep::store;
+    let dir = match store::root().and_then(|base| store::resolve(&base, id)) {
+        Ok(path) => path,
+        Err(error) => {
+            eprintln!("error: cannot select shared repository: {error}");
+            return ExitCode::Usage;
+        }
+    };
+    if !clear {
+        println!("{}", DisplayPath(dir));
+    } else if let Err(error) = fs::remove_dir_all(&dir) {
+        eprintln!("error: cannot clear {}: {error}", DisplayPath(dir));
+        return ExitCode::Internal;
+    } else {
+        println!("Cleared dep/repo/{id}. A future download may need the network.");
+    }
+    ExitCode::Success
 }
 
 fn run_gc(prime_only: bool, args: &[String]) -> ExitCode {

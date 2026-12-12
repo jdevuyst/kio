@@ -255,6 +255,16 @@ actual operation, including whether only a section of a file changes. Compare
 file contents before and after preview, cancellation, repetition and an edit
 to a managed file. Check that scripts never wait for a prompt.
 
+Check the live license catalog separately from offline tests. Use a disposable
+project, isolated Git settings and a fresh `KIO_CACHE_HOME`. Run
+`kio setup --license` and verify the list and interactive shortcut against
+the visible licenses in the displayed Choose a License revision. Preview
+`--license=MIT --copyright-holder "Example Ltd"`, apply it, and compare
+the complete text with the source after substituting the UTC year and sample
+holder. Check an existing license, offline reuse and a refresh failure.
+Report a blocked network or unavailable upstream separately from a Kio
+failure. Never insert a live service call into CI.
+
 ### C3. Flag / identifier agreement
 
 For each subcommand: every flag in the spec's per-subcommand section must

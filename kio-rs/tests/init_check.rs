@@ -422,6 +422,115 @@ fn starter_deps_use_the_release_tag_and_the_same_checked_plan() {
 }
 
 #[test]
+fn catalog_and_project_lifetimes_are_independent() {
+    let root = TempPkg::new();
+    let repo = root.path().join("origin");
+    let work = root.path().join("package");
+    let cache = root.path().join("cache");
+    let config = root.path().join("gitconfig");
+    fs::create_dir_all(repo.join("_licenses")).unwrap();
+    fs::create_dir(&work).unwrap();
+    fs::write(repo.join("_licenses/test.txt"),
+        "---\nspdx-id: TEST\ntitle: Example license\nhidden: false\n---\n\nCopyright [year] [fullname]\n").unwrap();
+    let url = "https://github.com/github/choosealicense.com.git";
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .env("GIT_CONFIG_GLOBAL", &config)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "--quiet"]);
+    git(&["add", "_licenses"]);
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "-qm",
+        "catalog",
+    ]);
+    git(&[
+        "config",
+        "--file",
+        config.to_str().unwrap(),
+        &format!(
+            "url.{}.insteadOf",
+            repo.to_str().unwrap().replace('\\', "/")
+        ),
+        url,
+    ]);
+    let invoke = |args: &[&str], status| {
+        let output = Command::new(test_binary!("kio"))
+            .current_dir(&work)
+            .env("GIT_CONFIG_GLOBAL", &config)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .env("KIO_CACHE_HOME", &cache)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(status),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert!(invoke(&["setup"], 0).contains("kio setup -i --license"));
+    invoke(&["init", "--license", "--skill"], 2);
+    invoke(
+        &[
+            "init",
+            "--license=TEST",
+            "--copyright-holder",
+            "Example",
+            "--dry-run",
+        ],
+        0,
+    );
+    assert!(!cache.exists());
+    let output = invoke(&["init", "--license"], 0);
+    assert!(output.find("kio setup -i --license").unwrap() < output.find("TEST").unwrap());
+    let id = output
+        .split('`')
+        .find_map(|s| s.strip_prefix("kio cache clear "))
+        .unwrap();
+    let mirror = PathBuf::from(invoke(&["cache", "path", id], 0).trim());
+    assert!(mirror.starts_with(&cache) && mirror.is_dir());
+    fs::rename(&repo, root.path().join("offline")).unwrap();
+    invoke(&["init", "--license=TEST"], 2);
+    invoke(&["setup", "--license=invalid"], 2);
+    assert_eq!(fs::read_dir(&work).unwrap().count(), 0);
+    invoke(
+        &["init", "--license=TEST", "--copyright-holder", "Example"],
+        0,
+    );
+    let license = fs::read_to_string(work.join("LICENSE")).unwrap();
+    assert!(license.starts_with("Copyright ") && license.ends_with(" Example\n"));
+    assert!(!license.contains('['));
+    assert!(!work.join(".gitignore").exists());
+    invoke(
+        &["setup", "--license=TEST", "--copyright-holder", "Changed"],
+        2,
+    );
+    assert_eq!(fs::read_to_string(work.join("LICENSE")).unwrap(), license);
+    invoke(&["cache", "clear", id], 0);
+    assert!(!mirror.exists());
+    invoke(&["setup", "--license"], 1);
+}
+
+#[test]
 fn init_points_to_setup_only_after_success() {
     let pkg = TempPkg::new();
     let (code, stdout, stderr) = kio(pkg.path(), &["init", "demo"]);

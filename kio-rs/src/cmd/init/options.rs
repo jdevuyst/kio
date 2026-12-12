@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use super::license::Choice;
 use super::project::{Git, Integration, Project, State};
 use super::{Error, Result, ask, confirm, default_name, validate_package_name};
 use crate::build_target::BuildTarget;
@@ -21,7 +22,9 @@ project_flags!(
     "--no-git",
     "--skill",
     "--no-skill",
-    "--agents-md"
+    "--agents-md",
+    "--license",
+    "--copyright-holder"
 );
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,6 +89,15 @@ Integration options:
   --no-skill        Skip skill installation.
   --agents-md       Add a Kio section to AGENTS.md.
 
+License options:
+  --license          List the available licenses. No project changes.
+  --license=<ID>     Create LICENSE using a template from GitHub.
+  --copyright-holder <name>
+                     Supply the holder when the template needs one.
+
+Run `kio setup -i --license` to choose a license. The first request needs
+Git and a network connection. Cached licenses work offline.
+
 Options:
   -i, --interactive   Ask for choices, then confirm before writing.
   --dry-run           Show the planned changes without applying them.
@@ -136,6 +148,8 @@ pub(super) struct Options {
     git: Option<Action>,
     skill: Option<Action>,
     agents: Option<Action>,
+    pub license: Option<Choice>,
+    pub holder: Option<String>,
     pub interactive: bool,
     pub dry_run: bool,
 }
@@ -181,9 +195,12 @@ impl Options {
             git: None,
             skill: None,
             agents: None,
+            license: None,
+            holder: None,
             interactive: false,
             dry_run: false,
         };
+        let only_list = args.iter().all(|a| a == "--license" || a == "--dry-run");
         let mut args = args.iter().map(String::as_str);
         let mut no_targets = false;
         while let Some(arg) = args.next() {
@@ -195,6 +212,30 @@ impl Options {
                 "--git" | "--no-git" => set(&mut opts.git, arg == "--git", "--git")?,
                 "--skill" | "--no-skill" => set(&mut opts.skill, arg == "--skill", "--skill")?,
                 "--agents-md" => opts.agents = Some(Action::Install),
+                _ if arg == "--license" || arg.starts_with("--license=") => {
+                    if opts.license.is_some() {
+                        return Err(Error::usage("choose one license"));
+                    }
+                    opts.license = Some(match arg.strip_prefix("--license=") {
+                        None => Choice::List,
+                        Some("") => {
+                            return Err(Error::usage(
+                                "supply a license ID, or run `kio setup -i --license`",
+                            ));
+                        }
+                        Some(id) => Choice::Id(id.into()),
+                    });
+                }
+                _ if arg == "--copyright-holder" || arg.starts_with("--copyright-holder=") => {
+                    let value = arg
+                        .strip_prefix("--copyright-holder=")
+                        .or_else(|| args.next())
+                        .filter(|s| !s.is_empty() && !s.starts_with('-'))
+                        .ok_or_else(|| Error::usage("--copyright-holder needs a name"))?;
+                    if opts.holder.replace(value.to_owned()).is_some() {
+                        return Err(Error::usage("supply one copyright holder"));
+                    }
+                }
                 "--no-targets" if init => no_targets = true,
                 "--no-readme" if init => opts.readme = false,
                 "--starter-deps" if init => opts.starter_deps = true,
@@ -227,8 +268,23 @@ impl Options {
             }
             opts.targets = Some(Vec::new());
         }
+        if matches!(opts.license, Some(Choice::List)) {
+            if opts.interactive {
+                opts.license = Some(Choice::Pick);
+            } else if !only_list {
+                return Err(Error::usage(
+                    "use --license=<ID> or choose a license with `kio setup -i --license`",
+                ));
+            }
+        }
+        if opts.holder.is_some() && opts.license.is_none() {
+            return Err(Error::usage(
+                "--copyright-holder requires --license=<ID> or -i --license",
+            ));
+        }
         if opts.remove
             && (opts.git.is_some()
+                || opts.license.is_some()
                 || opts.defaults
                 || opts.skill == Some(Action::Keep)
                 || opts.skill.is_none() && opts.agents.is_none())
@@ -241,7 +297,7 @@ impl Options {
     }
 
     pub fn guide(&mut self, root: &Path, project: &Project) -> Result<()> {
-        if self.remove {
+        if self.remove || (self.command == Command::Setup && self.license.is_some()) {
             return Ok(());
         }
         if self.command == Command::Init {
@@ -315,6 +371,12 @@ impl Options {
             if choice.is_none() {
                 *choice = guided_choice(self.command, item, label, default)?;
             }
+        }
+        if self.license.is_none()
+            && !project.license_present
+            && confirm("Choose a license from GitHub?", false)?
+        {
+            self.license = Some(Choice::Pick);
         }
         Ok(())
     }

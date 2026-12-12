@@ -224,6 +224,7 @@ the same integrations as `kio init`, with any explicit overrides.
 | `--git` | Initialize Git unless already in a working tree. | Yes, when available. Report a missing Git executable and skip this step unless explicitly requested. |
 | `--skill` | Install the exact output of `kio manual skill` at `.agents/skills/kio/SKILL.md`. | Yes |
 | `--agents-md` | Append a marked Kio section to `AGENTS.md` or create the file. Preserve existing instructions and avoid duplicate pointers. | No |
+| `--license=<ID>` | Create a `LICENSE` file from a selected template. | No |
 
 Use `--no-git` or `--no-skill` to skip a default. Skipping leaves existing
 integrations in place. Conflicting requests fail regardless of option order.
@@ -234,20 +235,48 @@ Neither command adds package-level Git ignore rules.
 skill or Kio section. Preserve the rest of `AGENTS.md`. An edited installation
 requires review. Default installation skips a conflicting skill and reports it.
 An explicit installation or removal conflict prevents the whole request.
-Removal cannot delete a repository or be combined with `--defaults`.
+Removal cannot delete a repository or license or be combined with `--defaults`.
 
-Both commands accept `--dry-run` to show the validated plan without writing
-files or changing Git settings. Only `-i` or `--interactive` enables prompts.
+Both commands accept `--dry-run` to show the validated plan without changing
+the project, Git settings or shared cache. Only `-i` or `--interactive` enables prompts.
 It requires a terminal and asks for confirmation after showing the changes.
 During guided setup, keep installed items by default and allow their removal.
 Cancel without making changes. Explicit flags take precedence over prompts.
-Reapplying the same choices makes no further changes.
+Reapplying the same integration choices makes no further changes.
+License creation always refuses an existing license.
 
 Check all requested operations before writing. Refuse to follow links when
 installing or removing project files. Recheck file contents before applying
 edits. If a later operation fails, attempt to restore earlier edits that still
 match what Kio wrote and report any remaining changes. This does not guarantee
 atomicity across files or protect against concurrent filesystem changes.
+
+### Choosing a license
+
+On either command, `--license` alone lists the visible templates without
+creating project files. `kio setup -i --license` starts at the picker.
+No license is preselected. For scripts, supply a catalog ID with
+`--license=<ID>`. When the template requires a name, use
+`--copyright-holder <name>` or answer the prompt in interactive mode.
+The current year is determined in UTC. Kio substitutes these fields
+locally. It does not infer the holder from Git. It refuses to replace an
+existing license, including `LICENSE`, `LICENCE` or `COPYING` with or without
+a file extension. Missing required fields and invalid selections prevent
+all project changes.
+
+On the first request Git downloads [Choose a License](https://github.com/github/choosealicense.com)
+into the shared Git cache. Kio lists entries marked `hidden: false` and
+reads the chosen template at the displayed commit. No checkout or package
+dependency is created. Selecting an ID and filling in the copyright holder
+do not send those choices to the source. Ordinary setup works offline.
+
+A license request tries to refresh a catalog aged 30 days or more.
+After a failed attempt, use the last validated revision with a warning
+and wait at least one day before retrying. A first download failure stops
+the command. The transfer wait is limited to 15 seconds. A preview uses
+temporary storage for any required download and does not advance the
+refresh or retry clocks. To force a new download on the next request,
+use the specific `kio cache clear` command shown alongside the source.
 
 **Exit codes for both commands.** See [exit codes](exit-codes.md).
 
@@ -1051,7 +1080,7 @@ loaded providers.
 
 ## `kio cache <subcommand>`
 
-`kio cache` is a subcommand container for managing the package's Kio-semantic on-disk caches — the caches whose reads and writes the `--no-cache` global flag suppresses. Its three subcommands are: `kio cache clear`, `kio cache path`, and `kio cache gc`.
+`kio cache` manages package caches and shared Git repositories. The global `--no-cache` flag applies to compiler results. It leaves downloaded Git data available for offline work.
 
 Kio records cache-entry access metadata under the configured cache root. A successful cache-using command may run a throttled garbage-collection pass for that root; failed commands do not trigger automatic GC. Retention is cache-family relative: for a cache family such as `typed`, `emit`, `doc`, or `equiv`, entries not accessed within the three days before that family's latest successful use may be removed. Host-toolchain caches outside the `--no-cache` contract are not pruned by this policy.
 
@@ -1066,12 +1095,17 @@ Clears the contents of the cache directory declared by the package's `build { ca
 3. Otherwise, resolve `cache "<path>";` to a directory (relative paths are joined to the package root; absolute paths pass through). If the directory does not exist, print `cache at <path> was already empty` and exit `0` — a fresh checkout or a never-built package is a valid state.
 4. Otherwise, remove every top-level entry in the cache directory except for the `rlib/` subdirectory (which is content-addressed by host-toolchain inputs and falls outside the `--no-cache` contract) and the cache root's `.gitignore` (the on-first-write marker that keeps the cache out of `git status`). Print `cleared <N> entries from <path>` to stdout, where `<N>` is the count of removed top-level entries.
 
-`kio cache clear` takes no positional arguments and no flags (only `-h` / `--help`).
+An explicit `dep/repo/<id>` argument selects one shared Git repository
+instead of the package directory. No package is needed for this form.
+The identifier includes the repository name and a unique prefix of its URL
+digest of at least eight hexadecimal digits. Verify the complete identity
+against the stored origin before removing the mirror. Keep extracted
+checkouts. Subsequent requests can require another download.
 
 **Exit codes.** Per [`exit-codes.md`](exit-codes.md):
 
 - `0` — the cache was cleared, was already empty, or the build block declares no cache (or there is no build block).
-- `2` — CLI usage error (positional arguments, unknown flag, or no `<name>.pkg.kio` at the current directory — `kio cache clear` must be run from a package root).
+- `2` — invalid selector or flag, or a missing package when clearing the package cache.
 - `11` — malformed package file; report the parser's source diagnostic without changing the cache.
 - `1` — internal error: the package file couldn't be read, or a filesystem operation against the cache directory failed (e.g., permission denied).
 
@@ -1085,15 +1119,15 @@ Prints the absolute path of the package's cache directory to stdout. The path is
 2. Resolve the `cache` field. If `cache ();`, or the package file has no build block, exit `40` (build error) with a diagnostic naming the package file — printing nothing would be ambiguous, and a script reading stdout deserves a loud signal that the package opted out.
 3. Otherwise, resolve `cache "<path>";` to a directory (relative paths are joined to the package root; absolute paths pass through). Print the resolved path to stdout. The directory need not exist yet (a fresh checkout or a never-built package has a well-defined would-be path).
 
-`kio cache path` takes no positional arguments and no flags (only `-h` / `--help`).
+With `dep/repo/<id>`, print the path of the selected shared Git repository instead, using the same selection rules as `clear`.
 
 **Exit codes.** Per [`exit-codes.md`](exit-codes.md):
 
 - `0` — the path was printed.
 - `40` — no `<name>.pkg.kio` at the package root, or the build block declares `cache ();` / there is no build block.
-- `2` — CLI usage error (positional arguments, unknown flag).
-- `11` — malformed package file; report the parser's source diagnostic.
-- `1` — internal error: the package file couldn't be read.
+- `2` — invalid selector or flag.
+- `11` — malformed package file. Report the parser's source diagnostic.
+- `1` — the package file couldn't be read.
 
 ### `kio cache gc`
 

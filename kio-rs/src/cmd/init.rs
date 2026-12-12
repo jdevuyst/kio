@@ -1,6 +1,7 @@
 //! Package creation and project integrations use the same edit plan.
 
 mod files;
+mod license;
 pub(super) mod options;
 mod project;
 mod starter;
@@ -67,6 +68,9 @@ fn dispatch(command: Command, args: &[String]) -> ExitCode {
 
 fn execute(command: Command, args: &[String]) -> Result<()> {
     let mut options = Options::parse(command, args)?;
+    if matches!(options.license, Some(license::Choice::List)) {
+        return license::list(options.dry_run);
+    }
     let root = std::env::current_dir()?;
     let project = Project::inspect(&root, command)?;
     if command == Command::Setup && args.is_empty() {
@@ -82,7 +86,20 @@ fn execute(command: Command, args: &[String]) -> Result<()> {
         }
         options.guide(&root, &project)?;
     }
-    let plan = project.plan(&root, options.resolve(&root)?)?;
+    if options.license.is_some() && project.license_present {
+        return Err(Error::usage(
+            "an existing license was found. No files changed.",
+        ));
+    }
+    let mut plan = project.plan(&root, options.resolve(&root)?)?;
+    if let Some(choice) = &options.license {
+        plan.with_license(license::select(
+            choice,
+            options.holder.as_deref(),
+            options.interactive,
+            options.dry_run,
+        )?);
+    }
     if options.dry_run {
         plan.show("Preview", false);
         return Ok(());
@@ -137,7 +154,11 @@ fn row(label: &str, name: &str) {
 }
 
 fn ask(label: &str, default: &str) -> Result<String> {
-    eprint!("{label} [{}] ", default.escape_debug());
+    if default.is_empty() {
+        eprint!("{label}> ");
+    } else {
+        eprint!("{label} [{}] ", default.escape_debug());
+    }
     io::stderr().flush()?;
     let mut text = String::new();
     if io::stdin().read_line(&mut text)? == 0 {

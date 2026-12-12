@@ -10,7 +10,7 @@
 //!   falling back to `$XDG_CACHE_HOME/kio/git-deps/` and then
 //!   `$HOME/.cache/kio/git-deps/`, mirroring the REPL's XDG resolution.
 //! - **Content addressing.** Each URL gets its own subtree keyed by a
-//!   hash of the URL (`<cache>/git-deps/<url-hash>/`): a bare mirror
+//!   readable name and URL digest (`<cache>/git-deps/<name>-<digest>/`): a bare mirror
 //!   clone at `repo.git`, plus one checked-out worktree per resolved
 //!   commit at `<sha>/`. A cached mirror is reused and refreshed when
 //!   needed to resolve a ref or obtain a pinned commit. A complete
@@ -27,6 +27,8 @@
 //! Git is driven through `std::process::Command`; no git library is
 //! linked. Git failures are dependency-tier diagnostics at the URL or ref;
 //! explicit manifest selection failures point at the selector.
+
+pub(crate) mod store;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -101,7 +103,7 @@ pub(crate) fn prepare_git_dependency_in(
     let ref_err = |message| source_error(dep_file_path, source.ref_span, message);
 
     let git_deps_root = cache_root.join("git-deps");
-    let url_dir = git_deps_root.join(url_hash(url));
+    let url_dir = git_deps_root.join(store::key(url));
     let mirror_dir = url_dir.join("repo.git");
 
     // The lockfile (`<local>.lock.kio`) is the pin. When present, its
@@ -217,6 +219,7 @@ pub(crate) fn prepare_git_dependency_in(
         None
     };
 
+    store::touch_checkout(&mirror_dir, &checkout_dir);
     Ok(GitResolution {
         package_file: pkg_file,
         commit,
@@ -302,7 +305,7 @@ pub fn update_git_lock(
              `$KIO_CACHE_HOME`, `$XDG_CACHE_HOME`, or `$HOME`"
         ))
     })?;
-    let url_dir = cache_root.join("git-deps").join(url_hash(url));
+    let url_dir = cache_root.join("git-deps").join(store::key(url));
     let mirror_dir = url_dir.join("repo.git");
 
     // The commit the lock pinned before, if any. A lockfile whose source
@@ -440,13 +443,15 @@ fn checkout_and_locate(
         )?;
         checkout_commit(mirror_dir, &checkout_dir, commit, &dep_err)?;
     }
-    locate_source_package(
+    let package = locate_source_package(
         &checkout_dir,
         source,
         local_name,
         consumer_root,
         dep_file_path,
-    )
+    )?;
+    store::touch_checkout(mirror_dir, &checkout_dir);
+    Ok(package)
 }
 
 fn source_error(dep_file_path: &Path, span: Span, message: String) -> LocatedError {
