@@ -1,0 +1,22 @@
+pkg typecheck_onto_identity_branches;
+
+build {
+  cache "out/.kio-cache/";
+
+  target js {
+    out "out/js/";
+    baseline es2020;
+  };
+
+  target ts {
+    out "out/ts/";
+    baseline v5_0;
+  };
+}
+
+bridge {
+  testapi;
+  testapi/**;
+  main;
+  macros/testapi;
+}

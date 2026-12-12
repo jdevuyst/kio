@@ -1,8 +1,0 @@
-mod lit/m;
-
-import lit { type Bool }
-
-equiv bool_lit() {
-  .t[Bool];
-  .f[Bool];
-}

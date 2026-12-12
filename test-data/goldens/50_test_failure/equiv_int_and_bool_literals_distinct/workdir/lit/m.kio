@@ -1,0 +1,13 @@
+mod lit/m;
+
+import lit { type Bool; type I32 }
+
+equiv int_lit() {
+  42[I32];
+  7[I32];
+}
+
+equiv bool_lit() {
+  .t[Bool];
+  .f[Bool];
+}

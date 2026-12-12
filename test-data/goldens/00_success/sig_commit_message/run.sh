@@ -48,7 +48,7 @@ grep -q '^/// drop legacy auth$' app.sig.kio || {
 # leaving it byte-identical — parse -> emit is stable with the
 # version-block doc present.
 cp app.sig.kio app.sig.kio.before
-"$KIO_BIN" sig stage >/dev/null 2>&1
+"$KIO_BIN" sig stage >/dev/null 2>&1 || exit 1
 if ! cmp -s app.sig.kio app.sig.kio.before; then
   printf 'changelog should round-trip byte-identically; diff:\n' >&2
   diff app.sig.kio.before app.sig.kio >&2

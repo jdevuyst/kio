@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# Cross-tokenizer agreement check.
+# Reference token snapshots and cross-tokenizer agreement.
 #
 # Verifies — over the curated fixtures under
 # `test-data/highlight-corpus/` — that the three Kio tokenizers agree:
@@ -27,7 +27,7 @@
 # role. No such exception crosses a documentation fence or payload boundary.
 #
 # Implementation: a Node.js driver at `ci/infra/highlight-agreement-js/`
-# walks each fixture and runs the three tokenizers. The script
+# checks each canonical compiler dump against the stored bytes and both editor tokenizers. The script
 # itself just builds the kio binary, regenerates the tree-sitter
 # parser, builds the parser WASM, installs Node deps, and invokes
 # the driver. CI gains
@@ -44,8 +44,8 @@ if [ $# -gt 0 ]; then
       cat <<'EOF'
 Usage: sh ci/checks/orchestrators/highlight-agreement.sh
 
-Verifies cross-tokenizer agreement (kio debug tokens / tree-sitter /
-TextMate) over test-data/highlight-corpus/. See the header comment for
+Checks exact compiler token snapshots and cross-tokenizer agreement
+(kio debug tokens / tree-sitter / TextMate) over test-data/highlight-corpus/. See the header comment for
 the full contract.
 EOF
       exit 0
@@ -83,7 +83,15 @@ node "$REPO_ROOT/tools/kiodoc-grammar/generate.mjs" --check
 node "$REPO_ROOT/tools/textmate-kio/doc-rule.mjs" --check
 
 init_orchestrator_tmp highlight-agreement
-trap 'rm -rf "$ORCHESTRATOR_TMP"' EXIT
+# shellcheck disable=SC2317 # Invoked by the EXIT trap below.
+cleanup_highlight_agreement() {
+  cleanup_status=$?
+  trap '' HUP INT TERM
+  trap - EXIT
+  rm -rf "$ORCHESTRATOR_TMP"
+  exit "$cleanup_status"
+}
+trap cleanup_highlight_agreement EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP

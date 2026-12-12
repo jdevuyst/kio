@@ -73,9 +73,8 @@ This rule applies to these dispatch occurrences on JS, TypeScript, Python, Java,
 Rust, Go, Swift, and Haskell: they consume the same recovered and optimized
 artifact. The Kio' backend bypasses host preparation and retains the original
 strict calls. The runtime workflows are
-[`exec_pure_handler_factories`](../../test-data/goldens/00_success/exec_pure_handler_factories/),
-[`exec_if_handler_factory_order`](../../test-data/goldens/00_success/exec_if_handler_factory_order/),
-and [`exec_either_handler_factory_order`](../../test-data/goldens/00_success/exec_either_handler_factory_order/).
+[`exec_pure_handler_factories`](../../test-data/goldens/00_success/exec_pure_handler_factories/)
+and [`exec_handler_factory_order`](../../test-data/goldens/00_success/exec_handler_factory_order/).
 Private firing, shadowing, callable-argument, and cache-equivalence guards live
 beside the shared passes and enriched cache.
 

@@ -139,3 +139,9 @@ blake3 = { version = "1", optional = true }
 fs2 = { version = "0.4", optional = true }
 # One scheduler authority is shared by the native runners and shell facade.
 kio-ci-scheduler = { path = "../kio-ci-scheduler-rs", optional = true }
+
+# The unoptimized C interpreter can exhaust QuickJS's default stack while
+# scanning a single host declaration. Use optimized interpreter frames in
+# debug runners as well, retaining the engine's normal stack limit.
+[profile.dev.package.rquickjs-sys]
+opt-level = 2

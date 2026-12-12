@@ -1,0 +1,19 @@
+pkg fmt_prime_declarations;
+
+build {
+  cache "out/.kio-cache/";
+
+  target js {
+    out "out/js/"
+  };
+
+  target ts {
+    out "out/ts/"
+  }
+}
+
+bridge {
+  data;
+  defs;
+  main
+}

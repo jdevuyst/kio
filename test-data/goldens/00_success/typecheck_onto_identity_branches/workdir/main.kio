@@ -1,0 +1,27 @@
+mod main;
+
+import macros/algebraic_macros { macro onto }
+
+// Identity-`onto` on `A | A` (two identical DNF branches). The
+// source's two arms are routed to distinct target arms by the
+// source-order rule lifted to sums: the kth source DNF branch
+// of type `T` lands on the kth target slot of type `T`. With a
+// greedy first-fit alone, both source arms would collapse onto
+// target branch 0 and the unreached target branch 1 would
+// trigger a spurious widening rejection.
+fn _duplicate_arm[A](v: A | A) -> A | A { onto(v) }
+
+// Identity-`onto` where the target DNF has a branch whose
+// factor multi-set is a strict subset of a later branch —
+// `[A]` is a strict subset of `[A, B]`. The saturating-first
+// preference picks the exact target branch for `(A & B)`
+// rather than catching it in the earlier `A` branch via
+// projection.
+fn _subset_then_superset[A][B](v: A | (A & B)) -> A | (A & B) { onto(v) }
+
+// Identity-`onto` on a sum whose DNF has an empty branch (`()`)
+// alongside a non-empty branch (`[A]`). The empty branch's factor
+// multi-set is a subset of the non-empty branch's, but `onto`
+// still accepts identity per acceptance monotonicity
+// (specs/language.md § iso / into / onto / align mechanics).
+fn _unit_sum[A](v: . | A) -> . | A { onto(v) }

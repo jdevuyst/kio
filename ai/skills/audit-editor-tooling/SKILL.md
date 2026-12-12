@@ -104,7 +104,7 @@ extension bundles or registers the right provider.
 
 Apply the [incomplete-source recovery checks](../../topics/language-surface-tooling.md#incomplete-source-recovery)
 to grammar changes: explicit recovery state, expected neighbouring declarations,
-fresh/incremental agreement and bounded scanner work are separate obligations.
+fresh/incremental agreement and bounded scanner work are separate obligations. Verify that the full gate discovers each canonical source and compares one compiler dump with both its exact snapshot bytes and the real editor tokenizations. A missing or stale snapshot still permits reporting an editor failure on that input.
 
 Audit the language-server lifecycle against the CLI contract: executable
 selection and invalid explicit selection; bounded probe/initialization;

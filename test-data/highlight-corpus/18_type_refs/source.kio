@@ -5,3 +5,5 @@ pub type Pair[A][B] = A & B;
 pub type { Wrap[A]: A & Int { pub mk; pub get; }; }
 
 fn build(x: Int, y: String) -> Pair[Int][String] { (x, y) }
+
+pub type { Box[A]: A { pub mk; pub get; }; }

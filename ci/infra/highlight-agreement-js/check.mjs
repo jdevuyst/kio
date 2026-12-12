@@ -623,25 +623,38 @@ function checkTextMateAgreement(refTokens, tmTokens, source) {
   return failures;
 }
 
-async function checkFixture(treeSitterParser, tmGrammar, fixtureDir, malformedDocContext = false) {
+function snapshotFailure(fixtureDir, dump) {
+  const name = path.basename(fixtureDir);
+  const expected = path.join(fixtureDir, "expected.tokens.json");
+  try {
+    if (fs.readFileSync(expected).equals(dump)) return null;
+    return { name, kind: "snapshot", message: "Compiler output differs byte-for-byte from " + expected };
+  } catch (err) {
+    return { name, kind: "snapshot", message: "Cannot read token snapshot: " + err.message };
+  }
+}
+
+async function checkFixture(parser, grammar, fixtureDir, { canonical = false, malformedDocContext = false } = {}) {
   const name = path.basename(fixtureDir);
   const sourcePath = path.join(fixtureDir, "source.kio");
   const source = fs.readFileSync(sourcePath, "utf8");
+  const { stdout } = await execFileAsync(kioBin, ["debug", "tokens", sourcePath], { encoding: "buffer" });
+  const failures = [];
+  if (canonical) {
+    const mismatch = snapshotFailure(fixtureDir, stdout);
+    if (mismatch) failures.push(mismatch);
+  }
+  try {
+    const refTokens = sourceTokenCoordinates(JSON.parse(stdout.toString("utf8")), source);
+    const failure = compareEditors(parser, grammar, name, source, refTokens, malformedDocContext);
+    if (failure) failures.push(failure);
+  } catch (err) {
+    failures.push({ name, kind: "exception", message: err.stack ?? String(err) });
+  }
+  return failures;
+}
 
-  // (1) Reference — re-derive via `kio debug tokens` so we
-  // exercise the same dump path the per-PR CI uses. The checked-in
-  // expected.tokens.json is the same dump, pinned elsewhere;
-  // re-deriving through `kio` here keeps the agreement check
-  // honest about end-to-end behavior.
-  const { stdout: refRaw } = await execFileAsync(
-    kioBin,
-    ["debug", "tokens", sourcePath],
-    {
-      encoding: "utf8",
-    },
-  );
-  const refTokens = sourceTokenCoordinates(JSON.parse(refRaw), source);
-
+function compareEditors(treeSitterParser, tmGrammar, name, source, refTokens, malformedDocContext) {
   const malformedEnd = malformedFixtureEnd(name, source);
   if (malformedEnd > 0) {
     const requiresSyntaxError = (input) => {
@@ -769,13 +782,18 @@ async function main() {
   ]);
   const missingSourceDir = fs.mkdtempSync(path.join(os.tmpdir(), "kio-highlight-missing-source-"));
   try {
+    const dump = Buffer.from("[]\n");
+    assert.equal(snapshotFailure(missingSourceDir, dump).kind, "snapshot");
+    fs.writeFileSync(path.join(missingSourceDir, "expected.tokens.json"), dump);
+    assert.equal(snapshotFailure(missingSourceDir, dump), null);
+    assert.equal(snapshotFailure(missingSourceDir, Buffer.from("[]")).kind, "snapshot");
     await assert.rejects(
       () => checkFixture(treeSitterParser, tmGrammar, missingSourceDir),
       { code: "ENOENT" },
       "a fixture without source.kio must fail, not count as agreement",
     );
   } finally {
-    fs.rmdirSync(missingSourceDir);
+    fs.rmSync(missingSourceDir, { recursive: true, force: true });
   }
   checkMacroHighlighting(treeSitterParser, tmGrammar, fs.readFileSync(new URL("../../../tools/tree-sitter-kio/queries/highlights.scm", import.meta.url), "utf8"));
   checkTextMateHighlighting(tmGrammar);
@@ -790,8 +808,8 @@ async function main() {
       const directory = path.join(styleRoot, fixture.name);
       fs.mkdirSync(directory);
       fs.writeFileSync(path.join(directory, "source.kio"), fixture.source);
-      const result = await checkFixture(treeSitterParser, tmGrammar, directory, fixture.malformedContext ?? false);
-      assert.equal(result, null, JSON.stringify(result));
+      const result = await checkFixture(treeSitterParser, tmGrammar, directory, { malformedDocContext: fixture.malformedContext ?? false });
+      assert.deepEqual(result, []);
     }
     const recoverySourcePath = path.join(corpusDir, "48_call_stage_recovery", "source.kio");
     if (fs.existsSync(recoverySourcePath)) {
@@ -802,7 +820,7 @@ async function main() {
       fs.mkdirSync(directory);
       fs.writeFileSync(path.join(directory, "source.kio"), recoverySource.slice(0, prefixEnd));
       const result = await checkFixture(treeSitterParser, tmGrammar, directory);
-      assert.equal(result, null, "completed call-stage import prefix stays exact: " + JSON.stringify(result));
+      assert.deepEqual(result, [], "completed call-stage import prefix stays exact: " + JSON.stringify(result));
       console.log("call-stage-highlighting: completed import prefix exact");
     }
   } finally { fs.rmSync(styleRoot, { recursive: true, force: true }); }
@@ -824,48 +842,21 @@ async function main() {
   checkIncrementalHighlighting(treeSitterParser, fs.readFileSync(
     new URL("tools/tree-sitter-kio/queries/highlights.scm", repoRoot), "utf8"));
 
-  const results = await runWithConcurrency(
-    fixtures,
-    defaultConcurrencyLimit(),
-    async (dir) => {
-      try {
-        return {
-          failure: await checkFixture(treeSitterParser, tmGrammar, dir),
-        };
-      } catch (err) {
-        return {
-          failure: {
-            name: path.basename(dir),
-            kind: "exception",
-            message: String(err),
-            detail: err.stack ?? String(err),
-          },
-        };
-      }
-    },
-  );
-
-  let passes = 0;
-  const failures = [];
-  for (const { failure } of results) {
-    if (failure) {
-      failures.push(failure);
-      console.error(`FAIL: ${failure.name} [${failure.kind}]`);
-      if (failure.kind === "exception") {
-        console.error(`  ${failure.detail}`);
-      } else {
-        console.error(failure.message.replace(/^/gm, "  "));
-      }
-    } else {
-      passes++;
+  const results = await runWithConcurrency(fixtures, defaultConcurrencyLimit(), async (dir) => {
+    try {
+      return await checkFixture(treeSitterParser, tmGrammar, dir, { canonical: true });
+    } catch (err) {
+      return [{ name: path.basename(dir), kind: "exception", message: err.stack ?? String(err) }];
     }
+  });
+  const failed = results.filter((failures) => failures.length > 0);
+  for (const { name, kind, message } of failed.flat()) {
+    console.error(`FAIL: ${name} [${kind}]`);
+    console.error(message.replace(/^/gm, "  "));
   }
-
-  console.log(
-    `\nhighlight-agreement: ${passes} passed, ${failures.length} failed`,
-  );
+  console.log(`\nhighlight-agreement: ${fixtures.length - failed.length} passed, ${failed.length} failed`);
   treeSitterParser.delete();
-  if (failures.length > 0) process.exit(1);
+  if (failed.length) process.exit(1);
 }
 
 await main();

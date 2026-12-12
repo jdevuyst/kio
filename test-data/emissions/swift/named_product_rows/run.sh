@@ -1,5 +1,5 @@
 #!/bin/sh
-# SUBJECT: Swift named Product rows preserve canonical carrier identity and independent public member visibility.
+# SUBJECT: Swift named Product rows preserve canonical carrier identity and independently expose directional members and escaping closures.
 set -eu
 
 scratch=$(mktemp -d "${TMPDIR:?}/emissions.swift.XXXXXX")
@@ -41,7 +41,8 @@ if swiftc -typecheck -module-cache-path "$host_build/.module-cache" -I "$host_bu
   exit 1
 fi
 for line in 4 9 13 17; do
-  if ! grep -q "negative.swift:$line:" "$scratch/negative.log"; then
+  if ! grep -Eq "negative\.swift:$line:[0-9]+: error:" "$scratch/negative.log"; then
+    echo "expected Swift to reject negative.swift line $line" >&2
     cat "$scratch/negative.log" >&2
     exit 1
   fi

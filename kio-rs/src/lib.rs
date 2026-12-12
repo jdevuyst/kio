@@ -68,28 +68,20 @@
 //!
 //! Shared (always compiled):
 //!
-//! - [`lexer`], [`parser`] — surface-syntax pipeline producing a
-//!   `Module<Surface>`. Each [`lexer::Token`] carries leading-only
-//!   trivia (line comments + newlines) so `kio fmt` can preserve
-//!   docstring-style comments through a round-trip.
-//! - [`resolve`] — name resolution. `Package::build`,
+//! - [`pass::lexer`] and [`pass::parser`] produce a `Module<Surface>`.
+//!   Each [`pass::lexer::Token`] carries leading comments and newlines
+//!   so the formatter can preserve them across a round trip.
+//! - [`pass::resolve`] — name resolution. `Package::build`,
 //!   `resolve_imports`, `check_no_value_cycles`, and the in-body
 //!   `Resolver` are all phase-polymorphic (the resolver via the
 //!   `ResolvePhase` bound), so the kio-prime pipeline runs the
 //!   resolver against `Module<Prime>` directly while the kio binary
 //!   uses `Module<Lowered>`.
-//! - [`pass::alpha_normalize`] — gives lexical type binders stable identities
+//! - `pass::alpha_normalize` gives lexical type binders stable identities
 //!   before either checking path runs.
-//! - [`typecheck_core`] — phase-polymorphic typer machinery:
-//!   `ModuleEnv<P>`, `TypeCtx<P>`, `Synth<P>`, the synth/check/apply
-//!   helpers (`synth_path` / `synth_let` / `synth_fn` / `synth_call`
-//!   / `apply_*` / `check_fn_def` / the scoped package checker / etc.),
-//!   plus pure type helpers (`subst_type`, `display_type`,
-//!   `unfold_top`, `type_equiv`, `unify_pattern`,
-//!   `check_newtype_payload`, …). The `Typer<P>` dispatch trait
-//!   threads the recursive `synth_expr` / `check_value_against`
-//!   calls through a per-phase wiring (`LoweredTyper` /
-//!   `PrimeTyper`) so the same helpers serve both binaries.
+//! - [`pass::typecheck_core`] shares synthesis and checking across phases.
+//!   The `Typer<P>` trait dispatches recursive `synth_expr` and
+//!   `check_value_against` calls through `LoweredTyper` or `PrimeTyper`.
 //! - [`pipeline`] — the `Pipeline` trait the check / build / fmt
 //!   drivers dispatch through.
 //! - [`pass::structural_recovery`] — post-validation `Module<Prime>` →
@@ -98,27 +90,20 @@
 //! - [`pass::route`] — post-`structural_recovery`
 //!   `Module<Enriched>` → `Module<Routed>` pass: folds the
 //!   package's resolution context (host-fn / module-fn /
-//!   use-import / qualified-import / newtype tables) into
+//!   selective import / qualified import / newtype tables) into
 //!   pre-classified `Expr::Low*` call nodes. Host backends consume
 //!   `Module<Routed>` directly.
-//! - [`pass::capabilities`] — post-`route` per-module suite of
-//!   passes that write capability annotations onto the Routed AST:
-//!   outer-scope captures on each `Expr::FnExpr` and
-//!   [`crate::ast::Lifetime`] on each `Type::Function`. The
-//!   `captured_from` captures are an internal cross-pass input: the
-//!   escape pass writes them, the lifetime pass reads them to derive
-//!   `Lifetime`. The Rust backend reads only `Lifetime` (`Rc<dyn Fn>`
-//!   vs `impl Fn`); JS ignores it. The framework is shaped to admit
-//!   further per-position annotations later without restructuring.
+//! - [`pass::capabilities`] records closure captures before analyzing
+//!   function lifetimes. Capturing a parameter can make it escape
+//!   even if the closure only invokes it.
 //! - [`backends::js::emit`] — JS backend, consuming `Module<Routed>` (the
 //!   post-resolution-lowering IR). [`backends::kio_prime`] — Kio'-emit
 //!   backend, consuming `Module<Prime>` directly (it re-emits Kio'
 //!   source, which the enriched IR is not).
-//! - [`pretty`] / [`cmd::fmt`] / [`doc`] — back end of `kio fmt`. Emits
-//!   the canonical style specified in `specs/style.md` (A1
-//!   leading-comma layout, four-block use ordering, lowercase-hex
-//!   / lowercase-`e` literal canonicalisation, top-level trivia
-//!   preservation).
+//! - [`pretty`], `cmd::fmt` and [`doc`] implement the canonical style in
+//!   [`specs/style.md`](../../specs/style.md), including leading commas
+//!   in multiline argument lists and a separate first import block
+//!   for `__intrinsics__`.
 //!
 //! Full-Kio-only (compiled under `--features surface`):
 //!
@@ -134,20 +119,18 @@
 //!   `Elaborations`.
 //! - [`pass::full`] — `Pipeline for FullPipeline`.
 //!
-//! Shared Prime completion and validation (compiled when `surface`, `prime`,
-//! or `cli` is enabled):
+//! Shared Prime lowering and validation:
 //!
 //! - [`prime::typer`] — standalone Kio'-only typer entry point
 //!   plus the `PrimeTyper` impl of `Typer<Prime>`; it bakes the narrow
 //!   call/lambda completion table before returning checked Prime.
-//! - [`prime::canonical`] — capture-avoiding statement-spine normalization
+//! - `prime::canonical` — capture-avoiding statement-spine normalization
 //!   applied to checked Prime.
+//! - [`prime::lower`] — strict Surface → Prime conversion for fresh
+//!   artifacts and the Prime front end. Surface-only forms are parse errors.
 //!
 //! Kio-prime front end (compiled under `--features prime`):
 //!
-//! - [`prime::lower`] — Surface → Prime walk; rejects every
-//!   surface-only variant with a parse error. The Kio'-only mirror
-//!   of `desugar` + `label_elab`.
 //! - [`prime::pipeline`] — `Pipeline for PrimePipeline`.
 
 #![forbid(unsafe_code)]
@@ -271,11 +254,8 @@ pub mod normalize_source;
 #[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod prime;
 
-// LSP server scaffold (`kio lsp`). Diagnostics-on-save over
-// stdio with `lsp-server` + `lsp-types`. The full pipeline is
-// the analysis backend, so the LSP feature only makes sense
-// when `full` is also on; the `lsp` cargo feature gates the
-// module and the `kio lsp` subcommand alike.
+// The language server checks live document overlays through the
+// surface pipeline. Its Cargo feature enables both `surface` and `cli`.
 #[cfg(all(feature = "surface", feature = "lsp", feature = "cli"))]
 #[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod lsp;

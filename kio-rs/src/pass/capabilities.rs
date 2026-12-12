@@ -17,8 +17,9 @@
 //!   [`FnTypeCapabilities`] on every [`crate::ast::Type::Function`].
 //!   [`Lifetime::Stack`] for fn-typed value-params whose name
 //!   doesn't escape the surrounding fn body; [`Lifetime::Heap`]
-//!   everywhere else. The Rust backend uses this to choose between
-//!   `Rc<dyn Fn>` (heap) and `impl Fn` (stack).
+//!   everywhere else. For internal Rust `impl Fn` parameters,
+//!   `Heap` requires additional `Clone + 'static` bounds so a callback
+//!   can be stored beyond the call.
 //!
 //! ## Pipeline position
 //!
@@ -29,20 +30,10 @@
 //!                       → per-backend lowering
 //! ```
 //!
-//! The two passes are independent (no inter-pass dependencies);
-//! they could run in either order or fan out as a parallel pool.
-//! They run sequentially today because each is cheap and the
-//! pipeline plumbing is simpler. The framework is shaped to admit
-//! further per-position annotations later without restructuring.
-//!
-//! ## Per-module parallelism
-//!
-//! Each pass inherits the per-module fan-out convention from
-//! [`crate::pass::structural_recovery::recover_package`] and
-//! [`crate::pass::optimize::optimize_package`]: each module is annotated
-//! independently across rayon's `par_iter`. The passes hold no
-//! package-wide mutable state; the per-module work runs against the
-//! module body alone.
+//! Each pass can process modules independently. The passes themselves
+//! must run in order because lifetime analysis reads `captured_from`.
+//! An inner closure can retain a parameter even when every explicit
+//! use of that parameter is a direct call.
 //!
 //! [`FnTypeCapabilities`]: crate::ast::FnTypeCapabilities
 //! [`Lifetime::Heap`]: crate::ast::Lifetime::Heap
@@ -116,21 +107,9 @@ fn annotate_package_file_entry(entry: PackageFileEntry<Routed>) -> PackageFileEn
     }
 }
 
-/// Annotate every [`crate::ast::Type::Function`] in the package
-/// with the `lifetime` field of [`FnTypeCapabilities`]. A fn-typed
-/// value-param's slot is marked [`Lifetime::Stack`] iff the param
-/// name doesn't escape the surrounding fn body (the same
-/// "non-escaping" criterion [`annotate_escapes`] uses for
-/// closures); every other slot stays at the conservative default
-/// [`Lifetime::Heap`].
-///
-/// The Rust backend consumes this annotation to choose between
-/// `Rc<dyn Fn>` (heap) and `impl Fn` (stack) per slot. JS ignores
-/// it (the JS backend stores fn values as native JS functions
-/// uniformly).
-///
-/// **Parallelism.** Each module is annotated independently via
-/// rayon's `par_iter`; the pass has no cross-module state.
+/// Refine the default [`Lifetime::Heap`] for function parameters
+/// whose uses stay within their frame. Run [`annotate_escapes`] first
+/// so the analysis can see captures by nested closures.
 pub fn annotate_lifetime(package: Package<Routed>) -> Package<Routed> {
     let presentation = package.boundary_presentation.clone();
     let (modules, package_file) = package.into_parts();

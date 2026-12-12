@@ -79,6 +79,12 @@ fn main() {
     let foreign: Duration = pkg.api.load_any();
     assert_eq!(foreign, seconds);
 
+    pkg.api.save_product(4_i32, 9_i32);
+    type NativeProduct = KioProduct<KioNative<i32>, KioNative<i32>>;
+    let native: Product<i32, i32> = pkg.api.load_any::<NativeProduct, _>();
+    assert_eq!((native._0, native._1), (4, 9));
+    println!("generic host storage preserved");
+
     type Pair = KioProduct<KioNative<Left>, KioNative<Right>>;
     let left = Packet::<Host>::mk::<KioNative<Left>>(Left(4));
     let right = Packet::<Host>::mk::<KioNative<Right>>(Right(9));

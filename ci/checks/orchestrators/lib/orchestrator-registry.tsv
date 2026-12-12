@@ -9,7 +9,6 @@ fmt-comment-conservation.sh	-	COMPLETE
 generative-tests.sh	-	COMPLETE
 golden-tests.sh	goldens	COMPLETE
 highlight-agreement.sh	-	COMPLETE
-highlight-tokens.sh	-	COMPLETE
 host-docs-snippets.sh	-	COMPLETE
 kiodoc-tests.sh	-	COMPLETE
 lsp-tests.sh	-	COMPLETE

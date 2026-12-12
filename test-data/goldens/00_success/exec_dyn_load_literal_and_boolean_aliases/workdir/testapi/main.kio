@@ -1,0 +1,6 @@
+mod testapi/main;
+
+import applied_literal_alias as literals;
+import bool_specialization as booleans;
+
+pub fn main() { literals.main(); booleans.main() }

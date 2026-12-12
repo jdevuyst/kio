@@ -1,3 +1,0 @@
-mod m;
-
-pub type { Box[A]: A { pub mk; pub get; }; }

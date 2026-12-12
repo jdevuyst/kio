@@ -1444,37 +1444,17 @@ pub struct Capabilities {
     pub captured_from: Vec<String>,
 }
 
-/// Whether a [`Type::Function`]-typed slot's value may outlive the
-/// stack frame that constructs it. `Heap` slots store the value
-/// behind a heap-managed representation chosen by the backend
-/// (refcounted-with-dyn-dispatch, GC'd reference, etc.); `Stack`
-/// slots can be lowered to an unboxed in-place form when the host
-/// language admits one. Type-erased / dynamically-typed backends
-/// ignore the distinction because their runtime handles
-/// representation uniformly; static-typed backends consume it.
-///
-/// The conservative default is [`Lifetime::Heap`]: a fn-typed
-/// slot with no further information must be assumed to outlive
-/// its constructing frame. The annotation pass refines to
-/// [`Lifetime::Stack`] when the analysis proves the slot's value
-/// is constructed and consumed within a single frame.
-///
-/// Sibling annotation to [`Capabilities`] on [`Expr::FnExpr`]; the
-/// framework is shaped to admit further annotations later without
-/// restructuring.
+/// Whether a function parameter may escape its call frame. This
+/// constrains storage and bounds in backends that distinguish
+/// escaping callbacks. It does not require a particular representation.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, Default,
 )]
 pub enum Lifetime {
-    /// Conservative default: assume the fn-typed slot's value may
-    /// escape; lower to whatever heap-managed form the backend
-    /// chooses (Rust's `Rc<dyn Fn>`, Java's `Function<>`, etc.).
+    /// Conservative default for any slot whose value may escape.
     #[default]
     Heap,
-    /// The fn-typed slot's value is constructed and consumed within
-    /// a single stack frame. Backends that admit an unboxed form
-    /// (Rust's `impl Fn`, C++ `auto`-typed lambda, …) can lower to
-    /// it; others fall back to their `Heap` form.
+    /// The parameter can be used without retaining it beyond the call.
     Stack,
 }
 

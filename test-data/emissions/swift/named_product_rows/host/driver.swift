@@ -92,3 +92,12 @@ let custom = ContactProbe.Package<NativeHost>.Api.Contact(name: name, email: ema
 precondition(custom.name === name && custom.email === email)
 
 print("named rows retain exact Product identity and public member directions")
+
+func retainedRule(capturing token: String) -> Api.Rule {
+    let transform = Api.Transform { "\($0)-\(token)" }
+    return Api.Rule(transform: transform.value, label: "rule")
+}
+let kept = pkg.api.keep(retainedRule(capturing: "captured"))
+precondition(kept.transform("value") == "value-captured")
+precondition(kept.label == "rule")
+print("Swift named rows preserve escaping closure fields")

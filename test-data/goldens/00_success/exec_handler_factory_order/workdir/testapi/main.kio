@@ -1,0 +1,6 @@
+mod testapi/main;
+
+import boolean_handlers as boolean;
+import either_handlers as either;
+
+pub fn main() { boolean.main(); either.main() }

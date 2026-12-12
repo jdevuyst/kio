@@ -6,8 +6,7 @@
 # (exit 14): the width distinction surfaces at type-check, before
 # discharge is ever reached. The reachable *discharge* failures (same
 # role, different digit / value) are pinned by
-# 50_test_failure/equiv_int_literal_distinct and
-# equiv_bool_literal_distinct.
+# 50_test_failure/equiv_int_and_bool_literals_distinct.
 set -u
 cd workdir || exit
 "$KIO_BIN" test

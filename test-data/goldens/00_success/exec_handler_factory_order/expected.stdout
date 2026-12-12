@@ -1,0 +1,8 @@
+condition
+then factory
+else factory
+else invoke
+scrutinee
+left factory
+right factory
+right invoke

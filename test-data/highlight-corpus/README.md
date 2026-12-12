@@ -5,9 +5,11 @@ Hand-written fixtures exercising the canonical token-kind vocabulary
 fixture is run through `kio debug tokens` and the resulting
 JSON is locked in `expected.tokens.json`.
 
-The driver is `ci/checks/orchestrators/highlight-tokens.sh`. Pass `-u` to refresh
-every fixture's `expected.tokens.json` after intentional output
-changes (e.g. the canonical vocabulary grew a kind).
+The CI gate, `ci/checks/orchestrators/highlight-agreement.sh`, checks the
+stored bytes and passes the same compiler output to the editor comparisons.
+Use `sh ci/highlight-tokens.sh <filter>` for a focused snapshot diff.
+Add `-u` to refresh the matching snapshots after an intentional output
+change. Omit the filter to select every fixture.
 
 ## Fixture layout
 
@@ -38,10 +40,12 @@ least one fixture per kind:
   brackets vs. separators. This deliberately invalid token stream compares
   lexical kinds and spans across tokenizers, without equating recovered entity roles.
 - `05_literals` — strings, ints, floats, bools
-- `06_comments` — line comments at file start, between tokens, and
-  same-line trailing
-- `26_doc_comments` — `///` doc-comment lines (`comment.doc`) and
-  `////` rulers (still `comment.line`)
+- `06_comments` — adjacent documentation comments between a file-start line
+  comment and ordinary code, plus trailing and standalone line comments
+- `18_type_refs` — generic aliases, nominal payload and member declarations,
+  applied type references, and function parameter and result types
+- `19_module_keyword_path` — ordinary names and contextual keywords in the
+  same module path, separated by slashes
 - `28_label_value_labels` — compact nominal declarations, member calls and
   imported row-macro calls retain their syntax roles
 - `29_file_variants` — signature changelog, dependency declaration, and

@@ -54,3 +54,9 @@ pub fn keep_packet(value: Packed_row) -> Packed_row { value }
 pub fn by_alias(value: Box[Contact_with[Recipient]]) -> Box[Contact_with[Recipient]] { value }
 
 pub fn by_row_alias(value: Box[Contact_with[Contact]]) -> Box[Contact_with[Contact]] { value }
+
+pub type { Transform: Text -> Text; Label: Text }
+
+pub type Rule = Transform & Label;
+
+pub fn keep(value: Rule) -> Rule { value }

@@ -1,6 +1,9 @@
 [
   {"start": 0, "end": 17, "kind": "comment.line"},
-  {"start": 18, "end": 21, "kind": "identifier"},
-  {"start": 22, "end": 33, "kind": "comment.line"},
-  {"start": 34, "end": 37, "kind": "identifier"}
+  {"start": 18, "end": 30, "kind": "comment.doc"},
+  {"start": 31, "end": 51, "kind": "comment.doc"},
+  {"start": 52, "end": 55, "kind": "identifier"},
+  {"start": 56, "end": 67, "kind": "comment.line"},
+  {"start": 68, "end": 93, "kind": "comment.line"},
+  {"start": 94, "end": 97, "kind": "identifier"}
 ]

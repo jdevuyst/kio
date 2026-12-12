@@ -1,5 +1,0 @@
-mod testapi;
-
-host type String role(str);
-
-host type Bool role(bool);

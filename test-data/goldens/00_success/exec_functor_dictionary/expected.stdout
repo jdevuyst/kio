@@ -1,1 +1,4 @@
+box input
 functor dictionary ok
+identity input
+functor on identity ok

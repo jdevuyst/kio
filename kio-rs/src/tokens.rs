@@ -151,7 +151,7 @@ pub(crate) struct RecMemberTokenFact {
 /// highlighter implementations and the fixtures under
 /// `test-data/highlight-corpus/` must move in lockstep. Per
 /// `TESTING.md` § Tokenization or vocabulary change, regenerate the
-/// fixtures with `sh ci/checks/orchestrators/highlight-tokens.sh -u` in the same
+/// fixtures with `sh ci/highlight-tokens.sh -u` in the same
 /// change.
 ///
 /// [`as_str`]: TokenKind::as_str

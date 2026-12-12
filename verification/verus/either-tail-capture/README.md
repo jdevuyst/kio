@@ -106,7 +106,7 @@ The [captured-tail golden](../../../test-data/goldens/00_success/exec_either_cap
 observes the source-level behavior. The unfixed shared pass emitted a JS
 program with a missing binder while the unchanged dynamic Prime program
 returned all expected values. The repair at `8c9440641d`, tested in integration revision `fb1ec859c2`, passed that golden
-and the [eager handler control](../../../test-data/goldens/00_success/exec_either_handler_factory_order/)
+and the [eager handler control](../../../test-data/goldens/00_success/exec_handler_factory_order/)
 across all eight host backends through both compilers, plus dynamic Prime.
 These executions check the production integration independently of the
 Verus projection.

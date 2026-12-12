@@ -31,53 +31,43 @@ printf 'mod api;\n\npub fn widen() -> . { () }\n\npub fn extend() -> . { () }\n'
 "$KIO_BIN" sig stage >/dev/null 2>&1 || exit 1
 "$KIO_BIN" sig commit -m "gen 3" >/dev/null 2>&1 || exit 1
 
-# Assert a substring appears (or, with log_lacks, does NOT appear) in the
-# output of `kio sig log <args>`.
+# Compare entries from the same successful query.
 log_has() {
-  want=$1
-  shift
-  "$KIO_BIN" sig log "$@" | grep -q "$want" || {
-    # shellcheck disable=SC2016
-    printf '`sig log %s` should contain %s\n' "$*" "$want" >&2
-    "$KIO_BIN" sig log "$@" >&2
+  grep -Fq "$1" filtered.log || {
+    printf 'expected signature log to contain %s\n' "$1" >&2
+    cat filtered.log >&2
     exit 1
   }
 }
 log_lacks() {
-  want=$1
-  shift
-  if "$KIO_BIN" sig log "$@" | grep -q "$want"; then
-    # shellcheck disable=SC2016
-    printf '`sig log %s` should NOT contain %s\n' "$*" "$want" >&2
-    "$KIO_BIN" sig log "$@" >&2
+  if grep -Fq "$1" filtered.log; then
+    printf 'unexpected signature log entry: %s\n' "$1" >&2
+    cat filtered.log >&2
     exit 1
   fi
 }
 
-# `--breaking` shows only v(2)'s breaking removal of `serve`, and drops
-# every nonbreaking entry (`widen`, `extend`) and the non-breaking
-# v(1)/v(3) blocks.
-log_has 'serve' --breaking
-log_lacks 'widen' --breaking
-log_lacks 'extend' --breaking
-log_lacks 'gen 1' --breaking
-log_lacks 'gen 3' --breaking
-log_has 'gen 2' --breaking
+"$KIO_BIN" sig log --breaking >filtered.log || exit 1
+log_has serve
+log_lacks widen
+log_lacks extend
+log_lacks 'gen 1'
+log_lacks 'gen 3'
+log_has 'gen 2'
 
-# `--breaking --since 1` is still just v(2) (v(2) > 1 and is breaking).
-log_has 'serve' --breaking --since 1
-log_lacks 'extend' --breaking --since 1
+"$KIO_BIN" sig log --breaking --since 1 >filtered.log || exit 1
+log_has serve
+log_lacks extend
 
-# `--since 2` scopes to versions after 2 — only v(3) (the `extend` add).
-log_has 'extend' --since 2
-log_lacks 'serve' --since 2
-log_lacks 'gen 2' --since 2
+"$KIO_BIN" sig log --since 2 >filtered.log || exit 1
+log_has extend
+log_lacks serve
+log_lacks 'gen 2'
 
-# `--breaking --since 2` excludes the only breaking version (v(2) is not
-# > 2), so no version block survives — `serve` does not appear.
-log_lacks 'serve' --breaking --since 2
+"$KIO_BIN" sig log --breaking --since 2 >filtered.log || exit 1
+log_lacks serve
 
-# A bare `kio sig log` (no filter) shows everything.
-log_has 'serve'
-log_has 'widen'
-log_has 'extend'
+"$KIO_BIN" sig log >filtered.log || exit 1
+log_has serve
+log_has widen
+log_has extend

@@ -398,7 +398,9 @@ check_trap_inventory ci/checks/orchestrators/contrib-tests.sh \
   cleanup_contrib_tests 'rm -rf "$ORCHESTRATOR_TMP"'
 check_trap_inventory ci/checks/orchestrators/emissions-tests.sh \
   cleanup_emissions_tests 'rm -rf "$ORCHESTRATOR_TMP"'
-check_trap_inventory ci/checks/orchestrators/highlight-tokens.sh \
+check_trap_inventory ci/checks/orchestrators/highlight-agreement.sh \
+  cleanup_highlight_agreement 'rm -rf "$ORCHESTRATOR_TMP"'
+check_trap_inventory ci/highlight-tokens.sh \
   cleanup_highlight_tokens 'rm -rf "$scratch"'
 check_trap_inventory ci/checks/orchestrators/generative-tests.sh \
   cleanup_generative_tests 'rm -rf "$ORCHESTRATOR_TMP"'

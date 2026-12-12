@@ -1,3 +1,6 @@
 // header comment
+/// doc line
+/// another doc line
 foo // trailing
+// a regular line comment
 bar

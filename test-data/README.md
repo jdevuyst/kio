@@ -25,7 +25,7 @@ The orchestrators in `ci/checks/orchestrators/` invoke the harness with the righ
 - `sh ci/checks/orchestrators/poc-tests.sh` — runs `test-data/poc/` against every applicable Kio impl.
 - `sh ci/checks/orchestrators/castle-tests.sh` — runs a reproducible sample of `test-data/castles/` against every applicable Kio impl (`--all-cases` runs the whole corpus).
 - `sh ci/checks/orchestrators/contrib-tests.sh` — runs a reproducible sample of `test-data/contrib/` against every applicable Kio impl (`--all-cases` runs the whole corpus; an empty corpus is a clean pass).
-- `sh ci/checks/orchestrators/highlight-tokens.sh` / `highlight-agreement.sh` — `test-data/highlight-corpus/`.
+- `sh ci/checks/orchestrators/highlight-agreement.sh` — `test-data/highlight-corpus/`.
 
 Pass `--impls=<name>[,<name>...]` to restrict to specific impls. Pass `-u` (or `--update-expected`) to refresh goldens. Pass any number of POSIX EREs as positional arguments to run only matching cases. Use `--exclude=<regex>` (repeatable) to drop matching cases; excludes win over includes.
 
@@ -306,7 +306,7 @@ Driven by [`ci/checks/orchestrators/kiodoc-tests.sh`](../ci/checks/orchestrators
 
 ## Highlight corpus (`test-data/highlight-corpus/`)
 
-Lexer-level tokenization fixtures used by two CI checks:
+The highlighting gate checks each fixture, and the snapshot command supports focused updates.
 
-- `ci/checks/orchestrators/highlight-tokens.sh` diffs `kio debug tokens` over each fixture's `source.kio` against `expected.tokens.json`. Pass `-u` / `--update-expected` to refresh after a vocabulary change.
-- `ci/checks/orchestrators/highlight-agreement.sh` extends that to a three-way agreement check: kio-rs reference ↔ tree-sitter grammar (`tools/tree-sitter-kio/`) ↔ TextMate grammar (`tools/textmate-kio/`). The Node.js driver lives at `ci/infra/highlight-agreement-js/check.mjs`, runs fixtures concurrently, and loads tree-sitter in-process from a freshly generated WASM parser. Every positive classification must match the reference. Provider-dependent bracket runs and bracket-led call arguments may remain silent under an exact aggregate source span because the independent grammars do not carry the compiler's selected operator scope.
+- `ci/highlight-tokens.sh` diffs `kio debug tokens` over each fixture's `source.kio` against `expected.tokens.json`. Pass `-u` / `--update-expected` to refresh after a vocabulary change.
+- `ci/checks/orchestrators/highlight-agreement.sh` checks the snapshot and uses the same compiler dump for three-way agreement: kio-rs reference ↔ tree-sitter grammar (`tools/tree-sitter-kio/`) ↔ TextMate grammar (`tools/textmate-kio/`). The Node.js driver lives at `ci/infra/highlight-agreement-js/check.mjs`, runs fixtures concurrently, and loads tree-sitter in-process from a freshly generated WASM parser. Every positive classification must match the reference. Provider-dependent bracket runs and bracket-led call arguments may remain silent under an exact aggregate source span because the independent grammars do not carry the compiler's selected operator scope.

@@ -1,0 +1,16 @@
+73
+underapplied: rejected
+nonhost: rejected
+private: rejected
+late: rejected
+73
+74
+75
+76
+77
+nonbool: guest.kio:1:102: dyn_load_prime: parsing module `guest`, fn `value`: `__if_then_else__` requires a concrete `role(bool)` type as its first type argument
+underapplied: guest.kio:1:135: dyn_load_prime: parsing module `guest`, fn `value`: dyn_load_prime: host type argument: dyn_load_prime: malformed exact host-function signature: type alias `Identity` requires 1 type argument, but 0 were supplied
+rigid: guest.kio:1:117: dyn_load_prime: parsing module `guest`, fn `value`: dyn_load_prime: type argument does not resolve to one exact host type
+shadowed: guest.kio:1:134: dyn_load_prime: parsing module `guest`, fn `value`: dyn_load_prime: type argument does not resolve to one exact host type
+nested shadow: guest.kio:1:161: dyn_load_prime: parsing module `guest`, fn `value`: dyn_load_prime: type argument does not resolve to one exact host type
+removed modifier: hostapi.kio:1:14: dyn_load_prime: malformed image — unexpected top-level token

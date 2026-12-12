@@ -18,7 +18,6 @@ CASES='
 00_success/exec_expr_eval
 00_success/exec_factorial
 00_success/exec_functor_dictionary
-00_success/exec_functor_identity
 00_success/exec_functor_list
 '
 
