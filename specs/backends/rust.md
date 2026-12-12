@@ -949,7 +949,7 @@ the originating package handle is dropped.
 
 Every public newtype has a declaration-specific
 `shapes::nominal::<declaring module path>::<TypeName><__KioHost>` type,
-whether it exports zero, one, or two members. Each `pub` constructor or
+whether it exports [zero, one, or two members](README.md#public-newtype-capabilities). Each `pub` constructor or
 projector becomes an inherent
 associated function; a non-`pub` member is absent. The resulting four
 surfaces are:

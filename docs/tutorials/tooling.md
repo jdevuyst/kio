@@ -1,10 +1,12 @@
 # Getting started with the Kio tooling
 
-Start here when you want to run the Kio development loop on a real package. You will create a tiny `greeter` package, edit it, format it, typecheck it, test it, build it, and record its contract surface with `kio sig`.
+You'll create a package called `greeter`, change its greeting, and check
+that it works. You'll also see how Kio reports a type error and how to
+record the interface your host application uses.
 
-Every command below is meant to be run from the package root as you read. The tutorial assumes only the language used in the examples; for a fuller language tour, read [the language tutorial](language.md). For exact command-line behavior, see [`specs/cli.md`](../../specs/cli.md).
-
-The whole loop uses one program, `kio`, with a subcommand per step.
+[Install Kio](https://jdevuyst.github.io/kio/) first. Once you've created
+the package directory, run the remaining commands there. The
+[language tutorial](language.md) explains the syntax in more detail.
 
 <!-- Accumulating harness: the tutorial builds one `main` module up
 across Chapters 2 and 5. The host declarations live here; each {@loop}
@@ -25,7 +27,8 @@ __INSERT_CODE_HERE__
 
 ## Chapter 1 — Scaffold a package with `kio init`
 
-A Kio program is a **package**: a directory holding a *package file* (the package's contract with its host, plus its build settings) and one or more *modules* (the code). `kio init` writes the smallest working package for you.
+Start in a new directory. `kio init` creates a package file with the build
+settings and a module with a working example.
 
 ```sh
 mkdir greeter
@@ -137,15 +140,9 @@ A `host type` / `host fn` is a capability the **host** provides: the package dec
 
 ## Chapter 2 — Write a little code
 
-Let's add one function and call it from `main`: a `greeting` function that builds a string, with `main` printing its result.
-
-First, the new function — deliberately typed on one cramped line so we have something for the formatter to fix in the next step:
-
-```text
-fn greeting(name: String) -> String {string_concat("hello, "[String],name)}
-```
-
-`greeting` concatenates a literal prefix with its argument. That call needs one more host capability — string concatenation — so add its declaration alongside the existing `host` lines in `main.kio`:
+Let's greet someone by name. The host already supplies `print`. We also
+need a way to join two strings, so add this declaration just below
+`print` in `main.kio`.
 
 <!--kio {harness=concat_declaration placeholder="__INSERT_CODE_HERE__"}
 mod guide/concat;
@@ -159,7 +156,33 @@ __INSERT_CODE_HERE__
 host fn string_concat(p0: String, p1: String) -> String;
 ```
 
-Finally, rewrite `main` to call `greeting`:
+Replace the existing `main` function with these two functions. Leave the
+spacing in `greeting` as shown so you can see what the formatter changes.
+
+```text
+fn greeting(name: String) -> String {string_concat("hello, "[String],name)}
+
+pub fn main() { print(greeting("Kio"[String])) }
+```
+
+When `main` calls `greeting("Kio"[String])`, the host joins `"hello, "`
+and `"Kio"`. Then `print` receives the result.
+
+## Chapter 3 — Format with `kio fmt`
+
+Run the formatter to apply Kio's standard style in place.
+
+```sh
+kio fmt
+```
+
+The formatter lists the files it changed. You should see one name.
+
+```text
+main.kio
+```
+
+Open `main.kio` again. Notice the spaces inside the braces and after the comma.
 
 ```kio {@loop}
 fn greeting(name: String) -> String { string_concat("hello, "[String], name) }
@@ -167,35 +190,17 @@ fn greeting(name: String) -> String { string_concat("hello, "[String], name) }
 pub fn main() { print(greeting("Kio"[String])) }
 ```
 
-The module now reads, top to bottom: a `mod main;` header, three `host` declarations (`String`, `print`, `string_concat`), then `greeting` and `main`.
-
-## Chapter 3 — Format with `kio fmt`
-
-Kio has exactly one canonical style and no knobs to configure it. `kio fmt` rewrites your source to that style in place:
-
-```sh
-kio fmt
-```
-
-It prints the path of every file it changed; silence means everything was already canonical. Because we wrote `greeting` on one cramped line, `kio fmt` reports:
-
-```text
-main.kio
-```
-
-Open the file again and the body has been spaced to the house style (the `greeting` line above already shows the canonical form). Writes are atomic, so an interrupted `kio fmt` never leaves a half-written file.
-
-In CI you want the check-only mode, which writes nothing and fails if any file is off-style:
+Now check the formatting without changing any files.
 
 ```sh
 kio fmt --check
 ```
 
-`--check` exits `60` when at least one file would change (and lists those paths), `0` when everything is already canonical. Wire that into your pipeline so unformatted code can't merge.
+This time the command should print nothing and exit with status `0`. In CI, a list of files and status `60` tell you which files need formatting.
 
 ## Chapter 4 — Typecheck with `kio check`
 
-`kio check` runs the whole front end — parse, resolve, typecheck — and reports any errors. It produces no build output and touches no network; it is the fast command to run after every edit. It can write compiler cache files.
+Run `kio check` after an edit to catch syntax and type errors. It can update the compiler cache, but it works offline and leaves generated code alone.
 
 ```sh
 kio check
@@ -205,7 +210,9 @@ A clean run is **silent and exits `0`**. If you have a type error, `kio check` p
 
 Unused-code warnings normally let the check succeed. A private function used only in documentation still gets a warning, even if a checked example calls it. If another declaration links to the function, the warning points to that link so you can update the documentation before removing the function. Use `kio doc check` to validate the links and examples. Run `kio check --deny-warnings` in CI to require a warning-free package.
 
-Try breaking it on purpose: pass `greeting` an integer instead of a string and re-run `kio check`. You will get a type error pointing at the offending call. Fix it back, re-run, and you get silence again.
+Try changing the call to `greeting(42)` and running `kio check` again.
+Look for the part of the diagnostic that tells you what type the function
+expects. Restore `greeting("Kio"[String])` and check again.
 
 Carets mark the error in a source excerpt; secondary underlines show related
 context such as the annotation requiring a `String`. Read that requirement
@@ -217,6 +224,10 @@ fixes for supported mistakes, including misspelled names and type/value
 punctuation. Applying a fix rechecks the source. The editor shows the same warnings as `kio check` for
 unused bindings, imports, private declarations and scoped-public declarations. Review the warning before
 removing anything; prefix an intentionally unused name with `_`.
+
+Try **Rename Symbol** on `greeting` in VS Code. Preview the change to see
+how it affects both the definition and the call in `main`. Cancel the
+rename to keep the names in sync with the rest of this tutorial.
 
 The [editor setup guide](../guides/install-from-source.md#pointing-the-extension-at-your-binary)
 explains how to connect VS Code to the compiler. The [recursion guide](../guides/recursion.md)
@@ -269,6 +280,9 @@ for HTML or add `--md` to check the Markdown site instead. Both commands
 list missing, changed and extra files and return `41` when files differ.
 
 With no argument every target is emitted; giving target names builds only those (an unknown name is an error). Our package declares one `js` target, so both commands here do the same thing. The emitted JavaScript lands under `out/js/`. What the artifact looks like, and how to call into it, is backend-specific — see the host guide for your target: [JavaScript](../hosts/js.md), [TypeScript](../hosts/ts.md), [Python](../hosts/python.md), [Java](../hosts/java.md), [Rust](../hosts/rust.md), [Go](../hosts/go.md), [Swift](../hosts/swift.md), or [Haskell](../hosts/haskell.md).
+
+<!-- markdownlint-disable-next-line MD033 -->
+<a id="chapter-7--seal-the-contract-surface-with-kio-sig"></a>
 
 ## Chapter 7 — Seal the contract surface with `kio sig`
 
@@ -337,17 +351,14 @@ Right after our `stage` / `commit`, `kio sig status` is clean and exits `0`. Add
 
 ## Chapter 8 — The loop, end to end
 
-That is one full lap. Day to day you'll spend most of your time in the first two steps:
+While editing, run `kio check` often. The other commands answer different
+questions as you get ready to share your changes.
 
-1. Edit a module.
-2. `kio check` — catch type errors fast.
-3. `kio fmt` — canonicalize before committing (`kio fmt --check` in CI).
-4. `kio test` — confirm the `equiv` claims still hold.
-5. `kio build` — emit the artifact when you're ready to run it in a host.
-6. `kio sig stage` → `kio sig commit` when the contract surface changes; `kio sig status` as the CI gate.
-
-For a rename, use the editor's rename action to update the declaration and its
-references together, then continue the same checking and testing loop.
+- **Is the code formatted?** Run `kio fmt` locally and `kio fmt --check` in CI.
+- **Do the tests pass?** Run `kio test` to check your `equiv` declarations.
+- **Can the host use the new code?** Run `kio build` and try the result in the host.
+- **Has the public interface changed?** Check `kio sig status`. Review changes
+  with `kio sig stage` and record them with `kio sig commit`.
 
 ## Chapter 9 — Where to go next
 

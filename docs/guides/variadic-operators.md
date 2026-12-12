@@ -12,7 +12,7 @@ bridge {
 
 mod kiodoc;
 
-import spine_macros {macro widen_sum}
+import macros/spine_macros {macro widen_sum}
 
 host type I32 role(i32);
 host fn add(a: I32, b: I32) -> I32;
@@ -24,10 +24,10 @@ __INSERT_CODE_HERE__
 
 Here `nil()` constructs an empty list and `cons(head, tail)` prepends an
 element. The host supplies `I32` with `role(i32)` for the integer literals.
-The `widen_sum` macro constructs the sum payloads; follow the
-[macro-library setup](using-libraries.md#the-macro-library) and
-import it with `import macros/spine_macros {macro widen_sum}` when the dependency
-is named `macros`:
+To construct the sum payloads with `widen_sum`,
+[add the macro library](using-libraries.md#the-minimal-dependency-workflow)
+and run `kio dep fetch` at the package root. Use
+`import macros/spine_macros {macro widen_sum}` in the module.
 
 ```kio {@collections}
 rec type { List[A]: . | (A & List[A]) }
@@ -185,7 +185,7 @@ Distinct local pairs for the same source operator are allowed, with the usual
 opener conflicts checked in the consumer.
 
 For a practical example, the [dictionary library](using-libraries.md#collection-and-value-libraries)
-exports both a pair-building `=>` and a `[% %]` variadic operator:
+exports both a pair-building `=>` and a `[% %]` variadic operator.
 
 Inside the dictionary package, imports name its local `dict` module, as
 below. In a consumer package, add it as a dependency named `dict` using the

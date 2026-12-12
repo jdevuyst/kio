@@ -227,7 +227,7 @@ declaring module's type namespace. The source name `a/b.T` is available
 as `<Ns>.Package<H>.A.B.T`, subject to collision allocation. For example, `Package<H>.Api.ContactId`
 is the Swift struct for a nullary nominal.
 
-| Public members | Swift operations |
+| [Public members](README.md#public-newtype-capabilities) | Swift operations |
 | --- | --- |
 | neither | transport the exact nominal value |
 | constructor only | construct with `T(payload)` |

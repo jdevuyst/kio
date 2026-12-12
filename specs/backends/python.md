@@ -187,7 +187,7 @@ A `pub fn id[T](x: T) -> T` is called as `pkg.m.id(value)`.
 
 For each public nominal type in a bridged module, the package exposes a
 namespace object under its allocated type selector whose attributes are the
-newtype's public constructor and projector members. The constructor accepts the payload's
+newtype's [public constructor and projector members](README.md#public-newtype-capabilities). The constructor accepts the payload's
 FFI shape and returns the newtype's FFI shape; the projector accepts that
 newtype shape and returns the payload shape. An existential projector instead
 returns its ordinary CPS callable, whose continuation receives the opened

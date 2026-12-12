@@ -32,10 +32,10 @@ bridge {
 
 mod kiodoc;
 
-import control {type Bool; macro if}
-import match {macro match}
-import sequence {macro do}
-import spine_macros {macro widen_sum}
+import macros/control {type Bool; macro if}
+import macros/match {macro match}
+import macros/sequence {macro do}
+import macros/spine_macros {macro widen_sum}
 
 host type Int role(i32);
 host type String role(str);
@@ -223,9 +223,13 @@ boundary rather than relying on later uses to reconstruct it.
 
 ### Sequence blocks: each binding has its own input boundary
 
-In a **sequence block**, such as the block passed to `do`, semicolons also
-separate clauses. The supplied bind function connects an action of type
-`F[A]` to a continuation receiving its payload `A`:
+[Add the macro library](using-libraries.md#the-minimal-dependency-workflow),
+run `kio dep fetch` at the package root, and bring in the `do` macro with
+`import macros/sequence {macro do}`.
+
+In a **sequence block**, semicolons separate clauses. The supplied bind
+function connects an action of type `F[A]` to a continuation receiving
+its payload `A`.
 
 ```kio {@branches}
 fn sequence_example[*F] (
@@ -292,9 +296,11 @@ that also take type constructors such as a collection type.
 
 ## Alternatives agree on one result
 
-`if` checks its condition against the library's `control.Bool`. Import that
-type or rehost the module to your existing Boolean provider; see
-[macro-library setup](using-libraries.md#the-macro-library).
+For these examples, use `import macros/control {type Bool; macro if}`
+and `import macros/spine_macros {macro widen_sum}`.
+The condition must have the imported `Bool` type. See the
+[macro library setup](using-libraries.md#the-macro-library) for the bridge
+entry or how to use an existing Boolean type.
 
 The library's `if` relates the results of both branches. Neither branch wins
 just because it appears first. The surrounding expected result can guide
@@ -330,9 +336,8 @@ later uses do not infer an earlier action backward. See
 
 ### Inferring a match result
 
-Add the [macro library](using-libraries.md#the-macro-library) as an
-`macros` dependency, follow the [dependency workflow](using-libraries.md#the-minimal-dependency-workflow)
-to fetch it, and write `import macros/match {macro match}` in your module.
+Add `import macros/match {macro match}` to use `match` from the same
+[macro library](using-libraries.md#the-minimal-dependency-workflow).
 
 `match` follows the same common-result rule. Its clause parameters first
 identify the input branches; the clause results then agree on one output type.

@@ -4,10 +4,9 @@ A sum type `A | B` says a value is one of several shapes. Kio has no separate
 `enum` declaration: `|` composes structural alternatives, while nominal entries in a `type` declaration
 create distinct names for alternatives that carry domain meaning.
 
-Those two forms belong to the language. The convenient operations used below
-are library macros: `widen_sum` constructs a chosen arm and `match`
-builds exhaustive dispatch. They are not keywords or ambient builtins. A real
-module must depend on the library and select their macro declarations explicitly:
+To put a value into a sum, we'll use `widen_sum`. To take it apart,
+we'll use `match`. Both are library macros. [Create `macros.dep.kio`](using-libraries.md#the-minimal-dependency-workflow)
+and run `kio dep fetch` at the package root. Then add these imports.
 
 <!--kio {harness=imports_check placeholder="__INSERT_CODE_HERE__"}
 bridge { kiodoc; }
@@ -21,9 +20,7 @@ import macros/spine_macros { macro widen_sum }
 import macros/tuple_macros { macro concat }
 ```
 
-Here `macros` is the configured dependency name. Follow
-[Using libraries](using-libraries.md#the-macro-library) to adopt it under
-that name or adjust the imports to the name you choose.
+If you chose a different local name, replace `macros/` with that name in each import.
 
 Assumed setup: a module whose host supplies `Int`, `String`, `Bool`, `int_to_string`, `string_concat`, and `print`. Snippets are module bodies.
 Annotate a literal source when the macro needs its carrier before expansion;
@@ -37,9 +34,9 @@ bridge {
 
 mod kiodoc;
 
-import match {macro match}
-import tuple_macros {macro concat}
-import spine_macros {macro widen_sum}
+import macros/match {macro match}
+import macros/tuple_macros {macro concat}
+import macros/spine_macros {macro widen_sum}
 
 host type Int role(i32);
 host type String role(str);

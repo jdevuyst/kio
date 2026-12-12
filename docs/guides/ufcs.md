@@ -13,7 +13,7 @@ bridge {
 
 mod kiodoc;
 
-import spine_macros {macro narrow_prod}
+import macros/spine_macros {macro narrow_prod}
 
 host type String role(str);
 host fn string_concat(p0: String, p1: String) -> String;
@@ -194,6 +194,10 @@ Macro calls also keep a bare receiver-only spelling in each direction:
 `value.>transform`, `value.>>transform`, `transform.<value`, and
 `transform.<<value`. The UFCS argument list, when present, must contain an argument.
 
+To try the product example, [add the macro library](using-libraries.md#the-minimal-dependency-workflow)
+and run `kio dep fetch` at the package root. Import the operation with
+`import macros/spine_macros {macro narrow_prod}`.
+
 ```kio {@module}
 fn drop_unit_right(p: String & .) -> String { (p.>narrow_prod)[String] }
 
@@ -223,15 +227,14 @@ groups remain separate stages. Each spelling has the same call plan and
 runtime behavior as the equivalent direct call. Macro inputs are quoted; the
 generated code determines whether and how they run.
 
-For example, the library `match` macro accepts a scrutinee and a clause block.
-Here its module is available as `match`; use your configured dependency path
-when [adopting the library](using-libraries.md#the-macro-library).
-This complete module defines two functions that supply exactly the same arguments:
+The `match` macro takes a value and a block of clauses. With the
+[macro library](using-libraries.md#the-minimal-dependency-workflow)
+installed as `macros`, these two functions pass it the same arguments.
 
 ```kio
 mod block_splices;
 
-import match { macro match }
+import macros/match { macro match }
 
 host type String role(str);
 
@@ -277,15 +280,15 @@ The restriction is local to the reverse-spliced call's own final label.
 Direct calls and forward splices can still use the unbraced shorthand, and
 deeper ordinary chains inside an explicit outer block can use it too.
 
-For example, these two explicit arrangements use the imported `if` macro.
-Both return `value`, but the first inserts the outer condition and the second
-inserts the inner condition. As with `match` above, adjust the module path to
-your configured library dependency:
+In the first example the receiver supplies the outer condition. In the
+second it supplies the inner one. Both return `value`. For a bridged module,
+[include `macros/control` in the bridge](../tutorials/language.md#conditionals)
+so the host can supply `Bool`.
 
 ```kio
 mod nested_block_splices;
 
-import control { type Bool; macro if }
+import macros/control { type Bool; macro if }
 
 fn outer_splice[A](value: A) -> A {
   if {

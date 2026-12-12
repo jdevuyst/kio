@@ -43,6 +43,18 @@ For each file under `docs/` (`tutorials/`, `guides/`, `hosts/`):
   prerequisite link. Distinguish incidental validation scaffolding and clearly
   labeled illustrative fragments; do not require every snippet to be a
   standalone program. Passing snippets do not establish reader completeness.
+- For each page, compare its first use of each library with the imports in
+  hidden harnesses, file fences and the package's `support` roots. Follow the
+  link a reader sees. A catalogue below the setup steps cannot supply them.
+  In a fresh consumer outside the documentation tree, use the visible
+  dependency declaration, run `kio dep fetch` from the stated directory and
+  check the shown import and an actual use. Include required host bindings.
+  Reuse a verified setup across pages only when the source, local name and
+  bindings agree. Exercise each distinct import. For excerpts from a library
+  itself, check that the page distinguishes that context from consumer code.
+  Record the page, first use, steps and result, including any untested paths.
+  Where network access is unavailable, verify a local source separately and
+  identify the Git steps that remain unchecked.
 - Run `kio doc check` from `docs/` when the working tree has a `kio` binary; report any failures. If no binary is available, inspect snippets manually against the current spec and implementation.
 - Count every `kio {ignore}` fence. For each ignored snippet, decide whether a Kiodoc feature could validate it: hidden/visible harnesses, document-scoped `{file}` fences plus a file-backed harness for multi-file context, `variant=KIND`, `check_exit_code=N`, or `placeholder={"...":"valid_replacement()"}` for display-only placeholders.
 - Flag any ignored snippet that appears compilable, or that uses placeholder text such as `...` without a `placeholder=JSON_OBJECT` substitution when a valid replacement is apparent.
@@ -128,7 +140,9 @@ For every link from one document under `docs/` to another, compare any surroundi
 
 ## 7. Linked-list consistency
 
-Check that every doc file in `docs/` is reachable from some index (the [`docs/README.md`](../../../docs/README.md) catalog or a forward link from another doc). Orphan docs are a finding.
+Apply [Reachability from the root README](../../topics/readme.md#reachability-from-the-root-readme).
+Check that the route goes through a page where a reader would look for the
+topic. A cluster with incoming links only from its own members is orphaned.
 
 ## 8. Terminology coverage and precision
 
@@ -146,6 +160,22 @@ terminology owner: macros construct checked code, elaboration translates the
 surface, and the shared evaluator can execute prepared pure macro
 implementations while elaboration is active. Flag false global sequencing
 claims and descriptions of reflected source terms as computed runtime values.
+
+## 9. Article series
+
+Walk every directory immediately under `docs/` and look inside it for series,
+including series grouped in subdirectories. For each series, find the written
+conventions an author would use to add the next article. Flag a missing
+convention even when the existing articles happen to look consistent.
+Use [Article series](../../topics/docs.md#article-series) and the guidance
+for the particular kind of page.
+
+Compare the articles with those conventions and with each other. Check the
+level of explanation, terminology and treatment of comparable examples as
+well as the order in which readers find information. For a code
+entry, check that someone arriving from `kio explain` can recognize the
+condition and act on it. Evaluate indexes, reference tables and standalone
+pages by their own purpose.
 
 ## How to report
 
@@ -167,6 +197,8 @@ Group findings into:
 9. **Link-structure mismatches** — a description, destination, or reading order disagrees about coverage, audience, purpose, or prerequisites; state which part should change and why, without presuming that any one side is authoritative.
 10. **Terminology gaps or overgrowth** — a missing Kio-specific distinction,
     inaccurate explanation, competing definition, or unnecessary reference material.
+11. **Missing or inconsistent series conventions** — name the series and the
+    convention an author needs, or show where a reader loses their bearings.
 
 For each finding, cite the affected doc pages and the governing evidence: the relevant spec section for correctness drift, or the description, destination, ordering context, and `ai/topics/docs.md` contract for learning-path, coverage, reachability, and link-structure findings.
 

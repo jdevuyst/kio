@@ -570,7 +570,7 @@ namespace object `pkg.m.<Type>` whose properties are the
 newtype's pub members (constructor and projector), under the declaring
 module's namespace. The preferred selector uses word casing
 (`Native_token` → `NativeToken`).
-The boundary rule depends on the nominal declaration and its member visibility.
+The boundary rule depends on the nominal declaration and its [member visibility](README.md#public-newtype-capabilities).
 
 ```kio
 // module m

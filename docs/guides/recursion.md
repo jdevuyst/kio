@@ -24,7 +24,7 @@ bridge {
 
 mod kiodoc;
 
-import control {type Bool; macro if}
+import macros/control {type Bool; macro if}
 
 host type I32 role(i32);
 host type String role(str);
@@ -38,17 +38,17 @@ host fn loop_reentry[S][R](step: ((S -> R) & S) -> (S | R), state: S) -> R;
 __INSERT_CODE_HERE__
 -->
 
-The examples use host types `I32`, `Bool`, and `String` with roles `i32`,
-`bool`, and `str`. The host comparisons `eq_i32` and `leq_i32` take two `I32`
-values and return `Bool`; `sub_i32` and `mul_i32` take two `I32` values and
-return `I32`. Import the conditional macro with
-`import macros/control {type Bool; macro if}` after following the
-[macro-library setup](using-libraries.md#the-macro-library) under
-the dependency name `macros`.
+For the conditionals below, [add the macro library](using-libraries.md#the-minimal-dependency-workflow)
+and run `kio dep fetch` in your package directory. Use
+`import macros/control {type Bool; macro if}` and
+[include `macros/control` in the bridge](../tutorials/language.md#conditionals).
+If your package already defines `Bool`, you can
+[use your own provider](using-libraries.md#the-macro-library).
 
-The reference `if` uses its library's concrete `control.Bool`. Import that
-same type or rehost the dependency's control module to the existing module
-that supplies `Bool`; see [macro-library adoption](using-libraries.md#the-macro-library).
+The host supplies `I32`, `Bool` and `String` with roles `i32`, `bool` and
+`str`. Each arithmetic operation below takes two `I32` values. The comparisons
+`eq_i32` and `leq_i32` return `Bool`. The operations `sub_i32` and `mul_i32`
+return `I32`.
 
 For a single function, put `rec(loop)` directly before the `fn` keyword:
 
@@ -241,6 +241,11 @@ its caller. This turns both tail and non-tail recursion into iteration through
 the capability. The group's functions keep their written visibility, and no
 recursive-function group or recursive-call marker remains in Kio'.
 
-The call annotations make the lowering choice explicit in the source: a plain `recur` call is the monomorphic tail-call shape, `poly` changes its type instantiation, `cont` retains the rest of the current step, and `escape` captures an ordinary re-entry function for use across a closure boundary.
+Choose the call form by asking what changes at the recursive step.
+
+- `recur` makes a tail call with the same type arguments.
+- `recur(poly)` changes the type arguments.
+- `recur(cont)` saves the work left to do after the call.
+- `recur(escape)` makes a function you can call from inside a closure.
 
 The loop boundary is deliberate. It keeps Kio' free of term recursion, makes loop-managed depth depend on the supplied capability, and gives `recur(poly)` one portable meaning even on hosts whose native functions cannot express the same polymorphic recursion pattern. An escaping group's re-entry function is an ordinary captured function; it does not make a generated wrapper or step call itself. Kio therefore does not lower recursive groups to ordinary native recursive calls.

@@ -4,10 +4,9 @@
 
 Status policy: [Host API stability](../../specs/backends/README.md#host-api-stability).
 
-This guide walks through compiling a Kio package to Python and
-calling into it from a Python host. The authoritative contract is
-[`specs/backends/python.md`](../../specs/backends/python.md); this guide is the
-narrative companion.
+You'll compile a Kio package to Python, supply the operations it needs
+from the host, and call its exports. See the
+[Python backend specification](../../specs/backends/python.md) for the complete interface.
 
 > **Known host-source compatibility caveat.** Python omits every declaration
 > retained only by sealed signature history. Existing host source that imports

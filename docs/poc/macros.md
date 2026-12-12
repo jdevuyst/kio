@@ -102,17 +102,16 @@ with only one useful mode keep one name: for example, `head` derives its
 result, while `fit` requires a target. There are no identity-only natural
 variants of `narrow_prod` or `widen_sum`; use the original value for identity.
 
-The laws in this case study are the package's `equiv` blocks shown verbatim
-(as non-validated `text` fences, since they are discharged by `kio test` over
-the package, not by `kio doc`). `kio test` partial-evaluates each law's two
-arms with **opaque atoms** standing in for the value parameters and checks
-that they reduce to the same residual form; a law over a sum residualizes
-into a symbolic case-split (see
-[`specs/formal/equiv.md`](../../specs/formal/equiv.md)). Read each law as "the
-macro call on the first line elaborates to exactly the explicit
-`__intrinsics__` term on the second." Those explicit core terms explain what
-the macro expands to, and some law inputs use core-shaped fixtures to pin
-a structural branch. They are not authoring examples for ordinary programs.
+Read each law as a comparison. The first line calls the macro. The
+second spells out the corresponding `__intrinsics__` term. A few inputs
+also use core syntax to exercise a particular branch of the macro.
+
+The `text` blocks quote the package's `equiv` declarations. Run `kio test`
+on the package to check them. It simplifies both sides with opaque values
+standing in for the parameters and compares what remains. For a sum, this
+can leave a [symbolic case split](../../specs/formal/equiv.md).
+
+These core expressions explain the expansion.
 When modeling domain data, use nominal types, tuple syntax, `widen_sum`,
 and `match` at the source level.
 
@@ -245,6 +244,9 @@ equiv reorder_sum_left_law[A][B](a: A) {
 
 The smoke-test cases (`reorder_prod_case`, `reorder_sum_case` in `main`)
 exercise the same forms against the host `String` type.
+
+<!-- markdownlint-disable-next-line MD033 -->
+<a id="narrow_prod--truncation"></a>
 
 ### `narrow_prod` — truncation
 
@@ -715,6 +717,9 @@ destructure — no `match` form survives into Kio'. The surface contract is in
 [`specs/language.md` § Pattern matching](../../specs/language.md#pattern-matching);
 the optics case study [`docs/poc/optics.md`](optics.md) shows `match` used in
 anger to eliminate option arms and destructure pairs.
+
+<!-- markdownlint-disable-next-line MD033 -->
+<a id="derive--instance-deriving"></a>
 
 ## `derive` — instance deriving
 

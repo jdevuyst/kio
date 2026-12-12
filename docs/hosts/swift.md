@@ -4,10 +4,9 @@
 
 Status policy: [Host API stability](../../specs/backends/README.md#host-api-stability).
 
-This guide walks through compiling a Kio package to Swift and
-calling into it from a Swift host. The authoritative contract is
-[`specs/backends/swift.md`](../../specs/backends/swift.md); this guide is the
-narrative companion.
+You'll compile a Kio package to Swift, supply the operations it needs
+from the host, and call its exports. See the
+[Swift backend specification](../../specs/backends/swift.md) for the complete interface.
 
 > **Known host-source compatibility caveat.** When retained signatures require
 > incompatible epochs of one exact nominal declaration, Swift omits the

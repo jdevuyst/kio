@@ -4,10 +4,9 @@
 
 Status policy: [Host API stability](../../specs/backends/README.md#host-api-stability).
 
-This guide walks through compiling a Kio package to Haskell
-and calling into it from a Haskell host. The authoritative contract is
-[`specs/backends/haskell.md`](../../specs/backends/haskell.md); this guide
-is the narrative companion.
+You'll compile a Kio package to Haskell, supply the operations it needs
+from the host, and call its exports. See the
+[Haskell backend specification](../../specs/backends/haskell.md) for the complete interface.
 
 > **Known host-source compatibility caveat.** When retained type declarations
 > require incompatible epochs of one exact nominal identity, Haskell omits the

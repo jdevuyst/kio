@@ -3,13 +3,12 @@
 <!-- markdownlint-disable-next-line MD033 -->
 <a id="defining-macros"></a>
 
-A macro generates code while its call is checked. Kio macros are type-driven:
-ordinary pure Kio code inspects reflected types and checked-term recipes, then
-returns a checked Kio' term to substitute at that call site. The declaration defines the source-level
-call shape; an implementation function programs against reflected types and
-already-checked arguments. The compiler's elaborator turns surface Kio into
-Kio' core; a macro is an imported declaration that the compiler invokes at a
-written macro call as one part of that process.
+A macro generates code while Kio checks a call. Its declaration tells
+callers what arguments to supply and what result to expect.
+
+The implementation is an ordinary pure Kio function. It can inspect types
+through reflection and use the arguments to construct a checked term.
+Kio substitutes that term for the call when translating the program to Kio'.
 
 This guide introduces a small identity macro and explains the declaration
 and reflection rules. Start with the [language tutorial](../tutorials/language.md)

@@ -60,7 +60,7 @@ Verify `.gitignore` covers `website/node_modules/`, `website/docs/`, `website/.v
 
 When built output exists under `website/.vitepress/dist`, run `cd website && npm run smoke`.
 
-The smoke must fail on visible Kiodoc fence attributes (`{ignore}`, `{variant=...}`), unresolved intra-doc references, unrewritten `../specs` / `../test-data` links, missing local href targets, missing representative docs pages, missing wasm artifacts, or representative Kio blocks without `language-kio` and `kio-*` spans.
+The smoke must fail on visible Kiodoc fence attributes (`{ignore}`, `{variant=...}`), unresolved intra-doc references, unrewritten `../specs` / `../test-data` links, missing local href targets or handbook fragments (including explicit anchors), missing representative docs pages, missing wasm artifacts, or representative Kio blocks without `language-kio` and `kio-*` spans.
 
 ## 9. V1 scope marker
 

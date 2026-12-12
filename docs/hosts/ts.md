@@ -4,7 +4,9 @@
 
 Status policy: [Host API stability](../../specs/backends/README.md#host-api-stability).
 
-This guide walks through compiling a Kio package to TypeScript and calling into it from a TypeScript host with full type-checking. The authoritative contract is [`specs/backends/ts.md`](../../specs/backends/ts.md); this guide is the narrative companion.
+You'll compile a Kio package to TypeScript, supply the operations it needs
+from the host, and call its exports with full type checking. See the
+[TypeScript backend specification](../../specs/backends/ts.md) for the complete interface.
 
 > **Known host-source compatibility caveat.** When removed host signatures
 > depend on incompatible epochs of one exact nominal declaration, the `.d.ts`

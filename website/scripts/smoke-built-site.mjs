@@ -4,7 +4,8 @@ import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { siteUrl } from '../.vitepress/site.mjs'
-import { headingIds } from '../.vitepress/search-content.mjs'
+import { anchorHrefs, elementIds, headingIds } from '../.vitepress/search-content.mjs'
+import { unreachableReaderPages } from './reader-pages.mjs'
 
 const websiteDir = fileURLToPath(new URL('..', import.meta.url))
 const repoRoot = path.resolve(websiteDir, '..')
@@ -122,6 +123,10 @@ assertFile('kio-logo-home.webp')
 assertFile('kio-nav-icon.png')
 
 const blogIndex = read(assertFile('blog/index.html'))
+const unreachable = await unreachableReaderPages(repoRoot, index, blogIndex)
+if (unreachable.length) {
+  fail(`public Markdown unreachable from README.md:\n${unreachable.join('\n')}`)
+}
 if (!/written by hand/i.test(blogIndex)) {
   fail('blog index does not render the hand-written disclosure')
 }
@@ -165,7 +170,7 @@ for (const [, href] of links) {
     .find(candidate => fs.existsSync(path.join(distDir, candidate)))
   if (!page) fail(`package README links to missing page ${href}`)
   const file = assertFile(page)
-  if (hash && !headingIds(read(file)).has(safeDecode(hash.slice(1)))) {
+  if (hash && !elementIds(read(file)).has(safeDecode(hash.slice(1)))) {
     fail(`package README links to missing heading ${href}`)
   }
 }
@@ -177,6 +182,7 @@ if (searchIndexes.length !== 1) fail('expected one built local-search root index
 const search = JSON.parse((await import(pathToFileURL(path.join(distDir, 'assets', searchIndexes[0])).href)).default)
 const indexedPages = new Set()
 const headingIdsByPage = new Map()
+const linkTargets = new Map()
 for (const [document, target] of Object.entries(search.documentIds)) {
   const separator = target.indexOf('#')
   const route = target.slice(0, separator)
@@ -216,6 +222,22 @@ for (const file of htmlFiles) {
   const leakedAttr = leakedFenceAttribute(html)
   if (leakedAttr !== null) {
     fail(`${path.relative(distDir, file)} renders a code block leaking a Kiodoc fence attribute: ${leakedAttr}`)
+  }
+  if (file.startsWith(path.join(distDir, 'docs') + path.sep)) {
+    const relative = path.relative(distDir, file).split(path.sep).join('/')
+    const main = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1]
+    if (!main) fail(`${relative} has no main content`)
+    for (const href of anchorHrefs(main)) {
+      const hash = href.indexOf('#')
+      if (hash < 0 || hash === href.length - 1) continue
+      const targets = hash === 0 ? [relative] : localHrefCandidates(relative, href)
+      const page = targets.find(target => target.startsWith('docs/') && headingIdsByPage.has(target))
+      if (!page) continue
+      if (!linkTargets.has(page)) linkTargets.set(page, elementIds(read(path.join(distDir, page))))
+      if (!linkTargets.get(page).has(safeDecode(href.slice(hash + 1)))) {
+        fail(`${relative} links to missing fragment ${href}`)
+      }
+    }
   }
   for (const match of html.matchAll(/\shref="([^"]+)"/g)) {
     checkLocalHref(file, match[1])

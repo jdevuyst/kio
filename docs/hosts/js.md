@@ -4,7 +4,9 @@
 
 Status policy: [Host API stability](../../specs/backends/README.md#host-api-stability).
 
-This guide walks through compiling a Kio package to JavaScript and calling into it from a JS host. The authoritative contract is [`specs/backends/js.md`](../../specs/backends/js.md); this guide is the narrative companion.
+You'll compile a Kio package to JavaScript, supply the operations it needs
+from the host, and call its exports. See the
+[JavaScript backend specification](../../specs/backends/js.md) for the complete interface.
 
 ## The build target
 

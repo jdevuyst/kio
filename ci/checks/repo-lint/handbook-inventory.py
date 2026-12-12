@@ -52,6 +52,11 @@ def check():
     actual_entries = {p.name for p in (ROOT / 'docs/codes/entries').glob('*.md')}
     if actual_entries != expected_entries:
         fail(f'entry mismatch: missing {sorted(expected_entries - actual_entries)}, extra {sorted(actual_entries - expected_entries)}')
+    for keyword in keywords:
+        article = ROOT / 'docs/codes/entries' / f'{keyword}.md'
+        with article.open(encoding='utf-8') as source:
+            if source.readline().rstrip('\n') != f'# {keyword}':
+                fail(f'{article.name}: expected article title "# {keyword}"')
     index = (ROOT / 'docs/codes/README.md').read_text()
     linked_entries = matches(r'\[([a-z0-9-]+)\]\(entries/([a-z0-9-]+)\.md\)', index, 'handbook index links')
     if any(label != target for label, target in linked_entries):

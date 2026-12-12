@@ -175,7 +175,7 @@ it does not change which items are present.
   Callbacks, returns, and nested `forall`s remain first-class values and retain
   their own callable and generic layers.
 - One namespace per public nominal type under its module namespace, whose typed
-  members are the newtype's pub constructor and projector
+  members are the newtype's [pub constructor and projector](README.md#public-newtype-capabilities)
   ([`js.md` § Public newtype namespaces](js.md#public-newtype-namespaces)).
   Each member is typed from its exact synthesized scheme. With both members
   public, a nonexistential newtype whose boundary recursion is not an uncut

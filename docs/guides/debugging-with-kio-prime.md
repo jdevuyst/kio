@@ -1,9 +1,9 @@
 # Debugging with Kio'
 
-Kio' is the small core that surface Kio lowers to and then validates before
-backend emission. When a surface construct behaves differently than you
-expected, emitted Kio' shows the completed, independently checked program that
-the backend will see.
+When a call behaves differently than you expected, how can you tell
+which arguments Kio supplied? Inspect the program in Kio', the small
+core language that Kio checks before generating host code. You'll see
+the program after Kio has resolved the calls and expanded the macros.
 
 Use this guide for advanced debugging of macro calls, `match`, tuple
 and sum elaborations, `do` blocks, placeholder lambdas, and backend

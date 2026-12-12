@@ -1,19 +1,17 @@
 # Using libraries
 
-Kio libraries are packages consumed through explicit dependency files. There
-is no ambient standard library or package registry: a consumer chooses a local
-name and a local-path or Git source, materializes the dependency under that
-name, and imports its public modules normally.
-
-The reusable packages under [`test-data/poc/`](../../test-data/poc/) are
-adopter-grade repository libraries. They are checked as real packages and are
-good starting points for applications, but their location does not make them
-compiler builtins.
+A Kio library is a package. You choose a local name, tell Kio where to
+find the package, then import the modules you need. We'll try this with
+the macro library, one of the [example packages](../../test-data/poc/).
 
 ## The minimal dependency workflow
 
-Create one `<local>.dep.kio` file at the consumer package root. For a nearby
-checkout, point `path` at the dependency's package file:
+For a new package, `kio init --starter-deps` installs the macro library
+at the Git tag for your compiler's release. If you already did this, go
+straight to [the imports](#re-rooted-imports).
+
+To add a library yourself, create one `<local>.dep.kio` file at the package
+root. For a nearby checkout, point `path` at the dependency's package file:
 
 ```kio {variant=dependency}
 // macros.dep.kio
@@ -38,6 +36,9 @@ source {
 }
 ```
 
+Choose a revision that works with your compiler. The example follows `main`.
+To use the library from a particular Kio release, set `ref` to its Git tag.
+
 The filename stem, `dep` header, and local import root are all `macros`.
 The dependency package's original name does not have to match it. The Git
 `path` selects that exact package file inside the checkout; a standalone
@@ -54,8 +55,7 @@ kio dep fetch
 
 For a Git source, the first fetch also writes `macros.lock.kio` with the resolved
 commit, selected path, and contract digest. An existing lock is honored;
-`kio dep update` is
-the explicit operation that moves the pin. Commit the dependency declaration,
+run `kio dep update` to move the pin. Commit the dependency declaration,
 the Git lock when present, and the materialized `macros/` module tree. The whole
 materialized closure is source, not a disposable build cache, so a fresh
 checkout can build without network access.
@@ -126,8 +126,41 @@ is strongly normalizing.
 - [`vec`](../../test-data/poc/vec/) is a persistent indexed vector backed by a
   binary digit trie, with logarithmic lookup, update, and append paths.
 
-With a local name matching the package name, typical imports are rooted at its
-public module:
+### Install a library
+
+All six packages live in the Kio repository. To install `list`, create
+`list.dep.kio` in your package directory.
+
+```kio {variant=dependency}
+dep list;
+
+source {
+  git "https://github.com/jdevuyst/kio/";
+  ref "main";
+  path "test-data/poc/list/workdir/list.pkg.kio";
+}
+```
+
+For any other package in this table, name the file `<local>.dep.kio`, replace
+`dep list;` with `dep <local>;`, and replace only the `path` value
+with the path from its row. Keep the same Git URL and ref.
+
+| Local name | Git `path` | Example import |
+| --- | --- | --- |
+| `dict` | `test-data/poc/dict/workdir/dict.pkg.kio` | `import dict/dict {type Dict; fn empty; fn insert}` |
+| `list` | `test-data/poc/list/workdir/list.pkg.kio` | `import list/core {type List; fn cons; fn nil}` |
+| `option` | `test-data/poc/option/workdir/option.pkg.kio` | `import option/core {type Option; fn none; fn some}` |
+| `queue` | `test-data/poc/queue/workdir/queue.pkg.kio` | `import queue/core {type Queue; fn empty}` |
+| `result` | `test-data/poc/result/workdir/result.pkg.kio` | `import result/result {type Result; fn ok; fn err}` |
+| `vec` | `test-data/poc/vec/workdir/vec.pkg.kio` | `import vec/vec {type Vec; fn empty; fn push_back}` |
+
+Run `kio dep fetch` in the same directory. For `list`, that gives you
+`list.lock.kio` and the modules under `list/`. Commit both along with
+`list.dep.kio`.
+
+### Import the names you need
+
+Here are some common imports. Use the ones for the libraries you installed.
 
 ```kio {ignore}
 import dict/dict {type Dict; fn empty as empty_dict; fn insert}
@@ -138,9 +171,6 @@ import queue/queue {fn enqueue}
 import result/result {type Result; fn ok; fn err}
 import vec/vec {type Vec; fn empty as empty_vec; fn push_back}
 ```
-
-Select only the names the application uses. The package source and generated
-Kiodoc remain the authority for exact signatures.
 
 For a fallback that should run only when needed, select a macro explicitly:
 `import option/core {macro or_else_lazy; macro unwrap_or_lazy}`,
@@ -157,38 +187,7 @@ must have the extracted value or error type. These calls evaluate their input
 and thunk-producing expression once; only the selected fallback body runs.
 The corresponding eager functions and operators remain available.
 
-All six collection and value packages above live in the same Git repository.
-For example, create `list.dep.kio` at your consumer package root:
-
-```kio {variant=dependency}
-dep list;
-
-source {
-  git "https://github.com/jdevuyst/kio/";
-  ref "main";
-  path "test-data/poc/list/workdir/list.pkg.kio";
-}
-```
-
-For any other package in this table, name the file `<local>.dep.kio`, replace
-`dep list;` with `dep <local>;`, and replace only the `path` value
-with its row. The Git URL and ref stay the same; the import column shows the
-module root and one useful selection after materialization.
-
-| Local name | Git `path` | Example import |
-| --- | --- | --- |
-| `dict` | `test-data/poc/dict/workdir/dict.pkg.kio` | `import dict/dict {type Dict; fn empty; fn insert}` |
-| `list` | `test-data/poc/list/workdir/list.pkg.kio` | `import list/core {type List; fn cons; fn nil}` |
-| `option` | `test-data/poc/option/workdir/option.pkg.kio` | `import option/core {type Option; fn none; fn some}` |
-| `queue` | `test-data/poc/queue/workdir/queue.pkg.kio` | `import queue/core {type Queue; fn empty}` |
-| `result` | `test-data/poc/result/workdir/result.pkg.kio` | `import result/result {type Result; fn ok; fn err}` |
-| `vec` | `test-data/poc/vec/workdir/vec.pkg.kio` | `import vec/vec {type Vec; fn empty; fn push_back}` |
-
-Run `kio dep fetch` from the consumer package root after adding each
-dependency declaration. This writes its lock and materialized source under the
-chosen local name; import those modules as shown. A package's public host
-requirements still need the consumer's ordinary bridge/rehosting setup, as
-explained in [Package files and bridges](pkg.md).
+### Supply host operations
 
 For the full public interfaces, supply the following host capabilities in
 their re-rooted modules, or [rehost](pkg.md#rehosting-a-dependencys-host-items-with-rehost)
@@ -297,9 +296,9 @@ kio test
 
 ## The macro library
 
-[`macros`](../../test-data/poc/macros/) is the reusable compile-time structural
-toolkit used throughout these guides. Its modules are deliberately separate so
-a consumer can import a narrow vocabulary:
+To use [these macros](../../test-data/poc/macros/) in your own package,
+[create `macros.dep.kio` and run `kio dep fetch`](#the-minimal-dependency-workflow)
+from the package root. Then import just the modules you need.
 
 - `spine_macros` supplies the everyday `fit`, `reorder_*`, `narrow_*`,
   `widen_*`, `flatten_*`, and `one_*` product/sum adapters.
@@ -338,7 +337,9 @@ import macros/sequence { type Bind; type Sequence; macro do }
 import macros/spine_macros { macro fit; macro widen_sum }
 ```
 
-`control` declares the concrete `Bool` host type used by its Boolean operations.
+If a bridged module uses `macros/control`, include `macros/control` in the
+package's `bridge` block too. The host supplies its `Bool` type. See the
+[conditional example](../tutorials/language.md#conditionals) for a complete block.
 The [operator guide](operators.md#delay-an-operand) shows the selective imports
 and delayed right operands for `&&` and `||`. Use that same
 imported type for conditions and Boolean-producing host functions. If your
@@ -364,10 +365,11 @@ isomorphisms as pure function pairs. It includes composition, `view`, `set`,
 isomorphisms. It depends on `macros` for the spine adapters, so consuming its
 materialized package also consumes the committed dependency closure.
 
-Import the public module through the chosen root:
+Follow the [optics setup](../poc/optics.md#adopting-the-library) to fetch
+the package under the local name `optics`. Then import its public module.
 
-```kio {ignore}
-import optics/optics {type Lens; fn compose_lens; fn view; fn set}
+```kio {@imports_check placeholder={"optics/optics":"optics"}}
+import optics/optics { type Lens; fn compose_lens; fn set; fn view }
 ```
 
 See [The optics library](../poc/optics.md) for the complete executable tour and

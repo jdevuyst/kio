@@ -39,6 +39,16 @@ export function headingIds(html) {
   return new Set(elements(html).headings.map(idOf).filter((id) => id !== undefined))
 }
 
+export function elementIds(html) {
+  return new Set(elements(html).all.map(idOf).filter(id => id !== undefined))
+}
+
+export function anchorHrefs(html) {
+  return elements(html).all.filter(node => node.tag.toLowerCase() === 'a')
+    .map(node => node.props.find(prop => prop.type === 6 && prop.name.toLowerCase() === 'href')?.value?.content)
+    .filter(href => href)
+}
+
 export async function withHeadingIds(html, md) {
   const { all, headings, offset } = elements(html)
   const used = new Set(all.map(idOf).filter((id) => id !== undefined))

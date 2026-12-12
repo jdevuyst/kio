@@ -1,13 +1,15 @@
 # Aliases, nominal types, visibility, and purity
 
-Kio has two ways to name a type shape. A `type` alias gives an existing type another spelling; a nominal
-entry in a `type` declaration creates a distinct boundary. Literal aliases give names to unannotated literals. Visibility
-and ordinary-function purity are separate parts of a function's contract.
+A type alias gives an existing type another name. A nominal type gives
+you a new type, even when it wraps exactly the same data. This guide
+shows when that distinction matters and how to choose which names and
+operations other modules can use.
 
 The examples assume host-provided `Int` and `String` types, with the `i32`
-and `str` literal roles respectively. Recursive sum construction also uses
-the imported `widen_sum` macro; [Using libraries](using-libraries.md#the-macro-library)
-shows how to add its library and write `import macros/spine_macros {macro widen_sum}`.
+and `str` literal roles respectively. To try the recursive sum example,
+[add the macro library](using-libraries.md#the-minimal-dependency-workflow),
+run `kio dep fetch` in the package directory, and use
+`import macros/spine_macros {macro widen_sum}`.
 
 <!--kio {harness=declarations placeholder="__INSERT_CODE_HERE__"}
 bridge {

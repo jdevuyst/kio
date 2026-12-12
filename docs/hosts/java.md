@@ -4,10 +4,9 @@
 
 Status policy: [Host API stability](../../specs/backends/README.md#host-api-stability).
 
-This guide walks through compiling a Kio package to Java and
-calling into it from a Java host. The authoritative contract is
-[`specs/backends/java.md`](../../specs/backends/java.md); this guide is the
-narrative companion.
+You'll compile a Kio package to Java, supply the operations it needs
+from the host, and call its exports. See the
+[Java backend specification](../../specs/backends/java.md) for the complete interface.
 
 > **Known host-source compatibility caveat.** Removing a nullary bridged
 > `host type` removes its package-root generic argument and changes retained

@@ -27,6 +27,9 @@ Check the CLI audit's creation and preservation cases.
 
 ## 1. Documentation section: top-level-home index
 
+Check [reachability from the root README](../../topics/readme.md#reachability-from-the-root-readme)
+when reviewing changes to the entry points or their indexes.
+
 The README's § Documentation is a **top-level-home index** — one bullet per important entry-point location in the repo, each with a one-line gloss. The canonical homes are `docs/` (pedagogical material), `specs/` (authoritative contracts), and `test-data/poc/` (reference modules adopters can copy verbatim). Bullets do not duplicate the per-home README's own subarticle enumeration — readers click through to see what each home contains.
 
 Check:

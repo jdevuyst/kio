@@ -35,9 +35,9 @@ Editor highlighting distinguishes headings, emphasis, list and quote markers,
 links, Kiodoc reference operands, directive words, and fenced examples from
 surrounding comment prose. Compiler-derived colors show ordinary Kio tokens
 inside `kio` examples, including incomplete module and expression fragments.
-A highlighted reference
-is a written Kiodoc form, not a promise that the name resolves; `kio doc check`
-performs that validation. Escaped delimiters and inline code stay literal.
+Highlighting shows where you wrote a reference. Run `kio doc check` to
+find out whether the name resolves. Escaped delimiters and inline code
+stay literal.
 TextMate and standalone Tree-sitter use conservative coloring after an
 inline-code opener without a same-line closer: the rest of that comment run
 stays neutral, even after a closer on a later line. Compiler-derived semantic

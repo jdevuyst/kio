@@ -506,7 +506,7 @@ Newtype markers carry the package-root host selections used by their
 declaration; host-type markers need no such arguments.
 
 `Apply1` exposes no general raw constructor or payload accessor. Ordinary
-newtype members provide precisely the operations their visibility permits.
+newtype members provide precisely the [operations their visibility permits](README.md#public-newtype-capabilities).
 A host declaration's own nested `Storage` helper can store and
 retrieve host-owned storage at its exact application index; it cannot rebrand
 another declaration or project a newtype. Passing a value through abstract

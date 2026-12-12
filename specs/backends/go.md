@@ -186,7 +186,7 @@ returned function, with its own parameter list.
 Every public nominal type contributes a **per-type handle** under its
 module namespace, even when it exports no members: a newtype `T` in module
 `a/b` is normally reached at `pkg.A.B.T`. Its handle exposes exactly the
-constructor and projector whose declarations are `pub`. Module fields,
+[constructor and projector whose declarations are `pub`](README.md#public-newtype-capabilities). Module fields,
 type-handle fields and callable methods share the receiver selector namespace;
 when their preferred spellings coincide, the public-name allocator assigns
 distinct stable names. The four surfaces are:

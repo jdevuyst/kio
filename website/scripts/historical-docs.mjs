@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createMarkdownRenderer } from 'vitepress'
+import { repositoryMarkdown, relativeTarget } from './repository-markdown.mjs'
 import { parse } from 'vue/compiler-sfc'
 import { withHeadingIds } from '../.vitepress/search-content.mjs'
 import { docsReference } from './docs-reference.mjs'
@@ -165,10 +165,7 @@ export class HistorySource {
 }
 
 export async function historicalRenderer(websiteDir) {
-  const headings = await createMarkdownRenderer(websiteDir, {}, '/kio/')
-  // An isolated Markdown engine has no file includes, Vue compilation, or
-  // frontmatter evaluation. Only synthesized heading text reaches VitePress.
-  const md = new headings.constructor({ html: true, linkify: true })
+  const { md, tokens, headings } = await repositoryMarkdown(websiteDir)
   const inertHtml = (tokens, index) => md.utils.escapeHtml(tokens[index].content.replace(/<!--[\s\S]*?-->/g, ''))
   md.renderer.rules.html_inline = inertHtml
   md.renderer.rules.html_block = inertHtml
@@ -176,10 +173,6 @@ export async function historicalRenderer(websiteDir) {
   md.renderer.rules.fence = (tokens, index, options, env, renderer) => {
     tokens[index].info = tokens[index].info.trim().split(/\s+/, 1)[0]
     return fence(tokens, index, options, env, renderer)
-  }
-  function tokens(source) {
-    const withoutFrontmatter = source.replace(/^\uFEFF?---[^\n]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[^\n]*(?:\r?\n|$)/, '')
-    return md.parse(withoutFrontmatter, {})
   }
   return {
     md, tokens,
@@ -193,18 +186,6 @@ function visitTokens(tokens, callback) {
     callback(token)
     if (token.children) visitTokens(token.children, callback)
   }
-}
-
-function relativeTarget(href, source) {
-  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(href)) return null
-  const match = href.match(/^([^?#]*)([?#].*)?$/)
-  if (!match?.[1]) return null
-  let decoded
-  try { decoded = decodeURIComponent(match[1]) } catch { return null }
-  if (/[\\\u0000-\u001f]/.test(decoded)) return null
-  const target = decoded.startsWith('/') ? decoded.slice(1) : path.posix.join(path.posix.dirname(source), decoded)
-  if (target.startsWith('../')) return null
-  return { source: target, suffix: match[2] ?? '' }
 }
 
 function sourceUrl(revision, source, suffix = '') {

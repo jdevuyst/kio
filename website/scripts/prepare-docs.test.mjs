@@ -48,12 +48,16 @@ test('handbook pages are generated with local links and source metadata', t => {
   fs.writeFileSync(path.join(rendered, 'codes', 'README.html'), '<main>\n<h1>Codes</h1><a href="entries/type-error.html">Type</a>\n</main>')
   fs.writeFileSync(path.join(rendered, 'codes', 'entries', 'type-error.html'), '<main>\n<h1>Type</h1><a href="../README.html">Index</a>\n</main>')
   const pages = new Map()
-  const sections = new Map([['guides', { route: 'guides', title: 'Guides', items: [] }]])
+  const sections = new Map([['guides', { route: 'guides', title: 'Guides', items: [
+    { href: 'codes/README.md', text: 'Errors and warnings' }
+  ] }]])
   generateDocsPages(sections, { output: path.join(scratch, 'output'), rendered,
-    writePage: (page, title, body, source) => pages.set(page, { body, source }) })
+    writePage: (page, title, body, source, { showPager = true } = {}) => pages.set(page, { body, source, showPager }) })
   assert.equal(pages.get('codes/index.md').source, 'docs/codes/README.md')
+  assert.equal(pages.get('codes/index.md').showPager, true)
   assert.match(pages.get('codes/index.md').body, /href="\.\/entries\/type-error\.html"/)
   assert.equal(pages.get('codes/entries/type-error.md').source, 'docs/codes/entries/type-error.md')
+  assert.equal(pages.get('codes/entries/type-error.md').showPager, false)
   assert.match(pages.get('codes/entries/type-error.md').body, /href="\.\.\/"/)
 })
 

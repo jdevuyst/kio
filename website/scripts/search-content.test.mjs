@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createMarkdownRenderer } from 'vitepress'
-import { createSearchRenderer, headingIds, searchHtml, withHeadingIds } from '../.vitepress/search-content.mjs'
+import { createSearchRenderer, elementIds, headingIds, searchHtml, withHeadingIds } from '../.vitepress/search-content.mjs'
 
 const md = await createMarkdownRenderer(fileURLToPath(new URL('..', import.meta.url)), {}, '/kio/')
 
@@ -49,6 +49,12 @@ test('component pages supply docs and blog content; ordinary Markdown stays sear
   assert.match(await render('# Branding\n\nAssets', {}, md), /href="#branding"/)
   assert.equal(await render('---\nsearch: false\n---\n<KiodocPage page="guides/example" />', {}, md), '')
   await assert.rejects(render('<KiodocPage page="missing" />', {}, md), /missing/)
+})
+
+test('links can target explicit anchors while search keeps heading IDs', () => {
+  const html = '<a id="old-name"></a><h2 id="new-name">Title</h2><!-- <a id="gone"></a> -->'
+  assert.deepEqual([...elementIds(html)], ['old-name', 'new-name'])
+  assert.deepEqual([...headingIds(html)], ['new-name'])
 })
 
 test('quoted attributes are parsed as HTML, not heading delimiters or IDs', async () => {

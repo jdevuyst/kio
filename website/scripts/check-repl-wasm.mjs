@@ -29,7 +29,7 @@ try {
   for (const prefix of ['', ':t ', ':pure ', ':normalize ']) {
     const diagnostic = output(repl.eval(`${prefix}index(x., 0)`))
     assert.ok(diagnostic.includes('not a name or a Kio expression'), diagnostic)
-    assert.ok(diagnostic.includes('<repl>:1:9: error: expected identifier'), diagnostic)
+    assert.ok(diagnostic.includes('<repl>:1:9: error[parse-error]: expected identifier'), diagnostic)
     assert.match(diagnostic, /1 \| index\(x\., 0\)/)
     assert.match(diagnostic, /\| {9}\^/)
     assert.ok(!diagnostic.includes('_expr') && !diagnostic.includes('_repl_parse_check_'), diagnostic)

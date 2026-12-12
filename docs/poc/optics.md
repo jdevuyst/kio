@@ -220,14 +220,16 @@ pub fn set[S][A](l: Lens[S][A], new_a: A, x: S) -> S { one_prod(l)[(A & S) -> S]
 pub fn over[S][A](l: Lens[S][A], f: A -> A, x: S) -> S { set(l, f(view(l, x)), x) }
 ```
 
-`one_prod(l)[S -> A]` picks the getter and applies it to `x`;
-`one_prod(l)[(A & S) -> S]` picks the setter and applies it to the new value
-and the container. `one_prod` can disambiguate because the getter type
-`S -> A` and the setter type `(A & S) -> S` are different — there is
-exactly one product slot of each. `over` is *defined* in terms of the other
-two — view, apply `f`, set — so its meaning is the equation
-`over(l, f, x) ≡ set(l, f(view(l, x)), x)`. That equation is later checked by
-an `equiv` law.
+A lens stores two functions. Their types tell `one_prod` which to pick.
+
+- The getter has type `S -> A`. In `view`, `one_prod(l)[S -> A]` selects it
+  so we can apply it to `x`.
+- The setter has type `(A & S) -> S`. In `set`, `one_prod(l)[(A & S) -> S]`
+  selects it so we can pass the new value and the container.
+
+To update a field, `over` reads its value, applies `f`, then writes the
+result back. An `equiv` law below checks the equation
+`over(l, f, x) ≡ set(l, f(view(l, x)), x)`.
 
 ### Concrete lenses
 

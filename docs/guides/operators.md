@@ -11,7 +11,7 @@ bridge {
 
 mod kiodoc;
 
-import control {type Bool; macro if; macro and; op_macro _ && .__; op_macro _ || .__}
+import macros/control {type Bool; macro if; macro and; op_macro _ && .__; op_macro _ || .__}
 
 host type Int role(i32);
 host fn add(a: Int, b: Int) -> Int;
@@ -97,11 +97,12 @@ The [specification](../../specs/language.md#operators) gives the full rule.
 
 ## Delay an operand
 
-The [macro library](using-libraries.md#the-macro-library) exports `and` and
-`or` with symbolic spellings. After setting up the dependency as `macros`,
-select the names and patterns you use with, for example,
+The macro library defines `&&` and `||` as operator spellings of `and`
+and `or`. [Add the library](using-libraries.md#the-minimal-dependency-workflow)
+and run `kio dep fetch` at the package root. Use
 `import macros/control {type Bool; macro and; op_macro _ && .__; op_macro _ || .__}`.
-Use the imported `Bool` for the values and predicates in this example:
+[Include `macros/control` in the bridge](../tutorials/language.md#conditionals)
+and use its `Bool` for the values and predicates below.
 
 ```kio {@module}
 fn both(a: Bool, b: Bool, c: Bool) -> Bool { a && b && c }
@@ -130,10 +131,9 @@ thunk body runs only when selected.
 
 ## Multi-token patterns
 
-A pattern can contain several symbols and operands. This example also uses a
-host `Bool` with `role(bool)`, shared with or rehosted from `control.Bool`, and `if` from the
-[macro library](using-libraries.md#the-macro-library); with that
-dependency named `macros`, import it as `import macros/control {type Bool; macro if}`:
+A pattern can contain several symbols and operands. For this example,
+add `macro if` to your `macros/control` import. The condition uses the
+same `Bool` as the previous example.
 
 ```kio {@module}
 fn cond[A](c: Bool, t: A, e: A) -> A {

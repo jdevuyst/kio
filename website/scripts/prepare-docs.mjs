@@ -465,13 +465,14 @@ function inlineSummaryHtml(summary) {
   return escapeHtml(summary).replace(/`([^`]+)`/g, '<code>$1</code>')
 }
 
-function writeVitePressPage(markdownRel, title, body, source) {
+function writeVitePressPage(markdownRel, title, body, source, { showPager = true } = {}) {
   const outFile = path.join(generatedDocsDir, markdownRel)
   const pageKey = stripMdExt(markdownRel)
   const html = `<div class="kiodoc-page">\n\n${body}\n\n</div>`
   kiodocPages.set(pageKey, html)
   if (source) kiodocSourcePaths.set(pageKey, source)
-  writeText(outFile, `---\ntitle: ${JSON.stringify(title)}\neditLink: false\n---\n\n<KiodocPage page=${JSON.stringify(pageKey)} />\n`)
+  const pager = showPager ? '' : '\nprev: false\nnext: false'
+  writeText(outFile, `---\ntitle: ${JSON.stringify(title)}\neditLink: false${pager}\n---\n\n<KiodocPage page=${JSON.stringify(pageKey)} />\n`)
 }
 
 export function generateDocsPages(sections, { output = generatedDocsDir, rendered = kiodocOutDir, writePage = writeVitePressPage } = {}) {
@@ -523,7 +524,7 @@ export function generateDocsPages(sections, { output = generatedDocsDir, rendere
     const body = rewriteLinks(restoreRenderedMarkdownTables(stripRenderedHtmlComments(extractMain(path.join(rendered, htmlRel)))), htmlRel, importedHtml)
     const source = `docs/${htmlRel.replace(/\.html$/, '.md')}`
     const outputRel = htmlRel === 'codes/README.html' ? 'codes/index.md' : htmlRel.replace(/\.html$/, '.md')
-    writePage(outputRel, extractTitle(body, 'Diagnostic handbook'), body, source)
+    writePage(outputRel, extractTitle(body, 'Diagnostic handbook'), body, source, { showPager: false })
   }
 
   const packageBoundary = path.join(rendered, 'package-boundary.html')

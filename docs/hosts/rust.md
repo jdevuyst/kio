@@ -4,7 +4,9 @@
 
 Status policy: [Host API stability](../../specs/backends/README.md#host-api-stability).
 
-This guide walks through compiling a Kio package to Rust and calling into it from a Rust host. The authoritative contract is [`specs/backends/rust.md`](../../specs/backends/rust.md); this guide is the narrative companion.
+You'll compile a Kio package to Rust, supply the operations it needs
+from the host, and call its exports. See the
+[Rust backend specification](../../specs/backends/rust.md) for the complete interface.
 
 > **Known host-source compatibility caveat.** Removing a bridged `host type`
 > requires an existing host to delete the stale associated-type entry from its

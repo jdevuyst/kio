@@ -22,6 +22,16 @@ The README audit checks these claims without requiring every action to appear.
 Apply [People and programs](docs.md#people-and-programs) when explaining
 integration responsibilities or tool behavior on these entry pages.
 
+## Reachability from the root README
+
+Readers should be able to follow links from the root README to every tracked
+Markdown page under `docs/` and `specs/` and every reader-facing Markdown file
+at the repository root. Link from the page where the reader would naturally
+look. A directory link opens its README. Blog posts are also reachable through
+the website's Blog index. The sole root exception is `AGENTS.md`, the entry
+point for agents working in the repository. The website smoke check follows
+the links and reports unreachable pages.
+
 ## README and landing-page consistency
 
 When changing a language claim, explanation or example in either entry point,

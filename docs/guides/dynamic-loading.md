@@ -1,18 +1,14 @@
 # Dynamic loading
 
-Kio packages normally come online at **host-build time**: the host links a
-package, the compiler emits the package into the host language,
-and the host calls the package's exported items. Dynamic loading is the
-other way in. A host can take a **pre-compiled** package, bring it online
-**at runtime**, check that it offers the interface the host expects, and
-call its exported items — all without rebuilding the host.
+Usually you compile Kio code into the language of the host application
+and build the two together. With dynamic loading you can change which
+package the application runs without rebuilding the host.
 
-This guide walks the whole loop, both halves:
+There are two steps.
 
-1. **Produce** the package as a loadable image — compile it to the
-   `kio-prime` target.
-2. **Consume** the image — load it, contract-match it, instantiate it, and
-   call exports through the loaded surface.
+1. Compile the package to the `kio-prime` target to produce a loadable image.
+2. Load the image, check that its interface matches what the host expects,
+   supply its host capabilities, and call its exports.
 
 The loader is an ordinary Kio package, `dyn_load_prime`. There is no new
 language feature and no build-system magic: the image is plain Kio' source
@@ -204,6 +200,13 @@ Read each emitted Kio' source under `out/kio-prime/` and supply its label
 and complete text together in a `Sources` list. You get back a **load
 outcome**: a loaded image, or a diagnostic when the text is malformed.
 
+The next two examples use `match` to handle both outcomes. Add the
+[macro library](using-libraries.md#the-minimal-dependency-workflow)
+alongside `docs_loader`, run `kio dep fetch`, and use
+`import macros/match {macro match}`. For the first example you also need
+`import docs_loader/loader {type Lr_image; type Lr_diag; fn un_load_outcome}`
+and `import docs_loader/loader/scan {type Sources; fn load_package}`.
+
 ```kio {@load_image}
 // `image_sources` contains the named emitted files read by the host.
 match (un_load_outcome(load_package(image_sources))) {
@@ -214,12 +217,12 @@ match (un_load_outcome(load_package(image_sources))) {
 };
 ```
 
-Loading does not run the package. It lexes each source, scans each
-module's top-level declarations, resolves every body into the core terms
-the evaluator consumes, and records the host requirements and the bridge
-surface — producing an **image** value you go on to instantiate. A
-malformed image is answered with a `Diag` naming the module, the
-declaration, and the line and column of the offending construct.
+Loading reads each source file, resolves the declarations and their
+bodies, and records the host requirements and exports. The result is an
+**image**. No package code has run yet.
+
+If the source is malformed, the loader returns a `Diag` that identifies
+the module, declaration, line and column.
 
 Only the loader constructs that image and its validated export table. Host
 code can inspect the result through the public `image_*` readers and walk
@@ -389,6 +392,10 @@ immediately with a diagnostic if the adapter did not advertise that exact
 descriptor; a successfully minted value fires only after receiving the runtime
 values in every declared application group. The callback set is fixed per
 instantiation; the case study's callback section shows the whole pattern.
+
+For this step, use the `instantiate_default`, `Image`, `Loaded` and `Diag`
+imports from `consumer/loader_api` above and the same `match` import
+as in the loading example.
 
 ```kio {@instantiate_image}
 // `im` is the loaded image from the load step.

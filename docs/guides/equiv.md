@@ -10,9 +10,11 @@ Use `equiv` for laws about your functions, such as an identity or a nominal
 round trip. Use a runtime test in your host when the behavior depends on I/O,
 mutation, a backend's emitted representation, or other host-runtime details.
 
-The examples assume a host-provided `String` and `print` operation. The
-`scope` used for local statements is an imported library macro; see
-[Using libraries](using-libraries.md#the-macro-library) for its setup.
+The host supplies `String` and `print`. For the examples with local statements,
+[add the macro library](using-libraries.md#the-minimal-dependency-workflow)
+and run `kio dep fetch` in your package directory. Use
+`import macros/control {macro scope}` and include `macros/control` in the
+bridge if your module is bridged.
 
 <!--kio {harness=equiv placeholder="__INSERT_CODE_HERE__"}
 bridge {
@@ -22,7 +24,7 @@ bridge {
 mod kiodoc;
 
 import __intrinsics__;
-import control {macro scope}
+import macros/control {macro scope}
 
 host type String role(str);
 host fn print(value: String);

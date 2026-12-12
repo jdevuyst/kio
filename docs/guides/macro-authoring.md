@@ -3,13 +3,14 @@
 <!-- markdownlint-disable-next-line MD033 -->
 <a id="building-and-testing-macros"></a>
 
-A macro generates typed code during typechecking. Its implementation is
-ordinary pure Kio code that uses reflected types and checked-term recipes. This guide develops small
-macros that construct new code, reuse a captured
-function, walk a reflected type, and fill a shared result. Each implementation
-has a caller and a behavior you can check. It uses existing checked-term
-constructors: a checked term is a typed template for generated code, not a
-string containing source.
+How can a macro reuse a function from its own module or choose what code
+to generate for a particular type? You'll build small macros that do both,
+then try each one from a caller.
+
+The implementation is pure Kio code. It works with reflected types and
+checked terms. A checked term is a typed template for the code the macro
+will generate. You'll use the term constructors to build expressions,
+walk a type and fill a shared result.
 
 You should already be comfortable with generic functions, products, sums, and
 explicit imports from the [language tutorial](../tutorials/language.md).

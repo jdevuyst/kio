@@ -362,20 +362,25 @@ capability implements them at runtime.
 
 ## Under the surface: the interpreter
 
-`value.kio` defines the runtime `Value` — a `newtype`-wrapped sum
-(`Value_shape`) over a closure (`vclosure`), a product (`vproduct`), a
-tagged sum (`vsum` / `vleft` / `vright`), unit (`vunit`), an opaque host
-scalar (`vhost`, projected back with `value_to_scalar`), and a
-partially-applied host fn (`vhostfn`). `result.kio` carries the evaluator
-outcomes: `Eval_result` is `Ev_done | Ev_stuck`, with the stuck arm
-carrying its reason as text, and the wider `Call_result` a host
-capability answers adds the machine re-entry arms — `Ev_fold` drives an
-interpreted loop step, `Ev_apply` applies a guest closure once (the
-result is the host call's result), and `Ev_apply_then` applies and then
-re-dispatches an exact host descriptor with the result, the
-defunctionalized continuation shape strict positivity forces. `eval.kio` is the CEK evaluator: `prime_eval` reduces
-a closed Kio' term to a value. Ordinary evaluation and application run to
-completion. The finite entry points charge one step per machine transition.
+Three modules describe an evaluation.
+
+- **Values.** In `value.kio`, `Value` wraps the sum `Value_shape`. It can
+  hold a closure (`vclosure`), a product (`vproduct`), a tagged sum
+  (`vsum`, `vleft`, `vright`), unit (`vunit`), an opaque host scalar
+  (`vhost`) or a partially applied host function (`vhostfn`). Use
+  `value_to_scalar` to recover a scalar.
+- **Results.** In `result.kio`, `Eval_result` is either `Ev_done` or
+  `Ev_stuck`. The latter carries a reason as text. A host capability can
+  return a wider `Call_result` to ask the evaluator to do more work.
+- **Evaluation.** In `eval.kio`, the CEK machine runs `prime_eval` on a
+  closed Kio' term. Ordinary evaluation and application run to completion.
+  The bounded entry points charge one step per machine transition.
+
+A host can hand control back to the evaluator in three ways. `Ev_fold`
+runs a loop step. `Ev_apply` invokes a guest closure once and uses its
+result as the result of the host call. `Ev_apply_then` passes the result
+back to a specific host operation identified by its descriptor. Recording
+that next operation as data lets the continuation satisfy strict positivity.
 
 `load_package_fuel` shares a parser budget across the package's declaration
 bodies. `instantiate_fuel` shares an independent evaluation budget across

@@ -13,14 +13,44 @@ For example, a nominal entry `type { Box[A]: A; }` takes one type argument, so
 `Box` has kind `*→*` and `Box[A]` is an ordinary type. The same application
 syntax works for an abstract constructor `F`, written `F[A]`.
 
-Properties of type constructors in Kio:
+### Reading the binders
 
-- **Kinds are explicit.** A binder's kind is written, never inferred. `[A]` is the default kind `*` (an ordinary type); `[*F]` is kind `*→*` (a one-argument type constructor); `[**G]` is kind `*→*→*`. The visual star count equals the number of arrows in the kind. Applying a type constructor, `F[A]`, is admitted only when `F`'s kind is `*→*` (or higher) — applying a kind-`*` binder is a kind error.
-- **Complete polymorphic function schemes are structural values.** One or more type-binder layers ending in a function type form a complete scheme of kind `*`, even when a binder is higher-kinded. Such a scheme may be named or anonymous and may appear as a parameter or return, inside a product or sum, in a type argument or annotation, or inside a recursive or existential nominal payload. Transparent aliases preserve that classification. A higher-kinded binder whose body does not ultimately reach a function remains incomplete and is rejected; nominal existential binders themselves remain kind `*`.
-- **Values use completed types.** A value parameter, return type, nominal payload, annotation, product member, or sum member must have kind `*`. For `[*F]` and `[*G]`, write `F[A] & G[A]` or `F[A] | G[A]` for value types; bare `F`, `F & G`, and `F | G` are still type constructors and are rejected there. A bare constructor is useful only when a declaration explicitly asks for one, as `Monad[F]` does.
-- **Alias application is exact-arity.** A reference to a parametric transparent alias supplies every parameter declared by that alias. `type Pair[A][B] = A & B;` admits `Pair[String][ String]`, but bare `Pair` and undersaturated `Pair[String]` are type errors; neither spelling may retain the alias declaration's unfilled binders. Exact application can still produce a constructor when the expanded body does: with `type Unary[E] = Either[E];`, `Unary[String]` has kind `*→*`.
-- **Type-level application.** `Box[A]` names an application of `Box` to `A`; it does not itself construct a value. Backends may erase the wrapper inside compiled Kio code, while public host interfaces can use distinct wrappers and conversions. See the [host integration guides](../README.md#host-integrations) for the representation a host uses.
-- **Lifted and projected by the nominal type's own members.** Lifting a value into a type constructor and projecting it back out go through the nominal type's declared constructor / projector — `Box.mk` / `Box.get`. A canonical constructor's payload is the carrier value itself; a non-canonical constructor has a different payload shape.
+Count the stars before the name to see how many arguments the binder accepts.
+
+| Binder | Kind | Example of a complete type |
+| --- | --- | --- |
+| `[A]` | `*` | `A` |
+| `[*F]` | `*→*` | `F[A]` |
+| `[**G]` | `*→*→*` | `G[A][B]` |
+
+Kio reads the kind from the binder. Applying `A` as if it were a constructor
+is a kind error. You can pass `F` itself to a declaration such as `Monad[F]`
+that expects a constructor.
+
+**Values need a complete type.** Parameters, results, nominal payloads,
+annotations and members of products and sums all need kind `*`. For two
+unary constructors `F` and `G`, use `F[A] & G[A]` or `F[A] | G[A]`.
+Bare `F`, `F & G` and `F | G` still need arguments.
+
+**A polymorphic function can itself be a value.** One or more type binders
+ending in a function type give a complete scheme of kind `*`, even with
+higher-kinded binders. You can use it anywhere an ordinary type fits,
+including type arguments and recursive or existential payloads. It can be
+anonymous or named by a transparent alias. A higher-kinded binder whose body
+never reaches a function remains incomplete. Existential binders on nominal
+types themselves have kind `*`.
+
+**Supply every argument of an alias.** Given `type Pair[A][B] = A & B;`,
+write `Pair[String][String]`. Neither `Pair` nor `Pair[String]` supplies
+both arguments. Expansion can still yield a constructor. For example, with
+`type Unary[E] = Either[E];`, `Unary[String]` has kind `*→*`.
+
+**Types and values use different operations.** `Box[A]` names a type.
+Use `Box.mk` to wrap a value and `Box.get` to recover its payload. A
+canonical constructor carries the value itself. Other constructors can
+use a different payload shape. A backend may erase the wrapper internally.
+The [host guides](../README.md#host-integrations) describe the wrappers and
+conversions you see in host code.
 
 The kind-`*→*` binder `[*F]` in a function signature can stay abstract — code parametric over `[*F]` works against any concrete type constructor. This is how generic combinators (`sequence`, `traverse`, …) abstract over the choice of type constructor without committing to a specific one.
 
@@ -39,7 +69,7 @@ bridge {
 
 mod kiodoc;
 
-import sequence {macro do}
+import macros/sequence {macro do}
 
 host type String role(str);
 host fn print(p0: String);
@@ -168,9 +198,9 @@ instances, `do` sequencing, and combinators generic over the type constructor
 
 ## Monadic `do`
 
-`do` comes from the [macro library](using-libraries.md#the-macro-library),
-not a keyword. After adopting that dependency under the name `macros`, import
-it with `import macros/sequence {macro do}`.
+To use `do`, [add the macro library](using-libraries.md#the-minimal-dependency-workflow),
+run `kio dep fetch` at the package root, and add
+`import macros/sequence {macro do}` to the module.
 
 A monadic `do` block supplies the bind operation it will sequence with. The
 receiver must have the shape `[A][B] (F[A] & (A -> F[B])) -> F[B]`. It is an

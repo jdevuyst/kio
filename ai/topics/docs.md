@@ -6,7 +6,33 @@ The `docs/` directory holds **pedagogical material** for Kio — tutorials, topi
 
 The current layout is one cluster per kind under `docs/`: `tutorials/` for learning-oriented walkthroughs, `guides/` for topic- and task-oriented pieces, `poc/` for case studies, `hosts/` for per-host integration guides. The catalog of specific files is [`docs/README.md`](../../docs/README.md).
 
-The [error and warning reference](../../docs/codes/README.md) serves readers who have a CLI or editor keyword or a numeric process status. Give each published keyword one linked article in `entries/`, register the problem at its reporting site and exercise the real condition. Keep an error’s family and numeric lookup in agreement. CI checks the catalogue against the handbook.
+## Article series
+
+When several pages serve the same recurring reader task, document their shared
+conventions here or link to their existing authoring guidance. Give authors
+enough direction to write the next installment: what readers come to find,
+where they expect to find it, and which details depend on the subject.
+Within a series, use consistent terminology, address the reader at a similar
+level, and present comparable examples in a familiar way. Keep a short
+convention in this topic when it suffices. Link to a dedicated guide when
+authors need more examples or recurring editorial decisions explained.
+Apply this to series anywhere under `docs/`, including a series within a
+mixed directory. Tutorials have a chapter sequence, host guides introduce
+the public API through examples, and blog posts share publication conventions
+while their authors choose the structure of each story.
+
+The [error and warning reference](../../docs/codes/README.md) serves readers
+who arrive with a CLI or editor keyword or a numeric process status. In
+`docs/codes/entries/<keyword>.md`, use the exact keyword as the title. Open
+with a short description of what triggered it, then tell the reader what to
+inspect or do. For a warning, explain the consequence when that helps the
+reader decide whether to act. Include an example when it distinguishes
+plausible fixes, and link to a related code or guide when it gives a useful
+next step. A short entry can do this in two paragraphs.
+
+Give each published keyword one linked article, register the problem at its
+reporting site and exercise the real condition. Keep an error’s family and
+numeric lookup in agreement. CI checks the catalogue against the handbook.
 
 ## Terminology
 
@@ -214,6 +240,13 @@ incidental validation scaffolding, such as package headers or capabilities
 already explained to the reader; they must not hide semantic helper definitions
 or replace a missing explanation. Clearly labeled illustrative fragments may
 omit unrelated setup. Individual snippets need not be standalone programs.
+
+When an example first uses a library, show how to add it to the reader's
+package or link to the exact setup steps before the example. Name the
+dependency file, where to run `kio dep fetch` and the import under the chosen
+local name. Explain any required host bindings. A module available through
+the documentation package's `support` directories may have a different path
+in a consumer. Use the consumer's spelling in the walkthrough.
 
 `kio doc` validates only the `kio` fences. The **host-language** fences on a `docs/hosts/<lang>.md` page — the `java` / `go` / `swift` / … code a host author copies — are owned by [`ci/checks/orchestrators/host-docs-snippets.sh`](../../ci/checks/orchestrators/host-docs-snippets.sh). For each page it materializes the page's own example package from its `{file}` / file-backed-harness fences and `kio build`s it. Static host consumers compile or type-check against the fresh facade, using only scaffolding the page shows; documented structural illustrations check against self-contained harnesses. JavaScript fences receive syntax checks, and the complete worked host executes against the fresh artifact with output and public Unit-result assertions. Haskell uses the page's Cabal project and host manifest fences to build against the library's exposed modules; its worked host executes with a greeting-output assertion and its public nominal round trip. Python fences receive syntax checks; facade-importing fences also receive strict Pyright checks against the emitted stubs, except the unique complete dynamic SimpleNamespace host, which executes with an exact greeting assertion instead. The unique complete typed-host fence also executes against the runtime with an exact greeting assertion; both selections fail closed. Stub-only type imports stay behind `TYPE_CHECKING` with postponed annotations; import/load fragments are not executed. These checks retain facade-symbol drift detection without claiming runtime coverage for compile-only snippets. Missing core tools or Pyright fail; absent optional shard toolchains produce explicit skips. Editing a `docs/hosts/` page's host snippets, or the facade an emitter emits, puts that check on the hook; each page's `kio` fences must therefore also assemble into one buildable package (a `{file}` support set plus a file-backed-harness `main`, not `{ignore}`).
 

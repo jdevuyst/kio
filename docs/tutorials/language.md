@@ -1,8 +1,11 @@
 # The Kio language
 
-Start here when you want to read and write ordinary Kio source. The chapters build a working model of the language one construct at a time: packages, modules, functions, host-backed values, data shapes, matching, polymorphism, UFCS, and macro calls.
+You'll build a small package that prints a greeting, then explore
+how Kio programs work. Along the way you'll write functions, model data
+with products and sums, and use macros from a library.
 
-Read straight through if you are new to Kio, or skip to the chapter that matches what you need. The goal is practical familiarity: enough to read modules, write simple programs, and recognize common surface forms. Deeper treatment of individual features, such as operator definitions, UFCS, macros, and optics, lives in [docs/guides/](../guides/).
+To run the examples, [install Kio](https://jdevuyst.github.io/kio/).
+The [tooling tutorial](tooling.md) walks through the same tools in more depth.
 
 <!-- Snippets here illustrate Kio at every level: package files
 (variant=package), module bodies
@@ -20,9 +23,9 @@ bridge {
 
 mod kiodoc;
 
-import match {macro match}
-import control {type Bool; macro if; macro scope}
-import spine_macros {macro narrow_prod; macro one_prod; macro one_sum; macro widen_sum}
+import macros/match {macro match}
+import macros/control {type Bool; macro if; macro scope}
+import macros/spine_macros {macro one_prod; macro widen_sum}
 
 host type Int role(i32);
 host type String role(str);
@@ -44,9 +47,9 @@ bridge {
 
 mod kiodoc;
 
-import match {macro match}
-import control {type Bool; macro if; macro scope}
-import spine_macros {macro narrow_prod; macro one_prod; macro one_sum; macro widen_sum}
+import macros/match {macro match}
+import macros/control {type Bool; macro if; macro scope}
+import macros/spine_macros {macro one_prod; macro widen_sum}
 
 host type Int role(i32);
 host type String role(str);
@@ -59,11 +62,12 @@ __INSERT_CODE_HERE__
 
 ## Chapter 1 — Your first Kio program
 
-A Kio program is a **package** — a directory of files. The smallest interesting package has two kinds of files: a *package file* declaring the package's contract with its host (and, in an optional leading `build { ... }` block, naming the package's compilation targets), and one or more *modules* holding the actual code.
+Start in an empty directory. A Kio **package** consists of a package file
+and one or more modules. Our package, `hello`, uses a JavaScript host.
 
-The canonical "hello, world" is one of each.
-
-The package file lives at the package root. Its filename stem (`hello`) is the package's name. The optional `build { ... }` block comes first, naming a compilation target; then a `bridge { ... }` block lists the modules whose public surface forms the package's contract with its host.
+Create `hello.pkg.kio` at the root of the directory. The filename matches
+the package name. The `build` block tells Kio where to put the generated
+JavaScript. The `bridge` block lists the modules the host can use.
 
 ```kio {file}
 // hello.pkg.kio
@@ -174,7 +178,7 @@ The `mod hello/main;` line says "this file is the module at path `hello/main`." 
 
 `import` brings names into the module's scope. The common shape pulls items from another module in the same package:
 
-`import some/module {type X}` lists one or more semicolon-separated items. Every item specifies its kind: `fn`, `type`, `lit`, `macro`, `op`, `op_macro`, or `op_var`. A `macro name` item selects a macro, for example `import match {macro match}`. Importing an ordinary nominal type also makes its accessible members available: `import people {type Name}` lets a consumer use `Name.mk` and `Name.get` when those members are public. Host capabilities are no exception: `host type` and `host fn` declarations are ordinary public items of the module that declares them, so the hello-world brings in `String` and `print` with `import hello {type String; fn print}`.
+`import some/module {type X}` lists one or more semicolon-separated items. Every item specifies its kind: `fn`, `type`, `lit`, `macro`, `op`, `op_macro`, or `op_var`. Use `macro` to import a macro. [Chapter 4](#adding-the-macro-library) shows how to get one from another package. Importing an ordinary nominal type also makes its accessible members available: `import people {type Name}` lets a consumer use `Name.mk` and `Name.get` when those members are public. Host capabilities are no exception: `host type` and `host fn` declarations are ordinary public items of the module that declares them, so the hello-world brings in `String` and `print` with `import hello {type String; fn print}`.
 
 When another module is mostly used as a source of names, prefer the qualified alias form where that import surface supports it: `import some/module as m;` or `import utils/list_ops as l;`. The call site then keeps the origin visible, as in `m.helper(...)`. The alias also reaches exported types, type constructors, and nominal members: `m.Shape` names a type, `m.Stack[Item]` applies a type constructor, and `m.Stack.get` reaches a public nominal member. These remain qualified names; the alias does not add them to unqualified scope. Use selective imports when the bare name is the point of the example, part of the module's public vocabulary, or required by syntax. The special compile-time and core imports are the exceptions: `import __comptime__;` and `import __intrinsics__;` are block imports with no alias form. Ordinary programs rarely need `__intrinsics__`; use tuples, nominal types, and imported library macros such as `match` and the structural palette for normal product and sum code.
 
@@ -184,8 +188,9 @@ source's type-shaped or value-shaped identifier class. This selects the same
 declaration, with the same type and visibility; it does not create a wrapper or
 re-export it. Multiple distinct local aliases are allowed.
 
-An operator is selected by its complete tagged grammar, for example
-`import arithmetic {op _ + __}` or `import list {op_var [* *]}`.
+Suppose your package has modules named `arithmetic` and `list` that
+export operators. To select an operator, spell out its grammar in the
+import, as in `import arithmetic {op _ + __}` or `import list {op_var [* *]}`.
 The import supplies the syntax needed to parse this module; semantic checking
 then requires an exact exported match in the named provider. Importing the
 underlying function alone does not import its operator. See the
@@ -231,7 +236,9 @@ import that module in one direction.
 
 ## Chapter 3 — Values and atomic types
 
-Kio has no built-in numeric or string types. Every atomic value — integers, floats, strings, booleans — is typed by a `host type` in scope carrying a `role` annotation. A module declares the host types and functions it needs; the package's `bridge` block exposes a bridged module's host declarations to the host as requirements.
+Kio gets its numbers, strings and Booleans from the host. A `role`
+annotation tells Kio which literals a host type accepts. The package's
+`bridge` block tells the host which declarations to supply.
 
 Recall `hello.kio`:
 
@@ -250,14 +257,13 @@ host fn print(p0: String);
 parameter or return type can determine an unannotated string's carrier. The
 host also supplies `print`, which accepts values of that type.
 
-`host type String role(str);` says "the host supplies a type, this module will call it `String`, and string literals checked against it produce values of that type." `role(str)` says that this declared type accepts Kio string literals; the host binding supplies its representation.
-
 Role-bearing host types are atomic and therefore have no type parameters. A
 roleless host type may still be parameterized, such as `host type Array[A];`;
 `host type Array[A] role(i32);` is rejected.
 
-Other roles admit numeric literals. A concrete return type can determine
-the carrier of an ordinary unannotated literal:
+To try the next examples, start a separate package in an empty
+directory. Create `arith.kio` with these declarations. The `i32` role
+lets us use integer literals where an `Int` is expected.
 
 ```kio {variant=module}
 // arith.kio
@@ -266,8 +272,6 @@ mod arith;
 host type Int role(i32);
 
 host type String role(str);
-
-host type Bool role(bool);
 
 host fn add(p0: Int, p1: Int) -> Int;
 
@@ -343,9 +347,9 @@ For a generic function requiring two values of the same type,
 See [literal types and local inference](../guides/typechecking.md#literal-types-and-local-inference)
 for aliases, source scope, conflicts and editor repairs.
 
-Operations on these types — `add`, `mul`, `int_to_string`, `print` — are `host fn`s. Kio does not auto-include a standard library: the host supplies whatever the bridged modules' `host` declarations ask for, and reusable Kio code arrives through ordinary modules and dependencies. The compiler provides the core and compile-time pseudo-modules named in Chapter 2, but libraries such as the structural macro palette are user Kio code that a package imports explicitly.
-
-For the rest of the tutorial, assume the module declares `Int`, `String`, `Bool`, the obvious numeric ops, and `print` / `int_to_string` as `host` items. Each chapter's snippets sit inside `arith/main.kio` or its equivalent.
+We'll use `arith.kio` for the next examples. Add the functions below
+after the host declarations. The host provides `add`, `int_to_string`
+and `print`. In Chapter 4 we'll add a library for control flow.
 
 ## Chapter 4 — Functions
 
@@ -438,14 +442,62 @@ the binding later does not send type information backward across the `let`;
 give the binding a concrete function-type annotation when it must be named
 first.
 
+### Adding the macro library
+
+In Kio, even `if` comes from a library. To try the next examples, add the
+macro library to your package. If you started with `kio init --starter-deps`,
+it's already installed. [Skip to the conditional](#conditionals).
+
+Otherwise, create `macros.dep.kio` next to your `.pkg.kio` file.
+
+```kio {variant=dependency}
+// macros.dep.kio
+dep macros;
+
+source {
+  git "https://github.com/jdevuyst/kio/";
+  ref "main";
+  path "test-data/poc/macros/workdir/macros.pkg.kio";
+}
+```
+
+Run this command in the same directory.
+
+```sh
+kio dep fetch
+```
+
+Kio downloads the library into `macros/` and records the revision in
+`macros.lock.kio`. The [library guide](../guides/using-libraries.md#the-minimal-dependency-workflow)
+explains what to commit and how to use a local checkout instead.
+
 ### Conditionals
 
-`import macros/control {type Bool; macro if}` selects the library's Boolean type
-and conditional macro when the dependency is named `macros`; see
-[macro-library adoption](../guides/using-libraries.md#the-macro-library).
-Importing `if` provides a macro call with a parenthesized condition and two
-blocks. Every nonempty written macro prefix uses ordinary argument-list parentheses.
-Both branches produce one common result type:
+The library's `control` module declares a Boolean type supplied by the host.
+Add `macros/control` to the `bridge` block in your package file. Keep the
+entries you already have. In `arith.pkg.kio`, the block becomes
+
+```text
+bridge {
+  arith;
+  arith/**;
+  macros/control;
+}
+```
+
+In `arith.kio`, put this import right after `mod arith;`. It brings in the Boolean type and two macros, `if` and `scope`.
+
+<!--kio {harness=tutorial_imports placeholder="__INSERT_CODE_HERE__"}
+mod kiodoc;
+__INSERT_CODE_HERE__
+-->
+
+```kio {@tutorial_imports}
+import macros/control { type Bool; macro if; macro scope }
+```
+
+The condition goes in parentheses. Both branches must produce the same
+type. Here, each returns an `Int`.
 
 ```kio {@tutorial_module}
 fn choose(condition: Bool, when_true: Int, when_false: Int) -> Int {
@@ -453,11 +505,10 @@ fn choose(condition: Bool, when_true: Int, when_false: Int) -> Int {
 }
 ```
 
-The reference library's `if` uses its declared `control.Bool` host type.
-Consumers share that type by importing it, or rehost the control module to
-an existing Boolean-capability module. The generated intrinsic checks this
-concrete Boolean specialization. Both arms are
-blocks. When the surrounding position supplies an expected result type, it
+Use the imported `Bool` for the condition. If your package already has its
+own Boolean type, you can [use it with the library](../guides/using-libraries.md#the-macro-library).
+
+When the surrounding expression supplies an expected result type, Kio
 checks both arms. Without that context, the two branch results determine their
 common type together: a result that is already clear in either branch can
 determine a generic result in the other, and swapping the branches does not
@@ -503,6 +554,9 @@ The highest index determines the lambda's arity. Other ordinary value-name
 stems ending in a letter, such as `.arg.`, work too; each nested placeholder
 lambda owns a fresh stem. Parameter types come from the surrounding expected
 function type, just as they do for an unannotated `.(x) { ... }` lambda.
+
+<!-- markdownlint-disable-next-line MD033 -->
+<a id="chapter-5--tuples-and-nominal-fields"></a>
 
 ## Chapter 5 — Tuples and nominal fields
 
@@ -601,11 +655,13 @@ let hi = Hello.mk("hi\n");
 print(Hello.get(hi));
 ```
 
-The macro library's `record_` builds a product in written order, and `select`
-applies projectors to matching fields. Add the dependency as described in
-[Using libraries](../guides/using-libraries.md#the-minimal-dependency-workflow).
-With the dependency named `macros`, import them using
-`import macros/row_macros {macro record_; macro select}`:
+Use the [macro library](#adding-the-macro-library) to build a product in
+the order you write its fields (`record_`) and read the fields by name
+(`select`). Add this import to your module.
+
+```kio {@tutorial_imports}
+import macros/row_macros { macro record_; macro select }
+```
 
 ```kio {@tutorial_fields_block}
 let pair = record_ { Hello.mk("hi\n"); Goodbye.mk("bye\n") };
@@ -624,6 +680,15 @@ and updates, is covered in
 
 Where `&` ("and") composes types into products, `|` ("or") composes types into **sums**.
 
+To handle both possibilities, we'll use `match` from the
+[macro library](#adding-the-macro-library). Import it along with
+`widen_sum`, which we'll use below to construct a sum.
+
+```kio {@tutorial_imports}
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+```
+
 ```kio {@tutorial_module}
 fn classify(v: String | Int) {
   let _r =
@@ -636,8 +701,6 @@ fn classify(v: String | Int) {
 ```
 
 `(String | Int)` is the type of a value that is *either* a `String` *or* an `Int`. `match` takes one **clause** per arm of the sum. Each `.(name: Type) { body }` matches one branch; the body computes the result.
-
-This is a deliberate preview of macros. `match` is imported library code, not a built-in keyword. The tutorial harness imports it for the snippets; in a real package, you depend on the module that defines `match` and bring it into scope with `import match {macro match}`. Chapter 9 comes back to the import model.
 
 Every clause body must produce the same result type. Both arms above produce the unit value, so the `match` expression has type `.`. We bind it to `_r` only to sequence the printing before returning `()`.
 
@@ -658,7 +721,7 @@ fn classify_again(v: String | Int) {
 pub fn main() { let v = widen_sum("matched right\n"[String])[String | Int]; classify_again(v) }
 ```
 
-`widen_sum("matched right\n"[String])[String | Int]` says "put this `String` into this target sum." Like `match`, `widen_sum` is imported library code; the tutorial harness imports it from `spine_macros`. The macro walks the target's spine for the arm a `String` fits (here, the left arm) and produces the sum value — the walk is scoped to the target type, not to what other types are in scope.
+Here `widen_sum` looks for the `String` arm in the target type `String | Int`. It finds it on the left. Other types in scope have no bearing on that choice.
 
 ## Chapter 7 — Polymorphism
 
@@ -933,9 +996,18 @@ and grouping.
 
 ## Chapter 9 — Imported macros
 
-Macros are Kio library code that the compiler runs while checking a call. A module declares a macro under an ordinary name. Callers select it explicitly, for example `import match {macro match}`, then call that local name directly. If `widen_sum` is not in scope, `widen_sum(...)` does not resolve.
+A macro is library code that runs while Kio checks a call. We've already
+used `match` to take a sum apart and `widen_sum` to construct one. Now we'll
+also use `one_prod` to pick a value out of a product.
 
-The tutorial harness imports `match` from `match` and imports `widen_sum`, `one_prod`, and friends from `spine_macros`. A real package gets those modules through a dependency and writes the imports itself. Kio provides the macro mechanism; it does not globally install this palette.
+If you're starting here, [add the macro library](#adding-the-macro-library)
+first. If you're continuing from Chapter 6, add `macro one_prod` to the
+existing `spine_macros` import. The two imports should look like this.
+
+```kio {@tutorial_imports}
+import macros/match { macro match }
+import macros/spine_macros { macro one_prod; macro widen_sum }
+```
 
 Use a macro when the type already says what structural glue is needed and you do not want to write the glue by hand. The examples below use prefix calls so the imported names stay obvious; the UFCS forms from Chapter 8 are equivalent when you want receiver-first reading.
 

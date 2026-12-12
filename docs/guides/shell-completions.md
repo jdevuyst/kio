@@ -1,8 +1,11 @@
 # Shell completions for `kio`
 
-`kio completions <shell>` prints a completion script for your shell to standard output. Once the script is installed, your shell can complete `kio`'s subcommand names — `check`, `build`, `fmt`, `doc`, `cache`, and the rest — as you type them, along with the sub-subcommand names under `kio doc`, `kio cache`, `kio dep`, and `kio sig`, the shell names `kio completions` itself takes (`bash` / `zsh` / `fish`), and each subcommand's flags.
+Want to see which flags `kio build` accepts without leaving the command
+line? Install the completion script for Bash, Zsh or Fish below. Your shell
+can then suggest commands, subcommands, options and shell names as you type.
 
-Three shells are supported: `bash`, `zsh`, and `fish`. Pick the one you use and follow the matching snippet below.
+`kio completions <shell>` writes the script to standard output. Choose the
+instructions for your shell.
 
 ## What gets completed
 

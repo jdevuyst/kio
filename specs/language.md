@@ -1458,8 +1458,8 @@ The top level of a module supports these declaration forms:
 - **`rec(loop)`** — surface-only recursive function groups that lower to an ordinary loop function (see [Recursive functions](#recursive-functions)).
 - **`type`** — transparent type aliases (see [Type and literal aliases](#type-and-literal-aliases)).
 - **`lit`** — literal aliases, a surface-only way to name unannotated literals (see [Type and literal aliases](#type-and-literal-aliases)).
-- **`macro`** — user-defined macros selected explicitly and called by local name (see [User-defined macros](#user-defined-macros)).
-- **`op` and `op_var`** — user-defined fixed and variadic operator bindings (see [Operators](#operators)).
+- **`macro`** — user-defined macros selected explicitly and called by local name (see [Macro calls and imports](#macros-are-imported-not-ambient)).
+- **`op`, `op_macro` and `op_var`** — user-defined fixed and variadic operator bindings (see [Operators](#operators)).
 - **`equiv`** — compile-time equivalence checks consumed by `kio test` (see [Equivalence claims](#equivalence-claims-equiv)).
 
 Top-level value bindings use the declaration forms above; arbitrary top-level value expressions are not Kio items.
@@ -3129,7 +3129,9 @@ are determined by the written source, without consulting operator declarations
 or imports. A literal still requires its `op_var` binding to be in scope for
 resolution and lowering.
 
-{:#operator-grammar}
+<!-- markdownlint-disable-next-line MD033 -->
+<a id="operator-grammar"></a>
+
 **Complete operator grammar.** The public identity of an operator selection is
 its complete tagged grammar. Fixed forms include function/macro kind, every
 literal run, every slot's extent and delay marker, and all later slots.
@@ -3171,7 +3173,9 @@ both the type and selected member meet that floor. An identity-alias-qualified
 member is the terminal member for this rule: the written alias and terminal
 member each cover the referring operator's visibility.
 
-{:#operator-pattern-imports}
+<!-- markdownlint-disable-next-line MD033 -->
+<a id="operator-pattern-imports"></a>
+
 **Operator imports.** An explicitly tagged selection imports an exported
 operator alongside ordinary names:
 

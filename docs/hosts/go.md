@@ -16,10 +16,9 @@ Status policy: [Host API stability](../../specs/backends/README.md#host-api-stab
 > name them. See the contract's
 > [incompatible-retained-epochs section](../../specs/backends/go.md#incompatible-retained-declaration-epochs-are-not-source-stable-on-go).
 
-This guide walks through compiling a Kio package to Go and
-calling into it from a Go host. The authoritative contract is
-[`specs/backends/go.md`](../../specs/backends/go.md); this guide is the
-narrative companion.
+You'll compile a Kio package to Go, supply the operations it needs
+from the host, and call its exports. See the
+[Go backend specification](../../specs/backends/go.md) for the complete interface.
 
 Generated Go packages require **Go 1.27 or newer**. A module that builds
 one declares `go 1.27`; this is ordinary stable Go and requires neither a
@@ -109,6 +108,9 @@ declaration has its own generated carrier named after the source declaration.
 ## Loading the package
 
 A Go host brings the package online in three steps.
+
+<!-- markdownlint-disable-next-line MD033 -->
+<a id="1-make-the-package-importable"></a>
 
 ### 1. Make the package importable
 

@@ -125,7 +125,7 @@ bridge {
 
 mod kiodoc;
 
-import derive {macro derive}
+import macros/derive {macro derive}
 
 host type String role(str);
 
@@ -134,8 +134,9 @@ __SNIPPET__
 
 Here `Formatter[A]` packages a function from `A` to the host's `String` type.
 Its constructor stores that function; its projector retrieves it. The example
-uses the imported `derive` macro; [Using libraries](using-libraries.md#the-macro-library)
-shows how to add that library and import `macros/derive(derive)`.
+uses `derive` from the macro library.
+[Add it to your package](using-libraries.md#the-minimal-dependency-workflow),
+run `kio dep fetch`, and import the macro with `import macros/derive {macro derive}`.
 
 ```kio {@explicit_evidence}
 type { Formatter[A]: A -> String }

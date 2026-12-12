@@ -111,9 +111,20 @@ host function or host type. A function's `pure` modifier appears with its
 signature. The absence of `pure` does not mean every call has effects, and a
 function-valued local's type alone does not establish a purity guarantee.
 
-`:which`, `:refs`, and `:scope` are the navigation commands. `:which example_fn1` reports the fully-qualified `my_package/examples.example_fn1` (private and public declarations both count); `:refs example_fn1` lists every call site, type-position use, and `import`-clause mention of `example_fn1`, each as `module-path:line:col  in <kind> <name>` with the enclosing top-level item's spelling; `:scope` lists everything in the current module's scope under five sections (declared items, imported names by source, operator bindings, module aliases, intrinsics state).
+Use these commands to explore the current module.
 
-`:packages` (synonym `:pkgs`) is the package counterpart to `:mods`. Packages are optional — the REPL works on the module tree whether or not a `*.pkg.kio` is present — so this is a read-only view that never touches the loaded-module set. With no argument it lists every `*.pkg.kio` in the directory tree; with a package name (the `.pkg.kio` stem) it shows that package's contract: the package name and its `bridge { … }` block — the module globs that select which modules' `pub` surface (host requirements plus exports) the package exposes.
+- `:which example_fn1` gives the full name `my_package/examples.example_fn1`.
+  This works for both private and public declarations.
+- `:refs example_fn1` finds calls, uses in types and mentions in imports.
+  Each result shows the location and enclosing item in the form
+  `module-path:line:col  in <kind> <name>`.
+- `:scope` groups names by where they came from. It lists local declarations,
+  imports by source, operators, module aliases and the state of intrinsics.
+
+For a wider view, use `:packages` (or `:pkgs`) to list the `*.pkg.kio` files
+under the current directory. Pass the package name without the suffix to
+see which modules its bridge selects. You can explore modules without a
+package file. Looking up a package leaves the loaded modules unchanged.
 
 ### Synonyms
 
@@ -131,22 +142,23 @@ Most commands have a short and a long spelling. Both are first-class — use whi
 ## Selecting a declaration
 
 `:signature` (`:sig`), `:source` (`:src`), `:doc`, `:which`, and `:refs`
-accept an ordinary declaration name, a nominal member such as `Name.mk` or
-`Name.get`, or an operator selector written with its complete `op` / `op_var`
-grammar.
-For an operator, include its slots and the `op` or `op_var` keyword; a symbol
-such as `+` alone does not identify its declaration.
+accept a declaration name or a complete operator selector. For an operator,
+include the `op`, `op_macro`, or `op_var` keyword and every slot, including
+any delay marker. A symbol such as `+` alone cannot identify the declaration.
 
 ```text
 :sig add
 :sig math/arith.add
-:sig Name.mk
-:sig Name.get
+:sig Name
 :sig op _ + _
 :sig math/arith.(op _ + _)
+:sig control.(op_macro _ && .__)
 :sig collections.(op_var [* *])
 :sig math/arith.(op _ (=) _)
 ```
+
+Use `:sig Name` for the declaration of a nominal type. To inspect its
+constructor and projector as values, use `:type Name.mk` and `:type Name.get`.
 
 A short selector uses the current module's declarations and selective imports.
 A module path followed by a dot selects the provider directly, even when it
@@ -167,7 +179,8 @@ several declare that grammar. Qualify the selector to choose one. For an
 operator, `:refs` follows its selected provider and grammar across loaded
 modules, including import and use sites; another provider's identically
 spelled operator does not count.
-A label selector such as `{field}` remains distinct from a function `field`.
+For a type alias `Field` and a function `field`, `:sig Field` shows the alias
+and `:sig field` shows the function.
 `:help` includes a qualified-operator example, and Tab inserts the complete
 selector with its required parentheses.
 

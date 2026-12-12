@@ -343,7 +343,7 @@ present. A `*.pkg.kio` package file is optional — `kio check` type-checks a
 bare module tree, inferring the package name from the directory.
 
 `kio check` accepts the same optional positional selectors as
-[`kio test`](#kio-test): with no argument the whole package is checked;
+[`kio test`](#kio-test-module): with no argument the whole package is checked;
 with one or more `<module>` selectors the package is still checked and
 each selector is validated against its module set. A selector is either
 a **module name** in module-path form (`pkg/utils/string`) or a
@@ -1299,6 +1299,9 @@ declared` and exits successfully.
 - `30` — a dependency error: a fetch / clone / ref-resolution or manifest-selection failure, a stale lockfile (its recorded `git` URL, `ref`, or optional `path` no longer matches the `.dep.kio`), a local-name collision, or an unknown named dependency.
 - `2` — CLI usage error (unknown flag).
 - `1` — internal error (e.g. the current directory cannot be read).
+
+<!-- markdownlint-disable-next-line MD033 -->
+<a id="kio-dep-update"></a>
 
 ### `kio dep update [--allow-breaking] [<name>...]`
 

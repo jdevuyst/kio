@@ -206,7 +206,7 @@ in the wrapper's public signature.
 
 Every public nominal type contributes one declaration-specific host
 surface, even when it exports no member wrappers. It exposes exactly the
-constructor and projector whose declarations are `pub`:
+[constructor and projector whose declarations are `pub`](README.md#public-newtype-capabilities):
 
 | Public members | Haskell boundary value |
 | --- | --- |

@@ -344,15 +344,14 @@ return type:
 fn derived_identity_functor() -> Functor[Identity] { derive[_]((box_functor, identity_functor)) }
 ```
 
-The public call type is `[Candidates] Candidates -> [Target] Target`.
-The candidate tuple is the value argument; the leading `_` occupies its
-`Candidates` type slot, not the trailing `Target` slot. `derive` reads `Functor[Identity]`
-from the return type, then unifies each candidate's result type against that
-goal: `box_functor` produces `Functor[Box]` (no match), `identity_functor`
-produces `Functor[Identity]` (match). Exactly one candidate fits, so resolution is unambiguous and the
-form elaborates to a plain call to `identity_functor()`. `derive` is pure
-surface convenience — it writes the call you would otherwise write by hand
-and leaves no trace in Kio'.
+The public type is `[Candidates] Candidates -> [Target] Target`.
+The `_` in `derive[_]` lets Kio infer `Candidates` from the tuple.
+The return type supplies the target, `Functor[Identity]`.
+
+Which candidate produces that type? `box_functor` returns `Functor[Box]`,
+so it cannot match. Only `identity_functor` returns `Functor[Identity]`.
+The macro expands to `identity_functor()`. That's the call you would see
+in Kio' if you had written it by hand.
 
 This single-target pick is the smallest case of `derive`. The
 [macro case study](macros.md#derive--instance-deriving) also shows recursive

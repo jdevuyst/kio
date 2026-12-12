@@ -1,20 +1,18 @@
 # Dependency injection
 
-Dependency injection in Kio is not a framework feature. It is an ordinary
-programming pattern: take the capabilities a function needs as an argument,
-bundle those capabilities with `&`, and build the bundle at the edge of the
-package.
+To give a function access to a printer, pass it a printing function.
+If it needs several capabilities, combine them in a product with `&`.
+The caller decides which implementations to supply.
 
-That fits Kio especially well because product types are structural. A
-dependency bundle can be positional when it is small and local, use nominal
-field types when the names matter, and row-shaped when a helper should accept "at least these
-capabilities" without caring what else the caller carries.
+A small local bundle can use positions. Use nominal types to distinguish
+fields by name, or an open row when a helper needs only some of the
+caller's capabilities.
 
 The examples form one module whose host supplies `String`, `print`, and
 `string_concat`. They also use `one_prod` and the row macros from the
-[`macros` library](using-libraries.md#the-minimal-dependency-workflow). Materialize
-that dependency under the local name `macros`; the first snippet shows the import
-and host declarations used throughout.
+[`macros` library](using-libraries.md#the-minimal-dependency-workflow).
+Create `macros.dep.kio` and run `kio dep fetch` at the package root.
+The first snippet shows the imports and host declarations.
 
 <!--kio {harness=di placeholder="__INSERT_CODE_HERE__" accumulate}
 bridge {

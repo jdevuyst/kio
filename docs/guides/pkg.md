@@ -22,6 +22,17 @@ a different host, pass `--target rust` or use `kio init -i` for guided
 setup. Kio installs its coding skill and initializes Git if available
 outside a working tree. Use `--no-skill` or `--no-git` to skip either.
 
+The new package also gets a `README.md` with common commands and links for
+new contributors. Kio preserves an existing README, including one with a
+different extension or capitalization. Use `--no-readme` to skip creation.
+
+If you plan to use `if` or `match`, try `kio init --starter-deps`. Kio uses
+Git to fetch the [macro library](using-libraries.md#the-macro-library)
+for your compiler release. Commit `macros.dep.kio`, `macros.lock.kio` and
+the `macros/` directory with your package. You still choose which macros
+to import. The [conditional example](../tutorials/language.md#conditionals)
+shows how to supply the Boolean type.
+
 For an existing project, run `kio setup` to see what's installed. Use
 `kio setup -i` to make changes. To preview a particular change, add
 `--dry-run` to either command.
@@ -170,10 +181,15 @@ return it when the walk is done. For most program code, write the walk as a
 recursion form. This module selects `I32` for the generic fill value's literal
 and `Bool` for the branching operation; the host roles alone do not select them.
 
+[Add the macro library](using-libraries.md#the-minimal-dependency-workflow)
+and run `kio dep fetch` at the package root. Include both `array_fill`
+and `macros/control` in the bridge so the host can supply the array
+operations and the Boolean type used by `if`.
+
 ```kio {variant=module}
 mod array_fill;
 
-import control { type Bool; macro if }
+import macros/control { type Bool; macro if }
 
 host type I32 role(i32);
 
@@ -254,11 +270,13 @@ bridge {
 }
 ```
 
-The bridge selects **modules**, and the host boundary is derived from them: from
-each matched module, every `host type` / `host fn` item becomes a host
-requirement (the env — what the host must supply), every non-host public
-callable becomes a host-invocable entry (an export — what the host may call),
-and public type declarations contribute the type surface those callables use.
+The bridge selects whole modules. Read the declarations in each one to see
+which side of the interface provides what.
+
+- The host supplies each `host type` and `host fn`.
+- The package exports its other public callables for the host to invoke.
+- Public types describe the values those calls can exchange.
+
 Adding a `host fn` or a `pub fn` to a matched module grows the corresponding
 surface automatically; there is no item-by-item ledger to keep in step.
 
@@ -639,6 +657,9 @@ clause, threading `widget`'s `relay_tag` result into `core`'s `tag_val` is a
 type error and the build fails. With `retype widget/store to core/store;` in
 `widget.dep.kio`, the two copies collapse onto one, the package builds, and the
 shared `Tag` flows end to end.
+
+<!-- markdownlint-disable-next-line MD033 -->
+<a id="rehosting-a-dependencys-host-items-with-rehost"></a>
 
 ### Rehosting a dependency's host items with `rehost`
 

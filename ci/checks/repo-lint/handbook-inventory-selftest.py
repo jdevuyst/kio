@@ -56,6 +56,11 @@ class Inventory(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'different article'):
             handbook.check()
 
+    def test_article_with_another_keywords_title(self):
+        self.write('docs/codes/entries/unused.md', '# type-error\n')
+        with self.assertRaisesRegex(ValueError, 'unused.md: expected article title'):
+            handbook.check()
+
     def test_spec_loses_numeric_reference(self):
         self.write('specs/exit-codes.md', '[Reference](../docs/codes/README.md)')
         with self.assertRaisesRegex(ValueError, 'canonical numeric reference'):
