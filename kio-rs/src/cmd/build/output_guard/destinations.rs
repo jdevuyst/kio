@@ -3,14 +3,14 @@
 use super::DisplayPath;
 use crate::cmd::build::BackendError;
 use crate::cmd::compilation_warnings::OutputPortabilityWarning;
+use crate::path_comparison::{
+    ClaimPlacement, DirectoryClaims, FileIdentity, file_identity, portable_key,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
-use std::hash::{BuildHasher, RandomState};
-use std::io::{self, Read, Write};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
-use unicode_normalization::UnicodeNormalization;
 
 #[derive(Debug)]
 pub(super) struct Output {
@@ -30,42 +30,6 @@ impl fmt::Display for Output {
             DisplayPath(&self.root),
             self.configured.escape_debug()
         )
-    }
-}
-
-fn portable_key(path: &Path) -> PathBuf {
-    let mut key = PathBuf::new();
-    for component in path.components() {
-        let std::path::Component::Normal(native) = component else {
-            key.push(component.as_os_str());
-            continue;
-        };
-        match native.to_str() {
-            Some(s) if s.is_ascii() => key.push(s.to_ascii_lowercase()),
-            Some(s) => {
-                let decomposed = s.nfd().collect::<String>();
-                let folded = unicase::UniCase::unicode(decomposed).to_folded_case();
-                key.push(folded.nfd().collect::<String>());
-            }
-            None => key.push(native),
-        }
-    }
-    key
-}
-
-#[cfg(any(unix, windows))]
-type FileIdentity = file_id::FileId;
-#[cfg(not(any(unix, windows)))]
-type FileIdentity = PathBuf;
-
-fn file_identity(path: &Path) -> Option<FileIdentity> {
-    #[cfg(any(unix, windows))]
-    {
-        file_id::get_file_id(path).ok()
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        fs::canonicalize(path).ok()
     }
 }
 
@@ -154,36 +118,21 @@ impl OutputGuard {
                 }
             }
         }
-        let claim = fresh_claim(&watched)?;
-        let mut claims = Claims::default();
+        let mut claims = DirectoryClaims::new(&watched, self.outputs.len())?;
         let checked = (|| {
             for (id, output) in self.outputs.iter().enumerate() {
                 if self.failures.contains_key(&id) {
                     continue;
                 }
-                let destination = output.path.join(&claim.name);
-                match fs::File::create_new(&destination) {
-                    Ok(mut file) => {
-                        claims.paths.push(destination);
-                        file.write_all(&claim.tag)
-                            .and_then(|()| file.write_all(&id.to_le_bytes()))
-                            .map_err(|error| {
-                                format!("cannot write output claim for {output}: {error}")
-                            })?;
-                    }
-                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                        let peer =
-                            claim
-                                .owner(&destination, self.outputs.len())?
-                                .ok_or_else(|| {
-                                    format!(
-                                        "output claim at `{}` changed during build",
-                                        DisplayPath(&destination)
-                                    )
-                                })?;
+                match claims
+                    .place(&output.path, id)
+                    .map_err(|error| format!("{output}: {error}"))?
+                {
+                    ClaimPlacement::Placed => {}
+                    ClaimPlacement::Occupied(peer) => {
                         return Err(conflict(output, &self.outputs[peer]));
                     }
-                    Err(error) => {
+                    ClaimPlacement::Unavailable(error) => {
                         self.failures.insert(
                             id,
                             format!("cannot create output claim for {output}: {error}"),
@@ -192,7 +141,7 @@ impl OutputGuard {
                 }
             }
             for (dir, input) in &self.inputs {
-                if let Some(peer) = claim.owner(&dir.join(&claim.name), self.outputs.len())? {
+                if let Some(peer) = claims.owner(dir)? {
                     return Err(contains_input(&self.outputs[peer], input));
                 }
             }
@@ -204,7 +153,7 @@ impl OutputGuard {
                     dirs.next();
                 }
                 for dir in dirs {
-                    match claim.owner(&dir.join(&claim.name), self.outputs.len()) {
+                    match claims.owner(dir) {
                         Ok(Some(peer)) if peer != id => {
                             return Err(conflict(output, &self.outputs[peer]));
                         }
@@ -277,114 +226,6 @@ fn contains_input(output: &Output, input: &Path) -> String {
     )
 }
 
-fn missing(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-    )
-}
-
-/// Skip existing names before creating the first marker. Permission failures
-/// are diagnosed when placing a target claim or checking a protected input.
-fn fresh_claim(watched: &BTreeSet<&Path>) -> Result<Claim, String> {
-    static SEQUENCE: AtomicU32 = AtomicU32::new(0);
-    loop {
-        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let pid = std::process::id();
-        let n = pid.wrapping_add(sequence) & 0x0fff_ffff;
-        let name = format!("k{n:07x}.tmp");
-        let mut occupied = false;
-        for dir in watched {
-            let path = dir.join(&name);
-            match fs::symlink_metadata(&path) {
-                Ok(_) => {
-                    occupied = true;
-                    break;
-                }
-                Err(error) => {
-                    if !missing(&error) && error.kind() != io::ErrorKind::PermissionDenied {
-                        return Err(format!(
-                            "cannot inspect output claim path `{}`: {error}",
-                            DisplayPath(&path)
-                        ));
-                    }
-                }
-            }
-        }
-        if !occupied {
-            let tag = RandomState::new().hash_one((pid, sequence)).to_le_bytes();
-            return Ok(Claim { name, tag });
-        }
-    }
-}
-
-struct Claim {
-    name: String,
-    tag: [u8; 8],
-}
-
-impl Claim {
-    fn owner(&self, path: &Path, count: usize) -> Result<Option<usize>, String> {
-        match fs::symlink_metadata(path) {
-            Ok(meta) if meta.is_file() => (),
-            Ok(_) => {
-                return Err(format!(
-                    "unexpected output claim at `{}`",
-                    DisplayPath(path)
-                ));
-            }
-            Err(error) if missing(&error) => return Ok(None),
-            Err(error) => {
-                return Err(format!(
-                    "cannot inspect output claim `{}`: {error}",
-                    DisplayPath(path)
-                ));
-            }
-        };
-        let mut file = fs::File::open(path).map_err(|error| {
-            format!("cannot open output claim `{}`: {error}", DisplayPath(path))
-        })?;
-        let mut tag = [0; 8];
-        let mut bytes = 0usize.to_le_bytes();
-        file.read_exact(&mut tag)
-            .and_then(|()| file.read_exact(&mut bytes))
-            .map_err(|error| {
-                format!("cannot read output claim `{}`: {error}", DisplayPath(path))
-            })?;
-        let id = usize::from_le_bytes(bytes);
-        if tag != self.tag || id >= count {
-            return Err(format!(
-                "unexpected output claim at `{}`",
-                DisplayPath(path)
-            ));
-        }
-        Ok(Some(id))
-    }
-}
-
-#[derive(Default)]
-struct Claims {
-    paths: Vec<PathBuf>,
-}
-
-impl Claims {
-    fn clear(&mut self) -> io::Result<()> {
-        while let Some(path) = self.paths.last() {
-            fs::remove_file(path)?;
-            self.paths.pop();
-        }
-        Ok(())
-    }
-}
-
-impl Drop for Claims {
-    fn drop(&mut self) {
-        for path in &self.paths {
-            let _ = fs::remove_file(path);
-        }
-    }
-}
-
 /// Keep freshly materialized entries in place through publication. Unbuilt
 /// empty destinations are removed in child-first order when the build ends.
 #[derive(Debug, Default)]
@@ -427,28 +268,6 @@ impl Drop for CreatedDirectories {
 mod tests {
     use super::*;
     use std::fs;
-
-    #[test]
-    fn portable_components_use_canonical_caseless_matching() {
-        let cases = [
-            ("Straße", "STRASSE"),
-            ("\u{A7CE}", "\u{A7CF}"),
-            ("Étage", "E\u{301}tage"),
-            ("Ὀδυσσεύς", "ὀΔΥΣΣΕΎΣ"),
-        ];
-        for (a, b) in cases {
-            assert_eq!(portable_key(Path::new(a)), portable_key(Path::new(b)));
-        }
-        assert_ne!(portable_key(Path::new("①")), portable_key(Path::new("1")));
-        assert!(!portable_key(Path::new("OUTER")).starts_with(portable_key(Path::new("out"))));
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStrExt;
-            let name = std::ffi::OsStr::from_bytes(b"R\xff");
-            assert_eq!(portable_key(Path::new(name)), Path::new(name));
-            assert_ne!(portable_key(Path::new(name)), portable_key(Path::new("R�")));
-        }
-    }
 
     // Exercise native admission with paths that the earlier spelling pass left distinct.
     fn output(root: &Path, target: &str, path: &str) -> Output {

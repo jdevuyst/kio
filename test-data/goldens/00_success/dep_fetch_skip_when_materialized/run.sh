@@ -1,15 +1,6 @@
 #!/bin/sh
-# `kio dep fetch` skips an already-materialized dependency, and `--force`
-# re-materializes it. HERMETIC + DETERMINISTIC.
-#
-# Subject: a `kio dep fetch` whose dependency is already materialized at
-# the lock's intent (its re-rooted tree on disk matches the locked commit
-# byte-for-byte) is a no-op — it reports `up to date` and rewrites
-# nothing, eliding the redundant re-fetch a build/check would otherwise
-# repeat. `--force` bypasses the skip and re-materializes regardless. A
-# drift (a hand-deleted materialized module) is *not* up to date and
-# triggers a re-fetch. This script asserts each of those, then builds +
-# runs the consumer to confirm the materialized tree is still consumable.
+# Fetch a pinned dependency, preview local changes, and restore the committed
+# tree from the Git cache after disconnecting its source.
 #
 # A custom run.sh is justified: the standard run.args path cannot assemble
 # a git repository, and the consumer's `.dep.kio` URL points at a per-run
@@ -75,7 +66,12 @@ cd "$scratch/consumer" || fail "cannot enter consumer"
 
 mat="greetlib/greet.kio"
 
-# --- 1) First fetch materializes the dependency (reports `fetched`). ---
+# Preview the first fetch, including the lock. The preview may warm the Git cache.
+"$KIO_BIN" dep fetch --dry-run >preview.out || fail "initial preview failed"
+grep -Fq "lock greetlib.lock.kio at " preview.out || fail "preview omitted the initial lock"
+grep -Fq "write $mat" preview.out || fail "preview omitted the missing module"
+[ ! -e greetlib.lock.kio ] && [ ! -e greetlib ] || fail "preview modified the package"
+
 "$KIO_BIN" dep fetch >f1.out 2>f1.err || {
   printf 'first dep fetch failed:\n' >&2
   cat f1.err >&2
@@ -86,8 +82,8 @@ grep -q "fetched \`greetlib\` (git)" f1.out \
 $(cat f1.out)"
 [ -f "$mat" ] || fail "first fetch did not materialize $mat"
 
-# --- 2) Second fetch with nothing changed is the skip: `up to date`,
-# not `fetched`. This is the redundant-fetch elision. ---
+cp "$mat" "$scratch/original.kio" || fail "cannot save canonical module"
+mv "$bare" "$scratch/disconnected.git" || fail "cannot disconnect upstream"
 "$KIO_BIN" dep fetch >f2.out 2>f2.err || {
   printf 'second dep fetch failed:\n' >&2
   cat f2.err >&2
@@ -100,19 +96,21 @@ grep -q "fetched \`greetlib\`" f2.out \
   && fail "second fetch re-fetched an already-materialized dependency; output:
 $(cat f2.out)"
 
-# --- 3) `--force` re-materializes even when already current. ---
-"$KIO_BIN" dep fetch --force >f3.out 2>f3.err || {
-  printf 'forced dep fetch failed:\n' >&2
-  cat f3.err >&2
-  exit 1
-}
-grep -q "fetched \`greetlib\` (git)" f3.out \
-  || fail "--force did not re-fetch; output:
-$(cat f3.out)"
+grep -Fq 'cached commit ' f2.out || fail "up-to-date fetch omitted its cached source"
 
-# --- 4) A drift (a hand-deleted materialized module) is not up to date:
-# the next plain fetch re-materializes it. ---
-rm -f "$mat" || fail "cannot delete materialized module $mat"
+# Preview a stale file alongside the missing module, then regenerate the whole
+# dependency from an absent output directory and compare it with the original.
+rm "$mat" || fail "cannot remove materialized module"
+printf 'mod greetlib/stale;\n' >greetlib/stale.kio || fail "cannot prepare stale module"
+"$KIO_BIN" dep fetch --dry-run >preview.out || fail "offline preview failed"
+grep -Fq 'cached commit ' preview.out || fail "preview omitted its cached source"
+grep -Fq "write $mat" preview.out || fail "preview omitted the write"
+grep -Fq 'remove greetlib/stale.kio' preview.out || fail "preview omitted the removal"
+[ ! -e "$mat" ] && [ -f greetlib/stale.kio ] || fail "preview changed the module tree"
+"$KIO_BIN" dep fetch >repair.out || fail "offline repair failed"
+[ ! -e greetlib/stale.kio ] || fail "stale module survived fetch"
+"$KIO_BIN" dep clean greetlib >/dev/null || fail "cannot clean dependency"
+[ ! -e greetlib ] || fail "expected an absent module tree before fetch"
 "$KIO_BIN" dep fetch >f4.out 2>f4.err || {
   printf 'post-drift dep fetch failed:\n' >&2
   cat f4.err >&2
@@ -121,7 +119,8 @@ rm -f "$mat" || fail "cannot delete materialized module $mat"
 grep -q "fetched \`greetlib\` (git)" f4.out \
   || fail "fetch after a drift did not re-materialize; output:
 $(cat f4.out)"
-[ -f "$mat" ] || fail "fetch after a drift did not rewrite $mat"
+grep -Fq 'cached commit ' f4.out || fail "restoring the tree omitted its cached source"
+cmp "$mat" "$scratch/original.kio" || fail "regenerated module differs from the original"
 
 # --- Build + run, confirming the materialized tree is consumable. ---
 "$KIO_BIN" build "$KIO_TARGET" >/dev/null 2>build.err || {

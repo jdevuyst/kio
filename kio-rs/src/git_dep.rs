@@ -12,9 +12,9 @@
 //! - **Content addressing.** Each URL gets its own subtree keyed by a
 //!   hash of the URL (`<cache>/git-deps/<url-hash>/`): a bare mirror
 //!   clone at `repo.git`, plus one checked-out worktree per resolved
-//!   commit at `<sha>/`. A cached mirror for the same URL is fetched and
-//!   reused, never re-cloned; a worktree for an already-checked-out sha
-//!   is reused as-is.
+//!   commit at `<sha>/`. A cached mirror is reused and refreshed when
+//!   needed to resolve a ref or obtain a pinned commit. A complete
+//!   worktree for the selected commit is reused as-is.
 //! - **The lockfile is the pin.** A `<local>.lock.kio` beside the
 //!   `<local>.dep.kio` records the `(url, ref, optional path, commit)` the ref resolved
 //!   to. When it exists, resolution checks out the locked commit and
@@ -38,34 +38,68 @@ use crate::pass::resolve::LocatedError;
 use crate::path_display::DisplayPath;
 use crate::span::Span;
 
-/// Resolve a `source { git; ref }` dependency to a checked-out
-/// `*.pkg.kio` on disk.
-///
-/// `consumer_root` is the consuming package's root; `dep_file_path` is
-/// the `<local>.dep.kio` declaring this dependency (the lockfile sits
-/// beside it). `source` retains each declared field's diagnostic span.
-///
-/// On first resolve (no lockfile) the ref is resolved against a freshly
-/// fetched mirror clone and the resulting `<local>.lock.kio` is written.
-/// On a subsequent resolve the locked commit is checked out directly,
-/// with no ref resolution — the build is reproducible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GitAcquisition {
+    CachedCheckout,
+    CachedMirror,
+    CheckedOrigin,
+    MirrorAfterOriginFailure,
+}
+
+pub(crate) struct GitResolution {
+    pub(crate) package_file: PathBuf,
+    pub(crate) commit: String,
+    pub(crate) acquisition: GitAcquisition,
+    pub(crate) lock: Option<StagedLock>,
+}
+
+/// Resolve a Git dependency and persist its initial lockfile if needed.
 pub fn resolve_git_dependency(
     consumer_root: &Path,
     dep_file_path: &Path,
     local_name: &str,
     source: &GitSource,
 ) -> Result<PathBuf, LocatedError> {
+    let resolution = prepare_git_dependency(consumer_root, dep_file_path, local_name, source)?;
+    if let Some(lock) = resolution.lock {
+        lock.commit()?;
+    }
+    Ok(resolution.package_file)
+}
+
+/// Resolve to a cached package and stage the first lock for the caller.
+pub(crate) fn prepare_git_dependency(
+    consumer_root: &Path,
+    dep_file_path: &Path,
+    local_name: &str,
+    source: &GitSource,
+) -> Result<GitResolution, LocatedError> {
+    let cache_root = cache_home().ok_or_else(|| {
+        source_error(dep_file_path, source.url_span, format!(
+            "dependency `{local_name}`: cannot resolve a git-clone cache directory — set `$KIO_CACHE_HOME`, `$XDG_CACHE_HOME`, or `$HOME`"
+        ))
+    })?;
+    prepare_git_dependency_in(
+        consumer_root,
+        dep_file_path,
+        local_name,
+        source,
+        &cache_root,
+    )
+}
+
+fn prepare_git_dependency_in(
+    consumer_root: &Path,
+    dep_file_path: &Path,
+    local_name: &str,
+    source: &GitSource,
+    cache_root: &Path,
+) -> Result<GitResolution, LocatedError> {
     let url = source.url.as_str();
     let git_ref = source.git_ref.as_str();
     let dep_err = |message| source_error(dep_file_path, source.url_span, message);
     let ref_err = |message| source_error(dep_file_path, source.ref_span, message);
 
-    let cache_root = cache_home().ok_or_else(|| {
-        dep_err(format!(
-            "dependency `{local_name}`: cannot resolve a git-clone cache directory — set \
-             `$KIO_CACHE_HOME`, `$XDG_CACHE_HOME`, or `$HOME`"
-        ))
-    })?;
     let git_deps_root = cache_root.join("git-deps");
     let url_dir = git_deps_root.join(url_hash(url));
     let mirror_dir = url_dir.join("repo.git");
@@ -80,6 +114,7 @@ pub fn resolve_git_dependency(
     // matching url + ref + selector short-circuits the network entirely *if* the
     // commit is already checked out; otherwise we still need the mirror
     // to populate the worktree.
+    let mut acquisition = None;
     let commit = match &existing_lock {
         Some(lock) => {
             // A lockfile whose declared source identity no longer matches the
@@ -130,23 +165,32 @@ pub fn resolve_git_dependency(
         }
         None => {
             // First resolve: fetch the mirror and resolve the ref to a
-            // concrete commit. The lock is written *after* the checkout
+            // concrete commit. The lock is staged *after* the checkout
             // below so the recorded `sig` (the dependency's contract-surface
             // digest at this commit) can be computed from the checked-out
             // package — the digest needs the tree on disk.
-            ensure_mirror(&mirror_dir, url, FetchPolicy::OfflineReuseOk, &dep_err)?;
+            acquisition = Some(ensure_mirror(
+                &mirror_dir,
+                url,
+                FetchPolicy::OfflineReuseOk,
+                &dep_err,
+            )?);
             resolve_ref_to_commit(&mirror_dir, git_ref, &ref_err)?
         }
     };
 
-    // Check out the pinned commit into its content-addressed worktree.
-    // A worktree already holding this commit is reused; otherwise the
-    // mirror is fetched (if not already present) and the tree extracted.
     let checkout_dir = url_dir.join(&commit);
-    if !is_complete_checkout(&checkout_dir) {
-        ensure_mirror(&mirror_dir, url, FetchPolicy::OfflineReuseOk, &dep_err)?;
+    let acquisition = if is_complete_checkout(&checkout_dir) {
+        acquisition.unwrap_or(GitAcquisition::CachedCheckout)
+    } else {
+        let acquisition = match acquisition {
+            Some(acquisition) => acquisition,
+            None if mirror_has_commit(&mirror_dir, &commit) => GitAcquisition::CachedMirror,
+            None => ensure_mirror(&mirror_dir, url, FetchPolicy::OfflineReuseOk, &dep_err)?,
+        };
         checkout_commit(&mirror_dir, &checkout_dir, &commit, &dep_err)?;
-    }
+        acquisition
+    };
 
     let pkg_file = locate_source_package(
         &checkout_dir,
@@ -160,12 +204,25 @@ pub fn resolve_git_dependency(
     // contract-surface digest at it. A present lock is honored verbatim
     // (its commit is reproducible; re-pinning is `kio dep update`'s job),
     // so the digest is recorded once, here, and refreshed only by update.
-    if existing_lock.is_none() {
+    let lock = if existing_lock.is_none() {
         let sig = dependency_contract_digest(&pkg_file, local_name, &dep_err)?;
-        write_lock(&lock_path, local_name, source, &commit, &sig, &dep_err)?;
-    }
+        Some(StagedLock {
+            lock_path,
+            local_name: local_name.to_owned(),
+            span: source.url_span,
+            dep_file_path: dep_file_path.to_path_buf(),
+            text: render_lock(local_name, source, &commit, &sig),
+        })
+    } else {
+        None
+    };
 
-    Ok(pkg_file)
+    Ok(GitResolution {
+        package_file: pkg_file,
+        commit,
+        acquisition,
+        lock,
+    })
 }
 
 /// The outcome of re-resolving (re-pinning) a git dependency's `ref`
@@ -519,9 +576,7 @@ fn read_lock(lock_path: &Path, local_name: &str) -> Result<Option<LockFile>, Loc
 }
 
 /// Render a freshly resolved `<local>.lock.kio` to its canonical
-/// (`kio fmt`) text. Shared by the immediate first-resolve write
-/// ([`write_lock`]) and the deferred `kio dep update` write
-/// ([`StagedLock`]).
+/// (`kio fmt`) text for a [`StagedLock`].
 fn render_lock(local_name: &str, source: &GitSource, commit: &str, sig: &str) -> String {
     let lock = LockFile {
         field_leading_trivia: Default::default(),
@@ -559,23 +614,7 @@ fn write_lock_text(
     })
 }
 
-/// Write a freshly resolved `<local>.lock.kio`, pretty-printed so it is
-/// canonical Kio. Written content-addressed: a lockfile already holding
-/// the identical bytes is left untouched.
-fn write_lock(
-    lock_path: &Path,
-    local_name: &str,
-    source: &GitSource,
-    commit: &str,
-    sig: &str,
-    dep_err: &impl Fn(String) -> LocatedError,
-) -> Result<(), LocatedError> {
-    let text = render_lock(local_name, source, commit, sig);
-    write_lock_text(lock_path, local_name, &text, dep_err)
-}
-
-/// A `<local>.lock.kio` write that `kio dep update` has computed but not
-/// yet committed. Staging the write — rather than performing it inside
+/// A computed `<local>.lock.kio` awaiting publication. Staging the write — rather than performing it inside
 /// [`update_git_lock`] — is what lets `kio dep update` apply every
 /// dependency's re-pin **atomically**: the writes happen only after every
 /// selected dependency has passed its honesty gate, so a blocked sealed
@@ -593,6 +632,10 @@ pub struct StagedLock {
 }
 
 impl StagedLock {
+    pub(crate) fn path(&self) -> &Path {
+        &self.lock_path
+    }
+
     /// Commit the staged lockfile to disk (content-addressed: an identical
     /// existing file is left untouched). A write failure is a dependency
     /// error anchored at the dependency's origin token.
@@ -632,7 +675,7 @@ fn ensure_mirror(
     url: &str,
     fetch_policy: FetchPolicy,
     dep_err: &impl Fn(String) -> LocatedError,
-) -> Result<(), LocatedError> {
+) -> Result<GitAcquisition, LocatedError> {
     if is_git_dir(mirror_dir) {
         // Reuse the cached mirror; fetch so a moved branch / new tag is
         // visible. The fetch outcome is fatal only under
@@ -653,14 +696,15 @@ fn ensure_mirror(
                 "origin",
             ],
         );
-        if let Err(stderr) = fetched
-            && matches!(fetch_policy, FetchPolicy::RequireFetch)
-        {
-            return Err(dep_err(format!(
+        return match fetched {
+            Ok(()) => Ok(GitAcquisition::CheckedOrigin),
+            Err(_) if matches!(fetch_policy, FetchPolicy::OfflineReuseOk) => {
+                Ok(GitAcquisition::MirrorAfterOriginFailure)
+            }
+            Err(stderr) => Err(dep_err(format!(
                 "cannot fetch the latest commits of the git dependency from `{url}`: {stderr}. `kio dep update` re-resolves `ref` against the remote, so a fetch failure cannot silently re-pin to a stale cached commit; re-run when the remote is reachable, or use `kio dep fetch` to build against the locked commit."
-            )));
-        }
-        return Ok(());
+            ))),
+        };
     }
     if let Some(parent) = mirror_dir.parent() {
         std::fs::create_dir_all(parent).map_err(|e| {
@@ -692,7 +736,25 @@ fn ensure_mirror(
             DisplayPath(mirror_dir)
         ))
     })?;
-    Ok(())
+    Ok(GitAcquisition::CheckedOrigin)
+}
+
+fn mirror_has_commit(mirror_dir: &Path, commit: &str) -> bool {
+    is_git_dir(mirror_dir)
+        && Command::new("git")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .current_dir(mirror_dir)
+            .args([
+                "--git-dir",
+                path_arg(mirror_dir),
+                "cat-file",
+                "-e",
+                &format!("{commit}^{{commit}}"),
+            ])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
 }
 
 /// Resolve a ref (branch, tag, or commit SHA) against a mirror to the
@@ -770,6 +832,7 @@ fn checkout_commit(
         .env("GIT_DIR", mirror_dir)
         .env("GIT_WORK_TREE", checkout_dir)
         .env("GIT_INDEX_FILE", &index_file)
+        .env("GIT_NO_LAZY_FETCH", "1")
         .args(["checkout", "--quiet", commit, "--", "."])
         .output();
     let _ = std::fs::remove_file(&index_file);
@@ -1555,6 +1618,54 @@ v(1) {
             .expect_err("RequireFetch must be fatal when the remote fetch fails");
         ensure_mirror(&mirror, &url, FetchPolicy::OfflineReuseOk, &dep_err)
             .expect("OfflineReuseOk reuses the cached mirror offline");
+    }
+
+    #[test]
+    fn git_acquisition_distinguishes_origin_checkout_and_mirror() {
+        let tmp = tempfile::tempdir().unwrap();
+        let origin = tmp.path().join("origin");
+        init_source_repo(&origin);
+        let consumer = tmp.path().join("consumer");
+        std::fs::create_dir(&consumer).unwrap();
+        let declaration = consumer.join("lib.dep.kio");
+        let cache = tmp.path().join("cache");
+        let mut source = source_with_path(None);
+        source.url = origin.to_str().unwrap().to_owned();
+        source.git_ref = "HEAD".to_owned();
+        let resolve = || prepare_git_dependency_in(&consumer, &declaration, "lib", &source, &cache);
+        let initial = resolve().expect("resolve from origin");
+        let initial_commit = initial.commit.clone();
+        assert_eq!(initial.acquisition, GitAcquisition::CheckedOrigin);
+        let lock = initial.lock.expect("an unlocked source proposes a lock");
+        assert!(
+            !lock.path().exists(),
+            "resolving alone does not write the lock"
+        );
+        lock.commit().unwrap();
+        let locked = std::fs::read(lock.path()).unwrap();
+
+        // Renaming the origin makes an accidental refresh observable.
+        std::fs::rename(&origin, tmp.path().join("offline-origin")).unwrap();
+        let checkout = resolve().expect("offline cached checkout");
+        assert_eq!(checkout.acquisition, GitAcquisition::CachedCheckout);
+        assert!(checkout.lock.is_none());
+        let checkout_dir = checkout.package_file.parent().unwrap();
+        std::fs::remove_dir_all(checkout_dir).unwrap();
+        let mirror = resolve().expect("offline reconstruction from a pinned mirror");
+        assert_eq!(mirror.commit, initial_commit);
+        assert_eq!(mirror.acquisition, GitAcquisition::CachedMirror);
+        assert!(mirror.lock.is_none());
+        assert_eq!(std::fs::read(lock.path()).unwrap(), locked);
+
+        std::fs::remove_file(lock.path()).unwrap();
+        let offline = resolve().expect("offline first lock from previously fetched refs");
+        assert_eq!(offline.commit, initial_commit);
+        assert_eq!(
+            offline.acquisition,
+            GitAcquisition::MirrorAfterOriginFailure
+        );
+        assert!(offline.lock.is_some());
+        assert!(!lock.path().exists());
     }
 
     #[test]

@@ -204,6 +204,8 @@ mod native_path;
 mod numeric_literal;
 #[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod pass;
+#[cfg(feature = "cli")]
+mod path_comparison;
 #[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod path_display;
 // The `Pipeline` trait the two binaries' front-ends impl. Pure — it

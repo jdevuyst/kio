@@ -129,16 +129,12 @@ if [ "$WRITE" = 1 ]; then
 
   written=0
   for dir in $ordered; do
-    # `--force`: `kio dep fetch` skips a dependency whose tree already
-    # matches the lock, so a plain fetch would not regenerate an already-
-    # committed tree. `--write` exists to rewrite every tree canonically
-    # from source, so it bypasses the skip.
-    if ( cd "$dir" && "$kio_bin" dep fetch --force >/dev/null 2>&1 ); then
+    if ( cd "$dir" && "$kio_bin" dep fetch >/dev/null 2>&1 ); then
       :
     else
       rc=$?
       # shellcheck disable=SC2016 # backticks are literal in the user message
-      printf 'dep-materialization: `kio dep fetch --force` failed in %s\n' "$dir" >&2
+      printf 'dep-materialization: `kio dep fetch` failed in %s\n' "$dir" >&2
       exit "$rc"
     fi
     written=$((written + 1))

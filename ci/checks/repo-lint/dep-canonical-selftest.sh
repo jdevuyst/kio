@@ -4,7 +4,7 @@
 # (ci/checks/per-case/dep-canonical.sh).
 #
 # The drift check regenerates a committed materialized dependency tree with
-# `kio dep fetch --force` and asserts the committed tree is byte-for-byte
+# `kio dep fetch` and asserts the committed tree is byte-for-byte
 # what fetch produces. This self-test pins the two properties a previous
 # version of that check got wrong:
 #
@@ -63,7 +63,7 @@ EOF
   printf 'mod foo/greet;\n\npub fn hi() -> . { () }\n' > "$case_dir/workdir/foo/greet.kio"
 }
 
-# A stub `kio` binary. dep-canonical.sh calls it as `kio dep fetch --force`
+# A stub `kio` binary. dep-canonical.sh calls it as `kio dep fetch`
 # from inside `workdir/`. The stub reads `$STUB_MODE`:
 #   fail    — exit 1 (a fetch failure), writing nothing.
 #   noop    — exit 0, writing nothing (the tree is already canonical).
@@ -72,6 +72,7 @@ EOF
 write_stub() {
   cat > "$scratch/kio" <<'EOF'
 #!/bin/sh
+[ "$#" -eq 2 ] && [ "$1" = dep ] && [ "$2" = fetch ] || exit 2
 case "${STUB_MODE:-noop}" in
   fail)  exit 1 ;;
   drift) printf 'mod foo/greet;\n\npub fn hi() -> . { hi() }\n' > foo/greet.kio; exit 0 ;;

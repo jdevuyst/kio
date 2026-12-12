@@ -27,6 +27,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "cli")]
+pub(crate) mod dependency_ownership;
 #[cfg(all(feature = "cli", feature = "surface"))]
 mod retype_labels;
 
@@ -874,55 +876,143 @@ pub fn materialize_dependencies(root: &Path) -> Result<(), LocatedError> {
     materialize_dependencies_filtered(root, None, false).map(|_| ())
 }
 
-/// Whether materializing one dependency had to write anything, surfaced so
-/// `kio dep fetch` can report `up to date` versus `fetched`. The underlying
-/// write is content-addressed (a file already holding the identical bytes
-/// is left untouched), so [`UpToDate`](Self::UpToDate) means the on-disk
-/// re-rooted tree already matched, byte-for-byte, what re-rooting the lock's
-/// pinned commit (or the `path` source) produces — the materialization was
-/// genuinely redundant. [`Fetched`](Self::Fetched) means at least one module
-/// file was (re)written or pruned, or the skip was bypassed by `--force`.
+/// Whether the selected dependency's module tree needed reconciliation.
 #[cfg(feature = "cli")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MaterializeOutcome {
     /// The dependency's re-rooted tree on disk already matched the lock's
     /// intent exactly; nothing was written.
     UpToDate,
-    /// The dependency was (re)materialized: a module was written or a stale
-    /// one pruned, or `--force` re-materialized unconditionally.
+    /// The module tree differs, or update requested materialization.
     Fetched,
 }
 
-/// As [`materialize_dependencies`], but restricting the work to the
-/// dependencies whose local name is in `only` when it is `Some`, and
-/// returning each materialized dependency's [`MaterializeOutcome`] keyed by
-/// local name. `None` materializes every declared dependency (what the
-/// implicit build/check/test step does); `Some(names)` is `kio dep fetch
-/// <name>...`, which materializes just the named dependencies. A name in
-/// `only` that matches no declared dependency is the caller's to reject
-/// before calling — this function silently materializes the intersection.
-///
-/// **Skip-if-already-materialized.** When `force` is `false`, a dependency
-/// whose on-disk re-rooted tree already matches the lock's intent
-/// byte-for-byte (and carries no stale module) is a no-op: it reports
-/// [`MaterializeOutcome::UpToDate`] without rewriting. The match is exact —
-/// it is computed by re-rooting the lock's pinned commit (for a `git`
-/// dependency) or the `path` source and comparing the result against disk —
-/// so the skip is sound: a stale lock, a partial / corrupt checkout, a
-/// missing or extra file, or any byte difference falls through to a full
-/// (re)materialization. When `force` is `true` the skip is bypassed and
-/// every selected dependency is re-materialized unconditionally
-/// (`kio dep fetch --force` — the drift-check refresh).
-///
-/// Like [`materialize_dependencies`], a present `<local>.lock.kio` is
-/// honored (a locked git dependency uses its locked commit, no
-/// re-resolution); re-pinning is `kio dep update`'s job, not fetch's.
+#[cfg(feature = "cli")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MaterializationMode {
+    Fetch,
+    Preview,
+    Update,
+}
+
+/// Materialize the selected dependencies. `force` is used by update to
+/// run the writer even when the module tree already matches the source.
 #[cfg(feature = "cli")]
 pub fn materialize_dependencies_filtered(
     root: &Path,
-    only: Option<&std::collections::BTreeSet<String>>,
+    only: Option<&BTreeSet<String>>,
     force: bool,
 ) -> Result<BTreeMap<String, MaterializeOutcome>, LocatedError> {
+    let mode = if force {
+        MaterializationMode::Update
+    } else {
+        MaterializationMode::Fetch
+    };
+    let (root, parsed) = prepare_materialization(root, only, mode)?;
+    materialize_selected_dependencies(&root, &parsed, only, mode).map(|reports| {
+        reports
+            .into_iter()
+            .map(|(name, report)| (name, report.outcome))
+            .collect()
+    })
+}
+
+#[cfg(feature = "cli")]
+pub(crate) struct DependencyMaterialization {
+    pub(crate) outcome: MaterializeOutcome,
+    pub(crate) writes: Vec<PathBuf>,
+    pub(crate) removals: Vec<PathBuf>,
+    pub(crate) git: Option<DependencyGitSource>,
+}
+
+#[cfg(feature = "cli")]
+pub(crate) struct DependencyGitSource {
+    pub(crate) commit: String,
+    pub(crate) acquisition: crate::git_dep::GitAcquisition,
+    pub(crate) lock_path: Option<PathBuf>,
+}
+
+/// The declarations and authored inputs for a single fetch or preview.
+#[cfg(feature = "cli")]
+pub(crate) struct PreparedFetch<'a> {
+    root: PathBuf,
+    parsed: ParsedPackage,
+    only: Option<&'a BTreeSet<String>>,
+}
+
+#[cfg(feature = "cli")]
+impl<'a> PreparedFetch<'a> {
+    pub(crate) fn new(
+        root: &Path,
+        only: Option<&'a BTreeSet<String>>,
+    ) -> Result<Self, LocatedError> {
+        let (root, parsed) = prepare_materialization(root, only, MaterializationMode::Fetch)?;
+        Ok(Self { root, parsed, only })
+    }
+
+    pub(crate) fn declared_names(&self) -> impl Iterator<Item = &str> {
+        self.parsed
+            .dep_files
+            .iter()
+            .map(|(_, dependency)| dependency.name.as_str())
+    }
+
+    pub(crate) fn check_ownership(
+        &self,
+        dry_run: bool,
+    ) -> Result<dependency_ownership::Ownership, LocatedError> {
+        let operation = if dry_run {
+            dependency_ownership::Operation::Preview
+        } else {
+            dependency_ownership::Operation::Materialize
+        };
+        dependency_ownership::Ownership::check(
+            &self.root,
+            self.parsed
+                .dep_files
+                .iter()
+                .map(|(path, dep)| (path.as_path(), dep)),
+            self.only,
+            operation,
+        )
+    }
+
+    pub(crate) fn apply(self, dry_run: bool) -> Result<FetchResult, LocatedError> {
+        let mode = if dry_run {
+            MaterializationMode::Preview
+        } else {
+            MaterializationMode::Fetch
+        };
+        let ownership = self.check_ownership(dry_run)?;
+        let dependencies =
+            materialize_selected_dependencies(&self.root, &self.parsed, self.only, mode)?;
+        Ok(FetchResult {
+            dependencies,
+            ownership,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn materialize(
+        self,
+        dry_run: bool,
+    ) -> Result<BTreeMap<String, DependencyMaterialization>, LocatedError> {
+        self.apply(dry_run).map(|result| result.dependencies)
+    }
+}
+
+#[cfg(feature = "cli")]
+pub(crate) struct FetchResult {
+    pub(crate) dependencies: BTreeMap<String, DependencyMaterialization>,
+    pub(crate) ownership: dependency_ownership::Ownership,
+}
+
+#[cfg(feature = "cli")]
+fn prepare_materialization(
+    root: &Path,
+    only: Option<&BTreeSet<String>>,
+    mode: MaterializationMode,
+) -> Result<(PathBuf, ParsedPackage), LocatedError> {
     let root = canonicalize(root).map_err(|source| LocatedError {
         file_path: root.to_path_buf(),
         error: Error::internal(
@@ -933,12 +1023,22 @@ pub fn materialize_dependencies_filtered(
             ),
         ),
     })?;
-    let parsed = parse_package_files(&root, &SourceOverlay::empty()).map_err(|walk_err| {
-        // A walk failure here is the same one analysis would hit; surface
-        // it through the shared located-error mapping so the diagnostic
-        // renders identically.
-        walk_err.into_located()
-    })?;
+    let parsed = if mode == MaterializationMode::Update {
+        parse_package_files(&root, &SourceOverlay::empty())
+    } else {
+        parse_fetch_inputs(&root, only)
+    }
+    .map_err(WalkError::into_located)?;
+    Ok((root, parsed))
+}
+
+#[cfg(feature = "cli")]
+fn materialize_selected_dependencies(
+    root: &Path,
+    parsed: &ParsedPackage,
+    only: Option<&BTreeSet<String>>,
+    mode: MaterializationMode,
+) -> Result<BTreeMap<String, DependencyMaterialization>, LocatedError> {
     if parsed.dep_files.is_empty() {
         return Ok(BTreeMap::new());
     }
@@ -980,6 +1080,7 @@ pub fn materialize_dependencies_filtered(
         has_selected_rehost: parsed.dep_files.iter().any(|(_, dependency)| {
             only.is_none_or(|only| only.contains(&dependency.name)) && !dependency.rehost.is_empty()
         }),
+        preview: (mode == MaterializationMode::Preview).then(MaterializationPreview::default),
         ..Default::default()
     };
     if parsed.dep_files.iter().any(|(_, dependency)| {
@@ -994,7 +1095,7 @@ pub fn materialize_dependencies_filtered(
                 .collect(),
         );
     }
-    let mut outcomes: BTreeMap<String, MaterializeOutcome> = BTreeMap::new();
+    let mut outcomes = BTreeMap::new();
     for (dep_file_path, dependency) in &parsed.dep_files {
         if let Some(only) = only
             && !only.contains(&dependency.name)
@@ -1002,13 +1103,13 @@ pub fn materialize_dependencies_filtered(
             continue;
         }
         let outcome = materialize_one_dependency(
-            &root,
+            root,
             dep_file_path,
             dependency,
             &local_modules,
             &mut retype_graph,
             &mut validation,
-            force,
+            mode,
         )?;
         outcomes.insert(dependency.name.clone(), outcome);
     }
@@ -1020,37 +1121,26 @@ pub fn materialize_dependencies_filtered(
             .partition(|pending| pending.gate == DependencyPublicationGate::RetypeInterface);
         validation.pending = retyped;
         for pending in role_checked {
-            publish_materialized_dependency(
-                &pending.dep_dir,
-                &pending.local_name,
-                pending.source_span,
-                &pending.desired,
-            )?;
+            publish_materialized_dependency(pending, &mut validation.preview)?;
         }
         validate_retype_interface(&validation.retype_checks, &validation.imports, &modules)?;
     }
     validation.imports.clear();
     for pending in validation.pending.drain(..) {
-        publish_materialized_dependency(
-            &pending.dep_dir,
-            &pending.local_name,
-            pending.source_span,
-            &pending.desired,
-        )?;
+        publish_materialized_dependency(pending, &mut validation.preview)?;
     }
 
     // Discharge each `retype`'s congruence obligation now that every
-    // dependency is materialized — the `to` counterpart (which may be
-    // another dependency's module) is on disk regardless of the order the
-    // loop visited the dependencies. Re-parse the full materialized tree
-    // once and validate the snapshotted `from`-side payloads against it.
-    // (A skipped, already-up-to-date dependency still registers its
-    // congruence check above, so the obligation is discharged against the
-    // on-disk tree whether or not this run rewrote it.)
+    // tree is available. The counterpart can come from another selected
+    // dependency. Reparse the result, combining planned changes and
+    // retained files for a preview, to check the source payloads against it.
     if !validation.retype_checks.is_empty() {
-        let materialized = parse_package_files(&root, &SourceOverlay::empty())
-            .map(|p| p.modules)
-            .unwrap_or_default();
+        let materialized = match &validation.preview {
+            Some(preview) => preview.parse_package_files(root),
+            None => parse_package_files(root, &SourceOverlay::empty()),
+        }
+        .map(|p| p.modules)
+        .unwrap_or_default();
         let semantics = RetypeSemanticPackage::build(
             &validation.retype_checks,
             &validation.source_modules,
@@ -1493,9 +1583,8 @@ pub struct DeclaredDependency {
 /// Read and parse every `<local>.dep.kio` declared at the package rooted
 /// at `root`, returning each one's file path and parsed declaration. The
 /// canonicalized order is the file-name-sorted walk order. Empty when the
-/// package declares no dependencies. Used by `kio dep fetch` / `kio dep
-/// update` to enumerate the dependencies a command names (or all of them)
-/// and, for `update`, reach each git origin's `(url, ref)` to re-pin.
+/// package declares no dependencies. Update uses the declaration's
+/// `(url, ref)` to re-pin each selected Git dependency.
 #[cfg(feature = "cli")]
 pub fn read_dependency_files(root: &Path) -> Result<Vec<DeclaredDependency>, LocatedError> {
     let root = canonicalize(root).map_err(|source| LocatedError {
@@ -1518,6 +1607,37 @@ pub fn read_dependency_files(root: &Path) -> Result<Vec<DeclaredDependency>, Loc
             dependency,
         })
         .collect())
+}
+
+/// Selected dependency directories are outputs. Excluding them from the
+/// initial parse lets fetch repair materialized bytes that no longer parse.
+#[cfg(feature = "cli")]
+fn parse_fetch_inputs(
+    root: &Path,
+    only: Option<&BTreeSet<String>>,
+) -> Result<ParsedPackage, WalkError> {
+    let mut files = Vec::new();
+    collect_kio_files(root, root, &mut files)?;
+    let outputs: BTreeSet<_> = files
+        .iter()
+        .filter_map(|path| {
+            if path.parent() != Some(root) {
+                return None;
+            }
+            let name = crate::file_kind::dep_stem(path.file_name()?.to_str()?)?;
+            only.is_none_or(|names| names.contains(name))
+                .then(|| OsStr::new(name).to_owned())
+        })
+        .collect();
+    files.retain(|file| {
+        !file
+            .strip_prefix(root)
+            .ok()
+            .and_then(|path| path.components().next())
+            .is_some_and(|head| outputs.contains(head.as_os_str()))
+    });
+    files.sort();
+    parse_package_file_list(root, &SourceOverlay::empty(), &files, None)
 }
 
 /// The local name of every `<local>.dep.kio` dependency declared at the
@@ -2494,6 +2614,7 @@ struct DependencyValidationState {
     visibility_modules: Option<Vec<(PathBuf, Module<Surface>)>>,
     imports: Vec<RetypeImport>,
     pending: Vec<PendingDependencyMaterialization>,
+    preview: Option<MaterializationPreview>,
 }
 
 #[cfg(feature = "cli")]
@@ -2588,6 +2709,7 @@ struct PendingDependencyMaterialization {
     local_name: String,
     source_span: Span,
     desired: BTreeMap<PathBuf, String>,
+    removals: Vec<PathBuf>,
 }
 
 #[cfg(feature = "cli")]
@@ -3659,18 +3781,6 @@ fn canonical_retype_payloads_congruent(
 /// Resolve and re-root a single dependency, writing each re-rooted module
 /// to `<consumer_root>/<local>/<mod>.kio` (canonical, committed).
 ///
-/// When `force` is `false` and the re-rooted tree on disk already matches
-/// the freshly re-rooted output byte-for-byte — every module present and
-/// identical, no stale `.kio` left over — this is a no-op returning
-/// [`MaterializeOutcome::UpToDate`]: the
-/// dependency is already materialized at the lock's intent. `force = true`
-/// skips that short-circuit and rewrites unconditionally. Either way the
-/// resolve itself honors a present lock (a locked git dependency uses its
-/// locked commit, no re-resolution and no network when its checkout is
-/// already populated), so the up-to-date comparison is against the lock's
-/// pinned commit and the skip cannot mask a stale lock or a partial
-/// checkout — those surface as a resolve error or a byte mismatch and fall
-/// through to a full write.
 #[cfg(feature = "cli")]
 fn dependency_error_with_context(
     local_name: &str,
@@ -3693,8 +3803,8 @@ fn materialize_one_dependency(
     local_modules: &[(String, PathBuf)],
     retype_graph: &mut RetypeGraph,
     validation: &mut DependencyValidationState,
-    force: bool,
-) -> Result<MaterializeOutcome, LocatedError> {
+    mode: MaterializationMode,
+) -> Result<DependencyMaterialization, LocatedError> {
     validate_rehost_selectors(&dependency.rehost).map_err(|error| LocatedError {
         file_path: dep_file_path.to_path_buf(),
         error,
@@ -3738,7 +3848,7 @@ fn materialize_one_dependency(
     // and names the `*.pkg.kio` in the checked-out tree. Either way the
     // result is a `*.pkg.kio` on disk whose parent is the dependency
     // root the existing re-root logic consumes unchanged.
-    let pkg_file = match &dependency.source.origin {
+    let (pkg_file, git, initial_lock) = match &dependency.source.origin {
         crate::ast::SourceOrigin::Path {
             path, path_span, ..
         } => {
@@ -3771,14 +3881,28 @@ fn materialize_one_dependency(
                     ),
                 });
             }
-            pkg_file
+            (pkg_file, None, None)
         }
-        crate::ast::SourceOrigin::Git(source) => crate::git_dep::resolve_git_dependency(
-            consumer_root,
-            dep_file_path,
-            &local_name,
-            source,
-        )?,
+        crate::ast::SourceOrigin::Git(source) => {
+            let resolved = crate::git_dep::prepare_git_dependency(
+                consumer_root,
+                dep_file_path,
+                &local_name,
+                source,
+            )?;
+            (
+                resolved.package_file,
+                Some(DependencyGitSource {
+                    commit: resolved.commit,
+                    acquisition: resolved.acquisition,
+                    lock_path: resolved
+                        .lock
+                        .as_ref()
+                        .map(|lock| project_path(lock.path(), consumer_root)),
+                }),
+                resolved.lock,
+            )
+        }
     };
     let dep_root = pkg_file
         .parent()
@@ -3791,7 +3915,11 @@ fn materialize_one_dependency(
     // the diagnostic renders source context against the dependency
     // file), retagged into the dependency-error tier and prefixed with
     // the local name so it is clear the failure is in a dependency.
-    let dep_pkg = parse_package_files(&dep_root, &SourceOverlay::empty()).map_err(|walk_err| {
+    let dep_pkg = match &validation.preview {
+        Some(preview) if git.is_none() => preview.parse_package_files(&dep_root),
+        _ => parse_package_files(&dep_root, &SourceOverlay::empty()),
+    }
+    .map_err(|walk_err| {
         let located = walk_err.into_located();
         dependency_error_with_context(&local_name, located.file_path, located.error)
     })?;
@@ -4024,80 +4152,217 @@ fn materialize_one_dependency(
         desired.insert(out_path, canonical_source);
     }
 
-    // Skip-if-already-materialized: when not forced, a tree on disk that
-    // already equals `desired` exactly — every module present and
-    // byte-identical, and no extra `.kio` left under `dep_dir` — is the
-    // lock's intent already materialized, so re-fetching is redundant. The
-    // comparison is against the freshly re-rooted output of the lock's
-    // pinned commit (resolved above with no re-resolution), so it is sound:
-    // a stale lock errored before reaching here, and a partial / corrupt /
-    // drifted tree mismatches and falls through to the full write below.
-    if !force && materialized_tree_matches(&dep_dir, &desired) {
-        return Ok(MaterializeOutcome::UpToDate);
+    let updating = mode == MaterializationMode::Update;
+    let (writes, removals) = if updating {
+        // Update uses the existing unconditional publication path.
+        (Vec::new(), Vec::new())
+    } else {
+        let mut modules_on_disk = Vec::new();
+        collect_materialized_modules(&dep_dir, &mut modules_on_disk).map_err(|source| {
+            materialization_prune_error(&dep_dir, &local_name, source_span, source)
+        })?;
+        let mut removals: Vec<_> = modules_on_disk
+            .into_iter()
+            .filter(|path| !desired.contains_key(path))
+            .collect();
+        removals.sort();
+        let mut writes = Vec::new();
+        for (path, contents) in &desired {
+            match fs::read_to_string(path) {
+                Ok(existing) if existing == *contents => continue,
+                Ok(_) => {}
+                Err(_) => validate_materialized_destination(path).map_err(|source| {
+                    materialization_write_error(path, &local_name, source_span, source)
+                })?,
+            }
+            writes.push(project_path(path, consumer_root));
+        }
+        (writes, removals)
+    };
+    let outcome = if !updating && writes.is_empty() && removals.is_empty() {
+        MaterializeOutcome::UpToDate
+    } else {
+        MaterializeOutcome::Fetched
+    };
+    let report = DependencyMaterialization {
+        outcome,
+        writes,
+        removals: removals
+            .iter()
+            .map(|path| project_path(path, consumer_root))
+            .collect(),
+        git,
+    };
+    if mode != MaterializationMode::Preview
+        && let Some(lock) = initial_lock
+    {
+        lock.commit()?;
+    }
+    if outcome == MaterializeOutcome::UpToDate {
+        return Ok(report);
     }
 
     let retype_interface = retype_targets
         .iter()
         .any(|target| !target.newtype_names.is_empty());
+    let pending = PendingDependencyMaterialization {
+        gate: if retype_interface {
+            DependencyPublicationGate::RetypeInterface
+        } else {
+            DependencyPublicationGate::RehostRoles
+        },
+        dep_dir,
+        local_name,
+        source_span,
+        desired,
+        removals,
+    };
     if retype_interface || validation.has_selected_rehost {
-        validation.pending.push(PendingDependencyMaterialization {
-            gate: if retype_interface {
-                DependencyPublicationGate::RetypeInterface
-            } else {
-                DependencyPublicationGate::RehostRoles
-            },
-            dep_dir,
-            local_name,
-            source_span,
-            desired,
-        });
+        validation.pending.push(pending);
     } else {
-        publish_materialized_dependency(&dep_dir, &local_name, source_span, &desired)?;
+        publish_materialized_dependency(pending, &mut validation.preview)?;
     }
-    Ok(MaterializeOutcome::Fetched)
+    Ok(report)
+}
+
+#[cfg(feature = "cli")]
+fn project_path(path: &Path, root: &Path) -> PathBuf {
+    path.strip_prefix(root).unwrap_or(path).to_owned()
+}
+
+#[cfg(feature = "cli")]
+#[derive(Default)]
+struct MaterializationPreview {
+    writes: SourceOverlay,
+    removals: BTreeSet<PathBuf>,
+}
+
+#[cfg(feature = "cli")]
+impl MaterializationPreview {
+    fn parse_package_files(&self, root: &Path) -> Result<ParsedPackage, WalkError> {
+        let mut files = Vec::new();
+        collect_current_kio_files(root, root, &mut files, &self.removals)?;
+        files.extend(
+            self.writes
+                .files
+                .keys()
+                .filter(|path| {
+                    path.starts_with(root)
+                        && path
+                            .ancestors()
+                            .skip(1)
+                            .take_while(|dir| *dir != root)
+                            .all(|dir| {
+                                !dir.is_symlink()
+                                    && !fs::read_dir(dir).is_ok_and(|entries| {
+                                        entries.flatten().any(|entry| {
+                                            entry
+                                                .file_name()
+                                                .to_str()
+                                                .is_some_and(crate::file_kind::is_package_file)
+                                                && !self.removals.contains(&entry.path())
+                                        })
+                                    })
+                            })
+                })
+                .cloned(),
+        );
+        files.sort();
+        files.dedup();
+        parse_package_file_list(root, &self.writes, &files, None)
+    }
 }
 
 #[cfg(feature = "cli")]
 fn publish_materialized_dependency(
-    dep_dir: &Path,
-    local_name: &str,
-    source_span: Span,
-    desired: &BTreeMap<PathBuf, String>,
+    pending: PendingDependencyMaterialization,
+    preview: &mut Option<MaterializationPreview>,
 ) -> Result<(), LocatedError> {
-    // Write each re-rooted module (content-addressed: an identical file is
-    // left untouched). The paths written are collected so stale modules
-    // from a previous materialization (a module removed upstream) can be
-    // pruned after.
-    let written: std::collections::BTreeSet<PathBuf> = desired.keys().cloned().collect();
-    for (out_path, canonical_source) in desired {
-        write_materialized_file(out_path, canonical_source).map_err(|source| LocatedError {
-            file_path: out_path.clone(),
-            error: Error::dep(
-                source_span,
-                format!(
-                    "dependency `{local_name}`: cannot write materialized module to `{}`: {source}",
-                    DisplayPath(out_path)
-                ),
-            ),
+    let PendingDependencyMaterialization {
+        dep_dir,
+        local_name,
+        source_span,
+        desired,
+        removals,
+        ..
+    } = pending;
+    if let Some(preview) = preview {
+        preview.writes.files.extend(desired);
+        preview.removals.extend(removals);
+        return Ok(());
+    }
+
+    for (out_path, canonical_source) in &desired {
+        write_materialized_file(out_path, canonical_source).map_err(|source| {
+            materialization_write_error(out_path, &local_name, source_span, source)
         })?;
     }
 
-    // Prune any `.kio` module under `dep_dir` that this run did not write
-    // — a module removed upstream since the last materialization. Files
-    // re-written identically above keep their timestamps (the
-    // content-addressed write), so a no-change re-run touches nothing.
-    prune_stale_modules(dep_dir, &written).map_err(|source| LocatedError {
+    prune_stale_modules(&dep_dir, &desired)
+        .map_err(|source| materialization_prune_error(&dep_dir, &local_name, source_span, source))
+}
+
+/// Check the destination shape without testing writability by writing.
+#[cfg(feature = "cli")]
+fn validate_materialized_destination(path: &Path) -> io::Result<()> {
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => return Ok(()),
+        Ok(_) => return Err(io::Error::other("expected a regular file")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    for parent in path.ancestors().skip(1) {
+        match fs::metadata(parent) {
+            Ok(metadata) if metadata.is_dir() => return Ok(()),
+            Ok(_) => {
+                return Err(io::Error::other(format!(
+                    "expected `{}` to be a directory",
+                    DisplayPath(parent)
+                )));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "cli")]
+fn materialization_write_error(
+    path: &Path,
+    local_name: &str,
+    source_span: Span,
+    source: io::Error,
+) -> LocatedError {
+    LocatedError {
+        file_path: path.to_path_buf(),
+        error: Error::dep(
+            source_span,
+            format!(
+                "dependency `{local_name}`: cannot write materialized module to `{}`: {source}",
+                DisplayPath(path),
+            ),
+        ),
+    }
+}
+
+#[cfg(feature = "cli")]
+fn materialization_prune_error(
+    dep_dir: &Path,
+    local_name: &str,
+    source_span: Span,
+    source: io::Error,
+) -> LocatedError {
+    LocatedError {
         file_path: dep_dir.to_path_buf(),
         error: Error::dep(
             source_span,
             format!(
-                "dependency `{local_name}`: cannot prune the materialization directory `{}`: \
-                 {source}",
-                DisplayPath(dep_dir)
+                "dependency `{local_name}`: cannot prune the materialization directory `{}`: {source}",
+                DisplayPath(dep_dir),
             ),
         ),
-    })?;
-    Ok(())
+    }
 }
 
 /// Remove every `.kio` module file under a materialized dependency
@@ -4107,10 +4372,7 @@ fn publish_materialized_dependency(
 /// subdirectories are dropped. A non-existent directory is not an error
 /// (first run).
 #[cfg(feature = "cli")]
-fn prune_stale_modules(
-    dep_dir: &Path,
-    keep: &std::collections::BTreeSet<PathBuf>,
-) -> io::Result<()> {
+fn prune_stale_modules(dep_dir: &Path, keep: &BTreeMap<PathBuf, String>) -> io::Result<()> {
     if !dep_dir.exists() {
         return Ok(());
     }
@@ -4124,7 +4386,7 @@ fn prune_stale_modules(
             // stray non-`.kio` file is left alone (`remove_dir` errors on
             // non-empty and the error is ignored).
             let _ = fs::remove_dir(&path);
-        } else if !keep.contains(&path)
+        } else if !keep.contains_key(&path)
             && path
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -4134,33 +4396,6 @@ fn prune_stale_modules(
         }
     }
     Ok(())
-}
-
-/// Whether the materialized tree under `dep_dir` already equals `desired`
-/// exactly: every path in `desired` exists on disk holding identical bytes,
-/// **and** no other `.kio` module lives under `dep_dir` (a stale
-/// upstream-removed module would still need pruning, so its presence is a
-/// mismatch). A missing directory, a missing / differing module, or an
-/// extra `.kio` all return `false`, routing the caller to a full
-/// (re)materialization — which writes the differences and prunes the
-/// strays. The materialized tree is git-tracked (committed), so there is no
-/// gitignore marker to verify; any non-`.kio` stray is ignored.
-#[cfg(feature = "cli")]
-fn materialized_tree_matches(dep_dir: &Path, desired: &BTreeMap<PathBuf, String>) -> bool {
-    // Every desired module must be present and byte-identical.
-    for (path, contents) in desired {
-        match fs::read_to_string(path) {
-            Ok(existing) if existing == *contents => {}
-            _ => return false,
-        }
-    }
-    // No `.kio` module under `dep_dir` may be absent from `desired` — such
-    // a file is a stale module the full path would prune.
-    let mut on_disk: Vec<PathBuf> = Vec::new();
-    if collect_materialized_modules(dep_dir, &mut on_disk).is_err() {
-        return false;
-    }
-    on_disk.iter().all(|path| desired.contains_key(path))
 }
 
 /// Collect every `.kio` module file under a materialized dependency
@@ -4200,11 +4435,21 @@ fn write_materialized_file(path: &Path, contents: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(path, contents)
+    crate::cmd::atomic_write::write_atomic(path, contents.as_bytes())
 }
 
 #[cfg(feature = "cli")]
 fn collect_kio_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), WalkError> {
+    collect_current_kio_files(root, dir, out, &BTreeSet::new())
+}
+
+#[cfg(feature = "cli")]
+fn collect_current_kio_files(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<PathBuf>,
+    removed: &BTreeSet<PathBuf>,
+) -> Result<(), WalkError> {
     #[cfg(test)]
     if dir == root {
         BUILD_INPUT_WORK.with_borrow_mut(|work| {
@@ -4231,6 +4476,7 @@ fn collect_kio_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<
                 .file_name()
                 .to_str()
                 .is_some_and(crate::file_kind::is_package_file)
+                && !removed.contains(&entry.path())
         });
     if nested_package_root {
         return Ok(());
@@ -4238,12 +4484,15 @@ fn collect_kio_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<
 
     for entry in entries {
         let path = entry.path();
+        if removed.contains(&path) {
+            continue;
+        }
         let file_type = entry.file_type().map_err(|source| WalkError::Io {
             path: path.clone(),
             source,
         })?;
         if file_type.is_dir() {
-            collect_kio_files(root, &path, out)?;
+            collect_current_kio_files(root, &path, out, removed)?;
         } else if (file_type.is_file()
             || (file_type.is_symlink()
                 && fs::metadata(&path)
@@ -4778,7 +5027,7 @@ mod tests {
     }
 
     #[test]
-    fn rehost_duplicate_preserves_absent_tree_when_forced() {
+    fn rehost_duplicate_preserves_absent_tree_during_update() {
         assert_duplicate_rehost_preserves_tree(true, false);
     }
 
@@ -4788,7 +5037,7 @@ mod tests {
     }
 
     #[test]
-    fn rehost_duplicate_preserves_existing_tree_when_forced() {
+    fn rehost_duplicate_preserves_existing_tree_during_update() {
         assert_duplicate_rehost_preserves_tree(true, true);
     }
 
@@ -6195,7 +6444,7 @@ import widget/store {{
 
     #[cfg(feature = "surface")]
     #[test]
-    fn retype_compact_nominals_finalize_before_unchanged_and_forced_fetch_comparison() {
+    fn retype_compact_nominals_finalize_before_fetch_comparison_and_update() {
         let dir = compact_nominal_retype_materialization_fixture();
         let root = dir.path().join("consumer");
         let mut first = None;
@@ -6257,6 +6506,56 @@ import widget/store {{
                 MaterializeOutcome::UpToDate
             );
         }
+    }
+
+    #[cfg(feature = "surface")]
+    #[test]
+    fn fetch_preview_checks_retype_congruence_using_unwritten_provider_modules() {
+        let dir = compact_nominal_retype_materialization_fixture();
+        let root = dir.path().join("consumer");
+        for (path, source) in [
+            ("target/target.pkg.kio", "pkg target;"),
+            ("target/store.kio", "mod store; pub type { Token: .; };"),
+            (
+                "consumer/zcore.dep.kio",
+                "dep zcore; source { path \"../target/target.pkg.kio\"; }",
+            ),
+            (
+                "consumer/widget.dep.kio",
+                "dep widget; source { path \"../library/widget.pkg.kio\"; } retype widget/store.Token to zcore/store.Token;",
+            ),
+        ] {
+            write_retype_fixture(dir.path(), path, source);
+        }
+        let preview = PreparedFetch::new(&root, None)
+            .unwrap()
+            .materialize(true)
+            .expect("compatible planned provider");
+        assert_eq!(
+            preview["widget"].writes,
+            [PathBuf::from("widget/store.kio")]
+        );
+        assert_eq!(preview["zcore"].writes, [PathBuf::from("zcore/store.kio")]);
+        assert!(!root.join("widget").exists() && !root.join("zcore").exists());
+
+        write_retype_fixture(
+            dir.path(),
+            "target/store.kio",
+            "mod store; pub type { Token: . -> .; };",
+        );
+        let preview = PreparedFetch::new(&root, None)
+            .unwrap()
+            .materialize(true)
+            .err()
+            .expect("incompatible planned provider");
+        assert!(
+            preview
+                .error
+                .diag()
+                .1
+                .contains("not structurally congruent")
+        );
+        assert!(!root.join("widget").exists() && !root.join("zcore").exists());
     }
 
     #[cfg(feature = "surface")]
@@ -6352,7 +6651,7 @@ import widget/store {{
     }
 
     #[test]
-    fn retype_member_access_preserves_existing_tree_when_forced() {
+    fn retype_member_access_preserves_existing_tree_during_update() {
         assert_retype_member_access_preserves_tree(true, true);
     }
 
@@ -6362,12 +6661,12 @@ import widget/store {{
     }
 
     #[test]
-    fn retype_member_access_preserves_absent_tree_when_forced() {
+    fn retype_member_access_preserves_absent_tree_during_update() {
         assert_retype_member_access_preserves_tree(true, false);
     }
 
     #[test]
-    fn retype_member_interface_checks_up_to_date_and_forced_fetches() {
+    fn retype_member_interface_checks_unchanged_fetch_and_update() {
         let dir = retype_materialization_fixture();
         let root = dir.path().join("consumer");
         for (force, expected) in [
@@ -6442,7 +6741,7 @@ import widget/store {{
     }
 
     #[test]
-    fn retype_visibility_preserves_existing_tree_when_forced() {
+    fn retype_visibility_preserves_existing_tree_during_update() {
         assert_retype_visibility_preserves_tree(true, true);
     }
 
@@ -6452,12 +6751,12 @@ import widget/store {{
     }
 
     #[test]
-    fn retype_visibility_preserves_absent_tree_when_forced() {
+    fn retype_visibility_preserves_absent_tree_during_update() {
         assert_retype_visibility_preserves_tree(true, false);
     }
 
     #[test]
-    fn retype_visibility_checks_up_to_date_and_forced_fetches() {
+    fn retype_visibility_checks_unchanged_fetch_and_update() {
         let dir = retype_materialization_fixture();
         let root = dir.path().join("consumer");
         for (force, expected) in [

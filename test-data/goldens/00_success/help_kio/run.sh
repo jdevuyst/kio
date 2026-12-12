@@ -27,7 +27,7 @@
 #   - Container children: `kio doc`, `kio cache`, `kio dep`, and `kio sig`
 #     each dispatch to child subcommands; their `kio <container> <child>
 #     --help` surfaces get the same §C2 + anchor checks, so a child's
-#     footer (e.g. `#kio-dep-fetch---force-name`) is conformance-checked
+#     footer (e.g. `#kio-dep-fetch---dry-run-name`) is conformance-checked
 #     too, not just the container's.
 #
 # <BASE> (the pinned KIO_DOCS_BASE_URL) is read from the top-level footer

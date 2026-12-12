@@ -16,7 +16,7 @@ Exit codes signal the **category** of an error (parse, type, macro, …) so that
 
 Kio reports a compiler error as `error[keyword]` and a warning as `warning[keyword]`. Source locations, messages, related spans and suggested edits describe the individual occurrence. The keyword identifies a documented condition across the CLI and language server. An error without a more specific keyword uses its family, such as `type-error`. The process exit status identifies the command outcome. Several keywords can share an error category. The [code index](../docs/codes/README.md) lists the published keywords.
 
-Commands that report warnings (`check`, `build`, `test`, `sig` and `dep update`) accept the repeatable option `--ignore-warning KEYWORD`. Each occurrence suppresses that kind for this invocation. An unknown keyword, error keyword, number or missing argument is a usage error (status 2), checked before the command changes files. Suppression affects reporting and strict warning counts. All other validation, including authorization for a breaking dependency update, still applies.
+Commands that report warnings (`check`, `build`, `test`, `sig`, `dep fetch`, `dep update` and `dep clean`) accept the repeatable option `--ignore-warning KEYWORD`. Each occurrence suppresses that kind for this invocation. An unknown keyword, error keyword, number or missing argument is a usage error (status 2), checked before the command changes files. Suppression affects reporting and strict warning counts. All other validation, including authorization for a breaking dependency update, still applies.
 
 ## `kio explain`
 
@@ -1002,7 +1002,13 @@ Garbage-collects stale Kio-semantic entries in the cache directory declared by t
 
 `kio dep` is a subcommand container for managing the current package's declared [dependencies](package.md#dependency-files) — the `<local>.dep.kio` files at the package root and the `<local>.lock.kio` pins beside them. Its three subcommands are: `kio dep fetch`, `kio dep update`, and `kio dep clean`. All are run from a package root. Materialization is a `kio dep fetch` / `kio dep update` step; `kio build` / `kio check` / `kio test` consume the materialized `<local>/…` trees as ordinary source, so the analysis pipeline stays dependency-agnostic. The materialized tree is **committed** to version control — a consumer ships its dependency's materialized closure (see [`package.md` § Dependency files](package.md#dependency-files)), so a fresh checkout already carries it.
 
-### `kio dep fetch [--force] [<name>...]`
+Each dependency command checks whether a selected output would damage a
+declared local source. It identifies both paths on a conflict. A portability
+warning can be suppressed with `--ignore-warning nonportable-output-path`.
+A fetch preview reports when a physical path comparison must wait for the real
+fetch. See the [package path rules](package.md#filesystem-path-conflicts).
+
+### `kio dep fetch [--dry-run] [<name>...]`
 
 Materializes the package's dependencies on their own, **without a build**. For each dependency:
 
@@ -1021,19 +1027,34 @@ the declaration, even when it would select the same package.
 A `retype` counterpart's ordinary visibility must cover the source's export
 surface and every import introduced or redirected by that remap. A visibility
 failure is reported before writing or pruning that affected dependency's
-module tree, including under `--force` and when its output is already current.
+module tree, including during a preview or when its output is already current.
 This is the [retype visibility guarantee](package.md#dependency-files), not
 transactionality for other dependency errors or lockfile changes.
 
-**Skip-if-already-materialized.** A dependency whose re-rooted module tree on disk already matches the lock's intent — every materialized module byte-identical to what re-rooting the lock's pinned commit (or, for a `path` dependency, the path source) produces, with no stale module left over — is a **no-op**: it is reported `` `<name>` (git|path): up to date `` and nothing is rewritten. The comparison is exact and against the lock's pinned commit (resolved with no re-resolution, and no network when the commit's checkout is already cached). A stale lockfile, a partial or corrupt checkout, a missing or extra module, or any byte difference is *not* up to date and requires full (re)materialization.
+Fetch computes the expected module tree from the selected source and the
+consumer's declared adaptations. It preserves byte-identical files, restores
+missing or changed modules and removes stale modules. Each dependency's
+status reports whether its files were materialized or were already up to
+date. For Git the status identifies the commit and whether fetch used the
+cache without checking the origin, checked the origin, or resolved from
+the mirror after the origin check failed. A successful Git operation can
+reuse objects already on disk.
 
-`--force` bypasses the skip and re-materializes **every** selected dependency unconditionally — an explicit refresh, and the form a drift check uses to assert the committed materialization still equals a fresh fetch.
+`--dry-run` performs the same resolution and validation and lists the proposed
+writes, removals and first Git lock for each selected dependency. Paths are
+relative to the project root. Preview leaves the project's modules and locks
+untouched. Resolving the source can contact the origin and populate the
+per-user Git cache. A preview is successful when it finds changes that an
+ordinary fetch could apply.
 
-With no positional argument, every declared dependency is materialized. With one or more `<name>` arguments — each a dependency's `<local>.dep.kio` stem — only the named dependencies are materialized; a name that matches no declared dependency is a dependency error. The command reports each in-scope dependency: `` fetched `<name>` (git|path) `` when it was (re)materialized, or `` `<name>` (git|path): up to date `` when it was already current (and not forced). A package that declares no dependency prints `no dependencies declared` and exits `0`.
+With no name, fetch selects every declared dependency. Each supplied name
+selects a `<local>.dep.kio` by its local name. An unknown name is a
+dependency error. A package without dependencies prints `no dependencies
+declared` and exits successfully.
 
 **Exit codes.** Per [`exit-codes.md`](exit-codes.md):
 
-- `0` — the named (or all) dependencies were materialized or already up to date, or the package declares no dependency.
+- `0` — the selected dependencies were materialized, already current or successfully previewed, or the package declares no dependency.
 - `30` — a dependency error: a fetch / clone / ref-resolution or manifest-selection failure, a stale lockfile (its recorded `git` URL, `ref`, or optional `path` no longer matches the `.dep.kio`), a local-name collision, or an unknown named dependency.
 - `2` — CLI usage error (unknown flag).
 - `1` — internal error (e.g. the current directory cannot be read).
@@ -1095,7 +1116,7 @@ own signature changelog. Materialized modules obey ordinary module semantics;
 a Git manifest selector changes neither language rules nor host APIs.
 
 Static shell completions offer the `dep` child command names, but do not
-separately list their child-level flags such as `fetch --force` or
+separately list their child-level flags such as `fetch --dry-run` or
 `update --allow-breaking`.
 
 ## `kio completions <shell>`

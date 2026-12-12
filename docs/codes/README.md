@@ -23,7 +23,7 @@ Pass `--ignore-warning unused-import` to omit that warning for one invocation. R
 
 - [breaking-dependency-update](entries/breaking-dependency-update.md) — updating a dependency adopts a breaking change.
 - [cache-write-failed](entries/cache-write-failed.md) — a compiler cache entry could not be saved.
-- [nonportable-output-path](entries/nonportable-output-path.md) — build output paths may overlap on another filesystem.
+- [nonportable-output-path](entries/nonportable-output-path.md) — an output path may overlap another output or a dependency source on another filesystem.
 - [nonportable-target-name](entries/nonportable-target-name.md) — a target name is unsuitable on a supported platform.
 - [signature-draft-net-zero](entries/signature-draft-net-zero.md) — a draft added and then removed the same entry.
 - [skipped-unsupported-target](entries/skipped-unsupported-target.md) — a selected build target was skipped.

@@ -1,7 +1,7 @@
 #!/bin/sh
 # A missing explicit manifest is rejected despite a valid shallow decoy.
 # A custom script supplies a hermetic local Git repository. Selection fails
-# before a first lock or materialized tree is written, including under --force.
+# before a first lock or materialized tree is written, in preview and on fetch.
 set -u
 fail() {
   printf '%s\n' "$*" >&2
@@ -27,12 +27,12 @@ GIT_COMMITTER_DATE='2020-01-01T00:00:00 +0000' \
   printf '  path "packages/missing/lib.pkg.kio"\n}\n'
 } > "$scratch/consumer/lib.dep.kio"
 cd "$scratch/consumer" || fail "enter consumer"
-for force in '' '--force'; do
-  if [ -n "$force" ]; then
-    "$KIO_BIN" dep fetch "$force" >command.out 2>command.err
-  else
-    "$KIO_BIN" dep fetch >command.out 2>command.err
+for mode in preview fetch; do
+  set --
+  if [ "$mode" = preview ]; then
+    set -- --dry-run
   fi
+  "$KIO_BIN" dep fetch "$@" >command.out 2>command.err
   status=$?
   [ "$status" -eq 30 ] || { cat command.err >&2; fail "expected dependency error, got $status"; }
   [ ! -e lib.lock.kio ] || fail "invalid selector wrote a lock"

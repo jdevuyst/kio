@@ -1,7 +1,7 @@
 use super::*;
 use crate::package_collection::{PreparedBuildInputs, prepare_build_inputs};
+use crate::path_comparison::normalize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Component;
 
 mod destinations;
 pub(super) use destinations::OutputGuard;
@@ -232,65 +232,6 @@ pub(super) fn describe_outputs(
         }
     }
     Ok(outputs)
-}
-
-/// Resolve existing aliases before interpreting `..`; a missing tail needs no
-/// filesystem creation. Leaf symlinks intentionally receive the same conservative
-/// alias check as existing parent directories.
-fn normalize(path: &Path) -> std::io::Result<PathBuf> {
-    resolve_prefixes(path, &mut BTreeSet::new())
-}
-
-fn resolve_prefixes(path: &Path, following: &mut BTreeSet<PathBuf>) -> std::io::Result<PathBuf> {
-    // In particular, a Windows drive-relative prefix can replace the absolute
-    // package root when joined; it must not escape absolute-path comparison.
-    if !path.is_absolute() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "output does not resolve to an absolute path from the package root",
-        ));
-    }
-    let mut result = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::Prefix(_) | Component::RootDir => result.push(component.as_os_str()),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                result.pop();
-            }
-            Component::Normal(name) => {
-                result.push(name);
-                match fs::canonicalize(&result) {
-                    Ok(canonical) => result = canonical,
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                        // A dangling link can become live when an earlier target
-                        // creates its referent. Its declared destination is already
-                        // known, even though canonicalize cannot follow it yet.
-                        match fs::read_link(&result) {
-                            Ok(target) => {
-                                if !following.insert(result.clone()) {
-                                    return Err(std::io::Error::other(
-                                        "output path contains a symlink cycle",
-                                    ));
-                                }
-                                let destination = result
-                                    .parent()
-                                    .expect("a normal component has a parent")
-                                    .join(target);
-                                let resolved = resolve_prefixes(&destination, following)?;
-                                following.remove(&result);
-                                result = resolved;
-                            }
-                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                            Err(error) => return Err(error),
-                        }
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
-        }
-    }
-    Ok(result)
 }
 
 #[cfg(test)]

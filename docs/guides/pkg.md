@@ -373,14 +373,14 @@ and materialized module trees.
 
 Three subcommands manage these dependencies:
 
-- **`kio dep fetch`** materializes the declared dependencies on their own,
-  without a build — cloning each git dependency into a per-user cache, writing
-  the lock on its first resolve, and re-rooting its modules under the
-  consumer's package root. An existing lock is honored, so `fetch` never moves a
-  pin; it only regenerates the materialized tree. A dependency whose
-  materialized tree already matches the lock is skipped as a no-op (reported
-  `up to date`), so re-running `fetch` on an unchanged package does no redundant
-  work; pass `--force` to re-materialize unconditionally.
+- **`kio dep fetch`** brings the dependency's checked-in modules up to date.
+  For a Git dependency it records a commit on first use and honors that pin
+  on subsequent fetches. Its status tells you when it used the cached commit.
+  For example, if you delete a generated module, fetch can restore it while
+  the upstream repository is offline. Use `kio dep fetch --dry-run` to see
+  which module files would be written or removed and which locks would be
+  created. Resolving a Git source can still contact its origin and populate
+  the per-user cache during a preview.
 - **`kio dep update`** re-pins git dependencies: it re-resolves each floating
   `ref` to the commit it designates *now*, rewrites the lock to that commit
   (and a fresh contract digest), and re-materializes the tree. This is the
@@ -459,12 +459,18 @@ dependency declaration and Git lockfile. Do not hide the tree with
 dependency declaration and fetch again. Ordinary builds and checks use the
 source already on disk; they do not fetch or verify it against the remote.
 
-To verify reproducibility explicitly, run `kio dep fetch --force` from the
-consumer package root and inspect the resulting diff. `--force` bypasses the
-up-to-date skip and regenerates the tree. With unchanged inputs, the committed
-tree should have no changed, missing, or extra modules. This is also a useful
-check to add to your own CI when you want dependency materialization verified
-there; it does not move a Git dependency's locked commit.
+Keep the original source separate from the copy Kio maintains. For example,
+if `dep foo` reads `vendor/foo/library.pkg.kio`, Kio can clean `foo/` and
+fetch it again from `vendor/foo/`. Reading `foo/library.pkg.kio` instead would
+put the original inside the directory being cleaned. Kio reports the conflicting
+paths before removing the source. Using only capitalization to distinguish
+these directories can produce a portability warning.
+
+To check whether your committed sources still match the dependency, run
+`kio dep fetch --dry-run` from the consumer package root. To exercise a fresh
+restoration in CI, start in a disposable checkout, run `kio dep clean` and
+`kio dep fetch`, and compare the resulting dependency trees with the
+committed files. The lock keeps both steps on the same Git commit.
 
 ### Reconciling a dependency diamond with `retype`
 
@@ -579,9 +585,9 @@ importable from each dependency module whose import is rewritten. Scoped
 `pub(path)` restrictions use ordinary module ancestry; importing a name
 privately into a target module does not re-export it. An invisible target is
 rejected before replacing or pruning the affected dependency's materialized
-modules, so an existing usable tree remains intact. This visibility check also
-runs for an up-to-date or forced fetch. It does not roll back other dependency
-writes or lockfile changes.
+modules, so an existing usable tree remains intact. This visibility check
+also applies to previews and to dependencies whose files already match.
+Ordinary fetch can have written other dependencies or locks before a later failure.
 
 Public and scoped constructors and projectors must also keep their names and
 remain accessible to the same modules. A member is only as visible as its

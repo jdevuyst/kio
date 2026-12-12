@@ -28,7 +28,7 @@ cp -R workdir "$scratch/consumer" || fail "cannot copy consumer fixture"
 cp -R library "$scratch/library" || fail "cannot copy dependency fixture"
 
 cd "$scratch/consumer" || fail "cannot enter consumer fixture"
-"$KIO_BIN" dep fetch --force
+"$KIO_BIN" dep fetch
 status=$?
 if [ -e widget/store.kio ]; then
   fail "duplicate retypes wrote dependency output before rejection"

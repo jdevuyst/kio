@@ -7,6 +7,17 @@ Trigger: editing under `kio-rs/`.
 - Standard Rust tooling applies; from inside `kio-rs/`, invoke it through the repository wrapper (`sh ../ci/cargo.sh build`, `test`, `fmt`, or `clippy`) so concurrent work shares the configured scheduler resources.
 - When adding or changing actionable diagnostics, follow [the native-fix assessment and evidence requirements](language-surface-tooling.md#actionable-diagnostics-and-native-fixes).
 
+## Filesystem path conflicts
+
+Commands that guard outputs or protect input files use the [shared filesystem
+comparison](../../kio-rs/src/path_comparison.rs) for both directory identity and portability. Preserve an undetermined
+result until the command obtains stronger evidence or reports why it could not
+do so. A read-only preview can defer a check that requires writing a probe.
+Identify which directory entries the operation changes. Unlinking a symlink
+removes the link. Writing through it changes the referent. The
+[package contract](../../specs/package.md#filesystem-path-conflicts) defines
+the warning and error behavior.
+
 ## Rust compiler library
 
 The supported Rust application interface is `kio_lang::api`. Read the crate's

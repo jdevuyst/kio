@@ -52,28 +52,15 @@ fi
 deps=$(find workdir -name '*.dep.kio' -type f -print) || exit 1
 [ -n "$deps" ] || exit 0
 
-# Regenerate the materialized trees from the dependency source.
-#
-# `--force` is load-bearing: `kio dep fetch` skips re-materializing a
-# dependency whose tree on disk already matches the lock (the
-# skip-if-already-materialized fast path). Without `--force` the drift
-# check would degrade to "committed == committed" (a no-op fetch rewrites
-# nothing, so the comparison below trivially passes) instead of "committed
-# == fresh fetch output". `--force` re-materializes unconditionally, so the
-# comparison is a genuine regeneration.
-#
-# A non-zero fetch is fatal (not swallowed with `|| :`): a fetch that fails
-# before writing would leave the committed tree unchanged, so an empty
-# `git status` below would falsely pass — asserting nothing. A committed-dep
-# case is expected to materialize cleanly (a non-materializable fixture
-# carries `SKIP_DEP_MATERIALIZED`, handled above), so a fetch failure here
-# is a real finding.
+# Fetch computes the expected module bytes from each source, repairs differences,
+# and prunes stale modules. Compare its result with the committed tree. A failed
+# fetch must fail the check even if it leaves the working tree unchanged.
 dep_dirs=$(printf '%s\n' "$deps" | sed 's|/[^/]*$||' | sort -u)
 ordered_dep_dirs=$(dep_materialization_order "$dep_dirs") || exit 1
 for dep_dir in $ordered_dep_dirs; do
-  if ! ( cd "$dep_dir" && "$KIO_BIN" dep fetch --force >/dev/null 2>&1 ); then
+  if ! ( cd "$dep_dir" && "$KIO_BIN" dep fetch >/dev/null 2>&1 ); then
     # shellcheck disable=SC2016 # backticks are literal in the user message
-    printf 'dep-canonical: `kio dep fetch --force` failed during regeneration in %s\n' "$dep_dir" >&2
+    printf 'dep-canonical: `kio dep fetch` failed during regeneration in %s\n' "$dep_dir" >&2
     printf '(the committed dependency tree could not be regenerated from source)\n' >&2
     exit 1
   fi

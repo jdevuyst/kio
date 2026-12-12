@@ -1,0 +1,1 @@
+error\[dependency-error\].*materialized directory .*foo` contains dependency input .*(item[.]kio|library[.]pkg[.]kio)`

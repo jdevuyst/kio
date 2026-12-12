@@ -120,6 +120,13 @@ Report incidental parser differences separately from deliberate contracts.
 - Every field code reads is documented in the spec.
 - Per-target build-block keys live in `package.md` § Build target files, *not* in per-backend pages.
 
+For commands that protect sources or compare output directories, trace each
+caller to the shared [filesystem path rules](../../../specs/package.md#filesystem-path-conflicts).
+Check that distinct directories with similar names stay usable, that aliases
+on the actual filesystem protect the affected entry, and that inconclusive
+lookups have the same meaning across callers. Verify that a read-only preview
+keeps its no-write contract when a comparison needs a probe.
+
 Check the [package compatibility rules](../../../specs/versioning.md) against
 the `kio sig` goldens. Starting from a sealed contract, verify that a
 compatible addition can be staged normally and that a breaking change

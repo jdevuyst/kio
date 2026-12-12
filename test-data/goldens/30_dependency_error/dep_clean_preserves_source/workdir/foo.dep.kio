@@ -1,0 +1,5 @@
+dep foo;
+
+source {
+  path "foo/library.pkg.kio"
+}

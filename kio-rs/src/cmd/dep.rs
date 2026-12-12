@@ -1,23 +1,13 @@
 //! Implementation of `kio dep <subcommand>`.
 //!
 //! `kio dep` is a subcommand container for managing the current
-//! package's declared dependencies (`<local>.dep.kio` files). Two
-//! children today:
+//! package's declared dependencies (`<local>.dep.kio` files).
 //!
-//! - `kio dep fetch [--force] [<name>...]` — materialize the package's
-//!   dependencies, without a build: fetch/clone every git dependency into
-//!   the per-user cache, resolve + lock any not-yet-locked git
-//!   dependency, check out the (locked or just-resolved) commit, and
-//!   re-root each dependency's modules under the consumer tree. An
-//!   existing `<local>.lock.kio` is **honored** — a locked git
-//!   dependency uses its locked commit, with no re-resolution — so fetch
-//!   is reproducible. A dependency already materialized at the lock's
-//!   intent (its re-rooted tree on disk matches byte-for-byte) is a no-op
-//!   reported `up to date`, so the redundant re-fetch a build/check would
-//!   repeat is skipped; `--force` bypasses the skip and re-materializes
-//!   every selected dependency unconditionally. With one or more `<name>`
-//!   arguments, only the named dependencies are materialized. `path`
-//!   dependencies materialize as usual (they carry no lock).
+//! - `kio dep fetch [--dry-run] [<name>...]` — resolve dependencies,
+//!   honor existing Git locks, and reconcile the materialized modules with
+//!   the selected source. A preview validates the same dependency tree,
+//!   listing project changes without applying them. Source resolution can
+//!   populate the per-user Git cache in either mode.
 //! - `kio dep update [--allow-breaking] [<name>...]` — re-pin **and**
 //!   re-materialize: for each git dependency, re-resolve its `ref` to the
 //!   commit it designates **now** and rewrite the `<local>.lock.kio`
@@ -34,6 +24,7 @@
 //!   dependency is updated; with names, only the named ones. The command
 //!   reports each git dependency's `old → new` commit move (or that it was
 //!   unchanged).
+//! - `kio dep clean [<name>...]` — remove the materialized module trees.
 //!
 //! `fetch` and `update` are the only commands that materialize:
 //! `kio build` / `kio check` / `kio test` consume the re-rooted trees
@@ -45,26 +36,25 @@
 use super::compilation_warnings::WarningPolicy;
 use crate::codes::ProblemCode;
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::exit_code::ExitCode;
-use crate::package_collection::{self, DeclaredDependency};
+use crate::git_dep::GitAcquisition;
+use crate::package_collection::dependency_ownership::{Operation, Ownership};
+use crate::package_collection::{
+    self, DependencyMaterialization, MaterializeOutcome, PreparedFetch,
+};
+use crate::path_display::DisplayPath;
 
 const HELP_DEP_TEMPLATE: &str = "Usage: kio dep <subcommand>
 
 Manage the current package's declared dependencies (`<local>.dep.kio`).
 
 Subcommands:
-  fetch [--force]     Materialize the package's dependencies: fetch git
-        [<name>...]    dependencies into the per-user cache, resolve + lock
-                      any unlocked git dependency, check out the commit,
-                      and re-root each dependency's modules. An existing
-                      lockfile is honored (a locked git dependency uses
-                      its locked commit; no re-resolution). A dependency
-                      already materialized at the lock's intent is a no-op
-                      (reported `up to date`); `--force` re-materializes
-                      unconditionally. With names, only the named
-                      dependencies.
+  fetch [--dry-run]   Materialize dependencies at their existing Git locks
+        [<name>...]    or resolve and lock an unlocked Git dependency.
+                      With names, select only those dependencies.
   update [<name>...]  Re-pin git dependencies (re-resolve each `ref` to
                       the commit it points at now, rewrite the
                       `<local>.lock.kio`) and re-materialize every
@@ -79,9 +69,9 @@ Subcommands:
                       With names, only the named dependencies' trees.
 
 Options:
-  --force            (fetch) re-materialize even dependencies already up
-                     to date, instead of skipping them.
-  --ignore-warning KEYWORD  (update) Hide this warning kind; repeatable.
+  --dry-run          (fetch) Preview changed and removed modules and any
+                     first lock. The private Git cache can still be warmed.
+  --ignore-warning KEYWORD  Hide this warning kind; repeatable.
   --allow-breaking   (update) downgrade a sealed-contract break to a
                      warning and proceed, instead of erroring.
   -h, --help         Show this help and exit.
@@ -95,30 +85,24 @@ sealed-contract break on `update`); 1 on internal error.
 
 See {base}/specs/cli.md#kio-dep-subcommand for full command behavior.";
 
-const HELP_FETCH_TEMPLATE: &str = "Usage: kio dep fetch [--force] [<name>...]
+const HELP_FETCH_TEMPLATE: &str = "Usage: kio dep fetch [--dry-run] [<name>...]
 
 Materialize the current package's dependencies without building.
 
-Materializes each dependency: fetches each git dependency into the
-per-user cache, resolves + writes a `<local>.lock.kio` for any
-not-yet-locked git dependency, checks out the (locked or just-resolved)
-commit, and re-roots each dependency's modules under the consumer tree.
-An existing lockfile is honored — a locked git dependency uses its
-locked commit, with no re-resolution — so fetch is reproducible.
-`path` dependencies materialize as usual.
-
-A dependency whose re-rooted tree on disk already matches the lock's
-intent (every module byte-identical, nothing stale) is skipped as a
-no-op, reported `` `<name>` (git|path): up to date ``. Pass `--force`
-to bypass the skip and re-materialize every selected dependency
-unconditionally (an explicit refresh / drift check).
+Fetch uses an existing Git lock's exact commit, or resolves and locks an
+unlocked Git dependency. It restores missing or edited materialized
+modules and removes stale ones. Identical files are left untouched.
+The report distinguishes Git source acquisition from local changes.
 
 With one or more <name> arguments, only the named dependencies (by
-their `<local>.dep.kio` stem) are materialized; an unknown name is a
+their `<local>.dep.kio` stem) are materialized. An unknown name is a
 dependency error. Must be run from a package root.
 
 Options:
-  --force       Re-materialize even dependencies already up to date.
+  --dry-run     Validate and list changed and removed modules and any
+                first lock without writing project files. Dependency
+                resolution can still warm the private Git cache.
+  --ignore-warning KEYWORD  Hide this warning kind; repeatable.
   -h, --help    Show this help and exit.
 
 Exit codes (per {base}/specs/exit-codes.md): 0 on success / no-op; 2 on
@@ -126,7 +110,7 @@ CLI usage error (unknown flag); 30 on dependency error (fetch / clone /
 ref-resolution failure, stale lockfile, unknown named dependency); 1 on
 internal error.
 
-See {base}/specs/cli.md#kio-dep-fetch---force-name for full command behavior.";
+See {base}/specs/cli.md#kio-dep-fetch---dry-run-name for full command behavior.";
 
 const HELP_UPDATE_TEMPLATE: &str = "Usage: kio dep update [--allow-breaking] [<name>...]
 
@@ -181,6 +165,7 @@ are removed; an unknown name is a dependency error. Must be run from a
 package root.
 
 Options:
+  --ignore-warning KEYWORD  Hide this warning kind; repeatable.
   -h, --help    Show this help and exit.
 
 Exit codes (per {base}/specs/exit-codes.md): 0 on success / no-op; 2 on
@@ -215,9 +200,13 @@ pub fn run(args: &[String]) -> ExitCode {
     ExitCode::Usage
 }
 
-/// `kio dep fetch [--force] [<name>...]`.
+/// `kio dep fetch [--dry-run] [<name>...]`.
 fn run_fetch(args: &[String]) -> ExitCode {
-    let (names, force) = match parse_fetch_args(args) {
+    let (policy, args) = match WarningPolicy::extract(args) {
+        Ok(parsed) => parsed,
+        Err(code) => return code,
+    };
+    let (names, dry_run) = match parse_fetch_args(&args) {
         Ok(Some(parsed)) => parsed,
         Ok(None) => return ExitCode::Success, // --help
         Err(code) => return code,
@@ -229,7 +218,7 @@ fn run_fetch(args: &[String]) -> ExitCode {
             return ExitCode::Internal;
         }
     };
-    fetch_at(&cwd, &names, force)
+    fetch_with_policy(&cwd, &names, dry_run, &policy)
 }
 
 /// `kio dep update [--allow-breaking] [<name>...]`.
@@ -253,65 +242,99 @@ fn run_update(args: &[String]) -> ExitCode {
     update_with_policy(&cwd, &names, allow_breaking, &policy)
 }
 
-/// Materialize the package rooted at `root`. When `names` is empty every
-/// declared dependency is materialized; otherwise only the named ones.
-/// When `force` is false, a dependency already materialized at the lock's
-/// intent is a no-op reported as `up to date`; `force` re-materializes
-/// every selected dependency unconditionally. Pulled out so tests can drive
-/// the command against a temp package without changing the process `cwd`.
-pub fn fetch_at(root: &Path, names: &[String], force: bool) -> ExitCode {
-    let declared = match package_collection::read_dependency_files(root) {
-        Ok(d) => d,
+/// Fetch the selected dependencies or preview the project files they need.
+pub fn fetch_at(root: &Path, names: &[String], dry_run: bool) -> ExitCode {
+    fetch_with_policy(root, names, dry_run, &WarningPolicy::default())
+}
+
+fn fetch_with_policy(
+    root: &Path,
+    names: &[String],
+    dry_run: bool,
+    policy: &WarningPolicy,
+) -> ExitCode {
+    let filter = (!names.is_empty()).then(|| names.iter().cloned().collect());
+    let fetch = match PreparedFetch::new(root, filter.as_ref()) {
+        Ok(fetch) => fetch,
         Err(diag) => return report_dep_error(&diag),
     };
-    if declared.is_empty() {
+    if fetch.declared_names().next().is_none() {
         println!("no dependencies declared");
         return ExitCode::Success;
     }
+    if let Err(code) = select(fetch.declared_names(), names) {
+        return code;
+    }
 
-    let selected = match select(&declared, names) {
-        Ok(set) => set,
-        Err(code) => return code,
+    let result = match fetch.apply(dry_run) {
+        Ok(result) => result,
+        Err(diag) => return report_dep_error(&diag),
     };
-    let filter = (!names.is_empty()).then(|| selected.clone());
-
-    let outcomes =
-        match package_collection::materialize_dependencies_filtered(root, filter.as_ref(), force) {
-            Ok(outcomes) => outcomes,
-            Err(diag) => return report_dep_error(&diag),
-        };
-
-    // Report each in-scope dependency, in declared order, tagged with its
-    // source kind and whether it was (re)fetched or already current.
-    for d in &declared {
-        if names.is_empty() || selected.contains(&d.dependency.name) {
-            let name = &d.dependency.name;
-            match outcomes.get(name) {
-                Some(package_collection::MaterializeOutcome::UpToDate) => {
-                    println!("`{name}` ({}): up to date", source_kind(d));
-                }
-                _ => println!("fetched `{name}` ({})", source_kind(d)),
-            }
-        }
+    report_ownership(&result.ownership, policy);
+    for (name, report) in result.dependencies {
+        print!("{}", format_fetch_report(&name, dry_run, &report));
     }
     ExitCode::Success
 }
 
-/// Parse `kio dep fetch`'s arguments: the positional `<name>...` plus the
-/// `--force` flag (which re-materializes every selected dependency even
-/// when it is already current). Handles `-h` / `--help` (printing the help
-/// and returning `Ok(None)` for the caller to exit 0) and rejects any other
-/// unknown flag. Returns `Ok(Some((names, force)))` on success.
+fn format_fetch_report(name: &str, dry_run: bool, report: &DependencyMaterialization) -> String {
+    let kind = if report.git.is_some() { "git" } else { "path" };
+    let mut output = match (dry_run, report.outcome) {
+        (false, MaterializeOutcome::Fetched) => format!("fetched `{name}` ({kind})"),
+        (true, MaterializeOutcome::Fetched) => format!("`{name}` ({kind}): would materialize"),
+        (_, MaterializeOutcome::UpToDate) => {
+            if dry_run
+                && report
+                    .git
+                    .as_ref()
+                    .is_some_and(|git| git.lock_path.is_some())
+            {
+                format!("`{name}` ({kind}): would create lock")
+            } else {
+                format!("`{name}` ({kind}): up to date")
+            }
+        }
+    };
+    if let Some(git) = &report.git {
+        let commit = short(&git.commit);
+        let source = match git.acquisition {
+            GitAcquisition::CachedCheckout => format!("cached commit {commit}"),
+            GitAcquisition::CachedMirror => format!("cached mirror for {commit}"),
+            GitAcquisition::CheckedOrigin => format!("checked origin for {commit}"),
+            GitAcquisition::MirrorAfterOriginFailure => {
+                format!("resolved {commit} from mirror after origin check failed")
+            }
+        };
+        write!(output, " ({source})").unwrap();
+    }
+    output.push('\n');
+    if dry_run {
+        for path in &report.writes {
+            writeln!(output, "  write {}", DisplayPath(path)).unwrap();
+        }
+        for path in &report.removals {
+            writeln!(output, "  remove {}", DisplayPath(path)).unwrap();
+        }
+        if let Some(git) = &report.git
+            && let Some(path) = &git.lock_path
+        {
+            writeln!(output, "  lock {} at {}", DisplayPath(path), git.commit).unwrap();
+        }
+    }
+    output
+}
+
+/// Parse the positional names and the optional preview flag.
 fn parse_fetch_args(args: &[String]) -> Result<Option<(Vec<String>, bool)>, ExitCode> {
     if args.iter().any(|a| a == "-h" || a == "--help") {
         print_help(HELP_FETCH_TEMPLATE);
         return Ok(None);
     }
     let mut names = Vec::new();
-    let mut force = false;
+    let mut dry_run = false;
     for arg in args {
         match arg.as_str() {
-            "--force" => force = true,
+            "--dry-run" => dry_run = true,
             _ if arg.starts_with('-') => {
                 eprintln!("error: unknown flag: {arg}");
                 eprintln!();
@@ -321,7 +344,7 @@ fn parse_fetch_args(args: &[String]) -> Result<Option<(Vec<String>, bool)>, Exit
             _ => names.push(arg.clone()),
         }
     }
-    Ok(Some((names, force)))
+    Ok(Some((names, dry_run)))
 }
 
 /// Re-pin the git dependencies of the package rooted at `root`. When
@@ -349,12 +372,24 @@ fn update_with_policy(
         return ExitCode::Success;
     }
 
-    let selected = match select(&declared, names) {
+    let selected = match select(declared.iter().map(|d| d.dependency.name.as_str()), names) {
         Ok(set) => set,
         Err(code) => return code,
     };
 
     let filter = (!names.is_empty()).then(|| selected.clone());
+
+    let ownership = match Ownership::check(
+        root,
+        declared
+            .iter()
+            .map(|d| (d.dep_file_path.as_path(), &d.dependency)),
+        filter.as_ref(),
+        Operation::Materialize,
+    ) {
+        Ok(ownership) => ownership,
+        Err(diag) => return report_dep_error(&diag),
+    };
 
     // Re-pin atomically. Each git dependency's `ref` is re-resolved and run
     // through the honesty gate, and its new lock is *staged* — computed but
@@ -412,6 +447,7 @@ fn update_with_policy(
 
     // Report only after the locks and trees are both committed, so the
     // printed outcome matches disk.
+    report_ownership(&ownership, policy);
     for (name, update) in &updates {
         report_update(name, update, policy);
     }
@@ -431,7 +467,11 @@ fn update_with_policy(
 
 /// `kio dep clean [<name>...]`.
 fn run_clean(args: &[String]) -> ExitCode {
-    let names = match parse_names(args, HELP_CLEAN_TEMPLATE) {
+    let (policy, args) = match WarningPolicy::extract(args) {
+        Ok(parsed) => parsed,
+        Err(code) => return code,
+    };
+    let names = match parse_names(&args, HELP_CLEAN_TEMPLATE) {
         Ok(Some(names)) => names,
         Ok(None) => return ExitCode::Success, // --help
         Err(code) => return code,
@@ -443,7 +483,7 @@ fn run_clean(args: &[String]) -> ExitCode {
             return ExitCode::Internal;
         }
     };
-    clean_at(&cwd, &names)
+    clean_with_policy(&cwd, &names, &policy)
 }
 
 /// Remove the materialized `<local>/` module tree of each selected
@@ -453,6 +493,10 @@ fn run_clean(args: &[String]) -> ExitCode {
 /// `kio dep fetch` (or `git restore`) regenerates it. Pulled out so tests
 /// can drive it against a temp package without changing the process `cwd`.
 pub fn clean_at(root: &Path, names: &[String]) -> ExitCode {
+    clean_with_policy(root, names, &WarningPolicy::default())
+}
+
+fn clean_with_policy(root: &Path, names: &[String], policy: &WarningPolicy) -> ExitCode {
     let declared = match package_collection::read_dependency_files(root) {
         Ok(d) => d,
         Err(diag) => return report_dep_error(&diag),
@@ -462,11 +506,23 @@ pub fn clean_at(root: &Path, names: &[String]) -> ExitCode {
         return ExitCode::Success;
     }
 
-    let selected = match select(&declared, names) {
+    let selected = match select(declared.iter().map(|d| d.dependency.name.as_str()), names) {
         Ok(set) => set,
         Err(code) => return code,
     };
 
+    let ownership = match Ownership::check(
+        root,
+        declared
+            .iter()
+            .map(|d| (d.dep_file_path.as_path(), &d.dependency)),
+        Some(&selected),
+        Operation::Clean,
+    ) {
+        Ok(ownership) => ownership,
+        Err(diag) => return report_dep_error(&diag),
+    };
+    report_ownership(&ownership, policy);
     for d in &declared {
         if !names.is_empty() && !selected.contains(&d.dependency.name) {
             continue;
@@ -487,6 +543,21 @@ pub fn clean_at(root: &Path, names: &[String]) -> ExitCode {
         }
     }
     ExitCode::Success
+}
+
+fn report_ownership(ownership: &Ownership, policy: &WarningPolicy) {
+    let mut warnings = String::new();
+    for warning in &ownership.portability {
+        policy.write(
+            &mut warnings,
+            ProblemCode::NonportableOutputPath,
+            format_args!("{warning}"),
+        );
+    }
+    eprint!("{warnings}");
+    for pending in &ownership.notices {
+        println!("{pending}");
+    }
 }
 
 /// Print the `old -> new` (or `unchanged`) line for one re-pinned git
@@ -542,28 +613,22 @@ fn short(commit: &str) -> &str {
     }
 }
 
-/// The source-kind tag (`git` / `path`) for a declared dependency, for
-/// the `fetched` report line.
-fn source_kind(d: &DeclaredDependency) -> &'static str {
-    match &d.dependency.source.origin {
-        crate::ast::SourceOrigin::Path { .. } => "path",
-        crate::ast::SourceOrigin::Git(_) => "git",
-    }
-}
-
 /// Resolve the user-named dependency set against the declared ones. An
 /// empty `names` selects everything (the caller distinguishes "all" from
 /// "named" by `names.is_empty()`), so the returned set is the full set in
 /// that case. A named dependency that matches no declaration is a
 /// dependency error naming the unknown name and the available ones.
-fn select(declared: &[DeclaredDependency], names: &[String]) -> Result<BTreeSet<String>, ExitCode> {
-    let available: BTreeSet<String> = declared.iter().map(|d| d.dependency.name.clone()).collect();
+fn select<'a>(
+    declared: impl IntoIterator<Item = &'a str>,
+    names: &[String],
+) -> Result<BTreeSet<String>, ExitCode> {
+    let available: BTreeSet<&str> = declared.into_iter().collect();
     if names.is_empty() {
-        return Ok(available);
+        return Ok(available.into_iter().map(str::to_owned).collect());
     }
     let mut selected = BTreeSet::new();
     for name in names {
-        if !available.contains(name) {
+        if !available.contains(name.as_str()) {
             eprintln!(
                 "error: no dependency named `{name}` in this package; declared: {}",
                 available
@@ -681,6 +746,7 @@ mod tests {
     #[test]
     fn unknown_flag_exits_usage() {
         assert_eq!(run_fetch(&argv(&["--bogus"])), ExitCode::Usage);
+        assert_eq!(run_fetch(&argv(&["--force"])), ExitCode::Usage);
         assert_eq!(run_update(&argv(&["--bogus"])), ExitCode::Usage);
     }
 
@@ -1124,8 +1190,6 @@ retype lib/store to local;
         assert_eq!(short("main"), "main");
     }
 
-    use crate::package_collection::MaterializeOutcome;
-
     /// Assemble a consumer package at `dir` with a single local `path`
     /// dependency `greetlib` (one module `greet.kio`), the natural shape a
     /// user would write: the dependency package lives in a `vendor/`
@@ -1149,10 +1213,12 @@ retype lib/store to local;
         .expect("write dep");
     }
 
-    fn fetch_once(dir: &Path, force: bool) -> MaterializeOutcome {
-        let outcomes = package_collection::materialize_dependencies_filtered(dir, None, force)
+    fn fetch_once(dir: &Path) -> MaterializeOutcome {
+        let outcomes = PreparedFetch::new(dir, None)
+            .expect("prepare fetch")
+            .materialize(false)
             .expect("materialize");
-        *outcomes.get("greetlib").expect("greetlib materialized")
+        outcomes["greetlib"].outcome
     }
 
     /// The first fetch materializes the dependency (`Fetched`); a second
@@ -1165,7 +1231,7 @@ retype lib/store to local;
         write_path_dependency_consumer(dir.path());
 
         assert_eq!(
-            fetch_once(dir.path(), false),
+            fetch_once(dir.path()),
             MaterializeOutcome::Fetched,
             "first fetch materializes"
         );
@@ -1173,7 +1239,7 @@ retype lib/store to local;
         assert!(dir.path().join("greetlib/greet.kio").exists());
 
         assert_eq!(
-            fetch_once(dir.path(), false),
+            fetch_once(dir.path()),
             MaterializeOutcome::UpToDate,
             "second fetch with nothing changed is a no-op"
         );
@@ -1188,7 +1254,7 @@ retype lib/store to local;
     fn fetch_when_stale_refetches() {
         let dir = tempfile::tempdir().expect("tempdir");
         write_path_dependency_consumer(dir.path());
-        assert_eq!(fetch_once(dir.path(), false), MaterializeOutcome::Fetched);
+        assert_eq!(fetch_once(dir.path()), MaterializeOutcome::Fetched);
 
         // A stale module the source no longer has must trigger a re-fetch
         // (the full path prunes it).
@@ -1198,7 +1264,7 @@ retype lib/store to local;
         )
         .expect("write stale");
         assert_eq!(
-            fetch_once(dir.path(), false),
+            fetch_once(dir.path()),
             MaterializeOutcome::Fetched,
             "an extra stale module is not up to date"
         );
@@ -1207,39 +1273,260 @@ retype lib/store to local;
             "the stale module was pruned by the re-fetch"
         );
         // Now current again.
-        assert_eq!(fetch_once(dir.path(), false), MaterializeOutcome::UpToDate);
+        assert_eq!(fetch_once(dir.path()), MaterializeOutcome::UpToDate);
 
         // A hand-deleted current module must also trigger a re-fetch.
         std::fs::remove_file(dir.path().join("greetlib/greet.kio")).expect("rm greet");
         assert_eq!(
-            fetch_once(dir.path(), false),
+            fetch_once(dir.path()),
             MaterializeOutcome::Fetched,
             "a missing module is not up to date"
         );
         assert!(dir.path().join("greetlib/greet.kio").exists(), "rewritten");
     }
 
-    /// `--force` re-materializes unconditionally even when the tree is
-    /// already current — the drift-check refresh path.
     #[test]
-    fn fetch_force_always_refetches() {
+    fn fetch_preview_lists_drift_and_leaves_every_file_alone() {
         let dir = tempfile::tempdir().expect("tempdir");
-        write_path_dependency_consumer(dir.path());
-        assert_eq!(fetch_once(dir.path(), false), MaterializeOutcome::Fetched);
-        // Up to date without force...
-        assert_eq!(fetch_once(dir.path(), false), MaterializeOutcome::UpToDate);
-        // ...but force re-materializes regardless.
+        let root = dir.path();
+        write_path_dependency_consumer(root);
+
+        let preview = PreparedFetch::new(root, None)
+            .unwrap()
+            .materialize(true)
+            .unwrap();
         assert_eq!(
-            fetch_once(dir.path(), true),
-            MaterializeOutcome::Fetched,
-            "--force bypasses the up-to-date skip"
+            format_fetch_report("greetlib", true, &preview["greetlib"]),
+            "`greetlib` (path): would materialize\n  write greetlib/greet.kio\n",
+        );
+        assert!(!root.join("greetlib").exists());
+
+        assert_eq!(fetch_once(root), MaterializeOutcome::Fetched);
+        let module = root.join("greetlib/greet.kio");
+        let obsolete = root.join("greetlib/obsolete.kio");
+        let edited = b"this is an incomplete module header\n";
+        let stale = b"this stale file also fails to parse\n";
+        std::fs::write(&module, edited).unwrap();
+        std::fs::write(&obsolete, stale).unwrap();
+        let preview = PreparedFetch::new(root, None)
+            .unwrap()
+            .materialize(true)
+            .unwrap();
+        assert_eq!(
+            format_fetch_report("greetlib", true, &preview["greetlib"]),
+            "`greetlib` (path): would materialize\n  write greetlib/greet.kio\n  remove greetlib/obsolete.kio\n",
+        );
+        assert_eq!(std::fs::read(&module).unwrap(), edited);
+        assert_eq!(std::fs::read(&obsolete).unwrap(), stale);
+
+        assert_eq!(fetch_once(root), MaterializeOutcome::Fetched);
+        assert_ne!(std::fs::read(&module).unwrap(), edited);
+        assert!(!obsolete.exists());
+        let preview = PreparedFetch::new(root, None)
+            .unwrap()
+            .materialize(true)
+            .unwrap();
+        assert_eq!(
+            format_fetch_report("greetlib", true, &preview["greetlib"]),
+            "`greetlib` (path): up to date\n",
         );
     }
 
-    /// The CLI entry point reports `up to date` (not `fetched`) on the
-    /// second run and exits 0 either way.
     #[test]
-    fn fetch_at_reports_up_to_date_on_second_run() {
+    fn fetch_preview_rejects_an_incompatible_output_path() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_path_dependency_consumer(root);
+        let source = root.join("vendor/greetlib/nested");
+        let blocked = root.join("greetlib/nested");
+        let target = blocked.join("item.kio");
+        std::fs::create_dir(&source).unwrap();
+        std::fs::create_dir(root.join("greetlib")).unwrap();
+        std::fs::write(source.join("item.kio"), "mod nested/item;").unwrap();
+        std::fs::write(&blocked, "obstructing regular file").unwrap();
+        for dry_run in [true, false] {
+            let error = PreparedFetch::new(root, None)
+                .unwrap()
+                .materialize(dry_run)
+                .err()
+                .unwrap();
+            assert!(error.file_path.ends_with("greetlib/nested/item.kio"));
+            assert!(
+                error
+                    .error
+                    .diag()
+                    .1
+                    .contains("cannot write materialized module")
+            );
+            assert!(!root.join("greetlib/greet.kio").exists());
+        }
+
+        std::fs::remove_file(&blocked).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        let error = PreparedFetch::new(root, None)
+            .unwrap()
+            .materialize(true)
+            .err()
+            .unwrap();
+        assert!(error.error.diag().1.contains("expected a regular file"));
+        assert!(target.is_dir());
+        assert!(!root.join("greetlib/greet.kio").exists());
+    }
+
+    #[test]
+    fn dependency_commands_preserve_unselected_declared_path_source() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_path_dependency_consumer(root);
+        let source_root = root.join("greetlib/vendor");
+        std::fs::create_dir_all(&source_root).unwrap();
+        let package = source_root.join("nested.pkg.kio");
+        let original = "pkg nested;\n";
+        std::fs::write(&package, original).unwrap();
+        std::fs::write(source_root.join("item.kio"), "mod item;\n").unwrap();
+        std::fs::write(
+            root.join("second.dep.kio"),
+            "dep second; source { path \"greetlib/vendor/nested.pkg.kio\"; }",
+        )
+        .unwrap();
+        let selected = vec!["greetlib".to_owned()];
+        assert_eq!(fetch_at(root, &selected, true), ExitCode::Dep);
+        assert_eq!(fetch_at(root, &selected, false), ExitCode::Dep);
+        assert_eq!(update_at(root, &selected, false), ExitCode::Dep);
+        assert_eq!(clean_at(root, &selected), ExitCode::Dep);
+        assert_eq!(std::fs::read_to_string(package).unwrap(), original);
+        assert!(source_root.join("item.kio").is_file());
+        assert!(!root.join("greetlib/greet.kio").exists());
+    }
+
+    #[test]
+    fn dependency_commands_accept_a_separate_ancestor_source() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("demo");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(dir.path().join("source.pkg.kio"), "pkg source;\n").unwrap();
+        std::fs::write(dir.path().join("entry.kio"), "mod entry;\n").unwrap();
+        std::fs::write(root.join("demo.pkg.kio"), "pkg demo;\n").unwrap();
+        std::fs::write(
+            root.join("library.dep.kio"),
+            "dep library; source { path \"../source.pkg.kio\"; }",
+        )
+        .unwrap();
+
+        assert_eq!(fetch_at(&root, &[], true), ExitCode::Success);
+        assert!(!root.join("library").exists());
+        assert_eq!(fetch_at(&root, &[], false), ExitCode::Success);
+        assert!(root.join("library/entry.kio").is_file());
+        assert_eq!(update_at(&root, &[], false), ExitCode::Success);
+        assert_eq!(clean_at(&root, &[]), ExitCode::Success);
+        assert!(dir.path().join("entry.kio").is_file());
+    }
+
+    #[test]
+    fn fetch_replaces_a_managed_entry_without_truncating_the_linked_source() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_path_dependency_consumer(root);
+        let source = root.join("vendor/greetlib/greet.kio");
+        let target = root.join("greetlib/greet.kio");
+        std::fs::create_dir(root.join("greetlib")).unwrap();
+        std::fs::hard_link(&source, &target).unwrap();
+        let original = std::fs::read(&source).unwrap();
+
+        assert_eq!(fetch_at(root, &[], true), ExitCode::Success);
+        assert_eq!(std::fs::read(&target).unwrap(), original);
+        assert_eq!(fetch_at(root, &[], false), ExitCode::Success);
+        assert_ne!(std::fs::read(&target).unwrap(), original);
+        assert_eq!(std::fs::read(&source).unwrap(), original);
+        assert_eq!(clean_at(root, &[]), ExitCode::Success);
+        assert_eq!(std::fs::read(&source).unwrap(), original);
+    }
+
+    #[test]
+    fn dependency_ownership_distinguishes_native_case_from_portability() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_path_dependency_consumer(root);
+        std::fs::create_dir(root.join("GREETLIB")).unwrap();
+        std::fs::write(root.join("GREETLIB/nested.pkg.kio"), "pkg nested;").unwrap();
+        std::fs::write(
+            root.join("second.dep.kio"),
+            "dep second; source { path \"GREETLIB/nested.pkg.kio\"; }",
+        )
+        .unwrap();
+        let selection = BTreeSet::from(["greetlib".to_owned()]);
+        let prepare = || PreparedFetch::new(root, Some(&selection)).unwrap();
+        if root.join("greetlib").exists() {
+            assert!(prepare().check_ownership(false).is_err());
+        } else {
+            let ownership = prepare().check_ownership(true).unwrap();
+            assert!(
+                ownership
+                    .portability
+                    .iter()
+                    .any(|message| message.contains("GREETLIB"))
+            );
+            assert!(ownership.notices.is_empty());
+            assert!(!root.join("greetlib").exists());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clean_distinguishes_distinct_links_from_a_declared_source_access_path() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_path_dependency_consumer(root);
+        let source_root = root.join("vendor/greetlib");
+        let managed = root.join("greetlib");
+        let declaration = root.join("greetlib.dep.kio");
+        std::os::unix::fs::symlink(&source_root, &managed).unwrap();
+        std::os::unix::fs::symlink(&source_root, root.join("alias")).unwrap();
+        std::fs::write(
+            &declaration,
+            "dep greetlib; source { path \"alias/greetlib.pkg.kio\"; }",
+        )
+        .unwrap();
+
+        assert_eq!(fetch_at(root, &[], true), ExitCode::Dep);
+        assert_eq!(clean_at(root, &[]), ExitCode::Success);
+        assert!(!managed.is_symlink());
+        assert!(source_root.join("greetlib.pkg.kio").is_file());
+
+        std::os::unix::fs::symlink(&source_root, &managed).unwrap();
+        std::fs::write(
+            &declaration,
+            "dep greetlib; source { path \"greetlib/greetlib.pkg.kio\"; }",
+        )
+        .unwrap();
+        assert_eq!(clean_at(root, &[]), ExitCode::Dep);
+        assert!(managed.is_symlink());
+        assert!(source_root.join("greetlib.pkg.kio").is_file());
+    }
+
+    #[test]
+    fn fetch_report_separates_a_lock_only_preview_from_git_acquisition() {
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let report = DependencyMaterialization {
+            outcome: MaterializeOutcome::UpToDate,
+            writes: Vec::new(),
+            removals: Vec::new(),
+            git: Some(crate::package_collection::DependencyGitSource {
+                acquisition: GitAcquisition::CheckedOrigin,
+                commit: commit.to_owned(),
+                lock_path: Some("greetlib.lock.kio".into()),
+            }),
+        };
+        assert_eq!(
+            format_fetch_report("greetlib", true, &report),
+            format!(
+                "`greetlib` (git): would create lock (checked origin for 0123456789ab)\n  lock greetlib.lock.kio at {commit}\n"
+            ),
+        );
+    }
+
+    #[test]
+    fn fetch_at_accepts_preview_and_an_unchanged_second_fetch() {
         let dir = tempfile::tempdir().expect("tempdir");
         write_path_dependency_consumer(dir.path());
         assert_eq!(fetch_at(dir.path(), &[], false), ExitCode::Success);

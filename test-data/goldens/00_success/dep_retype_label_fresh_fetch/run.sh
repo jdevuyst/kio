@@ -31,10 +31,6 @@ for order in earlier later; do
       || fail "fresh fetch failed: $(cat fetch.err)"
     "$KIO_BIN" dep fetch >repeat.out 2>repeat.err \
       || fail "repeated fetch failed: $(cat repeat.err)"
-    "$KIO_BIN" dep fetch --force >forced.out 2>forced.err \
-      || fail "forced fetch failed: $(cat forced.err)"
-    "$KIO_BIN" dep fetch >final.out 2>final.err \
-      || fail "final fetch failed: $(cat final.err)"
     "$KIO_BIN" check >check.out 2>check.err \
       || fail "fresh materialized source failed checking: $(cat check.err)"
     "$KIO_BIN" test >test.out 2>test.err \

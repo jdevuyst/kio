@@ -10,7 +10,7 @@ trap 'exit 129' HUP
 cp -R workdir "$scratch/consumer"
 cp -R library "$scratch/library"
 cd "$scratch/consumer"
-"$KIO_BIN" dep fetch --force >/dev/null
+"$KIO_BIN" dep fetch >/dev/null
 "$KIO_BIN" check >/dev/null
 formatted=$("$KIO_BIN" fmt - <widget/relay.kio)
 again=$(printf '%s\n' "$formatted" | "$KIO_BIN" fmt -)

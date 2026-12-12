@@ -446,7 +446,7 @@ becomes a transparent alias `pub type T = <consumer>.T`. If the source host type
 declares a role, the replacement must resolve to a host type with that same
 role. Transparent aliases inherit their terminal host type's role. Missing or
 different roles are dependency errors checked before publishing the rewritten
-dependency, including on an unchanged or forced fetch. A roleless source type
+dependency, including on a preview or when the output is current. A roleless source type
 imposes no literal-role requirement. A `host fn` f becomes a forwarding wrapper
 `pub fn f(..) -> R { <consumer>.f(..) }`. The rebound items stay exported, so a
 module that imports them keeps its import unchanged — the rewrite touches no
@@ -535,7 +535,7 @@ importable declaration at that materialized use; a private lexical import in
 the target module does not export the imported name. Qualified consumers keep
 access through the source module's visibility-preserving alias. These
 visibility obligations are checked before writing or pruning the affected
-dependency's module tree, including forced and already-up-to-date fetches.
+dependency's module tree, including previews and already-up-to-date fetches.
 Visibility failure is a dependency error (exit code `30`). This guarantee is
 specific to the retype interface; it does not make dependency commands atomic
 across other validation failures, other dependencies, or lockfile updates.
@@ -606,6 +606,14 @@ control stores once. `kio dep clean` removes the working-tree copy (dirtying the
 tree) only to force a clean re-materialization; the committed tree is the source
 of truth.
 
+A selected dependency output must preserve the declared local sources. Fetch,
+update and clean report a dependency error if writing or removing that output
+would damage an original source. Both the path used to reach a source and its
+referent matter. Removing a link and writing through it affect different files.
+If the paths are separate here but could overlap on another filesystem,
+the command issues a [portability warning](#filesystem-path-conflicts).
+An ancestor package can supply modules outside a nested consumer’s output.
+
 **Boundaries.** A dependency is **direct** — resolved in a single,
 non-recursive step — from a local `path` or a remote `git` source:
 
@@ -633,6 +641,24 @@ non-recursive step — from a local `path` or a remote `git` source:
   provider. Nothing folds a dependency's residual env requirements into the
   consumer's contract surface implicitly — an unrebound host item stays a host
   requirement the consumer's host must supply.
+
+## Filesystem path conflicts
+
+When a package command protects sources or checks that outputs are separate,
+it compares paths on the filesystem where the command runs. A directory can
+have several names, including names reached through symlinks. Before changing
+files, the command can identify an output directory by creating a temporary
+file there and looking it up through the other path. If a necessary filesystem
+operation fails, the diagnostic identifies the operation and path. A read-only
+preview reports any relevant comparison that it must defer until the actual
+command. The checks apply to paths as they exist during the command and assume
+that another process does not move them concurrently.
+
+Portability warnings cover paths that are distinct here but could overlap on
+another filesystem. To compare their spellings, Kio applies Unicode canonical
+normalization and full default case folding (Unicode 18.0) to each component.
+Non-Unicode components retain their exact native spelling. A match under this
+comparison alone is sufficient only for a warning.
 
 ## Build target files
 
@@ -734,11 +760,9 @@ under component-wise Unicode canonical caseless matching, even on a filesystem
 that stores them separately. For example, `out/Report` and `out/report`
 produce a portability warning on a case-sensitive filesystem and conflict on
 one that equates the two spellings. Selecting either target alone is quiet.
-The check uses canonical normalization and full default case folding for
-Unicode components (Unicode 18.0). Non-Unicode native components retain their exact spelling.
+The spelling comparison follows the [filesystem path rules](#filesystem-path-conflicts).
 
-These checks do not transact against concurrent filesystem changes. Other
-content under an output directory remains the programmer’s responsibility.
+Other content under an output directory remains the programmer’s responsibility.
 Relative output paths outside the package root are valid when they satisfy
 these checks.
 

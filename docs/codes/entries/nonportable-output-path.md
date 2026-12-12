@@ -1,5 +1,10 @@
 # nonportable-output-path
 
-Build output paths may overlap on another filesystem.
+An output path may overlap another output or a dependency source on another filesystem.
 
-Two configured destinations become equal, or one falls inside the other, under case-insensitive Unicode comparison. For example, `out/Render` and `out/render` can be separate directories on one disk and the same directory on another. Give each target a distinct output directory if the tree will be built or copied across platforms.
+For build targets, `out/Render` and `out/render` can be separate directories
+on one disk and the same directory on another. Give each target a distinct
+output name. For a local dependency, keep the original source in a directory
+such as `vendor/foo/` if Kio writes the generated copy into `foo/`. The
+[package path rules](../../../specs/package.md#filesystem-path-conflicts)
+explain how Kio checks the paths where the command actually runs.
