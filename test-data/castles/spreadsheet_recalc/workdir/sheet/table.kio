@@ -15,15 +15,15 @@ pub type { Table[V]: List[Addr & V] { pub mk; pub get } }
 pub fn empty[V] -> Table[V] { Table.mk[V](nil[Addr & V]) }
 
 rec(loop) fn find_or[V](entries: List[Addr & V], key: Addr, fallback: V) -> V {
-  match(entries.>List.get) {
+  match (entries.>List.get) {
     (
-    , .(head: Addr & V, rest: List[Addr & V]) {
-        let .(k: Addr, v: V) = head;
-        if(addr_eq(k, key)) { v } else { recur find_or(rest, key, fallback) }
-      }
-    , .(_empty: .) { fallback }
-    )
-  }
+      , .(head: Addr & V, rest: List[Addr & V]) {
+          let .(k: Addr, v: V) = head;
+          if (addr_eq(k, key)) { v } else { recur find_or(rest, key, fallback) };
+        }
+      , .(_empty: .) { fallback }
+      );
+  };
 }
 
 /// Every lookup in the engine is total: an unset key reads as the caller's
@@ -31,23 +31,23 @@ rec(loop) fn find_or[V](entries: List[Addr & V], key: Addr, fallback: V) -> V {
 pub fn get_or[V](t: Table[V], key: Addr, fallback: V) -> V { find_or(t.>Table.get, key, fallback) }
 
 rec(loop) fn without[V](entries: List[Addr & V], key: Addr, acc: List[Addr & V]) -> List[Addr & V] {
-  match(entries.>List.get) {
+  match (entries.>List.get) {
     (
-    , .(head: Addr & V, rest: List[Addr & V]) {
-        let .(k: Addr, _v: V) = head;
-        if(addr_eq(k, key)) {
-          recur without(rest, key, acc)
-        } else {
-          recur without(rest, key, cons(head, acc))
+      , .(head: Addr & V, rest: List[Addr & V]) {
+          let .(k: Addr, _v: V) = head;
+          if (addr_eq(k, key)) {
+            recur without(rest, key, acc);
+          } else {
+            recur without(rest, key, cons(head, acc));
+          };
         }
-      }
-    , .(_empty: .) { reverse(acc) }
-    )
-  }
+      , .(_empty: .) { reverse(acc) }
+      );
+  };
 }
 
 /// Dropping the old entry rather than shadowing it keeps the table at one
 /// entry per cell, so a long edit script does not grow the lookup cost.
 pub fn put[V](t: Table[V], key: Addr, value: V) -> Table[V] {
-  Table.mk[V](cons((key, value), without(t.>Table.get, key, nil[Addr & V])))
+  Table.mk[V](cons((key, value), without(t.>Table.get, key, nil[Addr & V])));
 }

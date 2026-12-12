@@ -25,21 +25,21 @@ fn imm_slot(value: I32) -> Slot { (Imm.mk(value).>widen_sum)[Slot] }
 
 /// Decode one raw field cell.
 pub fn slot_of(cell: I32) -> Slot {
-  if(leq_i32(ptr_base, cell)) { ptr_slot(sub_i32(cell, ptr_base)) } else { imm_slot(cell) }
+  if (leq_i32(ptr_base, cell)) { ptr_slot(sub_i32(cell, ptr_base)) } else { imm_slot(cell) };
 }
 
 /// Encode a slot back into the raw cell the arena stores.
 fn cell_of(slot: Slot) -> I32 {
-  match(slot) {
+  match (slot) {
     (
-    , .(p: Ptr) {
-        add_i32(ptr_base, p.>select { Ptr.get })
-      }
-    , .(v: Imm) {
-        v.>select { Imm.get }
-      }
-    )
-  }
+      , .(p: Ptr) {
+          add_i32(ptr_base, p.>select { Ptr.get });
+        }
+      , .(v: Imm) {
+          v.>select { Imm.get };
+        }
+      );
+  };
 }
 
 pub fn ptr_cell(target: I32) -> I32 { cell_of(ptr_slot(target)) }

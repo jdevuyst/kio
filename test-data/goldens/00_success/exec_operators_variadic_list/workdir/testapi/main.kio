@@ -20,5 +20,5 @@ pub fn main() {
   print("\n");
   print([* "solo" *]);
   print("\n");
-  print([* *])
+  print([* *]);
 }

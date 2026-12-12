@@ -27,5 +27,5 @@ pub fn put_left[A][B](value: A) -> Box[A | B] { pack(__left__[A][B](value)) }
 pub fn put_right[A][B](value: B) -> Box[A | B] { pack(__right__[A][B](value)) }
 
 pub fn read_sum(value: Box[Number | Text]) -> Number {
-  __either__[Number][Text][Number](unbox(value), .(n: Number) { n }, text_length)
+  __either__[Number][Text][Number](unbox(value), .(n: Number) { n }, text_length);
 }

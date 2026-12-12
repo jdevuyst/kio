@@ -9,7 +9,7 @@ fn combine(_first: ., last: .) { last }
 op _ + _ { impl combine }
 
 pub fn main() {
-  a.f(()) + choose(.t) { () };
-  a.t(()) + choose(.f) { () };
-  print("macro qualified calls: ok\n")
+  a.f(()) + choose (.t) { () };
+  a.t(()) + choose (.f) { () };
+  print("macro qualified calls: ok\n");
 }

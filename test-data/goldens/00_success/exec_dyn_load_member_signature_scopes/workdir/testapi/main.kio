@@ -10,47 +10,47 @@ import testapi/text as text;
 
 fn report_contract(label: t.String, source: scan.Sources, contract: l.Contract) {
   let outcome =
-    match(l.un_load_outcome(scan.load_package(source))) {
+    match (l.un_load_outcome(scan.load_package(source))) {
       (
-      , .(loaded: l.Lr_image) {
-          match(l.contract_check(loaded.>l.Lr_image.get, contract)) {
-            (.(diag: l.Diag) { l.diag_message(diag) }, .(_matched: .) { "ok"[t.String] })
+        , .(loaded: l.Lr_image) {
+            match (l.contract_check(loaded.>l.Lr_image.get, contract)) {
+              (.(diag: l.Diag) { l.diag_message(diag) }, .(_matched: .) { "ok"[t.String] });
+            };
           }
-        }
-      , .(rejected: l.Lr_diag) { l.diag_message(rejected.>l.Lr_diag.get) }
-      )
+        , .(rejected: l.Lr_diag) { l.diag_message(rejected.>l.Lr_diag.get) }
+        );
     };
-  io.print(text.string_concat(label, text.string_concat(outcome, "\n"[t.String])))
+  io.print(text.string_concat(label, text.string_concat(outcome, "\n"[t.String])));
 }
 
 fn report(label: t.String, source: scan.Sources, construct_sig: t.String, project_sig: t.String) {
-  report_contract(
-  , label
-  , source
-  , l.contract_cons(
-    , l.mk_expect("guest.Box.mk"[t.String], construct_sig)
-    , l.contract_cons(l.mk_expect("guest.Box.get"[t.String], project_sig), l.contract_nil())
-    )
-  )
+  report_contract (
+    , label
+    , source
+    , l.contract_cons (
+        , l.mk_expect("guest.Box.mk"[t.String], construct_sig)
+        , l.contract_cons(l.mk_expect("guest.Box.get"[t.String], project_sig), l.contract_nil())
+        )
+    );
 }
 
 fn report_function(label: t.String, source: scan.Sources, signature: t.String) {
-  report_contract(
-  , label
-  , source
-  , l.contract_cons(l.mk_expect("guest.value"[t.String], signature), l.contract_nil())
-  )
+  report_contract (
+    , label
+    , source
+    , l.contract_cons(l.mk_expect("guest.value"[t.String], signature), l.contract_nil())
+    );
 }
 
 fn report_load(label: t.String, source: scan.Sources) {
   let outcome =
-    match(l.un_load_outcome(scan.load_package(source))) {
+    match (l.un_load_outcome(scan.load_package(source))) {
       (
-      , .(_loaded: l.Lr_image) { "loaded"[t.String] }
-      , .(rejected: l.Lr_diag) { l.diag_message(rejected.>l.Lr_diag.get) }
-      )
+        , .(_loaded: l.Lr_image) { "loaded"[t.String] }
+        , .(rejected: l.Lr_diag) { l.diag_message(rejected.>l.Lr_diag.get) }
+        );
     };
-  io.print(text.string_concat(label, text.string_concat(outcome, "\n"[t.String])))
+  io.print(text.string_concat(label, text.string_concat(outcome, "\n"[t.String])));
 }
 
 pub fn main() {
@@ -58,96 +58,89 @@ pub fn main() {
   let project_sig =
     "[#0] (n{guest.Box}(#0)) -> [#1] ([#2] ((([#3] (#3 -> #0)) & #2) -> #1)) "
     "-> #1"[t.String];
-  report(
-  , "renamed member binders: "[t.String]
-  , source_list.cons(
-    , (
-      , "guest.kio"
-      , "mod guest;\npub type Poly_to[A] = [B] B -> A;\npub type { Box[T]<E>: "
-        "Poly_to[T] & E { pub mk; pub get; }; };\n"
-      )
-    , source_list.singleton[t.String & t.String]((
-      , "guest.pkg.kio"
-      , "pkg guest;\nbridge { guest; }\n"
-      ))
-    )
-  , construct_sig
-  , project_sig
-  );
-  report(
-  , "CPS spelling collision and alias scope: "[t.String]
-  , source_list.cons(
-    , (
-      , "guest.kio"
-      , "mod guest;\npub type Poly_to[A] = [Zzcps_r] Zzcps_r -> A;\npub type { "
-        "Box[Zzcps_r]<Zzcps_n>: Poly_to[Zzcps_r] & Zzcps_n { pub mk; pub get; }; "
-        "};\n"
-      )
-    , source_list.singleton[t.String & t.String]((
-      , "guest.pkg.kio"
-      , "pkg guest;\nbridge { guest; }\n"
-      ))
-    )
-  , construct_sig
-  , project_sig
-  );
-  report(
-  , "payload shadow restores nominal argument: "[t.String]
-  , source_list.cons(
-    , (
-      , "guest.kio"
-      , "mod guest;\npub type { Box[A]<U>: ([A] A -> A) & U { pub mk; pub get; }; "
-        "};\n"
-      )
-    , source_list.singleton[t.String & t.String]((
-      , "guest.pkg.kio"
-      , "pkg guest;\nbridge { guest; }\n"
-      ))
-    )
-  , "[#0] [#1] (([#2] (#2 -> #2)) & #1) -> n{guest.Box}(#0)"[t.String]
-  , "[#0] (n{guest.Box}(#0)) -> [#1] ([#2] ((([#3] (#3 -> #3)) & #2) -> #1)) "
-    "-> #1"[t.String]
-  );
-  report_function(
-  , "ordinary implicit Unit: "[t.String]
-  , source_list.cons(
-    , ("guest.kio", "mod guest;\npub fn value() { () }\n")
-    , source_list.singleton[t.String & t.String]((
-      , "guest.pkg.kio"
-      , "pkg guest;\nbridge { guest; }\n"
-      ))
-    )
-  , "() -> ."[t.String]
-  );
-  report_function(
-  , "type-only implicit Unit: "[t.String]
-  , source_list.cons(
-    , ("guest.kio", "mod guest;\npub fn value[A] { () }\n")
-    , source_list.singleton[t.String & t.String]((
-      , "guest.pkg.kio"
-      , "pkg guest;\nbridge { guest; }\n"
-      ))
-    )
-  , "([#0] .)"[t.String]
-  );
-  report_load(
-  , "explicit incomplete arrow: "[t.String]
-  , source_list.cons(
-    , ("guest.kio", "mod guest;\npub fn value() -> { () }\n")
-    , source_list.singleton[t.String & t.String]((
-      , "guest.pkg.kio"
-      , "pkg guest;\nbridge { guest; }\n"
-      ))
-    )
-  );
-  report_load(
-  , "domain kind before unresolved result: "[t.String]
-  , source_list.cons(
-    , ("guest.kio", "mod guest;\npub fn value[*F](arg: F) -> Missing { () }\n")
-    , source_list.singleton[t.String & t.String]((
-      , "guest.pkg.kio"
-      , "pkg guest;\nbridge { guest; }\n"
-      ))
-    )
-  )
+  report (
+    , "renamed member binders: "[t.String]
+    , source_list.cons (
+        , (
+            , "guest.kio"
+            , "mod guest;\npub type Poly_to[A] = [B] B -> A;\npub type { Box[T]<E>: "
+              "Poly_to[T] & E { pub mk; pub get; }; };\n"
+            )
+        , source_list.singleton[t.String & t.String] (
+            , ("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n")
+            )
+        )
+    , construct_sig
+    , project_sig
+    );
+  report (
+    , "CPS spelling collision and alias scope: "[t.String]
+    , source_list.cons (
+        , (
+            , "guest.kio"
+            , "mod guest;\npub type Poly_to[A] = [Zzcps_r] Zzcps_r -> A;\npub type { "
+              "Box[Zzcps_r]<Zzcps_n>: Poly_to[Zzcps_r] & Zzcps_n { pub mk; pub get; }; "
+              "};\n"
+            )
+        , source_list.singleton[t.String & t.String] (
+            , ("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n")
+            )
+        )
+    , construct_sig
+    , project_sig
+    );
+  report (
+    , "payload shadow restores nominal argument: "[t.String]
+    , source_list.cons (
+        , (
+            , "guest.kio"
+            , "mod guest;\npub type { Box[A]<U>: ([A] A -> A) & U { pub mk; pub get; }; "
+              "};\n"
+            )
+        , source_list.singleton[t.String & t.String] (
+            , ("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n")
+            )
+        )
+    , "[#0] [#1] (([#2] (#2 -> #2)) & #1) -> n{guest.Box}(#0)"[t.String]
+    , "[#0] (n{guest.Box}(#0)) -> [#1] ([#2] ((([#3] (#3 -> #3)) & #2) -> #1)) "
+      "-> #1"[t.String]
+    );
+  report_function (
+    , "ordinary implicit Unit: "[t.String]
+    , source_list.cons (
+        , ("guest.kio", "mod guest;\npub fn value() { () }\n")
+        , source_list.singleton[t.String & t.String] (
+            , ("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n")
+            )
+        )
+    , "() -> ."[t.String]
+    );
+  report_function (
+    , "type-only implicit Unit: "[t.String]
+    , source_list.cons (
+        , ("guest.kio", "mod guest;\npub fn value[A] { () }\n")
+        , source_list.singleton[t.String & t.String] (
+            , ("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n")
+            )
+        )
+    , "([#0] .)"[t.String]
+    );
+  report_load (
+    , "explicit incomplete arrow: "[t.String]
+    , source_list.cons (
+        , ("guest.kio", "mod guest;\npub fn value() -> { () }\n")
+        , source_list.singleton[t.String & t.String] (
+            , ("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n")
+            )
+        )
+    );
+  report_load (
+    , "domain kind before unresolved result: "[t.String]
+    , source_list.cons (
+        , ("guest.kio", "mod guest;\npub fn value[*F](arg: F) -> Missing { () }\n")
+        , source_list.singleton[t.String & t.String] (
+            , ("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n")
+            )
+        )
+    );
 }

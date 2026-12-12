@@ -23,7 +23,7 @@ fn read_slot(m: Meter, slot: I32) -> I32 { array_get(Meter.get(m), slot) }
 
 fn bump_slot(m: Meter, slot: I32) {
   let c = Meter.get(m);
-  array_set(c, slot, add_i32(array_get(c, slot), 1))
+  array_set(c, slot, add_i32(array_get(c, slot), 1));
 }
 
 pub fn work(m: Meter) -> I32 { read_slot(m, work_slot) }

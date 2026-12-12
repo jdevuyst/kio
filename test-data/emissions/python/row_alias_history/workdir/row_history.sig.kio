@@ -5,22 +5,22 @@ v(1) {
     add {
       mod api {
         pub type { Email: . { pub mk; pub get } };
-        pub type { Name: . { pub mk; pub get } }
+        pub type { Name: . { pub mk; pub get } };
       };
       mod api/child {
         import api { type Email; type Name };
-        pub type Record = Name & Email
-      }
-    }
-  }
+        pub type Record = Name & Email;
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     add {
       mod api {
-        pub fn child()
-      }
-    }
-  }
+        pub fn child();
+      };
+    };
+  };
 }

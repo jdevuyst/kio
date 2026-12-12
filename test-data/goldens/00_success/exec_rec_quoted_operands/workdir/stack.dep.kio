@@ -1,7 +1,7 @@
 dep stack;
 
 source {
-  path "../../exec_rec_quoted_stack/workdir/exec_rec_quoted_stack.pkg.kio"
+  path "../../exec_rec_quoted_stack/workdir/exec_rec_quoted_stack.pkg.kio";
 }
 
 rehost stack/macros/testapi to macros/testapi;

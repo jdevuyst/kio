@@ -5,15 +5,15 @@ build {
     out "out/swift/";
     baseline v6_3;
     naming {
-      module "KioHostType_Example"
-    }
+      module "KioHostType_Example";
+    };
   };
 
   target kio-prime {
-    out "out/kio-prime/"
-  }
+    out "out/kio-prime/";
+  };
 }
 
 bridge {
-  main
+  main;
 }

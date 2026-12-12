@@ -12,7 +12,7 @@ use support::test_binary;
 use tempfile::TempDir;
 
 const GROUP: &str =
-    "rec {\n  pub type Chain = Node;\n  pub type { Node: . | Chain { pub mk; pub get } }\n}";
+    "rec {\n  pub type Chain = Node;\n  pub type { Node: . | Chain { pub mk; pub get } };\n}";
 
 fn package(source: &str) -> TempDir {
     let dir = TempDir::new().expect("create documentation package");

@@ -17,10 +17,10 @@ import testapi/io { fn print }
 // `.`. A later `let _r = ...;` binds and discards it.
 fn handle(v: I32 | String) {
   let _r =
-    match(v) {
-      (.(n: I32) { print(int_to_string(n)) }, .(s: String) { print(s) })
+    match (v) {
+      (.(n: I32) { print(int_to_string(n)) }, .(s: String) { print(s) });
     };
-  ()
+  ();
 }
 
 pub fn main() { handle(widen_sum("matched right\n"[String])) }

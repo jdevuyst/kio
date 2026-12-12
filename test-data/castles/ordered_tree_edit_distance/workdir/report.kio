@@ -14,26 +14,26 @@ import testapi/iter { fn loop }
 import testapi/text as text;
 
 fn line(label: String, value: String) {
-  io.print(value.>text.string_concat("\n").>>text.string_concat(label))
+  io.print(value.>text.string_concat("\n").>>text.string_concat(label));
 }
 
 fn number(label: String, value: I32) {
-  io.print(text.string_concat(label, fmt.int_to_string(value)))
+  io.print(text.string_concat(label, fmt.int_to_string(value)));
 }
 
 rec(loop) fn mapping_pairs(mapping: Array[I32], position: I32) {
-  if(forest.less(position, array.array_len(mapping))) {
+  if (forest.less(position, array.array_len(mapping))) {
     let destination = array.array_get(mapping, position);
-    if(arith.leq_i32(0, destination)) {
+    if (arith.leq_i32(0, destination)) {
       number(" ", position);
-      number("->", destination)
+      number("->", destination);
     } else {
-      ()
+      ();
     };
-    recur mapping_pairs(mapping, arith.add_i32(position, 1))
+    recur mapping_pairs(mapping, arith.add_i32(position, 1));
   } else {
-    ()
-  }
+    ();
+  };
 }
 
 pub fn compare(title: String, source: forest.Tree, target: forest.Tree) {
@@ -45,27 +45,27 @@ pub fn compare(title: String, source: forest.Tree, target: forest.Tree) {
   io.print("mapping:");
   mapping_pairs(solution.>select { distance.Mapping.get }, 0);
   io.print("\n");
-  if(certificate.valid(source, target, solution.>select { distance.Mapping.get })) {
+  if (certificate.valid(source, target, solution.>select { distance.Mapping.get })) {
     let counts = certificate.counts(source, target, solution.>select { distance.Mapping.get });
     number("edits: delete=", counts.>select { certificate.Deleted.get });
     number(" insert=", counts.>select { certificate.Inserted.get });
     number(" rename=", counts.>select { certificate.Renamed.get });
     number(" keep=", counts.>select { certificate.Kept.get });
     io.print("\n");
-    line(
-    , "certificate: "
-    , if(forest.equal(certificate.cost(counts), solution.>select { distance.Cost.get })) {
-        "valid; cost agrees"
-      } else {
-        "valid; cost disagrees"
-      }
-    )
+    line (
+      , "certificate: "
+      , if (forest.equal(certificate.cost(counts), solution.>select { distance.Cost.get })) {
+          "valid; cost agrees";
+        } else {
+          "valid; cost disagrees";
+        }
+      );
   } else {
-    io.print("certificate: invalid mapping\n")
-  }
+    io.print("certificate: invalid mapping\n");
+  };
 }
 
 pub fn control(title: String, source: forest.Tree, target: forest.Tree, mapping: Array[I32]) {
   io.print(text.string_concat("control: ", title));
-  line(" -> ", if(certificate.valid(source, target, mapping)) { "accepted" } else { "rejected" })
+  line(" -> ", if (certificate.valid(source, target, mapping)) { "accepted" } else { "rejected" });
 }

@@ -15,7 +15,7 @@ fn call_pair_explicit(x: ., y: .) -> . & . { __pair__[.][.](x, y) }
 // Three-binder callee: `__either__`'s scheme is
 // `∀A B C. ((A | B) & (A -> C) & (B -> C)) -> C`. Every binder explicit.
 fn call_either_explicit(s: . | .) {
-  __either__[.][.][.](s, .(l: .) -> . { l }, .(r: .) -> . { r })
+  __either__[.][.][.](s, .(l: .) -> . { l }, .(r: .) -> . { r });
 }
 
 // Multi-curry-layer call: `foo`'s type is two consecutive
@@ -30,5 +30,5 @@ fn call_foo_explicit() { foo[.](())[.](()) }
 pub fn main() {
   let payload = call_id_explicit(call_foo_explicit());
   let arm = call_either_explicit(__left__[.][.](payload));
-  __fst__[.][.](call_pair_explicit(payload, arm))
+  __fst__[.][.](call_pair_explicit(payload, arm));
 }

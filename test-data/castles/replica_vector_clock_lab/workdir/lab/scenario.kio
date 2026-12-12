@@ -10,13 +10,13 @@ import macros/row_macros { macro select }
 import macros/spine_macros { macro widen_sum }
 import result/result as result;
 
-fn after_resolution(
-, first: replica.Replica
-, second: replica.Replica
-, third: replica.Replica
-, delayed: core.List[replica.Message]
-, change: replica.Change
-) {
+fn after_resolution (
+  , first: replica.Replica
+  , second: replica.Replica
+  , third: replica.Replica
+  , delayed: core.List[replica.Message]
+  , change: replica.Change
+  ) {
   let .(resolved, resolution) = change;
   let second = replica.deliver(second, resolution);
   let third = replica.deliver(third, resolution);
@@ -35,7 +35,7 @@ fn after_resolution(
   report.snapshot("after B updates key 20", second);
   report.flag("final A=B=", replica.converged(resolved, second));
   report.flag("final B=C=", replica.converged(second, third));
-  report.read("read key 20: ", third, 20)
+  report.read("read key 20: ", third, 20);
 }
 
 pub fn run() {
@@ -47,34 +47,42 @@ pub fn run() {
   let .(b, b1) = replica.write(replica.empty(beta), 10, 20);
   let .(_b, b2) = replica.write(b, 20, 200);
   let .(_c, c1) = replica.write(replica.empty(gamma), 10, 30);
-  report.line(
-  , "a1 / a2: "
-  , clock.describe(clock.compare(
-    , a1.>select { replica.Payload.get }.>select { replica.Stamp.get }
-    , a2.>select { replica.Payload.get }.>select { replica.Stamp.get }
-    ))
-  );
-  report.line(
-  , "a2 / a1: "
-  , clock.describe(clock.compare(
-    , a2.>select { replica.Payload.get }.>select { replica.Stamp.get }
-    , a1.>select { replica.Payload.get }.>select { replica.Stamp.get }
-    ))
-  );
-  report.line(
-  , "a2 / b1: "
-  , clock.describe(clock.compare(
-    , a2.>select { replica.Payload.get }.>select { replica.Stamp.get }
-    , b1.>select { replica.Payload.get }.>select { replica.Stamp.get }
-    ))
-  );
-  report.line(
-  , "b1 / b1: "
-  , clock.describe(clock.compare(
-    , b1.>select { replica.Payload.get }.>select { replica.Stamp.get }
-    , b1.>select { replica.Payload.get }.>select { replica.Stamp.get }
-    ))
-  );
+  report.line (
+    , "a1 / a2: "
+    , clock.describe (
+        , clock.compare (
+            , a1.>select { replica.Payload.get }.>select { replica.Stamp.get }
+            , a2.>select { replica.Payload.get }.>select { replica.Stamp.get }
+            )
+        )
+    );
+  report.line (
+    , "a2 / a1: "
+    , clock.describe (
+        , clock.compare (
+            , a2.>select { replica.Payload.get }.>select { replica.Stamp.get }
+            , a1.>select { replica.Payload.get }.>select { replica.Stamp.get }
+            )
+        )
+    );
+  report.line (
+    , "a2 / b1: "
+    , clock.describe (
+        , clock.compare (
+            , a2.>select { replica.Payload.get }.>select { replica.Stamp.get }
+            , b1.>select { replica.Payload.get }.>select { replica.Stamp.get }
+            )
+        )
+    );
+  report.line (
+    , "b1 / b1: "
+    , clock.describe (
+        , clock.compare (
+            , b1.>select { replica.Payload.get }.>select { replica.Stamp.get }
+            , b1.>select { replica.Payload.get }.>select { replica.Stamp.get }
+            )
+        )
+    );
   let forward = [* a1, b1, a2, b2, c1, a2, b1 *];
   let shuffled = [* b2, a2, c1, b1, a1, b2, c1 *];
   let first = replica.replay(replica.empty(alpha), forward);
@@ -85,19 +93,19 @@ pub fn run() {
   report.snapshot("shuffled C", third);
   report.flag("delivery order A=B=", replica.converged(first, second));
   report.flag("delivery order B=C=", replica.converged(second, third));
-  report.flag(
-  , "whole replay is idempotent="
-  , replica.converged(first, replica.replay(first, forward))
-  );
+  report.flag (
+    , "whole replay is idempotent="
+    , replica.converged(first, replica.replay(first, forward))
+    );
   report.read("read key 10: ", first, 10);
   report.read("read key 20: ", first, 20);
   report.read("read key 99: ", first, 99);
   report.rejection("resolve unknown choice: ", replica.resolve(first, 10, 999));
   report.rejection("resolve singleton: ", replica.resolve(first, 20, 200));
   report.rejection("resolve absent key: ", replica.resolve(first, 99, 0));
-  result.fold(
-  , .(change: replica.Change) { after_resolution(first, second, third, forward, change) }
-  , .(error: replica.Fault) { report.line("resolution failed: ", report.fault(error)) }
-  , replica.resolve(first, 10, 20)
-  )
+  result.fold (
+    , .(change: replica.Change) { after_resolution(first, second, third, forward, change) }
+    , .(error: replica.Fault) { report.line("resolution failed: ", report.fault(error)) }
+    , replica.resolve(first, 10, 20)
+    );
 }

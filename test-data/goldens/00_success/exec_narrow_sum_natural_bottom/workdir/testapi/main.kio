@@ -8,27 +8,27 @@ import testapi/io { fn print }
 
 fn drop_right_bottom[A](value: A) -> A {
   let narrowed = narrow_sum_(__left__[A][!](value));
-  narrowed
+  narrowed;
 }
 
 fn drop_left_bottom[A](value: A) -> A {
   let narrowed = narrow_sum_(__right__[!][A](value));
-  narrowed
+  narrowed;
 }
 
 fn only_bottom(value: !) -> ! { let narrowed = narrow_sum_(__left__[!][!](value)); narrowed }
 
 equiv right_bottom_law[A](value: A) {
   drop_right_bottom(value);
-  value
+  value;
 }
 
 equiv left_bottom_law[A](value: A) {
   drop_left_bottom(value);
-  value
+  value;
 }
 
 pub fn main() {
   print(drop_right_bottom("right Bottom removed\n"[String]));
-  print(drop_left_bottom("left Bottom removed\n"[String]))
+  print(drop_left_bottom("left Bottom removed\n"[String]));
 }

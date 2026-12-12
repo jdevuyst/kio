@@ -1,7 +1,7 @@
 dep library;
 
 source {
-  path "../queue.pkg.kio"
+  path "../queue.pkg.kio";
 }
 
 rehost library/list/list to queue_host;

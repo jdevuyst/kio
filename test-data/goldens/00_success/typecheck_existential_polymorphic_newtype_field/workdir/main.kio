@@ -15,16 +15,18 @@ type { Wrapped <S>: [R] (S -> R) -> R { pub mk; pub get } }
 // polymorphic CPS function directly; the existential is inferred
 // from the function's `S -> R` parameter type.
 fn wrap[S](v: S) -> Wrapped {
-  Wrapped.mk[S](.[R](k: S -> R) -> R { k(v) })
+  Wrapped.mk[S](.[R](k: S -> R) -> R { k(v) });
 }
 
 // Continuation receives the polymorphic CPS function under the
 // continuation's skolem `[S]`. The continuation applies the inner
 // polytype at its own `[R]` (here picked as `.`) and discards.
 fn discard(w: Wrapped) {
-  Wrapped.get(w)[.](.[S](cps: [R] (S -> R) -> R) {
-    cps[.](.(_x) { () })
-  })
+  Wrapped.get(w)[.] (
+    , .[S](cps: [R] (S -> R) -> R) {
+        cps[.](.(_x) { () });
+      }
+    );
 }
 
 // Force the polymorphic payload to its `. -> .` instantiation
@@ -32,9 +34,11 @@ fn discard(w: Wrapped) {
 // continuation's expected outer-frame return type, exercising the
 // rank-2 instantiation under the skolem.
 fn force_unit(w: Wrapped) {
-  Wrapped.get(w)[.](.[S](cps: [R] (S -> R) -> R) {
-    cps[.](.(_x: S) -> . { () })
-  })
+  Wrapped.get(w)[.] (
+    , .[S](cps: [R] (S -> R) -> R) {
+        cps[.](.(_x: S) -> . { () });
+      }
+    );
 }
 
 pub fn main() { let wrapped = wrap[.](()); discard(wrapped); force_unit(wrapped) }

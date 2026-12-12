@@ -3,10 +3,10 @@ pkg typecheck_transparent_alias_rigid_mismatch;
 build {
   target js {
     out "out/js/";
-    baseline es2020
-  }
+    baseline es2020;
+  };
 }
 
 bridge {
-  api
+  api;
 }

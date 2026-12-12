@@ -4,15 +4,15 @@ import lit { type Bool; type Str; type U8 }
 
 equiv int_reflexive() {
   1[U8];
-  1[U8]
+  1[U8];
 }
 
 equiv bool_reflexive() {
   .t[Bool];
-  .t[Bool]
+  .t[Bool];
 }
 
 equiv str_reflexive() {
   "hi"[Str];
-  "hi"[Str]
+  "hi"[Str];
 }

@@ -7,5 +7,5 @@ pub type Box[A] = _rehost_gdgphcgfcphdhegphcgf.Box[A];
 pub fn boxed[A](value: A) -> Box[A] { Box.mk[A][.]((value, ())) }
 
 pub fn extract[A](boxed: Box[A]) -> A {
-  Box.get[A](boxed)[A](.[X](first: A, _rest: X) { first })
+  Box.get[A](boxed)[A](.[X](first: A, _rest: X) { first });
 }

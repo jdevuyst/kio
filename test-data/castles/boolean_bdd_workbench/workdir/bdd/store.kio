@@ -27,98 +27,100 @@ pub fn terminal(id: Node_id) -> Bool { arith.lt_i32(id.>Node_id.get, 2) }
 pub fn truth(id: Node_id) -> Bool { same_id(id, true_id()) }
 
 pub fn from_bool(b: Bool) -> Node_id {
-  if(b) { true_id() } else { false_id() }
+  if (b) { true_id() } else { false_id() };
 }
 
 pub fn empty() -> Store { (Nodes.mk(lists.nil[_]), Next.mk(2), Reused.mk(0), Reduced.mk(0)) }
 
 pub fn size(s: Store) -> I32 {
-  walk.length(s.>select { Nodes.get })
+  walk.length(s.>select { Nodes.get });
 }
 
 pub fn lookup(s: Store, id: Node_id) -> Node | . {
-  match(walk.find(.(key: Node_id, _node: Node) { same_id(key, id) }, s.>select { Nodes.get })) {
+  match (walk.find(.(key: Node_id, _node: Node) { same_id(key, id) }, s.>select { Nodes.get })) {
     .(_key: Node_id, node: Node) { node.>widen_sum };
-    .{ ().>widen_sum }
-  }
+    .{ ().>widen_sum };
+  };
 }
 
 pub fn top(s: Store, id: Node_id) -> I32 {
-  match(lookup(s, id)) {
+  match (lookup(s, id)) {
     .(n: Node) {
-      n.>select { Level.get }
+      n.>select { Level.get };
     };
-    .{ 3 }
-  }
+    .{ 3 };
+  };
 }
 
 pub fn branch(s: Store, id: Node_id, at: I32, high_branch: Bool) -> Node_id {
-  match(lookup(s, id)) {
+  match (lookup(s, id)) {
     .(n: Node) {
-      if(arith.eq_i32(n.>select { Level.get }, at)) {
-        if(high_branch) {
-          n.>select { High.get }
+      if (arith.eq_i32(n.>select { Level.get }, at)) {
+        if (high_branch) {
+          n.>select { High.get };
         } else {
-          n.>select { Low.get }
-        }
+          n.>select { Low.get };
+        };
       } else {
-        id
-      }
+        id;
+      };
     };
-    .{ id }
-  }
+    .{ id };
+  };
 }
 
 fn same_node(a: Node, b: Node) -> Bool {
-  logic.and(
-  , arith.eq_i32(a.>select { Level.get }, b.>select { Level.get })
-  , logic.and(
-    , same_id(a.>select { Low.get }, b.>select { Low.get })
-    , same_id(a.>select { High.get }, b.>select { High.get })
-    )
-  )
+  logic.and (
+    , arith.eq_i32(a.>select { Level.get }, b.>select { Level.get })
+    , logic.and (
+        , same_id(a.>select { Low.get }, b.>select { Low.get })
+        , same_id(a.>select { High.get }, b.>select { High.get })
+        )
+    );
 }
 
 pub fn intern(s: Store, level: I32, low: Node_id, high: Node_id) -> Store & Node_id {
-  if(same_id(low, high)) {
+  if (same_id(low, high)) {
     (
-    , (
-      , Nodes.mk(s.>select { Nodes.get })
-      , Next.mk(s.>select { Next.get })
-      , Reused.mk(s.>select { Reused.get })
-      , Reduced.mk(arith.add_i32(s.>select { Reduced.get }, 1))
-      )
-    , low
-    )
-  } else {
-    let node = (Level.mk(level), Low.mk(low), High.mk(high));
-    match(walk.find(
-    , .(_key: Node_id, existing: Node) { same_node(node, existing) }
-    , s.>select { Nodes.get }
-    )) {
-      .(id: Node_id, _existing: Node) {
-        (
-        , (
+      , (
           , Nodes.mk(s.>select { Nodes.get })
           , Next.mk(s.>select { Next.get })
-          , Reused.mk(arith.add_i32(s.>select { Reused.get }, 1))
-          , Reduced.mk(s.>select { Reduced.get })
+          , Reused.mk(s.>select { Reused.get })
+          , Reduced.mk(arith.add_i32(s.>select { Reduced.get }, 1))
           )
-        , id
-        )
+      , low
+      );
+  } else {
+    let node = (Level.mk(level), Low.mk(low), High.mk(high));
+    match (
+      , walk.find (
+          , .(_key: Node_id, existing: Node) { same_node(node, existing) }
+          , s.>select { Nodes.get }
+          )
+      ) {
+      .(id: Node_id, _existing: Node) {
+        (
+          , (
+              , Nodes.mk(s.>select { Nodes.get })
+              , Next.mk(s.>select { Next.get })
+              , Reused.mk(arith.add_i32(s.>select { Reused.get }, 1))
+              , Reduced.mk(s.>select { Reduced.get })
+              )
+          , id
+          );
       };
       .{
         let id = Node_id.mk(s.>select { Next.get });
         (
-        , (
-          , Nodes.mk(lists.cons((id, node), s.>select { Nodes.get }))
-          , Next.mk(arith.add_i32(s.>select { Next.get }, 1))
-          , Reused.mk(s.>select { Reused.get })
-          , Reduced.mk(s.>select { Reduced.get })
-          )
-        , id
-        )
-      }
-    }
-  }
+          , (
+              , Nodes.mk(lists.cons((id, node), s.>select { Nodes.get }))
+              , Next.mk(arith.add_i32(s.>select { Next.get }, 1))
+              , Reused.mk(s.>select { Reused.get })
+              , Reduced.mk(s.>select { Reduced.get })
+              )
+          , id
+          );
+      };
+    };
+  };
 }

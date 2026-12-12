@@ -11,25 +11,25 @@ import testapi/fmt as fmt;
 import testapi/io as io;
 
 fn result(expr: ast.Expr, fuel: I32) {
-  match(evaluator.evaluate(expr, fuel)) {
+  match (evaluator.evaluate(expr, fuel)) {
     .(value: values.Value) { io.print(values.render(value)) };
-    .(error: String) { io.print("evaluation error: "); io.print(error) }
-  }
+    .(error: String) { io.print("evaluation error: "); io.print(error) };
+  };
 }
 
 fn program(tokens: input.Tokens, fuel: I32) {
-  match(parser.parse(tokens)) {
+  match (parser.parse(tokens)) {
     .(expr: ast.Expr) { result(expr, fuel) };
-    .(error: String) { io.print("parse error: "); io.print(error) }
-  }
+    .(error: String) { io.print("parse error: "); io.print(error) };
+  };
 }
 
 pub fn case_result(title: String, budget: String, tokens: input.Tokens) {
   io.print(title);
   io.print(": ");
-  match(fmt.string_to_int(budget)) {
+  match (fmt.string_to_int(budget)) {
     .(fuel: I32) { program(tokens, fuel) };
-    .{ io.print("input error: invalid fuel budget") }
+    .{ io.print("input error: invalid fuel budget") };
   };
-  io.print("\n")
+  io.print("\n");
 }

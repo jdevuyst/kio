@@ -33,31 +33,31 @@ pub fn bad_token(text: String) -> Token { (Bad.mk(text).>widen_sum)[Token] }
 pub fn place(t: Token, at: I32) -> Placed { (Tok.mk(t), At.mk(at)) }
 
 pub fn tok_of(p: Placed) -> Token {
-  p.>select { Tok.get }
+  p.>select { Tok.get };
 }
 
 pub fn at_of(p: Placed) -> I32 {
-  p.>select { At.get }
+  p.>select { At.get };
 }
 
 /// How a token prints in the echoed infix line. A `Bad` token echoes the raw
 /// text it was read from, so the reader sees exactly what the calculator saw.
 fn token_text(t: Token) -> String {
-  match(t) {
+  match (t) {
     (
-    , .(n: Num) {
-        int_to_string(n.>select { Num.get })
-      }
-    , .(o: Oper) {
-        symbol(o.>select { Oper.get })
-      }
-    , .(_l: Lparen) { "(" }
-    , .(_r: Rparen) { ")" }
-    , .(b: Bad) {
-        b.>select { Bad.get }
-      }
-    )
-  }
+      , .(n: Num) {
+          int_to_string(n.>select { Num.get });
+        }
+      , .(o: Oper) {
+          symbol(o.>select { Oper.get });
+        }
+      , .(_l: Lparen) { "(" }
+      , .(_r: Rparen) { ")" }
+      , .(b: Bad) {
+          b.>select { Bad.get };
+        }
+      );
+  };
 }
 
 pub fn placed_text(p: Placed) -> String { token_text(tok_of(p)) }

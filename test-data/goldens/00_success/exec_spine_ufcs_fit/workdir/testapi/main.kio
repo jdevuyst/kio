@@ -15,8 +15,8 @@ fn coerce(p: String & I32) -> String | I32 { p.>fit }
 pub fn main() {
   let widened = coerce(("fit via UFCS\n", 0));
   let out =
-    match(widened) {
-      (.(s: String) { s }, .(n: I32) { int_to_string(n) })
+    match (widened) {
+      (.(s: String) { s }, .(n: I32) { int_to_string(n) });
     };
-  print(out)
+  print(out);
 }

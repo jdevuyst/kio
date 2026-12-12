@@ -37,11 +37,16 @@ pub type { Functor[*F]: [A][B] ((A -> B) & F[A]) -> F[B] { pub mk; pub get } }
 // the present payload through the user's step `s`, re-wrapping the
 // absent case unchanged.
 fn leaf_functor() -> Functor[Leaf] {
-  Functor.mk[Leaf](.[A][B](s, m) {
-    match(Leaf.get(m)) {
-      (.(p: Present[A]) { Leaf.mk(some(s(Present.get[A](p)))) }, .(_u: .) { Leaf.mk(none[B](())) })
-    }
-  })
+  Functor.mk[Leaf] (
+    , .[A][B](s, m) {
+        match (Leaf.get(m)) {
+          (
+            , .(p: Present[A]) { Leaf.mk(some(s(Present.get[A](p)))) }
+            , .(_u: .) { Leaf.mk(none[B](())) }
+            );
+        };
+      }
+    );
 }
 
 // Exercise the instance on a present leaf: brand a String into a
@@ -53,9 +58,9 @@ fn use_instance() -> String {
   let inst = leaf_functor();
   let m = Leaf.mk(some("functor on alias carrier"[String]));
   let mapped = Functor.get(inst)[String][String](.(s: String) { string_concat(s, " ok\n") }, m);
-  match(Leaf.get(mapped)) {
-    (.(p: Present[String]) { Present.get[String](p) }, .(_u: .) { "absent\n" })
-  }
+  match (Leaf.get(mapped)) {
+    (.(p: Present[String]) { Present.get[String](p) }, .(_u: .) { "absent\n" });
+  };
 }
 
 pub fn main() { print(use_instance()) }

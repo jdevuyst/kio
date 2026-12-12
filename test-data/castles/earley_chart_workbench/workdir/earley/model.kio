@@ -27,55 +27,55 @@ pub fn category(id: I32) -> Symbol { Nonterminal.mk(id).>widen_sum }
 pub fn production(left: I32, right: Array[Symbol]) -> Production { (Lhs.mk(left), Rhs.mk(right)) }
 
 pub fn left(rule: Production) -> I32 {
-  rule.>select { Lhs.get }
+  rule.>select { Lhs.get };
 }
 
 pub fn right(rule: Production) -> Array[Symbol] {
-  rule.>select { Rhs.get }
+  rule.>select { Rhs.get };
 }
 
 pub fn item(rule: I32, position: I32, start: I32) -> Item {
-  (Production_index.mk(rule), Dot.mk(position), Origin.mk(start))
+  (Production_index.mk(rule), Dot.mk(position), Origin.mk(start));
 }
 
 pub fn rule_index(state: Item) -> I32 {
-  state.>select { Production_index.get }
+  state.>select { Production_index.get };
 }
 
 pub fn position(state: Item) -> I32 {
-  state.>select { Dot.get }
+  state.>select { Dot.get };
 }
 
 pub fn start(state: Item) -> I32 {
-  state.>select { Origin.get }
+  state.>select { Origin.get };
 }
 
 pub fn advance(state: Item) -> Item {
-  item(
-  , state.>select { Production_index.get }
-  , arith.add_i32(state.>select { Dot.get }, 1)
-  , state.>select { Origin.get }
-  )
+  item (
+    , state.>select { Production_index.get }
+    , arith.add_i32(state.>select { Dot.get }, 1)
+    , state.>select { Origin.get }
+    );
 }
 
 pub fn same(a: Item, b: Item) -> Bool {
-  if(numbers.equal(a.>select { Production_index.get }, b.>select { Production_index.get })) {
-    if(numbers.equal(a.>select { Dot.get }, b.>select { Dot.get })) {
-      numbers.equal(a.>select { Origin.get }, b.>select { Origin.get })
+  if (numbers.equal(a.>select { Production_index.get }, b.>select { Production_index.get })) {
+    if (numbers.equal(a.>select { Dot.get }, b.>select { Dot.get })) {
+      numbers.equal(a.>select { Origin.get }, b.>select { Origin.get });
     } else {
-      .f
-    }
+      .f;
+    };
   } else {
-    .f
-  }
+    .f;
+  };
 }
 
 pub fn finished(grammar: Grammar, state: Item) -> Bool {
   let rule = arrays.array_get(grammar, state.>select { Production_index.get });
-  numbers.equal(state.>select { Dot.get }, arrays.array_len(rule.>select { Rhs.get }))
+  numbers.equal(state.>select { Dot.get }, arrays.array_len(rule.>select { Rhs.get }));
 }
 
 pub fn next(grammar: Grammar, state: Item) -> Symbol {
   let rule = arrays.array_get(grammar, state.>select { Production_index.get });
-  arrays.array_get(rule.>select { Rhs.get }, state.>select { Dot.get })
+  arrays.array_get(rule.>select { Rhs.get }, state.>select { Dot.get });
 }

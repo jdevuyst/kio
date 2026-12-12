@@ -11,10 +11,10 @@ type Replies = (. -> I32) & (. -> I32);
 fn step(reenter: . -> Replies, _state: .) -> . | Replies {
   let direct = .() -> I32 { 41 };
   let saved = .() -> I32 { let .(answer, _again) = reenter(); answer() };
-  (direct, saved).>widen_sum
+  (direct, saved).>widen_sum;
 }
 
 pub fn main() {
   let .(_direct, saved) = iter.loop_reentry(step, ());
-  io.print(fmt.i32_to_string(saved()))
+  io.print(fmt.i32_to_string(saved()));
 }

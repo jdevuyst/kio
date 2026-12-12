@@ -5,13 +5,13 @@ build {
     out "out/python/";
     baseline v3_10;
     naming {
-      package "app"
-    }
-  }
+      package "app";
+    };
+  };
 }
 
 bridge {
   shared;
   a_b;
-  a/b
+  a/b;
 }

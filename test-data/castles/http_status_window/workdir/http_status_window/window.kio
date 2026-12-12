@@ -11,46 +11,46 @@ pub type Entry = {
   Path: String;
   Status: String;
   Bytes: String;
-  Family: String
+  Family: String;
 };
 
 pub fn raw_window() -> String {
   "00|GET |/alpha |200|0532\n01|POST|/order |503|0000\n02|GET |/cache "
-  "|304|0128\n03|HEAD|/login |404|0042\n"
+  "|304|0128\n03|HEAD|/login |404|0042\n";
 }
 
 fn field(start: I32, end: I32) -> String { text.string_slice(raw_window(), start, end) }
 
 fn status_family_digit(status: String, digit: String) -> Bool {
-  text.string_eq(text.string_slice(status, 0, 1), digit)
+  text.string_eq(text.string_slice(status, 0, 1), digit);
 }
 
 pub fn family_label(status: String) -> String {
-  if(status_family_digit(status, "2")) {
-    "success"
-  } else if(status_family_digit(status, "3")) {
-    "redirect"
-  } else if(status_family_digit(status, "4")) {
-    "client_error"
-  } else if(status_family_digit(status, "5")) {
-    "server_error"
+  if (status_family_digit(status, "2")) {
+    "success";
+  } else if (status_family_digit(status, "3")) {
+    "redirect";
+  } else if (status_family_digit(status, "4")) {
+    "client_error";
+  } else if (status_family_digit(status, "5")) {
+    "server_error";
   } else {
-    "other"
-  }
+    "other";
+  };
 }
 
-fn make_entry(
-, ordinal_start: I32
-, ordinal_end: I32
-, method_start: I32
-, method_end: I32
-, path_start: I32
-, path_end: I32
-, status_start: I32
-, status_end: I32
-, bytes_start: I32
-, bytes_end: I32
-) -> Entry {
+fn make_entry (
+  , ordinal_start: I32
+  , ordinal_end: I32
+  , method_start: I32
+  , method_end: I32
+  , path_start: I32
+  , path_end: I32
+  , status_start: I32
+  , status_end: I32
+  , bytes_start: I32
+  , bytes_end: I32
+  ) -> Entry {
   let code = field(status_start, status_end);
   record {
     Ordinal.mk(field(ordinal_start, ordinal_end));
@@ -58,8 +58,8 @@ fn make_entry(
     Path.mk(field(path_start, path_end));
     Status.mk(code);
     Bytes.mk(field(bytes_start, bytes_end));
-    Family.mk(family_label(code))
-  }
+    Family.mk(family_label(code));
+  };
 }
 
 pub fn entry00() -> Entry { make_entry(0, 2, 3, 6, 8, 14, 16, 19, 20, 24) }

@@ -22,5 +22,5 @@ pub fn main() {
   let ours = lcs.align(scan.base_lines(doc), scan.our_lines(doc));
   let theirs = lcs.align(scan.base_lines(doc), scan.their_lines(doc));
   let found_anchors = merge.anchors(ours, theirs);
-  render.report(doc, ours, theirs, found_anchors, merge.regions(doc, found_anchors))
+  render.report(doc, ours, theirs, found_anchors, merge.regions(doc, found_anchors));
 }

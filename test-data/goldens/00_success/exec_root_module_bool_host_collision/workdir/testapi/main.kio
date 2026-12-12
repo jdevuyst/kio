@@ -28,5 +28,5 @@ pub fn main() {
   // package file's host function signatures, so it stays the type;
   // the two `Bool`s coexist with distinct meanings.
   print(string_concat("host  eq   = ", string_concat(bool_to_string(string_eq("a", "a")), "\n")));
-  print(string_concat("host  neq  = ", string_concat(bool_to_string(string_eq("a", "b")), "\n")))
+  print(string_concat("host  neq  = ", string_concat(bool_to_string(string_eq("a", "b")), "\n")));
 }

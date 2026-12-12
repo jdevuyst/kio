@@ -5,10 +5,10 @@ import macros/control { macro scope }
 
 equiv passes() {
   scope { let x = (); x };
-  ()
+  ();
 }
 
 equiv fails() {
   foo();
-  bar()
+  bar();
 }

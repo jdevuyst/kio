@@ -9,9 +9,9 @@ import testapi/io { fn print }
 // `match` derives its result type from the clauses. Both arms here
 // return `String`, so the direct result type is `String`.
 fn render(v: I32 | String) -> String {
-  match(v) {
-    (.(n: I32) { int_to_string(n) }, .(s: String) { s })
-  }
+  match (v) {
+    (.(n: I32) { int_to_string(n) }, .(s: String) { s });
+  };
 }
 
 pub fn main() { print(render(widen_sum("match! derived: ok\n"[String]))) }

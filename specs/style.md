@@ -32,45 +32,49 @@ When the block breaks, the opener `{` stays on the head's line, the body sits at
 
 ```kio
 fn choose() {
-  if(ready) { run() } else { wait() }
+  if (ready) { run() } else { wait() };
 }
 ```
 
-**Block macro calls.** Formatting preserves the written prefix groups and blocks; it does not rewrite their projection into a direct call. An ordered trailing-block chain chooses one outer arm layout. It is compact only when the complete chain fits, every arm is eligible for compact layout, and no comment or unconditional break prevents flattening. Otherwise every arm expands, including empty arms and otherwise-short arms. Expressions inside the arms make independent layout decisions. The rule applies structurally to every macro head and continuation label, without consulting declarations or exposure kinds. Thus a short `do(bind) { run() }` is compact; an enclosing executable block expands around it. Empty blocks are compact `{}` or expanded braces on separate lines.
+**Block macro calls.** Formatting preserves the written prefix groups and blocks; it does not rewrite their projection into a direct call. An ordered trailing-block chain chooses one outer arm layout. It is compact only when the complete chain fits, every arm is eligible for compact layout, and no comment or unconditional break prevents flattening. Otherwise every arm expands, including empty arms and otherwise-short arms. Expressions inside the arms make independent layout decisions. The rule applies structurally to every macro head and continuation label, without consulting declarations or exposure kinds. Thus a short `do (bind) { run() }` is compact; an enclosing executable block expands around it. Empty blocks are compact `{}` or expanded braces on separate lines.
 
 ```kio
-if(ready) {
-  do(bind) { run() }
+if (ready) {
+  do (bind) { run() };
 } else {
-  wait()
+  wait();
 }
 ```
 
 **Final labelled-block elision.** When the final labelled block contains exactly one complete unspliced block macro call and its parent is not reverse-spliced, its wrapper braces are omitted if doing so preserves all comments. This is structural, not a special rule for the names `if` or `else`:
 
 ```kio
-if(a) { x } else if(b) { y } else { z }
+if (a) { x } else if (b) { y } else { z }
 ```
 
-The nested call owns all following labelled blocks and shares the enclosing chain's arm-layout decision. A non-final outer block keeps its braces, as does a block containing several expressions, a local binding, a non-block-call expression, or wrapper-attached comments. For example, the braces in `outer(x) { a() } fallback { inner(y) { b() } } cleanup { c() }` remain necessary: `cleanup` belongs to `outer`.
+The nested call owns all following labelled blocks and shares the enclosing chain's arm-layout decision. A non-final outer block keeps its braces, as does a block containing several expressions, a local binding, a non-block-call expression, or wrapper-attached comments. For example, the braces in `outer (x) { a() } fallback { inner (y) { b() } } cleanup { c() }` remain necessary: `cleanup` belongs to `outer`.
 
 A spliced child retains its label braces:
-`outer(a) { A } label { inner(b) { B }.<r }`. Grouping a spliced child does
+`outer (a) { A } label { inner (b) { B }.<r }`. Grouping a spliced child does
 not make it eligible for elision. A reverse-spliced parent also retains its
 own final-label braces, even when the child is unspliced:
-`outer(a) { A } label { inner(b) { B } }.<r`. The same applies to `.<<` and
+`outer (a) { A } label { inner (b) { B } }.<r`. The same applies to `.<<` and
 grouping around the parent. These braces are required input syntax, not just
 a formatter preference. Direct and forward-spliced chains still elide eligible
 braces; a deeper ordinary chain inside an explicit outer block may also elide.
 
 **Block prefixes.** Every nonempty written prefix uses ordinary argument-list
-parentheses: `if(condition) { … }`, `outer(convert(value)) { … }`, and
-`form(a, b) { … }`. One product uses `form((a, b)) { … }`. Direct
-`form() { … }` supplies one unit value; `form { … }` has no prefix values.
+parentheses: `if (condition) { … }`, `outer (convert(value)) { … }`, and
+`form (a, b) { … }`. One product uses `form ((a, b)) { … }`. Direct
+`form () { … }` supplies one unit value; `form { … }` has no prefix values.
 The formatter retains the prefix-list parentheses for every expression shape,
 including names, literals and operators. Nested block calls stay inside that
-list, as in `outer(inner(value) { child }) { body }`. Comments within the
-prefix list remain attached to their arguments and delimiters.
+list, as in `outer (inner (value) { child }) { body }`. Comments within the
+prefix list remain attached to their arguments and delimiters. A call with
+trailing blocks has a space before its first written prefix group, even when
+the whole call fits on one line. Later groups choose their own spacing, as in
+`identity (accept)() { () }`. A block without a prefix follows its head
+after one space, as in `scope { run() }`.
 
 Comments between a closing brace and a continuation label stay at that block boundary. They do not change which call owns the label. Parsing and formatting require no macro-provider lookup.
 
@@ -100,7 +104,7 @@ When an ordinary module-body `fn` carries both `pub` and `pure`, `kio fmt` emits
 
 ## Comma-separated lists: A1 (width-driven, leading commas when broken)
 
-Every comma-separated list in Kio follows the same **A1 layout**, driven by width uniformly:
+Calls, value parameters, tuple expressions and variadic literals share the same **A1 layout**.
 
 - **0–1 items.** Width alone does not break the list; comments and forced
   breaks inside an item still require the broken layout described below.
@@ -109,30 +113,29 @@ Every comma-separated list in Kio follows the same **A1 layout**, driven by widt
 The multi-line form puts a leading comma on every item, including the first:
 
 ```kio
-fn merge_sorted_runs[A](
-, left_run: List[A]
-, right_run: List[A]
-, compare_elements: A -> A -> Bool
-, size_limit: I32
-) -> List[A] { left_run }
+fn merge_sorted_runs[A] (
+  , left_run: List[A]
+  , right_run: List[A]
+  , compare_elements: A -> A -> Bool
+  , size_limit: I32
+  ) -> List[A] { left_run }
 ```
 
-- The opener (`(`, `<`, `{`) is the **last token on the introducing line** — same line as the function name, type name, etc.
-- Commas at the introducing line's **inherited base column**, each followed by a space and the item (including the first). Choosing a broken structural layout does not itself add indentation.
-- **A multi-line item anchors at its content column.** The comma-and-space prefix acts as one +2 nesting level: an item that spans multiple lines lays out exactly as it would at the start of a line, translated to its content column (the comma column + 2). A lambda item's broken block body therefore sits at +2 from the lambda's own header and its closing `}` returns to the item's content column (the § Block bodies rule, anchored at the construct's head) — never level with the commas. A nested list item indents its own items from the item's content column the same way.
-- The closer (`)`, `}`) sits on its own line at the **same base column** as the commas.
-- The continuation after the closer (`-> R`, `{ … }`, `;`) follows on the closer's line.
+- The opener stays on the introducing line. A function or macro name takes a space before a broken argument group. The same rule applies after a named declaration head and between consecutive groups. A compact group stays attached, as in `send(order, address)` or `decode[Payment](payload)`. A macro with trailing blocks also spaces its first compact prefix group.
+- Each comma starts two columns inside the introducing line's indentation. The space after it places the item's text two columns farther in. A nested group measures its indentation from that item's content column.
+- The closing delimiter lines up with the commas. The next group, return annotation or block opener can continue on the closer's line.
+- A lambda keeps its introducing dot against its first delimiter, including in broken parameter lists. The lambda body's closing brace returns to the lambda's own indentation.
 
 ```kio
-fn filter[A](keep: A -> Bool, xs: List[A]) -> List[A] {
-  reverse(fold_list(
-  , xs
-  , nil[A](())
-  , .(carry: List[A], x: A) -> List[A] {
-      if(keep(x)) { cons(x, carry) } else { carry }
-    }
-  ))
-}
+prepare_confirmation_email (
+  , customer_email_address
+  , translate (
+      , preferred_language
+      , "Your receipt for order {order_number} is ready to download"
+      , receipt_template_arguments
+      )
+  , receipt_attachment
+  )
 ```
 
 **Cascading on unconditional breaks.** A list whose flat form fits the budget but contains an unconditional break (a wide sub-expression that already broke, a captured comment that forces multi-line, etc.) breaks too — the trigger is "doesn't fit *or* contains a forced break." A flat list can only contain other already-flat docs.
@@ -153,7 +156,7 @@ type constructors, value instantiation and literal-carrier annotations. Function
 
 Existing nominal types use ordinary RHS references: `type Row = Existing & { Added: . };`. Formatting retains the written reference and its type arguments without introducing another declaration.
 
-Inline `match` clauses are entries of a trailing product block, separated by semicolons: `match(v) { .() { 0 }; .[B](n: B) -> I32 { 1 } }`. The block uses the block-call layout above. A preassembled product of clauses, supplied as `match(v) { clauses }`, keeps the ordinary comma-list layout at the product's definition.
+Inline `match` clauses are entries of a trailing product block, separated by semicolons: `match (v) { .() { 0 }; .[B](n: B) -> I32 { 1 } }`. The block uses the block-call layout above. A preassembled product of clauses, supplied as `match (v) { clauses }`, keeps the ordinary comma-list layout at the product's definition.
 
 **Single-element lists do not break solely because of length.** Comments and
 forced breaks still take precedence; otherwise an over-budget single item
@@ -163,30 +166,30 @@ The trade-off this policy accepts is that adding or removing an item can reflow 
 
 ## Semicolon clause blocks
 
-Semicolon-delimited blocks use one `;` between entries and none at either
-edge in canonical output. `kio fmt` emits one entry per line when the block
-breaks. Admitted leading/trailing separators and repeated runs are removed;
-the owning grammar determines whether runs and empty bodies are admitted.
-This applies to fields and declarations as well as expressions, not to
-comma-delimited lists.
+Compact braced sequences use one `;` between entries. In a nonempty
+multiline braced sequence, the last entry also gets one `;`, before any
+trailing comment. An empty block has no separator, even when its braces or
+a comment occupy separate lines. Each nested block chooses its own layout.
 
-An outer braced declaration or section ends at `}`; its optional redundant
-suffix `;` is omitted. Nonbraced outer entries retain their terminator. Braces
-inside a qualifier or right-hand side are not declaration bodies: for example,
-`type N = { X: .; };` retains its terminator.
-Inside a semicolon-delimited block, both braced and nonbraced entries use the
-parent's between-entry separators.
+The enclosing sequence supplies the separator for an entire entry. When an
+entry ends in a block, place the separator after its closing brace and any
+labelled continuations. A binding that already requires `;` keeps exactly
+one. Leading separators and redundant runs have no place in canonical output.
 
 ```kio
 equiv id_unit_eq {
   id_unit();
-  ()
+  ();
 }
 ```
 
-The same final-vs-non-final rule applies inside ordinary function bodies and neutral trailing blocks, including `scope { ... }` and `do(bind) { ... }`. A non-final expression keeps a following `;`; the final expression does not. An optional final separator never turns an expression into a discarded statement or changes a block's value. A final binding retains the separator required by its binding grammar.
+A final `;` preserves the value of a function body or a macro's trailing
+block. In `fn choose()` above, the semicolon follows the complete `if` call.
+At file level, a braced declaration ends at `}`. A declaration with a
+required terminator still has it, including a type alias whose right-hand
+side ends in braces, as in `type N = { X: . };`.
 
-**Nominal declaration blocks.** The entries in `type { Name: Payload; Other: Payload; }` use the same semicolon-clause layout. Their source order is preserved. An anonymous declaration ends at its outer `}`; a named RHS such as `type Pair = { First: .; Second: .; };` keeps the alias terminator. Products, sums and parentheses on a named RHS preserve the written grouping and ordinary type meaning; formatting does not combine separate declarations into a named alias.
+**Nominal declaration blocks.** The entries in `type { Name: Payload; Other: Payload }` use the same semicolon-clause layout. Their source order is preserved. An anonymous declaration ends at its outer `}`; a named RHS such as `type Pair = { First: .; Second: . };` keeps the alias terminator. Products, sums and parentheses on a named RHS preserve the written grouping and ordinary type meaning; formatting does not combine separate declarations into a named alias.
 
 A written entry member body contains exactly `mk` and `get`, with independent visibility. Either role can appear first in source; canonical output puts `mk` before `get`, with comments attached to their roles. An omitted body remains omitted. Formatting an explicit singleton retains its written member body.
 
@@ -249,7 +252,7 @@ Thus `[**]`, `[****]`, and `[*a, b*]` normalize to `[* *]`, `[** **]`, and
 `[* a, b *]`, including in declarations and imports. Zero- and one-element literals
 stay flat under the ordinary list rule. A longer literal stays flat when it
 fits; otherwise OPEN ends the introducing line, every element's leading comma
-and CLOSE occupy the introducing line's base column. Continuations
+and CLOSE are indented two spaces from the introducing line. Continuations
 within an element align with its content after the comma. Leading, repeated
 and trailing input commas collapse to this ordinary list layout.
 
@@ -262,12 +265,13 @@ and ownership survive comma removal, midpoint separation, and regrouping;
 a line comment retains its terminating newline.
 
 ```kio
-let values =
+let charges =
   [!
-  , first_value
-  , second_value
-  , third_value
-  !];
+    , scheduled_shipping_surcharge
+    , international_handling_charge
+    , expedited_delivery_fee
+    , customs_inspection_charge
+    !];
 ```
 
 ## Call stages
@@ -278,44 +282,57 @@ binder lists are rejected before formatting; the formatter never splits an
 admitted list into singleton groups. Each value group applies one Function
 layer; formatting never moves values into another group or changes
 `f(a,b)` into a call on a returned function. Normal comma-list layout applies
-to value groups. A long type may break within its one bracket group, retaining
-its own structural grouping. Literal and literal-alias carriers use the same
-singleton brackets, such as `42[I32]` and `count[I32]`.
+to value groups. Each attached type or binder group also chooses its spacing
+independently. If it breaks, a space precedes `[` and `]` aligns with its
+contents at +2. A wide sum or product places each leading `|` or `&` at that
+same indent. Here the compact value group attaches directly to the closing bracket.
+
+```kio
+decode_event [
+  | Payment_authorized
+  | Payment_authorization_declined
+  | Payment_authorization_expired
+  | Payment_authorization_cancelled
+  ](payload)
+```
+
+Literal and literal-alias carriers use the same singleton brackets, such as
+`42[I32]` and `count[I32]`.
 
 ## UFCS chains
 
 A right-leaning UFCS chain `receiver.>f(...).>>g(...).>h(...)` is the canonical surface form for chained projector / callable application. The layout is the value-position analogue of [§ Type-operator chains](#type-operator-chains) — width-driven, all-or-nothing, with the dot-splice operator (`.>` or `.>>`) leading each broken line.
 
 - **Single-line** if the flat form fits in the 100-column budget.
-- **Multi-line** otherwise: the innermost receiver lives on its own line; each `.>callee(args)` / `.>>callee(args)` lands on its own line at +2 indent relative to the receiver's column. All segments break together or none break — partial breaks are not produced.
+- **Multi-line** otherwise: the innermost receiver lives on its own line; each `.> callee(args)` or `.>> callee(args)` starts its own line two spaces inside the receiver's indentation. The splice is followed by one space. A qualified name such as `mail.attach_receipt` stays together. All segments break together or none break — partial breaks are not produced.
 
 ```kio
 let r = receiver.>f(x).>>g(y).>h(z);
 ```
 
 ```kio
-let r =
-  some_long_receiver_expression
-    .>first_step(arg_one, arg_two)
-    .>second_step(arg_three)
-    .>final_step(arg_four);
+let receipt =
+  confirmed_customer_order
+    .> attach_payment_confirmation(transaction_reference)
+    .> apply_sales_tax(billing_address)
+    .> prepare_receipt(display_currency);
 ```
 
 **Wide args within a single segment** are independent: the per-segment argument list falls back to its own A1 leading-comma layout if it overflows the line, regardless of whether the surrounding chain broke.
 
 ```kio
-let r =
-  receiver
-    .>one(x)
-    .>two(
-    , arg_one
-    , arg_two
-    , arg_three
-    )
-    .>three(y);
+let invoice =
+  customer_order
+    .> apply_discount(loyalty_discount)
+    .> add_shipping_charge (
+      , destination_postal_address
+      , preferred_shipping_service
+      , international_shipping_rate_schedule
+      )
+    .> total_in(billing_currency);
 ```
 
-**Zero-arg segments** emit without parentheses in either layout — `r.>f` / `r.>>f` are the no-existing-arg spellings, and a `.>f` or `.>>f` segment inside a broken chain keeps the same form.
+**Zero-arg segments** emit without parentheses in either layout — `r.>f` / `r.>>f` are the no-existing-arg spellings, and a broken chain writes `.> f` or `.>> f`.
 
 Written empty UFCS tails are not formatter inputs: `r.>f()`, `r.>>f()`, `f().<r`, and `f().<<r` are parse errors. To pass Unit in addition to the receiver, write it explicitly as `(())`; the formatter preserves that nonempty list.
 
@@ -332,7 +349,7 @@ targets remain omitted, as in `iso(r)` or `r.>iso`.
 
 Block calls preserve their direct or spliced spelling in all four directions,
 using the block-prefix and arm-layout rules above. A reverse splice stays
-after the complete labelled-block chain: `f(a) { B } label { C }.<r`.
+after the complete labelled-block chain: `f (a) { B } label { C }.<r`.
 The formatter does not move it into the prefix or after only an earlier block.
 An omitted prefix list remains omitted; a spliced additional Unit stays
 explicit as `(())`, not the rejected empty list. Tight receiver grouping and
@@ -364,7 +381,7 @@ declaration or expression. Thus `impl (fills)` formats as `impl fills`, while
 `impl(fills) (helper)` formats as `impl(fills) helper`.
 
 **Native binding ownership.** A macro named `let` uses the same required
-prefix-list parentheses as every macro: `let(value) { body }`. Native
+prefix-list parentheses as every macro: `let (value) { body }`. Native
 `let` bindings and `recur` calls retain their structural grammar. Import
 aliases and transparent grouping do not change that ownership.
 
@@ -388,7 +405,7 @@ Layout rules:
 
 - **One space between pattern units.** Each placeholder slot (`_`, `__`, `___`) and its neighboring whole symbol word are separated by exactly one space. A delay marker stays attached to its slot: `._`, `.__`, `.___`. `_+_` is rewritten to `_ + _`, and `_<|___|>` to `_ <| ___ |>`. A fused word such as `&&++` stays intact. Adjacent words, dots within words, brackets, and slot-containing pattern groups are rejected by the grammar.
 - **Compact body spacing.** `op _ + _ { impl add }` is the canonical form; `op _+_{impl add;};` is rewritten to it.
-- **Always single-line.** An `op` declaration emits on one line. The 100-column budget does not apply: an over-budget operator declaration stays on one line rather than breaking — operator patterns aren't comma-separated, so there's no A1-style fallback layout. The outer declaration ends at its closing body brace.
+- **Width and comments.** Width alone keeps the operator pattern and its implementation on one line. A comment inside the declaration body forces a multiline block, with `;` after the implementation. The top-level declaration ends at its closing brace.
 
 Top-level item spacing (one blank line between items per [§ Indent and blank lines](#indent-and-blank-lines)) applies to `op` like every other top-level item.
 
@@ -437,8 +454,8 @@ Selective imports use braces and semicolon separators, including for one item.
 When the flat form fits within the 100-column budget, it stays on one line,
 for example `import module/path { type First; fn second }`. Otherwise the
 opening brace stays on the introducing line and each item occupies its own
-indented line, with separators between items. The closing brace has no
-trailing semicolon. An operator tag and complete grammar stay together.
+indented line and ends in `;`, including the final item. The top-level import
+ends at its closing brace. An operator tag and complete grammar stay together.
 An alias retains its explicit `as` and, for an operator, omits a repeated tag.
 
 ```kio
@@ -446,7 +463,7 @@ import module/path {
   type First;
   fn second;
   op _ ? _ : ___;
-  op_var [% %]
+  op_var [% %];
 }
 ```
 
@@ -470,13 +487,13 @@ The package-file `build { … }` block is canonicalized as follows (see [`gramma
 
 A package file's `bridge { … }` block lists the module-path globs that select the package's host boundary (see [`grammar.md` § Package files](grammar.md#package-files)). `kio fmt` renders it as:
 
-- **One glob per line**, each at **2-space indent**, with `;` after every non-final glob; the opening `bridge {` ends its line and the closing `}` returns to column 0.
+- **One glob per line**, each at **2-space indent**, with `;` after every glob; the opening `bridge {` ends its line and the closing `}` returns to column 0.
 - **Source order preserved — not sorted.** Unlike `import` blocks and dependency `rehost` / `retype` statements, which `kio fmt` sorts, bridge globs emit in the order the author wrote them; the formatter never reorders them.
 
 ```kio
 bridge {
   app;
-  app/**
+  app/**;
 }
 ```
 
@@ -488,7 +505,7 @@ A `<local>.dep.kio` dependency declaration (see [`grammar.md` § Dependency file
 dep <local>;
 
 source {
-  path "<rel>/<name>.pkg.kio"
+  path "<rel>/<name>.pkg.kio";
 }
 ```
 
@@ -500,7 +517,7 @@ dep <local>;
 source {
   git "<url>";
   ref "<rev>";
-  path "<repository-relative>/<name>.pkg.kio"
+  path "<repository-relative>/<name>.pkg.kio";
 }
 ```
 
@@ -512,7 +529,7 @@ After the `source` block, any `rehost <from> to <to>;` statements emit — each 
 dep <local>;
 
 source {
-  path "<rel>/<name>.pkg.kio"
+  path "<rel>/<name>.pkg.kio";
 }
 
 rehost <local>/<mod> to <consumer>/<mod>;
@@ -530,7 +547,7 @@ resolved {
   ref "<rev>";
   path "<repository-relative>/<name>.pkg.kio";
   commit "<sha>";
-  sig "<digest>"
+  sig "<digest>";
 }
 ```
 
@@ -540,7 +557,7 @@ For a pathless Git source, an omitted `path` stays omitted and a written `path (
 
 A `<pkg>.sig.kio` signature changelog (see [`versioning.md` § The `kio sig` command](versioning.md#the-kio-sig-command)) is generated by `kio sig` and canonicalized by `kio fmt` through the same signature emitter. The file begins with `sig <pkg> v(<N>);`, followed by one blank line before each version block. Version blocks emit oldest-first by version number.
 
-Within each `v(<N>) { … }` block, the optional version doc-comment emits immediately above the `v` line as normalized `///` lines. A nonempty version-leading `with` block emits first; its module sections sort by module path, their `import` clauses use canonical import order, and declarations sort by name. Change partitions then emit in fixed order: `breaking`, then `nonbreaking`. Inside each partition, change blocks emit in fixed order: `add`, then `modify`, then `remove`, omitting empty blocks. Exact operation references sort lexicographically by their full `module/path.Item` spelling and emit before inline module sections; `remove` uses those exact references. Module sections inside inline `add` / `modify` emit sorted by module path; `import` clauses inside a section emit in canonical import order; recorded items emit sorted by their declared contract name. All signature-file nesting uses +2 indentation, and the file ends with a trailing newline.
+Within each `v(<N>) { … }` block, the optional version doc-comment emits immediately above the `v` line as normalized `///` lines. A nonempty version-leading `with` block emits first; its module sections sort by module path, their `import` clauses use canonical import order, and declarations sort by name. Change partitions then emit in fixed order: `breaking`, then `nonbreaking`. Inside each partition, change blocks emit in fixed order: `add`, then `modify`, then `remove`, omitting empty blocks. Exact operation references sort lexicographically by their full `module/path.Item` spelling and emit before inline module sections; `remove` uses those exact references. Module sections inside inline `add` / `modify` emit sorted by module path; `import` clauses inside a section emit in canonical import order; recorded items emit sorted by their declared contract name. All signature-file nesting uses +2 indentation. Every entry of a multiline version, partition, operation or module block ends in `;`, including the last entry before any trailing comment. The file-level `v(N)` block ends at its closing brace. The file ends with a newline.
 
 ## Comments
 
@@ -583,7 +600,7 @@ The lexer accepts a generous input form for literals; the formatter normalizes t
   and `42e-0`. The formatter does not expand them to integer digits or insert
   the decimal point required for floating-point spelling.
 - **Integer and float digits** — emitted as the lexer-stripped form (no separators). `1_000_000` parses to digits `"1000000"` and re-emits as `1000000`.
-- **Literal annotations** — a literal's optional `[Type]` annotation (the `LiteralCall` form) is emitted abutting the literal with no interior space: `42[I32]`, never `42 [I32]`. An unannotated literal stays unannotated — the formatter never adds an annotation a literal didn't carry.
+- **Literal annotations** — a compact `[Type]` annotation attaches directly to its literal, as in `42[I32]`. A broken annotation follows the [type-argument layout](#call-stages). An unannotated literal stays unannotated — the formatter never adds an annotation a literal didn't carry.
 
 Formatting preserves integer versus float category. It does not insert a
 decimal point because of a type annotation, expected type or visible role-bearing type.
@@ -623,7 +640,7 @@ Within an expression body, comments preserve through a `kio fmt` round-trip at t
   A comment that requires a line break breaks that bracket without moving the
   type across its application boundary.
 - **Inside a `type { F: X; G: Y; }` block** — comments above any nominal entry and within its optional member body; the same surface-form comment lifetime applies.
-- **Trailing the last element of a comma list, before the `)` / `}`** — a comment after the final argument or tuple element emits on its own line below that element, inside the broken A1 layout, before the closer. The list breaks to multi-line because a comment can't sit inline before the closer.
+- **Trailing the last element of a comma list, before the closing delimiter** — a comment after the final argument or tuple element emits on its own line below that element, inside the broken A1 layout, before the closer. The list breaks to multi-line because a comment can't sit inline before the closer.
 - **Dangling at the end of a block, before `}`** — a comment after the body's last token emits on its own line at the body indent, before the closing `}`, forcing the block to multi-line layout.
 - **Trailing the last item / at end of file** — a comment after the last top-level item, before end of file, emits at column 0 below the body, separated by one blank line like a top-level item.
 
@@ -634,21 +651,21 @@ fn f[A](v: A) {
     // between = and value
     compute();
   // between `;` and the next statement / final expression
-  match(v) {
+  match (v) {
     // above the clause
     .() {
       // inside the clause body
-      x
+      x;
     };
     .[B](n: B) -> . {
-      g(
+      g (
         // before the first arg
         , n
         // before the second arg
         , x
-        )
-    }
-  }
+        );
+    };
+  };
 }
 ```
 

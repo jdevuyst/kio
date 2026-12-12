@@ -42,7 +42,7 @@ pub fn tag_at(cells: Array[I32], addr: I32) -> I32 { array_get(cells, addr) }
 pub fn field_count(cells: Array[I32], addr: I32) -> I32 { array_get(cells, add_i32(addr, 1)) }
 
 pub fn object_size(cells: Array[I32], addr: I32) -> I32 {
-  add_i32(header_cells, field_count(cells, addr))
+  add_i32(header_cells, field_count(cells, addr));
 }
 
 fn next_object(cells: Array[I32], addr: I32) -> I32 { add_i32(addr, object_size(cells, addr)) }
@@ -50,33 +50,33 @@ fn next_object(cells: Array[I32], addr: I32) -> I32 { add_i32(addr, object_size(
 pub fn field_addr(addr: I32, index: I32) -> I32 { add_i32(add_i32(addr, header_cells), index) }
 
 pub fn field_slot(cells: Array[I32], addr: I32, index: I32) -> Slot {
-  slot_of(array_get(cells, field_addr(addr, index)))
+  slot_of(array_get(cells, field_addr(addr, index)));
 }
 
 pub fn in_arena(cells: Array[I32], addr: I32) -> Bool {
-  and(leq_i32(0, addr), int_lt(addr, top(cells)))
+  and(leq_i32(0, addr), int_lt(addr, top(cells)));
 }
 
 pub fn tag_name(tag: I32) -> String {
-  if(int_eq(tag, tag_frame)) {
-    "frame"
-  } else if(int_eq(tag, tag_pair)) {
-    "pair"
-  } else if(int_eq(tag, tag_vec)) {
-    "vec"
-  } else if(int_eq(tag, tag_box)) {
-    "box"
+  if (int_eq(tag, tag_frame)) {
+    "frame";
+  } else if (int_eq(tag, tag_pair)) {
+    "pair";
+  } else if (int_eq(tag, tag_vec)) {
+    "vec";
+  } else if (int_eq(tag, tag_box)) {
+    "box";
   } else {
-    "unknown"
-  }
+    "unknown";
+  };
 }
 
 rec(loop) fn fold_from[S](cells: Array[I32], step: (S & I32) -> S, addr: I32, acc: S) -> S {
-  if(int_lt(addr, top(cells))) {
-    recur fold_from(cells, step, next_object(cells, addr), step(acc, addr))
+  if (int_lt(addr, top(cells))) {
+    recur fold_from(cells, step, next_object(cells, addr), step(acc, addr));
   } else {
-    acc
-  }
+    acc;
+  };
 }
 
 /// Fold over the object list, handing `step` each object's header
@@ -84,33 +84,33 @@ rec(loop) fn fold_from[S](cells: Array[I32], step: (S & I32) -> S, addr: I32, ac
 /// walk is written once and a phase supplies only what it does at each
 /// object.
 pub fn fold_objects[S](cells: Array[I32], step: (S & I32) -> S, init: S) -> S {
-  fold_from(cells, step, 0, init)
+  fold_from(cells, step, 0, init);
 }
 
-rec(loop) fn fold_field_from[S](
-, cells: Array[I32]
-, addr: I32
-, step: (S & I32) -> S
-, index: I32
-, count: I32
-, acc: S
-) -> S {
-  if(int_lt(index, count)) {
-    recur fold_field_from(cells, addr, step, add_i32(index, 1), count, step(acc, index))
+rec(loop) fn fold_field_from[S] (
+  , cells: Array[I32]
+  , addr: I32
+  , step: (S & I32) -> S
+  , index: I32
+  , count: I32
+  , acc: S
+  ) -> S {
+  if (int_lt(index, count)) {
+    recur fold_field_from(cells, addr, step, add_i32(index, 1), count, step(acc, index));
   } else {
-    acc
-  }
+    acc;
+  };
 }
 
 /// The same idea one level down: fold over one object's fields, handing
 /// `step` each field's index. The index rather than the slot, because a
 /// phase that rewrites a field needs to address it.
 pub fn fold_fields[S](cells: Array[I32], addr: I32, step: (S & I32) -> S, init: S) -> S {
-  fold_field_from(cells, addr, step, 0, field_count(cells, addr), init)
+  fold_field_from(cells, addr, step, 0, field_count(cells, addr), init);
 }
 
 pub fn object_count(cells: Array[I32]) -> I32 {
-  fold_objects(cells, .(total, _addr) { add_i32(total, 1) }, 0)
+  fold_objects(cells, .(total, _addr) { add_i32(total, 1) }, 0);
 }
 
 /// One flag per cell, true exactly where an object header starts. The
@@ -119,5 +119,5 @@ pub fn object_count(cells: Array[I32]) -> I32 {
 pub fn header_map(cells: Array[I32]) -> Array[Bool] {
   let .(headers: Array[Bool]) = array_make_filled(top(cells), .f);
   fold_objects(cells, .(_unit, addr) { array_set(headers, addr, .t) }, ());
-  headers
+  headers;
 }

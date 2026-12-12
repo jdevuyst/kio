@@ -12,14 +12,14 @@ v(1) {
         host fn archived(value: Retired) -> Retired;
         host fn archived_unit(value: Unknown) -> Unknown;
         pub fn echo(value: Live) -> Live;
-        host fn open() -> Live
+        host fn open() -> Live;
       };
       mod retired {
         host type F[A];
-        host fn old()
-      }
-    }
-  }
+        host fn old();
+      };
+    };
+  };
 }
 
 v(2) {
@@ -29,7 +29,7 @@ v(2) {
       api.Unknown;
       api.archived;
       api.archived_unit;
-      retired.old
-    }
-  }
+      retired.old;
+    };
+  };
 }

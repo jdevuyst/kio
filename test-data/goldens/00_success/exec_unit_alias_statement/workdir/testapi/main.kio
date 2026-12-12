@@ -10,5 +10,5 @@ pub fn main() {
   tick("checked\n");
   let inferred = .{ tick("synthesized\n"); () };
   inferred();
-  print("unit alias statements preserved\n")
+  print("unit alias statements preserved\n");
 }

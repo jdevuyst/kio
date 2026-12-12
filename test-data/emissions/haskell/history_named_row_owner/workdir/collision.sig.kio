@@ -7,18 +7,18 @@ v(1) {
         pub type Contact = Name & Email;
         pub type { Email: . { pub mk; pub get } };
         pub type { Name: . { pub mk; pub get } };
-        pub fn foo(value: Contact) -> Contact
-      }
-    }
-  }
+        pub fn foo(value: Contact) -> Contact;
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     add {
       mod collision/interface/views/exports/api/foo {
-        pub fn marker()
-      }
-    }
-  }
+        pub fn marker();
+      };
+    };
+  };
 }

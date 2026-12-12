@@ -2,5 +2,5 @@ pkg app;
 
 bridge {
   app;
-  provider
+  provider;
 }

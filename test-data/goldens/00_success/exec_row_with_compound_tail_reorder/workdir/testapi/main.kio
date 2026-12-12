@@ -11,7 +11,7 @@ type { B: String { mk; get } }
 type { C: . { mk; get } }
 
 fn updated() -> C & A & B {
-  with(((A.mk("a:"), B.mk("b\n")), C.mk(()))) { C.mk(()) }
+  with (((A.mk("a:"), B.mk("b\n")), C.mk(()))) { C.mk(()) };
 }
 
 pub fn main() { let .(_c, a, b) = updated(); print(A.get(a)); print(B.get(b)) }

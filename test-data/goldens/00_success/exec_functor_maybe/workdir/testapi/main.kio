@@ -27,13 +27,15 @@ pub type { Functor[*F]: [A][B] ((A -> B) & F[A]) -> F[B] { pub mk; pub get } }
 // payload through the user's step function `s` and re-wraps the
 // result.
 fn maybe_functor() -> Functor[Maybe] {
-  Functor.mk[Maybe](.[A][B](s, m) {
-    __either__[.][A][Maybe[B]](
-    , Maybe.get[A](m)
-    , .(_unit) { Maybe.mk[B](__left__[.][B](())) }
-    , .(av) { Maybe.mk[B](__right__[.][B](s(av))) }
-    )
-  })
+  Functor.mk[Maybe] (
+    , .[A][B](s, m) {
+        __either__[.][A][Maybe[B]] (
+          , Maybe.get[A](m)
+          , .(_unit) { Maybe.mk[B](__left__[.][B](())) }
+          , .(av) { Maybe.mk[B](__right__[.][B](s(av))) }
+          );
+      }
+    );
 }
 
 // Exercise the dictionary on a present value: brand a String into
@@ -44,11 +46,11 @@ fn use_dictionary() -> String {
   let dict = maybe_functor();
   let m = Maybe.mk[String](__right__[.][String]("functor on maybe ok\n"[String]));
   let mapped = Functor.get[Maybe](dict)[String][String](.(s) { s }, m);
-  __either__[.][String][String](
-  , Maybe.get[String](mapped)
-  , .(_unit) { "absent\n"[String] }
-  , .(s) { s }
-  )
+  __either__[.][String][String] (
+    , Maybe.get[String](mapped)
+    , .(_unit) { "absent\n"[String] }
+    , .(s) { s }
+    );
 }
 
 pub fn main() { print(use_dictionary()) }

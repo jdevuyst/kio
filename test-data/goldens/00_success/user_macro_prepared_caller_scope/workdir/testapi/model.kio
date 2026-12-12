@@ -7,7 +7,7 @@ pub type { Leaf: I32 { pub mk; pub get } }
 
 rec {
   pub type { Expr: Leaf | Pair { pub mk; pub get } };
-  pub type { Pair: Expr & Expr { pub mk; pub get } }
+  pub type { Pair: Expr & Expr { pub mk; pub get } };
 }
 
 pub type Summary = { Value: I32 { pub mk; pub get } };
@@ -15,7 +15,7 @@ pub type Summary = { Value: I32 { pub mk; pub get } };
 pub fn number(value: I32) -> Expr { Expr.mk((Leaf.mk(value).>widen_sum)[Leaf | Pair]) }
 
 pub fn pair(left: Expr, right: Expr) -> Expr {
-  Expr.mk((Pair.mk(left, right).>widen_sum)[Leaf | Pair])
+  Expr.mk((Pair.mk(left, right).>widen_sum)[Leaf | Pair]);
 }
 
 pub fn summary(value: I32) -> Summary { Value.mk(value) }

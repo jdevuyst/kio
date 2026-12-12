@@ -3,41 +3,41 @@ pkg app;
 build {
   target js {
     out "out/js/";
-    baseline unknown
+    baseline unknown;
   };
 
   target ts {
     out "out/ts/";
-    baseline unknown
+    baseline unknown;
   };
 
   target python {
     out "out/python/";
-    baseline unknown
+    baseline unknown;
   };
 
   target rust {
     out "out/rust/";
-    baseline unknown
+    baseline unknown;
   };
 
   target go {
     out "out/go/";
-    baseline unknown
+    baseline unknown;
   };
 
   target java {
     out "out/java/";
-    baseline unknown
+    baseline unknown;
   };
 
   target swift {
     out "out/swift/";
-    baseline unknown
+    baseline unknown;
   };
 
   target haskell {
     out "out/haskell/";
-    baseline unknown
-  }
+    baseline unknown;
+  };
 }

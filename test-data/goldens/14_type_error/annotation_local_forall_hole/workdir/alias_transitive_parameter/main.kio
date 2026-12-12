@@ -7,5 +7,5 @@ type Outer[Slot] = Wrap[Slot];
 fn consume(wrapper: Outer[.] -> .) { () }
 
 fn partial() {
-  consume(.(function: Outer[_]) { () })
+  consume(.(function: Outer[_]) { () });
 }

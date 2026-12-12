@@ -12,5 +12,5 @@ fn defers_unknown_head() { take(1[I32], identity_app(Box.mk(2))) }
 
 equiv inferred_constructor() {
   defers_unknown_head();
-  ()
+  ();
 }

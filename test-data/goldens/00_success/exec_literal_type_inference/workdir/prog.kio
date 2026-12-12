@@ -59,37 +59,37 @@ pure fn discard[A](_value: A) { () }
 
 pure fn choose[Truth](condition: Flag, yes: Truth, no: Truth) -> Truth {
   let select = __if_then_else__[Flag];
-  select[Truth](condition, .{ yes }, .{ no })
+  select[Truth](condition, .{ yes }, .{ no });
 }
 
 equiv integer_annotation() {
   integer_value();
-  42[I32]
+  42[I32];
 }
 
 equiv float_annotation() {
   float_value();
-  1.5[F64]
+  1.5[F64];
 }
 
 equiv string_annotation() {
   string_value();
-  "selected"[Text]
+  "selected"[Text];
 }
 
 equiv boolean_annotation() {
   boolean_value();
-  .f[Truth]
+  .f[Truth];
 }
 
 equiv provider_integer() {
   integer();
-  7[provider.I32]
+  7[provider.I32];
 }
 
 equiv provider_string() {
   text();
-  "provider"[Text]
+  "provider"[Text];
 }
 
 pub fn main() {
@@ -100,5 +100,5 @@ pub fn main() {
   discard(expected_integer());
   print_i32(integer_value());
   print_i32(choose(flag(), 11, 22));
-  print_i32(choose(boolean_value(), 11, 22))
+  print_i32(choose(boolean_value(), 11, 22));
 }

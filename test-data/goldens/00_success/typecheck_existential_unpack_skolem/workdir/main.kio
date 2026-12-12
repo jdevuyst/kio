@@ -10,7 +10,7 @@ type { Pack[A] <U>: A & U { pub mk; pub get } }
 // `__fst__(A, U, pair) : A` — no skolem in the result, so the
 // escape check (§ 4.1) is satisfied.
 fn unpack_first[A](p: Pack[A]) -> A {
-  Pack.get[A](p)[A](.[U](pair) { __fst__[A][U](pair) })
+  Pack.get[A](p)[A](.[U](pair) { __fst__[A][U](pair) });
 }
 
 // Skolem reachable from multiple intrinsic call sites. Both
@@ -18,5 +18,5 @@ fn unpack_first[A](p: Pack[A]) -> A {
 // discards the projected values into `()` so the skolem stays
 // inside the continuation's scope.
 fn unpack_discard[A](p: Pack[A]) {
-  Pack.get[A](p)[.](.[U](pair) { let _x = __fst__[A][U](pair); let _y = __snd__[A][U](pair); () })
+  Pack.get[A](p)[.](.[U](pair) { let _x = __fst__[A][U](pair); let _y = __snd__[A][U](pair); () });
 }

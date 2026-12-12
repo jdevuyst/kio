@@ -4,10 +4,10 @@
     "source": [
       ["app/macros.kio", "UnusedPrivateDeclaration", 42, 57, "private_capture"],
       ["app/macros.kio", "UnusedPrivateDeclaration", 76, 88, "private_impl"],
-      ["app/macros.kio", "UnusedScopedDeclaration", 327, 342, "package_capture"],
-      ["app/macros.kio", "UnusedScopedDeclaration", 370, 382, "package_impl"],
-      ["app/macros.kio", "UnusedScopedDeclaration", 528, 540, "package_elab"],
-      ["app/macros.kio", "UnusedScopedDeclaration", 848, 859, "scoped_elab"]
+      ["app/macros.kio", "UnusedScopedDeclaration", 338, 353, "package_capture"],
+      ["app/macros.kio", "UnusedScopedDeclaration", 381, 393, "package_impl"],
+      ["app/macros.kio", "UnusedScopedDeclaration", 550, 562, "package_elab"],
+      ["app/macros.kio", "UnusedScopedDeclaration", 881, 892, "scoped_elab"]
     ]
   }
 }

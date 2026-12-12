@@ -14,7 +14,7 @@ pub type { Pair[A][B]: A & B { pub mk; pub get } }
 // condition) — on its signature, before resolution explores anything.
 fn weird[A][B](inner: Pair[A][B]) -> Pair[A][I32] {
   let first = __fst__[A][B](Pair.get[A][B](inner));
-  Pair.mk[A][I32](__pair__[A][I32](first, zero()))
+  Pair.mk[A][I32](__pair__[A][I32](first, zero()));
 }
 
 fn base() -> Pair[I32][I32] { Pair.mk[I32][I32](__pair__[I32][I32](zero(), zero())) }

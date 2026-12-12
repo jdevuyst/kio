@@ -29,7 +29,7 @@ import forge/isa {
   type Push;
   type Reg;
   type Src;
-  type Sub
+  type Sub;
 }
 import forge/list as l;
 import forge/program as p;
@@ -48,7 +48,7 @@ import forge/program {
   type Symbol;
   type Symbols;
   type Undefined_label;
-  type Unknown_macro
+  type Unknown_macro;
 }
 import macros/control { macro if }
 import macros/match { macro match }
@@ -63,28 +63,28 @@ import testapi/iter { fn loop }
 type Placed = (Srcs & Symbols) | Duplicate_label;
 
 rec(loop) fn place(fs: Flats, at: I32, code: Srcs, syms: Symbols) -> Placed {
-  match(l.un_cons(fs)) {
+  match (l.un_cons(fs)) {
     (
-    , .(f: Flat, rest: Flats) {
-        match(f) {
-          (
-          , .(x: Instr) {
-              recur place(rest, add_i32(at, 1), l.cons(x.>select { p.Instr.get }, code), syms)
-            }
-          , .(x: Mark) {
-              let name = x.>select { p.Mark.get };
-              if(p.is_placed(syms, name)) {
-                widen_sum(p.duplicate_label(name))
-              } else {
-                recur place(rest, at, code, l.cons(p.symbol(name, at), syms))
-              }
-            }
-          )
+      , .(f: Flat, rest: Flats) {
+          match (f) {
+            (
+              , .(x: Instr) {
+                  recur place(rest, add_i32(at, 1), l.cons(x.>select { p.Instr.get }, code), syms);
+                }
+              , .(x: Mark) {
+                  let name = x.>select { p.Mark.get };
+                  if (p.is_placed(syms, name)) {
+                    widen_sum(p.duplicate_label(name));
+                  } else {
+                    recur place(rest, at, code, l.cons(p.symbol(name, at), syms));
+                  };
+                }
+              );
+          };
         }
-      }
-    , .(_empty: .) { widen_sum((l.reverse(code), l.reverse(syms))) }
-    )
-  }
+      , .(_empty: .) { widen_sum((l.reverse(code), l.reverse(syms))) }
+      );
+  };
 }
 
 /// Pass one. A mark takes no address of its own; it names the address the
@@ -100,9 +100,9 @@ type Resolved = Prog | Undefined_label;
 type Fix = Fixed | Undefined_label;
 
 fn addr_of(syms: Symbols, name: String) -> I32 | Undefined_label {
-  match(p.find_symbol(syms, name)) {
-    (.(at: I32) { widen_sum(at) }, .(_none: .) { widen_sum(p.undefined_label(name)) })
-  }
+  match (p.find_symbol(syms, name)) {
+    (.(at: I32) { widen_sum(at) }, .(_none: .) { widen_sum(p.undefined_label(name)) });
+  };
 }
 
 fn carried(i: Ins) -> Fix { widen_sum(p.fixed(i))[Fix] }
@@ -111,50 +111,50 @@ fn carried(i: Ins) -> Fix { widen_sum(p.fixed(i))[Fix] }
 /// every other opcode is already an `Ins` arm and only has to be widened
 /// into the resolved set.
 fn fix(i: Src, syms: Symbols) -> Fix {
-  match(i) {
+  match (i) {
     (
-    , .(x: Jmp) {
-        match(addr_of(syms, x.>select { isa.Jmp.get })) {
-          (.(at: I32) { carried(isa.jmp_at(at)) }, .(err: Undefined_label) { widen_sum(err) })
+      , .(x: Jmp) {
+          match (addr_of(syms, x.>select { isa.Jmp.get })) {
+            (.(at: I32) { carried(isa.jmp_at(at)) }, .(err: Undefined_label) { widen_sum(err) });
+          };
         }
-      }
-    , .(x: Jmpz) {
-        let .(r: Reg, name: String) = x.>select { isa.Jmpz.get };
-        match(addr_of(syms, name)) {
-          (.(at: I32) { carried(isa.jmpz_at(r, at)) }, .(err: Undefined_label) { widen_sum(err) })
+      , .(x: Jmpz) {
+          let .(r: Reg, name: String) = x.>select { isa.Jmpz.get };
+          match (addr_of(syms, name)) {
+            (.(at: I32) { carried(isa.jmpz_at(r, at)) }, .(err: Undefined_label) { widen_sum(err) });
+          };
         }
-      }
-    , .(x: Loadi) { carried(widen_sum(x)[Ins]) }
-    , .(x: Mov) { carried(widen_sum(x)[Ins]) }
-    , .(x: Add) { carried(widen_sum(x)[Ins]) }
-    , .(x: Sub) { carried(widen_sum(x)[Ins]) }
-    , .(x: Mul) { carried(widen_sum(x)[Ins]) }
-    , .(x: Div) { carried(widen_sum(x)[Ins]) }
-    , .(x: Mod) { carried(widen_sum(x)[Ins]) }
-    , .(x: Push) { carried(widen_sum(x)[Ins]) }
-    , .(x: Pop) { carried(widen_sum(x)[Ins]) }
-    , .(x: Emit) { carried(widen_sum(x)[Ins]) }
-    , .(x: Halt) { carried(widen_sum(x)[Ins]) }
-    )
-  }
+      , .(x: Loadi) { carried(widen_sum(x)[Ins]) }
+      , .(x: Mov) { carried(widen_sum(x)[Ins]) }
+      , .(x: Add) { carried(widen_sum(x)[Ins]) }
+      , .(x: Sub) { carried(widen_sum(x)[Ins]) }
+      , .(x: Mul) { carried(widen_sum(x)[Ins]) }
+      , .(x: Div) { carried(widen_sum(x)[Ins]) }
+      , .(x: Mod) { carried(widen_sum(x)[Ins]) }
+      , .(x: Push) { carried(widen_sum(x)[Ins]) }
+      , .(x: Pop) { carried(widen_sum(x)[Ins]) }
+      , .(x: Emit) { carried(widen_sum(x)[Ins]) }
+      , .(x: Halt) { carried(widen_sum(x)[Ins]) }
+      );
+  };
 }
 
 rec(loop) fn resolve(code: Srcs, syms: Symbols, acc: Prog) -> Resolved {
-  match(l.un_cons(code)) {
+  match (l.un_cons(code)) {
     (
-    , .(i: Src, rest: Srcs) {
-        match(fix(i, syms)) {
-          (
-          , .(f: Fixed) {
-              recur resolve(rest, syms, l.cons(f.>select { p.Fixed.get }, acc))
-            }
-          , .(err: Undefined_label) { widen_sum(err) }
-          )
+      , .(i: Src, rest: Srcs) {
+          match (fix(i, syms)) {
+            (
+              , .(f: Fixed) {
+                  recur resolve(rest, syms, l.cons(f.>select { p.Fixed.get }, acc));
+                }
+              , .(err: Undefined_label) { widen_sum(err) }
+              );
+          };
         }
-      }
-    , .(_empty: .) { widen_sum(l.reverse(acc)) }
-    )
-  }
+      , .(_empty: .) { widen_sum(l.reverse(acc)) }
+      );
+  };
 }
 
 /// Pass two.
@@ -164,24 +164,24 @@ fn pass_two(code: Srcs, syms: Symbols) -> Resolved { resolve(code, syms, l.nil[I
 /// Each phase can only fail its own way, and every failure widens into the
 /// one rejection sum the caller reports.
 pub fn build(items: Items, macros: Macros) -> Built {
-  match(e.expand(items, macros)) {
+  match (e.expand(items, macros)) {
     (
-    , .(fs: Flats) {
-        match(pass_one(fs)) {
-          (
-          , .(code: Srcs, syms: Symbols) {
-              match(pass_two(code, syms)) {
-                (
-                , .(prog: Prog) { widen_sum(p.image(prog, syms, l.len(fs))) }
-                , .(err: Undefined_label) { widen_sum(err) }
-                )
-              }
-            }
-          , .(err: Duplicate_label) { widen_sum(err) }
-          )
+      , .(fs: Flats) {
+          match (pass_one(fs)) {
+            (
+              , .(code: Srcs, syms: Symbols) {
+                  match (pass_two(code, syms)) {
+                    (
+                      , .(prog: Prog) { widen_sum(p.image(prog, syms, l.len(fs))) }
+                      , .(err: Undefined_label) { widen_sum(err) }
+                      );
+                  };
+                }
+              , .(err: Duplicate_label) { widen_sum(err) }
+              );
+          };
         }
-      }
-    , .(err: Unknown_macro) { widen_sum(err) }
-    )
-  }
+      , .(err: Unknown_macro) { widen_sum(err) }
+      );
+  };
 }

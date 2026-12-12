@@ -4,48 +4,48 @@ build {
   target js {
     out "out/js/";
     baseline es2020;
-    baseline latest
+    baseline latest;
   };
 
   target ts {
     out "out/ts/";
     baseline v5_0;
-    baseline latest
+    baseline latest;
   };
 
   target python {
     out "out/python/";
     baseline v3_10;
-    baseline latest
+    baseline latest;
   };
 
   target rust {
     out "out/rust/";
     baseline v1_100;
-    baseline latest
+    baseline latest;
   };
 
   target go {
     out "out/go/";
     baseline v1_27;
-    baseline latest
+    baseline latest;
   };
 
   target java {
     out "out/java/";
     baseline v21;
-    baseline latest
+    baseline latest;
   };
 
   target swift {
     out "out/swift/";
     baseline v6_3;
-    baseline latest
+    baseline latest;
   };
 
   target haskell {
     out "out/haskell/";
     baseline ghc9_10;
-    baseline latest
-  }
+    baseline latest;
+  };
 }

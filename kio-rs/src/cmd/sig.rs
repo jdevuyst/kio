@@ -2773,7 +2773,7 @@ v(2) {
         assert!(updated.starts_with("sig app v(3);"), "{updated}");
         let sealed_version = sealed.split_once('\n').unwrap().1.trim();
         assert!(updated.contains(sealed_version), "{updated}");
-        assert!(updated.contains("pub fn delayed[A]\n"), "{updated}");
+        assert!(updated.contains("pub fn delayed[A];\n"), "{updated}");
         assert_eq!(parse(&updated).versions.len(), 2);
         assert_eq!(run(SigCommand::Log, ExitCode::Success).stdout, updated);
     }
@@ -2888,7 +2888,7 @@ v(2) {
         assert!(text.contains("pub type { D: C"), "{text}");
         assert!(!text.contains("pub type E = F;"), "{text}");
         assert!(!text.contains("pub type { F: E"), "{text}");
-        assert!(text.contains("\n      api.A\n"), "{text}");
+        assert!(text.contains("\n      api.A;\n"), "{text}");
         assert!(!text.contains("api.E"), "{text}");
     }
 

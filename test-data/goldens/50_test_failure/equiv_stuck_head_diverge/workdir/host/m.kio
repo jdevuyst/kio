@@ -4,5 +4,5 @@ import host { fn f; fn g }
 
 equiv neq_stuck() {
   f(());
-  g(())
+  g(());
 }

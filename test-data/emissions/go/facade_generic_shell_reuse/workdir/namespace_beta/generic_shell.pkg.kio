@@ -7,11 +7,11 @@ build {
     out "out/go/";
     baseline v1_27;
     naming {
-      package "shell_beta"
-    }
-  }
+      package "shell_beta";
+    };
+  };
 }
 
 bridge {
-  api
+  api;
 }

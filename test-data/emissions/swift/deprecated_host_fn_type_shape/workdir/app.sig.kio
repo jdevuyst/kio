@@ -8,17 +8,17 @@ v(1) {
         host type Retired role(str);
         host fn archived(value: Retired) -> Retired;
         pub fn echo(value: Live) -> Live;
-        host fn open() -> Live
-      }
-    }
-  }
+        host fn open() -> Live;
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     remove {
       api.Retired;
-      api.archived
-    }
-  }
+      api.archived;
+    };
+  };
 }

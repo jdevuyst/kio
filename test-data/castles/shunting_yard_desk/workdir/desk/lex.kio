@@ -13,7 +13,7 @@ import desk/op {
   fn negate_op;
   fn plus_op;
   fn power_op;
-  fn times_op
+  fn times_op;
 }
 import desk/op { fn as_binary; fn as_unary }
 import desk/token {
@@ -22,7 +22,7 @@ import desk/token {
   fn lparen_token;
   fn num_token;
   fn oper_token;
-  fn rparen_token
+  fn rparen_token;
 }
 import macros/control { macro if }
 import macros/match { macro match }
@@ -31,25 +31,25 @@ import testapi/fmt { fn string_to_int }
 import testapi/text { fn string_eq }
 
 pub fn classify(line: String) -> Token {
-  if(string_eq(line, "+")) {
-    oper_token(as_binary(plus_op()))
-  } else if(string_eq(line, "-")) {
-    oper_token(as_binary(minus_op()))
-  } else if(string_eq(line, "*")) {
-    oper_token(as_binary(times_op()))
-  } else if(string_eq(line, "/")) {
-    oper_token(as_binary(divide_op()))
-  } else if(string_eq(line, "%")) {
-    oper_token(as_binary(modulo_op()))
-  } else if(string_eq(line, "^")) {
-    oper_token(as_binary(power_op()))
-  } else if(string_eq(line, "~")) {
-    oper_token(as_unary(negate_op()))
-  } else if(string_eq(line, "(")) {
-    lparen_token()
-  } else if(string_eq(line, ")")) {
-    rparen_token()
-  } else match(string_to_int(line)) {
-    (.(n: I32) { num_token(n) }, .(_unreadable: .) { bad_token(line) })
-  }
+  if (string_eq(line, "+")) {
+    oper_token(as_binary(plus_op()));
+  } else if (string_eq(line, "-")) {
+    oper_token(as_binary(minus_op()));
+  } else if (string_eq(line, "*")) {
+    oper_token(as_binary(times_op()));
+  } else if (string_eq(line, "/")) {
+    oper_token(as_binary(divide_op()));
+  } else if (string_eq(line, "%")) {
+    oper_token(as_binary(modulo_op()));
+  } else if (string_eq(line, "^")) {
+    oper_token(as_binary(power_op()));
+  } else if (string_eq(line, "~")) {
+    oper_token(as_unary(negate_op()));
+  } else if (string_eq(line, "(")) {
+    lparen_token();
+  } else if (string_eq(line, ")")) {
+    rparen_token();
+  } else match (string_to_int(line)) {
+    (.(n: I32) { num_token(n) }, .(_unreadable: .) { bad_token(line) });
+  };
 }

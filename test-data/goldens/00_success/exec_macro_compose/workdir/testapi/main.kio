@@ -35,5 +35,5 @@ pub fn main() {
   // Force evaluation of the chain; the constant message confirms
   // the program reached the print without a macro error.
   let _ = last_factor(p);
-  print("compose-ok\n")
+  print("compose-ok\n");
 }

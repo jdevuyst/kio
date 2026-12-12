@@ -13,7 +13,7 @@ import loader {
   type Lr_image;
   fn diag_message;
   fn instantiate_fuel;
-  fn un_load_outcome
+  fn un_load_outcome;
 }
 import loader { type Apply; type Apply_fuel; type Lookup; type Surface; type Unit_in }
 import loader/scan { type Sources; fn load_package_fuel }
@@ -26,7 +26,7 @@ import prime {
   fn group_slots_nil;
   fn hostfn_ref;
   fn right;
-  fn unit
+  fn unit;
 }
 import result {
   type Call_result;
@@ -35,7 +35,7 @@ import result {
   type Eval_result;
   fn call_done;
   fn call_fold;
-  fn stuck_reason
+  fn stuck_reason;
 }
 import testapi { type I32; type String }
 import testapi/fmt { fn int_to_string }
@@ -46,105 +46,105 @@ fn on_call(_f: Host_fn, _arg: Value) -> Call_result { print("called "[String]); 
 
 fn fold_once(_f: Host_fn, arg: Value) -> Call_result {
   print("fold "[String]);
-  call_fold(vclosure(env_nil(), right(unit())), arg)
+  call_fold(vclosure(env_nil(), right(unit())), arg);
 }
 
 fn show_eval(call: (Host_fn & Value) -> Call_result, term: Term, fuel: I32) {
   let .(result: Eval_result, left: I32) =
     prime_eval_in_fuel_remaining(call, make_lit_default, test_bool_default, term, env_nil(), fuel);
-  match(result) {
-    (.(_done: Ev_done) { print("done"[String]) }, .(stuck: Ev_stuck) { print(stuck_reason(stuck)) })
+  match (result) {
+    (.(_done: Ev_done) { print("done"[String]) }, .(stuck: Ev_stuck) { print(stuck_reason(stuck)) });
   };
   print(", remaining "[String]);
   print(int_to_string(left));
-  print("\n"[String])
+  print("\n"[String]);
 }
 
 fn show_load(src: Sources, fuel: I32) {
-  match(un_load_outcome(load_package_fuel(src, fuel))) {
+  match (un_load_outcome(load_package_fuel(src, fuel))) {
     (
-    , .(_im: Lr_image) { print("parsed\n"[String]) }
-    , .(err: Lr_diag) { print(diag_message(Lr_diag.get(err))); print("\n"[String]) }
-    )
-  }
+      , .(_im: Lr_image) { print("parsed\n"[String]) }
+      , .(err: Lr_diag) { print(diag_message(Lr_diag.get(err))); print("\n"[String]) }
+      );
+  };
 }
 
 fn report_load(_handle: Loaded) { print("instantiated\n"[String]) }
 
 fn report_call[P](result: P | Diag) {
-  match(result) {
+  match (result) {
     (
-    , .(d: Diag) { print(diag_message(d)); print("\n"[String]) }
-    , .(_value: P) { print("returned\n"[String]) }
-    )
-  }
+      , .(d: Diag) { print(diag_message(d)); print("\n"[String]) }
+      , .(_value: P) { print("returned\n"[String]) }
+      );
+  };
 }
 
 fn use_surface[P](surf: Surface[P]) {
   let arg = surf.>select { Unit_in.get[P] };
-  match((surf.>select { Lookup.get[P] })("a"[String])) {
+  match ((surf.>select { Lookup.get[P] })("a"[String])) {
     (
-    , .(d: Diag) { print(diag_message(d)) }
-    , .(f: P) {
-        report_call[P]((surf.>select { Apply_fuel.get[P] })((f, arg, 0[I32])));
-        report_call[P]((surf.>select { Apply_fuel.get[P] })((f, arg, 3[I32])));
-        report_call[P]((surf.>select { Apply.get[P] })((f, arg)))
-      }
-    )
-  }
+      , .(d: Diag) { print(diag_message(d)) }
+      , .(f: P) {
+          report_call[P]((surf.>select { Apply_fuel.get[P] })((f, arg, 0[I32])));
+          report_call[P]((surf.>select { Apply_fuel.get[P] })((f, arg, 3[I32])));
+          report_call[P]((surf.>select { Apply.get[P] })((f, arg)));
+        }
+      );
+  };
 }
 
 fn call_after_init(handle: Loaded) {
-  Loaded.get(handle)(.[P](surface: Surface[P]) { use_surface(surface) })
+  Loaded.get(handle)(.[P](surface: Surface[P]) { use_surface(surface) });
 }
 
 fn show_init(im: Image, fuel: I32, on_success: Loaded -> .) {
-  match(instantiate_fuel(
-  , default_host_adapter()
-  , serve_default
-  , make_lit_default
-  , test_bool_default
-  , im
-  , fuel
-  )) {
+  match (
+    , instantiate_fuel (
+        , default_host_adapter()
+        , serve_default
+        , make_lit_default
+        , test_bool_default
+        , im
+        , fuel
+        )
+    ) {
     (
-    , .(handle: Loaded) { on_success(handle) }
-    , .(d: Diag) { print(diag_message(d)); print("\n"[String]) }
-    )
-  }
+      , .(handle: Loaded) { on_success(handle) }
+      , .(d: Diag) { print(diag_message(d)); print("\n"[String]) }
+      );
+  };
 }
 
-fn check_initializers(
-, src: Sources
-, parser_steps: I32
-, initializer_steps: I32
-, on_success: Loaded -> .
-) {
-  match(un_load_outcome(load_package_fuel(src, parser_steps))) {
+fn check_initializers (
+  , src: Sources
+  , parser_steps: I32
+  , initializer_steps: I32
+  , on_success: Loaded -> .
+  ) {
+  match (un_load_outcome(load_package_fuel(src, parser_steps))) {
     (
-    , .(im: Lr_image) { show_init(Lr_image.get(im), initializer_steps, on_success) }
-    , .(err: Lr_diag) { print(diag_message(Lr_diag.get(err))); print("\n"[String]) }
-    )
-  }
+      , .(im: Lr_image) { show_init(Lr_image.get(im), initializer_steps, on_success) }
+      , .(err: Lr_diag) { print(diag_message(Lr_diag.get(err))); print("\n"[String]) }
+      );
+  };
 }
 
 pub fn main() {
   let empty =
-    source_list.cons(
-    , ("mini.kio", "mod mini;\n")
-    , source_list.singleton[String & String]((
-      , "mini_pkg.pkg.kio"
-      , "pkg mini_pkg; bridge { mini; }\n"
-      ))
-    );
+    source_list.cons (
+      , ("mini.kio", "mod mini;\n")
+      , source_list.singleton[String & String] (
+          , ("mini_pkg.pkg.kio", "pkg mini_pkg; bridge { mini; }\n")
+          )
+      );
   let two =
-    source_list.cons(
-    , ("mini.kio", "mod mini; pub fn a() -> . { () } pub fn b() -> . { () }\n")
-    , source_list.singleton[String & String]((
-      , "mini_pkg.pkg.kio"
-      , "pkg mini_pkg; bridge { mini; }\n"
-      ))
-    );
+    source_list.cons (
+      , ("mini.kio", "mod mini; pub fn a() -> . { () } pub fn b() -> . { () }\n")
+      , source_list.singleton[String & String] (
+          , ("mini_pkg.pkg.kio", "pkg mini_pkg; bridge { mini; }\n")
+          )
+      );
   check_initializers(empty, 0, 0, report_load);
   show_load(two, 0);
   show_load(two, 5);
@@ -161,5 +161,5 @@ pub fn main() {
   show_eval(on_call, invoke, 5);
   show_eval(on_call, invoke, 6);
   show_eval(fold_once, invoke, 6);
-  show_eval(fold_once, invoke, 20)
+  show_eval(fold_once, invoke, 20);
 }

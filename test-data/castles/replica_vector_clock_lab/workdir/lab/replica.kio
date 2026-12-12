@@ -20,7 +20,7 @@ pub type Message = { Key: I32; Payload: Version };
 pub type Replica = {
   Node: clock.Node;
   Observed: clock.Clock;
-  Records: dict.Dict[I32][core.List[Version]]
+  Records: dict.Dict[I32][core.List[Version]];
 };
 
 pub type Fault =
@@ -30,153 +30,167 @@ pub type Fault =
 pub type Change = Replica & Message;
 
 pub fn key_order(a: I32, b: I32) -> dict.Ordering {
-  if(arith.lt_i32(a, b)) { dict.lt() } else if(arith.eq_i32(a, b)) { dict.eq() } else { dict.gt() }
+  if (arith.lt_i32(a, b)) {
+    dict.lt();
+  } else if (arith.eq_i32(a, b)) {
+    dict.eq();
+  } else {
+    dict.gt();
+  };
 }
 
 pub fn empty(node: clock.Node) -> Replica {
-  (Node.mk(node), Observed.mk(clock.zero()), Records.mk(dict.empty[_][_]))
+  (Node.mk(node), Observed.mk(clock.zero()), Records.mk(dict.empty[_][_]));
 }
 
 pub fn versions(replica: Replica, key: I32) -> core.List[Version] {
-  dict.get_or(key_order, replica.>select { Records.get }, key, core.nil[_])
+  dict.get_or(key_order, replica.>select { Records.get }, key, core.nil[_]);
 }
 
 rec(loop) fn insert_ordered(incoming: Version, retained: core.List[Version]) -> core.List[Version] {
-  match(core.uncons(retained)) {
+  match (core.uncons(retained)) {
     .(head: Version, tail: core.List[Version]) {
-      if(clock.lexical_before(incoming.>select { Stamp.get }, head.>select { Stamp.get })) {
-        core.cons(incoming, retained)
+      if (clock.lexical_before(incoming.>select { Stamp.get }, head.>select { Stamp.get })) {
+        core.cons(incoming, retained);
       } else {
-        core.cons(head, recur(cont) insert_ordered(incoming, tail))
-      }
+        core.cons(head, recur(cont) insert_ordered(incoming, tail));
+      };
     };
-    .(_empty: .) { core.singleton(incoming) }
-  }
+    .(_empty: .) { core.singleton(incoming) };
+  };
 }
 
 fn merge(incoming: Version, retained: core.List[Version]) -> core.List[Version] {
   let obsolete =
-    lists.foldl(
-    , .(found: Bool, old: Version) {
-        if(found) {
-          .t
-        } else {
-          clock.leq(incoming.>select { Stamp.get }, old.>select { Stamp.get })
+    lists.foldl (
+      , .(found: Bool, old: Version) {
+          if (found) {
+            .t;
+          } else {
+            clock.leq(incoming.>select { Stamp.get }, old.>select { Stamp.get });
+          };
         }
-      }
-    , .f
-    , retained
-    );
-  if(obsolete) {
-    retained
+      , .f
+      , retained
+      );
+  if (obsolete) {
+    retained;
   } else {
-    let survivors = lists.filter(
-    , .(old: Version) {
-        if(clock.leq(old.>select { Stamp.get }, incoming.>select { Stamp.get })) { .f } else { .t }
-      }
-    , retained
-    );
-    insert_ordered(incoming, survivors)
-  }
+    let survivors = lists.filter (
+      , .(old: Version) {
+          if (clock.leq(old.>select { Stamp.get }, incoming.>select { Stamp.get })) {
+            .f;
+          } else {
+            .t;
+          };
+        }
+      , retained
+      );
+    insert_ordered(incoming, survivors);
+  };
 }
 
 pub fn deliver(replica: Replica, message: Message) -> Replica {
   let incoming = message.>select { Payload.get };
   let retained = merge(incoming, versions(replica, message.>select { Key.get }));
   (
-  , Node.mk(replica.>select { Node.get })
-  , Observed.mk(clock.join(replica.>select { Observed.get }, incoming.>select { Stamp.get }))
-  , Records.mk(dict.insert(
-    , key_order
-    , replica.>select { Records.get }
-    , message.>select { Key.get }
-    , retained
-    ))
-  )
+    , Node.mk(replica.>select { Node.get })
+    , Observed.mk(clock.join(replica.>select { Observed.get }, incoming.>select { Stamp.get }))
+    , Records.mk (
+        , dict.insert (
+            , key_order
+            , replica.>select { Records.get }
+            , message.>select { Key.get }
+            , retained
+            )
+        )
+    );
 }
 
 pub fn replay(replica: Replica, messages: core.List[Message]) -> Replica {
-  lists.foldl(deliver, replica, messages)
+  lists.foldl(deliver, replica, messages);
 }
 
 pub fn write(replica: Replica, key: I32, value: I32) -> Change {
   let stamp = clock.tick(replica.>select { Node.get }, replica.>select { Observed.get });
   let message = (Key.mk(key), Payload.mk((Value.mk(value), Stamp.mk(stamp))));
-  (deliver(replica, message), message)
+  (deliver(replica, message), message);
 }
 
 pub fn read(replica: Replica, key: I32) -> result.Result[I32][Fault] {
-  match(core.uncons(versions(replica, key))) {
+  match (core.uncons(versions(replica, key))) {
     .(head: Version, tail: core.List[Version]) {
-      if(lists.null(tail)) {
-        result.ok(head.>select { Value.get })
+      if (lists.null(tail)) {
+        result.ok(head.>select { Value.get });
       } else {
-        result.err((Conflict.mk(arith.add_i32(1, lists.length(tail))).>widen_sum)[Fault])
-      }
+        result.err((Conflict.mk(arith.add_i32(1, lists.length(tail))).>widen_sum)[Fault]);
+      };
     };
-    .(_empty: .) { result.err((Missing.mk(key).>widen_sum)[Fault]) }
-  }
+    .(_empty: .) { result.err((Missing.mk(key).>widen_sum)[Fault]) };
+  };
 }
 
 fn choose(replica: Replica, key: I32, choice: I32) -> result.Result[I32][Fault] {
   let retained = versions(replica, key);
-  if(lists.null(retained)) {
-    result.err((Missing.mk(key).>widen_sum)[Fault])
-  } else if(arith.lt_i32(lists.length(retained), 2)) {
-    result.err((Not_conflicted.mk(key).>widen_sum)[Fault])
-  } else match(lists.find(
-  , .(v: Version) {
-      arith.eq_i32(choice, v.>select { Value.get })
-    }
-  , retained
-  )) {
+  if (lists.null(retained)) {
+    result.err((Missing.mk(key).>widen_sum)[Fault]);
+  } else if (arith.lt_i32(lists.length(retained), 2)) {
+    result.err((Not_conflicted.mk(key).>widen_sum)[Fault]);
+  } else match (
+    , lists.find (
+        , .(v: Version) {
+            arith.eq_i32(choice, v.>select { Value.get });
+          }
+        , retained
+        )
+    ) {
     .(v: Version) {
-      result.ok(v.>select { Value.get })
+      result.ok(v.>select { Value.get });
     };
-    .(_absent: .) { result.err((Choice_absent.mk(choice).>widen_sum)[Fault]) }
-  }
+    .(_absent: .) { result.err((Choice_absent.mk(choice).>widen_sum)[Fault]) };
+  };
 }
 
 pub fn resolve(replica: Replica, key: I32, choice: I32) -> result.Result[Change][Fault] {
-  result.map(.(selected: I32) { write(replica, key, selected) }, choose(replica, key, choice))
+  result.map(.(selected: I32) { write(replica, key, selected) }, choose(replica, key, choice));
 }
 
 fn same_version(x: Version, y: Version) -> Bool {
-  if(arith.eq_i32(x.>select { Value.get }, y.>select { Value.get })) {
-    clock.equal(x.>select { Stamp.get }, y.>select { Stamp.get })
+  if (arith.eq_i32(x.>select { Value.get }, y.>select { Value.get })) {
+    clock.equal(x.>select { Stamp.get }, y.>select { Stamp.get });
   } else {
-    .f
-  }
+    .f;
+  };
 }
 
 fn same_versions(xs: core.List[Version], ys: core.List[Version]) -> Bool {
-  if(arith.eq_i32(lists.length(xs), lists.length(ys))) {
-    lists.foldl(
-    , .(same: Bool, v: Version) {
-        if(same) { lists.elem(same_version, v, ys) } else { .f }
-      }
-    , .t
-    , xs
-    )
+  if (arith.eq_i32(lists.length(xs), lists.length(ys))) {
+    lists.foldl (
+      , .(same: Bool, v: Version) {
+          if (same) { lists.elem(same_version, v, ys) } else { .f };
+        }
+      , .t
+      , xs
+      );
   } else {
-    .f
-  }
+    .f;
+  };
 }
 
 pub fn converged(x: Replica, y: Replica) -> Bool {
-  if(clock.equal(x.>select { Observed.get }, y.>select { Observed.get })) {
-    if(arith.eq_i32(dict.size(x.>select { Records.get }), dict.size(y.>select { Records.get }))) {
-      dict.fold_asc(
-      , x.>select { Records.get }
-      , .t
-      , .(same: Bool, key: I32, retained: core.List[Version]) {
-          if(same) { same_versions(retained, versions(y, key)) } else { .f }
-        }
-      )
+  if (clock.equal(x.>select { Observed.get }, y.>select { Observed.get })) {
+    if (arith.eq_i32(dict.size(x.>select { Records.get }), dict.size(y.>select { Records.get }))) {
+      dict.fold_asc (
+        , x.>select { Records.get }
+        , .t
+        , .(same: Bool, key: I32, retained: core.List[Version]) {
+            if (same) { same_versions(retained, versions(y, key)) } else { .f };
+          }
+        );
     } else {
-      .f
-    }
+      .f;
+    };
   } else {
-    .f
-  }
+    .f;
+  };
 }

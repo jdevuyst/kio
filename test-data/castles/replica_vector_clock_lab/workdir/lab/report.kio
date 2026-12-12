@@ -19,52 +19,52 @@ pub fn flag(name: String, value: Bool) { line(name, fmt.bool_to_string(value)) }
 
 fn show_version(version: replica.Version) -> String {
   fmt.int_to_string(version.>select { replica.Value.get })
-    .>string_concat("@")
-    .>string_concat(clock.show(version.>select { replica.Stamp.get }))
+    .> string_concat("@")
+    .> string_concat(clock.show(version.>select { replica.Stamp.get }));
 }
 
 pub fn snapshot(name: String, state: replica.Replica) {
   line(name.>string_concat(" clock="), clock.show(state.>select { replica.Observed.get }));
-  dict.fold_asc(
-  , state.>select { replica.Records.get }
-  , ()
-  , .(_done: ., key: I32, versions: core.List[replica.Version]) {
-      line(
-      , "  key ".>string_concat(fmt.int_to_string(key)).>string_concat(" ")
-      , lists.to_string(show_version, versions)
-      )
-    }
-  )
+  dict.fold_asc (
+    , state.>select { replica.Records.get }
+    , ()
+    , .(_done: ., key: I32, versions: core.List[replica.Version]) {
+        line (
+          , "  key ".>string_concat(fmt.int_to_string(key)).>string_concat(" ")
+          , lists.to_string(show_version, versions)
+          );
+      }
+    );
 }
 
 pub fn fault(error: replica.Fault) -> String {
-  match(error) {
+  match (error) {
     .(f: replica.Missing) {
-      "missing key ".>string_concat(fmt.int_to_string(f.>select { replica.Missing.get }))
+      "missing key ".>string_concat(fmt.int_to_string(f.>select { replica.Missing.get }));
     };
     .(f: replica.Conflict) {
-      "conflict versions=".>string_concat(fmt.int_to_string(f.>select { replica.Conflict.get }))
+      "conflict versions=".>string_concat(fmt.int_to_string(f.>select { replica.Conflict.get }));
     };
     .(f: replica.Not_conflicted) {
       "not conflicted key "
-        .>string_concat(fmt.int_to_string(f.>select { replica.Not_conflicted.get }))
+        .> string_concat(fmt.int_to_string(f.>select { replica.Not_conflicted.get }));
     };
     .(f: replica.Choice_absent) {
-      "choice absent ".>string_concat(fmt.int_to_string(f.>select { replica.Choice_absent.get }))
-    }
-  }
+      "choice absent ".>string_concat(fmt.int_to_string(f.>select { replica.Choice_absent.get }));
+    };
+  };
 }
 
 pub fn read(name: String, state: replica.Replica, key: I32) {
   let text =
-    result.fold(
-    , .(value: I32) { "value ".>string_concat(fmt.int_to_string(value)) }
-    , fault
-    , replica.read(state, key)
-    );
-  line(name, text)
+    result.fold (
+      , .(value: I32) { "value ".>string_concat(fmt.int_to_string(value)) }
+      , fault
+      , replica.read(state, key)
+      );
+  line(name, text);
 }
 
 pub fn rejection(name: String, attempted: result.Result[replica.Change][replica.Fault]) {
-  line(name, result.fold(.(_change: replica.Change) { "unexpected success" }, fault, attempted))
+  line(name, result.fold(.(_change: replica.Change) { "unexpected success" }, fault, attempted));
 }

@@ -5,18 +5,18 @@ v(1) {
     add {
       mod api {
         host fn apply(callback: [T] T -> T);
-        pub fn call()
-      }
-    }
-  }
+        pub fn call();
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     add {
       mod later {
-        pub type Apply_callback = [T] T -> .
-      }
-    }
-  }
+        pub type Apply_callback = [T] T -> .;
+      };
+    };
+  };
 }

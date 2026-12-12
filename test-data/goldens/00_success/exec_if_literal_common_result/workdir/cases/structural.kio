@@ -21,60 +21,68 @@ fn erase[A](_number: A, known: String) -> Ignored[A] { known }
 
 pub fn boxed_first(witness: String) -> String {
   let selected = common(.{ box(witness) })(.{ alias_box("boxed") });
-  Box.get(selected())
+  Box.get(selected());
 }
 
 pub fn boxed_last(witness: String) -> String {
   let selected = common(.{ alias_box("boxed") })(.{ box(witness) });
-  Box.get(selected())
+  Box.get(selected());
 }
 
 pub fn product_first(witness: String) -> String {
   let selected = common(.{ (witness, 1[I32]) })(.{ (identity("tuple"), 2) });
-  first(selected())
+  first(selected());
 }
 
 pub fn product_last(witness: String) -> String {
   let selected = common(.{ (identity("tuple"), 2) })(.{ (witness, 1[I32]) });
-  first(selected())
+  first(selected());
 }
 
 pub fn erased_first(witness: String) -> String {
   let selected = common(.{ erase(1[I32], witness) })(.{ "erased" });
-  selected()
+  selected();
 }
 
 pub fn erased_last(witness: String) -> String {
   let selected = common(.{ "erased" })(.{ erase(1[I32], witness) });
-  selected()
+  selected();
 }
 
 pub fn filled_first(witness: String) -> String {
   let selected = common(.{ from_number(1[I32])(witness) })(.{ keep_fills("filled") });
-  selected()
+  selected();
 }
 
 pub fn filled_last(witness: String) -> String {
   let selected = common(.{ keep_fills("filled") })(.{ from_number(1[I32])(witness) });
-  selected()
+  selected();
 }
 
 pub fn function_first(witness: String) -> String {
   let selected =
-    common(.{
-      .{ witness }
-    })(.{
-      .{ identity("function") }
-    });
-  selected()()
+    common (
+      , .{
+          .{ witness };
+        }
+      ) (
+      , .{
+          .{ identity("function") };
+        }
+      );
+  selected()();
 }
 
 pub fn function_last(witness: String) -> String {
   let selected =
-    common(.{
-      .{ identity("function") }
-    })(.{
-      .{ witness }
-    });
-  selected()()
+    common (
+      , .{
+          .{ identity("function") };
+        }
+      ) (
+      , .{
+          .{ witness };
+        }
+      );
+  selected()();
 }

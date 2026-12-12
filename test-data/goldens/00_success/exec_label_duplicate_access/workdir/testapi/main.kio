@@ -12,5 +12,5 @@ type { Foo: I32 { mk; get } }
 pub fn main() {
   let both = Foo.mk(7).>select { Foo.get; Foo.get };
   print(int_to_string(__fst__[I32][I32](both)));
-  print(int_to_string(__snd__[I32][I32](both)))
+  print(int_to_string(__snd__[I32][I32](both)));
 }

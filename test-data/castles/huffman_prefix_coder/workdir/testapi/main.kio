@@ -24,7 +24,7 @@ import huffman/render {
   fn print_kraft;
   fn print_message;
   fn print_queue;
-  fn print_savings
+  fn print_savings;
 }
 import huffman/render { fn print_build; fn print_codes; fn print_decoded; fn print_encoded }
 import huffman/report { fn kraft_holds; fn kraft_sum; fn longest_code; fn pow2; fn savings }
@@ -51,11 +51,11 @@ pub fn main() {
   print_encoded(bits);
   print_decoded(len(decoded), same_symbols(decoded, symbols));
   print_savings(savings(symbols, alphabet_size(), len(bits)));
-  print_kraft(
-  , longest
-  , pow2(longest)
-  , kraft_sum(table, longest)
-  , len(table)
-  , kraft_holds(table, longest)
-  )
+  print_kraft (
+    , longest
+    , pow2(longest)
+    , kraft_sum(table, longest)
+    , len(table)
+    , kraft_holds(table, longest)
+    );
 }

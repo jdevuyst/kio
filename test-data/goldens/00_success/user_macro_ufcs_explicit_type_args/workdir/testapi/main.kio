@@ -17,7 +17,7 @@ fn keep_right(s: String) -> String { (id_user.<s)[String] }
 
 fn keep_product(p: String & String) -> String {
   let kept = (p.>id_user)[String & String];
-  kept.>join
+  kept.>join;
 }
 
 pub fn main() {
@@ -25,5 +25,5 @@ pub fn main() {
   print(keep_last("last\n"));
   print(keep_left("left\n"));
   print(keep_right("right\n"));
-  print(keep_product(("pro", "duct\n")))
+  print(keep_product(("pro", "duct\n")));
 }

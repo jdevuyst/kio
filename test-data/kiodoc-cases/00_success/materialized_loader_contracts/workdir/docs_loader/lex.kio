@@ -9,7 +9,7 @@ import docs_loader/chars {
   fn c_nl;
   fn c_quote;
   fn c_slash;
-  fn or2
+  fn or2;
 }
 import docs_loader/chars { fn is_digit; fn is_space; fn is_word_cont; fn is_word_start }
 import docs_loader/macros/control { macro if }
@@ -22,7 +22,7 @@ import docs_loader/testapi/text {
   fn string_code_at;
   fn string_concat;
   fn string_len;
-  fn string_slice
+  fn string_slice;
 }
 import docs_loader/token {
   fn tk_num;
@@ -31,7 +31,7 @@ import docs_loader/token {
   fn tk_word;
   fn toks_cons;
   fn toks_nil;
-  fn un_toks
+  fn un_toks;
 }
 import docs_loader/token { type Token; type Toks }
 
@@ -110,16 +110,16 @@ pub fn mk_lex_err(message: String, pos: I32) -> Lex_err { Lex_err.mk((message, p
 
 /// The lexical error's message.
 pub fn lex_err_message(e: Lex_err) -> String {
-  match(Lex_err.get(e)) {
-    .(m: String, _p: I32) { m }
-  }
+  match (Lex_err.get(e)) {
+    .(m: String, _p: I32) { m };
+  };
 }
 
 /// The lexical error's byte offset.
 pub fn lex_err_pos(e: Lex_err) -> I32 {
-  match(Lex_err.get(e)) {
-    .(_m: String, p: I32) { p }
-  }
+  match (Lex_err.get(e)) {
+    .(_m: String, p: I32) { p };
+  };
 }
 
 /// The outcome of a lex run: the token list, or a lexical error.
@@ -136,16 +136,16 @@ pub type Lex_outcome = Toks | Lex_err;
 // 0x00–0x7F appear in order, the controls spelled with their own escapes.
 fn ascii_table() -> String {
   "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f "
-  "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"[String]
+  "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"[String];
 }
 
 /// The one-character string for an ASCII code, or `()` past 0x7F.
 pub fn ascii_char(code: I32) -> . | String {
-  if(and2(leq_i32(0[I32], code), leq_i32(code, 127[I32]))) {
-    widen_sum(string_slice(ascii_table(), code, add_i32(code, 1[I32])))[. | String]
+  if (and2(leq_i32(0[I32], code), leq_i32(code, 127[I32]))) {
+    widen_sum(string_slice(ascii_table(), code, add_i32(code, 1[I32])))[. | String];
   } else {
-    widen_sum(())[. | String]
-  }
+    widen_sum(())[. | String];
+  };
 }
 
 // Offsets from a hex digit's character code to its value ('0' 48, 'a' 87,
@@ -159,15 +159,15 @@ fn sub55(c: I32) -> I32 { add_i32(c, -55[I32]) }
 // The numeric value of one hex digit's character code, or `()` when the
 // character is not a hex digit.
 fn hex_digit_val(c: I32) -> . | I32 {
-  if(is_digit(c)) {
-    widen_sum(sub48(c))[. | I32]
-  } else if(and2(leq_i32(97[I32], c), leq_i32(c, 102[I32]))) {
-    widen_sum(sub87(c))[. | I32]
-  } else if(and2(leq_i32(65[I32], c), leq_i32(c, 70[I32]))) {
-    widen_sum(sub55(c))[. | I32]
+  if (is_digit(c)) {
+    widen_sum(sub48(c))[. | I32];
+  } else if (and2(leq_i32(97[I32], c), leq_i32(c, 102[I32]))) {
+    widen_sum(sub87(c))[. | I32];
+  } else if (and2(leq_i32(65[I32], c), leq_i32(c, 70[I32]))) {
+    widen_sum(sub55(c))[. | I32];
   } else {
-    widen_sum(())[. | I32]
-  }
+    widen_sum(())[. | I32];
+  };
 }
 
 // =====================================================================
@@ -175,23 +175,23 @@ fn hex_digit_val(c: I32) -> . | I32 {
 // =====================================================================
 /// Reverses a token list (most-recent-first into source order).
 fn toks_reverse(ts: Toks) -> Toks {
-  loop(
-  , .(st: Toks & Toks) {
-      match(st) {
-        .(remaining: Toks, acc: Toks) {
-          match(un_toks(remaining)) {
-            (
-            , .(head: Token, pos: I32, rest: Toks) {
-                widen_sum((rest, toks_cons(head, pos, acc)))[(Toks & Toks) | Toks]
-              }
-            , .(_e: .) { widen_sum(acc)[(Toks & Toks) | Toks] }
-            )
-          }
-        }
+  loop (
+    , .(st: Toks & Toks) {
+        match (st) {
+          .(remaining: Toks, acc: Toks) {
+            match (un_toks(remaining)) {
+              (
+                , .(head: Token, pos: I32, rest: Toks) {
+                    widen_sum((rest, toks_cons(head, pos, acc)))[(Toks & Toks) | Toks];
+                  }
+                , .(_e: .) { widen_sum(acc)[(Toks & Toks) | Toks] }
+                );
+            };
+          };
+        };
       }
-    }
-  , (ts, toks_nil())
-  )
+    , (ts, toks_nil())
+    );
 }
 
 // =====================================================================
@@ -222,27 +222,29 @@ type { Strp: I32 & String }
 // holds the start position and slices `[start, end)` for the spelling.
 /// Finds the end position of the word run starting at `start`.
 fn scan_word_end(src: String, start: I32, len: I32) -> I32 {
-  Endp.get(loop(
-  , .(pos: I32) {
-      if(lt_i32(pos, len)) {
-        match(char_at(src, pos)) {
-          (
-          , .(c: I32) {
-              if(is_word_cont(c)) {
-                widen_sum(add_i32(pos, 1[I32]))[I32 | Endp]
-              } else {
-                widen_sum(Endp.mk(pos))[I32 | Endp]
-              }
-            }
-          , .(_e: .) { widen_sum(Endp.mk(pos))[I32 | Endp] }
-          )
-        }
-      } else {
-        widen_sum(Endp.mk(pos))[I32 | Endp]
-      }
-    }
-  , start
-  ))
+  Endp.get (
+    , loop (
+        , .(pos: I32) {
+            if (lt_i32(pos, len)) {
+              match (char_at(src, pos)) {
+                (
+                  , .(c: I32) {
+                      if (is_word_cont(c)) {
+                        widen_sum(add_i32(pos, 1[I32]))[I32 | Endp];
+                      } else {
+                        widen_sum(Endp.mk(pos))[I32 | Endp];
+                      };
+                    }
+                  , .(_e: .) { widen_sum(Endp.mk(pos))[I32 | Endp] }
+                  );
+              };
+            } else {
+              widen_sum(Endp.mk(pos))[I32 | Endp];
+            };
+          }
+        , start
+        )
+    );
 }
 
 // =====================================================================
@@ -265,71 +267,71 @@ fn scan_word_end(src: String, start: I32, len: I32) -> I32 {
 // Whether the character `c` at `pos` is a `.` that continues the
 // fractional part: phase 0, and a digit immediately follows.
 fn dot_continues(src: String, pos: I32, len: I32, c: I32, phase: I32) -> Bool {
-  if(and2(eq_i32(c, c_dot()), eq_i32(phase, 0[I32]))) {
+  if (and2(eq_i32(c, c_dot()), eq_i32(phase, 0[I32]))) {
     let nextpos = add_i32(pos, 1[I32]);
-    if(lt_i32(nextpos, len)) {
-      match(char_at(src, nextpos)) {
-        (.(d: I32) { is_digit(d) }, .(_e: .) { .f[Bool] })
-      }
+    if (lt_i32(nextpos, len)) {
+      match (char_at(src, nextpos)) {
+        (.(d: I32) { is_digit(d) }, .(_e: .) { .f[Bool] });
+      };
     } else {
-      .f[Bool]
-    }
+      .f[Bool];
+    };
   } else {
-    .f[Bool]
-  }
+    .f[Bool];
+  };
 }
 
 // Whether the character `c` at `pos` is a `_` digit separator that
 // continues the run: a digit immediately follows (`specs/grammar.md`
 // § Lexical structure — digit sequences may be grouped with `_`).
 fn sep_continues(src: String, pos: I32, len: I32, c: I32) -> Bool {
-  if(eq_i32(c, 95[I32])) {
+  if (eq_i32(c, 95[I32])) {
     let nextpos = add_i32(pos, 1[I32]);
-    if(lt_i32(nextpos, len)) {
-      match(char_at(src, nextpos)) {
-        (.(d: I32) { is_digit(d) }, .(_e: .) { .f[Bool] })
-      }
+    if (lt_i32(nextpos, len)) {
+      match (char_at(src, nextpos)) {
+        (.(d: I32) { is_digit(d) }, .(_e: .) { .f[Bool] });
+      };
     } else {
-      .f[Bool]
-    }
+      .f[Bool];
+    };
   } else {
-    .f[Bool]
-  }
+    .f[Bool];
+  };
 }
 
 // When the character `c` at `pos` is an `e` / `E` that begins the exponent
 // (phases 0–1, an optional `+` / `-`, then a mandatory digit), the position
 // of that first exponent digit; `()` otherwise.
 fn exp_digit_pos(src: String, pos: I32, len: I32, c: I32, phase: I32) -> . | I32 {
-  if(and2(or2(eq_i32(c, 101[I32]), eq_i32(c, 69[I32])), leq_i32(phase, 1[I32]))) {
+  if (and2(or2(eq_i32(c, 101[I32]), eq_i32(c, 69[I32])), leq_i32(phase, 1[I32]))) {
     let signpos = add_i32(pos, 1[I32]);
-    let digitpos = match(char_at(src, signpos)) {
+    let digitpos = match (char_at(src, signpos)) {
       (
-      , .(s: I32) {
-          if(or2(eq_i32(s, 43[I32]), eq_i32(s, c_minus()))) {
-            add_i32(signpos, 1[I32])
-          } else {
-            signpos
+        , .(s: I32) {
+            if (or2(eq_i32(s, 43[I32]), eq_i32(s, c_minus()))) {
+              add_i32(signpos, 1[I32]);
+            } else {
+              signpos;
+            };
           }
-        }
-      , .(_e: .) { signpos }
-      )
+        , .(_e: .) { signpos }
+        );
     };
-    if(lt_i32(digitpos, len)) {
-      match(char_at(src, digitpos)) {
+    if (lt_i32(digitpos, len)) {
+      match (char_at(src, digitpos)) {
         (
-        , .(d: I32) {
-            if(is_digit(d)) { widen_sum(digitpos)[. | I32] } else { widen_sum(())[. | I32] }
-          }
-        , .(_e: .) { widen_sum(())[. | I32] }
-        )
-      }
+          , .(d: I32) {
+              if (is_digit(d)) { widen_sum(digitpos)[. | I32] } else { widen_sum(())[. | I32] };
+            }
+          , .(_e: .) { widen_sum(())[. | I32] }
+          );
+      };
     } else {
-      widen_sum(())[. | I32]
-    }
+      widen_sum(())[. | I32];
+    };
   } else {
-    widen_sum(())[. | I32]
-  }
+    widen_sum(())[. | I32];
+  };
 }
 
 /// Finds the end position of the numeric run starting at `start`. The loop
@@ -338,38 +340,40 @@ fn exp_digit_pos(src: String, pos: I32, len: I32, c: I32, phase: I32) -> . | I32
 /// digit-reachable `e` / `E`, and stops at the first character that fits
 /// none of those.
 fn scan_number_end(src: String, start: I32, len: I32) -> I32 {
-  Endp.get(loop(
-  , .(st: I32 & I32) {
-      match(st) {
-        .(pos: I32, phase: I32) {
-          if(lt_i32(pos, len)) {
-            match(char_at(src, pos)) {
-              (
-              , .(c: I32) {
-                  if(is_digit(c)) {
-                    widen_sum((add_i32(pos, 1[I32]), phase))[(I32 & I32) | Endp]
-                  } else if(sep_continues(src, pos, len, c)) {
-                    widen_sum((add_i32(pos, 1[I32]), phase))[(I32 & I32) | Endp]
-                  } else if(dot_continues(src, pos, len, c, phase)) {
-                    widen_sum((add_i32(pos, 1[I32]), 1[I32]))[(I32 & I32) | Endp]
-                  } else match(exp_digit_pos(src, pos, len, c, phase)) {
+  Endp.get (
+    , loop (
+        , .(st: I32 & I32) {
+            match (st) {
+              .(pos: I32, phase: I32) {
+                if (lt_i32(pos, len)) {
+                  match (char_at(src, pos)) {
                     (
-                    , .(dp: I32) { widen_sum((dp, 2[I32]))[(I32 & I32) | Endp] }
-                    , .(_stop: .) { widen_sum(Endp.mk(pos))[(I32 & I32) | Endp] }
-                    )
-                  }
-                }
-              , .(_e: .) { widen_sum(Endp.mk(pos))[(I32 & I32) | Endp] }
-              )
-            }
-          } else {
-            widen_sum(Endp.mk(pos))[(I32 & I32) | Endp]
+                      , .(c: I32) {
+                          if (is_digit(c)) {
+                            widen_sum((add_i32(pos, 1[I32]), phase))[(I32 & I32) | Endp];
+                          } else if (sep_continues(src, pos, len, c)) {
+                            widen_sum((add_i32(pos, 1[I32]), phase))[(I32 & I32) | Endp];
+                          } else if (dot_continues(src, pos, len, c, phase)) {
+                            widen_sum((add_i32(pos, 1[I32]), 1[I32]))[(I32 & I32) | Endp];
+                          } else match (exp_digit_pos(src, pos, len, c, phase)) {
+                            (
+                              , .(dp: I32) { widen_sum((dp, 2[I32]))[(I32 & I32) | Endp] }
+                              , .(_stop: .) { widen_sum(Endp.mk(pos))[(I32 & I32) | Endp] }
+                              );
+                          };
+                        }
+                      , .(_e: .) { widen_sum(Endp.mk(pos))[(I32 & I32) | Endp] }
+                      );
+                  };
+                } else {
+                  widen_sum(Endp.mk(pos))[(I32 & I32) | Endp];
+                };
+              };
+            };
           }
-        }
-      }
-    }
-  , (start, 0[I32])
-  ))
+        , (start, 0[I32])
+        )
+    );
 }
 
 // =====================================================================
@@ -384,39 +388,46 @@ fn scan_number_end(src: String, start: I32, len: I32) -> I32 {
 // Read four hex digits at `pos`, folding them into one code, or `()` when
 // any of the four is missing or not a hex digit.
 fn read_hex4(src: String, pos: I32, len: I32) -> . | I32 {
-  loop(
-  , .(st: I32 & I32 & I32) {
-      match(st) {
-        .(p: I32, remaining: I32, acc: I32) {
-          if(eq_i32(remaining, 0[I32])) {
-            widen_sum(widen_sum(acc)[. | I32])[(I32 & I32 & I32) | . | I32]
-          } else if(lt_i32(p, len)) {
-            match(char_at(src, p)) {
-              (
-              , .(c: I32) {
-                  match(hex_digit_val(c)) {
-                    (
-                    , .(v: I32) {
-                        widen_sum((
-                        , add_i32(p, 1[I32])
-                        , (add_i32(remaining, -1[I32]), add_i32(mul_i32(acc, 16[I32]), v))
-                        ))[(I32 & I32 & I32) | . | I32]
-                      }
-                    , .(_bad: .) { widen_sum(widen_sum(())[. | I32])[(I32 & I32 & I32) | . | I32] }
-                    )
-                  }
-                }
-              , .(_e: .) { widen_sum(widen_sum(())[. | I32])[(I32 & I32 & I32) | . | I32] }
-              )
-            }
-          } else {
-            widen_sum(widen_sum(())[. | I32])[(I32 & I32 & I32) | . | I32]
-          }
-        }
+  loop (
+    , .(st: I32 & I32 & I32) {
+        match (st) {
+          .(p: I32, remaining: I32, acc: I32) {
+            if (eq_i32(remaining, 0[I32])) {
+              widen_sum(widen_sum(acc)[. | I32])[(I32 & I32 & I32) | . | I32];
+            } else if (lt_i32(p, len)) {
+              match (char_at(src, p)) {
+                (
+                  , .(c: I32) {
+                      match (hex_digit_val(c)) {
+                        (
+                          , .(v: I32) {
+                              widen_sum (
+                                , (
+                                    , add_i32(p, 1[I32])
+                                    , (
+                                        , add_i32(remaining, -1[I32])
+                                        , add_i32(mul_i32(acc, 16[I32]), v)
+                                        )
+                                    )
+                                )[(I32 & I32 & I32) | . | I32];
+                            }
+                          , .(_bad: .) {
+                              widen_sum(widen_sum(())[. | I32])[(I32 & I32 & I32) | . | I32];
+                            }
+                          );
+                      };
+                    }
+                  , .(_e: .) { widen_sum(widen_sum(())[. | I32])[(I32 & I32 & I32) | . | I32] }
+                  );
+              };
+            } else {
+              widen_sum(widen_sum(())[. | I32])[(I32 & I32 & I32) | . | I32];
+            };
+          };
+        };
       }
-    }
-  , (pos, (4[I32], 0[I32]))
-  )
+    , (pos, (4[I32], 0[I32]))
+    );
 }
 
 // Decode the four hex digits of a `\uXXXX` escape starting at `pos` (the
@@ -424,28 +435,32 @@ fn read_hex4(src: String, pos: I32, len: I32) -> . | I32 {
 // missing / not hex or the code point is past ASCII (the emitter writes
 // `\uXXXX` only for control characters; anything wider rides raw UTF-8).
 fn decode_u_escape(src: String, pos: I32, len: I32) -> String | Lex_err {
-  match(read_hex4(src, pos, len)) {
+  match (read_hex4(src, pos, len)) {
     (
-    , .(code: I32) {
-        match(ascii_char(code)) {
-          (
-          , .(ch: String) { widen_sum(ch)[String | Lex_err] }
-          , .(_wide: .) {
-              widen_sum(mk_lex_err(
-              , "a `\\u` escape names a code point past ASCII — the emitter writes "
-                "non-ASCII text as raw UTF-8, so this image text is malformed"[String]
-              , pos
-              ))[String | Lex_err]
-            }
-          )
+      , .(code: I32) {
+          match (ascii_char(code)) {
+            (
+              , .(ch: String) { widen_sum(ch)[String | Lex_err] }
+              , .(_wide: .) {
+                  widen_sum (
+                    , mk_lex_err (
+                        , "a `\\u` escape names a code point past ASCII — the emitter writes "
+                          "non-ASCII text as raw UTF-8, so this image text is malformed"[String]
+                        , pos
+                        )
+                    )[String | Lex_err];
+                }
+              );
+          };
         }
-      }
-    , .(_bad: .) {
-        widen_sum(mk_lex_err("a `\\u` escape is not followed by four hex digits"[String], pos))[| String
-        | Lex_err]
-      }
-    )
-  }
+      , .(_bad: .) {
+          widen_sum(mk_lex_err("a `\\u` escape is not followed by four hex digits"[String], pos)) [
+            | String
+            | Lex_err
+            ];
+        }
+      );
+  };
 }
 
 // The decoded character for a single-character escape code, or `()` when
@@ -453,25 +468,25 @@ fn decode_u_escape(src: String, pos: I32, len: I32) -> String | Lex_err {
 // are the JSON set the emitter writes: `\n \t \r \b \f`; `\"` `\\` `\/`
 // decode to the escaped character itself.
 fn named_escape(e: I32) -> . | String {
-  if(eq_i32(e, 110[I32])) {
-    widen_sum("\n"[String])[. | String]
-  } else if(eq_i32(e, 116[I32])) {
-    widen_sum("\t"[String])[. | String]
-  } else if(eq_i32(e, 114[I32])) {
-    widen_sum("\r"[String])[. | String]
-  } else if(eq_i32(e, 98[I32])) {
-    widen_sum("\b"[String])[. | String]
-  } else if(eq_i32(e, 102[I32])) {
-    widen_sum("\f"[String])[. | String]
-  } else if(eq_i32(e, c_quote())) {
-    widen_sum("\""[String])[. | String]
-  } else if(eq_i32(e, c_backslash())) {
-    widen_sum("\\"[String])[. | String]
-  } else if(eq_i32(e, c_slash())) {
-    widen_sum("/"[String])[. | String]
+  if (eq_i32(e, 110[I32])) {
+    widen_sum("\n"[String])[. | String];
+  } else if (eq_i32(e, 116[I32])) {
+    widen_sum("\t"[String])[. | String];
+  } else if (eq_i32(e, 114[I32])) {
+    widen_sum("\r"[String])[. | String];
+  } else if (eq_i32(e, 98[I32])) {
+    widen_sum("\b"[String])[. | String];
+  } else if (eq_i32(e, 102[I32])) {
+    widen_sum("\f"[String])[. | String];
+  } else if (eq_i32(e, c_quote())) {
+    widen_sum("\""[String])[. | String];
+  } else if (eq_i32(e, c_backslash())) {
+    widen_sum("\\"[String])[. | String];
+  } else if (eq_i32(e, c_slash())) {
+    widen_sum("/"[String])[. | String];
   } else {
-    widen_sum(())[. | String]
-  }
+    widen_sum(())[. | String];
+  };
 }
 
 // Decode one escape sequence at `pos` (the backslash) and return the next
@@ -479,53 +494,58 @@ fn named_escape(e: I32) -> . | String {
 // unterminated escape.
 fn scan_str_escape(src: String, pos: I32, len: I32, acc: String) -> (I32 & String) | Strp | Lex_err {
   let escpos = add_i32(pos, 1[I32]);
-  if(lt_i32(escpos, len)) {
-    match(char_at(src, escpos)) {
+  if (lt_i32(escpos, len)) {
+    match (char_at(src, escpos)) {
       (
-      , .(e: I32) {
-          match(named_escape(e)) {
-            (
-            , .(ch: String) {
-                widen_sum((add_i32(escpos, 1[I32]), string_concat(acc, ch)))[| (I32 & String)
-                | Strp
-                | Lex_err]
-              }
-            , .(_notnamed: .) {
-                if(eq_i32(e, 117[I32])) {
-                  match(decode_u_escape(src, add_i32(escpos, 1[I32]), len)) {
-                    (
-                    , .(ch: String) {
-                        widen_sum((add_i32(escpos, 5[I32]), string_concat(acc, ch)))[| (I32 & String)
-                        | Strp
-                        | Lex_err]
-                      }
-                    , .(err: Lex_err) { widen_sum(err)[(I32 & String) | Strp | Lex_err] }
-                    )
+        , .(e: I32) {
+            match (named_escape(e)) {
+              (
+                , .(ch: String) {
+                    widen_sum((add_i32(escpos, 1[I32]), string_concat(acc, ch))) [
+                      | (I32 & String)
+                      | Strp
+                      | Lex_err
+                      ];
                   }
-                } else {
-                  widen_sum(mk_lex_err("unknown escape sequence in a string literal"[String], pos))[| (& I32
-                  & String)
-                  | Strp
-                  | Lex_err]
-                }
-              }
-            )
+                , .(_notnamed: .) {
+                    if (eq_i32(e, 117[I32])) {
+                      match (decode_u_escape(src, add_i32(escpos, 1[I32]), len)) {
+                        (
+                          , .(ch: String) {
+                              widen_sum((add_i32(escpos, 5[I32]), string_concat(acc, ch))) [
+                                | (I32 & String)
+                                | Strp
+                                | Lex_err
+                                ];
+                            }
+                          , .(err: Lex_err) { widen_sum(err)[(I32 & String) | Strp | Lex_err] }
+                          );
+                      };
+                    } else {
+                      widen_sum (
+                        , mk_lex_err("unknown escape sequence in a string literal"[String], pos)
+                        )[(I32 & String) | Strp | Lex_err];
+                    };
+                  }
+                );
+            };
           }
-        }
-      , .(_e: .) {
-          widen_sum(mk_lex_err("unterminated string literal — ends in a bare `\\`"[String], pos))[| (& I32
-          & String)
-          | Strp
-          | Lex_err]
-        }
-      )
-    }
+        , .(_e: .) {
+            widen_sum(mk_lex_err("unterminated string literal — ends in a bare `\\`"[String], pos)) [
+              | (I32 & String)
+              | Strp
+              | Lex_err
+              ];
+          }
+        );
+    };
   } else {
-    widen_sum(mk_lex_err("unterminated string literal — ends in a bare `\\`"[String], pos))[| (& I32
-    & String)
-    | Strp
-    | Lex_err]
-  }
+    widen_sum(mk_lex_err("unterminated string literal — ends in a bare `\\`"[String], pos)) [
+      | (I32 & String)
+      | Strp
+      | Lex_err
+      ];
+  };
 }
 
 /// Scans a string-literal body from `start` (just past the opening quote)
@@ -533,54 +553,60 @@ fn scan_str_escape(src: String, pos: I32, len: I32, acc: String) -> (I32 & Strin
 /// an unterminated literal or malformed escape.
 fn scan_str(src: String, start: I32, len: I32) -> (I32 & String) | Lex_err {
   let loop_result =
-    loop(
-    , .(st: I32 & String) {
-        match(st) {
-          .(pos: I32, acc: String) {
-            if(lt_i32(pos, len)) {
-              match(char_at(src, pos)) {
-                (
-                , .(c: I32) {
-                    if(eq_i32(c, c_quote())) {
-                      widen_sum(Strp.mk((add_i32(pos, 1[I32]), acc)))[| (I32 & String)
-                      | Strp
-                      | Lex_err]
-                    } else if(eq_i32(c, c_backslash())) {
-                      scan_str_escape(src, pos, len, acc)
-                    } else {
-                      let acc1 = string_concat(acc, char_str(src, pos));
-                      widen_sum((add_i32(pos, 1[I32]), acc1))[(I32 & String) | Strp | Lex_err]
-                    }
-                  }
-                , .(_e: .) {
-                    widen_sum(mk_lex_err(
-                    , "unterminated string literal — no closing `\"` before end-of-input"[String]
-                    , add_i32(start, -1[I32])
-                    ))[(I32 & String) | Strp | Lex_err]
-                  }
-                )
-              }
-            } else {
-              widen_sum(mk_lex_err(
-              , "unterminated string literal — no closing `\"` before end-of-input"[String]
-              , add_i32(start, -1[I32])
-              ))[(I32 & String) | Strp | Lex_err]
-            }
-          }
+    loop (
+      , .(st: I32 & String) {
+          match (st) {
+            .(pos: I32, acc: String) {
+              if (lt_i32(pos, len)) {
+                match (char_at(src, pos)) {
+                  (
+                    , .(c: I32) {
+                        if (eq_i32(c, c_quote())) {
+                          widen_sum(Strp.mk((add_i32(pos, 1[I32]), acc))) [
+                            | (I32 & String)
+                            | Strp
+                            | Lex_err
+                            ];
+                        } else if (eq_i32(c, c_backslash())) {
+                          scan_str_escape(src, pos, len, acc);
+                        } else {
+                          let acc1 = string_concat(acc, char_str(src, pos));
+                          widen_sum((add_i32(pos, 1[I32]), acc1))[(I32 & String) | Strp | Lex_err];
+                        };
+                      }
+                    , .(_e: .) {
+                        widen_sum (
+                          , mk_lex_err (
+                              , "unterminated string literal — no closing `\"` before end-of-input"[String]
+                              , add_i32(start, -1[I32])
+                              )
+                          )[(I32 & String) | Strp | Lex_err];
+                      }
+                    );
+                };
+              } else {
+                widen_sum (
+                  , mk_lex_err (
+                      , "unterminated string literal — no closing `\"` before end-of-input"[String]
+                      , add_i32(start, -1[I32])
+                      )
+                  )[(I32 & String) | Strp | Lex_err];
+              };
+            };
+          };
         }
-      }
-    , (start, ""[String])
-    );
-  match(loop_result) {
+      , (start, ""[String])
+      );
+  match (loop_result) {
     (
-    , .(done: Strp) {
-        match(Strp.get(done)) {
-          .(endp: I32, content: String) { widen_sum((endp, content))[(I32 & String) | Lex_err] }
+      , .(done: Strp) {
+          match (Strp.get(done)) {
+            .(endp: I32, content: String) { widen_sum((endp, content))[(I32 & String) | Lex_err] };
+          };
         }
-      }
-    , .(err: Lex_err) { widen_sum(err)[(I32 & String) | Lex_err] }
-    )
-  }
+      , .(err: Lex_err) { widen_sum(err)[(I32 & String) | Lex_err] }
+      );
+  };
 }
 
 // =====================================================================
@@ -588,38 +614,40 @@ fn scan_str(src: String, start: I32, len: I32) -> (I32 & String) | Lex_err {
 // =====================================================================
 /// Advances past a line comment, returning the position at the next newline or end-of-input.
 fn skip_line(src: String, start: I32, len: I32) -> I32 {
-  Endp.get(loop(
-  , .(pos: I32) {
-      if(lt_i32(pos, len)) {
-        match(char_at(src, pos)) {
-          (
-          , .(c: I32) {
-              if(eq_i32(c, c_nl())) {
-                widen_sum(Endp.mk(pos))[I32 | Endp]
-              } else {
-                widen_sum(add_i32(pos, 1[I32]))[I32 | Endp]
-              }
-            }
-          , .(_e: .) { widen_sum(Endp.mk(pos))[I32 | Endp] }
-          )
-        }
-      } else {
-        widen_sum(Endp.mk(pos))[I32 | Endp]
-      }
-    }
-  , start
-  ))
+  Endp.get (
+    , loop (
+        , .(pos: I32) {
+            if (lt_i32(pos, len)) {
+              match (char_at(src, pos)) {
+                (
+                  , .(c: I32) {
+                      if (eq_i32(c, c_nl())) {
+                        widen_sum(Endp.mk(pos))[I32 | Endp];
+                      } else {
+                        widen_sum(add_i32(pos, 1[I32]))[I32 | Endp];
+                      };
+                    }
+                  , .(_e: .) { widen_sum(Endp.mk(pos))[I32 | Endp] }
+                  );
+              };
+            } else {
+              widen_sum(Endp.mk(pos))[I32 | Endp];
+            };
+          }
+        , start
+        )
+    );
 }
 
 // Whether a `/` at `pos` opens a line comment: a second `/` follows.
 fn is_comment_start(src: String, _len: I32, pos: I32, c: I32) -> Bool {
-  if(eq_i32(c, c_slash())) {
-    match(char_at(src, add_i32(pos, 1[I32]))) {
-      (.(c2: I32) { eq_i32(c2, c_slash()) }, .(_e: .) { .f[Bool] })
-    }
+  if (eq_i32(c, c_slash())) {
+    match (char_at(src, add_i32(pos, 1[I32]))) {
+      (.(c2: I32) { eq_i32(c2, c_slash()) }, .(_e: .) { .f[Bool] });
+    };
   } else {
-    .f[Bool]
-  }
+    .f[Bool];
+  };
 }
 
 // =====================================================================
@@ -634,28 +662,28 @@ type Lex_step = (I32 & Toks) | Toks | Lex_err;
 fn lex_word(src: String, len: I32, pos: I32, acc: Toks) -> Lex_step {
   let endp = scan_word_end(src, add_i32(pos, 1[I32]), len);
   let word = string_slice(src, pos, endp);
-  widen_sum((endp, toks_cons(tk_word(word), pos, acc)))[Lex_step]
+  widen_sum((endp, toks_cons(tk_word(word), pos, acc)))[Lex_step];
 }
 
 // Whether the sliced numeric text contains a `_` digit separator.
 fn has_sep(text: String) -> Bool {
-  loop(
-  , .(pos: I32) {
-      match(string_code_at(text, pos)) {
-        (
-        , .(c: I32) {
-            if(eq_i32(c, 95[I32])) {
-              widen_sum(.t[Bool])[I32 | Bool]
-            } else {
-              widen_sum(add_i32(pos, 1[I32]))[I32 | Bool]
-            }
-          }
-        , .(_e: .) { widen_sum(.f[Bool])[I32 | Bool] }
-        )
+  loop (
+    , .(pos: I32) {
+        match (string_code_at(text, pos)) {
+          (
+            , .(c: I32) {
+                if (eq_i32(c, 95[I32])) {
+                  widen_sum(.t[Bool])[I32 | Bool];
+                } else {
+                  widen_sum(add_i32(pos, 1[I32]))[I32 | Bool];
+                };
+              }
+            , .(_e: .) { widen_sum(.f[Bool])[I32 | Bool] }
+            );
+        };
       }
-    }
-  , 0[I32]
-  )
+    , 0[I32]
+    );
 }
 
 // The numeric text with `_` digit separators removed. The token hands its
@@ -664,75 +692,79 @@ fn has_sep(text: String) -> Bool {
 // the token boundary. The common separator-free literal takes the
 // zero-copy path in `numeric_text`.
 fn drop_seps(text: String) -> String {
-  match(Strp.get(loop(
-  , .(st: I32 & String) {
-      match(st) {
-        .(pos: I32, acc: String) {
-          match(string_code_at(text, pos)) {
-            (
-            , .(c: I32) {
-                if(eq_i32(c, 95[I32])) {
-                  widen_sum((add_i32(pos, 1[I32]), acc))[(I32 & String) | Strp]
-                } else {
-                  widen_sum((add_i32(pos, 1[I32]), string_concat(acc, char_str(text, pos))))[| (& I32
-                  & String)
-                  | Strp]
-                }
+  match (
+    , Strp.get (
+        , loop (
+            , .(st: I32 & String) {
+                match (st) {
+                  .(pos: I32, acc: String) {
+                    match (string_code_at(text, pos)) {
+                      (
+                        , .(c: I32) {
+                            if (eq_i32(c, 95[I32])) {
+                              widen_sum((add_i32(pos, 1[I32]), acc))[(I32 & String) | Strp];
+                            } else {
+                              widen_sum (
+                                , (add_i32(pos, 1[I32]), string_concat(acc, char_str(text, pos)))
+                                )[(I32 & String) | Strp];
+                            };
+                          }
+                        , .(_e: .) { widen_sum(Strp.mk((pos, acc)))[(I32 & String) | Strp] }
+                        );
+                    };
+                  };
+                };
               }
-            , .(_e: .) { widen_sum(Strp.mk((pos, acc)))[(I32 & String) | Strp] }
+            , (0[I32], ""[String])
             )
-          }
-        }
-      }
-    }
-  , (0[I32], ""[String])
-  ))) {
-    .(_p: I32, out: String) { out }
-  }
+        )
+    ) {
+    .(_p: I32, out: String) { out };
+  };
 }
 
 // The separator-free text of the numeric run `[start, end)`.
 fn numeric_text(src: String, start: I32, endp: I32) -> String {
   let text = string_slice(src, start, endp);
-  if(has_sep(text)) { drop_seps(text) } else { text }
+  if (has_sep(text)) { drop_seps(text) } else { text };
 }
 
 fn integer_exponent(text: String) -> Bool {
-  loop(
-  , .(pos: I32) {
-      match(string_code_at(text, pos)) {
-        (
-        , .(code: I32) {
-            if(eq_i32(code, 46[I32])) {
-              widen_sum(.f[Bool])[I32 | Bool]
-            } else if(or2(eq_i32(code, 101[I32]), eq_i32(code, 69[I32]))) {
-              widen_sum(.t[Bool])[I32 | Bool]
-            } else {
-              widen_sum(add_i32(pos, 1[I32]))[I32 | Bool]
-            }
-          }
-        , .(_end: .) { widen_sum(.f[Bool])[I32 | Bool] }
-        )
+  loop (
+    , .(pos: I32) {
+        match (string_code_at(text, pos)) {
+          (
+            , .(code: I32) {
+                if (eq_i32(code, 46[I32])) {
+                  widen_sum(.f[Bool])[I32 | Bool];
+                } else if (or2(eq_i32(code, 101[I32]), eq_i32(code, 69[I32]))) {
+                  widen_sum(.t[Bool])[I32 | Bool];
+                } else {
+                  widen_sum(add_i32(pos, 1[I32]))[I32 | Bool];
+                };
+              }
+            , .(_end: .) { widen_sum(.f[Bool])[I32 | Bool] }
+            );
+        };
       }
-    }
-  , 0[I32]
-  )
+    , 0[I32]
+    );
 }
 
 fn numeric_token(src: String, start: I32, endp: I32, acc: Toks) -> Lex_step {
   let text = numeric_text(src, start, endp);
-  if(integer_exponent(text)) {
-    widen_sum(mk_lex_err("exponent notation is not supported for integer literals"[String], start))[Lex_step]
+  if (integer_exponent(text)) {
+    widen_sum(mk_lex_err("exponent notation is not supported for integer literals"[String], start))[Lex_step];
   } else {
-    widen_sum((endp, toks_cons(tk_num(text), start, acc)))[Lex_step]
-  }
+    widen_sum((endp, toks_cons(tk_num(text), start, acc)))[Lex_step];
+  };
 }
 
 // Emit a numeric-literal token starting at `pos`, carrying its
 // separator-free text.
 fn lex_number(src: String, len: I32, pos: I32, acc: Toks) -> Lex_step {
   let endp = scan_number_end(src, pos, len);
-  numeric_token(src, pos, endp, acc)
+  numeric_token(src, pos, endp, acc);
 }
 
 // Handle a `-`: fuse a negative numeric literal when a digit follows (the
@@ -740,36 +772,36 @@ fn lex_number(src: String, len: I32, pos: I32, acc: Toks) -> Lex_step {
 // otherwise emit a `-` punctuation token.
 fn lex_minus(src: String, len: I32, pos: I32, acc: Toks) -> Lex_step {
   let after = add_i32(pos, 1[I32]);
-  match(char_at(src, after)) {
+  match (char_at(src, after)) {
     (
-    , .(c2: I32) {
-        if(is_digit(c2)) {
-          let endp = scan_number_end(src, after, len);
-          numeric_token(src, pos, endp, acc)
-        } else {
-          widen_sum((after, toks_cons(tk_punct(c_minus()), pos, acc)))[Lex_step]
+      , .(c2: I32) {
+          if (is_digit(c2)) {
+            let endp = scan_number_end(src, after, len);
+            numeric_token(src, pos, endp, acc);
+          } else {
+            widen_sum((after, toks_cons(tk_punct(c_minus()), pos, acc)))[Lex_step];
+          };
         }
-      }
-    , .(_e: .) { widen_sum((after, toks_cons(tk_punct(c_minus()), pos, acc)))[Lex_step] }
-    )
-  }
+      , .(_e: .) { widen_sum((after, toks_cons(tk_punct(c_minus()), pos, acc)))[Lex_step] }
+      );
+  };
 }
 
 // Emit a string-literal token; `pos` is the opening quote. A malformed
 // literal exits the whole scan with its lexical error.
 fn lex_string(src: String, len: I32, pos: I32, acc: Toks) -> Lex_step {
-  match(scan_str(src, add_i32(pos, 1[I32]), len)) {
+  match (scan_str(src, add_i32(pos, 1[I32]), len)) {
     (
-    , .(done: I32 & String) {
-        match(done) {
-          .(endp: I32, content: String) {
-            widen_sum((endp, toks_cons(tk_str(content), pos, acc)))[Lex_step]
-          }
+      , .(done: I32 & String) {
+          match (done) {
+            .(endp: I32, content: String) {
+              widen_sum((endp, toks_cons(tk_str(content), pos, acc)))[Lex_step];
+            };
+          };
         }
-      }
-    , .(err: Lex_err) { widen_sum(err)[Lex_step] }
-    )
-  }
+      , .(err: Lex_err) { widen_sum(err)[Lex_step] }
+      );
+  };
 }
 
 // =====================================================================
@@ -784,36 +816,36 @@ fn lex_string(src: String, len: I32, pos: I32, acc: Toks) -> Lex_step {
 
 // Dispatch on the (non-end) character `c` at `pos`.
 fn lex_char(src: String, len: I32, pos: I32, acc: Toks, c: I32) -> Lex_step {
-  if(is_space(c)) {
-    widen_sum((add_i32(pos, 1[I32]), acc))[Lex_step]
-  } else if(is_comment_start(src, len, pos, c)) {
-    widen_sum((skip_line(src, pos, len), acc))[Lex_step]
-  } else if(is_word_start(c)) {
-    lex_word(src, len, pos, acc)
-  } else if(is_digit(c)) {
-    lex_number(src, len, pos, acc)
-  } else if(eq_i32(c, c_minus())) {
-    lex_minus(src, len, pos, acc)
-  } else if(eq_i32(c, c_quote())) {
-    lex_string(src, len, pos, acc)
+  if (is_space(c)) {
+    widen_sum((add_i32(pos, 1[I32]), acc))[Lex_step];
+  } else if (is_comment_start(src, len, pos, c)) {
+    widen_sum((skip_line(src, pos, len), acc))[Lex_step];
+  } else if (is_word_start(c)) {
+    lex_word(src, len, pos, acc);
+  } else if (is_digit(c)) {
+    lex_number(src, len, pos, acc);
+  } else if (eq_i32(c, c_minus())) {
+    lex_minus(src, len, pos, acc);
+  } else if (eq_i32(c, c_quote())) {
+    lex_string(src, len, pos, acc);
   } else {
-    widen_sum((add_i32(pos, 1[I32]), toks_cons(tk_punct(c), pos, acc)))[Lex_step]
-  }
+    widen_sum((add_i32(pos, 1[I32]), toks_cons(tk_punct(c), pos, acc)))[Lex_step];
+  };
 }
 
 /// The lexer step: dispatch on the character at `pos`, producing the next
 /// scan state or — at end-of-input — the finished token list.
 fn lex_step(src: String, len: I32, st: I32 & Toks) -> Lex_step {
-  match(st) {
+  match (st) {
     .(pos: I32, acc: Toks) {
-      match(char_at(src, pos)) {
+      match (char_at(src, pos)) {
         (
-        , .(c: I32) { lex_char(src, len, pos, acc, c) }
-        , .(_e: .) { widen_sum(toks_reverse(acc))[Lex_step] }
-        )
-      }
-    }
-  }
+          , .(c: I32) { lex_char(src, len, pos, acc, c) }
+          , .(_e: .) { widen_sum(toks_reverse(acc))[Lex_step] }
+          );
+      };
+    };
+  };
 }
 
 // =====================================================================
@@ -823,5 +855,5 @@ fn lex_step(src: String, len: I32, st: I32 & Toks) -> Lex_step {
 /// `Lex_err` for a malformed string literal.
 pub fn lex(src: String) -> Lex_outcome {
   let len = string_len(src);
-  loop(.(st: I32 & Toks) { lex_step(src, len, st) }, (0[I32], toks_nil()))
+  loop(.(st: I32 & Toks) { lex_step(src, len, st) }, (0[I32], toks_nil()));
 }

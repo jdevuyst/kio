@@ -7,7 +7,7 @@ import testapi/text { fn string_concat }
 fn nil() -> String { "" }
 
 fn cons(v: String, k: String, acc: String) -> String {
-  k.>string_concat("=").>string_concat(v).>string_concat(";").>string_concat(acc)
+  k.>string_concat("=").>string_concat(v).>string_concat(";").>string_concat(acc);
 }
 
 fn cons_entry((k: String, v: String), acc: String) -> String { cons(v, k, acc) }

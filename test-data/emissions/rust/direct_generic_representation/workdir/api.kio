@@ -7,9 +7,11 @@ host fn load[A]() -> A;
 pub type { Packet <E>: E { pub mk; pub get } }
 
 pub fn save_hidden(left: Packet, right: Packet) {
-  Packet.get(left)(.[L](a: L) {
-    Packet.get(right)(.[R](b: R) { save[L & R]((a, b)) })
-  })
+  Packet.get(left) (
+    , .[L](a: L) {
+        Packet.get(right)(.[R](b: R) { save[L & R]((a, b)) });
+      }
+    );
 }
 
 pub fn load_any[A]() -> A { load[A]() }
@@ -33,7 +35,7 @@ pub type Named[X] = Node & X;
 pub fn accept_row[X](_row: Named[X]) { () }
 
 pub fn identity_stage() -> [A] A -> A {
-  .[A](value: A) { value }
+  .[A](value: A) { value };
 }
 
 pub fn application[*F](value: F[.]) -> F[.] { value }

@@ -17,18 +17,18 @@ pub fn cat(a: String, b: String) -> String { string_concat(a, b) }
 /// starts from the head rather than from a sentinel empty accumulator — the
 /// separator never has to be trimmed back off.
 rec(loop) fn join_onto(parts: List[String], acc: String) -> String {
-  match(parts.>List.get) {
+  match (parts.>List.get) {
     (
-    , .(head: String, rest: List[String]) { recur join_onto(rest, cat(acc, cat(" ", head))) }
-    , .(_empty: .) { acc }
-    )
-  }
+      , .(head: String, rest: List[String]) { recur join_onto(rest, cat(acc, cat(" ", head))) }
+      , .(_empty: .) { acc }
+      );
+  };
 }
 
 fn join(parts: List[String]) -> String {
-  match(parts.>List.get) {
-    (.(head: String, rest: List[String]) { join_onto(rest, head) }, .(_empty: .) { "" })
-  }
+  match (parts.>List.get) {
+    (.(head: String, rest: List[String]) { join_onto(rest, head) }, .(_empty: .) { "" });
+  };
 }
 
 pub fn show_infix(toks: List[Placed]) -> String { join(map(toks, placed_text)) }
@@ -36,7 +36,7 @@ pub fn show_infix(toks: List[Placed]) -> String { join(map(toks, placed_text)) }
 pub fn show_rpn(steps: List[Step]) -> String { join(map(steps, step_text)) }
 
 pub fn show_fault(f: Failure) -> String {
-  cat(kind_name(fault_of(f)), cat(" at token ", int_to_string(pos_of(f))))
+  cat(kind_name(fault_of(f)), cat(" at token ", int_to_string(pos_of(f))));
 }
 
 pub fn show_int(n: I32) -> String { int_to_string(n) }

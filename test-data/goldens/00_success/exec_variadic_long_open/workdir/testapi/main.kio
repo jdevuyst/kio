@@ -10,5 +10,5 @@ pub fn main() {
   print(i32_to_string([%? 4, 5 ?%]));
   print("\n");
   print(i32_to_string(local_result()));
-  print("\n")
+  print("\n");
 }

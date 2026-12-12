@@ -13,40 +13,40 @@ pub type Edge = { From: I32; To: I32; Capacity: I32; Reverse: I32; Backward: Boo
 pub type Network = { Vertices: I32; Edges: Array[Edge] };
 
 pub fn empty(vertices: I32) -> Network {
-  (Vertices.mk(vertices), Edges.mk(ar.array_make_empty[Edge](())))
+  (Vertices.mk(vertices), Edges.mk(ar.array_make_empty[Edge](())));
 }
 
 pub fn connect(network: Network, from: I32, to: I32, capacity: I32) {
   let edges = network.>select { Edges.get };
   let index = ar.array_len(edges);
-  ar.array_push(
-  , edges
-  , (
-    , From.mk(from)
-    , To.mk(to)
-    , Capacity.mk(capacity)
-    , Reverse.mk(a.add_i32(index, 1))
-    , Backward.mk(.f)
-    )
-  );
-  ar.array_push(
-  , edges
-  , (From.mk(to), To.mk(from), Capacity.mk(0), Reverse.mk(index), Backward.mk(.t))
-  )
+  ar.array_push (
+    , edges
+    , (
+        , From.mk(from)
+        , To.mk(to)
+        , Capacity.mk(capacity)
+        , Reverse.mk(a.add_i32(index, 1))
+        , Backward.mk(.f)
+        )
+    );
+  ar.array_push (
+    , edges
+    , (From.mk(to), To.mk(from), Capacity.mk(0), Reverse.mk(index), Backward.mk(.t))
+    );
 }
 
 rec(loop) fn fill(network: Network, index: I32, residual: Array[I32]) -> Array[I32] {
-  if(math.less(index, ar.array_len(network.>select { Edges.get }))) {
-    ar.array_push(
-    , residual
-    , ar.array_get(network.>select { Edges.get }, index).>select { Capacity.get }
-    );
-    recur fill(network, a.add_i32(index, 1), residual)
+  if (math.less(index, ar.array_len(network.>select { Edges.get }))) {
+    ar.array_push (
+      , residual
+      , ar.array_get(network.>select { Edges.get }, index).>select { Capacity.get }
+      );
+    recur fill(network, a.add_i32(index, 1), residual);
   } else {
-    residual
-  }
+    residual;
+  };
 }
 
 pub fn initial_residual(network: Network) -> Array[I32] {
-  fill(network, 0, ar.array_make_empty[I32](()))
+  fill(network, 0, ar.array_make_empty[I32](()));
 }

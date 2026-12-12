@@ -3,10 +3,10 @@ pkg rich_typed_host;
 build {
   target ts {
     out "out/ts/";
-    baseline v5_0
-  }
+    baseline v5_0;
+  };
 }
 
 bridge {
-  api
+  api;
 }

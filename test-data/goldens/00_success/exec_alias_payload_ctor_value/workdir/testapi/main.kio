@@ -16,5 +16,5 @@ fn apply_proj(g: Box -> Msg, b: Box) -> Msg { g(b) }
 
 pub fn main() {
   let b = apply_ctor(Box.mk, "alias payload crosses"[String]);
-  print(apply_proj(Box.get, b))
+  print(apply_proj(Box.get, b));
 }

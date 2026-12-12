@@ -34,9 +34,9 @@ pub fn rd() -> Reg { (Rd.mk(()).>widen_sum)[Reg] }
 
 /// The assembly-language name of a register, as it appears in a listing.
 pub fn reg_name(r: Reg) -> String {
-  match(r) {
-    (.(_a: Ra) { "a" }, .(_b: Rb) { "b" }, .(_c: Rc) { "c" }, .(_d: Rd) { "d" })
-  }
+  match (r) {
+    (.(_a: Ra) { "a" }, .(_b: Rb) { "b" }, .(_c: Rc) { "c" }, .(_d: Rd) { "d" });
+  };
 }
 
 /// A source instruction, as written in a program: `jmp` and `jmpz` name a

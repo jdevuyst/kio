@@ -4,10 +4,10 @@ import host { fn x; fn y }
 
 equiv first_block() {
   x();
-  y()
+  y();
 }
 
 equiv second_block() {
   x();
-  y()
+  y();
 }

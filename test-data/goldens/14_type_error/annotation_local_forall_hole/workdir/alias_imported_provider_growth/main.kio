@@ -7,5 +7,5 @@ fn consume(wrapper: Wrapped[.] -> .) { () }
 
 fn partial() {
   noise();
-  consume(.(function: Wrapped[_]) { () })
+  consume(.(function: Wrapped[_]) { () });
 }

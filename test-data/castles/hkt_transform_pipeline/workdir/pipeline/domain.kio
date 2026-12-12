@@ -12,5 +12,5 @@ pub type Pipeline_summary = {
   Second_sample: String;
   Third_sample: String;
   Score_total: I32;
-  Approvals: I32
+  Approvals: I32;
 };

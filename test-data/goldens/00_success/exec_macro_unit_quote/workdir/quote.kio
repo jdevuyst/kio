@@ -3,20 +3,20 @@ mod quote;
 import __comptime__;
 
 pure fn omit_impl(ct: __Comptime__, _value: __Checked_term__) -> __Checked_term__ {
-  __term_unit__(ct)
+  __term_unit__(ct);
 }
 
 pure fn repeat_impl(ct: __Comptime__, value: __Checked_term__) -> __Checked_term__ {
-  __intrinsic_pair__(ct, value, value)
+  __intrinsic_pair__(ct, value, value);
 }
 
 pure fn share_impl(ct: __Comptime__, value: __Checked_term__) -> __Checked_term__ {
-  __term_let__(
-  , ct
-  , __type_unit__(ct)
-  , value
-  , .(saved: __Checked_term__) -> __Checked_term__ { __intrinsic_pair__(ct, saved, saved) }
-  )
+  __term_let__ (
+    , ct
+    , __type_unit__(ct)
+    , value
+    , .(saved: __Checked_term__) -> __Checked_term__ { __intrinsic_pair__(ct, saved, saved) }
+    );
 }
 
 pure fn marked_omit_impl(ct: __Comptime__, fills: __Fill_ctx__, _value: __Checked_term__) ->

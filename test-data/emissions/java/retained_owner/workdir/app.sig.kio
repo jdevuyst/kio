@@ -5,19 +5,19 @@ v(1) {
     add {
       mod current {
         host fn ping();
-        pub fn run()
+        pub fn run();
       };
       mod retired {
-        host fn gone()
-      }
-    }
-  }
+        host fn gone();
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     remove {
-      retired.gone
-    }
-  }
+      retired.gone;
+    };
+  };
 }

@@ -14,5 +14,5 @@ pub fn run_a() -> String {
   let dict = Functor.mk[Box](.[A][B](step, m) { Box.mk[B](step(Box.get[A](m))) });
   let branded = Box.mk[String]("left ok\n"[String]);
   let mapped = Functor.get[Box](dict)[String][String](.(s) { s }, branded);
-  Box.get[String](mapped)
+  Box.get[String](mapped);
 }

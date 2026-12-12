@@ -18,5 +18,5 @@ pub fn main() {
   print("\n");
   let .(folded_builtin: I32) = [+ 9, 8[I32] +];
   print(i32_to_string(folded_builtin));
-  print("\n")
+  print("\n");
 }

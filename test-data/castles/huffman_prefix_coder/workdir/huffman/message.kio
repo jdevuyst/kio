@@ -32,21 +32,21 @@ fn code_p() -> I32 { 5 }
 pub fn alphabet_size() -> I32 { 6 }
 
 pub fn glyph(code: I32) -> String {
-  if(eq_i32(code, code_a())) {
-    "a"
-  } else if(eq_i32(code, code_c())) {
-    "c"
-  } else if(eq_i32(code, code_l())) {
-    "l"
-  } else if(eq_i32(code, code_m())) {
-    "m"
-  } else if(eq_i32(code, code_n())) {
-    "n"
-  } else if(eq_i32(code, code_p())) {
-    "p"
+  if (eq_i32(code, code_a())) {
+    "a";
+  } else if (eq_i32(code, code_c())) {
+    "c";
+  } else if (eq_i32(code, code_l())) {
+    "l";
+  } else if (eq_i32(code, code_m())) {
+    "m";
+  } else if (eq_i32(code, code_n())) {
+    "n";
+  } else if (eq_i32(code, code_p())) {
+    "p";
   } else {
-    "?"
-  }
+    "?";
+  };
 }
 
 fn word_a() -> List[I32] { of1(code_a()) }
@@ -60,15 +60,18 @@ fn word_canal() -> List[I32] { of5(code_c(), code_a(), code_n(), code_a(), code_
 fn word_panama() -> List[I32] { of6(code_p(), code_a(), code_n(), code_a(), code_m(), code_a()) }
 
 pub fn message() -> List[I32] {
-  append(
-  , word_a()
-  , append(
-    , word_man()
-    , append(word_a(), append(word_plan(), append(word_a(), append(word_canal(), word_panama()))))
-    )
-  )
+  append (
+    , word_a()
+    , append (
+        , word_man()
+        , append (
+            , word_a()
+            , append(word_plan(), append(word_a(), append(word_canal(), word_panama())))
+            )
+        )
+    );
 }
 
 pub fn message_text(symbols: List[I32]) -> String {
-  fold(symbols, .(acc: String, code: I32) { cat(acc, glyph(code)) }, "")
+  fold(symbols, .(acc: String, code: I32) { cat(acc, glyph(code)) }, "");
 }

@@ -24,7 +24,7 @@ type { Done[A]: Tree[A] & Zip[A] { pub mk; pub get } }
 fn leaf[A]() -> Tree[A] { Tree.mk(widen_sum(())[. | (A & Tree[A] & Tree[A])]) }
 
 fn node[A](v: A, l: Tree[A], r: Tree[A]) -> Tree[A] {
-  Tree.mk(widen_sum((v, l, r))[. | (A & Tree[A] & Tree[A])])
+  Tree.mk(widen_sum((v, l, r))[. | (A & Tree[A] & Tree[A])]);
 }
 
 fn top[A]() -> Zip[A] { Zip.mk(widen_sum(())[. | (A & Tree[A] & Zip[A])]) }
@@ -35,17 +35,17 @@ fn focus[A](t: Tree[A], z: Zip[A]) -> Done[A] { Done.mk((t, z)) }
 // match binder `(t, _z)` over the bare-product carrier — then read the
 // focused tree's root value.
 fn root_val(d: Done[I32]) -> I32 {
-  match(d.>Done.get) {
+  match (d.>Done.get) {
     .(t: Tree[I32], _z: Zip[I32]) {
-      match(t.>Tree.get) {
-        (.(v: I32, _l: Tree[I32], _r: Tree[I32]) { v }, .(_e: .) { 0 })
-      }
-    }
-  }
+      match (t.>Tree.get) {
+        (.(v: I32, _l: Tree[I32], _r: Tree[I32]) { v }, .(_e: .) { 0 });
+      };
+    };
+  };
 }
 
 pub fn main() {
   let t = node(7[I32], leaf(), leaf());
   let d = focus(t, top[I32](()));
-  print(string_concat(int_to_string(root_val(d)), "\n"))
+  print(string_concat(int_to_string(root_val(d)), "\n"));
 }

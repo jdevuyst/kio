@@ -15,5 +15,5 @@ pub fn main() {
   show(decimal);
   show(-0[Number]);
   show(-2147483648);
-  show(2147483647)
+  show(2147483647);
 }

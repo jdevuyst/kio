@@ -5,7 +5,7 @@ build {
     out "out/go/";
     baseline v1_27;
     naming {
-      module "example.com/interop/v1"
-    }
-  }
+      module "example.com/interop/v1";
+    };
+  };
 }

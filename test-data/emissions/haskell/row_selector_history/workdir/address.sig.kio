@@ -4,10 +4,10 @@ v(1) {
   nonbreaking {
     add {
       mod address {
-        pub fn street()
-      }
-    }
-  }
+        pub fn street();
+      };
+    };
+  };
 }
 
 v(2) {
@@ -16,18 +16,18 @@ v(2) {
       mod address {
         pub type Address = Number & Street;
         pub type { Number: . { pub mk; pub get } };
-        pub type { Street: . { pub mk; pub get } }
-      }
-    }
-  }
+        pub type { Street: . { pub mk; pub get } };
+      };
+    };
+  };
 }
 
 v(3) {
   nonbreaking {
     add {
       mod address {
-        pub fn number()
-      }
-    }
-  }
+        pub fn number();
+      };
+    };
+  };
 }

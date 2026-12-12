@@ -15,14 +15,14 @@ fn box_pure[A](x: A) -> Box[A] { Box.mk(x) }
 fn box_bind[A][B](m: Box[A], k: A -> Box[B]) -> Box[B] { k(Box.get(m)) }
 
 fn describe(x: I32 & I32 & I32) -> String {
-  match(x) {
+  match (x) {
     .(a: I32, b: I32, c: I32) {
-      string_concat(
-      , int_to_string(a)
-      , string_concat(",", string_concat(int_to_string(b), string_concat(",", int_to_string(c))))
-      )
-    }
-  }
+      string_concat (
+        , int_to_string(a)
+        , string_concat(",", string_concat(int_to_string(b), string_concat(",", int_to_string(c))))
+        );
+    };
+  };
 }
 
 // As-pattern at block scope: `let <name>: (<pat-elems>) = e;`
@@ -36,7 +36,7 @@ fn sum_and_describe(p: I32 & I32 & I32) -> String {
   let .(q: (a: I32, b: I32, c: I32)) = p;
   // `q`, `a`, `b`, `c` are all in scope here.
   let total = add_i32(a, add_i32(b, c));
-  string_concat(string_concat(int_to_string(total), " from "), describe(q))
+  string_concat(string_concat(int_to_string(total), " from "), describe(q));
 }
 
 // Nested as-pattern: the outer name `pair` and the inner-tuple
@@ -47,22 +47,22 @@ fn sum_and_describe(p: I32 & I32 & I32) -> String {
 fn nested_demo(input: (I32 & I32) & I32) -> String {
   let .(_pair: (inner: (x: I32, y: I32), z: I32)) = input;
   let from_inner =
-    match(inner) {
-      .(a: I32, b: I32) { add_i32(a, b) }
+    match (inner) {
+      .(a: I32, b: I32) { add_i32(a, b) };
     };
   let total = add_i32(from_inner, add_i32(x, add_i32(y, z)));
-  string_concat(int_to_string(total), " (nested)")
+  string_concat(int_to_string(total), " (nested)");
 }
 
 // As-pattern in a do-block's pure-let position. Same shape as the
 // block-scope version; the outer `t` is in scope alongside `lo`
 // and `hi` for the rest of the do-block.
 fn do_demo() -> Box[String] {
-  do(box_bind) {
+  do (box_bind) {
     let .(_t: (lo: I32, hi: I32)) = (10, 32);
     let s <- box_pure(int_to_string(add_i32(lo, hi)));
-    box_pure(string_concat(s, " from do-block"))
-  }
+    box_pure(string_concat(s, " from do-block"));
+  };
 }
 
 pub fn main() {
@@ -71,5 +71,5 @@ pub fn main() {
   print(nested_demo(((4, 5), 6)));
   print("\n");
   print(Box.get(do_demo()));
-  print("\n")
+  print("\n");
 }

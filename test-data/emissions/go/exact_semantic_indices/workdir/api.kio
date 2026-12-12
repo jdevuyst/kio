@@ -41,7 +41,7 @@ pub fn read_crate(value: Applied[Crate][Number]) -> Crate[Number] { value.>Appli
 pub fn read_partial(value: Applied[Bi[Text]][Number]) -> Bi[Text][Number] { value.>Applied.get }
 
 pub fn read_other_partial(value: Applied[Bi[Count]][Number]) -> Bi[Count][Number] {
-  value.>Applied.get
+  value.>Applied.get;
 }
 
 pub rec type { List[A]: . | (A & List[A]) { pub mk; pub get } }
@@ -58,7 +58,7 @@ pub fn read_tree(value: Tree[Number]) -> . | (Number & Tree[Number]) { value.>Tr
 
 rec {
   pub type { Branch[A]: A | Grove[A] { pub mk; pub get } };
-  pub type { Grove[A]: . | Branch[A] { pub mk; pub get } }
+  pub type { Grove[A]: . | Branch[A] { pub mk; pub get } };
 }
 
 pub fn branch(value: Number | Grove[Number]) -> Branch[Number] { Branch.mk(value) }
@@ -73,15 +73,16 @@ pub rec type { Nest[A]: . | (A & Nest[A & A]) { pub mk; pub get } }
 
 pub fn nest(value: . | (Number & Nest[Number & Number])) -> Nest[Number] { Nest.mk(value) }
 
-pub fn nest_pair(value: . | ((Number & Number) & Nest[(Number & Number) & Number & Number])) -> Nest[& Number
-& Number] { Nest.mk(value) }
+pub fn nest_pair(value: . | ((Number & Number) & Nest[(Number & Number) & Number & Number])) -> Nest [
+  & Number
+  & Number
+  ] { Nest.mk(value) }
 
-pub fn nest_quad(value: | .
-| (& ((Number & Number) & Number & Number)
-& Nest[((Number & Number) & Number & Number) & (Number & Number) & Number & Number])) -> Nest[& (& Number
-& Number)
-& Number
-& Number] { Nest.mk(value) }
+pub fn nest_quad (
+  , value: | .
+    | (& ((Number & Number) & Number & Number)
+    & Nest[((Number & Number) & Number & Number) & (Number & Number) & Number & Number])
+  ) -> Nest[(Number & Number) & Number & Number] { Nest.mk(value) }
 
 pub fn read_nest(value: Nest[Number]) -> . | (Number & Nest[Number & Number]) { value.>Nest.get }
 
@@ -102,5 +103,5 @@ pub type { Hidden[A] <U>: A & U { mk; pub get } }
 pub fn hide(value: Number) -> Hidden[Number] { Hidden.mk((value, ())) }
 
 pub fn reveal(value: Hidden[Number]) -> Number {
-  (value.>Hidden.get)(.[U](known: Number, _hidden: U) { known })
+  (value.>Hidden.get)(.[U](known: Number, _hidden: U) { known });
 }

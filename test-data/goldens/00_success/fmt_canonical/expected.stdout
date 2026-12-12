@@ -37,7 +37,7 @@ fn use_call(s: String) { print(s) }
 fn use_let_simple() { let x = (); x }
 
 fn use_fn_simple() {
-  .(x) { print(x) }("hi"[String])
+  .(x) { print(x) }("hi"[String]);
 }
 
 fn dotted_callee() { Box.mk[String]("hi"[String]) }
@@ -84,7 +84,7 @@ fn use_call(s: String) { print(s) }
 fn use_let_simple() { let x = (); x }
 
 fn use_fn_simple() {
-  .(x) { print(x) }("hi"[String])
+  .(x) { print(x) }("hi"[String]);
 }
 
 fn dotted_callee() { Box.mk[String]("hi"[String]) }

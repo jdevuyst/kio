@@ -28,14 +28,14 @@ import desk/op {
   type Unary;
   fn binop_prec;
   fn binop_right_assoc;
-  fn prec
+  fn prec;
 }
 import desk/outcome {
   type Failure;
   fn bad_token_fault;
   fn fault_at;
   fn unclosed_open_fault;
-  fn unmatched_close_fault
+  fn unmatched_close_fault;
 }
 import desk/step { type Step; fn app_step; fn lit_step }
 import desk/token {
@@ -46,7 +46,7 @@ import desk/token {
   type Placed;
   type Rparen;
   fn at_of;
-  fn tok_of
+  fn tok_of;
 }
 import macros/control { macro if }
 import macros/match { macro match }
@@ -88,13 +88,13 @@ fn ok_built(queue: List[Step]) -> Built { (Rpn.mk(queue).>widen_sum)[Built] }
 fn fail_built(f: Failure) -> Built { (Rpn_failed.mk(f).>widen_sum)[Built] }
 
 fn op_frame(op: Op, spot: I32) -> Frame {
-  (Operator.mk((Pend_op.mk(op), Pend_at.mk(spot))).>widen_sum)[Frame]
+  (Operator.mk((Pend_op.mk(op), Pend_at.mk(spot))).>widen_sum)[Frame];
 }
 
 fn open_frame(spot: I32) -> Frame { (Open_paren.mk(spot).>widen_sum)[Frame] }
 
 fn frame_step(held: Pending) -> Step {
-  app_step(held.>select { Pend_op.get }, held.>select { Pend_at.get })
+  app_step(held.>select { Pend_op.get }, held.>select { Pend_at.get });
 }
 
 /// Must the operator already on the stack come off before `incoming` goes on?
@@ -104,145 +104,147 @@ fn frame_step(held: Pending) -> Step {
 fn outranks(held: Op, incoming: Binop) -> Bool {
   let held_prec = prec(held);
   let incoming_prec = binop_prec(incoming);
-  if(lt_i32(incoming_prec, held_prec)) {
-    .t
-  } else if(int_eq(incoming_prec, held_prec)) {
-    not(binop_right_assoc(incoming))
+  if (lt_i32(incoming_prec, held_prec)) {
+    .t;
+  } else if (int_eq(incoming_prec, held_prec)) {
+    not(binop_right_assoc(incoming));
   } else {
-    .f
-  }
+    .f;
+  };
 }
 
 rec(loop) fn pop_greater(incoming: Binop, out: List[Step], stack: List[Frame]) -> Carry {
-  match(stack.>List.get) {
+  match (stack.>List.get) {
     (
-    , .(top: Frame, rest: List[Frame]) {
-        match(top) {
-          (
-          , .(o: Operator) {
-              let held = o.>select { Operator.get };
-              if(outranks(held.>select { Pend_op.get }, incoming)) {
-                recur pop_greater(incoming, cons(frame_step(held), out), rest)
-              } else {
-                carry(out, stack)
-              }
-            }
-          , .(_barrier: Open_paren) { carry(out, stack) }
-          )
+      , .(top: Frame, rest: List[Frame]) {
+          match (top) {
+            (
+              , .(o: Operator) {
+                  let held = o.>select { Operator.get };
+                  if (outranks(held.>select { Pend_op.get }, incoming)) {
+                    recur pop_greater(incoming, cons(frame_step(held), out), rest);
+                  } else {
+                    carry(out, stack);
+                  };
+                }
+              , .(_barrier: Open_paren) { carry(out, stack) }
+              );
+          };
         }
-      }
-    , .(_empty: .) { carry(out, stack) }
-    )
-  }
+      , .(_empty: .) { carry(out, stack) }
+      );
+  };
 }
 
 /// Pop back to the nearest `(` and drop it. Running out of stack first means
 /// the `)` at `spot` closes nothing.
 rec(loop) fn pop_to_paren(spot: I32, out: List[Step], stack: List[Frame]) -> Close {
-  match(stack.>List.get) {
+  match (stack.>List.get) {
     (
-    , .(top: Frame, rest: List[Frame]) {
-        match(top) {
-          (
-          , .(o: Operator) {
-              recur pop_to_paren(spot, cons(frame_step(o.>select { Operator.get }), out), rest)
-            }
-          , .(_barrier: Open_paren) { close_ok(carry(out, rest)) }
-          )
+      , .(top: Frame, rest: List[Frame]) {
+          match (top) {
+            (
+              , .(o: Operator) {
+                  recur pop_to_paren(spot, cons(frame_step(o.>select { Operator.get }), out), rest);
+                }
+              , .(_barrier: Open_paren) { close_ok(carry(out, rest)) }
+              );
+          };
         }
-      }
-    , .(_empty: .) { close_fail(fault_at(unmatched_close_fault(), spot)) }
-    )
-  }
+      , .(_empty: .) { close_fail(fault_at(unmatched_close_fault(), spot)) }
+      );
+  };
 }
 
 /// Flush the stack at end of input. A barrier still on it is an unclosed `(`,
 /// and the fault quotes the position of that parenthesis, not of the end.
 rec(loop) fn drain(out: List[Step], stack: List[Frame]) -> Built {
-  match(stack.>List.get) {
+  match (stack.>List.get) {
     (
-    , .(top: Frame, rest: List[Frame]) {
-        match(top) {
-          (
-          , .(o: Operator) {
-              recur drain(cons(frame_step(o.>select { Operator.get }), out), rest)
-            }
-          , .(b: Open_paren) {
-              fail_built(fault_at(unclosed_open_fault(), b.>select { Open_paren.get }))
-            }
-          )
+      , .(top: Frame, rest: List[Frame]) {
+          match (top) {
+            (
+              , .(o: Operator) {
+                  recur drain(cons(frame_step(o.>select { Operator.get }), out), rest);
+                }
+              , .(b: Open_paren) {
+                  fail_built(fault_at(unclosed_open_fault(), b.>select { Open_paren.get }));
+                }
+              );
+          };
         }
-      }
-    , .(_empty: .) { ok_built(reverse(out)) }
-    )
-  }
+      , .(_empty: .) { ok_built(reverse(out)) }
+      );
+  };
 }
 
 fn close_prog(c: Close) -> Prog {
-  match(c) {
+  match (c) {
     (
-    , .(a: After) {
-        going(a.>select { After.get })
-      }
-    , .(f: Close_failed) {
-        stopped(f.>select { Close_failed.get })
-      }
-    )
-  }
+      , .(a: After) {
+          going(a.>select { After.get });
+        }
+      , .(f: Close_failed) {
+          stopped(f.>select { Close_failed.get });
+        }
+      );
+  };
 }
 
 fn feed_op(op: Op, spot: I32, out: List[Step], stack: List[Frame]) -> Prog {
-  match(op) {
+  match (op) {
     (
-    , .(_prefix: Unary) { going(carry(out, cons(op_frame(op, spot), stack))) }
-    , .(b: Binary) {
-        let popped = pop_greater(b.>select { Binary.get }, out, stack);
-        going(carry(
-        , popped.>select { C_out.get }
-        , cons(op_frame(op, spot), popped.>select { C_stack.get })
-        ))
-      }
-    )
-  }
+      , .(_prefix: Unary) { going(carry(out, cons(op_frame(op, spot), stack))) }
+      , .(b: Binary) {
+          let popped = pop_greater(b.>select { Binary.get }, out, stack);
+          going (
+            , carry (
+                , popped.>select { C_out.get }
+                , cons(op_frame(op, spot), popped.>select { C_stack.get })
+                )
+            );
+        }
+      );
+  };
 }
 
 /// One token against the current state.
 fn feed(p: Placed, out: List[Step], stack: List[Frame]) -> Prog {
   let spot = at_of(p);
-  match(tok_of(p)) {
+  match (tok_of(p)) {
     (
-    , .(n: Num) {
-        going(carry(cons(lit_step(n.>select { Num.get }, spot), out), stack))
-      }
-    , .(o: Oper) {
-        feed_op(o.>select { Oper.get }, spot, out, stack)
-      }
-    , .(_open: Lparen) { going(carry(out, cons(open_frame(spot), stack))) }
-    , .(_close: Rparen) { close_prog(pop_to_paren(spot, out, stack)) }
-    , .(_junk: Bad) { stopped(fault_at(bad_token_fault(), spot)) }
-    )
-  }
+      , .(n: Num) {
+          going(carry(cons(lit_step(n.>select { Num.get }, spot), out), stack));
+        }
+      , .(o: Oper) {
+          feed_op(o.>select { Oper.get }, spot, out, stack);
+        }
+      , .(_open: Lparen) { going(carry(out, cons(open_frame(spot), stack))) }
+      , .(_close: Rparen) { close_prog(pop_to_paren(spot, out, stack)) }
+      , .(_junk: Bad) { stopped(fault_at(bad_token_fault(), spot)) }
+      );
+  };
 }
 
 rec(loop) fn shunt(toks: List[Placed], out: List[Step], stack: List[Frame]) -> Built {
-  match(toks.>List.get) {
+  match (toks.>List.get) {
     (
-    , .(p: Placed, rest: List[Placed]) {
-        match(feed(p, out, stack)) {
-          (
-          , .(g: Going) {
-              let next = g.>select { Going.get };
-              recur shunt(rest, next.>select { C_out.get }, next.>select { C_stack.get })
-            }
-          , .(s: Stopped) {
-              fail_built(s.>select { Stopped.get })
-            }
-          )
+      , .(p: Placed, rest: List[Placed]) {
+          match (feed(p, out, stack)) {
+            (
+              , .(g: Going) {
+                  let next = g.>select { Going.get };
+                  recur shunt(rest, next.>select { C_out.get }, next.>select { C_stack.get });
+                }
+              , .(s: Stopped) {
+                  fail_built(s.>select { Stopped.get });
+                }
+              );
+          };
         }
-      }
-    , .(_empty: .) { drain(out, stack) }
-    )
-  }
+      , .(_empty: .) { drain(out, stack) }
+      );
+  };
 }
 
 pub fn to_rpn(toks: List[Placed]) -> Built { shunt(toks, nil[Step], nil[Frame]) }

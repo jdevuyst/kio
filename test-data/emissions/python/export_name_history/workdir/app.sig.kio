@@ -5,34 +5,34 @@ v(1) {
     add {
       mod api {
         host fn first();
-        host fn second()
-      }
-    }
+        host fn second();
+      };
+    };
   };
   nonbreaking {
     add {
       mod api {
         pub fn return_();
-        pub fn return__()
-      }
-    }
-  }
+        pub fn return__();
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     add {
       mod api {
-        pub fn return()
-      }
-    }
-  }
+        pub fn return();
+      };
+    };
+  };
 }
 
 v(3) {
   breaking {
     remove {
-      api.return_
-    }
-  }
+      api.return_;
+    };
+  };
 }

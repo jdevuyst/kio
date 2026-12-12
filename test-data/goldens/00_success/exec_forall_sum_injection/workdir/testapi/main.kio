@@ -16,17 +16,17 @@ fn make_stage() -> [A] String { print("factory\n"); stage }
 fn effectful() -> . | ([A] String) { make_stage().>widen_sum }
 
 fn read_left(value: ([A] String) | .) -> String {
-  match(value) {
+  match (value) {
     .(selected: [A] String) { selected[.] };
-    .(_empty: .) { "wrong arm\n" }
-  }
+    .(_empty: .) { "wrong arm\n" };
+  };
 }
 
 fn read_right(value: . | ([A] String)) -> String {
-  match(value) {
+  match (value) {
     .(selected: [A] String) { selected[.] };
-    .(_empty: .) { "wrong arm\n" }
-  }
+    .(_empty: .) { "wrong arm\n" };
+  };
 }
 
 pub fn main() {
@@ -38,5 +38,5 @@ pub fn main() {
   print(read_right(stored_right));
   let stored_effectful = effectful();
   print("effectful built\n");
-  print(read_right(stored_effectful))
+  print(read_right(stored_effectful));
 }

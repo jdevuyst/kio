@@ -10,12 +10,12 @@ import testapi { type I32; type String }
 import testapi/io as io;
 
 pub fn main() {
-  match(input.consume()) {
+  match (input.consume()) {
     .(state: codec.Encoder, original: lists.List[I32]) {
       let runs = codec.finish(state);
       report.encoding(state, runs);
-      report.roundtrip(original, decode.samples(runs))
+      report.roundtrip(original, decode.samples(runs));
     };
-    .(bad_line: String) { io.print("invalid integer input: "); io.print(bad_line); io.print("\n") }
-  }
+    .(bad_line: String) { io.print("invalid integer input: "); io.print(bad_line); io.print("\n") };
+  };
 }

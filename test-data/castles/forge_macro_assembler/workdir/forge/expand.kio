@@ -23,7 +23,7 @@ import forge/program {
   type Macros;
   type Mark;
   type Srcs;
-  type Unknown_macro
+  type Unknown_macro;
 }
 import macros/match { macro match }
 import macros/row_macros { macro select }
@@ -34,48 +34,51 @@ import testapi/iter { fn loop }
 pub type Expansion = Flats | Unknown_macro;
 
 rec(loop) fn splice(body: Srcs, acc: Flats) -> Flats {
-  match(l.un_cons(body)) {
+  match (l.un_cons(body)) {
     (
-    , .(i: Src, rest: Srcs) { recur splice(rest, l.cons(p.flat_instr(i), acc)) }
-    , .(_empty: .) { acc }
-    )
-  }
+      , .(i: Src, rest: Srcs) { recur splice(rest, l.cons(p.flat_instr(i), acc)) }
+      , .(_empty: .) { acc }
+      );
+  };
 }
 
 /// Expand one item onto the reversed accumulator.
 fn one(it: Item, macros: Macros, acc: Flats) -> Expansion {
-  match(it) {
+  match (it) {
     (
-    , .(x: Instr) {
-        widen_sum(l.cons(p.flat_instr(x.>select { p.Instr.get }), acc))
-      }
-    , .(x: Mark) {
-        widen_sum(l.cons(p.flat_mark(x.>select { p.Mark.get }), acc))
-      }
-    , .(x: Call) {
-        let name = x.>select { p.Call.get };
-        match(p.find_macro(macros, name)) {
-          (
-          , .(body: Srcs) { widen_sum(splice(body, acc)) }
-          , .(_none: .) { widen_sum(p.unknown_macro(name)) }
-          )
+      , .(x: Instr) {
+          widen_sum(l.cons(p.flat_instr(x.>select { p.Instr.get }), acc));
         }
-      }
-    )
-  }
+      , .(x: Mark) {
+          widen_sum(l.cons(p.flat_mark(x.>select { p.Mark.get }), acc));
+        }
+      , .(x: Call) {
+          let name = x.>select { p.Call.get };
+          match (p.find_macro(macros, name)) {
+            (
+              , .(body: Srcs) { widen_sum(splice(body, acc)) }
+              , .(_none: .) { widen_sum(p.unknown_macro(name)) }
+              );
+          };
+        }
+      );
+  };
 }
 
 rec(loop) fn walk(items: Items, macros: Macros, acc: Flats) -> Expansion {
-  match(l.un_cons(items)) {
+  match (l.un_cons(items)) {
     (
-    , .(it: Item, rest: Items) {
-        match(one(it, macros, acc)) {
-          (.(next: Flats) { recur walk(rest, macros, next) }, .(e: Unknown_macro) { widen_sum(e) })
+      , .(it: Item, rest: Items) {
+          match (one(it, macros, acc)) {
+            (
+              , .(next: Flats) { recur walk(rest, macros, next) }
+              , .(e: Unknown_macro) { widen_sum(e) }
+              );
+          };
         }
-      }
-    , .(_empty: .) { widen_sum(l.reverse(acc)) }
-    )
-  }
+      , .(_empty: .) { widen_sum(l.reverse(acc)) }
+      );
+  };
 }
 
 /// Expand every macro call in `items`, or name the macro that is missing.

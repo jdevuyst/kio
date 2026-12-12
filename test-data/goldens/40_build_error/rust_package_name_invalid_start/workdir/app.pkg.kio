@@ -5,7 +5,7 @@ build {
     out "out/rust/";
     baseline v1_100;
     naming {
-      package "-"
-    }
-  }
+      package "-";
+    };
+  };
 }

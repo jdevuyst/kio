@@ -4,10 +4,10 @@
     "source": [
       ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 287, 291, "Deep"],
       ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 432, 450, "render_cell_string"],
-      ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 519, 530, "render_pair"],
-      ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 669, 677, "derived0"],
-      ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 760, 768, "derived1"],
-      ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 851, 859, "derived2"]
+      ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 520, 531, "render_pair"],
+      ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 671, 679, "derived0"],
+      ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 762, 770, "derived1"],
+      ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 853, 861, "derived2"]
     ]
   }
 }

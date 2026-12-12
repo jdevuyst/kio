@@ -14,9 +14,9 @@ pub type Still[A] = Box[A];
 pub fn accept_foo(value: Foo) { Foo.get(value) }
 
 pub fn later_box[A](row: Later[A]) -> A {
-  row.>select { Box.get[A] }
+  row.>select { Box.get[A] };
 }
 
 pub fn still_box[A](row: Still[A]) -> A {
-  row.>select { Box.get[A] }
+  row.>select { Box.get[A] };
 }

@@ -14,5 +14,5 @@ fn pick_a_ufcs(p: A & B) -> A { p.>atom }
 
 equiv projections(a: A, b: B) {
   (pick_a((a, b)), pick_b((a, b)), pick_a_ufcs((a, b)));
-  (a, b, a)
+  (a, b, a);
 }

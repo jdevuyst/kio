@@ -5,7 +5,7 @@ import macros/match { macro match }
 type { Box[A]: A { pub mk; pub get } }
 
 fn run(input: .) {
-  match(input) {
-    .[A](_slot: Box[A] | .) -> . { () }
-  }
+  match (input) {
+    .[A](_slot: Box[A] | .) -> . { () };
+  };
 }

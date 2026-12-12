@@ -5,11 +5,11 @@ import testapi { type Int }
 import testapi/arith { fn add }
 
 pure fn first_checked(ct: __Comptime__, _left: __Type__, _right: __Type__, packet: __Checked_term__) -> __Checked_term__ {
-  __intrinsic_fst__(ct, __term_type__(ct, packet), packet)
+  __intrinsic_fst__(ct, __term_type__(ct, packet), packet);
 }
 
 pure fn identity_checked(_ct: __Comptime__, _type: __Type__, value: __Checked_term__) -> __Checked_term__ {
-  value
+  value;
 }
 
 pub macro first : [A][B] (A & B) -> A { impl first_checked }

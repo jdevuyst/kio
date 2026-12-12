@@ -10,7 +10,7 @@ import testapi/array {
   fn array_len;
   fn array_make_empty;
   fn array_push;
-  fn array_set
+  fn array_set;
 }
 import testapi/fmt { fn int_to_string }
 import testapi/io { fn print }
@@ -25,27 +25,27 @@ type Compact = {
   Dropped_count: I32;
   Superseded_count: I32;
   Delete_count: I32;
-  Original_count: I32
+  Original_count: I32;
 };
 
 fn put(seq: I32, key: String, value: I32) -> Event {
-  (Event_key.mk(key), Event_value.mk(value), Event_deleted.mk(.f), Event_seq.mk(seq))
+  (Event_key.mk(key), Event_value.mk(value), Event_deleted.mk(.f), Event_seq.mk(seq));
 }
 
 fn delete_event(seq: I32, key: String) -> Event {
-  (Event_key.mk(key), Event_value.mk(0), Event_deleted.mk(.t), Event_seq.mk(seq))
+  (Event_key.mk(key), Event_value.mk(0), Event_deleted.mk(.t), Event_seq.mk(seq));
 }
 
 fn same_key(left: Event, right: Event) -> Bool {
-  string_eq(left.>select { Event_key.get }, right.>select { Event_key.get })
+  string_eq(left.>select { Event_key.get }, right.>select { Event_key.get });
 }
 
 fn is_deleted(item: Event) -> Bool {
-  item.>select { Event_deleted.get }
+  item.>select { Event_deleted.get };
 }
 
 fn score(item: Event) -> I32 {
-  mul_i32(item.>select { Event_value.get }, item.>select { Event_seq.get })
+  mul_i32(item.>select { Event_value.get }, item.>select { Event_seq.get });
 }
 
 fn render(index: I32, item: Event) -> String {
@@ -54,14 +54,14 @@ fn render(index: I32, item: Event) -> String {
   let value_text = int_to_string(item.>select { Event_value.get });
   let seq_text = int_to_string(item.>select { Event_seq.get });
   seq_text
-    .>string_concat("\n")
-    .>>string_concat(" seq ")
-    .>>string_concat(value_text)
-    .>>string_concat("=")
-    .>>string_concat(key_text)
-    .>>string_concat(": ")
-    .>>string_concat(index_text)
-    .>>string_concat("slot ")
+    .> string_concat("\n")
+    .>> string_concat(" seq ")
+    .>> string_concat(value_text)
+    .>> string_concat("=")
+    .>> string_concat(key_text)
+    .>> string_concat(": ")
+    .>> string_concat(index_text)
+    .>> string_concat("slot ");
 }
 
 fn build_log() -> Array[Event] {
@@ -77,120 +77,120 @@ fn build_log() -> Array[Event] {
   array_push(log, delete_event(9, "epsilon"));
   array_push(log, put(10, "delta", 5));
   array_push(log, put(11, "zeta", 1));
-  log
+  log;
 }
 
 rec(loop) fn has_later_key(log: Array[Event], item: Event, index: I32, last: I32) -> Bool {
-  if(leq_i32(index, last)) {
+  if (leq_i32(index, last)) {
     let later = array_get(log, index);
-    if(same_key(item, later)) {
-      .t
+    if (same_key(item, later)) {
+      .t;
     } else {
-      recur has_later_key(log, item, add_i32(index, 1), last)
-    }
+      recur has_later_key(log, item, add_i32(index, 1), last);
+    };
   } else {
-    .f
-  }
+    .f;
+  };
 }
 
 fn result(log: Array[Event], kept: I32, dropped: I32, superseded: I32, deletes: I32, original: I32) -> Compact {
   (
-  , Compacted_log.mk(log)
-  , Kept_count.mk(kept)
-  , Dropped_count.mk(dropped)
-  , Superseded_count.mk(superseded)
-  , Delete_count.mk(deletes)
-  , Original_count.mk(original)
-  )
+    , Compacted_log.mk(log)
+    , Kept_count.mk(kept)
+    , Dropped_count.mk(dropped)
+    , Superseded_count.mk(superseded)
+    , Delete_count.mk(deletes)
+    , Original_count.mk(original)
+    );
 }
 
-rec(loop) fn compact_loop(
-, log: Array[Event]
-, read: I32
-, write: I32
-, last: I32
-, kept: I32
-, dropped: I32
-, superseded: I32
-, deletes: I32
-, original: I32
-) -> Compact {
-  if(leq_i32(read, last)) {
+rec(loop) fn compact_loop (
+  , log: Array[Event]
+  , read: I32
+  , write: I32
+  , last: I32
+  , kept: I32
+  , dropped: I32
+  , superseded: I32
+  , deletes: I32
+  , original: I32
+  ) -> Compact {
+  if (leq_i32(read, last)) {
     let item = array_get(log, read);
     let next_read = add_i32(read, 1);
-    if(has_later_key(log, item, next_read, last)) {
-      recur compact_loop(
-      , log
-      , next_read
-      , write
-      , last
-      , kept
-      , add_i32(dropped, 1)
-      , add_i32(superseded, 1)
-      , deletes
-      , original
-      )
-    } else if(is_deleted(item)) {
-      recur compact_loop(
-      , log
-      , next_read
-      , write
-      , last
-      , kept
-      , add_i32(dropped, 1)
-      , superseded
-      , add_i32(deletes, 1)
-      , original
-      )
+    if (has_later_key(log, item, next_read, last)) {
+      recur compact_loop (
+        , log
+        , next_read
+        , write
+        , last
+        , kept
+        , add_i32(dropped, 1)
+        , add_i32(superseded, 1)
+        , deletes
+        , original
+        );
+    } else if (is_deleted(item)) {
+      recur compact_loop (
+        , log
+        , next_read
+        , write
+        , last
+        , kept
+        , add_i32(dropped, 1)
+        , superseded
+        , add_i32(deletes, 1)
+        , original
+        );
     } else {
       array_set(log, write, item);
-      recur compact_loop(
-      , log
-      , next_read
-      , add_i32(write, 1)
-      , last
-      , add_i32(kept, 1)
-      , dropped
-      , superseded
-      , deletes
-      , original
-      )
-    }
+      recur compact_loop (
+        , log
+        , next_read
+        , add_i32(write, 1)
+        , last
+        , add_i32(kept, 1)
+        , dropped
+        , superseded
+        , deletes
+        , original
+        );
+    };
   } else {
-    result(log, kept, dropped, superseded, deletes, original)
-  }
+    result(log, kept, dropped, superseded, deletes, original);
+  };
 }
 
 fn compact(log: Array[Event]) -> Compact {
   let work = array_clone(log);
   let original = array_len(work);
-  compact_loop(work, 0, 0, sub_i32(original, 1), 0, 0, 0, 0, original)
+  compact_loop(work, 0, 0, sub_i32(original, 1), 0, 0, 0, 0, original);
 }
 
 fn line_count(label: String, value: I32) -> String {
-  int_to_string(value).>string_concat("\n").>>string_concat(label)
+  int_to_string(value).>string_concat("\n").>>string_concat(label);
 }
 
 fn print_count(label: String, value: I32) { print(line_count(label, value)) }
 
 rec(loop) fn checksum_loop(log: Array[Event], index: I32, last: I32, total: I32) -> I32 {
-  if(leq_i32(index, last)) {
+  if (leq_i32(index, last)) {
     let item = array_get(log, index);
-    recur checksum_loop(log, add_i32(index, 1), last, add_i32(total, score(item)))
+    recur checksum_loop(log, add_i32(index, 1), last, add_i32(total, score(item)));
   } else {
-    total
-  }
+    total;
+  };
 }
 
 fn checksum(log: Array[Event], kept: I32) -> I32 { checksum_loop(log, 0, sub_i32(kept, 1), 0) }
 
 rec(loop) fn print_rows(log: Array[Event], index: I32, last: I32) {
-  if(leq_i32(index, last)) {
+  if (leq_i32(index, last)) {
     print(render(index, array_get(log, index)));
-    recur print_rows(log, add_i32(index, 1), last)
+    recur print_rows(log, add_i32(index, 1), last);
   } else {
-    ()
-  }
+    ();
+  };
 }
 
 fn print_summary(summary: Compact) {
@@ -204,7 +204,7 @@ fn print_summary(summary: Compact) {
   print_count("removed tombstones: ", summary.>select { Delete_count.get });
   print_count("checksum: ", checksum(log, kept));
   print("compacted live records:\n");
-  print_rows(log, 0, sub_i32(kept, 1))
+  print_rows(log, 0, sub_i32(kept, 1));
 }
 
 pub fn main() { let log = build_log(); let compacted = compact(log); print_summary(compacted) }

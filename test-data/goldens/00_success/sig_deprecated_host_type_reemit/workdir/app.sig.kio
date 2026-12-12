@@ -8,16 +8,16 @@ v(1) {
         host type Legacy[A][B];
         host type Scalar;
         host type Transformer[A][B];
-        pub fn unit()
-      }
-    }
-  }
+        pub fn unit();
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     remove {
-      api.Legacy
-    }
-  }
+      api.Legacy;
+    };
+  };
 }

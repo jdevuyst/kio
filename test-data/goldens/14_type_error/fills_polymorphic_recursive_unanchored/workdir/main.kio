@@ -4,5 +4,5 @@ import host { fn loop }
 import macros { macro invoke }
 
 rec(loop) fn run(value: .) {
-  invoke(.[A](_value: A) { recur run(value) })
+  invoke(.[A](_value: A) { recur run(value) });
 }

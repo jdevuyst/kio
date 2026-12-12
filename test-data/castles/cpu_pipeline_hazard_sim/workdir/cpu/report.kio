@@ -22,7 +22,7 @@ import cpu/machine {
   type St_if;
   type St_mem;
   type St_wb;
-  type Stalls
+  type Stalls;
 }
 import cpu/machine { type Machine; fn stage_empty }
 import cpu/num {
@@ -34,7 +34,7 @@ import cpu/num {
   fn int_lt;
   fn left;
   fn right;
-  fn spaces
+  fn spaces;
 }
 import macros/control { macro if }
 import macros/match { macro match }
@@ -69,43 +69,45 @@ pub fn labeled(label: String, value: String) { line(cat3(label, ": ", value)) }
 fn counted(label: String, value: I32) { labeled(label, num(value)) }
 
 pub fn yes_no(flag: Bool) -> String {
-  if(flag) { "yes" } else { "no" }
+  if (flag) { "yes" } else { "no" };
 }
 
 /// One stage column: the instruction's index, or `--` for an empty stage.
 fn cell(slot: I32) -> String {
-  if(stage_empty(slot)) { " --" } else { cat(spaces(sub_i32(2, digits(slot))), slot_text(slot)) }
+  if (stage_empty(slot)) { " --" } else { cat(spaces(sub_i32(2, digits(slot))), slot_text(slot)) };
 }
 
 pub fn pipeline_header() { line("cyc |  IF  ID  EX MEM  WB | event") }
 
 pub fn pipeline_row(m: Machine, event: Event) {
   let stages =
-    cat3(
-    , cat(cell(m.>select { St_if.get }), " ")
-    , cat(cell(m.>select { St_id.get }), " ")
-    , cat3(
-      , cat(cell(m.>select { St_ex.get }), " ")
-      , cat(cell(m.>select { St_mem.get }), " ")
-      , cell(m.>select { St_wb.get })
-      )
-    );
+    cat3 (
+      , cat(cell(m.>select { St_if.get }), " ")
+      , cat(cell(m.>select { St_id.get }), " ")
+      , cat3 (
+          , cat(cell(m.>select { St_ex.get }), " ")
+          , cat(cell(m.>select { St_mem.get }), " ")
+          , cell(m.>select { St_wb.get })
+          )
+      );
   let row = cat(cat(right(m.>select { Cycle.get }, 3), " | "), stages);
-  match(event) {
-    (.(note: String) { line(cat3(row, " | ", note)) }, .(_nothing: .) { line(cat(row, " |")) })
-  }
+  match (event) {
+    (.(note: String) { line(cat3(row, " | ", note)) }, .(_nothing: .) { line(cat(row, " |")) });
+  };
 }
 
 rec(loop) fn listing_walk(code: Array[Instr], index: I32) {
-  if(int_lt(index, array_len(code))) {
-    line(cat(
-    , left(slot_text(index), add_i32(1, digits(index)), 6)
-    , instr_text(array_get(code, index))
-    ));
-    recur listing_walk(code, add_i32(index, 1))
+  if (int_lt(index, array_len(code))) {
+    line (
+      , cat (
+          , left(slot_text(index), add_i32(1, digits(index)), 6)
+          , instr_text(array_get(code, index))
+          )
+      );
+    recur listing_walk(code, add_i32(index, 1));
   } else {
-    ()
-  }
+    ();
+  };
 }
 
 pub fn program_listing(code: Array[Instr]) { listing_walk(code, 0) }
@@ -114,16 +116,16 @@ pub fn program_listing(code: Array[Instr]) { listing_walk(code, 0) }
 /// no floats in this host env, and a ratio printed as a whole number of
 /// thousandths says everything a two-decimal IPC would.
 fn ipc_permille(m: Machine) -> I32 {
-  div(mul_i32(m.>select { Retired.get }, 1000), m.>select { Cycle.get })
+  div(mul_i32(m.>select { Retired.get }, 1000), m.>select { Cycle.get });
 }
 
 fn forwards_text(m: Machine) -> String {
   let total = add_i32(m.>select { Fwd_ex_mem.get }, m.>select { Fwd_mem_wb.get });
-  cat3(
-  , cat(num(total), " (EX/MEM ")
-  , cat(num(m.>select { Fwd_ex_mem.get }), ", MEM/WB ")
-  , cat(num(m.>select { Fwd_mem_wb.get }), ")")
-  )
+  cat3 (
+    , cat(num(total), " (EX/MEM ")
+    , cat(num(m.>select { Fwd_ex_mem.get }), ", MEM/WB ")
+    , cat(num(m.>select { Fwd_mem_wb.get }), ")")
+    );
 }
 
 /// Every cycle the EX stage either holds an instruction that will go on
@@ -131,11 +133,11 @@ fn forwards_text(m: Machine) -> String {
 /// to add back up to the cycles, and printing the identity turns the
 /// counters into each other's check.
 fn audit_text(m: Machine) -> String {
-  cat3(
-  , num(sub_i32(m.>select { Cycle.get }, m.>select { Retired.get }))
-  , " == "
-  , num(m.>select { Bubbles.get })
-  )
+  cat3 (
+    , num(sub_i32(m.>select { Cycle.get }, m.>select { Retired.get }))
+    , " == "
+    , num(m.>select { Bubbles.get })
+    );
 }
 
 pub fn counters(m: Machine) {
@@ -146,27 +148,27 @@ pub fn counters(m: Machine) {
   counted("squashed instructions", m.>select { Flushes.get });
   labeled("forwards", forwards_text(m));
   counted("ipc (permille)", ipc_permille(m));
-  labeled("audit (cycles - retired == bubbles)", audit_text(m))
+  labeled("audit (cycles - retired == bubbles)", audit_text(m));
 }
 
 rec(loop) fn reg_walk(regs: Array[I32], index: I32, text: String) -> String {
-  if(int_lt(index, array_len(regs))) {
-    let .(separator: String) = if(int_eq(index, 0)) { "" } else { " " };
+  if (int_lt(index, array_len(regs))) {
+    let .(separator: String) = if (int_eq(index, 0)) { "" } else { " " };
     let entry = cat3(reg_text(index), "=", num(array_get(regs, index)));
-    recur reg_walk(regs, add_i32(index, 1), cat3(text, separator, entry))
+    recur reg_walk(regs, add_i32(index, 1), cat3(text, separator, entry));
   } else {
-    text
-  }
+    text;
+  };
 }
 
 rec(loop) fn mem_walk(mem: Array[I32], index: I32, text: String) -> String {
-  if(int_lt(index, array_len(mem))) {
-    let .(separator: String) = if(int_eq(index, 0)) { "" } else { " " };
+  if (int_lt(index, array_len(mem))) {
+    let .(separator: String) = if (int_eq(index, 0)) { "" } else { " " };
     let entry = cat(cat3("[", num(index), "]="), num(array_get(mem, index)));
-    recur mem_walk(mem, add_i32(index, 1), cat3(text, separator, entry))
+    recur mem_walk(mem, add_i32(index, 1), cat3(text, separator, entry));
   } else {
-    text
-  }
+    text;
+  };
 }
 
 pub fn dump_registers(caption: String, regs: Array[I32]) { labeled(caption, reg_walk(regs, 0, "")) }
@@ -177,10 +179,10 @@ fn arrow(from_value: I32, to_value: I32) -> String { cat3(num(from_value), " -> 
 
 pub fn headline(off: Machine, on: Machine) {
   labeled("cycles", arrow(off.>select { Cycle.get }, on.>select { Cycle.get }));
-  counted(
-  , "cycles saved by forwarding"
-  , sub_i32(off.>select { Cycle.get }, on.>select { Cycle.get })
-  );
+  counted (
+    , "cycles saved by forwarding"
+    , sub_i32(off.>select { Cycle.get }, on.>select { Cycle.get })
+    );
   labeled("stall cycles", arrow(off.>select { Stalls.get }, on.>select { Stalls.get }));
-  labeled("ipc (permille)", arrow(ipc_permille(off), ipc_permille(on)))
+  labeled("ipc (permille)", arrow(ipc_permille(off), ipc_permille(on)));
 }

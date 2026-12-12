@@ -26,11 +26,13 @@ pub type { Monad[*F]: [A][B] (F[A] & (A -> F[B])) -> F[B] { pub mk; pub get } }
 // `nothing`, `just(v)` hands `v` to the continuation `k`), and
 // re-wraps the continuation's result via `Maybe.mk`.
 fn maybe_monad() -> Monad[Maybe] {
-  Monad.mk[Maybe](.[A][B](m, k) {
-    match(Maybe.get(m)) {
-      (.(av: A) { k(av) }, .(_unit: .) { Maybe.mk(widen_sum(())[. | B]) })
-    }
-  })
+  Monad.mk[Maybe] (
+    , .[A][B](m, k) {
+        match (Maybe.get(m)) {
+          (.(av: A) { k(av) }, .(_unit: .) { Maybe.mk(widen_sum(())[. | B]) });
+        };
+      }
+    );
 }
 
 // Two `just` values composed through `do`-bind: pull each value
@@ -41,10 +43,10 @@ fn maybe_monad() -> Monad[Maybe] {
 fn use_dictionary() -> String {
   let monad = maybe_monad();
   let just_hello = Maybe.mk(widen_sum("monad on maybe ok\n"[String])[. | String]);
-  let result = do(Monad.get(monad)) { let x <- just_hello; Maybe.mk(widen_sum(x)[. | String]) };
-  match(Maybe.get(result)) {
-    (.(s: String) { s }, .(_unit: .) { "absent\n"[String] })
-  }
+  let result = do (Monad.get(monad)) { let x <- just_hello; Maybe.mk(widen_sum(x)[. | String]) };
+  match (Maybe.get(result)) {
+    (.(s: String) { s }, .(_unit: .) { "absent\n"[String] });
+  };
 }
 
 pub fn main() { print(use_dictionary()) }

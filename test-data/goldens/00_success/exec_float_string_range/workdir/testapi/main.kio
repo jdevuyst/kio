@@ -12,5 +12,5 @@ pub fn main() {
   print(f32_to_string(18446744073709551616.0[F32]));
   print("\n"[String]);
   print(f32_to_string(-18446744073709551616.0[F32]));
-  print("\n"[String])
+  print("\n"[String]);
 }

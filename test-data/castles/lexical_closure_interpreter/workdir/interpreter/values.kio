@@ -16,17 +16,17 @@ pub type Environment = lists.List[String & Value];
 pub fn integer(n: I32) -> Value { (Number.mk(n).>widen_sum)[Value] }
 
 pub fn capture(parameter: String, body: ast.Expr, environment: Environment) -> Value {
-  (Closure.mk((parameter, body, environment)).>widen_sum)[Value]
+  (Closure.mk((parameter, body, environment)).>widen_sum)[Value];
 }
 
 pub fn render(value: Value) -> String {
-  match(value) {
+  match (value) {
     .(n: Number) {
-      fmt.int_to_string(n.>select { Number.get })
+      fmt.int_to_string(n.>select { Number.get });
     };
     .(f: Closure) {
       let .(parameter, _body, _environment) = f.>select { Closure.get };
-      text.string_concat("<closure ", text.string_concat(parameter, ">"))
-    }
-  }
+      text.string_concat("<closure ", text.string_concat(parameter, ">"));
+    };
+  };
 }

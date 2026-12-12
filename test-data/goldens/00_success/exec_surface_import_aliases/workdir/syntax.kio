@@ -7,7 +7,7 @@ import testapi { type String }
 pub lit word = "surface\n";
 
 pure fn identity_impl(ct: __Comptime__, _source: __Type__, value: __Checked_term__) -> __Checked_term__ {
-  carry(ct, value)
+  carry(ct, value);
 }
 
 pub macro identity : [Source] Source -> Source { impl identity_impl }

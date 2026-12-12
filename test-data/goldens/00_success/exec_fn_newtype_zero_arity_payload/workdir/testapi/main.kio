@@ -10,7 +10,7 @@ import testapi/io { fn print }
 type { Lazy: . -> I32 { pub mk; pub get } }
 
 fn lazy42() -> Lazy {
-  Lazy.mk(.() { 42[I32] })
+  Lazy.mk(.() { 42[I32] });
 }
 
 pub fn main() { let l = lazy42(); print(int_to_string(Lazy.get(l)())) }

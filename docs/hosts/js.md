@@ -24,13 +24,13 @@ build {
 
   target js {
     out "out/js/";
-    baseline es2020
-  }
+    baseline es2020;
+  };
 }
 
 bridge {
   greeter;
-  greeter/**
+  greeter/**;
 }
 ```
 
@@ -260,13 +260,13 @@ build {
 
   target js {
     out "out/js/";
-    baseline es2020
-  }
+    baseline es2020;
+  };
 }
 
 bridge {
   greeter;
-  greeter/**
+  greeter/**;
 }
 ```
 

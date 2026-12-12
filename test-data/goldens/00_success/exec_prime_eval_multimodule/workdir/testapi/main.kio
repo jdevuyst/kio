@@ -15,5 +15,5 @@ import testapi/text { fn string_concat }
 // compile-and-run only when the cross-module references resolve correctly.
 pub fn main() {
   let c = scale(bump(bump(bump(start()))), 10);
-  print(string_concat(hello("kio"), string_concat(" count=", int_to_string(value(c)))))
+  print(string_concat(hello("kio"), string_concat(" count=", int_to_string(value(c)))));
 }

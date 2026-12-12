@@ -17,52 +17,52 @@ pub fn zero() -> Counts { (Passed.mk(0), Failed.mk(0), Skipped.mk(0)) }
 
 pub fn combine(a: Counts, b: Counts) -> Counts {
   (
-  , Passed.mk(arith.add_i32(a.>select { Passed.get }, b.>select { Passed.get }))
-  , Failed.mk(arith.add_i32(a.>select { Failed.get }, b.>select { Failed.get }))
-  , Skipped.mk(arith.add_i32(a.>select { Skipped.get }, b.>select { Skipped.get }))
-  )
+    , Passed.mk(arith.add_i32(a.>select { Passed.get }, b.>select { Passed.get }))
+    , Failed.mk(arith.add_i32(a.>select { Failed.get }, b.>select { Failed.get }))
+    , Skipped.mk(arith.add_i32(a.>select { Skipped.get }, b.>select { Skipped.get }))
+    );
 }
 
 pub fn total(c: Counts) -> I32 {
-  arith.add_i32(
-  , c.>select { Passed.get }
-  , arith.add_i32(c.>select { Failed.get }, c.>select { Skipped.get })
-  )
+  arith.add_i32 (
+    , c.>select { Passed.get }
+    , arith.add_i32(c.>select { Failed.get }, c.>select { Skipped.get })
+    );
 }
 
 pub fn empty_state() -> State {
-  (Stack.mk(cells.nil[_]), Roots.mk(cells.nil[_]), Errors.mk(cells.nil[_]))
+  (Stack.mk(cells.nil[_]), Roots.mk(cells.nil[_]), Errors.mk(cells.nil[_]));
 }
 
 pub fn empty_suite(name: String) -> Suite { Suite.mk((name, zero(), cells.nil[_], cells.nil[_])) }
 
 pub fn suite_name(s: Suite) -> String {
   let .(name, _counts, _children, _failures) = s.>Suite.get;
-  name
+  name;
 }
 
 pub fn suite_counts(s: Suite) -> Counts {
   let .(_name, counts, _children, _failures) = s.>Suite.get;
-  counts
+  counts;
 }
 
 pub fn attach(parent: Suite, child: Suite) -> Suite {
   let .(name, counts, children, failures) = parent.>Suite.get;
-  Suite.mk((name, combine(counts, suite_counts(child)), cells.cons(child, children), failures))
+  Suite.mk((name, combine(counts, suite_counts(child)), cells.cons(child, children), failures));
 }
 
 pub fn add_case(s: Suite, counts: Counts, failures: cells.List[Case]) -> Suite {
   let .(name, previous, children, _old_failures) = s.>Suite.get;
-  Suite.mk((name, combine(previous, counts), children, failures))
+  Suite.mk((name, combine(previous, counts), children, failures));
 }
 
 pub fn failures(s: Suite) -> cells.List[Case] {
   let .(_name, _counts, _children, failures) = s.>Suite.get;
-  failures
+  failures;
 }
 
 pub fn error(state: State, message: String) -> State {
   state.>with {
-    Errors.mk(cells.cons(message, state.>select { Errors.get }))
-  }
+    Errors.mk(cells.cons(message, state.>select { Errors.get }));
+  };
 }

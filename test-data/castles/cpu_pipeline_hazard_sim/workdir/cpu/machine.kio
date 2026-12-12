@@ -48,7 +48,7 @@ pub type Machine = {
   Bubbles: I32;
   Flushes: I32;
   Fwd_ex_mem: I32;
-  Fwd_mem_wb: I32
+  Fwd_mem_wb: I32;
 };
 
 pub fn empty_stage() -> I32 { -1 }
@@ -67,33 +67,33 @@ pub fn stage_filled(slot: I32) -> Bool { leq_i32(0, slot) }
 /// a courtesy.
 pub fn initial(prog: Array[Instr]) -> Machine {
   (
-  , Cycle.mk(1)
-  , Pc.mk(1)
-  , St_if.mk(0)
-  , St_id.mk(-1)
-  , St_ex.mk(-1)
-  , St_mem.mk(-1)
-  , St_wb.mk(-1)
-  , Ex_mem.mk(0)
-  , Mem_wb.mk(0)
-  , Sealed.mk(is_halt(array_get(prog, 0)))
-  , Retired.mk(0)
-  , Stalls.mk(0)
-  , Bubbles.mk(0)
-  , Flushes.mk(0)
-  , Fwd_ex_mem.mk(0)
-  , Fwd_mem_wb.mk(0)
-  )
+    , Cycle.mk(1)
+    , Pc.mk(1)
+    , St_if.mk(0)
+    , St_id.mk(-1)
+    , St_ex.mk(-1)
+    , St_mem.mk(-1)
+    , St_wb.mk(-1)
+    , Ex_mem.mk(0)
+    , Mem_wb.mk(0)
+    , Sealed.mk(is_halt(array_get(prog, 0)))
+    , Retired.mk(0)
+    , Stalls.mk(0)
+    , Bubbles.mk(0)
+    , Flushes.mk(0)
+    , Fwd_ex_mem.mk(0)
+    , Fwd_mem_wb.mk(0)
+    );
 }
 
 pub fn pipeline_empty(m: Machine) -> Bool {
-  and(
-  , and(stage_empty(m.>select { St_if.get }), stage_empty(m.>select { St_id.get }))
-  , and(
-    , stage_empty(m.>select { St_ex.get })
-    , and(stage_empty(m.>select { St_mem.get }), stage_empty(m.>select { St_wb.get }))
-    )
-  )
+  and (
+    , and(stage_empty(m.>select { St_if.get }), stage_empty(m.>select { St_id.get }))
+    , and (
+        , stage_empty(m.>select { St_ex.get })
+        , and(stage_empty(m.>select { St_mem.get }), stage_empty(m.>select { St_wb.get }))
+        )
+    );
 }
 
 pub fn new_registers() -> Array[I32] { array_make_filled(reg_count, 0) }
@@ -101,15 +101,15 @@ pub fn new_registers() -> Array[I32] { array_make_filled(reg_count, 0) }
 pub fn new_memory() -> Array[I32] { array_make_filled(mem_words, 0) }
 
 rec(loop) fn words_agree(a: Array[I32], b: Array[I32], index: I32) -> Bool {
-  if(int_lt(index, array_len(a))) {
-    if(int_eq(array_get(a, index), array_get(b, index))) {
-      recur words_agree(a, b, add_i32(index, 1))
+  if (int_lt(index, array_len(a))) {
+    if (int_eq(array_get(a, index), array_get(b, index))) {
+      recur words_agree(a, b, add_i32(index, 1));
     } else {
-      .f
-    }
+      .f;
+    };
   } else {
-    .t
-  }
+    .t;
+  };
 }
 
 /// Element-wise equality of two architectural arrays, both minted here so

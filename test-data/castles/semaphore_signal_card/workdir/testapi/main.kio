@@ -18,5 +18,5 @@ pub fn main() {
   card.row(c7);
   card.row(c8);
   card.row(c9);
-  card.footer(spelled, msg.facts(spelled))
+  card.footer(spelled, msg.facts(spelled));
 }

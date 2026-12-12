@@ -4,14 +4,14 @@ fn prefix(label: .) {
   (
     io.print
     // before arguments
-    )(label)
+    )(label);
 }
 
 fn returned() {
   (
     bounce(())
     // before next call
-    )()
+    )();
 }
 
 fn statement() {
@@ -19,11 +19,11 @@ fn statement() {
     io.print(())
     // before separator
     );
-  ()
+  ();
 }
 
 fn terminal() {
-  io.print(())
+  io.print(());
   // before final separator
 }
 
@@ -33,7 +33,7 @@ fn binding() {
       io.print(())
       // before binding separator
       );
-  value
+  value;
 }
 
 fn nested() {
@@ -42,23 +42,23 @@ fn nested() {
     // inner callee
 
     // outer callee
-    )()
+    )();
 }
 
 fn last() {
   (
     f
     // before last-call arguments
-    )(
-  // before written argument
-  , value
-  // after written argument
-  ).<inserted
+    ) (
+    // before written argument
+    , value
+    // after written argument
+    ).<inserted;
 }
 
 fn first() {
   (
     f
     // before first-call arguments
-    )(value).<<inserted
+    )(value).<<inserted;
 }

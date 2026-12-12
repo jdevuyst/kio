@@ -7,5 +7,5 @@ pub fn main() {
   model.consume(model.source[.]);
   io.print("unbridged\n");
   model.private_case();
-  model.nullary_case()
+  model.nullary_case();
 }

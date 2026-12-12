@@ -26,12 +26,12 @@ fn push[A](x: A, xs: List[A]) -> List[A] { List.mk(widen_sum((x, xs))[. | (A & L
 // pattern is strictly more specific, so it goes first and the
 // unit pattern is the fallback.
 fn step[A][B](f: (A & B) -> B, acc: B, ys: List[A]) -> (B & List[A]) | B {
-  match(ys.>List.get) {
+  match (ys.>List.get) {
     (
-    , .(x: A, rest: List[A]) { widen_sum((f(x, acc), rest))[(B & List[A]) | B] }
-    , .(_empty: .) { widen_sum(acc)[(B & List[A]) | B] }
-    )
-  }
+      , .(x: A, rest: List[A]) { widen_sum((f(x, acc), rest))[(B & List[A]) | B] }
+      , .(_empty: .) { widen_sum(acc)[(B & List[A]) | B] }
+      );
+  };
 }
 
 // Left-fold via the host `loop` step-state primitive. Walks
@@ -39,19 +39,19 @@ fn step[A][B](f: (A & B) -> B, acc: B, ys: List[A]) -> (B & List[A]) | B {
 // `f` (`add`), the result is order-insensitive; for non-
 // commutative `f`, callers see the head-first order.
 fn fold[A][B](f: (A & B) -> B, seed: B, xs: List[A]) -> B {
-  loop[B & List[A]][B](
-  , .(state: B & List[A]) -> (B & List[A]) | B {
-      match(state) {
-        .(acc: B, ys: List[A]) { step(f, acc, ys) }
+  loop[B & List[A]][B] (
+    , .(state: B & List[A]) -> (B & List[A]) | B {
+        match (state) {
+          .(acc: B, ys: List[A]) { step(f, acc, ys) };
+        };
       }
-    }
-  , (seed, xs)
-  )
+    , (seed, xs)
+    );
 }
 
 pub fn main() {
   let xs = push(1, push(2, push(3, push(4, nil[Int](())))));
   let total = fold(add, 0, xs);
   print(int_to_string(total));
-  print("\n")
+  print("\n");
 }

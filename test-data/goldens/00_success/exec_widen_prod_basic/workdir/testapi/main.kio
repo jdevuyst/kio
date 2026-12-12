@@ -19,5 +19,5 @@ pub fn main() {
   // there to verify the widen produced a valid 3-slot product.
   let s = one_prod(extended)[String];
   let n = one_prod(extended)[I32];
-  print(string_concat(s, string_concat(int_to_string(n), "\n")))
+  print(string_concat(s, string_concat(int_to_string(n), "\n")));
 }

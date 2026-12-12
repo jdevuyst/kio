@@ -10,10 +10,10 @@ pure fn narrow() -> Narrow { 42 }
 
 equiv wide_result() {
   wide();
-  42[Int]
+  42[Int];
 }
 
 equiv narrow_result() {
   narrow();
-  42[Narrow]
+  42[Narrow];
 }

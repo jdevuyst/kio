@@ -2,7 +2,7 @@ mod core/self;
 
 rec {
   pub type { Link[A]: (Chain[A] -> A) -> A { pub mk; pub get } };
-  pub type Chain[A] = Link[A]
+  pub type Chain[A] = Link[A];
 }
 
 pub fn read_chain[A](value: Chain[A], next: Chain[A] -> A) -> A { Link.get(value)(next) }

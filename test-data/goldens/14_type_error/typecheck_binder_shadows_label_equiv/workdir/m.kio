@@ -12,5 +12,5 @@ pub type { A: . { pub mk; pub get } }
 // equiv comparison, the binder `A` and the nominal `m.A` were conflated.
 equiv bug[A](x: A) {
   x;
-  A.mk(())
+  A.mk(());
 }

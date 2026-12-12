@@ -7,13 +7,13 @@ build {
     out "out/haskell/";
     baseline ghc9_10;
     naming {
-      module "ScopedConstraints"
-    }
-  }
+      module "ScopedConstraints";
+    };
+  };
 }
 
 bridge {
   api;
   decoy;
-  producer
+  producer;
 }

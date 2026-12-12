@@ -2,6 +2,6 @@ pkg app;
 
 build {
   target (unknown_backend, "js") {
-    out "out/js/"
-  }
+    out "out/js/";
+  };
 }

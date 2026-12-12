@@ -4,5 +4,5 @@ import host { fn a; fn b; fn f }
 
 equiv neq_arg() {
   f(a());
-  f(b())
+  f(b());
 }

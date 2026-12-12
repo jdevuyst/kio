@@ -15,8 +15,10 @@ pub fn read(value: Box[Number]) -> Number { value.>Box.get }
 pub type { Poly: [B] B -> Box[B] { pub mk; pub get } }
 
 pub fn outer[A](_unused: A) -> Poly {
-  Poly.mk(.[B] {
-    selection();
-    .(value: B) { invocation(); Box.mk(value) }
-  })
+  Poly.mk (
+    , .[B] {
+        selection();
+        .(value: B) { invocation(); Box.mk(value) };
+      }
+    );
 }

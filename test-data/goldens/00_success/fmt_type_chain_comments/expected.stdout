@@ -19,9 +19,9 @@ type Nested[A][B][C] =
 type Applied[*F][A][B] =
   | A
   // before application
-  | F[
+  | F [
     // type argument
     B
     // closing argument
-  ]
+    ]
   ;

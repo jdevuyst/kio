@@ -13,22 +13,22 @@ fn step(reenter: . -> Replies, _state: .) -> . | Replies {
   let direct = .() -> I32 { 41 };
   let saved =
     .() -> I32 {
-      match(reenter()) {
-        .(answer: . -> I32, _again: . -> I32) { answer() }
-      }
+      match (reenter()) {
+        .(answer: . -> I32, _again: . -> I32) { answer() };
+      };
     };
-  (direct, saved).>widen_sum
+  (direct, saved).>widen_sum;
 }
 
 pub fn main() {
   let replies = iter.loop_reentry(step, ());
   io.print("ready\n");
-  match(replies) {
+  match (replies) {
     .(_direct: . -> I32, saved: . -> I32) {
       io.print(fmt.i32_to_string(saved()));
       io.print("\n");
       io.print(fmt.i32_to_string(saved()));
-      io.print("\n")
-    }
-  }
+      io.print("\n");
+    };
+  };
 }

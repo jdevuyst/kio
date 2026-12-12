@@ -3,27 +3,27 @@ sig owned v(4);
 v(1) {
   with {
     mod before {
-      pub rec type { Pass: . | Pass { pub mk; pub get } }
-    }
+      pub rec type { Pass: . | Pass { pub mk; pub get } };
+    };
   };
   nonbreaking {
     add {
       before.Pass;
       mod before {
         pub type { Ticket: . { pub mk; get } };
-        host fn old(value: Pass)
-      }
-    }
-  }
+        host fn old(value: Pass);
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     remove {
       before.Pass;
-      before.old
-    }
-  }
+      before.old;
+    };
+  };
 }
 
 v(3) {
@@ -31,8 +31,8 @@ v(3) {
     add {
       mod after {
         pub type { Pass: . { pub mk; get } };
-        pub type { Ticket: . { pub mk; get } }
-      }
-    }
-  }
+        pub type { Ticket: . { pub mk; get } };
+      };
+    };
+  };
 }

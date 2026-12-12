@@ -9,5 +9,5 @@ host fn make[A]() -> A;
 type { Item[A]: A { mk; get } }
 
 fn read() -> String {
-  Item.mk("text").>select { Item.get[String] }
+  Item.mk("text").>select { Item.get[String] };
 }

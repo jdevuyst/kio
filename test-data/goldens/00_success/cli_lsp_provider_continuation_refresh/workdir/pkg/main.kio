@@ -3,5 +3,5 @@ mod pkg/main;
 import pkg/provider { macro choose }
 
 fn run() {
-  choose { () } fallback { () }
+  choose { () } fallback { () };
 }

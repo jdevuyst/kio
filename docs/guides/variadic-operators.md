@@ -35,7 +35,7 @@ rec type { List[A]: . | (A & List[A]) }
 fn nil[A]() -> List[A] { List.mk(widen_sum(())[. | (A & List[A])]) }
 
 fn cons[A](head: A, tail: List[A]) -> List[A] {
-  List.mk(widen_sum((head, tail))[. | (A & List[A])])
+  List.mk(widen_sum((head, tail))[. | (A & List[A])]);
 }
 
 op_var [* *] { foldr cons nil }
@@ -139,7 +139,7 @@ op _ => _ { impl entry }
 fn seed_entry(item: I32 & I32) -> I32 & I32 { item }
 
 fn accumulate_entry((keys: I32, values: I32), (key: I32, value: I32)) -> I32 & I32 {
-  (add(keys, key), add(values, value))
+  (add(keys, key), add(values, value));
 }
 
 fn finish_entries(totals: I32 & I32) -> Entry_totals { Entry_totals.mk(totals) }

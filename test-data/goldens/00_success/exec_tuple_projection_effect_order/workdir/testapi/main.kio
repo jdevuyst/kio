@@ -9,14 +9,14 @@ fn first() -> String { let .(picked: String, _: String) = (mark("A", "1"), mark(
 
 fn middle() -> String {
   let .(_: String, picked: String, _: String) = (mark("C", "3"), mark("D", "4"), mark("E", "5"));
-  picked
+  picked;
 }
 
 fn last() -> String { let .(_: String, picked: String) = (mark("F", "5"), mark("G", "6")); picked }
 
 fn closure() -> String {
   let .(picked: String, _: String) = .() -> String & String { (mark("H", "7"), mark("I", "8")) }();
-  picked
+  picked;
 }
 
 pub fn main() {
@@ -27,5 +27,5 @@ pub fn main() {
   io.print(last());
   io.print("\n");
   io.print(closure());
-  io.print("\n")
+  io.print("\n");
 }

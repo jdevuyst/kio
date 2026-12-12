@@ -25,12 +25,12 @@ fn box_bind[A][B](m: Box[A], k: A -> Box[B]) -> Box[B] { k(Box.get(m)) }
 // without inserting a bind step. The final peel at the print
 // site is `Box.get(run())`.
 fn run() -> Box[String] {
-  do(box_bind) {
+  do (box_bind) {
     let greeting <- box_pure("hello, "[String]);
     let suffix = "world\n"[String];
     let full <- box_pure(string_concat(greeting, suffix));
-    box_pure(full)
-  }
+    box_pure(full);
+  };
 }
 
 pub fn main() { print(Box.get(run())) }

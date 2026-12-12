@@ -109,7 +109,7 @@ fn both(a: Bool, b: Bool, c: Bool) -> Bool { a && b && c }
 fn either(a: Bool, b: Bool) -> Bool { a || b }
 
 fn named(a: Bool, b: Bool) -> Bool {
-  and(a) { b }
+  and (a) { b };
 }
 ```
 
@@ -123,7 +123,7 @@ different operand-ending operators.
 The dot in `._`, `.__`, or `.___` makes the entire parsed operand an ordinary
 unit-domain thunk; the underscores retain the grouping rules above. Thus
 `a && b` supplies the same product argument as `and(a, .() { b })` or
-`and(a) { b }`. This wrapping is determined by the operator slot independently
+`and (a) { b }`. This wrapping is determined by the operator slot independently
 of any trailing-block descriptor on the macro. In a direct call with a thunk
 factory, the factory is evaluated once with the other product component; the
 thunk body runs only when selected.
@@ -137,7 +137,7 @@ dependency named `macros`, import it as `import macros/control {type Bool; macro
 
 ```kio {@module}
 fn cond[A](c: Bool, t: A, e: A) -> A {
-  if(c) { t } else { e }
+  if (c) { t } else { e };
 }
 
 op _ ? _ : __ { impl cond }

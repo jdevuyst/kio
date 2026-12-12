@@ -3,10 +3,10 @@ pkg rec_group_sharing;
 build {
   target rust {
     out "out/rust/";
-    baseline v1_100
-  }
+    baseline v1_100;
+  };
 }
 
 bridge {
-  api
+  api;
 }

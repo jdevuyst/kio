@@ -23,5 +23,5 @@ pub fn main() {
   let inflated_pair = add_unit("unit-inflated\n");
   print(peel_unit(inflated_pair));
   let inflated_sum = add_bottom("bottom-inflated\n");
-  print(peel_bottom(inflated_sum))
+  print(peel_bottom(inflated_sum));
 }

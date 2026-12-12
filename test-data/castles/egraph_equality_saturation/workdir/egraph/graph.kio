@@ -17,7 +17,7 @@ pub type Node =
 pub type { Graph: Array[Node] & Array[I32] & Array[I32] { mk; get } }
 
 pub fn create() -> Graph {
-  Graph.mk((arr.array_make_empty(), arr.array_make_empty(), arr.array_make_filled(1, 0)))
+  Graph.mk((arr.array_make_empty(), arr.array_make_empty(), arr.array_make_filled(1, 0)));
 }
 
 fn nodes(g: Graph) -> Array[Node] { let .(items, _, _) = Graph.get(g); items }
@@ -36,7 +36,7 @@ fn changed(g: Graph) { arr.array_set(revisions(g), 0, n.increment(revision(g))) 
 
 pub rec(loop) fn find(g: Graph, id: I32) -> I32 {
   let parent = arr.array_get(parents(g), id);
-  if(n.equal(id, parent)) { id } else { recur find(g, parent) }
+  if (n.equal(id, parent)) { id } else { recur find(g, parent) };
 }
 
 pub fn same_class(g: Graph, a: I32, b: I32) -> Bool { n.equal(find(g, a), find(g, b)) }
@@ -44,138 +44,142 @@ pub fn same_class(g: Graph, a: I32, b: I32) -> Bool { n.equal(find(g, a), find(g
 pub fn merge(g: Graph, a: I32, b: I32) -> Bool {
   let root_a = find(g, a);
   let root_b = find(g, b);
-  if(n.equal(root_a, root_b)) {
-    .f
+  if (n.equal(root_a, root_b)) {
+    .f;
   } else {
-    if(n.less(root_a, root_b)) {
-      arr.array_set(parents(g), root_b, root_a)
+    if (n.less(root_a, root_b)) {
+      arr.array_set(parents(g), root_b, root_a);
     } else {
-      arr.array_set(parents(g), root_a, root_b)
+      arr.array_set(parents(g), root_a, root_b);
     };
     changed(g);
-    .t
-  }
+    .t;
+  };
 }
 
 fn same_children(g: Graph, left: I32 & I32, right: I32 & I32) -> Bool {
   let .(a, b) = left;
   let .(c, d) = right;
-  n.both(same_class(g, a, c), same_class(g, b, d))
+  n.both(same_class(g, a, c), same_class(g, b, d));
 }
 
 fn same_key(g: Graph, a: Node, b: Node) -> Bool {
-  match(a) {
+  match (a) {
     .(a: Constant) {
-      match(b) {
+      match (b) {
         .(b: Constant) {
-          n.equal(a.>select { Constant.get }, b.>select { Constant.get })
+          n.equal(a.>select { Constant.get }, b.>select { Constant.get });
         };
-        .{ .f }
-      }
+        .{ .f };
+      };
     };
     .(a: Variable) {
-      match(b) {
+      match (b) {
         .(b: Variable) {
-          n.equal(a.>select { Variable.get }, b.>select { Variable.get })
+          n.equal(a.>select { Variable.get }, b.>select { Variable.get });
         };
-        .{ .f }
-      }
+        .{ .f };
+      };
     };
     .(a: Addition) {
-      match(b) {
+      match (b) {
         .(b: Addition) {
-          same_children(g, a.>select { Addition.get }, b.>select { Addition.get })
+          same_children(g, a.>select { Addition.get }, b.>select { Addition.get });
         };
-        .{ .f }
-      }
+        .{ .f };
+      };
     };
     .(a: Product) {
-      match(b) {
+      match (b) {
         .(b: Product) {
-          same_children(g, a.>select { Product.get }, b.>select { Product.get })
+          same_children(g, a.>select { Product.get }, b.>select { Product.get });
         };
-        .{ .f }
-      }
-    }
-  }
+        .{ .f };
+      };
+    };
+  };
 }
 
 rec(loop) fn intern_walk(g: Graph, value: Node, i: I32) -> I32 {
-  if(n.equal(i, size(g))) {
+  if (n.equal(i, size(g))) {
     arr.array_push(nodes(g), value);
     arr.array_push(parents(g), i);
     changed(g);
-    i
-  } else if(same_key(g, value, node(g, i))) {
-    find(g, i)
+    i;
+  } else if (same_key(g, value, node(g, i))) {
+    find(g, i);
   } else {
-    recur intern_walk(g, value, n.increment(i))
-  }
+    recur intern_walk(g, value, n.increment(i));
+  };
 }
 
 pub fn constant_node(g: Graph, value: I32) -> I32 {
-  intern_walk(g, (Constant.mk(value).>widen_sum)[Node], 0)
+  intern_walk(g, (Constant.mk(value).>widen_sum)[Node], 0);
 }
 
 pub fn variable_node(g: Graph, symbol: I32) -> I32 {
-  intern_walk(g, (Variable.mk(symbol).>widen_sum)[Node], 0)
+  intern_walk(g, (Variable.mk(symbol).>widen_sum)[Node], 0);
 }
 
 pub fn add(g: Graph, a: I32, b: I32) -> I32 {
-  intern_walk(g, (Addition.mk((a, b)).>widen_sum)[Node], 0)
+  intern_walk(g, (Addition.mk((a, b)).>widen_sum)[Node], 0);
 }
 
 pub fn multiply(g: Graph, a: I32, b: I32) -> I32 {
-  intern_walk(g, (Product.mk((a, b)).>widen_sum)[Node], 0)
+  intern_walk(g, (Product.mk((a, b)).>widen_sum)[Node], 0);
 }
 
 rec(loop) fn rebuild_pairs(g: Graph, i: I32, j: I32, merges: I32) -> I32 {
-  if(n.equal(i, size(g))) {
-    merges
-  } else if(num.leq_i32(size(g), j)) {
-    recur rebuild_pairs(g, n.increment(i), num.add_i32(i, 2), merges)
+  if (n.equal(i, size(g))) {
+    merges;
+  } else if (num.leq_i32(size(g), j)) {
+    recur rebuild_pairs(g, n.increment(i), num.add_i32(i, 2), merges);
   } else {
-    let .(extra: I32) = if(same_key(g, node(g, i), node(g, j))) {
-      if(merge(g, i, j)) { 1 } else { 0 }
+    let .(extra: I32) = if (same_key(g, node(g, i), node(g, j))) {
+      if (merge(g, i, j)) { 1 } else { 0 };
     } else {
-      0
+      0;
     };
-    recur rebuild_pairs(g, i, n.increment(j), num.add_i32(merges, extra))
-  }
+    recur rebuild_pairs(g, i, n.increment(j), num.add_i32(merges, extra));
+  };
 }
 
 rec(loop) fn rebuild_until_quiet(g: Graph, total: I32) -> I32 {
   let merges = rebuild_pairs(g, 0, 1, 0);
-  if(n.equal(merges, 0)) { total } else { recur rebuild_until_quiet(g, num.add_i32(total, merges)) }
+  if (n.equal(merges, 0)) {
+    total;
+  } else {
+    recur rebuild_until_quiet(g, num.add_i32(total, merges));
+  };
 }
 
 pub fn rebuild(g: Graph) -> I32 { rebuild_until_quiet(g, 0) }
 
 rec(loop) fn class_walk(g: Graph, i: I32, total: I32) -> I32 {
-  if(n.equal(i, size(g))) {
-    total
+  if (n.equal(i, size(g))) {
+    total;
   } else {
-    recur class_walk(
-    , g
-    , n.increment(i)
-    , num.add_i32(total, if(n.equal(find(g, i), i)) { 1 } else { 0 })
-    )
-  }
+    recur class_walk (
+      , g
+      , n.increment(i)
+      , num.add_i32(total, if (n.equal(find(g, i), i)) { 1 } else { 0 })
+      );
+  };
 }
 
 pub fn class_count(g: Graph) -> I32 { class_walk(g, 0, 0) }
 
 rec(loop) fn member_walk(g: Graph, root: I32, i: I32, total: I32) -> I32 {
-  if(n.equal(i, size(g))) {
-    total
+  if (n.equal(i, size(g))) {
+    total;
   } else {
-    recur member_walk(
-    , g
-    , root
-    , n.increment(i)
-    , num.add_i32(total, if(same_class(g, i, root)) { 1 } else { 0 })
-    )
-  }
+    recur member_walk (
+      , g
+      , root
+      , n.increment(i)
+      , num.add_i32(total, if (same_class(g, i, root)) { 1 } else { 0 })
+      );
+  };
 }
 
 pub fn member_count(g: Graph, root: I32) -> I32 { member_walk(g, root, 0, 0) }

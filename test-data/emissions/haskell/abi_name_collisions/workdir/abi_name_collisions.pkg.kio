@@ -7,9 +7,9 @@ build {
     out "out/haskell/";
     baseline ghc9_10;
     naming {
-      module "BuildHaskellAbiNameCollisions"
-    }
-  }
+      module "BuildHaskellAbiNameCollisions";
+    };
+  };
 }
 
 bridge {
@@ -20,5 +20,5 @@ bridge {
   api;
   main;
   shape;
-  slot0
+  slot0;
 }

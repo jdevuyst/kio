@@ -4,7 +4,7 @@ import macro_fold {
   macro nested_empty;
   macro nested_finalizing;
   macro nested_left;
-  macro nested_nonfinalizing
+  macro nested_nonfinalizing;
 }
 
 host type I32 role(i32);
@@ -62,21 +62,21 @@ fn right_calls() -> Right[I32] { [* one(1), first(2, 3), one(first(4, 5)) *] }
 fn left_calls() -> Left[I32] { [! one(6), first(7, 8), one(first(9, 10)) !] }
 
 fn entry_calls() -> Entries[I32][String] {
-  [% one(11) => text("first"), first(12, 13) => text("last") %]
+  [% one(11) => text("first"), first(12, 13) => text("last") %];
 }
 
 fn nested_final_slot() -> Entries[String][Right[I32]] {
-  [% text("key") => [* one(14), first(15, 16) *] %]
+  [% text("key") => [* one(14), first(15, 16) *] %];
 }
 
 fn elaborated_nested_final_slot() -> Entries[String][Right[I32]] {
-  nested_nonfinalizing([% text("key") => [* one(17), first(18, 19) *] %])
+  nested_nonfinalizing([% text("key") => [* one(17), first(18, 19) *] %]);
 }
 
 fn elaborated_nonfinalizing_again() -> Right[I32] { nested_nonfinalizing([* first(25, 26) *]) }
 
 fn elaborated_compact_triple_nesting() -> Right[Right[Right[I32]]] {
-  nested_finalizing([* [* [* one(20) *] *] *])
+  nested_finalizing([* [* [* one(20) *] *] *]);
 }
 
 fn elaborated_finalizing_again() -> I32 { nested_finalizing(one(27)) }
@@ -90,42 +90,42 @@ fn empty_literal() -> After[String] { [+ +] }
 equiv right_fold_results() {
   right_calls();
   elaborated_nonfinalizing_again();
-  right_base[I32]()
+  right_base[I32]();
 }
 
 equiv left_fold_results() {
   left_calls();
   elaborated_left_nested_fold();
-  left_base[I32]()
+  left_base[I32]();
 }
 
 equiv entry_fold_result() {
   entry_calls();
-  entries_base[I32][String]()
+  entries_base[I32][String]();
 }
 
 equiv nested_entry_result() {
   nested_final_slot();
   elaborated_nested_final_slot();
-  entries_base[String][Right[I32]]()
+  entries_base[String][Right[I32]]();
 }
 
 equiv triple_nesting_result() {
   elaborated_compact_triple_nesting();
-  right_base[Right[Right[I32]]]()
+  right_base[Right[Right[I32]]]();
 }
 
 equiv finalizing_macro_preserves_integer() {
   elaborated_finalizing_again();
-  27[I32]
+  27[I32];
 }
 
 equiv empty_macro_preserves_integer() {
   elaborated_empty_implementation();
-  24[I32]
+  24[I32];
 }
 
 equiv empty_fold_finalizes() {
   empty_literal();
-  After.mk[String](())
+  After.mk[String](());
 }

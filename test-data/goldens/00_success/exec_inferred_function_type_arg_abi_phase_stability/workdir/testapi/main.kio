@@ -10,10 +10,10 @@ fn run(delayed: [A][B] (B & B) -> B) {
   let after_a = delayed[.];
   print("after type application\n");
   let choose = after_a[String];
-  print(choose(("chosen\n", "ignored\n")))
+  print(choose(("chosen\n", "ignored\n")));
 }
 
 pub fn main() {
   let source = delay(.[B](left: B, _right: B) -> B { left });
-  run(source)
+  run(source);
 }

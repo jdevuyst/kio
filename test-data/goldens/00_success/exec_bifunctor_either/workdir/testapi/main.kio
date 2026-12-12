@@ -21,7 +21,7 @@ pub type { Either[E][A]: E | A { pub mk; pub get } }
 // flow to the inherent projector method as generic type-params; the
 // dictionary instance below is the `Either` interpretation.
 pub type {
-  Bifunctor[**F]: [A][B][C][D] ((A -> B) & (C -> D) & F[A][C]) -> F[B][D] { pub mk; pub get }
+  Bifunctor[**F]: [A][B][C][D] ((A -> B) & (C -> D) & F[A][C]) -> F[B][D] { pub mk; pub get };
 }
 
 // `Either`'s bifunctor instance. The body unwraps via
@@ -30,13 +30,15 @@ pub type {
 // `rf` to a `right` (value) arm, and re-wraps the result via
 // `Either.mk`.
 fn either_bifunctor() -> Bifunctor[Either] {
-  Bifunctor.mk[Either](.[A][B][C][D](lf, rf, val) {
-    __either__[A][C][Either[B][D]](
-    , Either.get[A][C](val)
-    , .(a) { Either.mk[B][D](__left__[B][D](lf(a))) }
-    , .(c) { Either.mk[B][D](__right__[B][D](rf(c))) }
-    )
-  })
+  Bifunctor.mk[Either] (
+    , .[A][B][C][D](lf, rf, val) {
+        __either__[A][C][Either[B][D]] (
+          , Either.get[A][C](val)
+          , .(a) { Either.mk[B][D](__left__[B][D](lf(a))) }
+          , .(c) { Either.mk[B][D](__right__[B][D](rf(c))) }
+          );
+      }
+    );
 }
 
 // Bimap a single `Either(String, String)` through the instance — the
@@ -46,16 +48,16 @@ fn either_bifunctor() -> Bifunctor[Either] {
 // carrier crossing, so this exercises the bimap on either input shape.
 fn run_bimap(bf: Bifunctor[Either], value: Either[String][String]) -> String {
   let mapped =
-    Bifunctor.get[Either](bf)[String][String][String][String](
-    , .(e) { string_concat("err: "[String], e) }
-    , .(v) { string_concat("hello "[String], v) }
-    , value
+    Bifunctor.get[Either](bf)[String][String][String][String] (
+      , .(e) { string_concat("err: "[String], e) }
+      , .(v) { string_concat("hello "[String], v) }
+      , value
+      );
+  __either__[String][String][String] (
+    , Either.get[String][String](mapped)
+    , .(err) { string_concat(err, "\n"[String]) }
+    , .(s) { string_concat(s, "\n"[String]) }
     );
-  __either__[String][String][String](
-  , Either.get[String][String](mapped)
-  , .(err) { string_concat(err, "\n"[String]) }
-  , .(s) { string_concat(s, "\n"[String]) }
-  )
 }
 
 // Bimap both a `right`-arm and a `left`-arm carrier through the same
@@ -65,7 +67,7 @@ fn use_bifunctor() -> String {
   let bf = either_bifunctor();
   let right_value = Either.mk[String][String](__right__[String][String]("world"[String]));
   let left_value = Either.mk[String][String](__left__[String][String]("oops"[String]));
-  string_concat(run_bimap(bf, right_value), run_bimap(bf, left_value))
+  string_concat(run_bimap(bf, right_value), run_bimap(bf, left_value));
 }
 
 pub fn main() { print(use_bifunctor()) }

@@ -20,7 +20,7 @@ pub type {
   Field17[T]: T { pub mk; pub get };
   Field18[T]: T { pub mk; pub get };
   Field19[T]: T { pub mk; pub get };
-  Field20[T]: T { pub mk; get }
+  Field20[T]: T { pub mk; get };
 }
 
 pub type Wide[T] =

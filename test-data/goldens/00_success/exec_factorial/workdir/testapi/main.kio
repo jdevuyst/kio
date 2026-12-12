@@ -15,19 +15,19 @@ import testapi/iter { fn loop }
 // returns `acc`. Recursive `n!` rephrased as a step-state walk
 // per Kio's strong-normalization constraint.
 fn fact_step(state: I32 & I32) -> (I32 & I32) | I32 {
-  match(state) {
+  match (state) {
     .(n: I32, acc: I32) {
-      if(leq_i32(n, 0)) {
-        widen_sum(acc)
+      if (leq_i32(n, 0)) {
+        widen_sum(acc);
       } else {
-        widen_sum((sub_i32(n, 1), mul_i32(acc, n)))[(I32 & I32) | I32]
-      }
-    }
-  }
+        widen_sum((sub_i32(n, 1), mul_i32(acc, n)))[(I32 & I32) | I32];
+      };
+    };
+  };
 }
 
 fn factorial(n: I32) -> I32 {
-  loop(.(state: I32 & I32) { fact_step(state) }, (n, 1))
+  loop(.(state: I32 & I32) { fact_step(state) }, (n, 1));
 }
 
 pub fn main() { print(int_to_string(factorial(10))); print("\n") }

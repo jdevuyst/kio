@@ -31,11 +31,11 @@ pub type { Pure[*F]: [A] A -> F[A] { pub mk; pub get } }
 // lifts via `Box.mk`. Both are polymorphic in their carrier
 // type-params and operate uniformly across instantiations.
 fn box_monad() -> Monad[Box] {
-  Monad.mk(.[A][B](m, k) { k(Box.get(m)) })
+  Monad.mk(.[A][B](m, k) { k(Box.get(m)) });
 }
 
 fn box_pure() -> Pure[Box] {
-  Pure.mk(.[A](x) { Box.mk(x) })
+  Pure.mk(.[A](x) { Box.mk(x) });
 }
 
 // Generic-over-monad pipeline: takes a `Monad(F)` dictionary, a
@@ -45,19 +45,19 @@ fn box_pure() -> Pure[Box] {
 // abstract brand crossing lifts through `Pure.get(pur)` — the
 // brand-generic body never touches a concrete constructor.
 fn pipeline[*F](monad: Monad[F], pur: Pure[F], seed: F[String]) -> F[String] {
-  do(Monad.get(monad)) {
+  do (Monad.get(monad)) {
     let greeting <- seed;
     let punct = "! "[String];
     let body <- Pure.get(pur)(string_concat(greeting, punct));
-    Pure.get(pur)(string_concat(body, "world\n"[String]))
-  }
+    Pure.get(pur)(string_concat(body, "world\n"[String]));
+  };
 }
 
 fn run() -> String {
   let monad = box_monad();
   let pur = box_pure();
   let lifted = Box.mk("hello"[String]);
-  Box.get(pipeline(monad, pur, lifted))
+  Box.get(pipeline(monad, pur, lifted));
 }
 
 pub fn main() { print(run()) }

@@ -3,10 +3,10 @@ pkg std;
 build {
   target rust {
     out "out/rust/";
-    baseline v1_100
-  }
+    baseline v1_100;
+  };
 }
 
 bridge {
-  main
+  main;
 }

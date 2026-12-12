@@ -18,23 +18,23 @@ pub rec type { List[A]: . | (A & List[A]) { mk; pub get } }
 pub fn nil[A] -> List[A] { List.mk(widen_sum(())[. | (A & List[A])]) }
 
 pub fn cons[A](head: A, rest: List[A]) -> List[A] {
-  List.mk(widen_sum((head, rest))[. | (A & List[A])])
+  List.mk(widen_sum((head, rest))[. | (A & List[A])]);
 }
 
 rec(loop) {
   pub fn length[A](xs: List[A]) -> I32 { recur count(xs, 0) };
   fn count[A](xs: List[A], seen: I32) -> I32 {
-    match(xs.>List.get) {
-      (.(_head: A, rest: List[A]) { recur count(rest, add_i32(seen, 1)) }, .(_empty: .) { seen })
-    }
-  }
+    match (xs.>List.get) {
+      (.(_head: A, rest: List[A]) { recur count(rest, add_i32(seen, 1)) }, .(_empty: .) { seen });
+    };
+  };
 }
 
 rec(loop) {
   pub fn reverse[A](xs: List[A]) -> List[A] { recur flip(xs, nil[A]) };
   fn flip[A](xs: List[A], done: List[A]) -> List[A] {
-    match(xs.>List.get) {
-      (.(head: A, rest: List[A]) { recur flip(rest, cons(head, done)) }, .(_empty: .) { done })
-    }
-  }
+    match (xs.>List.get) {
+      (.(head: A, rest: List[A]) { recur flip(rest, cons(head, done)) }, .(_empty: .) { done });
+    };
+  };
 }

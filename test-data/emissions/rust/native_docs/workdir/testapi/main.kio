@@ -31,7 +31,7 @@ pub fn main() {
   io.print("first\n"[String]);
   same();
   other.same();
-  io.print("last\n"[String])
+  io.print("last\n"[String]);
 }
 
 /// PRIVATE-DOC does not appear on the host boundary.

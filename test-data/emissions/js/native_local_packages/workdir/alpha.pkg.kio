@@ -5,11 +5,11 @@ build {
     out "out/js/";
     baseline es2020;
     naming {
-      package "kio-fs"
-    }
-  }
+      package "kio-fs";
+    };
+  };
 }
 
 bridge {
-  api
+  api;
 }

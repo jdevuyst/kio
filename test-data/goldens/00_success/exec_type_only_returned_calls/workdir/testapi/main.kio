@@ -13,35 +13,35 @@ fn argument() { consume(); () }
 
 fn direct[A] -> A -> A {
   observe();
-  .(value: A) { value }
+  .(value: A) { value };
 }
 
 fn aliased[A] -> Identity[A] {
   observe();
-  .(value: A) { value }
+  .(value: A) { value };
 }
 
 fn many[A][B] -> A -> A {
   observe();
-  .(value: A) { value }
+  .(value: A) { value };
 }
 
 fn zero[A] -> . -> . {
   observe();
-  .() { () }
+  .() { () };
 }
 
 fn nested[A] -> [B] B -> B {
   observe();
   .[B] {
     consume();
-    .(value: B) { value }
-  }
+    .(value: B) { value };
+  };
 }
 
 fn interleaved[A](value: A)[B] -> B -> A {
   observe();
-  .(_other: B) { value }
+  .(_other: B) { value };
 }
 
 fn ordinary[A](value: A) -> A { observe(); value }
@@ -62,5 +62,5 @@ pub fn main() {
   selected[.](argument());
   interleaved[.](argument())[.](argument());
   nested[.][.](argument());
-  ordinary[.](argument())
+  ordinary[.](argument());
 }

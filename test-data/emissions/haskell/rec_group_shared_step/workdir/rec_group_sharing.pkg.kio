@@ -3,10 +3,10 @@ pkg rec_group_sharing;
 build {
   target haskell {
     out "out/haskell/";
-    baseline ghc9_10
-  }
+    baseline ghc9_10;
+  };
 }
 
 bridge {
-  api
+  api;
 }

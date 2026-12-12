@@ -14,18 +14,18 @@ import testapi/io { fn print }
 fn widen_right(x: Int | Int) -> Int | Int | Int { __right__[Int][Int | Int](x) }
 
 fn show(s: Int | Int | Int) {
-  __either__[Int][Int | Int][.](
-  , s
-  , .(l: Int) -> . { print("L="[String]); print(int_to_string(l)) }
-  , .(r: Int | Int) -> . {
-      __either__[Int][Int][.](
-      , r
-      , .(rl: Int) -> . { print("RL="[String]); print(int_to_string(rl)) }
-      , .(rr: Int) -> . { print("RR="[String]); print(int_to_string(rr)) }
-      )
-    }
-  );
-  print("\n"[String])
+  __either__[Int][Int | Int][.] (
+    , s
+    , .(l: Int) -> . { print("L="[String]); print(int_to_string(l)) }
+    , .(r: Int | Int) -> . {
+        __either__[Int][Int][.] (
+          , r
+          , .(rl: Int) -> . { print("RL="[String]); print(int_to_string(rl)) }
+          , .(rr: Int) -> . { print("RR="[String]); print(int_to_string(rr)) }
+          );
+      }
+    );
+  print("\n"[String]);
 }
 
 pub fn main() {
@@ -33,5 +33,5 @@ pub fn main() {
   // injection visible to recovery.
   let dyn_value = __right__[Int][Int](42[Int]);
   // `widen_right`'s body is `__right__` of that dynamic sub-sum.
-  show(widen_right(dyn_value))
+  show(widen_right(dyn_value));
 }

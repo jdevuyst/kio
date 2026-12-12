@@ -5,5 +5,5 @@ import testapi/fmt { fn print_i32 }
 
 pub fn main() {
   print_i32(ordinary { 7 });
-  print_i32(marked { 8 })
+  print_i32(marked { 8 });
 }

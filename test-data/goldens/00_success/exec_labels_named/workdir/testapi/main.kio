@@ -9,12 +9,12 @@ import testapi/io { fn print }
 type Pair = { First: String; Second: String };
 
 fn second_of(p: Pair) -> Second {
-  match(p) {
-    .(_first_slot: First, second_slot: Second) { second_slot }
-  }
+  match (p) {
+    .(_first_slot: First, second_slot: Second) { second_slot };
+  };
 }
 
 pub fn main() {
   let p = (First.mk("skipped\n"), Second.mk("shown\n"));
-  print(Second.get(second_of(p)))
+  print(Second.get(second_of(p)));
 }

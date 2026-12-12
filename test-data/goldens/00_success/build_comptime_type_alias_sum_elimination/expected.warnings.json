@@ -6,7 +6,7 @@
       ["build_comptime_type_alias_sum_elimination/main.kio", "UnusedPrivateDeclaration", 197, 212, "Dnf_branch_list"],
       ["build_comptime_type_alias_sum_elimination/main.kio", "UnusedPrivateDeclaration", 230, 238, "type_nil"],
       ["build_comptime_type_alias_sum_elimination/main.kio", "UnusedPrivateDeclaration", 314, 329, "dnf_branch_cons"],
-      ["build_comptime_type_alias_sum_elimination/main.kio", "UnusedPrivateDeclaration", 471, 488, "single_dnf_branch"]
+      ["build_comptime_type_alias_sum_elimination/main.kio", "UnusedPrivateDeclaration", 472, 489, "single_dnf_branch"]
     ]
   }
 }

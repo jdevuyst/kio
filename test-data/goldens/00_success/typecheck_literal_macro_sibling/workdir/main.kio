@@ -7,17 +7,17 @@ host type I32 role(i32);
 host fn consume[T](known: T, value: T);
 
 pure fn natural_impl(_ct: __Comptime__, _source: __Type__, value: __Checked_term__, _target: .) -> __Checked_term__ {
-  value
+  value;
 }
 
 macro natural : [Source] Source -> [Target] Target { impl natural_impl }
 
-pure fn ignore_impl(
-, ct: __Comptime__
-, fills: __Fill_ctx__
-, _type: __Type__
-, _value: __Checked_term__
-) -> __Checked_term__ & __Fill_ctx__ { (__term_unit__(ct), fills) }
+pure fn ignore_impl (
+  , ct: __Comptime__
+  , fills: __Fill_ctx__
+  , _type: __Type__
+  , _value: __Checked_term__
+  ) -> __Checked_term__ & __Fill_ctx__ { (__term_unit__(ct), fills) }
 
 macro ignore : [A] A -> . { impl(fills) ignore_impl }
 

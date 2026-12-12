@@ -2,7 +2,7 @@ mod core/store;
 
 rec {
   pub type { Even: . | Odd { pub mk; pub get } };
-  pub type { Odd: . | Even { pub mk; pub get } }
+  pub type { Odd: . | Even { pub mk; pub get } };
 }
 
 pub fn accept_even(_value: Even) { () }

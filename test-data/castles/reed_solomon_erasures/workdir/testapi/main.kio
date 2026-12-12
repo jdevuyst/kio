@@ -13,27 +13,31 @@ import testapi/iter { fn loop }
 import testapi/text as text;
 
 rec(loop) fn frames(recovered: I32, rejected: I32) {
-  match(input.next()) {
+  match (input.next()) {
     .(item: input.Loaded) {
-      if(report.run(item.>select { input.Loaded.get })) {
-        recur frames(a.add_i32(recovered, 1), rejected)
+      if (report.run(item.>select { input.Loaded.get })) {
+        recur frames(a.add_i32(recovered, 1), rejected);
       } else {
-        recur frames(recovered, a.add_i32(rejected, 1))
-      }
+        recur frames(recovered, a.add_i32(rejected, 1));
+      };
     };
     .(error: input.Error) {
-      io.print(error.>select { input.Error.get }
-        .>text.string_concat("\n")
-        .>>text.string_concat("framing error: "))
+      io.print (
+        , error.>select { input.Error.get }
+            .> text.string_concat("\n")
+            .>> text.string_concat("framing error: ")
+        );
     };
     .(_done: input.Done) {
-      io.print(fmt.int_to_string(rejected)
-        .>text.string_concat("\n")
-        .>>text.string_concat(" rejected=")
-        .>>text.string_concat(fmt.int_to_string(recovered))
-        .>>text.string_concat("complete: recovered="))
-    }
-  }
+      io.print (
+        , fmt.int_to_string(rejected)
+            .> text.string_concat("\n")
+            .>> text.string_concat(" rejected=")
+            .>> text.string_concat(fmt.int_to_string(recovered))
+            .>> text.string_concat("complete: recovered=")
+        );
+    };
+  };
 }
 
 pub fn main() { io.print("Reed-Solomon erasures over F17\n"); frames(0, 0) }

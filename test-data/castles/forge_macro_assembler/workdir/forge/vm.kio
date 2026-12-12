@@ -31,7 +31,7 @@ import forge/isa {
   type Rc;
   type Rd;
   type Reg;
-  type Sub
+  type Sub;
 }
 import forge/list as l;
 import forge/program { type Prog }
@@ -47,7 +47,7 @@ import testapi/arith {
   fn lt_i32;
   fn mod_i32;
   fn mul_i32;
-  fn sub_i32
+  fn sub_i32;
 }
 import testapi/iter { fn loop }
 
@@ -58,7 +58,7 @@ pub type Words = l.List[I32];
 /// Integer equality, out of the antisymmetry of `<=`: this host tier
 /// supplies the comparisons but no `eq_i32`.
 pub fn int_eq(a: I32, b: I32) -> Bool {
-  if(leq_i32(a, b)) { leq_i32(b, a) } else { .f }
+  if (leq_i32(a, b)) { leq_i32(b, a) } else { .f };
 }
 
 fn is_zero(n: I32) -> Bool { int_eq(n, 0) }
@@ -70,49 +70,49 @@ pub type Regs = { Va: I32; Vb: I32; Vc: I32; Vd: I32 };
 fn zeroed() -> Regs { (Va.mk(0), Vb.mk(0), Vc.mk(0), Vd.mk(0)) }
 
 pub fn read_reg(regs: Regs, r: Reg) -> I32 {
-  match(r) {
+  match (r) {
     (
-    , .(_a: Ra) {
-        regs.>select { Va.get }
-      }
-    , .(_b: Rb) {
-        regs.>select { Vb.get }
-      }
-    , .(_c: Rc) {
-        regs.>select { Vc.get }
-      }
-    , .(_d: Rd) {
-        regs.>select { Vd.get }
-      }
-    )
-  }
+      , .(_a: Ra) {
+          regs.>select { Va.get };
+        }
+      , .(_b: Rb) {
+          regs.>select { Vb.get };
+        }
+      , .(_c: Rc) {
+          regs.>select { Vc.get };
+        }
+      , .(_d: Rd) {
+          regs.>select { Vd.get };
+        }
+      );
+  };
 }
 
 fn set_a(regs: Regs, v: I32) -> Regs {
-  regs.>with { Va.mk(v) }
+  regs.>with { Va.mk(v) };
 }
 
 fn set_b(regs: Regs, v: I32) -> Regs {
-  regs.>with { Vb.mk(v) }
+  regs.>with { Vb.mk(v) };
 }
 
 fn set_c(regs: Regs, v: I32) -> Regs {
-  regs.>with { Vc.mk(v) }
+  regs.>with { Vc.mk(v) };
 }
 
 fn set_d(regs: Regs, v: I32) -> Regs {
-  regs.>with { Vd.mk(v) }
+  regs.>with { Vd.mk(v) };
 }
 
 fn write_reg(regs: Regs, r: Reg, v: I32) -> Regs {
-  match(r) {
+  match (r) {
     (
-    , .(_a: Ra) { set_a(regs, v) }
-    , .(_b: Rb) { set_b(regs, v) }
-    , .(_c: Rc) { set_c(regs, v) }
-    , .(_d: Rd) { set_d(regs, v) }
-    )
-  }
+      , .(_a: Ra) { set_a(regs, v) }
+      , .(_b: Rb) { set_b(regs, v) }
+      , .(_c: Rc) { set_c(regs, v) }
+      , .(_d: Rd) { set_d(regs, v) }
+      );
+  };
 }
 
 /// The machine.
@@ -125,14 +125,14 @@ pub fn budget() -> I32 { 120 }
 
 pub fn boot() -> Vm {
   (
-  , Pc.mk(0)
-  , Bank.mk(zeroed())
-  , Stack.mk(l.nil[I32])
-  , Depth.mk(0)
-  , High.mk(0)
-  , Fuel.mk(budget())
-  , Out.mk(l.nil[I32])
-  )
+    , Pc.mk(0)
+    , Bank.mk(zeroed())
+    , Stack.mk(l.nil[I32])
+    , Depth.mk(0)
+    , High.mk(0)
+    , Fuel.mk(budget())
+    , Out.mk(l.nil[I32])
+    );
 }
 
 /// Why the machine stopped.
@@ -155,160 +155,164 @@ fn going(m: Vm) -> Outcome { (Going.mk(m).>widen_sum)[Outcome] }
 fn stop(m: Vm, why: Stop) -> Outcome { (Done.mk((m, why)).>widen_sum)[Outcome] }
 
 fn set_pc(m: Vm, at: I32) -> Vm {
-  m.>with { Pc.mk(at) }
+  m.>with { Pc.mk(at) };
 }
 
 fn advance(m: Vm) -> Vm {
-  set_pc(m, add_i32(m.>select { Pc.get }, 1))
+  set_pc(m, add_i32(m.>select { Pc.get }, 1));
 }
 
 fn set_bank(m: Vm, regs: Regs) -> Vm {
-  m.>with { Bank.mk(regs) }
+  m.>with { Bank.mk(regs) };
 }
 
 fn spend(m: Vm) -> Vm {
   m.>with {
-    Fuel.mk(sub_i32(m.>select { Fuel.get }, 1))
-  }
+    Fuel.mk(sub_i32(m.>select { Fuel.get }, 1));
+  };
 }
 
 fn read(m: Vm, r: Reg) -> I32 {
-  read_reg(m.>select { Bank.get }, r)
+  read_reg(m.>select { Bank.get }, r);
 }
 
 /// Write a register and move to the next instruction - the shape of every
 /// opcode that is not a jump, a stack move, or a halt.
 fn store(m: Vm, dst: Reg, v: I32) -> Outcome {
-  going(advance(set_bank(m, write_reg(m.>select { Bank.get }, dst, v))))
+  going(advance(set_bank(m, write_reg(m.>select { Bank.get }, dst, v))));
 }
 
 /// `dst <- dst op src`: FORGE-4 arithmetic is two-address.
 fn alu(m: Vm, dst: Reg, src: Reg, f: (I32 & I32) -> I32) -> Outcome {
-  store(m, dst, f(read(m, dst), read(m, src)))
+  store(m, dst, f(read(m, dst), read(m, src)));
 }
 
 /// `DIV` and `MOD` share one divisor guard, so a zero divisor never
 /// reaches the host's integer division.
 fn alu_checked(m: Vm, dst: Reg, src: Reg, f: (I32 & I32) -> I32) -> Outcome {
   let divisor = read(m, src);
-  if(is_zero(divisor)) {
-    stop(m, faulted("divide by zero"))
+  if (is_zero(divisor)) {
+    stop(m, faulted("divide by zero"));
   } else {
-    store(m, dst, f(read(m, dst), divisor))
-  }
+    store(m, dst, f(read(m, dst), divisor));
+  };
 }
 
 fn push_word(m: Vm, v: I32) -> Outcome {
   let deep = add_i32(m.>select { Depth.get }, 1);
   let peak =
-    if(lt_i32(m.>select { High.get }, deep)) {
-      deep
+    if (lt_i32(m.>select { High.get }, deep)) {
+      deep;
     } else {
-      m.>select { High.get }
+      m.>select { High.get };
     };
-  going(advance(m.>with {
-    Stack.mk(l.cons(v, m.>select { Stack.get }));
-    Depth.mk(deep);
-    High.mk(peak)
-  }))
+  going (
+    , advance (
+        , m.>with {
+            Stack.mk(l.cons(v, m.>select { Stack.get }));
+            Depth.mk(deep);
+            High.mk(peak);
+          }
+        )
+    );
 }
 
 fn pop_word(m: Vm, dst: Reg) -> Outcome {
   let next = l.un_cons(m.>select { Stack.get });
-  match(next) {
+  match (next) {
     (
-    , .(top: I32, rest: Words) {
-        let .(popped: Vm) =
-          m.>with {
-            Stack.mk(rest);
-            Depth.mk(sub_i32(m.>select { Depth.get }, 1))
-          };
-        store(popped, dst, top)
-      }
-    , .(_empty: .) { stop(m, faulted("stack underflow")) }
-    )
-  }
+      , .(top: I32, rest: Words) {
+          let .(popped: Vm) =
+            m.>with {
+              Stack.mk(rest);
+              Depth.mk(sub_i32(m.>select { Depth.get }, 1));
+            };
+          store(popped, dst, top);
+        }
+      , .(_empty: .) { stop(m, faulted("stack underflow")) }
+      );
+  };
 }
 
 fn emit_word(m: Vm, r: Reg) -> Outcome {
   let .(logged: Vm) =
     m.>with {
-      Out.mk(l.cons(read(m, r), m.>select { Out.get }))
+      Out.mk(l.cons(read(m, r), m.>select { Out.get }));
     };
-  going(advance(logged))
+  going(advance(logged));
 }
 
 fn exec(m: Vm, i: Ins) -> Outcome {
-  match(i) {
+  match (i) {
     (
-    , .(x: Loadi) {
-        let .(r: Reg, n: I32) = x.>select { isa.Loadi.get };
-        store(m, r, n)
-      }
-    , .(x: Mov) {
-        let .(dst: Reg, src: Reg) = x.>select { isa.Mov.get };
-        store(m, dst, read(m, src))
-      }
-    , .(x: Add) {
-        let .(dst: Reg, src: Reg) = x.>select { isa.Add.get };
-        alu(m, dst, src, add_i32)
-      }
-    , .(x: Sub) {
-        let .(dst: Reg, src: Reg) = x.>select { isa.Sub.get };
-        alu(m, dst, src, sub_i32)
-      }
-    , .(x: Mul) {
-        let .(dst: Reg, src: Reg) = x.>select { isa.Mul.get };
-        alu(m, dst, src, mul_i32)
-      }
-    , .(x: Div) {
-        let .(dst: Reg, src: Reg) = x.>select { isa.Div.get };
-        alu_checked(m, dst, src, div_i32)
-      }
-    , .(x: Mod) {
-        let .(dst: Reg, src: Reg) = x.>select { isa.Mod.get };
-        alu_checked(m, dst, src, mod_i32)
-      }
-    , .(x: Push) {
-        push_word(m, read(m, x.>select { isa.Push.get }))
-      }
-    , .(x: Pop) {
-        pop_word(m, x.>select { isa.Pop.get })
-      }
-    , .(x: Emit) {
-        emit_word(m, x.>select { isa.Emit.get })
-      }
-    , .(_x: Halt) { stop(m, halted()) }
-    , .(x: Jmp_addr) {
-        going(set_pc(m, x.>select { isa.Jmp_addr.get }))
-      }
-    , .(x: Jmpz_addr) {
-        let .(r: Reg, at: I32) = x.>select { isa.Jmpz_addr.get };
-        if(is_zero(read(m, r))) { going(set_pc(m, at)) } else { going(advance(m)) }
-      }
-    )
-  }
+      , .(x: Loadi) {
+          let .(r: Reg, n: I32) = x.>select { isa.Loadi.get };
+          store(m, r, n);
+        }
+      , .(x: Mov) {
+          let .(dst: Reg, src: Reg) = x.>select { isa.Mov.get };
+          store(m, dst, read(m, src));
+        }
+      , .(x: Add) {
+          let .(dst: Reg, src: Reg) = x.>select { isa.Add.get };
+          alu(m, dst, src, add_i32);
+        }
+      , .(x: Sub) {
+          let .(dst: Reg, src: Reg) = x.>select { isa.Sub.get };
+          alu(m, dst, src, sub_i32);
+        }
+      , .(x: Mul) {
+          let .(dst: Reg, src: Reg) = x.>select { isa.Mul.get };
+          alu(m, dst, src, mul_i32);
+        }
+      , .(x: Div) {
+          let .(dst: Reg, src: Reg) = x.>select { isa.Div.get };
+          alu_checked(m, dst, src, div_i32);
+        }
+      , .(x: Mod) {
+          let .(dst: Reg, src: Reg) = x.>select { isa.Mod.get };
+          alu_checked(m, dst, src, mod_i32);
+        }
+      , .(x: Push) {
+          push_word(m, read(m, x.>select { isa.Push.get }));
+        }
+      , .(x: Pop) {
+          pop_word(m, x.>select { isa.Pop.get });
+        }
+      , .(x: Emit) {
+          emit_word(m, x.>select { isa.Emit.get });
+        }
+      , .(_x: Halt) { stop(m, halted()) }
+      , .(x: Jmp_addr) {
+          going(set_pc(m, x.>select { isa.Jmp_addr.get }));
+        }
+      , .(x: Jmpz_addr) {
+          let .(r: Reg, at: I32) = x.>select { isa.Jmpz_addr.get };
+          if (is_zero(read(m, r))) { going(set_pc(m, at)) } else { going(advance(m)) };
+        }
+      );
+  };
 }
 
 /// Fetch, charge one unit of fuel, execute. A program counter past the
 /// last instruction finds nothing and ends the run.
 fn step(code: Prog, m: Vm) -> Outcome {
-  if(leq_i32(m.>select { Fuel.get }, 0)) {
-    stop(m, out_of_fuel())
-  } else match(l.un_cons(l.drop(code, m.>select { Pc.get }))) {
-    (.(i: Ins, _rest: Prog) { exec(spend(m), i) }, .(_end: .) { stop(m, ran_off()) })
-  }
+  if (leq_i32(m.>select { Fuel.get }, 0)) {
+    stop(m, out_of_fuel());
+  } else match (l.un_cons(l.drop(code, m.>select { Pc.get }))) {
+    (.(i: Ins, _rest: Prog) { exec(spend(m), i) }, .(_end: .) { stop(m, ran_off()) });
+  };
 }
 
 pub rec(loop) fn run(code: Prog, m: Vm) -> Vm & Stop {
-  match(step(code, m)) {
+  match (step(code, m)) {
     (
-    , .(g: Going) {
-        recur run(code, g.>select { Going.get })
-      }
-    , .(d: Done) {
-        d.>select { Done.get }
-      }
-    )
-  }
+      , .(g: Going) {
+          recur run(code, g.>select { Going.get });
+        }
+      , .(d: Done) {
+          d.>select { Done.get };
+        }
+      );
+  };
 }

@@ -13,5 +13,5 @@ pub fn keep_identity_box(value: list.Box[.]) -> list.Box[.] { model.keep_identit
 
 pub fn unwrap[A](value: list.List[A]) -> . | (A & list.List[A]) {
   let projector = list.List.get;
-  projector[A](value)
+  projector[A](value);
 }

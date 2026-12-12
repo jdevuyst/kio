@@ -3,6 +3,6 @@ pkg equiv_numeric_literal_values;
 build {
   target js {
     out "out/js/";
-    baseline es2020
-  }
+    baseline es2020;
+  };
 }

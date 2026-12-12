@@ -12,44 +12,44 @@ import testapi/arith as arith;
 import testapi/iter { fn loop }
 
 fn before(a: model.Event, b: model.Event) -> Bool {
-  if(arith.lt_i32(a.>select { model.At.get }, b.>select { model.At.get })) {
-    .t
-  } else if(arith.lt_i32(b.>select { model.At.get }, a.>select { model.At.get })) {
-    .f
-  } else if(model.same_bit(a.>select { model.Source.get }, b.>select { model.Source.get })) {
-    arith.lt_i32(a.>select { model.Serial.get }, b.>select { model.Serial.get })
+  if (arith.lt_i32(a.>select { model.At.get }, b.>select { model.At.get })) {
+    .t;
+  } else if (arith.lt_i32(b.>select { model.At.get }, a.>select { model.At.get })) {
+    .f;
+  } else if (model.same_bit(a.>select { model.Source.get }, b.>select { model.Source.get })) {
+    arith.lt_i32(a.>select { model.Serial.get }, b.>select { model.Serial.get });
   } else {
-    a.>select { model.Source.get }
-  }
+    a.>select { model.Source.get };
+  };
 }
 
 pub rec(loop) fn insert(event: model.Event, queue: lists.List[model.Event]) -> lists.List[model.Event] {
-  match(lists.uncons(queue)) {
+  match (lists.uncons(queue)) {
     .(head: model.Event, tail: lists.List[model.Event]) {
-      if(before(event, head)) {
-        lists.cons(event, queue)
+      if (before(event, head)) {
+        lists.cons(event, queue);
       } else {
-        lists.cons(head, recur(cont) insert(event, tail))
-      }
+        lists.cons(head, recur(cont) insert(event, tail));
+      };
     };
-    .{ lists.singleton(event) }
-  }
+    .{ lists.singleton(event) };
+  };
 }
 
 pub fn for_wire(id: I32, queue: lists.List[model.Event]) -> lists.List[model.Event] {
-  traversal.filter(
-  , .(event: model.Event) {
-      numbers.eq_i32(event.>select { model.Target.get }, id)
-    }
-  , queue
-  )
+  traversal.filter (
+    , .(event: model.Event) {
+        numbers.eq_i32(event.>select { model.Target.get }, id);
+      }
+    , queue
+    );
 }
 
 pub fn without_wire(id: I32, queue: lists.List[model.Event]) -> lists.List[model.Event] {
-  traversal.filter(
-  , .(event: model.Event) {
-      if(numbers.eq_i32(event.>select { model.Target.get }, id)) { .f } else { .t }
-    }
-  , queue
-  )
+  traversal.filter (
+    , .(event: model.Event) {
+        if (numbers.eq_i32(event.>select { model.Target.get }, id)) { .f } else { .t };
+      }
+    , queue
+    );
 }

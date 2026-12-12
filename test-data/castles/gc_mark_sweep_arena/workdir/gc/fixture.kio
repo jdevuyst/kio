@@ -27,7 +27,7 @@ import gc/heap {
   lit tag_box;
   lit tag_frame;
   lit tag_pair;
-  lit tag_vec
+  lit tag_vec;
 }
 import gc/slot { fn imm_cell; fn ptr_cell }
 import testapi { type Array; type I32 }
@@ -42,7 +42,7 @@ fn alloc1(cells: Array[I32], tag: I32, f0: I32) -> I32 {
   array_push(cells, tag);
   array_push(cells, 1);
   array_push(cells, f0);
-  addr
+  addr;
 }
 
 fn alloc2(cells: Array[I32], tag: I32, f0: I32, f1: I32) -> I32 {
@@ -51,7 +51,7 @@ fn alloc2(cells: Array[I32], tag: I32, f0: I32, f1: I32) -> I32 {
   array_push(cells, 2);
   array_push(cells, f0);
   array_push(cells, f1);
-  addr
+  addr;
 }
 
 fn alloc3(cells: Array[I32], tag: I32, f0: I32, f1: I32, f2: I32) -> I32 {
@@ -61,11 +61,11 @@ fn alloc3(cells: Array[I32], tag: I32, f0: I32, f1: I32, f2: I32) -> I32 {
   array_push(cells, f0);
   array_push(cells, f1);
   array_push(cells, f2);
-  addr
+  addr;
 }
 
 fn link(cells: Array[I32], addr: I32, index: I32, target: I32) {
-  array_set(cells, field_addr(addr, index), ptr_cell(target))
+  array_set(cells, field_addr(addr, index), ptr_cell(target));
 }
 
 pub fn build_image() -> Image {
@@ -92,5 +92,5 @@ pub fn build_image() -> Image {
   let roots = array_make_empty[I32](());
   array_push(roots, active);
   array_push(roots, temp);
-  (Heap_cells.mk(cells), Heap_roots.mk(roots))
+  (Heap_cells.mk(cells), Heap_roots.mk(roots));
 }

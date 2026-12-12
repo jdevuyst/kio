@@ -16,7 +16,7 @@ pub fn arrivals() -> Array[I32] {
   array_push(a, 1);
   array_push(a, 2);
   array_push(a, 6);
-  a
+  a;
 }
 
 /// Reads a page, computes, reads a second page, and comes back to the first —
@@ -30,7 +30,7 @@ fn program_p0() -> Array[proc.Phase] {
   array_push(prog, proc.touch_phase(1));
   array_push(prog, proc.touch_phase(2));
   array_push(prog, proc.compute_phase(2));
-  prog
+  prog;
 }
 
 /// A long compute burst that outlives its quantum, framed by page reads.
@@ -41,7 +41,7 @@ fn program_p1() -> Array[proc.Phase] {
   array_push(prog, proc.touch_phase(2));
   array_push(prog, proc.touch_phase(1));
   array_push(prog, proc.compute_phase(1));
-  prog
+  prog;
 }
 
 /// Compute-led, so it is the one process that gets useful work done before it
@@ -55,7 +55,7 @@ fn program_p2() -> Array[proc.Phase] {
   array_push(prog, proc.touch_phase(0));
   array_push(prog, proc.compute_phase(2));
   array_push(prog, proc.touch_phase(3));
-  prog
+  prog;
 }
 
 /// The late arrival, which meets a memory that is already full.
@@ -65,7 +65,7 @@ fn program_p3() -> Array[proc.Phase] {
   array_push(prog, proc.compute_phase(4));
   array_push(prog, proc.touch_phase(2));
   array_push(prog, proc.touch_phase(0));
-  prog
+  prog;
 }
 
 pub fn programs() -> Array[Array[proc.Phase]] {
@@ -74,5 +74,5 @@ pub fn programs() -> Array[Array[proc.Phase]] {
   array_push(all, program_p1());
   array_push(all, program_p2());
   array_push(all, program_p3());
-  all
+  all;
 }

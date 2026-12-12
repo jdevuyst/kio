@@ -5,26 +5,26 @@ import macros/control { macro if }
 import testapi { type Bool; type String }
 
 pub fn literals(flag: Bool) -> String {
-  let result = if(flag) { "left"[String] } else { "right" };
-  result
+  let result = if (flag) { "left"[String] } else { "right" };
+  result;
 }
 
 pub fn required_first(flag: Bool) -> String {
   let selected =
-    if(flag) {
-      keep(.{ "macro"[String] })
+    if (flag) {
+      keep(.{ "macro"[String] });
     } else {
-      .{ "fallback" }
+      .{ "fallback" };
     };
-  selected()
+  selected();
 }
 
 pub fn required_last(flag: Bool) -> String {
   let selected =
-    if(flag) {
-      .{ "fallback" }
+    if (flag) {
+      .{ "fallback" };
     } else {
-      keep(.{ "macro"[String] })
+      keep(.{ "macro"[String] });
     };
-  selected()
+  selected();
 }

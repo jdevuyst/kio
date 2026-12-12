@@ -4,7 +4,7 @@ import calendar_blackout_planner/model {
   type Frozen;
   type Priority;
   type Support_load;
-  type Window
+  type Window;
 }
 import macros/control { macro if }
 import macros/row_macros { macro select }
@@ -12,20 +12,20 @@ import testapi { type I32; type String }
 import testapi/arith as arith;
 
 pub fn score(window: Window) -> I32 {
-  if(window.>select { Frozen.get }) {
-    0
+  if (window.>select { Frozen.get }) {
+    0;
   } else {
-    arith.sub_i32(
-    , arith.mul_i32(window.>select { Priority.get }, 9)
-    , arith.mul_i32(window.>select { Support_load.get }, 2)
-    )
-  }
+    arith.sub_i32 (
+      , arith.mul_i32(window.>select { Priority.get }, 9)
+      , arith.mul_i32(window.>select { Support_load.get }, 2)
+      );
+  };
 }
 
 pub fn status(window: Window) -> String {
-  if(window.>select { Frozen.get }) { "frozen" } else { "release" }
+  if (window.>select { Frozen.get }) { "frozen" } else { "release" };
 }
 
 pub fn better(left: Window, right: Window) -> Window {
-  if(arith.lt_i32(score(left), score(right))) { right } else { left }
+  if (arith.lt_i32(score(left), score(right))) { right } else { left };
 }

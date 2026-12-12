@@ -248,7 +248,7 @@ slot becomes usable; an unannotated lambda receives its parameter type only
 from that checking position. No goal escapes the connected call tree or crosses
 a semicolon boundary.
 
-The reference conditional requires a single result type: `if(cond) { a } else { b }` checks
+The reference conditional requires a single result type: `if (cond) { a } else { b }` checks
 both arms against the surrounding expected type when one exists; otherwise its
 two arm results form one finite symmetric common-result relation. Either arm
 whose result is independently determined may establish or refine the common
@@ -575,7 +575,7 @@ A transparent alias reference must supply every parameter declared by that alias
 pub type { Monad[*F]: [A][B] (F[A] & (A -> F[B])) -> F[B]; }
 ```
 
-The constructor accepts a polymorphic lambda literal whose binders match the payload's; the projector yields a value whose polymorphism survives projection (`Monad.get[F](monad)` at an abstract `[*F]` produces a value with the same shape as a top-level polymorphic `bind` fn). The imported `do` accepts that value as its supplied bind function: `do(Monad.get[F](monad)) { … }` uses the same sequence projection as `do(top_level_bind) { … }`. Per-backend codegen must support this pattern. Construction and projection preserve the payload's staged callable shape; erasing bound types does not erase their application stages. The backend contract determines the nominal carrier and its construction and projection operations. See [`backends/README.md` § Polymorphic nominal payloads](backends/README.md#polymorphic-newtype-payloads) for the cross-cutting scheme.
+The constructor accepts a polymorphic lambda literal whose binders match the payload's; the projector yields a value whose polymorphism survives projection (`Monad.get[F](monad)` at an abstract `[*F]` produces a value with the same shape as a top-level polymorphic `bind` fn). The imported `do` accepts that value as its supplied bind function: `do (Monad.get[F](monad)) { … }` uses the same sequence projection as `do (top_level_bind) { … }`. Per-backend codegen must support this pattern. Construction and projection preserve the payload's staged callable shape; erasing bound types does not erase their application stages. The backend contract determines the nominal carrier and its construction and projection operations. See [`backends/README.md` § Polymorphic nominal payloads](backends/README.md#polymorphic-newtype-payloads) for the cross-cutting scheme.
 
 **Multi-arity type constructors and partial application.** A multi-parameter nominal type is a higher-arity constructor whose partial applications are themselves higher-kinded types. `Either[E][A] : E | A` has kind `*→*→*`; `Either[String]` has kind `*→*`, so `Monad[Either[String]]` is well-kinded. See [`docs/guides/higher-kinded-types.md`](../docs/guides/higher-kinded-types.md#multi-arity-type-constructors) § Multi-arity type constructors for the worked `Monad[Either[String]]` example.
 
@@ -586,7 +586,7 @@ This partial-application rule does not permit a transparent alias reference to o
 
 ### Macros are imported, not ambient
 
-Every macro is an ordinary module item resolved through scoped imports — there is no built-in coercion, no ambient dispatch, and no language-level palette of named forms. An ordinary call writes `name(...)`; a macro with trailing-block descriptors also admits `name(args) { … }` or zero-prefix `name { … }`. Transparent parentheses may group the direct head, including `(name)(args) { body }`. Parsing recognizes either shape without consulting provider declarations; ordinary lexical ownership selects the macro (see [`grammar.md` § Surface item additions](grammar.md#surface-item-additions)). The reference `macros` library supplies `if`, `scope`, `do`, `match`, `derive`, an **algebraic** coercion palette (`iso`, `into`, `onto`, `align`, `ease`, `atom`), and a **spine** palette (`reorder_sum`, `reorder_prod`, `narrow_sum`, `narrow_prod`, `widen_sum`, `widen_prod`, `flatten_sum`, `flatten_prod`, `one_sum`, `one_prod`, `fit`, with natural-result variants `narrow_sum_`, `one_sum_`, and `one_prod_`). These are ordinary Kio declarations, imported explicitly. Their per-form algorithms are documented with the executable library in [`docs/poc/macros.md`](../docs/poc/macros.md); [`docs/poc/optics.md`](../docs/poc/optics.md) demonstrates the spine palette and `match`.
+Every macro is an ordinary module item resolved through scoped imports — there is no built-in coercion, no ambient dispatch, and no language-level palette of named forms. An ordinary call writes `name(...)`; a macro with trailing-block descriptors also admits `name (args) { … }` or zero-prefix `name { … }`. Transparent parentheses may group the direct head, including `(name)(args) { body }`. Parsing recognizes either shape without consulting provider declarations; ordinary lexical ownership selects the macro (see [`grammar.md` § Surface item additions](grammar.md#surface-item-additions)). The reference `macros` library supplies `if`, `scope`, `do`, `match`, `derive`, an **algebraic** coercion palette (`iso`, `into`, `onto`, `align`, `ease`, `atom`), and a **spine** palette (`reorder_sum`, `reorder_prod`, `narrow_sum`, `narrow_prod`, `widen_sum`, `widen_prod`, `flatten_sum`, `flatten_prod`, `one_sum`, `one_prod`, `fit`, with natural-result variants `narrow_sum_`, `one_sum_`, and `one_prod_`). These are ordinary Kio declarations, imported explicitly. Their per-form algorithms are documented with the executable library in [`docs/poc/macros.md`](../docs/poc/macros.md); [`docs/poc/optics.md`](../docs/poc/optics.md) demonstrates the spine palette and `match`.
 
 **Explicit selection and lexical ownership.** External macros require a tagged
 selector such as `import library {macro build as make}`. The selected export
@@ -603,7 +603,7 @@ parentheses and UFCS. Bare macro values and qualified macro invocations are
 rejected. A macro's result may be an ordinary function. Declaration inspection
 continues to accept its ordinary name, alias or fully qualified identity; the
 macro import selector is not a new inspection query form. At statement start,
-native binding syntax owns `let value { body }`; `let(value) { body }` or a
+native binding syntax owns `let value { body }`; `let (value) { body }` or a
 macro alias supplies the unambiguous macro call. Formatting preserves that
 distinction.
 
@@ -661,9 +661,9 @@ order. The first is unlabelled and later blocks carry their declared labels.
 After UFCS insertion, the whole final written prefix value, if present, and
 whole projected block values form one right-associated product supplied to one
 `Function` layer. Earlier prefix groups remain separate applications. Thus
-`m(a,b) { c; d }` projects to `m((a,b),(c,d))`, equivalent to
+`m (a,b) { c; d }` projects to `m((a,b),(c,d))`, equivalent to
 `m((a,b),c,d)`. Omission and Unit differ: `m {}` supplies Unit, while
-`m() {}` supplies a product of two Units. No implicit currying splits a product.
+`m () {}` supplies a product of two Units. No implicit currying splits a product.
 
 Block calls infer their public type arguments; explicit type arguments are not
 part of the block-call spelling. Once all syntactic blocks are supplied, the
@@ -673,31 +673,31 @@ type and ordinary macro semantic checks, without descriptor-specific checks.
 The public call plan is fixed before any implementation action runs.
 
 Every nonempty written prefix uses a parenthesized value-argument list:
-`name(value) { … }` has one prefix group; `name(a, b) { … }` and
-`name((a, b)) { … }` both supply the same whole prefix product.
-`name(a)(b) { … }` has an earlier `(a)` stage and combines `(b)` with
-the blocks; `name() { … }` includes a Unit prefix value, and `name { … }` has none. The parentheses are required for all
+`name (value) { … }` has one prefix group; `name (a, b) { … }` and
+`name ((a, b)) { … }` both supply the same whole prefix product.
+`name (a)(b) { … }` has an earlier `(a)` stage and combines `(b)` with
+the blocks; `name () { … }` includes a Unit prefix value, and `name { … }` has none. The parentheses are required for all
 prefix expressions, including names, signed numbers, Boolean literals and
 operator expressions. UFCS can supply a receiver with no written prefix list:
 `receiver.>name { body }` and `name { body }.<receiver` insert that receiver
 before the projected block arguments. A nested call's own block stays inside the list:
-`outer(convert(value)) { … }` has a blockless prefix argument, while
-`outer(convert(value) { child }) { … }` has a nested block call.
+`outer (convert(value)) { … }` has a blockless prefix argument, while
+`outer (convert (value) { child }) { … }` has a nested block call.
 See [`grammar.md`](grammar.md#surface-expression-additions) for the complete
 expression boundary.
 
 Only the final labelled block may elide its braces, and only when its whole
 body is another unspliced block call and its parent is not reverse-spliced.
-Thus `if(a) { x } else if(b) { y } else { z }`
+Thus `if (a) { x } else if (b) { y } else { z }`
 is the generic abbreviated spelling of
-`if(a) { x } else { if(b) { y } else { z } }`; neither `if` nor `else`
+`if (a) { x } else { if (b) { y } else { z } }`; neither `if` nor `else`
 has a privileged parsing role.
 
 A reverse-spliced call requires explicit braces around its own final labelled
-block. Thus `outer(a) { A } label inner(b) { B }.<r` and the corresponding
+block. Thus `outer (a) { A } label inner (b) { B }.<r` and the corresponding
 `.<<r` form are parse errors. Grouping the whole call does not remove this
-restriction. Write `outer(a) { A } label { inner(b) { B } }.<r` to insert into
-`outer`, or `outer(a) { A } label { inner(b) { B }.<r }` to insert into `inner`.
+restriction. Write `outer (a) { A } label { inner (b) { B } }.<r` to insert into
+`outer`, or `outer (a) { A } label { inner (b) { B }.<r }` to insert into `inner`.
 The diagnostic's brace-insertion fix retains the outer attachment; it does not
 move the receiver into the child. These label braces cannot elide.
 Direct and forward-spliced chains retain the shorthand, and a deeper ordinary
@@ -1953,7 +1953,7 @@ the closure body's final expression, because the closure may outlive the
 step. The independent necessity checks for `poly` still apply.
 
 The continuation boundary is introduced by a bind or sequenced expression.
-In `do(chain) { let x <- recur(cont) step(v); x }`, the recursive call supplies
+In `do (chain) { let x <- recur(cont) step(v); x }`, the recursive call supplies
 the first ordinary value argument of the expanded
 `chain(recur(cont) step(v), .(x) { x })`, outside the bind continuation.
 It therefore requires `cont` and is not an escaping call. Recursive calls in
@@ -2320,7 +2320,7 @@ clause expressions. **Each clause is an expression of function type** — there
 is no dedicated clause construct and no `case` keyword. A clause may be an
 inline lambda, a name, a member projection, or a call. Semicolons separate
 block entries. One entry preserves its value unchanged, so a preassembled
-product of clauses remains expressible as `match(value) { clauses }`.
+product of clauses remains expressible as `match (value) { clauses }`.
 Ordinary tuple grouping inside an entry retains its ordinary meaning. The
 block-call rules require the clause block, including in a UFCS spelling such
 as `value.>match { clauses }`. The ordinary direct call `match(value, clauses)`
@@ -2430,7 +2430,7 @@ match(r) {
 }
 ```
 
-**Type.** `match(v) { clauses }` has the common clause result type `R`;
+**Type.** `match (v) { clauses }` has the common clause result type `R`;
 every clause must return `R`. Coverage/reachability are checked against `v`'s
 DNF, and polymorphic clause binders (`.[A](…)`) are solved from the branch
 selected for each leaf.
@@ -2441,7 +2441,7 @@ Grouping a single clause does not construct a unary product.
 
 **Result type derived from the clauses.** `match` carries a **same-result type
 rule** (see [§ Type-argument inference and the `_` placeholder](#type-system)):
-every clause result must conform to one result type. `match(v) { clauses }`
+every clause result must conform to one result type. `match (v) { clauses }`
 derives the result from the clauses' joint finite relation when no surrounding
 expected type is available. Any independently
 determined clause result may determine the common result; source order does not
@@ -2461,17 +2461,13 @@ dispatch-pattern parameters.
 `derive` constructs a value of a requested **target type** by composing a caller-supplied set of **rule functions**, threading their outputs into one another's parameters until the target is produced. It is imported explicitly like any other macro (see [§ Macros are imported, not ambient](#macros-are-imported-not-ambient)). The motivating use case is building typeclass-like *instances* — most importantly deriving a `Monad` / `Applicative` / `Functor` instance for a composite type constructor (a monad-transformer stack) from base instances plus per-transformer rules — but the form is type-constructor-agnostic: any family of `fn`s whose signatures read as inference rules participates.
 
 ```kio
-import derive {macro derive}        // imported like any macro
+import derive { macro derive }
 
-derive((
-  , <candidate1>
-  , <candidate2>
-  , …
-), <TargetType>)
+derive((render_pair, render_cell_string))[Render[Deep]]
 ```
 
-The leading-comma layout inside the multi-candidate product follows Kio's
-multi-item-list style. The candidate value is the first value argument: `()`
+The rule functions form one product value, so they share a pair of parentheses
+inside the call. The candidate value is the first value argument: `()`
 supplies no candidates, one function expression supplies one candidate
 directly, and a product tuple supplies multiple candidates. Its type fills the
 leading `Candidates` binder in the scheme below. The target type fills the
@@ -2584,7 +2580,7 @@ argument of a receiver factory. For a factory declared as
 `make_bind()` cannot obtain `M` from the block's actions or final expression.
 Ordinary value arguments to a factory may determine its carrier as usual.
 
-`do(bind) { … }` evaluates the receiver expression exactly once per execution,
+`do (bind) { … }` evaluates the receiver expression exactly once per execution,
 before running the projected sequence, including when the block contains no
 bind steps. Zero, one, or multiple steps use the same resulting bind value.
 An impure receiver expression remains an executable dependency in a `pure fn`
@@ -2863,10 +2859,10 @@ before projecting the blocks:
 
 | Spelling | Equivalent prefix call |
 | --- | --- |
-| `r.>f(a) { B }` | `f(r, a) { B }` |
-| `r.>>f(a) { B }` | `f(a, r) { B }` |
-| `f(a) { B }.<<r` | `f(r, a) { B }` |
-| `f(a) { B }.<r` | `f(a, r) { B }` |
+| `r.>f (a) { B }` | `f (r, a) { B }` |
+| `r.>>f (a) { B }` | `f (a, r) { B }` |
+| `f (a) { B }.<<r` | `f (r, a) { B }` |
+| `f (a) { B }.<r` | `f (a, r) { B }` |
 
 Here `f` denotes an explicitly selected macro with the appropriate public
 prefix and block values; `B` denotes its block contents. Each equivalence
@@ -2875,18 +2871,18 @@ Insertion-last does not put the receiver after the projected block arguments.
 The final prefix value and projected block values form one right-associated
 product for the ordinary public-type call planner.
 
-Prefixes use ordinary argument-list parentheses as in direct calls: `r.>f(a) { B }` and
-`f(a) { B }.<r` are admitted. Reverse splices follow the complete chain,
+Prefixes use ordinary argument-list parentheses as in direct calls: `r.>f (a) { B }` and
+`f (a) { B }.<r` are admitted. Reverse splices follow the complete chain,
 including every labelled block. `f(a).<r { B }` is not an alternate placement,
 and no further labels attach after the receiver. A reverse splice inside a
-prefix, such as `f(g.<r) { B }`, remains an ordinary prefix expression.
+prefix, such as `f (g.<r) { B }`, remains an ordinary prefix expression.
 
 A call admits one splice; grouping does not reset that boundary.
-`((f(a) { B })).<r` is equivalent to the ungrouped form, but cannot splice a
+`((f (a) { B })).<r` is equivalent to the ungrouped form, but cannot splice a
 second receiver into a call already spliced. A subsequent forward suffix
-uses the completed result: `f(a) { B }.<r.>g` passes the result to `g`.
-The reverse receiver remains tight: `f(a) { B }.<r(x).>g` inserts `r(x)`,
-while `f(a) { B }.<(r.>g)` inserts the grouped expression's result.
+uses the completed result: `f (a) { B }.<r.>g` passes the result to `g`.
+The reverse receiver remains tight: `f (a) { B }.<r(x).>g` inserts `r(x)`,
+while `f (a) { B }.<(r.>g)` inserts the grouped expression's result.
 A result application such as `f { B }(x)` cannot be reopened as the original
 block call by a reverse splice. Nor does a block result become a callee merely
 because its inferred type is callable.
@@ -2897,10 +2893,10 @@ This is a source-structure rule independent of names, declarations and types;
 see [Block calls](#macros-are-imported-not-ambient). The diagnostic offers
 braces around the final child, preserving the outer receiver insertion.
 
-The nonempty-list rule applies to block-call splices too. `f() { B }.<r`
-and `r.>f() { B }` reject; omit the list for no extra prefix value, or write
+The nonempty-list rule applies to block-call splices too. `f () { B }.<r`
+and `r.>f () { B }` reject; omit the list for no extra prefix value, or write
 `(())` for an extra Unit. This does not change the direct call
-`f() { B }`, which has one Unit prefix.
+`f () { B }`, which has one Unit prefix.
 
 ### Operators
 
@@ -2980,7 +2976,7 @@ thunk. There is no type-directed unwrapping. Constructing a projected lambda
 does not execute its body; the selected callable determines whether and how
 often it invokes that lambda. An unmarked operand retains ordinary call
 semantics. Macro trailing-block descriptors do not affect operator operands:
-they govern only direct block syntax, such as `and(a) { b }`. That spelling
+they govern only direct block syntax, such as `and (a) { b }`. That spelling
 and `a && b` both supply `and(a, .() { b })` under the declarations above.
 
 **Atoms and final words.** Native atomic expressions, grouped expressions,

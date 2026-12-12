@@ -20,5 +20,5 @@ fn source(x: A) { print(A.get(x)) }
 
 pub fn main() {
   let wider_arg = ease(source)[(A & B) -> .];
-  wider_arg((A.mk("ease! param narrowed ok\n"), B.mk("unused")))
+  wider_arg((A.mk("ease! param narrowed ok\n"), B.mk("unused")));
 }

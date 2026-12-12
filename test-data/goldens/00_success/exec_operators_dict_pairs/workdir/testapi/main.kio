@@ -29,39 +29,39 @@ fn push[A](x: A, xs: List[A]) -> List[A] { List.mk(widen_sum((x, xs))[. | (A & L
 op _ :: __ { impl push }
 
 fn step[A][B](f: (A & B) -> B, acc: B, ys: List[A]) -> (B & List[A]) | B {
-  match(ys.>List.get) {
+  match (ys.>List.get) {
     (
-    , .(x: A, rest: List[A]) { widen_sum((f(x, acc), rest))[(B & List[A]) | B] }
-    , .(_empty: .) { widen_sum(acc)[(B & List[A]) | B] }
-    )
-  }
+      , .(x: A, rest: List[A]) { widen_sum((f(x, acc), rest))[(B & List[A]) | B] }
+      , .(_empty: .) { widen_sum(acc)[(B & List[A]) | B] }
+      );
+  };
 }
 
 fn fold[A][B](f: (A & B) -> B, seed: B, xs: List[A]) -> B {
-  loop[B & List[A]][B](
-  , .(state: B & List[A]) -> (B & List[A]) | B {
-      match(state) {
-        .(acc: B, ys: List[A]) { step(f, acc, ys) }
+  loop[B & List[A]][B] (
+    , .(state: B & List[A]) -> (B & List[A]) | B {
+        match (state) {
+          .(acc: B, ys: List[A]) { step(f, acc, ys) };
+        };
       }
-    }
-  , (seed, xs)
-  )
+    , (seed, xs)
+    );
 }
 
 // Fold step that appends `<k>=<v>\n` onto the accumulator string.
 fn format_step(p: Pair, acc: String) -> String {
-  match(p.>Pair.get) {
+  match (p.>Pair.get) {
     .(k: String, v: Int) {
       acc
-        .>string_concat(k)
-        .>string_concat("=")
-        .>string_concat(int_to_string(v))
-        .>string_concat("\n")
-    }
-  }
+        .> string_concat(k)
+        .> string_concat("=")
+        .> string_concat(int_to_string(v))
+        .> string_concat("\n");
+    };
+  };
 }
 
 pub fn main() {
   let d = ("a" => 1) :: ("b" => 2) :: ("c" => 3) :: nil[Pair](());
-  print(fold(format_step, "", d))
+  print(fold(format_step, "", d));
 }

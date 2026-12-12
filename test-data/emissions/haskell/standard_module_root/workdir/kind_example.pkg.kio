@@ -5,11 +5,11 @@ build {
     out "out/haskell/";
     baseline ghc9_10;
     naming {
-      module "Data.Kind"
-    }
-  }
+      module "Data.Kind";
+    };
+  };
 }
 
 bridge {
-  api
+  api;
 }

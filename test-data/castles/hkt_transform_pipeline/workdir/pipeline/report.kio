@@ -8,7 +8,7 @@ import pipeline/domain {
   type Report_name;
   type Score_total;
   type Second_sample;
-  type Third_sample
+  type Third_sample;
 }
 import testapi { type String }
 import testapi/fmt { fn int_to_string }
@@ -19,25 +19,25 @@ fn append(left: String, right: String) -> String { string_concat(left, right) }
 fn append3(a: String, b: String, c: String) -> String { append(a, append(b, c)) }
 
 pub fn render_summary(summary: Pipeline_summary) -> String {
-  append3(
-  , summary.>select { Report_name.get }
-  , ": "
-  , append3(
-    , summary.>select { First_sample.get }
-    , " | "
-    , append3(
-      , summary.>select { Second_sample.get }
-      , " | "
-      , append3(
-        , summary.>select { Third_sample.get }
-        , " | total="
-        , append3(
-          , int_to_string(summary.>select { Score_total.get })
-          , " | approvals="
-          , int_to_string(summary.>select { Approvals.get })
-          )
+  append3 (
+    , summary.>select { Report_name.get }
+    , ": "
+    , append3 (
+        , summary.>select { First_sample.get }
+        , " | "
+        , append3 (
+            , summary.>select { Second_sample.get }
+            , " | "
+            , append3 (
+                , summary.>select { Third_sample.get }
+                , " | total="
+                , append3 (
+                    , int_to_string(summary.>select { Score_total.get })
+                    , " | approvals="
+                    , int_to_string(summary.>select { Approvals.get })
+                    )
+                )
+            )
         )
-      )
-    )
-  )
+    );
 }

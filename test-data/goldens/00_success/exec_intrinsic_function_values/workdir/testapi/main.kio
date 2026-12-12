@@ -17,7 +17,7 @@ fn passed(make: [A][B] (A & B) -> (A & B), a: I32, b: I32) -> I32 & I32 { make(a
 
 fn select(value: I32 | I32) -> I32 {
   let fold = __either__;
-  fold(value, .(n: I32) { arith.add_i32(n, 100) }, .(n: I32) { arith.add_i32(n, 200) })
+  fold(value, .(n: I32) { arith.add_i32(n, 100) }, .(n: I32) { arith.add_i32(n, 200) });
 }
 
 // Bottom has no value: construct and pass its elimination function, then execute
@@ -25,7 +25,7 @@ fn select(value: I32 | I32) -> I32 {
 pub fn from_bottom(value: ! | I32) -> I32 {
   let impossible = __absurd__;
   let fold = __either__;
-  fold(value, impossible[I32], .(n: I32) { n })
+  fold(value, impossible[I32], .(n: I32) { n });
 }
 
 pub fn main() {
@@ -50,5 +50,5 @@ pub fn main() {
   emit(choose(arith.lt_i32(2, 1), .{ marked("bad\n", 0) }, .{ marked("else\n", 15) }));
   emit(from_bottom(right[!][I32](16)));
   let callback = first(make(.(n: I32) { arith.add_i32(n, 1) }, ()));
-  emit(callback(20))
+  emit(callback(20));
 }

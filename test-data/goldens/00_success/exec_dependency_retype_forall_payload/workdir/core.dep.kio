@@ -1,7 +1,7 @@
 dep core;
 
 source {
-  path "../library/idlib/idlib.pkg.kio"
+  path "../library/idlib/idlib.pkg.kio";
 }
 
 rehost core/store to testapi;

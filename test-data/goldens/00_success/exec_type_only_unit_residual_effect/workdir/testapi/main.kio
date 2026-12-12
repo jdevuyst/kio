@@ -12,5 +12,5 @@ pub fn main() {
   print("created\n"[String]);
   let result = pending(());
   N.get(result);
-  print("done\n"[String])
+  print("done\n"[String]);
 }

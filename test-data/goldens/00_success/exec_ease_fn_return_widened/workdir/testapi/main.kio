@@ -21,7 +21,9 @@ fn source() -> A { A.mk("ease! return widened ok\n") }
 pub fn main() {
   let widen_ret = ease(source)[. -> (A | B)];
   let r = widen_ret();
-  print(match(r) {
-    (.(a: A) { A.get(a) }, .(b: B) { B.get(b) })
-  })
+  print (
+    , match (r) {
+        (.(a: A) { A.get(a) }, .(b: B) { B.get(b) });
+      }
+    );
 }

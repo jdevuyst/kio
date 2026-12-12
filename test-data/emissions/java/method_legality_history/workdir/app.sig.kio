@@ -4,28 +4,28 @@ v(1) {
   nonbreaking {
     add {
       mod api {
-        host fn get_class[A](value: A)
-      }
-    }
-  }
+        host fn get_class[A](value: A);
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     add {
       mod api {
-        host fn get_class_()
-      }
-    }
-  }
+        host fn get_class_();
+      };
+    };
+  };
 }
 
 v(3) {
   breaking {
     modify {
       mod api {
-        host fn get_class()
-      }
-    }
-  }
+        host fn get_class();
+      };
+    };
+  };
 }

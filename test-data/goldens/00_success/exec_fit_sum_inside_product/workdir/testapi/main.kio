@@ -22,5 +22,5 @@ pub fn main() {
   let r = project(("fit inner-sum: inside ", build_inner(42)));
   let s = one_prod(r)[String];
   let n = one_prod(r)[I32];
-  print(string_concat(s, string_concat(int_to_string(n), "\n")))
+  print(string_concat(s, string_concat(int_to_string(n), "\n")));
 }

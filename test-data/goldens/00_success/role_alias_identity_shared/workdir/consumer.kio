@@ -11,32 +11,32 @@ type First = provider.Bool;
 type Second = provider.Bool;
 
 fn surface(condition: First) -> Second {
-  if(condition) { .t[Second] } else { .f[Second] }
+  if (condition) { .t[Second] } else { .f[Second] };
 }
 
 fn core(condition: First) -> Second {
-  __if_then_else__[First][Second](
-  , condition
-  , .() -> Second { .t[Second] }
-  , .() -> Second { .f[Second] }
-  )
+  __if_then_else__[First][Second] (
+    , condition
+    , .() -> Second { .t[Second] }
+    , .() -> Second { .f[Second] }
+    );
 }
 
 fn type_applied(packet: First & (. -> Second) & (. -> Second)) -> Second {
   let choose = __if_then_else__[First][Second];
-  choose(packet)
+  choose(packet);
 }
 
 fn packed(packet: First & (. -> Second) & (. -> Second)) -> Second {
-  __if_then_else__[First][Second](packet)
+  __if_then_else__[First][Second](packet);
 }
 
 fn branches_packed(condition: First, branches: (. -> Second) & (. -> Second)) -> Second {
-  __if_then_else__[First][Second](condition, branches)
+  __if_then_else__[First][Second](condition, branches);
 }
 
 fn ufcs(packet: First & (. -> Second) & (. -> Second)) -> Second {
-  packet.>>__if_then_else__[First][Second]
+  packet.>>__if_then_else__[First][Second];
 }
 
 equiv true_through_aliases() {
@@ -46,10 +46,10 @@ equiv true_through_aliases() {
   packed((.t[First], .{ .t[Second] }, .{ .f[Second] }));
   branches_packed(.t[First], (.{ .t[Second] }, .{ .f[Second] }));
   ufcs((.t[First], .{ .t[Second] }, .{ .f[Second] }));
-  .t[Second]
+  .t[Second];
 }
 
 equiv distinct_result_carrier(condition: First, yes: other.Bool, no: other.Bool) {
   __if_then_else__[First][other.Bool](condition, .{ yes }, .{ no });
-  __if_then_else__[Second][other.Bool](condition, .{ yes }, .{ no })
+  __if_then_else__[Second][other.Bool](condition, .{ yes }, .{ no });
 }

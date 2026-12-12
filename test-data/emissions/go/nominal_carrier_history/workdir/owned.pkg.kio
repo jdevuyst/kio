@@ -3,11 +3,11 @@ pkg owned;
 build {
   target go {
     out "out/go/";
-    baseline v1_27
-  }
+    baseline v1_27;
+  };
 }
 
 bridge {
   after;
-  before
+  before;
 }

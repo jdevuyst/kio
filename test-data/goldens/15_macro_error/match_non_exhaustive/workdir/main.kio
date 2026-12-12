@@ -11,8 +11,8 @@ type { Bar: . { pub mk; pub get } }
 
 fn handle(p: Foo | Bar) {
   let _r =
-    match(p) {
-      .(f: Foo) { () }
+    match (p) {
+      .(f: Foo) { () };
     };
-  ()
+  ();
 }

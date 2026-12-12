@@ -30,42 +30,42 @@ fn tally(word: String, count: I32) -> Tally { (Word.mk(word), Count.mk(count)) }
 pub type Row = { Row_word: String; Row_succs: List[Tally] };
 
 fn row(row_word: String, row_succs: List[Tally]) -> Row {
-  (Row_word.mk(row_word), Row_succs.mk(row_succs))
+  (Row_word.mk(row_word), Row_succs.mk(row_succs));
 }
 
 pub type Model = { Rows: List[Row]; Starts: List[Tally]; Ends: List[Tally] };
 
 fn model(rows: List[Row], starts: List[Tally], ends: List[Tally]) -> Model {
-  (Rows.mk(rows), Starts.mk(starts), Ends.mk(ends))
+  (Rows.mk(rows), Starts.mk(starts), Ends.mk(ends));
 }
 
 pub fn empty_model() -> Model { model(nil[Row], nil[Tally], nil[Tally]) }
 
 pub fn rows_of(m: Model) -> List[Row] {
-  m.>select { Rows.get }
+  m.>select { Rows.get };
 }
 
 pub fn starts_of(m: Model) -> List[Tally] {
-  m.>select { Starts.get }
+  m.>select { Starts.get };
 }
 
 pub fn ends_of(m: Model) -> List[Tally] {
-  m.>select { Ends.get }
+  m.>select { Ends.get };
 }
 
 rec(loop) fn bump_onto(rest: List[Tally], w: String, seen: List[Tally]) -> List[Tally] {
-  match(rest.>List.get) {
+  match (rest.>List.get) {
     (
-    , .(t: Tally, more: List[Tally]) {
-        if(string_eq(t.>select { Word.get }, w)) {
-          rev_onto(seen, cons(tally(w, add_i32(t.>select { Count.get }, 1)), more))
-        } else {
-          recur bump_onto(more, w, cons(t, seen))
+      , .(t: Tally, more: List[Tally]) {
+          if (string_eq(t.>select { Word.get }, w)) {
+            rev_onto(seen, cons(tally(w, add_i32(t.>select { Count.get }, 1)), more));
+          } else {
+            recur bump_onto(more, w, cons(t, seen));
+          };
         }
-      }
-    , .(_empty: .) { reverse(cons(tally(w, 1), seen)) }
-    )
-  }
+      , .(_empty: .) { reverse(cons(tally(w, 1), seen)) }
+      );
+  };
 }
 
 /// Add one observation of `w` to a weighted word list: bump it in place when
@@ -73,74 +73,74 @@ rec(loop) fn bump_onto(rest: List[Tally], w: String, seen: List[Tally]) -> List[
 fn bump(ts: List[Tally], w: String) -> List[Tally] { bump_onto(ts, w, nil[Tally]) }
 
 rec(loop) fn add_edge_onto(rest: List[Row], from: String, to: String, seen: List[Row]) -> List[Row] {
-  match(rest.>List.get) {
+  match (rest.>List.get) {
     (
-    , .(r: Row, more: List[Row]) {
-        if(string_eq(r.>select { Row_word.get }, from)) {
-          rev_onto(seen, cons(row(from, bump(r.>select { Row_succs.get }, to)), more))
-        } else {
-          recur add_edge_onto(more, from, to, cons(r, seen))
+      , .(r: Row, more: List[Row]) {
+          if (string_eq(r.>select { Row_word.get }, from)) {
+            rev_onto(seen, cons(row(from, bump(r.>select { Row_succs.get }, to)), more));
+          } else {
+            recur add_edge_onto(more, from, to, cons(r, seen));
+          };
         }
-      }
-    , .(_empty: .) { reverse(cons(row(from, of1(tally(to, 1))), seen)) }
-    )
-  }
+      , .(_empty: .) { reverse(cons(row(from, of1(tally(to, 1))), seen)) }
+      );
+  };
 }
 
 fn add_edge(rows: List[Row], from: String, to: String) -> List[Row] {
-  add_edge_onto(rows, from, to, nil[Row])
+  add_edge_onto(rows, from, to, nil[Row]);
 }
 
 rec(loop) fn learn_edges(rows: List[Row], prev: String, rest: List[String]) -> List[Row] {
-  match(rest.>List.get) {
+  match (rest.>List.get) {
     (
-    , .(w: String, more: List[String]) { recur learn_edges(add_edge(rows, prev, w), w, more) }
-    , .(_empty: .) { rows }
-    )
-  }
+      , .(w: String, more: List[String]) { recur learn_edges(add_edge(rows, prev, w), w, more) }
+      , .(_empty: .) { rows }
+      );
+  };
 }
 
 rec(loop) fn last_word(w: String, rest: List[String]) -> String {
-  match(rest.>List.get) {
-    (.(x: String, more: List[String]) { recur last_word(x, more) }, .(_empty: .) { w })
-  }
+  match (rest.>List.get) {
+    (.(x: String, more: List[String]) { recur last_word(x, more) }, .(_empty: .) { w });
+  };
 }
 
 /// Fold one phrase into the model: its first word starts a line, its last
 /// word ends one, and every adjacent pair is a chain edge.
 fn learn_phrase(m: Model, phrase: List[String]) -> Model {
-  match(phrase.>List.get) {
+  match (phrase.>List.get) {
     (
-    , .(first: String, rest: List[String]) {
-        model(
-        , learn_edges(rows_of(m), first, rest)
-        , bump(starts_of(m), first)
-        , bump(ends_of(m), last_word(first, rest))
-        )
-      }
-    , .(_empty: .) { m }
-    )
-  }
+      , .(first: String, rest: List[String]) {
+          model (
+            , learn_edges(rows_of(m), first, rest)
+            , bump(starts_of(m), first)
+            , bump(ends_of(m), last_word(first, rest))
+            );
+        }
+      , .(_empty: .) { m }
+      );
+  };
 }
 
 pub rec(loop) fn learn(m: Model, phrases: List[List[String]]) -> Model {
-  match(phrases.>List.get) {
+  match (phrases.>List.get) {
     (
-    , .(p: List[String], more: List[List[String]]) { recur learn(learn_phrase(m, p), more) }
-    , .(_empty: .) { m }
-    )
-  }
+      , .(p: List[String], more: List[List[String]]) { recur learn(learn_phrase(m, p), more) }
+      , .(_empty: .) { m }
+      );
+  };
 }
 
 rec(loop) fn holds(ts: List[Tally], w: String) -> Bool {
-  match(ts.>List.get) {
+  match (ts.>List.get) {
     (
-    , .(t: Tally, more: List[Tally]) {
-        if(string_eq(t.>select { Word.get }, w)) { .t } else { recur holds(more, w) }
-      }
-    , .(_empty: .) { .f }
-    )
-  }
+      , .(t: Tally, more: List[Tally]) {
+          if (string_eq(t.>select { Word.get }, w)) { .t } else { recur holds(more, w) };
+        }
+      , .(_empty: .) { .f }
+      );
+  };
 }
 
 /// True when a phrase in the corpus ended on `w`. A generated line stops as
@@ -148,18 +148,18 @@ rec(loop) fn holds(ts: List[Tally], w: String) -> Bool {
 pub fn is_end(m: Model, w: String) -> Bool { holds(ends_of(m), w) }
 
 rec(loop) fn find_succs(rows: List[Row], w: String) -> List[Tally] {
-  match(rows.>List.get) {
+  match (rows.>List.get) {
     (
-    , .(r: Row, more: List[Row]) {
-        if(string_eq(r.>select { Row_word.get }, w)) {
-          r.>select { Row_succs.get }
-        } else {
-          recur find_succs(more, w)
+      , .(r: Row, more: List[Row]) {
+          if (string_eq(r.>select { Row_word.get }, w)) {
+            r.>select { Row_succs.get };
+          } else {
+            recur find_succs(more, w);
+          };
         }
-      }
-    , .(_empty: .) { nil[Tally] }
-    )
-  }
+      , .(_empty: .) { nil[Tally] }
+      );
+  };
 }
 
 /// The successors observed after `w`, empty when the corpus never continued
@@ -167,14 +167,14 @@ rec(loop) fn find_succs(rows: List[Row], w: String) -> List[Tally] {
 pub fn succs_of(m: Model, w: String) -> List[Tally] { find_succs(rows_of(m), w) }
 
 rec(loop) fn weight_onto(ts: List[Tally], acc: I32) -> I32 {
-  match(ts.>List.get) {
+  match (ts.>List.get) {
     (
-    , .(t: Tally, more: List[Tally]) {
-        recur weight_onto(more, add_i32(acc, t.>select { Count.get }))
-      }
-    , .(_empty: .) { acc }
-    )
-  }
+      , .(t: Tally, more: List[Tally]) {
+          recur weight_onto(more, add_i32(acc, t.>select { Count.get }));
+        }
+      , .(_empty: .) { acc }
+      );
+  };
 }
 
 /// The total weight of a word list — the modulus a draw rolls against.

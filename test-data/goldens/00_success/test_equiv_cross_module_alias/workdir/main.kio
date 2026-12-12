@@ -5,10 +5,10 @@ import helper { type Alias; fn wrap }
 
 equiv qualified_fn_over_alias(x: h.Alias) {
   h.wrap(x);
-  x
+  x;
 }
 
 equiv selective_fn_over_alias(x: Alias) {
   wrap(x);
-  x
+  x;
 }

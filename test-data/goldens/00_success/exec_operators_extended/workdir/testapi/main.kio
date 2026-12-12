@@ -48,5 +48,5 @@ pub fn main() {
   print("\n");
   print(plain_outer());
   print("\n");
-  print(plain_nested())
+  print(plain_nested());
 }

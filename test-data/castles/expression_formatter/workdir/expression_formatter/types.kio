@@ -7,7 +7,7 @@ pub type Token = {
   Token_text: String;
   Token_start: Int;
   Token_stop: Int;
-  Token_depth: Int
+  Token_depth: Int;
 };
 
 pub type Stream = {
@@ -20,7 +20,7 @@ pub type Stream = {
   Group_token: Token_kind & Token_text & Token_start & Token_stop & Token_depth;
   Mul_token: Token_kind & Token_text & Token_start & Token_stop & Token_depth;
   Literal_token: Token_kind & Token_text & Token_start & Token_stop & Token_depth;
-  Close_token: Token_kind & Token_text & Token_start & Token_stop & Token_depth
+  Close_token: Token_kind & Token_text & Token_start & Token_stop & Token_depth;
 };
 
 pub type Parse_state = {
@@ -33,5 +33,5 @@ pub type Parse_state = {
   Valid_shape: Bool;
   Token_count: Int;
   Max_depth: Int;
-  Binding_count: Int
+  Binding_count: Int;
 };

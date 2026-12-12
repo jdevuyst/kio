@@ -1,5 +1,5 @@
 dep broken;
 
 source {
-  path "../library/broken/broken.pkg.kio"
+  path "../library/broken/broken.pkg.kio";
 }

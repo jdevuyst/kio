@@ -13,13 +13,13 @@ import testapi/types { type Pair }
 // pub members flow through together, no per-member opt-in or
 // opt-out.
 fn first_of(p: String & String) -> String {
-  match(p) {
-    .(a: String, _b: String) { a }
-  }
+  match (p) {
+    .(a: String, _b: String) { a };
+  };
 }
 
 pub fn main() {
   print(Cell.mk("cell-ok\n").>Cell.get);
   let typed = Pair.mk(("pair-ok\n"[String], "ignored"[String]));
-  print(first_of(typed.>Pair.get))
+  print(first_of(typed.>Pair.get));
 }

@@ -3,11 +3,11 @@ pkg type_only_exports;
 build {
   target ts {
     out "out/ts/";
-    baseline v5_0
-  }
+    baseline v5_0;
+  };
 }
 
 bridge {
   testapi;
-  testapi/**
+  testapi/**;
 }

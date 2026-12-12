@@ -7,9 +7,9 @@ build {
     out "out/haskell/";
     baseline ghc9_10;
     naming {
-      module "BuildHaskellRoutedNewtypePayloadCollision"
-    }
-  }
+      module "BuildHaskellRoutedNewtypePayloadCollision";
+    };
+  };
 }
 
 bridge {
@@ -18,5 +18,5 @@ bridge {
   domain;
   list/core;
   list/list;
-  wrong
+  wrong;
 }

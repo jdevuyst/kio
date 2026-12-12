@@ -6,7 +6,7 @@ import loader {
   type Lr_diag;
   type Lr_image;
   fn diag_message;
-  fn un_load_outcome
+  fn un_load_outcome;
 }
 import loader/scan { type Sources; fn load_package }
 import macros/match { macro match }
@@ -15,30 +15,34 @@ import testapi/io { fn print }
 import testapi/text { fn string_concat }
 
 fn image() -> Sources {
-  source_list.cons(
-  , (
-    , "guest.kio"
-    , "mod guest;\n\nimport provider as source;\n\ntype Mid[A][B] = "
-      "source.Box[A][B];\ntype Alias[A][B] = Mid[A][B];\n\npub fn run() -> . & . { "
-      "Alias.get[.][.](Alias.mk[.][.]((), ())) }\n\n"
-    )
-  , source_list.cons(
-    , ("alias_image.pkg.kio", "pkg alias_image;\n\nbridge { guest; provider; }\n\n")
-    , source_list.singleton[String & String]((
-      , "provider.kio"
-      , "mod provider;\n\npub type { Box[A][B]: A & B { pub mk; pub get; }; };\n"
-      ))
-    )
-  )
+  source_list.cons (
+    , (
+        , "guest.kio"
+        , "mod guest;\n\nimport provider as source;\n\ntype Mid[A][B] = "
+          "source.Box[A][B];\ntype Alias[A][B] = Mid[A][B];\n\npub fn run() -> . & . { "
+          "Alias.get[.][.](Alias.mk[.][.]((), ())) }\n\n"
+        )
+    , source_list.cons (
+        , ("alias_image.pkg.kio", "pkg alias_image;\n\nbridge { guest; provider; }\n\n")
+        , source_list.singleton[String & String] (
+            , (
+                , "provider.kio"
+                , "mod provider;\n\npub type { Box[A][B]: A & B { pub mk; pub get; }; };\n"
+                )
+            )
+        )
+    );
 }
 
 fn outcome(loaded: Load_outcome) -> String {
-  match(un_load_outcome(loaded)) {
+  match (un_load_outcome(loaded)) {
     (
-    , .(_image: Lr_image) { "loaded\n"[String] }
-    , .(diagnostic: Lr_diag) { string_concat(diag_message(Lr_diag.get(diagnostic)), "\n"[String]) }
-    )
-  }
+      , .(_image: Lr_image) { "loaded\n"[String] }
+      , .(diagnostic: Lr_diag) {
+          string_concat(diag_message(Lr_diag.get(diagnostic)), "\n"[String]);
+        }
+      );
+  };
 }
 
 pub fn main() { print(outcome(load_package(image()))) }

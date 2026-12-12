@@ -5,7 +5,7 @@ fn flat_short() { let x = (); x }
 fn wide_plain() {
   let result =
     call_with_long_name_to_push_over_a_hundred_columns(arg_alpha, arg_beta, arg_gamma, arg_delta);
-  result
+  result;
 }
 
 fn wide_in_chain() {
@@ -13,7 +13,7 @@ fn wide_in_chain() {
   let big_result =
     call_with_long_name_to_push_over_a_hundred_columns(arg_alpha, arg_beta, arg_gamma, arg_delta);
   let z = ();
-  big_result
+  big_result;
 }
 mod main;
 
@@ -22,7 +22,7 @@ fn flat_short() { let x = (); x }
 fn wide_plain() {
   let result =
     call_with_long_name_to_push_over_a_hundred_columns(arg_alpha, arg_beta, arg_gamma, arg_delta);
-  result
+  result;
 }
 
 fn wide_in_chain() {
@@ -30,5 +30,5 @@ fn wide_in_chain() {
   let big_result =
     call_with_long_name_to_push_over_a_hundred_columns(arg_alpha, arg_beta, arg_gamma, arg_delta);
   let z = ();
-  big_result
+  big_result;
 }

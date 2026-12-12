@@ -1,7 +1,7 @@
 dep w2;
 
 source {
-  path "../library/w2/w2.pkg.kio"
+  path "../library/w2/w2.pkg.kio";
 }
 
 retype w2/store.A to core/store.A;

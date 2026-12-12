@@ -8,15 +8,15 @@ import testapi/arith as arith;
 import testapi/iter { fn loop }
 
 fn eval_next(s: State) -> State {
-  if(arith.eq_i32(s.>select { Stage.get }, 0)) {
-    gates.eval_gate_layer(s)
-  } else if(arith.eq_i32(s.>select { Stage.get }, 1)) {
-    gates.eval_fanout_layer(s)
+  if (arith.eq_i32(s.>select { Stage.get }, 0)) {
+    gates.eval_gate_layer(s);
+  } else if (arith.eq_i32(s.>select { Stage.get }, 1)) {
+    gates.eval_fanout_layer(s);
   } else {
-    gates.eval_probe_layer(s)
-  }
+    gates.eval_probe_layer(s);
+  };
 }
 
 pub rec(loop) fn settle(s: State) -> State {
-  if(arith.lt_i32(s.>select { Stage.get }, 3)) { recur settle(eval_next(s)) } else { s }
+  if (arith.lt_i32(s.>select { Stage.get }, 3)) { recur settle(eval_next(s)) } else { s };
 }

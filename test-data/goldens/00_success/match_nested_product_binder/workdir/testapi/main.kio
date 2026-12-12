@@ -18,7 +18,7 @@ rec type { Z[A]: . | (((I32 & A) & I32) & Z[A]) { pub mk; pub get } }
 fn znil[A]() -> Z[A] { Z.mk(widen_sum(())[. | (((I32 & A) & I32) & Z[A])]) }
 
 fn zcons[A](k: I32, v: A, sib: I32, rest: Z[A]) -> Z[A] {
-  Z.mk(widen_sum((((k, v), sib), rest))[. | (((I32 & A) & I32) & Z[A])])
+  Z.mk(widen_sum((((k, v), sib), rest))[. | (((I32 & A) & I32) & Z[A])]);
 }
 
 // Project the head key of a non-empty `Z`, or `0` for the empty
@@ -27,21 +27,21 @@ fn zcons[A](k: I32, v: A, sib: I32, rest: Z[A]) -> Z[A] {
 // of the inner `(I32 & a)` pair with a second nested match. Two
 // clauses sharing result type `I32` collapse to `I32` with `one_sum`.
 fn head_key[A](z: Z[A]) -> I32 {
-  match(z.>Z.get) {
+  match (z.>Z.get) {
     (
-    , .((hd: I32 & A, _sib: I32), _rest: Z[A]) {
-        match(hd) {
-          .(k: I32, _v: A) { k }
+      , .((hd: I32 & A, _sib: I32), _rest: Z[A]) {
+          match (hd) {
+            .(k: I32, _v: A) { k };
+          };
         }
-      }
-    , .(_empty: .) { 0 }
-    )
-  }
+      , .(_empty: .) { 0 }
+      );
+  };
 }
 
 pub fn main() {
   let xs = zcons(7, "seven"[String], 2, zcons(3, "three", 9, znil()));
   let empty = znil[String](());
   print(string_concat(int_to_string(head_key(xs)), "\n"));
-  print(string_concat(int_to_string(head_key(empty)), "\n"))
+  print(string_concat(int_to_string(head_key(empty)), "\n"));
 }

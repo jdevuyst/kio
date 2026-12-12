@@ -6,17 +6,17 @@ v(1) {
       mod api {
         host type Token;
         pub fn keep[A](value: A) -> A;
-        host fn old(value: Token) -> Token
-      }
-    }
-  }
+        host fn old(value: Token) -> Token;
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     remove {
       api.Token;
-      api.old
-    }
-  }
+      api.old;
+    };
+  };
 }

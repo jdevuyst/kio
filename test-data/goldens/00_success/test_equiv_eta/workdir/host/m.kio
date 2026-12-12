@@ -6,10 +6,10 @@ fn g(u: .) { u }
 
 equiv eta_host() {
   .(x: .) { f(x) };
-  f
+  f;
 }
 
 equiv eta_fn() {
   .(x: .) { g(x) };
-  g
+  g;
 }

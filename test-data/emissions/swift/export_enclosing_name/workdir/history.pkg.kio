@@ -3,11 +3,11 @@ pkg history;
 build {
   target swift {
     out "out/swift/";
-    baseline v6_3
-  }
+    baseline v6_3;
+  };
 }
 
 bridge {
   history;
-  history/**
+  history/**;
 }

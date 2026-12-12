@@ -15,9 +15,9 @@ pub type Family[A] = Item[A] & Pack[A];
 pub type Later[A] = Item[A] & Pack[A];
 
 pub fn family_item[A](row: Family[A]) -> A {
-  row.>select { Item.get[A] }
+  row.>select { Item.get[A] };
 }
 
 pub fn later_item[A](row: Later[A]) -> A {
-  row.>select { Item.get[A] }
+  row.>select { Item.get[A] };
 }

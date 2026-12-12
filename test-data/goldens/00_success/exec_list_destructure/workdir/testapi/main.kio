@@ -19,15 +19,15 @@ fn push[A](x: A, xs: List[A]) -> List[A] { List.mk(widen_sum((x, xs))[. | (A & L
 // and a `.(_: .)` slot is non-consuming and would absorb both
 // arms if placed first.
 fn head_or[A](fallback: A, xs: List[A]) -> A {
-  match(xs.>List.get) {
-    (.(head: A, _rest: List[A]) { head }, .(_empty: .) { fallback })
-  }
+  match (xs.>List.get) {
+    (.(head: A, _rest: List[A]) { head }, .(_empty: .) { fallback });
+  };
 }
 
 fn tail_or[A](fallback: List[A], xs: List[A]) -> List[A] {
-  match(xs.>List.get) {
-    (.(_head: A, rest: List[A]) { rest }, .(_empty: .) { fallback })
-  }
+  match (xs.>List.get) {
+    (.(_head: A, rest: List[A]) { rest }, .(_empty: .) { fallback });
+  };
 }
 
 pub fn main() {
@@ -36,5 +36,5 @@ pub fn main() {
   let l2 = push(2, l3);
   let l1 = push(1, l2);
   let second = head_or(0, tail_or(empty, l1));
-  print(int_to_string(second))
+  print(int_to_string(second));
 }

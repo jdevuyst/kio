@@ -22,10 +22,10 @@ type { Boxed[A] <U>: A & U }
 fn box_value[A](v: A) -> Boxed[A] { Boxed.mk((v, v)) }
 
 fn extract_via_cps[T](b: Boxed[T]) -> T {
-  Boxed.get[T](b)(.[U](pair) { __fst__[T][U](pair) })
+  Boxed.get[T](b)(.[U](pair) { __fst__[T][U](pair) });
 }
 
 pub fn main() {
   let b = box_value("cps-projector-polymorphic-ok\n"[String]);
-  print(extract_via_cps(b))
+  print(extract_via_cps(b));
 }

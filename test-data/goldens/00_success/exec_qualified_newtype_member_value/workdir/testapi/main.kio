@@ -11,5 +11,5 @@ fn unwrap(read: t.Celsius -> I32, c: t.Celsius) -> I32 { read(c) }
 
 pub fn main() {
   let temp = build(t.Celsius.mk, 25[I32]);
-  print(int_to_string(unwrap(t.Celsius.get, temp)))
+  print(int_to_string(unwrap(t.Celsius.get, temp)));
 }

@@ -5,17 +5,17 @@ build {
 
   target js {
     out "out/js/";
-    baseline es2020
+    baseline es2020;
   };
 
   target ts {
     out "out/ts/";
-    baseline v5_0
-  }
+    baseline v5_0;
+  };
 }
 
 bridge {
   warm_recheck_user_macro_diagnostic;
   warm_recheck_user_macro_diagnostic/**;
-  macros
+  macros;
 }

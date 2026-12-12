@@ -22,7 +22,7 @@ import ballad/model {
   fn is_end;
   fn starts_of;
   fn succs_of;
-  fn total_weight
+  fn total_weight;
 }
 import ballad/prng { fn next; fn roll; fn seed_state }
 import macros/control { macro if }
@@ -48,7 +48,7 @@ pub type Step = {
   Step_from: String;
   Step_succs: List[Tally];
   Step_roll: I32;
-  Step_to: String
+  Step_to: String;
 };
 
 pub type Line = { Line_words: List[String]; Line_stop: Stop; Line_draws: List[Step] };
@@ -66,16 +66,16 @@ fn start_label() -> String { "<start>" }
 /// returning it on exhaustion keeps the walk total without inventing a word.
 rec(loop) fn land(head: Tally, rest: List[Tally], r: I32, acc: I32) -> String {
   let upto = add_i32(acc, head.>select { Count.get });
-  if(lt_i32(r, upto)) {
-    head.>select { Word.get }
-  } else match(rest.>List.get) {
+  if (lt_i32(r, upto)) {
+    head.>select { Word.get };
+  } else match (rest.>List.get) {
     (
-    , .(t: Tally, more: List[Tally]) { recur land(t, more, r, upto) }
-    , .(_empty: .) {
-        head.>select { Word.get }
-      }
-    )
-  }
+      , .(t: Tally, more: List[Tally]) { recur land(t, more, r, upto) }
+      , .(_empty: .) {
+          head.>select { Word.get };
+        }
+      );
+  };
 }
 
 /// One weighted draw against a non-empty word list. The list arrives split
@@ -86,19 +86,21 @@ fn draw(state: I32, from: String, head: Tally, rest: List[Tally]) -> Step {
   let stepped = next(state);
   let r = roll(stepped, total_weight(succs));
   (
-  , Step_state.mk(stepped)
-  , Step_from.mk(from)
-  , Step_succs.mk(succs)
-  , Step_roll.mk(r)
-  , Step_to.mk(land(head, rest, r, 0))
-  )
+    , Step_state.mk(stepped)
+    , Step_from.mk(from)
+    , Step_succs.mk(succs)
+    , Step_roll.mk(r)
+    , Step_to.mk(land(head, rest, r, 0))
+    );
 }
 
 fn finish(state: I32, stop: Stop, words: List[String], draws: List[Step]) -> Drawn {
   (
-  , Drawn_line.mk((Line_words.mk(reverse(words)), Line_stop.mk(stop), Line_draws.mk(reverse(draws))))
-  , Drawn_state.mk(state)
-  )
+    , Drawn_line.mk (
+        , (Line_words.mk(reverse(words)), Line_stop.mk(stop), Line_draws.mk(reverse(draws)))
+        )
+    , Drawn_state.mk(state)
+    );
 }
 
 /// Extend a line one word at a time. An end word closes the line even when the
@@ -109,77 +111,77 @@ fn finish(state: I32, stop: Stop, words: List[String], draws: List[Step]) -> Dra
 /// cannot reach it: a word that is not phrase-final is followed by something
 /// in the corpus, so it has a chain row, and a phrase-final word is an end
 /// word that the check above already caught.
-rec(loop) fn extend(
-, m: Model
-, cap: I32
-, state: I32
-, cur: String
-, n: I32
-, words: List[String]
-, draws: List[Step]
-) -> Drawn {
-  if(is_end(m, cur)) {
-    finish(state, stopped_at_end(), words, draws)
-  } else if(leq_i32(cap, n)) {
-    finish(state, stopped_at_cap(), words, draws)
-  } else match(succs_of(m, cur).>List.get) {
+rec(loop) fn extend (
+  , m: Model
+  , cap: I32
+  , state: I32
+  , cur: String
+  , n: I32
+  , words: List[String]
+  , draws: List[Step]
+  ) -> Drawn {
+  if (is_end(m, cur)) {
+    finish(state, stopped_at_end(), words, draws);
+  } else if (leq_i32(cap, n)) {
+    finish(state, stopped_at_cap(), words, draws);
+  } else match (succs_of(m, cur).>List.get) {
     (
-    , .(head: Tally, rest: List[Tally]) {
-        let d = draw(state, cur, head, rest);
-        recur extend(
-        , m
-        , cap
-        , d.>select { Step_state.get }
-        , d.>select { Step_to.get }
-        , add_i32(n, 1)
-        , cons(d.>select { Step_to.get }, words)
-        , cons(d, draws)
-        )
-      }
-    , .(_empty: .) { finish(state, stopped_dry(), words, draws) }
-    )
-  }
+      , .(head: Tally, rest: List[Tally]) {
+          let d = draw(state, cur, head, rest);
+          recur extend (
+            , m
+            , cap
+            , d.>select { Step_state.get }
+            , d.>select { Step_to.get }
+            , add_i32(n, 1)
+            , cons(d.>select { Step_to.get }, words)
+            , cons(d, draws)
+            );
+        }
+      , .(_empty: .) { finish(state, stopped_dry(), words, draws) }
+      );
+  };
 }
 
 /// Open a line with a weighted draw from the corpus's start words, then let it
 /// run. A corpus with no phrases has no start words and weaves an empty line.
 fn open_line(m: Model, cap: I32, state: I32) -> Drawn {
-  match(starts_of(m).>List.get) {
+  match (starts_of(m).>List.get) {
     (
-    , .(head: Tally, rest: List[Tally]) {
-        let d = draw(state, start_label(), head, rest);
-        extend(
-        , m
-        , cap
-        , d.>select { Step_state.get }
-        , d.>select { Step_to.get }
-        , 1
-        , of1(d.>select { Step_to.get })
-        , of1(d)
-        )
-      }
-    , .(_empty: .) { finish(state, stopped_dry(), nil[String], nil[Step]) }
-    )
-  }
+      , .(head: Tally, rest: List[Tally]) {
+          let d = draw(state, start_label(), head, rest);
+          extend (
+            , m
+            , cap
+            , d.>select { Step_state.get }
+            , d.>select { Step_to.get }
+            , 1
+            , of1(d.>select { Step_to.get })
+            , of1(d)
+            );
+        }
+      , .(_empty: .) { finish(state, stopped_dry(), nil[String], nil[Step]) }
+      );
+  };
 }
 
 rec(loop) fn weave_onto(m: Model, cap: I32, remaining: I32, state: I32, acc: List[Line]) -> List[Line] {
-  if(leq_i32(remaining, 0)) {
-    reverse(acc)
+  if (leq_i32(remaining, 0)) {
+    reverse(acc);
   } else {
     let d = open_line(m, cap, state);
-    recur weave_onto(
-    , m
-    , cap
-    , sub_i32(remaining, 1)
-    , d.>select { Drawn_state.get }
-    , cons(d.>select { Drawn_line.get }, acc)
-    )
-  }
+    recur weave_onto (
+      , m
+      , cap
+      , sub_i32(remaining, 1)
+      , d.>select { Drawn_state.get }
+      , cons(d.>select { Drawn_line.get }, acc)
+      );
+  };
 }
 
 /// Weave `count` lines, threading one generator state through all of them, so
 /// the whole run is a single deterministic function of the fixture's seed.
 pub fn weave(m: Model, cap: I32, count: I32, seed: I32) -> List[Line] {
-  weave_onto(m, cap, count, seed_state(seed), nil[Line])
+  weave_onto(m, cap, count, seed_state(seed), nil[Line]);
 }

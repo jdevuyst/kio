@@ -16,25 +16,25 @@ import testapi/iter { fn loop }
 
 fn choice(remaining: I32) -> Choice {
   let .(done: Bool) = leq_i32(remaining, 0);
-  if(done) { widen_sum(Done.mk(()))[Choice] } else { widen_sum(Again.mk(()))[Choice] }
+  if (done) { widen_sum(Done.mk(()))[Choice] } else { widen_sum(Again.mk(()))[Choice] };
 }
 
 fn report(value: I32) -> Report { (First.mk(value), Second.mk(add_i32(value, 1))) }
 
 fn advance(value: Report) -> Report {
-  report(add_i32(value.>select { Second.get }, 1))
+  report(add_i32(value.>select { Second.get }, 1));
 }
 
 pub rec(loop) fn descend(remaining: I32) -> Report {
-  match(choice(remaining)) {
+  match (choice(remaining)) {
     (
-    , .(_again: Again) { recur descend(sub_i32(remaining, 1)) }
-    , .(_done: Done) { report(remaining) }
-    )
-  }
+      , .(_again: Again) { recur descend(sub_i32(remaining, 1)) }
+      , .(_done: Done) { report(remaining) }
+      );
+  };
 }
 
 pub rec(loop) fn descend_pending(remaining: I32) -> Report {
   let .(done: Bool) = leq_i32(remaining, 0);
-  if(done) { report(0) } else { advance(recur(cont) descend_pending(sub_i32(remaining, 1))) }
+  if (done) { report(0) } else { advance(recur(cont) descend_pending(sub_i32(remaining, 1))) };
 }

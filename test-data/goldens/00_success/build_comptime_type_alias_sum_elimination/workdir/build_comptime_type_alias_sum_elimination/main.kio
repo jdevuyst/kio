@@ -13,17 +13,17 @@ type Dnf_branch_list = Type_list;
 fn type_nil() -> Type_list { Type_list.mk(__left__[.][__Type__ & Type_list](())) }
 
 fn dnf_branch_cons(head: Dnf_branch, tail: Dnf_branch_list) -> Dnf_branch_list {
-  Type_list.mk(__right__[.][Dnf_branch & Dnf_branch_list]((head, tail)))
+  Type_list.mk(__right__[.][Dnf_branch & Dnf_branch_list]((head, tail)));
 }
 
 fn single_dnf_branch(xs: Dnf_branch_list) -> Dnf_branch | . {
-  __either__[.][Dnf_branch & Dnf_branch_list][Dnf_branch | .](
-  , Type_list.get(xs)
-  , .() -> Dnf_branch | . { __right__[Dnf_branch][.](()) }
-  , .(cell: Dnf_branch & Dnf_branch_list) -> Dnf_branch | . {
-      __left__[Dnf_branch][.](__fst__[Dnf_branch][Dnf_branch_list](cell))
-    }
-  )
+  __either__[.][Dnf_branch & Dnf_branch_list][Dnf_branch | .] (
+    , Type_list.get(xs)
+    , .() -> Dnf_branch | . { __right__[Dnf_branch][.](()) }
+    , .(cell: Dnf_branch & Dnf_branch_list) -> Dnf_branch | . {
+        __left__[Dnf_branch][.](__fst__[Dnf_branch][Dnf_branch_list](cell));
+      }
+    );
 }
 
 pub fn main() { () }

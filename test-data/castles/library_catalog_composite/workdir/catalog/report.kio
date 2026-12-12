@@ -11,7 +11,7 @@ import catalog/domain {
   type Member_index;
   type Op;
   type Report;
-  type Return
+  type Return;
 }
 import catalog/domain { fn cat; fn istr; fn pad2; fn pad3 }
 import catalog/domain { type Copies_out; type Copies_total; type Fines; type Title }
@@ -27,89 +27,89 @@ import testapi { type Bool; type I32; type String }
 import testapi/fmt { fn bool_to_string }
 
 fn op_text(op: Op) -> String {
-  match(op) {
+  match (op) {
     (
-    , .(step: Checkout) {
-        let .(id: I32, call: I32) = step.>select { Checkout.get };
-        "CHECKOUT m=".>cat(istr(id)).>cat(" call=").>cat(istr(call))
-      }
-    , .(step: Return) {
-        let .(id: I32, call: I32, days_late: I32) = step.>select { Return.get };
-        "RETURN   m="
-          .>cat(istr(id))
-          .>cat(" call=")
-          .>cat(istr(call))
-          .>cat(" late=")
-          .>cat(istr(days_late))
-      }
-    , .(step: Hold) {
-        let .(id: I32, call: I32) = step.>select { Hold.get };
-        "HOLD     m=".>cat(istr(id)).>cat(" call=").>cat(istr(call))
-      }
-    , .(_step: Report) { "REPORT" }
-    )
-  }
+      , .(step: Checkout) {
+          let .(id: I32, call: I32) = step.>select { Checkout.get };
+          "CHECKOUT m=".>cat(istr(id)).>cat(" call=").>cat(istr(call));
+        }
+      , .(step: Return) {
+          let .(id: I32, call: I32, days_late: I32) = step.>select { Return.get };
+          "RETURN   m="
+            .> cat(istr(id))
+            .> cat(" call=")
+            .> cat(istr(call))
+            .> cat(" late=")
+            .> cat(istr(days_late));
+        }
+      , .(step: Hold) {
+          let .(id: I32, call: I32) = step.>select { Hold.get };
+          "HOLD     m=".>cat(istr(id)).>cat(" call=").>cat(istr(call));
+        }
+      , .(_step: Report) { "REPORT" }
+      );
+  };
 }
 
 pub fn transcript_line(index: I32, op: Op, outcome: String) -> String {
-  pad2(index).>cat(" ").>cat(op_text(op)).>cat(" -> ").>cat(outcome)
+  pad2(index).>cat(" ").>cat(op_text(op)).>cat(" -> ").>cat(outcome);
 }
 
 /// The availability flag is padded to one cell so the title column lines
 /// up whether the flag reads `true` or `false`.
 fn avail_cell(available: Bool) -> String {
-  if(available) {
-    bool_to_string(available).>cat("   ")
+  if (available) {
+    bool_to_string(available).>cat("   ");
   } else {
-    bool_to_string(available).>cat("  ")
-  }
+    bool_to_string(available).>cat("  ");
+  };
 }
 
 fn shelf_row(call: I32, entry: Book, holds: Hold_list) -> String {
   "call "
-    .>cat(istr(call))
-    .>cat("  out ")
-    .>cat(istr(entry.>select { Copies_out.get }))
-    .>cat("/")
-    .>cat(istr(entry.>select { Copies_total.get }))
-    .>cat("  holds ")
-    .>cat(istr(shelf.hold_count(holds, call)))
-    .>cat("  shelf ")
-    .>cat(avail_cell(shelf.is_available(entry)))
-    .>cat(entry.>select { Title.get })
+    .> cat(istr(call))
+    .> cat("  out ")
+    .> cat(istr(entry.>select { Copies_out.get }))
+    .> cat("/")
+    .> cat(istr(entry.>select { Copies_total.get }))
+    .> cat("  holds ")
+    .> cat(istr(shelf.hold_count(holds, call)))
+    .> cat("  shelf ")
+    .> cat(avail_cell(shelf.is_available(entry)))
+    .> cat(entry.>select { Title.get });
 }
 
 pub fn shelf_lines(books: Book_index, holds: Hold_list) -> Line_list {
   let rows =
-    dict.fold_asc(
-    , books
-    , lcore.nil[String]
-    , .(step: Line_list & I32 & Book) {
-        let .(rows: Line_list, call: I32, entry: Book) = step;
-        lcore.cons(shelf_row(call, entry, holds), rows)
-      }
-    );
-  list.reverse(rows)
+    dict.fold_asc (
+      , books
+      , lcore.nil[String]
+      , .(step: Line_list & I32 & Book) {
+          let .(rows: Line_list, call: I32, entry: Book) = step;
+          lcore.cons(shelf_row(call, entry, holds), rows);
+        }
+      );
+  list.reverse(rows);
 }
 
 fn fines_row(id: I32, who: Member) -> String {
   "member "
-    .>cat(istr(id))
-    .>cat("  fines ")
-    .>cat(pad3(who.>select { Fines.get }))
-    .>cat("  on loan ")
-    .>cat(istr(ledger.held_count(who)))
+    .> cat(istr(id))
+    .> cat("  fines ")
+    .> cat(pad3(who.>select { Fines.get }))
+    .> cat("  on loan ")
+    .> cat(istr(ledger.held_count(who)));
 }
 
 pub fn fines_lines(members: Member_index) -> Line_list {
   let rows =
-    dict.fold_asc(
-    , members
-    , lcore.nil[String]
-    , .(step: Line_list & I32 & Member) {
-        let .(rows: Line_list, id: I32, who: Member) = step;
-        lcore.cons(fines_row(id, who), rows)
-      }
-    );
-  list.reverse(rows)
+    dict.fold_asc (
+      , members
+      , lcore.nil[String]
+      , .(step: Line_list & I32 & Member) {
+          let .(rows: Line_list, id: I32, who: Member) = step;
+          lcore.cons(fines_row(id, who), rows);
+        }
+      );
+  list.reverse(rows);
 }

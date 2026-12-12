@@ -7,7 +7,7 @@ import z {
   fn alpha;
   // opening selection
   // zebra
-  fn zebra
+  fn zebra;
 
   // closing
 }

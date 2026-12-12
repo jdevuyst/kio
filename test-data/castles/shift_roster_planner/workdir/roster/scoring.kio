@@ -17,173 +17,173 @@ import roster/types {
   type Skill_shortfalls;
   type Slot;
   type Total_score;
-  type Worker
+  type Worker;
 }
 import testapi { type Bool; type I32 }
 import testapi/arith { fn add_i32; fn eq_i32; fn leq_i32; fn lt_i32; fn mul_i32; fn sub_i32 }
 import testapi/iter { fn loop }
 
 fn bool_score(value: Bool, yes: I32, no: I32) -> I32 {
-  if(value) { yes } else { no }
+  if (value) { yes } else { no };
 }
 
 fn both(left: Bool, right: Bool) -> Bool {
-  if(left) { right } else { .f }
+  if (left) { right } else { .f };
 }
 
 fn same_worker(left: Shift, right: Shift) -> Bool {
-  eq_i32(left.>select { Worker.get }, right.>select { Worker.get })
+  eq_i32(left.>select { Worker.get }, right.>select { Worker.get });
 }
 
 fn same_day(left: Shift, right: Shift) -> Bool {
-  eq_i32(left.>select { Day.get }, right.>select { Day.get })
+  eq_i32(left.>select { Day.get }, right.>select { Day.get });
 }
 
 fn different_slot(left: Shift, right: Shift) -> Bool {
-  if(eq_i32(left.>select { Slot.get }, right.>select { Slot.get })) { .f } else { .t }
+  if (eq_i32(left.>select { Slot.get }, right.>select { Slot.get })) { .f } else { .t };
 }
 
 fn same_day_conflict(left: Shift, right: Shift) -> Bool {
-  both(both(same_worker(left, right), same_day(left, right)), different_slot(left, right))
+  both(both(same_worker(left, right), same_day(left, right)), different_slot(left, right));
 }
 
 fn next_day(left: Shift, right: Shift) -> Bool {
-  eq_i32(add_i32(left.>select { Day.get }, 1), right.>select { Day.get })
+  eq_i32(add_i32(left.>select { Day.get }, 1), right.>select { Day.get });
 }
 
 fn night_to_morning(left: Shift, right: Shift) -> Bool {
-  both(eq_i32(left.>select { Slot.get }, 2), eq_i32(right.>select { Slot.get }, 0))
+  both(eq_i32(left.>select { Slot.get }, 2), eq_i32(right.>select { Slot.get }, 0));
 }
 
 fn rest_conflict(left: Shift, right: Shift) -> Bool {
-  both(both(same_worker(left, right), next_day(left, right)), night_to_morning(left, right))
+  both(both(same_worker(left, right), next_day(left, right)), night_to_morning(left, right));
 }
 
 fn has_front_skill(worker_id: I32) -> Bool {
-  if(eq_i32(worker_id, 0)) {
-    .t
-  } else if(eq_i32(worker_id, 1)) {
-    .t
-  } else if(eq_i32(worker_id, 2)) {
-    .t
+  if (eq_i32(worker_id, 0)) {
+    .t;
+  } else if (eq_i32(worker_id, 1)) {
+    .t;
+  } else if (eq_i32(worker_id, 2)) {
+    .t;
   } else {
-    .t
-  }
+    .t;
+  };
 }
 
 fn has_meds_skill(worker_id: I32) -> Bool {
-  if(eq_i32(worker_id, 0)) {
-    .f
-  } else if(eq_i32(worker_id, 1)) {
-    .t
-  } else if(eq_i32(worker_id, 2)) {
-    .t
+  if (eq_i32(worker_id, 0)) {
+    .f;
+  } else if (eq_i32(worker_id, 1)) {
+    .t;
+  } else if (eq_i32(worker_id, 2)) {
+    .t;
   } else {
-    .f
-  }
+    .f;
+  };
 }
 
 fn has_lead_skill(worker_id: I32) -> Bool {
-  if(eq_i32(worker_id, 0)) {
-    .t
-  } else if(eq_i32(worker_id, 1)) {
-    .f
-  } else if(eq_i32(worker_id, 2)) {
-    .t
+  if (eq_i32(worker_id, 0)) {
+    .t;
+  } else if (eq_i32(worker_id, 1)) {
+    .f;
+  } else if (eq_i32(worker_id, 2)) {
+    .t;
   } else {
-    .f
-  }
+    .f;
+  };
 }
 
 fn worker_has_skill(worker_id: I32, skill_id: I32) -> Bool {
-  if(eq_i32(skill_id, 0)) {
-    has_front_skill(worker_id)
-  } else if(eq_i32(skill_id, 1)) {
-    has_meds_skill(worker_id)
+  if (eq_i32(skill_id, 0)) {
+    has_front_skill(worker_id);
+  } else if (eq_i32(skill_id, 1)) {
+    has_meds_skill(worker_id);
   } else {
-    has_lead_skill(worker_id)
-  }
+    has_lead_skill(worker_id);
+  };
 }
 
 fn skill_shortfall_for(s: Shift) -> I32 {
-  bool_score(
-  , worker_has_skill(s.>select { Worker.get }, s.>select { Skill.get })
-  , 0
-  , s.>select { Demand.get }
-  )
+  bool_score (
+    , worker_has_skill(s.>select { Worker.get }, s.>select { Skill.get })
+    , 0
+    , s.>select { Demand.get }
+    );
 }
 
 fn preference_penalty_for(s: Shift) -> I32 {
-  if(eq_i32(s.>select { Preference.get }, 0)) {
-    0
-  } else if(eq_i32(s.>select { Preference.get }, 1)) {
-    1
+  if (eq_i32(s.>select { Preference.get }, 0)) {
+    0;
+  } else if (eq_i32(s.>select { Preference.get }, 1)) {
+    1;
   } else {
-    3
-  }
+    3;
+  };
 }
 
 pub rec(loop) fn sum_skill_shortfalls(index: I32, acc: I32) -> I32 {
-  if(lt_i32(index, scenario.shift_count())) {
+  if (lt_i32(index, scenario.shift_count())) {
     let item = scenario.shift_at(index);
-    recur sum_skill_shortfalls(add_i32(index, 1), add_i32(acc, skill_shortfall_for(item)))
+    recur sum_skill_shortfalls(add_i32(index, 1), add_i32(acc, skill_shortfall_for(item)));
   } else {
-    acc
-  }
+    acc;
+  };
 }
 
 pub rec(loop) fn sum_preference_penalties(index: I32, acc: I32) -> I32 {
-  if(lt_i32(index, scenario.shift_count())) {
+  if (lt_i32(index, scenario.shift_count())) {
     let item = scenario.shift_at(index);
-    recur sum_preference_penalties(add_i32(index, 1), add_i32(acc, preference_penalty_for(item)))
+    recur sum_preference_penalties(add_i32(index, 1), add_i32(acc, preference_penalty_for(item)));
   } else {
-    acc
-  }
+    acc;
+  };
 }
 
 rec(loop) fn pair_conflicts_from(i: I32, j: I32, same_day_acc: I32, rest_acc: I32) -> I32 & I32 {
-  if(lt_i32(j, scenario.shift_count())) {
+  if (lt_i32(j, scenario.shift_count())) {
     let left = scenario.shift_at(i);
     let right = scenario.shift_at(j);
     let next_same = add_i32(same_day_acc, bool_score(same_day_conflict(left, right), 1, 0));
     let next_rest = add_i32(rest_acc, bool_score(rest_conflict(left, right), 1, 0));
-    recur pair_conflicts_from(i, add_i32(j, 1), next_same, next_rest)
+    recur pair_conflicts_from(i, add_i32(j, 1), next_same, next_rest);
   } else {
-    (same_day_acc, rest_acc)
-  }
+    (same_day_acc, rest_acc);
+  };
 }
 
 rec(loop) fn all_pair_conflicts(i: I32, same_day_acc: I32, rest_acc: I32) -> I32 & I32 {
-  if(lt_i32(i, scenario.shift_count())) {
+  if (lt_i32(i, scenario.shift_count())) {
     let pair_totals = pair_conflicts_from(i, add_i32(i, 1), same_day_acc, rest_acc);
     let .(next_same: I32, next_rest: I32) = pair_totals;
-    recur all_pair_conflicts(add_i32(i, 1), next_same, next_rest)
+    recur all_pair_conflicts(add_i32(i, 1), next_same, next_rest);
   } else {
-    (same_day_acc, rest_acc)
-  }
+    (same_day_acc, rest_acc);
+  };
 }
 
 pub rec(loop) fn worker_load(worker_id: I32, index: I32, acc: I32) -> I32 {
-  if(lt_i32(index, scenario.shift_count())) {
+  if (lt_i32(index, scenario.shift_count())) {
     let item = scenario.shift_at(index);
     let delta = bool_score(eq_i32(item.>select { Worker.get }, worker_id), 1, 0);
-    recur worker_load(worker_id, add_i32(index, 1), add_i32(acc, delta))
+    recur worker_load(worker_id, add_i32(index, 1), add_i32(acc, delta));
   } else {
-    acc
-  }
+    acc;
+  };
 }
 
 fn load_penalty(load: I32) -> I32 {
-  if(lt_i32(load, 2)) { 2 } else if(lt_i32(3, load)) { mul_i32(sub_i32(load, 3), 2) } else { 0 }
+  if (lt_i32(load, 2)) { 2 } else if (lt_i32(3, load)) { mul_i32(sub_i32(load, 3), 2) } else { 0 };
 }
 
 pub rec(loop) fn fairness_total(worker_id: I32, acc: I32) -> I32 {
-  if(lt_i32(worker_id, scenario.worker_count())) {
+  if (lt_i32(worker_id, scenario.worker_count())) {
     let load = worker_load(worker_id, 0, 0);
-    recur fairness_total(add_i32(worker_id, 1), add_i32(acc, load_penalty(load)))
+    recur fairness_total(add_i32(worker_id, 1), add_i32(acc, load_penalty(load)));
   } else {
-    acc
-  }
+    acc;
+  };
 }
 
 pub fn scorecard() -> Scorecard {
@@ -193,29 +193,29 @@ pub fn scorecard() -> Scorecard {
   let .(same_total: I32, rest_total: I32) = pair_totals;
   let fairness_total_value = fairness_total(0, 0);
   let total =
-    add_i32(
-    , add_i32(
-      , add_i32(mul_i32(skill_total, 8), mul_i32(same_total, 10))
-      , add_i32(mul_i32(rest_total, 6), mul_i32(fairness_total_value, 4))
-      )
-    , preference_total
-    );
+    add_i32 (
+      , add_i32 (
+          , add_i32(mul_i32(skill_total, 8), mul_i32(same_total, 10))
+          , add_i32(mul_i32(rest_total, 6), mul_i32(fairness_total_value, 4))
+          )
+      , preference_total
+      );
   (
-  , Skill_shortfalls.mk(skill_total)
-  , Same_day_conflicts.mk(same_total)
-  , Rest_conflicts.mk(rest_total)
-  , Fairness_penalty.mk(fairness_total_value)
-  , Preference_penalty.mk(preference_total)
-  , Total_score.mk(total)
-  )
+    , Skill_shortfalls.mk(skill_total)
+    , Same_day_conflicts.mk(same_total)
+    , Rest_conflicts.mk(rest_total)
+    , Fairness_penalty.mk(fairness_total_value)
+    , Preference_penalty.mk(preference_total)
+    , Total_score.mk(total)
+    );
 }
 
 pub fn roster_is_healthy(card: Scorecard) -> Bool {
-  leq_i32(
-  , add_i32(
-    , add_i32(card.>select { Skill_shortfalls.get }, card.>select { Same_day_conflicts.get })
-    , card.>select { Rest_conflicts.get }
-    )
-  , 2
-  )
+  leq_i32 (
+    , add_i32 (
+        , add_i32(card.>select { Skill_shortfalls.get }, card.>select { Same_day_conflicts.get })
+        , card.>select { Rest_conflicts.get }
+        )
+    , 2
+    );
 }

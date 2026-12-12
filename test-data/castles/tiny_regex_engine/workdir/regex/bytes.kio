@@ -6,17 +6,17 @@ import testapi/fmt { fn int_to_string }
 import testapi/text { fn string_code_at; fn string_eq }
 
 pub fn byte_text_at(text: String, index: I32) -> String {
-  match(string_code_at(text, index)) {
-    (.(code: I32) { int_to_string(code) }, .(_eof: .) { "EOF" })
-  }
+  match (string_code_at(text, index)) {
+    (.(code: I32) { int_to_string(code) }, .(_eof: .) { "EOF" });
+  };
 }
 
 pub fn has_byte_at(text: String, index: I32) -> Bool {
-  match(string_code_at(text, index)) {
-    (.(_code: I32) { .t }, .(_eof: .) { .f })
-  }
+  match (string_code_at(text, index)) {
+    (.(_code: I32) { .t }, .(_eof: .) { .f });
+  };
 }
 
 pub fn byte_is(text: String, index: I32, decimal: String) -> Bool {
-  string_eq(byte_text_at(text, index), decimal)
+  string_eq(byte_text_at(text, index), decimal);
 }

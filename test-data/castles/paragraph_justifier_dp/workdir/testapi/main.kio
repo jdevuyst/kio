@@ -38,7 +38,7 @@ fn show(name: String, xs: Words, col: I32, bs: List[I32], ls: List[Line], total:
   heading(name);
   field("  breaks", render.breaks(bs));
   print(render.layout(xs, col, ls));
-  field("  total badness", num(total))
+  field("  total badness", num(total));
 }
 
 pub fn main() {
@@ -71,5 +71,5 @@ pub fn main() {
   field("  greedy total", num(greedy_total));
   field("  optimal total", num(optimal_total));
   field("  delta", num(sub_i32(greedy_total, optimal_total)));
-  field("  optimal <= greedy", bool_to_string(leq_i32(optimal_total, greedy_total)))
+  field("  optimal <= greedy", bool_to_string(leq_i32(optimal_total, greedy_total)));
 }

@@ -19,21 +19,21 @@ fn nested() -> A & (B | B) { print("source "); (A.mk("A "), __left__[B][B](B.mk(
 fn missing_sum() -> B | B { print("source "); __left__[B][B](B.mk("B ")) }
 
 fn found(value: A | .) {
-  __either__[A][.][.](value, .(a: A) { print(A.get(a)) }, .{ print("missing ") })
+  __either__[A][.][.](value, .(a: A) { print(A.get(a)) }, .{ print("missing ") });
 }
 
 fn presence(value: Lookup_bool) {
-  __either__[.][.][.](value, .{ print("yes ") }, .{ print("no ") })
+  __either__[.][.][.](value, .{ print("yes ") }, .{ print("no ") });
 }
 
 fn function() -> . -> (A & B) {
   print("factory ");
-  .{ print("call "); (A.mk("A "), B.mk("B ")) }
+  .{ print("call "); (A.mk("A "), B.mk("B ")) };
 }
 
 fn functions() -> (A -> A) & (B -> B) {
   print("functions ");
-  (.(a: A) { print("first "); a }, .(b: B) { print("second "); b })
+  (.(a: A) { print("first "); a }, .(b: B) { print("second "); b });
 }
 
 fn right_pair() -> B & A { print("right "); (B.mk("B "), A.mk("A ")) }
@@ -44,12 +44,12 @@ fn atom() -> A { print("hidden "); A.mk("A ") }
 
 fn seed_factory() -> . -> A {
   print("seed factory ");
-  .{ print("seed "); A.mk("A ") }
+  .{ print("seed "); A.mk("A ") };
 }
 
 fn unused_factory() -> . -> Missing {
   print("unused factory ");
-  .{ print("hidden "); Missing.mk(()) }
+  .{ print("hidden "); Missing.mk(()) };
 }
 
 fn observed_unit() { print("unit ") }
@@ -113,5 +113,5 @@ pub fn main() {
   print(A.get(derived));
   print("done\ntype_of: ");
   let _ = type_of[A](observed_unit());
-  print("done\n")
+  print("done\n");
 }

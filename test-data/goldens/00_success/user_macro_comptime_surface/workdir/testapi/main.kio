@@ -11,9 +11,9 @@ fn keep(v: Pair_alias & String) -> Pair_alias & String { checked(v)[Pair_alias &
 fn first(v: Pair_alias & String) -> String {
   let .(p: Pair_alias, _tail: String) = keep(v);
   let .(head: String, _second: String) = p;
-  head
+  head;
 }
 
 pub fn main() {
-  print(first((("user_elaborator_comptime_surface: ok\n", "ignored"), "also ignored")))
+  print(first((("user_elaborator_comptime_surface: ok\n", "ignored"), "also ignored")));
 }

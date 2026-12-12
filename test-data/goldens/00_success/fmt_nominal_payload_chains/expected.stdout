@@ -6,5 +6,5 @@ type {
     | String_lit_token_b_also_pretty_long_indeed
     | Bool_lit_token_c_lengthy_too
     | Float_lit_token_d_yet_more
-    { pub mk; pub get }
+    { pub mk; pub get };
 }

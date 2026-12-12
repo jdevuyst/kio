@@ -5,11 +5,11 @@ build {
     out "out/haskell/";
     baseline ghc9_10;
     naming {
-      module "PureDemand"
-    }
-  }
+      module "PureDemand";
+    };
+  };
 }
 
 bridge {
-  api
+  api;
 }

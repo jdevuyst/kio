@@ -8,7 +8,7 @@ import testapi/fmt { fn i32_to_string }
 import testapi/io { fn print }
 
 fn use_builder(builder: (I32 & String) -> (I32 & String)) -> I32 & String {
-  builder(42, "first-class-pair"[String])
+  builder(42, "first-class-pair"[String]);
 }
 
 pub fn main() {
@@ -16,5 +16,5 @@ pub fn main() {
   print(i32_to_string(__fst__[I32][String](pair)));
   print(" "[String]);
   print(__snd__[I32][String](pair));
-  print("\n"[String])
+  print("\n"[String]);
 }

@@ -8,27 +8,27 @@ v(1) {
         host type Unused[T];
         host fn archive(value: Number & Number) -> Number & Number;
         pub fn dispatch() -> Number | .;
-        host fn read() -> Number | .
-      }
-    }
-  }
+        host fn read() -> Number | .;
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     add {
       mod api {
-        pub type Read_result = Number & Number
-      }
-    }
-  }
+        pub type Read_result = Number & Number;
+      };
+    };
+  };
 }
 
 v(3) {
   nonbreaking {
     remove {
       api.Unused;
-      api.archive
-    }
-  }
+      api.archive;
+    };
+  };
 }

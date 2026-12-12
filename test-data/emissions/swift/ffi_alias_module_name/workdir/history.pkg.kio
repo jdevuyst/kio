@@ -5,11 +5,11 @@ build {
     out "out/swift/";
     baseline v6_3;
     naming {
-      module "Exp_api__run_arg0"
-    }
-  }
+      module "Exp_api__run_arg0";
+    };
+  };
 }
 
 bridge {
-  api
+  api;
 }

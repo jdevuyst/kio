@@ -12,20 +12,20 @@ pure fn text() -> String { let value = "imported"[String]; value }
 
 equiv int_annotated() {
   integer();
-  42[Int]
+  42[Int];
 }
 
 equiv float_annotated() {
   float();
-  42.0[Float]
+  42.0[Float];
 }
 
 equiv bool_annotated() {
   flag();
-  .t[Bool]
+  .t[Bool];
 }
 
 equiv string_annotated() {
   text();
-  "imported"[String]
+  "imported"[String];
 }

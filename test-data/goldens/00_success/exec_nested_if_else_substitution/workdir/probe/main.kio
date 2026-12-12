@@ -5,14 +5,14 @@ import __intrinsics__;
 import macros/control { macro if }
 
 fn gen() -> (. | .) | . {
-  if(.t) {
-    __left__[. | .][.](if(.t) { __left__[.][.](()) } else { __right__[.][.](()) })
+  if (.t) {
+    __left__[. | .][.](if (.t) { __left__[.][.](()) } else { __right__[.][.](()) });
   } else {
-    __right__[. | .][.](())
-  }
+    __right__[. | .][.](());
+  };
 }
 
 equiv nested_true_selects_inner_left() {
   gen();
-  __left__[. | .][.](__left__[.][.](()))
+  __left__[. | .][.](__left__[.][.](()));
 }

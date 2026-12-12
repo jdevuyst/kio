@@ -9,5 +9,5 @@ type { Box[A]: A { mk; get } }
 fn bind[A][B](input: Box[A], next: A -> Box[B]) -> Box[B] { next(Box.get(input)) }
 
 fn run() -> Box[.] {
-  do(bind) { Box.mk(Value.mk(())); Box.mk(()) }
+  do (bind) { Box.mk(Value.mk(())); Box.mk(()) };
 }

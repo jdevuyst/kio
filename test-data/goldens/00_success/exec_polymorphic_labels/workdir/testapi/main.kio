@@ -31,5 +31,5 @@ pub fn main() {
   print("\n");
   let str_dict = make_string_show();
   let strs = Show.get(str_dict);
-  print(strs("hello"))
+  print(strs("hello"));
 }

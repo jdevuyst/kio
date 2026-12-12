@@ -53,7 +53,7 @@ pub type Outcome = result.Result[Applied][Failure];
 pub fn op_checkout(member: I32, call: I32) -> Op { (Checkout.mk((member, call)).>widen_sum)[Op] }
 
 pub fn op_return(member: I32, call: I32, days_late: I32) -> Op {
-  (Return.mk((member, call, days_late)).>widen_sum)[Op]
+  (Return.mk((member, call, days_late)).>widen_sum)[Op];
 }
 
 pub fn op_hold(member: I32, call: I32) -> Op { (Hold.mk((member, call)).>widen_sum)[Op] }
@@ -63,17 +63,17 @@ pub fn op_report() -> Op { (Report.mk(()).>widen_sum)[Op] }
 pub fn fail_unknown_call(call: I32) -> Failure { (Unknown_call.mk(call).>widen_sum)[Failure] }
 
 pub fn fail_unknown_member(member: I32) -> Failure {
-  (Unknown_member.mk(member).>widen_sum)[Failure]
+  (Unknown_member.mk(member).>widen_sum)[Failure];
 }
 
 pub fn fail_no_copies(call: I32) -> Failure { (No_copies.mk(call).>widen_sum)[Failure] }
 
 pub fn fail_not_held(member: I32, call: I32) -> Failure {
-  (Not_held.mk((member, call)).>widen_sum)[Failure]
+  (Not_held.mk((member, call)).>widen_sum)[Failure];
 }
 
 pub fn fail_copies_available(call: I32) -> Failure {
-  (Copies_available.mk(call).>widen_sum)[Failure]
+  (Copies_available.mk(call).>widen_sum)[Failure];
 }
 
 pub fn cat(left: String, right: String) -> String { string_concat(left, right) }
@@ -81,29 +81,29 @@ pub fn cat(left: String, right: String) -> String { string_concat(left, right) }
 pub fn istr(value: I32) -> String { int_to_string(value) }
 
 pub fn pad2(value: I32) -> String {
-  if(lt_i32(value, 10)) { "0".>cat(istr(value)) } else { istr(value) }
+  if (lt_i32(value, 10)) { "0".>cat(istr(value)) } else { istr(value) };
 }
 
 pub fn pad3(value: I32) -> String {
-  if(lt_i32(value, 10)) {
-    "  ".>cat(istr(value))
-  } else if(lt_i32(value, 100)) {
-    " ".>cat(istr(value))
+  if (lt_i32(value, 10)) {
+    "  ".>cat(istr(value));
+  } else if (lt_i32(value, 100)) {
+    " ".>cat(istr(value));
   } else {
-    istr(value)
-  }
+    istr(value);
+  };
 }
 
 /// Search and insertion share this explicit key order.
 pub fn cmp_i32(pair: I32 & I32) -> dict.Ordering {
   let .(left: I32, right: I32) = pair;
-  if(lt_i32(left, right)) {
-    dict.lt()
-  } else if(eq_i32(left, right)) {
-    dict.eq()
+  if (lt_i32(left, right)) {
+    dict.lt();
+  } else if (eq_i32(left, right)) {
+    dict.eq();
   } else {
-    dict.gt()
-  }
+    dict.gt();
+  };
 }
 
 pub fn eq_pair(pair: I32 & I32) -> Bool { let .(left: I32, right: I32) = pair; eq_i32(left, right) }

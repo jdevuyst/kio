@@ -22,52 +22,52 @@ pub type Event =
 fn invalid(reason: String) -> Event { Invalid.mk(reason).>widen_sum }
 
 fn decode(tag: String, name: String, message: String, count: I32) -> Event {
-  if(arith.lt_i32(count, 0)) {
-    invalid("negative count")
-  } else if(text.string_eq(tag, "suite")) {
-    if(arith.leq_i32(count, 0)) {
-      Open_suite.mk(name).>widen_sum
+  if (arith.lt_i32(count, 0)) {
+    invalid("negative count");
+  } else if (text.string_eq(tag, "suite")) {
+    if (arith.leq_i32(count, 0)) {
+      Open_suite.mk(name).>widen_sum;
     } else {
-      invalid("suite count must be zero")
-    }
-  } else if(text.string_eq(tag, "end")) {
-    Close_suite.mk((name, count)).>widen_sum
+      invalid("suite count must be zero");
+    };
+  } else if (text.string_eq(tag, "end")) {
+    Close_suite.mk((name, count)).>widen_sum;
   } else {
     let test = (model.Name.mk(name), model.Message.mk(message), model.Count.mk(count));
-    if(text.string_eq(tag, "pass")) {
-      Passed_case.mk(test).>widen_sum
-    } else if(text.string_eq(tag, "fail")) {
-      Failed_case.mk(test).>widen_sum
-    } else if(text.string_eq(tag, "skip")) {
-      Skipped_case.mk(test).>widen_sum
+    if (text.string_eq(tag, "pass")) {
+      Passed_case.mk(test).>widen_sum;
+    } else if (text.string_eq(tag, "fail")) {
+      Failed_case.mk(test).>widen_sum;
+    } else if (text.string_eq(tag, "skip")) {
+      Skipped_case.mk(test).>widen_sum;
     } else {
-      invalid(text.string_concat("unknown event: ", tag))
-    }
-  }
+      invalid(text.string_concat("unknown event: ", tag));
+    };
+  };
 }
 
 fn read_count(tag: String, name: String, message: String) -> Event {
-  match(io.read_ascii_line()) {
+  match (io.read_ascii_line()) {
     .(raw: String) {
-      match(fmt.string_to_int(raw)) {
+      match (fmt.string_to_int(raw)) {
         .(count: I32) { decode(tag, name, message, count) };
-        .(_eof: .) { invalid(text.string_concat("invalid count: ", raw)) }
-      }
+        .(_eof: .) { invalid(text.string_concat("invalid count: ", raw)) };
+      };
     };
-    .(_eof: .) { invalid("truncated event: missing count") }
-  }
+    .(_eof: .) { invalid("truncated event: missing count") };
+  };
 }
 
 fn read_message(tag: String, name: String) -> Event {
-  match(io.read_ascii_line()) {
+  match (io.read_ascii_line()) {
     .(message: String) { read_count(tag, name, message) };
-    .(_eof: .) { invalid("truncated event: missing message") }
-  }
+    .(_eof: .) { invalid("truncated event: missing message") };
+  };
 }
 
 pub fn read(tag: String) -> Event {
-  match(io.read_ascii_line()) {
+  match (io.read_ascii_line()) {
     .(name: String) { read_message(tag, name) };
-    .(_eof: .) { invalid("truncated event: missing name") }
-  }
+    .(_eof: .) { invalid("truncated event: missing name") };
+  };
 }

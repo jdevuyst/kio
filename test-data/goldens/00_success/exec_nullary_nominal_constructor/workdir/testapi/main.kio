@@ -9,5 +9,5 @@ type { Const[A]: I32 { mk; get } }
 pub fn main() {
   let value = Const.get(.{ Const.mk[I32](11) }(()));
   io.print(fmt.int_to_string(value));
-  io.print("\n")
+  io.print("\n");
 }

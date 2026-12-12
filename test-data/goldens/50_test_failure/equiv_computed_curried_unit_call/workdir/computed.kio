@@ -3,17 +3,17 @@ mod computed;
 host type T;
 
 fn getf(_k: T) -> . -> T -> T {
-  .(_u: .)(b: T) -> T { b }
+  .(_u: .)(b: T) -> T { b };
 }
 
 fn f2(_u: .)(_v: .)(b: T) -> T { b }
 
 equiv computed_unit_call(k: T, y: T) {
   getf(k)()(y);
-  y
+  y;
 }
 
 equiv following_group_stays_distinct(y: T, z: T) {
   f2()()(y);
-  f2()()(z)
+  f2()()(z);
 }

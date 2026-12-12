@@ -5,7 +5,7 @@ rec(
   // loop boundary
 ) fn f() {
   // body boundary
-  ()
+  ();
 }
 
 /// Member documentation.

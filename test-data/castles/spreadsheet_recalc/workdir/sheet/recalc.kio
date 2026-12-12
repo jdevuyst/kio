@@ -24,47 +24,47 @@ pub type Change = { Put_number: I32 } | { Put_formula: Expr } | { Clear: . };
 pub type Edit = { Edit_at: Addr; Edit_kind: Change };
 
 pub fn number_edit(a: Addr, n: I32) -> Edit {
-  (Edit_at.mk(a), Edit_kind.mk((Put_number.mk(n).>widen_sum)[Change]))
+  (Edit_at.mk(a), Edit_kind.mk((Put_number.mk(n).>widen_sum)[Change]));
 }
 
 pub fn formula_edit(a: Addr, e: Expr) -> Edit {
-  (Edit_at.mk(a), Edit_kind.mk((Put_formula.mk(e).>widen_sum)[Change]))
+  (Edit_at.mk(a), Edit_kind.mk((Put_formula.mk(e).>widen_sum)[Change]));
 }
 
 pub fn clear_edit(a: Addr) -> Edit {
-  (Edit_at.mk(a), Edit_kind.mk((Clear.mk(()).>widen_sum)[Change]))
+  (Edit_at.mk(a), Edit_kind.mk((Clear.mk(()).>widen_sum)[Change]));
 }
 
 pub fn edit_addr(e: Edit) -> Addr {
-  e.>select { Edit_at.get }
+  e.>select { Edit_at.get };
 }
 
 pub fn fold_edit[R](e: Edit, on_number: I32 -> R, on_formula: Expr -> R, on_clear: R) -> R {
   let change = e.>select { Edit_kind.get };
-  match(change) {
+  match (change) {
     (
-    , .(n: Put_number) {
-        on_number(n.>select { Put_number.get })
-      }
-    , .(f: Put_formula) {
-        on_formula(f.>select { Put_formula.get })
-      }
-    , .(_c: Clear) { on_clear }
-    )
-  }
+      , .(n: Put_number) {
+          on_number(n.>select { Put_number.get });
+        }
+      , .(f: Put_formula) {
+          on_formula(f.>select { Put_formula.get });
+        }
+      , .(_c: Clear) { on_clear }
+      );
+  };
 }
 
 fn apply_edit(s: Sheet, e: Edit) -> Sheet {
-  set_content(
-  , s
-  , edit_addr(e)
-  , fold_edit(
-    , e
-    , .(n: I32) { number_content(n) }
-    , .(x: Expr) { formula_content(x) }
-    , blank_content()
-    )
-  )
+  set_content (
+    , s
+    , edit_addr(e)
+    , fold_edit (
+        , e
+        , .(n: I32) { number_content(n) }
+        , .(x: Expr) { formula_content(x) }
+        , blank_content()
+        )
+    );
 }
 
 /// The current sheet's shape: inverted edges, cycle, evaluation order.
@@ -73,53 +73,53 @@ pub type Plan = { Plan_deps: Deps; Plan_cycle: List[Addr]; Plan_order: List[Addr
 pub fn build_plan(s: Sheet) -> Plan {
   let edges = build_deps(s);
   let cyc = cycle_cells(s);
-  (Plan_deps.mk(edges), Plan_cycle.mk(cyc), Plan_order.mk(topo_order(s, edges, cyc)))
+  (Plan_deps.mk(edges), Plan_cycle.mk(cyc), Plan_order.mk(topo_order(s, edges, cyc)));
 }
 
 pub fn plan_cycle(p: Plan) -> List[Addr] {
-  p.>select { Plan_cycle.get }
+  p.>select { Plan_cycle.get };
 }
 
 pub fn plan_order(p: Plan) -> List[Addr] {
-  p.>select { Plan_order.get }
+  p.>select { Plan_order.get };
 }
 
 /// Evaluate `todo` in order, threading each result into the store the next
 /// cell reads. A cell on a cycle has no well-founded value to compute, so it
 /// is settled as `#CYCLE` instead.
 rec(loop) fn eval_onto(s: Sheet, cyc: List[Addr], todo: List[Addr], vals: Values) -> Values {
-  match(todo.>List.get) {
+  match (todo.>List.get) {
     (
-    , .(a: Addr, rest: List[Addr]) {
-        if(mem(cyc, a)) {
-          recur eval_onto(s, cyc, rest, set_value(vals, a, cycle_value()))
-        } else {
-          recur eval_onto(s, cyc, rest, set_value(vals, a, eval_cell(s, vals, a)))
+      , .(a: Addr, rest: List[Addr]) {
+          if (mem(cyc, a)) {
+            recur eval_onto(s, cyc, rest, set_value(vals, a, cycle_value()));
+          } else {
+            recur eval_onto(s, cyc, rest, set_value(vals, a, eval_cell(s, vals, a)));
+          };
         }
-      }
-    , .(_empty: .) { vals }
-    )
-  }
+      , .(_empty: .) { vals }
+      );
+  };
 }
 
 /// The opening pass: settle the cycling cells, then evaluate the rest once.
 pub fn full_eval(s: Sheet, p: Plan) -> Values {
-  eval_onto(s, plan_cycle(p), append(plan_cycle(p), plan_order(p)), empty_values())
+  eval_onto(s, plan_cycle(p), append(plan_cycle(p), plan_order(p)), empty_values());
 }
 
 rec(loop) fn close(deps: Deps, frontier: List[Addr], seen: List[Addr]) -> List[Addr] {
-  match(frontier.>List.get) {
+  match (frontier.>List.get) {
     (
-    , .(a: Addr, rest: List[Addr]) {
-        if(mem(seen, a)) {
-          recur close(deps, rest, seen)
-        } else {
-          recur close(deps, append(rest, deps_of(deps, a)), cons(a, seen))
+      , .(a: Addr, rest: List[Addr]) {
+          if (mem(seen, a)) {
+            recur close(deps, rest, seen);
+          } else {
+            recur close(deps, append(rest, deps_of(deps, a)), cons(a, seen));
+          };
         }
-      }
-    , .(_empty: .) { seen }
-    )
-  }
+      , .(_empty: .) { seen }
+      );
+  };
 }
 
 /// The cells an edit at `a` can change: `a` itself, plus everything that
@@ -128,7 +128,7 @@ rec(loop) fn close(deps: Deps, frontier: List[Addr], seen: List[Addr]) -> List[A
 /// graph that cycles.
 pub fn dirty_set(deps: Deps, a: Addr) -> List[Addr] {
   let seen = close(deps, one(a), nil[Addr]);
-  filter(all_addrs(), .(c: Addr) { mem(seen, c) })
+  filter(all_addrs(), .(c: Addr) { mem(seen, c) });
 }
 
 pub type Step = {
@@ -138,35 +138,35 @@ pub type Step = {
   Step_dirty: List[Addr];
   Step_order: List[Addr];
   Step_recomputed: I32;
-  Step_skipped: I32
+  Step_skipped: I32;
 };
 
 pub fn step_sheet(st: Step) -> Sheet {
-  st.>select { Step_sheet.get }
+  st.>select { Step_sheet.get };
 }
 
 pub fn step_values(st: Step) -> Values {
-  st.>select { Step_values.get }
+  st.>select { Step_values.get };
 }
 
 pub fn step_plan(st: Step) -> Plan {
-  st.>select { Step_plan.get }
+  st.>select { Step_plan.get };
 }
 
 pub fn step_dirty(st: Step) -> List[Addr] {
-  st.>select { Step_dirty.get }
+  st.>select { Step_dirty.get };
 }
 
 pub fn step_order(st: Step) -> List[Addr] {
-  st.>select { Step_order.get }
+  st.>select { Step_order.get };
 }
 
 pub fn step_recomputed(st: Step) -> I32 {
-  st.>select { Step_recomputed.get }
+  st.>select { Step_recomputed.get };
 }
 
 pub fn step_skipped(st: Step) -> I32 {
-  st.>select { Step_skipped.get }
+  st.>select { Step_skipped.get };
 }
 
 /// Apply one edit and recompute the minimum: the dirty cells on a cycle
@@ -183,12 +183,12 @@ pub fn recalc(s: Sheet, vals: Values, e: Edit) -> Step {
   let vals2 = eval_onto(next, plan_cycle(p), order, vals);
   let count = len(order);
   (
-  , Step_sheet.mk(next)
-  , Step_values.mk(vals2)
-  , Step_plan.mk(p)
-  , Step_dirty.mk(dirty)
-  , Step_order.mk(order)
-  , Step_recomputed.mk(count)
-  , Step_skipped.mk(sub_i32(cell_count(), count))
-  )
+    , Step_sheet.mk(next)
+    , Step_values.mk(vals2)
+    , Step_plan.mk(p)
+    , Step_dirty.mk(dirty)
+    , Step_order.mk(order)
+    , Step_recomputed.mk(count)
+    , Step_skipped.mk(sub_i32(cell_count(), count))
+    );
 }

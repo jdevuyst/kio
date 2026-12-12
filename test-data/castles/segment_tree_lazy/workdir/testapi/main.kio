@@ -28,16 +28,20 @@ pub fn main() {
   let source = initial();
   let t = build(source, leaf_count());
   let base = build_brute(source);
-  line(cat3(
-  , "segment_tree_lazy -- "
-  , num(leaf_count())
-  , cat3(" cells, ", num(op_count()), " operations")
-  ));
+  line (
+    , cat3 (
+        , "segment_tree_lazy -- "
+        , num(leaf_count())
+        , cat3(" cells, ", num(op_count()), " operations")
+        )
+    );
   line("");
   dump("initial array", source, leaf_count());
   line("");
-  line("replay -- each operation runs on the lazy tree and on the reference "
-       "array");
+  line (
+    , "replay -- each operation runs on the lazy tree and on the reference "
+      "array"
+    );
   let all_agree = replay(t, base, script_table());
   line("");
   let seen = visits(t);
@@ -67,5 +71,5 @@ pub fn main() {
   line("verdict");
   verdict("every query answer agreed", all_agree);
   verdict("final arrays identical", arrays_match);
-  verdict("ANSWERS AGREE", and(all_agree, arrays_match))
+  verdict("ANSWERS AGREE", and(all_agree, arrays_match));
 }

@@ -10,7 +10,7 @@ import testapi/array {
   fn array_len;
   fn array_make_empty;
   fn array_push;
-  fn array_swap
+  fn array_swap;
 }
 import testapi/fmt { fn int_to_string }
 import testapi/io { fn print }
@@ -45,7 +45,7 @@ fn make_input() -> Array[I32] {
   array_push(a, 7);
   array_push(a, 4);
   array_push(a, 6);
-  a
+  a;
 }
 
 // Decide the next `(i, j)` pair after one partition step. Pivot
@@ -75,14 +75,14 @@ fn make_input() -> Array[I32] {
 fn next_cursors(arr: Array[I32], pivot: I32, i: I32, j: I32) -> I32 & I32 {
   let i_in_place = leq_i32(array_get(arr, i), pivot);
   let j_in_place = leq_i32(pivot, array_get(arr, j));
-  if(i_in_place) {
-    if(j_in_place) { (add_i32(i, 1), sub_i32(j, 1)) } else { (add_i32(i, 1), j) }
-  } else if(j_in_place) {
-    (i, sub_i32(j, 1))
+  if (i_in_place) {
+    if (j_in_place) { (add_i32(i, 1), sub_i32(j, 1)) } else { (add_i32(i, 1), j) };
+  } else if (j_in_place) {
+    (i, sub_i32(j, 1));
   } else {
     array_swap(arr, i, j);
-    (add_i32(i, 1), sub_i32(j, 1))
-  }
+    (add_i32(i, 1), sub_i32(j, 1));
+  };
 }
 
 // Hoare-style partition step over `(i, j)` cursors. State is
@@ -90,11 +90,11 @@ fn next_cursors(arr: Array[I32], pivot: I32, i: I32, j: I32) -> I32 & I32 {
 // final `j` for the caller's `array_swap(arr, lo, j)` pivot-
 // placement step.
 fn partition_step(arr: Array[I32], pivot: I32, i: I32, j: I32) -> (I32 & I32) | I32 {
-  if(leq_i32(i, j)) {
-    widen_sum(next_cursors(arr, pivot, i, j))[(I32 & I32) | I32]
+  if (leq_i32(i, j)) {
+    widen_sum(next_cursors(arr, pivot, i, j))[(I32 & I32) | I32];
   } else {
-    widen_sum(j)[(I32 & I32) | I32]
-  }
+    widen_sum(j)[(I32 & I32) | I32];
+  };
 }
 
 // Drive the partition step over `[lo, hi]` with pivot
@@ -103,16 +103,16 @@ fn partition_step(arr: Array[I32], pivot: I32, i: I32, j: I32) -> (I32 & I32) | 
 fn partition(arr: Array[I32], lo: I32, hi: I32) -> I32 {
   let pivot = array_get(arr, lo);
   let j =
-    loop[I32 & I32][I32](
-    , .(state: I32 & I32) -> (I32 & I32) | I32 {
-        match(state) {
-          .(i: I32, jj: I32) { partition_step(arr, pivot, i, jj) }
+    loop[I32 & I32][I32] (
+      , .(state: I32 & I32) -> (I32 & I32) | I32 {
+          match (state) {
+            .(i: I32, jj: I32) { partition_step(arr, pivot, i, jj) };
+          };
         }
-      }
-    , (add_i32(lo, 1), hi)
-    );
+      , (add_i32(lo, 1), hi)
+      );
   array_swap(arr, lo, j);
-  j
+  j;
 }
 
 // Worklist-driven outer recursion. State is the pending list of
@@ -121,29 +121,31 @@ fn partition(arr: Array[I32], lo: I32, hi: I32) -> I32 {
 // and continues; otherwise partitions and enqueues the two
 // halves. Exits with `()` when the worklist is empty.
 fn quicksort_step(arr: Array[I32], worklist: List[I32 & I32]) -> List[I32 & I32] | . {
-  match(worklist.>List.get) {
+  match (worklist.>List.get) {
     (
-    , .(job: I32 & I32, rest: List[I32 & I32]) {
-        widen_sum(match(job) {
-          .(lo: I32, hi: I32) {
-            if(leq_i32(hi, lo)) {
-              rest
-            } else {
-              let p = partition(arr, lo, hi);
-              // Push (lo, p - 1) and (p + 1, hi) onto the
-              // worklist. Order doesn't matter for correctness
-              // (sets of sub-ranges are independent), but
-              // walking left-first keeps the trace easier to
-              // think about.
-              let with_right = push((add_i32(p, 1), hi), rest);
-              push((lo, sub_i32(p, 1)), with_right)
-            }
-          }
-        })[List[I32 & I32] | .]
-      }
-    , .(_empty: .) { widen_sum(())[List[I32 & I32] | .] }
-    )
-  }
+      , .(job: I32 & I32, rest: List[I32 & I32]) {
+          widen_sum (
+            , match (job) {
+                .(lo: I32, hi: I32) {
+                  if (leq_i32(hi, lo)) {
+                    rest;
+                  } else {
+                    let p = partition(arr, lo, hi);
+                    // Push (lo, p - 1) and (p + 1, hi) onto the
+                    // worklist. Order doesn't matter for correctness
+                    // (sets of sub-ranges are independent), but
+                    // walking left-first keeps the trace easier to
+                    // think about.
+                    let with_right = push((add_i32(p, 1), hi), rest);
+                    push((lo, sub_i32(p, 1)), with_right);
+                  };
+                };
+              }
+            )[List[I32 & I32] | .];
+        }
+      , .(_empty: .) { widen_sum(())[List[I32 & I32] | .] }
+      );
+  };
 }
 
 // In-place quicksort over `arr`. The initial worklist is one
@@ -152,7 +154,7 @@ fn quicksort_step(arr: Array[I32], worklist: List[I32 & I32]) -> List[I32 & I32]
 fn quicksort(arr: Array[I32]) -> Array[I32] {
   let initial = push((0, sub_i32(array_len(arr), 1)), nil[I32 & I32](()));
   let _ = loop(.(wl: List[I32 & I32]) -> List[I32 & I32] | . { quicksort_step(arr, wl) }, initial);
-  arr
+  arr;
 }
 
 // Render an `Array(I32)` as comma-separated decimals — same
@@ -160,31 +162,33 @@ fn quicksort(arr: Array[I32]) -> Array[I32] {
 // `(acc, i)`; appends a leading "," before every cell but the
 // first.
 fn render_step(arr: Array[I32], acc: String, i: I32) -> (String & I32) | String {
-  if(leq_i32(i, sub_i32(array_len(arr), 1))) {
-    widen_sum(if(leq_i32(i, 0)) {
-      (int_to_string(array_get(arr, i)), add_i32(i, 1))
-    } else {
-      (string_concat(acc, string_concat(",", int_to_string(array_get(arr, i)))), add_i32(i, 1))
-    })[(String & I32) | String]
+  if (leq_i32(i, sub_i32(array_len(arr), 1))) {
+    widen_sum (
+      , if (leq_i32(i, 0)) {
+          (int_to_string(array_get(arr, i)), add_i32(i, 1));
+        } else {
+          (string_concat(acc, string_concat(",", int_to_string(array_get(arr, i)))), add_i32(i, 1));
+        }
+      )[(String & I32) | String];
   } else {
-    widen_sum(acc)[(String & I32) | String]
-  }
+    widen_sum(acc)[(String & I32) | String];
+  };
 }
 
 fn render_csv(arr: Array[I32]) -> String {
-  loop[String & I32][String](
-  , .(state: String & I32) -> (String & I32) | String {
-      match(state) {
-        .(acc: String, i: I32) { render_step(arr, acc, i) }
+  loop[String & I32][String] (
+    , .(state: String & I32) -> (String & I32) | String {
+        match (state) {
+          .(acc: String, i: I32) { render_step(arr, acc, i) };
+        };
       }
-    }
-  , ("", 0)
-  )
+    , ("", 0)
+    );
 }
 
 pub fn main() {
   let arr = make_input();
   let sorted = quicksort(arr);
   print(render_csv(sorted));
-  print("\n")
+  print("\n");
 }

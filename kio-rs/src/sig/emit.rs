@@ -11,8 +11,8 @@
 //! Declarations are rendered through the regular-module pretty-printer
 //! (`crate::pretty`) so the recorded Kio′ signatures read exactly as a
 //! user would write them, then re-indented to sit inside the sig
-//! framing. Enclosing sequences place semicolons between the resulting
-//! suffix-free declarations and sections after canonical ordering.
+//! framing. Within each multiline block, the renderer appends one semicolon
+//! to each declaration or section after canonical ordering.
 
 use crate::ast::{
     Import, Item, SigChangeSet, SigItem, SigItemRef, SigModuleSection, SigVersion, SignatureFile,
@@ -106,13 +106,9 @@ impl SignatureRenderer {
     }
 
     fn emit_entries(&self, out: &mut String, entries: Vec<String>) {
-        let entries: Vec<_> = entries
-            .into_iter()
-            .filter(|entry| !entry.is_empty())
-            .collect();
-        if !entries.is_empty() {
-            out.push_str(&entries.join(";\n"));
-            out.push('\n');
+        for entry in entries.into_iter().filter(|entry| !entry.is_empty()) {
+            out.push_str(&entry);
+            out.push_str(";\n");
         }
     }
 
@@ -633,7 +629,7 @@ mod tests {
     }
 
     #[test]
-    fn signature_semicolons_join_sorted_sections_imports_and_declarations() {
+    fn signature_semicolons_terminate_each_sorted_block_entry() {
         let source = "sig demo v(1);
             v(1) { ;
                 with { ; mod z { type Z = .; }; mod a { type A = .; }; };
@@ -656,15 +652,14 @@ mod tests {
         let reparsed = crate::pass::parser::parse_signature_file(&rendered, None).unwrap();
         assert_eq!(rendered, emit_signature_file(&reparsed));
         for expected in [
-            "type A = .\n",
+            "type A = .;\n",
             "    };\n    mod z",
             "  };\n  breaking",
             "      z.Z;\n      mod y",
             "    };\n    modify",
             "    };\n    remove",
-            "      a.old;\n      z.old\n",
-            "  };\n  nonbreaking",
-            "        import a as a;\n        import z as z;\n        type A = a.A;\n        type B = z.Z;\n        host type Z;\n        pub pure fn run(value: A) -> A\n",
+            "      a.old;\n      z.old;\n    };\n  };\n  nonbreaking",
+            "        import a as a;\n        import z as z;\n        type A = a.A;\n        type B = z.Z;\n        host type Z;\n        pub pure fn run(value: A) -> A;\n      };\n    };\n  };\n}\n",
         ] {
             assert!(
                 rendered.contains(expected),
@@ -731,6 +726,16 @@ mod tests {
             assert_eq!(rendered.matches(comment).count(), 1, "{rendered}");
         }
         assert!(rendered.find("// a note").unwrap() < rendered.find("// z note").unwrap());
+        assert!(
+            rendered.contains(
+                "pub fn run(value: Item) -> Item;\n        // module closer\n      };\n      // add closer"
+            ),
+            "{rendered}"
+        );
+        assert!(
+            rendered.ends_with("  };\n  // version closer\n}\n// file closer\n"),
+            "{rendered}"
+        );
         let reparsed = crate::pass::parser::parse_signature_file(&rendered, None).unwrap();
         assert_eq!(rendered, emit_signature_file(&reparsed));
     }

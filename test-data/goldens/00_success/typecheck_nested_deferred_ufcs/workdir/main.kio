@@ -3,7 +3,7 @@ mod main;
 type { Marker: . { mk; get } }
 
 fn from_marker[A](_marker: Marker) -> A -> A {
-  .(value: A) -> A { value }
+  .(value: A) -> A { value };
 }
 
 fn view[S][A](get: S -> A, value: S) -> A { get(value) }

@@ -72,7 +72,7 @@ grep -q 'modify' app.sig.kio || {
 }
 # The reshaped signature `pub fn f() -> H` (no parameter) is the body of
 # the modify; it must not have been recorded as a remove of `f`.
-grep -q '^[[:space:]]*pub fn f() -> H$' app.sig.kio || {
+grep -q '^[[:space:]]*pub fn f() -> H;$' app.sig.kio || {
   # shellcheck disable=SC2016
   printf 'the modify block must carry the reshaped `pub fn f() -> H`\n' >&2
   cat app.sig.kio >&2

@@ -18,7 +18,7 @@ pub fn seed(value: I32) -> I32 { value }
 pub fn finish(acc: I32) -> String { print("finalize\n"); i32_to_string(acc) }
 
 pub fn append_pair(acc: I32, key: I32, value: I32) -> I32 {
-  add_i32(mul_i32(acc, 100), add_i32(mul_i32(key, 10), value))
+  add_i32(mul_i32(acc, 100), add_i32(mul_i32(key, 10), value));
 }
 
 pub fn seed_pair(key: I32, value: I32) -> I32 { add_i32(10000, add_i32(mul_i32(key, 10), value)) }

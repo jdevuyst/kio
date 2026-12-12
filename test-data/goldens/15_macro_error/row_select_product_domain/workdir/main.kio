@@ -9,5 +9,5 @@ type { B: . { mk; get } }
 fn compound(_value: A & B) { () }
 
 fn rejected() {
-  (A.mk(()), B.mk(())).>select { compound }
+  (A.mk(()), B.mk(())).>select { compound };
 }

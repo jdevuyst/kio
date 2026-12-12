@@ -18,7 +18,7 @@ import gc/report {
   fn print_plan;
   fn print_relocation;
   fn print_sweep;
-  fn print_verify
+  fn print_verify;
 }
 import gc/sweep { type Live_objects; fn sweep }
 import gc/verify { fn audit }
@@ -49,5 +49,5 @@ pub fn main() {
   blank();
   print_heap("heap after gc", cells);
   blank();
-  print_verify(audit(cells, roots, census.>select { Live_objects.get }))
+  print_verify(audit(cells, roots, census.>select { Live_objects.get }));
 }

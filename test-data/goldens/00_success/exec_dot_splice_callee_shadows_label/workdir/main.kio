@@ -20,5 +20,5 @@ fn through_splice(n: I32) -> I32 { let once = n.>id; once.>snd(once) }
 
 equiv dot_splice_values() {
   (1[I32].>id, through_splice(2[I32]));
-  (1[I32], 2[I32])
+  (1[I32], 2[I32]);
 }

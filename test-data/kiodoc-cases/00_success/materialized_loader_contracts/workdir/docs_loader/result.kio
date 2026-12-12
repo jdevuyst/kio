@@ -56,7 +56,7 @@ pub fn ev_done(v: Value) -> Eval_result { widen_sum(Ev_done.mk(v))[Ev_done | Ev_
 
 /// Builds the stuck result from its reason.
 pub fn ev_stuck(reason: String) -> Eval_result {
-  widen_sum(Ev_stuck.mk(reason))[Ev_done | Ev_stuck]
+  widen_sum(Ev_stuck.mk(reason))[Ev_done | Ev_stuck];
 }
 
 /// The stuck result's reason.
@@ -70,17 +70,17 @@ pub fn call_stuck(reason: String) -> Call_result { widen_sum(Ev_stuck.mk(reason)
 
 /// Requests that the evaluator drive an interpreted loop step.
 pub fn call_fold(step: Value, init: Value) -> Call_result {
-  widen_sum(Ev_fold.mk((step, init)))[Call_result]
+  widen_sum(Ev_fold.mk((step, init)))[Call_result];
 }
 
 /// Requests that the evaluator apply a guest closure once; the result is
 /// the host call's result.
 pub fn call_apply(f: Value, arg: Value) -> Call_result {
-  widen_sum(Ev_apply.mk((f, arg)))[Call_result]
+  widen_sum(Ev_apply.mk((f, arg)))[Call_result];
 }
 
 /// Requests an application followed by a re-dispatch of `cont` with
 /// `(result & state)`.
 pub fn call_apply_then(f: Value, arg: Value, cont: Host_fn, state: Value) -> Call_result {
-  widen_sum(Ev_apply_then.mk((f, (arg, (cont, state)))))[Call_result]
+  widen_sum(Ev_apply_then.mk((f, (arg, (cont, state)))))[Call_result];
 }

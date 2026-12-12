@@ -16,9 +16,9 @@ fn text(_unit: .) -> String { "nested" }
 fn surface() -> Surface { (Combine.mk(combine), Text.mk(text)) }
 
 fn render(value: Surface) -> String {
-  match((value.>select { Combine.get })(("argument", (value.>select { Text.get })(())))) {
-    .(result: String) { result }
-  }
+  match ((value.>select { Combine.get })(("argument", (value.>select { Text.get })(())))) {
+    .(result: String) { result };
+  };
 }
 
 pub fn main() { print(render(surface())) }

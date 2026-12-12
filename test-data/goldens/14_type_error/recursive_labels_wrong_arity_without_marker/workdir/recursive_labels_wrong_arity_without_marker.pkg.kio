@@ -3,10 +3,10 @@ pkg recursive_labels_wrong_arity_without_marker;
 build {
   target js {
     out "out/js/";
-    baseline es2020
-  }
+    baseline es2020;
+  };
 }
 
 bridge {
-  main
+  main;
 }

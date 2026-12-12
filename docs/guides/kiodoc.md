@@ -140,7 +140,7 @@ fn example() {
 
 ```kio {@demo}
 let x = id(());
-x
+x;
 ```
 
 Substitution is literal: a marker at module scope accepts declarations, not

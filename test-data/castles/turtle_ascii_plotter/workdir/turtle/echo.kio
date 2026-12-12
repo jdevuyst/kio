@@ -20,58 +20,58 @@ import turtle/text as text;
 fn line(indent: String, body: String) { print(text.cat3(indent, body, "\n")) }
 
 fn pen_text(down: Bool) -> String {
-  if(down) { "pen down" } else { "pen up" }
+  if (down) { "pen down" } else { "pen up" };
 }
 
 fn turn_text(right: Bool) -> String {
-  if(right) { "turn right" } else { "turn left" }
+  if (right) { "turn right" } else { "turn left" };
 }
 
 rec(loop) {
   /// Print every command of `b`, indented `depth` levels deep.
   pub fn echo_block(b: list.List[cmd.Command], depth: I32) { recur walk(b, depth) };
   fn walk(b: list.List[cmd.Command], depth: I32) {
-    match(list.uncons(b)) {
+    match (list.uncons(b)) {
       (
-      , .(c: cmd.Command, rest: list.List[cmd.Command]) {
-          recur(cont) emit(c, depth);
-          recur walk(rest, depth)
-        }
-      , .(_empty: .) { () }
-      )
-    }
+        , .(c: cmd.Command, rest: list.List[cmd.Command]) {
+            recur(cont) emit(c, depth);
+            recur walk(rest, depth);
+          }
+        , .(_empty: .) { () }
+        );
+    };
   };
   /// One command and, when it is a `repeat`, everything under it.
   fn emit(c: cmd.Command, depth: I32) {
     let indent = text.spaces(mul_i32(depth, 2));
-    match(cmd.un_command(c)) {
+    match (cmd.un_command(c)) {
       (
-      , .(p: cmd.Pen_cmd) {
-          line(indent, pen_text(p.>select { cmd.Pen_cmd.get }))
-        }
-      , .(m: cmd.Move_cmd) {
-          line(indent, text.cat2("move ", text.num(m.>select { cmd.Move_cmd.get })))
-        }
-      , .(t: cmd.Turn_cmd) {
-          line(indent, turn_text(t.>select { cmd.Turn_cmd.get }))
-        }
-      , .(g: cmd.Goto_cmd) {
-          let .(x: I32, y: I32) = g.>select { cmd.Goto_cmd.get };
-          line(indent, text.cat4("goto ", text.num(x), " ", text.num(y)))
-        }
-      , .(k: cmd.Mark_cmd) {
-          line(indent, text.cat2("mark ", text.num(k.>select { cmd.Mark_cmd.get })))
-        }
-      , .(r: cmd.Repeat_cmd) {
-          let .(n: I32, body: list.List[cmd.Command]) = r.>select { cmd.Repeat_cmd.get };
-          line(indent, text.cat2("repeat ", text.num(n)));
-          recur(cont) walk(body, add_i32(depth, 1));
-          line(indent, "end")
-        }
-      , .(u: cmd.Unknown_cmd) {
-          line(indent, text.cat2("unknown ", u.>select { cmd.Unknown_cmd.get }))
-        }
-      )
-    }
-  }
+        , .(p: cmd.Pen_cmd) {
+            line(indent, pen_text(p.>select { cmd.Pen_cmd.get }));
+          }
+        , .(m: cmd.Move_cmd) {
+            line(indent, text.cat2("move ", text.num(m.>select { cmd.Move_cmd.get })));
+          }
+        , .(t: cmd.Turn_cmd) {
+            line(indent, turn_text(t.>select { cmd.Turn_cmd.get }));
+          }
+        , .(g: cmd.Goto_cmd) {
+            let .(x: I32, y: I32) = g.>select { cmd.Goto_cmd.get };
+            line(indent, text.cat4("goto ", text.num(x), " ", text.num(y)));
+          }
+        , .(k: cmd.Mark_cmd) {
+            line(indent, text.cat2("mark ", text.num(k.>select { cmd.Mark_cmd.get })));
+          }
+        , .(r: cmd.Repeat_cmd) {
+            let .(n: I32, body: list.List[cmd.Command]) = r.>select { cmd.Repeat_cmd.get };
+            line(indent, text.cat2("repeat ", text.num(n)));
+            recur(cont) walk(body, add_i32(depth, 1));
+            line(indent, "end");
+          }
+        , .(u: cmd.Unknown_cmd) {
+            line(indent, text.cat2("unknown ", u.>select { cmd.Unknown_cmd.get }));
+          }
+        );
+    };
+  };
 }

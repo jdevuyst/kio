@@ -6,10 +6,10 @@ build {
   target rust {
     out "out/rust/";
     baseline v1_100;
-    crate_name "demo"
-  }
+    crate_name "demo";
+  };
 }
 
 bridge {
-  main
+  main;
 }

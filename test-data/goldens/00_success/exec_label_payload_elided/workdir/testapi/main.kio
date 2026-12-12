@@ -18,9 +18,9 @@ fn make_record(temp: I32, name: String) -> Celsius & Label { (Celsius.mk(temp), 
 // `Celsius & Label`; `match` destructures the product into
 // the two conjuncts and we return the `Label` arm.
 fn project_label(r: Celsius & Label) -> Label {
-  match(r) {
-    .(_c: Celsius, l: Label) { l }
-  }
+  match (r) {
+    .(_c: Celsius, l: Label) { l };
+  };
 }
 
 pub fn main() {
@@ -29,5 +29,5 @@ pub fn main() {
   print(int_to_string(Celsius.get(a)));
   print("\n");
   print(Label.get(project_label(r)));
-  print("\n")
+  print("\n");
 }

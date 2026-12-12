@@ -11,5 +11,5 @@ import testapi/io { fn print }
 pub fn main() {
   let a = .f[Bool];
   let b = .t[Bool];
-  if(a) { print("A\n") } else if(b) { print("B\n") } else { print("C\n") }
+  if (a) { print("A\n") } else if (b) { print("B\n") } else { print("C\n") };
 }

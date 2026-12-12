@@ -6,10 +6,10 @@ build {
   target rust {
     out "out/rust/";
     baseline v1_100;
-    thread_safety send_sync
-  }
+    thread_safety send_sync;
+  };
 }
 
 bridge {
-  api
+  api;
 }

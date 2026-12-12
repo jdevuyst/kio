@@ -9,5 +9,5 @@ pub fn main() {
   report.row("north", ledger.north_row());
   report.row("south", ledger.south_row());
   report.row("west", ledger.west_row());
-  report.row("total", ledger.total_row())
+  report.row("total", ledger.total_row());
 }

@@ -9,5 +9,5 @@ pub fn main() {
   let not_a_function = "hello"[String];
   let r = "world"[String];
   let _ = r.>not_a_function;
-  ()
+  ();
 }

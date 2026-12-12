@@ -12,11 +12,11 @@ pub type { Identity[A]: A { pub mk; pub get } }
 pub type { Functor[*F]: [A][B] ((A -> B) & F[A]) -> F[B] { pub mk; pub get } }
 
 fn box_functor() -> Functor[Box] {
-  Functor.mk(.[A][B](step, value) { Box.mk(step(Box.get(value))) })
+  Functor.mk(.[A][B](step, value) { Box.mk(step(Box.get(value))) });
 }
 
 fn identity_functor() -> Functor[Identity] {
-  Functor.mk(.[A][B](step, value) { Identity.mk(step(Identity.get(value))) })
+  Functor.mk(.[A][B](step, value) { Identity.mk(step(Identity.get(value))) });
 }
 
 fn derived_identity_functor() -> Functor[Identity] { derive[_]((box_functor, identity_functor)) }
@@ -25,11 +25,11 @@ fn use_derived() -> String {
   let functor = derived_identity_functor();
   let branded = Identity.mk("derive! functor"[String]);
   let mapped =
-    Functor.get(functor)[String][String](
-    , .(value) { string_concat(value, ": ok\n"[String]) }
-    , branded
-    );
-  Identity.get(mapped)
+    Functor.get(functor)[String][String] (
+      , .(value) { string_concat(value, ": ok\n"[String]) }
+      , branded
+      );
+  Identity.get(mapped);
 }
 
 pub fn main() { print(use_derived()) }

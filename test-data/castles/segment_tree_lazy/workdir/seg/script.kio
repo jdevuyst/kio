@@ -20,7 +20,7 @@ import testapi/array {
   fn array_make_empty;
   fn array_make_filled;
   fn array_push;
-  fn array_set
+  fn array_set;
 }
 import testapi/iter { fn loop }
 
@@ -58,14 +58,14 @@ fn set_op(i: I32, v: I32) -> Op { (Set_point.mk((i, v)).>widen_sum)[Op] }
 /// leave the band. It spreads the minimum around the array instead of parking
 /// it at one end, so a `min` query has somewhere interesting to look.
 rec(loop) fn fill_from(cells: Array[I32], i: I32, n: I32, value: I32) -> Array[I32] {
-  if(leq_i32(n, i)) {
-    cells
+  if (leq_i32(n, i)) {
+    cells;
   } else {
     array_set(cells, i, value);
     let stepped = add_i32(value, 9);
-    let wrapped = if(leq_i32(30, stepped)) { sub_i32(stepped, 37) } else { stepped };
-    recur fill_from(cells, add_i32(i, 1), n, wrapped)
-  }
+    let wrapped = if (leq_i32(30, stepped)) { sub_i32(stepped, 37) } else { stepped };
+    recur fill_from(cells, add_i32(i, 1), n, wrapped);
+  };
 }
 
 pub fn initial() -> Array[I32] { let n = leaf_count(); fill_from(array_make_filled(n, 0), 0, n, 4) }
@@ -74,7 +74,7 @@ fn row(table: Array[I32], code: I32, p0: I32, p1: I32, p2: I32) {
   array_push(table, code);
   array_push(table, p0);
   array_push(table, p1);
-  array_push(table, p2)
+  array_push(table, p2);
 }
 
 /// The eighteen scripted operations, in order. Rows 3, 6, 14 and 17 each stop
@@ -103,7 +103,7 @@ pub fn script_table() -> Array[I32] {
   row(t, code_min, 24, 39, 0);
   row(t, code_add, 0, 63, -2);
   row(t, code_sum, 0, 63, 0);
-  t
+  t;
 }
 
 pub fn op_at(table: Array[I32], k: I32) -> Op {
@@ -112,13 +112,13 @@ pub fn op_at(table: Array[I32], k: I32) -> Op {
   let p0 = array_get(table, add_i32(at, 1));
   let p1 = array_get(table, add_i32(at, 2));
   let p2 = array_get(table, add_i32(at, 3));
-  if(int_eq(code, code_add)) {
-    add_op(p0, p1, p2)
-  } else if(int_eq(code, code_sum)) {
-    sum_op(p0, p1)
-  } else if(int_eq(code, code_min)) {
-    min_op(p0, p1)
+  if (int_eq(code, code_add)) {
+    add_op(p0, p1, p2);
+  } else if (int_eq(code, code_sum)) {
+    sum_op(p0, p1);
+  } else if (int_eq(code, code_min)) {
+    min_op(p0, p1);
   } else {
-    set_op(p0, p1)
-  }
+    set_op(p0, p1);
+  };
 }

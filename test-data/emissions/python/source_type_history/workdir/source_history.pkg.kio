@@ -3,11 +3,11 @@ pkg source_history;
 build {
   target python {
     out "out/python/";
-    baseline v3_10
-  }
+    baseline v3_10;
+  };
 }
 
 bridge {
   api;
-  later
+  later;
 }

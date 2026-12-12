@@ -15,7 +15,7 @@ fn receiver() -> Bind[Box] { print("receiver\n"); bind }
 fn display(value: String) -> Box[.] { print(value); pure(()) }
 
 fn sequence() -> Box[String] {
-  do(receiver()) {
+  do (receiver()) {
     let .x. <- pure(("unused"[String], "sequence pair\n"[String]));
     display(x2);
     let .x. <- pure(("unused"[String], "unused"[String], "sequence triple\n"[String]));
@@ -25,8 +25,8 @@ fn sequence() -> Box[String] {
     display(x1);
     let .y. = "sequence different\n"[String];
     display(x2);
-    pure(y1)
-  }
+    pure(y1);
+  };
 }
 
 fn x9(first: String, _second: .) -> String { first }
@@ -42,25 +42,24 @@ fn pair(value: String & String) -> String { let .x. = value; x2 }
 fn identity(value: String) -> String { value }
 
 fn lambda_shadow() -> String {
-  .x. { print(x2); let .x. = ("unused"[String], "unused"[String], "lambda binding\n"[String]); x3 }((
-  , "unused"[String]
-  , "lambda pair\n"[String]
-  ))
+  .x. { print(x2); let .x. = ("unused"[String], "unused"[String], "lambda binding\n"[String]); x3 } (
+    , ("unused"[String], "lambda pair\n"[String])
+    );
 }
 
 equiv numbered_pair[A][B](first: A, second: B) {
   .{ let .x. = (first, second); (x1, x2) }();
-  (first, second)
+  (first, second);
 }
 
 equiv numbered_tail[A][B][C](first: A, second: B, third: C) {
   .{ let .x. = (first, (second, third)); x2 }();
-  (second, third)
+  (second, third);
 }
 
 equiv numbered_sequence[A](value: A) {
-  do(bind) { let .x. <- pure(value); pure(x1) };
-  pure(value)
+  do (bind) { let .x. <- pure(value); pure(x1) };
+  pure(value);
 }
 
 pub fn main() {
@@ -87,5 +86,5 @@ pub fn main() {
   print(x1 + ());
   let .once. = make();
   print(once1);
-  print(Box.get(sequence()))
+  print(Box.get(sequence()));
 }

@@ -14,10 +14,10 @@ fn unit_value_with_unit_sum_target() -> . | String { left_user(())[. | String] }
 equiv placeholder_preserves_value(s: String) {
   expected_target(s);
   default_target(s);
-  s
+  s;
 }
 
 equiv explicit_sum_target() {
   unit_value_with_unit_sum_target();
-  __left__[.][String](())
+  __left__[.][String](());
 }

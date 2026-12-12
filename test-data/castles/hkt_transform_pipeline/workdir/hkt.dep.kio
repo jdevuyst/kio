@@ -1,7 +1,7 @@
 dep hkt;
 
 source {
-  path "../../../poc/hkt/workdir/hkt.pkg.kio"
+  path "../../../poc/hkt/workdir/hkt.pkg.kio";
 }
 
 rehost hkt/macros/testapi to testapi;

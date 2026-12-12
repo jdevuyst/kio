@@ -3,10 +3,10 @@ pkg contacts;
 build {
   target rust {
     out "out/rust/";
-    baseline v1_100
-  }
+    baseline v1_100;
+  };
 }
 
 bridge {
-  contacts
+  contacts;
 }

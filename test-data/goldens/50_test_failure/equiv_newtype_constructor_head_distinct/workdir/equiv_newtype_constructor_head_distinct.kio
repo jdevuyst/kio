@@ -10,5 +10,5 @@ type { Right: T { mk; get } }
 
 equiv constructor_head_distinct(value: T) {
   observe(Left.mk(value));
-  observe(Right.mk(value))
+  observe(Right.mk(value));
 }

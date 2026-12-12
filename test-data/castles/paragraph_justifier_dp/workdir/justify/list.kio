@@ -17,46 +17,46 @@ pub rec type { List[A]: . | (A & List[A]) { pub mk; pub get } }
 pub fn nil[A] -> List[A] { List.mk[A](widen_sum(())[. | (A & List[A])]) }
 
 pub fn cons[A](head: A, rest: List[A]) -> List[A] {
-  List.mk[A](widen_sum((head, rest))[. | (A & List[A])])
+  List.mk[A](widen_sum((head, rest))[. | (A & List[A])]);
 }
 
 pub fn one[A](value: A) -> List[A] { cons(value, nil[A]) }
 
 pub fn is_empty[A](xs: List[A]) -> Bool {
-  match(xs.>List.get) {
-    (.(_head: A, _rest: List[A]) { .f }, .(_empty: .) { .t })
-  }
+  match (xs.>List.get) {
+    (.(_head: A, _rest: List[A]) { .f }, .(_empty: .) { .t });
+  };
 }
 
 /// The head, or `fallback` when there is none. Every caller in this package
 /// holds a non-empty list by construction; passing a fallback that would be
 /// obviously wrong downstream is what keeps a broken invariant loud.
 pub fn head_or[A](xs: List[A], fallback: A) -> A {
-  match(xs.>List.get) {
-    (.(head: A, _rest: List[A]) { head }, .(_empty: .) { fallback })
-  }
+  match (xs.>List.get) {
+    (.(head: A, _rest: List[A]) { head }, .(_empty: .) { fallback });
+  };
 }
 
 pub fn tail_of[A](xs: List[A]) -> List[A] {
-  match(xs.>List.get) {
-    (.(_head: A, rest: List[A]) { rest }, .(_empty: .) { nil[A] })
-  }
+  match (xs.>List.get) {
+    (.(_head: A, rest: List[A]) { rest }, .(_empty: .) { nil[A] });
+  };
 }
 
 /// Move `src`'s head onto `acc`. The DP's outer step consumes the paragraph one
 /// word per break point and grows the reversed prefix it scans; on the step
 /// that reaches the final break there is no word left to move.
 pub fn push_head[A](src: List[A], acc: List[A]) -> List[A] {
-  match(src.>List.get) {
-    (.(head: A, _rest: List[A]) { cons(head, acc) }, .(_empty: .) { acc })
-  }
+  match (src.>List.get) {
+    (.(head: A, _rest: List[A]) { cons(head, acc) }, .(_empty: .) { acc });
+  };
 }
 
 /// `reverse` and `append` are both this one accumulator loop.
 rec(loop) fn rev_onto[A](xs: List[A], acc: List[A]) -> List[A] {
-  match(xs.>List.get) {
-    (.(head: A, rest: List[A]) { recur rev_onto(rest, cons(head, acc)) }, .(_empty: .) { acc })
-  }
+  match (xs.>List.get) {
+    (.(head: A, rest: List[A]) { recur rev_onto(rest, cons(head, acc)) }, .(_empty: .) { acc });
+  };
 }
 
 pub fn reverse[A](xs: List[A]) -> List[A] { rev_onto(xs, nil[A]) }
@@ -64,26 +64,26 @@ pub fn reverse[A](xs: List[A]) -> List[A] { rev_onto(xs, nil[A]) }
 pub fn append[A](xs: List[A], ys: List[A]) -> List[A] { rev_onto(reverse(xs), ys) }
 
 rec(loop) fn len_onto[A](xs: List[A], acc: I32) -> I32 {
-  match(xs.>List.get) {
-    (.(_head: A, rest: List[A]) { recur len_onto(rest, add_i32(acc, 1)) }, .(_empty: .) { acc })
-  }
+  match (xs.>List.get) {
+    (.(_head: A, rest: List[A]) { recur len_onto(rest, add_i32(acc, 1)) }, .(_empty: .) { acc });
+  };
 }
 
 pub fn len[A](xs: List[A]) -> I32 { len_onto(xs, 0) }
 
 rec(loop) fn at_from[A](xs: List[A], cursor: I32, index: I32, fallback: A) -> A {
-  match(xs.>List.get) {
+  match (xs.>List.get) {
     (
-    , .(head: A, rest: List[A]) {
-        if(eq_i32(cursor, index)) {
-          head
-        } else {
-          recur at_from(rest, add_i32(cursor, 1), index, fallback)
+      , .(head: A, rest: List[A]) {
+          if (eq_i32(cursor, index)) {
+            head;
+          } else {
+            recur at_from(rest, add_i32(cursor, 1), index, fallback);
+          };
         }
-      }
-    , .(_empty: .) { fallback }
-    )
-  }
+      , .(_empty: .) { fallback }
+      );
+  };
 }
 
 /// Random access costs a walk. Back-pointer recovery is the only caller, and it

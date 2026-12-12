@@ -8,23 +8,23 @@ import testapi/io as io;
 type { First: String; Second: String; Tag: . }
 
 fn typed(input: First | Second) -> String {
-  match(input) {
-    .(_all: .) { "typed\n" }
-  }
+  match (input) {
+    .(_all: .) { "typed\n" };
+  };
 }
 
 fn fallback(input: First | Second) -> String {
-  match(input) {
+  match (input) {
     .(_first: First) { "first\n" };
-    .{ "fallback\n" }
-  }
+    .{ "fallback\n" };
+  };
 }
 
 fn overlap(input: First | Second) -> String {
-  match(input) {
+  match (input) {
     .(_first: First) { "narrow\n" };
-    .(_rest: First | Second) { "wide\n" }
-  }
+    .(_rest: First | Second) { "wide\n" };
+  };
 }
 
 fn named(_all: .) -> String { "named\n" }
@@ -32,35 +32,35 @@ fn named(_all: .) -> String { "named\n" }
 fn produce() -> First { io.print("source\n"); First.mk("value") }
 
 fn with_unit_component(value: First) -> String {
-  match(value) {
-    .(_unit: ., payload: First) { First.get(payload) }
-  }
+  match (value) {
+    .(_unit: ., payload: First) { First.get(payload) };
+  };
 }
 
 fn tagged(value: Tag | First) -> String {
-  match(value) {
+  match (value) {
     .(_tag: Tag) { "tag\n" };
-    .{ "untagged\n" }
-  }
+    .{ "untagged\n" };
+  };
 }
 
 fn produce_pair() -> First & Second {
   io.print("pair-source\n");
-  (First.mk("left"), Second.mk("right"))
+  (First.mk("left"), Second.mk("right"));
 }
 
 fn rigid[A](input: . | A) -> String {
-  match(input) {
+  match (input) {
     .(_present: A) { "rigid-present\n" };
-    .{ "rigid-empty\n" }
-  }
+    .{ "rigid-empty\n" };
+  };
 }
 
 fn rigid_pair[A](input: . | (A & A)) -> String {
-  match(input) {
+  match (input) {
     .(_first: A, _second: A) { "rigid-pair\n" };
-    .{ "rigid-pair-empty\n" }
-  }
+    .{ "rigid-pair-empty\n" };
+  };
 }
 
 fn empty[A]() -> . | A { widen_sum(())[. | A] }
@@ -68,34 +68,36 @@ fn empty[A]() -> . | A { widen_sum(())[. | A] }
 fn present[A](value: A) -> . | A { widen_sum(value)[. | A] }
 
 fn unit_sum(input: First | Second) -> String {
-  match(input) {
+  match (input) {
     .(slot: . | First) {
-      match(slot) {
+      match (slot) {
         .(value: First) { First.get(value) };
-        .{ "sum-unit\n" }
-      }
-    }
-  }
+        .{ "sum-unit\n" };
+      };
+    };
+  };
 }
 
 fn nested_unit_sum(input: Tag & Second) -> String {
-  match(input) {
+  match (input) {
     .(slot: (. | First) & Second) {
       let .(choice, payload) = slot;
-      io.print(match(choice) {
-        .(value: First) { First.get(value) };
-        .{ "nested-unit\n" }
-      });
-      Second.get(payload)
-    }
-  }
+      io.print (
+        , match (choice) {
+            .(value: First) { First.get(value) };
+            .{ "nested-unit\n" };
+          }
+        );
+      Second.get(payload);
+    };
+  };
 }
 
 fn produce_second() -> Second { io.print("sum-source\n"); Second.mk("discarded") }
 
 fn produce_nested() -> Tag & Second {
   io.print("nested-source\n");
-  (Tag.mk(()), Second.mk("nested-payload\n"))
+  (Tag.mk(()), Second.mk("nested-payload\n"));
 }
 
 pub fn main() {
@@ -103,10 +105,12 @@ pub fn main() {
   let right = widen_sum(Second.mk("right"))[First | Second];
   io.print(typed(left));
   io.print(typed(right));
-  io.print(match(produce()) {
-    .{ "zero\n" }
-  });
-  io.print(match(produce()) { named });
+  io.print (
+    , match (produce()) {
+        .{ "zero\n" };
+      }
+    );
+  io.print(match (produce()) { named });
   io.print(fallback(left));
   io.print(fallback(right));
   io.print(overlap(left));
@@ -114,9 +118,11 @@ pub fn main() {
   io.print(with_unit_component(First.mk("component\n")));
   io.print(tagged(widen_sum(Tag.mk(()))[Tag | First]));
   io.print(tagged(widen_sum(First.mk("left"))[Tag | First]));
-  io.print(match(produce_pair()) {
-    .{ "pair\n" }
-  });
+  io.print (
+    , match (produce_pair()) {
+        .{ "pair\n" };
+      }
+    );
   io.print(rigid[.](empty[.](())));
   io.print(rigid[.](present[.](())));
   io.print(rigid_pair[.](empty[. & .](())));
@@ -124,7 +130,9 @@ pub fn main() {
   io.print(unit_sum(widen_sum(First.mk("sum-first\n"))[First | Second]));
   io.print(unit_sum(widen_sum(produce_second())[First | Second]));
   io.print(nested_unit_sum(produce_nested()));
-  io.print(match(produce_second()) {
-    .(_slot: . | First) { "direct-sum\n" }
-  })
+  io.print (
+    , match (produce_second()) {
+        .(_slot: . | First) { "direct-sum\n" };
+      }
+    );
 }

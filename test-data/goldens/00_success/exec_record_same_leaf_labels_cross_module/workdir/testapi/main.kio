@@ -9,5 +9,5 @@ import testapi/two as t2;
 // both values, and `l1.A.get` selects the `testapi/labs1.A` field even
 // though the other field has the same leaf name.
 pub fn main() {
-  print((t2.A.mk("from two\n"), l1.A.mk("from labs1\n")).>select { l1.A.get })
+  print((t2.A.mk("from two\n"), l1.A.mk("from labs1\n")).>select { l1.A.get });
 }

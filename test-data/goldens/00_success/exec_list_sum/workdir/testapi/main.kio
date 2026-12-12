@@ -18,24 +18,26 @@ fn push[A](x: A, xs: List[A]) -> List[A] { List.mk(widen_sum((x, xs))[. | (A & L
 // distinct from `exec_host_loop_fold`'s `fold`-with-`add` whose
 // subject is the host-loop pattern.
 fn sum_step(state: I32 & List[I32]) -> (I32 & List[I32]) | I32 {
-  match(state) {
+  match (state) {
     .(acc: I32, xs: List[I32]) {
-      match(xs.>List.get) {
+      match (xs.>List.get) {
         (
-        , .(x: I32, rest: List[I32]) { widen_sum((add_i32(acc, x), rest))[(I32 & List[I32]) | I32] }
-        , .(_empty: .) { widen_sum(acc)[(I32 & List[I32]) | I32] }
-        )
-      }
-    }
-  }
+          , .(x: I32, rest: List[I32]) {
+              widen_sum((add_i32(acc, x), rest))[(I32 & List[I32]) | I32];
+            }
+          , .(_empty: .) { widen_sum(acc)[(I32 & List[I32]) | I32] }
+          );
+      };
+    };
+  };
 }
 
 fn sum(xs: List[I32]) -> I32 {
-  loop(.(state: I32 & List[I32]) { sum_step(state) }, (0, xs))
+  loop(.(state: I32 & List[I32]) { sum_step(state) }, (0, xs));
 }
 
 pub fn main() {
   let xs = push(1, push(2, push(3, push(4, push(5, nil[I32](()))))));
   print(int_to_string(sum(xs)));
-  print("\n")
+  print("\n");
 }

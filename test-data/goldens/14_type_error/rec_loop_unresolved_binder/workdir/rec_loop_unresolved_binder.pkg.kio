@@ -3,6 +3,6 @@ pkg rec_loop_unresolved_binder;
 build {
   target js {
     out "out/js/";
-    baseline es2020
-  }
+    baseline es2020;
+  };
 }

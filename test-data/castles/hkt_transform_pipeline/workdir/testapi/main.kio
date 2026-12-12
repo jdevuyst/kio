@@ -9,5 +9,5 @@ pub fn main() {
   print(render_summary(box_summary()));
   print("\n");
   print(render_summary(identity_summary()));
-  print("\n")
+  print("\n");
 }

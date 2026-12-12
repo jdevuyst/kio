@@ -32,7 +32,7 @@ fn congruence() {
   report.boolean(graph.same_class(g, short, long));
   io.print("\n");
   report.status(rewrite.saturate(g, 8));
-  report.result(g, long)
+  report.result(g, long);
 }
 
 fn factoring() {
@@ -55,7 +55,7 @@ fn factoring() {
   report.outcome(checked);
   io.print(" unchanged=");
   report.boolean(n.equal(before, graph.revision(g)));
-  io.print("\n")
+  io.print("\n");
 }
 
 fn identities() {
@@ -70,7 +70,7 @@ fn identities() {
   let root = graph.add(g, first, second);
   report.original(g, root);
   report.status(rewrite.saturate(g, 8));
-  report.result(g, root)
+  report.result(g, root);
 }
 
 fn constant_arithmetic() {
@@ -83,7 +83,7 @@ fn constant_arithmetic() {
   let root = graph.multiply(g, sum, four);
   report.original(g, root);
   report.status(rewrite.saturate(g, 8));
-  report.result(g, root)
+  report.result(g, root);
 }
 
 fn already_saturated() {
@@ -94,7 +94,7 @@ fn already_saturated() {
   let root = graph.add(g, x, y);
   report.original(g, root);
   report.status(rewrite.saturate(g, 8));
-  report.result(g, root)
+  report.result(g, root);
 }
 
 pub fn main() {
@@ -103,5 +103,5 @@ pub fn main() {
   factoring();
   identities();
   constant_arithmetic();
-  already_saturated()
+  already_saturated();
 }

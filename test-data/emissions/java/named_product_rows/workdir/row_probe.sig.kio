@@ -5,9 +5,9 @@ v(1) {
     add {
       mod api {
         host type Box[T];
-        host type Text role(str)
-      }
-    }
+        host type Text role(str);
+      };
+    };
   };
   nonbreaking {
     add {
@@ -23,10 +23,10 @@ v(1) {
         pub type With_protected = Name & Protected;
         pub type With_secret = Name & Secret;
         pub fn keep[T](value: Box[Contact[T]]) -> Box[Contact[T]];
-        pub fn make_protected(value: Text) -> Protected
-      }
-    }
-  }
+        pub fn make_protected(value: Text) -> Protected;
+      };
+    };
+  };
 }
 
 v(2) {
@@ -36,14 +36,14 @@ v(2) {
         import api/fresh_row as newer;
         import api/compact_row as older;
         pub type Companion_pair = older.Companion & newer.Companion;
-        pub type Fresh_row = Name & Protected
+        pub type Fresh_row = Name & Protected;
       };
       mod api/compact_row {
-        pub type { Companion: . { pub mk; pub get } }
+        pub type { Companion: . { pub mk; pub get } };
       };
       mod api/fresh_row {
-        pub type { Companion: . { pub mk; pub get } }
-      }
-    }
-  }
+        pub type { Companion: . { pub mk; pub get } };
+      };
+    };
+  };
 }

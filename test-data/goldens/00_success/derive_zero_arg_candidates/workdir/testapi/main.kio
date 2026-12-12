@@ -27,7 +27,7 @@ fn unique_base() -> Unique[Unit_sum] { print("unique base\n"); Unique.mk[Unit_su
 
 fn unreachable_rival(_precondition: Unit_sum) -> Unique[Unit_sum] {
   print("rival\n");
-  Unique.mk[Unit_sum](())
+  Unique.mk[Unit_sum](());
 }
 
 fn discard_int(_value: Int) { () }
@@ -49,5 +49,5 @@ pub fn main() {
   discard_product(derive(product_fact)[. & .]);
   discard_sum(derive(sum_fact)[Unit_sum]);
   discard_wrapped(derive(wrapped_fact)[Wrapped]);
-  discard_unique(derive((unique_base, unreachable_rival))[Unique[Unit_sum]])
+  discard_unique(derive((unique_base, unreachable_rival))[Unique[Unit_sum]]);
 }

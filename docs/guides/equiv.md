@@ -40,7 +40,7 @@ fn id[A](value: A) -> A { value }
 
 equiv id_unfolds[A](value: A) {
   id[A](value);
-  value
+  value;
 }
 ```
 
@@ -52,7 +52,7 @@ needs local statements wraps them in a `scope { ... }` expression:
 ```kio {@equiv}
 equiv local_work[A](value: A) {
   scope { let copy = value; copy };
-  value
+  value;
 }
 ```
 
@@ -84,7 +84,7 @@ parameterized declaration a universal claim:
 ```kio {@equiv}
 equiv shared_atom[A](value: A) {
   value;
-  .(x: A) { x }(value)
+  .(x: A) { x }(value);
 }
 ```
 
@@ -126,7 +126,7 @@ function itself:
 ```kio {@equiv}
 equiv function_eta[A][B](f: A -> B) {
   .(value: A) { f(value) };
-  f
+  f;
 }
 ```
 
@@ -143,7 +143,7 @@ of its arguments. Identical calls compare equal:
 ```kio {@equiv}
 equiv same_host_call() {
   print("hello");
-  print("hello")
+  print("hello");
 }
 ```
 
@@ -154,7 +154,7 @@ erase the action:
 ```kio {@equiv}
 equiv extra_action_fails() {
   scope { print("hello"); print("hello") };
-  print("hello")
+  print("hello");
 }
 ```
 
@@ -176,16 +176,16 @@ uses the core sum operations, brought into scope with the module-level
 
 ```kio {@equiv}
 fn swap[A][B](value: A | B) -> B | A {
-  __either__[A][B][B | A](
-  , value
-  , .(left) { __right__[B][A](left) }
-  , .(right) { __left__[B][A](right) }
-  )
+  __either__[A][B][B | A] (
+    , value
+    , .(left) { __right__[B][A](left) }
+    , .(right) { __left__[B][A](right) }
+    );
 }
 
 equiv swap_twice[A][B](value: A | B) {
   swap[B][A](swap[A][B](value));
-  value
+  value;
 }
 ```
 

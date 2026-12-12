@@ -8,5 +8,5 @@ pub fn main() {
   let traffic = traffic_risk();
   let service = service_cost();
   let table = solve(traffic, service);
-  print_summary(table, traffic, service)
+  print_summary(table, traffic, service);
 }

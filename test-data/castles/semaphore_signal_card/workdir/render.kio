@@ -10,21 +10,21 @@ import testapi { type Bool; type String }
 import testapi/io { fn print }
 
 fn word(flag: Bool) -> String {
-  if(flag) { "yes" } else { "no" }
+  if (flag) { "yes" } else { "no" };
 }
 
 fn mark(flag: Bool) -> String {
-  if(flag) { "[X]" } else { "[ ]" }
+  if (flag) { "[X]" } else { "[ ]" };
 }
 
 fn shape_code(card: Card) -> String {
-  if(card.>select { Crossed.get }) {
-    if(card.>select { High.get }) { "XH" } else { "X-" }
-  } else if(card.>select { High.get }) {
-    "-H"
+  if (card.>select { Crossed.get }) {
+    if (card.>select { High.get }) { "XH" } else { "X-" };
+  } else if (card.>select { High.get }) {
+    "-H";
   } else {
-    "--"
-  }
+    "--";
+  };
 }
 
 fn rule() { print("----------------------------------------------\n") }
@@ -38,7 +38,7 @@ pub fn header() {
   print("SEMAPHORE SIGNAL CARD\n");
   print("message: SEMAPHORE\n");
   print("row: letter | left / right | crossed | mnemonic\n");
-  rule()
+  rule();
 }
 
 pub fn row(card: Card) {
@@ -51,7 +51,7 @@ pub fn row(card: Card) {
   print(mark(card.>select { Crossed.get }));
   print(" | ");
   print(card.>select { Mnemonic.get });
-  print("\n")
+  print("\n");
 }
 
 pub fn footer(msg: Message, facts: Facts) {
@@ -71,5 +71,5 @@ pub fn footer(msg: Message, facts: Facts) {
   print("\n");
   fact("contains a vowel     ", facts.>select { Has_vowel.get });
   fact("even arm crossings   ", facts.>select { Crossings_even.get });
-  fact("neighbours distinct  ", facts.>select { Shapes_distinct.get })
+  fact("neighbours distinct  ", facts.>select { Shapes_distinct.get });
 }

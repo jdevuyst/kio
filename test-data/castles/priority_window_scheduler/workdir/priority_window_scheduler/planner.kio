@@ -7,12 +7,12 @@ import testapi { type I32 }
 import testapi/arith as arith;
 
 pub fn score(window: Window) -> I32 {
-  arith.sub_i32(
-  , window.>select { Impact.get }
-  , arith.add_i32(window.>select { Risk.get }, window.>select { Handoff.get })
-  )
+  arith.sub_i32 (
+    , window.>select { Impact.get }
+    , arith.add_i32(window.>select { Risk.get }, window.>select { Handoff.get })
+    );
 }
 
 pub fn choose(left: Window, right: Window) -> Window {
-  if(arith.lt_i32(score(left), score(right))) { right } else { left }
+  if (arith.lt_i32(score(left), score(right))) { right } else { left };
 }

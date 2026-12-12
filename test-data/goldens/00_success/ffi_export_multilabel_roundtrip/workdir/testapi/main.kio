@@ -7,9 +7,13 @@ import testapi/io { fn print }
 pub type { A: I32; B: String }
 
 pub fn say(p: A & B) {
-  print(B.get(match(p) {
-    .(_a: A, b_slot: B) { b_slot }
-  }))
+  print (
+    , B.get (
+        , match (p) {
+            .(_a: A, b_slot: B) { b_slot };
+          }
+        )
+    );
 }
 
 pub fn echo_pair(p: A & B) -> A & B { p }

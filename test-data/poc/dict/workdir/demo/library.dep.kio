@@ -1,7 +1,7 @@
 dep library;
 
 source {
-  path "../dict.pkg.kio"
+  path "../dict.pkg.kio";
 }
 
 rehost library/dict to dict_host;

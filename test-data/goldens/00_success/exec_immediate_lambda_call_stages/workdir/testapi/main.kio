@@ -5,11 +5,11 @@ import testapi/fmt { fn print_i32 }
 
 fn connected(known: I32) -> I32 {
   let result = .[A](first: A)(_middle)(_last: A) -> A { first }(7)(())(known);
-  result
+  result;
 }
 
 fn empty_stage(known: I32) -> I32 {
-  .[A]()(value) { value }[I32]()(known)
+  .[A]()(value) { value }[I32]()(known);
 }
 
 pub fn main() { print_i32(connected(1)); print_i32(empty_stage(8)) }

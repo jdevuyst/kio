@@ -4,18 +4,18 @@ mod sudoku/puzzles;
 import testapi { type Array; type I32 }
 import testapi/array { fn array_make_empty; fn array_push }
 
-fn push_row(
-, cells: Array[I32]
-, c0: I32
-, c1: I32
-, c2: I32
-, c3: I32
-, c4: I32
-, c5: I32
-, c6: I32
-, c7: I32
-, c8: I32
-) {
+fn push_row (
+  , cells: Array[I32]
+  , c0: I32
+  , c1: I32
+  , c2: I32
+  , c3: I32
+  , c4: I32
+  , c5: I32
+  , c6: I32
+  , c7: I32
+  , c8: I32
+  ) {
   array_push(cells, c0);
   array_push(cells, c1);
   array_push(cells, c2);
@@ -24,7 +24,7 @@ fn push_row(
   array_push(cells, c5);
   array_push(cells, c6);
   array_push(cells, c7);
-  array_push(cells, c8)
+  array_push(cells, c8);
 }
 
 /// Thirty givens. Every cell the heuristic reaches is forced, so the
@@ -40,7 +40,7 @@ pub fn gentle() -> Array[I32] {
   push_row(cells, 0, 6, 0, 0, 0, 0, 2, 8, 0);
   push_row(cells, 0, 0, 0, 4, 1, 9, 0, 0, 5);
   push_row(cells, 0, 0, 0, 0, 8, 0, 0, 7, 9);
-  cells
+  cells;
 }
 
 /// Twenty-three givens, one solution, and no way to reach it without
@@ -57,7 +57,7 @@ pub fn hard() -> Array[I32] {
   push_row(cells, 3, 0, 0, 0, 0, 0, 0, 1, 0);
   push_row(cells, 0, 4, 0, 0, 0, 0, 0, 0, 7);
   push_row(cells, 0, 0, 7, 0, 0, 0, 3, 0, 0);
-  cells
+  cells;
 }
 
 /// The hard grid with one extra given: an `8` in the seventh row, second
@@ -75,5 +75,5 @@ pub fn contradictory() -> Array[I32] {
   push_row(cells, 3, 8, 0, 0, 0, 0, 0, 1, 0);
   push_row(cells, 0, 4, 0, 0, 0, 0, 0, 0, 7);
   push_row(cells, 0, 0, 7, 0, 0, 0, 3, 0, 0);
-  cells
+  cells;
 }

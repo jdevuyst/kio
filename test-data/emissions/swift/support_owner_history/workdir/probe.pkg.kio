@@ -5,11 +5,11 @@ build {
     out "out/swift/";
     baseline v6_3;
     naming {
-      module "ExportNs_M_foo"
-    }
-  }
+      module "ExportNs_M_foo";
+    };
+  };
 }
 
 bridge {
-  foo_capabilities
+  foo_capabilities;
 }

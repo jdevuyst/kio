@@ -7,8 +7,8 @@ import testapi { type String }
 
 pub fn main() {
   let _bad =
-    match(__left__[String][.]("left")) {
-      (.(s: String) { s }, .(_empty: .) { () })
+    match (__left__[String][.]("left")) {
+      (.(s: String) { s }, .(_empty: .) { () });
     };
-  ()
+  ();
 }

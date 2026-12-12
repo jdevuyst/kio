@@ -7,7 +7,7 @@ import loader {
   type Lr_diag;
   type Lr_image;
   fn diag_message;
-  fn un_load_outcome
+  fn un_load_outcome;
 }
 import loader/scan { fn load_package }
 import macros/match { macro match }
@@ -16,132 +16,195 @@ import testapi/io { fn print }
 import testapi/text { fn string_concat }
 
 fn show(label: String, outcome: Load_outcome) -> String {
-  match(un_load_outcome(outcome)) {
+  match (un_load_outcome(outcome)) {
     (
-    , .(_image: Lr_image) { string_concat(label, "loaded\n"[String]) }
-    , .(diag: Lr_diag) {
-        string_concat(label, string_concat(diag_message(Lr_diag.get(diag)), "\n"[String]))
-      }
-    )
-  }
+      , .(_image: Lr_image) { string_concat(label, "loaded\n"[String]) }
+      , .(diag: Lr_diag) {
+          string_concat(label, string_concat(diag_message(Lr_diag.get(diag)), "\n"[String]));
+        }
+      );
+  };
 }
 
 fn host_modifiers() {
-  print(show(
-  , "host visibility: "[String]
-  , load_package(source_list.cons(
-    , (
-      , "a.kio"
-      , "mod a;\npub host type First; host pub type Second;\npub host fn first() -> "
-        "First; host pub fn second() -> Second;\n"
-      )
-    , source_list.singleton[String & String](("p.pkg.kio", "pkg p;\nbridge { a; }\n"))
-    ))
-  ));
-  print(show(
-  , "duplicate host type visibility: "[String]
-  , load_package(source_list.singleton[String & String](("a.kio", "mod a;\npub host pub type T;\n")))
-  ));
-  print(show(
-  , "duplicate host fn visibility: "[String]
-  , load_package(source_list.singleton[String & String](("a.kio", "mod a;\npub host pub fn f();\n")))
-  ));
-  print(show(
-  , "repeated prefix visibility: "[String]
-  , load_package(source_list.singleton[String & String](("a.kio", "mod a;\npub pub host type T;\n")))
-  ));
-  print(show(
-  , "repeated ordinary visibility: "[String]
-  , load_package(source_list.singleton[String & String]((
-    , "a.kio"
-    , "mod a;\npub pub fn f() -> . { () }\n"
-    )))
-  ));
-  print(show(
-  , "repeated suffix visibility: "[String]
-  , load_package(source_list.singleton[String & String](("a.kio", "mod a;\nhost pub pub fn f();\n")))
-  ))
+  print (
+    , show (
+        , "host visibility: "[String]
+        , load_package (
+            , source_list.cons (
+                , (
+                    , "a.kio"
+                    , "mod a;\npub host type First; host pub type Second;\npub host fn first() -> "
+                      "First; host pub fn second() -> Second;\n"
+                    )
+                , source_list.singleton[String & String](("p.pkg.kio", "pkg p;\nbridge { a; }\n"))
+                )
+            )
+        )
+    );
+  print (
+    , show (
+        , "duplicate host type visibility: "[String]
+        , load_package (
+            , source_list.singleton[String & String](("a.kio", "mod a;\npub host pub type T;\n"))
+            )
+        )
+    );
+  print (
+    , show (
+        , "duplicate host fn visibility: "[String]
+        , load_package (
+            , source_list.singleton[String & String](("a.kio", "mod a;\npub host pub fn f();\n"))
+            )
+        )
+    );
+  print (
+    , show (
+        , "repeated prefix visibility: "[String]
+        , load_package (
+            , source_list.singleton[String & String](("a.kio", "mod a;\npub pub host type T;\n"))
+            )
+        )
+    );
+  print (
+    , show (
+        , "repeated ordinary visibility: "[String]
+        , load_package (
+            , source_list.singleton[String & String] (
+                , ("a.kio", "mod a;\npub pub fn f() -> . { () }\n")
+                )
+            )
+        )
+    );
+  print (
+    , show (
+        , "repeated suffix visibility: "[String]
+        , load_package (
+            , source_list.singleton[String & String](("a.kio", "mod a;\nhost pub pub fn f();\n"))
+            )
+        )
+    );
 }
 
 pub fn main() {
   host_modifiers();
-  print(show(
-  , "pub pure fn: "[String]
-  , load_package(source_list.cons(
-    , ("a.kio", "mod a;\n\npub pure fn id(x: .) -> . { x }\n\n")
-    , source_list.singleton[String & String](("p.pkg.kio", "pkg p;\nbridge { a; }\n"))
-    ))
-  ));
-  print(show(
-  , "pure pub fn: "[String]
-  , load_package(source_list.cons(
-    , ("a.kio", "mod a;\n\npure pub fn id(x: .) -> . { x }\n\n")
-    , source_list.singleton[String & String](("p.pkg.kio", "pkg p;\nbridge { a; }\n"))
-    ))
-  ));
-  print(show(
-  , "pub(scope) pure fn: "[String]
-  , load_package(source_list.cons(
-    , ("a/b.kio", "mod a/b;\n\npub(a) pure fn id(x: .) -> . { x }\n\n")
-    , source_list.singleton[String & String](("p.pkg.kio", "pkg p;\nbridge { a/b; }\n"))
-    ))
-  ));
-  print(show(
-  , "pure pub(scope) fn: "[String]
-  , load_package(source_list.cons(
-    , ("a/b.kio", "mod a/b;\n\npure pub(a) fn id(x: .) -> . { x }\n\n")
-    , source_list.singleton[String & String](("p.pkg.kio", "pkg p;\nbridge { a/b; }\n"))
-    ))
-  ));
-  print(show(
-  , "pure fn: "[String]
-  , load_package(source_list.cons(
-    , ("a.kio", "mod a;\n\npure fn id(x: .) -> . { x }\n\n")
-    , source_list.singleton[String & String](("p.pkg.kio", "pkg p;\nbridge { a; }\n"))
-    ))
-  ));
+  print (
+    , show (
+        , "pub pure fn: "[String]
+        , load_package (
+            , source_list.cons (
+                , ("a.kio", "mod a;\n\npub pure fn id(x: .) -> . { x }\n\n")
+                , source_list.singleton[String & String](("p.pkg.kio", "pkg p;\nbridge { a; }\n"))
+                )
+            )
+        )
+    );
+  print (
+    , show (
+        , "pure pub fn: "[String]
+        , load_package (
+            , source_list.cons (
+                , ("a.kio", "mod a;\n\npure pub fn id(x: .) -> . { x }\n\n")
+                , source_list.singleton[String & String](("p.pkg.kio", "pkg p;\nbridge { a; }\n"))
+                )
+            )
+        )
+    );
+  print (
+    , show (
+        , "pub(scope) pure fn: "[String]
+        , load_package (
+            , source_list.cons (
+                , ("a/b.kio", "mod a/b;\n\npub(a) pure fn id(x: .) -> . { x }\n\n")
+                , source_list.singleton[String & String](("p.pkg.kio", "pkg p;\nbridge { a/b; }\n"))
+                )
+            )
+        )
+    );
+  print (
+    , show (
+        , "pure pub(scope) fn: "[String]
+        , load_package (
+            , source_list.cons (
+                , ("a/b.kio", "mod a/b;\n\npure pub(a) fn id(x: .) -> . { x }\n\n")
+                , source_list.singleton[String & String](("p.pkg.kio", "pkg p;\nbridge { a/b; }\n"))
+                )
+            )
+        )
+    );
+  print (
+    , show (
+        , "pure fn: "[String]
+        , load_package (
+            , source_list.cons (
+                , ("a.kio", "mod a;\n\npure fn id(x: .) -> . { x }\n\n")
+                , source_list.singleton[String & String](("p.pkg.kio", "pkg p;\nbridge { a; }\n"))
+                )
+            )
+        )
+    );
   // Loading trusts precompiled bodies; standalone validation rejects this host call from a pure fn.
-  print(show(
-  , "trusted pure body: "[String]
-  , load_package(source_list.cons(
-    , (
-      , "a.kio"
-      , "mod a;\n\nhost fn effect(x: .) -> .;\n\npure fn claimed(x: .) -> . { "
-        "effect(x) }\n\n"
-      )
-    , source_list.singleton[String & String](("p.pkg.kio", "pkg p;\nbridge { a; }\n"))
-    ))
-  ));
-  print(show(
-  , "duplicate pure: "[String]
-  , load_package(source_list.singleton[String & String]((
-    , "a.kio"
-    , "mod a;\n\npure pure fn id(x: .) -> . { x }\n"
-    )))
-  ));
-  print(show(
-  , "pure host fn: "[String]
-  , load_package(source_list.singleton[String & String]((
-    , "a.kio"
-    , "mod a;\n\npure host fn effect(x: .) -> .;\n"
-    )))
-  ));
-  print(show(
-  , "pure rec: "[String]
-  , load_package(source_list.singleton[String & String]((
-    , "a.kio"
-    , "mod a;\n\npure rec(loop) { fn again(x: .) -> . { x } }\n"
-    )))
-  ));
-  print(show(
-  , "pure type: "[String]
-  , load_package(source_list.singleton[String & String](("a.kio", "mod a;\n\npure type Nope = .;\n")))
-  ));
-  print(show(
-  , "pure newtype: "[String]
-  , load_package(source_list.singleton[String & String]((
-    , "a.kio"
-    , "mod a;\n\npure type { Nope: . { mk; get; }; };\n"
-    )))
-  ))
+  print (
+    , show (
+        , "trusted pure body: "[String]
+        , load_package (
+            , source_list.cons (
+                , (
+                    , "a.kio"
+                    , "mod a;\n\nhost fn effect(x: .) -> .;\n\npure fn claimed(x: .) -> . { "
+                      "effect(x) }\n\n"
+                    )
+                , source_list.singleton[String & String](("p.pkg.kio", "pkg p;\nbridge { a; }\n"))
+                )
+            )
+        )
+    );
+  print (
+    , show (
+        , "duplicate pure: "[String]
+        , load_package (
+            , source_list.singleton[String & String] (
+                , ("a.kio", "mod a;\n\npure pure fn id(x: .) -> . { x }\n")
+                )
+            )
+        )
+    );
+  print (
+    , show (
+        , "pure host fn: "[String]
+        , load_package (
+            , source_list.singleton[String & String] (
+                , ("a.kio", "mod a;\n\npure host fn effect(x: .) -> .;\n")
+                )
+            )
+        )
+    );
+  print (
+    , show (
+        , "pure rec: "[String]
+        , load_package (
+            , source_list.singleton[String & String] (
+                , ("a.kio", "mod a;\n\npure rec(loop) { fn again(x: .) -> . { x } }\n")
+                )
+            )
+        )
+    );
+  print (
+    , show (
+        , "pure type: "[String]
+        , load_package (
+            , source_list.singleton[String & String](("a.kio", "mod a;\n\npure type Nope = .;\n"))
+            )
+        )
+    );
+  print (
+    , show (
+        , "pure newtype: "[String]
+        , load_package (
+            , source_list.singleton[String & String] (
+                , ("a.kio", "mod a;\n\npure type { Nope: . { mk; get; }; };\n")
+                )
+            )
+        )
+    );
 }

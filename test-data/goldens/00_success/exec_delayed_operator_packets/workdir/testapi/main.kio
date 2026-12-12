@@ -7,7 +7,7 @@ import syntax {
   op ._ ?? _;
   op @@ ._;
   op_macro _ %% ._ as _ && ._;
-  op _ || ._
+  op _ || ._;
 }
 import testapi { type Int }
 import testapi/fmt { fn int_to_string }
@@ -23,7 +23,7 @@ fn keep[A](value: A) -> . -> A { $$ value }
 
 fn factory() -> Int -> Int {
   show(98);
-  .(value: Int) -> Int { mark(value) }
+  .(value: Int) -> Int { mark(value) };
 }
 
 pub fn main() {
@@ -38,5 +38,5 @@ pub fn main() {
   show(.{ let shadowed = 10[Int]; mark(shadowed) }() ?? mark(11));
   show(keep(12)());
   show(mark(13) && factory()(14));
-  show(mark(15) || factory()(16))
+  show(mark(15) || factory()(16));
 }

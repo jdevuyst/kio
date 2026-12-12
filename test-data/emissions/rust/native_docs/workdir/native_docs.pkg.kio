@@ -7,12 +7,12 @@ build {
     out "out/rust/";
     baseline v1_100;
     naming {
-      crate "NativeDocs"
-    }
-  }
+      crate "NativeDocs";
+    };
+  };
 }
 
 bridge {
   testapi;
-  testapi/**
+  testapi/**;
 }

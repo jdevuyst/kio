@@ -25,24 +25,24 @@ fn make_pack() -> Pack { Pack.mk(()) }
 pub fn type_only_result(vault: Vault[[A] Seal], consume: . -> .) {
   let stage = vault.>Vault.get;
   let _ = stage[.];
-  consume()
+  consume();
 }
 
 pub fn cps_result(vault: Vault[[U] U -> Seal], consume: . -> .) {
   let continuation = vault.>Vault.get;
   let _ = Pack.get(make_pack())[Seal](continuation);
-  consume()
+  consume();
 }
 
 pub fn local_stage(value: Seal) -> Vault[[A] Seal] {
-  Vault.mk(.[A] { value })
+  Vault.mk(.[A] { value });
 }
 
 pub fn local_continuation(value: Seal) -> Vault[[A] A -> Seal] {
-  Vault.mk(.[A](_argument: A) { value })
+  Vault.mk(.[A](_argument: A) { value });
 }
 
 pub fn specialized_observer(consume: . -> .) -> Vault[Seal -> .] {
   let generic = .[A](_value: A) { consume() };
-  Vault.mk(generic[Seal])
+  Vault.mk(generic[Seal]);
 }

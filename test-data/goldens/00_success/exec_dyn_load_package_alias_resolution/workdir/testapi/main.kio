@@ -13,7 +13,7 @@ import loader {
   type Loaded;
   type Lr_diag;
   type Lr_image;
-  type Surface
+  type Surface;
 }
 import loader { fn diag_message; fn host_fn_bindings_cons; fn host_fn_bindings_nil }
 import loader { fn instantiate; fn mk_host_adapter; fn mk_host_fn_binding }
@@ -34,133 +34,134 @@ import testapi/text { fn string_concat }
 import value { type Value; fn vhost }
 
 fn source() -> Sources {
-  source_list.cons(
-  , (
-    , "external/host.kio"
-    , "mod external/host;\n\nhost type Value role(i32);\n\nhost fn ping() -> Value;\n"
-      "host fn _ping() -> Value;\n\n"
-    )
-  , source_list.cons(
+  source_list.cons (
     , (
-      , "guest/qualified.kio"
-      , "mod guest/qualified;\n\nimport external/host as h;\n\npub fn "
-        "call_qualified() -> h.Value { h.ping() }\npub fn call_underscore() -> "
-        "h.Value { h._ping() }\n\n"
-      )
-    , source_list.cons(
-      , (
-        , "guest/selective.kio"
-        , "mod guest/selective;\n\nimport external/host {type Value; fn ping}\n\npub fn "
-          "call_selective() -> Value { ping() }\n\n"
+        , "external/host.kio"
+        , "mod external/host;\n\nhost type Value role(i32);\n\nhost fn ping() -> Value;\n"
+          "host fn _ping() -> Value;\n\n"
         )
-      , source_list.singleton[String & String]((
-        , "guest.pkg.kio"
-        , "pkg guest;\n\nbridge { external/host; guest/**; }\n"
-        ))
-      )
-    )
-  )
+    , source_list.cons (
+        , (
+            , "guest/qualified.kio"
+            , "mod guest/qualified;\n\nimport external/host as h;\n\npub fn "
+              "call_qualified() -> h.Value { h.ping() }\npub fn call_underscore() -> "
+              "h.Value { h._ping() }\n\n"
+            )
+        , source_list.cons (
+            , (
+                , "guest/selective.kio"
+                , "mod guest/selective;\n\nimport external/host {type Value; fn ping}\n\npub fn "
+                  "call_selective() -> Value { ping() }\n\n"
+                )
+            , source_list.singleton[String & String] (
+                , ("guest.pkg.kio", "pkg guest;\n\nbridge { external/host; guest/**; }\n")
+                )
+            )
+        )
+    );
 }
 
 fn target_type() -> Host_type {
-  mk_role_host_type(mk_host_id("external/host"[String], "Value"[String]), i32_role())
+  mk_role_host_type(mk_host_id("external/host"[String], "Value"[String]), i32_role());
 }
 
 fn target_function(name: String) -> Host_fn {
-  mk_host_fn(mk_host_id("external/host"[String], name), "() -> h{external/host.Value}"[String])
+  mk_host_fn(mk_host_id("external/host"[String], name), "() -> h{external/host.Value}"[String]);
 }
 
 fn zero_group_binding(descriptor: Host_fn) -> Host_fn_binding {
-  mk_host_fn_binding(descriptor, group_slots_cons(0[I32], group_slots_nil()))
+  mk_host_fn_binding(descriptor, group_slots_cons(0[I32], group_slots_nil()));
 }
 
 fn exact_target_types() -> Host_types { host_types_cons(target_type(), host_types_nil()) }
 
 fn exact_target_functions() -> Host_fn_bindings {
-  host_fn_bindings_cons(
-  , zero_group_binding(target_function("ping"[String]))
-  , host_fn_bindings_cons(
-    , zero_group_binding(target_function("_ping"[String]))
-    , host_fn_bindings_nil()
-    )
-  )
+  host_fn_bindings_cons (
+    , zero_group_binding(target_function("ping"[String]))
+    , host_fn_bindings_cons (
+        , zero_group_binding(target_function("_ping"[String]))
+        , host_fn_bindings_nil()
+        )
+    );
 }
 
 fn target_adapter() -> Host_adapter {
-  mk_host_adapter(exact_target_types(), exact_target_functions())
+  mk_host_adapter(exact_target_types(), exact_target_functions());
 }
 
 fn serve_target(call: Host_fn & Value) -> Call_result {
-  match(call) {
+  match (call) {
     .(descriptor: Host_fn, _domain: Value) {
-      if(host_fn_eq(descriptor, target_function("ping"[String]))) {
-        call_done(vhost(scalar_of_i32(73[I32])))
-      } else if(host_fn_eq(descriptor, target_function("_ping"[String]))) {
-        call_done(vhost(scalar_of_i32(91[I32])))
+      if (host_fn_eq(descriptor, target_function("ping"[String]))) {
+        call_done(vhost(scalar_of_i32(73[I32])));
+      } else if (host_fn_eq(descriptor, target_function("_ping"[String]))) {
+        call_done(vhost(scalar_of_i32(91[I32])));
       } else {
-        call_stuck("unexpected external host function"[String])
-      }
-    }
-  }
+        call_stuck("unexpected external host function"[String]);
+      };
+    };
+  };
 }
 
 fn call_loaded[P](surface: Surface[P], name: String) -> String {
-  match((surface.>select { Lookup.get[P] })(name)) {
+  match ((surface.>select { Lookup.get[P] })(name)) {
     (
-    , .(callee: P) {
-        match((surface.>select { Apply.get[P] })((callee, surface.>select { Unit_in.get[P] }))) {
-          (
-          , .(answer: P) {
-              match((surface.>select { I32_out.get[P] })(answer)) {
-                (.(n: I32) { int_to_string(n) }, .(diag: Diag) { diag_message(diag) })
-              }
-            }
-          , .(diag: Diag) { diag_message(diag) }
-          )
+      , .(callee: P) {
+          match ((surface.>select { Apply.get[P] })((callee, surface.>select { Unit_in.get[P] }))) {
+            (
+              , .(answer: P) {
+                  match ((surface.>select { I32_out.get[P] })(answer)) {
+                    (.(n: I32) { int_to_string(n) }, .(diag: Diag) { diag_message(diag) });
+                  };
+                }
+              , .(diag: Diag) { diag_message(diag) }
+              );
+          };
         }
-      }
-    , .(diag: Diag) { diag_message(diag) }
-    )
-  }
+      , .(diag: Diag) { diag_message(diag) }
+      );
+  };
 }
 
 fn line(label: String, body: String) -> String {
-  string_concat(label, string_concat(body, "\n"[String]))
+  string_concat(label, string_concat(body, "\n"[String]));
 }
 
 fn run_loaded(image: Image) -> String {
-  match(instantiate(target_adapter(), serve_target, make_lit_default, test_bool_default, image)) {
+  match (instantiate(target_adapter(), serve_target, make_lit_default, test_bool_default, image)) {
     (
-    , .(loaded: Loaded) {
-        Loaded.get(loaded)(.[P](surface: Surface[P]) {
-          string_concat(
-          , line(
-            , "qualified alias callback: "[String]
-            , call_loaded(surface, "call_qualified"[String])
-            )
-          , string_concat(
-            , line(
-              , "underscore alias callback: "[String]
-              , call_loaded(surface, "call_underscore"[String])
-              )
-            , line(
-              , "selective import callback: "[String]
-              , call_loaded(surface, "call_selective"[String])
-              )
-            )
-          )
-        })
-      }
-    , .(diag: Diag) { line("instantiation: "[String], diag_message(diag)) }
-    )
-  }
+      , .(loaded: Loaded) {
+          Loaded.get(loaded) (
+            , .[P](surface: Surface[P]) {
+                string_concat (
+                  , line (
+                      , "qualified alias callback: "[String]
+                      , call_loaded(surface, "call_qualified"[String])
+                      )
+                  , string_concat (
+                      , line (
+                          , "underscore alias callback: "[String]
+                          , call_loaded(surface, "call_underscore"[String])
+                          )
+                      , line (
+                          , "selective import callback: "[String]
+                          , call_loaded(surface, "call_selective"[String])
+                          )
+                      )
+                  );
+              }
+            );
+        }
+      , .(diag: Diag) { line("instantiation: "[String], diag_message(diag)) }
+      );
+  };
 }
 
 pub fn main() {
-  match(un_load_outcome(load_package(source()))) {
+  match (un_load_outcome(load_package(source()))) {
     (
-    , .(loaded: Lr_image) { print(run_loaded(Lr_image.get(loaded))) }
-    , .(diag: Lr_diag) { print(line("load: "[String], diag_message(Lr_diag.get(diag)))) }
-    )
-  }
+      , .(loaded: Lr_image) { print(run_loaded(Lr_image.get(loaded))) }
+      , .(diag: Lr_diag) { print(line("load: "[String], diag_message(Lr_diag.get(diag)))) }
+      );
+  };
 }

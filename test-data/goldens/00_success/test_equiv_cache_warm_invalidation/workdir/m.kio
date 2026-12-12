@@ -12,25 +12,25 @@ fn alias_identity(value: Shape) -> Shape { value }
 
 equiv uses_a() {
   a();
-  ()
+  ();
 }
 
 equiv uses_b() {
   b();
-  ()
+  ();
 }
 
 equiv uses_imported_private() {
   exposed();
-  ()
+  ();
 }
 
 equiv uses_alias(value: Shape) {
   alias_identity(value);
-  value
+  value;
 }
 
 equiv uses_qualified_with_local(q: .) {
   (q, q.answer());
-  (q, .t[q.Bool])
+  (q, .t[q.Bool]);
 }

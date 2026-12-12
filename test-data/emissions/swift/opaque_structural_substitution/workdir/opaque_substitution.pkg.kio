@@ -3,11 +3,11 @@ pkg opaque_substitution;
 build {
   target swift {
     out "out/swift/";
-    baseline v6_3
-  }
+    baseline v6_3;
+  };
 }
 
 bridge {
   api;
-  macros/testapi
+  macros/testapi;
 }

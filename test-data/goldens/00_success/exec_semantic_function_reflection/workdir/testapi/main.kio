@@ -30,78 +30,84 @@ type Type_view_tail1 = . | Type_view_tail2;
 type Maybe_function_view = Function_view | .;
 
 pure fn some_function_view(_ct: __Comptime__, view: Function_view) -> Maybe_function_view {
-  __left__[Function_view][.](view)
+  __left__[Function_view][.](view);
 }
 
 pure fn no_function_view(_ct: __Comptime__) -> Maybe_function_view {
-  __right__[Function_view][.](())
+  __right__[Function_view][.](());
 }
 
 pure fn function_view(ct: __Comptime__, typ: __Type__) -> Maybe_function_view {
-  __either__[.][Type_view_tail1][Maybe_function_view](
-  , __type_view__(ct, typ)
-  , .(_unit: .) -> Maybe_function_view { no_function_view(ct) }
-  , .(tail1: Type_view_tail1) -> Maybe_function_view {
-      __either__[.][Type_view_tail2][Maybe_function_view](
-      , tail1
-      , .(_bottom: .) -> Maybe_function_view { no_function_view(ct) }
-      , .(tail2: Type_view_tail2) -> Maybe_function_view {
-          __either__[Type_pair][Type_view_tail3][Maybe_function_view](
-          , tail2
-          , .(_product: Type_pair) -> Maybe_function_view { no_function_view(ct) }
-          , .(tail3: Type_view_tail3) -> Maybe_function_view {
-              __either__[Type_pair][Type_view_tail4][Maybe_function_view](
-              , tail3
-              , .(_sum: Type_pair) -> Maybe_function_view { no_function_view(ct) }
-              , .(tail4: Type_view_tail4) -> Maybe_function_view {
-                  __either__[Function_view][Type_view_tail5][Maybe_function_view](
-                  , tail4
-                  , .(view: Function_view) -> Maybe_function_view { some_function_view(ct, view) }
-                  , .(_tail5: Type_view_tail5) -> Maybe_function_view { no_function_view(ct) }
-                  )
-                }
-              )
+  __either__[.][Type_view_tail1][Maybe_function_view] (
+    , __type_view__(ct, typ)
+    , .(_unit: .) -> Maybe_function_view { no_function_view(ct) }
+    , .(tail1: Type_view_tail1) -> Maybe_function_view {
+        __either__[.][Type_view_tail2][Maybe_function_view] (
+          , tail1
+          , .(_bottom: .) -> Maybe_function_view { no_function_view(ct) }
+          , .(tail2: Type_view_tail2) -> Maybe_function_view {
+              __either__[Type_pair][Type_view_tail3][Maybe_function_view] (
+                , tail2
+                , .(_product: Type_pair) -> Maybe_function_view { no_function_view(ct) }
+                , .(tail3: Type_view_tail3) -> Maybe_function_view {
+                    __either__[Type_pair][Type_view_tail4][Maybe_function_view] (
+                      , tail3
+                      , .(_sum: Type_pair) -> Maybe_function_view { no_function_view(ct) }
+                      , .(tail4: Type_view_tail4) -> Maybe_function_view {
+                          __either__[Function_view][Type_view_tail5][Maybe_function_view] (
+                            , tail4
+                            , .(view: Function_view) -> Maybe_function_view {
+                                some_function_view(ct, view);
+                              }
+                            , .(_tail5: Type_view_tail5) -> Maybe_function_view {
+                                no_function_view(ct);
+                              }
+                            );
+                        }
+                      );
+                  }
+                );
             }
-          )
-        }
-      )
-    }
-  )
+          );
+      }
+    );
 }
 
 pure fn rebuild_impl(ct: __Comptime__, typ: __Type__, value: __Checked_term__) -> __Checked_term__ {
-  __either__[Function_view][.][__Checked_term__](
-  , function_view(ct, typ)
-  , .(view: Function_view) -> __Checked_term__ {
-      let domain = __fst__[__Type__][__Type__](view);
-      let result = __snd__[__Type__][__Type__](view);
-      let rebuilt = __type_arrow__(ct, domain, result);
-      __comptime_if_then_else__(ct)(
-      , __type_equal__(ct, rebuilt, typ)
-      , .() -> __Checked_term__ {
-          __term_fn__(
-          , ct
-          , rebuilt
-          , .(packet: __Checked_term__) -> __Checked_term__ {
-              __term_call__(ct, typ, value, packet)
+  __either__[Function_view][.][__Checked_term__] (
+    , function_view(ct, typ)
+    , .(view: Function_view) -> __Checked_term__ {
+        let domain = __fst__[__Type__][__Type__](view);
+        let result = __snd__[__Type__][__Type__](view);
+        let rebuilt = __type_arrow__(ct, domain, result);
+        __comptime_if_then_else__(ct) (
+          , __type_equal__(ct, rebuilt, typ)
+          , .() -> __Checked_term__ {
+              __term_fn__ (
+                , ct
+                , rebuilt
+                , .(packet: __Checked_term__) -> __Checked_term__ {
+                    __term_call__(ct, typ, value, packet);
+                  }
+                );
             }
-          )
-        }
-      , .() -> __Checked_term__ { __macro_error__(ct, __"function domain/result changed"__(ct)) }
-      )
-    }
-  , .() -> __Checked_term__ { __macro_error__(ct, __"expected a function"__(ct)) }
-  )
+          , .() -> __Checked_term__ {
+              __macro_error__(ct, __"function domain/result changed"__(ct));
+            }
+          );
+      }
+    , .() -> __Checked_term__ { __macro_error__(ct, __"expected a function"__(ct)) }
+    );
 }
 
 macro rebuild : [F] F -> F { impl rebuild_impl }
 
-pure fn projected_impl(
-, ct: __Comptime__
-, fills: __Fill_ctx__
-, typ: __Type__
-, value: __Checked_term__
-) -> __Checked_term__ & __Fill_ctx__ { (rebuild_impl(ct, typ, value), fills) }
+pure fn projected_impl (
+  , ct: __Comptime__
+  , fills: __Fill_ctx__
+  , typ: __Type__
+  , value: __Checked_term__
+  ) -> __Checked_term__ & __Fill_ctx__ { (rebuild_impl(ct, typ, value), fills) }
 
 macro projected : [F] F -> F { impl(fills) projected_impl }
 
@@ -110,11 +116,11 @@ type Unit_alias = .;
 pure fn direct_alias_impl(ct: __Comptime__, typ: __Type__, value: __Checked_term__) -> __Checked_term__ {
   let domain = __reflect_type__(ct)[Unit_alias];
   let arrow = __type_arrow__(ct, domain, domain);
-  __term_fn__(
-  , ct
-  , arrow
-  , .(packet: __Checked_term__) -> __Checked_term__ { __term_call__(ct, typ, value, packet) }
-  )
+  __term_fn__ (
+    , ct
+    , arrow
+    , .(packet: __Checked_term__) -> __Checked_term__ { __term_call__(ct, typ, value, packet) }
+    );
 }
 
 macro direct_alias : [F] F -> F { impl direct_alias_impl }
@@ -187,5 +193,5 @@ pub fn main() {
   print("derive Unit component\n");
   print(Derived.get(derive((unit_component, unit_rule, a))[Derived[A]]));
   print("derive left product\n");
-  print(Derived.get(derive((left_group, ab, a, b, c))[Derived[A & B & C]]))
+  print(Derived.get(derive((left_group, ab, a, b, c))[Derived[A & B & C]]));
 }

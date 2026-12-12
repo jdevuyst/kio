@@ -10,7 +10,7 @@ import catalog/domain {
   type Member;
   type Member_index;
   type Op;
-  type Outcome
+  type Outcome;
 }
 import catalog/domain { fn cat; lit fine_rate; fn istr }
 import catalog/domain { type Checkout; type Hold; type Report; type Return }
@@ -32,129 +32,133 @@ type Borrower_result = result.Result[Borrower][Failure];
 /// Both stores are consulted before any of them is written: an operation
 /// that names an unknown member never touches the catalog.
 fn resolve(books: Book_index, members: Member_index, id: I32, call: I32) -> Borrower_result {
-  result.bind(
-  , ledger.find(members, id)
-  , .(who: Member) {
-      result.map(.(entry: Book) { (who, entry) }, shelf.find(books, call))
-    }
-  )
+  result.bind (
+    , ledger.find(members, id)
+    , .(who: Member) {
+        result.map(.(entry: Book) { (who, entry) }, shelf.find(books, call));
+      }
+    );
 }
 
 fn note_copies(call: I32, entry: Book) -> String {
   istr(call)
-    .>cat(" out ")
-    .>cat(istr(entry.>select { Copies_out.get }))
-    .>cat("/")
-    .>cat(istr(entry.>select { Copies_total.get }))
+    .> cat(" out ")
+    .> cat(istr(entry.>select { Copies_out.get }))
+    .> cat("/")
+    .> cat(istr(entry.>select { Copies_total.get }));
 }
 
 fn note_fine(call: I32, entry: Book, days_late: I32) -> String {
-  note_copies(call, entry).>cat(", fine ").>cat(istr(mul_i32(days_late, fine_rate)))
+  note_copies(call, entry).>cat(", fine ").>cat(istr(mul_i32(days_late, fine_rate)));
 }
 
 fn note_hold(call: I32, holds: Hold_list) -> String {
-  "reservation ".>cat(istr(shelf.hold_count(holds, call))).>cat(" for ").>cat(istr(call))
+  "reservation ".>cat(istr(shelf.hold_count(holds, call))).>cat(" for ").>cat(istr(call));
 }
 
 fn note_summary(books: Book_index, members: Member_index, holds: Hold_list) -> String {
   "titles "
-    .>cat(istr(shelf.title_count(books)))
-    .>cat(", members ")
-    .>cat(istr(ledger.member_count(members)))
-    .>cat(", out ")
-    .>cat(istr(shelf.copies_out(books)))
-    .>cat(", fines ")
-    .>cat(istr(ledger.total_fines(members)))
-    .>cat(", holds ")
-    .>cat(istr(list.length(holds)))
+    .> cat(istr(shelf.title_count(books)))
+    .> cat(", members ")
+    .> cat(istr(ledger.member_count(members)))
+    .> cat(", out ")
+    .> cat(istr(shelf.copies_out(books)))
+    .> cat(", fines ")
+    .> cat(istr(ledger.total_fines(members)))
+    .> cat(", holds ")
+    .> cat(istr(list.length(holds)));
 }
 
 fn do_checkout(books: Book_index, members: Member_index, holds: Hold_list, id: I32, call: I32) -> Outcome {
-  result.bind(
-  , resolve(books, members, id, call)
-  , .(pair: Borrower) {
-      let .(who: Member, entry: Book) = pair;
-      if(leq_i32(entry.>select { Copies_total.get }, entry.>select { Copies_out.get })) {
-        result.err[Applied][Failure](dom.fail_no_copies(call))
-      } else {
-        let .(lent: Book) = shelf.take_copy(entry);
-        let .(holding: Member) = ledger.borrow(who, call);
-        result.ok[Applied][Failure]((
-        , shelf.save(books, call, lent)
-        , ledger.save(members, id, holding)
-        , holds
-        , note_copies(call, lent)
-        ))
+  result.bind (
+    , resolve(books, members, id, call)
+    , .(pair: Borrower) {
+        let .(who: Member, entry: Book) = pair;
+        if (leq_i32(entry.>select { Copies_total.get }, entry.>select { Copies_out.get })) {
+          result.err[Applied][Failure](dom.fail_no_copies(call));
+        } else {
+          let .(lent: Book) = shelf.take_copy(entry);
+          let .(holding: Member) = ledger.borrow(who, call);
+          result.ok[Applied][Failure] (
+            , (
+                , shelf.save(books, call, lent)
+                , ledger.save(members, id, holding)
+                , holds
+                , note_copies(call, lent)
+                )
+            );
+        };
       }
-    }
-  )
+    );
 }
 
-fn do_return(
-, books: Book_index
-, members: Member_index
-, holds: Hold_list
-, id: I32
-, call: I32
-, days_late: I32
-) -> Outcome {
-  result.bind(
-  , resolve(books, members, id, call)
-  , .(pair: Borrower) {
-      let .(who: Member, entry: Book) = pair;
-      if(ledger.holds_copy(who, call)) {
-        let .(shelved: Book) = shelf.put_copy(entry);
-        let .(settled: Member) = ledger.give_back(who, call, days_late);
-        result.ok[Applied][Failure]((
-        , shelf.save(books, call, shelved)
-        , ledger.save(members, id, settled)
-        , holds
-        , note_fine(call, shelved, days_late)
-        ))
-      } else {
-        result.err[Applied][Failure](dom.fail_not_held(id, call))
+fn do_return (
+  , books: Book_index
+  , members: Member_index
+  , holds: Hold_list
+  , id: I32
+  , call: I32
+  , days_late: I32
+  ) -> Outcome {
+  result.bind (
+    , resolve(books, members, id, call)
+    , .(pair: Borrower) {
+        let .(who: Member, entry: Book) = pair;
+        if (ledger.holds_copy(who, call)) {
+          let .(shelved: Book) = shelf.put_copy(entry);
+          let .(settled: Member) = ledger.give_back(who, call, days_late);
+          result.ok[Applied][Failure] (
+            , (
+                , shelf.save(books, call, shelved)
+                , ledger.save(members, id, settled)
+                , holds
+                , note_fine(call, shelved, days_late)
+                )
+            );
+        } else {
+          result.err[Applied][Failure](dom.fail_not_held(id, call));
+        };
       }
-    }
-  )
+    );
 }
 
 /// A hold is a reservation, so it only makes sense once every copy is
 /// lent out; the hold log is append-only and the shelf report counts it.
 fn do_hold(books: Book_index, members: Member_index, holds: Hold_list, id: I32, call: I32) -> Outcome {
-  result.bind(
-  , resolve(books, members, id, call)
-  , .(pair: Borrower) {
-      let .(_who: Member, entry: Book) = pair;
-      if(shelf.is_available(entry)) {
-        result.err[Applied][Failure](dom.fail_copies_available(call))
-      } else {
-        let .(booked: Hold_list) = list.prepend((Holder.mk(id), Held_call.mk(call)), holds);
-        result.ok[Applied][Failure]((books, members, booked, note_hold(call, booked)))
+  result.bind (
+    , resolve(books, members, id, call)
+    , .(pair: Borrower) {
+        let .(_who: Member, entry: Book) = pair;
+        if (shelf.is_available(entry)) {
+          result.err[Applied][Failure](dom.fail_copies_available(call));
+        } else {
+          let .(booked: Hold_list) = list.prepend((Holder.mk(id), Held_call.mk(call)), holds);
+          result.ok[Applied][Failure]((books, members, booked, note_hold(call, booked)));
+        };
       }
-    }
-  )
+    );
 }
 
 fn do_report(books: Book_index, members: Member_index, holds: Hold_list) -> Outcome {
-  result.ok[_][Failure]((books, members, holds, note_summary(books, members, holds)))
+  result.ok[_][Failure]((books, members, holds, note_summary(books, members, holds)));
 }
 
 pub fn apply(op: Op, books: Book_index, members: Member_index, holds: Hold_list) -> Outcome {
-  match(op) {
+  match (op) {
     (
-    , .(step: Checkout) {
-        let .(id: I32, call: I32) = step.>select { Checkout.get };
-        do_checkout(books, members, holds, id, call)
-      }
-    , .(step: Return) {
-        let .(id: I32, call: I32, days_late: I32) = step.>select { Return.get };
-        do_return(books, members, holds, id, call, days_late)
-      }
-    , .(step: Hold) {
-        let .(id: I32, call: I32) = step.>select { Hold.get };
-        do_hold(books, members, holds, id, call)
-      }
-    , .(_step: Report) { do_report(books, members, holds) }
-    )
-  }
+      , .(step: Checkout) {
+          let .(id: I32, call: I32) = step.>select { Checkout.get };
+          do_checkout(books, members, holds, id, call);
+        }
+      , .(step: Return) {
+          let .(id: I32, call: I32, days_late: I32) = step.>select { Return.get };
+          do_return(books, members, holds, id, call, days_late);
+        }
+      , .(step: Hold) {
+          let .(id: I32, call: I32) = step.>select { Hold.get };
+          do_hold(books, members, holds, id, call);
+        }
+      , .(_step: Report) { do_report(books, members, holds) }
+      );
+  };
 }

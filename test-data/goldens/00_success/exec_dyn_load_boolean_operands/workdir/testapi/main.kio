@@ -4,7 +4,7 @@ import host_descriptor {
   fn host_types_cons;
   fn host_types_nil;
   fn mk_host_id;
-  fn mk_role_host_type
+  fn mk_role_host_type;
 }
 import host_descriptor { type Host_type; fn bool_role; fn host_id_local; fn host_type_id }
 import hostrec { fn serve_default }
@@ -15,7 +15,7 @@ import loader {
   type Str_in;
   type Str_out;
   fn diag_message;
-  fn un_load_outcome
+  fn un_load_outcome;
 }
 import loader { type Diag; type Loaded; type Lr_diag; type Lr_image; type Surface }
 import loader { type Host_adapter; fn host_fn_bindings_nil; fn instantiate; fn mk_host_adapter }
@@ -30,143 +30,144 @@ import testapi/text { fn string_concat; fn string_eq }
 import value { type Side; type Value; fn s_left; fn s_right; fn vhost }
 
 fn adapter() -> Host_adapter {
-  mk_host_adapter(
-  , host_types_cons(
-    , mk_role_host_type(mk_host_id("hostapi", "Flag"), bool_role())
-    , host_types_cons(
-      , mk_role_host_type(mk_host_id("hostapi", "Other"), bool_role())
-      , host_types_nil()
-      )
-    )
-  , host_fn_bindings_nil()
-  )
+  mk_host_adapter (
+    , host_types_cons (
+        , mk_role_host_type(mk_host_id("hostapi", "Flag"), bool_role())
+        , host_types_cons (
+            , mk_role_host_type(mk_host_id("hostapi", "Other"), bool_role())
+            , host_types_nil()
+            )
+        )
+    , host_fn_bindings_nil()
+    );
 }
 
 fn make_literal(text: String, ty: Host_type) -> Value {
-  vhost(scalar_of_str(string_concat(host_id_local(host_type_id(ty)), text)))
+  vhost(scalar_of_str(string_concat(host_id_local(host_type_id(ty)), text)));
 }
 
 fn test_boolean(ty: Host_type, scalar: Scalar) -> Side {
-  match(scalar_as_str(scalar)) {
+  match (scalar_as_str(scalar)) {
     (
-    , .(text: String) {
-        if(string_eq(text, "left:true:tag")) {
-          s_right()
-        } else if(string_eq(text, string_concat(host_id_local(host_type_id(ty)), "t"))) {
-          s_right()
-        } else {
-          s_left()
+      , .(text: String) {
+          if (string_eq(text, "left:true:tag")) {
+            s_right();
+          } else if (string_eq(text, string_concat(host_id_local(host_type_id(ty)), "t"))) {
+            s_right();
+          } else {
+            s_left();
+          };
         }
-      }
-    , .(_wrong_representation: .) { s_left() }
-    )
-  }
+      , .(_wrong_representation: .) { s_left() }
+      );
+  };
 }
 
 fn call_value[P](surface: Surface[P], input: String) -> String {
-  match((surface.>select { Lookup.get[P] })("value")) {
+  match ((surface.>select { Lookup.get[P] })("value")) {
     (
-    , .(callee: P) {
-        match((surface.>select { Apply.get[P] })((
-        , callee
-        , (surface.>select { Str_in.get[P] })(input)
-        ))) {
-          (
-          , .(answer: P) {
-              match((surface.>select { Str_out.get[P] })(answer)) {
-                (.(value: String) { value }, .(diag: Diag) { diag_message(diag) })
-              }
-            }
-          , .(diag: Diag) { diag_message(diag) }
-          )
+      , .(callee: P) {
+          match (
+            , (surface.>select { Apply.get[P] }) (
+                , (callee, (surface.>select { Str_in.get[P] })(input))
+                )
+            ) {
+            (
+              , .(answer: P) {
+                  match ((surface.>select { Str_out.get[P] })(answer)) {
+                    (.(value: String) { value }, .(diag: Diag) { diag_message(diag) });
+                  };
+                }
+              , .(diag: Diag) { diag_message(diag) }
+              );
+          };
         }
-      }
-    , .(diag: Diag) { diag_message(diag) }
-    )
-  }
+      , .(diag: Diag) { diag_message(diag) }
+      );
+  };
 }
 
 fn evaluated(body: String, input: String) {
   let source =
-    source_list.cons(
-    , ("hostapi.kio", "mod hostapi; host type Flag role(bool); host type Other role(bool); ")
-    , source_list.cons(
-      , (
-        , "guest.kio"
-        , string_concat(
-          , "mod guest; import __intrinsics__; import hostapi {type Flag; type Other} "
-            "type Alias = Flag; pub fn value(left: Flag) -> Flag { "
-          , string_concat(body, " } ")
+    source_list.cons (
+      , ("hostapi.kio", "mod hostapi; host type Flag role(bool); host type Other role(bool); ")
+      , source_list.cons (
+          , (
+              , "guest.kio"
+              , string_concat (
+                  , "mod guest; import __intrinsics__; import hostapi {type Flag; type Other} "
+                    "type Alias = Flag; pub fn value(left: Flag) -> Flag { "
+                  , string_concat(body, " } ")
+                  )
+              )
+          , source_list.singleton[String & String] (
+              , ("guest.pkg.kio", "pkg guest; bridge { guest; hostapi; }")
+              )
           )
-        )
-      , source_list.singleton[String & String]((
-        , "guest.pkg.kio"
-        , "pkg guest; bridge { guest; hostapi; }"
-        ))
-      )
-    );
-  match(un_load_outcome(load_package(source))) {
+      );
+  match (un_load_outcome(load_package(source))) {
     (
-    , .(image: Lr_image) {
-        match(instantiate(adapter(), serve_default, make_literal, test_boolean, Lr_image.get(image))) {
-          (
-          , .(loaded: Loaded) {
-              Loaded.get(loaded)(.[P](surface: Surface[P]) { print(call_value(surface, input)) })
-            }
-          , .(diag: Diag) { print(diag_message(diag)) }
-          )
+      , .(image: Lr_image) {
+          match (
+            , instantiate(adapter(), serve_default, make_literal, test_boolean, Lr_image.get(image))
+            ) {
+            (
+              , .(loaded: Loaded) {
+                  Loaded.get(loaded)(.[P](surface: Surface[P]) { print(call_value(surface, input)) });
+                }
+              , .(diag: Diag) { print(diag_message(diag)) }
+              );
+          };
         }
-      }
-    , .(diag: Lr_diag) { print(diag_message(Lr_diag.get(diag))) }
-    )
+      , .(diag: Lr_diag) { print(diag_message(Lr_diag.get(diag))) }
+      );
   };
-  print("\n")
+  print("\n");
 }
 
 fn rejected(body: String) {
   let source =
-    source_list.cons(
-    , ("hostapi.kio", "mod hostapi; host type Flag role(bool); ")
-    , source_list.cons(
-      , (
-        , "guest.kio"
-        , string_concat(
-          , "mod guest; import __intrinsics__; import hostapi {type Flag} fn "
-            "invalid[B](left: B) -> B { "
-          , string_concat(body, " } ")
+    source_list.cons (
+      , ("hostapi.kio", "mod hostapi; host type Flag role(bool); ")
+      , source_list.cons (
+          , (
+              , "guest.kio"
+              , string_concat (
+                  , "mod guest; import __intrinsics__; import hostapi {type Flag} fn "
+                    "invalid[B](left: B) -> B { "
+                  , string_concat(body, " } ")
+                  )
+              )
+          , source_list.singleton[String & String] (
+              , ("guest.pkg.kio", "pkg guest; bridge { guest; hostapi; }")
+              )
           )
-        )
-      , source_list.singleton[String & String]((
-        , "guest.pkg.kio"
-        , "pkg guest; bridge { guest; hostapi; }"
-        ))
-      )
-    );
-  match(un_load_outcome(load_package(source))) {
+      );
+  match (un_load_outcome(load_package(source))) {
     (
-    , .(_accepted: Lr_image) { print("unexpected acceptance\n") }
-    , .(_rejected: Lr_diag) { print("rejected\n") }
-    )
-  }
+      , .(_accepted: Lr_image) { print("unexpected acceptance\n") }
+      , .(_rejected: Lr_diag) { print("rejected\n") }
+      );
+  };
 }
 
 pub fn main() {
   evaluated("__and__[Alias](left, .() -> Flag { .t[Flag] })", "left:false:tag");
-  evaluated(
-  , "let selected = ((__and__))[Alias]; selected(left, .() -> Flag { .f[Flag] "
-    "})"
-  , "left:true:tag"
-  );
-  evaluated(
-  , "__or__[Flag](__pair__[Flag][(. -> Flag)](left, .() -> Flag { .f[Flag] "
-    "}))"
-  , "left:true:tag"
-  );
-  evaluated(
-  , "let selected = __or__[Flag]; selected(left, .() -> Flag { .t[Flag] })"
-  , "left:false:tag"
-  );
+  evaluated (
+    , "let selected = ((__and__))[Alias]; selected(left, .() -> Flag { .f[Flag] "
+      "})"
+    , "left:true:tag"
+    );
+  evaluated (
+    , "__or__[Flag](__pair__[Flag][(. -> Flag)](left, .() -> Flag { .f[Flag] "
+      "}))"
+    , "left:true:tag"
+    );
+  evaluated (
+    , "let selected = __or__[Flag]; selected(left, .() -> Flag { .t[Flag] })"
+    , "left:false:tag"
+    );
   rejected("__and__[.]((), .() -> . { () })");
   rejected("__or__[B](left, .() -> B { left })");
-  rejected("let selected = __and__; left")
+  rejected("let selected = __and__; left");
 }

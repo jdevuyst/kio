@@ -3,6 +3,6 @@ pkg integer_literal_u128_overflow;
 build {
   target js {
     out "out/js/";
-    baseline es2020
-  }
+    baseline es2020;
+  };
 }

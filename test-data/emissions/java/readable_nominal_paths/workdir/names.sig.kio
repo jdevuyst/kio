@@ -5,45 +5,45 @@ v(1) {
     add {
       mod api {
         host type Gone;
-        host fn archived(value: Gone) -> Gone
-      }
-    }
-  }
+        host fn archived(value: Gone) -> Gone;
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     remove {
       api.Gone;
-      api.archived
-    }
-  }
+      api.archived;
+    };
+  };
 }
 
 v(3) {
   with {
     mod api {
-      pub rec type { Chain: . | Chain { pub mk; pub get } }
-    }
+      pub rec type { Chain: . | Chain { pub mk; pub get } };
+    };
   };
   breaking {
     add {
       mod a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a {
-        host type Box[T]
+        host type Box[T];
       };
       mod api {
         host type Box[T];
         host type Storage[T];
         host type Text role(str);
-        host fn relay(value: Token) -> Token
-      }
-    }
+        host fn relay(value: Token) -> Token;
+      };
+    };
   };
   nonbreaking {
     add {
       api.Chain;
       mod a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a {
-        pub type { Token: . { pub mk; pub get } }
+        pub type { Token: . { pub mk; pub get } };
       };
       mod api {
         import a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a as deep;
@@ -79,24 +79,24 @@ v(3) {
         pub fn repeat_round(value: repeated.Token) -> repeated.Token;
         pub fn reserved_round(value: reserved.Token) -> reserved.Token;
         pub fn round(value: Token) -> Token;
-        pub fn storage_round[T](value: Storage[T]) -> Storage[T]
+        pub fn storage_round[T](value: Storage[T]) -> Storage[T];
       };
       mod api/api {
-        pub type { Token: . { pub mk; pub get } }
+        pub type { Token: . { pub mk; pub get } };
       };
       mod api/foo_bar {
-        pub type { Token: . { pub mk; pub get } }
+        pub type { Token: . { pub mk; pub get } };
       };
       mod api/foobar {
-        pub type { Token: . { pub mk; pub get } }
+        pub type { Token: . { pub mk; pub get } };
       };
       mod api/types {
-        pub type { Token: . { pub mk; pub get } }
+        pub type { Token: . { pub mk; pub get } };
       };
       mod java/class {
         pub type { Token: . { pub mk; pub get } };
-        pub fn java()
-      }
-    }
-  }
+        pub fn java();
+      };
+    };
+  };
 }

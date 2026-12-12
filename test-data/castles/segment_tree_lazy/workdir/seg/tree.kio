@@ -46,11 +46,11 @@ fn span(lo: I32, hi: I32) -> I32 { add_i32(sub_i32(hi, lo), 1) }
 pub fn is_leaf(lo: I32, hi: I32) -> Bool { int_eq(lo, hi) }
 
 pub fn leaf_count(t: Tree) -> I32 {
-  t.>select { Leaves.get }
+  t.>select { Leaves.get };
 }
 
 fn gauge(t: Tree) -> Meter {
-  t.>select { Gauge.get }
+  t.>select { Gauge.get };
 }
 
 pub fn visits(t: Tree) -> I32 { work(gauge(t)) }
@@ -61,20 +61,20 @@ pub fn tag_pushes(t: Tree) -> I32 { pushes(gauge(t)) }
 pub fn visit(t: Tree) { bump_work(gauge(t)) }
 
 pub fn node_agg(t: Tree, node: I32) -> Agg {
-  agg(array_get(t.>select { Sums.get }, node), array_get(t.>select { Mins.get }, node))
+  agg(array_get(t.>select { Sums.get }, node), array_get(t.>select { Mins.get }, node));
 }
 
 pub fn set_agg(t: Tree, node: I32, a: Agg) {
   array_set(t.>select { Sums.get }, node, agg_sum(a));
-  array_set(t.>select { Mins.get }, node, agg_min(a))
+  array_set(t.>select { Mins.get }, node, agg_min(a));
 }
 
 fn tag_at(t: Tree, node: I32) -> I32 {
-  array_get(t.>select { Tags.get }, node)
+  array_get(t.>select { Tags.get }, node);
 }
 
 fn set_tag(t: Tree, node: I32, value: I32) {
-  array_set(t.>select { Tags.get }, node, value)
+  array_set(t.>select { Tags.get }, node, value);
 }
 
 /// Record "add `x` to every cell of `[lo, hi]`" at `node` without descending:
@@ -83,7 +83,7 @@ fn set_tag(t: Tree, node: I32, value: I32) {
 /// which is also what keeps `point_set` from having to clear one.
 pub fn apply_tag(t: Tree, node: I32, lo: I32, hi: I32, x: I32) {
   set_agg(t, node, shift(node_agg(t, node), span(lo, hi), x));
-  if(is_leaf(lo, hi)) { () } else { set_tag(t, node, add_i32(tag_at(t, node), x)) }
+  if (is_leaf(lo, hi)) { () } else { set_tag(t, node, add_i32(tag_at(t, node), x)) };
 }
 
 /// Hand `node`'s pending add to both children and clear it. The *only* place
@@ -91,56 +91,56 @@ pub fn apply_tag(t: Tree, node: I32, lo: I32, hi: I32, x: I32) {
 /// `node` and never otherwise. A zero tag is not a push: nothing to hand down.
 pub fn push_down(t: Tree, node: I32, lo: I32, hi: I32, mid: I32) {
   let pending = tag_at(t, node);
-  if(int_eq(pending, 0)) {
-    ()
+  if (int_eq(pending, 0)) {
+    ();
   } else {
     apply_tag(t, left(node), lo, mid, pending);
     apply_tag(t, right(node), add_i32(mid, 1), hi, pending);
     set_tag(t, node, 0);
-    bump_push(gauge(t))
-  }
+    bump_push(gauge(t));
+  };
 }
 
 /// Build the aggregates bottom-up. Nothing here bumps the gauge: the build is
 /// setup, not scripted work.
 rec(loop) fn build_at(t: Tree, node: I32, lo: I32, hi: I32, src: Array[I32]) -> Agg {
-  if(is_leaf(lo, hi)) {
+  if (is_leaf(lo, hi)) {
     let cell = leaf_agg(array_get(src, lo));
     set_agg(t, node, cell);
-    cell
+    cell;
   } else {
     let mid = mid_of(lo, hi);
     let from_left = recur(cont) build_at(t, left(node), lo, mid, src);
     let from_right = recur(cont) build_at(t, right(node), add_i32(mid, 1), hi, src);
     let pulled = combine(from_left, from_right);
     set_agg(t, node, pulled);
-    pulled
-  }
+    pulled;
+  };
 }
 
 pub fn build(src: Array[I32], n: I32) -> Tree {
   let cells = mul_i32(heap_factor, n);
   let t =
     (
-    , Sums.mk(array_make_filled(cells, 0))
-    , Mins.mk(array_make_filled(cells, 0))
-    , Tags.mk(array_make_filled(cells, 0))
-    , Leaves.mk(n)
-    , Gauge.mk(new_meter())
-    );
+      , Sums.mk(array_make_filled(cells, 0))
+      , Mins.mk(array_make_filled(cells, 0))
+      , Tags.mk(array_make_filled(cells, 0))
+      , Leaves.mk(n)
+      , Gauge.mk(new_meter())
+      );
   let _root = build_at(t, 0, 0, sub_i32(n, 1), src);
-  t
+  t;
 }
 
 /// How many nodes are still holding an un-pushed add: the deferred work the
 /// script left sitting in the tree.
 rec(loop) fn count_pending(t: Tree, i: I32, limit: I32, found: I32) -> I32 {
-  if(leq_i32(limit, i)) {
-    found
+  if (leq_i32(limit, i)) {
+    found;
   } else {
-    let seen = if(int_eq(tag_at(t, i), 0)) { found } else { add_i32(found, 1) };
-    recur count_pending(t, add_i32(i, 1), limit, seen)
-  }
+    let seen = if (int_eq(tag_at(t, i), 0)) { found } else { add_i32(found, 1) };
+    recur count_pending(t, add_i32(i, 1), limit, seen);
+  };
 }
 
 pub fn pending_tags(t: Tree) -> I32 { count_pending(t, 0, mul_i32(heap_factor, leaf_count(t)), 0) }
@@ -148,21 +148,21 @@ pub fn pending_tags(t: Tree) -> I32 { count_pending(t, 0, mul_i32(heap_factor, l
 /// The first node in heap order still holding a pending add; `-1` when the
 /// tree is fully settled. Reported as evidence that the tags are real.
 rec(loop) fn scan_pending(t: Tree, i: I32, limit: I32) -> I32 {
-  if(leq_i32(limit, i)) {
-    -1
-  } else if(not(int_eq(tag_at(t, i), 0))) {
-    i
+  if (leq_i32(limit, i)) {
+    -1;
+  } else if (not(int_eq(tag_at(t, i), 0))) {
+    i;
   } else {
-    recur scan_pending(t, add_i32(i, 1), limit)
-  }
+    recur scan_pending(t, add_i32(i, 1), limit);
+  };
 }
 
 pub fn first_pending(t: Tree) -> I32 { scan_pending(t, 0, mul_i32(heap_factor, leaf_count(t))) }
 
 pub fn covers(lo: I32, hi: I32, l: I32, r: I32) -> Bool {
-  if(leq_i32(l, lo)) { leq_i32(hi, r) } else { .f }
+  if (leq_i32(l, lo)) { leq_i32(hi, r) } else { .f };
 }
 
 pub fn disjoint(lo: I32, hi: I32, l: I32, r: I32) -> Bool {
-  if(int_lt(hi, l)) { .t } else { int_lt(r, lo) }
+  if (int_lt(hi, l)) { .t } else { int_lt(r, lo) };
 }

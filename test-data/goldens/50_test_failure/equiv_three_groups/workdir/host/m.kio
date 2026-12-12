@@ -5,5 +5,5 @@ import host { fn a; fn b; fn c }
 equiv three_groups() {
   a();
   b();
-  c()
+  c();
 }

@@ -25,15 +25,15 @@ import value { type Value; fn value_to_scalar; fn vhost; fn vunit }
 // The compiler-selected F32 value is exactly representable in that carrier.
 fn make_literal(text: String, typ: Host_type) -> Value {
   let id = host_type_id(typ);
-  if(string_eq(host_id_module(id), "hostapi")) {
-    if(string_eq(host_id_local(id), "F32")) {
-      vhost(make_scalar(text, "F64"))
+  if (string_eq(host_id_module(id), "hostapi")) {
+    if (string_eq(host_id_local(id), "F32")) {
+      vhost(make_scalar(text, "F64"));
     } else {
-      make_lit_default(text, typ)
-    }
+      make_lit_default(text, typ);
+    };
   } else {
-    make_lit_default(text, typ)
-  }
+    make_lit_default(text, typ);
+  };
 }
 
 // Observe the serialized payload, then forward those same bytes to the host.
@@ -43,107 +43,115 @@ fn observe_literal(text: String, typ: Host_type) -> Value {
   print("payload = ");
   print(text);
   print("\n");
-  make_literal(text, typ)
+  make_literal(text, typ);
 }
 
 fn call_export(im: Image, name: String, make_lit: (String & Host_type) -> Value) -> . | Value {
-  match(export_term(im, name)) {
+  match (export_term(im, name)) {
     (
-    , .(t: Term) {
-        match(prime_eval(serve_default, make_lit, test_bool_default, t)) {
-          (
-          , .(v: Ev_done) {
-              match(prime_apply(serve_default, make_lit, test_bool_default, Ev_done.get(v), vunit())) {
-                (
-                , .(result: Ev_done) { widen_sum(Ev_done.get(result))[. | Value] }
-                , .(_stuck: Ev_stuck) { widen_sum(())[. | Value] }
-                )
-              }
-            }
-          , .(_stuck: Ev_stuck) { widen_sum(())[. | Value] }
-          )
+      , .(t: Term) {
+          match (prime_eval(serve_default, make_lit, test_bool_default, t)) {
+            (
+              , .(v: Ev_done) {
+                  match (
+                    , prime_apply (
+                        , serve_default
+                        , make_lit
+                        , test_bool_default
+                        , Ev_done.get(v)
+                        , vunit()
+                        )
+                    ) {
+                    (
+                      , .(result: Ev_done) { widen_sum(Ev_done.get(result))[. | Value] }
+                      , .(_stuck: Ev_stuck) { widen_sum(())[. | Value] }
+                      );
+                  };
+                }
+              , .(_stuck: Ev_stuck) { widen_sum(())[. | Value] }
+              );
+          };
         }
-      }
-    , .(_absent: .) { widen_sum(())[. | Value] }
-    )
-  }
+      , .(_absent: .) { widen_sum(())[. | Value] }
+      );
+  };
 }
 
 fn difference(label: String, result: . | Value, expected: F64) {
   print(label);
-  match(result) {
+  match (result) {
     (
-    , .(v: Value) {
-        match(value_to_scalar(v)) {
-          (
-          , .(s: Scalar) {
-              match(scalar_as_f64(s)) {
-                (
-                , .(actual: F64) {
-                    print(f64_to_string(add_f64(sub_f64(actual, expected), 0.0[F64])))
-                  }
-                , .(_no: .) { print("<not an f64>") }
-                )
-              }
-            }
-          , .(_no: .) { print("<not a scalar>") }
-          )
+      , .(v: Value) {
+          match (value_to_scalar(v)) {
+            (
+              , .(s: Scalar) {
+                  match (scalar_as_f64(s)) {
+                    (
+                      , .(actual: F64) {
+                          print(f64_to_string(add_f64(sub_f64(actual, expected), 0.0[F64])));
+                        }
+                      , .(_no: .) { print("<not an f64>") }
+                      );
+                  };
+                }
+              , .(_no: .) { print("<not a scalar>") }
+              );
+          };
         }
-      }
-    , .(_error: .) { print("<error>") }
-    )
+      , .(_error: .) { print("<error>") }
+      );
   };
-  print("\n")
+  print("\n");
 }
 
 fn run_guest(sources: Sources) {
-  match(un_load_outcome(load_package(sources))) {
+  match (un_load_outcome(load_package(sources))) {
     (
-    , .(loaded: Lr_image) {
-        let im = Lr_image.get(loaded);
-        difference("emitted exponent = ", call_export(im, "tiny", make_literal), 250.0015[F64]);
-        difference("raw exponent = ", call_export(im, "lexical", make_literal), 250.0015[F64]);
-        difference(
-        , "f32 tenth = "
-        , call_export(im, "tenth", make_literal)
-        , 0.100000001490116119384765625[F64]
-        );
-        difference(
-        , "f32 above midpoint = "
-        , call_export(im, "above", make_literal)
-        , 1.00000011920928955078125[F64]
-        );
-        difference(
-        , "f32 subnormal = "
-        , call_export(im, "subnormal", make_literal)
-        , 1.4012984643248170709237295832899161312802619418765e-45[F64]
-        );
-        difference(
-        , "f32 negative zero = "
-        , call_export(im, "negative_zero", observe_literal)
-        , 0.0[F64]
-        );
-        difference(
-        , "f32 negative underflow = "
-        , call_export(im, "negative_underflow", observe_literal)
-        , 0.0[F64]
-        );
-        difference(
-        , "f32 positive underflow = "
-        , call_export(im, "positive_underflow", observe_literal)
-        , 0.0[F64]
-        );
-        difference(
-        , "f64 negative underflow = "
-        , call_export(im, "negative_underflow64", observe_literal)
-        , 0.0[F64]
-        )
-      }
-    , .(d: Lr_diag) {
-        print(string_concat("load failed: ", string_concat(diag_message(Lr_diag.get(d)), "\n")))
-      }
-    )
-  }
+      , .(loaded: Lr_image) {
+          let im = Lr_image.get(loaded);
+          difference("emitted exponent = ", call_export(im, "tiny", make_literal), 250.0015[F64]);
+          difference("raw exponent = ", call_export(im, "lexical", make_literal), 250.0015[F64]);
+          difference (
+            , "f32 tenth = "
+            , call_export(im, "tenth", make_literal)
+            , 0.100000001490116119384765625[F64]
+            );
+          difference (
+            , "f32 above midpoint = "
+            , call_export(im, "above", make_literal)
+            , 1.00000011920928955078125[F64]
+            );
+          difference (
+            , "f32 subnormal = "
+            , call_export(im, "subnormal", make_literal)
+            , 1.4012984643248170709237295832899161312802619418765e-45[F64]
+            );
+          difference (
+            , "f32 negative zero = "
+            , call_export(im, "negative_zero", observe_literal)
+            , 0.0[F64]
+            );
+          difference (
+            , "f32 negative underflow = "
+            , call_export(im, "negative_underflow", observe_literal)
+            , 0.0[F64]
+            );
+          difference (
+            , "f32 positive underflow = "
+            , call_export(im, "positive_underflow", observe_literal)
+            , 0.0[F64]
+            );
+          difference (
+            , "f64 negative underflow = "
+            , call_export(im, "negative_underflow64", observe_literal)
+            , 0.0[F64]
+            );
+        }
+      , .(d: Lr_diag) {
+          print(string_concat("load failed: ", string_concat(diag_message(Lr_diag.get(d)), "\n")));
+        }
+      );
+  };
 }
 
 pub fn main() { with_guest_sources(run_guest) }

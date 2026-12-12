@@ -16,7 +16,7 @@ fn combine[A](_pair: Twice[A]) -> Wrap[A] { Wrap.mk[A](()) }
 
 equiv product_tail_law() {
   derive((combine, pair, base, other))[Wrap[Base & Other]];
-  combine[Base & Other]((pair(), pair()))
+  combine[Base & Other]((pair(), pair()));
 }
 
 fn repeated[A](_evidence: Duo[A][A]) -> Wrap[Wrap[Wrap[A]]] { Wrap.mk[Wrap[Wrap[A]]](()) }
@@ -25,7 +25,7 @@ fn doubled() -> Duo[Base][Base] { Duo.mk[Base][Base](()) }
 
 equiv explicit_specialization_law() {
   derive((repeated[Base], doubled))[Wrap[Wrap[Wrap[Base]]]];
-  repeated[Base](doubled())
+  repeated[Base](doubled());
 }
 
 fn adjust[*F](_v: Evidence[F[Base]]) -> Wrap[Mark[F][F[Base]]] { Wrap.mk[Mark[F][F[Base]]](()) }
@@ -34,5 +34,5 @@ fn evidence() -> Evidence[Duo[Wrap[Base]][Base]] { Evidence.mk[Duo[Wrap[Base]][B
 
 equiv partial_constructor_law() {
   derive((adjust, evidence))[Wrap[Mark[Duo[Wrap[Base]]][Duo[Wrap[Base]][Base]]]];
-  adjust[Duo[Wrap[Base]]](evidence())
+  adjust[Duo[Wrap[Base]]](evidence());
 }

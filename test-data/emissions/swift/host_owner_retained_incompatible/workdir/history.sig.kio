@@ -5,29 +5,29 @@ v(1) {
     add {
       mod api_child {
         import types { type H };
-        host fn old(value: H)
+        host fn old(value: H);
       };
       mod types {
-        host type H role(str)
-      }
-    }
-  }
+        host type H role(str);
+      };
+    };
+  };
 }
 
 v(2) {
   breaking {
     add {
       mod api/child {
-        host fn ping()
-      }
+        host fn ping();
+      };
     };
     modify {
       mod types {
-        host type H role(i32)
-      }
+        host type H role(i32);
+      };
     };
     remove {
-      api_child.old
-    }
-  }
+      api_child.old;
+    };
+  };
 }

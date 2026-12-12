@@ -23,7 +23,7 @@ import seg/tree {
   fn push_down;
   fn right;
   fn set_agg;
-  fn visit
+  fn visit;
 }
 import testapi { type Array; type I32 }
 import testapi/arith { fn add_i32; fn leq_i32; fn sub_i32 }
@@ -34,11 +34,11 @@ import testapi/iter { fn loop }
 /// parent can pull up from it. A covered node never looks below itself.
 rec(loop) fn add_at(t: Tree, node: I32, lo: I32, hi: I32, l: I32, r: I32, x: I32) -> Agg {
   visit(t);
-  if(disjoint(lo, hi, l, r)) {
-    node_agg(t, node)
-  } else if(covers(lo, hi, l, r)) {
+  if (disjoint(lo, hi, l, r)) {
+    node_agg(t, node);
+  } else if (covers(lo, hi, l, r)) {
     apply_tag(t, node, lo, hi, x);
-    node_agg(t, node)
+    node_agg(t, node);
   } else {
     let mid = mid_of(lo, hi);
     push_down(t, node, lo, hi, mid);
@@ -46,8 +46,8 @@ rec(loop) fn add_at(t: Tree, node: I32, lo: I32, hi: I32, l: I32, r: I32, x: I32
     let from_right = recur(cont) add_at(t, right(node), add_i32(mid, 1), hi, l, r, x);
     let pulled = combine(from_left, from_right);
     set_agg(t, node, pulled);
-    pulled
-  }
+    pulled;
+  };
 }
 
 /// Both aggregates of `[l, r]` in one descent, so `sum` and `min` cost the
@@ -55,40 +55,40 @@ rec(loop) fn add_at(t: Tree, node: I32, lo: I32, hi: I32, l: I32, r: I32, x: I32
 /// correct precisely because `apply_tag` already folded its pending add in.
 rec(loop) fn query_at(t: Tree, node: I32, lo: I32, hi: I32, l: I32, r: I32) -> Agg {
   visit(t);
-  if(disjoint(lo, hi, l, r)) {
-    neutral()
-  } else if(covers(lo, hi, l, r)) {
-    node_agg(t, node)
+  if (disjoint(lo, hi, l, r)) {
+    neutral();
+  } else if (covers(lo, hi, l, r)) {
+    node_agg(t, node);
   } else {
     let mid = mid_of(lo, hi);
     push_down(t, node, lo, hi, mid);
     let from_left = recur(cont) query_at(t, left(node), lo, mid, l, r);
     let from_right = recur(cont) query_at(t, right(node), add_i32(mid, 1), hi, l, r);
-    combine(from_left, from_right)
-  }
+    combine(from_left, from_right);
+  };
 }
 
 /// Overwrite cell `i`. Only one child is on the path, so the sibling is
 /// *read*, not visited: the push-down already made its aggregate correct.
 rec(loop) fn set_at(t: Tree, node: I32, lo: I32, hi: I32, i: I32, v: I32) -> Agg {
   visit(t);
-  if(is_leaf(lo, hi)) {
+  if (is_leaf(lo, hi)) {
     let cell = leaf_agg(v);
     set_agg(t, node, cell);
-    cell
+    cell;
   } else {
     let mid = mid_of(lo, hi);
     push_down(t, node, lo, hi, mid);
-    let pulled = if(leq_i32(i, mid)) {
+    let pulled = if (leq_i32(i, mid)) {
       let from_left = recur(cont) set_at(t, left(node), lo, mid, i, v);
-      combine(from_left, node_agg(t, right(node)))
+      combine(from_left, node_agg(t, right(node)));
     } else {
       let from_right = recur(cont) set_at(t, right(node), add_i32(mid, 1), hi, i, v);
-      combine(node_agg(t, left(node)), from_right)
+      combine(node_agg(t, left(node)), from_right);
     };
     set_agg(t, node, pulled);
-    pulled
-  }
+    pulled;
+  };
 }
 
 /// Push every remaining tag down to the leaves and write each settled leaf
@@ -96,21 +96,21 @@ rec(loop) fn set_at(t: Tree, node: I32, lo: I32, hi: I32, i: I32, v: I32) -> Agg
 /// still moves (that count is the point), but nothing here counts as a visit:
 /// the drain is a reporting pass, not a scripted operation.
 rec(loop) fn drain_at(t: Tree, node: I32, lo: I32, hi: I32, out: Array[I32]) {
-  if(is_leaf(lo, hi)) {
-    array_set(out, lo, agg_sum(node_agg(t, node)))
+  if (is_leaf(lo, hi)) {
+    array_set(out, lo, agg_sum(node_agg(t, node)));
   } else {
     let mid = mid_of(lo, hi);
     push_down(t, node, lo, hi, mid);
     recur(cont) drain_at(t, left(node), lo, mid, out);
-    recur drain_at(t, right(node), add_i32(mid, 1), hi, out)
-  }
+    recur drain_at(t, right(node), add_i32(mid, 1), hi, out);
+  };
 }
 
 fn last_leaf(t: Tree) -> I32 { sub_i32(leaf_count(t), 1) }
 
 pub fn range_add(t: Tree, l: I32, r: I32, x: I32) {
   let _root = add_at(t, 0, 0, last_leaf(t), l, r, x);
-  ()
+  ();
 }
 
 fn query(t: Tree, l: I32, r: I32) -> Agg { query_at(t, 0, 0, last_leaf(t), l, r) }

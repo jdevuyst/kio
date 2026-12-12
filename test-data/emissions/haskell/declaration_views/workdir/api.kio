@@ -67,9 +67,9 @@ pub fn callback_single(cb: (. & .) -> ., _value: Token) { cb(((), ())) }
 
 pub fn callback_double(first: (. & .) -> ., second: (. & .) -> .) {
   first(((), ()));
-  second(((), ()))
+  second(((), ()));
 }
 
 pub fn callback_grouped(cb: ((Token & Token) & Token) -> Token, a: Token, b: Token, c: Token) -> Token {
-  cb(((a, b), c))
+  cb(((a, b), c));
 }

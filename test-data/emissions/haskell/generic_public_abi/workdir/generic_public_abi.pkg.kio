@@ -7,9 +7,9 @@ build {
     out "out/haskell/";
     baseline ghc9_10;
     naming {
-      module "PublicAbi"
-    }
-  }
+      module "PublicAbi";
+    };
+  };
 }
 
 bridge {
@@ -19,5 +19,5 @@ bridge {
   origin;
   private_pack;
   private_tree;
-  tree
+  tree;
 }

@@ -19,7 +19,7 @@ fn identity[A](value: A) -> A { print("identity\n"); value }
 
 fn stages(_value: Bool) -> Bool -> Bool {
   print("first stage\n");
-  .(last: Bool) { print("second stage\n"); last }
+  .(last: Bool) { print("second stage\n"); last };
 }
 
 rec(loop) {
@@ -29,45 +29,49 @@ rec(loop) {
   fn flat_source() -> Bool { let _value = duplicate(stages(.t)(recur(cont) left())); .t };
   fn update_source() -> Bool {
     let _value = duplicate(row().>with_ { Flag.mk(recur(cont) left()) }.>Flag.get);
-    .t
+    .t;
   };
   fn nested_source() -> Bool { let _value = duplicate(duplicate(recur(cont) left())); .t };
   fn ufcs_order() -> Bool { let _value = duplicate((recur(cont) left().>stages)(later())); .t };
   fn scoped_source() -> Bool {
     let _value = duplicate(scope { let saved = recur(cont) left(); print("scope body\n"); saved });
     print("outer continuation\n");
-    .t
+    .t;
   };
   fn pattern_source() -> Bool {
     let _value =
-      duplicate(scope {
-        let .(saved, _other) = (recur(cont) left(), later());
-        print("pattern body\n");
-        saved
-      });
-    .t
+      duplicate (
+        , scope {
+            let .(saved, _other) = (recur(cont) left(), later());
+            print("pattern body\n");
+            saved;
+          }
+        );
+    .t;
   };
   fn row_let_source() -> Bool {
     let _value =
-      duplicate(scope {
-        let saved = Flag.get(Flag.mk(recur(cont) left()));
-        print("row let body\n");
-        saved
-      });
-    .t
-  }
+      duplicate (
+        , scope {
+            let saved = Flag.get(Flag.mk(recur(cont) left()));
+            print("row let body\n");
+            saved;
+          }
+        );
+    .t;
+  };
 }
 
 rec(loop) {
   fn generic_left[A](value: A) -> A { print("generic left\n"); value };
   fn generic_source[A](value: A) -> A {
     let _pair = duplicate(identity[A](recur(cont) generic_left(value)));
-    value
+    value;
   };
   fn generic_ufcs[A](value: A) -> A {
     let _pair = duplicate(recur(cont) generic_left(value).>identity[A]);
-    value
-  }
+    value;
+  };
 }
 
 pub fn main() {
@@ -95,5 +99,5 @@ pub fn main() {
   let _twelve = pattern_source();
   print("row let scope\n");
   let _thirteen = row_let_source();
-  print("done\n")
+  print("done\n");
 }

@@ -4,7 +4,7 @@ type { A: . { mk; get } }
 
 fn outer[A](value: A) -> A {
   let identity = .(inner: A) -> A { inner };
-  identity(value)
+  identity(value);
 }
 
 pub fn main() { outer[.](()) }

@@ -1,5 +1,5 @@
 dep seclib;
 
 source {
-  path "../library/seclib/seclib.pkg.kio"
+  path "../library/seclib/seclib.pkg.kio";
 }

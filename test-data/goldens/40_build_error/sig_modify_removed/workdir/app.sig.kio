@@ -4,26 +4,26 @@ v(1) {
   nonbreaking {
     add {
       mod api {
-        pub fn serve()
-      }
-    }
-  }
+        pub fn serve();
+      };
+    };
+  };
 }
 
 v(2) {
   breaking {
     remove {
-      api.serve
-    }
-  }
+      api.serve;
+    };
+  };
 }
 
 v(3) {
   nonbreaking {
     modify {
       mod api {
-        pub fn serve()
-      }
-    }
-  }
+        pub fn serve();
+      };
+    };
+  };
 }

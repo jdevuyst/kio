@@ -12,5 +12,5 @@ type { Foo: I32 { mk; get }; Bar: String { mk; get } }
 pub fn main() {
   let r = (Foo.mk(42), Bar.mk("kio\n"));
   print(int_to_string(r.>select { Foo.get }));
-  print(r.>select { Bar.get })
+  print(r.>select { Bar.get });
 }

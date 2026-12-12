@@ -9,7 +9,7 @@ import chain {
   type Last;
   type Leaves;
   type Matrix;
-  type Rows
+  type Rows;
 }
 import macros/control { macro if }
 import macros/match { macro match }
@@ -28,7 +28,7 @@ fn line(value: String) { io.print(text.string_concat(value, "\n")) }
 fn field(name: String, value: I32) -> String { text.string_concat(name, fmt.int_to_string(value)) }
 
 fn replay_report(plan: optimizer.Plan, matrices: Array[Matrix], solution: tree.Tree) {
-  match(tree.replay(solution, matrices)) {
+  match (tree.replay(solution, matrices)) {
     .(result: Evaluation) {
       io.print(field("replay=", result.>select { Rows.get }));
       io.print(field("x", result.>select { Cols.get }));
@@ -36,39 +36,45 @@ fn replay_report(plan: optimizer.Plan, matrices: Array[Matrix], solution: tree.T
       io.print(field(" leaves=", result.>select { Leaves.get }));
       io.print(field(" order=", math.add_i32(result.>select { First.get }, 1)));
       io.print(field("..", math.add_i32(result.>select { Last.get }, 1)));
-      line(text.string_concat(
-      , " matches-table="
-      , fmt.bool_to_string(chain.equal(
-        , result.>select { Cost.get }
-        , optimizer.cost(plan, 0, math.sub_i32(arrays.array_len(matrices), 1))
-        ))
-      ))
+      line (
+        , text.string_concat (
+            , " matches-table="
+            , fmt.bool_to_string (
+                , chain.equal (
+                    , result.>select { Cost.get }
+                    , optimizer.cost(plan, 0, math.sub_i32(arrays.array_len(matrices), 1))
+                    )
+                )
+            )
+        );
     };
-    .(error: String) { line(text.string_concat("replay rejected: ", error)) }
-  }
+    .(error: String) { line(text.string_concat("replay rejected: ", error)) };
+  };
 }
 
 fn baseline_cost(label: String, matrices: Array[Matrix], solution: tree.Tree) {
-  match(tree.replay(solution, matrices)) {
+  match (tree.replay(solution, matrices)) {
     .(result: Evaluation) {
-      io.print(field(label, result.>select { Cost.get }))
+      io.print(field(label, result.>select { Cost.get }));
     };
-    .(error: String) { io.print(text.string_concat(label, error)) }
-  }
+    .(error: String) { io.print(text.string_concat(label, error)) };
+  };
 }
 
 fn run(name: String, matrices: Array[Matrix]) {
   let description =
-    if(math.leq_i32(arrays.array_len(matrices), 0)) {
-      "(empty)"
+    if (math.leq_i32(arrays.array_len(matrices), 0)) {
+      "(empty)";
     } else {
-      chain.describe(matrices, 0, "")
+      chain.describe(matrices, 0, "");
     };
-  line(text.string_concat(
-  , text.string_concat("matrix-chain ", name)
-  , text.string_concat(": ", description)
-  ));
-  match(chain.validate(matrices)) {
+  line (
+    , text.string_concat (
+        , text.string_concat("matrix-chain ", name)
+        , text.string_concat(": ", description)
+        )
+    );
+  match (chain.validate(matrices)) {
     .(error: String) { line(text.string_concat("rejected: ", error)) };
     .{
       let count = arrays.array_len(matrices);
@@ -80,14 +86,14 @@ fn run(name: String, matrices: Array[Matrix]) {
       line(field(" root-split=", math.add_i32(optimizer.split(plan, 0, last), 1)));
       replay_report(plan, matrices, solution);
       baseline_cost("left-fold=", matrices, tree.left_fold(1, count, tree.leaf(0)));
-      baseline_cost(
-      , " right-fold="
-      , matrices
-      , tree.right_fold(math.sub_i32(last, 1), tree.leaf(last))
-      );
-      line("")
-    }
-  }
+      baseline_cost (
+        , " right-fold="
+        , matrices
+        , tree.right_fold(math.sub_i32(last, 1), tree.leaf(last))
+        );
+      line("");
+    };
+  };
 }
 
 pub fn main() {
@@ -107,8 +113,8 @@ pub fn main() {
   run("mismatch", mismatch);
   run("zero", arrays.array_make_filled(1, chain.matrix(0, 4)));
   run("empty", arrays.array_make_empty[Matrix](()));
-  match(tree.replay(tree.join(tree.leaf(1), tree.leaf(0)), tie)) {
+  match (tree.replay(tree.join(tree.leaf(1), tree.leaf(0)), tie)) {
     .(_result: Evaluation) { line("reversed tie replay unexpectedly accepted") };
-    .(error: String) { line(text.string_concat("reversed tie replay rejected: ", error)) }
-  }
+    .(error: String) { line(text.string_concat("reversed tie replay rejected: ", error)) };
+  };
 }

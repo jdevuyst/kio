@@ -19,13 +19,15 @@ type { B: String { pub mk; pub get } }
 // and `R-Widen-Sum` widens `A` into `A | B`.
 fn make_consumer() -> (A | B) -> . {
   .(x: A | B) -> . {
-    print(match(x) {
-      (.(a: A) { A.get(a) }, .(b: B) { B.get(b) })
-    })
-  }
+    print (
+      , match (x) {
+          (.(a: A) { A.get(a) }, .(b: B) { B.get(b) });
+        }
+      );
+  };
 }
 
 pub fn main() {
   let narrow_inner = ease(make_consumer)[. -> A -> .];
-  narrow_inner()(A.mk("ease! higher order ok\n"))
+  narrow_inner()(A.mk("ease! higher order ok\n"));
 }

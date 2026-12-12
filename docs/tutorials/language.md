@@ -159,7 +159,7 @@ From here on, the surrounding scaffolding (package file declarations, module hea
 When you see a snippet like
 
 ```kio {@block_expr}
-print("hello again\n")
+print("hello again\n");
 ```
 
 read it as *the body of `pub fn main() { ... }` in a module whose host supplies `String`, `print`, and the other capabilities the chapter assumes* — the same shape as the hello-world above, with those `host` items exposed by the package's `bridge` block when they cross the package boundary.
@@ -284,7 +284,7 @@ pkg arith;
 
 bridge {
   arith;
-  arith/**
+  arith/**;
 }
 ```
 
@@ -370,7 +370,7 @@ Write `let .(name: Type) = expr;` when the RHS needs that local expected type:
 ```kio {@tutorial_module}
 fn add_one(n: Int) -> Int {
   let .(inc: Int -> Int) = .(x) { add(x, 1) };
-  inc(n)
+  inc(n);
 }
 ```
 
@@ -401,12 +401,12 @@ A function that takes Unit is called a *thunk*. For example,
 fn apply(f: Int -> Int, x: Int) -> Int { f(x) }
 
 fn immediate_identity() -> Int {
-  .(n) { n }(41[Int])
+  .(n) { n }(41[Int]);
 }
 
 pub fn main() {
   let y = apply(.(n) { add(n, 1) }, 41);
-  print(int_to_string(y))
+  print(int_to_string(y));
 }
 ```
 
@@ -445,7 +445,7 @@ Both branches produce one common result type:
 
 ```kio {@tutorial_module}
 fn choose(condition: Bool, when_true: Int, when_false: Int) -> Int {
-  if(condition) { when_true } else { when_false }
+  if (condition) { when_true } else { when_false };
 }
 ```
 
@@ -471,12 +471,12 @@ wrapper:
 
 ```kio {@tutorial_module}
 fn increment_in_expression(value: Int) -> Int {
-  scope { let next = add(value, 1); next }
+  scope { let next = add(value, 1); next };
 }
 ```
 
 The body admits ordinary `let`, expression-statement, and trailing-expression
-rules. `do(bind) { let x <- ...; result }` is a distinct, bind-based form covered
+rules. `do (bind) { let x <- ...; result }` is a distinct, bind-based form covered
 in [Higher-kinded types](../guides/higher-kinded-types.md#monadic-do).
 
 ### Placeholder lambdas
@@ -488,7 +488,7 @@ stem appears between adjacent dots and names its parameter references:
 fn apply_int(f: Int -> Int, value: Int) -> Int { f(value) }
 
 fn increment_placeholder(value: Int) -> Int {
-  apply_int(.x. { add(x1, 1) }, value)
+  apply_int(.x. { add(x1, 1) }, value);
 }
 ```
 
@@ -516,7 +516,7 @@ pub fn main() {
   let pair = make_pair("hello, ");
   let .(first: String, second: String) = pair;
   print(first);
-  print(second)
+  print(second);
 }
 ```
 
@@ -544,7 +544,7 @@ For a short local use, a numbered binding names those slots with a shared stem:
 fn print_pair(first: String, second: String) {
   let .part. = (first, second);
   print(part1);
-  print(part2)
+  print(part2);
 }
 ```
 
@@ -594,7 +594,7 @@ Their `mk` members construct values and their `get` members project payloads:
 
 ```kio {@tutorial_fields_block}
 let hi = Hello.mk("hi\n");
-print(Hello.get(hi))
+print(Hello.get(hi));
 ```
 
 The macro library's `record_` builds a product in written order, and `select`
@@ -607,7 +607,7 @@ With the dependency named `macros`, import them using
 let pair = record_ { Hello.mk("hi\n"); Goodbye.mk("bye\n") };
 let .(hello, goodbye) = pair.>select { Hello.get; Goodbye.get };
 print(hello);
-print(goodbye)
+print(goodbye);
 ```
 
 The inferred type of `pair` is `Hello & Goodbye`. Use `record` instead when
@@ -623,11 +623,11 @@ Where `&` ("and") composes types into products, `|` ("or") composes types into *
 ```kio {@tutorial_module}
 fn classify(v: String | Int) {
   let _r =
-    match(v) {
+    match (v) {
       .(s: String) { print(s) };
-      .(n: Int) { print(int_to_string(n)) }
+      .(n: Int) { print(int_to_string(n)) };
     };
-  ()
+  ();
 }
 ```
 
@@ -644,11 +644,11 @@ How do you build a `(String | Int)` value from a `String`? With another preview 
 ```kio {@tutorial_module}
 fn classify_again(v: String | Int) {
   let _r =
-    match(v) {
+    match (v) {
       .(s: String) { print(s) };
-      .(n: Int) { print(int_to_string(n)) }
+      .(n: Int) { print(int_to_string(n)) };
     };
-  ()
+  ();
 }
 
 pub fn main() { let v = widen_sum("matched right\n"[String])[String | Int]; classify_again(v) }
@@ -671,7 +671,7 @@ fn identity[A](value: A) -> A { value }
 
 fn shadow[A](value: A) -> A {
   let inner = .[A](other: A) -> A { identity[A](other) };
-  inner[A](value)
+  inner[A](value);
 }
 ```
 
@@ -715,7 +715,7 @@ let _i = id(42[Int]);
 // A inferred as Int
 let _s = id("hi"[String]);
 // A inferred as String
-()
+();
 ```
 
 The literal annotations give these arguments concrete carriers; without a
@@ -730,7 +730,7 @@ should solve, or elide that layer's leading run:
 let _explicit = pair[String][Int]("left", 1);
 let _partial = pair[String][_]("left", 1[Int]);
 let _elided = pair("left"[String], 1[Int]);
-()
+();
 ```
 
 Square brackets contain only types or whole-slot `_` placeholders; ordinary
@@ -747,7 +747,7 @@ particular instance as a value, write `_` as the type-only application:
 
 ```kio {@tutorial_poly_block}
 let .(_instantiated_function: Int -> Int) = id[_];
-()
+();
 ```
 
 The binding's expected function type solves `_` as `Int`, so `id[_]` is the
@@ -801,7 +801,7 @@ fn pair[A][B](x: A, y: B) -> A & B { (x, y) }
 ```kio {@tutorial_poly_block}
 let _p1 = pair("left"[String], 1[Int]);
 let _p2 = pair(("left"[String], 1[Int]));
-()
+();
 ```
 
 Both calls infer `A` as `String` and `B` as `Int`.
@@ -863,7 +863,7 @@ fn example() {
   let _empty = make[Int];
   let wait = nothing_later[Int];
   let _also_empty = wait();
-  ()
+  ();
 }
 ```
 
@@ -879,7 +879,7 @@ The anonymous form is `.[A] { body }`:
 ```kio {@block_expr}
 let make = .[A] { widen_sum(())[A | .] };
 let _empty = make[Int];
-()
+();
 ```
 
 The lambda's result type comes from its body. For a named `fn`, omitting
@@ -915,7 +915,7 @@ The latter is rejected because direct `f()` means a Unit call; write
 Macro calls use the same surface rule. Because Chapter 6 already used `widen_sum`, you can read `(s.>widen_sum)[String | Int]` as the receiver-first spelling of `widen_sum(s)[String | Int]`. The full guide covers the other UFCS splice forms: `.>>`, `.<`, and `.<<`.
 
 Blocks stay attached to the macro: `v.>match { clauses }` means
-`match(v) { clauses }`. In a reverse spelling, the receiver follows all the
+`match (v) { clauses }`. In a reverse spelling, the receiver follows all the
 blocks: `match { clauses }.<v`. In either case it fills the scrutinee position,
 not a position after the clauses. See the
 [UFCS guide](../guides/ufcs.md#calls-with-trailing-blocks) for nested blocks
@@ -937,10 +937,10 @@ Use a macro when the type already says what structural glue is needed and you do
 
 ```kio {@tutorial_module}
 fn as_text(v: String | Int) -> String {
-  match(v) {
+  match (v) {
     .(s: String) { s };
-    .(n: Int) { int_to_string(n) }
-  }
+    .(n: Int) { int_to_string(n) };
+  };
 }
 
 fn as_sum(s: String) -> String | Int { widen_sum(s)[String | Int] }

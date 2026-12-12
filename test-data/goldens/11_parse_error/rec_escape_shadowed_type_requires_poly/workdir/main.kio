@@ -6,5 +6,5 @@ host fn retain(callback: [T] T -> T);
 
 pub rec(drive) fn again[A](value: A) -> A {
   let ignored = retain(.[A](inner: A) -> A { recur(escape) again[A](inner) });
-  value
+  value;
 }

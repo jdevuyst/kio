@@ -5,11 +5,11 @@ build {
     out "out/java/";
     baseline v21;
     naming {
-      package "alpha"
-    }
-  }
+      package "alpha";
+    };
+  };
 }
 
 bridge {
-  api
+  api;
 }

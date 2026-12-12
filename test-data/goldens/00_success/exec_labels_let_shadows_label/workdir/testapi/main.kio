@@ -12,13 +12,13 @@ fn via_param(hed: String) -> String { hed }
 
 // The match-clause parameter determines the returned value.
 fn via_clause(s: String) -> String {
-  match(s) {
-    .(tal: String) { tal }
-  }
+  match (s) {
+    .(tal: String) { tal };
+  };
 }
 
 pub fn main() {
   print(via_let("via-let\n"));
   print(via_param("via-param\n"));
-  print(via_clause("via-clause\n"))
+  print(via_clause("via-clause\n"));
 }

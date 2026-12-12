@@ -4,10 +4,10 @@ build {
   cache "out/.kio-cache/";
 
   target wasm {
-    out "out/wasm/"
-  }
+    out "out/wasm/";
+  };
 }
 
 bridge {
-  main
+  main;
 }

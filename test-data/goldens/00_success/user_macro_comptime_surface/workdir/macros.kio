@@ -3,68 +3,68 @@ mod macros;
 import __comptime__;
 
 pure fn comptime_bool_and(ct: __Comptime__, left: Comptime_bool, right: Comptime_bool) -> Comptime_bool {
-  __comptime_if_then_else__(ct)(
-  , left
-  , .() -> Comptime_bool { right }
-  , .() -> Comptime_bool { __.f__(ct) }
-  )
+  __comptime_if_then_else__(ct) (
+    , left
+    , .() -> Comptime_bool { right }
+    , .() -> Comptime_bool { __.f__(ct) }
+    );
 }
 
 pure fn comptime_bool_or(_ct: __Comptime__, left: Comptime_bool, right: Comptime_bool) -> Comptime_bool {
-  __comptime_if_then_else__(_ct)(
-  , left
-  , .() -> Comptime_bool { __.t__(_ct) }
-  , .() -> Comptime_bool { right }
-  )
+  __comptime_if_then_else__(_ct) (
+    , left
+    , .() -> Comptime_bool { __.t__(_ct) }
+    , .() -> Comptime_bool { right }
+    );
 }
 
 pure fn any_product_step(ct: __Comptime__, found: Comptime_bool, typ: __Type__) -> Comptime_bool {
-  comptime_bool_or(ct, found, __type_is_product_root__(ct, typ))
+  comptime_bool_or(ct, found, __type_is_product_root__(ct, typ));
 }
 
 pure fn any_product_member(ct: __Comptime__, typ: __Type__) -> Comptime_bool {
-  __type_product_spine_fold__(ct)[Comptime_bool](
-  , typ
-  , __.f__(ct)
-  , .(found: Comptime_bool, member: __Type__) -> Comptime_bool {
-      any_product_step(ct, found, member)
-    }
-  )
+  __type_product_spine_fold__(ct)[Comptime_bool] (
+    , typ
+    , __.f__(ct)
+    , .(found: Comptime_bool, member: __Type__) -> Comptime_bool {
+        any_product_step(ct, found, member);
+      }
+    );
 }
 
 pure fn forall_identity(ct: __Comptime__) -> __Type__ {
-  __type_forall__(
-  , ct
-  , __type_arity_zero__(ct)
-  , .(var: __Type_var__) -> __Type__ {
-      __type_arrow__(ct, __type_var__(ct, var), __type_var__(ct, var))
-    }
-  )
+  __type_forall__ (
+    , ct
+    , __type_arity_zero__(ct)
+    , .(var: __Type_var__) -> __Type__ {
+        __type_arrow__(ct, __type_var__(ct, var), __type_var__(ct, var));
+      }
+    );
 }
 
 pure fn forall_matches_surface(ct: __Comptime__) -> Comptime_bool {
-  __type_equal__(ct, forall_identity(ct), __reflect_type__(ct)[[A] A -> A])
+  __type_equal__(ct, forall_identity(ct), __reflect_type__(ct)[[A] A -> A]);
 }
 
 pure fn pass_checks(ct: __Comptime__, source: __Type__, target: __Type__) -> Comptime_bool {
-  comptime_bool_and(
-  , ct
-  , __type_equal__(ct, source, target)
-  , comptime_bool_and(ct, any_product_member(ct, source), forall_matches_surface(ct))
-  )
+  comptime_bool_and (
+    , ct
+    , __type_equal__(ct, source, target)
+    , comptime_bool_and(ct, any_product_member(ct, source), forall_matches_surface(ct))
+    );
 }
 
-pub pure fn checked_impl(
-, ct: __Comptime__
-, source: __Type__
-, value: __Checked_term__
-, target: __Type__
-) -> __Checked_term__ {
-  __comptime_if_then_else__(ct)(
-  , pass_checks(ct, source, target)
-  , .() -> __Checked_term__ { value }
-  , .() -> __Checked_term__ { __macro_error__(ct, __"reflection surface check failed"__(ct)) }
-  )
+pub pure fn checked_impl (
+  , ct: __Comptime__
+  , source: __Type__
+  , value: __Checked_term__
+  , target: __Type__
+  ) -> __Checked_term__ {
+  __comptime_if_then_else__(ct) (
+    , pass_checks(ct, source, target)
+    , .() -> __Checked_term__ { value }
+    , .() -> __Checked_term__ { __macro_error__(ct, __"reflection surface check failed"__(ct)) }
+    );
 }
 
 pub macro checked : [Source] Source -> [Target] Target { impl checked_impl }

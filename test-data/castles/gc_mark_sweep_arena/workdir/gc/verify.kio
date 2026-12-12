@@ -34,102 +34,102 @@ pub type Audit = {
   Checked_pointers: I32;
   Reachable: I32 | .;
   Expected_live: I32;
-  Dangling: I32
+  Dangling: I32;
 };
 
 pub type Verdict = { Verified: Audit } | { Broken: Audit };
 
 /// In range is not enough: the address has to start an object.
 fn lands_on_header(cells: Array[I32], headers: Array[Bool], addr: I32) -> Bool {
-  if(in_arena(cells, addr)) { array_get(headers, addr) } else { .f }
+  if (in_arena(cells, addr)) { array_get(headers, addr) } else { .f };
 }
 
 /// Count one object's pointer fields and how many of them are unsound.
 fn check_fields(cells: Array[I32], headers: Array[Bool], addr: I32, seen: I32 & I32) -> I32 & I32 {
-  fold_fields(
-  , cells
-  , addr
-  , .(counts, index) {
-      let .(pointers: I32, bad: I32) = counts;
-      match(field_slot(cells, addr, index)) {
-        (
-        , .(p: Ptr) {
-            if(lands_on_header(cells, headers, p.>select { Ptr.get })) {
-              (add_i32(pointers, 1), bad)
-            } else {
-              (add_i32(pointers, 1), add_i32(bad, 1))
-            }
-          }
-        , .(_immediate: Imm) { (pointers, bad) }
-        )
+  fold_fields (
+    , cells
+    , addr
+    , .(counts, index) {
+        let .(pointers: I32, bad: I32) = counts;
+        match (field_slot(cells, addr, index)) {
+          (
+            , .(p: Ptr) {
+                if (lands_on_header(cells, headers, p.>select { Ptr.get })) {
+                  (add_i32(pointers, 1), bad);
+                } else {
+                  (add_i32(pointers, 1), add_i32(bad, 1));
+                };
+              }
+            , .(_immediate: Imm) { (pointers, bad) }
+            );
+        };
       }
-    }
-  , seen
-  )
+    , seen
+    );
 }
 
-rec(loop) fn check_roots(
-, cells: Array[I32]
-, headers: Array[Bool]
-, roots: Array[I32]
-, index: I32
-, bad: I32
-) -> I32 {
-  if(int_lt(index, array_len(roots))) {
-    let next_bad = if(lands_on_header(cells, headers, array_get(roots, index))) {
-      bad
+rec(loop) fn check_roots (
+  , cells: Array[I32]
+  , headers: Array[Bool]
+  , roots: Array[I32]
+  , index: I32
+  , bad: I32
+  ) -> I32 {
+  if (int_lt(index, array_len(roots))) {
+    let next_bad = if (lands_on_header(cells, headers, array_get(roots, index))) {
+      bad;
     } else {
-      add_i32(bad, 1)
+      add_i32(bad, 1);
     };
-    recur check_roots(cells, headers, roots, add_i32(index, 1), next_bad)
+    recur check_roots(cells, headers, roots, add_i32(index, 1), next_bad);
   } else {
-    bad
-  }
+    bad;
+  };
 }
 
 /// Re-walk the compacted arena from the relocated roots and count what
 /// the roots still reach. Safe only once every pointer is known to land
 /// on a header.
 fn reachable_objects(cells: Array[I32], roots: Array[I32]) -> I32 {
-  sweep(cells, mark_heap(cells, roots).>select { Mark_bits.get }).>select { Live_objects.get }
+  sweep(cells, mark_heap(cells, roots).>select { Mark_bits.get }).>select { Live_objects.get };
 }
 
 pub fn audit(cells: Array[I32], roots: Array[I32], expected: I32) -> Verdict {
   let headers = header_map(cells);
   let .(objects: I32, pointers: I32, field_bad: I32) =
-    fold_objects(
-    , cells
-    , .(totals, addr) {
-        let .(seen: I32, ptrs: I32, bad: I32) = totals;
-        let .(next_ptrs: I32, next_bad: I32) = check_fields(cells, headers, addr, (ptrs, bad));
-        (add_i32(seen, 1), next_ptrs, next_bad)
-      }
-    , (0, 0, 0)
-    );
+    fold_objects (
+      , cells
+      , .(totals, addr) {
+          let .(seen: I32, ptrs: I32, bad: I32) = totals;
+          let .(next_ptrs: I32, next_bad: I32) = check_fields(cells, headers, addr, (ptrs, bad));
+          (add_i32(seen, 1), next_ptrs, next_bad);
+        }
+      , (0, 0, 0)
+      );
   let bad = check_roots(cells, headers, roots, 0, field_bad);
   let sound = int_eq(bad, 0);
   let reached =
-    if(sound) {
-      widen_sum(reachable_objects(cells, roots))[I32 | .]
+    if (sound) {
+      widen_sum(reachable_objects(cells, roots))[I32 | .];
     } else {
-      widen_sum(())[I32 | .]
+      widen_sum(())[I32 | .];
     };
   let report =
     (
-    , Arena_objects.mk(objects)
-    , Checked_roots.mk(array_len(roots))
-    , Checked_pointers.mk(pointers)
-    , Reachable.mk(reached)
-    , Expected_live.mk(expected)
-    , Dangling.mk(bad)
-    );
+      , Arena_objects.mk(objects)
+      , Checked_roots.mk(array_len(roots))
+      , Checked_pointers.mk(pointers)
+      , Reachable.mk(reached)
+      , Expected_live.mk(expected)
+      , Dangling.mk(bad)
+      );
   let intact =
-    match(reached) {
-      (.(count: I32) { int_eq(count, expected) }, .(_untraversed: .) { .f })
+    match (reached) {
+      (.(count: I32) { int_eq(count, expected) }, .(_untraversed: .) { .f });
     };
-  if(and(sound, intact)) {
-    (Verified.mk(report).>widen_sum)[Verdict]
+  if (and(sound, intact)) {
+    (Verified.mk(report).>widen_sum)[Verdict];
   } else {
-    (Broken.mk(report).>widen_sum)[Verdict]
-  }
+    (Broken.mk(report).>widen_sum)[Verdict];
+  };
 }

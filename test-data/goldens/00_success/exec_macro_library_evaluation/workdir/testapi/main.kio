@@ -52,5 +52,5 @@ pub fn main() {
   print(render_choice(string_concat, text));
   print(" done\nfit packet: ");
   let _ = fit(packet())[String & String];
-  print("done\n")
+  print("done\n");
 }

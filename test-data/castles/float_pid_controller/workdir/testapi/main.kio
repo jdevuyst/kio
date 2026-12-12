@@ -11,5 +11,5 @@ pub fn main() {
   print("float pid controller\n");
   print_step("sample 1\n", timeline.>select { First.get });
   print_step("sample 2\n", timeline.>select { Second.get });
-  print_step("sample 3\n", timeline.>select { Third.get })
+  print_step("sample 3\n", timeline.>select { Third.get });
 }

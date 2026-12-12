@@ -4,18 +4,18 @@ v(1) {
   nonbreaking {
     add {
       mod api_child {
-        host fn ping()
-      }
-    }
-  }
+        host fn ping();
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     add {
       mod api/child {
-        host fn ping()
-      }
-    }
-  }
+        host fn ping();
+      };
+    };
+  };
 }

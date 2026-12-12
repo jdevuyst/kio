@@ -34,5 +34,5 @@ pub fn main() {
   // Shape 4: binary subtraction with an identifier on the left.
   // After the `a` Ident (which ends an expression), the `-` is
   // binary subtraction. The expected value is `-40 - 1 = -41`.
-  print_i32(a - 1)
+  print_i32(a - 1);
 }

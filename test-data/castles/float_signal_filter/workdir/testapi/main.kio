@@ -22,7 +22,7 @@ fn print_stream(label: String, stream: F64 & F64 & F64 & F64 & F64) {
   print_value(s3);
   print(" ");
   print_value(s4);
-  print("\n")
+  print("\n");
 }
 
 pub fn main() {
@@ -45,5 +45,5 @@ pub fn main() {
   print("\n");
   print("score: ");
   print_value(score);
-  print("\n")
+  print("\n");
 }

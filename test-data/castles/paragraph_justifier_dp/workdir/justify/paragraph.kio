@@ -24,17 +24,17 @@ fn word(xs: Words, text: String, width: I32) -> Words { append(xs, one(make_word
 
 pub fn paragraph() -> Words {
   nil[Word]
-    .>word("typesetting", 11)
-    .>word("is", 2)
-    .>word("the", 3)
-    .>word("art", 3)
-    .>word("of", 2)
-    .>word("breaking", 8)
-    .>word("a", 1)
-    .>word("paragraph", 9)
-    .>word("into", 4)
-    .>word("lines", 5)
-    .>word("that", 4)
-    .>word("read", 4)
-    .>word("evenly", 6)
+    .> word("typesetting", 11)
+    .> word("is", 2)
+    .> word("the", 3)
+    .> word("art", 3)
+    .> word("of", 2)
+    .> word("breaking", 8)
+    .> word("a", 1)
+    .> word("paragraph", 9)
+    .> word("into", 4)
+    .> word("lines", 5)
+    .> word("that", 4)
+    .> word("read", 4)
+    .> word("evenly", 6);
 }

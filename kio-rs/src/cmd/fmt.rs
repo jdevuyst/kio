@@ -8,13 +8,10 @@
 //!   what's there. Modified paths are listed on stdout, one per line.
 //! - **Check** (`--check`) — never write. List paths whose canonical
 //!   form differs from disk on stdout, one per line, and exit `60`
-//!   if any do (`0` if the input is already canonical). Code `60`
-//!   per the `6x` fmt-check tier in `specs/exit-codes.md`; differs
-//!   from `gofmt -l` / `cargo fmt --check` (both `1`).
-//! - **Stdin** (sole arg `-`) — read source from stdin, write canonical
-//!   form to stdout. The file shape is inferred from the lone arg
-//!   `-` — both `--check` and `-` consume the entire input as a regular
-//!   `*.kio` module. Useful for editor integration.
+//!   if any do (`0` if the input is already canonical).
+//! - **Stdin** (`-`) — parse a regular module and write its canonical
+//!   form to stdout. With `--check`, report a difference as `<stdin>`
+//!   and return the same status as for a file.
 //!
 //! Path arguments select what to visit:
 //!
@@ -92,11 +89,10 @@ Modes:
   --check       Don't write. List paths whose canonical form
                 differs from disk to stdout (one per line), and
                 exit 60 if any do (0 if all are already canonical).
-                Differs from gofmt -l / cargo fmt --check (both 1);
-                see {base}/specs/exit-codes.md for the 6x fmt-check tier.
-  -             Read source from stdin, write canonical form to
-                stdout. The lone `-` is read as a regular *.kio
-                module. Cannot be mixed with file/directory args.
+                With --check -, a difference prints <stdin>.
+  -             Read a regular *.kio module from stdin. Without
+                --check, write its canonical form to stdout.
+                Cannot be mixed with file/directory args.
 
 Options:
   -h, --help    Show this help and exit.
@@ -600,7 +596,7 @@ mod tests {
             "  /// alias member docs\n",
             "  type A = B;\n",
             "  /// nominal member docs\n",
-            "  type { B: A { mk; get } }\n",
+            "  type { B: A { mk; get } };\n",
             "}\n",
             "\n",
             "/// standalone docs\n",
@@ -764,7 +760,7 @@ mod tests {
     fn format_one_canonicalizes_naming_in_both_package_modes() {
         let path = Path::new("app.pkg.kio");
         let source = r#"pkg app; build { target rust { naming { package (("my-" "package")); crate "native" }; out "out" } }"#;
-        let expected = "pkg app;\n\nbuild {\n  target rust {\n    out \"out\";\n    baseline v1_100;\n    naming {\n      crate \"native\";\n      package \"my-package\"\n    }\n  }\n}\n";
+        let expected = "pkg app;\n\nbuild {\n  target rust {\n    out \"out\";\n    baseline v1_100;\n    naming {\n      crate \"native\";\n      package \"my-package\";\n    };\n  };\n}\n";
         for prime_only in [false, true] {
             let formatted = format_one(path, source, prime_only).unwrap();
             assert_eq!(formatted, expected);
@@ -781,7 +777,7 @@ mod tests {
         let messy = "dep mathlib  ;\n\nsource   {\n    path  \"../lib/m.pkg.kio\" ;\n}\n";
         let out = format_one(Path::new("mathlib.dep.kio"), messy, false).expect("parse + format");
         assert_eq!(
-            out, "dep mathlib;\n\nsource {\n  path \"../lib/m.pkg.kio\"\n}\n",
+            out, "dep mathlib;\n\nsource {\n  path \"../lib/m.pkg.kio\";\n}\n",
             "messy .dep.kio did not canonicalise:\n{out}"
         );
     }
@@ -792,7 +788,7 @@ mod tests {
     #[test]
     fn format_one_is_fixpoint_on_canonical_dependency_file() {
         let canonical =
-            "dep mathlib;\n\nsource {\n  path \"../library/mathlib/mathlib.pkg.kio\"\n}\n";
+            "dep mathlib;\n\nsource {\n  path \"../library/mathlib/mathlib.pkg.kio\";\n}\n";
         let out =
             format_one(Path::new("mathlib.dep.kio"), canonical, false).expect("parse + format");
         assert_eq!(
@@ -809,7 +805,7 @@ mod tests {
         let out = format_one(Path::new("foo.dep.kio"), messy, false).expect("parse + format");
         assert_eq!(
             out,
-            "dep foo;\n\nsource {\n  git \"https://example.com/foo.git\";\n  ref \"main\"\n}\n",
+            "dep foo;\n\nsource {\n  git \"https://example.com/foo.git\";\n  ref \"main\";\n}\n",
             "messy git .dep.kio did not canonicalise:\n{out}"
         );
     }
@@ -822,7 +818,7 @@ mod tests {
         let out = format_one(Path::new("foo.lock.kio"), messy, false).expect("parse + format");
         assert_eq!(
             out,
-            "lock foo;\n\nresolved {\n  git \"u\";\n  ref \"r\";\n  commit \"abc\";\n  sig \"d\"\n}\n",
+            "lock foo;\n\nresolved {\n  git \"u\";\n  ref \"r\";\n  commit \"abc\";\n  sig \"d\";\n}\n",
             "messy .lock.kio did not canonicalise:\n{out}"
         );
     }

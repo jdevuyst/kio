@@ -14,7 +14,7 @@ import gc/heap {
   fn fold_objects;
   fn tag_at;
   fn tag_name;
-  fn top
+  fn top;
 }
 import gc/heap { fn object_count }
 import gc/mark { type Marked; type Pops; type Pushes; type Revisits }
@@ -29,7 +29,7 @@ import gc/verify {
   type Checked_roots;
   type Dangling;
   type Expected_live;
-  type Reachable
+  type Reachable;
 }
 import gc/verify { type Audit; type Broken; type Verdict; type Verified }
 import macros/control { macro if }
@@ -62,66 +62,70 @@ fn counted(label: String, value: I32) { labeled(label, num(value)) }
 /// index, so the list carries whether anything has been appended yet.
 fn append(list: Bool & String, separator: String, item: String) -> Bool & String {
   let .(empty: Bool, text: String) = list;
-  let lead = if(empty) { "" } else { separator };
-  (.f, text.>cat(lead).>cat(item))
+  let lead = if (empty) { "" } else { separator };
+  (.f, text.>cat(lead).>cat(item));
 }
 
 fn list_text(list: Bool & String) -> String { let .(_empty: Bool, text: String) = list; text }
 
 fn fields_text(cells: Array[I32], addr: I32) -> String {
-  list_text(fold_fields(
-  , cells
-  , addr
-  , .(list, index) {
-      let field =
-        match(field_slot(cells, addr, index)) {
-          (
-          , .(p: Ptr) {
-              cat("*", num(p.>select { Ptr.get }))
-            }
-          , .(v: Imm) {
-              num(v.>select { Imm.get })
-            }
-          )
-        };
-      append(list, ", ", field)
-    }
-  , (.t, "")
-  ))
+  list_text (
+    , fold_fields (
+        , cells
+        , addr
+        , .(list, index) {
+            let field =
+              match (field_slot(cells, addr, index)) {
+                (
+                  , .(p: Ptr) {
+                      cat("*", num(p.>select { Ptr.get }));
+                    }
+                  , .(v: Imm) {
+                      num(v.>select { Imm.get });
+                    }
+                  );
+              };
+            append(list, ", ", field);
+          }
+        , (.t, "")
+        )
+    );
 }
 
 fn object_text(cells: Array[I32], addr: I32) -> String {
   at(addr)
-    .>cat(" ")
-    .>cat(tag_name(tag_at(cells, addr)))
-    .>cat(" n=")
-    .>cat(num(field_count(cells, addr)))
-    .>cat(" [")
-    .>cat(fields_text(cells, addr))
-    .>cat("]")
+    .> cat(" ")
+    .> cat(tag_name(tag_at(cells, addr)))
+    .> cat(" n=")
+    .> cat(num(field_count(cells, addr)))
+    .> cat(" [")
+    .> cat(fields_text(cells, addr))
+    .> cat("]");
 }
 
 pub fn print_heap(title: String, cells: Array[I32]) {
-  line(title
-    .>cat(" (")
-    .>cat(num(top(cells)))
-    .>cat(" cells, ")
-    .>cat(num(object_count(cells)))
-    .>cat(" objects)"));
-  fold_objects(cells, .(_unit, addr) { line(object_text(cells, addr)) }, ())
+  line (
+    , title
+        .> cat(" (")
+        .> cat(num(top(cells)))
+        .> cat(" cells, ")
+        .> cat(num(object_count(cells)))
+        .> cat(" objects)")
+    );
+  fold_objects(cells, .(_unit, addr) { line(object_text(cells, addr)) }, ());
 }
 
 rec(loop) fn addrs_text(addrs: Array[I32], index: I32, text: String) -> String {
-  if(int_lt(index, array_len(addrs))) {
-    let .(separator: String) = if(int_eq(index, 0)) { "" } else { " " };
-    recur addrs_text(
-    , addrs
-    , add_i32(index, 1)
-    , text.>cat(separator).>cat(at(array_get(addrs, index)))
-    )
+  if (int_lt(index, array_len(addrs))) {
+    let .(separator: String) = if (int_eq(index, 0)) { "" } else { " " };
+    recur addrs_text (
+      , addrs
+      , add_i32(index, 1)
+      , text.>cat(separator).>cat(at(array_get(addrs, index)))
+      );
   } else {
-    text
-  }
+    text;
+  };
 }
 
 pub fn addr_list(addrs: Array[I32]) -> String { addrs_text(addrs, 0, "") }
@@ -129,17 +133,23 @@ pub fn addr_list(addrs: Array[I32]) -> String { addrs_text(addrs, 0, "") }
 /// The addresses of every object whose mark bit is `wanted` -- the live
 /// set for `.t`, the garbage for `.f`.
 fn marked_list(cells: Array[I32], marks: Array[Bool], wanted: Bool) -> String {
-  list_text(fold_objects(
-  , cells
-  , .(list, addr) {
-      if(bool_eq(array_get(marks, addr), wanted)) { append(list, " ", at(addr)) } else { list }
-    }
-  , (.t, "")
-  ))
+  list_text (
+    , fold_objects (
+        , cells
+        , .(list, addr) {
+            if (bool_eq(array_get(marks, addr), wanted)) {
+              append(list, " ", at(addr));
+            } else {
+              list;
+            };
+          }
+        , (.t, "")
+        )
+    );
 }
 
 fn tally(label: String, count: I32, addrs: String) {
-  labeled(label, num(count).>cat(" (").>cat(addrs).>cat(")"))
+  labeled(label, num(count).>cat(" (").>cat(addrs).>cat(")"));
 }
 
 pub fn print_mark(trace: Trace) {
@@ -147,7 +157,7 @@ pub fn print_mark(trace: Trace) {
   counted("worklist pushes", trace.>select { Pushes.get });
   counted("worklist pops", trace.>select { Pops.get });
   counted("revisits skipped", trace.>select { Revisits.get });
-  counted("marked objects", trace.>select { Marked.get })
+  counted("marked objects", trace.>select { Marked.get });
 }
 
 pub fn print_sweep(cells: Array[I32], marks: Array[Bool], census: Census) {
@@ -155,7 +165,7 @@ pub fn print_sweep(cells: Array[I32], marks: Array[Bool], census: Census) {
   tally("live objects", census.>select { Live_objects.get }, marked_list(cells, marks, .t));
   tally("dead objects", census.>select { Dead_objects.get }, marked_list(cells, marks, .f));
   counted("live cells", census.>select { Live_cells.get });
-  counted("dead cells", census.>select { Dead_cells.get })
+  counted("dead cells", census.>select { Dead_cells.get });
 }
 
 /// Printed before the move, while the old object list is still there to
@@ -165,35 +175,35 @@ pub fn print_plan(cells: Array[I32], marks: Array[Bool], layout: Plan) {
   line("-- compact --");
   line("forwarding table (old -> new)");
   let forward = layout.>select { Forward_table.get };
-  fold_objects(
-  , cells
-  , .(_unit, addr) {
-      if(array_get(marks, addr)) {
-        line("  ".>cat(at(addr)).>cat(" -> ").>cat(at(array_get(forward, addr))))
-      } else {
-        ()
+  fold_objects (
+    , cells
+    , .(_unit, addr) {
+        if (array_get(marks, addr)) {
+          line("  ".>cat(at(addr)).>cat(" -> ").>cat(at(array_get(forward, addr))));
+        } else {
+          ();
+        };
       }
-    }
-  , ()
-  )
+    , ()
+    );
 }
 
 pub fn print_relocation(roots: Array[I32], before_top: I32, after_top: I32) {
   labeled("roots after fixup", addr_list(roots));
   labeled("arena top", num(before_top).>cat(" -> ").>cat(num(after_top)));
-  counted("cells reclaimed", sub_i32(before_top, after_top))
+  counted("cells reclaimed", sub_i32(before_top, after_top));
 }
 
 fn reached_text(report: Audit) -> String {
   let reachable = report.>select { Reachable.get };
-  match(reachable) {
+  match (reachable) {
     (
-    , .(count: I32) {
-        num(count).>cat(" of ").>cat(num(report.>select { Expected_live.get }))
-      }
-    , .(_untraversed: .) { "not traversed (unsound pointers)" }
-    )
-  }
+      , .(count: I32) {
+          num(count).>cat(" of ").>cat(num(report.>select { Expected_live.get }));
+        }
+      , .(_untraversed: .) { "not traversed (unsound pointers)" }
+      );
+  };
 }
 
 fn print_audit(report: Audit) {
@@ -201,21 +211,21 @@ fn print_audit(report: Audit) {
   counted("roots checked", report.>select { Checked_roots.get });
   counted("pointer fields checked", report.>select { Checked_pointers.get });
   counted("dangling pointers", report.>select { Dangling.get });
-  labeled("reachable from roots", reached_text(report))
+  labeled("reachable from roots", reached_text(report));
 }
 
 pub fn print_verify(verdict: Verdict) {
   line("-- verify --");
-  match(verdict) {
+  match (verdict) {
     (
-    , .(sound: Verified) {
-        print_audit(sound.>select { Verified.get });
-        labeled("verdict", "heap verified")
-      }
-    , .(damaged: Broken) {
-        print_audit(damaged.>select { Broken.get });
-        labeled("verdict", "heap broken")
-      }
-    )
-  }
+      , .(sound: Verified) {
+          print_audit(sound.>select { Verified.get });
+          labeled("verdict", "heap verified");
+        }
+      , .(damaged: Broken) {
+          print_audit(damaged.>select { Broken.get });
+          labeled("verdict", "heap broken");
+        }
+      );
+  };
 }

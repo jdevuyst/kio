@@ -10,7 +10,7 @@ import library/core {
   fn option;
   fn or_else;
   fn some;
-  fn then
+  fn then;
 }
 import library/macros/match { macro match }
 import library/macros/spine_macros { macro widen_sum }
@@ -24,7 +24,7 @@ import library/option {
   op _ <?> _;
   op _ ?? _;
   op _ ||? _;
-  op __ ?> _
+  op __ ?> _;
 }
 import list/core { type List; fn cons; fn nil }
 import list/list { op_var [] as [* *] }
@@ -35,26 +35,26 @@ import testapi/io { fn print }
 import testapi/text { fn string_concat }
 
 fn show(label: String, value: String) {
-  print(value.>string_concat("\n").>>string_concat(" = ").>>string_concat(label))
+  print(value.>string_concat("\n").>>string_concat(" = ").>>string_concat(label));
 }
 
 fn show_opt[A](label: String, m: Option[A], render: A -> String) {
-  show(
-  , label
-  , option(
-    , "none"
-    , .(value: A) -> String { string_concat("some(", string_concat(render(value), ")")) }
-    , m
-    )
-  )
+  show (
+    , label
+    , option (
+        , "none"
+        , .(value: A) -> String { string_concat("some(", string_concat(render(value), ")")) }
+        , m
+        )
+    );
 }
 
 fn show_opt_i32(label: String, m: Option[I32]) { show_opt(label, m, int_to_string) }
 
 fn render_sum(value: I32 | .) -> String {
-  match(value) {
-    (.(n: I32) { int_to_string(n) }, .(_unit: .) { "unit" })
-  }
+  match (value) {
+    (.(n: I32) { int_to_string(n) }, .(_unit: .) { "unit" });
+  };
 }
 
 fn inc(n: I32) -> I32 { add(n, 1) }
@@ -62,13 +62,13 @@ fn inc(n: I32) -> I32 { add(n, 1) }
 fn dbl(n: I32) -> I32 { mul(n, 2) }
 
 fn opt_list() -> List[Option[I32]] {
-  cons(some(1), cons(none[_], cons(some(2), cons(none[_], cons(some(3), nil[_])))))
+  cons(some(1), cons(none[_], cons(some(2), cons(none[_], cons(some(3), nil[_])))));
 }
 
 fn int_list() -> List[I32] { [* 1, 2, 3, 4 *] }
 
 fn small_times_ten(n: I32) -> Option[I32] {
-  filter(.(_m: I32) -> Bool { leq_i32(n, 3) }, some(mul(n, 10)))
+  filter(.(_m: I32) -> Bool { leq_i32(n, 3) }, some(mul(n, 10)));
 }
 
 pub fn main() {
@@ -95,22 +95,22 @@ pub fn main() {
   show_opt_i32("none ||? some(5)", z ||? some(5));
   show_opt_i32("some(7) <?> dbl", m <?> dbl);
   show("some(7) <?> dbl ?? 0", int_to_string((m <?> dbl) ?? 0));
-  show(
-  , "cat_options([some 1, none, some 2, none, some 3])"
-  , int_to_string(cat_options(opt_list(), 0, add))
-  );
-  show(
-  , "map_option(small*10, [1, 2, 3, 4])"
-  , int_to_string(map_option(small_times_ten, int_list(), 0, add))
-  );
-  show(
-  , "join_options(show, [some 1, none, some 2, none, some 3])"
-  , join_options(
-    , .(n: I32) -> String { string_concat("[", string_concat(int_to_string(n), "]")) }
-    , ""
-    , opt_list()
-    )
-  );
+  show (
+    , "cat_options([some 1, none, some 2, none, some 3])"
+    , int_to_string(cat_options(opt_list(), 0, add))
+    );
+  show (
+    , "map_option(small*10, [1, 2, 3, 4])"
+    , int_to_string(map_option(small_times_ten, int_list(), 0, add))
+    );
+  show (
+    , "join_options(show, [some 1, none, some 2, none, some 3])"
+    , join_options (
+        , .(n: I32) -> String { string_concat("[", string_concat(int_to_string(n), "]")) }
+        , ""
+        , opt_list()
+        )
+    );
   let render_unit = .(_unit: .) -> String { "unit" };
   show_opt("some(Unit)", some(()), render_unit);
   show_opt("none(Unit)", none[.], render_unit);
@@ -118,9 +118,9 @@ pub fn main() {
   show_opt("some(nested unit)", some(widen_sum(())[I32 | .]), render_sum);
   show_opt("none(nested)", none[I32 | .], render_sum);
   let .(unit_options: List[Option[.]]) = [* some(()), none[.] *];
-  show(
-  , "cat_options(canonical Unit list)"
-  , int_to_string(cat_options(unit_options, 0, .(count: I32, _unit: .) { add(count, 1) }))
-  );
-  show("cat_options(canonical empty list)", int_to_string(cat_options(nil[Option[I32]], 0, add)))
+  show (
+    , "cat_options(canonical Unit list)"
+    , int_to_string(cat_options(unit_options, 0, .(count: I32, _unit: .) { add(count, 1) }))
+    );
+  show("cat_options(canonical empty list)", int_to_string(cat_options(nil[Option[I32]], 0, add)));
 }

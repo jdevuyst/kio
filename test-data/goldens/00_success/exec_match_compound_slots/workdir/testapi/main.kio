@@ -10,27 +10,27 @@ import testapi/io { fn print }
 // sub-product, `b` binds the `Bool`. The dispatcher reconstructs
 // `pair` from the scrutinee's flattened factors via `__pair__`.
 fn handle_product(s: (I32 & String) & Bool) -> String {
-  match(s) {
-    .(pair: I32 & String, _b: Bool) { one_prod(pair)[String] }
-  }
+  match (s) {
+    .(pair: I32 & String, _b: Bool) { one_prod(pair)[String] };
+  };
 }
 
 // Pure *sum* slot: the `(I32 | String)` clause covers two arms of
 // the three-arm scrutinee; the `Bool` arm is a separate clause.
 fn handle_sum(s: I32 | String | Bool) -> String {
-  match(s) {
+  match (s) {
     (
-    , .(_x: I32 | String) { "int-or-string\n" }
-    , .(b: Bool) {
-        if(b) { "bool-true\n" } else { "bool-false\n" }
-      }
-    )
-  }
+      , .(_x: I32 | String) { "int-or-string\n" }
+      , .(b: Bool) {
+          if (b) { "bool-true\n" } else { "bool-false\n" };
+        }
+      );
+  };
 }
 
 pub fn main() {
   print(handle_product(((100[I32], "product-slot\n"), .t)));
   print(handle_sum(widen_sum("string-arm\n"[String])));
   print(handle_sum(widen_sum(.t[Bool])));
-  print(handle_sum(widen_sum(.f[Bool])))
+  print(handle_sum(widen_sum(.f[Bool])));
 }

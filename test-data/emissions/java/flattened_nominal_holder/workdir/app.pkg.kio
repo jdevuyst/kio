@@ -3,10 +3,10 @@ pkg app;
 build {
   target java {
     out "out/java/";
-    baseline v21
-  }
+    baseline v21;
+  };
 }
 
 bridge {
-  product/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a
+  product/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a;
 }

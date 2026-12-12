@@ -26,15 +26,15 @@ pub fn enter_kind() -> Kind { (Enter.mk(()).>widen_sum)[Kind] }
 pub fn leave_kind() -> Kind { (Leave.mk(()).>widen_sum)[Kind] }
 
 pub fn is_enter(k: Kind) -> Bool {
-  match(k) {
-    (.(_e: Enter) { .t }, .(_l: Leave) { .f })
-  }
+  match (k) {
+    (.(_e: Enter) { .t }, .(_l: Leave) { .f });
+  };
 }
 
 pub fn kind_name(k: Kind) -> String {
-  match(k) {
-    (.(_e: Enter) { "enter" }, .(_l: Leave) { "leave" })
-  }
+  match (k) {
+    (.(_e: Enter) { "enter" }, .(_l: Leave) { "leave" });
+  };
 }
 
 /// One edge of one building: the position it stands at, which edge it is, how
@@ -42,34 +42,34 @@ pub fn kind_name(k: Kind) -> String {
 pub type Event = { At: I32; Edge: Kind; Level: I32; Owner: String };
 
 pub fn event(at: I32, edge: Kind, level: I32, owner: String) -> Event {
-  (At.mk(at), Edge.mk(edge), Level.mk(level), Owner.mk(owner))
+  (At.mk(at), Edge.mk(edge), Level.mk(level), Owner.mk(owner));
 }
 
 pub fn at_of(e: Event) -> I32 {
-  e.>select { At.get }
+  e.>select { At.get };
 }
 
 pub fn edge_of(e: Event) -> Kind {
-  e.>select { Edge.get }
+  e.>select { Edge.get };
 }
 
 pub fn level_of(e: Event) -> I32 {
-  e.>select { Level.get }
+  e.>select { Level.get };
 }
 
 pub fn owner_of(e: Event) -> String {
-  e.>select { Owner.get }
+  e.>select { Owner.get };
 }
 
 /// The edge's name, for the trace.
 pub fn tag_of(e: Event) -> String { kind_name(edge_of(e)) }
 
 fn left_edge(b: city.Building) -> Event {
-  event(city.left_of(b), enter_kind(), city.height_of(b), city.name_of(b))
+  event(city.left_of(b), enter_kind(), city.height_of(b), city.name_of(b));
 }
 
 fn right_edge(b: city.Building) -> Event {
-  event(city.right_of(b), leave_kind(), city.height_of(b), city.name_of(b))
+  event(city.right_of(b), leave_kind(), city.height_of(b), city.name_of(b));
 }
 
 /// The sweep order, and the three tie-breaks that make it correct.
@@ -85,52 +85,52 @@ fn right_edge(b: city.Building) -> Event {
 /// right edges the shorter one goes first, so every departure that cannot
 /// lower the peak happens before the one that can.
 pub fn event_leq(a: Event, b: Event) -> Bool {
-  if(logic.eq(at_of(a), at_of(b))) {
+  if (logic.eq(at_of(a), at_of(b))) {
     let a_enters = is_enter(edge_of(a));
     let b_enters = is_enter(edge_of(b));
-    if(logic.and(a_enters, b_enters)) {
-      leq_i32(level_of(b), level_of(a))
-    } else if(logic.or(a_enters, b_enters)) {
-      a_enters
+    if (logic.and(a_enters, b_enters)) {
+      leq_i32(level_of(b), level_of(a));
+    } else if (logic.or(a_enters, b_enters)) {
+      a_enters;
     } else {
-      leq_i32(level_of(a), level_of(b))
-    }
+      leq_i32(level_of(a), level_of(b));
+    };
   } else {
-    leq_i32(at_of(a), at_of(b))
-  }
+    leq_i32(at_of(a), at_of(b));
+  };
 }
 
 /// Ordered insert: `e` lands in front of the first event it precedes.
 pub rec(loop) fn insert(e: Event, es: lst.List[Event]) -> lst.List[Event] {
-  match(es.>lst.List.get) {
+  match (es.>lst.List.get) {
     (
-    , .(head: Event, rest: lst.List[Event]) {
-        if(event_leq(e, head)) {
-          lst.cons(e, lst.cons(head, rest))
-        } else {
-          lst.cons(head, recur(cont) insert(e, rest))
+      , .(head: Event, rest: lst.List[Event]) {
+          if (event_leq(e, head)) {
+            lst.cons(e, lst.cons(head, rest));
+          } else {
+            lst.cons(head, recur(cont) insert(e, rest));
+          };
         }
-      }
-    , .(_empty: .) { lst.cons(e, lst.nil[Event]) }
-    )
-  }
+      , .(_empty: .) { lst.cons(e, lst.nil[Event]) }
+      );
+  };
 }
 
 rec(loop) {
   /// Both edges of every building, insertion-sorted into one sweep order.
   pub fn schedule(bs: lst.List[city.Building]) -> lst.List[Event] {
-    recur collect(bs, lst.nil[Event])
+    recur collect(bs, lst.nil[Event]);
   };
   fn collect(bs: lst.List[city.Building], acc: lst.List[Event]) -> lst.List[Event] {
-    match(bs.>lst.List.get) {
+    match (bs.>lst.List.get) {
       (
-      , .(b: city.Building, rest: lst.List[city.Building]) {
-          let opened = insert(left_edge(b), acc);
-          let closed = insert(right_edge(b), opened);
-          recur collect(rest, closed)
-        }
-      , .(_empty: .) { acc }
-      )
-    }
-  }
+        , .(b: city.Building, rest: lst.List[city.Building]) {
+            let opened = insert(left_edge(b), acc);
+            let closed = insert(right_edge(b), opened);
+            recur collect(rest, closed);
+          }
+        , .(_empty: .) { acc }
+        );
+    };
+  };
 }

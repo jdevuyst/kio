@@ -13,5 +13,5 @@ pub fn main() {
   print_f64(add_f64(0.5[F64], 0.25[F64]));
   print_f64(sub_f64(0.5[F64], 0.25[F64]));
   print_f64(mul_f64(0.5[F64], 0.5[F64]));
-  print_f32(add_f32(0.25[F32], 0.5[F32]))
+  print_f32(add_f32(0.25[F32], 0.5[F32]));
 }

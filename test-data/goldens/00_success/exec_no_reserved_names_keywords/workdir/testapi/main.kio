@@ -96,5 +96,5 @@ pub fn main() {
   let _ab = print(labels());
   let _ac = print(op());
   let _ad = print(equiv());
-  print(inline())
+  print(inline());
 }

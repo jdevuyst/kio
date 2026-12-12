@@ -36,30 +36,30 @@ fn branch(k: I32, v: String, l: Tree, r: Tree) -> Tree { Tree.mk(widen_sum((k, v
 // the appropriate child. The `target_key < k` decision is encoded
 // as nested `leq_i32` calls (equal == `a <= b && b <= a`).
 fn lookup_step(state: I32 & Tree) -> (I32 & Tree) | Option {
-  match(state) {
+  match (state) {
     .(target_key: I32, current: Tree) {
-      match(current.>Tree.get) {
+      match (current.>Tree.get) {
         (
-        , .(k: I32, v: String, l: Tree, r: Tree) {
-            if(leq_i32(target_key, k)) {
-              if(leq_i32(k, target_key)) {
-                widen_sum(some(v))[(I32 & Tree) | Option]
+          , .(k: I32, v: String, l: Tree, r: Tree) {
+              if (leq_i32(target_key, k)) {
+                if (leq_i32(k, target_key)) {
+                  widen_sum(some(v))[(I32 & Tree) | Option];
+                } else {
+                  widen_sum((target_key, l))[(I32 & Tree) | Option];
+                };
               } else {
-                widen_sum((target_key, l))[(I32 & Tree) | Option]
-              }
-            } else {
-              widen_sum((target_key, r))[(I32 & Tree) | Option]
+                widen_sum((target_key, r))[(I32 & Tree) | Option];
+              };
             }
-          }
-        , .(_empty: .) { widen_sum(none())[(I32 & Tree) | Option] }
-        )
-      }
-    }
-  }
+          , .(_empty: .) { widen_sum(none())[(I32 & Tree) | Option] }
+          );
+      };
+    };
+  };
 }
 
 fn lookup(k: I32, t: Tree) -> Option {
-  loop(.(state: I32 & Tree) { lookup_step(state) }, (k, t))
+  loop(.(state: I32 & Tree) { lookup_step(state) }, (k, t));
 }
 
 // Render an `Option` as `some("v")` or `none`. The option-printer
@@ -67,9 +67,9 @@ fn lookup(k: I32, t: Tree) -> Option {
 // payload is quoted because the value is a `String` literal in the
 // equations.
 fn print_option(o: Option) -> String {
-  match(o.>Option.get) {
-    (.(s: String) { string_concat("some(\"", string_concat(s, "\")")) }, .(_empty: .) { "none" })
-  }
+  match (o.>Option.get) {
+    (.(s: String) { string_concat("some(\"", string_concat(s, "\")")) }, .(_empty: .) { "none" });
+  };
 }
 
 // Build the seven-node balanced test tree by direct branch
@@ -85,17 +85,17 @@ fn print_option(o: Option) -> String {
 //           /        \         /          \
 //       (1, "one") (3, "three") (7, "seven") (9, "nine")
 fn make_tree() -> Tree {
-  branch(
-  , 5
-  , "five"
-  , branch(2, "two", branch(1, "one", leaf(), leaf()), branch(3, "three", leaf(), leaf()))
-  , branch(8, "eight", branch(7, "seven", leaf(), leaf()), branch(9, "nine", leaf(), leaf()))
-  )
+  branch (
+    , 5
+    , "five"
+    , branch(2, "two", branch(1, "one", leaf(), leaf()), branch(3, "three", leaf(), leaf()))
+    , branch(8, "eight", branch(7, "seven", leaf(), leaf()), branch(9, "nine", leaf(), leaf()))
+    );
 }
 
 pub fn main() {
   let t = make_tree();
   print(string_concat(print_option(lookup(3, t)), "\n"));
   print(string_concat(print_option(lookup(8, t)), "\n"));
-  print(string_concat(print_option(lookup(4, t)), "\n"))
+  print(string_concat(print_option(lookup(4, t)), "\n"));
 }

@@ -25,5 +25,5 @@ pub fn main() {
   print("\n");
   print(i32_to_string(b));
   print("\n");
-  print(i32_to_string(c))
+  print(i32_to_string(c));
 }

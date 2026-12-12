@@ -15,8 +15,8 @@ rec(loop) {
   fn source() { io.print("source\n") };
   fn witness() {
     let _value = invoke(.() -> Bool { recur(cont) source(); .t });
-    io.print("done\n")
-  }
+    io.print("done\n");
+  };
 }
 
 pub fn main() { witness() }

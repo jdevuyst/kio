@@ -16,9 +16,11 @@ type { B: String { pub mk; pub get } }
 // `(A, A | B)`; the leaf `ease` engine fires `R-Widen-Sum` to lift
 // the call-site `A` value into the source's wider `A | B` parameter.
 fn foo(x: A | B) {
-  print(match(x) {
-    (.(a: A) { A.get(a) }, .(b: B) { B.get(b) })
-  })
+  print (
+    , match (x) {
+        (.(a: A) { A.get(a) }, .(b: B) { B.get(b) });
+      }
+    );
 }
 
 pub fn main() { let narrow_call = ease(foo)[A -> .]; narrow_call(A.mk("ease! param widened ok\n")) }

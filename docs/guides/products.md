@@ -60,7 +60,7 @@ type Person = { Name: String; Age: Int };
 type { Note: String; Ready: . }
 
 fn person(name: String, age: Int) -> Person {
-  record { Age.mk(age); Name.mk(name) }
+  record { Age.mk(age); Name.mk(name) };
 }
 ```
 
@@ -77,7 +77,7 @@ fn print_person(name: String, age: Int) {
   let value = record_ { Name.mk(name); Age.mk(age) };
   let .(name_text, years) = value.>select { Name.get; Age.get };
   print(name_text);
-  print(int_to_string(years))
+  print(int_to_string(years));
 }
 ```
 
@@ -108,12 +108,12 @@ function with the required determined input type can transform a field:
 fn greeting(name: Name) -> String { string_concat("Hello, ", Name.get(name)) }
 
 fn greeting_and_age(value: Person) -> String & Int {
-  value.>select { greeting; Age.get }
+  value.>select { greeting; Age.get };
 }
 
 fn age_then_name(value: Person) -> Int & String {
   let .(years, name) = value.>select { Age.get; Name.get };
-  (years, name)
+  (years, name);
 }
 ```
 
@@ -131,11 +131,11 @@ order. Untouched slots follow in their original order:
 
 ```kio {@row}
 fn update_person(value: Person, age: Int, note: String) -> Age & Note & Name {
-  value.>with_ { Age.mk(age); Note.mk(note) }
+  value.>with_ { Age.mk(age); Note.mk(note) };
 }
 
 fn update_in_person_order(value: Person, age: Int, note: String) -> Name & Age & Note {
-  value.>with { Age.mk(age); Note.mk(note) }
+  value.>with { Age.mk(age); Note.mk(note) };
 }
 ```
 
@@ -182,13 +182,13 @@ generic:
 
 ```kio {@row}
 fn greet[R](value: Name & R) {
-  print(value.>select { Name.get })
+  print(value.>select { Name.get });
 }
 
 fn greet_person(value: Person) { greet(value) }
 
 fn read_age[R](value: Age & R) -> Int {
-  value.>select { Age.get }
+  value.>select { Age.get };
 }
 
 fn age_of_person(value: Person) -> Int { read_age((value.>reorder_prod)[Age & Name]) }
@@ -212,11 +212,11 @@ different field types, even though they share the nominal declaration:
 type { Field[T]: T }
 
 fn add_text(value: Field[Int], text: String) -> Field[String] & Field[Int] {
-  value.>with_ { Field.mk[String](text) }
+  value.>with_ { Field.mk[String](text) };
 }
 
 fn generic_payload[T](value: Field[T] & Note) -> T {
-  value.>select { Field.get[T] }
+  value.>select { Field.get[T] };
 }
 ```
 

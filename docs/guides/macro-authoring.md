@@ -389,13 +389,13 @@ mod bad_recursion;
 import __comptime__;
 
 pure fn stuck_impl(ct: __Comptime__, typ: __Type__) -> __Checked_term__ {
-  __structural_recur__(ct)[__Type__][.][__Checked_term__](
-  , typ
-  , ()
-  , .(recur: (__Type__ & .) -> __Checked_term__, fuel: __Type__, _state: .) -> __Checked_term__ {
-      recur(fuel, ())
-    }
-  )
+  __structural_recur__(ct)[__Type__][.][__Checked_term__] (
+    , typ
+    , ()
+    , .(recur: (__Type__ & .) -> __Checked_term__, fuel: __Type__, _state: .) -> __Checked_term__ {
+        recur(fuel, ());
+      }
+    );
 }
 
 macro stuck : [A] . { impl stuck_impl }
@@ -510,7 +510,7 @@ Two concrete results disagree:
 ```kio {@fill_failure check_exit_code=14}
 fn disagree(value: .) {
   let _selected = first_result(.() { value })(.() { (value, value) });
-  ()
+  ();
 }
 ```
 
@@ -520,7 +520,7 @@ anchor:
 ```kio {@fill_failure check_exit_code=14}
 fn no_anchor() {
   let _selected = first_result(.() { identity[_] })(.() { identity[_] });
-  ()
+  ();
 }
 ```
 
@@ -642,11 +642,11 @@ import __intrinsics__;
 import __comptime__;
 
 pure fn unit_impl(ct: __Comptime__, source: __Type__, value: __Checked_term__) -> __Checked_term__ {
-  __comptime_if_then_else__(ct)(
-  , __type_equal__(ct, source, __type_unit__(ct))
-  , .() -> __Checked_term__ { value }
-  , .() -> __Checked_term__ { __macro_error__(ct, __"unit_only requires a unit source"__(ct)) }
-  )
+  __comptime_if_then_else__(ct) (
+    , __type_equal__(ct, source, __type_unit__(ct))
+    , .() -> __Checked_term__ { value }
+    , .() -> __Checked_term__ { __macro_error__(ct, __"unit_only requires a unit source"__(ct)) }
+    );
 }
 
 macro unit_only : [A] A -> . { impl unit_impl }
@@ -671,7 +671,7 @@ mod wrong_result;
 import __comptime__;
 
 pure fn wrong_impl(ct: __Comptime__, _source: __Type__, _value: __Checked_term__) -> __Checked_term__ {
-  __term_unit__(ct)
+  __term_unit__(ct);
 }
 
 macro wrong : [A] A -> (A & A) { impl wrong_impl }
@@ -696,7 +696,7 @@ import __comptime__;
 host fn action();
 
 pure fn emit_impl(ct: __Comptime__, action_term: __Checked_term__, _input: __Checked_term__) -> __Checked_term__ {
-  __term_call__(ct, __term_type__(ct, action_term), action_term, __term_unit__(ct))
+  __term_call__(ct, __term_type__(ct, action_term), action_term, __term_unit__(ct));
 }
 
 macro emit : . -> . { captures action; impl emit_impl }
@@ -716,7 +716,7 @@ host fn action();
 
 pure fn execute_impl(ct: __Comptime__, _input: __Checked_term__) -> __Checked_term__ {
   action();
-  __term_unit__(ct)
+  __term_unit__(ct);
 }
 
 macro execute : . -> . { impl execute_impl }
@@ -762,7 +762,7 @@ __SNIPPET__
 ```kio {@wrong_law}
 equiv wrong_mirror[A](left: A, right: A) {
   mirror((left, right));
-  (left, right)
+  (left, right);
 }
 ```
 

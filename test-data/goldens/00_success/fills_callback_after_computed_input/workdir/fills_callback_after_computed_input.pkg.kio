@@ -3,14 +3,14 @@ pkg fills_callback_after_computed_input;
 build {
   target js {
     out "out/js/";
-    baseline es2020
+    baseline es2020;
   };
 
   target kio-prime {
-    out "out/prime/"
-  }
+    out "out/prime/";
+  };
 }
 
 bridge {
-  api
+  api;
 }

@@ -14,7 +14,7 @@ pub type State_fields = {
   Max_backlog: I32;
   Served_count: I32;
   Completed_effort: I32;
-  Arrived_count: I32
+  Arrived_count: I32;
 };
 
 pub type State =
@@ -37,7 +37,7 @@ pub type Serve_fields = {
   Served_queue: Queue[Job];
   Served_jobs: I32;
   Served_wait: I32;
-  Served_effort: I32
+  Served_effort: I32;
 };
 
 pub type Serve_result = Served_queue & Served_jobs & Served_wait & Served_effort;

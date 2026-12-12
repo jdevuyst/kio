@@ -5,5 +5,5 @@ import macros/control { type Bool; macro if }
 host type Str role(str);
 
 pub fn pick(c: Bool, a: Str, b: Str) -> Str {
-  if(c) { a } else { b }
+  if (c) { a } else { b };
 }

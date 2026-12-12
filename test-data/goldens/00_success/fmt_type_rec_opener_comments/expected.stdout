@@ -10,7 +10,7 @@ rec
   // Before the first member.
   /// Alias documentation.
   type A = B;
-  type { B: A { mk; get } }
+  type { B: A { mk; get } };
   // Before the closing brace.
 
 }

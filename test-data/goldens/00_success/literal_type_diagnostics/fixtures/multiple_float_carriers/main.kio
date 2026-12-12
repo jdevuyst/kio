@@ -10,10 +10,10 @@ pure fn narrow() -> Narrow { 42.0 }
 
 equiv wide_result() {
   wide();
-  42.0[Float]
+  42.0[Float];
 }
 
 equiv narrow_result() {
   narrow();
-  42.0[Narrow]
+  42.0[Narrow];
 }

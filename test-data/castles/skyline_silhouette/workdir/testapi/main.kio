@@ -35,5 +35,5 @@ pub fn main() {
   report.print_events(plan);
   report.print_sweep(sweep.steps_of(trace));
   report.print_skyline(points);
-  report.print_area(grid, swept, painted, area.agree(swept, painted), area.advances(points))
+  report.print_area(grid, swept, painted, area.agree(swept, painted), area.advances(points));
 }

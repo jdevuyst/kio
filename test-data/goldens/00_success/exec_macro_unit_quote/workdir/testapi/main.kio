@@ -6,7 +6,7 @@ import quote {
   macro marked_share;
   macro omit;
   macro repeat;
-  macro share
+  macro share;
 }
 import testapi/io { fn print }
 
@@ -23,5 +23,5 @@ pub fn main() {
   let _ = marked_repeat(print("source "));
   print("done\nfills share: ");
   let _ = marked_share(print("source "));
-  print("done\n")
+  print("done\n");
 }

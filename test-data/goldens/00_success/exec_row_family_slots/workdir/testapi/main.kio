@@ -67,7 +67,7 @@ pub fn main() {
   print(transformed);
   let callback =
     assemble {
-      Callback.mk(.() -> String { "callback\n" })
+      Callback.mk(.() -> String { "callback\n" });
     };
   let call = callback.>query { Callback.get };
   print(call());
@@ -79,5 +79,5 @@ pub fn main() {
   assemble {};
   ().>update {};
   ().>query {};
-  ()
+  ();
 }

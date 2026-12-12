@@ -5,6 +5,6 @@ import macros/control { macro scope }
 fn caller() {
   scope {
     let identity = .(value) { value };
-    identity(())
-  }
+    identity(());
+  };
 }

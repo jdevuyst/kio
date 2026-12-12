@@ -8,21 +8,21 @@ import provider {
   macro projected_all;
   macro projected_any;
   macro quote_all;
-  macro quote_any
+  macro quote_any;
 }
 import testapi { type Bool }
 import testapi/io as io;
 import testapi/iter { fn loop }
 
 fn show(value: Bool) {
-  __if_then_else__(value, .{ io.print("true\n") }, .{ io.print("false\n") })
+  __if_then_else__(value, .{ io.print("true\n") }, .{ io.print("false\n") });
 }
 
 fn right(value: Bool) -> Bool { io.print("right\n"); value }
 
 fn factory(captured: Bool) -> . -> Bool {
   io.print("factory\n");
-  .() -> Bool { io.print("body\n"); captured }
+  .() -> Bool { io.print("body\n"); captured };
 }
 
 fn after_true(_value: .) -> Bool { .t }
@@ -34,11 +34,11 @@ rec(loop) {
   fn quoted_and(left: Bool) { show(quote_all(left)(after_true(recur(cont) source()))) };
   fn quoted_or(left: Bool) { show(quote_any(left)(after_false(recur(cont) source()))) };
   fn terminal_and(left: Bool) {
-    show(projected_all(left, .() -> Bool { after_true(recur(cont) source()) }))
+    show(projected_all(left, .() -> Bool { after_true(recur(cont) source()) }));
   };
   fn terminal_or(left: Bool) {
-    show(projected_any(left, .() -> Bool { after_false(recur(cont) source()) }))
-  }
+    show(projected_any(left, .() -> Bool { after_false(recur(cont) source()) }));
+  };
 }
 
 pub fn main() {
@@ -60,5 +60,5 @@ pub fn main() {
   terminal_and(.f);
   terminal_and(.t);
   terminal_or(.t);
-  terminal_or(.f)
+  terminal_or(.f);
 }

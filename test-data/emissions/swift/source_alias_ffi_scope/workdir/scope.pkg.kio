@@ -5,11 +5,11 @@ build {
     out "out/swift/";
     baseline v6_3;
     naming {
-      module "ScopeTest"
-    }
-  }
+      module "ScopeTest";
+    };
+  };
 }
 
 bridge {
-  api
+  api;
 }

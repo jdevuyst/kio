@@ -41,13 +41,13 @@ build {
 
   target java {
     out "out/java/";
-    baseline v21
-  }
+    baseline v21;
+  };
 }
 
 bridge {
   greeter;
-  greeter/**
+  greeter/**;
 }
 ```
 
@@ -236,13 +236,13 @@ build {
 
   target java {
     out "out/java/";
-    baseline v21
-  }
+    baseline v21;
+  };
 }
 
 bridge {
   greeter;
-  greeter/**
+  greeter/**;
 }
 ```
 

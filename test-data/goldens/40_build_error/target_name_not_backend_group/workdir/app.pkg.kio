@@ -3,11 +3,11 @@ pkg app;
 build {
   target (js, "web") {
     out "out/web/";
-    baseline es2020
+    baseline es2020;
   };
 
   target (js, "worker") {
     out "out/worker/";
-    baseline es2020
-  }
+    baseline es2020;
+  };
 }

@@ -14,33 +14,33 @@ import pid/model {
   type Second;
   type Target;
   type Third;
-  type Timeline
+  type Timeline;
 }
 
 pub fn run(scenario: Scenario) -> Timeline {
   let first =
-    update(
-    , scenario.>select { Target.get }
-    , scenario.>select { Raw_one.get }
-    , scenario.>select { Calibration_cfg.get }
-    , scenario.>select { Gains_cfg.get }
-    , scenario.>select { Initial_memory.get }
-    );
+    update (
+      , scenario.>select { Target.get }
+      , scenario.>select { Raw_one.get }
+      , scenario.>select { Calibration_cfg.get }
+      , scenario.>select { Gains_cfg.get }
+      , scenario.>select { Initial_memory.get }
+      );
   let second =
-    update(
-    , scenario.>select { Target.get }
-    , scenario.>select { Raw_two.get }
-    , scenario.>select { Calibration_cfg.get }
-    , scenario.>select { Gains_cfg.get }
-    , memory_after(first)
-    );
+    update (
+      , scenario.>select { Target.get }
+      , scenario.>select { Raw_two.get }
+      , scenario.>select { Calibration_cfg.get }
+      , scenario.>select { Gains_cfg.get }
+      , memory_after(first)
+      );
   let third =
-    update(
-    , scenario.>select { Target.get }
-    , scenario.>select { Raw_three.get }
-    , scenario.>select { Calibration_cfg.get }
-    , scenario.>select { Gains_cfg.get }
-    , memory_after(second)
-    );
-  (First.mk(first), Second.mk(second), Third.mk(third))
+    update (
+      , scenario.>select { Target.get }
+      , scenario.>select { Raw_three.get }
+      , scenario.>select { Calibration_cfg.get }
+      , scenario.>select { Gains_cfg.get }
+      , memory_after(second)
+      );
+  (First.mk(first), Second.mk(second), Third.mk(third));
 }

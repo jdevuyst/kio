@@ -8,13 +8,15 @@ import testapi/io { fn print }
 import testapi/iter { fn loop }
 
 rec(loop) fn repeat(remaining: I32) -> String {
-  specialize_callback(.[A][B](_value: A & B) -> String {
-    if(leq_i32(remaining, 0)) {
-      "polymorphic recursive candidate\n"
-    } else {
-      recur repeat(sub_i32(remaining, 1))
-    }
-  })
+  specialize_callback (
+    , .[A][B](_value: A & B) -> String {
+        if (leq_i32(remaining, 0)) {
+          "polymorphic recursive candidate\n";
+        } else {
+          recur repeat(sub_i32(remaining, 1));
+        };
+      }
+    );
 }
 
 pub fn main() { print(repeat(2)) }

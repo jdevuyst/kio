@@ -24,7 +24,7 @@ import library/list {
   op _ +: __;
   op _ <| _ |>;
   op _ |> _;
-  op_var [] as [* *]
+  op_var [] as [* *];
 }
 import library/macros/match { macro match }
 import library/macros/spine_macros { macro widen_sum }
@@ -35,32 +35,32 @@ import testapi/io { fn print }
 import testapi/text { fn string_concat }
 
 fn show(label: String, value: String) {
-  print(value.>string_concat("\n").>>string_concat(" = ").>>string_concat(label))
+  print(value.>string_concat("\n").>>string_concat(" = ").>>string_concat(label));
 }
 
 fn fold_result[A][B](default: B, present: A -> B, result: A | .) -> B {
-  match(result) {
-    (.(value: A) { present(value) }, .(_empty: .) { default })
-  }
+  match (result) {
+    (.(value: A) { present(value) }, .(_empty: .) { default });
+  };
 }
 
 fn show_result[A](label: String, result: A | ., render: A -> String) {
-  show(
-  , label
-  , fold_result(
-    , "none"
-    , .(value: A) -> String { string_concat("some(", string_concat(render(value), ")")) }
-    , result
-    )
-  )
+  show (
+    , label
+    , fold_result (
+        , "none"
+        , .(value: A) -> String { string_concat("some(", string_concat(render(value), ")")) }
+        , result
+        )
+    );
 }
 
 fn show_result_i32(label: String, result: I32 | .) { show_result(label, result, int_to_string) }
 
 fn render_sum(value: I32 | .) -> String {
-  match(value) {
-    (.(n: I32) { int_to_string(n) }, .(_unit: .) { "unit" })
-  }
+  match (value) {
+    (.(n: I32) { int_to_string(n) }, .(_unit: .) { "unit" });
+  };
 }
 
 fn show_list_i32(label: String, xs: List[I32]) { show(label, to_string(int_to_string, xs)) }
@@ -99,10 +99,10 @@ pub fn main() {
   show_result_i32("find(>3, xs)", find(.(n: I32) -> Bool { lt_i32(3, n) }, xs));
   show_result_i32("xs[2]", xs <| 2 |>);
   show_result_i32("xs[9]", xs <| 9 |>);
-  show(
-  , "index_of(4, xs)"
-  , fold_result("none", .(j: I32) -> String { int_to_string(j) }, index_of(eq_i32, 4, xs))
-  );
+  show (
+    , "index_of(4, xs)"
+    , fold_result("none", .(j: I32) -> String { int_to_string(j) }, index_of(eq_i32, 4, xs))
+    );
   let unit_list = singleton(());
   let render_unit = .(_unit: .) -> String { "unit" };
   show_result("head(unit)", head(unit_list), render_unit);
@@ -116,5 +116,5 @@ pub fn main() {
   show_result("last(empty nested)", last(nil[I32 | .]), render_sum);
   show_result("find(nested unit)", find(.(_value: I32 | .) -> Bool { .t }, nested_unit), render_sum);
   show_result("find(no Unit match)", find(.(_unit: .) -> Bool { .f }, unit_list), render_unit);
-  show_result_i32("index_of(9, xs)", index_of(eq_i32, 9, xs))
+  show_result_i32("index_of(9, xs)", index_of(eq_i32, 9, xs));
 }

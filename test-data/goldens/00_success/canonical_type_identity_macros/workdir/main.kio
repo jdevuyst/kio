@@ -23,11 +23,11 @@ fn consume_box(value: Box[real.Actual]) -> real.Actual { Box.get(value) }
 fn call(value: real.Actual) -> d.Flag { d.id(value) }
 
 fn choose(cond: Bool, value: real.Actual) -> d.Flag {
-  if(cond) { value } else { value }
+  if (cond) { value } else { value };
 }
 
 fn local_nominal_under_same_named_binder[Box](value: real.Actual) -> real.Actual {
-  consume_box(identity(make_box(value)))
+  consume_box(identity(make_box(value)));
 }
 
 fn field_roundtrip[Cell](value: d.Flag) -> d.Flag { Cell.get(Cell.mk(value)) }
@@ -36,22 +36,22 @@ fn consume_other(value: types.Other) -> types.Other { value }
 
 fn inferred_literal_under_same_named_binder[Actual]() -> types.Other {
   let .(value: types.Other) = 1;
-  consume_other(value)
+  consume_other(value);
 }
 
 equiv field_eval() {
   field_roundtrip[Bool](real.btrue());
-  real.btrue()
+  real.btrue();
 }
 
 fn call_captured(value: real.Actual) -> real.Actual {
-  captured_keep[real.Actual](())(identity(value))
+  captured_keep[real.Actual](())(identity(value));
 }
 
 fn call_captured_pair() -> (real.Actual -> real.Actual) & (real.Actual -> real.Actual) {
-  captured_pair[real.Actual](())
+  captured_pair[real.Actual](());
 }
 
 fn call_captured_type_app(value: real.Actual) -> real.Actual {
-  captured_type_app[real.Actual](())(value)
+  captured_type_app[real.Actual](())(value);
 }

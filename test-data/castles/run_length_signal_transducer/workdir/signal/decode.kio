@@ -7,12 +7,12 @@ import signal/codec as codec;
 import testapi { type I32 }
 
 fn expand(run: codec.Run, tail: lists.List[I32]) -> lists.List[I32] {
-  traversal.append(
-  , traversal.replicate(run.>select { codec.Count.get }, run.>select { codec.Sample.get })
-  , tail
-  )
+  traversal.append (
+    , traversal.replicate(run.>select { codec.Count.get }, run.>select { codec.Sample.get })
+    , tail
+    );
 }
 
 pub fn samples(runs: lists.List[codec.Run]) -> lists.List[I32] {
-  traversal.foldr(expand, lists.nil[_], runs)
+  traversal.foldr(expand, lists.nil[_], runs);
 }

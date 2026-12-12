@@ -10,7 +10,7 @@ import testapi/array {
   fn array_make_empty;
   fn array_push;
   fn array_set;
-  fn array_swap
+  fn array_swap;
 }
 import testapi/fmt { fn bool_to_string; fn int_to_string }
 import testapi/io { fn print }
@@ -24,43 +24,43 @@ fn initial_yard() -> Array[String] {
   array_push(yard, "empty");
   array_push(yard, "C3");
   array_push(yard, "hold");
-  yard
+  yard;
 }
 
 fn is_empty(slot: String) -> Bool { string_eq(slot, "empty") }
 
 rec(loop) fn occupied_count(yard: Array[String], index: I32, last: I32, count: I32) -> I32 {
-  if(leq_i32(index, last)) {
-    if(is_empty(array_get(yard, index))) {
-      recur occupied_count(yard, add_i32(index, 1), last, count)
+  if (leq_i32(index, last)) {
+    if (is_empty(array_get(yard, index))) {
+      recur occupied_count(yard, add_i32(index, 1), last, count);
     } else {
-      recur occupied_count(yard, add_i32(index, 1), last, add_i32(count, 1))
-    }
+      recur occupied_count(yard, add_i32(index, 1), last, add_i32(count, 1));
+    };
   } else {
-    count
-  }
+    count;
+  };
 }
 
 fn render(yard: Array[String]) -> String {
-  string_concat(
-  , array_get(yard, 0)
-  , string_concat(
-    , "|"
-    , string_concat(
-      , array_get(yard, 1)
-      , string_concat(
+  string_concat (
+    , array_get(yard, 0)
+    , string_concat (
         , "|"
-        , string_concat(
-          , array_get(yard, 2)
-          , string_concat(
-            , "|"
-            , string_concat(array_get(yard, 3), string_concat("|", array_get(yard, 4)))
+        , string_concat (
+            , array_get(yard, 1)
+            , string_concat (
+                , "|"
+                , string_concat (
+                    , array_get(yard, 2)
+                    , string_concat (
+                        , "|"
+                        , string_concat(array_get(yard, 3), string_concat("|", array_get(yard, 4)))
+                        )
+                    )
+                )
             )
-          )
         )
-      )
-    )
-  )
+    );
 }
 
 fn safe(yard: Array[String]) -> Bool { is_empty(array_get(yard, 0)) }
@@ -74,8 +74,10 @@ pub fn main() {
   print(int_to_string(array_len(after)).>string_concat("\n").>>string_concat("tracks="));
   print(render(before).>string_concat("\n").>>string_concat("before="));
   print(render(after).>string_concat("\n").>>string_concat("after="));
-  print(int_to_string(occupied_count(after, 0, 4, 0))
-    .>string_concat("\n")
-    .>>string_concat("occupied="));
-  print(bool_to_string(safe(after)).>string_concat("\n").>>string_concat("safe="))
+  print (
+    , int_to_string(occupied_count(after, 0, 4, 0))
+        .> string_concat("\n")
+        .>> string_concat("occupied=")
+    );
+  print(bool_to_string(safe(after)).>string_concat("\n").>>string_concat("safe="));
 }

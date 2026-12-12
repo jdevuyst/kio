@@ -29,11 +29,11 @@ pub fn tvar(code: I32) -> Term { (T_var.mk(code).>widen_sum)[Term] }
 pub fn mk_atom(pred: I32, args: Args) -> Atom { (A_pred.mk(pred), A_args.mk(args)) }
 
 pub fn pred_of(a: Atom) -> I32 {
-  a.>select { A_pred.get }
+  a.>select { A_pred.get };
 }
 
 pub fn args_of(a: Atom) -> Args {
-  a.>select { A_args.get }
+  a.>select { A_args.get };
 }
 
 pub fn atom1(pred: I32, t0: Term) -> Atom { mk_atom(pred, list.of1(t0)) }
@@ -41,7 +41,7 @@ pub fn atom1(pred: I32, t0: Term) -> Atom { mk_atom(pred, list.of1(t0)) }
 pub fn atom2(pred: I32, t0: Term, t1: Term) -> Atom { mk_atom(pred, list.of2(t0, t1)) }
 
 pub fn atom3(pred: I32, t0: Term, t1: Term, t2: Term) -> Atom {
-  mk_atom(pred, list.of3(t0, t1, t2))
+  mk_atom(pred, list.of3(t0, t1, t2));
 }
 
 pub fn fact1(pred: I32, c0: I32) -> Atom { atom1(pred, tconst(c0)) }
@@ -49,60 +49,60 @@ pub fn fact1(pred: I32, c0: I32) -> Atom { atom1(pred, tconst(c0)) }
 pub fn fact2(pred: I32, c0: I32, c1: I32) -> Atom { atom2(pred, tconst(c0), tconst(c1)) }
 
 pub fn fact3(pred: I32, c0: I32, c1: I32, c2: I32) -> Atom {
-  atom3(pred, tconst(c0), tconst(c1), tconst(c2))
+  atom3(pred, tconst(c0), tconst(c1), tconst(c2));
 }
 
 fn term_eq(x: Term, y: Term) -> Bool {
-  match(x) {
+  match (x) {
     (
-    , .(k: T_const) {
-        match(y) {
-          (
-          , .(j: T_const) {
-              eq_i32(k.>select { T_const.get }, j.>select { T_const.get })
-            }
-          , .(_w: T_var) { .f }
-          )
+      , .(k: T_const) {
+          match (y) {
+            (
+              , .(j: T_const) {
+                  eq_i32(k.>select { T_const.get }, j.>select { T_const.get });
+                }
+              , .(_w: T_var) { .f }
+              );
+          };
         }
-      }
-    , .(v: T_var) {
-        match(y) {
-          (
-          , .(_j: T_const) { .f }
-          , .(w: T_var) {
-              eq_i32(v.>select { T_var.get }, w.>select { T_var.get })
-            }
-          )
+      , .(v: T_var) {
+          match (y) {
+            (
+              , .(_j: T_const) { .f }
+              , .(w: T_var) {
+                  eq_i32(v.>select { T_var.get }, w.>select { T_var.get });
+                }
+              );
+          };
         }
-      }
-    )
-  }
+      );
+  };
 }
 
 rec(loop) fn args_eq(xs: Args, ys: Args) -> Bool {
-  match(xs.>list.List.get) {
+  match (xs.>list.List.get) {
     (
-    , .(x: Term, xrest: Args) {
-        match(ys.>list.List.get) {
-          (
-          , .(y: Term, yrest: Args) {
-              if(term_eq(x, y)) { recur args_eq(xrest, yrest) } else { .f }
-            }
-          , .(_empty: .) { .f }
-          )
+      , .(x: Term, xrest: Args) {
+          match (ys.>list.List.get) {
+            (
+              , .(y: Term, yrest: Args) {
+                  if (term_eq(x, y)) { recur args_eq(xrest, yrest) } else { .f };
+                }
+              , .(_empty: .) { .f }
+              );
+          };
         }
-      }
-    , .(_empty: .) { list.is_empty(ys) }
-    )
-  }
+      , .(_empty: .) { list.is_empty(ys) }
+      );
+  };
 }
 
 /// Fact insertion is set-like, and this is the only membership test the
 /// database has.
 pub fn atom_eq(x: Atom, y: Atom) -> Bool {
-  if(eq_i32(pred_of(x), pred_of(y))) { args_eq(args_of(x), args_of(y)) } else { .f }
+  if (eq_i32(pred_of(x), pred_of(y))) { args_eq(args_of(x), args_of(y)) } else { .f };
 }
 
 pub fn count_pred(db: Atoms, pred: I32) -> I32 {
-  list.count(db, .(a: Atom) { eq_i32(pred_of(a), pred) })
+  list.count(db, .(a: Atom) { eq_i32(pred_of(a), pred) });
 }

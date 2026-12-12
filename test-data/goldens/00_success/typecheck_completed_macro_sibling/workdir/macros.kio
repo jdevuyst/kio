@@ -2,15 +2,15 @@ mod macros;
 
 import __comptime__;
 
-pure fn required_checked(
-, _ct: __Comptime__
-, _source: __Type__
-, value: __Checked_term__
-, _target: __Type__
-) -> __Checked_term__ { value }
+pure fn required_checked (
+  , _ct: __Comptime__
+  , _source: __Type__
+  , value: __Checked_term__
+  , _target: __Type__
+  ) -> __Checked_term__ { value }
 
 pure fn natural_checked(_ct: __Comptime__, _source: __Type__, value: __Checked_term__, _target: .) -> __Checked_term__ {
-  value
+  value;
 }
 
 pub macro required : [Source] Source -> [Target] Target { impl required_checked }

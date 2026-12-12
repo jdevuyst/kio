@@ -23,22 +23,22 @@ fn push[A](x: A, xs: List[A]) -> List[A] { List.mk(widen_sum((x, xs))[. | (A & L
 // In-order reverse via `loop`. Used twice by `list_functor` so the
 // mapped output ends up in input order.
 fn reverse_step[A](state: List[A] & List[A]) -> (List[A] & List[A]) | List[A] {
-  match(state) {
+  match (state) {
     .(remaining: List[A], output: List[A]) {
-      match(remaining.>List.get) {
+      match (remaining.>List.get) {
         (
-        , .(x: A, rest: List[A]) {
-            widen_sum((rest, push(x, output)))[(List[A] & List[A]) | List[A]]
-          }
-        , .(_empty: .) { widen_sum(output)[(List[A] & List[A]) | List[A]] }
-        )
-      }
-    }
-  }
+          , .(x: A, rest: List[A]) {
+              widen_sum((rest, push(x, output)))[(List[A] & List[A]) | List[A]];
+            }
+          , .(_empty: .) { widen_sum(output)[(List[A] & List[A]) | List[A]] }
+          );
+      };
+    };
+  };
 }
 
 fn reverse[A](xs: List[A]) -> List[A] {
-  loop(.(state: List[A] & List[A]) { reverse_step(state) }, (xs, nil[A](())))
+  loop(.(state: List[A] & List[A]) { reverse_step(state) }, (xs, nil[A](())));
 }
 
 // `Functor[*F]` instance with the polymorphic-function payload —
@@ -53,54 +53,58 @@ pub type { Functor[*F]: [A][B] ((A -> B) & F[A]) -> F[B] { pub mk; pub get } }
 // `F(A) = List(A)` and the result leaving as `F(B) = List(B)` —
 // go through `List`'s own `mk` / `get` members.
 fn list_functor() -> Functor[List] {
-  Functor.mk[List](.[A][B](s, xs) {
-    let reversed =
-      loop(
-      , .(state: List[A] & List[B]) {
-          match(state) {
-            .(remaining: List[A], output: List[B]) {
-              match(remaining.>List.get) {
-                (
-                , .(x: A, rest: List[A]) {
-                    widen_sum((rest, push(s(x), output)))[(List[A] & List[B]) | List[B]]
-                  }
-                , .(_empty: .) { widen_sum(output)[(List[A] & List[B]) | List[B]] }
-                )
+  Functor.mk[List] (
+    , .[A][B](s, xs) {
+        let reversed =
+          loop (
+            , .(state: List[A] & List[B]) {
+                match (state) {
+                  .(remaining: List[A], output: List[B]) {
+                    match (remaining.>List.get) {
+                      (
+                        , .(x: A, rest: List[A]) {
+                            widen_sum((rest, push(s(x), output)))[(List[A] & List[B]) | List[B]];
+                          }
+                        , .(_empty: .) { widen_sum(output)[(List[A] & List[B]) | List[B]] }
+                        );
+                    };
+                  };
+                };
               }
-            }
-          }
-        }
-      , (xs, nil[B](()))
-      );
-    reverse(reversed)
-  })
+            , (xs, nil[B](()))
+            );
+        reverse(reversed);
+      }
+    );
 }
 
 // Walk a `List(String)` and join the elements with "," followed
 // by a trailing "\n". Used to surface the mapped list as a single
 // printable line.
 fn join_step(state: List[String] & String) -> (List[String] & String) | String {
-  match(state) {
+  match (state) {
     .(remaining: List[String], acc: String) {
-      match(remaining.>List.get) {
+      match (remaining.>List.get) {
         (
-        , .(x: String, rest: List[String]) {
-            let .(sep: String) =
-              match(rest.>List.get) {
-                (.(_hd: String, _tl: List[String]) { "," }, .(_empty: .) { "\n" })
-              };
-            widen_sum((rest, string_concat(acc, string_concat(x, sep))))[| (List[String] & String)
-            | String]
-          }
-        , .(_empty: .) { widen_sum(acc)[(List[String] & String) | String] }
-        )
-      }
-    }
-  }
+          , .(x: String, rest: List[String]) {
+              let .(sep: String) =
+                match (rest.>List.get) {
+                  (.(_hd: String, _tl: List[String]) { "," }, .(_empty: .) { "\n" });
+                };
+              widen_sum((rest, string_concat(acc, string_concat(x, sep)))) [
+                | (List[String] & String)
+                | String
+                ];
+            }
+          , .(_empty: .) { widen_sum(acc)[(List[String] & String) | String] }
+          );
+      };
+    };
+  };
 }
 
 fn join_list(xs: List[String]) -> String {
-  loop(.(state: List[String] & String) { join_step(state) }, (xs, ""))
+  loop(.(state: List[String] & String) { join_step(state) }, (xs, ""));
 }
 
 // Build `["hello", "world"]`, lift `s + "!"` over each element via
@@ -109,7 +113,7 @@ fn use_instance() -> String {
   let inst = list_functor();
   let xs = push("hello", push("world", nil[String](())));
   let mapped = Functor.get(inst)[String][String](.(s) { string_concat(s, "!") }, xs);
-  join_list(mapped)
+  join_list(mapped);
 }
 
 pub fn main() { print(use_instance()) }

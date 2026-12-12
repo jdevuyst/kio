@@ -1,5 +1,5 @@
 dep bdep;
 
 source {
-  path "../depsrc/workdir/bdep.pkg.kio"
+  path "../depsrc/workdir/bdep.pkg.kio";
 }

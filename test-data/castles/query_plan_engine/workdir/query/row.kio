@@ -29,23 +29,23 @@ pub type Maybe_value = { Some_value: value.Value } | { No_value: . };
 pub fn cell(c: schema.Col, v: value.Value) -> Cell { (Cell_col.mk(c), Cell_val.mk(v)) }
 
 pub fn cell_col_of(c: Cell) -> schema.Col {
-  c.>select { Cell_col.get }
+  c.>select { Cell_col.get };
 }
 
 pub fn cell_val_of(c: Cell) -> value.Value {
-  c.>select { Cell_val.get }
+  c.>select { Cell_val.get };
 }
 
 pub fn relation(cols: schema.Col_list, rows: Table) -> Relation {
-  (Rel_cols.mk(cols), Rel_rows.mk(rows))
+  (Rel_cols.mk(cols), Rel_rows.mk(rows));
 }
 
 pub fn rel_cols_of(r: Relation) -> schema.Col_list {
-  r.>select { Rel_cols.get }
+  r.>select { Rel_cols.get };
 }
 
 pub fn rel_rows_of(r: Relation) -> Table {
-  r.>select { Rel_rows.get }
+  r.>select { Rel_rows.get };
 }
 
 fn some_value(v: value.Value) -> Maybe_value { (Some_value.mk(v).>widen_sum)[Maybe_value] }
@@ -55,46 +55,46 @@ fn no_value() -> Maybe_value { (No_value.mk(()).>widen_sum)[Maybe_value] }
 /// The association-list lookup every operator is built on: walk the
 /// row's cells until one carries the wanted column.
 pub rec(loop) fn row_get(row: Row, c: schema.Col) -> Maybe_value {
-  match(row.>list.List.get) {
+  match (row.>list.List.get) {
     (
-    , .(head: Cell, rest: Row) {
-        if(schema.col_eq(cell_col_of(head), c)) {
-          some_value(cell_val_of(head))
-        } else {
-          recur row_get(rest, c)
+      , .(head: Cell, rest: Row) {
+          if (schema.col_eq(cell_col_of(head), c)) {
+            some_value(cell_val_of(head));
+          } else {
+            recur row_get(rest, c);
+          };
         }
-      }
-    , .(_empty: .) { no_value() }
-    )
-  }
+      , .(_empty: .) { no_value() }
+      );
+  };
 }
 
 /// The integer reading of a column in a row. An absent column and a text
 /// datum both answer `no_int`, so every comparison in the engine has
 /// exactly one shape to handle.
 pub fn row_int(row: Row, c: schema.Col) -> value.Maybe_int {
-  match(row_get(row, c)) {
+  match (row_get(row, c)) {
     (
-    , .(v: Some_value) {
-        value.value_int(v.>select { Some_value.get })
-      }
-    , .(_none: No_value) { value.no_int() }
-    )
-  }
+      , .(v: Some_value) {
+          value.value_int(v.>select { Some_value.get });
+        }
+      , .(_none: No_value) { value.no_int() }
+      );
+  };
 }
 
 /// The datum a projection or a report reads out of a row. A column the
 /// row does not carry renders as `?`: the engine shows the hole rather
 /// than inventing a value for it.
 pub fn row_cell(row: Row, c: schema.Col) -> value.Value {
-  match(row_get(row, c)) {
+  match (row_get(row, c)) {
     (
-    , .(v: Some_value) {
-        v.>select { Some_value.get }
-      }
-    , .(_none: No_value) { value.text_val("?", 1) }
-    )
-  }
+      , .(v: Some_value) {
+          v.>select { Some_value.get };
+        }
+      , .(_none: No_value) { value.text_val("?", 1) }
+      );
+  };
 }
 
 /// A joined row is the concatenation of its two sides. The catalog gives
@@ -103,12 +103,12 @@ pub fn row_merge(left: Row, right: Row) -> Row { list.append(left, right) }
 
 /// Restrict a row to the named columns, in the order they were named.
 pub rec(loop) fn project_row(cols: schema.Col_list, row: Row) -> Row {
-  match(cols.>list.List.get) {
+  match (cols.>list.List.get) {
     (
-    , .(c: schema.Col, rest: schema.Col_list) {
-        list.cons(cell(c, row_cell(row, c)), recur(cont) project_row(rest, row))
-      }
-    , .(_empty: .) { list.nil[Cell] }
-    )
-  }
+      , .(c: schema.Col, rest: schema.Col_list) {
+          list.cons(cell(c, row_cell(row, c)), recur(cont) project_row(rest, row));
+        }
+      , .(_empty: .) { list.nil[Cell] }
+      );
+  };
 }

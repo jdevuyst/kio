@@ -3,12 +3,12 @@ mod main;
 import macros/control { macro if }
 
 fn pick(b: .) {
-  if(.t) { () } else if(.t) { () } else { b }
+  if (.t) { () } else if (.t) { () } else { b };
 }
 mod main;
 
 import macros/control { macro if }
 
 fn pick(b: .) {
-  if(.t) { () } else if(.t) { () } else { b }
+  if (.t) { () } else if (.t) { () } else { b };
 }

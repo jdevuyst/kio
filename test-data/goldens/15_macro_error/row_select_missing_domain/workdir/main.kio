@@ -9,5 +9,5 @@ type { B: . { mk; get } }
 type { C: . { mk; get } }
 
 fn rejected() {
-  ((A.mk(()), B.mk(())), C.mk(())).>select { A.get }
+  ((A.mk(()), B.mk(())), C.mk(())).>select { A.get };
 }

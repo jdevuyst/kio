@@ -3,10 +3,10 @@ mod contacts;
 pub type {
   Customercontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontact: . {
     pub mk;
-    pub get
-  }
+    pub get;
+  };
 }
 
 pub fn echo(value: Customercontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontact) -> Customercontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontactcontact {
-  value
+  value;
 }

@@ -6,7 +6,7 @@ import testapi/io as io;
 fn residual() -> [B] . { phantom(())[.] }
 
 fn explicit_unit() -> [B] . -> . {
-  phantom(.(_unit: .) { () })[. -> .]
+  phantom(.(_unit: .) { () })[. -> .];
 }
 
 pub fn main() {
@@ -15,5 +15,5 @@ pub fn main() {
   io.print("type-only\n");
   let saved_unit = explicit_unit();
   saved_unit[.](());
-  io.print("explicit-unit\n")
+  io.print("explicit-unit\n");
 }

@@ -44,8 +44,8 @@ use crate::ast::{
 };
 use crate::ast::{DelimitedTrivia, SignatureTriviaPosition, append_relocated_trivia};
 use crate::doc::{
-    Doc, align, broken_comma_list, comma_list, concat, concat_all, empty, executable_block,
-    flat_alt, group, hardline, join, line, nest, render, text,
+    Doc, ListOpener, align, broken_comma_list, comma_list, concat, concat_all, empty,
+    executable_block, flat_alt, group, hardline, join, line, nest, render, text,
 };
 use crate::pass::lexer::Trivia;
 
@@ -358,7 +358,7 @@ fn doc_fn_def_header(d: &FnDef<Surface, impl FnPurityExt>) -> Doc {
         pubword,
         pureword,
         text(format!("fn {}", d.name)),
-        doc_signature(&d.sig),
+        doc_signature(&d.sig, true),
         ret_doc,
     ])
 }
@@ -765,7 +765,11 @@ fn doc_rec_group(g: &crate::ast::RecGroup) -> Doc {
         text("{"),
         nest(
             2,
-            concat(hardline(), join(concat(text(";"), hardline()), member_docs)),
+            concat_all([
+                hardline(),
+                join(concat(text(";"), hardline()), member_docs),
+                text(";"),
+            ]),
         ),
         if has_comments(g.meta.trailing_trivia.as_slice()) {
             nest(
@@ -829,7 +833,11 @@ fn doc_type_rec_group(g: &crate::ast::TypeRecGroup) -> Doc {
         intro,
         nest(
             2,
-            concat(hardline(), join(concat(text(";"), hardline()), members)),
+            concat_all([
+                hardline(),
+                join(concat(text(";"), hardline()), members),
+                text(";"),
+            ]),
         ),
         nest(2, trailing),
         hardline(),
@@ -859,7 +867,7 @@ fn doc_fn_def(d: &FnDef<Surface, impl FnPurityExt>) -> Doc {
         pubword,
         pureword,
         text(format!("fn {}", d.name)),
-        doc_signature(&d.sig),
+        doc_signature(&d.sig, true),
         ret_doc,
         group(doc_block_body_expr(&d.body)),
     ])
@@ -941,8 +949,13 @@ fn doc_capture_path(capture: &crate::ast::UserMacroCapture) -> Doc {
 /// `}` — so the flat form is suppressed whenever one is present. This
 /// is shared by every executable body.
 fn doc_block_body_expr(body: &Expr) -> Doc {
-    let content = doc_expr_with_own_meta_trivia(body);
+    let content = doc_expr_with_outer_trivia(body, &[], final_block_separator());
     doc_executable_block(Some(content))
+}
+
+/// The enclosing block owns the separator after its final expression.
+fn final_block_separator() -> Doc {
+    flat_alt(empty(), text(";"))
 }
 
 /// Block-body layout for pre-rendered content and its separately owned closer.
@@ -1220,7 +1233,7 @@ fn doc_compact_declaration_body(trivia: &[Trivia], body: Doc) -> Doc {
             text(" {"),
             nest(
                 2,
-                concat_all([hardline(), doc_item_leading_trivia(trivia), body]),
+                concat_all([hardline(), doc_item_leading_trivia(trivia), body, text(";")]),
             ),
             hardline(),
             text("}"),
@@ -1237,9 +1250,11 @@ fn doc_callable_spec(spec: &crate::ast::CallableSpec) -> Doc {
 
 fn doc_equiv(e: &Equiv) -> Doc {
     // `equiv name[A](x: A) { term1; term2 }`. Arm lists are always
-    // multi-line at 2+ items; each non-final arm carries `;`, and the
-    // final arm omits it.
-    let head = concat_all([text(format!("equiv {}", e.name)), doc_signature(&e.sig)]);
+    // multi-line at 2+ items, with a separator after every arm.
+    let head = concat_all([
+        text(format!("equiv {}", e.name)),
+        doc_signature(&e.sig, true),
+    ]);
     if e.terms.is_empty() {
         return concat(head, text(" {}"));
     }
@@ -1251,13 +1266,11 @@ fn doc_equiv(e: &Equiv) -> Doc {
         );
     }
     let mut body: Vec<Doc> = Vec::new();
-    for (i, term) in e.terms.iter().enumerate() {
+    for term in &e.terms {
         body.push(hardline());
         body.push(doc_inline_leading_trivia(&term.meta.leading_trivia));
         body.push(doc_expr(&term.body));
-        if i + 1 < e.terms.len() {
-            body.push(text(";"));
-        }
+        body.push(text(";"));
     }
     // A comment dangling before the closing `}` rides the last arm's
     // trailing slot; emit it on its own line before the closer.
@@ -1424,10 +1437,10 @@ fn doc_labels_arm(entries: &[crate::ast::LabelEntry]) -> Doc {
         text(" }"),
     ]);
     let mut body = Vec::new();
-    for (index, entry) in entries.iter().enumerate() {
+    for entry in entries {
         body.push(hardline());
         body.push(doc_inline_leading_trivia(&entry.meta.leading_trivia));
-        body.push(doc_label_entry(entry, index + 1 < entries.len()));
+        body.push(doc_label_entry(entry, true));
         if has_comments(&entry.meta.trailing_trivia) {
             body.push(hardline());
             body.push(doc_trailing_comments(&entry.meta.trailing_trivia));
@@ -1458,7 +1471,14 @@ fn doc_nominal_members(members: &crate::ast::NominalMembers) -> Doc {
         projector.clone(),
         text(" }"),
     ]);
-    let mut body = vec![hardline(), constructor, text(";"), hardline(), projector];
+    let mut body = vec![
+        hardline(),
+        constructor,
+        text(";"),
+        hardline(),
+        projector,
+        text(";"),
+    ];
     if has_comments(&members.trailing_trivia) {
         body.push(hardline());
         body.push(doc_trailing_comments(&members.trailing_trivia));
@@ -1549,7 +1569,12 @@ fn signature_boundary_trivia(
         .map_or(&[], |anchor| anchor.trivia.as_slice())
 }
 
-fn doc_signature_type_binder(tp: &TypeParam, opening: &[Trivia], closing: &[Trivia]) -> Doc {
+fn doc_signature_type_binder(
+    tp: &TypeParam,
+    opening: &[Trivia],
+    closing: &[Trivia],
+    attached: bool,
+) -> Doc {
     if !has_comments(opening) && !has_comments(closing) {
         return text(type_binder_text(tp));
     }
@@ -1563,7 +1588,10 @@ fn doc_signature_type_binder(tp: &TypeParam, opening: &[Trivia], closing: &[Triv
         inner.extend([hardline(), doc_trailing_comments(closing)]);
     }
     inner.extend([hardline(), text("]")]);
-    concat(text("["), nest(2, concat_all(inner)))
+    concat(
+        text(if attached { " [" } else { "[" }),
+        nest(2, concat_all(inner)),
+    )
 }
 
 fn doc_signature_group(group: Doc, before: &[Trivia]) -> Doc {
@@ -1577,7 +1605,7 @@ fn doc_signature_group(group: Doc, before: &[Trivia]) -> Doc {
     }
 }
 
-fn doc_signature(sig: &Signature) -> Doc {
+fn doc_signature(sig: &Signature, named: bool) -> Doc {
     let groups = sig.canonical_groups();
     if groups.is_empty() {
         return text("()");
@@ -1599,12 +1627,13 @@ fn doc_signature(sig: &Signature) -> Doc {
             index,
             SignatureTriviaPosition::InsideClose,
         );
+        let attached = (named || index > 0) && !has_comments(before);
         let group_doc = match group {
             SignatureGroupRef::Type(params) => {
                 let [SignatureParam::Type(tp)] = params else {
                     unreachable!("canonical signature type group has one binder")
                 };
-                doc_signature_type_binder(tp, opening, closing)
+                doc_signature_type_binder(tp, opening, closing, attached)
             }
             SignatureGroupRef::Value(params) => {
                 let docs = params.iter().map(doc_signature_param).collect();
@@ -1614,7 +1643,11 @@ fn doc_signature(sig: &Signature) -> Doc {
                     .map(|p| signature_param_trailing_trivia(p).to_vec())
                     .collect();
                 doc_comma_list_with_boundaries(
-                    text("("),
+                    if attached {
+                        ListOpener::attached()
+                    } else {
+                        text("(").into()
+                    },
                     docs,
                     &leading,
                     &trailing,
@@ -1838,6 +1871,21 @@ fn doc_chain_paren_when_broken(items: Vec<&Type>, op: ChainOp) -> Doc {
 }
 
 fn doc_chain_inner(items: Vec<&Type>, op: ChainOp, paren_broken: bool) -> Doc {
+    let (flat, broken) = doc_chain_forms(items, op);
+    let broken = if paren_broken {
+        concat_all([text("("), broken, text(")")])
+    } else {
+        broken
+    };
+    match flat {
+        Some(flat) => group(flat_alt(flat, broken)),
+        None => broken,
+    }
+}
+
+/// Build both spellings once so an enclosing bracket can select the expanded
+/// chain along with its own opener and closer.
+fn doc_chain_forms(items: Vec<&Type>, op: ChainOp) -> (Option<Doc>, Doc) {
     debug_assert!(items.len() >= 2);
     let docs: Vec<Doc> = items
         .iter()
@@ -1870,16 +1918,7 @@ fn doc_chain_inner(items: Vec<&Type>, op: ChainOp, paren_broken: bool) -> Doc {
         broken = concat_all([broken, text(op.prefix()), doc]);
         first = false;
     }
-    let broken = if paren_broken {
-        concat_all([text("("), broken, text(")")])
-    } else {
-        broken
-    };
-    if has_trivia {
-        broken
-    } else {
-        group(flat_alt(flat, broken))
-    }
+    ((!has_trivia).then_some(flat), broken)
 }
 
 /// Render a `Sum` / `Product` type at a **bare** position (a call
@@ -1997,7 +2036,7 @@ fn doc_expr(e: &Expr) -> Doc {
 /// labelled call whose wrapper braces are elided. Their bodies retain their
 /// own groups, so expanding the arms does not expand nested expressions.
 fn doc_expr_layout(e: &Expr) -> Doc {
-    if let Some(doc) = doc_source_existential_let(e) {
+    if let Some(doc) = doc_source_existential_let(e, &doc_expr_with_own_meta_trivia) {
         return doc;
     }
     match e {
@@ -2033,7 +2072,7 @@ fn doc_expr_layout(e: &Expr) -> Doc {
             sig, ret_ty, body, ..
         } => {
             if sig.is_thunk_shorthand() {
-                let content = doc_expr_with_own_meta_trivia(body);
+                let content = doc_expr_with_outer_trivia(body, &[], final_block_separator());
                 return group(executable_block(doc_filled_braces(
                     text(".{"),
                     content,
@@ -2042,7 +2081,7 @@ fn doc_expr_layout(e: &Expr) -> Doc {
             }
             let mut parts: Vec<Doc> = Vec::with_capacity(4);
             parts.push(text("."));
-            parts.push(doc_signature(sig));
+            parts.push(doc_signature(sig, false));
             if let Some(ty) = ret_ty {
                 parts.push(doc_function_return(ty, false));
             }
@@ -2074,14 +2113,19 @@ fn doc_expr_layout(e: &Expr) -> Doc {
             value,
             body,
             &meta.leading_trivia,
-            &[],
+            &doc_expr_with_own_meta_trivia,
         ),
         Expr::Seq {
             occurrence: _,
             value,
             body,
             meta,
-        } => doc_seq(value, body, &meta.leading_trivia, &[]),
+        } => doc_seq(
+            value,
+            body,
+            &meta.leading_trivia,
+            &doc_expr_with_own_meta_trivia,
+        ),
         Expr::Unit { source_trivia, .. } => doc_comma_list_with_trivia(
             text("("),
             Vec::new(),
@@ -2172,11 +2216,16 @@ fn doc_expr_layout(e: &Expr) -> Doc {
                 ]);
             }
             parts.push(text(head.name.clone()));
-            for (stage, args) in prefix {
-                parts.push(doc_call(
+            for (index, (stage, args)) in prefix.into_iter().enumerate() {
+                parts.push(doc_call_with_opener(
                     text(""),
                     args,
                     delimited_closing(&stage.source_trivia),
+                    if index == 0 {
+                        text(" (").into()
+                    } else {
+                        ListOpener::attached()
+                    },
                 ));
             }
             for (block_index, block) in blocks.iter().enumerate() {
@@ -2206,12 +2255,18 @@ fn doc_expr_layout(e: &Expr) -> Doc {
                 let item_docs = block
                     .items
                     .iter()
-                    .map(|item| match item {
+                    .enumerate()
+                    .map(|(index, item)| match item {
                         crate::ast::NeutralItem::Expression { value, .. } => {
                             if elide {
                                 doc_expr_layout(value)
                             } else {
-                                doc_expr_with_own_meta_trivia(value)
+                                let suffix = if index + 1 == block.items.len() {
+                                    final_block_separator()
+                                } else {
+                                    text(";")
+                                };
+                                doc_expr_with_outer_trivia(value, &[], suffix)
                             }
                         }
                         crate::ast::NeutralItem::Binding {
@@ -2227,12 +2282,7 @@ fn doc_expr_layout(e: &Expr) -> Doc {
                             text("let "),
                             doc_neutral_let_binder(name, ty.as_ref(), pattern.as_ref()),
                             text(if *bind { " <- " } else { " = " }),
-                            doc_expr_with_own_meta_trivia(value),
-                            if has_comments(&meta.trailing_trivia) {
-                                concat(hardline(), doc_inline_leading_trivia(&meta.trailing_trivia))
-                            } else {
-                                empty()
-                            },
+                            doc_expr_with_outer_trivia(value, &meta.trailing_trivia, text(";")),
                         ]),
                         crate::ast::NeutralItem::ExistentialBinding {
                             type_params,
@@ -2250,39 +2300,17 @@ fn doc_expr_layout(e: &Expr) -> Doc {
                                 .as_ref()
                                 .map_or_else(|| text(name.clone()), doc_param_pattern_tuple),
                             text(") = "),
-                            doc_expr_with_own_meta_trivia(value),
-                            if has_comments(&meta.trailing_trivia) {
-                                concat(hardline(), doc_inline_leading_trivia(&meta.trailing_trivia))
-                            } else {
-                                empty()
-                            },
+                            doc_expr_with_outer_trivia(value, &meta.trailing_trivia, text(";")),
                         ]),
                     })
                     .collect::<Vec<_>>();
-                let mut content = Vec::new();
-                for (index, item) in item_docs.into_iter().enumerate() {
-                    content.push(item);
-                    if index + 1 < block.items.len()
-                        || !matches!(
-                            block.items[index],
-                            crate::ast::NeutralItem::Expression { .. }
-                        )
-                    {
-                        content.push(text(";"));
-                    }
-                    if index + 1 < block.items.len() {
-                        content.push(line());
-                    }
-                }
+                let content = join(line(), item_docs);
                 if elide {
-                    parts.extend([text(" "), concat_all(content)]);
+                    parts.extend([text(" "), content]);
                 } else if block.items.is_empty() && !has_comments(&block.trailing) {
                     parts.push(doc_executable_block(None));
                 } else {
-                    parts.push(doc_block_body_with_trailing(
-                        concat_all(content),
-                        &block.trailing,
-                    ));
+                    parts.push(doc_block_body_with_trailing(content, &block.trailing));
                 }
             }
             if let Some((receiver, flavor)) = splice
@@ -2375,7 +2403,7 @@ fn block_splice_parts(
     (written, receiver)
 }
 
-fn doc_source_existential_let(expr: &Expr) -> Option<Doc> {
+fn doc_source_existential_let(expr: &Expr, render_body: &dyn Fn(&Expr) -> Doc) -> Option<Doc> {
     let opening = crate::pass::parser::source_existential_let(expr)?;
     let type_params: Option<Vec<_>> = opening
         .type_params
@@ -2400,7 +2428,7 @@ fn doc_source_existential_let(expr: &Expr) -> Option<Doc> {
         opening.body,
         &[],
         &doc_expr_statement_value,
-        &doc_expr_with_own_meta_trivia,
+        render_body,
     ))
 }
 
@@ -3074,11 +3102,10 @@ fn doc_ufcs_chain(top: &Expr) -> Doc {
     let innermost = cur;
     let seg_doc = |seg: &Segment| -> Doc {
         let callee = doc_expr_for_call_callee(seg.callee);
-        let head = concat(text(seg.flavor.token()), callee);
         if seg.args.is_empty() && !has_comments(seg.closing) {
-            head
+            callee
         } else {
-            doc_call(head, seg.args, seg.closing)
+            doc_call(callee, seg.args, seg.closing)
         }
     };
     let receiver_doc = doc_expr_grouped_boundary(
@@ -3098,7 +3125,7 @@ fn doc_ufcs_chain(top: &Expr) -> Doc {
         if has_comments(seg.leading_trivia) {
             broken_inner.push(doc_inline_leading_trivia(seg.leading_trivia));
         }
-        broken_inner.push(sd.clone());
+        broken_inner.extend([text(seg.flavor.token()), text(" "), sd.clone()]);
     }
     let broken = concat(receiver_doc.clone(), nest(2, concat_all(broken_inner)));
     if has_step_comments {
@@ -3106,8 +3133,8 @@ fn doc_ufcs_chain(top: &Expr) -> Doc {
     }
     let mut flat_parts: Vec<Doc> = Vec::with_capacity(seg_docs.len() + 1);
     flat_parts.push(receiver_doc);
-    for sd in seg_docs {
-        flat_parts.push(sd);
+    for (seg, sd) in segments.iter().zip(seg_docs) {
+        flat_parts.extend([text(seg.flavor.token()), sd]);
     }
     let flat = concat_all(flat_parts);
     group(flat_alt(flat, broken))
@@ -3234,35 +3261,21 @@ fn doc_let(
     value: &Expr,
     body: &Expr,
     leading_trivia: &[Trivia],
-    trailing_trivia: &[Trivia],
+    render_body: &dyn Fn(&Expr) -> Doc,
 ) -> Doc {
-    if let Some(numbered) = pattern.and_then(|pat| pat.numbered.as_ref()) {
-        return doc_let_with(
-            text(format!("let .{}. =", numbered.stem.name)),
-            value,
-            body,
-            leading_trivia,
-            &doc_expr_statement_value,
-            &|body| doc_expr_with_outer_trivia(body, trailing_trivia),
-        );
-    }
-    if let Some(pat) = pattern {
-        return doc_let_pattern(
-            pat,
-            if name.starts_with("__pat_let_") {
-                None
-            } else {
-                Some(name)
-            },
-            value,
-            body,
-            leading_trivia,
-            trailing_trivia,
-        );
-    }
-    let binder = match ty {
-        Some(ty) => concat_all([text("let "), doc_annotated_let_binder(name, ty), text(" =")]),
-        None => text(format!("let {name} =")),
+    let binder = if let Some(numbered) = pattern.and_then(|pat| pat.numbered.as_ref()) {
+        text(format!("let .{}. =", numbered.stem.name))
+    } else if let Some(pat) = pattern {
+        let tuple = doc_param_pattern_tuple(pat);
+        if name.starts_with("__pat_let_") {
+            concat_all([text("let ."), tuple, text(" =")])
+        } else {
+            concat_all([text(format!("let .({name}: ")), tuple, text(") =")])
+        }
+    } else if let Some(ty) = ty {
+        concat_all([text("let "), doc_annotated_let_binder(name, ty), text(" =")])
+    } else {
+        text(format!("let {name} ="))
     };
     doc_let_with(
         binder,
@@ -3270,49 +3283,8 @@ fn doc_let(
         body,
         leading_trivia,
         &doc_expr_statement_value,
-        &|body| doc_expr_with_outer_trivia(body, trailing_trivia),
+        render_body,
     )
-}
-
-fn doc_let_pattern(
-    pattern: &crate::ast::ParamPattern,
-    as_pattern_name: Option<&str>,
-    value: &Expr,
-    body: &Expr,
-    leading_trivia: &[Trivia],
-    trailing_trivia: &[Trivia],
-) -> Doc {
-    let pattern_doc = doc_param_pattern_tuple(pattern);
-    let binder_doc = match as_pattern_name {
-        None => concat(text("."), pattern_doc),
-        Some(name) => concat_all([text(format!(".({name}: ")), pattern_doc, text(")")]),
-    };
-    let value_leading_trivia = value.meta().leading_trivia.as_slice();
-    let value_expr = doc_expr_statement_value(value);
-    let value_and_semi = if has_comments(value_leading_trivia) {
-        nest(
-            2,
-            concat_all([
-                hardline(),
-                doc_inline_leading_trivia(value_leading_trivia),
-                value_expr,
-                text(";"),
-            ]),
-        )
-    } else {
-        let flat = concat_all([text(" "), value_expr.clone(), text(";")]);
-        let broken = nest(2, concat_all([hardline(), value_expr, text(";")]));
-        group(flat_alt(flat, broken))
-    };
-    concat_all([
-        doc_inline_leading_trivia(leading_trivia),
-        text("let "),
-        binder_doc,
-        text(" ="),
-        value_and_semi,
-        line(),
-        doc_expr_with_outer_trivia(body, trailing_trivia),
-    ])
 }
 
 /// Variant of [`doc_let`] that delegates sub-expression rendering to
@@ -3362,35 +3334,16 @@ fn doc_seq(
     value: &Expr,
     body: &Expr,
     leading_trivia: &[Trivia],
-    trailing_trivia: &[Trivia],
-) -> Doc {
-    doc_seq_with(
-        value,
-        body,
-        leading_trivia,
-        &doc_expr_statement_value,
-        &|body| doc_expr_with_outer_trivia(body, trailing_trivia),
-    )
-}
-
-/// Variant of [`doc_seq`] that delegates sub-expression rendering to
-/// caller-supplied closures. Same role as [`doc_let_with`], for the
-/// expression-statement's value and trailing body.
-fn doc_seq_with(
-    value: &Expr,
-    body: &Expr,
-    leading_trivia: &[Trivia],
-    render_value: &dyn Fn(&Expr) -> Doc,
     render_body: &dyn Fn(&Expr) -> Doc,
 ) -> Doc {
     let value_leading_trivia = value.meta().leading_trivia.as_slice();
     let value_doc = if has_comments(value_leading_trivia) {
         concat_all([
             doc_inline_leading_trivia(value_leading_trivia),
-            render_value(value),
+            doc_expr_statement_value(value),
         ])
     } else {
-        render_value(value)
+        doc_expr_statement_value(value)
     };
     concat_all([
         doc_inline_leading_trivia(leading_trivia),
@@ -3415,13 +3368,21 @@ fn doc_expr_no_own_trivia(e: &Expr) -> Doc {
             value,
             body,
             ..
-        } => doc_let(name, ty.as_ref(), pattern.as_ref(), value, body, &[], &[]),
+        } => doc_let(
+            name,
+            ty.as_ref(),
+            pattern.as_ref(),
+            value,
+            body,
+            &[],
+            &doc_expr_with_own_meta_trivia,
+        ),
         Expr::Seq {
             occurrence: _,
             value,
             body,
             meta: _,
-        } => doc_seq(value, body, &[], &[]),
+        } => doc_seq(value, body, &[], &doc_expr_with_own_meta_trivia),
         _ => doc_expr(e),
     }
 }
@@ -3430,13 +3391,17 @@ fn doc_expr_no_own_trivia(e: &Expr) -> Doc {
 /// outer closing comments down to the final expression so nested tails precede
 /// the enclosing closer, without emitting either run twice.
 fn doc_expr_with_own_meta_trivia(e: &Expr) -> Doc {
-    doc_expr_with_outer_trivia(e, &[])
+    doc_expr_with_outer_trivia(e, &[], empty())
 }
 
-fn doc_expr_with_outer_trivia(e: &Expr, outer: &[Trivia]) -> Doc {
+fn doc_expr_with_outer_trivia(e: &Expr, outer: &[Trivia], suffix: Doc) -> Doc {
     let leading = e.meta().leading_trivia.as_slice();
     let mut trailing = e.meta().trailing_trivia.clone();
     append_relocated_trivia(&mut trailing, outer.to_vec());
+    let tail = |body: &Expr| doc_expr_with_outer_trivia(body, &trailing, suffix.clone());
+    if let Some(opening) = doc_source_existential_let(e, &tail) {
+        return concat(doc_inline_leading_trivia(leading), opening);
+    }
     match e {
         Expr::Let {
             name,
@@ -3452,12 +3417,13 @@ fn doc_expr_with_outer_trivia(e: &Expr, outer: &[Trivia]) -> Doc {
             value,
             body,
             leading,
-            &trailing,
+            &tail,
         ),
-        Expr::Seq { value, body, .. } => doc_seq(value, body, leading, &trailing),
+        Expr::Seq { value, body, .. } => doc_seq(value, body, leading, &tail),
         _ => concat_all([
             doc_inline_leading_trivia(leading),
             doc_expr_no_own_trivia(e),
+            suffix,
             if has_comments(&trailing) {
                 concat(hardline(), doc_trailing_comments(&trailing))
             } else {
@@ -3469,6 +3435,15 @@ fn doc_expr_with_outer_trivia(e: &Expr, outer: &[Trivia]) -> Doc {
 
 /// Render argument boundaries separately from the call's own closer.
 fn doc_call(callee: Doc, args: &[CallArg], closing: &[Trivia]) -> Doc {
+    doc_call_with_opener(callee, args, closing, ListOpener::attached())
+}
+
+fn doc_call_with_opener(
+    callee: Doc,
+    args: &[CallArg],
+    closing: &[Trivia],
+    open: ListOpener,
+) -> Doc {
     let type_count = args
         .iter()
         .take_while(|arg| matches!(arg, CallArg::Type(_)))
@@ -3493,7 +3468,7 @@ fn doc_call(callee: Doc, args: &[CallArg], closing: &[Trivia]) -> Doc {
             .map(|arg| arg.meta().trailing_trivia.clone())
             .collect::<Vec<_>>();
         parts.push(doc_comma_list_with_boundaries(
-            text("("),
+            open,
             docs,
             &leading,
             &trailing,
@@ -3509,18 +3484,35 @@ fn doc_call(callee: Doc, args: &[CallArg], closing: &[Trivia]) -> Doc {
 fn doc_type_argument(ty: &Type) -> Doc {
     let leading = &ty.meta().leading_trivia;
     let trailing = &ty.meta().trailing_trivia;
-    if !has_comments(leading) && !has_comments(trailing) {
-        return concat_all([text("["), doc_type_core(ty), text("]")]);
+    let chain = match ty {
+        Type::Product { .. } => Some(ChainOp::Amp),
+        Type::Sum { .. } => Some(ChainOp::Pipe),
+        _ => None,
+    };
+    let (flat, expanded) = if let Some(op) = chain {
+        doc_chain_forms(flatten_chain(ty, op), op)
+    } else {
+        let body = doc_type_core(ty);
+        (Some(body.clone()), body)
+    };
+    let compact = flat
+        .filter(|_| !has_comments(leading) && !has_comments(trailing))
+        .map(|body| concat_all([text("["), body, text("]")]));
+    if let Some(compact) = &compact
+        && !crate::doc::can_break(&expanded)
+    {
+        return compact.clone();
     }
-    let mut inner = vec![
-        hardline(),
-        doc_inline_leading_trivia(leading),
-        doc_type_core(ty),
-    ];
+    let mut inner = vec![hardline(), doc_inline_leading_trivia(leading), expanded];
     if has_comments(trailing) {
         inner.extend([hardline(), doc_trailing_comments(trailing)]);
     }
-    concat_all([text("["), nest(2, concat_all(inner)), hardline(), text("]")])
+    inner.extend([hardline(), text("]")]);
+    let broken = concat(text(" ["), nest(2, concat_all(inner)));
+    match compact {
+        Some(flat) => group(flat_alt(flat, broken)),
+        None => broken,
+    }
 }
 
 fn delimited_closing(trivia: &Option<Box<DelimitedTrivia>>) -> &[Trivia] {
@@ -3533,8 +3525,8 @@ fn delimited_closing(trivia: &Option<Box<DelimitedTrivia>>) -> &[Trivia] {
 /// trivia and the last item's closing-boundary trailing trivia.
 /// When any item carries a leading `LineComment` — or the last item
 /// a trailing / dangling comment before the closer — force the
-/// multi-line A1 broken layout (open on the head's line, items at
-/// its base column each preceded by their trivia comments and a leading-
+/// multi-line A1 broken layout (open on the head's line, items two columns
+/// inside its base, each preceded by its trivia comments and a leading-
 /// comma `, `, a multi-line item's continuation anchored at the
 /// item's content column, the last item's trailing comment on its
 /// own line, closer at the same base column). Otherwise fall back to
@@ -3567,7 +3559,7 @@ fn doc_comma_list_with_trivia_and_padding(
 }
 
 fn doc_comma_list_with_boundaries(
-    open: Doc,
+    open: impl Into<ListOpener>,
     items: Vec<Doc>,
     item_trivia: &[Vec<Trivia>],
     item_tails: &[Vec<Trivia>],
@@ -3596,7 +3588,7 @@ fn doc_comma_list_with_boundaries(
     }
     append_relocated_trivia(&mut pending, closing.to_vec());
     broken_comma_list(
-        open,
+        open.into().expanded,
         annotated_items,
         doc_trailing_comments(&pending),
         close,
@@ -4076,11 +4068,12 @@ fn doc_lock_file(lock: &LockFile) -> Doc {
 
 /// Append a closing-boundary comment run to a `doc_braced_block` body
 /// (a blank line separates it from the last declaration, matching the
-/// block's top-level-item spacing). Returns `body` unchanged when the
-/// run carries no comments; synthesizes a body from the comments alone
+/// block's top-level-item spacing). Put the final separator before the
+/// comments. Synthesize a body from the comments alone
 /// when `body` is `None` (an otherwise-empty block with only a
 /// dangling comment).
 fn append_block_trailing(body: Option<Doc>, trailing: &[Trivia]) -> Option<Doc> {
+    let body = body.map(|item| concat(item, final_block_separator()));
     if !has_comments(trailing) {
         return body;
     }
@@ -4168,12 +4161,13 @@ fn doc_host_fn_signature(h: &HostFn) -> Doc {
             index,
             SignatureTriviaPosition::InsideClose,
         );
+        let attached = !has_comments(before);
         let group_doc = match group {
             crate::ast::HostFnGroupRef::Type(params) => concat_all(params.iter().map(|param| {
                 let HostFnParam::Type(tp) = param else {
                     unreachable!("host fn type group contains only type params")
                 };
-                doc_signature_type_binder(tp, opening, closing)
+                doc_signature_type_binder(tp, opening, closing, attached)
             })),
             crate::ast::HostFnGroupRef::Value(params) => {
                 let docs: Vec<Doc> = params.iter().map(doc_host_fn_def_param).collect();
@@ -4196,7 +4190,11 @@ fn doc_host_fn_signature(h: &HostFn) -> Doc {
                     })
                     .collect();
                 doc_comma_list_with_boundaries(
-                    text("("),
+                    if attached {
+                        ListOpener::attached()
+                    } else {
+                        text("(").into()
+                    },
                     docs,
                     &leading,
                     &trailing,
@@ -4507,8 +4505,8 @@ mod tests {
             formatted.contains("  };\n\n  // target note"),
             "{formatted}"
         );
-        assert!(!formatted.contains("html \"out/html\";"), "{formatted}");
-        assert!(!formatted.contains("module_format \"esm\";"), "{formatted}");
+        assert!(formatted.contains("html \"out/html\";"), "{formatted}");
+        assert!(formatted.contains("module_format \"esm\";"), "{formatted}");
         assert!(!formatted.contains("naming {"), "{formatted}");
     }
 
@@ -4595,7 +4593,7 @@ mod tests {
         }
         assert!(lock.find("// git note").unwrap() < lock.find("// ref note").unwrap());
         assert!(lock.find("// commit note").unwrap() < lock.find("// sig note").unwrap());
-        assert!(!lock.contains("sig \"digest\";"), "{lock}");
+        assert!(lock.contains("sig \"digest\";"), "{lock}");
     }
 
     #[test]
@@ -5024,18 +5022,18 @@ import p { // opening selection
         for (body, expected) in [
             (
                 "if(ready) { run() } else { wait() }",
-                "if(ready) { run() } else { wait() }",
+                "if (ready) { run() } else { wait() }",
             ),
             (
                 "if(ready) { do(bind) { run() } } else { wait() }",
-                "if(ready) {\n  do(bind) { run() }\n} else {\n  wait()\n}",
+                "if (ready) {\n  do (bind) { run() };\n} else {\n  wait();\n}",
             ),
             (
                 "choose(ready) { nested { run() } } otherwise { wait() }",
-                "choose(ready) {\n  nested { run() }\n} otherwise {\n  wait()\n}",
+                "choose (ready) {\n  nested { run() };\n} otherwise {\n  wait();\n}",
             ),
-            ("do(bind) { run() }", "do(bind) { run() }"),
-            ("do(bind) { run(); wait() }", "do(bind) { run(); wait() }"),
+            ("do(bind) { run() }", "do (bind) { run() }"),
+            ("do(bind) { run(); wait() }", "do (bind) { run(); wait() }"),
             ("scope { let x = run(); x }", "scope { let x = run(); x }"),
         ] {
             let parsed = parse(&format!("mod x; fn f() {{ {body} }}")).unwrap();
@@ -5054,32 +5052,32 @@ import p { // opening selection
             (
                 "if(a) { x } else if(b) { y } else { z }",
                 100,
-                "if(a) { x } else if(b) { y } else { z }",
+                "if (a) { x } else if (b) { y } else { z }",
             ),
             (
                 "if(a) { x } else if(b) { y } else { z }",
                 30,
-                "if(a) {\n  x\n} else if(b) {\n  y\n} else {\n  z\n}",
+                "if (a) {\n  x;\n} else if (b) {\n  y;\n} else {\n  z;\n}",
             ),
             (
                 "choose(a) { x } otherwise choose(b) { nested { y } } otherwise { z }",
                 100,
-                "choose(a) {\n  x\n} otherwise choose(b) {\n  nested { y }\n} otherwise {\n  z\n}",
+                "choose (a) {\n  x;\n} otherwise choose (b) {\n  nested { y };\n} otherwise {\n  z;\n}",
             ),
             (
                 "if(a) { x } else if(b) { // keep\ny } else { z }",
                 100,
-                "if(a) {\n  x\n} else if(b) {\n  // keep\n  y\n} else {\n  z\n}",
+                "if (a) {\n  x;\n} else if (b) {\n  // keep\n  y;\n} else {\n  z;\n}",
             ),
             (
                 "if(a) { x } else { y // tail\n}",
                 100,
-                "if(a) {\n  x\n} else {\n  y\n  // tail\n}",
+                "if (a) {\n  x;\n} else {\n  y;\n  // tail\n}",
             ),
             (
                 "choose(a) { nested {} } otherwise {}",
                 100,
-                "choose(a) {\n  nested {}\n} otherwise {\n}",
+                "choose (a) {\n  nested {};\n} otherwise {\n}",
             ),
         ] {
             let parsed = parse(&format!("mod x; fn f() {{ {body} }}")).unwrap();
@@ -5279,6 +5277,7 @@ import p { // opening selection
                                 | "ret_elided"
                                 | "trivia"
                                 | "separators"
+                                | "semicolon"
                                 | "leading"
                                 | "trailing"
                                 | "id"
@@ -5332,7 +5331,7 @@ fn f() {{
 
     // value
     ();
-  ()
+  ();
 }}
 "
             );
@@ -5354,14 +5353,14 @@ fn f() {{
                     "mod m;
 
 fn f() {{
-  do(bind) {{
+  do (bind) {{
     // binder
     let {name} {connective} // connector
 
     // value
     ();
-    ()
-  }}
+    ();
+  }};
 }}
 "
                 );
@@ -5372,7 +5371,7 @@ fn f() {{
                         "mod m; fn f() {{ do(bind) {{ let {name} {connective} (); () }} }}"
                     )),
                     format!(
-                        "mod m;\n\nfn f() {{\n  do(bind) {{ let {name} {connective} (); () }}\n}}\n"
+                        "mod m;\n\nfn f() {{\n  do (bind) {{ let {name} {connective} (); () }};\n}}\n"
                     )
                 );
             }
@@ -5388,7 +5387,7 @@ fn f() {{
 fn f() {
   // binder
   let .(first, second) = packet;
-  first
+  first;
 }
 ";
             assert_eq!(roundtrip(&source), expected);
@@ -5402,11 +5401,11 @@ fn f() {
                     "mod m;
 
 fn f() {{
-  do(bind) {{
+  do (bind) {{
     // binder
     let .(first, second) {connective} packet;
-    first
-  }}
+    first;
+  }};
 }}
 "
                 );
@@ -6209,7 +6208,7 @@ macro demo : Box[
             "nested_op",
             "wrap(a + b + c)",
             12,
-            "wrap(a\n       + b\n       + c)",
+            "wrap (\n  , a\n      + b\n      + c\n  )",
         );
 
         let variadic_prefix = "mod x; op_var [! !] { foldr push empty; };";
@@ -6219,7 +6218,7 @@ macro demo : Box[
             "nested_list",
             "wrap([! a, b, c !])",
             12,
-            "wrap([!\n, a\n, b\n, c\n!])",
+            "wrap (\n  , [!\n      , a\n      , b\n      , c\n      !]\n  )",
         );
     }
 
@@ -6232,7 +6231,7 @@ macro demo : Box[
             "list",
             "[! a, b, c !]",
             12,
-            "[!\n, a\n, b\n, c\n!]",
+            "[!\n  , a\n  , b\n  , c\n  !]",
         );
         assert_op_expr_layout_and_topology(
             list_prefix,
@@ -6267,7 +6266,7 @@ macro demo : Box[
             "entries",
             "[% a => b, c => d %]",
             16,
-            "[%\n, a => b\n, c => d\n%]",
+            "[%\n  , a => b\n  , c => d\n  %]",
         );
 
         let repeated_comma_prefix = "mod x; op_var [! !] { foldr push empty; };";
@@ -6277,7 +6276,7 @@ macro demo : Box[
             "separated",
             "[! , a,, b,, c, !]",
             12,
-            "[!\n, a\n, b\n, c\n!]",
+            "[!\n  , a\n  , b\n  , c\n  !]",
         );
 
         assert_op_expr_layout_and_topology(
@@ -6286,7 +6285,7 @@ macro demo : Box[
             "broken_entry",
             "[% key => build(alpha, beta, gamma), other => value %]",
             16,
-            "[%\n, key\n    => build(\n       , alpha\n       , beta\n       , gamma\n       )\n, other => value\n%]",
+            "[%\n  , key\n      => build (\n           , alpha\n           , beta\n           , gamma\n           )\n  , other\n      => value\n  %]",
         );
     }
 
@@ -6847,7 +6846,7 @@ pub type { B : A { pub mk; pub get; }; };
     fn equiv_extra_semicolons_canonicalize() {
         let pp = roundtrip("mod x; equiv simple { ;; ();;; ();;; }");
         assert!(
-            pp.contains("equiv simple() {\n  ();\n  ()\n}"),
+            pp.contains("equiv simple() {\n  ();\n  ();\n}"),
             "got:\n{pp}"
         );
         assert!(!pp.contains(";;"), "got:\n{pp}");
@@ -6857,7 +6856,7 @@ pub type { B : A { pub mk; pub get; }; };
     fn equiv_clause_comment_survives_round_trip() {
         let pp = roundtrip("mod x; equiv simple { (); // second\n () }");
         assert!(
-            pp.contains("equiv simple() {\n  ();\n  // second\n  ()\n}"),
+            pp.contains("equiv simple() {\n  ();\n  // second\n  ();\n}"),
             "expected comment before second equiv arm; got:\n{pp}"
         );
     }
@@ -6906,7 +6905,7 @@ pub type { B : A { pub mk; pub get; }; };
         for expression in [
             ".x. { pair(x2, x1, x2) }",
             ".arg. { let arg2 = arg1; arg2 }",
-            "._x. {\n    _x1.>apply(._y. { _y1 })\n  }",
+            "._x. {\n    _x1.>apply(._y. { _y1 });\n  }",
         ] {
             let output = roundtrip(&format!("mod m; fn make() {{ {expression} }}"));
             assert!(output.contains(expression), "{output}");
@@ -7566,7 +7565,7 @@ A;
             "expected leading-op break for first chain item; got:\n{pp}"
         );
         assert!(
-            pp.contains("\n    { pub mk; pub get }\n}"),
+            pp.contains("\n    { pub mk; pub get };\n}"),
             "expected `{{` on its own line at +2; got:\n{pp}"
         );
     }
@@ -7606,21 +7605,21 @@ A;
                     );
                     assert_eq!(
                         printed.matches(';').count(),
-                        1 + usize::from(!members.is_empty()) + usize::from(nonfinal),
+                        2 + usize::from(!members.is_empty()) + usize::from(nonfinal),
                         "{printed}"
                     );
                     if members.is_empty() {
                         let ending = if nonfinal {
-                            "\n    ;\n  Next: .\n}\n"
+                            "\n    ;\n  Next: .;\n}\n"
                         } else {
-                            "_long_name\n}\n"
+                            "_long_name\n    ;\n}\n"
                         };
                         assert!(printed.ends_with(ending), "{printed}");
                     } else {
                         let suffix = if nonfinal {
                             " { pub mk; get };\n  Next: ."
                         } else {
-                            " { pub mk; get }\n}"
+                            " { pub mk; get };\n}"
                         };
                         assert!(printed.contains(&format!("\n   {suffix}")), "{printed}");
                     }
@@ -7653,7 +7652,7 @@ Next: . // after next
                 .collect::<Vec<_>>()
         };
         assert_eq!(comments(source), comments(&printed), "{printed}");
-        assert_eq!(printed.matches(';').count(), 3, "{printed}");
+        assert_eq!(printed.matches(';').count(), 5, "{printed}");
         assert!(printed.contains("  Token:\n"), "{printed}");
         assert!(printed.contains("\n    {\n"), "{printed}");
     }
@@ -7699,7 +7698,7 @@ Next: . // after next
             assert_eq!(printed.matches("type Choice[A]").count(), 1, "{printed}");
             assert_eq!(printed.matches("mk;").count(), 1, "{printed}");
             assert_eq!(printed.matches("pub get").count(), 1, "{printed}");
-            assert_eq!(printed.matches(';').count(), 4, "{printed}");
+            assert_eq!(printed.matches(';').count(), 5, "{printed}");
             assert!(printed.contains("(Existing & { Last: . })"), "{printed}");
         }
     }
@@ -7817,7 +7816,7 @@ Next: . // after next
     fn block_unit_prefix_keeps_required_grouping() {
         let output = roundtrip("mod x; fn f() -> . { do({}) { final_value } }");
         assert!(
-            output.contains("do(()) {"),
+            output.contains("do (()) {"),
             "unit prefix lost its disambiguating parentheses:\n{output}"
         );
     }
@@ -7868,7 +7867,7 @@ Next: . // after next
                 parsed_structure(&output),
                 "{source}"
             );
-            assert!(output.contains("choose("), "{output}");
+            assert!(output.contains("choose ("), "{output}");
             let comments = output
                 .lines()
                 .filter_map(|line| line.find("//").map(|start| line[start..].trim()))
@@ -7985,12 +7984,12 @@ Next: . // after next
         let source = "mod x; fn f() { 915 // before\n[I16] }";
         assert_eq!(
             roundtrip(source),
-            "mod x;\n\nfn f() {\n  915[\n    // before\n    I16\n  ]\n}\n"
+            "mod x;\n\nfn f() {\n  915 [\n    // before\n    I16\n    ];\n}\n"
         );
         let source = "mod x; fn f() { 915 // before\n[ // inside\nI16] }";
         assert_eq!(
             roundtrip(source),
-            "mod x;\n\nfn f() {\n  915[\n    // before\n\n    // inside\n    I16\n  ]\n}\n"
+            "mod x;\n\nfn f() {\n  915 [\n    // before\n\n    // inside\n    I16\n    ];\n}\n"
         );
     }
 
@@ -8016,7 +8015,7 @@ Next: . // after next
             let source = format!("mod x; fn f() {{ id{splice}(.() {{ () }}()) }}");
             assert_eq!(
                 roundtrip(&source),
-                format!("mod x;\n\nfn f() {{\n  id{splice}(.() {{ () }}())\n}}\n")
+                format!("mod x;\n\nfn f() {{\n  id{splice}(.() {{ () }}());\n}}\n")
             );
             let source = format!("mod x; fn f() {{ id{splice}(g()()) }}");
             assert_eq!(
@@ -8154,24 +8153,24 @@ fn id() -> . { () }
         for (source, expected_body) in [
             (
                 "fn f() -> // header\n. { // body\n() }",
-                "  // header\n\n  // body\n  ()\n",
+                "  // header\n\n  // body\n  ();\n",
             ),
-            ("fn f() -> // header\n. { () }", "  // header\n  ()\n"),
+            ("fn f() -> // header\n. { () }", "  // header\n  ();\n"),
             (
                 "fn f() -> . { // body\n// continuation\n() }",
-                "  // body\n  // continuation\n  ()\n",
+                "  // body\n  // continuation\n  ();\n",
             ),
             (
                 "fn f() -> // header\n. // before body\n{ // body\n() }",
-                "  // header\n\n  // before body\n\n  // body\n  ()\n",
+                "  // header\n\n  // before body\n\n  // body\n  ();\n",
             ),
             (
                 "fn f() -> // header\n. { // body\n\n\n// paragraph\n() }",
-                "  // header\n\n  // body\n\n  // paragraph\n  ()\n",
+                "  // header\n\n  // body\n\n  // paragraph\n  ();\n",
             ),
             (
                 "fn f() -> // header\n. { // binding\nlet x = (); x }",
-                "  // header\n\n  // binding\n  let x = ();\n  x\n",
+                "  // header\n\n  // binding\n  let x = ();\n  x;\n",
             ),
         ] {
             let source = format!("mod x;\n/// Attached documentation.\n{source}\n");
@@ -8188,51 +8187,51 @@ fn id() -> . { () }
         for (source, expected) in [
             (
                 "fn f() { g( // close\n) }",
-                "fn f() {\n  g(\n  // close\n  )\n}",
+                "fn f() {\n  g (\n    // close\n    );\n}",
             ),
             (
                 "fn f() { ( // unit\n) }",
-                "fn f() {\n  (\n  // unit\n  )\n}",
+                "fn f() {\n  (\n    // unit\n    );\n}",
             ),
             (
                 "fn f() { { // unit\n} }",
-                "fn f() {\n  (\n  // unit\n  )\n}",
+                "fn f() {\n  (\n    // unit\n    );\n}",
             ),
             (
                 "fn f() { ( // first\n, // second\n, // last\n) }",
-                "fn f() {\n  (\n  // first\n\n  // second\n\n  // last\n  )\n}",
+                "fn f() {\n  (\n    // first\n\n    // second\n\n    // last\n    );\n}",
             ),
             (
                 "fn f() { g( // first\n, // second\n, // last\n) }",
-                "fn f() {\n  g(\n  // first\n\n  // second\n\n  // last\n  )\n}",
+                "fn f() {\n  g (\n    // first\n\n    // second\n\n    // last\n    );\n}",
             ),
             (
                 "fn f() { g( // first\n())( // second\n) }",
-                "fn f() {\n  g(\n  // first\n  , ()\n  )(\n  // second\n  )\n}",
+                "fn f() {\n  g (\n    // first\n    , ()\n    ) (\n    // second\n    );\n}",
             ),
             (
                 "fn f() { g(h( // inner\n) // outer\n) // block\n}",
-                "fn f() {\n  g(\n  , h(\n    // inner\n    )\n  // outer\n  )\n  // block\n}",
+                "fn f() {\n  g (\n    , h (\n        // inner\n        )\n    // outer\n    );\n  // block\n}",
             ),
             (
                 "fn f( // first\n)( // second\nx: .) { x }",
-                "fn f(\n// first\n)(\n// second\n, x: .\n) { x }",
+                "fn f (\n  // first\n  ) (\n  // second\n  , x: .\n  ) { x }",
             ),
             (
                 "fn f(x // A\n: Pair[ // B\n.]) { x }",
-                "fn f(\n// A\n, x: Pair[\n    // B\n    .\n  ]\n) { x }",
+                "fn f (\n  // A\n  , x: Pair [\n      // B\n      .\n      ]\n  ) { x }",
             ),
             (
                 "fn f( // leading\nx // colon\n: // type\n. // trailing\n) { x }",
-                "fn f(\n// leading\n\n// colon\n\n// type\n, x: .\n// trailing\n) { x }",
+                "fn f (\n  // leading\n\n  // colon\n\n  // type\n  , x: .\n  // trailing\n  ) { x }",
             ),
             (
                 "fn f() // arrow\n-> // return type\nPair[ // first type\n.][ // second type\n.] // body opener\n{ // body note\n() }",
-                "fn f() -> (\n  // arrow\n\n  // return type\n  Pair[\n    // first type\n    .\n  ][\n    // second type\n    .\n  ]\n  ) {\n  // body opener\n\n  // body note\n  ()\n}",
+                "fn f() -> (\n  // arrow\n\n  // return type\n  Pair [\n    // first type\n    .\n    ] [\n    // second type\n    .\n    ]\n  ) {\n  // body opener\n\n  // body note\n  ();\n}",
             ),
             (
                 "fn f() { .() // arrow\n-> // return type\n. // body opener\n{ // body note\n() } }",
-                "fn f() {\n  .() -> . {\n    // arrow\n\n    // return type\n\n    // body opener\n\n    // body note\n    ()\n  }\n}",
+                "fn f() {\n  .() -> . {\n    // arrow\n\n    // return type\n\n    // body opener\n\n    // body note\n    ();\n  };\n}",
             ),
         ] {
             let printed = roundtrip(&format!("mod x; {source}"));
@@ -8249,35 +8248,35 @@ fn id() -> . { () }
         for (source, expected) in [
             (
                 "fn f(){ let a=(); ((a // inner\n) // outer\n) // block\n}",
-                "fn f() {\n  let a = ();\n  a\n  // inner\n\n  // outer\n\n  // block\n}",
+                "fn f() {\n  let a = ();\n  a;\n  // inner\n\n  // outer\n\n  // block\n}",
             ),
             (
                 "fn f(){ ((a // inner\n) // outer\n) // block\n}",
-                "fn f() {\n  a\n  // inner\n\n  // outer\n\n  // block\n}",
+                "fn f() {\n  a;\n  // inner\n\n  // outer\n\n  // block\n}",
             ),
             (
                 "fn f(){ (a // inner\n\n) // outer\n}",
-                "fn f() {\n  a\n  // inner\n\n  // outer\n}",
+                "fn f() {\n  a;\n  // inner\n\n  // outer\n}",
             ),
             (
                 "fn f(){ (a // inner\n)\n\n// outer\n}",
-                "fn f() {\n  a\n  // inner\n\n  // outer\n}",
+                "fn f() {\n  a;\n  // inner\n\n  // outer\n}",
             ),
             (
                 "fn f(){ g((x // inner\n), y) }",
-                "fn f() {\n  g(\n  , x\n  // inner\n  , y\n  )\n}",
+                "fn f() {\n  g (\n    , x\n    // inner\n    , y\n    );\n}",
             ),
             (
                 "fn f(){ (g() // callee\n)() }",
-                "fn f() {\n  (\n    g()\n    // callee\n    )()\n}",
+                "fn f() {\n  (\n    g()\n    // callee\n    )();\n}",
             ),
             (
                 "fn f(){ (g() // inner\n) // step\n.>use }",
-                "fn f() {\n  g()\n    // inner\n\n    // step\n    .>use\n}",
+                "fn f() {\n  g()\n    // inner\n\n    // step\n    .> use;\n}",
             ),
             (
                 "fn f(){ let a=(g() // value\n); a }",
-                "fn f() {\n  let a =\n    (\n      g()\n      // value\n      );\n  a\n}",
+                "fn f() {\n  let a =\n    (\n      g()\n      // value\n      );\n  a;\n}",
             ),
         ] {
             let printed = roundtrip(&format!("mod x; {source}"));
@@ -8352,7 +8351,7 @@ fn id() -> . { () }
         }
         assert_eq!(
             roundtrip("mod m; fn f() { // only block\n() }"),
-            "mod m;\n\nfn f() {\n  // only block\n  ()\n}\n"
+            "mod m;\n\nfn f() {\n  // only block\n  ();\n}\n"
         );
     }
 
@@ -8467,11 +8466,11 @@ fn id() -> . { () }
         }
         assert_eq!(
             roundtrip("mod x; fn f(){ x.>g // before\n( // inside\ny) }"),
-            "mod x;\n\nfn f() {\n  x\n    .>g(\n    // before\n\n    // inside\n    , y\n    )\n}\n"
+            "mod x;\n\nfn f() {\n  x\n    .> g (\n      // before\n\n      // inside\n      , y\n      );\n}\n"
         );
         assert_eq!(
             roundtrip("mod x; fn f(){ g // before\n.< // after\n(x) }"),
-            "mod x;\n\nfn f() {\n  g.<(\n    // before\n\n    // after\n    x\n    )\n}\n"
+            "mod x;\n\nfn f() {\n  g.<(\n    // before\n\n    // after\n    x\n    );\n}\n"
         );
         for source in [
             "x.>g // comment\n()",
@@ -8528,11 +8527,11 @@ fn id() -> . { () }
             ),
             (
                 format!("mod m;\nfn f() {{\n{comments}() }}\n"),
-                "mod m;\n\nfn f() {\n  //\n\n  // paragraph\n  ()\n}\n",
+                "mod m;\n\nfn f() {\n  //\n\n  // paragraph\n  ();\n}\n",
             ),
             (
                 format!("mod m;\nfn f() {{ ()\n{comments}}}\n"),
-                "mod m;\n\nfn f() {\n  ()\n  //\n\n  // paragraph\n}\n",
+                "mod m;\n\nfn f() {\n  ();\n  //\n\n  // paragraph\n}\n",
             ),
             (
                 "mod m;\n//\n//\n\n// paragraph\nimport z as z;\n// first import\nimport a as a;\n"
@@ -8725,7 +8724,7 @@ bridge // bridge opener
     fn package_bridge_single_glob() {
         let pp = package_roundtrip("bridge { main; }");
         assert!(pp.contains("bridge {"), "got:\n{pp}");
-        assert!(pp.contains("main\n"), "got:\n{pp}");
+        assert!(pp.contains("main;\n"), "got:\n{pp}");
     }
 
     #[test]
@@ -8733,7 +8732,7 @@ bridge // bridge opener
         let pp = package_roundtrip("bridge { app/api; lib/*; vendor/**; }");
         assert!(pp.contains("app/api;"), "got:\n{pp}");
         assert!(pp.contains("lib/*;"), "got:\n{pp}");
-        assert!(pp.contains("vendor/**\n"), "got:\n{pp}");
+        assert!(pp.contains("vendor/**;\n"), "got:\n{pp}");
     }
 
     #[test]
@@ -8771,12 +8770,8 @@ bridge // bridge opener
     /// `path "<rel>"` line at +2 indent, and a trailing newline.
     #[test]
     fn dependency_canonical_layout_is_exact() {
-        let pp =
-            dependency_roundtrip("dep mathlib;\n\nsource {\n  path \"../lib/m.pkg.kio\";\n}\n");
-        assert_eq!(
-            pp, "dep mathlib;\n\nsource {\n  path \"../lib/m.pkg.kio\"\n}\n",
-            "canonical .dep.kio layout drifted:\n{pp}"
-        );
+        let canonical = "dep mathlib;\n\nsource {\n  path \"../lib/m.pkg.kio\";\n}\n";
+        assert_eq!(dependency_roundtrip(canonical), canonical);
     }
 
     /// A messy-but-valid `.dep.kio` (extra blank lines, odd spacing,
@@ -8787,7 +8782,7 @@ bridge // bridge opener
             "dep mathlib  ;\n\n\n\nsource   {\n\n    path    \"../lib/m.pkg.kio\"  ;\n\n}\n",
         );
         assert_eq!(
-            pp, "dep mathlib;\n\nsource {\n  path \"../lib/m.pkg.kio\"\n}\n",
+            pp, "dep mathlib;\n\nsource {\n  path \"../lib/m.pkg.kio\";\n}\n",
             "messy .dep.kio did not canonicalise:\n{pp}"
         );
     }
@@ -8811,13 +8806,9 @@ bridge // bridge opener
     /// line then the `ref` line at +2 indent, in that order.
     #[test]
     fn dependency_git_canonical_layout_is_exact() {
-        let pp = dependency_roundtrip(
-            "dep foo;\n\nsource {\n  git \"https://example.com/foo.git\";\n  ref \"main\"\n}\n",
-        );
-        assert_eq!(
-            pp, "dep foo;\n\nsource {\n  git \"https://example.com/foo.git\";\n  ref \"main\"\n}\n",
-            "canonical git .dep.kio layout drifted:\n{pp}"
-        );
+        let canonical =
+            "dep foo;\n\nsource {\n  git \"https://example.com/foo.git\";\n  ref \"main\";\n}\n";
+        assert_eq!(dependency_roundtrip(canonical), canonical);
     }
 
     /// A messy git `.dep.kio` canonicalises to the fixed layout (and the
@@ -8829,7 +8820,7 @@ bridge // bridge opener
             "dep foo ;\n\n\nsource  {\n\n  git   \"file:///srv/foo.git\"  ;\n  ref \"v1.2.3\" ;\n\n}\n",
         );
         assert_eq!(
-            pp, "dep foo;\n\nsource {\n  git \"file:///srv/foo.git\";\n  ref \"v1.2.3\"\n}\n",
+            pp, "dep foo;\n\nsource {\n  git \"file:///srv/foo.git\";\n  ref \"v1.2.3\";\n}\n",
             "messy git .dep.kio did not canonicalise:\n{pp}"
         );
     }
@@ -8863,14 +8854,8 @@ bridge // bridge opener
     /// +2 indent in that order, and a trailing newline.
     #[test]
     fn lock_canonical_layout_is_exact() {
-        let pp = lock_roundtrip(
-            "lock foo;\n\nresolved {\n  git \"https://example.com/foo.git\";\n  ref \"main\";\n  commit \"0123456789abcdef0123456789abcdef01234567\";\n  sig \"deadbeef\"\n}\n",
-        );
-        assert_eq!(
-            pp,
-            "lock foo;\n\nresolved {\n  git \"https://example.com/foo.git\";\n  ref \"main\";\n  commit \"0123456789abcdef0123456789abcdef01234567\";\n  sig \"deadbeef\"\n}\n",
-            "canonical .lock.kio layout drifted:\n{pp}"
-        );
+        let canonical = "lock foo;\n\nresolved {\n  git \"https://example.com/foo.git\";\n  ref \"main\";\n  commit \"0123456789abcdef0123456789abcdef01234567\";\n  sig \"deadbeef\";\n}\n";
+        assert_eq!(lock_roundtrip(canonical), canonical);
     }
 
     /// A messy `.lock.kio` canonicalises to the fixed layout.
@@ -8881,7 +8866,7 @@ bridge // bridge opener
         );
         assert_eq!(
             pp,
-            "lock foo;\n\nresolved {\n  git \"u\";\n  ref \"r\";\n  commit \"c\";\n  sig \"d\"\n}\n",
+            "lock foo;\n\nresolved {\n  git \"u\";\n  ref \"r\";\n  commit \"c\";\n  sig \"d\";\n}\n",
             "messy .lock.kio did not canonicalise:\n{pp}"
         );
     }
@@ -9091,7 +9076,7 @@ bridge // bridge opener
                 continue;
             };
             let expected = format!(
-                "build {{\n  target ({}, \"named\") {{\n    out \"out\";\n    baseline {baseline}\n  }}\n}}",
+                "build {{\n  target ({}, \"named\") {{\n    out \"out\";\n    baseline {baseline};\n  }};\n}}",
                 backend.id()
             );
             for setting in [
@@ -9202,7 +9187,7 @@ bridge // bridge opener
     #[test]
     fn build_docs_block_md_only() {
         let pp = build_roundtrip("cache ();\ndocs { md \"docs\"; }");
-        assert!(pp.contains("md \"docs\"\n"), "got:\n{pp}");
+        assert!(pp.contains("md \"docs\";\n"), "got:\n{pp}");
         assert!(!pp.contains("md_out"), "got:\n{pp}");
         assert!(!pp.contains("html"), "got:\n{pp}");
     }
@@ -9276,12 +9261,12 @@ fn f() -> . {
 }"#;
         let pp = roundtrip(src);
         assert!(
-            pp.contains("\n  , arg_alpha"),
-            "expected leading-comma break for arg_alpha at the body base; got:\n{pp}"
+            pp.contains("\n    , arg_alpha"),
+            "expected leading-comma break for arg_alpha inside the call; got:\n{pp}"
         );
         assert!(
-            pp.contains("\n  , arg_epsilon"),
-            "expected leading-comma break for arg_epsilon at the body base; got:\n{pp}"
+            pp.contains("\n    , arg_epsilon"),
+            "expected leading-comma break for arg_epsilon inside the call; got:\n{pp}"
         );
     }
 
@@ -9318,13 +9303,15 @@ reverse(fold_list(xs, whole, .(carry: A, x: A) -> A { if(keep(x)) { cons(x, carr
             "mod x;
 
 fn filter[A](keep: A -> Bool, xs: A, whole: A) -> A {
-\x20 reverse(fold_list(
-\x20 , xs
-\x20 , whole
-\x20 , .(carry: A, x: A) -> A {
-\x20     if(keep(x)) { cons(x, carry) } else { carry }
-\x20   }
-\x20 ))
+\x20 reverse (
+\x20   , fold_list (
+\x20       , xs
+\x20       , whole
+\x20       , .(carry: A, x: A) -> A {
+\x20           if (keep(x)) { cons(x, carry) } else { carry };
+\x20         }
+\x20       )
+\x20   );
 }
 "
         );
@@ -9351,15 +9338,15 @@ match(v, (.(l: A) { if(is_good(l)) { l } else { dflt } }, .(r: A) { r }))
 import match { macro match }
 
 fn step[A](v: A | A, dflt: A) -> A {
-\x20 match(
-\x20 , v
-\x20 , (
-\x20   , .(l: A) {
-\x20       if(is_good(l)) { l } else { dflt }
-\x20     }
-\x20   , .(r: A) { r }
-\x20   )
-\x20 )
+\x20 match (
+\x20   , v
+\x20   , (
+\x20       , .(l: A) {
+\x20           if (is_good(l)) { l } else { dflt };
+\x20         }
+\x20       , .(r: A) { r }
+\x20       )
+\x20   );
 }
 "
         );
@@ -9377,7 +9364,7 @@ fn step[A](v: A | A, dflt: A) -> A {
 
 type Wide = {
   First_long_label_name: Someextremelylongtypeconstructorname[Aaaaaaaa][Bbbbbbbb][Gggggggg][Hhhhhhhh];
-  Second_label: I32
+  Second_label: I32;
 };
 "#
         );
@@ -9457,7 +9444,7 @@ type Wide = {
     }
 
     #[test]
-    fn final_block_semicolon_canonicalizes_away() {
+    fn compact_block_omits_its_final_semicolon() {
         let pp = roundtrip("mod x; fn f() -> . { (); }");
         assert!(pp.contains("fn f() { () }"), "got:\n{pp}");
         assert!(!pp.contains("();"), "got:\n{pp}");
@@ -9489,7 +9476,7 @@ let x = (); x } }",
 (); () } }",
         );
         assert!(
-            pp.contains("do(bind) {\n    // sequence step\n    ();"),
+            pp.contains("do (bind) {\n    // sequence step\n    ();"),
             "expected sequence comment before expression; got:\n{pp}"
         );
     }
@@ -9860,12 +9847,12 @@ fn f() -> . {
         );
         // Inner call breaks to A1 with leading commas.
         assert!(
-            pp.contains("\n    , arg_alpha"),
+            pp.contains("\n      , arg_alpha"),
             "expected A1 break for call args; got:\n{pp}"
         );
         // The `;` closes the call at the close-paren's line.
         assert!(
-            pp.contains("\n    );"),
+            pp.contains("\n      );"),
             "expected `;` trailing the call's close paren; got:\n{pp}"
         );
     }
@@ -9904,15 +9891,15 @@ fn f() -> . {
             "expected receiver on its own line at +4; got:\n{pp}"
         );
         assert!(
-            pp.contains("\n      .>first_step_with_a_long_name(arg_one, arg_two)"),
+            pp.contains("\n      .> first_step_with_a_long_name(arg_one, arg_two)"),
             "expected first .>seg at +6 indent; got:\n{pp}"
         );
         assert!(
-            pp.contains("\n      .>second_step_with_a_long_name(arg_three)"),
+            pp.contains("\n      .> second_step_with_a_long_name(arg_three)"),
             "expected second .>seg at +6 indent; got:\n{pp}"
         );
         assert!(
-            pp.contains("\n      .>final_step_with_a_long_name(arg_four);"),
+            pp.contains("\n      .> final_step_with_a_long_name(arg_four);"),
             "expected last .>seg trailing `;` at +6 indent; got:\n{pp}"
         );
     }
@@ -9942,7 +9929,7 @@ fn f() -> . {
                 );
                 let output = roundtrip(&source);
                 assert!(
-                    output.contains(&format!("{head}({argument}) {{")),
+                    output.contains(&format!("{head} ({argument}) {{")),
                     "{output}"
                 );
             }
@@ -10029,20 +10016,20 @@ fn f() -> . {
         let pp = roundtrip(src);
         // Chain broke at `.>`.
         assert!(
-            pp.contains("\n      .>one(x)\n"),
+            pp.contains("\n      .> one(x)\n"),
             "expected first .>seg on its own line; got:\n{pp}"
         );
         assert!(
-            pp.contains("\n      .>three(y)"),
+            pp.contains("\n      .> three(y)"),
             "expected last .>seg on its own line; got:\n{pp}"
         );
         // The wide segment's args broke to A1.
         assert!(
-            pp.contains(".>two(\n"),
+            pp.contains(".> two (\n"),
             "expected wide segment's args to break to A1; got:\n{pp}"
         );
         assert!(
-            pp.contains("\n      , arg_one_with_a_long_name"),
+            pp.contains("\n        , arg_one_with_a_long_name"),
             "expected leading-comma arg at the segment base; got:\n{pp}"
         );
     }

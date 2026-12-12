@@ -12,10 +12,10 @@ pure fn floats() -> Float { let value = same(42.0[Float], 43.0); value }
 
 equiv ints_inferred() {
   integers();
-  42[Int]
+  42[Int];
 }
 
 equiv floats_inferred() {
   floats();
-  42.0[Float]
+  42.0[Float];
 }

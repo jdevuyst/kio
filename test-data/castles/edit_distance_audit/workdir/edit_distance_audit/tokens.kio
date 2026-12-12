@@ -15,7 +15,7 @@ pub fn left_tokens() -> Array[I32] {
   array.array_push(tokens, 20);
   array.array_push(tokens, 5);
   array.array_push(tokens, 14);
-  tokens
+  tokens;
 }
 
 pub fn right_tokens() -> Array[I32] {
@@ -27,5 +27,5 @@ pub fn right_tokens() -> Array[I32] {
   array.array_push(tokens, 9);
   array.array_push(tokens, 14);
   array.array_push(tokens, 7);
-  tokens
+  tokens;
 }

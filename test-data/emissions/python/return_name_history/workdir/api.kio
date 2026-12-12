@@ -11,5 +11,5 @@ pub type {
   Foo_bar: I32 { pub mk; pub get };
   Foo_: I32 { pub mk; pub get };
   True: I32 { pub mk; pub get };
-  True_: I32 { pub mk; pub get }
+  True_: I32 { pub mk; pub get };
 }

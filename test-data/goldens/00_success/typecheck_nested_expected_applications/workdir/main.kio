@@ -19,11 +19,11 @@ fn same[T](_left: T, right: T) -> T { right }
 fn multi_layer[T](seed: T) -> T { keep(stage(seed)(seed)) }
 
 fn direct_lambda_outer() -> I32 {
-  keep(.[A](value: A) { value }(42))
+  keep(.[A](value: A) { value }(42));
 }
 
 fn direct_lambda_sibling() -> I32 {
-  same(.[A](value: A) { value }(42), 43[I32])
+  same(.[A](value: A) { value }(42), 43[I32]);
 }
 
 fn scalar_outer() -> I32 { keep(identity(42)) }
@@ -37,21 +37,21 @@ fn retained_layer_ufcs(marker: Marker, value: I32) -> I32 { (marker.>marker_then
 equiv expected_integer() {
   direct_lambda_outer();
   scalar_outer();
-  42[I32]
+  42[I32];
 }
 
 equiv sibling_integer_type() {
   direct_lambda_sibling();
   scalar_sibling();
-  43[I32]
+  43[I32];
 }
 
 equiv selected_stage[T](seed: T) {
   multi_layer(seed);
-  stage[T](seed)[T](seed)
+  stage[T](seed)[T](seed);
 }
 
 equiv receiver_stage(marker: Marker, value: I32) {
   retained_layer_ordinary(marker, value);
-  retained_layer_ufcs(marker, value)
+  retained_layer_ufcs(marker, value);
 }

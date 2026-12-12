@@ -11,76 +11,76 @@ type Captured_alias = .;
 
 fn captured_target(value: Captured_alias) -> Captured_alias { value }
 
-pure fn require_same(
-, ct: __Comptime__
-, actual: __Type__
-, expected: __Type__
-, value: __Checked_term__
-) -> __Checked_term__ {
-  __comptime_if_then_else__(ct)(
-  , __type_equal__(ct, actual, expected)
-  , .() -> __Checked_term__ { value }
-  , .() -> __Checked_term__ {
-      __macro_error__(ct, __"transparent alias reflection changed the type"__(ct))
-    }
-  )
+pure fn require_same (
+  , ct: __Comptime__
+  , actual: __Type__
+  , expected: __Type__
+  , value: __Checked_term__
+  ) -> __Checked_term__ {
+  __comptime_if_then_else__(ct) (
+    , __type_equal__(ct, actual, expected)
+    , .() -> __Checked_term__ { value }
+    , .() -> __Checked_term__ {
+        __macro_error__(ct, __"transparent alias reflection changed the type"__(ct));
+      }
+    );
 }
 
-pure fn inspect_impl(
-, ct: __Comptime__
-, actual: __Type__
-, expected: __Type__
-, value: __Checked_term__
-) -> __Checked_term__ {
+pure fn inspect_impl (
+  , ct: __Comptime__
+  , actual: __Type__
+  , expected: __Type__
+  , value: __Checked_term__
+  ) -> __Checked_term__ {
   let value = require_same(ct, __term_type__(ct, value), actual, value);
-  require_same(ct, actual, expected, value)
+  require_same(ct, actual, expected, value);
 }
 
 macro ordinary : [A][B] A -> A { impl inspect_impl }
 
-pure fn marked_impl(
-, ct: __Comptime__
-, fills: __Fill_ctx__
-, actual: __Type__
-, expected: __Type__
-, value: __Checked_term__
-) -> __Checked_term__ & __Fill_ctx__ { (inspect_impl(ct, actual, expected, value), fills) }
+pure fn marked_impl (
+  , ct: __Comptime__
+  , fills: __Fill_ctx__
+  , actual: __Type__
+  , expected: __Type__
+  , value: __Checked_term__
+  ) -> __Checked_term__ & __Fill_ctx__ { (inspect_impl(ct, actual, expected, value), fills) }
 
 macro marked : [A][B] A -> A { impl(fills) marked_impl }
 
-pure fn captured_impl(
-, ct: __Comptime__
-, alias: __Type__
-, function: __Checked_term__
-, constructor: __Checked_term__
-, actual: __Type__
-, expected: __Type__
-, value: __Checked_term__
-) -> __Checked_term__ {
+pure fn captured_impl (
+  , ct: __Comptime__
+  , alias: __Type__
+  , function: __Checked_term__
+  , constructor: __Checked_term__
+  , actual: __Type__
+  , expected: __Type__
+  , value: __Checked_term__
+  ) -> __Checked_term__ {
   let unit = __type_unit__(ct);
   let value = require_same(ct, alias, unit, value);
   let value = require_same(ct, __term_type__(ct, function), __type_arrow__(ct, unit, unit), value);
   let value =
-    require_same(
-    , ct
-    , __term_type__(ct, constructor)
-    , __type_arrow__(ct, unit, __reflect_type__(ct)[Token])
-    , value
-    );
-  inspect_impl(ct, actual, expected, value)
+    require_same (
+      , ct
+      , __term_type__(ct, constructor)
+      , __type_arrow__(ct, unit, __reflect_type__(ct)[Token])
+      , value
+      );
+  inspect_impl(ct, actual, expected, value);
 }
 
 macro captured : [A][B] A -> A { captures (Captured_alias, captured_target, Token.mk); impl captured_impl }
 
-pure fn hkt_impl(
-, ct: __Comptime__
-, constructor: __Type__
-, argument: __Type__
-, value: __Checked_term__
-) -> __Checked_term__ {
+pure fn hkt_impl (
+  , ct: __Comptime__
+  , constructor: __Type__
+  , argument: __Type__
+  , value: __Checked_term__
+  ) -> __Checked_term__ {
   let applied = __type_apply__(ct, constructor, argument);
   let expected = __reflect_type__(ct)[Pair[.][.]];
-  require_same(ct, applied, expected, value)
+  require_same(ct, applied, expected, value);
 }
 
 macro hkt : [*F][A] F[A] -> F[A] { impl hkt_impl }
@@ -117,5 +117,5 @@ pub fn main() {
   Token.get(rigid(Token.mk(())));
   ordinary[A][Unit_alias](());
   ordinary[Unit_alias][.](());
-  print("alias reflection preserved\n")
+  print("alias reflection preserved\n");
 }

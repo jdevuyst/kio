@@ -11,7 +11,7 @@ import minesweeper_frontier/frontier {
   fn count_class;
   fn find_best_safe;
   fn rotate_recommendations;
-  fn safe_frontier_indices
+  fn safe_frontier_indices;
 }
 import minesweeper_frontier/model {
   fn build_mines;
@@ -19,7 +19,7 @@ import minesweeper_frontier/model {
   fn cell_count;
   fn last_index;
   fn mine_total;
-  fn revealed_total
+  fn revealed_total;
 }
 import testapi { type Array; type Bool; type I32; type String }
 import testapi/arith as arith;
@@ -40,7 +40,7 @@ fn print_summary(size_label: String) {
   print_i32(mine_total());
   print(" revealed=");
   print_i32(revealed_total());
-  print("\n")
+  print("\n");
 }
 
 fn report_frontier(classes: Array[I32]) {
@@ -52,7 +52,7 @@ fn report_frontier(classes: Array[I32]) {
   print_i32(count_class(0, classes, class_remote(), 0));
   print(" revealed=");
   print_i32(count_class(0, classes, class_revealed(), 0));
-  print("\n")
+  print("\n");
 }
 
 fn report_clone(revealed: Array[Bool], best_index: I32) {
@@ -62,12 +62,12 @@ fn report_clone(revealed: Array[Bool], best_index: I32) {
   print(bool_to_string(array.array_get(revealed, best_index)));
   print(" plan=");
   print(bool_to_string(array.array_get(plan, best_index)));
-  print("\n")
+  print("\n");
 }
 
 fn report_recommendation(counts: Array[I32], classes: Array[I32], revealed: Array[Bool]) {
   let .(best_index: I32, best_count: I32) = find_best_safe(0, classes, counts, cell_count(), 9);
-  if(arith.leq_i32(best_index, last_index())) {
+  if (arith.leq_i32(best_index, last_index())) {
     print("recommend index=");
     print_i32(best_index);
     print(" neighboring_mines=");
@@ -79,10 +79,10 @@ fn report_recommendation(counts: Array[I32], classes: Array[I32], revealed: Arra
     print(" first_after_swap=");
     print_i32(array.array_get(picks, 0));
     print("\n");
-    report_clone(revealed, best_index)
+    report_clone(revealed, best_index);
   } else {
-    print("recommend none\n")
-  }
+    print("recommend none\n");
+  };
 }
 
 pub fn run() {
@@ -94,5 +94,5 @@ pub fn run() {
   print_summary("6x5");
   report_frontier(classes);
   report_recommendation(counts, classes, revealed);
-  print_line("revealed_neighbor_total=", sum_revealed_counts(0, counts, revealed, 0))
+  print_line("revealed_neighbor_total=", sum_revealed_counts(0, counts, revealed, 0));
 }

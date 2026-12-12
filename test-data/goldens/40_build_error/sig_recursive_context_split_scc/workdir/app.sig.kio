@@ -4,13 +4,13 @@ v(1) {
   with {
     mod api {
       pub rec type { A: A | B { pub mk; pub get } };
-      pub rec type { B: B | A { pub mk; pub get } }
-    }
+      pub rec type { B: B | A { pub mk; pub get } };
+    };
   };
   nonbreaking {
     add {
       api.A;
-      api.B
-    }
-  }
+      api.B;
+    };
+  };
 }

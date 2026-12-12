@@ -28,7 +28,7 @@ rec type { Vargs: . | (Value & Vargs) { mk; get } }
 fn vargs_nil() -> Vargs { Vargs.mk(widen_sum(())[. | (Value & Vargs)]) }
 
 fn vargs_cons(a: Value, rest: Vargs) -> Vargs {
-  Vargs.mk(widen_sum((a, rest))[. | (Value & Vargs)])
+  Vargs.mk(widen_sum((a, rest))[. | (Value & Vargs)]);
 }
 
 fn vargs_one(a: Value) -> Vargs { vargs_cons(a, vargs_nil()) }
@@ -40,93 +40,102 @@ fn vi32(n: I32) -> Value { vhost(scalar_of_i32(n)) }
 // Apply `f` to each argument in turn (each parameter takes one
 // application), or `()` on a stuck application.
 fn apply_chain(f: Value, args: Vargs) -> . | Value {
-  loop(
-  , .(st: Value & Vargs) {
-      match(st) {
-        .(cur: Value, rem: Vargs) {
-          match(un_vargs(rem)) {
-            (
-            , .(a: Value, rest: Vargs) {
-                match(apply_default(cur, a)) {
-                  (
-                  , .(v: Ev_done) { widen_sum((Ev_done.get(v), rest))[(Value & Vargs) | . | Value] }
-                  , .(_s: Ev_stuck) {
-                      widen_sum(widen_sum(())[. | Value])[(Value & Vargs) | . | Value]
-                    }
-                  )
-                }
-              }
-            , .(_done: .) { widen_sum(widen_sum(cur)[. | Value])[(Value & Vargs) | . | Value] }
-            )
-          }
-        }
+  loop (
+    , .(st: Value & Vargs) {
+        match (st) {
+          .(cur: Value, rem: Vargs) {
+            match (un_vargs(rem)) {
+              (
+                , .(a: Value, rest: Vargs) {
+                    match (apply_default(cur, a)) {
+                      (
+                        , .(v: Ev_done) {
+                            widen_sum((Ev_done.get(v), rest))[(Value & Vargs) | . | Value];
+                          }
+                        , .(_s: Ev_stuck) {
+                            widen_sum(widen_sum(())[. | Value])[(Value & Vargs) | . | Value];
+                          }
+                        );
+                    };
+                  }
+                , .(_done: .) { widen_sum(widen_sum(cur)[. | Value])[(Value & Vargs) | . | Value] }
+                );
+            };
+          };
+        };
       }
-    }
-  , (f, args)
-  )
+    , (f, args)
+    );
 }
 
 // Evaluate the named export in the loaded image and apply it to the
 // arguments, or `()` on any failure.
 fn call_export(im: Image, name: String, args: Vargs) -> . | Value {
-  match(export_term(im, name)) {
+  match (export_term(im, name)) {
     (
-    , .(t: Term) {
-        match(eval_default(t)) {
-          (
-          , .(v: Ev_done) { apply_chain(Ev_done.get(v), args) }
-          , .(_s: Ev_stuck) { widen_sum(())[. | Value] }
-          )
+      , .(t: Term) {
+          match (eval_default(t)) {
+            (
+              , .(v: Ev_done) { apply_chain(Ev_done.get(v), args) }
+              , .(_s: Ev_stuck) { widen_sum(())[. | Value] }
+              );
+          };
         }
-      }
-    , .(_absent: .) { widen_sum(())[. | Value] }
-    )
-  }
+      , .(_absent: .) { widen_sum(())[. | Value] }
+      );
+  };
 }
 
 // Render an optional call result through the i32 scalar projection.
 fn show_i32(label: String, r: . | Value) -> String {
-  match(r) {
+  match (r) {
     (
-    , .(v: Value) {
-        match(value_to_scalar(v)) {
-          (
-          , .(s: Scalar) {
-              match(scalar_as_i32(s)) {
-                (
-                , .(n: I32) { string_concat(label, string_concat(int_to_string(n), "\n"[String])) }
-                , .(_no: .) { string_concat(label, "<not an i32>\n"[String]) }
-                )
-              }
-            }
-          , .(_no: .) { string_concat(label, "<not a scalar>\n"[String]) }
-          )
+      , .(v: Value) {
+          match (value_to_scalar(v)) {
+            (
+              , .(s: Scalar) {
+                  match (scalar_as_i32(s)) {
+                    (
+                      , .(n: I32) {
+                          string_concat(label, string_concat(int_to_string(n), "\n"[String]));
+                        }
+                      , .(_no: .) { string_concat(label, "<not an i32>\n"[String]) }
+                      );
+                  };
+                }
+              , .(_no: .) { string_concat(label, "<not a scalar>\n"[String]) }
+              );
+          };
         }
-      }
-    , .(_e: .) { string_concat(label, "<error>\n"[String]) }
-    )
-  }
+      , .(_e: .) { string_concat(label, "<error>\n"[String]) }
+      );
+  };
 }
 
 // Print each surface export as a `name : signature` line, listing order.
 fn print_exports(im: Image) {
-  loop(
-  , .(st: Export_infos) {
-      match(un_export_infos(st)) {
-        (
-        , .(e: Export_info, rest: Export_infos) {
-            print(string_concat(
-            , export_info_name(e)
-            , string_concat(" : "[String], string_concat(export_info_sig(e), "\n"[String]))
-            ));
-            widen_sum(rest)[Export_infos | .]
-          }
-        , .(_done: .) { widen_sum(())[Export_infos | .] }
-        )
+  loop (
+    , .(st: Export_infos) {
+        match (un_export_infos(st)) {
+          (
+            , .(e: Export_info, rest: Export_infos) {
+                print (
+                  , string_concat (
+                      , export_info_name(e)
+                      , string_concat (
+                          , " : "[String]
+                          , string_concat(export_info_sig(e), "\n"[String])
+                          )
+                      )
+                  );
+                widen_sum(rest)[Export_infos | .];
+              }
+            , .(_done: .) { widen_sum(())[Export_infos | .] }
+            );
+        };
       }
-    }
-  , image_exports(im)
-  )
+    , image_exports(im)
+    );
 }
 
 // The CPS continuations the existential projector is driven with: each is
@@ -138,85 +147,103 @@ fn ksnd() -> Value { vclosure(env_nil(), snd(var(nz()))) }
 // Constructor then projector through the bare and qualified spellings:
 // `Box.mk(7)` fed to `guest.Box.get`.
 fn roundtrip_box(im: Image) -> . | Value {
-  match(call_export(im, "Box.mk"[String], vargs_one(vi32(7[I32])))) {
+  match (call_export(im, "Box.mk"[String], vargs_one(vi32(7[I32])))) {
     (
-    , .(b: Value) { call_export(im, "guest.Box.get"[String], vargs_one(b)) }
-    , .(_e: .) { widen_sum(())[. | Value] }
-    )
-  }
+      , .(b: Value) { call_export(im, "guest.Box.get"[String], vargs_one(b)) }
+      , .(_e: .) { widen_sum(())[. | Value] }
+      );
+  };
 }
 
 // The existential projector driven CPS over a guest-built value: the
 // continuation receives the opened payload.
 fn cps_via_guest(im: Image) -> . | Value {
-  match(call_export(im, "guest.seal"[String], vargs_one(vi32(20[I32])))) {
+  match (call_export(im, "guest.seal"[String], vargs_one(vi32(20[I32])))) {
     (
-    , .(s: Value) { call_export(im, "Sealed.get"[String], vargs_cons(s, vargs_one(kfst()))) }
-    , .(_e: .) { widen_sum(())[. | Value] }
-    )
-  }
+      , .(s: Value) { call_export(im, "Sealed.get"[String], vargs_cons(s, vargs_one(kfst()))) }
+      , .(_e: .) { widen_sum(())[. | Value] }
+      );
+  };
 }
 
 // The existential pair introduced by the exported constructor itself,
 // then opened with the second projection as the continuation.
 fn cps_via_ctor(im: Image) -> . | Value {
-  match(call_export(im, "guest.Sealed.mk"[String], vargs_one(vproduct(vi32(3[I32]), vi32(9[I32]))))) {
+  match (call_export(im, "guest.Sealed.mk"[String], vargs_one(vproduct(vi32(3[I32]), vi32(9[I32]))))) {
     (
-    , .(s: Value) { call_export(im, "guest.Sealed.get"[String], vargs_cons(s, vargs_one(ksnd()))) }
-    , .(_e: .) { widen_sum(())[. | Value] }
-    )
-  }
+      , .(s: Value) {
+          call_export(im, "guest.Sealed.get"[String], vargs_cons(s, vargs_one(ksnd())));
+        }
+      , .(_e: .) { widen_sum(())[. | Value] }
+      );
+  };
 }
 
 /// Loads the piped-in image, lists the export surface, and prints each
 /// probed member export's result; a load failure prints the diagnostic.
 fn run_guest(sources: Sources) {
-  match(un_load_outcome(load_package(sources))) {
+  match (un_load_outcome(load_package(sources))) {
     (
-    , .(im0: Lr_image) {
-        let im = Lr_image.get(im0);
-        print("exports:\n"[String]);
-        print_exports(im);
-        print(show_i32("Box roundtrip(7) = "[String], roundtrip_box(im)));
-        print(show_i32("get(seal(20), fst) = "[String], cps_via_guest(im)));
-        print(show_i32("get(mk((3, 9)), snd) = "[String], cps_via_ctor(im)));
-        print(show_i32(
-        , "Token.mk(5) = "[String]
-        , call_export(im, "Token.mk"[String], vargs_one(vi32(5[I32])))
-        ));
-        print(show_i32(
-        , "Token.get(1) = "[String]
-        , call_export(im, "Token.get"[String], vargs_one(vi32(1[I32])))
-        ));
-        print(show_i32(
-        , "internal.Hidden.mk(1) = "[String]
-        , call_export(im, "internal.Hidden.mk"[String], vargs_one(vi32(1[I32])))
-        ));
-        print(show_i32(
-        , "guest.Box.nope(1) = "[String]
-        , call_export(im, "guest.Box.nope"[String], vargs_one(vi32(1[I32])))
-        ));
-        print(show_i32(
-        , "hidden_fn(1) = "[String]
-        , call_export(im, "hidden_fn"[String], vargs_one(vi32(1[I32])))
-        ));
-        print(show_i32(
-        , "guest.hidden_fn(1) = "[String]
-        , call_export(im, "guest.hidden_fn"[String], vargs_one(vi32(1[I32])))
-        ));
-        print(show_i32(
-        , "guest.Leak.mk(1) = "[String]
-        , call_export(im, "guest.Leak.mk"[String], vargs_one(vi32(1[I32])))
-        ))
-      }
-    , .(d: Lr_diag) {
-        print(string_concat(
-        , "load failed: "[String]
-        , string_concat(diag_message(Lr_diag.get(d)), "\n"[String])
-        ))
-      }
-    )
-  }
+      , .(im0: Lr_image) {
+          let im = Lr_image.get(im0);
+          print("exports:\n"[String]);
+          print_exports(im);
+          print(show_i32("Box roundtrip(7) = "[String], roundtrip_box(im)));
+          print(show_i32("get(seal(20), fst) = "[String], cps_via_guest(im)));
+          print(show_i32("get(mk((3, 9)), snd) = "[String], cps_via_ctor(im)));
+          print (
+            , show_i32 (
+                , "Token.mk(5) = "[String]
+                , call_export(im, "Token.mk"[String], vargs_one(vi32(5[I32])))
+                )
+            );
+          print (
+            , show_i32 (
+                , "Token.get(1) = "[String]
+                , call_export(im, "Token.get"[String], vargs_one(vi32(1[I32])))
+                )
+            );
+          print (
+            , show_i32 (
+                , "internal.Hidden.mk(1) = "[String]
+                , call_export(im, "internal.Hidden.mk"[String], vargs_one(vi32(1[I32])))
+                )
+            );
+          print (
+            , show_i32 (
+                , "guest.Box.nope(1) = "[String]
+                , call_export(im, "guest.Box.nope"[String], vargs_one(vi32(1[I32])))
+                )
+            );
+          print (
+            , show_i32 (
+                , "hidden_fn(1) = "[String]
+                , call_export(im, "hidden_fn"[String], vargs_one(vi32(1[I32])))
+                )
+            );
+          print (
+            , show_i32 (
+                , "guest.hidden_fn(1) = "[String]
+                , call_export(im, "guest.hidden_fn"[String], vargs_one(vi32(1[I32])))
+                )
+            );
+          print (
+            , show_i32 (
+                , "guest.Leak.mk(1) = "[String]
+                , call_export(im, "guest.Leak.mk"[String], vargs_one(vi32(1[I32])))
+                )
+            );
+        }
+      , .(d: Lr_diag) {
+          print (
+            , string_concat (
+                , "load failed: "[String]
+                , string_concat(diag_message(Lr_diag.get(d)), "\n"[String])
+                )
+            );
+        }
+      );
+  };
 }
 
 pub fn main() { with_guest_sources(run_guest) }

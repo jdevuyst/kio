@@ -11,5 +11,5 @@ pub fn main() {
   let _a = print_int(add(mul(2[Int], 3[Int]), 4[Int]));
   let _b = print_int(sub(5[Int], 8[Int]));
   let _c = print_int(add(2147483647[Int], 1[Int]));
-  print_int(mul(2147483647[Int], 2147483647[Int]))
+  print_int(mul(2147483647[Int], 2147483647[Int]));
 }

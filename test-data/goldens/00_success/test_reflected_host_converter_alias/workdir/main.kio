@@ -5,5 +5,5 @@ import runtime { type Text }
 
 equiv converted_alias(value: Text) {
   convert_alias(value);
-  value
+  value;
 }

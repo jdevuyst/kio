@@ -1,5 +1,5 @@
 mod main;
 
 rec {
-  type { Node: . | Node { mk; get } }
+  type { Node: . | Node { mk; get } };
 }

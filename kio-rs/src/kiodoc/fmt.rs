@@ -568,9 +568,11 @@ fn show(value: Name)->String{value}
 
     #[test]
     fn formats_variant_package_snippet() {
-        let source = "```kio {variant=package}\npkg pkg;\nbridge{pkg;}\n```\n";
-        let out = format_md(source).expect("format document");
-        assert!(out.contains("bridge {\n  pkg\n}"));
+        let expected = "```kio {variant=package}\npkg pkg;\n\nbridge {\n  pkg;\n}\n```\n";
+        for bridge in ["bridge{pkg}", "bridge{pkg;}"] {
+            let source = format!("```kio {{variant=package}}\npkg pkg;\n{bridge}\n```\n");
+            assert_eq!(format_md(&source).expect("format document"), expected);
+        }
     }
 
     #[test]

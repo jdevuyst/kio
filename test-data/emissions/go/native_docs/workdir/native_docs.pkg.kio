@@ -5,11 +5,11 @@ build {
 
   target go {
     out "out/go";
-    baseline v1_27
-  }
+    baseline v1_27;
+  };
 }
 
 bridge {
   testapi;
-  testapi/**
+  testapi/**;
 }

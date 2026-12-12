@@ -33,12 +33,14 @@ cd greeter
 kio init
 ```
 
-With no argument, `kio init` names the package after the current directory; pass a name to override it (`kio init greeter`). The package name must be a lowercase identifier containing at least one ASCII letter: `_a` and `_1a` are valid, but `_` and `_1` are not. Invalid names are rejected before any files are created. The command writes two files at the package root and prints what it created:
+With no argument, `kio init` uses the current directory name. Pass a name to override it, as in `kio init greeter`. Each word in a package name consists of lowercase ASCII letters followed by optional digits. Separate words with an underscore. Names may also have one leading underscore and any number of trailing underscores. For example, `_a` and `a1_b2` are valid. The command rejects `_`, `_1` and `_1a` before creating any files.
+
+The command writes two files at the package root and prints their absolute paths. Running it in `/projects/greeter` produces this output.
 
 ```text
 created Kio package `greeter`
-  greeter.pkg.kio
-  main.kio
+  /projects/greeter/greeter.pkg.kio
+  /projects/greeter/main.kio
 ```
 
 So the package starts as:
@@ -63,12 +65,12 @@ build {
 
   target js {
     out "out/js/";
-    baseline es2020
-  }
+    baseline es2020;
+  };
 }
 
 bridge {
-  main
+  main;
 }
 ```
 
@@ -94,7 +96,7 @@ host type String role(str);
 
 host fn print(p0: String);
 
-pub fn main() { print("hello from Kio\n"[String]) }
+pub fn main() { print("hello from Kio\n") }
 ```
 
 `String` here names a host-supplied type. `role(str)` admits string literals
@@ -202,7 +204,7 @@ Add a claim to `main.kio` that pins down `greeting`'s behavior:
 ```kio {@loop}
 equiv greeting_kio() {
   greeting("Kio"[String]);
-  string_concat("hello, "[String], "Kio"[String])
+  string_concat("hello, "[String], "Kio"[String]);
 }
 ```
 

@@ -123,7 +123,7 @@ accepts its value through a trailing block:
 
 ```kio {@identity_consumer}
 pure fn keep_block(value: .) {
-  identity_block { value }
+  identity_block { value };
 }
 ```
 
@@ -134,14 +134,14 @@ value, not a syntax tree. For example:
 
 ```kio {@identity_consumer}
 pure fn keep_pair(left: ., right: .) -> . & . {
-  identity_block { left; right }
+  identity_block { left; right };
 }
 ```
 
 Semicolons separate entries. A final semicolon does not discard the last
 expression or change the result. Product blocks admit expressions rather than
 local bindings. A product already stored in `clauses` remains one entry in
-`match(value) { clauses }`; the product's components are not wrapped in another
+`match (value) { clauses }`; the product's components are not wrapped in another
 product layer.
 
 There are three ways for a declaration to expose a block:
@@ -161,7 +161,7 @@ declaration entries can appear between descriptors without changing their order.
 A block call supplies every declared block. Its final prefix value, if present,
 and the projected block values form one right-associated product for one
 function stage. Earlier prefix groups remain separate stages.
-For example, `if(condition) { yes() } else { no() }` supplies the same arguments
+For example, `if (condition) { yes() } else { no() }` supplies the same arguments
 as `if(condition, .{ yes() }, .{ no() })`. Each `.{ … }` is a thunk, short for
 `.() { … }`. Only the selected branch runs. Once all blocks are present,
 ordinary macro residualization applies. There is no partial application within
@@ -178,7 +178,7 @@ generated code can choose whether to invoke it.
 An operator can also target a macro. A dotted operand slot wraps the whole
 parsed operand in a unit-domain thunk, independently of these block descriptors.
 For example, the control library's `op_macro _ && .__ { impl and }` makes
-`a && b` supply the same product as `and(a) { b }`. See
+`a && b` supply the same product as `and (a) { b }`. See
 [delayed operator operands](operators.md#delay-an-operand) for imports,
 grouping, and evaluation.
 
@@ -188,18 +188,18 @@ grouping, and evaluation.
 ### Calling a block macro
 
 A block-call head uses its local macro name, optionally grouped:
-`if(condition) { yes() } else { no() }` and `(if)(condition) { yes() } else { no() }`.
+`if (condition) { yes() } else { no() }` and `(if)(condition) { yes() } else { no() }`.
 Continuation labels follow their declared blocks. These are imported library
 names, rather than reserved control words. Renaming a macro does not change
 its syntax. At statement start, `let value { body }` belongs to native binding
-syntax; use `let(value) { body }` or an import alias for a macro named `let`.
+syntax; use `let (value) { body }` or an import alias for a macro named `let`.
 
 Written ordinary values between the head and first block are prefix arguments
-and always use an argument list: `match(value) { clauses }` and
-`form(left, right) { body() }`. The latter supplies one product, exactly as
-`form((left, right)) { body() }` does. To apply two prefix function stages,
-write `form(left)(right) { body() }`: `(left)` is the earlier stage and
-`right` combines with the block. Direct `form() { body() }` includes Unit in
+and always use an argument list: `match (value) { clauses }` and
+`form (left, right) { body() }`. The latter supplies one product, exactly as
+`form ((left, right)) { body() }` does. To apply two prefix function stages,
+write `form (left)(right) { body() }`: `(left)` is the earlier stage and
+`right` combines with the block. Direct `form () { body() }` includes Unit in
 that product, whereas `form { body() }` has no prefix value.
 Block calls infer all type arguments; their explicit prefixes contain only
 values. Names, literals and operator expressions all follow the same rule.
@@ -209,19 +209,19 @@ blocks are projected. With several written prefix groups, forward UFCS inserts i
 first and reverse UFCS into the last. Neither inserts into a projected block.
 
 The list also makes nested ownership clear. In
-`outer(convert(value)) { body() }`, `convert(value)` is a blockless prefix
+`outer (convert(value)) { body() }`, `convert(value)` is a blockless prefix
 argument. To supply another complete block call as the prefix, write
-`outer(inner(value) { first() }) { second() }`. Inside the prefix list,
+`outer (inner (value) { first() }) { second() }`. Inside the prefix list,
 operator expressions follow their ordinary grouping rules.
 
 Only a final labelled block can omit its wrapper braces around one complete
-nested unspliced block call. Thus `if(a) { first() } else if(b) { second() } else { last() }`
+nested unspliced block call. Thus `if (a) { first() } else if (b) { second() } else { last() }`
 has the same ownership as a braced nested call. If another block belongs to
 the outer call, keep the wrapper braces. The formatter performs this elision
 only when it preserves the comments. A spliced child keeps its label braces:
-`outer(a) { A } label { inner(b) { B }.<r }`. A reverse-spliced outer call
+`outer (a) { A } label { inner (b) { B }.<r }`. A reverse-spliced outer call
 also requires its final label braces:
-`outer(a) { A } label { inner(b) { B } }.<r`. Grouping the whole call does
+`outer (a) { A } label { inner (b) { B } }.<r`. Grouping the whole call does
 not waive this requirement, and the formatter retains the braces. Direct and
 forward calls keep the shorthand; ordinary deeper chains inside an explicit
 block may still use it. See [trailing-block UFCS](ufcs.md#calls-with-trailing-blocks)
@@ -385,7 +385,7 @@ elaborated call is accepted, even if the implementation discards its value.
 When a direct callback's parameter types are known, an independently typed body
 supplies its whole result. For example, `.[A](x: A) { x }` has type `[A] A -> A`
 whether you write it inline or assign it to a local first. In
-`match(()) { .[A](x: A) { x } }`, the branch is generic and `match` selects
+`match (()) { .[A](x: A) { x } }`, the branch is generic and `match` selects
 it at Unit. A written `-> A` expresses the same result explicitly.
 
 A callback whose result still needs context can learn it through a compatible
@@ -538,7 +538,7 @@ pure fn exercise(value: .) { make_identity(value) }
 ```kio {@macro_helper}
 pure fn identity_term(ct: __Comptime__, typ: __Type__) -> __Checked_term__ {
   let fn_type = __type_arrow__(ct, typ, typ);
-  __term_fn__(ct, fn_type, .(parameter: __Checked_term__) -> __Checked_term__ { parameter })
+  __term_fn__(ct, fn_type, .(parameter: __Checked_term__) -> __Checked_term__ { parameter });
 }
 ```
 

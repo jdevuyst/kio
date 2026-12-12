@@ -7,5 +7,5 @@ pub type {
   // member colon
 
   // payload
-  Greet: String
+  Greet: String;
 }

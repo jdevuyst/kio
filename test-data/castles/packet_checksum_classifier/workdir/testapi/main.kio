@@ -7,5 +7,5 @@ pub fn main() {
   print("packet checksum classifier\n");
   print(report.header());
   print(report.body());
-  print("summary valid=1 warn=1 reject=2\n")
+  print("summary valid=1 warn=1 reject=2\n");
 }

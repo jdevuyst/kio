@@ -3,11 +3,11 @@ pkg app;
 build {
   target js {
     out "out/js/";
-    baseline es2020
+    baseline es2020;
   };
 
   target (rust, "js") {
     out "out/native/";
-    baseline v1_100
-  }
+    baseline v1_100;
+  };
 }

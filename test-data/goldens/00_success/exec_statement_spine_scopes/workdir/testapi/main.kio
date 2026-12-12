@@ -19,7 +19,7 @@ fn scoped(input: String) -> String {
   print(";");
   print(read());
   print(";");
-  class(seed)
+  class(seed);
 }
 
 pub fn main() { print(scoped("inner")); print("\n") }

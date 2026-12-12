@@ -20,14 +20,14 @@ import pid/model {
   type Memory;
   type Previous_error;
   type Proportional;
-  type Step
+  type Step;
 }
 import testapi { type F64 }
 import testapi/arith as arith;
 
 fn control_output(bias: F64, proportional: F64, integral_term: F64, derivative_term: F64) -> F64 {
   let pi = arith.add_f64(proportional, integral_term);
-  arith.add_f64(bias, arith.add_f64(pi, derivative_term))
+  arith.add_f64(bias, arith.add_f64(pi, derivative_term));
 }
 
 pub fn update(target: F64, raw: F64, calibration: Calibration, gains: Gains, memory: Memory) -> Step {
@@ -39,25 +39,22 @@ pub fn update(target: F64, raw: F64, calibration: Calibration, gains: Gains, mem
   let integral_term = arith.mul_f64(gains.>select { Ki.get }, integral);
   let derivative_term = arith.mul_f64(gains.>select { Kd.get }, derivative);
   (
-  , Measured.mk(measured)
-  , Error.mk(error)
-  , Integral.mk(integral)
-  , Derivative.mk(derivative)
-  , Proportional.mk(proportional)
-  , Integral_term.mk(integral_term)
-  , Derivative_term.mk(derivative_term)
-  , Command.mk(control_output(
-    , gains.>select { Bias.get }
-    , proportional
-    , integral_term
-    , derivative_term
-    ))
-  )
+    , Measured.mk(measured)
+    , Error.mk(error)
+    , Integral.mk(integral)
+    , Derivative.mk(derivative)
+    , Proportional.mk(proportional)
+    , Integral_term.mk(integral_term)
+    , Derivative_term.mk(derivative_term)
+    , Command.mk (
+        , control_output(gains.>select { Bias.get }, proportional, integral_term, derivative_term)
+        )
+    );
 }
 
 pub fn memory_after(step: Step) -> Memory {
   (
-  , Previous_error.mk(step.>select { Error.get })
-  , Accumulated_error.mk(step.>select { Integral.get })
-  )
+    , Previous_error.mk(step.>select { Error.get })
+    , Accumulated_error.mk(step.>select { Integral.get })
+    );
 }

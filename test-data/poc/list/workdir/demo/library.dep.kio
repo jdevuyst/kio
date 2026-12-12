@@ -1,7 +1,7 @@
 dep library;
 
 source {
-  path "../list.pkg.kio"
+  path "../list.pkg.kio";
 }
 
 rehost library/list to list_host;

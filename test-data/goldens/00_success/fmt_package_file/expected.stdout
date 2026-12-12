@@ -7,19 +7,19 @@ build {
 
   target js {
     out "out/js/";
-    baseline es2020
+    baseline es2020;
   };
 
   target ts {
     out "out/ts/";
-    baseline v5_0
-  }
+    baseline v5_0;
+  };
 }
 
 bridge {
   fmt_package_file;
   fmt_package_file/main;
-  fmt_package_file/boxlib
+  fmt_package_file/boxlib;
 }
 // Package interface: the bridged modules whose host items and pub
 // exports form the package boundary.
@@ -30,17 +30,17 @@ build {
 
   target js {
     out "out/js/";
-    baseline es2020
+    baseline es2020;
   };
 
   target ts {
     out "out/ts/";
-    baseline v5_0
-  }
+    baseline v5_0;
+  };
 }
 
 bridge {
   fmt_package_file;
   fmt_package_file/main;
-  fmt_package_file/boxlib
+  fmt_package_file/boxlib;
 }

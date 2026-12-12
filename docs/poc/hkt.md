@@ -163,35 +163,35 @@ and projects through `Box.mk` / `Box.get`, `Identity` through its own:
 
 ```kio {@hkt}
 fn box_monad() -> Monad[Box] {
-  Monad.mk(.[A][B](m, k) { k(Box.get(m)) })
+  Monad.mk(.[A][B](m, k) { k(Box.get(m)) });
 }
 
 fn box_functor() -> Functor[Box] {
-  Functor.mk(.[A][B](step, value) { Box.mk(step(Box.get(value))) })
+  Functor.mk(.[A][B](step, value) { Box.mk(step(Box.get(value))) });
 }
 
 fn box_pure() -> Pure[Box] {
-  Pure.mk(.[A](x) { Box.mk(x) })
+  Pure.mk(.[A](x) { Box.mk(x) });
 }
 
 fn box_extract() -> Extract[Box] {
-  Extract.mk(.[A](m) { Box.get(m) })
+  Extract.mk(.[A](m) { Box.get(m) });
 }
 
 fn identity_monad() -> Monad[Identity] {
-  Monad.mk(.[A][B](m, k) { k(Identity.get(m)) })
+  Monad.mk(.[A][B](m, k) { k(Identity.get(m)) });
 }
 
 fn identity_functor() -> Functor[Identity] {
-  Functor.mk(.[A][B](step, value) { Identity.mk(step(Identity.get(value))) })
+  Functor.mk(.[A][B](step, value) { Identity.mk(step(Identity.get(value))) });
 }
 
 fn identity_pure() -> Pure[Identity] {
-  Pure.mk(.[A](x) { Identity.mk(x) })
+  Pure.mk(.[A](x) { Identity.mk(x) });
 }
 
 fn identity_extract() -> Extract[Identity] {
-  Extract.mk(.[A](m) { Identity.get(m) })
+  Extract.mk(.[A](m) { Identity.get(m) });
 }
 ```
 
@@ -223,7 +223,7 @@ through threaded instances, then project back out. The brand-generic part is
 // `F`, so the body threads the two instances and dispatches through their
 // members. Peel `x : F[A]` down to `A`, then re-lift back up to `F[A]`.
 fn rebrand[*F][A](pur: Pure[F], ext: Extract[F], x: F[A]) -> F[A] {
-  Pure.get(pur)(Extract.get(ext)(x))
+  Pure.get(pur)(Extract.get(ext)(x));
 }
 ```
 
@@ -240,13 +240,13 @@ the *concrete* nominal type's constructor, and supply that brand's instances:
 fn run_box(s: String) -> String {
   let branded = Box.mk(s);
   let rebranded = rebrand(box_pure(), box_extract(), branded);
-  Box.get(rebranded)
+  Box.get(rebranded);
 }
 
 fn run_identity(s: String) -> String {
   let branded = Identity.mk(s);
   let rebranded = rebrand(identity_pure(), identity_extract(), branded);
-  Identity.get(rebranded)
+  Identity.get(rebranded);
 }
 ```
 
@@ -264,12 +264,12 @@ pure `let`, all via imported `do` with the *projected* dictionary's `bind`:
 
 ```kio {@hkt}
 fn pipeline[*F](monad: Monad[F], pur: Pure[F], seed: F[String]) -> F[String] {
-  do(Monad.get(monad)) {
+  do (Monad.get(monad)) {
     let prefix <- seed;
     let middle = " ok"[String];
     let trailed <- Pure.get(pur)(string_concat(prefix, middle));
-    Pure.get(pur)(string_concat(trailed, "\n"[String]))
-  }
+    Pure.get(pur)(string_concat(trailed, "\n"[String]));
+  };
 }
 ```
 
@@ -297,13 +297,13 @@ against either brand:
 fn run_box_pipeline(s: String) -> String {
   let monad = box_monad();
   let seed = Box.mk(s);
-  Box.get(pipeline(monad, box_pure(), seed))
+  Box.get(pipeline(monad, box_pure(), seed));
 }
 
 fn run_identity_pipeline(s: String) -> String {
   let monad = identity_monad();
   let seed = Identity.mk(s);
-  Identity.get(pipeline(monad, identity_pure(), seed))
+  Identity.get(pipeline(monad, identity_pure(), seed));
 }
 ```
 
@@ -370,11 +370,11 @@ fn run_derived_functor(s: String) -> String {
   let functor = derived_identity_functor();
   let branded = Identity.mk(s);
   let mapped =
-    Functor.get(functor)[String][String](
-    , .(value) { string_concat(value, " ok\n"[String]) }
-    , branded
-    );
-  Identity.get(mapped)
+    Functor.get(functor)[String][String] (
+      , .(value) { string_concat(value, " ok\n"[String]) }
+      , branded
+      );
+  Identity.get(mapped);
 }
 ```
 
@@ -395,7 +395,7 @@ pub fn main() {
   print(run_identity("higher-kinded identity ok\n"[String]));
   print(run_box_pipeline("brand-generic pipeline over box"[String]));
   print(run_identity_pipeline("brand-generic pipeline over identity"[String]));
-  print(run_derived_functor("derived functor over identity"[String]))
+  print(run_derived_functor("derived functor over identity"[String]));
 }
 ```
 

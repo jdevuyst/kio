@@ -33,5 +33,5 @@ pub fn main() {
   print("f" $ "g" $ "h");
   print("\n");
   // The prefix operator also takes a complete binary expression.
-  print($$ "a" * "b")
+  print($$ "a" * "b");
 }

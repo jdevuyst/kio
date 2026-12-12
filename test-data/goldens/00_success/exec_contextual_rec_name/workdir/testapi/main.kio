@@ -10,5 +10,5 @@ fn rec(value: host.String) -> host.String { value }
 pub fn main() {
   let cont = "called rec\n"[host.String];
   io.print(forward("bare rec\n"[host.String]));
-  io.print(rec(cont))
+  io.print(rec(cont));
 }

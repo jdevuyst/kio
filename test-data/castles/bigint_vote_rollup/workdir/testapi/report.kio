@@ -19,5 +19,5 @@ pub fn row(name: String, values: I64 & U64 & I128) {
   print_u64(ballots);
   io.print(" ledger_i128=");
   print_i128(ledger);
-  io.print("\n")
+  io.print("\n");
 }

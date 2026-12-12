@@ -12,5 +12,5 @@ fn id[A](x: A) -> A { x }
 
 pub fn main() {
   let p = id[String -> .](.x. { print(x1) });
-  p("hello .#\n")
+  p("hello .#\n");
 }

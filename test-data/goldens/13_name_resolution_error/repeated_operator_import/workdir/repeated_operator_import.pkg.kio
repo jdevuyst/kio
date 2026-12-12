@@ -3,10 +3,10 @@ pkg repeated_operator_import;
 build {
   target js {
     out "out/js/";
-    baseline es2020
-  }
+    baseline es2020;
+  };
 }
 
 bridge {
-  main
+  main;
 }

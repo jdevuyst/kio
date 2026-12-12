@@ -24,7 +24,7 @@ pub type { Monad[*F]: [A][B] (F[A] & (A -> F[B])) -> F[B] { pub mk; pub get } }
 // value. No re-injection step is needed in the body — `k`'s
 // return type matches the bind function return type directly.
 fn identity_monad() -> Monad[Identity] {
-  Monad.mk(.[A][B](m, k) { k(Identity.get(m)) })
+  Monad.mk(.[A][B](m, k) { k(Identity.get(m)) });
 }
 
 // A `do`-block over `Monad.get(monad)`. Two binds
@@ -35,13 +35,13 @@ fn use_instance() -> String {
   let monad = identity_monad();
   let seed = Identity.mk("monad on identity"[String]);
   let result =
-    do(Monad.get(monad)) {
+    do (Monad.get(monad)) {
       let prefix <- seed;
       let middle = " ok"[String];
       let trailed <- Identity.mk(string_concat(prefix, middle));
-      Identity.mk(string_concat(trailed, "\n"[String]))
+      Identity.mk(string_concat(trailed, "\n"[String]));
     };
-  Identity.get(result)
+  Identity.get(result);
 }
 
 pub fn main() { print(use_instance()) }

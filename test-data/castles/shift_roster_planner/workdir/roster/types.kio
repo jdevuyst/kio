@@ -10,7 +10,7 @@ pub type Scorecard = {
   Rest_conflicts: I32;
   Fairness_penalty: I32;
   Preference_penalty: I32;
-  Total_score: I32
+  Total_score: I32;
 };
 
 pub type Worker_load = { Load: I32; Worker_name: String };

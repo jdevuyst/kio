@@ -5,15 +5,15 @@ import macros/control { macro if }
 import macros/match { macro match }
 
 equiv if_else_same_shape() {
-  if(.t) { () } else { () };
-  if(.t) { () } else { () }
+  if (.t) { () } else { () };
+  if (.t) { () } else { () };
 }
 
 equiv match_same_shape() {
-  match(.t[Bool]) {
-    .(_x: Bool) { () }
+  match (.t[Bool]) {
+    .(_x: Bool) { () };
   };
-  match(.t[Bool]) {
-    .(_y: Bool) { () }
-  }
+  match (.t[Bool]) {
+    .(_y: Bool) { () };
+  };
 }

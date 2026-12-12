@@ -22,8 +22,8 @@ pub fn main() {
   // right arm of `(I32 | String)`, then discriminate via match.
   let r = swap(lift("reorder_sum: forwarded\n"));
   let out =
-    match(r) {
-      (.(n: I32) { int_to_string(n) }, .(s: String) { s })
+    match (r) {
+      (.(n: I32) { int_to_string(n) }, .(s: String) { s });
     };
-  print(out)
+  print(out);
 }

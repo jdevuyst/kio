@@ -7,20 +7,20 @@ import host_descriptor {
   fn host_fn_id;
   fn host_id_eq;
   fn host_id_local;
-  fn host_id_module
+  fn host_id_module;
 }
 import host_descriptor {
   fn mk_roleless_host_type;
   fn param_kinds_cons;
   fn param_kinds_nil;
-  fn role_from_name
+  fn role_from_name;
 }
 import host_descriptor {
   type Host_fn;
   type Host_type;
   type Host_types;
   type Param_kinds;
-  type Role
+  type Role;
 }
 import host_descriptor { fn base_kind; fn host_types_cons; fn host_types_nil; fn mk_role_host_type }
 import host_descriptor { fn host_type_id; fn mk_host_fn; fn mk_host_id }
@@ -31,13 +31,13 @@ import loader {
   fn image_hostfns;
   fn instantiate_fuel;
   fn mk_diag;
-  fn un_load_outcome
+  fn un_load_outcome;
 }
 import loader {
   fn host_fn_bindings_cons;
   fn host_fn_bindings_nil;
   fn mk_host_adapter;
-  fn mk_host_fn_binding
+  fn mk_host_fn_binding;
 }
 import loader {
   type Apply_fuel;
@@ -53,14 +53,14 @@ import loader {
   type Str_out;
   type Sum_is_left;
   type Sum_payload;
-  type Unit_in
+  type Unit_in;
 }
 import loader {
   type Host_adapter;
   type Host_fn_binding;
   type Host_fn_bindings;
   type Hostfn;
-  type Hostfns
+  type Hostfns;
 }
 import loader { fn host_fn_binding_descriptor; fn host_fn_binding_groups; fn un_host_fn_bindings }
 import loader { fn hostfn_descriptor; fn hostfn_groups; fn un_hostfns }
@@ -84,7 +84,7 @@ import testapi/scalar {
   fn scalar_as_i32;
   fn scalar_as_str;
   fn scalar_of_bool;
-  fn scalar_of_i32
+  fn scalar_of_i32;
 }
 import testapi/scalar { fn scalar_of_str }
 import testapi/text { fn string_concat; fn string_eq }
@@ -96,7 +96,7 @@ import value {
   fn value_to_scalar;
   fn vhost;
   fn vhostfn;
-  fn vproduct
+  fn vproduct;
 }
 import value { fn vals_nil; fn vals_push; fn vunit }
 import value { type V_closure; type V_host; type V_hostfn; type V_product; type V_sum; type V_unit }
@@ -142,23 +142,23 @@ host fn guest_source_label(index: I32) -> String;
 host fn guest_source_text(index: I32) -> String;
 
 fn guest_sources() -> Sources {
-  loop(
-  , .(state: I32 & Sources) {
-      match(state) {
-        .(remaining: I32, sources: Sources) {
-          if(eq_i32(remaining, 0[I32])) {
-            widen_sum(sources)[(I32 & Sources) | Sources]
-          } else {
-            let index = sub_i32(remaining, 1[I32]);
-            widen_sum((index, cons((guest_source_label(index), guest_source_text(index)), sources)))[| (& I32
-            & Sources)
-            | Sources]
-          }
-        }
+  loop (
+    , .(state: I32 & Sources) {
+        match (state) {
+          .(remaining: I32, sources: Sources) {
+            if (eq_i32(remaining, 0[I32])) {
+              widen_sum(sources)[(I32 & Sources) | Sources];
+            } else {
+              let index = sub_i32(remaining, 1[I32]);
+              widen_sum (
+                , (index, cons((guest_source_label(index), guest_source_text(index)), sources))
+                )[(I32 & Sources) | Sources];
+            };
+          };
+        };
       }
-    }
-  , (guest_source_count(), nil[String & String])
-  )
+    , (guest_source_count(), nil[String & String])
+    );
 }
 
 host fn protocol_name() -> String;
@@ -218,200 +218,205 @@ host fn protocol_host_fn_group_slots(fn_index: I32, group_index: I32) -> I32;
 // The protocol adapter inventory and runtime `call` capability
 // ---------------------------------------------------------------------
 fn descriptor(module_name: String, local_name: String, signature: String) -> Host_fn {
-  mk_host_fn(mk_host_id(module_name, local_name), signature)
+  mk_host_fn(mk_host_id(module_name, local_name), signature);
 }
 
 fn make_pair_fst_descriptor() -> Host_fn {
-  descriptor(
-  , "driver"[String]
-  , "driver_make_pair_fst"[String]
-  , "((h{testapi.I32} & h{testapi.String}) & .) -> h{testapi.I32}"[String]
-  )
+  descriptor (
+    , "driver"[String]
+    , "driver_make_pair_fst"[String]
+    , "((h{testapi.I32} & h{testapi.String}) & .) -> h{testapi.I32}"[String]
+    );
 }
 
 fn apply_poly_value_descriptor() -> Host_fn {
-  descriptor(
-  , "driver"[String]
-  , "driver_apply_poly_value"[String]
-  , "((h{testapi.String} -> h{testapi.String}) & h{testapi.String}) -> "
-    "h{testapi.String}"[String]
-  )
+  descriptor (
+    , "driver"[String]
+    , "driver_apply_poly_value"[String]
+    , "((h{testapi.String} -> h{testapi.String}) & h{testapi.String}) -> "
+      "h{testapi.String}"[String]
+    );
 }
 
 fn step_apply_descriptor() -> Host_fn {
-  descriptor(
-  , "driver"[String]
-  , "driver_step_apply"[String]
-  , "(h{testapi.I32}) -> (h{testapi.I32}) -> h{testapi.I32}"[String]
-  )
+  descriptor (
+    , "driver"[String]
+    , "driver_step_apply"[String]
+    , "(h{testapi.I32}) -> (h{testapi.I32}) -> h{testapi.I32}"[String]
+    );
 }
 
 fn loop_reentry_descriptor() -> Host_fn {
-  descriptor(
-  , "testapi/iter"[String]
-  , "loop_reentry"[String]
-  , "[#0] [#1] ((((#0 -> #1) & #0) -> (#0 | #1)) & #0) -> #1"[String]
-  )
+  descriptor (
+    , "testapi/iter"[String]
+    , "loop_reentry"[String]
+    , "[#0] [#1] ((((#0 -> #1) & #0) -> (#0 | #1)) & #0) -> #1"[String]
+    );
 }
 
 fn reentry_step_descriptor() -> Host_fn {
-  descriptor(
-  , "driver"[String]
-  , "driver_reentry_step"[String]
-  , "[#0] [#1] (((#0 -> #1) & #0) -> (#0 | #1)) -> #0 -> (#0 | #1)"[String]
-  )
+  descriptor (
+    , "driver"[String]
+    , "driver_reentry_step"[String]
+    , "[#0] [#1] (((#0 -> #1) & #0) -> (#0 | #1)) -> #0 -> (#0 | #1)"[String]
+    );
 }
 
 fn reentry_run_descriptor() -> Host_fn {
-  descriptor(
-  , "driver"[String]
-  , "driver_reentry_run"[String]
-  , "[#0] [#1] (((#0 -> #1) & #0) -> (#0 | #1)) -> #0 -> #1"[String]
-  )
+  descriptor (
+    , "driver"[String]
+    , "driver_reentry_run"[String]
+    , "[#0] [#1] (((#0 -> #1) & #0) -> (#0 | #1)) -> #0 -> #1"[String]
+    );
 }
 
 fn cb_add3_descriptor() -> Host_fn {
-  descriptor(
-  , "driver"[String]
-  , "driver_cb_add3"[String]
-  , "(h{testapi.I32}) -> h{testapi.I32}"[String]
-  )
+  descriptor (
+    , "driver"[String]
+    , "driver_cb_add3"[String]
+    , "(h{testapi.I32}) -> h{testapi.I32}"[String]
+    );
 }
 
 fn cb_pair_descriptor() -> Host_fn {
-  descriptor(
-  , "driver"[String]
-  , "driver_cb_pair"[String]
-  , "() -> (h{testapi.I32} & h{testapi.String})"[String]
-  )
+  descriptor (
+    , "driver"[String]
+    , "driver_cb_pair"[String]
+    , "() -> (h{testapi.I32} & h{testapi.String})"[String]
+    );
 }
 
 fn forall_stage_descriptor() -> Host_fn {
-  descriptor("driver"[String], "driver_forall_stage"[String], "() -> ."[String])
+  descriptor("driver"[String], "driver_forall_stage"[String], "() -> ."[String]);
 }
 
 fn packed_reader_descriptor() -> Host_fn {
-  descriptor(
-  , "driver"[String]
-  , "packed_reader"[String]
-  , "(h{testapi.I32}) -> h{testapi.I32}"[String]
-  )
+  descriptor (
+    , "driver"[String]
+    , "packed_reader"[String]
+    , "(h{testapi.I32}) -> h{testapi.I32}"[String]
+    );
 }
 
 fn opaque_step_descriptor() -> Host_fn {
-  descriptor(
-  , "driver"[String]
-  , "driver_opaque_step"[String]
-  , "(h{testapi.I32}) -> h{testapi.I32}"[String]
-  )
+  descriptor (
+    , "driver"[String]
+    , "driver_opaque_step"[String]
+    , "(h{testapi.I32}) -> h{testapi.I32}"[String]
+    );
 }
 
 fn base_param_kinds(arity: I32) -> Param_kinds {
-  loop(
-  , .(state: I32 & Param_kinds) {
-      match(state) {
-        .(remaining: I32, kinds: Param_kinds) {
-          if(leq_i32(remaining, 0[I32])) {
-            widen_sum(kinds)[(I32 & Param_kinds) | Param_kinds]
-          } else {
-            widen_sum((sub_i32(remaining, 1[I32]), param_kinds_cons(base_kind(), kinds)))[| (& I32
-            & Param_kinds)
-            | Param_kinds]
-          }
-        }
+  loop (
+    , .(state: I32 & Param_kinds) {
+        match (state) {
+          .(remaining: I32, kinds: Param_kinds) {
+            if (leq_i32(remaining, 0[I32])) {
+              widen_sum(kinds)[(I32 & Param_kinds) | Param_kinds];
+            } else {
+              widen_sum((sub_i32(remaining, 1[I32]), param_kinds_cons(base_kind(), kinds))) [
+                | (I32 & Param_kinds)
+                | Param_kinds
+                ];
+            };
+          };
+        };
       }
-    }
-  , (arity, param_kinds_nil())
-  )
+    , (arity, param_kinds_nil())
+    );
 }
 
 fn protocol_host_type(index: I32) -> Host_type {
   let id = mk_host_id(protocol_host_type_module(index), protocol_host_type_leaf(index));
   let role_name = protocol_host_type_role(index);
-  if(string_eq(role_name, ""[String])) {
-    mk_roleless_host_type(id, base_param_kinds(protocol_host_type_arity(index)))
-  } else match(role_from_name(role_name)) {
+  if (string_eq(role_name, ""[String])) {
+    mk_roleless_host_type(id, base_param_kinds(protocol_host_type_arity(index)));
+  } else match (role_from_name(role_name)) {
     (
-    , .(role: Role) { mk_role_host_type(id, role) }
-    , .(_unknown: .) {
-        // The Rust projection is exhaustive over RoleFixture, so this
-        // branch is unreachable for a validated protocol.
-        mk_roleless_host_type(id, param_kinds_nil())
-      }
-    )
-  }
+      , .(role: Role) { mk_role_host_type(id, role) }
+      , .(_unknown: .) {
+          // The Rust projection is exhaustive over RoleFixture, so this
+          // branch is unreachable for a validated protocol.
+          mk_roleless_host_type(id, param_kinds_nil());
+        }
+      );
+  };
 }
 
 fn protocol_host_types() -> Host_types {
-  loop(
-  , .(state: I32 & Host_types) {
-      match(state) {
-        .(remaining: I32, types: Host_types) {
-          if(leq_i32(remaining, 0[I32])) {
-            widen_sum(types)[(I32 & Host_types) | Host_types]
-          } else {
-            let index = sub_i32(remaining, 1[I32]);
-            widen_sum((index, host_types_cons(protocol_host_type(index), types)))[| (& I32
-            & Host_types)
-            | Host_types]
-          }
-        }
+  loop (
+    , .(state: I32 & Host_types) {
+        match (state) {
+          .(remaining: I32, types: Host_types) {
+            if (leq_i32(remaining, 0[I32])) {
+              widen_sum(types)[(I32 & Host_types) | Host_types];
+            } else {
+              let index = sub_i32(remaining, 1[I32]);
+              widen_sum((index, host_types_cons(protocol_host_type(index), types))) [
+                | (I32 & Host_types)
+                | Host_types
+                ];
+            };
+          };
+        };
       }
-    }
-  , (protocol_host_type_count(), host_types_nil())
-  )
+    , (protocol_host_type_count(), host_types_nil())
+    );
 }
 
 fn protocol_host_fn_groups(fn_index: I32) -> Group_slots {
-  loop(
-  , .(state: I32 & Group_slots) {
-      match(state) {
-        .(remaining: I32, groups: Group_slots) {
-          if(leq_i32(remaining, 0[I32])) {
-            widen_sum(groups)[(I32 & Group_slots) | Group_slots]
-          } else {
-            let group_index = sub_i32(remaining, 1[I32]);
-            widen_sum((
-            , group_index
-            , group_slots_cons(protocol_host_fn_group_slots(fn_index, group_index), groups)
-            ))[(I32 & Group_slots) | Group_slots]
-          }
-        }
+  loop (
+    , .(state: I32 & Group_slots) {
+        match (state) {
+          .(remaining: I32, groups: Group_slots) {
+            if (leq_i32(remaining, 0[I32])) {
+              widen_sum(groups)[(I32 & Group_slots) | Group_slots];
+            } else {
+              let group_index = sub_i32(remaining, 1[I32]);
+              widen_sum (
+                , (
+                    , group_index
+                    , group_slots_cons(protocol_host_fn_group_slots(fn_index, group_index), groups)
+                    )
+                )[(I32 & Group_slots) | Group_slots];
+            };
+          };
+        };
       }
-    }
-  , (protocol_host_fn_group_count(fn_index), group_slots_nil())
-  )
+    , (protocol_host_fn_group_count(fn_index), group_slots_nil())
+    );
 }
 
 fn protocol_host_fn(index: I32) -> Host_fn_binding {
-  mk_host_fn_binding(
-  , descriptor(
-    , protocol_host_fn_module(index)
-    , protocol_host_fn_leaf(index)
-    , protocol_host_fn_signature(index)
-    )
-  , protocol_host_fn_groups(index)
-  )
+  mk_host_fn_binding (
+    , descriptor (
+        , protocol_host_fn_module(index)
+        , protocol_host_fn_leaf(index)
+        , protocol_host_fn_signature(index)
+        )
+    , protocol_host_fn_groups(index)
+    );
 }
 
 fn protocol_host_functions() -> Host_fn_bindings {
-  loop(
-  , .(state: I32 & Host_fn_bindings) {
-      match(state) {
-        .(remaining: I32, functions: Host_fn_bindings) {
-          if(leq_i32(remaining, 0[I32])) {
-            widen_sum(functions)[(I32 & Host_fn_bindings) | Host_fn_bindings]
-          } else {
-            let index = sub_i32(remaining, 1[I32]);
-            widen_sum((index, host_fn_bindings_cons(protocol_host_fn(index), functions)))[| (& I32
-            & Host_fn_bindings)
-            | Host_fn_bindings]
-          }
-        }
+  loop (
+    , .(state: I32 & Host_fn_bindings) {
+        match (state) {
+          .(remaining: I32, functions: Host_fn_bindings) {
+            if (leq_i32(remaining, 0[I32])) {
+              widen_sum(functions)[(I32 & Host_fn_bindings) | Host_fn_bindings];
+            } else {
+              let index = sub_i32(remaining, 1[I32]);
+              widen_sum((index, host_fn_bindings_cons(protocol_host_fn(index), functions))) [
+                | (I32 & Host_fn_bindings)
+                | Host_fn_bindings
+                ];
+            };
+          };
+        };
       }
-    }
-  , (protocol_host_fn_count(), host_fn_bindings_nil())
-  )
+    , (protocol_host_fn_count(), host_fn_bindings_nil())
+    );
 }
 
 fn protocol_host_adapter() -> Host_adapter {
@@ -421,35 +426,38 @@ fn protocol_host_adapter() -> Host_adapter {
   // host contract, and only this script's adapter admits it. The exact runtime
   // preflight below compares against `functions`, not this local extension.
   let adapter_functions =
-    if(string_eq(protocol_name(), "export-callback-roundtrip"[String])) {
-      host_fn_bindings_cons(
-      , mk_host_fn_binding(cb_add3_descriptor(), group_slots_cons(1[I32], group_slots_nil()))
-      , functions
-      )
-    } else if(string_eq(protocol_name(), "export-compound-input-once"[String])) {
-      host_fn_bindings_cons(
-      , mk_host_fn_binding(cb_pair_descriptor(), group_slots_cons(0[I32], group_slots_nil()))
-      , functions
-      )
-    } else if(string_eq(protocol_name(), "host-existential-roundtrip"[String])) {
-      host_fn_bindings_cons(
-      , mk_host_fn_binding(packed_reader_descriptor(), group_slots_cons(1[I32], group_slots_nil()))
-      , functions
-      )
-    } else if(string_eq(protocol_name(), "opaque-compound-roundtrip"[String])) {
-      host_fn_bindings_cons(
-      , mk_host_fn_binding(opaque_step_descriptor(), group_slots_cons(1[I32], group_slots_nil()))
-      , functions
-      )
+    if (string_eq(protocol_name(), "export-callback-roundtrip"[String])) {
+      host_fn_bindings_cons (
+        , mk_host_fn_binding(cb_add3_descriptor(), group_slots_cons(1[I32], group_slots_nil()))
+        , functions
+        );
+    } else if (string_eq(protocol_name(), "export-compound-input-once"[String])) {
+      host_fn_bindings_cons (
+        , mk_host_fn_binding(cb_pair_descriptor(), group_slots_cons(0[I32], group_slots_nil()))
+        , functions
+        );
+    } else if (string_eq(protocol_name(), "host-existential-roundtrip"[String])) {
+      host_fn_bindings_cons (
+        , mk_host_fn_binding (
+            , packed_reader_descriptor()
+            , group_slots_cons(1[I32], group_slots_nil())
+            )
+        , functions
+        );
+    } else if (string_eq(protocol_name(), "opaque-compound-roundtrip"[String])) {
+      host_fn_bindings_cons (
+        , mk_host_fn_binding(opaque_step_descriptor(), group_slots_cons(1[I32], group_slots_nil()))
+        , functions
+        );
     } else {
-      functions
+      functions;
     };
-  mk_host_adapter(protocol_host_types(), adapter_functions)
+  mk_host_adapter(protocol_host_types(), adapter_functions);
 }
 
 fn make_lit_protocol(text: String, host_type: Host_type) -> Value {
   let id = host_type_id(host_type);
-  vhost(make_scalar(text, protocol_literal_representation(host_id_module(id), host_id_local(id))))
+  vhost(make_scalar(text, protocol_literal_representation(host_id_module(id), host_id_local(id))));
 }
 
 // Runtime host declarations are retained independently from the public bridge
@@ -457,71 +465,75 @@ fn make_lit_protocol(text: String, host_type: Host_type) -> Value {
 // against the selected protocol once before evaluation so a private guest host
 // declaration cannot reach a capability belonging to some other protocol.
 fn protocol_group_slots_eq(left: Group_slots, right: Group_slots) -> Bool {
-  loop(
-  , .(state: Group_slots & Group_slots) {
-      match(state) {
-        .(left0: Group_slots, right0: Group_slots) {
-          match(un_group_slots(left0)) {
-            (
-            , .(left_slots: I32, left_rest: Group_slots) {
-                match(un_group_slots(right0)) {
-                  (
-                  , .(right_slots: I32, right_rest: Group_slots) {
-                      if(eq_i32(left_slots, right_slots)) {
-                        widen_sum((left_rest, right_rest))[(Group_slots & Group_slots) | Bool]
-                      } else {
-                        widen_sum(.f[Bool])[(Group_slots & Group_slots) | Bool]
-                      }
-                    }
-                  , .(_right_empty: .) { widen_sum(.f[Bool])[(Group_slots & Group_slots) | Bool] }
-                  )
-                }
-              }
-            , .(_left_empty: .) {
-                match(un_group_slots(right0)) {
-                  (
-                  , .(_right_head: I32, _right_tail: Group_slots) {
-                      widen_sum(.f[Bool])[(Group_slots & Group_slots) | Bool]
-                    }
-                  , .(_right_empty: .) { widen_sum(.t[Bool])[(Group_slots & Group_slots) | Bool] }
-                  )
-                }
-              }
-            )
-          }
-        }
+  loop (
+    , .(state: Group_slots & Group_slots) {
+        match (state) {
+          .(left0: Group_slots, right0: Group_slots) {
+            match (un_group_slots(left0)) {
+              (
+                , .(left_slots: I32, left_rest: Group_slots) {
+                    match (un_group_slots(right0)) {
+                      (
+                        , .(right_slots: I32, right_rest: Group_slots) {
+                            if (eq_i32(left_slots, right_slots)) {
+                              widen_sum((left_rest, right_rest))[(Group_slots & Group_slots) | Bool];
+                            } else {
+                              widen_sum(.f[Bool])[(Group_slots & Group_slots) | Bool];
+                            };
+                          }
+                        , .(_right_empty: .) {
+                            widen_sum(.f[Bool])[(Group_slots & Group_slots) | Bool];
+                          }
+                        );
+                    };
+                  }
+                , .(_left_empty: .) {
+                    match (un_group_slots(right0)) {
+                      (
+                        , .(_right_head: I32, _right_tail: Group_slots) {
+                            widen_sum(.f[Bool])[(Group_slots & Group_slots) | Bool];
+                          }
+                        , .(_right_empty: .) {
+                            widen_sum(.t[Bool])[(Group_slots & Group_slots) | Bool];
+                          }
+                        );
+                    };
+                  }
+                );
+            };
+          };
+        };
       }
-    }
-  , (left, right)
-  )
+    , (left, right)
+    );
 }
 
 fn protocol_binding_matches_hostfn(binding: Host_fn_binding, hostfn: Hostfn) -> Bool {
-  if(host_fn_eq(host_fn_binding_descriptor(binding), hostfn_descriptor(hostfn))) {
-    protocol_group_slots_eq(host_fn_binding_groups(binding), hostfn_groups(hostfn))
+  if (host_fn_eq(host_fn_binding_descriptor(binding), hostfn_descriptor(hostfn))) {
+    protocol_group_slots_eq(host_fn_binding_groups(binding), hostfn_groups(hostfn));
   } else {
-    .f[Bool]
-  }
+    .f[Bool];
+  };
 }
 
 fn protocol_has_runtime_hostfn(hostfn: Hostfn, bindings: Host_fn_bindings) -> Bool {
-  loop(
-  , .(remaining: Host_fn_bindings) {
-      match(un_host_fn_bindings(remaining)) {
-        (
-        , .(binding: Host_fn_binding, rest: Host_fn_bindings) {
-            if(protocol_binding_matches_hostfn(binding, hostfn)) {
-              widen_sum(.t[Bool])[Host_fn_bindings | Bool]
-            } else {
-              widen_sum(rest)[Host_fn_bindings | Bool]
-            }
-          }
-        , .(_empty: .) { widen_sum(.f[Bool])[Host_fn_bindings | Bool] }
-        )
+  loop (
+    , .(remaining: Host_fn_bindings) {
+        match (un_host_fn_bindings(remaining)) {
+          (
+            , .(binding: Host_fn_binding, rest: Host_fn_bindings) {
+                if (protocol_binding_matches_hostfn(binding, hostfn)) {
+                  widen_sum(.t[Bool])[Host_fn_bindings | Bool];
+                } else {
+                  widen_sum(rest)[Host_fn_bindings | Bool];
+                };
+              }
+            , .(_empty: .) { widen_sum(.f[Bool])[Host_fn_bindings | Bool] }
+            );
+        };
       }
-    }
-  , bindings
-  )
+    , bindings
+    );
 }
 
 fn protocol_runtime_hostfns_match(runtime: Hostfns) -> Bool {
@@ -529,99 +541,99 @@ fn protocol_runtime_hostfns_match(runtime: Hostfns) -> Bool {
   // Membership plus cardinality is set equality here: package loading rejects
   // conflicting duplicate host identities and deduplicates repeated imports,
   // while the shared protocol registry rejects duplicate contract identities.
-  loop(
-  , .(state: Hostfns & I32) {
-      match(state) {
-        .(remaining: Hostfns, unmatched: I32) {
-          match(un_hostfns(remaining)) {
-            (
-            , .(hostfn: Hostfn, rest: Hostfns) {
-                if(protocol_has_runtime_hostfn(hostfn, protocol_functions)) {
-                  widen_sum((rest, sub_i32(unmatched, 1[I32])))[(Hostfns & I32) | Bool]
-                } else {
-                  widen_sum(.f[Bool])[(Hostfns & I32) | Bool]
-                }
-              }
-            , .(_empty: .) { widen_sum(eq_i32(unmatched, 0[I32]))[(Hostfns & I32) | Bool] }
-            )
-          }
-        }
+  loop (
+    , .(state: Hostfns & I32) {
+        match (state) {
+          .(remaining: Hostfns, unmatched: I32) {
+            match (un_hostfns(remaining)) {
+              (
+                , .(hostfn: Hostfn, rest: Hostfns) {
+                    if (protocol_has_runtime_hostfn(hostfn, protocol_functions)) {
+                      widen_sum((rest, sub_i32(unmatched, 1[I32])))[(Hostfns & I32) | Bool];
+                    } else {
+                      widen_sum(.f[Bool])[(Hostfns & I32) | Bool];
+                    };
+                  }
+                , .(_empty: .) { widen_sum(eq_i32(unmatched, 0[I32]))[(Hostfns & I32) | Bool] }
+                );
+            };
+          };
+        };
       }
-    }
-  , (runtime, protocol_host_fn_count())
-  )
+    , (runtime, protocol_host_fn_count())
+    );
 }
 
 // The guest-side i32 payload of a host scalar value, or `()`.
 fn as_i32(v: Value) -> . | I32 {
-  match(value_to_scalar(v)) {
-    (.(s: Scalar) { scalar_as_i32(s) }, .(_no: .) { widen_sum(())[. | I32] })
-  }
+  match (value_to_scalar(v)) {
+    (.(s: Scalar) { scalar_as_i32(s) }, .(_no: .) { widen_sum(())[. | I32] });
+  };
 }
 
 fn as_str(v: Value) -> . | String {
-  match(value_to_scalar(v)) {
-    (.(s: Scalar) { scalar_as_str(s) }, .(_no: .) { widen_sum(())[. | String] })
-  }
+  match (value_to_scalar(v)) {
+    (.(s: Scalar) { scalar_as_str(s) }, .(_no: .) { widen_sum(())[. | String] });
+  };
 }
 
 fn vi32(n: I32) -> Value { vhost(scalar_of_i32(n)) }
 
 fn arm_add_count(dom: Value) -> Call_result {
-  match(un_value(dom)) {
+  match (un_value(dom)) {
     (
-    , .(_c: V_closure) { call_stuck("add_count expected two i32 values"[String]) }
-    , .(_f: V_hostfn) { call_stuck("add_count expected two i32 values"[String]) }
-    , .(p: V_product) {
-        match(V_product.get(p)) {
-          .(a: Value, b: Value) {
-            match(as_i32(a)) {
-              (
-              , .(x: I32) {
-                  match(as_i32(b)) {
-                    (
-                    , .(y: I32) { call_done(vi32(add_i32(x, y))) }
-                    , .(_nob: .) { call_stuck("add_count expected two i32 values"[String]) }
-                    )
-                  }
-                }
-              , .(_noa: .) { call_stuck("add_count expected two i32 values"[String]) }
-              )
-            }
-          }
+      , .(_c: V_closure) { call_stuck("add_count expected two i32 values"[String]) }
+      , .(_f: V_hostfn) { call_stuck("add_count expected two i32 values"[String]) }
+      , .(p: V_product) {
+          match (V_product.get(p)) {
+            .(a: Value, b: Value) {
+              match (as_i32(a)) {
+                (
+                  , .(x: I32) {
+                      match (as_i32(b)) {
+                        (
+                          , .(y: I32) { call_done(vi32(add_i32(x, y))) }
+                          , .(_nob: .) { call_stuck("add_count expected two i32 values"[String]) }
+                          );
+                      };
+                    }
+                  , .(_noa: .) { call_stuck("add_count expected two i32 values"[String]) }
+                  );
+              };
+            };
+          };
         }
-      }
-    , .(_s: V_sum) { call_stuck("add_count expected two i32 values"[String]) }
-    , .(_u: V_unit) { call_stuck("add_count expected two i32 values"[String]) }
-    , .(_h: V_host) { call_stuck("add_count expected two i32 values"[String]) }
-    )
-  }
+      , .(_s: V_sum) { call_stuck("add_count expected two i32 values"[String]) }
+      , .(_u: V_unit) { call_stuck("add_count expected two i32 values"[String]) }
+      , .(_h: V_host) { call_stuck("add_count expected two i32 values"[String]) }
+      );
+  };
 }
 
 fn arm_count_to_string(dom: Value) -> Call_result {
-  match(as_i32(dom)) {
+  match (as_i32(dom)) {
     (
-    , .(n: I32) { call_done(vhost(scalar_of_str(int_to_string(n)))) }
-    , .(_no: .) { call_stuck("count_to_string expected an i32 value"[String]) }
-    )
-  }
+      , .(n: I32) { call_done(vhost(scalar_of_str(int_to_string(n)))) }
+      , .(_no: .) { call_stuck("count_to_string expected an i32 value"[String]) }
+      );
+  };
 }
 
 fn arm_staged(dom: Value) -> Call_result {
-  match(un_value(dom)) {
+  match (un_value(dom)) {
     (
-    , .(_closure: V_closure) { call_stuck("staged expected a product domain"[String]) }
-    , .(_hostfn: V_hostfn) { call_stuck("staged expected a product domain"[String]) }
-    , .(product: V_product) {
-        match(V_product.get(product)) {
-          .(_first: Value, second: Value) { call_done(second) }
+      , .(_closure: V_closure) { call_stuck("staged expected a product domain"[String]) }
+      , .(_hostfn: V_hostfn) { call_stuck("staged expected a product domain"[String]) }
+      , .(product: V_product) {
+          match (V_product.get(product)) {
+            .(_first: Value, second: Value) { call_done(second) };
+          };
         }
-      }
-    , .(_sum: V_sum) { call_stuck("staged expected a product domain"[String]) }
-    , .(_unit: V_unit) { call_stuck("staged expected a product domain"[String]) }
-    , .(_host: V_host) { call_stuck("staged expected a product domain"[String]) }
-    )
-  }
+      , .(_sum: V_sum) { call_stuck("staged expected a product domain"[String]) }
+      , .(_unit: V_unit) { call_stuck("staged expected a product domain"[String]) }
+      , .(_host: V_host) { call_stuck("staged expected a product domain"[String]) }
+      );
+  };
 }
 
 // `make_pair(n, s) -> I32 & String` — the domain product IS the result
@@ -633,170 +645,182 @@ fn arm_staged(dom: Value) -> Call_result {
 // this arm asks the machine to apply and re-dispatches
 // `driver_make_pair_fst` with the result.
 fn arm_make_pair(dom: Value) -> Call_result {
-  match(un_value(dom)) {
+  match (un_value(dom)) {
     (
-    , .(pr: V_product) {
-        match(V_product.get(pr)) {
-          .(a: Value, b: Value) {
-            match(un_value(a)) {
-              (
-              , .(_c: V_closure) { call_apply_then(a, b, make_pair_fst_descriptor(), vunit()) }
-              , .(_hf: V_hostfn) { call_apply_then(a, b, make_pair_fst_descriptor(), vunit()) }
-              , .(_p2: V_product) { call_done(dom) }
-              , .(_s: V_sum) { call_done(dom) }
-              , .(_u: V_unit) { call_done(dom) }
-              , .(_h: V_host) { call_done(dom) }
-              )
-            }
-          }
+      , .(pr: V_product) {
+          match (V_product.get(pr)) {
+            .(a: Value, b: Value) {
+              match (un_value(a)) {
+                (
+                  , .(_c: V_closure) { call_apply_then(a, b, make_pair_fst_descriptor(), vunit()) }
+                  , .(_hf: V_hostfn) { call_apply_then(a, b, make_pair_fst_descriptor(), vunit()) }
+                  , .(_p2: V_product) { call_done(dom) }
+                  , .(_s: V_sum) { call_done(dom) }
+                  , .(_u: V_unit) { call_done(dom) }
+                  , .(_h: V_host) { call_done(dom) }
+                  );
+              };
+            };
+          };
         }
-      }
-    , .(_c: V_closure) { call_stuck("make_pair expected a product domain"[String]) }
-    , .(_hf: V_hostfn) { call_stuck("make_pair expected a product domain"[String]) }
-    , .(_s: V_sum) { call_stuck("make_pair expected a product domain"[String]) }
-    , .(_u: V_unit) { call_stuck("make_pair expected a product domain"[String]) }
-    , .(_h: V_host) { call_stuck("make_pair expected a product domain"[String]) }
-    )
-  }
+      , .(_c: V_closure) { call_stuck("make_pair expected a product domain"[String]) }
+      , .(_hf: V_hostfn) { call_stuck("make_pair expected a product domain"[String]) }
+      , .(_s: V_sum) { call_stuck("make_pair expected a product domain"[String]) }
+      , .(_u: V_unit) { call_stuck("make_pair expected a product domain"[String]) }
+      , .(_h: V_host) { call_stuck("make_pair expected a product domain"[String]) }
+      );
+  };
 }
 
 // The re-dispatch after `make_pair`'s requested application: project the
 // build result's first component.
 fn arm_make_pair_fst(dom: Value) -> Call_result {
-  match(un_value(dom)) {
+  match (un_value(dom)) {
     (
-    , .(pr: V_product) {
-        match(V_product.get(pr)) {
-          .(result: Value, _state: Value) {
-            match(un_value(result)) {
-              (
-              , .(rp: V_product) {
-                  match(V_product.get(rp)) {
-                    .(x: Value, _y: Value) { call_done(x) }
-                  }
-                }
-              , .(_c: V_closure) { call_stuck("make_pair's build returned a non-product"[String]) }
-              , .(_hf: V_hostfn) { call_stuck("make_pair's build returned a non-product"[String]) }
-              , .(_s: V_sum) { call_stuck("make_pair's build returned a non-product"[String]) }
-              , .(_u: V_unit) { call_stuck("make_pair's build returned a non-product"[String]) }
-              , .(_h: V_host) { call_stuck("make_pair's build returned a non-product"[String]) }
-              )
-            }
-          }
+      , .(pr: V_product) {
+          match (V_product.get(pr)) {
+            .(result: Value, _state: Value) {
+              match (un_value(result)) {
+                (
+                  , .(rp: V_product) {
+                      match (V_product.get(rp)) {
+                        .(x: Value, _y: Value) { call_done(x) };
+                      };
+                    }
+                  , .(_c: V_closure) {
+                      call_stuck("make_pair's build returned a non-product"[String]);
+                    }
+                  , .(_hf: V_hostfn) {
+                      call_stuck("make_pair's build returned a non-product"[String]);
+                    }
+                  , .(_s: V_sum) { call_stuck("make_pair's build returned a non-product"[String]) }
+                  , .(_u: V_unit) { call_stuck("make_pair's build returned a non-product"[String]) }
+                  , .(_h: V_host) { call_stuck("make_pair's build returned a non-product"[String]) }
+                  );
+              };
+            };
+          };
         }
-      }
-    , .(_c: V_closure) { call_stuck("driver_make_pair_fst expected (result & state)"[String]) }
-    , .(_hf: V_hostfn) { call_stuck("driver_make_pair_fst expected (result & state)"[String]) }
-    , .(_s: V_sum) { call_stuck("driver_make_pair_fst expected (result & state)"[String]) }
-    , .(_u: V_unit) { call_stuck("driver_make_pair_fst expected (result & state)"[String]) }
-    , .(_h: V_host) { call_stuck("driver_make_pair_fst expected (result & state)"[String]) }
-    )
-  }
+      , .(_c: V_closure) { call_stuck("driver_make_pair_fst expected (result & state)"[String]) }
+      , .(_hf: V_hostfn) { call_stuck("driver_make_pair_fst expected (result & state)"[String]) }
+      , .(_s: V_sum) { call_stuck("driver_make_pair_fst expected (result & state)"[String]) }
+      , .(_u: V_unit) { call_stuck("driver_make_pair_fst expected (result & state)"[String]) }
+      , .(_h: V_host) { call_stuck("driver_make_pair_fst expected (result & state)"[String]) }
+      );
+  };
 }
 
 // `call_step(step, seed)`: apply the guest's step closure to
 // `(seed, ("compound-callback", true))` — the canonical driver's exact
 // argument — and the application's result is the host call's result.
 fn arm_call_step(dom: Value) -> Call_result {
-  match(un_value(dom)) {
+  match (un_value(dom)) {
     (
-    , .(pr: V_product) {
-        match(V_product.get(pr)) {
-          .(step: Value, seed: Value) {
-            call_apply(
-            , step
-            , vproduct(
-              , seed
-              , vproduct(
-                , vhost(scalar_of_str("compound-callback"[String]))
-                , vhost(scalar_of_bool(.t[Bool]))
-                )
-              )
-            )
-          }
+      , .(pr: V_product) {
+          match (V_product.get(pr)) {
+            .(step: Value, seed: Value) {
+              call_apply (
+                , step
+                , vproduct (
+                    , seed
+                    , vproduct (
+                        , vhost(scalar_of_str("compound-callback"[String]))
+                        , vhost(scalar_of_bool(.t[Bool]))
+                        )
+                    )
+                );
+            };
+          };
         }
-      }
-    , .(_c: V_closure) { call_stuck("call_step expected (step & seed)"[String]) }
-    , .(_hf: V_hostfn) { call_stuck("call_step expected (step & seed)"[String]) }
-    , .(_s: V_sum) { call_stuck("call_step expected (step & seed)"[String]) }
-    , .(_u: V_unit) { call_stuck("call_step expected (step & seed)"[String]) }
-    , .(_h: V_host) { call_stuck("call_step expected (step & seed)"[String]) }
-    )
-  }
+      , .(_c: V_closure) { call_stuck("call_step expected (step & seed)"[String]) }
+      , .(_hf: V_hostfn) { call_stuck("call_step expected (step & seed)"[String]) }
+      , .(_s: V_sum) { call_stuck("call_step expected (step & seed)"[String]) }
+      , .(_u: V_unit) { call_stuck("call_step expected (step & seed)"[String]) }
+      , .(_h: V_host) { call_stuck("call_step expected (step & seed)"[String]) }
+      );
+  };
 }
 
 // `apply_poly(f)`: instantiate the guest's rank-N closure, then apply the
 // resulting value closure to a host string.
 fn arm_apply_poly(dom: Value) -> Call_result {
-  call_apply_then(
-  , dom
-  , vunit()
-  , apply_poly_value_descriptor()
-  , vhost(scalar_of_str("rank-n\n"[String]))
-  )
+  call_apply_then (
+    , dom
+    , vunit()
+    , apply_poly_value_descriptor()
+    , vhost(scalar_of_str("rank-n\n"[String]))
+    );
 }
 
 // Re-dispatch after the erased type stage, preserving the string argument
 // while the evaluator applies the returned value closure.
 fn arm_apply_poly_value(dom: Value) -> Call_result {
-  match(un_value(dom)) {
+  match (un_value(dom)) {
     (
-    , .(pr: V_product) {
-        match(V_product.get(pr)) {
-          .(f: Value, arg: Value) { call_apply(f, arg) }
+      , .(pr: V_product) {
+          match (V_product.get(pr)) {
+            .(f: Value, arg: Value) { call_apply(f, arg) };
+          };
         }
-      }
-    , .(_c: V_closure) {
-        call_stuck("driver_apply_poly_value expected (function & argument)"[String])
-      }
-    , .(_hf: V_hostfn) {
-        call_stuck("driver_apply_poly_value expected (function & argument)"[String])
-      }
-    , .(_s: V_sum) { call_stuck("driver_apply_poly_value expected (function & argument)"[String]) }
-    , .(_u: V_unit) { call_stuck("driver_apply_poly_value expected (function & argument)"[String]) }
-    , .(_h: V_host) { call_stuck("driver_apply_poly_value expected (function & argument)"[String]) }
-    )
-  }
+      , .(_c: V_closure) {
+          call_stuck("driver_apply_poly_value expected (function & argument)"[String]);
+        }
+      , .(_hf: V_hostfn) {
+          call_stuck("driver_apply_poly_value expected (function & argument)"[String]);
+        }
+      , .(_s: V_sum) {
+          call_stuck("driver_apply_poly_value expected (function & argument)"[String]);
+        }
+      , .(_u: V_unit) {
+          call_stuck("driver_apply_poly_value expected (function & argument)"[String]);
+        }
+      , .(_h: V_host) {
+          call_stuck("driver_apply_poly_value expected (function & argument)"[String]);
+        }
+      );
+  };
 }
 
 fn render_i32(v: Value) -> String {
-  match(as_i32(v)) {
-    (.(n: I32) { int_to_string(n) }, .(_no: .) { "sum_to_string expected an i32 payload"[String] })
-  }
+  match (as_i32(v)) {
+    (.(n: I32) { int_to_string(n) }, .(_no: .) { "sum_to_string expected an i32 payload"[String] });
+  };
 }
 
 fn render_str(v: Value) -> String {
-  match(value_to_scalar(v)) {
+  match (value_to_scalar(v)) {
     (
-    , .(s: Scalar) {
-        match(scalar_as_str(s)) {
-          (.(t: String) { t }, .(_no: .) { "sum_to_string expected a string payload"[String] })
+      , .(s: Scalar) {
+          match (scalar_as_str(s)) {
+            (.(t: String) { t }, .(_no: .) { "sum_to_string expected a string payload"[String] });
+          };
         }
-      }
-    , .(_no: .) { "sum_to_string expected a scalar payload"[String] }
-    )
-  }
+      , .(_no: .) { "sum_to_string expected a scalar payload"[String] }
+      );
+  };
 }
 
 // `sum_to_string(I32 | String) -> String` — the canonical body renders a
 // left (i32) numerically and passes a right (string) through.
 fn arm_sum_to_string(dom: Value) -> Call_result {
-  match(un_value(dom)) {
+  match (un_value(dom)) {
     (
-    , .(_c: V_closure) { call_stuck("sum_to_string expected a sum"[String]) }
-    , .(_f: V_hostfn) { call_stuck("sum_to_string expected a sum"[String]) }
-    , .(_p: V_product) { call_stuck("sum_to_string expected a sum"[String]) }
-    , .(sm: V_sum) {
-        match(V_sum.get(sm)) {
-          .(sd: Side, payload: Value) {
-            call_done(vhost(scalar_of_str(side_select(render_i32(payload), render_str(payload), sd))))
-          }
+      , .(_c: V_closure) { call_stuck("sum_to_string expected a sum"[String]) }
+      , .(_f: V_hostfn) { call_stuck("sum_to_string expected a sum"[String]) }
+      , .(_p: V_product) { call_stuck("sum_to_string expected a sum"[String]) }
+      , .(sm: V_sum) {
+          match (V_sum.get(sm)) {
+            .(sd: Side, payload: Value) {
+              call_done (
+                , vhost(scalar_of_str(side_select(render_i32(payload), render_str(payload), sd)))
+                );
+            };
+          };
         }
-      }
-    , .(_u: V_unit) { call_stuck("sum_to_string expected a sum"[String]) }
-    , .(_h: V_host) { call_stuck("sum_to_string expected a sum"[String]) }
-    )
-  }
+      , .(_u: V_unit) { call_stuck("sum_to_string expected a sum"[String]) }
+      , .(_h: V_host) { call_stuck("sum_to_string expected a sum"[String]) }
+      );
+  };
 }
 
 // `make_step(delta) -> I32 -> I32` — the returned closure is a partially
@@ -804,530 +828,589 @@ fn arm_sum_to_string(dom: Value) -> Call_result {
 // contract; the remaining group and accumulated `delta` carry the partial
 // application state until `driver_step_apply` fires with `(delta, n)`.
 fn arm_make_step(dom: Value) -> Call_result {
-  call_done(vhostfn(
-  , step_apply_descriptor()
-  , group_slots_cons(1[I32], group_slots_nil())
-  , vals_push(dom, vals_nil())
-  ))
+  call_done (
+    , vhostfn (
+        , step_apply_descriptor()
+        , group_slots_cons(1[I32], group_slots_nil())
+        , vals_push(dom, vals_nil())
+        )
+    );
 }
 
 fn reentry_callback(descriptor: Host_fn, step: Value) -> Value {
-  vhostfn(descriptor, group_slots_cons(1[I32], group_slots_nil()), vals_push(step, vals_nil()))
+  vhostfn(descriptor, group_slots_cons(1[I32], group_slots_nil()), vals_push(step, vals_nil()));
 }
 
 fn arm_loop_reentry(dom: Value) -> Call_result {
-  match(un_value(dom)) {
+  match (un_value(dom)) {
     (
-    , .(pair: V_product) {
-        match(V_product.get(pair)) {
-          .(step: Value, state: Value) {
-            call_fold(reentry_callback(reentry_step_descriptor(), step), state)
-          }
+      , .(pair: V_product) {
+          match (V_product.get(pair)) {
+            .(step: Value, state: Value) {
+              call_fold(reentry_callback(reentry_step_descriptor(), step), state);
+            };
+          };
         }
-      }
-    , .(_other: V_closure | V_hostfn | V_sum | V_unit | V_host) {
-        call_stuck("loop_reentry expected (step & state)"[String])
-      }
-    )
-  }
+      , .(_other: V_closure | V_hostfn | V_sum | V_unit | V_host) {
+          call_stuck("loop_reentry expected (step & state)"[String]);
+        }
+      );
+  };
 }
 
 fn arm_reentry_step(dom: Value) -> Call_result {
-  match(un_value(dom)) {
+  match (un_value(dom)) {
     (
-    , .(pair: V_product) {
-        match(V_product.get(pair)) {
-          .(step: Value, state: Value) {
-            let reenter = reentry_callback(reentry_run_descriptor(), step);
-            call_apply(step, vproduct(reenter, state))
-          }
+      , .(pair: V_product) {
+          match (V_product.get(pair)) {
+            .(step: Value, state: Value) {
+              let reenter = reentry_callback(reentry_run_descriptor(), step);
+              call_apply(step, vproduct(reenter, state));
+            };
+          };
         }
-      }
-    , .(_other: V_closure | V_hostfn | V_sum | V_unit | V_host) {
-        call_stuck("re-entry step expected (step & state)"[String])
-      }
-    )
-  }
+      , .(_other: V_closure | V_hostfn | V_sum | V_unit | V_host) {
+          call_stuck("re-entry step expected (step & state)"[String]);
+        }
+      );
+  };
 }
 
 // The fired step: `(delta, n) -> delta + n` (the canonical `make_step`
 // body's addition).
 fn arm_step_apply(dom: Value) -> Call_result {
-  match(un_value(dom)) {
+  match (un_value(dom)) {
     (
-    , .(_c: V_closure) { call_stuck("driver_step_apply expected two i32s"[String]) }
-    , .(_f: V_hostfn) { call_stuck("driver_step_apply expected two i32s"[String]) }
-    , .(p: V_product) {
-        match(V_product.get(p)) {
-          .(a: Value, b: Value) {
-            match(as_i32(a)) {
-              (
-              , .(delta: I32) {
-                  match(as_i32(b)) {
-                    (
-                    , .(n: I32) { call_done(vi32(add_i32(delta, n))) }
-                    , .(_nob: .) { call_stuck("driver_step_apply expected two i32s"[String]) }
-                    )
-                  }
-                }
-              , .(_noa: .) { call_stuck("driver_step_apply expected two i32s"[String]) }
-              )
-            }
-          }
+      , .(_c: V_closure) { call_stuck("driver_step_apply expected two i32s"[String]) }
+      , .(_f: V_hostfn) { call_stuck("driver_step_apply expected two i32s"[String]) }
+      , .(p: V_product) {
+          match (V_product.get(p)) {
+            .(a: Value, b: Value) {
+              match (as_i32(a)) {
+                (
+                  , .(delta: I32) {
+                      match (as_i32(b)) {
+                        (
+                          , .(n: I32) { call_done(vi32(add_i32(delta, n))) }
+                          , .(_nob: .) { call_stuck("driver_step_apply expected two i32s"[String]) }
+                          );
+                      };
+                    }
+                  , .(_noa: .) { call_stuck("driver_step_apply expected two i32s"[String]) }
+                  );
+              };
+            };
+          };
         }
-      }
-    , .(_s: V_sum) { call_stuck("driver_step_apply expected two i32s"[String]) }
-    , .(_u: V_unit) { call_stuck("driver_step_apply expected two i32s"[String]) }
-    , .(_h: V_host) { call_stuck("driver_step_apply expected two i32s"[String]) }
-    )
-  }
+      , .(_s: V_sum) { call_stuck("driver_step_apply expected two i32s"[String]) }
+      , .(_u: V_unit) { call_stuck("driver_step_apply expected two i32s"[String]) }
+      , .(_h: V_host) { call_stuck("driver_step_apply expected two i32s"[String]) }
+      );
+  };
 }
 
 // The host callback the export-callback script passes into the guest:
 // the canonical `(n) => n + 3`.
 fn arm_cb_add3(dom: Value) -> Call_result {
-  match(as_i32(dom)) {
+  match (as_i32(dom)) {
     (
-    , .(n: I32) { call_done(vi32(add_i32(n, 3[I32]))) }
-    , .(_no: .) { call_stuck("driver_cb_add3 expected an i32"[String]) }
-    )
-  }
+      , .(n: I32) { call_done(vi32(add_i32(n, 3[I32]))) }
+      , .(_no: .) { call_stuck("driver_cb_add3 expected an i32"[String]) }
+      );
+  };
 }
 
 fn arm_eprint(dom: Value) -> Call_result {
-  match(as_str(dom)) {
+  match (as_str(dom)) {
     (
-    , .(message: String) { protocol_eprint(message); call_done(vunit()) }
-    , .(_no: .) { call_stuck("eprint expected a string"[String]) }
-    )
-  }
+      , .(message: String) { protocol_eprint(message); call_done(vunit()) }
+      , .(_no: .) { call_stuck("eprint expected a string"[String]) }
+      );
+  };
 }
 
 fn arm_exit(dom: Value) -> Call_result {
-  match(as_i32(dom)) {
+  match (as_i32(dom)) {
     (
-    , .(status: I32) { protocol_exit(status); call_done(vunit()) }
-    , .(_no: .) { call_stuck("exit expected an i32 status"[String]) }
-    )
-  }
+      , .(status: I32) { protocol_exit(status); call_done(vunit()) }
+      , .(_no: .) { call_stuck("exit expected an i32 status"[String]) }
+      );
+  };
 }
 
 // The guest's opaque handles use the supplied payload as their driver value.
 // Identity round trips also preserve callable values inside dictionaries.
 fn serve_protocol(descriptor: Host_fn, dom: Value) -> Call_result {
   let identity = host_id_local(host_fn_id(descriptor));
-  if(host_fn_eq(
-  , descriptor
-  , mk_host_fn(mk_host_id("prog"[String], "print_i32"[String]), "(h{prog.I32}) -> ."[String])
-  )) {
-    match(as_i32(dom)) {
+  if (
+    , host_fn_eq (
+        , descriptor
+        , mk_host_fn(mk_host_id("prog"[String], "print_i32"[String]), "(h{prog.I32}) -> ."[String])
+        )
+    ) {
+    match (as_i32(dom)) {
       (
-      , .(n: I32) { print(int_to_string(n)); call_done(vunit()) }
-      , .(_other: .) { call_stuck("prog.print_i32 expected an i32"[String]) }
-      )
-    }
-  } else if(host_fn_eq(descriptor, loop_reentry_descriptor())) {
-    arm_loop_reentry(dom)
-  } else if(host_fn_eq(descriptor, reentry_run_descriptor())) {
-    arm_loop_reentry(dom)
-  } else if(host_fn_eq(descriptor, reentry_step_descriptor())) {
-    arm_reentry_step(dom)
-  } else if(string_eq(protocol_name(), "host-forall-stage-effects"[String])) {
-    if(host_fn_eq(
-    , descriptor
-    , mk_host_fn(mk_host_id("testapi/main"[String], "produce"[String]), "() -> ([#0] .)"[String])
-    )) {
+        , .(n: I32) { print(int_to_string(n)); call_done(vunit()) }
+        , .(_other: .) { call_stuck("prog.print_i32 expected an i32"[String]) }
+        );
+    };
+  } else if (host_fn_eq(descriptor, loop_reentry_descriptor())) {
+    arm_loop_reentry(dom);
+  } else if (host_fn_eq(descriptor, reentry_run_descriptor())) {
+    arm_loop_reentry(dom);
+  } else if (host_fn_eq(descriptor, reentry_step_descriptor())) {
+    arm_reentry_step(dom);
+  } else if (string_eq(protocol_name(), "host-forall-stage-effects"[String])) {
+    if (
+      , host_fn_eq (
+          , descriptor
+          , mk_host_fn (
+              , mk_host_id("testapi/main"[String], "produce"[String])
+              , "() -> ([#0] .)"[String]
+              )
+          )
+      ) {
       print("create\n"[String]);
-      call_done(vhostfn(
-      , forall_stage_descriptor()
-      , group_slots_cons(0[I32], group_slots_nil())
-      , vals_nil()
-      ))
-    } else if(host_fn_eq(descriptor, forall_stage_descriptor())) {
+      call_done (
+        , vhostfn (
+            , forall_stage_descriptor()
+            , group_slots_cons(0[I32], group_slots_nil())
+            , vals_nil()
+            )
+        );
+    } else if (host_fn_eq(descriptor, forall_stage_descriptor())) {
       print("apply\n"[String]);
-      call_done(vunit())
-    } else if(host_fn_eq(
-    , descriptor
-    , mk_host_fn(mk_host_id("testapi/main"[String], "observe"[String]), "() -> ."[String])
-    )) {
+      call_done(vunit());
+    } else if (
+      , host_fn_eq (
+          , descriptor
+          , mk_host_fn(mk_host_id("testapi/main"[String], "observe"[String]), "() -> ."[String])
+          )
+      ) {
       print("observe\n"[String]);
-      call_done(vunit())
+      call_done(vunit());
     } else {
-      call_stuck("host-forall-stage-effects received an unexpected host descriptor"[String])
-    }
-  } else if(string_eq(protocol_name(), "type-only-stage-trace"[String])) {
-    if(host_fn_eq(
-    , descriptor
-    , mk_host_fn(mk_host_id("testapi/main"[String], "observe"[String]), "() -> ."[String])
-    )) {
+      call_stuck("host-forall-stage-effects received an unexpected host descriptor"[String]);
+    };
+  } else if (string_eq(protocol_name(), "type-only-stage-trace"[String])) {
+    if (
+      , host_fn_eq (
+          , descriptor
+          , mk_host_fn(mk_host_id("testapi/main"[String], "observe"[String]), "() -> ."[String])
+          )
+      ) {
       print("observe\n"[String]);
-      call_done(vunit())
-    } else if(host_fn_eq(
-    , descriptor
-    , mk_host_fn(mk_host_id("testapi/main"[String], "consume"[String]), "() -> ."[String])
-    )) {
+      call_done(vunit());
+    } else if (
+      , host_fn_eq (
+          , descriptor
+          , mk_host_fn(mk_host_id("testapi/main"[String], "consume"[String]), "() -> ."[String])
+          )
+      ) {
       print("consume\n"[String]);
-      call_done(vunit())
+      call_done(vunit());
     } else {
-      call_stuck("type-only-stage-trace received an unexpected host descriptor"[String])
-    }
-  } else if(host_id_eq(host_fn_id(descriptor), mk_host_id("testapi"[String], "produce"[String]))) {
+      call_stuck("type-only-stage-trace received an unexpected host descriptor"[String]);
+    };
+  } else if (host_id_eq(host_fn_id(descriptor), mk_host_id("testapi"[String], "produce"[String]))) {
     print("direct\n"[String]);
-    call_done(vproduct(vi32(7[I32]), vhost(scalar_of_str("direct-value"[String]))))
-  } else if(host_fn_eq(descriptor, cb_pair_descriptor())) {
+    call_done(vproduct(vi32(7[I32]), vhost(scalar_of_str("direct-value"[String]))));
+  } else if (host_fn_eq(descriptor, cb_pair_descriptor())) {
     print("callback\n"[String]);
-    call_done(vproduct(vi32(9[I32]), vhost(scalar_of_str("callback-value"[String]))))
-  } else if(string_eq(protocol_name(), "host-existential-roundtrip"[String])) {
-    if(host_fn_eq(
-    , descriptor
-    , mk_host_fn(
-      , mk_host_id("testapi/arith"[String], "observe"[String])
-      , "(n{testapi/types.Packed}) -> h{testapi.I32}"[String]
-      )
-    )) {
+    call_done(vproduct(vi32(9[I32]), vhost(scalar_of_str("callback-value"[String]))));
+  } else if (string_eq(protocol_name(), "host-existential-roundtrip"[String])) {
+    if (
+      , host_fn_eq (
+          , descriptor
+          , mk_host_fn (
+              , mk_host_id("testapi/arith"[String], "observe"[String])
+              , "(n{testapi/types.Packed}) -> h{testapi.I32}"[String]
+              )
+          )
+      ) {
       packed_event("observe"[String]);
-      match(un_value(dom)) {
+      match (un_value(dom)) {
         (
-        , .(pair: V_product) {
-            match(V_product.get(pair)) {
-              .(seed: Value, reader: Value) { call_apply(reader, seed) }
+          , .(pair: V_product) {
+              match (V_product.get(pair)) {
+                .(seed: Value, reader: Value) { call_apply(reader, seed) };
+              };
             }
-          }
-        , .(_bad: V_closure | V_hostfn | V_sum | V_unit | V_host) {
-            call_stuck("expected packed payload"[String])
-          }
-        )
-      }
-    } else if(host_fn_eq(
-    , descriptor
-    , mk_host_fn(
-      , mk_host_id("testapi/arith"[String], "supply"[String])
-      , "() -> n{testapi/types.Packed}"[String]
-      )
-    )) {
+          , .(_bad: V_closure | V_hostfn | V_sum | V_unit | V_host) {
+              call_stuck("expected packed payload"[String]);
+            }
+          );
+      };
+    } else if (
+      , host_fn_eq (
+          , descriptor
+          , mk_host_fn (
+              , mk_host_id("testapi/arith"[String], "supply"[String])
+              , "() -> n{testapi/types.Packed}"[String]
+              )
+          )
+      ) {
       packed_event("supply"[String]);
-      call_done(vproduct(
-      , vi32(61[I32])
-      , vhostfn(packed_reader_descriptor(), group_slots_cons(1[I32], group_slots_nil()), vals_nil())
-      ))
-    } else if(host_fn_eq(descriptor, packed_reader_descriptor())) {
+      call_done (
+        , vproduct (
+            , vi32(61[I32])
+            , vhostfn (
+                , packed_reader_descriptor()
+                , group_slots_cons(1[I32], group_slots_nil())
+                , vals_nil()
+                )
+            )
+        );
+    } else if (host_fn_eq(descriptor, packed_reader_descriptor())) {
       packed_event("read"[String]);
-      match(as_i32(dom)) {
+      match (as_i32(dom)) {
         (
-        , .(seed: I32) {
-            if(eq_i32(seed, 61[I32])) {
-              call_done(vi32(97[I32]))
-            } else {
-              call_stuck("wrong packed seed"[String])
+          , .(seed: I32) {
+              if (eq_i32(seed, 61[I32])) {
+                call_done(vi32(97[I32]));
+              } else {
+                call_stuck("wrong packed seed"[String]);
+              };
             }
-          }
-        , .(_bad: .) { call_stuck("expected host seed"[String]) }
-        )
-      }
+          , .(_bad: .) { call_stuck("expected host seed"[String]) }
+          );
+      };
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(host_fn_eq(descriptor, opaque_step_descriptor())) {
-    match(as_i32(dom)) {
+      serve_default(descriptor, dom);
+    };
+  } else if (host_fn_eq(descriptor, opaque_step_descriptor())) {
+    match (as_i32(dom)) {
       (
-      , .(number: I32) { print("call\n"[String]); call_done(vi32(add_i32(number, 1[I32]))) }
-      , .(_bad: .) { call_stuck("opaque callback expected an i32"[String]) }
-      )
-    }
-  } else if(string_eq(identity, "staged"[String])) {
-    if(host_id_eq(host_fn_id(descriptor), mk_host_id("testapi/arith"[String], "staged"[String]))) {
-      arm_staged(dom)
+        , .(number: I32) { print("call\n"[String]); call_done(vi32(add_i32(number, 1[I32]))) }
+        , .(_bad: .) { call_stuck("opaque callback expected an i32"[String]) }
+        );
+    };
+  } else if (string_eq(identity, "staged"[String])) {
+    if (host_id_eq(host_fn_id(descriptor), mk_host_id("testapi/arith"[String], "staged"[String]))) {
+      arm_staged(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "make_pair"[String])) {
-    if(host_id_eq(host_fn_id(descriptor), mk_host_id("testapi/arith"[String], "make_pair"[String]))) {
-      arm_make_pair(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "make_pair"[String])) {
+    if (host_id_eq(host_fn_id(descriptor), mk_host_id("testapi/arith"[String], "make_pair"[String]))) {
+      arm_make_pair(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "driver_make_pair_fst"[String])) {
-    if(host_fn_eq(descriptor, make_pair_fst_descriptor())) {
-      arm_make_pair_fst(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "driver_make_pair_fst"[String])) {
+    if (host_fn_eq(descriptor, make_pair_fst_descriptor())) {
+      arm_make_pair_fst(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "call_step"[String])) {
-    if(host_id_eq(host_fn_id(descriptor), mk_host_id("testapi/arith"[String], "call_step"[String]))) {
-      arm_call_step(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "call_step"[String])) {
+    if (host_id_eq(host_fn_id(descriptor), mk_host_id("testapi/arith"[String], "call_step"[String]))) {
+      arm_call_step(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "apply_poly"[String])) {
-    if(host_id_eq(host_fn_id(descriptor), mk_host_id("testapi/arith"[String], "apply_poly"[String]))) {
-      arm_apply_poly(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "apply_poly"[String])) {
+    if (
+      , host_id_eq (
+          , host_fn_id(descriptor)
+          , mk_host_id("testapi/arith"[String], "apply_poly"[String])
+          )
+      ) {
+      arm_apply_poly(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "driver_apply_poly_value"[String])) {
-    if(host_fn_eq(descriptor, apply_poly_value_descriptor())) {
-      arm_apply_poly_value(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "driver_apply_poly_value"[String])) {
+    if (host_fn_eq(descriptor, apply_poly_value_descriptor())) {
+      arm_apply_poly_value(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "sum_to_string"[String])) {
-    if(host_id_eq(
-    , host_fn_id(descriptor)
-    , mk_host_id("testapi/fmt"[String], "sum_to_string"[String])
-    )) {
-      arm_sum_to_string(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "sum_to_string"[String])) {
+    if (
+      , host_id_eq (
+          , host_fn_id(descriptor)
+          , mk_host_id("testapi/fmt"[String], "sum_to_string"[String])
+          )
+      ) {
+      arm_sum_to_string(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "make_step"[String])) {
-    if(host_id_eq(host_fn_id(descriptor), mk_host_id("testapi/arith"[String], "make_step"[String]))) {
-      arm_make_step(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "make_step"[String])) {
+    if (host_id_eq(host_fn_id(descriptor), mk_host_id("testapi/arith"[String], "make_step"[String]))) {
+      arm_make_step(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "driver_step_apply"[String])) {
-    if(host_fn_eq(descriptor, step_apply_descriptor())) {
-      arm_step_apply(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "driver_step_apply"[String])) {
+    if (host_fn_eq(descriptor, step_apply_descriptor())) {
+      arm_step_apply(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "driver_cb_add3"[String])) {
-    if(host_fn_eq(descriptor, cb_add3_descriptor())) {
-      arm_cb_add3(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "driver_cb_add3"[String])) {
+    if (host_fn_eq(descriptor, cb_add3_descriptor())) {
+      arm_cb_add3(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "add_count"[String])) {
-    if(host_id_eq(host_fn_id(descriptor), mk_host_id("testapi/arith"[String], "add_count"[String]))) {
-      arm_add_count(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "add_count"[String])) {
+    if (host_id_eq(host_fn_id(descriptor), mk_host_id("testapi/arith"[String], "add_count"[String]))) {
+      arm_add_count(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "count_to_string"[String])) {
-    if(host_id_eq(
-    , host_fn_id(descriptor)
-    , mk_host_id("testapi/fmt"[String], "count_to_string"[String])
-    )) {
-      arm_count_to_string(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "count_to_string"[String])) {
+    if (
+      , host_id_eq (
+          , host_fn_id(descriptor)
+          , mk_host_id("testapi/fmt"[String], "count_to_string"[String])
+          )
+      ) {
+      arm_count_to_string(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "make_token"[String])) {
-    if(host_id_eq(
-    , host_fn_id(descriptor)
-    , mk_host_id("testapi/opaque"[String], "make_token"[String])
-    )) {
-      call_done(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "make_token"[String])) {
+    if (
+      , host_id_eq (
+          , host_fn_id(descriptor)
+          , mk_host_id("testapi/opaque"[String], "make_token"[String])
+          )
+      ) {
+      call_done(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "token_value"[String])) {
-    if(host_id_eq(
-    , host_fn_id(descriptor)
-    , mk_host_id("testapi/opaque"[String], "token_value"[String])
-    )) {
-      call_done(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "token_value"[String])) {
+    if (
+      , host_id_eq (
+          , host_fn_id(descriptor)
+          , mk_host_id("testapi/opaque"[String], "token_value"[String])
+          )
+      ) {
+      call_done(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "box_make"[String])) {
-    if(host_id_eq(host_fn_id(descriptor), mk_host_id("testapi/arith"[String], "box_make"[String]))) {
-      call_done(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "box_make"[String])) {
+    if (host_id_eq(host_fn_id(descriptor), mk_host_id("testapi/arith"[String], "box_make"[String]))) {
+      call_done(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "box_get"[String])) {
-    if(host_id_eq(host_fn_id(descriptor), mk_host_id("testapi/arith"[String], "box_get"[String]))) {
-      call_done(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "box_get"[String])) {
+    if (host_id_eq(host_fn_id(descriptor), mk_host_id("testapi/arith"[String], "box_get"[String]))) {
+      call_done(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "round_functor"[String])) {
-    if(host_id_eq(
-    , host_fn_id(descriptor)
-    , mk_host_id("testapi/arith"[String], "round_functor"[String])
-    )) {
-      call_done(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "round_functor"[String])) {
+    if (
+      , host_id_eq (
+          , host_fn_id(descriptor)
+          , mk_host_id("testapi/arith"[String], "round_functor"[String])
+          )
+      ) {
+      call_done(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "round_monad"[String])) {
-    if(string_eq(host_id_module(host_fn_id(descriptor)), "testapi/arith"[String])) {
-      call_done(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "round_monad"[String])) {
+    if (string_eq(host_id_module(host_fn_id(descriptor)), "testapi/arith"[String])) {
+      call_done(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "round_picker"[String])) {
-    if(host_id_eq(
-    , host_fn_id(descriptor)
-    , mk_host_id("testapi/arith"[String], "round_picker"[String])
-    )) {
-      call_done(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "round_picker"[String])) {
+    if (
+      , host_id_eq (
+          , host_fn_id(descriptor)
+          , mk_host_id("testapi/arith"[String], "round_picker"[String])
+          )
+      ) {
+      call_done(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "round_poly_thunk"[String])) {
-    if(host_id_eq(
-    , host_fn_id(descriptor)
-    , mk_host_id("testapi/arith"[String], "round_poly_thunk"[String])
-    )) {
-      call_done(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "round_poly_thunk"[String])) {
+    if (
+      , host_id_eq (
+          , host_fn_id(descriptor)
+          , mk_host_id("testapi/arith"[String], "round_poly_thunk"[String])
+          )
+      ) {
+      call_done(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "round_unit_slot"[String])) {
-    if(host_id_eq(
-    , host_fn_id(descriptor)
-    , mk_host_id("testapi/arith"[String], "round_unit_slot"[String])
-    )) {
-      call_done(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "round_unit_slot"[String])) {
+    if (
+      , host_id_eq (
+          , host_fn_id(descriptor)
+          , mk_host_id("testapi/arith"[String], "round_unit_slot"[String])
+          )
+      ) {
+      call_done(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "eprint"[String])) {
-    if(host_id_eq(host_fn_id(descriptor), mk_host_id("testapi/io"[String], "eprint"[String]))) {
-      arm_eprint(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "eprint"[String])) {
+    if (host_id_eq(host_fn_id(descriptor), mk_host_id("testapi/io"[String], "eprint"[String]))) {
+      arm_eprint(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
-  } else if(string_eq(identity, "exit"[String])) {
-    if(host_id_eq(host_fn_id(descriptor), mk_host_id("testapi/io"[String], "exit"[String]))) {
-      arm_exit(dom)
+      serve_default(descriptor, dom);
+    };
+  } else if (string_eq(identity, "exit"[String])) {
+    if (host_id_eq(host_fn_id(descriptor), mk_host_id("testapi/io"[String], "exit"[String]))) {
+      arm_exit(dom);
     } else {
-      serve_default(descriptor, dom)
-    }
+      serve_default(descriptor, dom);
+    };
   } else {
-    serve_default(descriptor, dom)
-  }
+    serve_default(descriptor, dom);
+  };
 }
 
 // ---------------------------------------------------------------------
 // The export-protocol scripts, driving the loaded surface
 // ---------------------------------------------------------------------
 fn diag_line(prefix: String, d: Diag) -> String {
-  string_concat(
-  , "dyn-load-prime driver: "[String]
-  , string_concat(prefix, string_concat(diag_message(d), "\n"[String]))
-  )
+  string_concat (
+    , "dyn-load-prime driver: "[String]
+    , string_concat(prefix, string_concat(diag_message(d), "\n"[String]))
+    );
 }
 
 fn failure_string(message: String) -> String { runner_failure(message); ""[String] }
 
 // Each guest call receives its own finite test budget.
 fn apply_guest[P](surf: Surface[P], f: P, arg: P) -> P | Diag {
-  (surf.>select { Apply_fuel.get[P] })((f, arg, default_fuel()))
+  (surf.>select { Apply_fuel.get[P] })((f, arg, default_fuel()));
 }
 
 // Apply one ordinary Surface stage, preserving an earlier diagnostic.
 fn apply_result[P](surf: Surface[P], result: P | Diag, arg: P) -> P | Diag {
-  match(result) {
-    (.(f: P) { apply_guest(surf, f, arg) }, .(d: Diag) { widen_sum(d)[P | Diag] })
-  }
+  match (result) {
+    (.(f: P) { apply_guest(surf, f, arg) }, .(d: Diag) { widen_sum(d)[P | Diag] });
+  };
 }
 
 // Look the export up and apply it to one argument.
 fn call_export[P](surf: Surface[P], name: String, arg: P) -> P | Diag {
-  apply_result(surf, (surf.>select { Lookup.get[P] })(name), arg)
+  apply_result(surf, (surf.>select { Lookup.get[P] })(name), arg);
 }
 
 // Render a call's i32 result as its printed line.
 fn i32_line[P](surf: Surface[P], r: P | Diag) -> String {
-  match(r) {
+  match (r) {
     (
-    , .(v: P) {
-        match((surf.>select { I32_out.get[P] })(v)) {
-          (
-          , .(n: I32) { string_concat(int_to_string(n), "\n"[String]) }
-          , .(d: Diag) { failure_string(diag_line("i32 result — "[String], d)) }
-          )
+      , .(v: P) {
+          match ((surf.>select { I32_out.get[P] })(v)) {
+            (
+              , .(n: I32) { string_concat(int_to_string(n), "\n"[String]) }
+              , .(d: Diag) { failure_string(diag_line("i32 result — "[String], d)) }
+              );
+          };
         }
-      }
-    , .(d: Diag) { failure_string(diag_line("export call — "[String], d)) }
-    )
-  }
+      , .(d: Diag) { failure_string(diag_line("export call — "[String], d)) }
+      );
+  };
 }
 
 // Render a call's string result as its printed line.
 fn str_line[P](surf: Surface[P], r: P | Diag) -> String {
-  match(r) {
+  match (r) {
     (
-    , .(v: P) {
-        match((surf.>select { Str_out.get[P] })(v)) {
-          (
-          , .(s: String) { string_concat(s, "\n"[String]) }
-          , .(d: Diag) { failure_string(diag_line("string result — "[String], d)) }
-          )
+      , .(v: P) {
+          match ((surf.>select { Str_out.get[P] })(v)) {
+            (
+              , .(s: String) { string_concat(s, "\n"[String]) }
+              , .(d: Diag) { failure_string(diag_line("string result — "[String], d)) }
+              );
+          };
         }
-      }
-    , .(d: Diag) { failure_string(diag_line("export call — "[String], d)) }
-    )
-  }
+      , .(d: Diag) { failure_string(diag_line("export call — "[String], d)) }
+      );
+  };
 }
 
 // export-namespace-roundtrip: `answer()` then `echo("namespace-utils")`.
 fn script_namespace[P](surf: Surface[P]) {
-  print(i32_line(
-  , surf
-  , call_export(surf, "testapi/main.answer"[String], surf.>select { Unit_in.get[P] })
-  ));
-  print(str_line(
-  , surf
-  , call_export(
-    , surf
-    , "testapi/utils.echo"[String]
-    , (surf.>select { Str_in.get[P] })("namespace-utils"[String])
-    )
-  ))
+  print (
+    , i32_line (
+        , surf
+        , call_export(surf, "testapi/main.answer"[String], surf.>select { Unit_in.get[P] })
+        )
+    );
+  print (
+    , str_line (
+        , surf
+        , call_export (
+            , surf
+            , "testapi/utils.echo"[String]
+            , (surf.>select { Str_in.get[P] })("namespace-utils"[String])
+            )
+        )
+    );
 }
 
 // export-callback-roundtrip: `apply_twice((n) => n + 3, 10)` then
 // `make_step(4)` applied to `5`.
 fn script_callback[P](surf: Surface[P]) {
-  match((surf.>select { Hostfn_in.get[P] })(cb_add3_descriptor())) {
+  match ((surf.>select { Hostfn_in.get[P] })(cb_add3_descriptor())) {
     (
-    , .(cb: P) {
-        print(i32_line(
-        , surf
-        , call_export(
-          , surf
-          , "testapi/main.apply_twice"[String]
-          , (surf.>select { Pair_in.get[P] })((cb, (surf.>select { I32_in.get[P] })(10[I32])))
-          )
-        ))
-      }
-    , .(d: Diag) { runner_failure(diag_line("callback input — "[String], d)) }
-    )
+      , .(cb: P) {
+          print (
+            , i32_line (
+                , surf
+                , call_export (
+                    , surf
+                    , "testapi/main.apply_twice"[String]
+                    , (surf.>select { Pair_in.get[P] }) (
+                        , (cb, (surf.>select { I32_in.get[P] })(10[I32]))
+                        )
+                    )
+                )
+            );
+        }
+      , .(d: Diag) { runner_failure(diag_line("callback input — "[String], d)) }
+      );
   };
   let make_step_result =
     call_export(surf, "testapi/main.make_step"[String], (surf.>select { I32_in.get[P] })(4[I32]));
-  match(make_step_result) {
+  match (make_step_result) {
     (
-    , .(step: P) {
-        print(i32_line(surf, apply_guest(surf, step, (surf.>select { I32_in.get[P] })(5[I32]))))
-      }
-    , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
-    )
-  }
+      , .(step: P) {
+          print(i32_line(surf, apply_guest(surf, step, (surf.>select { I32_in.get[P] })(5[I32]))));
+        }
+      , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
+      );
+  };
 }
 
 // export-module-roundtrip: `api.tag()`, `api.value()`, `api.echo(...)`.
 fn script_module[P](surf: Surface[P]) {
-  print(str_line(
-  , surf
-  , call_export(surf, "testapi/api.tag"[String], surf.>select { Unit_in.get[P] })
-  ));
-  print(i32_line(
-  , surf
-  , call_export(surf, "testapi/api.value"[String], surf.>select { Unit_in.get[P] })
-  ));
-  print(str_line(
-  , surf
-  , call_export(
-    , surf
-    , "testapi/api.echo"[String]
-    , (surf.>select { Str_in.get[P] })("module-echo"[String])
-    )
-  ))
+  print (
+    , str_line(surf, call_export(surf, "testapi/api.tag"[String], surf.>select { Unit_in.get[P] }))
+    );
+  print (
+    , i32_line (
+        , surf
+        , call_export(surf, "testapi/api.value"[String], surf.>select { Unit_in.get[P] })
+        )
+    );
+  print (
+    , str_line (
+        , surf
+        , call_export (
+            , surf
+            , "testapi/api.echo"[String]
+            , (surf.>select { Str_in.get[P] })("module-echo"[String])
+            )
+        )
+    );
 }
 
 // export-multi-label-roundtrip: `say({A: 42, B: "shown\n"})`, round-trip
@@ -1335,69 +1418,73 @@ fn script_module[P](surf: Surface[P]) {
 // `echo_a` and `A.get`.
 fn script_multilabel[P](surf: Surface[P]) {
   let say_result =
-    call_export(
-    , surf
-    , "testapi/main.say"[String]
-    , (surf.>select { Pair_in.get[P] })((
-      , (surf.>select { I32_in.get[P] })(42[I32])
-      , (surf.>select { Str_in.get[P] })("shown\n"[String])
-      ))
-    );
-  match(say_result) {
-    (.(_done: P) { () }, .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) })
+    call_export (
+      , surf
+      , "testapi/main.say"[String]
+      , (surf.>select { Pair_in.get[P] }) (
+          , (
+              , (surf.>select { I32_in.get[P] })(42[I32])
+              , (surf.>select { Str_in.get[P] })("shown\n"[String])
+              )
+          )
+      );
+  match (say_result) {
+    (.(_done: P) { () }, .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) });
   };
   let echo_pair_result =
-    call_export(
-    , surf
-    , "testapi/main.echo_pair"[String]
-    , (surf.>select { Pair_in.get[P] })((
-      , (surf.>select { I32_in.get[P] })(88[I32])
-      , (surf.>select { Str_in.get[P] })("99"[String])
-      ))
-    );
-  match(echo_pair_result) {
-    (
-    , .(row: P) {
-        match((surf.>select { Pair_out.get[P] })(row)) {
-          (
-          , .(a: P, b: P) {
-              match((surf.>select { I32_out.get[P] })(a)) {
-                (
-                , .(n: I32) { print(string_concat(int_to_string(n), "\n"[String])) }
-                , .(d: Diag) { runner_failure(diag_line("i32 result — "[String], d)) }
-                )
-              };
-              match((surf.>select { Str_out.get[P] })(b)) {
-                (
-                , .(s: String) { print(string_concat(s, "\n"[String])) }
-                , .(d: Diag) { runner_failure(diag_line("string result — "[String], d)) }
-                )
-              }
-            }
-          , .(d: Diag) { runner_failure(diag_line("pair result — "[String], d)) }
+    call_export (
+      , surf
+      , "testapi/main.echo_pair"[String]
+      , (surf.>select { Pair_in.get[P] }) (
+          , (
+              , (surf.>select { I32_in.get[P] })(88[I32])
+              , (surf.>select { Str_in.get[P] })("99"[String])
+              )
           )
+      );
+  match (echo_pair_result) {
+    (
+      , .(row: P) {
+          match ((surf.>select { Pair_out.get[P] })(row)) {
+            (
+              , .(a: P, b: P) {
+                  match ((surf.>select { I32_out.get[P] })(a)) {
+                    (
+                      , .(n: I32) { print(string_concat(int_to_string(n), "\n"[String])) }
+                      , .(d: Diag) { runner_failure(diag_line("i32 result — "[String], d)) }
+                      );
+                  };
+                  match ((surf.>select { Str_out.get[P] })(b)) {
+                    (
+                      , .(s: String) { print(string_concat(s, "\n"[String])) }
+                      , .(d: Diag) { runner_failure(diag_line("string result — "[String], d)) }
+                      );
+                  };
+                }
+              , .(d: Diag) { runner_failure(diag_line("pair result — "[String], d)) }
+              );
+          };
         }
-      }
-    , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
-    )
+      , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
+      );
   };
   let a_mk_result =
     call_export(surf, "testapi/main.A.mk"[String], (surf.>select { I32_in.get[P] })(111[I32]));
-  match(a_mk_result) {
+  match (a_mk_result) {
     (
-    , .(a: P) {
-        match(call_export(surf, "testapi/main.echo_a"[String], a)) {
-          (
-          , .(echoed: P) {
-              print(i32_line(surf, call_export(surf, "testapi/main.A.get"[String], echoed)))
-            }
-          , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
-          )
+      , .(a: P) {
+          match (call_export(surf, "testapi/main.echo_a"[String], a)) {
+            (
+              , .(echoed: P) {
+                  print(i32_line(surf, call_export(surf, "testapi/main.A.get"[String], echoed)));
+                }
+              , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
+              );
+          };
         }
-      }
-    , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
-    )
-  }
+      , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
+      );
+  };
 }
 
 // export-poly-roundtrip: `poly_echo` at a string and an i32, then
@@ -1405,309 +1492,335 @@ fn script_multilabel[P](surf: Surface[P]) {
 fn script_poly[P](surf: Surface[P]) {
   // Each universal binder is an erased Unit stage on the ordinary Surface.
   let poly_string =
-    apply_result(
-    , surf
-    , call_export(surf, "testapi.poly_echo"[String], surf.>select { Unit_in.get[P] })
-    , (surf.>select { Str_in.get[P] })("poly-string"[String])
-    );
+    apply_result (
+      , surf
+      , call_export(surf, "testapi.poly_echo"[String], surf.>select { Unit_in.get[P] })
+      , (surf.>select { Str_in.get[P] })("poly-string"[String])
+      );
   print(str_line(surf, poly_string));
   let poly_i32 =
-    apply_result(
-    , surf
-    , call_export(surf, "testapi.poly_echo"[String], surf.>select { Unit_in.get[P] })
-    , (surf.>select { I32_in.get[P] })(42[I32])
-    );
+    apply_result (
+      , surf
+      , call_export(surf, "testapi.poly_echo"[String], surf.>select { Unit_in.get[P] })
+      , (surf.>select { I32_in.get[P] })(42[I32])
+      );
   print(i32_line(surf, poly_i32));
   let keep_left_a = call_export(surf, "testapi.keep_left"[String], surf.>select { Unit_in.get[P] });
   let keep_left_b = apply_result(surf, keep_left_a, surf.>select { Unit_in.get[P] });
   let keep_left_result =
-    apply_result(
-    , surf
-    , keep_left_b
-    , (surf.>select { Pair_in.get[P] })((
-      , (surf.>select { Str_in.get[P] })("left"[String])
-      , (surf.>select { I32_in.get[P] })(99[I32])
-      ))
-    );
-  print(str_line(surf, keep_left_result))
+    apply_result (
+      , surf
+      , keep_left_b
+      , (surf.>select { Pair_in.get[P] }) (
+          , (
+              , (surf.>select { Str_in.get[P] })("left"[String])
+              , (surf.>select { I32_in.get[P] })(99[I32])
+              )
+          )
+      );
+  print(str_line(surf, keep_left_result));
 }
 
 // export-nested-product-roundtrip: `make("nest", 7, 9)` and the three
 // leaves of the returned nested product.
 fn script_nested_product[P](surf: Surface[P]) {
   let nested_product_result =
-    call_export(
-    , surf
-    , "testapi/main.make"[String]
-    , (surf.>select { Pair_in.get[P] })((
-      , (surf.>select { Str_in.get[P] })("nest"[String])
-      , (surf.>select { Pair_in.get[P] })((
-        , (surf.>select { I32_in.get[P] })(7[I32])
-        , (surf.>select { I32_in.get[P] })(9[I32])
-        ))
-      ))
-    );
-  match(nested_product_result) {
-    (
-    , .(out: P) {
-        match((surf.>select { Pair_out.get[P] })(out)) {
-          (
-          , .(head: P, rest: P) {
-              match((surf.>select { Str_out.get[P] })(head)) {
-                (
-                , .(s: String) { print(string_concat(s, "\n"[String])) }
-                , .(d: Diag) { runner_failure(diag_line("string result — "[String], d)) }
-                )
-              };
-              match((surf.>select { Pair_out.get[P] })(rest)) {
-                (
-                , .(x: P, y: P) {
-                    match((surf.>select { I32_out.get[P] })(x)) {
-                      (
-                      , .(n: I32) { print(string_concat(int_to_string(n), "\n"[String])) }
-                      , .(d: Diag) { runner_failure(diag_line("i32 result — "[String], d)) }
+    call_export (
+      , surf
+      , "testapi/main.make"[String]
+      , (surf.>select { Pair_in.get[P] }) (
+          , (
+              , (surf.>select { Str_in.get[P] })("nest"[String])
+              , (surf.>select { Pair_in.get[P] }) (
+                  , (
+                      , (surf.>select { I32_in.get[P] })(7[I32])
+                      , (surf.>select { I32_in.get[P] })(9[I32])
                       )
-                    };
-                    match((surf.>select { I32_out.get[P] })(y)) {
-                      (
-                      , .(n: I32) { print(string_concat(int_to_string(n), "\n"[String])) }
-                      , .(d: Diag) { runner_failure(diag_line("i32 result — "[String], d)) }
-                      )
-                    }
-                  }
-                , .(d: Diag) { runner_failure(diag_line("pair result — "[String], d)) }
-                )
-              }
-            }
-          , .(d: Diag) { runner_failure(diag_line("pair result — "[String], d)) }
+                  )
+              )
           )
+      );
+  match (nested_product_result) {
+    (
+      , .(out: P) {
+          match ((surf.>select { Pair_out.get[P] })(out)) {
+            (
+              , .(head: P, rest: P) {
+                  match ((surf.>select { Str_out.get[P] })(head)) {
+                    (
+                      , .(s: String) { print(string_concat(s, "\n"[String])) }
+                      , .(d: Diag) { runner_failure(diag_line("string result — "[String], d)) }
+                      );
+                  };
+                  match ((surf.>select { Pair_out.get[P] })(rest)) {
+                    (
+                      , .(x: P, y: P) {
+                          match ((surf.>select { I32_out.get[P] })(x)) {
+                            (
+                              , .(n: I32) { print(string_concat(int_to_string(n), "\n"[String])) }
+                              , .(d: Diag) { runner_failure(diag_line("i32 result — "[String], d)) }
+                              );
+                          };
+                          match ((surf.>select { I32_out.get[P] })(y)) {
+                            (
+                              , .(n: I32) { print(string_concat(int_to_string(n), "\n"[String])) }
+                              , .(d: Diag) { runner_failure(diag_line("i32 result — "[String], d)) }
+                              );
+                          };
+                        }
+                      , .(d: Diag) { runner_failure(diag_line("pair result — "[String], d)) }
+                      );
+                  };
+                }
+              , .(d: Diag) { runner_failure(diag_line("pair result — "[String], d)) }
+              );
+          };
         }
-      }
-    , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
-    )
-  }
+      , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
+      );
+  };
 }
 
 // The compound-input script observes values only through Surface operations.
 // Host call events are emitted by the two exact capabilities above.
 fn compound_input_value[P](r: P | Diag, consume: P -> .) {
-  match(r) {
+  match (r) {
     (
-    , .(v: P) { consume(v) }
-    , .(d: Diag) { runner_failure(diag_line("compound input — "[String], d)) }
-    )
-  }
+      , .(v: P) { consume(v) }
+      , .(d: Diag) { runner_failure(diag_line("compound input — "[String], d)) }
+      );
+  };
 }
 
 fn compound_input_pair[P](surf: Surface[P], value: P, consume: (P & P) -> .) {
-  match((surf.>select { Pair_out.get[P] })(value)) {
-    (consume, .(d: Diag) { runner_failure(diag_line("compound pair — "[String], d)) })
-  }
+  match ((surf.>select { Pair_out.get[P] })(value)) {
+    (consume, .(d: Diag) { runner_failure(diag_line("compound pair — "[String], d)) });
+  };
 }
 
 fn compound_input_inner[P](surf: Surface[P], value: P) {
-  compound_input_pair(
-  , surf
-  , value
-  , .(left: P, right: P) {
-      print(i32_line(surf, widen_sum(left)[P | Diag]));
-      print(i32_line(surf, widen_sum(right)[P | Diag]))
-    }
-  )
+  compound_input_pair (
+    , surf
+    , value
+    , .(left: P, right: P) {
+        print(i32_line(surf, widen_sum(left)[P | Diag]));
+        print(i32_line(surf, widen_sum(right)[P | Diag]));
+      }
+    );
 }
 
 fn compound_input_outer[P](surf: Surface[P], value: P) {
-  compound_input_pair(
-  , surf
-  , value
-  , .(text: P, inner: P) {
-      print(str_line(surf, widen_sum(text)[P | Diag]));
-      compound_input_inner(surf, inner)
-    }
-  )
+  compound_input_pair (
+    , surf
+    , value
+    , .(text: P, inner: P) {
+        print(str_line(surf, widen_sum(text)[P | Diag]));
+        compound_input_inner(surf, inner);
+      }
+    );
 }
 
 fn compound_input_arm[P](surf: Surface[P], value: P, expected_left: Bool, consume: P -> .) {
-  match((surf.>select { Sum_is_left.get[P] })(value)) {
+  match ((surf.>select { Sum_is_left.get[P] })(value)) {
     (
-    , .(is_left: Bool) {
-        if(is_left) {
-          if(expected_left) {
-            ()
+      , .(is_left: Bool) {
+          if (is_left) {
+            if (expected_left) {
+              ();
+            } else {
+              runner_failure("compound input: unexpected left arm\n"[String]);
+            };
+          } else if (expected_left) {
+            runner_failure("compound input: unexpected right arm\n"[String]);
           } else {
-            runner_failure("compound input: unexpected left arm\n"[String])
-          }
-        } else if(expected_left) {
-          runner_failure("compound input: unexpected right arm\n"[String])
-        } else {
-          ()
-        };
-        compound_input_value((surf.>select { Sum_payload.get[P] })(value), consume)
-      }
-    , .(d: Diag) { runner_failure(diag_line("compound sum — "[String], d)) }
-    )
-  }
+            ();
+          };
+          compound_input_value((surf.>select { Sum_payload.get[P] })(value), consume);
+        }
+      , .(d: Diag) { runner_failure(diag_line("compound sum — "[String], d)) }
+      );
+  };
 }
 
 fn script_compound_input_once[P](surf: Surface[P]) {
   let print_pair =
     .(value: P) {
-      compound_input_pair(
-      , surf
-      , value
-      , .(number: P, text: P) {
-          print(i32_line(surf, widen_sum(number)[P | Diag]));
-          print(str_line(surf, widen_sum(text)[P | Diag]))
-        }
-      )
+      compound_input_pair (
+        , surf
+        , value
+        , .(number: P, text: P) {
+            print(i32_line(surf, widen_sum(number)[P | Diag]));
+            print(str_line(surf, widen_sum(text)[P | Diag]));
+          }
+        );
     };
-  compound_input_value(
-  , call_export(surf, "testapi/main.direct"[String], surf.>select { Unit_in.get[P] })
-  , print_pair
-  );
-  compound_input_value(
-  , (surf.>select { Hostfn_in.get[P] })(cb_pair_descriptor())
-  , .(callback: P) {
-      compound_input_value(call_export(surf, "testapi/main.callback"[String], callback), print_pair)
-    }
-  );
+  compound_input_value (
+    , call_export(surf, "testapi/main.direct"[String], surf.>select { Unit_in.get[P] })
+    , print_pair
+    );
+  compound_input_value (
+    , (surf.>select { Hostfn_in.get[P] })(cb_pair_descriptor())
+    , .(callback: P) {
+        compound_input_value (
+          , call_export(surf, "testapi/main.callback"[String], callback)
+          , print_pair
+          );
+      }
+    );
   let outer_args =
-    (surf.>select { Pair_in.get[P] })((
-    , (surf.>select { Str_in.get[P] })("nest"[String])
-    , (surf.>select { Pair_in.get[P] })((
-      , (surf.>select { I32_in.get[P] })(11[I32])
-      , (surf.>select { I32_in.get[P] })(13[I32])
-      ))
-    ));
-  compound_input_value(
-  , call_export(surf, "testapi/main.make_outer"[String], outer_args)
-  , .(outer: P) {
-      compound_input_value(
-      , call_export(surf, "testapi/main.echo_outer"[String], outer)
-      , .(result: P) { compound_input_outer(surf, result) }
-      )
-    }
-  );
-  compound_input_value(
-  , call_export(surf, "testapi/main.first"[String], (surf.>select { I32_in.get[P] })(17[I32]))
-  , .(choice: P) {
-      compound_input_value(
-      , call_export(surf, "testapi/main.echo_choice"[String], choice)
-      , .(result: P) {
-          compound_input_arm(
-          , surf
-          , result
-          , .t[Bool]
-          , .(number: P) { print(i32_line(surf, widen_sum(number)[P | Diag])) }
+    (surf.>select { Pair_in.get[P] }) (
+      , (
+          , (surf.>select { Str_in.get[P] })("nest"[String])
+          , (surf.>select { Pair_in.get[P] }) (
+              , (
+                  , (surf.>select { I32_in.get[P] })(11[I32])
+                  , (surf.>select { I32_in.get[P] })(13[I32])
+                  )
+              )
           )
-        }
-      )
-    }
-  );
+      );
+  compound_input_value (
+    , call_export(surf, "testapi/main.make_outer"[String], outer_args)
+    , .(outer: P) {
+        compound_input_value (
+          , call_export(surf, "testapi/main.echo_outer"[String], outer)
+          , .(result: P) { compound_input_outer(surf, result) }
+          );
+      }
+    );
+  compound_input_value (
+    , call_export(surf, "testapi/main.first"[String], (surf.>select { I32_in.get[P] })(17[I32]))
+    , .(choice: P) {
+        compound_input_value (
+          , call_export(surf, "testapi/main.echo_choice"[String], choice)
+          , .(result: P) {
+              compound_input_arm (
+                , surf
+                , result
+                , .t[Bool]
+                , .(number: P) { print(i32_line(surf, widen_sum(number)[P | Diag])) }
+                );
+            }
+          );
+      }
+    );
   let middle_args =
-    (surf.>select { Pair_in.get[P] })((
-    , (surf.>select { I32_in.get[P] })(19[I32])
-    , (surf.>select { I32_in.get[P] })(23[I32])
-    ));
-  compound_input_value(
-  , call_export(surf, "testapi/main.middle"[String], middle_args)
-  , .(choice: P) {
-      compound_input_value(
-      , call_export(surf, "testapi/main.echo_choice"[String], choice)
-      , .(result: P) {
-          compound_input_arm(
-          , surf
-          , result
-          , .f[Bool]
-          , .(tail: P) {
-              compound_input_arm(
-              , surf
-              , tail
-              , .t[Bool]
-              , .(inner: P) { compound_input_inner(surf, inner) }
-              )
+    (surf.>select { Pair_in.get[P] }) (
+      , ((surf.>select { I32_in.get[P] })(19[I32]), (surf.>select { I32_in.get[P] })(23[I32]))
+      );
+  compound_input_value (
+    , call_export(surf, "testapi/main.middle"[String], middle_args)
+    , .(choice: P) {
+        compound_input_value (
+          , call_export(surf, "testapi/main.echo_choice"[String], choice)
+          , .(result: P) {
+              compound_input_arm (
+                , surf
+                , result
+                , .f[Bool]
+                , .(tail: P) {
+                    compound_input_arm (
+                      , surf
+                      , tail
+                      , .t[Bool]
+                      , .(inner: P) { compound_input_inner(surf, inner) }
+                      );
+                  }
+                );
             }
-          )
-        }
-      )
-    }
-  );
+          );
+      }
+    );
   let last_args =
-    (surf.>select { Pair_in.get[P] })((
-    , (surf.>select { Str_in.get[P] })("choice"[String])
-    , (surf.>select { Pair_in.get[P] })((
-      , (surf.>select { I32_in.get[P] })(29[I32])
-      , (surf.>select { I32_in.get[P] })(31[I32])
-      ))
-    ));
-  compound_input_value(
-  , call_export(surf, "testapi/main.last"[String], last_args)
-  , .(choice: P) {
-      compound_input_value(
-      , call_export(surf, "testapi/main.echo_choice"[String], choice)
-      , .(result: P) {
-          compound_input_arm(
-          , surf
-          , result
-          , .f[Bool]
-          , .(tail: P) {
-              compound_input_arm(
-              , surf
-              , tail
-              , .f[Bool]
-              , .(outer: P) { compound_input_outer(surf, outer) }
+    (surf.>select { Pair_in.get[P] }) (
+      , (
+          , (surf.>select { Str_in.get[P] })("choice"[String])
+          , (surf.>select { Pair_in.get[P] }) (
+              , (
+                  , (surf.>select { I32_in.get[P] })(29[I32])
+                  , (surf.>select { I32_in.get[P] })(31[I32])
+                  )
               )
-            }
           )
-        }
-      )
-    }
-  );
-  print(str_line(
-  , surf
-  , call_export(
-    , surf
-    , "testapi/main.echo_text"[String]
-    , (surf.>select { Str_in.get[P] })("atomic"[String])
-    )
-  ))
+      );
+  compound_input_value (
+    , call_export(surf, "testapi/main.last"[String], last_args)
+    , .(choice: P) {
+        compound_input_value (
+          , call_export(surf, "testapi/main.echo_choice"[String], choice)
+          , .(result: P) {
+              compound_input_arm (
+                , surf
+                , result
+                , .f[Bool]
+                , .(tail: P) {
+                    compound_input_arm (
+                      , surf
+                      , tail
+                      , .f[Bool]
+                      , .(outer: P) { compound_input_outer(surf, outer) }
+                      );
+                  }
+                );
+            }
+          );
+      }
+    );
+  print (
+    , str_line (
+        , surf
+        , call_export (
+            , surf
+            , "testapi/main.echo_text"[String]
+            , (surf.>select { Str_in.get[P] })("atomic"[String])
+            )
+        )
+    );
 }
 
 // export-newtype-scalar-roundtrip: `bump(Wrap(7))` — the newtype erases,
 // so the payload rides as the i32.
 fn script_newtype_scalar[P](surf: Surface[P]) {
-  print(i32_line(
-  , surf
-  , call_export(surf, "testapi/main.bump"[String], (surf.>select { I32_in.get[P] })(7[I32]))
-  ))
+  print (
+    , i32_line (
+        , surf
+        , call_export(surf, "testapi/main.bump"[String], (surf.>select { I32_in.get[P] })(7[I32]))
+        )
+    );
 }
 
 // export-newtype-sum-roundtrip: `first_or(0, pack(7, "hi"))`.
 fn script_newtype_sum[P](surf: Surface[P]) {
   let pack_result =
-    call_export(
-    , surf
-    , "testapi/main.pack"[String]
-    , (surf.>select { Pair_in.get[P] })((
-      , (surf.>select { I32_in.get[P] })(7[I32])
-      , (surf.>select { Str_in.get[P] })("hi"[String])
-      ))
-    );
-  match(pack_result) {
-    (
-    , .(packed: P) {
-        print(i32_line(
-        , surf
-        , call_export(
-          , surf
-          , "testapi/main.first_or"[String]
-          , (surf.>select { Pair_in.get[P] })(((surf.>select { I32_in.get[P] })(0[I32]), packed))
+    call_export (
+      , surf
+      , "testapi/main.pack"[String]
+      , (surf.>select { Pair_in.get[P] }) (
+          , (
+              , (surf.>select { I32_in.get[P] })(7[I32])
+              , (surf.>select { Str_in.get[P] })("hi"[String])
+              )
           )
-        ))
-      }
-    , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
-    )
-  }
+      );
+  match (pack_result) {
+    (
+      , .(packed: P) {
+          print (
+            , i32_line (
+                , surf
+                , call_export (
+                    , surf
+                    , "testapi/main.first_or"[String]
+                    , (surf.>select { Pair_in.get[P] }) (
+                        , ((surf.>select { I32_in.get[P] })(0[I32]), packed)
+                        )
+                    )
+                )
+            );
+        }
+      , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
+      );
+  };
 }
 
 // export-curried-facade: `pick("ku")("rz")` then `last(1)(2, 3)` — one
@@ -1715,37 +1828,43 @@ fn script_newtype_sum[P](surf: Surface[P]) {
 fn script_curried[P](surf: Surface[P]) {
   let pick_result =
     call_export(surf, "testapi/main.pick"[String], (surf.>select { Str_in.get[P] })("ku"[String]));
-  match(pick_result) {
+  match (pick_result) {
     (
-    , .(picked: P) {
-        print(str_line(
-        , surf
-        , apply_guest(surf, picked, (surf.>select { Str_in.get[P] })("rz"[String]))
-        ))
-      }
-    , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
-    )
+      , .(picked: P) {
+          print (
+            , str_line (
+                , surf
+                , apply_guest(surf, picked, (surf.>select { Str_in.get[P] })("rz"[String]))
+                )
+            );
+        }
+      , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
+      );
   };
   let last_result =
     call_export(surf, "testapi/main.last"[String], (surf.>select { I32_in.get[P] })(1[I32]));
-  match(last_result) {
+  match (last_result) {
     (
-    , .(lasted: P) {
-        print(i32_line(
-        , surf
-        , apply_guest(
-          , surf
-          , lasted
-          , (surf.>select { Pair_in.get[P] })((
-            , (surf.>select { I32_in.get[P] })(2[I32])
-            , (surf.>select { I32_in.get[P] })(3[I32])
-            ))
-          )
-        ))
-      }
-    , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
-    )
-  }
+      , .(lasted: P) {
+          print (
+            , i32_line (
+                , surf
+                , apply_guest (
+                    , surf
+                    , lasted
+                    , (surf.>select { Pair_in.get[P] }) (
+                        , (
+                            , (surf.>select { I32_in.get[P] })(2[I32])
+                            , (surf.>select { I32_in.get[P] })(3[I32])
+                            )
+                        )
+                    )
+                )
+            );
+        }
+      , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
+      );
+  };
 }
 
 // export-type-roundtrip: the exported newtype's members —
@@ -1753,83 +1872,96 @@ fn script_curried[P](surf: Surface[P]) {
 // `Pair.get` back to the two components.
 fn script_type_roundtrip[P](surf: Surface[P]) {
   let pair_mk_result =
-    call_export(
-    , surf
-    , "testapi/types.Pair.mk"[String]
-    , (surf.>select { Pair_in.get[P] })((
-      , (surf.>select { Str_in.get[P] })("export-type-left"[String])
-      , (surf.>select { Str_in.get[P] })("export-type-right"[String])
-      ))
-    );
-  match(pair_mk_result) {
-    (
-    , .(boxed: P) {
-        match(call_export(surf, "testapi/types.Pair.get"[String], boxed)) {
-          (
-          , .(payload: P) {
-              match((surf.>select { Pair_out.get[P] })(payload)) {
-                (
-                , .(l: P, r: P) {
-                    match((surf.>select { Str_out.get[P] })(l)) {
-                      (
-                      , .(a: String) { print(string_concat(a, "\n"[String])) }
-                      , .(d: Diag) { runner_failure(diag_line("string result — "[String], d)) }
-                      )
-                    };
-                    match((surf.>select { Str_out.get[P] })(r)) {
-                      (
-                      , .(b: String) { print(string_concat(b, "\n"[String])) }
-                      , .(d: Diag) { runner_failure(diag_line("string result — "[String], d)) }
-                      )
-                    }
-                  }
-                , .(d: Diag) { runner_failure(diag_line("pair result — "[String], d)) }
-                )
-              }
-            }
-          , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
+    call_export (
+      , surf
+      , "testapi/types.Pair.mk"[String]
+      , (surf.>select { Pair_in.get[P] }) (
+          , (
+              , (surf.>select { Str_in.get[P] })("export-type-left"[String])
+              , (surf.>select { Str_in.get[P] })("export-type-right"[String])
+              )
           )
+      );
+  match (pair_mk_result) {
+    (
+      , .(boxed: P) {
+          match (call_export(surf, "testapi/types.Pair.get"[String], boxed)) {
+            (
+              , .(payload: P) {
+                  match ((surf.>select { Pair_out.get[P] })(payload)) {
+                    (
+                      , .(l: P, r: P) {
+                          match ((surf.>select { Str_out.get[P] })(l)) {
+                            (
+                              , .(a: String) { print(string_concat(a, "\n"[String])) }
+                              , .(d: Diag) {
+                                  runner_failure(diag_line("string result — "[String], d));
+                                }
+                              );
+                          };
+                          match ((surf.>select { Str_out.get[P] })(r)) {
+                            (
+                              , .(b: String) { print(string_concat(b, "\n"[String])) }
+                              , .(d: Diag) {
+                                  runner_failure(diag_line("string result — "[String], d));
+                                }
+                              );
+                          };
+                        }
+                      , .(d: Diag) { runner_failure(diag_line("pair result — "[String], d)) }
+                      );
+                  };
+                }
+              , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
+              );
+          };
         }
-      }
-    , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
-    )
-  }
+      , .(d: Diag) { runner_failure(diag_line("export call — "[String], d)) }
+      );
+  };
 }
 
 fn unsupported_protocol_script() {
-  runner_failure("dyn-load-prime driver: unsupported protocol script\n"[String])
+  runner_failure("dyn-load-prime driver: unsupported protocol script\n"[String]);
 }
 
 fn opaque_print_pair[P](surf: Surface[P], result: P | Diag) {
-  compound_input_value(
-  , result
-  , .(value: P) {
-      compound_input_pair(
-      , surf
-      , value
-      , .(left: P, right: P) {
-          match((surf.>select { I32_out.get[P] })(left)) {
-            (
-            , .(a: I32) {
-                match((surf.>select { I32_out.get[P] })(right)) {
-                  (
-                  , .(b: I32) {
-                      print(string_concat(
-                      , int_to_string(a)
-                      , string_concat(" "[String], string_concat(int_to_string(b), "\n"[String]))
-                      ))
+  compound_input_value (
+    , result
+    , .(value: P) {
+        compound_input_pair (
+          , surf
+          , value
+          , .(left: P, right: P) {
+              match ((surf.>select { I32_out.get[P] })(left)) {
+                (
+                  , .(a: I32) {
+                      match ((surf.>select { I32_out.get[P] })(right)) {
+                        (
+                          , .(b: I32) {
+                              print (
+                                , string_concat (
+                                    , int_to_string(a)
+                                    , string_concat (
+                                        , " "[String]
+                                        , string_concat(int_to_string(b), "\n"[String])
+                                        )
+                                    )
+                                );
+                            }
+                          , .(d: Diag) {
+                              runner_failure(diag_line("opaque pair right — "[String], d));
+                            }
+                          );
+                      };
                     }
-                  , .(d: Diag) { runner_failure(diag_line("opaque pair right — "[String], d)) }
-                  )
-                }
-              }
-            , .(d: Diag) { runner_failure(diag_line("opaque pair left — "[String], d)) }
-            )
-          }
-        }
-      )
-    }
-  )
+                  , .(d: Diag) { runner_failure(diag_line("opaque pair left — "[String], d)) }
+                  );
+              };
+            }
+          );
+      }
+    );
 }
 
 // This adapter's ordinary Box fixture stores its payload unchanged; box_make
@@ -1837,277 +1969,313 @@ fn opaque_print_pair[P](surf: Surface[P], result: P | Diag) {
 // below therefore build the host-origin payload before it enters the guest.
 fn script_opaque_product[P](surf: Surface[P]) {
   let host =
-    (surf.>select { Pair_in.get[P] })((
-    , (surf.>select { I32_in.get[P] })(11[I32])
-    , (surf.>select { I32_in.get[P] })(17[I32])
-    ));
+    (surf.>select { Pair_in.get[P] }) (
+      , ((surf.>select { I32_in.get[P] })(11[I32]), (surf.>select { I32_in.get[P] })(17[I32]))
+      );
   opaque_print_pair(surf, call_export(surf, "testapi/main.direct"[String], host));
   opaque_print_pair(surf, call_export(surf, "testapi/main.relayed"[String], host));
-  compound_input_value(
-  , call_export(surf, "testapi/main.make"[String], surf.>select { Unit_in.get[P] })
-  , .(kio: P) {
-      opaque_print_pair(surf, call_export(surf, "testapi/main.direct"[String], kio));
-      opaque_print_pair(surf, call_export(surf, "testapi/main.relayed"[String], kio))
-    }
-  )
+  compound_input_value (
+    , call_export(surf, "testapi/main.make"[String], surf.>select { Unit_in.get[P] })
+    , .(kio: P) {
+        opaque_print_pair(surf, call_export(surf, "testapi/main.direct"[String], kio));
+        opaque_print_pair(surf, call_export(surf, "testapi/main.relayed"[String], kio));
+      }
+    );
 }
 
 fn script_host_existential[P](surf: Surface[P]) {
   let unit = surf.>select { Unit_in.get[P] };
-  compound_input_value(
-  , call_export(surf, "testapi/main.exercise"[String], unit)
-  , .(pair: P) {
-      compound_input_pair(
-      , surf
-      , pair
-      , .(left: P, right: P) {
-          if(string_eq(i32_line(surf, widen_sum(left)[P | Diag]), "37\n"[String])) {
-            if(string_eq(i32_line(surf, widen_sum(right)[P | Diag]), "83\n"[String])) {
-              print("existential host opening ok\n"[String])
-            } else {
-              runner_failure("expected second hidden result"[String])
+  compound_input_value (
+    , call_export(surf, "testapi/main.exercise"[String], unit)
+    , .(pair: P) {
+        compound_input_pair (
+          , surf
+          , pair
+          , .(left: P, right: P) {
+              if (string_eq(i32_line(surf, widen_sum(left)[P | Diag]), "37\n"[String])) {
+                if (string_eq(i32_line(surf, widen_sum(right)[P | Diag]), "83\n"[String])) {
+                  print("existential host opening ok\n"[String]);
+                } else {
+                  runner_failure("expected second hidden result"[String]);
+                };
+              } else {
+                runner_failure("expected first hidden result"[String]);
+              };
             }
-          } else {
-            runner_failure("expected first hidden result"[String])
-          }
-        }
-      )
-    }
-  );
-  if(string_eq(
-  , i32_line(surf, call_export(surf, "testapi/main.read_supplied"[String], unit))
-  , "97\n"[String]
-  )) {
+          );
+      }
+    );
+  if (
+    , string_eq (
+        , i32_line(surf, call_export(surf, "testapi/main.read_supplied"[String], unit))
+        , "97\n"[String]
+        )
+    ) {
     packed_event("done"[String]);
-    print("existential package opening ok\n"[String])
+    print("existential package opening ok\n"[String]);
   } else {
-    runner_failure("unexpected supplied result"[String])
-  }
+    runner_failure("unexpected supplied result"[String]);
+  };
 }
 
 fn script_generic_nominal_opaque[P](surf: Surface[P]) {
-  compound_input_value(
-  , call_export(surf, "testapi/main.Wrapped.mk"[String], (surf.>select { I32_in.get[P] })(37[I32]))
-  , .(nominal: P) { print(i32_line(surf, call_export(surf, "testapi/main.read"[String], nominal))) }
-  );
-  compound_input_value(
-  , call_export(surf, "testapi/main.make"[String], (surf.>select { I32_in.get[P] })(61[I32]))
-  , .(kio: P) {
-      print(i32_line(surf, call_export(surf, "testapi/main.read"[String], kio)));
-      print(i32_line(surf, call_export(surf, "testapi/main.unwrap"[String], kio)))
-    }
-  )
+  compound_input_value (
+    , call_export (
+        , surf
+        , "testapi/main.Wrapped.mk"[String]
+        , (surf.>select { I32_in.get[P] })(37[I32])
+        )
+    , .(nominal: P) {
+        print(i32_line(surf, call_export(surf, "testapi/main.read"[String], nominal)));
+      }
+    );
+  compound_input_value (
+    , call_export(surf, "testapi/main.make"[String], (surf.>select { I32_in.get[P] })(61[I32]))
+    , .(kio: P) {
+        print(i32_line(surf, call_export(surf, "testapi/main.read"[String], kio)));
+        print(i32_line(surf, call_export(surf, "testapi/main.unwrap"[String], kio)));
+      }
+    );
 }
 
 fn script_opaque_compound[P](surf: Surface[P]) {
-  print(i32_line(
-  , surf
-  , call_export(
-    , surf
-    , "testapi/main.read_sum"[String]
-    , (surf.>select { Left_in.get[P] })((surf.>select { I32_in.get[P] })(19[I32]))
-    )
-  ));
-  print(i32_line(
-  , surf
-  , call_export(
-    , surf
-    , "testapi/main.read_sum"[String]
-    , (surf.>select { Right_in.get[P] })(surf.>select { Unit_in.get[P] })
-    )
-  ));
-  compound_input_value(
-  , call_export(surf, "testapi/main.make_sum"[String], surf.>select { Unit_in.get[P] })
-  , .(value: P) { print(i32_line(surf, call_export(surf, "testapi/main.read_sum"[String], value))) }
-  );
-  compound_input_value(
-  , call_export(surf, "testapi/main.make_empty"[String], surf.>select { Unit_in.get[P] })
-  , .(value: P) { print(i32_line(surf, call_export(surf, "testapi/main.read_sum"[String], value))) }
-  );
-  compound_input_value(
-  , (surf.>select { Hostfn_in.get[P] })(opaque_step_descriptor())
-  , .(host: P) {
-      print(i32_line(
-      , surf
-      , call_export(
+  print (
+    , i32_line (
         , surf
-        , "testapi/main.call"[String]
-        , (surf.>select { Pair_in.get[P] })((host, (surf.>select { I32_in.get[P] })(31[I32])))
+        , call_export (
+            , surf
+            , "testapi/main.read_sum"[String]
+            , (surf.>select { Left_in.get[P] })((surf.>select { I32_in.get[P] })(19[I32]))
+            )
         )
-      ));
-      print(i32_line(
-      , surf
-      , call_export(
+    );
+  print (
+    , i32_line (
         , surf
-        , "testapi/main.call"[String]
-        , (surf.>select { Pair_in.get[P] })((host, (surf.>select { I32_in.get[P] })(43[I32])))
+        , call_export (
+            , surf
+            , "testapi/main.read_sum"[String]
+            , (surf.>select { Right_in.get[P] })(surf.>select { Unit_in.get[P] })
+            )
         )
-      ))
-    }
-  );
-  compound_input_value(
-  , call_export(surf, "testapi/main.make_callable"[String], surf.>select { Unit_in.get[P] })
-  , .(value: P) {
-      print(i32_line(
-      , surf
-      , call_export(
-        , surf
-        , "testapi/main.call"[String]
-        , (surf.>select { Pair_in.get[P] })((value, (surf.>select { I32_in.get[P] })(47[I32])))
-        )
-      ))
-    }
-  );
+    );
+  compound_input_value (
+    , call_export(surf, "testapi/main.make_sum"[String], surf.>select { Unit_in.get[P] })
+    , .(value: P) {
+        print(i32_line(surf, call_export(surf, "testapi/main.read_sum"[String], value)));
+      }
+    );
+  compound_input_value (
+    , call_export(surf, "testapi/main.make_empty"[String], surf.>select { Unit_in.get[P] })
+    , .(value: P) {
+        print(i32_line(surf, call_export(surf, "testapi/main.read_sum"[String], value)));
+      }
+    );
+  compound_input_value (
+    , (surf.>select { Hostfn_in.get[P] })(opaque_step_descriptor())
+    , .(host: P) {
+        print (
+          , i32_line (
+              , surf
+              , call_export (
+                  , surf
+                  , "testapi/main.call"[String]
+                  , (surf.>select { Pair_in.get[P] }) (
+                      , (host, (surf.>select { I32_in.get[P] })(31[I32]))
+                      )
+                  )
+              )
+          );
+        print (
+          , i32_line (
+              , surf
+              , call_export (
+                  , surf
+                  , "testapi/main.call"[String]
+                  , (surf.>select { Pair_in.get[P] }) (
+                      , (host, (surf.>select { I32_in.get[P] })(43[I32]))
+                      )
+                  )
+              )
+          );
+      }
+    );
+  compound_input_value (
+    , call_export(surf, "testapi/main.make_callable"[String], surf.>select { Unit_in.get[P] })
+    , .(value: P) {
+        print (
+          , i32_line (
+              , surf
+              , call_export (
+                  , surf
+                  , "testapi/main.call"[String]
+                  , (surf.>select { Pair_in.get[P] }) (
+                      , (value, (surf.>select { I32_in.get[P] })(47[I32]))
+                      )
+                  )
+              )
+          );
+      }
+    );
   let payload =
-    (surf.>select { Pair_in.get[P] })((
-    , (surf.>select { I32_in.get[P] })(41[I32])
-    , (surf.>select { I32_in.get[P] })(43[I32])
-    ));
-  compound_input_value(
-  , call_export(surf, "testapi/main.Wrapped.mk"[String], payload)
-  , .(nominal: P) {
-      opaque_print_pair(surf, call_export(surf, "testapi/main.read_nominal"[String], nominal))
-    }
-  );
-  compound_input_value(
-  , call_export(surf, "testapi/main.make_nominal"[String], surf.>select { Unit_in.get[P] })
-  , .(value: P) {
-      opaque_print_pair(surf, call_export(surf, "testapi/main.read_nominal"[String], value))
-    }
-  )
+    (surf.>select { Pair_in.get[P] }) (
+      , ((surf.>select { I32_in.get[P] })(41[I32]), (surf.>select { I32_in.get[P] })(43[I32]))
+      );
+  compound_input_value (
+    , call_export(surf, "testapi/main.Wrapped.mk"[String], payload)
+    , .(nominal: P) {
+        opaque_print_pair(surf, call_export(surf, "testapi/main.read_nominal"[String], nominal));
+      }
+    );
+  compound_input_value (
+    , call_export(surf, "testapi/main.make_nominal"[String], surf.>select { Unit_in.get[P] })
+    , .(value: P) {
+        opaque_print_pair(surf, call_export(surf, "testapi/main.read_nominal"[String], value));
+      }
+    );
 }
 
 // Keep these script adapters aligned with the canonical support inventory
 // in src/shared/protocol.rs, which the coverage lint consumes.
 fn dispatch_script[P](surf: Surface[P], proto: String) {
-  if(string_eq(proto, "export-namespace-roundtrip"[String])) {
-    script_namespace(surf)
-  } else if(string_eq(proto, "export-callback-roundtrip"[String])) {
-    script_callback(surf)
-  } else if(string_eq(proto, "export-module-roundtrip"[String])) {
-    script_module(surf)
-  } else if(string_eq(proto, "export-multi-label-roundtrip"[String])) {
-    script_multilabel(surf)
-  } else if(string_eq(proto, "export-poly-roundtrip"[String])) {
-    script_poly(surf)
-  } else if(string_eq(proto, "export-nested-product-roundtrip"[String])) {
-    script_nested_product(surf)
-  } else if(string_eq(proto, "export-compound-input-once"[String])) {
-    script_compound_input_once(surf)
-  } else if(string_eq(proto, "export-newtype-scalar-roundtrip"[String])) {
-    script_newtype_scalar(surf)
-  } else if(string_eq(proto, "export-newtype-sum-roundtrip"[String])) {
-    script_newtype_sum(surf)
-  } else if(string_eq(proto, "export-curried-facade"[String])) {
-    script_curried(surf)
-  } else if(string_eq(proto, "export-type-roundtrip"[String])) {
-    script_type_roundtrip(surf)
-  } else if(string_eq(proto, "opaque-product-roundtrip"[String])) {
-    script_opaque_product(surf)
-  } else if(string_eq(proto, "opaque-compound-roundtrip"[String])) {
-    script_opaque_compound(surf)
-  } else if(string_eq(proto, "host-existential-roundtrip"[String])) {
-    script_host_existential(surf)
-  } else if(string_eq(proto, "generic-nominal-opaque-roundtrip"[String])) {
-    script_generic_nominal_opaque(surf)
+  if (string_eq(proto, "export-namespace-roundtrip"[String])) {
+    script_namespace(surf);
+  } else if (string_eq(proto, "export-callback-roundtrip"[String])) {
+    script_callback(surf);
+  } else if (string_eq(proto, "export-module-roundtrip"[String])) {
+    script_module(surf);
+  } else if (string_eq(proto, "export-multi-label-roundtrip"[String])) {
+    script_multilabel(surf);
+  } else if (string_eq(proto, "export-poly-roundtrip"[String])) {
+    script_poly(surf);
+  } else if (string_eq(proto, "export-nested-product-roundtrip"[String])) {
+    script_nested_product(surf);
+  } else if (string_eq(proto, "export-compound-input-once"[String])) {
+    script_compound_input_once(surf);
+  } else if (string_eq(proto, "export-newtype-scalar-roundtrip"[String])) {
+    script_newtype_scalar(surf);
+  } else if (string_eq(proto, "export-newtype-sum-roundtrip"[String])) {
+    script_newtype_sum(surf);
+  } else if (string_eq(proto, "export-curried-facade"[String])) {
+    script_curried(surf);
+  } else if (string_eq(proto, "export-type-roundtrip"[String])) {
+    script_type_roundtrip(surf);
+  } else if (string_eq(proto, "opaque-product-roundtrip"[String])) {
+    script_opaque_product(surf);
+  } else if (string_eq(proto, "opaque-compound-roundtrip"[String])) {
+    script_opaque_compound(surf);
+  } else if (string_eq(proto, "host-existential-roundtrip"[String])) {
+    script_host_existential(surf);
+  } else if (string_eq(proto, "generic-nominal-opaque-roundtrip"[String])) {
+    script_generic_nominal_opaque(surf);
   } else {
-    unsupported_protocol_script()
-  }
+    unsupported_protocol_script();
+  };
 }
 
 fn un_inst(r: Loaded | Diag) -> Loaded | Diag { r }
 
 fn instantiate_protocol(im: Image) -> Loaded | Diag {
-  if(protocol_runtime_hostfns_match(image_hostfns(im))) {
-    instantiate_fuel(
-    , protocol_host_adapter()
-    , serve_protocol
-    , make_lit_protocol
-    , test_bool_default
-    , im
-    , default_fuel()
-    )
+  if (protocol_runtime_hostfns_match(image_hostfns(im))) {
+    instantiate_fuel (
+      , protocol_host_adapter()
+      , serve_protocol
+      , make_lit_protocol
+      , test_bool_default
+      , im
+      , default_fuel()
+      );
   } else {
-    widen_sum(mk_diag("dyn_load_prime: selected runner protocol does not exactly match the "
-                      "image's runtime host-function contract"[String]))[Loaded | Diag]
-  }
+    widen_sum (
+      , mk_diag (
+          , "dyn_load_prime: selected runner protocol does not exactly match the "
+            "image's runtime host-function contract"[String]
+          )
+      )[Loaded | Diag];
+  };
 }
 
 // Instantiate the package against the selected exact protocol and call no export.
 fn construct_protocol(im: Image) {
-  match(un_inst(instantiate_protocol(im))) {
+  match (un_inst(instantiate_protocol(im))) {
     (
-    , .(_handle: Loaded) { () }
-    , .(d: Diag) { runner_failure(diag_line("instantiating the guest failed — "[String], d)) }
-    )
-  }
+      , .(_handle: Loaded) { () }
+      , .(d: Diag) { runner_failure(diag_line("instantiating the guest failed — "[String], d)) }
+      );
+  };
 }
 
 // Invoke `main` through the selected protocol's exact surface.
 fn run_protocol_main(im: Image) {
-  match(un_inst(instantiate_protocol(im))) {
+  match (un_inst(instantiate_protocol(im))) {
     (
-    , .(handle: Loaded) {
-        Loaded.get(handle)(.[P](surf: Surface[P]) {
-          let main_result =
-            call_export(
-            , surf
-            , string_concat(protocol_entry_module(), ".main"[String])
-            , surf.>select { Unit_in.get[P] }
+      , .(handle: Loaded) {
+          Loaded.get(handle) (
+            , .[P](surf: Surface[P]) {
+                let main_result =
+                  call_export (
+                    , surf
+                    , string_concat(protocol_entry_module(), ".main"[String])
+                    , surf.>select { Unit_in.get[P] }
+                    );
+                match (main_result) {
+                  (
+                    , .(_result: P) { () }
+                    , .(d: Diag) {
+                        runner_failure(diag_line("calling guest `main` failed — "[String], d));
+                      }
+                    );
+                };
+              }
             );
-          match(main_result) {
-            (
-            , .(_result: P) { () }
-            , .(d: Diag) { runner_failure(diag_line("calling guest `main` failed — "[String], d)) }
-            )
-          }
-        })
-      }
-    , .(d: Diag) { runner_failure(diag_line("instantiating the guest failed — "[String], d)) }
-    )
-  }
+        }
+      , .(d: Diag) { runner_failure(diag_line("instantiating the guest failed — "[String], d)) }
+      );
+  };
 }
 
 // Instantiate the image against the protocol adapter inventory and matching
 // runtime capabilities, then run the selected script over the opened surface.
 fn run_protocol_script(im: Image, proto: String) {
-  match(un_inst(instantiate_protocol(im))) {
+  match (un_inst(instantiate_protocol(im))) {
     (
-    , .(handle: Loaded) {
-        Loaded.get(handle)(.[P](surf: Surface[P]) { dispatch_script(surf, proto) })
-      }
-    , .(d: Diag) { runner_failure(diag_line("instantiating the guest failed — "[String], d)) }
-    )
-  }
+      , .(handle: Loaded) {
+          Loaded.get(handle)(.[P](surf: Surface[P]) { dispatch_script(surf, proto) });
+        }
+      , .(d: Diag) { runner_failure(diag_line("instantiating the guest failed — "[String], d)) }
+      );
+  };
 }
 
 /// Loads the guest image the runner supplies, then follows the exact shared
 /// protocol's load, construct, main, or export-script execution mode.
 pub fn main() {
   let src = guest_sources();
-  match(un_load_outcome(load_package_fuel(src, parse_fuel_default()))) {
+  match (un_load_outcome(load_package_fuel(src, parse_fuel_default()))) {
     (
-    , .(im: Lr_image) {
-        let proto = protocol_name();
-        let mode = protocol_execution_mode();
-        if(string_eq(mode, "load"[String])) {
-          ()
-        } else if(string_eq(mode, "construct"[String])) {
-          construct_protocol(Lr_image.get(im))
-        } else if(string_eq(mode, "script"[String])) {
-          run_protocol_script(Lr_image.get(im), proto)
-        } else if(string_eq(mode, "main"[String])) {
-          run_protocol_main(Lr_image.get(im))
-        } else {
-          runner_failure("dyn-load-prime driver: unsupported protocol execution mode\n"[String])
+      , .(im: Lr_image) {
+          let proto = protocol_name();
+          let mode = protocol_execution_mode();
+          if (string_eq(mode, "load"[String])) {
+            ();
+          } else if (string_eq(mode, "construct"[String])) {
+            construct_protocol(Lr_image.get(im));
+          } else if (string_eq(mode, "script"[String])) {
+            run_protocol_script(Lr_image.get(im), proto);
+          } else if (string_eq(mode, "main"[String])) {
+            run_protocol_main(Lr_image.get(im));
+          } else {
+            runner_failure("dyn-load-prime driver: unsupported protocol execution mode\n"[String]);
+          };
         }
-      }
-    , .(d: Lr_diag) {
-        runner_failure(string_concat(
-        , "dyn-load-prime driver: guest image failed to load — "[String]
-        , string_concat(diag_message(Lr_diag.get(d)), "\n"[String])
-        ))
-      }
-    )
-  }
+      , .(d: Lr_diag) {
+          runner_failure (
+            , string_concat (
+                , "dyn-load-prime driver: guest image failed to load — "[String]
+                , string_concat(diag_message(Lr_diag.get(d)), "\n"[String])
+                )
+            );
+        }
+      );
+  };
 }

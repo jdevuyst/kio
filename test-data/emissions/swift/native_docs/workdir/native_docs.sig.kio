@@ -4,18 +4,18 @@ v(1) {
   nonbreaking {
     add {
       mod testapi/native {
-        host fn archived()
-      }
-    }
-  }
+        host fn archived();
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     remove {
-      testapi/native.archived
-    }
-  }
+      testapi/native.archived;
+    };
+  };
 }
 
 v(3) {
@@ -23,13 +23,13 @@ v(3) {
     add {
       mod testapi {
         host type Box[A];
-        host type String role(str)
+        host type String role(str);
       };
       mod testapi/io {
         import testapi { type String };
-        host fn print(value: String)
-      }
-    }
+        host fn print(value: String);
+      };
+    };
   };
   nonbreaking {
     add {
@@ -37,19 +37,19 @@ v(3) {
         pub type { Opaque: . { pub mk; get } };
         pub type { Packed <T>: T { pub mk; pub get } };
         pub type { Token: . { pub mk; pub get } };
-        pub type { Wrapper[A]: A { pub mk; pub get } }
+        pub type { Wrapper[A]: A { pub mk; pub get } };
       };
       mod testapi/main {
         pub fn main();
         pub fn same();
-        pub fn undocumented()
+        pub fn undocumented();
       };
       mod testapi/native {
-        pub fn example()
+        pub fn example();
       };
       mod testapi/other {
-        pub fn same()
-      }
-    }
-  }
+        pub fn same();
+      };
+    };
+  };
 }

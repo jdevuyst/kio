@@ -10,7 +10,7 @@ pub type {
   Secret: Text { pub mk; get };
   Protected: Text { mk; pub get };
   Wrapped[A][B]: A & B { pub mk; pub get };
-  Packed <T>: T { pub mk; pub get }
+  Packed <T>: T { pub mk; pub get };
 }
 
 pub type Contact = Name & Email;

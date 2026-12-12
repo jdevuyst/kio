@@ -65,5 +65,5 @@ pure fn step29[A](value: A) -> A { step28(value) }
 pure fn step30[A](value: A) -> A { step29(value) }
 
 pub pure fn retain_a(_ct: __Comptime__, value: __Checked_term__) -> __Checked_term__ {
-  step30(value)
+  step30(value);
 }

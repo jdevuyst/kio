@@ -13,5 +13,5 @@ pub fn main() {
   print(i32_to_string(token_value(token)));
   print("|"[String]);
   print(count_to_string(add_count(40[Count], 2[Count])));
-  print("\n"[String])
+  print("\n"[String]);
 }

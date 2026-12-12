@@ -43,13 +43,13 @@ build {
 
   target go {
     out "out/go/";
-    baseline v1_27
-  }
+    baseline v1_27;
+  };
 }
 
 bridge {
   greeter;
-  greeter/**
+  greeter/**;
 }
 ```
 
@@ -556,13 +556,13 @@ build {
 
   target go {
     out "out/go/";
-    baseline v1_27
-  }
+    baseline v1_27;
+  };
 }
 
 bridge {
   greeter;
-  greeter/**
+  greeter/**;
 }
 ```
 

@@ -10,7 +10,7 @@ import planner/tasks {
   fn fetch_sources;
   fn inspect_schema;
   fn package_bundle;
-  fn release_notes
+  fn release_notes;
 }
 import testapi { type Bool; type I32 }
 import testapi/arith { fn eq_i32 }
@@ -20,52 +20,52 @@ fn unfinished(plan: Plan_state, task: I32) -> Bool { invert(is_done(plan, task))
 fn ready_fetch(plan: Plan_state) -> Bool { unfinished(plan, fetch_sources()) }
 
 fn ready_schema(plan: Plan_state) -> Bool {
-  both(unfinished(plan, inspect_schema()), is_done(plan, fetch_sources()))
+  both(unfinished(plan, inspect_schema()), is_done(plan, fetch_sources()));
 }
 
 fn ready_core(plan: Plan_state) -> Bool {
-  both(unfinished(plan, compile_core()), is_done(plan, inspect_schema()))
+  both(unfinished(plan, compile_core()), is_done(plan, inspect_schema()));
 }
 
 fn ready_js(plan: Plan_state) -> Bool {
-  both(unfinished(plan, emit_js()), is_done(plan, compile_core()))
+  both(unfinished(plan, emit_js()), is_done(plan, compile_core()));
 }
 
 fn ready_rust(plan: Plan_state) -> Bool {
-  both(unfinished(plan, emit_rust()), is_done(plan, compile_core()))
+  both(unfinished(plan, emit_rust()), is_done(plan, compile_core()));
 }
 
 fn ready_bundle(plan: Plan_state) -> Bool {
-  both(
-  , unfinished(plan, package_bundle())
-  , both(is_done(plan, emit_js()), is_done(plan, emit_rust()))
-  )
+  both (
+    , unfinished(plan, package_bundle())
+    , both(is_done(plan, emit_js()), is_done(plan, emit_rust()))
+    );
 }
 
 fn ready_notes(plan: Plan_state) -> Bool {
-  both(unfinished(plan, release_notes()), is_done(plan, inspect_schema()))
+  both(unfinished(plan, release_notes()), is_done(plan, inspect_schema()));
 }
 
 pub fn is_ready(plan: Plan_state, task: I32) -> Bool {
-  if(eq_i32(task, fetch_sources())) {
-    ready_fetch(plan)
-  } else if(eq_i32(task, inspect_schema())) {
-    ready_schema(plan)
-  } else if(eq_i32(task, compile_core())) {
-    ready_core(plan)
-  } else if(eq_i32(task, emit_js())) {
-    ready_js(plan)
-  } else if(eq_i32(task, emit_rust())) {
-    ready_rust(plan)
-  } else if(eq_i32(task, package_bundle())) {
-    ready_bundle(plan)
-  } else if(eq_i32(task, release_notes())) {
-    ready_notes(plan)
+  if (eq_i32(task, fetch_sources())) {
+    ready_fetch(plan);
+  } else if (eq_i32(task, inspect_schema())) {
+    ready_schema(plan);
+  } else if (eq_i32(task, compile_core())) {
+    ready_core(plan);
+  } else if (eq_i32(task, emit_js())) {
+    ready_js(plan);
+  } else if (eq_i32(task, emit_rust())) {
+    ready_rust(plan);
+  } else if (eq_i32(task, package_bundle())) {
+    ready_bundle(plan);
+  } else if (eq_i32(task, release_notes())) {
+    ready_notes(plan);
   } else {
-    .f
-  }
+    .f;
+  };
 }
 
 pub fn is_blocked(plan: Plan_state, task: I32) -> Bool {
-  both(unfinished(plan, task), invert(is_ready(plan, task)))
+  both(unfinished(plan, task), invert(is_ready(plan, task)));
 }

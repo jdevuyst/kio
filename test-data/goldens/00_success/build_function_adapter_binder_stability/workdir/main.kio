@@ -5,27 +5,27 @@ type Lens[S][A] = (S -> A) & ((A & S) -> S);
 fn fst_lens[A][B]() -> Lens[A & B][A] {
   let view = .((value: A, _other: B)) -> A { value };
   let set = .(new_value: A, (_old_value: A, other: B)) -> A & B { (new_value, other) };
-  (view, set)
+  (view, set);
 }
 
 fn id_lens[A]() -> Lens[A][A] {
   let view = .(value: A) -> A { value };
   let set = .(new_value: A, _old_value: A) -> A { new_value };
-  (view, set)
+  (view, set);
 }
 
 pub fn main() { () }
 
 fn read_and_replace[S][A]((read: S -> A, write: (A & S) -> S), state: S, replacement: A) -> A & S {
-  (read(state), write(replacement, state))
+  (read(state), write(replacement, state));
 }
 
 equiv first_lens_preserves_tail[A][B](item: A, replacement: A, tail: B) {
   read_and_replace(fst_lens[A][B](), (item, tail), replacement);
-  (item, (replacement, tail))
+  (item, (replacement, tail));
 }
 
 equiv identity_lens[A](old: A, new_value: A) {
   read_and_replace(id_lens[A](), old, new_value);
-  (old, new_value)
+  (old, new_value);
 }

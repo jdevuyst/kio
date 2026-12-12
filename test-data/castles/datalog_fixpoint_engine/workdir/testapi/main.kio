@@ -33,5 +33,5 @@ pub fn main() {
   report.section("derived facts by predicate");
   report.derived(eval.db_of(semi), program.idb_preds());
   report.section("queries");
-  report.queries(program.queries(), eval.db_of(semi))
+  report.queries(program.queries(), eval.db_of(semi));
 }

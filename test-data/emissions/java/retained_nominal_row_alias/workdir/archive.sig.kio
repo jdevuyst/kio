@@ -7,19 +7,19 @@ v(1) {
         import records { type Former };
         host fn lookup(value: Former) -> Former;
         host fn ping();
-        pub fn ready()
+        pub fn ready();
       };
       mod atoms {
         pub type { Email: Text { pub mk; pub get } };
         pub type { Name: Text { pub mk; pub get } };
-        host type Text role(str)
+        host type Text role(str);
       };
       mod records {
         import atoms { type Text };
-        pub type { Former: Text { pub mk; pub get } }
-      }
-    }
-  }
+        pub type { Former: Text { pub mk; pub get } };
+      };
+    };
+  };
 }
 
 v(2) {
@@ -27,12 +27,12 @@ v(2) {
     modify {
       mod records {
         import atoms { type Email; type Name };
-        pub type Former = Name & Email
-      }
+        pub type Former = Name & Email;
+      };
     };
     remove {
       api.lookup;
-      api.ping
-    }
-  }
+      api.ping;
+    };
+  };
 }

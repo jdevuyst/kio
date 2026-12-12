@@ -12,5 +12,5 @@ type { Pack[A] <U>: A & U { pub mk; pub get } }
 // the continuation's binder list. The skolem `U` leaks into the
 // projector's result type `A`, so the typer must reject.
 fn leak[A](p: Pack[A]) -> A {
-  Pack.get[A](p)[A](.[U](pair) { __snd__[A][U](pair) })
+  Pack.get[A](p)[A](.[U](pair) { __snd__[A][U](pair) });
 }

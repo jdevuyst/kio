@@ -5,8 +5,8 @@ v(1) {
     add {
       mod api {
         /// Public newtype documentation.
-        pub type { T: . { pub mk; pub get } }
-      }
-    }
-  }
+        pub type { T: . { pub mk; pub get } };
+      };
+    };
+  };
 }

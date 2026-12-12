@@ -20,5 +20,5 @@ pub fn main() {
   io.print("\n");
   io.print("rejected=");
   fmt.print_i32(3);
-  io.print("\n")
+  io.print("\n");
 }

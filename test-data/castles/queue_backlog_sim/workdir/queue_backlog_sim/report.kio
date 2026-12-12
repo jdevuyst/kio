@@ -10,7 +10,7 @@ import queue_backlog_sim/model {
   type Next_ticket;
   type Served_count;
   type State;
-  type Total_wait
+  type Total_wait;
 }
 import testapi { type String }
 import testapi/arith { fn eq_i32 }
@@ -33,5 +33,5 @@ pub fn print_report(state: State) {
   line("wait_units=", int_to_string(state.>select { Total_wait.get }));
   line("effort_units=", int_to_string(state.>select { Completed_effort.get }));
   line("next_ticket=", int_to_string(state.>select { Next_ticket.get }));
-  line("drained=", bool_to_string(eq_i32(state.>select { Backlog_count.get }, 0)))
+  line("drained=", bool_to_string(eq_i32(state.>select { Backlog_count.get }, 0)));
 }

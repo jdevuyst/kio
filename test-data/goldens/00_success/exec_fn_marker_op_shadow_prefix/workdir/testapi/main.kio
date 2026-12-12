@@ -16,5 +16,5 @@ pub fn main() {
   let .(f: I32 -> I32) = .x. { add_i32(x1, 1000) };
   print(i32_to_string(apply(f, 5)));
   print("\n");
-  print(i32_to_string(- 40))
+  print(i32_to_string(- 40));
 }

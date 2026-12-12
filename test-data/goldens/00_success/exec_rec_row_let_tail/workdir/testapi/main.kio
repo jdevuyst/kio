@@ -10,24 +10,24 @@ import testapi/iter { fn loop }
 type { Value: I32 { mk; get } }
 
 rec(loop) fn row_tail_no_cont(n: I32) -> I32 {
-  if(leq_i32(n, 0)) { n } else { let next = Value.get(Value.mk(0)); recur row_tail_no_cont(next) }
+  if (leq_i32(n, 0)) { n } else { let next = Value.get(Value.mk(0)); recur row_tail_no_cont(next) };
 }
 
 rec(loop) {
   fn row_tail_cont(n: I32) -> I32 {
-    if(leq_i32(n, 0)) {
-      n
+    if (leq_i32(n, 0)) {
+      n;
     } else {
       let next = Value.get(Value.mk(recur(cont) row_seed(0)));
-      recur row_tail_cont(next)
-    }
+      recur row_tail_cont(next);
+    };
   };
-  fn row_seed(value: I32) -> I32 { value }
+  fn row_seed(value: I32) -> I32 { value };
 }
 
 pub fn main() {
   print(i32_to_string(row_tail_no_cont(1)));
   print(",");
   print(i32_to_string(row_tail_cont(1)));
-  print("\n")
+  print("\n");
 }

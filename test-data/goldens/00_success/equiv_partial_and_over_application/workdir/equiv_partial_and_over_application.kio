@@ -10,11 +10,11 @@ fn return_function(f: T -> T) -> T -> T { f }
 // argument (specs/formal/equiv.md section 2.1).
 equiv partial_application_captures(value: T) {
   pair(value);
-  .(right: T) { (value, right) }
+  .(right: T) { (value, right) };
 }
 
 // A second application uses the function returned by the first.
 equiv over_application_reapplies_returned_function(f: T -> T, value: T) {
   return_function(f)(value);
-  f(value)
+  f(value);
 }

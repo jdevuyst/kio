@@ -7,10 +7,10 @@ import emu { type I32; type String }
 // (exit 13).
 fn bad(v: I32 | String) {
   let .(_r: .) =
-    match(v) {
-      (.(n: I32) { () }, .(s: String) { () })
+    match (v) {
+      (.(n: I32) { () }, .(s: String) { () });
     };
-  ()
+  ();
 }
 
 pub fn main() { () }

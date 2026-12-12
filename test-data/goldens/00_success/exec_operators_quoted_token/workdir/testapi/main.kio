@@ -26,5 +26,5 @@ pub fn main() {
   print("\n");
   print(int_to_string(20 -> 5));
   // sub(20, 5) = 15
-  print("\n")
+  print("\n");
 }

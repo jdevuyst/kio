@@ -15,7 +15,7 @@ import loader {
   type I32_out;
   type Lookup;
   type Pair_in;
-  fn diag_message
+  fn diag_message;
 }
 import loader {
   type Diag;
@@ -23,7 +23,7 @@ import loader {
   type Loaded;
   type Lr_diag;
   type Lr_image;
-  type Surface
+  type Surface;
 }
 import loader { fn host_adapter_functions; fn host_adapter_types }
 import loader { fn host_fn_bindings_cons; fn mk_host_adapter; fn mk_host_fn_binding }
@@ -45,118 +45,134 @@ import value { type Value; fn value_to_scalar; fn vhost }
 // The host's own callback: double an i32 guest value, or report the shape
 // it wanted.
 fn host_double(dom: Value) -> Call_result {
-  match(value_to_scalar(dom)) {
+  match (value_to_scalar(dom)) {
     (
-    , .(s: Scalar) {
-        match(scalar_as_i32(s)) {
-          (
-          , .(n: I32) { call_done(vhost(scalar_of_i32(add_i32(n, n)))) }
-          , .(_no: .) { call_stuck("host_double expected an i32"[String]) }
-          )
+      , .(s: Scalar) {
+          match (scalar_as_i32(s)) {
+            (
+              , .(n: I32) { call_done(vhost(scalar_of_i32(add_i32(n, n)))) }
+              , .(_no: .) { call_stuck("host_double expected an i32"[String]) }
+              );
+          };
         }
-      }
-    , .(_no: .) { call_stuck("host_double expected a scalar"[String]) }
-    )
-  }
+      , .(_no: .) { call_stuck("host_double expected a scalar"[String]) }
+      );
+  };
 }
 
 fn callback_descriptor(local_name: String) -> Host_fn {
-  mk_host_fn(
-  , mk_host_id("testapi/main"[String], local_name)
-  , "(h{hostapi.I32}) -> h{hostapi.I32}"[String]
-  )
+  mk_host_fn (
+    , mk_host_id("testapi/main"[String], local_name)
+    , "(h{hostapi.I32}) -> h{hostapi.I32}"[String]
+    );
 }
 
 fn adapter_with_callbacks() -> Host_adapter {
   let standard = default_host_adapter();
-  mk_host_adapter(
-  , host_adapter_types(standard)
-  , host_fn_bindings_cons(
-    , mk_host_fn_binding(callback_descriptor("bad_groups"[String]), group_slots_nil())
-    , host_fn_bindings_cons(
-      , mk_host_fn_binding(
-        , callback_descriptor("host_double"[String])
-        , group_slots_cons(1[I32], group_slots_nil())
+  mk_host_adapter (
+    , host_adapter_types(standard)
+    , host_fn_bindings_cons (
+        , mk_host_fn_binding(callback_descriptor("bad_groups"[String]), group_slots_nil())
+        , host_fn_bindings_cons (
+            , mk_host_fn_binding (
+                , callback_descriptor("host_double"[String])
+                , group_slots_cons(1[I32], group_slots_nil())
+                )
+            , host_adapter_functions(standard)
+            )
         )
-      , host_adapter_functions(standard)
-      )
-    )
-  )
+    );
 }
 
 // The `call` capability: the standard vocabulary plus this host's callback.
 fn serve_with_callbacks(call: Host_fn & Value) -> Call_result {
-  match(call) {
+  match (call) {
     .(descriptor: Host_fn, dom: Value) {
-      if(host_fn_eq(descriptor, callback_descriptor("host_double"[String]))) {
-        host_double(dom)
+      if (host_fn_eq(descriptor, callback_descriptor("host_double"[String]))) {
+        host_double(dom);
       } else {
-        serve_default(descriptor, dom)
-      }
-    }
-  }
+        serve_default(descriptor, dom);
+      };
+    };
+  };
 }
 
 // Call a higher-order export with a host capability handle as its first
 // component and an i32 as its second, rendering the i32 result or the
 // diagnostic.
 fn call_hof[P](surf: Surface[P], name: String, cap: Host_fn, x: I32) -> String {
-  match((surf.>select { Hostfn_in.get[P] })(cap)) {
+  match ((surf.>select { Hostfn_in.get[P] })(cap)) {
     (
-    , .(cb: P) {
-        match((surf.>select { Lookup.get[P] })(name)) {
-          (
-          , .(f: P) {
-              match((surf.>select { Apply.get[P] })((
-              , f
-              , (surf.>select { Pair_in.get[P] })((cb, (surf.>select { I32_in.get[P] })(x)))
-              ))) {
-                (
-                , .(r: P) {
-                    match((surf.>select { I32_out.get[P] })(r)) {
-                      (.(n: I32) { int_to_string(n) }, .(d: Diag) { diag_message(d) })
-                    }
-                  }
-                , .(d: Diag) { diag_message(d) }
-                )
-              }
-            }
-          , .(d: Diag) { diag_message(d) }
-          )
+      , .(cb: P) {
+          match ((surf.>select { Lookup.get[P] })(name)) {
+            (
+              , .(f: P) {
+                  match (
+                    , (surf.>select { Apply.get[P] }) (
+                        , (
+                            , f
+                            , (surf.>select { Pair_in.get[P] }) (
+                                , (cb, (surf.>select { I32_in.get[P] })(x))
+                                )
+                            )
+                        )
+                    ) {
+                    (
+                      , .(r: P) {
+                          match ((surf.>select { I32_out.get[P] })(r)) {
+                            (.(n: I32) { int_to_string(n) }, .(d: Diag) { diag_message(d) });
+                          };
+                        }
+                      , .(d: Diag) { diag_message(d) }
+                      );
+                  };
+                }
+              , .(d: Diag) { diag_message(d) }
+              );
+          };
         }
-      }
-    , .(d: Diag) { diag_message(d) }
-    )
-  }
+      , .(d: Diag) { diag_message(d) }
+      );
+  };
 }
 
 fn line(label: String, body: String) -> String {
-  string_concat(label, string_concat(body, "\n"[String]))
+  string_concat(label, string_concat(body, "\n"[String]));
 }
 
 fn report[P](surf: Surface[P]) -> String {
-  string_concat(
-  , line(
-    , "apply_cb(host_double, 21) = "[String]
-    , call_hof(surf, "apply_cb"[String], callback_descriptor("host_double"[String]), 21[I32])
-    )
-  , string_concat(
-    , line(
-      , "twice(host_double, 5) = "[String]
-      , call_hof(surf, "twice"[String], callback_descriptor("host_double"[String]), 5[I32])
-      )
-    , string_concat(
-      , line(
-        , "apply_cb(missing_cap, 1) = "[String]
-        , call_hof(surf, "apply_cb"[String], callback_descriptor("missing_cap"[String]), 1[I32])
+  string_concat (
+    , line (
+        , "apply_cb(host_double, 21) = "[String]
+        , call_hof(surf, "apply_cb"[String], callback_descriptor("host_double"[String]), 21[I32])
         )
-      , line(
-        , "apply_cb(bad_groups, 1) = "[String]
-        , call_hof(surf, "apply_cb"[String], callback_descriptor("bad_groups"[String]), 1[I32])
+    , string_concat (
+        , line (
+            , "twice(host_double, 5) = "[String]
+            , call_hof(surf, "twice"[String], callback_descriptor("host_double"[String]), 5[I32])
+            )
+        , string_concat (
+            , line (
+                , "apply_cb(missing_cap, 1) = "[String]
+                , call_hof (
+                    , surf
+                    , "apply_cb"[String]
+                    , callback_descriptor("missing_cap"[String])
+                    , 1[I32]
+                    )
+                )
+            , line (
+                , "apply_cb(bad_groups, 1) = "[String]
+                , call_hof (
+                    , surf
+                    , "apply_cb"[String]
+                    , callback_descriptor("bad_groups"[String])
+                    , 1[I32]
+                    )
+                )
+            )
         )
-      )
-    )
-  )
+    );
 }
 
 fn un_inst(r: Loaded | Diag) -> Loaded | Diag { r }
@@ -165,37 +181,45 @@ fn un_inst(r: Loaded | Diag) -> Loaded | Diag { r }
 /// adapter and matching `call` capability, and drives the higher-order
 /// exports; a load or instantiation failure prints the diagnostic instead.
 fn run_guest(sources: Sources) {
-  match(un_load_outcome(load_package(sources))) {
+  match (un_load_outcome(load_package(sources))) {
     (
-    , .(im0: Lr_image) {
-        match(un_inst(instantiate(
-        , adapter_with_callbacks()
-        , serve_with_callbacks
-        , make_lit_default
-        , test_bool_default
-        , Lr_image.get(im0)
-        ))) {
-          (
-          , .(handle: Loaded) {
-              Loaded.get(handle)(.[P](surf: Surface[P]) { print(report(surf)) })
-            }
-          , .(d: Diag) {
-              print(string_concat(
-              , "instantiate failed: "[String]
-              , string_concat(diag_message(d), "\n"[String])
-              ))
-            }
-          )
+      , .(im0: Lr_image) {
+          match (
+            , un_inst (
+                , instantiate (
+                    , adapter_with_callbacks()
+                    , serve_with_callbacks
+                    , make_lit_default
+                    , test_bool_default
+                    , Lr_image.get(im0)
+                    )
+                )
+            ) {
+            (
+              , .(handle: Loaded) {
+                  Loaded.get(handle)(.[P](surf: Surface[P]) { print(report(surf)) });
+                }
+              , .(d: Diag) {
+                  print (
+                    , string_concat (
+                        , "instantiate failed: "[String]
+                        , string_concat(diag_message(d), "\n"[String])
+                        )
+                    );
+                }
+              );
+          };
         }
-      }
-    , .(d: Lr_diag) {
-        print(string_concat(
-        , "load failed: "[String]
-        , string_concat(diag_message(Lr_diag.get(d)), "\n"[String])
-        ))
-      }
-    )
-  }
+      , .(d: Lr_diag) {
+          print (
+            , string_concat (
+                , "load failed: "[String]
+                , string_concat(diag_message(Lr_diag.get(d)), "\n"[String])
+                )
+            );
+        }
+      );
+  };
 }
 
 pub fn main() { with_guest_sources(run_guest) }

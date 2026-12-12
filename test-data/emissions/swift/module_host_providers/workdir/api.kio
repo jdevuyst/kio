@@ -7,7 +7,7 @@ host fn step(value: Number) -> Number;
 pub fn drive(value: Number) -> Number { step(value) }
 
 pub fn later() -> Number -> Number {
-  .(value: Number) { step(value) }
+  .(value: Number) { step(value) };
 }
 
 host fn echo[A](value: A) -> A;

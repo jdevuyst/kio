@@ -20,7 +20,7 @@ fn audit_examples() {
   let asymmetric = array.array_clone(valid);
   array.array_set(asymmetric, 6, -1);
   report.inspect("one-sided-pair", fixtures.hairpin(), asymmetric, 2, 2);
-  report.inspect("wrong-score", fixtures.hairpin(), valid, 2, 3)
+  report.inspect("wrong-score", fixtures.hairpin(), valid, 2, 3);
 }
 
 pub fn main() {
@@ -34,5 +34,5 @@ pub fn main() {
   report.run("separate-stems", fixtures.separate_stems(), 2, 4);
   report.run("competing-blocks", fixtures.competing_blocks(), 2, 3);
   report.run("loop-restricted", fixtures.hairpin(), 5, 1);
-  audit_examples()
+  audit_examples();
 }

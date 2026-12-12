@@ -18,7 +18,7 @@ import forge/program {
   type Items;
   type Macros;
   type Undefined_label;
-  type Unknown_macro
+  type Unknown_macro;
 }
 import forge/text as t;
 import forge/vm as vm;
@@ -29,7 +29,7 @@ import forge/vm {
   type Ran_off;
   type Stop;
   type Vm;
-  type Words
+  type Words;
 }
 import macros/control { macro if }
 import macros/match { macro match }
@@ -45,74 +45,78 @@ pub type Tally = I32 & I32 & I32;
 pub fn nothing_done() -> Tally { (0, 0, 0) }
 
 rec(loop) fn joined(ws: Words, acc: String, first: Bool) -> String {
-  match(l.un_cons(ws)) {
+  match (l.un_cons(ws)) {
     (
-    , .(w: I32, rest: Words) {
-        let next = if(first) { t.num(w) } else { t.cat3(acc, " ", t.num(w)) };
-        recur joined(rest, next, .f)
-      }
-    , .(_empty: .) { acc }
-    )
-  }
+      , .(w: I32, rest: Words) {
+          let next = if (first) { t.num(w) } else { t.cat3(acc, " ", t.num(w)) };
+          recur joined(rest, next, .f);
+        }
+      , .(_empty: .) { acc }
+      );
+  };
 }
 
 fn words_text(ws: Words) -> String {
-  match(l.un_cons(ws)) {
-    (.(_w: I32, _rest: Words) { joined(ws, "", .t) }, .(_empty: .) { "(none)" })
-  }
+  match (l.un_cons(ws)) {
+    (.(_w: I32, _rest: Words) { joined(ws, "", .t) }, .(_empty: .) { "(none)" });
+  };
 }
 
 fn reg_text(m: Vm, name: String, r: Reg) -> String {
-  t.cat3(name, "=", t.num(vm.read_reg(m.>select { vm.Bank.get }, r)))
+  t.cat3(name, "=", t.num(vm.read_reg(m.>select { vm.Bank.get }, r)));
 }
 
 fn regs_text(m: Vm) -> String {
-  t.cat3(
-  , t.cat3(reg_text(m, "a", i.ra()), " ", reg_text(m, "b", i.rb()))
-  , " "
-  , t.cat3(reg_text(m, "c", i.rc()), " ", reg_text(m, "d", i.rd()))
-  )
+  t.cat3 (
+    , t.cat3(reg_text(m, "a", i.ra()), " ", reg_text(m, "b", i.rb()))
+    , " "
+    , t.cat3(reg_text(m, "c", i.rc()), " ", reg_text(m, "d", i.rd()))
+    );
 }
 
 fn stop_text(m: Vm, why: Stop) -> String {
-  match(why) {
+  match (why) {
     (
-    , .(_x: Halted) { "halted" }
-    , .(_x: Ran_off) { "ran off the end" }
-    , .(_x: Out_of_fuel) { "out of fuel" }
-    , .(x: Faulted) {
-        t.cat4("fault: ", x.>select { vm.Faulted.get }, " at ", t.addr(m.>select { vm.Pc.get }))
-      }
-    )
-  }
+      , .(_x: Halted) { "halted" }
+      , .(_x: Ran_off) { "ran off the end" }
+      , .(_x: Out_of_fuel) { "out of fuel" }
+      , .(x: Faulted) {
+          t.cat4("fault: ", x.>select { vm.Faulted.get }, " at ", t.addr(m.>select { vm.Pc.get }));
+        }
+      );
+  };
 }
 
 /// Print the header of the whole run.
 pub fn header(macros: Macros, programs: I32) {
   t.line("forge_macro_assembler: the FORGE-4 macro assembler and machine");
-  t.line(t.cat3(
-  , t.cat("macros: ", t.num(l.len(macros)))
-  , t.cat("   programs: ", t.num(programs))
-  , t.cat3("   fuel: ", t.num(vm.budget()), " steps per program")
-  ))
+  t.line (
+    , t.cat3 (
+        , t.cat("macros: ", t.num(l.len(macros)))
+        , t.cat("   programs: ", t.num(programs))
+        , t.cat3("   fuel: ", t.num(vm.budget()), " steps per program")
+        )
+    );
 }
 
 fn rejected(items: Items, why: String, tally: Tally) -> Tally {
   let .(built: I32, turned_down: I32, spent: I32) = tally;
   t.line(t.cat("items: ", t.num(l.len(items))));
   t.line(t.cat("rejected: ", why));
-  (built, add_i32(turned_down, 1), spent)
+  (built, add_i32(turned_down, 1), spent);
 }
 
 fn accepted(items: Items, img: Image, tally: Tally) -> Tally {
   let .(built: I32, turned_down: I32, spent: I32) = tally;
   let code = img.>select { p.Code.get };
   let syms = img.>select { p.Syms.get };
-  t.line(t.cat3(
-  , t.cat("items: ", t.num(l.len(items)))
-  , t.cat("   expanded: ", t.num(img.>select { p.Expanded.get }))
-  , t.cat("   instructions: ", t.num(l.len(code)))
-  ));
+  t.line (
+    , t.cat3 (
+        , t.cat("items: ", t.num(l.len(items)))
+        , t.cat("   expanded: ", t.num(img.>select { p.Expanded.get }))
+        , t.cat("   instructions: ", t.num(l.len(code)))
+        )
+    );
   t.line(t.cat("symbols: ", d.symbols_text(syms)));
   t.line("listing:");
   d.listing(code, syms);
@@ -122,50 +126,58 @@ fn accepted(items: Items, img: Image, tally: Tally) -> Tally {
   t.line(t.cat("registers: ", regs_text(m)));
   t.line(t.cat("stop: ", stop_text(m, why)));
   t.line(t.cat4("steps: ", t.num(used), "/", t.num(vm.budget())));
-  t.line(t.cat4(
-  , "stack: final "
-  , t.num(m.>select { vm.Depth.get })
-  , ", max "
-  , t.num(m.>select { vm.High.get })
-  ));
-  (add_i32(built, 1), turned_down, add_i32(spent, used))
+  t.line (
+    , t.cat4 (
+        , "stack: final "
+        , t.num(m.>select { vm.Depth.get })
+        , ", max "
+        , t.num(m.>select { vm.High.get })
+        )
+    );
+  (add_i32(built, 1), turned_down, add_i32(spent, used));
 }
 
 /// Assemble one program, run it if it assembled, and print its section.
 pub fn program(name: String, items: Items, macros: Macros, tally: Tally) -> Tally {
   t.line("");
   t.line(t.cat3("== ", name, " =="));
-  match(asm.build(items, macros)) {
+  match (asm.build(items, macros)) {
     (
-    , .(img: Image) { accepted(items, img, tally) }
-    , .(e: Unknown_macro) {
-        rejected(items, t.cat("unknown macro ", t.quoted(e.>select { p.Unknown_macro.get })), tally)
-      }
-    , .(e: Undefined_label) {
-        rejected(
-        , items
-        , t.cat("undefined label ", t.quoted(e.>select { p.Undefined_label.get }))
-        , tally
-        )
-      }
-    , .(e: Duplicate_label) {
-        rejected(
-        , items
-        , t.cat("duplicate label ", t.quoted(e.>select { p.Duplicate_label.get }))
-        , tally
-        )
-      }
-    )
-  }
+      , .(img: Image) { accepted(items, img, tally) }
+      , .(e: Unknown_macro) {
+          rejected (
+            , items
+            , t.cat("unknown macro ", t.quoted(e.>select { p.Unknown_macro.get }))
+            , tally
+            );
+        }
+      , .(e: Undefined_label) {
+          rejected (
+            , items
+            , t.cat("undefined label ", t.quoted(e.>select { p.Undefined_label.get }))
+            , tally
+            );
+        }
+      , .(e: Duplicate_label) {
+          rejected (
+            , items
+            , t.cat("duplicate label ", t.quoted(e.>select { p.Duplicate_label.get }))
+            , tally
+            );
+        }
+      );
+  };
 }
 
 /// Print the closing tally.
 pub fn summary(tally: Tally) {
   let .(built: I32, turned_down: I32, spent: I32) = tally;
   t.line("");
-  t.line(t.cat3(
-  , t.cat("summary: ", t.num(built))
-  , t.cat(" assembled, ", t.num(turned_down))
-  , t.cat3(" rejected, ", t.num(spent), " steps executed")
-  ))
+  t.line (
+    , t.cat3 (
+        , t.cat("summary: ", t.num(built))
+        , t.cat(" assembled, ", t.num(turned_down))
+        , t.cat3(" rejected, ", t.num(spent), " steps executed")
+        )
+    );
 }

@@ -21,7 +21,7 @@ import expression_formatter/types {
   type Source_text;
   type Token_count;
   type Token_text;
-  type Valid_shape
+  type Valid_shape;
 }
 import macros/control { macro if }
 import macros/row_macros { macro select }
@@ -30,35 +30,37 @@ import testapi/fmt { fn int_to_string }
 import testapi/text { fn string_concat; fn string_eq; fn string_len }
 
 fn and_bool(a: Bool, b: Bool) -> Bool {
-  if(a) { b } else { .f }
+  if (a) { b } else { .f };
 }
 
 fn normalize(name: String, left: String, grouped: String, factor: String) -> String {
-  string_concat(
-  , name
-  , string_concat(
-    , " = "
-    , string_concat(
-      , left
-      , string_concat(
-        , " + ("
-        , string_concat(grouped, string_concat(" * ", string_concat(factor, ")")))
+  string_concat (
+    , name
+    , string_concat (
+        , " = "
+        , string_concat (
+            , left
+            , string_concat (
+                , " + ("
+                , string_concat(grouped, string_concat(" * ", string_concat(factor, ")")))
+                )
+            )
         )
-      )
-    )
-  )
+    );
 }
 
-fn valid_stream(stream: & Source_text
-& Binding_token
-& Eq_token
-& Left_token
-& Add_token
-& Open_token
-& Group_token
-& Mul_token
-& Literal_token
-& Close_token) -> Bool {
+fn valid_stream (
+  , stream: & Source_text
+    & Binding_token
+    & Eq_token
+    & Left_token
+    & Add_token
+    & Open_token
+    & Group_token
+    & Mul_token
+    & Literal_token
+    & Close_token
+  ) -> Bool {
   let src = stream.>select { Source_text.get };
   let binding = stream.>select { Binding_token.get };
   let eq = stream.>select { Eq_token.get };
@@ -79,37 +81,39 @@ fn valid_stream(stream: & Source_text
   let mul_ok = string_eq(mul.>select { Token_text.get }, "*");
   let literal_ok = string_eq(literal.>select { Token_text.get }, "3");
   let close_ok = string_eq(close.>select { Token_text.get }, ")");
-  and_bool(
-  , source_ok
-  , and_bool(
-    , binding_ok
-    , and_bool(
-      , eq_ok
-      , and_bool(
-        , left_ok
-        , and_bool(
-          , add_ok
-          , and_bool(
-            , open_ok
-            , and_bool(grouped_ok, and_bool(mul_ok, and_bool(literal_ok, close_ok)))
+  and_bool (
+    , source_ok
+    , and_bool (
+        , binding_ok
+        , and_bool (
+            , eq_ok
+            , and_bool (
+                , left_ok
+                , and_bool (
+                    , add_ok
+                    , and_bool (
+                        , open_ok
+                        , and_bool(grouped_ok, and_bool(mul_ok, and_bool(literal_ok, close_ok)))
+                        )
+                    )
+                )
             )
-          )
         )
-      )
-    )
-  )
+    );
 }
 
-pub fn parse(stream: & Source_text
-& Binding_token
-& Eq_token
-& Left_token
-& Add_token
-& Open_token
-& Group_token
-& Mul_token
-& Literal_token
-& Close_token) ->
+pub fn parse (
+  , stream: & Source_text
+    & Binding_token
+    & Eq_token
+    & Left_token
+    & Add_token
+    & Open_token
+    & Group_token
+    & Mul_token
+    & Literal_token
+    & Close_token
+  ) ->
   & Assignment_name
   & Left_term
   & Grouped_term
@@ -130,15 +134,15 @@ pub fn parse(stream: & Source_text
   let grouped_name = grouped.>select { Token_text.get };
   let factor = literal.>select { Token_text.get };
   (
-  , Assignment_name.mk(name)
-  , Left_term.mk(left_name)
-  , Grouped_term.mk(grouped_name)
-  , Factor_text.mk(factor)
-  , Normalized_expr.mk(normalize(name, left_name, grouped_name, factor))
-  , Shape_name.mk("assign:add(grouped-mul)")
-  , Valid_shape.mk(valid_stream(stream))
-  , Token_count.mk(9)
-  , Max_depth.mk(1)
-  , Binding_count.mk(1)
-  )
+    , Assignment_name.mk(name)
+    , Left_term.mk(left_name)
+    , Grouped_term.mk(grouped_name)
+    , Factor_text.mk(factor)
+    , Normalized_expr.mk(normalize(name, left_name, grouped_name, factor))
+    , Shape_name.mk("assign:add(grouped-mul)")
+    , Valid_shape.mk(valid_stream(stream))
+    , Token_count.mk(9)
+    , Max_depth.mk(1)
+    , Binding_count.mk(1)
+    );
 }

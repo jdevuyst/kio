@@ -14,5 +14,5 @@ pub fn main() {
   let .(f: I32 -> I32) = .x. { x1 ## 100 };
   print(i32_to_string(apply(f, 3)));
   print("\n");
-  print(i32_to_string(4 ## 25))
+  print(i32_to_string(4 ## 25));
 }

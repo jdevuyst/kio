@@ -8,5 +8,5 @@ import macros/algebraic_macros { macro atom }
 // — the typer rejects with a partial-annotation diagnostic.
 fn lambda_in_let_with_nested_infer[A][B](p: A & B) -> A {
   let project = .(pair: _ & B) -> A { atom(pair) };
-  project(p)
+  project(p);
 }

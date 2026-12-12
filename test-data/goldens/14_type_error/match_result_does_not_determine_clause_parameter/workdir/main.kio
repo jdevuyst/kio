@@ -8,8 +8,8 @@ host type Other;
 
 fn rejected(source: Value | Other, fallback: Value) {
   let .(_result: Value) =
-    match(source) {
-      (.(value) { value }, .(_other: Other) { fallback })
+    match (source) {
+      (.(value) { value }, .(_other: Other) { fallback });
     };
-  ()
+  ();
 }

@@ -11,12 +11,12 @@ fn consume_pair[B](_first: I32 & B, tail: I32) -> I32 { tail }
 fn stable_slot[A](maker: [X] String -> (X & A)) -> I32 { consume_pair(maker("stable"), 0) }
 
 rec(loop) fn stale_slot[A](maker: [X] String -> (X & A), n: I32) -> I32 {
-  consume_pair(maker("stale"), recur(cont) stale_slot(maker, n))
+  consume_pair(maker("stale"), recur(cont) stale_slot(maker, n));
 }
 
 pub fn main() { () }
 
 equiv stable_maker_application[A](maker: [X] String -> (X & A)) {
   stable_slot(maker);
-  consume_pair(maker[I32]("stable"), 0[I32])
+  consume_pair(maker[I32]("stable"), 0[I32]);
 }

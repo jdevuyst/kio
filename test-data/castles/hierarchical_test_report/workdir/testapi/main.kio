@@ -10,10 +10,10 @@ import testapi/io as io;
 import testapi/iter { fn loop }
 
 rec(loop) fn consume(state: model.State) -> model.State {
-  match(io.read_ascii_line()) {
+  match (io.read_ascii_line()) {
     .(tag: String) { recur consume(aggregate.accept(state, events.read(tag))) };
-    .(_eof: .) { aggregate.finish(state) }
-  }
+    .(_eof: .) { aggregate.finish(state) };
+  };
 }
 
 pub fn main() { render.document(consume(model.empty_state())) }

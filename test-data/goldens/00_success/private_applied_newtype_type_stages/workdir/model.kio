@@ -17,7 +17,7 @@ pub fn private_case() {
   io.print("partial\n");
   let value = delayed[.];
   value.>Hidden.get;
-  io.print("private\n")
+  io.print("private\n");
 }
 
 type { Local: . { mk; get } }

@@ -12,5 +12,5 @@ pub type { Box[B]: B { pub mk; pub get } }
 pub type { _Box[_A]: _A { pub mk; pub get } }
 
 pub fn main() {
-  print(_Box.get[Ordinary](_Box.mk[_Alias](Box.get[Ordinary](Box.mk[Ordinary]("underscore type names\n"[Ordinary])))))
+  print(_Box.get[Ordinary](_Box.mk[_Alias](Box.get[Ordinary](Box.mk[Ordinary]("underscore type names\n"[Ordinary])))));
 }

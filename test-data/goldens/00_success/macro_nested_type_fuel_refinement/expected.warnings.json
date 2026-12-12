@@ -6,8 +6,8 @@
       ["main.kio", "UnusedPrivateDeclaration", 78, 82, "Next"],
       ["main.kio", "UnusedPrivateDeclaration", 112, 116, "Fuel"],
       ["main.kio", "UnusedPrivateDeclaration", 142, 153, "retain_impl"],
-      ["main.kio", "UnusedPrivateDeclaration", 1041, 1049, "inferred"],
-      ["main.kio", "UnusedPrivateDeclaration", 1139, 1147, "explicit"]
+      ["main.kio", "UnusedPrivateDeclaration", 1097, 1105, "inferred"],
+      ["main.kio", "UnusedPrivateDeclaration", 1196, 1204, "explicit"]
     ]
   }
 }

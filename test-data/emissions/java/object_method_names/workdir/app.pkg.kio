@@ -3,12 +3,12 @@ pkg app;
 build {
   target java {
     out "out/java";
-    baseline v21
-  }
+    baseline v21;
+  };
 }
 
 bridge {
   finalize;
   clone;
-  api
+  api;
 }

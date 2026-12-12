@@ -12,130 +12,147 @@ import testapi/arith as arith;
 import testapi/text as text;
 
 fn append_closed(state: model.State, closed: model.Suite, rest: cells.List[model.Suite]) -> model.State {
-  match(cells.uncons(rest)) {
+  match (cells.uncons(rest)) {
     .(parent: model.Suite, ancestors: cells.List[model.Suite]) {
       (
-      , model.Stack.mk(cells.cons(model.attach(parent, closed), ancestors))
-      , model.Roots.mk(state.>select { model.Roots.get })
-      , model.Errors.mk(state.>select { model.Errors.get })
-      )
+        , model.Stack.mk(cells.cons(model.attach(parent, closed), ancestors))
+        , model.Roots.mk(state.>select { model.Roots.get })
+        , model.Errors.mk(state.>select { model.Errors.get })
+        );
     };
     .(_empty: .) {
       (
-      , model.Stack.mk(rest)
-      , model.Roots.mk(cells.cons(closed, state.>select { model.Roots.get }))
-      , model.Errors.mk(state.>select { model.Errors.get })
-      )
-    }
-  }
+        , model.Stack.mk(rest)
+        , model.Roots.mk(cells.cons(closed, state.>select { model.Roots.get }))
+        , model.Errors.mk(state.>select { model.Errors.get })
+        );
+    };
+  };
 }
 
 fn close(state: model.State, name: String, declared: I32) -> model.State {
-  match(cells.uncons(state.>select { model.Stack.get })) {
+  match (cells.uncons(state.>select { model.Stack.get })) {
     .(suite: model.Suite, rest: cells.List[model.Suite]) {
-      if(text.string_eq(name, model.suite_name(suite))) {
+      if (text.string_eq(name, model.suite_name(suite))) {
         let actual = model.total(model.suite_counts(suite));
-        let checked = if(arith.leq_i32(actual, declared)) {
-          if(arith.leq_i32(declared, actual)) {
-            state
+        let checked = if (arith.leq_i32(actual, declared)) {
+          if (arith.leq_i32(declared, actual)) {
+            state;
           } else {
-            model.error(state, text.string_concat("count mismatch: ", name))
-          }
+            model.error(state, text.string_concat("count mismatch: ", name));
+          };
         } else {
-          model.error(state, text.string_concat("count mismatch: ", name))
+          model.error(state, text.string_concat("count mismatch: ", name));
         };
-        append_closed(checked, suite, rest)
+        append_closed(checked, suite, rest);
       } else {
-        model.error(
-        , state
-        , text.string_concat(
-          , "end "
-          , text.string_concat(name, text.string_concat(" while open: ", model.suite_name(suite)))
-          )
-        )
-      }
+        model.error (
+          , state
+          , text.string_concat (
+              , "end "
+              , text.string_concat (
+                  , name
+                  , text.string_concat(" while open: ", model.suite_name(suite))
+                  )
+              )
+          );
+      };
     };
-    .(_empty: .) { model.error(state, text.string_concat("end without suite: ", name)) }
-  }
+    .(_empty: .) { model.error(state, text.string_concat("end without suite: ", name)) };
+  };
 }
 
 fn record(state: model.State, test: model.Case, counts: model.Counts, failed: Bool) -> model.State {
-  if(arith.leq_i32(test.>select { model.Count.get }, 0)) {
-    model.error(state, "test count must be positive")
-  } else match(cells.uncons(state.>select { model.Stack.get })) {
+  if (arith.leq_i32(test.>select { model.Count.get }, 0)) {
+    model.error(state, "test count must be positive");
+  } else match (cells.uncons(state.>select { model.Stack.get })) {
     .(suite: model.Suite, rest: cells.List[model.Suite]) {
       let failures =
-        if(failed) { cells.cons(test, model.failures(suite)) } else { model.failures(suite) };
+        if (failed) { cells.cons(test, model.failures(suite)) } else { model.failures(suite) };
       (
-      , model.Stack.mk(cells.cons(model.add_case(suite, counts, failures), rest))
-      , model.Roots.mk(state.>select { model.Roots.get })
-      , model.Errors.mk(state.>select { model.Errors.get })
-      )
+        , model.Stack.mk(cells.cons(model.add_case(suite, counts, failures), rest))
+        , model.Roots.mk(state.>select { model.Roots.get })
+        , model.Errors.mk(state.>select { model.Errors.get })
+        );
     };
     .(_empty: .) {
-      model.error(
-      , state
-      , text.string_concat("test outside suite: ", test.>select { model.Name.get })
-      )
-    }
-  }
+      model.error (
+        , state
+        , text.string_concat("test outside suite: ", test.>select { model.Name.get })
+        );
+    };
+  };
 }
 
 pub fn accept(state: model.State, event: events.Event) -> model.State {
-  match(event) {
+  match (event) {
     .(e: events.Open_suite) {
       (
-      , model.Stack.mk(cells.cons(
-        , model.empty_suite(e.>select { events.Open_suite.get })
-        , state.>select { model.Stack.get }
-        ))
-      , model.Roots.mk(state.>select { model.Roots.get })
-      , model.Errors.mk(state.>select { model.Errors.get })
-      )
+        , model.Stack.mk (
+            , cells.cons (
+                , model.empty_suite(e.>select { events.Open_suite.get })
+                , state.>select { model.Stack.get }
+                )
+            )
+        , model.Roots.mk(state.>select { model.Roots.get })
+        , model.Errors.mk(state.>select { model.Errors.get })
+        );
     };
     .(e: events.Close_suite) {
       let .(name, count) = e.>select { events.Close_suite.get };
-      close(state, name, count)
+      close(state, name, count);
     };
     .(e: events.Passed_case) {
       let test = e.>select { events.Passed_case.get };
-      record(
-      , state
-      , test
-      , (model.Passed.mk(test.>select { model.Count.get }), model.Failed.mk(0), model.Skipped.mk(0))
-      , .f
-      )
+      record (
+        , state
+        , test
+        , (
+            , model.Passed.mk(test.>select { model.Count.get })
+            , model.Failed.mk(0)
+            , model.Skipped.mk(0)
+            )
+        , .f
+        );
     };
     .(e: events.Failed_case) {
       let test = e.>select { events.Failed_case.get };
-      record(
-      , state
-      , test
-      , (model.Passed.mk(0), model.Failed.mk(test.>select { model.Count.get }), model.Skipped.mk(0))
-      , .t
-      )
+      record (
+        , state
+        , test
+        , (
+            , model.Passed.mk(0)
+            , model.Failed.mk(test.>select { model.Count.get })
+            , model.Skipped.mk(0)
+            )
+        , .t
+        );
     };
     .(e: events.Skipped_case) {
       let test = e.>select { events.Skipped_case.get };
-      record(
-      , state
-      , test
-      , (model.Passed.mk(0), model.Failed.mk(0), model.Skipped.mk(test.>select { model.Count.get }))
-      , .f
-      )
+      record (
+        , state
+        , test
+        , (
+            , model.Passed.mk(0)
+            , model.Failed.mk(0)
+            , model.Skipped.mk(test.>select { model.Count.get })
+            )
+        , .f
+        );
     };
     .(e: events.Invalid) {
-      model.error(state, e.>select { events.Invalid.get })
-    }
-  }
+      model.error(state, e.>select { events.Invalid.get });
+    };
+  };
 }
 
 pub fn finish(state: model.State) -> model.State {
-  lists.foldl(
-  , .(acc: model.State, suite: model.Suite) {
-      model.error(acc, text.string_concat("unclosed suite: ", model.suite_name(suite)))
-    }
-  , state
-  , state.>select { model.Stack.get }
-  )
+  lists.foldl (
+    , .(acc: model.State, suite: model.Suite) {
+        model.error(acc, text.string_concat("unclosed suite: ", model.suite_name(suite)));
+      }
+    , state
+    , state.>select { model.Stack.get }
+    );
 }

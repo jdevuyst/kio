@@ -15,5 +15,5 @@ pub fn main() {
   print(int_to_string(__fst__[Int][Int](rest)));
   print(", "[String]);
   print(int_to_string(__snd__[Int][Int](rest)));
-  print("\n"[String])
+  print("\n"[String]);
 }

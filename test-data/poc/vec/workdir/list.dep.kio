@@ -1,5 +1,5 @@
 dep list;
 
 source {
-  path "../../list/workdir/list.pkg.kio"
+  path "../../list/workdir/list.pkg.kio";
 }

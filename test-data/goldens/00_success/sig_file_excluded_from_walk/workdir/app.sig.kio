@@ -6,8 +6,8 @@ v(1) {
       mod api {
         host type Handle role(i32);
         host fn open() -> Handle;
-        pub fn serve(h: Handle) -> Handle
-      }
-    }
-  }
+        pub fn serve(h: Handle) -> Handle;
+      };
+    };
+  };
 }

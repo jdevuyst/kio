@@ -12,5 +12,5 @@ fn source() -> A & B { print("source\n"); (A.mk(()), B.mk(())) }
 fn clause(a: A, b: B) { A.get(a); B.get(b); print("body\n") }
 
 pub fn main() {
-  match(source()) { clause }
+  match (source()) { clause };
 }

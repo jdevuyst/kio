@@ -21,35 +21,40 @@ fn ordinary() -> String {
   let .(typed: String) = "typed:";
   let .(whole: (first: String, second: String)) = ("a", "b");
   let .(again, last) = whole;
-  text.string_concat(
-  , typed
-  , text.string_concat(first, text.string_concat(second, text.string_concat(again, last)))
-  )
+  text.string_concat (
+    , typed
+    , text.string_concat(first, text.string_concat(second, text.string_concat(again, last)))
+    );
 }
 
 fn rows() -> String {
   let .(payload, right) = (Left.mk("row"), Right.mk("!")).>select { Left.get; Right.get };
-  text.string_concat(payload, right)
+  text.string_concat(payload, right);
 }
 
 fn existential() -> String {
   let .(<Hidden> payload) = Pack.get(Pack.mk(.(value: String) { value }, "packed"));
   let .(show, value) = payload;
-  show(value)
+  show(value);
 }
 
 fn monadic() -> String {
   let result =
-    do(bind) {
+    do (bind) {
       let .(prefix: String) <- pure("do");
       let .(whole: (middle: String, suffix: String)) = ("=", "bind");
       let .(again, last) <- pure(whole);
-      pure(text.string_concat(
-      , prefix
-      , text.string_concat(middle, text.string_concat(suffix, text.string_concat(again, last)))
-      ))
+      pure (
+        , text.string_concat (
+            , prefix
+            , text.string_concat (
+                , middle
+                , text.string_concat(suffix, text.string_concat(again, last))
+                )
+            )
+        );
     };
-  Box.get(result)
+  Box.get(result);
 }
 
 pub fn main() {
@@ -60,5 +65,5 @@ pub fn main() {
   io.print(existential());
   io.print("\n");
   io.print(monadic());
-  io.print("\n")
+  io.print("\n");
 }

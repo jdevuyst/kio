@@ -22,24 +22,24 @@ v(1) {
         pub fn find_tagged() -> Contact[Email];
         host fn ledger() -> Ledger;
         host fn lookup() -> Contact[.];
-        host fn tagged() -> Contact[Email]
-      }
-    }
-  }
+        host fn tagged() -> Contact[Email];
+      };
+    };
+  };
 }
 
 v(2) {
   breaking {
     remove {
-      old.Ledger
-    }
+      old.Ledger;
+    };
   };
   nonbreaking {
     remove {
       old.archive;
-      old.ledger
-    }
-  }
+      old.ledger;
+    };
+  };
 }
 
 v(3) {
@@ -51,13 +51,13 @@ v(3) {
         pub type Lookup_result = Title & Phone;
         pub type { Phone: . { pub mk; pub get } };
         pub type Tagged_result = Title & Phone;
-        pub type { Title: . { pub mk; pub get } }
+        pub type { Title: . { pub mk; pub get } };
       };
       mod old {
-        pub type Ledger = Name & Cell[Second]
-      }
-    }
-  }
+        pub type Ledger = Name & Cell[Second];
+      };
+    };
+  };
 }
 
 v(4) {
@@ -65,8 +65,8 @@ v(4) {
     add {
       mod api {
         pub type Boxed_result = Title & Phone;
-        pub type Ledger_result = Phone & Title
-      }
-    }
-  }
+        pub type Ledger_result = Phone & Title;
+      };
+    };
+  };
 }

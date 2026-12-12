@@ -10,5 +10,5 @@ pub fn main() {
   print("produced\n"[String]);
   let inner = poly[.];
   print("partial\n"[String]);
-  inner[.]
+  inner[.];
 }

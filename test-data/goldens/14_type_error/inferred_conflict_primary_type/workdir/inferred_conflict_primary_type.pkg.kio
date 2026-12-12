@@ -3,11 +3,11 @@ pkg inferred_conflict_primary_type;
 build {
   target js {
     out "out/js";
-    baseline es2020
-  }
+    baseline es2020;
+  };
 }
 
 bridge {
   main;
-  macros/control
+  macros/control;
 }

@@ -5,12 +5,12 @@ build {
     out "out/swift/";
     baseline v6_3;
     naming {
-      module "Never"
-    }
-  }
+      module "Never";
+    };
+  };
 }
 
 bridge {
   history;
-  history/**
+  history/**;
 }

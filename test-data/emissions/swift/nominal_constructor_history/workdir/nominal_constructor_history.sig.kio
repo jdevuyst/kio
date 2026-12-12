@@ -6,10 +6,10 @@ v(1) {
       mod api {
         host type Box[T];
         pub type { Wrap[A]: A { pub mk; pub get } };
-        pub fn echo[A](value: Wrap[A]) -> Wrap[A]
-      }
-    }
-  }
+        pub fn echo[A](value: Wrap[A]) -> Wrap[A];
+      };
+    };
+  };
 }
 
 v(2) {
@@ -17,8 +17,8 @@ v(2) {
     add {
       mod api {
         pub type { Box_constructor: . { pub mk; pub get } };
-        pub type { Wrap_constructor: . { pub mk; pub get } }
-      }
-    }
-  }
+        pub type { Wrap_constructor: . { pub mk; pub get } };
+      };
+    };
+  };
 }

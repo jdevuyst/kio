@@ -3,8 +3,8 @@
     "reason": "The formatter checks comments attached to three retyped import selections and the closing brace. Keeping those unused selections is the subject of the test.",
     "source": [
       ["widget/relay.kio", "UnusedImport", 67, 73],
-      ["widget/relay.kio", "UnusedImport", 111, 117],
-      ["widget/relay.kio", "UnusedImport", 161, 167]
+      ["widget/relay.kio", "UnusedImport", 112, 118],
+      ["widget/relay.kio", "UnusedImport", 163, 169]
     ]
   },
   "widget": {

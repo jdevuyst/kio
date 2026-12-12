@@ -15,10 +15,10 @@ fn type_only[T]() { () }
 
 equiv type_app_is_value_id[T](v: T) {
   poly_id[T](v);
-  v
+  v;
 }
 
 equiv type_only_fn_reduces() {
   type_only[A](());
-  ()
+  ();
 }

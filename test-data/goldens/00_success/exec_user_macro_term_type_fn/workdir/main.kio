@@ -10,5 +10,5 @@ pub fn main() {
   let direct = make_polymorphic_unit();
   direct[.];
   let projected = make_projected_polymorphic(());
-  projected[.]
+  projected[.];
 }

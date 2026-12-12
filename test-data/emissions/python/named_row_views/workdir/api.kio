@@ -11,7 +11,7 @@ pub type {
   Write_only: Text { pub mk; get };
   Read_only: Text { mk; pub get };
   Hidden: Text { mk; get };
-  Packed <A>: A { pub mk; pub get }
+  Packed <A>: A { pub mk; pub get };
 }
 
 pub type Contact = Name & Email;
@@ -40,7 +40,7 @@ pub fn view_read(name: Text, secret: Text) -> Read_record { (Name.mk(name), Read
 
 pub fn observe_write(value: Write_record) -> Text {
   let .(_, secret: Write_only) = value;
-  Write_only.get(secret)
+  Write_only.get(secret);
 }
 
 pub fn hide(value: Text) -> Hidden { Hidden.mk(value) }

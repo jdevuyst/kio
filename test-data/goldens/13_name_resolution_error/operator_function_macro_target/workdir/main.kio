@@ -3,7 +3,7 @@ mod main;
 import __comptime__;
 
 pure fn keep(_ct: __Comptime__, _ty: __Type__, value: __Checked_term__) -> __Checked_term__ {
-  value
+  value;
 }
 
 pub macro identity : [A] A -> A { impl keep }

@@ -10,7 +10,7 @@ import docs_loader/chars {
   fn c_rparen;
   fn c_semi;
   fn c_star;
-  fn c_under
+  fn c_under;
 }
 import docs_loader/chars { fn c_colon; fn c_comma; fn c_dot; fn c_eq; fn c_gt; fn c_lbrace }
 import docs_loader/host_descriptor {
@@ -18,7 +18,7 @@ import docs_loader/host_descriptor {
   type Role_host_type;
   type Roleless_host_type;
   fn host_type_shape;
-  fn role_name
+  fn role_name;
 }
 import docs_loader/lex { type Lex_err; fn lex; fn lex_err_message; fn lex_err_pos }
 import docs_loader/list/core { type List; fn cons; fn nil; fn uncons }
@@ -40,7 +40,7 @@ import docs_loader/token {
   type Tk_str;
   type Tk_word;
   type Token;
-  type Toks
+  type Toks;
 }
 import docs_loader/token { fn tk_punct; fn toks_cons; fn toks_nil; fn un_token; fn un_toks }
 
@@ -124,12 +124,12 @@ pub fn pnl_cons(name: String, rest: Pnl) -> Pnl { Pnl.mk(cons(name, Pnl.get(rest
 
 /// One-step destructor on a name list.
 pub fn un_pnl(p: Pnl) -> . | (String & Pnl) {
-  match(uncons(Pnl.get(p))) {
+  match (uncons(Pnl.get(p))) {
     (
-    , .(h: String, t: List[String]) { widen_sum((h, Pnl.mk(t)))[. | (String & Pnl)] }
-    , .(_e: .) { widen_sum(())[. | (String & Pnl)] }
-    )
-  }
+      , .(h: String, t: List[String]) { widen_sum((h, Pnl.mk(t)))[. | (String & Pnl)] }
+      , .(_e: .) { widen_sum(())[. | (String & Pnl)] }
+      );
+  };
 }
 
 /// A one-name list.
@@ -137,7 +137,7 @@ pub fn pnl_one(name: String) -> Pnl { pnl_cons(name, pnl_nil()) }
 
 // Whether the list contains `name`.
 fn pnl_has(p: Pnl, name: String) -> Bool {
-  elem(.(a: String, b: String) { string_eq(a, b) }, name, Pnl.get(p))
+  elem(.(a: String, b: String) { string_eq(a, b) }, name, Pnl.get(p));
 }
 
 // =====================================================================
@@ -171,12 +171,12 @@ fn scope_type_groups(s: Scope) -> Type_scope { let .(groups, _frames) = Scope.ge
 
 fn scope_with_type_groups(groups: Type_scope, s: Scope) -> Scope {
   let .(_previous, frames) = Scope.get(s);
-  Scope.mk((groups, frames))
+  Scope.mk((groups, frames));
 }
 
 /// Extends the scope with one frame carrying explicit spellings at index 0.
 pub fn scope_push_names(spellings: Pnl, s: Scope) -> Scope {
-  Scope.mk((scope_type_groups(s), widen_sum((spellings, s))[. | (Pnl & Scope)]))
+  Scope.mk((scope_type_groups(s), widen_sum((spellings, s))[. | (Pnl & Scope)]));
 }
 
 /// Extends the scope with one binder name at index 0.
@@ -191,27 +191,27 @@ pub fn un_scope(s: Scope) -> . | (Pnl & Scope) { let .(_groups, frames) = Scope.
 // far.
 /// Resolves `name` to its de Bruijn index in `s`, or `()` when unbound.
 pub fn scope_index(name: String, s: Scope) -> . | Nat {
-  loop(
-  , .(st: Scope & Nat) {
-      match(st) {
-        .(rest: Scope, depth: Nat) {
-          match(un_scope(rest)) {
-            (
-            , .(spellings: Pnl, tail: Scope) {
-                if(pnl_has(spellings, name)) {
-                  widen_sum(widen_sum(depth)[. | Nat])[(Scope & Nat) | . | Nat]
-                } else {
-                  widen_sum((tail, ns(depth)))[(Scope & Nat) | . | Nat]
-                }
-              }
-            , .(_empty: .) { widen_sum(widen_sum(())[. | Nat])[(Scope & Nat) | . | Nat] }
-            )
-          }
-        }
+  loop (
+    , .(st: Scope & Nat) {
+        match (st) {
+          .(rest: Scope, depth: Nat) {
+            match (un_scope(rest)) {
+              (
+                , .(spellings: Pnl, tail: Scope) {
+                    if (pnl_has(spellings, name)) {
+                      widen_sum(widen_sum(depth)[. | Nat])[(Scope & Nat) | . | Nat];
+                    } else {
+                      widen_sum((tail, ns(depth)))[(Scope & Nat) | . | Nat];
+                    };
+                  }
+                , .(_empty: .) { widen_sum(widen_sum(())[. | Nat])[(Scope & Nat) | . | Nat] }
+                );
+            };
+          };
+        };
       }
-    }
-  , (s, nz())
-  )
+    , (s, nz())
+    );
 }
 
 // =====================================================================
@@ -254,60 +254,60 @@ pub type { Nt_info: I32 & I32 & String & String }
 
 /// Builds a newtype-table entry payload.
 pub fn mk_nt_info(arity: I32, existential_arity: I32, ctor: String, proj: String) -> Nt_info {
-  Nt_info.mk((arity, (existential_arity, (ctor, proj))))
+  Nt_info.mk((arity, (existential_arity, (ctor, proj))));
 }
 
 /// The entry's universal type-arity.
 pub fn nt_arity(i: Nt_info) -> I32 {
-  match(Nt_info.get(i)) {
-    .(a: I32, _r: I32 & String & String) { a }
-  }
+  match (Nt_info.get(i)) {
+    .(a: I32, _r: I32 & String & String) { a };
+  };
 }
 
 /// The number of existential binders exposed to the projector handler.
 fn nt_existential_arity(i: Nt_info) -> I32 {
-  match(Nt_info.get(i)) {
+  match (Nt_info.get(i)) {
     .(_a: I32, r: I32 & String & String) {
-      match(r) {
-        .(e: I32, _m: String & String) { e }
-      }
-    }
-  }
+      match (r) {
+        .(e: I32, _m: String & String) { e };
+      };
+    };
+  };
 }
 
 /// Whether the newtype declares existential binders.
 pub fn nt_existential(i: Nt_info) -> Bool {
-  if(leq_i32(1[I32], nt_existential_arity(i))) { .t[Bool] } else { .f[Bool] }
+  if (leq_i32(1[I32], nt_existential_arity(i))) { .t[Bool] } else { .f[Bool] };
 }
 
 /// The declared constructor member name.
 pub fn nt_ctor(i: Nt_info) -> String {
-  match(Nt_info.get(i)) {
+  match (Nt_info.get(i)) {
     .(_a: I32, r: I32 & String & String) {
-      match(r) {
+      match (r) {
         .(_e: I32, m: String & String) {
-          match(m) {
-            .(c: String, _p: String) { c }
-          }
-        }
-      }
-    }
-  }
+          match (m) {
+            .(c: String, _p: String) { c };
+          };
+        };
+      };
+    };
+  };
 }
 
 /// The declared projector member name.
 pub fn nt_proj(i: Nt_info) -> String {
-  match(Nt_info.get(i)) {
+  match (Nt_info.get(i)) {
     .(_a: I32, r: I32 & String & String) {
-      match(r) {
+      match (r) {
         .(_e: I32, m: String & String) {
-          match(m) {
-            .(_c: String, p: String) { p }
-          }
-        }
-      }
-    }
-  }
+          match (m) {
+            .(_c: String, p: String) { p };
+          };
+        };
+      };
+    };
+  };
 }
 
 /// One parser-visible newtype entry: erasure facts plus independently
@@ -316,28 +316,28 @@ pub type { Nt_entry: Nt_info & Bool & Bool }
 
 /// Builds one parser-visible newtype entry.
 pub fn mk_nt_entry(info: Nt_info, ctor_allowed: Bool, proj_allowed: Bool) -> Nt_entry {
-  Nt_entry.mk((info, ctor_allowed, proj_allowed))
+  Nt_entry.mk((info, ctor_allowed, proj_allowed));
 }
 
 /// The entry's erasure facts.
 pub fn nt_entry_info(entry: Nt_entry) -> Nt_info {
-  match(Nt_entry.get(entry)) {
-    .(info: Nt_info, _ctor: Bool, _proj: Bool) { info }
-  }
+  match (Nt_entry.get(entry)) {
+    .(info: Nt_info, _ctor: Bool, _proj: Bool) { info };
+  };
 }
 
 /// Whether the constructor may be named from the resolving module.
 pub fn nt_entry_ctor_allowed(entry: Nt_entry) -> Bool {
-  match(Nt_entry.get(entry)) {
-    .(_info: Nt_info, allowed: Bool, _proj: Bool) { allowed }
-  }
+  match (Nt_entry.get(entry)) {
+    .(_info: Nt_info, allowed: Bool, _proj: Bool) { allowed };
+  };
 }
 
 /// Whether the projector may be named from the resolving module.
 pub fn nt_entry_proj_allowed(entry: Nt_entry) -> Bool {
-  match(Nt_entry.get(entry)) {
-    .(_info: Nt_info, _ctor: Bool, allowed: Bool) { allowed }
-  }
+  match (Nt_entry.get(entry)) {
+    .(_info: Nt_info, _ctor: Bool, allowed: Bool) { allowed };
+  };
 }
 
 /// A visibility table: a cons-list of `(spelling, entry)` over the newtypes a
@@ -349,38 +349,38 @@ pub fn ntab_nil() -> Ntab { Ntab.mk(widen_sum(())[. | (String & Nt_entry & Ntab)
 
 /// Records one entry under a spelling.
 pub fn ntab_cons_entry(name: String, e: Nt_entry, t: Ntab) -> Ntab {
-  Ntab.mk(widen_sum((name, (e, t)))[. | (String & Nt_entry & Ntab)])
+  Ntab.mk(widen_sum((name, (e, t)))[. | (String & Nt_entry & Ntab)]);
 }
 
 /// Records one newtype's name and erasure facts.
 pub fn ntab_cons(name: String, info: Nt_info, t: Ntab) -> Ntab {
-  ntab_cons_entry(name, mk_nt_entry(info, .t[Bool], .t[Bool]), t)
+  ntab_cons_entry(name, mk_nt_entry(info, .t[Bool], .t[Bool]), t);
 }
 
 /// Records one newtype with independently authorized member sides.
-pub fn ntab_cons_visible(
-, name: String
-, info: Nt_info
-, ctor_allowed: Bool
-, proj_allowed: Bool
-, t: Ntab
-) -> Ntab { ntab_cons_entry(name, mk_nt_entry(info, ctor_allowed, proj_allowed), t) }
+pub fn ntab_cons_visible (
+  , name: String
+  , info: Nt_info
+  , ctor_allowed: Bool
+  , proj_allowed: Bool
+  , t: Ntab
+  ) -> Ntab { ntab_cons_entry(name, mk_nt_entry(info, ctor_allowed, proj_allowed), t) }
 
 /// One-step destructor on a table.
 pub fn un_ntab(t: Ntab) -> . | (String & Nt_entry & Ntab) { Ntab.get(t) }
 
 // Project the tail `Ntab` out of a table cell's `(Nt_entry & Ntab)` payload.
 fn snd_ntab(cell: Nt_entry & Ntab) -> Ntab {
-  match(cell) {
-    .(_i: Nt_entry, tail: Ntab) { tail }
-  }
+  match (cell) {
+    .(_i: Nt_entry, tail: Ntab) { tail };
+  };
 }
 
 // Project the entry out of a table cell's `(Nt_entry & Ntab)` payload.
 fn fst_ntab_info(cell: Nt_entry & Ntab) -> Nt_entry {
-  match(cell) {
-    .(i: Nt_entry, _tail: Ntab) { i }
-  }
+  match (cell) {
+    .(i: Nt_entry, _tail: Ntab) { i };
+  };
 }
 
 // `ntab_lookup` walks the table for `name`, returning its entry, or `()`
@@ -388,23 +388,23 @@ fn fst_ntab_info(cell: Nt_entry & Ntab) -> Nt_entry {
 // `Ntab`; it returns `. | Nt_entry`.
 /// Resolves a spelling to its table entry, or `()` when it names none.
 pub fn ntab_lookup(name: String, t: Ntab) -> . | Nt_entry {
-  loop(
-  , .(rest: Ntab) {
-      match(un_ntab(rest)) {
-        (
-        , .(head: String, tail_cell: Nt_entry & Ntab) {
-            if(string_eq(head, name)) {
-              widen_sum(widen_sum(fst_ntab_info(tail_cell))[. | Nt_entry])[Ntab | . | Nt_entry]
-            } else {
-              widen_sum(snd_ntab(tail_cell))[Ntab | . | Nt_entry]
-            }
-          }
-        , .(_empty: .) { widen_sum(widen_sum(())[. | Nt_entry])[Ntab | . | Nt_entry] }
-        )
+  loop (
+    , .(rest: Ntab) {
+        match (un_ntab(rest)) {
+          (
+            , .(head: String, tail_cell: Nt_entry & Ntab) {
+                if (string_eq(head, name)) {
+                  widen_sum(widen_sum(fst_ntab_info(tail_cell))[. | Nt_entry])[Ntab | . | Nt_entry];
+                } else {
+                  widen_sum(snd_ntab(tail_cell))[Ntab | . | Nt_entry];
+                };
+              }
+            , .(_empty: .) { widen_sum(widen_sum(())[. | Nt_entry])[Ntab | . | Nt_entry] }
+            );
+        };
       }
-    }
-  , t
-  )
+    , t
+    );
 }
 
 /// Resolves a spelling to a newtype's erasure facts, or `()` when it names
@@ -443,23 +443,23 @@ fn pnl_reverse(p: Pnl) -> Pnl { Pnl.mk(reverse(Pnl.get(p))) }
 // Push the params onto `base` in declaration order, so the last param ends
 // nearest (de Bruijn 0 of the body).
 fn pnl_push_scope(p: Pnl, base: Scope) -> Scope {
-  loop(
-  , .(st: Pnl & Scope) {
-      match(st) {
-        .(rem: Pnl, acc: Scope) {
-          match(un_pnl(rem)) {
-            (
-            , .(name: String, rest: Pnl) {
-                widen_sum((rest, scope_push(name, acc)))[(Pnl & Scope) | Scope]
-              }
-            , .(_e: .) { widen_sum(acc)[(Pnl & Scope) | Scope] }
-            )
-          }
-        }
+  loop (
+    , .(st: Pnl & Scope) {
+        match (st) {
+          .(rem: Pnl, acc: Scope) {
+            match (un_pnl(rem)) {
+              (
+                , .(name: String, rest: Pnl) {
+                    widen_sum((rest, scope_push(name, acc)))[(Pnl & Scope) | Scope];
+                  }
+                , .(_e: .) { widen_sum(acc)[(Pnl & Scope) | Scope] }
+                );
+            };
+          };
+        };
       }
-    }
-  , (p, base)
-  )
+    , (p, base)
+    );
 }
 
 // The frames one dot-lambda parameter group adds over `base`. A 1-param
@@ -467,11 +467,11 @@ fn pnl_push_scope(p: Pnl, base: Scope) -> Scope {
 // one domain value (unit for 0, the product for N≥2) and recovers the named
 // params above a `<domain>` frame.
 fn lambda_group_scope(params: Pnl, base: Scope) -> Scope {
-  if(eq_i32(pnl_len(params), 1[I32])) {
-    pnl_push_scope(params, base)
+  if (eq_i32(pnl_len(params), 1[I32])) {
+    pnl_push_scope(params, base);
   } else {
-    pnl_push_scope(params, scope_push("<domain>"[String], base))
-  }
+    pnl_push_scope(params, scope_push("<domain>"[String], base));
+  };
 }
 
 // =====================================================================
@@ -489,12 +489,12 @@ fn pnlg_nil() -> Pnlg { Pnlg.mk(nil[Pnl]) }
 fn pnlg_cons(g: Pnl, rest: Pnlg) -> Pnlg { Pnlg.mk(cons(g, Pnlg.get(rest))) }
 
 fn un_pnlg(gs: Pnlg) -> . | (Pnl & Pnlg) {
-  match(uncons(Pnlg.get(gs))) {
+  match (uncons(Pnlg.get(gs))) {
     (
-    , .(h: Pnl, t: List[Pnl]) { widen_sum((h, Pnlg.mk(t)))[. | (Pnl & Pnlg)] }
-    , .(_e: .) { widen_sum(())[. | (Pnl & Pnlg)] }
-    )
-  }
+      , .(h: Pnl, t: List[Pnl]) { widen_sum((h, Pnlg.mk(t)))[. | (Pnl & Pnlg)] }
+      , .(_e: .) { widen_sum(())[. | (Pnl & Pnlg)] }
+      );
+  };
 }
 
 fn pnlg_reverse(gs: Pnlg) -> Pnlg { Pnlg.mk(reverse(Pnlg.get(gs))) }
@@ -503,59 +503,59 @@ fn pnlg_reverse(gs: Pnlg) -> Pnlg { Pnlg.mk(reverse(Pnlg.get(gs))) }
 // `base`: each group's frames stack over the previous group's, first group
 // deepest — matching the curried chain `wrap_lambda` builds.
 fn lambda_body_scope(groups: Pnlg, base: Scope) -> Scope {
-  loop(
-  , .(st: Pnlg & Scope) {
-      match(st) {
-        .(rem: Pnlg, acc: Scope) {
-          match(un_pnlg(rem)) {
-            (
-            , .(g: Pnl, rest: Pnlg) {
-                widen_sum((rest, lambda_group_scope(g, acc)))[(Pnlg & Scope) | Scope]
-              }
-            , .(_e: .) { widen_sum(acc)[(Pnlg & Scope) | Scope] }
-            )
-          }
-        }
+  loop (
+    , .(st: Pnlg & Scope) {
+        match (st) {
+          .(rem: Pnlg, acc: Scope) {
+            match (un_pnlg(rem)) {
+              (
+                , .(g: Pnl, rest: Pnlg) {
+                    widen_sum((rest, lambda_group_scope(g, acc)))[(Pnlg & Scope) | Scope];
+                  }
+                , .(_e: .) { widen_sum(acc)[(Pnlg & Scope) | Scope] }
+                );
+            };
+          };
+        };
       }
-    }
-  , (groups, base)
-  )
+    , (groups, base)
+    );
 }
 
 // A de Bruijn `Nat` from a host i32 (count of successors).
 fn pnl_nat_of_i32(n: I32) -> Nat {
-  loop(
-  , .(st: I32 & Nat) {
-      match(st) {
-        .(k: I32, acc: Nat) {
-          if(leq_i32(k, 0[I32])) {
-            widen_sum(acc)[(I32 & Nat) | Nat]
-          } else {
-            widen_sum((sub_i32(k, 1[I32]), ns(acc)))[(I32 & Nat) | Nat]
-          }
-        }
+  loop (
+    , .(st: I32 & Nat) {
+        match (st) {
+          .(k: I32, acc: Nat) {
+            if (leq_i32(k, 0[I32])) {
+              widen_sum(acc)[(I32 & Nat) | Nat];
+            } else {
+              widen_sum((sub_i32(k, 1[I32]), ns(acc)))[(I32 & Nat) | Nat];
+            };
+          };
+        };
       }
-    }
-  , (n, nz())
-  )
+    , (n, nz())
+    );
 }
 
 // Apply `snd` `k` times, descending `k` tails into a right-nested product.
 fn pnl_snd_n(k: I32, t: Term) -> Term {
-  loop(
-  , .(st: I32 & Term) {
-      match(st) {
-        .(rem: I32, acc: Term) {
-          if(leq_i32(rem, 0[I32])) {
-            widen_sum(acc)[(I32 & Term) | Term]
-          } else {
-            widen_sum((sub_i32(rem, 1[I32]), snd(acc)))[(I32 & Term) | Term]
-          }
-        }
+  loop (
+    , .(st: I32 & Term) {
+        match (st) {
+          .(rem: I32, acc: Term) {
+            if (leq_i32(rem, 0[I32])) {
+              widen_sum(acc)[(I32 & Term) | Term];
+            } else {
+              widen_sum((sub_i32(rem, 1[I32]), snd(acc)))[(I32 & Term) | Term];
+            };
+          };
+        };
       }
-    }
-  , (k, t)
-  )
+    , (k, t)
+    );
 }
 
 // The projection that recovers value parameter `i` (0-based) of an
@@ -563,7 +563,7 @@ fn pnl_snd_n(k: I32, t: Term) -> Term {
 // except the last param (`i == n-1`) is `snd^(n-1)` with no leading `fst`.
 fn pnl_param_projection(i: I32, n: I32) -> Term {
   let at_product = pnl_snd_n(i, var(pnl_nat_of_i32(i)));
-  if(eq_i32(i, sub_i32(n, 1[I32]))) { at_product } else { fst(at_product) }
+  if (eq_i32(i, sub_i32(n, 1[I32]))) { at_product } else { fst(at_product) };
 }
 
 // Wrap `inner` in one group's closure: `lam(inner)` for 0 / 1 params, or
@@ -571,48 +571,52 @@ fn pnl_param_projection(i: I32, n: I32) -> Term {
 // per parameter (first param outermost), matching `lambda_group_scope`.
 fn wrap_lambda_group(params: Pnl, inner: Term) -> Term {
   let n = pnl_len(params);
-  if(leq_i32(n, 1[I32])) {
-    lam(inner)
+  if (leq_i32(n, 1[I32])) {
+    lam(inner);
   } else {
-    lam(loop(
-    , .(st: I32 & Term) {
-        match(st) {
-          .(i: I32, acc: Term) {
-            if(leq_i32(i, 0[I32])) {
-              widen_sum(let_(pnl_param_projection(0[I32], n), acc))[(I32 & Term) | Term]
-            } else {
-              widen_sum((sub_i32(i, 1[I32]), let_(pnl_param_projection(i, n), acc)))[| (I32 & Term)
-              | Term]
+    lam (
+      , loop (
+          , .(st: I32 & Term) {
+              match (st) {
+                .(i: I32, acc: Term) {
+                  if (leq_i32(i, 0[I32])) {
+                    widen_sum(let_(pnl_param_projection(0[I32], n), acc))[(I32 & Term) | Term];
+                  } else {
+                    widen_sum((sub_i32(i, 1[I32]), let_(pnl_param_projection(i, n), acc))) [
+                      | (I32 & Term)
+                      | Term
+                      ];
+                  };
+                };
+              };
             }
-          }
-        }
-      }
-    , (sub_i32(n, 1[I32]), inner)
-    ))
-  }
+          , (sub_i32(n, 1[I32]), inner)
+          )
+      );
+  };
 }
 
 /// Wraps a dot-lambda body in its curried closure chain: the last group's
 /// lambda innermost, the first group's outermost, matching
 /// `lambda_body_scope`.
 pub fn wrap_lambda(groups: Pnlg, body: Term) -> Term {
-  loop(
-  , .(st: Pnlg & Term) {
-      match(st) {
-        .(rem: Pnlg, acc: Term) {
-          match(un_pnlg(rem)) {
-            (
-            , .(g: Pnl, rest: Pnlg) {
-                widen_sum((rest, wrap_lambda_group(g, acc)))[(Pnlg & Term) | Term]
-              }
-            , .(_e: .) { widen_sum(acc)[(Pnlg & Term) | Term] }
-            )
-          }
-        }
+  loop (
+    , .(st: Pnlg & Term) {
+        match (st) {
+          .(rem: Pnlg, acc: Term) {
+            match (un_pnlg(rem)) {
+              (
+                , .(g: Pnl, rest: Pnlg) {
+                    widen_sum((rest, wrap_lambda_group(g, acc)))[(Pnlg & Term) | Term];
+                  }
+                , .(_e: .) { widen_sum(acc)[(Pnlg & Term) | Term] }
+                );
+            };
+          };
+        };
       }
-    }
-  , (pnlg_reverse(groups), body)
-  )
+    , (pnlg_reverse(groups), body)
+    );
 }
 
 // =====================================================================
@@ -620,69 +624,69 @@ pub fn wrap_lambda(groups: Pnlg, body: Term) -> Term {
 // =====================================================================
 /// The head token of a list, or `()` at end-of-input.
 fn peek(ts: Toks) -> . | Token {
-  match(un_toks(ts)) {
+  match (un_toks(ts)) {
     (
-    , .(h: Token, _p: I32, _t: Toks) { widen_sum(h)[. | Token] }
-    , .(_e: .) { widen_sum(())[. | Token] }
-    )
-  }
+      , .(h: Token, _p: I32, _t: Toks) { widen_sum(h)[. | Token] }
+      , .(_e: .) { widen_sum(())[. | Token] }
+      );
+  };
 }
 
 /// The head token's source byte offset, or `()` at end-of-input.
 fn head_pos(ts: Toks) -> . | I32 {
-  match(un_toks(ts)) {
-    (.(_h: Token, p: I32, _t: Toks) { widen_sum(p)[. | I32] }, .(_e: .) { widen_sum(())[. | I32] })
-  }
+  match (un_toks(ts)) {
+    (.(_h: Token, p: I32, _t: Toks) { widen_sum(p)[. | I32] }, .(_e: .) { widen_sum(())[. | I32] });
+  };
 }
 
 /// The tail of a token list (the head dropped), or the empty list at end-of-input.
 fn rest(ts: Toks) -> Toks {
-  match(un_toks(ts)) {
-    (.(_h: Token, _p: I32, t: Toks) { t }, .(_e: .) { toks_nil() })
-  }
+  match (un_toks(ts)) {
+    (.(_h: Token, _p: I32, t: Toks) { t }, .(_e: .) { toks_nil() });
+  };
 }
 
 /// Whether `t` is the punctuation mark with code `code`.
 fn is_punct(t: Token, code: I32) -> Bool {
-  match(un_token(t)) {
+  match (un_token(t)) {
     (
-    , .(_w: Tk_word) { .f[Bool] }
-    , .(_i: Tk_num) { .f[Bool] }
-    , .(_s: Tk_str) { .f[Bool] }
-    , .(p: Tk_punct) { eq_i32(Tk_punct.get(p), code) }
-    )
-  }
+      , .(_w: Tk_word) { .f[Bool] }
+      , .(_i: Tk_num) { .f[Bool] }
+      , .(_s: Tk_str) { .f[Bool] }
+      , .(p: Tk_punct) { eq_i32(Tk_punct.get(p), code) }
+      );
+  };
 }
 
 /// Whether the head of `ts` is the punctuation mark `code`.
 fn head_is_punct(ts: Toks, code: I32) -> Bool {
-  match(peek(ts)) {
-    (.(t: Token) { is_punct(t, code) }, .(_e: .) { .f[Bool] })
-  }
+  match (peek(ts)) {
+    (.(t: Token) { is_punct(t, code) }, .(_e: .) { .f[Bool] });
+  };
 }
 
 // The head token's word spelling, or `()` when the head is not a word.
 fn head_word_str(ts: Toks) -> . | String {
-  match(peek(ts)) {
+  match (peek(ts)) {
     (
-    , .(t: Token) {
-        match(un_token(t)) {
-          (
-          , .(w: Tk_word) { widen_sum(Tk_word.get(w))[. | String] }
-          , .(_i: Tk_num) { widen_sum(())[. | String] }
-          , .(_s: Tk_str) { widen_sum(())[. | String] }
-          , .(_p: Tk_punct) { widen_sum(())[. | String] }
-          )
+      , .(t: Token) {
+          match (un_token(t)) {
+            (
+              , .(w: Tk_word) { widen_sum(Tk_word.get(w))[. | String] }
+              , .(_i: Tk_num) { widen_sum(())[. | String] }
+              , .(_s: Tk_str) { widen_sum(())[. | String] }
+              , .(_p: Tk_punct) { widen_sum(())[. | String] }
+              );
+          };
         }
-      }
-    , .(_e: .) { widen_sum(())[. | String] }
-    )
-  }
+      , .(_e: .) { widen_sum(())[. | String] }
+      );
+  };
 }
 
 /// Drops a leading comma if the head is one; otherwise leaves `ts` unchanged.
 fn drop_comma(ts: Toks) -> Toks {
-  if(head_is_punct(ts, c_comma())) { rest(ts) } else { ts }
+  if (head_is_punct(ts, c_comma())) { rest(ts) } else { ts };
 }
 
 // =====================================================================
@@ -696,29 +700,29 @@ fn drop_comma(ts: Toks) -> Toks {
 
 // Whether `t` is a depth-0 type-arg delimiter (`,` or `)`).
 fn is_delim(t: Token) -> Bool {
-  if(is_punct(t, c_comma())) { .t[Bool] } else { is_punct(t, c_rparen()) }
+  if (is_punct(t, c_comma())) { .t[Bool] } else { is_punct(t, c_rparen()) };
 }
 
 // Whether a punctuation code opens a bracket nesting.
 fn is_open_code(code: I32) -> Bool {
-  if(eq_i32(code, c_lparen())) {
-    .t[Bool]
-  } else if(eq_i32(code, 91[I32])) {
-    .t[Bool]
+  if (eq_i32(code, c_lparen())) {
+    .t[Bool];
+  } else if (eq_i32(code, 91[I32])) {
+    .t[Bool];
   } else {
-    eq_i32(code, c_lbrace())
-  }
+    eq_i32(code, c_lbrace());
+  };
 }
 
 // Whether a punctuation code closes a bracket nesting.
 fn is_close_code(code: I32) -> Bool {
-  if(eq_i32(code, c_rparen())) {
-    .t[Bool]
-  } else if(eq_i32(code, 93[I32])) {
-    .t[Bool]
+  if (eq_i32(code, c_rparen())) {
+    .t[Bool];
+  } else if (eq_i32(code, 93[I32])) {
+    .t[Bool];
   } else {
-    eq_i32(code, c_rbrace())
-  }
+    eq_i32(code, c_rbrace());
+  };
 }
 
 // The next bracket depth after consuming `t`: an opener `(` `[` `{`
@@ -726,80 +730,80 @@ fn is_close_code(code: I32) -> Bool {
 // Reached only when consuming a token (a depth-0 delimiter is handled
 // before this), so a `)` here is always a nesting close.
 fn bracket_delta(t: Token, depth: I32) -> I32 {
-  match(un_token(t)) {
+  match (un_token(t)) {
     (
-    , .(_w: Tk_word) { depth }
-    , .(_i: Tk_num) { depth }
-    , .(_s: Tk_str) { depth }
-    , .(p: Tk_punct) {
-        let code = Tk_punct.get(p);
-        if(is_open_code(code)) {
-          add_i32(depth, 1[I32])
-        } else if(is_close_code(code)) {
-          sub_i32(depth, 1[I32])
-        } else {
-          depth
+      , .(_w: Tk_word) { depth }
+      , .(_i: Tk_num) { depth }
+      , .(_s: Tk_str) { depth }
+      , .(p: Tk_punct) {
+          let code = Tk_punct.get(p);
+          if (is_open_code(code)) {
+            add_i32(depth, 1[I32]);
+          } else if (is_close_code(code)) {
+            sub_i32(depth, 1[I32]);
+          } else {
+            depth;
+          };
         }
-      }
-    )
-  }
+      );
+  };
 }
 
 /// Skips one type-argument (optionally comma-led), returning the tokens after it.
 fn skip_type_arg(ts0: Toks) -> Toks {
   let ts = drop_comma(ts0);
-  loop(
-  , .(st: Toks & I32) {
-      match(st) {
-        .(cur: Toks, depth: I32) {
-          match(peek(cur)) {
-            (
-            , .(t: Token) {
-                if(eq_i32(depth, 0[I32])) {
-                  if(is_delim(t)) {
-                    widen_sum(cur)[(Toks & I32) | Toks]
-                  } else {
-                    widen_sum((rest(cur), bracket_delta(t, depth)))[(Toks & I32) | Toks]
+  loop (
+    , .(st: Toks & I32) {
+        match (st) {
+          .(cur: Toks, depth: I32) {
+            match (peek(cur)) {
+              (
+                , .(t: Token) {
+                    if (eq_i32(depth, 0[I32])) {
+                      if (is_delim(t)) {
+                        widen_sum(cur)[(Toks & I32) | Toks];
+                      } else {
+                        widen_sum((rest(cur), bracket_delta(t, depth)))[(Toks & I32) | Toks];
+                      };
+                    } else {
+                      widen_sum((rest(cur), bracket_delta(t, depth)))[(Toks & I32) | Toks];
+                    };
                   }
-                } else {
-                  widen_sum((rest(cur), bracket_delta(t, depth)))[(Toks & I32) | Toks]
-                }
-              }
-            , .(_e: .) { widen_sum(cur)[(Toks & I32) | Toks] }
-            )
-          }
-        }
+                , .(_e: .) { widen_sum(cur)[(Toks & I32) | Toks] }
+                );
+            };
+          };
+        };
       }
-    }
-  , (ts, 0[I32])
-  )
+    , (ts, 0[I32])
+    );
 }
 
 // Whether the host character code is an ASCII uppercase letter (`A`–`Z`).
 fn is_upper_code(c: I32) -> Bool {
-  if(leq_i32(65[I32], c)) { leq_i32(c, 90[I32]) } else { .f[Bool] }
+  if (leq_i32(65[I32], c)) { leq_i32(c, 90[I32]) } else { .f[Bool] };
 }
 
 // Whether the word has a type-shaped head: `A`–`Z`, or exactly one leading
 // `_` followed by `A`–`Z`. This local spelling test is independent of the
 // loaded declaration set, preserving open-world argument classification.
 fn word_starts_type_name(w: String) -> Bool {
-  match(string_code_at(w, 0[I32])) {
+  match (string_code_at(w, 0[I32])) {
     (
-    , .(first: I32) {
-        if(is_upper_code(first)) {
-          .t[Bool]
-        } else if(eq_i32(first, c_under())) {
-          match(string_code_at(w, 1[I32])) {
-            (.(second: I32) { is_upper_code(second) }, .(_empty: .) { .f[Bool] })
-          }
-        } else {
-          .f[Bool]
+      , .(first: I32) {
+          if (is_upper_code(first)) {
+            .t[Bool];
+          } else if (eq_i32(first, c_under())) {
+            match (string_code_at(w, 1[I32])) {
+              (.(second: I32) { is_upper_code(second) }, .(_empty: .) { .f[Bool] });
+            };
+          } else {
+            .f[Bool];
+          };
         }
-      }
-    , .(_empty: .) { .f[Bool] }
-    )
-  }
+      , .(_empty: .) { .f[Bool] }
+      );
+  };
 }
 
 // =====================================================================
@@ -842,7 +846,7 @@ pub type { Tg_absurd: . }
 
 /// What a finished argument-list builds.
 pub type {
-  Tg: Tg_app | Tg_pair | Tg_fst | Tg_snd | Tg_left | Tg_right | Tg_either | Tg_ite | Tg_absurd
+  Tg: Tg_app | Tg_pair | Tg_fst | Tg_snd | Tg_left | Tg_right | Tg_either | Tg_ite | Tg_absurd;
 }
 
 /// The bare target sum inside a `Tg` — the widen target for target constructors.
@@ -873,49 +877,51 @@ fn tg_boolean(ty: Host_type, conjunction: Bool) -> Tg {
   let packet = var(nz());
   let original = lam(fst(var(ns(nz()))));
   let right = snd(packet);
-  tg_app(if(conjunction) {
-    lam(ite(ty, fst(packet), right, original))
-  } else {
-    lam(ite(ty, fst(packet), original, right))
-  })
+  tg_app (
+    , if (conjunction) {
+        lam(ite(ty, fst(packet), right, original));
+      } else {
+        lam(ite(ty, fst(packet), original, right));
+      }
+    );
 }
 
 fn tg_absurd() -> Tg { Tg.mk(widen_sum(Tg_absurd.mk(()))[Tg_shape]) }
 
 // Apply a value to `count` erased type-stage Unit arguments.
 fn apply_unit_stages(value: Term, count: I32) -> Term {
-  loop(
-  , .(state: I32 & Term) {
-      match(state) {
-        .(remaining: I32, current: Term) {
-          if(leq_i32(remaining, 0[I32])) {
-            widen_sum(current)[(I32 & Term) | Term]
-          } else {
-            widen_sum((sub_i32(remaining, 1[I32]), app(current, unit())))[(I32 & Term) | Term]
-          }
-        }
+  loop (
+    , .(state: I32 & Term) {
+        match (state) {
+          .(remaining: I32, current: Term) {
+            if (leq_i32(remaining, 0[I32])) {
+              widen_sum(current)[(I32 & Term) | Term];
+            } else {
+              widen_sum((sub_i32(remaining, 1[I32]), app(current, unit())))[(I32 & Term) | Term];
+            };
+          };
+        };
       }
-    }
-  , (count, value)
-  )
+    , (count, value)
+    );
 }
 
 // Wrap a runtime value in one Unit closure per unary type binder.
 fn wrap_type_stages(count: I32, value: Term) -> Term {
-  loop(
-  , .(state: I32 & Term) {
-      match(state) {
-        .(remaining: I32, current: Term) {
-          if(leq_i32(remaining, 0[I32])) {
-            widen_sum(current)[(I32 & Term) | Term]
-          } else {
-            widen_sum((sub_i32(remaining, 1[I32]), lam(current)))[(I32 & Term) | Term]
-          }
-        }
+  loop (
+    , .(state: I32 & Term) {
+        match (state) {
+          .(remaining: I32, current: Term) {
+            if (leq_i32(remaining, 0[I32])) {
+              widen_sum(current)[(I32 & Term) | Term];
+            } else {
+              widen_sum((sub_i32(remaining, 1[I32]), lam(current)))[(I32 & Term) | Term];
+            };
+          };
+        };
       }
-    }
-  , (count, value)
-  )
+    , (count, value)
+    );
 }
 
 // The CPS wrapper an existential projector reduces to. Its runtime shape is
@@ -923,7 +929,7 @@ fn wrap_type_stages(count: I32, value: Term) -> Term {
 // Unit binders/applications retain each explicit `forall` stage while the
 // erased payload still crosses the newtype boundary unchanged.
 fn cps_wrapper(existential_arity: I32) -> Term {
-  lam(lam(lam(app(apply_unit_stages(var(nz()), existential_arity), var(ns(ns(nz())))))))
+  lam(lam(lam(app(apply_unit_stages(var(nz()), existential_arity), var(ns(ns(nz())))))));
 }
 
 // The erased form of a constructor / projector used as a value (a
@@ -960,37 +966,37 @@ fn hc_call(t: Tg) -> Headclass { widen_sum(Hc_call.mk(t))[Hc_call | Hc_var | Hc_
 fn hc_var() -> Headclass { widen_sum(Hc_var.mk(()))[Hc_call | Hc_var | Hc_ite] }
 
 fn classify_intrinsic2(w: String) -> . | Headclass {
-  if(string_eq(w, "__right__"[String])) {
-    widen_sum(hc_call(tg_right()))[. | Headclass]
-  } else if(string_eq(w, "__either__"[String])) {
-    widen_sum(hc_call(tg_either()))[. | Headclass]
-  } else if(string_eq(w, "__if_then_else__"[String])) {
-    widen_sum(widen_sum(Hc_ite.mk(()))[Headclass])[. | Headclass]
-  } else if(string_eq(w, "__and__"[String])) {
-    widen_sum(widen_sum(Hc_ite.mk(()))[Headclass])[. | Headclass]
-  } else if(string_eq(w, "__or__"[String])) {
-    widen_sum(widen_sum(Hc_ite.mk(()))[Headclass])[. | Headclass]
-  } else if(string_eq(w, "__absurd__"[String])) {
-    widen_sum(hc_call(tg_absurd()))[. | Headclass]
+  if (string_eq(w, "__right__"[String])) {
+    widen_sum(hc_call(tg_right()))[. | Headclass];
+  } else if (string_eq(w, "__either__"[String])) {
+    widen_sum(hc_call(tg_either()))[. | Headclass];
+  } else if (string_eq(w, "__if_then_else__"[String])) {
+    widen_sum(widen_sum(Hc_ite.mk(()))[Headclass])[. | Headclass];
+  } else if (string_eq(w, "__and__"[String])) {
+    widen_sum(widen_sum(Hc_ite.mk(()))[Headclass])[. | Headclass];
+  } else if (string_eq(w, "__or__"[String])) {
+    widen_sum(widen_sum(Hc_ite.mk(()))[Headclass])[. | Headclass];
+  } else if (string_eq(w, "__absurd__"[String])) {
+    widen_sum(hc_call(tg_absurd()))[. | Headclass];
   } else {
-    widen_sum(())[. | Headclass]
-  }
+    widen_sum(())[. | Headclass];
+  };
 }
 
 // Classify an intrinsic name (a `__name__`) to its target,
 // or `()` when the name is not an intrinsic.
 fn classify_intrinsic(w: String) -> . | Headclass {
-  if(string_eq(w, "__pair__"[String])) {
-    widen_sum(hc_call(tg_pair()))[. | Headclass]
-  } else if(string_eq(w, "__fst__"[String])) {
-    widen_sum(hc_call(tg_fst()))[. | Headclass]
-  } else if(string_eq(w, "__snd__"[String])) {
-    widen_sum(hc_call(tg_snd()))[. | Headclass]
-  } else if(string_eq(w, "__left__"[String])) {
-    widen_sum(hc_call(tg_left()))[. | Headclass]
+  if (string_eq(w, "__pair__"[String])) {
+    widen_sum(hc_call(tg_pair()))[. | Headclass];
+  } else if (string_eq(w, "__fst__"[String])) {
+    widen_sum(hc_call(tg_fst()))[. | Headclass];
+  } else if (string_eq(w, "__snd__"[String])) {
+    widen_sum(hc_call(tg_snd()))[. | Headclass];
+  } else if (string_eq(w, "__left__"[String])) {
+    widen_sum(hc_call(tg_left()))[. | Headclass];
   } else {
-    classify_intrinsic2(w)
-  }
+    classify_intrinsic2(w);
+  };
 }
 
 // Classify a call-head word against the current scope: an intrinsic, or an
@@ -1000,9 +1006,9 @@ fn classify_intrinsic(w: String) -> . | Headclass {
 // as a parse error). A name that shadows a host fn as a local binder simply
 // resolves to the nearer binder, since both are scope entries.
 fn classify_head(w: String, _sc: Scope) -> Headclass {
-  match(classify_intrinsic(w)) {
-    (.(hc: Headclass) { hc }, .(_none: .) { hc_var() })
-  }
+  match (classify_intrinsic(w)) {
+    (.(hc: Headclass) { hc }, .(_none: .) { hc_var() });
+  };
 }
 
 // =====================================================================
@@ -1033,30 +1039,30 @@ fn product_of_args(args: Terms) -> Term {
   // `an` (the deepest `snd`) and fold `pair(head, acc)` over the rest, so
   // `a0` lands as the outermost `fst` — exactly the right-nested product.
   let rev = terms_reverse(args);
-  match(un_terms(rev)) {
+  match (un_terms(rev)) {
     (
-    , .(deepest: Term, rest0: Terms) {
-        loop(
-        , .(st: Term & Terms) {
-            match(st) {
-              .(acc: Term, remaining: Terms) {
-                match(un_terms(remaining)) {
-                  (
-                  , .(head: Term, rest_t: Terms) {
-                      widen_sum((pair(head, acc), rest_t))[(Term & Terms) | Term]
-                    }
-                  , .(_e: .) { widen_sum(acc)[(Term & Terms) | Term] }
-                  )
-                }
+      , .(deepest: Term, rest0: Terms) {
+          loop (
+            , .(st: Term & Terms) {
+                match (st) {
+                  .(acc: Term, remaining: Terms) {
+                    match (un_terms(remaining)) {
+                      (
+                        , .(head: Term, rest_t: Terms) {
+                            widen_sum((pair(head, acc), rest_t))[(Term & Terms) | Term];
+                          }
+                        , .(_e: .) { widen_sum(acc)[(Term & Terms) | Term] }
+                        );
+                    };
+                  };
+                };
               }
-            }
-          }
-        , (deepest, rest0)
-        )
-      }
-    , .(_e: .) { unit() }
-    )
-  }
+            , (deepest, rest0)
+            );
+        }
+      , .(_e: .) { unit() }
+      );
+  };
 }
 
 // An intrinsic's value stage receives one ordinary product-domain argument.
@@ -1064,45 +1070,45 @@ fn product_of_args(args: Terms) -> Term {
 // before branch dispatch. No source argument count selects a private ABI.
 fn target_value(tg: Tg) -> Term {
   let packet = var(nz());
-  match(un_tg(tg)) {
+  match (un_tg(tg)) {
     (
-    , .(a: Tg_app) { Tg_app.get(a) }
-    , .(_p: Tg_pair) { lam(packet) }
-    , .(_f: Tg_fst) { lam(fst(packet)) }
-    , .(_s: Tg_snd) { lam(snd(packet)) }
-    , .(_l: Tg_left) { lam(left(packet)) }
-    , .(_r: Tg_right) { lam(right(packet)) }
-    , .(_e: Tg_either) { lam(either(fst(packet), fst(snd(packet)), snd(snd(packet)))) }
-    , .(i: Tg_ite) { lam(ite(Tg_ite.get(i), fst(packet), fst(snd(packet)), snd(snd(packet)))) }
-    , .(_x: Tg_absurd) { lam(absurd(packet)) }
-    )
-  }
+      , .(a: Tg_app) { Tg_app.get(a) }
+      , .(_p: Tg_pair) { lam(packet) }
+      , .(_f: Tg_fst) { lam(fst(packet)) }
+      , .(_s: Tg_snd) { lam(snd(packet)) }
+      , .(_l: Tg_left) { lam(left(packet)) }
+      , .(_r: Tg_right) { lam(right(packet)) }
+      , .(_e: Tg_either) { lam(either(fst(packet), fst(snd(packet)), snd(snd(packet)))) }
+      , .(i: Tg_ite) { lam(ite(Tg_ite.get(i), fst(packet), fst(snd(packet)), snd(snd(packet)))) }
+      , .(_x: Tg_absurd) { lam(absurd(packet)) }
+      );
+  };
 }
 
 // The reserved intrinsic schemes determine their unary forall stages.
 // Each Boolean intrinsic's checked B prefix is consumed before reaching this helper.
 fn target_type_stages(tg: Tg) -> I32 {
-  match(un_tg(tg)) {
+  match (un_tg(tg)) {
     (
-    , .(_a: Tg_app) { 0[I32] }
-    , .(_p: Tg_pair) { 2[I32] }
-    , .(_f: Tg_fst) { 2[I32] }
-    , .(_s: Tg_snd) { 2[I32] }
-    , .(_l: Tg_left) { 2[I32] }
-    , .(_r: Tg_right) { 2[I32] }
-    , .(_e: Tg_either) { 3[I32] }
-    , .(_i: Tg_ite) { 1[I32] }
-    , .(_x: Tg_absurd) { 1[I32] }
-    )
-  }
+      , .(_a: Tg_app) { 0[I32] }
+      , .(_p: Tg_pair) { 2[I32] }
+      , .(_f: Tg_fst) { 2[I32] }
+      , .(_s: Tg_snd) { 2[I32] }
+      , .(_l: Tg_left) { 2[I32] }
+      , .(_r: Tg_right) { 2[I32] }
+      , .(_e: Tg_either) { 3[I32] }
+      , .(_i: Tg_ite) { 1[I32] }
+      , .(_x: Tg_absurd) { 1[I32] }
+      );
+  };
 }
 
 fn target_polymorphic_value(tg: Tg) -> Term {
-  wrap_type_stages(target_type_stages(tg), target_value(tg))
+  wrap_type_stages(target_type_stages(tg), target_value(tg));
 }
 
 fn build_node(tg: Tg, reversed: Terms) -> Term {
-  app(target_value(tg), product_of_args(terms_reverse(reversed)))
+  app(target_value(tg), product_of_args(terms_reverse(reversed)));
 }
 
 // =====================================================================
@@ -1197,7 +1203,7 @@ pub type Pf_shape = Pf_post | Pf_coll | Pf_letrhs | Pf_letbody | Pf_lam | Pf_stm
 fn mk_post(sc: Scope) -> Pf { Pf.mk(widen_sum(Pf_post.mk(sc))[Pf_shape]) }
 
 fn mk_coll(tg: Tg, rev: Terms, sc: Scope) -> Pf {
-  Pf.mk(widen_sum(Pf_coll.mk((tg, (rev, sc))))[Pf_shape])
+  Pf.mk(widen_sum(Pf_coll.mk((tg, (rev, sc))))[Pf_shape]);
 }
 
 fn mk_letrhs(name: String, sc: Scope) -> Pf { Pf.mk(widen_sum(Pf_letrhs.mk((name, sc)))[Pf_shape]) }
@@ -1247,16 +1253,16 @@ pub fn mk_perr_at(message: String, ts: Toks) -> Perr { mk_perr(message, head_pos
 
 /// The parse error's message.
 pub fn perr_message(e: Perr) -> String {
-  match(Perr.get(e)) {
-    .(m: String, _p: . | I32) { m }
-  }
+  match (Perr.get(e)) {
+    .(m: String, _p: . | I32) { m };
+  };
 }
 
 /// The parse error's byte offset, or `()` when it points at end-of-input.
 pub fn perr_pos(e: Perr) -> . | I32 {
-  match(Perr.get(e)) {
-    .(_m: String, p: . | I32) { p }
-  }
+  match (Perr.get(e)) {
+    .(_m: String, p: . | I32) { p };
+  };
 }
 
 /// Defines the successful parse-result arm.
@@ -1289,72 +1295,78 @@ fn perr_halt(message: String, ts: Toks) -> Pstate | Pres { phalt(p_err(mk_perr_a
 type { After_semis: Toks }
 
 fn skip_semis(ts: Toks) -> Toks {
-  After_semis.get(loop(
-  , .(cur: Toks) {
-      if(head_is_punct(cur, c_semi())) {
-        widen_sum(rest(cur))[Toks | After_semis]
-      } else {
-        widen_sum(After_semis.mk(cur))[Toks | After_semis]
-      }
-    }
-  , ts
-  ))
+  After_semis.get (
+    , loop (
+        , .(cur: Toks) {
+            if (head_is_punct(cur, c_semi())) {
+              widen_sum(rest(cur))[Toks | After_semis];
+            } else {
+              widen_sum(After_semis.mk(cur))[Toks | After_semis];
+            };
+          }
+        , ts
+        )
+    );
 }
 
 /// A retained type argument and the tokens after it.
 type { Type_arg: Toks & Toks }
 
 fn reverse_toks(ts: Toks) -> Toks {
-  loop(
-  , .(state: Toks & Toks) {
-      let .(remaining, reversed) = state;
-      match(un_toks(remaining)) {
-        (
-        , .(token: Token, pos: I32, tail: Toks) {
-            widen_sum((tail, toks_cons(token, pos, reversed)))[(Toks & Toks) | Toks]
-          }
-        , .(_end: .) { widen_sum(reversed)[(Toks & Toks) | Toks] }
-        )
+  loop (
+    , .(state: Toks & Toks) {
+        let .(remaining, reversed) = state;
+        match (un_toks(remaining)) {
+          (
+            , .(token: Token, pos: I32, tail: Toks) {
+                widen_sum((tail, toks_cons(token, pos, reversed)))[(Toks & Toks) | Toks];
+              }
+            , .(_end: .) { widen_sum(reversed)[(Toks & Toks) | Toks] }
+            );
+        };
       }
-    }
-  , (ts, toks_nil())
-  )
+    , (ts, toks_nil())
+    );
 }
 
 // Retain the complete balanced type for the existing alias normalizer.
 // The argument delimiter belongs to the surrounding call or annotation.
 fn read_type_arg(ts: Toks, closing: I32) -> Type_arg {
-  loop(
-  , .(state: Toks & I32 & Toks) {
-      let .(remaining, depth, reversed) = state;
-      match(un_toks(remaining)) {
-        (
-        , .(token: Token, pos: I32, tail: Toks) {
-            let finished =
-              if(eq_i32(depth, 0[I32])) {
-                if(is_punct(token, c_comma())) { .t[Bool] } else { is_punct(token, closing) }
-              } else {
-                .f[Bool]
-              };
-            if(finished) {
-              widen_sum(Type_arg.mk((reverse_toks(reversed), remaining)))[| (Toks & I32 & Toks)
-              | Type_arg]
-            } else {
-              widen_sum((tail, bracket_delta(token, depth), toks_cons(token, pos, reversed)))[| (& Toks
-              & I32
-              & Toks)
-              | Type_arg]
-            }
-          }
-        , .(_end: .) {
-            widen_sum(Type_arg.mk((reverse_toks(reversed), remaining)))[| (Toks & I32 & Toks)
-            | Type_arg]
-          }
-        )
+  loop (
+    , .(state: Toks & I32 & Toks) {
+        let .(remaining, depth, reversed) = state;
+        match (un_toks(remaining)) {
+          (
+            , .(token: Token, pos: I32, tail: Toks) {
+                let finished =
+                  if (eq_i32(depth, 0[I32])) {
+                    if (is_punct(token, c_comma())) { .t[Bool] } else { is_punct(token, closing) };
+                  } else {
+                    .f[Bool];
+                  };
+                if (finished) {
+                  widen_sum(Type_arg.mk((reverse_toks(reversed), remaining))) [
+                    | (Toks & I32 & Toks)
+                    | Type_arg
+                    ];
+                } else {
+                  widen_sum((tail, bracket_delta(token, depth), toks_cons(token, pos, reversed))) [
+                    | (Toks & I32 & Toks)
+                    | Type_arg
+                    ];
+                };
+              }
+            , .(_end: .) {
+                widen_sum(Type_arg.mk((reverse_toks(reversed), remaining))) [
+                  | (Toks & I32 & Toks)
+                  | Type_arg
+                  ];
+              }
+            );
+        };
       }
-    }
-  , (ts, 0[I32], toks_nil())
-  )
+    , (ts, 0[I32], toks_nil())
+    );
 }
 
 /// One bracketed type argument and the tokens after its close.
@@ -1364,38 +1376,45 @@ type { Type_group: Toks & Toks }
 // resolution; ordinary erased application needs only its single Unit stage.
 fn read_type_group(ts: Toks) -> Type_group | Perr {
   let .(argument, after) = Type_arg.get(read_type_arg(ts, c_rbrack()));
-  match(un_toks(argument)) {
+  match (un_toks(argument)) {
     (
-    , .(_first: Token, _pos: I32, _tail: Toks) {
-        if(head_is_punct(after, c_rbrack())) {
-          widen_sum(Type_group.mk((argument, rest(after))))[Type_group | Perr]
-        } else {
-          widen_sum(mk_perr_at("expected `]` after one type argument"[String], after))[| Type_group
-          | Perr]
+      , .(_first: Token, _pos: I32, _tail: Toks) {
+          if (head_is_punct(after, c_rbrack())) {
+            widen_sum(Type_group.mk((argument, rest(after))))[Type_group | Perr];
+          } else {
+            widen_sum(mk_perr_at("expected `]` after one type argument"[String], after)) [
+              | Type_group
+              | Perr
+              ];
+          };
         }
-      }
-    , .(_empty: .) {
-        widen_sum(mk_perr_at("expected one type argument in `[...]`"[String], ts))[Type_group | Perr]
-      }
-    )
-  }
+      , .(_empty: .) {
+          widen_sum(mk_perr_at("expected one type argument in `[...]`"[String], ts)) [
+            | Type_group
+            | Perr
+            ];
+        }
+      );
+  };
 }
 
 /// A literal annotation's type tokens and the tokens after its closing bracket.
 type { Lit_annot: Toks & Toks }
 
 fn read_lit_annot(ts: Toks) -> Lit_annot | Perr {
-  if(head_is_punct(ts, c_lbrack())) {
-    match(read_type_group(rest(ts))) {
+  if (head_is_punct(ts, c_lbrack())) {
+    match (read_type_group(rest(ts))) {
       (
-      , .(group: Type_group) { widen_sum(Lit_annot.mk(Type_group.get(group)))[Lit_annot | Perr] }
-      , .(error: Perr) { widen_sum(error)[Lit_annot | Perr] }
-      )
-    }
+        , .(group: Type_group) { widen_sum(Lit_annot.mk(Type_group.get(group)))[Lit_annot | Perr] }
+        , .(error: Perr) { widen_sum(error)[Lit_annot | Perr] }
+        );
+    };
   } else {
-    widen_sum(mk_perr_at("a literal must carry a bracketed type annotation"[String], ts))[| Lit_annot
-    | Perr]
-  }
+    widen_sum(mk_perr_at("a literal must carry a bracketed type annotation"[String], ts)) [
+      | Lit_annot
+      | Perr
+      ];
+  };
 }
 
 fn un_lit_annot_read(r: Lit_annot | Perr) -> Lit_annot | Perr { r }
@@ -1408,16 +1427,16 @@ fn un_lit_annot_read(r: Lit_annot | Perr) -> Lit_annot | Perr { r }
 // leading comma may precede the first arg.
 // Boolean disjunction over two already-computed host bools.
 fn or_bool(a: Bool, b: Bool) -> Bool {
-  if(a) { .t[Bool] } else { b }
+  if (a) { .t[Bool] } else { b };
 }
 
 fn start_args(tg: Tg, ts: Toks, sc: Scope, k: Pk, fuel: I32, nt: Ntab) -> Pstate | Pres {
   let ts1 = drop_comma(ts);
-  if(head_is_punct(ts1, c_rparen())) {
-    pgo(mk_pstate(c_pyield(build_node(tg, tnil()), rest(ts1)), pk_push(mk_post(sc), k), fuel, nt))
+  if (head_is_punct(ts1, c_rparen())) {
+    pgo(mk_pstate(c_pyield(build_node(tg, tnil()), rest(ts1)), pk_push(mk_post(sc), k), fuel, nt));
   } else {
-    pgo(mk_pstate(c_pexpr(ts1, sc), pk_push(mk_coll(tg, tnil(), sc), k), fuel, nt))
-  }
+    pgo(mk_pstate(c_pexpr(ts1, sc), pk_push(mk_coll(tg, tnil(), sc), k), fuel, nt));
+  };
 }
 
 // =====================================================================
@@ -1446,119 +1465,125 @@ fn start_args(tg: Tg, ts: Toks, sc: Scope, k: Pk, fuel: I32, nt: Ntab) -> Pstate
 //   Pf_letbody — the body is `v`; re-yield `let_(rhs, v)`.
 //   Pf_lam    — the body is `v`; consume `}`, re-yield `lam(v)`.
 fn do_pyield_frame(v: Term, ts: Toks, top: Pf, rest_k: Pk, fuel: I32, nt: Ntab) -> Pstate | Pres {
-  match(un_pf(top)) {
+  match (un_pf(top)) {
     (
-    , .(fr: Pf_post) {
-        let sc = Pf_post.get(fr);
-        if(head_is_punct(ts, c_lbrack())) {
-          match(read_type_group(rest(ts))) {
-            (
-            , .(group: Type_group) {
-                let .(_argument, after) = Type_group.get(group);
-                let applied = app(v, unit());
-                pgo(mk_pstate(c_pyield(applied, after), pk_push(mk_post(sc), rest_k), fuel, nt))
-              }
-            , .(error: Perr) { phalt(p_err(error)) }
-            )
-          }
-        } else if(head_is_punct(ts, c_lparen())) {
-          start_args(tg_app(v), rest(ts), sc, rest_k, fuel, nt)
-        } else {
-          pgo(mk_pstate(c_pyield(v, ts), rest_k, fuel, nt))
+      , .(fr: Pf_post) {
+          let sc = Pf_post.get(fr);
+          if (head_is_punct(ts, c_lbrack())) {
+            match (read_type_group(rest(ts))) {
+              (
+                , .(group: Type_group) {
+                    let .(_argument, after) = Type_group.get(group);
+                    let applied = app(v, unit());
+                    pgo(mk_pstate(c_pyield(applied, after), pk_push(mk_post(sc), rest_k), fuel, nt));
+                  }
+                , .(error: Perr) { phalt(p_err(error)) }
+                );
+            };
+          } else if (head_is_punct(ts, c_lparen())) {
+            start_args(tg_app(v), rest(ts), sc, rest_k, fuel, nt);
+          } else {
+            pgo(mk_pstate(c_pyield(v, ts), rest_k, fuel, nt));
+          };
         }
-      }
-    , .(fr: Pf_coll) {
-        let .(tg, reversed, sc) = Pf_coll.get(fr);
-        let collected = tcons(v, reversed);
-        let after = if(head_is_punct(ts, c_comma())) { rest(ts) } else { ts };
-        if(head_is_punct(after, c_rparen())) {
-          pgo(mk_pstate(
-          , c_pyield(build_node(tg, collected), rest(after))
-          , pk_push(mk_post(sc), rest_k)
-          , fuel
-          , nt
-          ))
-        } else if(head_is_punct(ts, c_comma())) {
-          pgo(mk_pstate(c_pexpr(after, sc), pk_push(mk_coll(tg, collected, sc), rest_k), fuel, nt))
-        } else {
-          perr_halt("expected `,` or `)` in an argument list"[String], ts)
-        }
-      }
-    , .(fr: Pf_letrhs) {
-        match(Pf_letrhs.get(fr)) {
-          .(name: String, sc: Scope) {
-            if(head_is_punct(ts, c_semi())) {
-              pgo(mk_pstate(
-              , c_pblock(rest(ts), scope_push(name, sc))
-              , pk_push(mk_letbody(v), rest_k)
-              , fuel
-              , nt
-              ))
-            } else {
-              perr_halt("expected `;` after a `let` binding's right-hand side"[String], ts)
-            }
-          }
-        }
-      }
-    , .(fr: Pf_letbody) {
-        pgo(mk_pstate(c_pyield(let_(Pf_letbody.get(fr), v), ts), rest_k, fuel, nt))
-      }
-    , .(fr: Pf_lam) {
-        if(head_is_punct(ts, c_rbrace())) {
-          pgo(mk_pstate(c_pyield(wrap_lambda(Pf_lam.get(fr), v), rest(ts)), rest_k, fuel, nt))
-        } else {
-          perr_halt("expected `}` closing a lambda body"[String], ts)
-        }
-      }
-    , .(fr: Pf_stmt) {
-        let sc = Pf_stmt.get(fr);
-        if(head_is_punct(ts, c_semi())) {
-          // An expression-statement — unless only trailing semicolons
-          // remain before the block's end, in which case the expression
-          // was the block's final one (`BlockBody` admits `Expr ';'*`).
-          let ts1 = skip_semis(ts);
-          match(peek(ts1)) {
-            (
-            , .(_t: Token) {
-                if(head_is_punct(ts1, c_rbrace())) {
-                  pgo(mk_pstate(c_pyield(v, ts1), rest_k, fuel, nt))
-                } else {
-                  pgo(mk_pstate(
-                  , c_pblock(ts1, scope_push_names(pnl_nil(), sc))
-                  , pk_push(mk_letbody(v), rest_k)
+      , .(fr: Pf_coll) {
+          let .(tg, reversed, sc) = Pf_coll.get(fr);
+          let collected = tcons(v, reversed);
+          let after = if (head_is_punct(ts, c_comma())) { rest(ts) } else { ts };
+          if (head_is_punct(after, c_rparen())) {
+            pgo (
+              , mk_pstate (
+                  , c_pyield(build_node(tg, collected), rest(after))
+                  , pk_push(mk_post(sc), rest_k)
                   , fuel
                   , nt
-                  ))
-                }
-              }
-            , .(_end: .) { pgo(mk_pstate(c_pyield(v, ts1), rest_k, fuel, nt)) }
-            )
-          }
-        } else {
-          pgo(mk_pstate(c_pyield(v, ts), rest_k, fuel, nt))
+                  )
+              );
+          } else if (head_is_punct(ts, c_comma())) {
+            pgo(mk_pstate(c_pexpr(after, sc), pk_push(mk_coll(tg, collected, sc), rest_k), fuel, nt));
+          } else {
+            perr_halt("expected `,` or `)` in an argument list"[String], ts);
+          };
         }
-      }
-    , .(fr: Pf_group) {
-        let gsc = Pf_group.get(fr);
-        if(head_is_punct(ts, c_rparen())) {
-          pgo(mk_pstate(c_pyield(v, rest(ts)), pk_push(mk_post(gsc), rest_k), fuel, nt))
-        } else {
-          perr_halt("expected `)` closing a parenthesized expression"[String], ts)
+      , .(fr: Pf_letrhs) {
+          match (Pf_letrhs.get(fr)) {
+            .(name: String, sc: Scope) {
+              if (head_is_punct(ts, c_semi())) {
+                pgo (
+                  , mk_pstate (
+                      , c_pblock(rest(ts), scope_push(name, sc))
+                      , pk_push(mk_letbody(v), rest_k)
+                      , fuel
+                      , nt
+                      )
+                  );
+              } else {
+                perr_halt("expected `;` after a `let` binding's right-hand side"[String], ts);
+              };
+            };
+          };
         }
-      }
-    )
-  }
+      , .(fr: Pf_letbody) {
+          pgo(mk_pstate(c_pyield(let_(Pf_letbody.get(fr), v), ts), rest_k, fuel, nt));
+        }
+      , .(fr: Pf_lam) {
+          if (head_is_punct(ts, c_rbrace())) {
+            pgo(mk_pstate(c_pyield(wrap_lambda(Pf_lam.get(fr), v), rest(ts)), rest_k, fuel, nt));
+          } else {
+            perr_halt("expected `}` closing a lambda body"[String], ts);
+          };
+        }
+      , .(fr: Pf_stmt) {
+          let sc = Pf_stmt.get(fr);
+          if (head_is_punct(ts, c_semi())) {
+            // An expression-statement — unless only trailing semicolons
+            // remain before the block's end, in which case the expression
+            // was the block's final one (`BlockBody` admits `Expr ';'*`).
+            let ts1 = skip_semis(ts);
+            match (peek(ts1)) {
+              (
+                , .(_t: Token) {
+                    if (head_is_punct(ts1, c_rbrace())) {
+                      pgo(mk_pstate(c_pyield(v, ts1), rest_k, fuel, nt));
+                    } else {
+                      pgo (
+                        , mk_pstate (
+                            , c_pblock(ts1, scope_push_names(pnl_nil(), sc))
+                            , pk_push(mk_letbody(v), rest_k)
+                            , fuel
+                            , nt
+                            )
+                        );
+                    };
+                  }
+                , .(_end: .) { pgo(mk_pstate(c_pyield(v, ts1), rest_k, fuel, nt)) }
+                );
+            };
+          } else {
+            pgo(mk_pstate(c_pyield(v, ts), rest_k, fuel, nt));
+          };
+        }
+      , .(fr: Pf_group) {
+          let gsc = Pf_group.get(fr);
+          if (head_is_punct(ts, c_rparen())) {
+            pgo(mk_pstate(c_pyield(v, rest(ts)), pk_push(mk_post(gsc), rest_k), fuel, nt));
+          } else {
+            perr_halt("expected `)` closing a parenthesized expression"[String], ts);
+          };
+        }
+      );
+  };
 }
 
 // Feed the yielded `(v, ts)` to the continuation: resume the top frame,
 // or finish with `P_ok` when the continuation is empty.
 fn do_pyield(v: Term, ts: Toks, k: Pk, fuel: I32, nt: Ntab) -> Pstate | Pres {
-  match(un_pk(k)) {
+  match (un_pk(k)) {
     (
-    , .(top: Pf, rest_k: Pk) { do_pyield_frame(v, ts, top, rest_k, fuel, nt) }
-    , .(_empty: .) { phalt(p_ok(v)) }
-    )
-  }
+      , .(top: Pf, rest_k: Pk) { do_pyield_frame(v, ts, top, rest_k, fuel, nt) }
+      , .(_empty: .) { phalt(p_ok(v)) }
+      );
+  };
 }
 
 // =====================================================================
@@ -1573,26 +1598,26 @@ fn do_pyield(v: Term, ts: Toks, k: Pk, fuel: I32, nt: Ntab) -> Pstate | Pres {
 // The yielded value enters a postfix frame so any trailing `(args)`
 // applies it. `k` is the continuation the postfix frame sits on top of.
 fn yield_primary(v: Term, ts: Toks, sc: Scope, k: Pk, fuel: I32, nt: Ntab) -> Pstate | Pres {
-  pgo(mk_pstate(c_pyield(v, ts), pk_push(mk_post(sc), k), fuel, nt))
+  pgo(mk_pstate(c_pyield(v, ts), pk_push(mk_post(sc), k), fuel, nt));
 }
 
-fn yield_literal(
-, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
-, text: String
-, type_name: Toks
-, after: Toks
-, pos: . | I32
-, sc: Scope
-, k: Pk
-, fuel: I32
-, nt: Ntab
-) -> Pstate | Pres {
-  match(resolve_host_type(type_name, scope_type_groups(sc))) {
+fn yield_literal (
+  , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+  , text: String
+  , type_name: Toks
+  , after: Toks
+  , pos: . | I32
+  , sc: Scope
+  , k: Pk
+  , fuel: I32
+  , nt: Ntab
+  ) -> Pstate | Pres {
+  match (resolve_host_type(type_name, scope_type_groups(sc))) {
     (
-    , .(message: String) { phalt(p_err(mk_perr(message, pos))) }
-    , .(host_type: Host_type) { yield_primary(lit(text, host_type), after, sc, k, fuel, nt) }
-    )
-  }
+      , .(message: String) { phalt(p_err(mk_perr(message, pos))) }
+      , .(host_type: Host_type) { yield_primary(lit(text, host_type), after, sc, k, fuel, nt) }
+      );
+  };
 }
 
 // A boolean literal `.t[Bool]` / `.f[Bool]`: `w` is the `t` / `f` word, `ts`
@@ -1601,31 +1626,31 @@ fn yield_literal(
 // the host constructs the bool scalar from them. The parser pins no Boolean
 // representation itself. Any other word after `.` is not
 // a Kio' value form.
-fn parse_bool_lit(
-, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
-, w: String
-, ts: Toks
-, sc: Scope
-, k: Pk
-, fuel: I32
-, nt: Ntab
-) -> Pstate | Pres {
-  if(or_bool(string_eq(w, "t"[String]), string_eq(w, "f"[String]))) {
-    match(un_lit_annot_read(read_lit_annot(ts))) {
+fn parse_bool_lit (
+  , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+  , w: String
+  , ts: Toks
+  , sc: Scope
+  , k: Pk
+  , fuel: I32
+  , nt: Ntab
+  ) -> Pstate | Pres {
+  if (or_bool(string_eq(w, "t"[String]), string_eq(w, "f"[String]))) {
+    match (un_lit_annot_read(read_lit_annot(ts))) {
       (
-      , .(a: Lit_annot) {
-          match(Lit_annot.get(a)) {
-            .(ty: Toks, after: Toks) {
-              yield_literal(resolve_host_type, w, ty, after, head_pos(ts), sc, k, fuel, nt)
-            }
+        , .(a: Lit_annot) {
+            match (Lit_annot.get(a)) {
+              .(ty: Toks, after: Toks) {
+                yield_literal(resolve_host_type, w, ty, after, head_pos(ts), sc, k, fuel, nt);
+              };
+            };
           }
-        }
-      , .(e: Perr) { phalt(p_err(e)) }
-      )
-    }
+        , .(e: Perr) { phalt(p_err(e)) }
+        );
+    };
   } else {
-    perr_halt("expected `t` or `f` in a boolean literal after `.`"[String], ts)
-  }
+    perr_halt("expected `t` or `f` in a boolean literal after `.`"[String], ts);
+  };
 }
 
 /// One lambda binder group's arity, original tokens, and remaining input.
@@ -1636,67 +1661,73 @@ type { Lambda_binder_scan: I32 & Toks & Toks }
 fn scan_lambda_binder_group(ts: Toks) -> Lambda_binder_scan | Perr {
   let pos = head_pos(ts);
   let offset =
-    match(pos) {
-      (.(p: I32) { p }, .(_missing: .) { 0[I32] })
+    match (pos) {
+      (.(p: I32) { p }, .(_missing: .) { 0[I32] });
     };
-  loop(
-  , .(state: Toks & I32 & Toks) {
-      let .(cur, n, reversed) = state;
-      match(un_toks(cur)) {
-        (
-        , .(token: Token, position: I32, after: Toks) {
-            let collected = toks_cons(token, position, reversed);
-            if(is_punct(token, c_rbrack())) {
-              if(eq_i32(n, 1[I32])) {
-                widen_sum(Lambda_binder_scan.mk((n, reverse_toks(collected), after)))[| (& Toks
-                & I32
-                & Toks)
-                | Lambda_binder_scan
-                | Perr]
-              } else {
-                widen_sum(mk_perr_at("expected one type binder inside `[...]`"[String], cur))[| (& Toks
-                & I32
-                & Toks)
-                | Lambda_binder_scan
-                | Perr]
+  loop (
+    , .(state: Toks & I32 & Toks) {
+        let .(cur, n, reversed) = state;
+        match (un_toks(cur)) {
+          (
+            , .(token: Token, position: I32, after: Toks) {
+                let collected = toks_cons(token, position, reversed);
+                if (is_punct(token, c_rbrack())) {
+                  if (eq_i32(n, 1[I32])) {
+                    widen_sum(Lambda_binder_scan.mk((n, reverse_toks(collected), after))) [
+                      | (Toks & I32 & Toks)
+                      | Lambda_binder_scan
+                      | Perr
+                      ];
+                  } else {
+                    widen_sum(mk_perr_at("expected one type binder inside `[...]`"[String], cur)) [
+                      | (Toks & I32 & Toks)
+                      | Lambda_binder_scan
+                      | Perr
+                      ];
+                  };
+                } else {
+                  let next = match (un_token(token)) {
+                    (
+                      , .(_word: Tk_word) { add_i32(n, 1[I32]) }
+                      , .(_number: Tk_num) { 2[I32] }
+                      , .(_string: Tk_str) { 2[I32] }
+                      , .(punct: Tk_punct) {
+                          if (eq_i32(n, 0[I32])) {
+                            if (eq_i32(Tk_punct.get(punct), c_star())) { n } else { 2[I32] };
+                          } else {
+                            2[I32];
+                          };
+                        }
+                      );
+                  };
+                  if (leq_i32(next, 1[I32])) {
+                    widen_sum((after, next, collected)) [
+                      | (Toks & I32 & Toks)
+                      | Lambda_binder_scan
+                      | Perr
+                      ];
+                  } else {
+                    widen_sum (
+                      , mk_perr_at (
+                          , "expected one kind-marked type binder inside `[...]`"[String]
+                          , cur
+                          )
+                      )[(Toks & I32 & Toks) | Lambda_binder_scan | Perr];
+                  };
+                };
               }
-            } else {
-              let next = match(un_token(token)) {
-                (
-                , .(_word: Tk_word) { add_i32(n, 1[I32]) }
-                , .(_number: Tk_num) { 2[I32] }
-                , .(_string: Tk_str) { 2[I32] }
-                , .(punct: Tk_punct) {
-                    if(eq_i32(n, 0[I32])) {
-                      if(eq_i32(Tk_punct.get(punct), c_star())) { n } else { 2[I32] }
-                    } else {
-                      2[I32]
-                    }
-                  }
-                )
-              };
-              if(leq_i32(next, 1[I32])) {
-                widen_sum((after, next, collected))[(Toks & I32 & Toks) | Lambda_binder_scan | Perr]
-              } else {
-                widen_sum(mk_perr_at(
-                , "expected one kind-marked type binder inside `[...]`"[String]
-                , cur
-                ))[(Toks & I32 & Toks) | Lambda_binder_scan | Perr]
+            , .(_eof: .) {
+                widen_sum(mk_perr("unterminated type-binder group in a lambda"[String], pos)) [
+                  | (Toks & I32 & Toks)
+                  | Lambda_binder_scan
+                  | Perr
+                  ];
               }
-            }
-          }
-        , .(_eof: .) {
-            widen_sum(mk_perr("unterminated type-binder group in a lambda"[String], pos))[| (& Toks
-            & I32
-            & Toks)
-            | Lambda_binder_scan
-            | Perr]
-          }
-        )
+            );
+        };
       }
-    }
-  , (rest(ts), 0[I32], toks_cons(tk_punct(c_lbrack()), offset, toks_nil()))
-  )
+    , (rest(ts), 0[I32], toks_cons(tk_punct(c_lbrack()), offset, toks_nil()))
+    );
 }
 
 // Scan a dot-lambda's value-parameter list — the head just after the `(` —
@@ -1708,49 +1739,59 @@ fn scan_lambda_binder_group(ts: Toks) -> Lambda_binder_scan | Perr {
 type { Lparams: Pnl & Toks }
 
 fn scan_lambda_params(ts: Toks) -> Pnl & Toks {
-  Lparams.get(loop(
-  , .(st: Toks & Pnl) {
-      match(st) {
-        .(cur0: Toks, acc: Pnl) {
-          // A wrapped header puts the list comma-first (the emitter's
-          // leading-comma style), so a comma may precede any param.
-          let cur = drop_comma(cur0);
-          if(head_is_punct(cur, c_rparen())) {
-            widen_sum(Lparams.mk((acc, rest(cur))))[(Toks & Pnl) | Lparams]
-          } else match(peek(cur)) {
-            (
-            , .(t: Token) {
-                match(un_token(t)) {
+  Lparams.get (
+    , loop (
+        , .(st: Toks & Pnl) {
+            match (st) {
+              .(cur0: Toks, acc: Pnl) {
+                // A wrapped header puts the list comma-first (the emitter's
+                // leading-comma style), so a comma may precede any param.
+                let cur = drop_comma(cur0);
+                if (head_is_punct(cur, c_rparen())) {
+                  widen_sum(Lparams.mk((acc, rest(cur))))[(Toks & Pnl) | Lparams];
+                } else match (peek(cur)) {
                   (
-                  , .(nm: Tk_word) {
-                      // A param's type annotation is optional in a
-                      // dot-lambda (`FnSignatureParam`): the emit writes
-                      // unannotated continuation params (`.[U](pair) {…}`).
-                      let after_name = rest(cur);
-                      let after_type =
-                        if(head_is_punct(after_name, c_colon())) {
-                          skip_type_arg(rest(after_name))
-                        } else {
-                          after_name
+                    , .(t: Token) {
+                        match (un_token(t)) {
+                          (
+                            , .(nm: Tk_word) {
+                                // A param's type annotation is optional in a
+                                // dot-lambda (`FnSignatureParam`): the emit writes
+                                // unannotated continuation params (`.[U](pair) {…}`).
+                                let after_name = rest(cur);
+                                let after_type =
+                                  if (head_is_punct(after_name, c_colon())) {
+                                    skip_type_arg(rest(after_name));
+                                  } else {
+                                    after_name;
+                                  };
+                                let after_comma = drop_comma(after_type);
+                                widen_sum((after_comma, pnl_cons(Tk_word.get(nm), acc))) [
+                                  | (Toks & Pnl)
+                                  | Lparams
+                                  ];
+                              }
+                            , .(_i: Tk_num) {
+                                widen_sum(Lparams.mk((acc, cur)))[(Toks & Pnl) | Lparams];
+                              }
+                            , .(_s: Tk_str) {
+                                widen_sum(Lparams.mk((acc, cur)))[(Toks & Pnl) | Lparams];
+                              }
+                            , .(_p: Tk_punct) {
+                                widen_sum(Lparams.mk((acc, cur)))[(Toks & Pnl) | Lparams];
+                              }
+                            );
                         };
-                      let after_comma = drop_comma(after_type);
-                      widen_sum((after_comma, pnl_cons(Tk_word.get(nm), acc)))[| (Toks & Pnl)
-                      | Lparams]
-                    }
-                  , .(_i: Tk_num) { widen_sum(Lparams.mk((acc, cur)))[(Toks & Pnl) | Lparams] }
-                  , .(_s: Tk_str) { widen_sum(Lparams.mk((acc, cur)))[(Toks & Pnl) | Lparams] }
-                  , .(_p: Tk_punct) { widen_sum(Lparams.mk((acc, cur)))[(Toks & Pnl) | Lparams] }
-                  )
-                }
-              }
-            , .(_e: .) { widen_sum(Lparams.mk((acc, cur)))[(Toks & Pnl) | Lparams] }
-            )
+                      }
+                    , .(_e: .) { widen_sum(Lparams.mk((acc, cur)))[(Toks & Pnl) | Lparams] }
+                    );
+                };
+              };
+            };
           }
-        }
-      }
-    }
-  , (ts, pnl_nil())
-  ))
+        , (ts, pnl_nil())
+        )
+    );
 }
 
 // Skip the tokens of a return type up to — without consuming — the first
@@ -1760,42 +1801,44 @@ fn scan_lambda_params(ts: Toks) -> Pnl & Toks {
 type { Ret_done: Toks }
 
 fn skip_to_lbrace(ts: Toks) -> Toks {
-  Ret_done.get(loop(
-  , .(st: Toks & I32) {
-      match(st) {
-        .(cur: Toks, depth: I32) {
-          match(peek(cur)) {
-            (
-            , .(t: Token) {
-                if(eq_i32(depth, 0[I32])) {
-                  if(is_punct(t, c_lbrace())) {
-                    widen_sum(Ret_done.mk(cur))[(Toks & I32) | Ret_done]
-                  } else {
-                    widen_sum((rest(cur), bracket_delta(t, depth)))[(Toks & I32) | Ret_done]
-                  }
-                } else {
-                  widen_sum((rest(cur), bracket_delta(t, depth)))[(Toks & I32) | Ret_done]
-                }
-              }
-            , .(_e: .) { widen_sum(Ret_done.mk(cur))[(Toks & I32) | Ret_done] }
-            )
+  Ret_done.get (
+    , loop (
+        , .(st: Toks & I32) {
+            match (st) {
+              .(cur: Toks, depth: I32) {
+                match (peek(cur)) {
+                  (
+                    , .(t: Token) {
+                        if (eq_i32(depth, 0[I32])) {
+                          if (is_punct(t, c_lbrace())) {
+                            widen_sum(Ret_done.mk(cur))[(Toks & I32) | Ret_done];
+                          } else {
+                            widen_sum((rest(cur), bracket_delta(t, depth)))[(Toks & I32) | Ret_done];
+                          };
+                        } else {
+                          widen_sum((rest(cur), bracket_delta(t, depth)))[(Toks & I32) | Ret_done];
+                        };
+                      }
+                    , .(_e: .) { widen_sum(Ret_done.mk(cur))[(Toks & I32) | Ret_done] }
+                    );
+                };
+              };
+            };
           }
-        }
-      }
-    }
-  , (ts, 0[I32])
-  ))
+        , (ts, 0[I32])
+        )
+    );
 }
 
 // Skip an optional `-> Type` return annotation between a lambda's
 // parameter list and its body `{` (the emit writes one whenever the
 // source lambda carried it; erased like every other annotation).
 fn skip_ret_annot(ts: Toks) -> Toks {
-  if(head_is_punct(ts, c_minus())) {
-    if(head_is_punct(rest(ts), c_gt())) { skip_to_lbrace(rest(rest(ts))) } else { ts }
+  if (head_is_punct(ts, c_minus())) {
+    if (head_is_punct(rest(ts), c_gt())) { skip_to_lbrace(rest(rest(ts))) } else { ts };
   } else {
-    ts
-  }
+    ts;
+  };
 }
 
 /// Wraps the lambda-signature collection's
@@ -1803,20 +1846,23 @@ fn skip_ret_annot(ts: Toks) -> Toks {
 type { Lgroups: Pnlg & Toks & Bool & Type_scope }
 
 fn pnlg_prepend_empty(count: I32, groups: Pnlg) -> Pnlg {
-  loop(
-  , .(st: I32 & Pnlg) {
-      match(st) {
-        .(remaining: I32, acc: Pnlg) {
-          if(leq_i32(remaining, 0[I32])) {
-            widen_sum(acc)[(I32 & Pnlg) | Pnlg]
-          } else {
-            widen_sum((sub_i32(remaining, 1[I32]), pnlg_cons(pnl_nil(), acc)))[(I32 & Pnlg) | Pnlg]
-          }
-        }
+  loop (
+    , .(st: I32 & Pnlg) {
+        match (st) {
+          .(remaining: I32, acc: Pnlg) {
+            if (leq_i32(remaining, 0[I32])) {
+              widen_sum(acc)[(I32 & Pnlg) | Pnlg];
+            } else {
+              widen_sum((sub_i32(remaining, 1[I32]), pnlg_cons(pnl_nil(), acc))) [
+                | (I32 & Pnlg)
+                | Pnlg
+                ];
+            };
+          };
+        };
       }
-    }
-  , (count, groups)
-  )
+    , (count, groups)
+    );
 }
 
 // Collect a dot-lambda signature's one or more type or value groups,
@@ -1824,73 +1870,71 @@ fn pnlg_prepend_empty(count: I32, groups: Pnlg) -> Pnlg {
 // group.
 fn collect_lambda_groups(ts0: Toks, initial_types: Type_scope) -> Lgroups | Perr {
   let loop_result =
-    loop(
-    , .(st: Toks & Pnlg & Bool & Type_scope) {
-        match(st) {
-          .(cur: Toks, acc: Pnlg, saw_group: Bool, types: Type_scope) {
-            if(head_is_punct(cur, c_lbrack())) {
-              match(scan_lambda_binder_group(cur)) {
-                (
-                , .(group: Lambda_binder_scan) {
-                    match(Lambda_binder_scan.get(group)) {
-                      .(arity: I32, tokens: Toks, after: Toks) {
-                        widen_sum((
-                        , after
-                        , pnlg_prepend_empty(arity, acc)
-                        , .t[Bool]
-                        , cons[Toks](tokens, types)
-                        ))[(Toks & Pnlg & Bool & Type_scope) | Lgroups | Perr]
+    loop (
+      , .(st: Toks & Pnlg & Bool & Type_scope) {
+          match (st) {
+            .(cur: Toks, acc: Pnlg, saw_group: Bool, types: Type_scope) {
+              if (head_is_punct(cur, c_lbrack())) {
+                match (scan_lambda_binder_group(cur)) {
+                  (
+                    , .(group: Lambda_binder_scan) {
+                        match (Lambda_binder_scan.get(group)) {
+                          .(arity: I32, tokens: Toks, after: Toks) {
+                            widen_sum (
+                              , (
+                                  , after
+                                  , pnlg_prepend_empty(arity, acc)
+                                  , .t[Bool]
+                                  , cons[Toks](tokens, types)
+                                  )
+                              )[(Toks & Pnlg & Bool & Type_scope) | Lgroups | Perr];
+                          };
+                        };
                       }
-                    }
-                  }
-                , .(error: Perr) {
-                    widen_sum(error)[(Toks & Pnlg & Bool & Type_scope) | Lgroups | Perr]
-                  }
-                )
-              }
-            } else if(head_is_punct(cur, c_lparen())) {
-              match(scan_lambda_params(rest(cur))) {
-                .(rev_params: Pnl, after_params: Toks) {
-                  widen_sum((after_params, pnlg_cons(pnl_reverse(rev_params), acc), .t[Bool], types))[| (& Toks
-                  & Pnlg
-                  & Bool
-                  & Type_scope)
+                    , .(error: Perr) {
+                        widen_sum(error)[(Toks & Pnlg & Bool & Type_scope) | Lgroups | Perr];
+                      }
+                    );
+                };
+              } else if (head_is_punct(cur, c_lparen())) {
+                match (scan_lambda_params(rest(cur))) {
+                  .(rev_params: Pnl, after_params: Toks) {
+                    widen_sum (
+                      , (after_params, pnlg_cons(pnl_reverse(rev_params), acc), .t[Bool], types)
+                      )[(Toks & Pnlg & Bool & Type_scope) | Lgroups | Perr];
+                  };
+                };
+              } else {
+                widen_sum(Lgroups.mk((pnlg_reverse(acc), cur, saw_group, types))) [
+                  | (Toks & Pnlg & Bool & Type_scope)
                   | Lgroups
-                  | Perr]
-                }
-              }
-            } else {
-              widen_sum(Lgroups.mk((pnlg_reverse(acc), cur, saw_group, types)))[| (& Toks
-              & Pnlg
-              & Bool
-              & Type_scope)
-              | Lgroups
-              | Perr]
-            }
-          }
+                  | Perr
+                  ];
+              };
+            };
+          };
         }
-      }
-    , (ts0, pnlg_nil(), .f[Bool], initial_types)
-    );
-  match(loop_result) {
+      , (ts0, pnlg_nil(), .f[Bool], initial_types)
+      );
+  match (loop_result) {
     (
-    , .(done: Lgroups) { widen_sum(done)[Lgroups | Perr] }
-    , .(error: Perr) { widen_sum(error)[Lgroups | Perr] }
-    )
-  }
+      , .(done: Lgroups) { widen_sum(done)[Lgroups | Perr] }
+      , .(error: Perr) { widen_sum(error)[Lgroups | Perr] }
+      );
+  };
 }
 
 /// Retain only a declaration signature's lexical type binders in its body scope.
 pub fn scope_with_signature_types(header: Toks, sc: Scope) -> Scope | Perr {
-  match(collect_lambda_groups(header, scope_type_groups(sc))) {
+  match (collect_lambda_groups(header, scope_type_groups(sc))) {
     (
-    , .(done: Lgroups) {
-        let .(_groups, _after, _saw_group, types) = Lgroups.get(done);
-        widen_sum(scope_with_type_groups(types, sc))[Scope | Perr]
-      }
-    , .(error: Perr) { widen_sum(error)[Scope | Perr] }
-    )
-  }
+      , .(done: Lgroups) {
+          let .(_groups, _after, _saw_group, types) = Lgroups.get(done);
+          widen_sum(scope_with_type_groups(types, sc))[Scope | Perr];
+        }
+      , .(error: Perr) { widen_sum(error)[Scope | Perr] }
+      );
+  };
 }
 
 // A lambda primary, `ts` positioned just after the `.`. The signature's
@@ -1906,69 +1950,71 @@ pub fn scope_with_signature_types(header: Toks, sc: Scope) -> Scope | Perr {
 // handlers lower to — has its trailing `(args)` turned into
 // an application.
 fn parse_lambda(ts0: Toks, sc: Scope, k: Pk, fuel: I32, nt: Ntab) -> Pstate | Pres {
-  match(collect_lambda_groups(ts0, scope_type_groups(sc))) {
+  match (collect_lambda_groups(ts0, scope_type_groups(sc))) {
     (
-    , .(done: Lgroups) {
-        match(Lgroups.get(done)) {
-          .(groups: Pnlg, after_groups: Toks, saw_group: Bool, types: Type_scope) {
-            if(saw_group) {
-              let at_brace = skip_ret_annot(after_groups);
-              if(head_is_punct(at_brace, c_lbrace())) {
-                pgo(mk_pstate(
-                , c_pblock(
-                  , rest(at_brace)
-                  , lambda_body_scope(groups, scope_with_type_groups(types, sc))
-                  )
-                , pk_push(mk_lam(groups), pk_push(mk_post(sc), k))
-                , fuel
-                , nt
-                ))
+      , .(done: Lgroups) {
+          match (Lgroups.get(done)) {
+            .(groups: Pnlg, after_groups: Toks, saw_group: Bool, types: Type_scope) {
+              if (saw_group) {
+                let at_brace = skip_ret_annot(after_groups);
+                if (head_is_punct(at_brace, c_lbrace())) {
+                  pgo (
+                    , mk_pstate (
+                        , c_pblock (
+                            , rest(at_brace)
+                            , lambda_body_scope(groups, scope_with_type_groups(types, sc))
+                            )
+                        , pk_push(mk_lam(groups), pk_push(mk_post(sc), k))
+                        , fuel
+                        , nt
+                        )
+                    );
+                } else {
+                  perr_halt("expected `{` opening a lambda body"[String], at_brace);
+                };
               } else {
-                perr_halt("expected `{` opening a lambda body"[String], at_brace)
-              }
-            } else {
-              perr_halt("expected a lambda parameter group"[String], after_groups)
-            }
-          }
+                perr_halt("expected a lambda parameter group"[String], after_groups);
+              };
+            };
+          };
         }
-      }
-    , .(error: Perr) { phalt(p_err(error)) }
-    )
-  }
+      , .(error: Perr) { phalt(p_err(error)) }
+      );
+  };
 }
 
 // A `.`-led primary: a boolean literal (`.t[Bool]` / `.f[Bool]`) or a
 // lambda (`.(x: T) { … }` or the zero-param `.() { … }`). `ts` is
 // positioned just after the `.`.
-fn parse_dot(
-, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
-, ts: Toks
-, sc: Scope
-, k: Pk
-, fuel: I32
-, nt: Ntab
-) -> Pstate | Pres {
-  match(peek(ts)) {
+fn parse_dot (
+  , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+  , ts: Toks
+  , sc: Scope
+  , k: Pk
+  , fuel: I32
+  , nt: Ntab
+  ) -> Pstate | Pres {
+  match (peek(ts)) {
     (
-    , .(t: Token) {
-        match(un_token(t)) {
-          (
-          , .(w: Tk_word) {
-              parse_bool_lit(resolve_host_type, Tk_word.get(w), rest(ts), sc, k, fuel, nt)
-            }
-          , .(_i: Tk_num) {
-              perr_halt("expected a boolean literal or a lambda after `.`"[String], ts)
-            }
-          , .(_s: Tk_str) {
-              perr_halt("expected a boolean literal or a lambda after `.`"[String], ts)
-            }
-          , .(_p: Tk_punct) { parse_lambda(ts, sc, k, fuel, nt) }
-          )
+      , .(t: Token) {
+          match (un_token(t)) {
+            (
+              , .(w: Tk_word) {
+                  parse_bool_lit(resolve_host_type, Tk_word.get(w), rest(ts), sc, k, fuel, nt);
+                }
+              , .(_i: Tk_num) {
+                  perr_halt("expected a boolean literal or a lambda after `.`"[String], ts);
+                }
+              , .(_s: Tk_str) {
+                  perr_halt("expected a boolean literal or a lambda after `.`"[String], ts);
+                }
+              , .(_p: Tk_punct) { parse_lambda(ts, sc, k, fuel, nt) }
+              );
+          };
         }
-      }
-    , .(_e: .) { perr_halt("unexpected end of input after `.`"[String], ts) }
-    )
-  }
+      , .(_e: .) { perr_halt("unexpected end of input after `.`"[String], ts) }
+      );
+  };
 }
 
 // Destructor on `Headclass` (a bare sum; the identity projects it for match).
@@ -1984,153 +2030,157 @@ fn resolve_var(_w: String, idx: Nat, ts: Toks, sc: Scope, k: Pk, fuel: I32, nt: 
 
 // Boolean conjunction over two already-computed host bools.
 fn and_bool(a: Bool, b: Bool) -> Bool {
-  if(a) { b } else { .f[Bool] }
+  if (a) { b } else { .f[Bool] };
 }
 
 // The dotted spelling `a.b`.
 fn join2(a: String, b: String) -> String { string_concat(a, string_concat("."[String], b)) }
 
 fn conditional_role(ty: Host_type) -> Bool {
-  match(host_type_shape(ty)) {
+  match (host_type_shape(ty)) {
     (
-    , .(role: Role_host_type) { string_eq(role_name(Role_host_type.get(role)), "bool"[String]) }
-    , .(_roleless: Roleless_host_type) { .f[Bool] }
-    )
-  }
+      , .(role: Role_host_type) { string_eq(role_name(Role_host_type.get(role)), "bool"[String]) }
+      , .(_roleless: Roleless_host_type) { .f[Bool] }
+      );
+  };
 }
 
-fn start_conditional(
-, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
-, name: String
-, ts: Toks
-, sc: Scope
-, k: Pk
-, fuel: I32
-, nt: Ntab
-) -> Pstate | Pres {
-  match(read_type_group(ts)) {
+fn start_conditional (
+  , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+  , name: String
+  , ts: Toks
+  , sc: Scope
+  , k: Pk
+  , fuel: I32
+  , nt: Ntab
+  ) -> Pstate | Pres {
+  match (read_type_group(ts)) {
     (
-    , .(error: Perr) { phalt(p_err(error)) }
-    , .(group: Type_group) {
-        let .(type_tokens, after) = Type_group.get(group);
-        match(resolve_host_type(type_tokens, scope_type_groups(sc))) {
-          (
-          , .(message: String) { perr_halt(message, type_tokens) }
-          , .(ty: Host_type) {
-              if(conditional_role(ty)) {
-                let target = if(string_eq(name, "__if_then_else__"[String])) {
-                  tg_ite(ty)
-                } else {
-                  tg_boolean(ty, string_eq(name, "__and__"[String]))
-                };
-                yield_primary(target_polymorphic_value(target), after, sc, k, fuel, nt)
-              } else {
-                perr_halt(
-                , string_concat(
-                  , "`"[String]
-                  , string_concat(
-                    , name
-                    , "` requires a concrete `role(bool)` type as its first type argument"[String]
-                    )
-                  )
-                , type_tokens
-                )
-              }
-            }
-          )
+      , .(error: Perr) { phalt(p_err(error)) }
+      , .(group: Type_group) {
+          let .(type_tokens, after) = Type_group.get(group);
+          match (resolve_host_type(type_tokens, scope_type_groups(sc))) {
+            (
+              , .(message: String) { perr_halt(message, type_tokens) }
+              , .(ty: Host_type) {
+                  if (conditional_role(ty)) {
+                    let target = if (string_eq(name, "__if_then_else__"[String])) {
+                      tg_ite(ty);
+                    } else {
+                      tg_boolean(ty, string_eq(name, "__and__"[String]));
+                    };
+                    yield_primary(target_polymorphic_value(target), after, sc, k, fuel, nt);
+                  } else {
+                    perr_halt (
+                      , string_concat (
+                          , "`"[String]
+                          , string_concat (
+                              , name
+                              , "` requires a concrete `role(bool)` type as its first type argument"[String]
+                              )
+                          )
+                      , type_tokens
+                      );
+                  };
+                }
+              );
+          };
         }
-      }
-    )
-  }
+      );
+  };
 }
 
 fn enclosing_group(k: Pk) -> . | (Scope & Pk) {
-  match(un_pk(k)) {
+  match (un_pk(k)) {
     (
-    , .(top: Pf, rest_k: Pk) {
-        match(un_pf(top)) {
-          (
-          , .(group: Pf_group) { widen_sum((Pf_group.get(group), rest_k))[. | (Scope & Pk)] }
-          , .(_post: Pf_post) { widen_sum(())[. | (Scope & Pk)] }
-          , .(_coll: Pf_coll) { widen_sum(())[. | (Scope & Pk)] }
-          , .(_rhs: Pf_letrhs) { widen_sum(())[. | (Scope & Pk)] }
-          , .(_body: Pf_letbody) { widen_sum(())[. | (Scope & Pk)] }
-          , .(_lambda: Pf_lam) { widen_sum(())[. | (Scope & Pk)] }
-          , .(_statement: Pf_stmt) { widen_sum(())[. | (Scope & Pk)] }
-          )
+      , .(top: Pf, rest_k: Pk) {
+          match (un_pf(top)) {
+            (
+              , .(group: Pf_group) { widen_sum((Pf_group.get(group), rest_k))[. | (Scope & Pk)] }
+              , .(_post: Pf_post) { widen_sum(())[. | (Scope & Pk)] }
+              , .(_coll: Pf_coll) { widen_sum(())[. | (Scope & Pk)] }
+              , .(_rhs: Pf_letrhs) { widen_sum(())[. | (Scope & Pk)] }
+              , .(_body: Pf_letbody) { widen_sum(())[. | (Scope & Pk)] }
+              , .(_lambda: Pf_lam) { widen_sum(())[. | (Scope & Pk)] }
+              , .(_statement: Pf_stmt) { widen_sum(())[. | (Scope & Pk)] }
+              );
+          };
         }
-      }
-    , .(_empty: .) { widen_sum(())[. | (Scope & Pk)] }
-    )
-  }
+      , .(_empty: .) { widen_sum(())[. | (Scope & Pk)] }
+      );
+  };
 }
 
-fn require_conditional_type(
-, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
-, name: String
-, ts: Toks
-, sc: Scope
-, k: Pk
-, fuel: I32
-, nt: Ntab
-) -> Pstate | Pres {
-  if(head_is_punct(ts, c_lbrack())) {
-    start_conditional(resolve_host_type, name, rest(ts), sc, k, fuel, nt)
+fn require_conditional_type (
+  , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+  , name: String
+  , ts: Toks
+  , sc: Scope
+  , k: Pk
+  , fuel: I32
+  , nt: Ntab
+  ) -> Pstate | Pres {
+  if (head_is_punct(ts, c_lbrack())) {
+    start_conditional(resolve_host_type, name, rest(ts), sc, k, fuel, nt);
   } else {
-    perr_halt(
-    , string_concat(
-      , "expected `[` with the concrete Boolean type after `"[String]
-      , string_concat(name, "`"[String])
-      )
-    , ts
-    )
-  }
+    perr_halt (
+      , string_concat (
+          , "expected `[` with the concrete Boolean type after `"[String]
+          , string_concat(name, "`"[String])
+          )
+      , ts
+      );
+  };
 }
 
 // Grouping can surround the intrinsic head before its concrete Boolean prefix.
 // Only grouping frames close here; a value-call delimiter must remain owned by
 // its argument-collection frame.
-fn parse_conditional_head(
-, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
-, name: String
-, ts: Toks
-, sc: Scope
-, k: Pk
-, fuel: I32
-, nt: Ntab
-) -> Pstate | Pres {
-  loop(
-  , .(state: Toks & Scope & Pk) {
-      let .(current, current_scope, current_k) = state;
-      let grouped =
-        if(head_is_punct(current, c_rparen())) {
-          enclosing_group(current_k)
-        } else {
-          widen_sum(())[. | (Scope & Pk)]
+fn parse_conditional_head (
+  , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+  , name: String
+  , ts: Toks
+  , sc: Scope
+  , k: Pk
+  , fuel: I32
+  , nt: Ntab
+  ) -> Pstate | Pres {
+  loop (
+    , .(state: Toks & Scope & Pk) {
+        let .(current, current_scope, current_k) = state;
+        let grouped =
+          if (head_is_punct(current, c_rparen())) {
+            enclosing_group(current_k);
+          } else {
+            widen_sum(())[. | (Scope & Pk)];
+          };
+        match (grouped) {
+          (
+            , .(parent_scope: Scope, remaining_k: Pk) {
+                widen_sum((rest(current), parent_scope, remaining_k)) [
+                  | (Toks & Scope & Pk)
+                  | Pstate
+                  | Pres
+                  ];
+              }
+            , .(_not_grouped: .) {
+                widen_sum (
+                  , require_conditional_type (
+                      , resolve_host_type
+                      , name
+                      , current
+                      , current_scope
+                      , current_k
+                      , fuel
+                      , nt
+                      )
+                  )[(Toks & Scope & Pk) | Pstate | Pres];
+              }
+            );
         };
-      match(grouped) {
-        (
-        , .(parent_scope: Scope, remaining_k: Pk) {
-            widen_sum((rest(current), parent_scope, remaining_k))[| (Toks & Scope & Pk)
-            | Pstate
-            | Pres]
-          }
-        , .(_not_grouped: .) {
-            widen_sum(require_conditional_type(
-            , resolve_host_type
-            , name
-            , current
-            , current_scope
-            , current_k
-            , fuel
-            , nt
-            ))[(Toks & Scope & Pk) | Pstate | Pres]
-          }
-        )
       }
-    }
-  , (ts, sc, k)
-  )
+    , (ts, sc, k)
+    );
 }
 
 // Classify and parse a word that is not a dotted reference: an intrinsic
@@ -2138,35 +2188,43 @@ fn parse_conditional_head(
 // (possibly under an alias-qualified spelling), or a seeded host fn —
 // resolved to its de Bruijn index against the scope. An unbound name is a
 // malformed image, reported with the name and its position.
-fn parse_word_classified(
-, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
-, w: String
-, wpos: . | I32
-, ts: Toks
-, sc: Scope
-, k: Pk
-, fuel: I32
-, nt: Ntab
-) -> Pstate | Pres {
-  match(un_pheadclass(classify_head(w, sc))) {
+fn parse_word_classified (
+  , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+  , w: String
+  , wpos: . | I32
+  , ts: Toks
+  , sc: Scope
+  , k: Pk
+  , fuel: I32
+  , nt: Ntab
+  ) -> Pstate | Pres {
+  match (un_pheadclass(classify_head(w, sc))) {
     (
-    , .(c: Hc_call) { yield_primary(target_polymorphic_value(Hc_call.get(c)), ts, sc, k, fuel, nt) }
-    , .(_conditional: Hc_ite) { parse_conditional_head(resolve_host_type, w, ts, sc, k, fuel, nt) }
-    , .(_v: Hc_var) {
-        match(scope_index(w, sc)) {
-          (
-          , .(idx: Nat) { resolve_var(w, idx, ts, sc, k, fuel, nt) }
-          , .(_unbound: .) {
-              phalt(p_err(mk_perr(
-              , string_concat("unbound name `"[String], string_concat(w, "`"[String]))
-              , wpos
-              )))
-            }
-          )
+      , .(c: Hc_call) {
+          yield_primary(target_polymorphic_value(Hc_call.get(c)), ts, sc, k, fuel, nt);
         }
-      }
-    )
-  }
+      , .(_conditional: Hc_ite) {
+          parse_conditional_head(resolve_host_type, w, ts, sc, k, fuel, nt);
+        }
+      , .(_v: Hc_var) {
+          match (scope_index(w, sc)) {
+            (
+              , .(idx: Nat) { resolve_var(w, idx, ts, sc, k, fuel, nt) }
+              , .(_unbound: .) {
+                  phalt (
+                    , p_err (
+                        , mk_perr (
+                            , string_concat("unbound name `"[String], string_concat(w, "`"[String]))
+                            , wpos
+                            )
+                        )
+                    );
+                }
+              );
+          };
+        }
+      );
+  };
 }
 
 // A qualified newtype member call or reference: the newtype identified by
@@ -2183,177 +2241,200 @@ fn parse_word_classified(
 // partial type application, and aliases of a member have identical behavior.
 // A member word that names
 // neither declared member is a malformed image.
-fn parse_member(
-, spelling: String
-, entry: Nt_entry
-, member: String
-, wpos: . | I32
-, after_member: Toks
-, sc: Scope
-, k: Pk
-, fuel: I32
-, nt: Ntab
-) -> Pstate | Pres {
+fn parse_member (
+  , spelling: String
+  , entry: Nt_entry
+  , member: String
+  , wpos: . | I32
+  , after_member: Toks
+  , sc: Scope
+  , k: Pk
+  , fuel: I32
+  , nt: Ntab
+  ) -> Pstate | Pres {
   let info = nt_entry_info(entry);
   let is_proj = string_eq(member, nt_proj(info));
-  if(or_bool(string_eq(member, nt_ctor(info)), is_proj)) {
-    let allowed = if(is_proj) { nt_entry_proj_allowed(entry) } else { nt_entry_ctor_allowed(entry) };
-    if(allowed) {
-      let existential_proj = and_bool(is_proj, nt_existential(info));
-      let leading_stages = if(is_proj) {
-        nt_arity(info)
-      } else {
-        add_i32(nt_arity(info), nt_existential_arity(info))
-      };
-      let core = if(existential_proj) {
-        cps_wrapper(nt_existential_arity(info))
-      } else {
-        identity_wrapper()
-      };
-      yield_primary(wrap_type_stages(leading_stages, core), after_member, sc, k, fuel, nt)
+  if (or_bool(string_eq(member, nt_ctor(info)), is_proj)) {
+    let allowed = if (is_proj) {
+      nt_entry_proj_allowed(entry);
     } else {
-      phalt(p_err(mk_perr(
-      , string_concat(
-        , "newtype member `"[String]
-        , string_concat(
-          , member
-          , string_concat(
-            , "` is not visible through `"[String]
-            , string_concat(spelling, "`"[String])
+      nt_entry_ctor_allowed(entry);
+    };
+    if (allowed) {
+      let existential_proj = and_bool(is_proj, nt_existential(info));
+      let leading_stages = if (is_proj) {
+        nt_arity(info);
+      } else {
+        add_i32(nt_arity(info), nt_existential_arity(info));
+      };
+      let core = if (existential_proj) {
+        cps_wrapper(nt_existential_arity(info));
+      } else {
+        identity_wrapper();
+      };
+      yield_primary(wrap_type_stages(leading_stages, core), after_member, sc, k, fuel, nt);
+    } else {
+      phalt (
+        , p_err (
+            , mk_perr (
+                , string_concat (
+                    , "newtype member `"[String]
+                    , string_concat (
+                        , member
+                        , string_concat (
+                            , "` is not visible through `"[String]
+                            , string_concat(spelling, "`"[String])
+                            )
+                        )
+                    )
+                , wpos
+                )
             )
-          )
-        )
-      , wpos
-      )))
-    }
+        );
+    };
   } else {
-    phalt(p_err(mk_perr(
-    , string_concat(
-      , "`"[String]
-      , string_concat(
-        , member
-        , string_concat(
-          , "` is not the constructor or projector of newtype `"[String]
-          , string_concat(spelling, "`"[String])
+    phalt (
+      , p_err (
+          , mk_perr (
+              , string_concat (
+                  , "`"[String]
+                  , string_concat (
+                      , member
+                      , string_concat (
+                          , "` is not the constructor or projector of newtype `"[String]
+                          , string_concat(spelling, "`"[String])
+                          )
+                      )
+                  )
+              , wpos
+              )
           )
-        )
-      )
-    , wpos
-    )))
-  }
+      );
+  };
 }
 
 // An alias-qualified newtype member call `a.X.member(…)`: `a.X` must be a
 // visible newtype spelling in the resolving module, and a member must
 // follow (`a.X` alone is a type, which never stands in expression
 // position).
-fn parse_alias_newtype(
-, w: String
-, w2: String
-, wpos: . | I32
-, after2: Toks
-, sc: Scope
-, k: Pk
-, fuel: I32
-, nt: Ntab
-) -> Pstate | Pres {
+fn parse_alias_newtype (
+  , w: String
+  , w2: String
+  , wpos: . | I32
+  , after2: Toks
+  , sc: Scope
+  , k: Pk
+  , fuel: I32
+  , nt: Ntab
+  ) -> Pstate | Pres {
   let spelled = join2(w, w2);
-  match(ntab_lookup_newtype(spelled, nt)) {
+  match (ntab_lookup_newtype(spelled, nt)) {
     (
-    , .(entry: Nt_entry) {
-        if(head_is_punct(after2, c_dot())) {
-          match(head_word_str(rest(after2))) {
-            (
-            , .(member: String) {
-                parse_member(spelled, entry, member, wpos, rest(rest(after2)), sc, k, fuel, nt)
-              }
-            , .(_notword: .) { perr_halt("expected a member name after `.`"[String], after2) }
-            )
-          }
-        } else {
-          phalt(p_err(mk_perr(
-          , string_concat(
-            , "expected `.member` after the newtype `"[String]
-            , string_concat(spelled, "`"[String])
-            )
-          , wpos
-          )))
+      , .(entry: Nt_entry) {
+          if (head_is_punct(after2, c_dot())) {
+            match (head_word_str(rest(after2))) {
+              (
+                , .(member: String) {
+                    parse_member(spelled, entry, member, wpos, rest(rest(after2)), sc, k, fuel, nt);
+                  }
+                , .(_notword: .) { perr_halt("expected a member name after `.`"[String], after2) }
+                );
+            };
+          } else {
+            phalt (
+              , p_err (
+                  , mk_perr (
+                      , string_concat (
+                          , "expected `.member` after the newtype `"[String]
+                          , string_concat(spelled, "`"[String])
+                          )
+                      , wpos
+                      )
+                  )
+              );
+          };
         }
-      }
-    , .(_no: .) {
-        phalt(p_err(mk_perr(
-        , string_concat("unknown newtype `"[String], string_concat(spelled, "`"[String]))
-        , wpos
-        )))
-      }
-    )
-  }
+      , .(_no: .) {
+          phalt (
+            , p_err (
+                , mk_perr (
+                    , string_concat (
+                        , "unknown newtype `"[String]
+                        , string_concat(spelled, "`"[String])
+                        )
+                    , wpos
+                    )
+                )
+            );
+        }
+      );
+  };
 }
 
 // A dotted reference `w.…` — a newtype member call (`Box.mk(…)`), an
 // alias-qualified newtype member call (`a.Box.mk(…)`), or an
 // alias-qualified value path (`a.helper`, resolved by its joined
 // spelling against the scope the loader seeded). `ts` is at the `.`.
-fn parse_dotted(
-, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
-, w: String
-, wpos: . | I32
-, ts: Toks
-, sc: Scope
-, k: Pk
-, fuel: I32
-, nt: Ntab
-) -> Pstate | Pres {
+fn parse_dotted (
+  , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+  , w: String
+  , wpos: . | I32
+  , ts: Toks
+  , sc: Scope
+  , k: Pk
+  , fuel: I32
+  , nt: Ntab
+  ) -> Pstate | Pres {
   let seg = rest(ts);
-  match(head_word_str(seg)) {
+  match (head_word_str(seg)) {
     (
-    , .(w2: String) {
-        match(ntab_lookup_newtype(w, nt)) {
-          (
-          , .(entry: Nt_entry) { parse_member(w, entry, w2, wpos, rest(seg), sc, k, fuel, nt) }
-          , .(_nont: .) {
-              if(word_starts_type_name(w2)) {
-                parse_alias_newtype(w, w2, wpos, rest(seg), sc, k, fuel, nt)
-              } else {
-                parse_word_classified(
-                , resolve_host_type
-                , join2(w, w2)
-                , wpos
-                , rest(seg)
-                , sc
-                , k
-                , fuel
-                , nt
-                )
-              }
-            }
-          )
+      , .(w2: String) {
+          match (ntab_lookup_newtype(w, nt)) {
+            (
+              , .(entry: Nt_entry) { parse_member(w, entry, w2, wpos, rest(seg), sc, k, fuel, nt) }
+              , .(_nont: .) {
+                  if (word_starts_type_name(w2)) {
+                    parse_alias_newtype(w, w2, wpos, rest(seg), sc, k, fuel, nt);
+                  } else {
+                    parse_word_classified (
+                      , resolve_host_type
+                      , join2(w, w2)
+                      , wpos
+                      , rest(seg)
+                      , sc
+                      , k
+                      , fuel
+                      , nt
+                      );
+                  };
+                }
+              );
+          };
         }
-      }
-    , .(_notword: .) { perr_halt("expected a member name after `.`"[String], ts) }
-    )
-  }
+      , .(_notword: .) { perr_halt("expected a member name after `.`"[String], ts) }
+      );
+  };
 }
 
 // A word primary: a dotted reference (a newtype member call, an
 // alias-qualified member call, or an alias-qualified item), an intrinsic
 // call, or an ordinary variable. `ts` is positioned just after the word;
 // `wpos` is the word's source offset for diagnostics.
-fn parse_word(
-, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
-, w: String
-, wpos: . | I32
-, ts: Toks
-, sc: Scope
-, k: Pk
-, fuel: I32
-, nt: Ntab
-) -> Pstate | Pres {
-  if(head_is_punct(ts, c_dot())) {
-    parse_dotted(resolve_host_type, w, wpos, ts, sc, k, fuel, nt)
+fn parse_word (
+  , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+  , w: String
+  , wpos: . | I32
+  , ts: Toks
+  , sc: Scope
+  , k: Pk
+  , fuel: I32
+  , nt: Ntab
+  ) -> Pstate | Pres {
+  if (head_is_punct(ts, c_dot())) {
+    parse_dotted(resolve_host_type, w, wpos, ts, sc, k, fuel, nt);
   } else {
-    parse_word_classified(resolve_host_type, w, wpos, ts, sc, k, fuel, nt)
-  }
+    parse_word_classified(resolve_host_type, w, wpos, ts, sc, k, fuel, nt);
+  };
 }
 
 // A `let x = E; B` binding. `ts` is positioned just after `let`: read the
@@ -2361,33 +2442,35 @@ fn parse_word(
 // non-recursive — the RHS does not see the binder), then the `Pf_letrhs`
 // frame parses the body in the pushed scope.
 fn parse_let(ts: Toks, sc: Scope, k: Pk, fuel: I32, nt: Ntab) -> Pstate | Pres {
-  match(peek(ts)) {
+  match (peek(ts)) {
     (
-    , .(t: Token) {
-        match(un_token(t)) {
-          (
-          , .(nm: Tk_word) {
-              let after_name = rest(ts);
-              if(head_is_punct(after_name, c_eq())) {
-                pgo(mk_pstate(
-                , c_pexpr(rest(after_name), sc)
-                , pk_push(mk_letrhs(Tk_word.get(nm), sc), k)
-                , fuel
-                , nt
-                ))
-              } else {
-                perr_halt("expected `=` after a `let` binder"[String], after_name)
-              }
-            }
-          , .(_i: Tk_num) { perr_halt("expected a binder name after `let`"[String], ts) }
-          , .(_s: Tk_str) { perr_halt("expected a binder name after `let`"[String], ts) }
-          , .(_p: Tk_punct) { perr_halt("expected a binder name after `let`"[String], ts) }
-          )
+      , .(t: Token) {
+          match (un_token(t)) {
+            (
+              , .(nm: Tk_word) {
+                  let after_name = rest(ts);
+                  if (head_is_punct(after_name, c_eq())) {
+                    pgo (
+                      , mk_pstate (
+                          , c_pexpr(rest(after_name), sc)
+                          , pk_push(mk_letrhs(Tk_word.get(nm), sc), k)
+                          , fuel
+                          , nt
+                          )
+                      );
+                  } else {
+                    perr_halt("expected `=` after a `let` binder"[String], after_name);
+                  };
+                }
+              , .(_i: Tk_num) { perr_halt("expected a binder name after `let`"[String], ts) }
+              , .(_s: Tk_str) { perr_halt("expected a binder name after `let`"[String], ts) }
+              , .(_p: Tk_punct) { perr_halt("expected a binder name after `let`"[String], ts) }
+              );
+          };
         }
-      }
-    , .(_e: .) { perr_halt("expected a binder name after `let`"[String], ts) }
-    )
-  }
+      , .(_e: .) { perr_halt("expected a binder name after `let`"[String], ts) }
+      );
+  };
 }
 
 // Whether the tokens after `let` have the binding shape `NAME = ...` —
@@ -2395,71 +2478,71 @@ fn parse_let(ts: Toks, sc: Scope, k: Pk, fuel: I32, nt: Ntab) -> Pstate | Pres {
 // a declaration named `let` (Kio has no reserved words, so an image may
 // declare and call a fn spelled `let`).
 fn is_let_binding_head(ts: Toks) -> Bool {
-  match(peek(ts)) {
+  match (peek(ts)) {
     (
-    , .(tok: Token) {
-        match(un_token(tok)) {
-          (
-          , .(_nm: Tk_word) { head_is_punct(rest(ts), c_eq()) }
-          , .(_i: Tk_num) { .f[Bool] }
-          , .(_s: Tk_str) { .f[Bool] }
-          , .(_p: Tk_punct) { .f[Bool] }
-          )
+      , .(tok: Token) {
+          match (un_token(tok)) {
+            (
+              , .(_nm: Tk_word) { head_is_punct(rest(ts), c_eq()) }
+              , .(_i: Tk_num) { .f[Bool] }
+              , .(_s: Tk_str) { .f[Bool] }
+              , .(_p: Tk_punct) { .f[Bool] }
+              );
+          };
         }
-      }
-    , .(_e: .) { .f[Bool] }
-    )
-  }
+      , .(_e: .) { .f[Bool] }
+      );
+  };
 }
 
 // A word in expression position: `let` followed by a binding-shaped
 // lookahead opens a binding; anything else — including a reference to a
 // declaration named `let` — is a call head or variable.
-fn do_pword(
-, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
-, w: String
-, wpos: . | I32
-, ts: Toks
-, sc: Scope
-, k: Pk
-, fuel: I32
-, nt: Ntab
-) -> Pstate | Pres {
-  if(string_eq(w, "let"[String])) {
-    if(is_let_binding_head(ts)) {
-      parse_let(ts, sc, k, fuel, nt)
+fn do_pword (
+  , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+  , w: String
+  , wpos: . | I32
+  , ts: Toks
+  , sc: Scope
+  , k: Pk
+  , fuel: I32
+  , nt: Ntab
+  ) -> Pstate | Pres {
+  if (string_eq(w, "let"[String])) {
+    if (is_let_binding_head(ts)) {
+      parse_let(ts, sc, k, fuel, nt);
     } else {
-      parse_word(resolve_host_type, w, wpos, ts, sc, k, fuel, nt)
-    }
+      parse_word(resolve_host_type, w, wpos, ts, sc, k, fuel, nt);
+    };
   } else {
-    parse_word(resolve_host_type, w, wpos, ts, sc, k, fuel, nt)
-  }
+    parse_word(resolve_host_type, w, wpos, ts, sc, k, fuel, nt);
+  };
 }
 
 // A punctuation-led primary: `.` opens a bool-literal or lambda; `(`
 // opens the unit value `()` or a parenthesized expression (`ExprAtom ::=
 // '(' Expr ')'`). Any other punctuation is not a primary.
-fn do_ppunct(
-, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
-, code: I32
-, ts: Toks
-, sc: Scope
-, k: Pk
-, fuel: I32
-, nt: Ntab
-) -> Pstate | Pres {
-  if(eq_i32(code, c_dot())) {
-    parse_dot(resolve_host_type, rest(ts), sc, k, fuel, nt)
-  } else if(eq_i32(code, c_lparen())) {
+fn do_ppunct (
+  , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+  , code: I32
+  , ts: Toks
+  , sc: Scope
+  , k: Pk
+  , fuel: I32
+  , nt: Ntab
+  ) -> Pstate | Pres {
+  if (eq_i32(code, c_dot())) {
+    parse_dot(resolve_host_type, rest(ts), sc, k, fuel, nt);
+  } else if (eq_i32(code, c_lparen())) {
     let ts1 = rest(ts);
-    if(head_is_punct(ts1, c_rparen())) {
-      yield_primary(unit(), rest(ts1), sc, k, fuel, nt)
+    if (head_is_punct(ts1, c_rparen())) {
+      yield_primary(unit(), rest(ts1), sc, k, fuel, nt);
     } else {
-      pgo(mk_pstate(c_pexpr(ts1, sc), pk_push(mk_group(sc), k), fuel, nt))
-    }
+      pgo(mk_pstate(c_pexpr(ts1, sc), pk_push(mk_group(sc), k), fuel, nt));
+    };
   } else {
-    perr_halt("unexpected token at the start of an expression"[String], ts)
-  }
+    perr_halt("unexpected token at the start of an expression"[String], ts);
+  };
 }
 
 // Fold an adjacent string-literal run into one literal value — the
@@ -2470,113 +2553,134 @@ fn do_ppunct(
 type { Strfold: String & Toks }
 
 fn fold_str_run(first: String, ts: Toks) -> String & Toks {
-  Strfold.get(loop(
-  , .(st: String & Toks) {
-      match(st) {
-        .(acc: String, cur: Toks) {
-          match(peek(cur)) {
-            (
-            , .(t: Token) {
-                match(un_token(t)) {
+  Strfold.get (
+    , loop (
+        , .(st: String & Toks) {
+            match (st) {
+              .(acc: String, cur: Toks) {
+                match (peek(cur)) {
                   (
-                  , .(_w: Tk_word) { widen_sum(Strfold.mk((acc, cur)))[(String & Toks) | Strfold] }
-                  , .(_i: Tk_num) { widen_sum(Strfold.mk((acc, cur)))[(String & Toks) | Strfold] }
-                  , .(s: Tk_str) {
-                      widen_sum((string_concat(acc, Tk_str.get(s)), rest(cur)))[| (String & Toks)
-                      | Strfold]
-                    }
-                  , .(_p: Tk_punct) { widen_sum(Strfold.mk((acc, cur)))[(String & Toks) | Strfold] }
-                  )
-                }
-              }
-            , .(_e: .) { widen_sum(Strfold.mk((acc, cur)))[(String & Toks) | Strfold] }
-            )
+                    , .(t: Token) {
+                        match (un_token(t)) {
+                          (
+                            , .(_w: Tk_word) {
+                                widen_sum(Strfold.mk((acc, cur)))[(String & Toks) | Strfold];
+                              }
+                            , .(_i: Tk_num) {
+                                widen_sum(Strfold.mk((acc, cur)))[(String & Toks) | Strfold];
+                              }
+                            , .(s: Tk_str) {
+                                widen_sum((string_concat(acc, Tk_str.get(s)), rest(cur))) [
+                                  | (String & Toks)
+                                  | Strfold
+                                  ];
+                              }
+                            , .(_p: Tk_punct) {
+                                widen_sum(Strfold.mk((acc, cur)))[(String & Toks) | Strfold];
+                              }
+                            );
+                        };
+                      }
+                    , .(_e: .) { widen_sum(Strfold.mk((acc, cur)))[(String & Toks) | Strfold] }
+                    );
+                };
+              };
+            };
           }
-        }
-      }
-    }
-  , (first, ts)
-  ))
+        , (first, ts)
+        )
+    );
 }
 
 // Parse one expression from `ts` in scope `sc`. Dispatch on the first
 // token: a literal / unit yields directly, `let` opens a binding, `.`
 // opens a bool-literal or lambda, and a word opens a call or variable.
-fn do_pexpr(
-, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
-, ts: Toks
-, sc: Scope
-, k: Pk
-, fuel: I32
-, nt: Ntab
-) -> Pstate | Pres {
-  match(peek(ts)) {
+fn do_pexpr (
+  , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+  , ts: Toks
+  , sc: Scope
+  , k: Pk
+  , fuel: I32
+  , nt: Ntab
+  ) -> Pstate | Pres {
+  match (peek(ts)) {
     (
-    , .(t: Token) {
-        match(un_token(t)) {
-          (
-          , .(n: Tk_num) {
-              match(un_lit_annot_read(read_lit_annot(rest(ts)))) {
-                (
-                , .(a: Lit_annot) {
-                    match(Lit_annot.get(a)) {
-                      .(ty: Toks, after: Toks) {
-                        yield_literal(
-                        , resolve_host_type
-                        , Tk_num.get(n)
-                        , ty
-                        , after
-                        , head_pos(ts)
-                        , sc
-                        , k
-                        , fuel
-                        , nt
-                        )
-                      }
-                    }
-                  }
-                , .(e: Perr) { phalt(p_err(e)) }
-                )
-              }
-            }
-          , .(s: Tk_str) {
-              match(fold_str_run(Tk_str.get(s), rest(ts))) {
-                .(content: String, after_run: Toks) {
-                  match(un_lit_annot_read(read_lit_annot(after_run))) {
+      , .(t: Token) {
+          match (un_token(t)) {
+            (
+              , .(n: Tk_num) {
+                  match (un_lit_annot_read(read_lit_annot(rest(ts)))) {
                     (
-                    , .(a: Lit_annot) {
-                        match(Lit_annot.get(a)) {
-                          .(ty: Toks, after: Toks) {
-                            yield_literal(
-                            , resolve_host_type
-                            , content
-                            , ty
-                            , after
-                            , head_pos(ts)
-                            , sc
-                            , k
-                            , fuel
-                            , nt
-                            )
-                          }
+                      , .(a: Lit_annot) {
+                          match (Lit_annot.get(a)) {
+                            .(ty: Toks, after: Toks) {
+                              yield_literal (
+                                , resolve_host_type
+                                , Tk_num.get(n)
+                                , ty
+                                , after
+                                , head_pos(ts)
+                                , sc
+                                , k
+                                , fuel
+                                , nt
+                                );
+                            };
+                          };
                         }
-                      }
-                    , .(e: Perr) { phalt(p_err(e)) }
-                    )
-                  }
+                      , .(e: Perr) { phalt(p_err(e)) }
+                      );
+                  };
                 }
-              }
-            }
-          , .(w: Tk_word) {
-              do_pword(resolve_host_type, Tk_word.get(w), head_pos(ts), rest(ts), sc, k, fuel, nt)
-            }
-          , .(p: Tk_punct) { do_ppunct(resolve_host_type, Tk_punct.get(p), ts, sc, k, fuel, nt) }
-          )
+              , .(s: Tk_str) {
+                  match (fold_str_run(Tk_str.get(s), rest(ts))) {
+                    .(content: String, after_run: Toks) {
+                      match (un_lit_annot_read(read_lit_annot(after_run))) {
+                        (
+                          , .(a: Lit_annot) {
+                              match (Lit_annot.get(a)) {
+                                .(ty: Toks, after: Toks) {
+                                  yield_literal (
+                                    , resolve_host_type
+                                    , content
+                                    , ty
+                                    , after
+                                    , head_pos(ts)
+                                    , sc
+                                    , k
+                                    , fuel
+                                    , nt
+                                    );
+                                };
+                              };
+                            }
+                          , .(e: Perr) { phalt(p_err(e)) }
+                          );
+                      };
+                    };
+                  };
+                }
+              , .(w: Tk_word) {
+                  do_pword (
+                    , resolve_host_type
+                    , Tk_word.get(w)
+                    , head_pos(ts)
+                    , rest(ts)
+                    , sc
+                    , k
+                    , fuel
+                    , nt
+                    );
+                }
+              , .(p: Tk_punct) {
+                  do_ppunct(resolve_host_type, Tk_punct.get(p), ts, sc, k, fuel, nt);
+                }
+              );
+          };
         }
-      }
-    , .(_e: .) { perr_halt("unexpected end of input inside a body"[String], ts) }
-    )
-  }
+      , .(_e: .) { perr_halt("unexpected end of input inside a body"[String], ts) }
+      );
+  };
 }
 
 // Parse a block body `;* (stmt ;+)* finalexpr ;*`: skip any stray leading
@@ -2586,38 +2690,38 @@ fn do_pexpr(
 // rest of the block as its body) and anything else makes it the block's
 // final expression.
 fn do_pblock(ts: Toks, sc: Scope, k: Pk, fuel: I32, nt: Ntab) -> Pstate | Pres {
-  pgo(mk_pstate(c_pexpr(skip_semis(ts), sc), pk_push(mk_stmt(sc), k), fuel, nt))
+  pgo(mk_pstate(c_pexpr(skip_semis(ts), sc), pk_push(mk_stmt(sc), k), fuel, nt));
 }
 
 // =====================================================================
 // One machine transition — the host `loop` body
 // =====================================================================
-fn ptransition(
-, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
-, c: Pctl
-, k: Pk
-, fuel: I32
-, nt: Ntab
-) -> Pstate | Pres {
-  match(un_pctl(c)) {
+fn ptransition (
+  , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+  , c: Pctl
+  , k: Pk
+  , fuel: I32
+  , nt: Ntab
+  ) -> Pstate | Pres {
+  match (un_pctl(c)) {
     (
-    , .(bl: Pc_block) {
-        match(Pc_block.get(bl)) {
-          .(ts: Toks, sc: Scope) { do_pblock(ts, sc, k, fuel, nt) }
+      , .(bl: Pc_block) {
+          match (Pc_block.get(bl)) {
+            .(ts: Toks, sc: Scope) { do_pblock(ts, sc, k, fuel, nt) };
+          };
         }
-      }
-    , .(ev: Pc_expr) {
-        match(Pc_expr.get(ev)) {
-          .(ts: Toks, sc: Scope) { do_pexpr(resolve_host_type, ts, sc, k, fuel, nt) }
+      , .(ev: Pc_expr) {
+          match (Pc_expr.get(ev)) {
+            .(ts: Toks, sc: Scope) { do_pexpr(resolve_host_type, ts, sc, k, fuel, nt) };
+          };
         }
-      }
-    , .(yv: Pc_yield) {
-        match(Pc_yield.get(yv)) {
-          .(v: Term, ts: Toks) { do_pyield(v, ts, k, fuel, nt) }
+      , .(yv: Pc_yield) {
+          match (Pc_yield.get(yv)) {
+            .(v: Term, ts: Toks) { do_pyield(v, ts, k, fuel, nt) };
+          };
         }
-      }
-    )
-  }
+      );
+  };
 }
 
 // =====================================================================
@@ -2627,40 +2731,41 @@ fn ptransition(
 pub fn parse_fuel_default() -> I32 { 1000000[I32] }
 
 /// Parses a declaration body and returns the unused portion of the transition budget.
-pub fn parse_toks_scope_ntab_fuel_remaining(
-, ts: Toks
-, sc: Scope
-, nt: Ntab
-, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
-, fuel: I32
-) -> Pres & I32 {
-  loop(
-  , .(s: Pstate) {
-      match(un_pstate(s)) {
-        .(c: Pctl, k: Pk, left: I32, names: Ntab) {
-          if(leq_i32(left, 0[I32])) {
-            let error = p_err(mk_perr(
-            , "parser step budget exhausted"[String]
-            , widen_sum(())[. | I32]
-            ));
-            widen_sum((error, left))[Pstate | (Pres & I32)]
-          } else {
-            let remaining = sub_i32(left, 1[I32]);
-            match(ptransition(resolve_host_type, c, k, remaining, names)) {
-              (
-              , .(next: Pstate) { widen_sum(next)[Pstate | (Pres & I32)] }
-              , .(ok: P_ok) { widen_sum((widen_sum(ok)[Pres], remaining))[Pstate | (Pres & I32)] }
-              , .(err: P_err) {
-                  widen_sum((widen_sum(err)[Pres], remaining))[Pstate | (Pres & I32)]
-                }
-              )
-            }
-          }
-        }
+pub fn parse_toks_scope_ntab_fuel_remaining (
+  , ts: Toks
+  , sc: Scope
+  , nt: Ntab
+  , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+  , fuel: I32
+  ) -> Pres & I32 {
+  loop (
+    , .(s: Pstate) {
+        match (un_pstate(s)) {
+          .(c: Pctl, k: Pk, left: I32, names: Ntab) {
+            if (leq_i32(left, 0[I32])) {
+              let error = p_err (
+                , mk_perr("parser step budget exhausted"[String], widen_sum(())[. | I32])
+                );
+              widen_sum((error, left))[Pstate | (Pres & I32)];
+            } else {
+              let remaining = sub_i32(left, 1[I32]);
+              match (ptransition(resolve_host_type, c, k, remaining, names)) {
+                (
+                  , .(next: Pstate) { widen_sum(next)[Pstate | (Pres & I32)] }
+                  , .(ok: P_ok) {
+                      widen_sum((widen_sum(ok)[Pres], remaining))[Pstate | (Pres & I32)];
+                    }
+                  , .(err: P_err) {
+                      widen_sum((widen_sum(err)[Pres], remaining))[Pstate | (Pres & I32)];
+                    }
+                  );
+              };
+            };
+          };
+        };
       }
-    }
-  , mk_pstate(c_pblock(ts, sc), pk_nil(), fuel, nt)
-  )
+    , mk_pstate(c_pblock(ts, sc), pk_nil(), fuel, nt)
+    );
 }
 
 /// Parses one Kio' term expression (a token list) into the erased de
@@ -2669,70 +2774,70 @@ pub fn parse_toks_scope_ntab_fuel_remaining(
 /// resolving literal annotations to exact host-type descriptors, and attaching
 /// each conditional's explicitly specialized Boolean descriptor, under
 /// an explicit step budget. The CEK machine is driven by the host `loop`.
-pub fn parse_toks_scope_ntab_fuel(
-, ts: Toks
-, sc: Scope
-, nt: Ntab
-, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
-, fuel: I32
-) -> Pres {
+pub fn parse_toks_scope_ntab_fuel (
+  , ts: Toks
+  , sc: Scope
+  , nt: Ntab
+  , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+  , fuel: I32
+  ) -> Pres {
   let .(result: Pres, _remaining: I32) =
     parse_toks_scope_ntab_fuel_remaining(ts, sc, nt, resolve_host_type, fuel);
-  result
+  result;
 }
 
 /// Parses one Kio' term expression with exact host-type dependencies supplied
 /// by the validated declaring-module context.
-pub fn parse_toks_scope_ntab(
-, ts: Toks
-, sc: Scope
-, nt: Ntab
-, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
-) -> Pres {
-  loop(
-  , .(s: Pstate) {
-      match(un_pstate(s)) {
-        .(c: Pctl, k: Pk, fuel: I32, names: Ntab) {
-          ptransition(resolve_host_type, c, k, fuel, names)
-        }
+pub fn parse_toks_scope_ntab (
+  , ts: Toks
+  , sc: Scope
+  , nt: Ntab
+  , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+  ) -> Pres {
+  loop (
+    , .(s: Pstate) {
+        match (un_pstate(s)) {
+          .(c: Pctl, k: Pk, fuel: I32, names: Ntab) {
+            ptransition(resolve_host_type, c, k, fuel, names);
+          };
+        };
       }
-    }
-  , mk_pstate(c_pblock(ts, sc), pk_nil(), 0[I32], nt)
-  )
+    , mk_pstate(c_pblock(ts, sc), pk_nil(), 0[I32], nt)
+    );
 }
 
 /// Parses one Kio' term expression with free names resolved against `sc`
 /// (no declared newtypes — the empty newtype table), under an explicit
 /// step budget.
-pub fn parse_toks_scope_fuel(
-, ts: Toks
-, sc: Scope
-, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
-, fuel: I32
-) -> Pres { parse_toks_scope_ntab_fuel(ts, sc, ntab_nil(), resolve_host_type, fuel) }
+pub fn parse_toks_scope_fuel (
+  , ts: Toks
+  , sc: Scope
+  , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+  , fuel: I32
+  ) -> Pres { parse_toks_scope_ntab_fuel(ts, sc, ntab_nil(), resolve_host_type, fuel) }
 
 /// Parses one Kio' term expression with free names resolved against `sc`
 /// (no declared newtypes).
-pub fn parse_toks_scope(
-, ts: Toks
-, sc: Scope
-, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
-) -> Pres { parse_toks_scope_ntab(ts, sc, ntab_nil(), resolve_host_type) }
+pub fn parse_toks_scope (
+  , ts: Toks
+  , sc: Scope
+  , resolve_host_type: (Toks & Type_scope) -> (Host_type | String)
+  ) -> Pres { parse_toks_scope_ntab(ts, sc, ntab_nil(), resolve_host_type) }
 
 /// Parses one closed Kio' term expression (no free names) from a token list.
 pub fn parse_toks(ts: Toks, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)) -> Pres {
-  parse_toks_scope(ts, scope_nil(), resolve_host_type)
+  parse_toks_scope(ts, scope_nil(), resolve_host_type);
 }
 
 /// Parses one closed Kio' term expression from source text: lex, then parse.
 /// A lexical error surfaces as the parse-error arm.
 pub fn parse_str(src: String, resolve_host_type: (Toks & Type_scope) -> (Host_type | String)) -> Pres {
-  match(lex(src)) {
+  match (lex(src)) {
     (
-    , .(ts: Toks) { parse_toks(ts, resolve_host_type) }
-    , .(e: Lex_err) { p_err(mk_perr(lex_err_message(e), widen_sum(lex_err_pos(e))[. | I32])) }
-    )
-  }
+      , .(ts: Toks) { parse_toks(ts, resolve_host_type) }
+      , .(e: Lex_err) { p_err(mk_perr(lex_err_message(e), widen_sum(lex_err_pos(e))[. | I32])) }
+      );
+  };
 }
 
 // =====================================================================
@@ -2754,39 +2859,39 @@ pub fn parse_str(src: String, resolve_host_type: (Toks & Type_scope) -> (Host_ty
 // frame.
 equiv un_scope_push(n: String, s: Scope) {
   un_scope(scope_push(n, s));
-  widen_sum((pnl_one(n), s))[. | (Pnl & Scope)]
+  widen_sum((pnl_one(n), s))[. | (Pnl & Scope)];
 }
 
 // `un_scope(scope_push_names(ns_, s))` recovers the pushed spelling list.
 equiv un_scope_push_names(ns_: Pnl, s: Scope) {
   un_scope(scope_push_names(ns_, s));
-  widen_sum((ns_, s))[. | (Pnl & Scope)]
+  widen_sum((ns_, s))[. | (Pnl & Scope)];
 }
 
 // `un_scope(scope_nil())` recovers the empty arm.
 equiv un_scope_nil() {
   un_scope(scope_nil());
-  widen_sum(())[. | (Pnl & Scope)]
+  widen_sum(())[. | (Pnl & Scope)];
 }
 
 // --- Pnl (the name list) ---
 equiv un_pnl_cons_head(n: String, p: Pnl) {
-  match(un_pnl(pnl_cons(n, p))) {
-    (.(h: String, _t: Pnl) { h }, .(_e: .) { ""[String] })
+  match (un_pnl(pnl_cons(n, p))) {
+    (.(h: String, _t: Pnl) { h }, .(_e: .) { ""[String] });
   };
-  n
+  n;
 }
 
 equiv un_pnl_cons_tail(n: String, p: Pnl) {
-  match(un_pnl(pnl_cons(n, p))) {
-    (.(_h: String, t: Pnl) { Pnl.get(t) }, .(_e: .) { nil[String] })
+  match (un_pnl(pnl_cons(n, p))) {
+    (.(_h: String, t: Pnl) { Pnl.get(t) }, .(_e: .) { nil[String] });
   };
-  Pnl.get(p)
+  Pnl.get(p);
 }
 
 equiv un_pnl_nil() {
   un_pnl(pnl_nil());
-  widen_sum(())[. | (String & Pnl)]
+  widen_sum(())[. | (String & Pnl)];
 }
 
 // --- Nt_info (a newtype's erasure facts) ---
@@ -2794,22 +2899,22 @@ equiv un_pnl_nil() {
 // Each accessor recovers its component of the entry.
 equiv nt_arity_round(a: I32, e: I32, c: String, p: String) {
   nt_arity(mk_nt_info(a, e, c, p));
-  a
+  a;
 }
 
 equiv nt_existential_round(a: I32, e: I32, c: String, p: String) {
   nt_existential(mk_nt_info(a, e, c, p));
-  if(leq_i32(1[I32], e)) { .t[Bool] } else { .f[Bool] }
+  if (leq_i32(1[I32], e)) { .t[Bool] } else { .f[Bool] };
 }
 
 equiv nt_ctor_round(a: I32, e: I32, c: String, p: String) {
   nt_ctor(mk_nt_info(a, e, c, p));
-  c
+  c;
 }
 
 equiv nt_proj_round(a: I32, e: I32, c: String, p: String) {
   nt_proj(mk_nt_info(a, e, c, p));
-  p
+  p;
 }
 
 // --- Ntab (the resolving-module declaration table) ---
@@ -2822,12 +2927,12 @@ equiv nt_proj_round(a: I32, e: I32, c: String, p: String) {
 // exercised end to end by the differential runner.
 equiv un_ntab_cons(n: String, i: Nt_info, t: Ntab) {
   un_ntab(ntab_cons(n, i, t));
-  widen_sum((n, (mk_nt_entry(i, .t[Bool], .t[Bool]), t)))[. | (String & Nt_entry & Ntab)]
+  widen_sum((n, (mk_nt_entry(i, .t[Bool], .t[Bool]), t)))[. | (String & Nt_entry & Ntab)];
 }
 
 equiv un_ntab_nil() {
   un_ntab(ntab_nil());
-  widen_sum(())[. | (String & Nt_entry & Ntab)]
+  widen_sum(())[. | (String & Nt_entry & Ntab)];
 }
 
 // --- Tg (argument-list target tags) ---
@@ -2838,48 +2943,48 @@ equiv un_ntab_nil() {
 // pins the constructor / projector pairing.
 equiv un_tg_app(t: Term) {
   un_tg(tg_app(t));
-  widen_sum(Tg_app.mk(t))[Tg_shape]
+  widen_sum(Tg_app.mk(t))[Tg_shape];
 }
 
 equiv un_tg_pair() {
   un_tg(tg_pair());
-  widen_sum(Tg_pair.mk(()))[Tg_shape]
+  widen_sum(Tg_pair.mk(()))[Tg_shape];
 }
 
 equiv un_tg_ite(ty: Host_type) {
   un_tg(tg_ite(ty));
-  widen_sum(Tg_ite.mk(ty))[Tg_shape]
+  widen_sum(Tg_ite.mk(ty))[Tg_shape];
 }
 
 // --- Pres (the parse outcome) and Perr (the error payload) ---
 equiv un_p_ok(t: Term) {
   p_ok(t);
-  widen_sum(P_ok.mk(t))[P_ok | P_err]
+  widen_sum(P_ok.mk(t))[P_ok | P_err];
 }
 
 equiv un_p_err(e: Perr) {
   p_err(e);
-  widen_sum(P_err.mk(e))[P_ok | P_err]
+  widen_sum(P_err.mk(e))[P_ok | P_err];
 }
 
 // One law per position arm — an opaque `. | I32` parameter would need a
 // sum-eta step the normalizer does not take.
 equiv perr_message_at(m: String, i: I32) {
   perr_message(mk_perr(m, widen_sum(i)[. | I32]));
-  m
+  m;
 }
 
 equiv perr_message_nopos(m: String) {
   perr_message(mk_perr(m, widen_sum(())[. | I32]));
-  m
+  m;
 }
 
 equiv perr_pos_at(m: String, i: I32) {
   perr_pos(mk_perr(m, widen_sum(i)[. | I32]));
-  widen_sum(i)[. | I32]
+  widen_sum(i)[. | I32];
 }
 
 equiv perr_pos_nopos(m: String) {
   perr_pos(mk_perr(m, widen_sum(())[. | I32]));
-  widen_sum(())[. | I32]
+  widen_sum(())[. | I32];
 }

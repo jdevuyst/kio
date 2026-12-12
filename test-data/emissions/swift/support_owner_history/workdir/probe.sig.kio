@@ -4,18 +4,18 @@ v(1) {
   nonbreaking {
     add {
       mod foo_capabilities {
-        host fn ping()
-      }
-    }
-  }
+        host fn ping();
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     add {
       mod foo_capabilities {
-        pub fn run()
-      }
-    }
-  }
+        pub fn run();
+      };
+    };
+  };
 }

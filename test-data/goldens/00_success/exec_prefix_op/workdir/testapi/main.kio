@@ -36,5 +36,5 @@ pub fn main() {
   // § Operators — Nesting summary, prefix unary is the lone
   // composition that doesn't need parens; `- y + 100` parses as
   // `add(neg(y), 100)`.
-  print_i32((- y) + 100)
+  print_i32((- y) + 100);
 }

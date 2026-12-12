@@ -16,8 +16,8 @@ fn project_and_widen(p: String & I32) -> String | I32 { fit(p) }
 pub fn main() {
   let r = project_and_widen(("projected-and-widened\n", 0));
   let s =
-    match(r) {
-      (.(s: String) { s }, .(_n: I32) { "unreachable\n" })
+    match (r) {
+      (.(s: String) { s }, .(_n: I32) { "unreachable\n" });
     };
-  print(s)
+  print(s);
 }

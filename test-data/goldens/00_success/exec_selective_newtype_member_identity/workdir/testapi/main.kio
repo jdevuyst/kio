@@ -16,5 +16,5 @@ fn relay[A](value: Box[A]) -> A { Box.get[A](value) }
 pub fn main() {
   io.print(selected(Box.mk[Text]("selected\n"[Text])));
   io.print(qualified(lib.Box.mk[Text]("qualified\n"[Text])));
-  io.print(relay[Text](Box.mk[Text]("generic\n"[Text])))
+  io.print(relay[Text](Box.mk[Text]("generic\n"[Text])));
 }

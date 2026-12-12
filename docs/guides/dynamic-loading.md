@@ -39,12 +39,12 @@ build {
   cache "out/.kio-cache/";
 
   target kio-prime {
-    out "out/kio-prime/"
-  }
+    out "out/kio-prime/";
+  };
 }
 
 bridge {
-  main
+  main;
 }
 ```
 
@@ -127,7 +127,7 @@ dep docs_loader;
 source {
   git "https://github.com/jdevuyst/kio/";
   ref "main";
-  path "test-data/poc/dyn_load_prime/workdir/dyn_load_prime.pkg.kio"
+  path "test-data/poc/dyn_load_prime/workdir/dyn_load_prime.pkg.kio";
 }
 ```
 
@@ -153,7 +153,7 @@ pkg consumer;
 
 bridge {
   consumer/**;
-  docs_loader/**
+  docs_loader/**;
 }
 ```
 
@@ -206,12 +206,12 @@ outcome**: a loaded image, or a diagnostic when the text is malformed.
 
 ```kio {@load_image}
 // `image_sources` contains the named emitted files read by the host.
-match(un_load_outcome(load_package(image_sources))) {
+match (un_load_outcome(load_package(image_sources))) {
   .(im: Lr_image) { () };
   // check and instantiate the loaded image below
-  .(d: Lr_diag) { () }
+  .(d: Lr_diag) { () };
   // report the malformed-image diagnostic
-}
+};
 ```
 
 Loading does not run the package. It lexes each source, scans each
@@ -311,13 +311,13 @@ fn check_contract() {
 
 ```kio {@contracts}
 let c =
-  contract_cons(
-  , mk_expect(
-    , "add3"[String]
-    , "(h{hostapi.I32} & (h{hostapi.I32} & h{hostapi.I32})) -> h{hostapi.I32}"[String]
-    )
-  , contract_nil()
-  );
+  contract_cons (
+    , mk_expect (
+        , "add3"[String]
+        , "(h{hostapi.I32} & (h{hostapi.I32} & h{hostapi.I32})) -> h{hostapi.I32}"[String]
+        )
+    , contract_nil()
+    );
 ```
 
 `image_exports(im)` is the authority for these strings. It lists each callable
@@ -392,12 +392,12 @@ instantiation; the case study's callback section shows the whole pattern.
 
 ```kio {@instantiate_image}
 // `im` is the loaded image from the load step.
-match(instantiate_default(im)) {
+match (instantiate_default(im)) {
   .(handle: Loaded) { () };
   // open the existential and call exports
-  .(d: Diag) { () }
+  .(d: Diag) { () };
   // report the host requirement or top-level binding failure
-}
+};
 ```
 
 ## Public nominal members are exports too
@@ -420,13 +420,13 @@ signature never names a type the host cannot see:
 
 ```kio {@contracts}
 let c =
-  contract_cons(
-  , mk_expect("Tag.mk"[String], "[#0] (#0) -> n{guest.Tag}(#0)"[String])
-  , contract_cons(
-    , mk_expect("guest.Tag.get"[String], "[#0] (n{guest.Tag}(#0)) -> #0"[String])
-    , contract_nil()
-    )
-  );
+  contract_cons (
+    , mk_expect("Tag.mk"[String], "[#0] (#0) -> n{guest.Tag}(#0)"[String])
+    , contract_cons (
+        , mk_expect("guest.Tag.get"[String], "[#0] (n{guest.Tag}(#0)) -> #0"[String])
+        , contract_nil()
+        )
+    );
 ```
 
 At the erased runtime a constructor and a non-existential projector are

@@ -33,10 +33,7 @@ pub enum ExitCode {
     /// failed cleanly). Per `specs/exit-codes.md`'s `5x` tier.
     TestFailure,
     /// `kio fmt --check`: at least one input file's canonical form
-    /// differs from disk. Numerically `60` per the `6x` fmt-check
-    /// tier in `specs/exit-codes.md`. Distinct from `gofmt -l` /
-    /// `cargo fmt --check` (both `1`); Kio reserves `1` for the
-    /// internal-error category.
+    /// differs from its source, including input read from stdin.
     FmtDiff,
     /// `kio doc`: a Kiodoc contract violation in one of the visited
     /// markdown files, or a snippet whose `kio check` exit didn't

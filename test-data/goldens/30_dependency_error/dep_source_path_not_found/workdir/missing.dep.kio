@@ -1,5 +1,5 @@
 dep missing;
 
 source {
-  path "../library/missing/missing.pkg.kio"
+  path "../library/missing/missing.pkg.kio";
 }

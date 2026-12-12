@@ -7,7 +7,7 @@ pub type { Box[A]: A { pub mk; pub get } }
 pub type { Monad[*F]: [A][B] (F[A] & (A -> F[B])) -> F[B] { pub mk; pub get } }
 
 fn box_monad() -> Monad[Box] {
-  Monad.mk(.[A][B](m, k) { k(Box.get(m)) })
+  Monad.mk(.[A][B](m, k) { k(Box.get(m)) });
 }
 
 // A non-decreasing rule: its precondition `Monad[Box]` is *equal to*

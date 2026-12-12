@@ -3,12 +3,12 @@ pkg realpack;
 build {
   target go {
     out "out/go/";
-    baseline v1_27
-  }
+    baseline v1_27;
+  };
 }
 
 bridge {
   audit;
   main;
-  printer
+  printer;
 }

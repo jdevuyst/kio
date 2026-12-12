@@ -39,7 +39,7 @@ pub fn ran_event(left: I32) -> Event { (Ran.mk(left).>widen_sum)[Event] }
 pub fn hit_event(vp: I32, frame: I32) -> Event { (Hit.mk((vp, frame)).>widen_sum)[Event] }
 
 pub fn fault_event(vp: I32, frame: I32, victim_pid: I32, victim_vp: I32) -> Event {
-  (Fault.mk((vp, frame, victim_pid, victim_vp)).>widen_sum)[Event]
+  (Fault.mk((vp, frame, victim_pid, victim_vp)).>widen_sum)[Event];
 }
 
 pub fn nobody() -> Outcome { (Nobody.mk(()).>widen_sum)[Outcome] }
@@ -53,85 +53,87 @@ pub fn blocked(wake_at: I32) -> Outcome { (Blocked.mk(wake_at).>widen_sum)[Outco
 pub fn retired() -> Outcome { (Retired.mk(()).>widen_sum)[Outcome] }
 
 fn victim_text(victim_pid: I32, victim_vp: I32) -> String {
-  if(num.lt(victim_pid, 0)) {
-    " (was free)"
+  if (num.lt(victim_pid, 0)) {
+    " (was free)";
   } else {
-    text.cat4(
-    , " (evicted "
-    , proc.pid_tag(victim_pid)
-    , text.cat(" vp", text.num_text(victim_vp))
-    , ")"
-    )
-  }
+    text.cat4 (
+      , " (evicted "
+      , proc.pid_tag(victim_pid)
+      , text.cat(" vp", text.num_text(victim_vp))
+      , ")"
+      );
+  };
 }
 
 fn event_text(e: Event) -> String {
-  match(e) {
+  match (e) {
     (
-    , .(_s: Stalled) { "(nothing runnable)" }
-    , .(r: Ran) {
-        text.cat3("compute, ", text.num_text(r.>select { Ran.get }), " tick(s) left in phase")
-      }
-    , .(h: Hit) {
-        let .(vp: I32, frame: I32) = h.>select { Hit.get };
-        text.cat4("read vp", text.num_text(vp), " -> hit in frame ", text.num_text(frame))
-      }
-    , .(f: Fault) {
-        let .(vp: I32, frame: I32, victim_pid: I32, victim_vp: I32) = f.>select { Fault.get };
-        text.cat(
-        , text.cat4(
-          , "read vp"
-          , text.num_text(vp)
-          , " -> FAULT, loaded into frame "
-          , text.num_text(frame)
-          )
-        , victim_text(victim_pid, victim_vp)
-        )
-      }
-    )
-  }
+      , .(_s: Stalled) { "(nothing runnable)" }
+      , .(r: Ran) {
+          text.cat3("compute, ", text.num_text(r.>select { Ran.get }), " tick(s) left in phase");
+        }
+      , .(h: Hit) {
+          let .(vp: I32, frame: I32) = h.>select { Hit.get };
+          text.cat4("read vp", text.num_text(vp), " -> hit in frame ", text.num_text(frame));
+        }
+      , .(f: Fault) {
+          let .(vp: I32, frame: I32, victim_pid: I32, victim_vp: I32) = f.>select { Fault.get };
+          text.cat (
+            , text.cat4 (
+                , "read vp"
+                , text.num_text(vp)
+                , " -> FAULT, loaded into frame "
+                , text.num_text(frame)
+                )
+            , victim_text(victim_pid, victim_vp)
+            );
+        }
+      );
+  };
 }
 
 /// The state column, eight characters wide so the event text that follows it
 /// starts in the same place on every line.
 fn state_text(o: Outcome) -> String {
-  match(o) {
+  match (o) {
     (
-    , .(_n: Nobody) { "idle    " }
-    , .(_h: Holds) { "running " }
-    , .(_p: Preempted) { "preempt " }
-    , .(_b: Blocked) { "blocked " }
-    , .(_r: Retired) { "retired " }
-    )
-  }
+      , .(_n: Nobody) { "idle    " }
+      , .(_h: Holds) { "running " }
+      , .(_p: Preempted) { "preempt " }
+      , .(_b: Blocked) { "blocked " }
+      , .(_r: Retired) { "retired " }
+      );
+  };
 }
 
 fn outcome_note(o: Outcome) -> String {
-  match(o) {
+  match (o) {
     (
-    , .(_n: Nobody) { "" }
-    , .(_h: Holds) { "" }
-    , .(_p: Preempted) { "; quantum spent, requeued" }
-    , .(b: Blocked) {
-        text.cat("; blocked until t=", text.num_text(b.>select { Blocked.get }))
-      }
-    , .(_r: Retired) { "; program complete" }
-    )
-  }
+      , .(_n: Nobody) { "" }
+      , .(_h: Holds) { "" }
+      , .(_p: Preempted) { "; quantum spent, requeued" }
+      , .(b: Blocked) {
+          text.cat("; blocked until t=", text.num_text(b.>select { Blocked.get }));
+        }
+      , .(_r: Retired) { "; program complete" }
+      );
+  };
 }
 
 pub fn header() { print("tick  cpu  state   event\n") }
 
 /// Print one line of the trace, while the window on the run is still open.
 pub fn emit(tick: I32, pid: I32, e: Event, o: Outcome) {
-  if(num.lt(tick, config.trace_limit())) {
-    print(text.cat4(
-    , text.cat4(text.pad_num(tick, 4), "  ", proc.pid_tag(pid), "   ")
-    , state_text(o)
-    , event_text(e)
-    , text.cat(outcome_note(o), "\n")
-    ))
+  if (num.lt(tick, config.trace_limit())) {
+    print (
+      , text.cat4 (
+          , text.cat4(text.pad_num(tick, 4), "  ", proc.pid_tag(pid), "   ")
+          , state_text(o)
+          , event_text(e)
+          , text.cat(outcome_note(o), "\n")
+          )
+      );
   } else {
-    ()
-  }
+    ();
+  };
 }

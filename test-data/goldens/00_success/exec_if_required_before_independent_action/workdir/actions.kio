@@ -2,17 +2,17 @@ mod actions;
 
 import __comptime__;
 
-pure fn identity_target_impl(
-, _ct: __Comptime__
-, _a: __Type__
-, _source: __Checked_term__
-, value: __Checked_term__
-) -> __Checked_term__ { value }
+pure fn identity_target_impl (
+  , _ct: __Comptime__
+  , _a: __Type__
+  , _source: __Checked_term__
+  , value: __Checked_term__
+  ) -> __Checked_term__ { value }
 
 pub macro identity_target : [A] (A -> A) -> A -> A { impl identity_target_impl }
 
 pure fn finish_impl(_ct: __Comptime__, _source: __Type__, value: __Checked_term__, _target: .) -> __Checked_term__ {
-  value
+  value;
 }
 
 pub macro finish : [Source] Source -> [Target] Target { impl finish_impl }

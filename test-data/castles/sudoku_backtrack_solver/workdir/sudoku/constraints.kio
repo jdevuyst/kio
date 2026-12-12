@@ -22,7 +22,7 @@ import sudoku/model {
   type Used_box;
   type Used_col;
   type Used_row;
-  type Work
+  type Work;
 }
 import sudoku/num as num;
 import testapi { type Array; type Bool; type I32 }
@@ -36,46 +36,46 @@ fn mark(work: Work, cell: I32, digit: I32, value: I32) {
   let region = array_get(work.>select { Box_of.get }, cell);
   array_set(work.>select { Used_row.get }, geo.flag_at(row, digit), value);
   array_set(work.>select { Used_col.get }, geo.flag_at(col, digit), value);
-  array_set(work.>select { Used_box.get }, geo.flag_at(region, digit), value)
+  array_set(work.>select { Used_box.get }, geo.flag_at(region, digit), value);
 }
 
 pub fn place(work: Work, cell: I32, digit: I32) {
   array_set(work.>select { Board.get }, cell, digit);
-  mark(work, cell, digit, 1)
+  mark(work, cell, digit, 1);
 }
 
 /// The undo half of the trail: clear the board slot and the three table
 /// slots `place` set, and nothing else.
 pub fn unplace(work: Work, cell: I32, digit: I32) {
   array_set(work.>select { Board.get }, cell, 0);
-  mark(work, cell, digit, 0)
+  mark(work, cell, digit, 0);
 }
 
 fn is_legal(work: Work, cell: I32, digit: I32) -> Bool {
   let row = array_get(work.>select { Row_of.get }, cell);
   let col = array_get(work.>select { Col_of.get }, cell);
   let region = array_get(work.>select { Box_of.get }, cell);
-  if(num.is_zero(array_get(work.>select { Used_row.get }, geo.flag_at(row, digit)))) {
-    if(num.is_zero(array_get(work.>select { Used_col.get }, geo.flag_at(col, digit)))) {
-      num.is_zero(array_get(work.>select { Used_box.get }, geo.flag_at(region, digit)))
+  if (num.is_zero(array_get(work.>select { Used_row.get }, geo.flag_at(row, digit)))) {
+    if (num.is_zero(array_get(work.>select { Used_col.get }, geo.flag_at(col, digit)))) {
+      num.is_zero(array_get(work.>select { Used_box.get }, geo.flag_at(region, digit)));
     } else {
-      .f
-    }
+      .f;
+    };
   } else {
-    .f
-  }
+    .f;
+  };
 }
 
 rec(loop) fn count_from(work: Work, cell: I32, digit: I32, found: I32) -> I32 {
-  if(leq_i32(digit, geo.last_digit())) {
-    if(is_legal(work, cell, digit)) {
-      recur count_from(work, cell, add_i32(digit, 1), add_i32(found, 1))
+  if (leq_i32(digit, geo.last_digit())) {
+    if (is_legal(work, cell, digit)) {
+      recur count_from(work, cell, add_i32(digit, 1), add_i32(found, 1));
     } else {
-      recur count_from(work, cell, add_i32(digit, 1), found)
-    }
+      recur count_from(work, cell, add_i32(digit, 1), found);
+    };
   } else {
-    found
-  }
+    found;
+  };
 }
 
 /// How many digits the cell still admits. Three table reads per digit, no
@@ -85,29 +85,29 @@ pub fn candidate_count(work: Work, cell: I32) -> I32 { count_from(work, cell, 1,
 /// The lowest legal digit at or above `from`, or `0` when the cell admits
 /// none — which is how the search learns a frame is exhausted.
 pub rec(loop) fn first_legal_from(work: Work, cell: I32, from: I32) -> I32 {
-  if(leq_i32(from, geo.last_digit())) {
-    if(is_legal(work, cell, from)) {
-      from
+  if (leq_i32(from, geo.last_digit())) {
+    if (is_legal(work, cell, from)) {
+      from;
     } else {
-      recur first_legal_from(work, cell, add_i32(from, 1))
-    }
+      recur first_legal_from(work, cell, add_i32(from, 1));
+    };
   } else {
-    0
-  }
+    0;
+  };
 }
 
 rec(loop) fn seed(work: Work, cell: I32) -> Work {
-  if(leq_i32(cell, geo.last_cell())) {
+  if (leq_i32(cell, geo.last_cell())) {
     let digit = array_get(work.>select { Board.get }, cell);
-    if(num.is_zero(digit)) {
-      recur seed(work, add_i32(cell, 1))
+    if (num.is_zero(digit)) {
+      recur seed(work, add_i32(cell, 1));
     } else {
       mark(work, cell, digit, 1);
-      recur seed(work, add_i32(cell, 1))
-    }
+      recur seed(work, add_i32(cell, 1));
+    };
   } else {
-    work
-  }
+    work;
+  };
 }
 
 /// Build one solve's state around a puzzle. The board *is* the caller's
@@ -118,15 +118,15 @@ pub fn new_work(puzzle: Array[I32]) -> Work {
   let .(rows: Array[I32], cols: Array[I32], boxes: Array[I32]) = geo.build_coords();
   let work =
     (
-    , Board.mk(puzzle)
-    , Row_of.mk(rows)
-    , Col_of.mk(cols)
-    , Box_of.mk(boxes)
-    , Used_row.mk(array_make_filled(geo.flag_count(), 0))
-    , Used_col.mk(array_make_filled(geo.flag_count(), 0))
-    , Used_box.mk(array_make_filled(geo.flag_count(), 0))
-    , Stack_cell.mk(array_make_empty[I32](()))
-    , Stack_digit.mk(array_make_empty[I32](()))
-    );
-  seed(work, 0)
+      , Board.mk(puzzle)
+      , Row_of.mk(rows)
+      , Col_of.mk(cols)
+      , Box_of.mk(boxes)
+      , Used_row.mk(array_make_filled(geo.flag_count(), 0))
+      , Used_col.mk(array_make_filled(geo.flag_count(), 0))
+      , Used_box.mk(array_make_filled(geo.flag_count(), 0))
+      , Stack_cell.mk(array_make_empty[I32](()))
+      , Stack_digit.mk(array_make_empty[I32](()))
+      );
+  seed(work, 0);
 }

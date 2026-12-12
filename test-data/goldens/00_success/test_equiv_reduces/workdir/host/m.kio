@@ -6,25 +6,25 @@ fn id_unit() { () }
 
 equiv beta_zero_arity() {
   .{ () }();
-  ()
+  ();
 }
 
 equiv beta_via_call() {
   .(x) { foo(x) }(());
-  foo(())
+  foo(());
 }
 
 equiv fn_unfold() {
   id_unit();
-  ()
+  ();
 }
 
 equiv alpha_under_lambda() {
   .(x: .) { foo(x) };
-  .(y: .) { foo(y) }
+  .(y: .) { foo(y) };
 }
 
 equiv stuck_residual() {
   foo(());
-  foo(())
+  foo(());
 }

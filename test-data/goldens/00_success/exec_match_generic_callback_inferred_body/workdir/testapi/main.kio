@@ -5,14 +5,14 @@ import testapi { type String }
 import testapi/io as io;
 
 fn inline_clause(value: String) -> String {
-  match(value) {
-    .[A](item: A) { item }
-  }
+  match (value) {
+    .[A](item: A) { item };
+  };
 }
 
 fn local_clause(value: String) -> String {
   let branch = .[A](item: A) { item };
-  match(value) { branch }
+  match (value) { branch };
 }
 
 pub fn main() { io.print(inline_clause("inline\n")); io.print(local_clause("local\n")) }

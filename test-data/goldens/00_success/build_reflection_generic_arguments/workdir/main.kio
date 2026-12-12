@@ -5,40 +5,40 @@ import __comptime__;
 pure fn reflected[A](ct: __Comptime__) -> __Type__ { __reflect_type__(ct)[A] }
 
 pure fn direct_impl(ct: __Comptime__, _unit: __Checked_term__) -> __Checked_term__ {
-  __comptime_if_then_else__(ct)(
-  , __type_equal__(ct, reflected[.](ct), __reflect_type__(ct)[.])
-  , .() -> __Checked_term__ { __term_unit__(ct) }
-  , .() -> __Checked_term__ {
-      __macro_error__(ct, __"generic reflection lost its actual type argument"__(ct))
-    }
-  )
+  __comptime_if_then_else__(ct) (
+    , __type_equal__(ct, reflected[.](ct), __reflect_type__(ct)[.])
+    , .() -> __Checked_term__ { __term_unit__(ct) }
+    , .() -> __Checked_term__ {
+        __macro_error__(ct, __"generic reflection lost its actual type argument"__(ct));
+      }
+    );
 }
 
 pure fn expect(ct: __Comptime__, actual: __Type__, wanted: __Type__) -> __Checked_term__ {
-  __comptime_if_then_else__(ct)(
-  , __type_equal__(ct, actual, wanted)
-  , .() -> __Checked_term__ { __term_unit__(ct) }
-  , .() -> __Checked_term__ { __macro_error__(ct, __"evaluator type arguments changed"__(ct)) }
-  )
+  __comptime_if_then_else__(ct) (
+    , __type_equal__(ct, actual, wanted)
+    , .() -> __Checked_term__ { __term_unit__(ct) }
+    , .() -> __Checked_term__ { __macro_error__(ct, __"evaluator type arguments changed"__(ct)) }
+    );
 }
 
 pure fn invoke(ct: __Comptime__, helper: [A] __Comptime__ -> __Type__) -> __Checked_term__ {
   let first = helper[.](ct);
   let second = helper[!](ct);
   let again = helper[.](ct);
-  expect(
-  , ct
-  , __type_product__(ct, first, __type_product__(ct, second, again))
-  , __reflect_type__(ct)[. & ! & .]
-  )
+  expect (
+    , ct
+    , __type_product__(ct, first, __type_product__(ct, second, again))
+    , __reflect_type__(ct)[. & ! & .]
+    );
 }
 
 pure fn passed_helper_impl(ct: __Comptime__, _unit: __Checked_term__) -> __Checked_term__ {
-  invoke(ct, reflected)
+  invoke(ct, reflected);
 }
 
 pure fn captured_reflector[A]() -> __Comptime__ -> __Type__ {
-  .(ct: __Comptime__) -> __Type__ { __reflect_type__(ct)[A] }
+  .(ct: __Comptime__) -> __Type__ { __reflect_type__(ct)[A] };
 }
 
 pure fn captured_closure_impl(ct: __Comptime__, _unit: __Checked_term__) -> __Checked_term__ {
@@ -47,15 +47,15 @@ pure fn captured_closure_impl(ct: __Comptime__, _unit: __Checked_term__) -> __Ch
   let first = unit(ct);
   let second = bottom(ct);
   let again = unit(ct);
-  expect(
-  , ct
-  , __type_product__(ct, first, __type_product__(ct, second, again))
-  , __reflect_type__(ct)[. & ! & .]
-  )
+  expect (
+    , ct
+    , __type_product__(ct, first, __type_product__(ct, second, again))
+    , __reflect_type__(ct)[. & ! & .]
+    );
 }
 
 pure fn polymorphic_reflector[A]() -> [B] __Comptime__ -> __Type__ {
-  .[B](ct: __Comptime__) -> __Type__ { __reflect_type__(ct)[A & B] }
+  .[B](ct: __Comptime__) -> __Type__ { __reflect_type__(ct)[A & B] };
 }
 
 pure fn polymorphic_closure_impl(ct: __Comptime__, _unit: __Checked_term__) -> __Checked_term__ {
@@ -65,13 +65,13 @@ pure fn polymorphic_closure_impl(ct: __Comptime__, _unit: __Checked_term__) -> _
   let second = outer_bottom[.](ct);
   let again = outer_unit[.](ct);
   let actual = __type_product__(ct, first, __type_product__(ct, second, again));
-  expect(ct, actual, __reflect_type__(ct)[(. & !) & (! & .) & . & .])
+  expect(ct, actual, __reflect_type__(ct)[(. & !) & (! & .) & . & .]);
 }
 
 pure fn reflected_pair[A](ct: __Comptime__) -> __Type__ {
   let outer = __reflect_type__(ct)[A];
   let inner = .[A](proof: __Comptime__) -> __Type__ { __reflect_type__(proof)[A] };
-  __type_product__(ct, outer, inner[!](ct))
+  __type_product__(ct, outer, inner[!](ct));
 }
 
 pure fn shadowed_type_impl(ct: __Comptime__, _unit: __Checked_term__) -> __Checked_term__ {
@@ -79,14 +79,14 @@ pure fn shadowed_type_impl(ct: __Comptime__, _unit: __Checked_term__) -> __Check
   let second = reflected_pair[!](ct);
   let again = reflected_pair[.](ct);
   let actual = __type_product__(ct, first, __type_product__(ct, second, again));
-  expect(ct, actual, __reflect_type__(ct)[(. & !) & (! & !) & . & !])
+  expect(ct, actual, __reflect_type__(ct)[(. & !) & (! & !) & . & !]);
 }
 
 pure fn identity[A](value: A) -> A { value }
 
 pure fn nonobserving_impl(ct: __Comptime__, _unit: __Checked_term__) -> __Checked_term__ {
   let value = identity[__Type__](__reflect_type__(ct)[.]);
-  expect(ct, value, __reflect_type__(ct)[.])
+  expect(ct, value, __reflect_type__(ct)[.]);
 }
 
 macro direct_probe : . -> . { impl direct_impl }
@@ -120,5 +120,5 @@ equiv generic_argument_transport() {
   polymorphic_closure();
   shadowed_type();
   nonobserving();
-  ()
+  ();
 }

@@ -7,7 +7,7 @@ type { Pack <A>: (A -> String) & A { mk; get } }
 
 fn printer() -> String -> String {
   io.print("function;");
-  .(text: String) { text }
+  .(text: String) { text };
 }
 
 fn value() -> String { io.print("value;"); "packed" }
@@ -16,5 +16,5 @@ pub fn main() {
   let .(<Hidden> payload) = Pack.get(Pack.mk(printer(), value()));
   let .(show, text) = payload;
   io.print(show(text));
-  io.print("\n")
+  io.print("\n");
 }

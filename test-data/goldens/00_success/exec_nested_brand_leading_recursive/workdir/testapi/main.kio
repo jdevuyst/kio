@@ -31,7 +31,7 @@ pub type { Wrap[X]: Tree[X][String] { pub mk; pub get } }
 pub type { Cross[*F]: [A] F[A] -> F[A] { pub mk; pub get } }
 
 fn wrap_cross() -> Cross[Wrap] {
-  Cross.mk[Wrap](.[A](m) { m })
+  Cross.mk[Wrap](.[A](m) { m });
 }
 
 // Build a one-branch tree `branch(label, "v", leaf)`, wrap it, send it
@@ -42,16 +42,22 @@ fn wrap_cross() -> Cross[Wrap] {
 fn round_trip(label: String) -> String {
   let leaf = Tree.mk[String][String](__left__[.][String & String & Tree[String][String]](()));
   let branch =
-    Tree.mk[String][String](__right__[.][String & String & Tree[String][String]](__pair__[String][& String
-    & Tree[String][String]](label, __pair__[String][Tree[String][String]]("v"[String], leaf))));
+    Tree.mk[String][String] (
+      , __right__[.][String & String & Tree[String][String]] (
+          , __pair__[String][String & Tree[String][String]] (
+              , label
+              , __pair__[String][Tree[String][String]]("v"[String], leaf)
+              )
+          )
+      );
   let wrapped = Wrap.mk[String](branch);
   let crossed = Cross.get[Wrap](wrap_cross())[String](wrapped);
   let out = Wrap.get[String](crossed);
-  __either__[.][String & String & Tree[String][String]][String](
-  , Tree.get[String][String](out)
-  , .(_u) { "leaf: unexpected\n"[String] }
-  , .(node) { __fst__[String][String & Tree[String][String]](node) }
-  )
+  __either__[.][String & String & Tree[String][String]][String] (
+    , Tree.get[String][String](out)
+    , .(_u) { "leaf: unexpected\n"[String] }
+    , .(node) { __fst__[String][String & Tree[String][String]](node) }
+    );
 }
 
 pub fn main() { print(round_trip("leading nested brand ok\n"[String])) }

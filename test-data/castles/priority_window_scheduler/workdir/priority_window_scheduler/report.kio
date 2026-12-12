@@ -12,21 +12,21 @@ fn cat2(a: String, b: String) -> String { text.string_concat(a, b) }
 fn cat3(a: String, b: String, c: String) -> String { cat2(a, cat2(b, c)) }
 
 pub fn window_line(window: Window) -> String {
-  cat3(
-  , window.>select { Name.get }
-  , cat3(" span=", window.>select { Span.get }, " score=")
-  , cat3(fmt.int_to_string(planner.score(window)), "", "\n")
-  )
+  cat3 (
+    , window.>select { Name.get }
+    , cat3(" span=", window.>select { Span.get }, " score=")
+    , cat3(fmt.int_to_string(planner.score(window)), "", "\n")
+    );
 }
 
 pub fn selected_line(window: Window) -> String {
-  cat3(
-  , "selected="
-  , window.>select { Name.get }
-  , cat3(
-    , " span="
-    , window.>select { Span.get }
-    , cat3(" score=", fmt.int_to_string(planner.score(window)), "\n")
-    )
-  )
+  cat3 (
+    , "selected="
+    , window.>select { Name.get }
+    , cat3 (
+        , " span="
+        , window.>select { Span.get }
+        , cat3(" score=", fmt.int_to_string(planner.score(window)), "\n")
+        )
+    );
 }

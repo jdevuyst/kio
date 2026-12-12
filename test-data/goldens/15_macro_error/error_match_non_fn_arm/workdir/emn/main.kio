@@ -8,10 +8,10 @@ import testapi { type I32; type String }
 // reports that the clause is not callable.
 fn bad(v: I32 | String) {
   let .(_r: .) =
-    match(v) {
-      (42[I32], .(s: String) { () })
+    match (v) {
+      (42[I32], .(s: String) { () });
     };
-  ()
+  ();
 }
 
 pub fn main() { () }

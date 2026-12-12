@@ -7,7 +7,7 @@ import mbs { type I32 }
 
 // A Bottom parameter covers no source branch.
 fn handle(s: I32) -> I32 {
-  match(s) {
-    (.(v: I32) { v }, .(x: !) { __absurd__[I32](x) })
-  }
+  match (s) {
+    (.(v: I32) { v }, .(x: !) { __absurd__[I32](x) });
+  };
 }

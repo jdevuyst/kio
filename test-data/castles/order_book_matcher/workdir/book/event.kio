@@ -21,61 +21,61 @@ pub type Event =
   ;
 
 fn limit_event(side: Side, price: I32, qty: I32) -> Event {
-  (Limit.mk((Lr_side.mk(side), Lr_price.mk(price), Lr_qty.mk(qty))).>widen_sum)[Event]
+  (Limit.mk((Lr_side.mk(side), Lr_price.mk(price), Lr_qty.mk(qty))).>widen_sum)[Event];
 }
 
 fn market_event(side: Side, qty: I32) -> Event {
-  (Market.mk((Mr_side.mk(side), Mr_qty.mk(qty))).>widen_sum)[Event]
+  (Market.mk((Mr_side.mk(side), Mr_qty.mk(qty))).>widen_sum)[Event];
 }
 
 fn cancel_event(id: I32) -> Event { (Cancel.mk(id).>widen_sum)[Event] }
 
 fn amend_event(id: I32, qty: I32) -> Event {
-  (Amend.mk((Ar_id.mk(id), Ar_qty.mk(qty))).>widen_sum)[Event]
+  (Amend.mk((Ar_id.mk(id), Ar_qty.mk(qty))).>widen_sum)[Event];
 }
 
 pub fn limit_of(e: Limit) -> Limit_req {
-  e.>select { Limit.get }
+  e.>select { Limit.get };
 }
 
 pub fn market_of(e: Market) -> Market_req {
-  e.>select { Market.get }
+  e.>select { Market.get };
 }
 
 pub fn cancel_of(e: Cancel) -> I32 {
-  e.>select { Cancel.get }
+  e.>select { Cancel.get };
 }
 
 pub fn amend_of(e: Amend) -> Amend_req {
-  e.>select { Amend.get }
+  e.>select { Amend.get };
 }
 
 pub fn limit_side(r: Limit_req) -> Side {
-  r.>select { Lr_side.get }
+  r.>select { Lr_side.get };
 }
 
 pub fn limit_price(r: Limit_req) -> I32 {
-  r.>select { Lr_price.get }
+  r.>select { Lr_price.get };
 }
 
 pub fn limit_qty(r: Limit_req) -> I32 {
-  r.>select { Lr_qty.get }
+  r.>select { Lr_qty.get };
 }
 
 pub fn market_side(r: Market_req) -> Side {
-  r.>select { Mr_side.get }
+  r.>select { Mr_side.get };
 }
 
 pub fn market_qty(r: Market_req) -> I32 {
-  r.>select { Mr_qty.get }
+  r.>select { Mr_qty.get };
 }
 
 pub fn amend_id(r: Amend_req) -> I32 {
-  r.>select { Ar_id.get }
+  r.>select { Ar_id.get };
 }
 
 pub fn amend_qty(r: Amend_req) -> I32 {
-  r.>select { Ar_qty.get }
+  r.>select { Ar_qty.get };
 }
 
 pub fn event_count(events: Array[Event]) -> I32 { array_len(events) }
@@ -117,5 +117,5 @@ pub fn arrivals() -> Array[Event] {
   array_push(events, limit_event(buy_side(), 100, 6));
   array_push(events, limit_event(buy_side(), 100, 4));
   array_push(events, limit_event(sell_side(), 100, 3));
-  events
+  events;
 }

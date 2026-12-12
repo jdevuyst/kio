@@ -21,204 +21,204 @@ pub type State = {
   Active: Bool;
   Points: cells.List[Savepoint];
   Clock: I32;
-  Commits: I32
+  Commits: I32;
 };
 
 pub type Reply = { Updated: State; Message: String; Successful: Bool };
 
 pub fn initial() -> State {
   (
-  , Committed.mk(history.empty())
-  , Working.mk(history.empty())
-  , Active.mk(.f)
-  , Points.mk(cells.nil[_])
-  , Clock.mk(0)
-  , Commits.mk(0)
-  )
+    , Committed.mk(history.empty())
+    , Working.mk(history.empty())
+    , Active.mk(.f)
+    , Points.mk(cells.nil[_])
+    , Clock.mk(0)
+    , Commits.mk(0)
+    );
 }
 
 pub fn accepted(state: State, message: String) -> Reply {
-  (Updated.mk(state), Message.mk(message), Successful.mk(.t))
+  (Updated.mk(state), Message.mk(message), Successful.mk(.t));
 }
 
 pub fn rejected(state: State, message: String) -> Reply {
-  (Updated.mk(state), Message.mk(message), Successful.mk(.f))
+  (Updated.mk(state), Message.mk(message), Successful.mk(.f));
 }
 
 pub rec(loop) fn seek(name: String, points: cells.List[Savepoint]) ->
   (Savepoint & cells.List[Savepoint]) | .
    {
-  match(cells.uncons(points)) {
+  match (cells.uncons(points)) {
     .(point: Savepoint, rest: cells.List[Savepoint]) {
-      if(text.string_eq(point.>select { Name.get }, name)) {
-        widen_sum((point, rest))[(Savepoint & cells.List[Savepoint]) | .]
+      if (text.string_eq(point.>select { Name.get }, name)) {
+        widen_sum((point, rest))[(Savepoint & cells.List[Savepoint]) | .];
       } else {
-        recur seek(name, rest)
-      }
+        recur seek(name, rest);
+      };
     };
-    .{ widen_sum(())[(Savepoint & cells.List[Savepoint]) | .] }
-  }
+    .{ widen_sum(())[(Savepoint & cells.List[Savepoint]) | .] };
+  };
 }
 
 pub fn begin(s: State) -> Reply {
-  if(s.>select { Active.get }) {
-    rejected(s, "transaction already active")
+  if (s.>select { Active.get }) {
+    rejected(s, "transaction already active");
   } else {
-    accepted(s.>with { Active.mk(.t) }, "begin")
-  }
+    accepted(s.>with { Active.mk(.t) }, "begin");
+  };
 }
 
 pub fn put(s: State, key: String, value: I32) -> Reply {
-  if(s.>select { Active.get }) {
+  if (s.>select { Active.get }) {
     let next = arith.add_i32(s.>select { Clock.get }, 1);
     let root = history.write(s.>select { Working.get }, key, widen_sum(value)[I32 | .], next);
-    accepted(
-    , s.>with { Working.mk(root); Clock.mk(next) }
-    , text.string_concat(
-      , "put "
-      , text.string_concat(key, text.string_concat("=", fmt.int_to_string(value)))
-      )
-    )
+    accepted (
+      , s.>with { Working.mk(root); Clock.mk(next) }
+      , text.string_concat (
+          , "put "
+          , text.string_concat(key, text.string_concat("=", fmt.int_to_string(value)))
+          )
+      );
   } else {
-    rejected(s, "put requires a transaction")
-  }
+    rejected(s, "put requires a transaction");
+  };
 }
 
 pub fn delete(s: State, key: String) -> Reply {
-  if(s.>select { Active.get }) {
-    match(history.get(s.>select { Working.get }, key)) {
+  if (s.>select { Active.get }) {
+    match (history.get(s.>select { Working.get }, key)) {
       .(_value: I32) {
         let next = arith.add_i32(s.>select { Clock.get }, 1);
         let root = history.write(s.>select { Working.get }, key, widen_sum(())[I32 | .], next);
-        accepted(s.>with { Working.mk(root); Clock.mk(next) }, text.string_concat("delete ", key))
+        accepted(s.>with { Working.mk(root); Clock.mk(next) }, text.string_concat("delete ", key));
       };
-      .{ rejected(s, text.string_concat("missing key ", key)) }
-    }
+      .{ rejected(s, text.string_concat("missing key ", key)) };
+    };
   } else {
-    rejected(s, "delete requires a transaction")
-  }
+    rejected(s, "delete requires a transaction");
+  };
 }
 
 pub fn save(s: State, name: String) -> Reply {
-  if(s.>select { Active.get }) {
-    match(seek(name, s.>select { Points.get })) {
+  if (s.>select { Active.get }) {
+    match (seek(name, s.>select { Points.get })) {
       .(_existing: Savepoint, _rest: cells.List[Savepoint]) {
-        rejected(s, text.string_concat("duplicate savepoint ", name))
+        rejected(s, text.string_concat("duplicate savepoint ", name));
       };
       .{
         let point = (Name.mk(name), Saved.mk(s.>select { Working.get }));
-        accepted(
-        , s.>with {
-            Points.mk(cells.cons(point, s.>select { Points.get }))
-          }
-        , text.string_concat("save ", name)
-        )
-      }
-    }
+        accepted (
+          , s.>with {
+              Points.mk(cells.cons(point, s.>select { Points.get }));
+            }
+          , text.string_concat("save ", name)
+          );
+      };
+    };
   } else {
-    rejected(s, "save requires a transaction")
-  }
+    rejected(s, "save requires a transaction");
+  };
 }
 
 pub fn rollback(s: State, name: String) -> Reply {
-  if(s.>select { Active.get }) {
-    match(seek(name, s.>select { Points.get })) {
+  if (s.>select { Active.get }) {
+    match (seek(name, s.>select { Points.get })) {
       .(point: Savepoint, older: cells.List[Savepoint]) {
-        accepted(
-        , s.>with {
-            Working.mk(point.>select { Saved.get });
-            Points.mk(cells.cons(point, older))
-          }
-        , text.string_concat("rollback ", name)
-        )
+        accepted (
+          , s.>with {
+              Working.mk(point.>select { Saved.get });
+              Points.mk(cells.cons(point, older));
+            }
+          , text.string_concat("rollback ", name)
+          );
       };
-      .{ rejected(s, text.string_concat("missing savepoint ", name)) }
-    }
+      .{ rejected(s, text.string_concat("missing savepoint ", name)) };
+    };
   } else {
-    rejected(s, "rollback requires a transaction")
-  }
+    rejected(s, "rollback requires a transaction");
+  };
 }
 
 pub fn release(s: State, name: String) -> Reply {
-  if(s.>select { Active.get }) {
-    match(seek(name, s.>select { Points.get })) {
+  if (s.>select { Active.get }) {
+    match (seek(name, s.>select { Points.get })) {
       .(_point: Savepoint, older: cells.List[Savepoint]) {
-        accepted(s.>with { Points.mk(older) }, text.string_concat("release ", name))
+        accepted(s.>with { Points.mk(older) }, text.string_concat("release ", name));
       };
-      .{ rejected(s, text.string_concat("missing savepoint ", name)) }
-    }
+      .{ rejected(s, text.string_concat("missing savepoint ", name)) };
+    };
   } else {
-    rejected(s, "release requires a transaction")
-  }
+    rejected(s, "release requires a transaction");
+  };
 }
 
 pub fn commit(s: State) -> Reply {
-  if(s.>select { Active.get }) {
+  if (s.>select { Active.get }) {
     let count = arith.add_i32(s.>select { Commits.get }, 1);
-    accepted(
-    , s.>with {
-        Committed.mk(s.>select { Working.get });
-        Active.mk(.f);
-        Points.mk(cells.nil[_]);
-        Commits.mk(count)
-      }
-    , text.string_concat("commit ", fmt.int_to_string(count))
-    )
+    accepted (
+      , s.>with {
+          Committed.mk(s.>select { Working.get });
+          Active.mk(.f);
+          Points.mk(cells.nil[_]);
+          Commits.mk(count);
+        }
+      , text.string_concat("commit ", fmt.int_to_string(count))
+      );
   } else {
-    rejected(s, "commit requires a transaction")
-  }
+    rejected(s, "commit requires a transaction");
+  };
 }
 
 pub fn abort(s: State) -> Reply {
-  if(s.>select { Active.get }) {
-    accepted(
-    , s.>with {
-        Working.mk(s.>select { Committed.get });
-        Active.mk(.f);
-        Points.mk(cells.nil[_])
-      }
-    , "abort"
-    )
+  if (s.>select { Active.get }) {
+    accepted (
+      , s.>with {
+          Working.mk(s.>select { Committed.get });
+          Active.mk(.f);
+          Points.mk(cells.nil[_]);
+        }
+      , "abort"
+      );
   } else {
-    rejected(s, "abort requires a transaction")
-  }
+    rejected(s, "abort requires a transaction");
+  };
 }
 
 fn point_signature(point: Savepoint) -> String {
-  text.string_concat(
-  , point.>select { Name.get }
-  , text.string_concat("=", history.signature(point.>select { Saved.get }))
-  )
+  text.string_concat (
+    , point.>select { Name.get }
+    , text.string_concat("=", history.signature(point.>select { Saved.get }))
+    );
 }
 
 pub fn signature(s: State) -> String {
-  let .(mode: String) = if(s.>select { Active.get }) { "active" } else { "idle" };
-  text.string_concat(
-  , mode
-  , text.string_concat(
-    , text.string_concat("/", fmt.int_to_string(s.>select { Clock.get }))
-    , text.string_concat(
-      , text.string_concat("/", fmt.int_to_string(s.>select { Commits.get }))
-      , text.string_concat(
-        , text.string_concat("/base=", history.signature(s.>select { Committed.get }))
-        , text.string_concat(
-          , text.string_concat("/work=", history.signature(s.>select { Working.get }))
-          , text.string_concat(
-            , "/points="
-            , lists.to_string(point_signature, s.>select { Points.get })
+  let .(mode: String) = if (s.>select { Active.get }) { "active" } else { "idle" };
+  text.string_concat (
+    , mode
+    , text.string_concat (
+        , text.string_concat("/", fmt.int_to_string(s.>select { Clock.get }))
+        , text.string_concat (
+            , text.string_concat("/", fmt.int_to_string(s.>select { Commits.get }))
+            , text.string_concat (
+                , text.string_concat("/base=", history.signature(s.>select { Committed.get }))
+                , text.string_concat (
+                    , text.string_concat("/work=", history.signature(s.>select { Working.get }))
+                    , text.string_concat (
+                        , "/points="
+                        , lists.to_string(point_signature, s.>select { Points.get })
+                        )
+                    )
+                )
             )
-          )
         )
-      )
-    )
-  )
+    );
 }
 
 pub fn point_names(s: State) -> String {
-  lists.to_string(
-  , .(point: Savepoint) {
-      point.>select { Name.get }
-    }
-  , s.>select { Points.get }
-  )
+  lists.to_string (
+    , .(point: Savepoint) {
+        point.>select { Name.get };
+      }
+    , s.>select { Points.get }
+    );
 }

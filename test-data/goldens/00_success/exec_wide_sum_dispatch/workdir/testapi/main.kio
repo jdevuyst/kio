@@ -39,63 +39,63 @@ type Wide = A | Tail1;
 fn inject_a() -> Wide { __left__[A][Tail1](A.mk(1[I32])) }
 
 fn inject_d() -> Wide {
-  __right__[A][Tail1](__right__[B][Tail3](__right__[C][Tail4](__left__[D][Tail5](D.mk(4[I32])))))
+  __right__[A][Tail1](__right__[B][Tail3](__right__[C][Tail4](__left__[D][Tail5](D.mk(4[I32])))));
 }
 
 fn inject_h() -> Wide {
-  __right__[A][Tail1](__right__[B][Tail3](__right__[C][Tail4](__right__[D][Tail5](__right__[E][Tail6](__right__[F][Tail7](__right__[G][H](H.mk(8[I32]))))))))
+  __right__[A][Tail1](__right__[B][Tail3](__right__[C][Tail4](__right__[D][Tail5](__right__[E][Tail6](__right__[F][Tail7](__right__[G][H](H.mk(8[I32]))))))));
 }
 
 fn describe_tail7(value: Tail7) -> I32 {
-  __either__[G][H][I32](value, .(g: G) -> I32 { G.get(g) }, .(h: H) -> I32 { H.get(h) })
+  __either__[G][H][I32](value, .(g: G) -> I32 { G.get(g) }, .(h: H) -> I32 { H.get(h) });
 }
 
 fn describe_tail6(value: Tail6) -> I32 {
-  __either__[F][Tail7][I32](
-  , value
-  , .(f: F) -> I32 { F.get(f) }
-  , .(tail: Tail7) -> I32 { describe_tail7(tail) }
-  )
+  __either__[F][Tail7][I32] (
+    , value
+    , .(f: F) -> I32 { F.get(f) }
+    , .(tail: Tail7) -> I32 { describe_tail7(tail) }
+    );
 }
 
 fn describe_tail5(value: Tail5) -> I32 {
-  __either__[E][Tail6][I32](
-  , value
-  , .(e: E) -> I32 { E.get(e) }
-  , .(tail: Tail6) -> I32 { describe_tail6(tail) }
-  )
+  __either__[E][Tail6][I32] (
+    , value
+    , .(e: E) -> I32 { E.get(e) }
+    , .(tail: Tail6) -> I32 { describe_tail6(tail) }
+    );
 }
 
 fn describe_tail4(value: Tail4) -> I32 {
-  __either__[D][Tail5][I32](
-  , value
-  , .(d: D) -> I32 { D.get(d) }
-  , .(tail: Tail5) -> I32 { describe_tail5(tail) }
-  )
+  __either__[D][Tail5][I32] (
+    , value
+    , .(d: D) -> I32 { D.get(d) }
+    , .(tail: Tail5) -> I32 { describe_tail5(tail) }
+    );
 }
 
 fn describe_tail3(value: Tail3) -> I32 {
-  __either__[C][Tail4][I32](
-  , value
-  , .(c: C) -> I32 { C.get(c) }
-  , .(tail: Tail4) -> I32 { describe_tail4(tail) }
-  )
+  __either__[C][Tail4][I32] (
+    , value
+    , .(c: C) -> I32 { C.get(c) }
+    , .(tail: Tail4) -> I32 { describe_tail4(tail) }
+    );
 }
 
 fn describe_tail1(value: Tail1) -> I32 {
-  __either__[B][Tail3][I32](
-  , value
-  , .(b: B) -> I32 { B.get(b) }
-  , .(tail: Tail3) -> I32 { describe_tail3(tail) }
-  )
+  __either__[B][Tail3][I32] (
+    , value
+    , .(b: B) -> I32 { B.get(b) }
+    , .(tail: Tail3) -> I32 { describe_tail3(tail) }
+    );
 }
 
 fn describe(value: Wide) -> I32 {
-  __either__[A][Tail1][I32](
-  , value
-  , .(a: A) -> I32 { A.get(a) }
-  , .(tail: Tail1) -> I32 { describe_tail1(tail) }
-  )
+  __either__[A][Tail1][I32] (
+    , value
+    , .(a: A) -> I32 { A.get(a) }
+    , .(tail: Tail1) -> I32 { describe_tail1(tail) }
+    );
 }
 
 pub fn main() {
@@ -107,5 +107,5 @@ pub fn main() {
   print("\n"[String]);
   print("h:"[String]);
   print(int_to_string(describe(inject_h())));
-  print("\n"[String])
+  print("\n"[String]);
 }

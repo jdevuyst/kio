@@ -10,8 +10,8 @@ type { Box[A]: A { pub mk; pub get } }
 
 fn handle(p: Box[Foo] | Bar) {
   let _r =
-    match(p) {
-      .[A](b: Box[A]) -> . { () }
+    match (p) {
+      .[A](b: Box[A]) -> . { () };
     };
-  ()
+  ();
 }

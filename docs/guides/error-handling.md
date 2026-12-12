@@ -50,12 +50,12 @@ For failure that *is* reachable, the error arm carries a real type — a message
 type Diverror = { Div_by_zero: . };
 
 fn safe_div(a: Int, b: Int, is_zero: Bool) -> Int | Div_by_zero {
-  if(is_zero) {
-    widen_sum(Div_by_zero.mk(()))
+  if (is_zero) {
+    widen_sum(Div_by_zero.mk(()));
   } else {
-    widen_sum(add(a, b))
+    widen_sum(add(a, b));
     // stand-in for the real division
-  }
+  };
 }
 ```
 
@@ -67,10 +67,10 @@ A caller dispatches with `match`:
 
 ```kio {@module}
 fn show_result(r: Int | Div_by_zero) {
-  match(r) {
+  match (r) {
     .(n: Int) { print(int_to_string(n)) };
-    .(_e: Div_by_zero) { print("division by zero\n") }
-  }
+    .(_e: Div_by_zero) { print("division by zero\n") };
+  };
 }
 ```
 

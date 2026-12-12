@@ -18,5 +18,5 @@ pub fn main() {
   print(read_forwarded(Item.mk("original\n")));
   print(read_original(view.Display.mk("qualified\n")));
   print(read_original(Local.mk("scoped\n")));
-  print(words.caption())
+  print(words.caption());
 }

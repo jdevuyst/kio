@@ -93,5 +93,5 @@ pub fn main() {
   print(structural.function_first("known"));
   print(" ");
   print(structural.function_last("known"));
-  print("\n")
+  print("\n");
 }

@@ -10,16 +10,16 @@ import testapi/io { fn print }
 type { Hed: Int; Mid: String; Tal: Int }
 
 fn show(r: Hed & Mid & Tal) {
-  match(r) {
+  match (r) {
     .(h: Hed, m: Mid, t: Tal) {
       print(int_to_string(h.>select { Hed.get }));
       print(", ");
       print(m.>select { Mid.get });
       print(", ");
       print(int_to_string(t.>select { Tal.get }));
-      print("\n")
-    }
-  }
+      print("\n");
+    };
+  };
 }
 
 pub fn main() { let r = (Hed.mk(7), Mid.mk("kio"), Tal.mk(11)); show(r) }

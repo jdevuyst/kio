@@ -14,5 +14,5 @@ pub fn main() {
   // swap("first", "second") concatenates slot 2 then slot 1:
   // "second" + "first" = "secondfirst".
   print(apply2(swap, "first", "second"));
-  print("\n")
+  print("\n");
 }

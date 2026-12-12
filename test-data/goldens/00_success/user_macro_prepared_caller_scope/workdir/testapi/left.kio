@@ -10,21 +10,21 @@ import testapi/normalize { fn normalize }
 fn add_summary(left: Summary, right: Summary) -> Summary {
   let left_value = model.Value.get(left);
   let right_value = model.Value.get(right);
-  model.summary(add_i32(left_value, right_value))
+  model.summary(add_i32(left_value, right_value));
 }
 
 pub rec(loop) fn reduce(value: Expr) -> Summary {
   let normalized = normalize(value);
-  match(Expr.get(normalized)) {
+  match (Expr.get(normalized)) {
     (
-    , .(leaf: Leaf) { model.summary(Leaf.get(leaf)) }
-    , .(pair: Pair) {
-        match(Pair.get(pair)) {
-          .(left: Expr, right: Expr) {
-            add_summary(recur(cont) reduce(left), recur(cont) reduce(right))
-          }
+      , .(leaf: Leaf) { model.summary(Leaf.get(leaf)) }
+      , .(pair: Pair) {
+          match (Pair.get(pair)) {
+            .(left: Expr, right: Expr) {
+              add_summary(recur(cont) reduce(left), recur(cont) reduce(right));
+            };
+          };
         }
-      }
-    )
-  }
+      );
+  };
 }

@@ -17,5 +17,5 @@ pub fn main() {
   print("last\n".>>select_second[String]("ignored\n"));
   print(select_first[String]("ignored\n").<<"first\n");
   print(select_second[String]("ignored\n").<"last-left\n");
-  print(("pro", "duct\n").>join)
+  print(("pro", "duct\n").>join);
 }

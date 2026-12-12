@@ -1,5 +1,5 @@
 dep geomlib;
 
 source {
-  path "../library/geomlib/geomlib.pkg.kio"
+  path "../library/geomlib/geomlib.pkg.kio";
 }

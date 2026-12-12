@@ -2,11 +2,11 @@ mod pure_calls_macro/macros;
 
 import __comptime__;
 
-pub pure fn checked_impl(
-, _ct: __Comptime__
-, _source: __Type__
-, value: __Checked_term__
-, _target: __Type__
-) -> __Checked_term__ { value }
+pub pure fn checked_impl (
+  , _ct: __Comptime__
+  , _source: __Type__
+  , value: __Checked_term__
+  , _target: __Type__
+  ) -> __Checked_term__ { value }
 
 pub macro checked : [Source] Source -> [Target] Target { impl checked_impl }

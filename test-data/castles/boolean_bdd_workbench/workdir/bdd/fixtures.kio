@@ -24,17 +24,17 @@ pub fn shared() -> expr.Expression { expr.both(expr.xor(x(), y()), z()) }
 pub fn equivalent_bits() -> expr.Expression { expr.negate(expr.xor(x(), y())) }
 
 pub fn mux() -> expr.Expression {
-  expr.either(expr.both(x(), y()), expr.both(expr.negate(x()), z()))
+  expr.either(expr.both(x(), y()), expr.both(expr.negate(x()), z()));
 }
 
 pub fn cases() -> lists.List[String & expr.Expression] {
   [*
-  , ("factored", factored())
-  , ("expanded", expanded())
-  , ("contradiction", contradiction())
-  , ("tautology", tautology())
-  , ("shared", shared())
-  , ("equivalent-bits", equivalent_bits())
-  , ("mux", mux())
-  *]
+    , ("factored", factored())
+    , ("expanded", expanded())
+    , ("contradiction", contradiction())
+    , ("tautology", tautology())
+    , ("shared", shared())
+    , ("equivalent-bits", equivalent_bits())
+    , ("mux", mux())
+    *];
 }

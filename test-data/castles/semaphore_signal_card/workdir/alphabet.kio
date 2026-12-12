@@ -11,27 +11,27 @@ pub type Card = {
   Mnemonic: String;
   Crossed: Bool;
   Vowel: Bool;
-  High: Bool
+  High: Bool;
 };
 
-fn card(
-, glyph: String
-, left: String
-, right: String
-, mnemonic: String
-, crossed: Bool
-, vowel: Bool
-, high: Bool
-) -> Card {
+fn card (
+  , glyph: String
+  , left: String
+  , right: String
+  , mnemonic: String
+  , crossed: Bool
+  , vowel: Bool
+  , high: Bool
+  ) -> Card {
   (
-  , Glyph.mk(glyph)
-  , Left.mk(left)
-  , Right.mk(right)
-  , Mnemonic.mk(mnemonic)
-  , Crossed.mk(crossed)
-  , Vowel.mk(vowel)
-  , High.mk(high)
-  )
+    , Glyph.mk(glyph)
+    , Left.mk(left)
+    , Right.mk(right)
+    , Mnemonic.mk(mnemonic)
+    , Crossed.mk(crossed)
+    , Vowel.mk(vowel)
+    , High.mk(high)
+    );
 }
 
 pub fn a() -> Card { card("A", "S", "SE", "left arm at rest, right low", .f, .t, .f) }

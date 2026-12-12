@@ -23,5 +23,5 @@ pub fn main() {
   // `A | ! → A`: inject into the left arm of `(String | !)` (the
   // `!` arm has no inhabitants), then drop the bottom branch.
   let summed = into("bottom-absorbed\n"[String])[String | !];
-  print(drop_bottom(summed))
+  print(drop_bottom(summed));
 }

@@ -8,7 +8,7 @@ import syntax {
   macro identity as retain;
   op + _ as ++ _;
   op + _ as -- _;
-  op_var [* *] as [% %]
+  op_var [* *] as [% %];
 }
 import testapi as host;
 import testapi { type String as A }
@@ -22,5 +22,5 @@ pub fn main() {
   print([% message %]);
   print(syntax.id(keep(other)));
   let .(text: A) = shadow[.](());
-  print(text)
+  print(text);
 }

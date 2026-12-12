@@ -27,7 +27,7 @@ import queue_backlog_sim/model {
   type Served_wait;
   type State;
   type Ticket;
-  type Total_wait
+  type Total_wait;
 }
 import queue_backlog_sim/schedule as schedule;
 import testapi { type I32 }
@@ -35,17 +35,17 @@ import testapi/arith { fn add_i32; fn eq_i32; fn leq_i32; fn lt_i32; fn sub_i32 
 import testapi/iter { fn loop }
 
 fn fold_result[A][B](default: B, present_value: A -> B, result: A | .) -> B {
-  match(result) {
-    (.(value: A) { present_value(value) }, .(_empty: .) { default })
-  }
+  match (result) {
+    (.(value: A) { present_value(value) }, .(_empty: .) { default });
+  };
 }
 
 fn max_i32(a: I32, b: I32) -> I32 {
-  if(lt_i32(a, b)) { b } else { a }
+  if (lt_i32(a, b)) { b } else { a };
 }
 
 fn make_job(ticket_id: I32, tick: I32) -> Job {
-  record { Ticket.mk(ticket_id); Arrived.mk(tick); Effort.mk(schedule.effort_for(ticket_id, tick)) }
+  record { Ticket.mk(ticket_id); Arrived.mk(tick); Effort.mk(schedule.effort_for(ticket_id, tick)) };
 }
 
 fn initial_state() -> State {
@@ -58,94 +58,94 @@ fn initial_state() -> State {
     Max_backlog.mk(0);
     Served_count.mk(0);
     Completed_effort.mk(0);
-    Arrived_count.mk(0)
-  }
+    Arrived_count.mk(0);
+  };
 }
 
 rec(loop) fn enqueue_arrivals(remaining: I32, tick_value: I32, next_id: I32, q: Queue[Job]) -> Enqueue_result {
-  if(leq_i32(remaining, 0)) {
-    record { Enqueued_queue.mk(q); Enqueued_next.mk(next_id) }
+  if (leq_i32(remaining, 0)) {
+    record { Enqueued_queue.mk(q); Enqueued_next.mk(next_id) };
   } else {
-    recur enqueue_arrivals(
-    , sub_i32(remaining, 1)
-    , tick_value
-    , add_i32(next_id, 1)
-    , fifo.enqueue(make_job(next_id, tick_value), q)
-    )
-  }
+    recur enqueue_arrivals (
+      , sub_i32(remaining, 1)
+      , tick_value
+      , add_i32(next_id, 1)
+      , fifo.enqueue(make_job(next_id, tick_value), q)
+      );
+  };
 }
 
 fn serve_one(tick_value: I32, q: Queue[Job]) -> Serve_result {
   let empty_result =
     record_ { Served_queue.mk(q); Served_jobs.mk(0); Served_wait.mk(0); Served_effort.mk(0) };
-  fold_result(
-  , empty_result
-  , .(pair: Job & Queue[Job]) {
-      let .(job: Job, rest: Queue[Job]) = pair;
-      record {
-        Served_queue.mk(rest);
-        Served_jobs.mk(1);
-        Served_wait.mk(sub_i32(tick_value, job.>select { Arrived.get }));
-        Served_effort.mk(job.>select { Effort.get })
+  fold_result (
+    , empty_result
+    , .(pair: Job & Queue[Job]) {
+        let .(job: Job, rest: Queue[Job]) = pair;
+        record {
+          Served_queue.mk(rest);
+          Served_jobs.mk(1);
+          Served_wait.mk(sub_i32(tick_value, job.>select { Arrived.get }));
+          Served_effort.mk(job.>select { Effort.get });
+        };
       }
-    }
-  , fifo.dequeue(q)
-  )
+    , fifo.dequeue(q)
+    );
 }
 
-rec(loop) fn serve_capacity(
-, remaining: I32
-, tick_value: I32
-, q: Queue[Job]
-, jobs: I32
-, wait: I32
-, effort_units: I32
-) -> Serve_result {
-  if(leq_i32(remaining, 0)) {
+rec(loop) fn serve_capacity (
+  , remaining: I32
+  , tick_value: I32
+  , q: Queue[Job]
+  , jobs: I32
+  , wait: I32
+  , effort_units: I32
+  ) -> Serve_result {
+  if (leq_i32(remaining, 0)) {
     record {
       Served_queue.mk(q);
       Served_jobs.mk(jobs);
       Served_wait.mk(wait);
-      Served_effort.mk(effort_units)
-    }
+      Served_effort.mk(effort_units);
+    };
   } else {
     let one = serve_one(tick_value, q);
-    if(eq_i32(one.>select { Served_jobs.get }, 0)) {
+    if (eq_i32(one.>select { Served_jobs.get }, 0)) {
       record {
         Served_queue.mk(q);
         Served_jobs.mk(jobs);
         Served_wait.mk(wait);
-        Served_effort.mk(effort_units)
-      }
+        Served_effort.mk(effort_units);
+      };
     } else {
-      recur serve_capacity(
-      , sub_i32(remaining, 1)
-      , tick_value
-      , one.>select { Served_queue.get }
-      , add_i32(jobs, one.>select { Served_jobs.get })
-      , add_i32(wait, one.>select { Served_wait.get })
-      , add_i32(effort_units, one.>select { Served_effort.get })
-      )
-    }
-  }
+      recur serve_capacity (
+        , sub_i32(remaining, 1)
+        , tick_value
+        , one.>select { Served_queue.get }
+        , add_i32(jobs, one.>select { Served_jobs.get })
+        , add_i32(wait, one.>select { Served_wait.get })
+        , add_i32(effort_units, one.>select { Served_effort.get })
+        );
+    };
+  };
 }
 
 fn serve_tick(capacity: I32, tick_value: I32, q: Queue[Job]) -> Serve_result {
-  serve_capacity(capacity, tick_value, q, 0, 0, 0)
+  serve_capacity(capacity, tick_value, q, 0, 0, 0);
 }
 
 fn step_tick(state: State) -> State {
   let .(
-  , current_tick
-  , next_ticket
-  , job_queue
-  , backlog_count
-  , total_wait
-  , max_backlog
-  , served_count
-  , completed_effort
-  , arrived_count
-  ) =
+    , current_tick
+    , next_ticket
+    , job_queue
+    , backlog_count
+    , total_wait
+    , max_backlog
+    , served_count
+    , completed_effort
+    , arrived_count
+    ) =
     state.>select {
       Current_tick.get;
       Next_ticket.get;
@@ -155,17 +155,17 @@ fn step_tick(state: State) -> State {
       Max_backlog.get;
       Served_count.get;
       Completed_effort.get;
-      Arrived_count.get
+      Arrived_count.get;
     };
   let arrivals = schedule.arrivals_at(current_tick);
   let enqueued = enqueue_arrivals(arrivals, current_tick, next_ticket, job_queue);
   let backlog_after_arrivals = add_i32(backlog_count, arrivals);
   let served =
-    serve_tick(
-    , schedule.capacity_at(current_tick)
-    , current_tick
-    , enqueued.>select { Enqueued_queue.get }
-    );
+    serve_tick (
+      , schedule.capacity_at(current_tick)
+      , current_tick
+      , enqueued.>select { Enqueued_queue.get }
+      );
   let backlog_after_service = sub_i32(backlog_after_arrivals, served.>select { Served_jobs.get });
   record {
     Current_tick.mk(add_i32(current_tick, 1));
@@ -176,16 +176,16 @@ fn step_tick(state: State) -> State {
     Max_backlog.mk(max_i32(max_backlog, backlog_after_arrivals));
     Served_count.mk(add_i32(served_count, served.>select { Served_jobs.get }));
     Completed_effort.mk(add_i32(completed_effort, served.>select { Served_effort.get }));
-    Arrived_count.mk(add_i32(arrived_count, arrivals))
-  }
+    Arrived_count.mk(add_i32(arrived_count, arrivals));
+  };
 }
 
 rec(loop) fn run_from(state: State) -> State {
-  if(leq_i32(schedule.total_ticks(), state.>select { Current_tick.get })) {
-    state
+  if (leq_i32(schedule.total_ticks(), state.>select { Current_tick.get })) {
+    state;
   } else {
-    recur run_from(step_tick(state))
-  }
+    recur run_from(step_tick(state));
+  };
 }
 
 pub fn run() -> State { run_from(initial_state()) }

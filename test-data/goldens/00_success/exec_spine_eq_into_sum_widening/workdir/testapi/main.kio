@@ -15,8 +15,8 @@ fn widen(s: String) -> String | I32 { widen_sum(s) }
 pub fn main() {
   let widened = widen("hello\n");
   let s =
-    match(widened) {
-      (.(s: String) { s }, .(n: I32) { int_to_string(n) })
+    match (widened) {
+      (.(s: String) { s }, .(n: I32) { int_to_string(n) });
     };
-  print(s)
+  print(s);
 }

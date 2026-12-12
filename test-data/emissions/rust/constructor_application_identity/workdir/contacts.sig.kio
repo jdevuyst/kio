@@ -8,9 +8,9 @@ v(1) {
         host type Box[X];
         host type Cell[X];
         host type Text role(str);
-        host fn old(value: Higher[Token])
-      }
-    }
+        host fn old(value: Higher[Token]);
+      };
+    };
   };
   nonbreaking {
     add {
@@ -22,18 +22,18 @@ v(1) {
         pub type { Token[A]: A { pub mk; pub get } };
         pub fn named(row: Named) -> Both[Cell];
         pub fn pass[*F](row: Both[F]) -> Both[F];
-        pub fn touch[*F](value: F[.]) -> F[.]
-      }
-    }
-  }
+        pub fn touch[*F](value: F[.]) -> F[.];
+      };
+    };
+  };
 }
 
 /// Add colliding row aliases
 v(2) {
   breaking {
     remove {
-      contacts.Token
-    }
+      contacts.Token;
+    };
   };
   nonbreaking {
     add {
@@ -41,11 +41,11 @@ v(2) {
         pub type Cell_constructor = Name & Box[Cell[.]];
         pub type Token_constructor = Name & Box[Cell[.]];
         pub fn colliding(value: Cell_constructor) -> Cell_constructor;
-        pub fn keep(value: Token_constructor) -> Token_constructor
-      }
+        pub fn keep(value: Token_constructor) -> Token_constructor;
+      };
     };
     remove {
-      contacts.old
-    }
-  }
+      contacts.old;
+    };
+  };
 }

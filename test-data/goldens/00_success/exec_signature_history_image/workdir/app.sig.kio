@@ -5,31 +5,31 @@ v(1) {
   breaking {
     add {
       mod testapi {
-        host type String role(str)
+        host type String role(str);
       };
       mod testapi/io {
         import testapi { type String };
-        host fn print(message: String)
+        host fn print(message: String);
       };
       mod testapi/main {
-        host fn retired()
-      }
-    }
+        host fn retired();
+      };
+    };
   };
   nonbreaking {
     add {
       mod testapi/main {
-        pub fn main()
-      }
-    }
-  }
+        pub fn main();
+      };
+    };
+  };
 }
 
 /// Remove the retired host requirement
 v(2) {
   nonbreaking {
     remove {
-      testapi/main.retired
-    }
-  }
+      testapi/main.retired;
+    };
+  };
 }

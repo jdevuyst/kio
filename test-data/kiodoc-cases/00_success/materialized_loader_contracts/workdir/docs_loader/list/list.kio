@@ -11,7 +11,7 @@ import docs_loader/list/core {
   fn nil;
   fn reverse_step;
   fn singleton;
-  fn uncons
+  fn uncons;
 }
 import docs_loader/list/macros/control { type Bool as Control_bool; macro if }
 import docs_loader/list/macros/match { macro match }
@@ -35,13 +35,13 @@ pub fn sub_i32(p0: I32, p1: I32) -> I32 { _rehost_gmgjhdhefpgigphdhe.sub_i32(p0,
 pub fn loop[S][R](p0: S -> (S | R), p1: S) -> R { _rehost_gmgjhdhefpgigphdhe.loop[S][R](p0, p1) }
 
 pub fn string_concat(p0: String, p1: String) -> String {
-  _rehost_gmgjhdhefpgigphdhe.string_concat(p0, p1)
+  _rehost_gmgjhdhefpgigphdhe.string_concat(p0, p1);
 }
 
 fn fold_result[A][B](default: B, present: A -> B, result: A | .) -> B {
-  match(result) {
-    (.(value: A) { present(value) }, .(_empty: .) { default })
-  }
+  match (result) {
+    (.(value: A) { present(value) }, .(_empty: .) { default });
+  };
 }
 
 // =====================================================================
@@ -52,27 +52,27 @@ fn fold_result[A][B](default: B, present: A -> B, result: A | .) -> B {
 // host `loop` rather than direct recursion. `fold_list` is that shared
 // walk; every loop-driven op below routes through it.
 fn fold_list[A][Acc](xs: List[A], seed: Acc, step: (Acc & A) -> Acc) -> Acc {
-  loop(
-  , .(state: Acc & List[A]) -> (Acc & List[A]) | Acc {
-      match(state) {
-        .(carry: Acc, rest: List[A]) {
-          match(uncons(rest)) {
-            (
-            , .(pair: A & List[A]) {
-                match(pair) {
-                  .(head: A, tl: List[A]) {
-                    widen_sum((step(carry, head), tl))[(Acc & List[A]) | Acc]
+  loop (
+    , .(state: Acc & List[A]) -> (Acc & List[A]) | Acc {
+        match (state) {
+          .(carry: Acc, rest: List[A]) {
+            match (uncons(rest)) {
+              (
+                , .(pair: A & List[A]) {
+                    match (pair) {
+                      .(head: A, tl: List[A]) {
+                        widen_sum((step(carry, head), tl))[(Acc & List[A]) | Acc];
+                      };
+                    };
                   }
-                }
-              }
-            , .(_empty: .) { widen_sum(carry)[(Acc & List[A]) | Acc] }
-            )
-          }
-        }
+                , .(_empty: .) { widen_sum(carry)[(Acc & List[A]) | Acc] }
+                );
+            };
+          };
+        };
       }
-    }
-  , (seed, xs)
-  )
+    , (seed, xs)
+    );
 }
 
 // =====================================================================
@@ -80,25 +80,25 @@ fn fold_list[A][Acc](xs: List[A], seed: Acc, step: (Acc & A) -> Acc) -> Acc {
 // =====================================================================
 /// Counts the elements in a list.
 pub fn length[A](xs: List[A]) -> I32 {
-  fold_list(
-  , xs
-  , 0
-  , .(carry: I32, x: A) -> I32 {
-      length_step(carry, .(n: I32) -> I32 { add_i32(n, 1) }, x)
-    }
-  )
+  fold_list (
+    , xs
+    , 0
+    , .(carry: I32, x: A) -> I32 {
+        length_step(carry, .(n: I32) -> I32 { add_i32(n, 1) }, x);
+      }
+    );
 }
 
 /// Reports whether the list is empty.
 pub fn null[A](xs: List[A]) -> Bool {
-  match(uncons(xs)) {
-    (.(_pair: A & List[A]) { .f }, .(_empty: .) { .t })
-  }
+  match (uncons(xs)) {
+    (.(_pair: A & List[A]) { .f }, .(_empty: .) { .t });
+  };
 }
 
 /// Reverses a list with one host loop.
 pub fn reverse[A](xs: List[A]) -> List[A] {
-  fold_list(xs, nil[A], .(carry: List[A], x: A) -> List[A] { reverse_step(carry, x) })
+  fold_list(xs, nil[A], .(carry: List[A], x: A) -> List[A] { reverse_step(carry, x) });
 }
 
 /// Returns the final element, or `()` for an empty list.
@@ -112,7 +112,7 @@ pub fn foldl[A][Acc](f: (Acc & A) -> Acc, seed: Acc, xs: List[A]) -> Acc { fold_
 
 /// Right fold implemented by reversing once and then folding left.
 pub fn foldr[A][Acc](f: (A & Acc) -> Acc, seed: Acc, xs: List[A]) -> Acc {
-  fold_list(reverse(xs), seed, .(carry: Acc, x: A) -> Acc { f(x, carry) })
+  fold_list(reverse(xs), seed, .(carry: Acc, x: A) -> Acc { f(x, carry) });
 }
 
 // =====================================================================
@@ -120,20 +120,20 @@ pub fn foldr[A][Acc](f: (A & Acc) -> Acc, seed: Acc, xs: List[A]) -> Acc {
 // =====================================================================
 /// Builds a list containing `n` copies of `x`.
 pub fn replicate[A](n: I32, x: A) -> List[A] {
-  loop(
-  , .(state: I32 & List[A]) -> (I32 & List[A]) | List[A] {
-      match(state) {
-        .(k: I32, acc: List[A]) {
-          if(lt_i32(0, k)) {
-            widen_sum((sub_i32(k, 1), cons(x, acc)))[(I32 & List[A]) | List[A]]
-          } else {
-            widen_sum(acc)[(I32 & List[A]) | List[A]]
-          }
-        }
+  loop (
+    , .(state: I32 & List[A]) -> (I32 & List[A]) | List[A] {
+        match (state) {
+          .(k: I32, acc: List[A]) {
+            if (lt_i32(0, k)) {
+              widen_sum((sub_i32(k, 1), cons(x, acc)))[(I32 & List[A]) | List[A]];
+            } else {
+              widen_sum(acc)[(I32 & List[A]) | List[A]];
+            };
+          };
+        };
       }
-    }
-  , (n, nil[A])
-  )
+    , (n, nil[A])
+    );
 }
 
 // Bounded: Kio' is strongly normalizing, so an unbounded `iterate` /
@@ -141,25 +141,28 @@ pub fn replicate[A](n: I32, x: A) -> List[A] {
 /// Builds a bounded iteration sequence of length `n`.
 pub fn iterate[A](n: I32, f: A -> A, seed: A) -> List[A] {
   let built =
-    loop(
-    , .(state: I32 & A & List[A]) -> (I32 & A & List[A]) | List[A] {
-        match(state) {
-          .(k: I32, cur_acc: A & List[A]) {
-            match(cur_acc) {
-              .(cur: A, acc: List[A]) {
-                if(lt_i32(0, k)) {
-                  widen_sum((sub_i32(k, 1), (f(cur), cons(cur, acc))))[(I32 & A & List[A]) | List[A]]
-                } else {
-                  widen_sum(acc)[(I32 & A & List[A]) | List[A]]
-                }
-              }
-            }
-          }
+    loop (
+      , .(state: I32 & A & List[A]) -> (I32 & A & List[A]) | List[A] {
+          match (state) {
+            .(k: I32, cur_acc: A & List[A]) {
+              match (cur_acc) {
+                .(cur: A, acc: List[A]) {
+                  if (lt_i32(0, k)) {
+                    widen_sum((sub_i32(k, 1), (f(cur), cons(cur, acc)))) [
+                      | (I32 & A & List[A])
+                      | List[A]
+                      ];
+                  } else {
+                    widen_sum(acc)[(I32 & A & List[A]) | List[A]];
+                  };
+                };
+              };
+            };
+          };
         }
-      }
-    , (n, (seed, nil[A]))
-    );
-  reverse(built)
+      , (n, (seed, nil[A]))
+      );
+  reverse(built);
 }
 
 // =====================================================================
@@ -167,97 +170,99 @@ pub fn iterate[A](n: I32, f: A -> A, seed: A) -> List[A] {
 // =====================================================================
 /// Maps a function over the list while preserving element order.
 pub fn map[A][B](f: A -> B, xs: List[A]) -> List[B] {
-  reverse(fold_list(xs, nil[B], .(carry: List[B], x: A) -> List[B] { map_step(carry, f, x) }))
+  reverse(fold_list(xs, nil[B], .(carry: List[B], x: A) -> List[B] { map_step(carry, f, x) }));
 }
 
 /// Keeps elements accepted by `keep`.
 pub fn filter[A](keep: A -> Bool, xs: List[A]) -> List[A] {
-  reverse(fold_list(
-  , xs
-  , nil[A]
-  , .(carry: List[A], x: A) -> List[A] {
-      if(keep(x)) { cons(x, carry) } else { carry }
-    }
-  ))
+  reverse (
+    , fold_list (
+        , xs
+        , nil[A]
+        , .(carry: List[A], x: A) -> List[A] {
+            if (keep(x)) { cons(x, carry) } else { carry };
+          }
+        )
+    );
 }
 
 /// Appends two lists, sharing the right-hand tail.
 pub fn append[A](xs: List[A], ys: List[A]) -> List[A] {
   let rev_xs = fold_list(xs, nil[A], .(carry: List[A], x: A) -> List[A] { reverse_step(carry, x) });
-  fold_list(rev_xs, ys, .(carry: List[A], x: A) -> List[A] { append_step(carry, x) })
+  fold_list(rev_xs, ys, .(carry: List[A], x: A) -> List[A] { append_step(carry, x) });
 }
 
 // =====================================================================
 // Filtering by position: take / drop / split_at
 // =====================================================================
 fn take_advance[A](k: I32, acc: List[A], rest: List[A]) -> ((I32 & List[A]) & List[A]) | List[A] {
-  match(uncons(rest)) {
+  match (uncons(rest)) {
     (
-    , .(pair: A & List[A]) {
-        match(pair) {
-          .(h: A, tl: List[A]) {
-            widen_sum(((sub_i32(k, 1), cons(h, acc)), tl))[((I32 & List[A]) & List[A]) | List[A]]
-          }
+      , .(pair: A & List[A]) {
+          match (pair) {
+            .(h: A, tl: List[A]) {
+              widen_sum(((sub_i32(k, 1), cons(h, acc)), tl))[((I32 & List[A]) & List[A]) | List[A]];
+            };
+          };
         }
-      }
-    , .(_empty: .) { widen_sum(acc)[((I32 & List[A]) & List[A]) | List[A]] }
-    )
-  }
+      , .(_empty: .) { widen_sum(acc)[((I32 & List[A]) & List[A]) | List[A]] }
+      );
+  };
 }
 
 /// Returns the prefix of length `n`, or the full list when shorter.
 pub fn take[A](n: I32, xs: List[A]) -> List[A] {
   let built =
-    loop(
-    , .(state: (I32 & List[A]) & List[A]) -> ((I32 & List[A]) & List[A]) | List[A] {
-        match(state) {
-          .(cnt_acc: I32 & List[A], rest: List[A]) {
-            match(cnt_acc) {
-              .(k: I32, acc: List[A]) {
-                if(lt_i32(0, k)) {
-                  take_advance(k, acc, rest)
-                } else {
-                  widen_sum(acc)[((I32 & List[A]) & List[A]) | List[A]]
-                }
-              }
-            }
-          }
+    loop (
+      , .(state: (I32 & List[A]) & List[A]) -> ((I32 & List[A]) & List[A]) | List[A] {
+          match (state) {
+            .(cnt_acc: I32 & List[A], rest: List[A]) {
+              match (cnt_acc) {
+                .(k: I32, acc: List[A]) {
+                  if (lt_i32(0, k)) {
+                    take_advance(k, acc, rest);
+                  } else {
+                    widen_sum(acc)[((I32 & List[A]) & List[A]) | List[A]];
+                  };
+                };
+              };
+            };
+          };
         }
-      }
-    , ((n, nil[A]), xs)
-    );
-  reverse(built)
+      , ((n, nil[A]), xs)
+      );
+  reverse(built);
 }
 
 fn drop_advance[A](k: I32, rest: List[A]) -> (I32 & List[A]) | List[A] {
-  match(uncons(rest)) {
+  match (uncons(rest)) {
     (
-    , .(pair: A & List[A]) {
-        match(pair) {
-          .(_h: A, tl: List[A]) { widen_sum((sub_i32(k, 1), tl))[(I32 & List[A]) | List[A]] }
+      , .(pair: A & List[A]) {
+          match (pair) {
+            .(_h: A, tl: List[A]) { widen_sum((sub_i32(k, 1), tl))[(I32 & List[A]) | List[A]] };
+          };
         }
-      }
-    , .(_empty: .) { widen_sum(nil[A])[(I32 & List[A]) | List[A]] }
-    )
-  }
+      , .(_empty: .) { widen_sum(nil[A])[(I32 & List[A]) | List[A]] }
+      );
+  };
 }
 
 /// Drops the first `n` elements and returns the surviving tail.
 pub fn drop[A](n: I32, xs: List[A]) -> List[A] {
-  loop(
-  , .(state: I32 & List[A]) -> (I32 & List[A]) | List[A] {
-      match(state) {
-        .(k: I32, rest: List[A]) {
-          if(lt_i32(0, k)) {
-            drop_advance(k, rest)
-          } else {
-            widen_sum(rest)[(I32 & List[A]) | List[A]]
-          }
-        }
+  loop (
+    , .(state: I32 & List[A]) -> (I32 & List[A]) | List[A] {
+        match (state) {
+          .(k: I32, rest: List[A]) {
+            if (lt_i32(0, k)) {
+              drop_advance(k, rest);
+            } else {
+              widen_sum(rest)[(I32 & List[A]) | List[A]];
+            };
+          };
+        };
       }
-    }
-  , (n, xs)
-  )
+    , (n, xs)
+    );
 }
 
 // =====================================================================
@@ -265,78 +270,78 @@ pub fn drop[A](n: I32, xs: List[A]) -> List[A] {
 // =====================================================================
 /// Reports whether `target` appears under the caller's equality predicate.
 pub fn elem[A](eq: (A & A) -> Bool, target: A, xs: List[A]) -> Bool {
-  fold_list(
-  , xs
-  , .f
-  , .(found: Bool, x: A) -> Bool {
-      if(found) { .t } else { eq(target, x) }
-    }
-  )
+  fold_list (
+    , xs
+    , .f
+    , .(found: Bool, x: A) -> Bool {
+        if (found) { .t } else { eq(target, x) };
+      }
+    );
 }
 
 /// Returns the first element accepted by `pred`, or `()`.
 pub fn find[A](pred: A -> Bool, xs: List[A]) -> A | . {
-  fold_list(
-  , xs
-  , widen_sum(())[A | .]
-  , .(found: A | ., x: A) -> A | . {
-      fold_result(
-      , if(pred(x)) { widen_sum(x)[A | .] } else { widen_sum(())[A | .] }
-      , .(y: A) -> A | . { widen_sum(y)[A | .] }
-      , found
-      )
-    }
-  )
+  fold_list (
+    , xs
+    , widen_sum(())[A | .]
+    , .(found: A | ., x: A) -> A | . {
+        fold_result (
+          , if (pred(x)) { widen_sum(x)[A | .] } else { widen_sum(())[A | .] }
+          , .(y: A) -> A | . { widen_sum(y)[A | .] }
+          , found
+          );
+      }
+    );
 }
 
 /// Returns the element at zero-based index `i`, or `()`.
 pub fn at[A](i: I32, xs: List[A]) -> A | . {
   let final =
-    fold_list(
-    , xs
-    , (0, widen_sum(())[A | .])
-    , .(index_result: I32 & (A | .), x: A) -> I32 & (A | .) {
-        match(index_result) {
-          .(j: I32, result: A | .) {
-            if(eq_i32(i, j)) {
-              (add_i32(j, 1), widen_sum(x)[A | .])
-            } else {
-              (add_i32(j, 1), result)
-            }
-          }
+    fold_list (
+      , xs
+      , (0, widen_sum(())[A | .])
+      , .(index_result: I32 & (A | .), x: A) -> I32 & (A | .) {
+          match (index_result) {
+            .(j: I32, result: A | .) {
+              if (eq_i32(i, j)) {
+                (add_i32(j, 1), widen_sum(x)[A | .]);
+              } else {
+                (add_i32(j, 1), result);
+              };
+            };
+          };
         }
-      }
-    );
-  match(final) {
-    .(_j: I32, result: A | .) { result }
-  }
+      );
+  match (final) {
+    .(_j: I32, result: A | .) { result };
+  };
 }
 
 /// Returns the first index whose element equals `target`, or `()`.
 pub fn index_of[A](eq: (A & A) -> Bool, target: A, xs: List[A]) -> I32 | . {
   let final =
-    fold_list(
-    , xs
-    , (0, widen_sum(())[I32 | .])
-    , .(index_result: I32 & (I32 | .), x: A) -> I32 & (I32 | .) {
-        match(index_result) {
-          .(j: I32, result: I32 | .) {
-            fold_result(
-            , if(eq(target, x)) {
-                (add_i32(j, 1), widen_sum(j)[I32 | .])
-              } else {
-                (add_i32(j, 1), widen_sum(())[I32 | .])
-              }
-            , .(found: I32) -> I32 & (I32 | .) { (add_i32(j, 1), widen_sum(found)[I32 | .]) }
-            , result
-            )
-          }
+    fold_list (
+      , xs
+      , (0, widen_sum(())[I32 | .])
+      , .(index_result: I32 & (I32 | .), x: A) -> I32 & (I32 | .) {
+          match (index_result) {
+            .(j: I32, result: I32 | .) {
+              fold_result (
+                , if (eq(target, x)) {
+                    (add_i32(j, 1), widen_sum(j)[I32 | .]);
+                  } else {
+                    (add_i32(j, 1), widen_sum(())[I32 | .]);
+                  }
+                , .(found: I32) -> I32 & (I32 | .) { (add_i32(j, 1), widen_sum(found)[I32 | .]) }
+                , result
+                );
+            };
+          };
         }
-      }
-    );
-  match(final) {
-    .(_j: I32, result: I32 | .) { result }
-  }
+      );
+  match (final) {
+    .(_j: I32, result: I32 | .) { result };
+  };
 }
 
 // =====================================================================
@@ -346,22 +351,22 @@ pub fn index_of[A](eq: (A & A) -> Bool, target: A, xs: List[A]) -> I32 | . {
 pub fn to_string[A](show: A -> String, xs: List[A]) -> String {
   let cc = string_concat;
   let final =
-    fold_list(
-    , xs
-    , (.f, "")
-    , .(carry: Bool & String, x: A) -> Bool & String {
-        match(carry) {
-          .(seen: Bool, body: String) {
-            if(seen) { (.t, cc(body, cc(", ", show(x)))) } else { (.t, show(x)) }
-          }
+    fold_list (
+      , xs
+      , (.f, "")
+      , .(carry: Bool & String, x: A) -> Bool & String {
+          match (carry) {
+            .(seen: Bool, body: String) {
+              if (seen) { (.t, cc(body, cc(", ", show(x)))) } else { (.t, show(x)) };
+            };
+          };
         }
-      }
-    );
+      );
   let body =
-    match(final) {
-      .(_seen: Bool, body: String) { body }
+    match (final) {
+      .(_seen: Bool, body: String) { body };
     };
-  string_concat("[", string_concat(body, "]"))
+  string_concat("[", string_concat(body, "]"));
 }
 
 // =====================================================================
@@ -416,7 +421,7 @@ pub op_var [] { foldr prepend empty }
 // touches no loop.
 equiv head_singleton[T](x: T) {
   head(singleton(x));
-  widen_sum(x)[T | .]
+  widen_sum(x)[T | .];
 }
 
 // =====================================================================

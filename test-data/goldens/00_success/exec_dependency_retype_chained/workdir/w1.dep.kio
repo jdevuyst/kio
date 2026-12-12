@@ -1,7 +1,7 @@
 dep w1;
 
 source {
-  path "../library/w1/w1.pkg.kio"
+  path "../library/w1/w1.pkg.kio";
 }
 
 rehost w1/store to testapi;

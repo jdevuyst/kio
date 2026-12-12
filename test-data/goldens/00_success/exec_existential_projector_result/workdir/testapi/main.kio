@@ -13,41 +13,41 @@ fn returned(value: Pack) -> [R] ([U] U -> R) -> R { Pack.get(value) }
 
 fn passed(unpack: [R] ([U] U -> R) -> R) {
   unpack(.[U](_payload: U) { io.print("passed-first\n") });
-  unpack(.[U](_payload: U) { io.print("passed-second\n") })
+  unpack(.[U](_payload: U) { io.print("passed-second\n") });
 }
 
 fn direct(value: Pack) {
-  Pack.get(value)(.[U](_payload: U) { io.print("direct\n") })
+  Pack.get(value)(.[U](_payload: U) { io.print("direct\n") });
 }
 
 fn stored() {
   let unpack = Pack.get(marked_pack());
   unpack(.[U](_payload: U) { io.print("stored-first\n") });
-  unpack(.[U](_payload: U) { io.print("stored-second\n") })
+  unpack(.[U](_payload: U) { io.print("stored-second\n") });
 }
 
 fn returned_result(value: Pack) {
   let unpack = returned(value);
   unpack(.[U](_payload: U) { io.print("returned-first\n") });
-  unpack(.[U](_payload: U) { io.print("returned-second\n") })
+  unpack(.[U](_payload: U) { io.print("returned-second\n") });
 }
 
 fn specialized(value: Pack) {
   let unpack = Pack.get(value)[.];
   unpack(.[U](_payload: U) { io.print("specialized-first\n") });
-  unpack(.[U](_payload: U) { io.print("specialized-second\n") })
+  unpack(.[U](_payload: U) { io.print("specialized-second\n") });
 }
 
 fn qualified(value: remote.Pack[String]) {
   let unpack = remote.Pack.get(value);
   io.print(unpack(.[U](message: String, _payload: U) { message }));
-  io.print(unpack(.[U](message: String, _payload: U) { message }))
+  io.print(unpack(.[U](message: String, _payload: U) { message }));
 }
 
 fn forwarded(value: Forwarded[String]) {
   let unpack = Forwarded.get(value);
   io.print(unpack(.[U](message: String, _payload: U) { message }));
-  io.print(unpack(.[U](message: String, _payload: U) { message }))
+  io.print(unpack(.[U](message: String, _payload: U) { message }));
 }
 
 pub fn main() {
@@ -58,5 +58,5 @@ pub fn main() {
   specialized(Pack.mk(()));
   qualified(remote.Pack.mk(("qualified\n", ())));
   selected(remote.Pack.mk(("selected\n", ())));
-  forwarded(Forwarded.mk(("forwarded\n", ())))
+  forwarded(Forwarded.mk(("forwarded\n", ())));
 }

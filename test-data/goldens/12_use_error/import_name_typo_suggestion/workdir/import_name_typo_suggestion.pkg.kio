@@ -3,6 +3,6 @@ pkg import_name_typo_suggestion;
 build {
   target js {
     out "out/js/";
-    baseline es2020
-  }
+    baseline es2020;
+  };
 }

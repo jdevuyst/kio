@@ -28,37 +28,37 @@ pub fn empty() -> Active { lst.nil[I32] }
 /// tall as, which keeps the list descending and puts a new tallest roof at the
 /// head.
 pub rec(loop) fn add(h: I32, xs: Active) -> Active {
-  match(xs.>lst.List.get) {
+  match (xs.>lst.List.get) {
     (
-    , .(head: I32, rest: Active) {
-        if(leq_i32(head, h)) {
-          lst.cons(h, lst.cons(head, rest))
-        } else {
-          lst.cons(head, recur(cont) add(h, rest))
+      , .(head: I32, rest: Active) {
+          if (leq_i32(head, h)) {
+            lst.cons(h, lst.cons(head, rest));
+          } else {
+            lst.cons(head, recur(cont) add(h, rest));
+          };
         }
-      }
-    , .(_empty: .) { lst.cons(h, lst.nil[I32]) }
-    )
-  }
+      , .(_empty: .) { lst.cons(h, lst.nil[I32]) }
+      );
+  };
 }
 
 /// Withdraw one roof of height `h` — the first entry that equals it, and only
 /// that entry. Every other copy of `h` stays standing.
 pub rec(loop) fn drop(h: I32, xs: Active) -> Active {
-  match(xs.>lst.List.get) {
+  match (xs.>lst.List.get) {
     (
-    , .(head: I32, rest: Active) {
-        if(logic.eq(head, h)) { rest } else { lst.cons(head, recur(cont) drop(h, rest)) }
-      }
-    , .(_empty: .) { lst.nil[I32] }
-    )
-  }
+      , .(head: I32, rest: Active) {
+          if (logic.eq(head, h)) { rest } else { lst.cons(head, recur(cont) drop(h, rest)) };
+        }
+      , .(_empty: .) { lst.nil[I32] }
+      );
+  };
 }
 
 /// The silhouette's height right now: the tallest roof overhead, or ground
 /// level when the sweep stands in a gap with nothing above it.
 pub fn peak(xs: Active) -> I32 {
-  match(xs.>lst.List.get) {
-    (.(head: I32, _rest: Active) { head }, .(_empty: .) { 0 })
-  }
+  match (xs.>lst.List.get) {
+    (.(head: I32, _rest: Active) { head }, .(_empty: .) { 0 });
+  };
 }

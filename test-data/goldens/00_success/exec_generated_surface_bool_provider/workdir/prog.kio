@@ -33,5 +33,5 @@ host type String role(str);
 host fn print_i32(value: I32);
 
 pub fn main() {
-  print_i32(__if_then_else__[Bool][I32](.t[Bool], .() { 1[I32] }, .() { 2[I32] }))
+  print_i32(__if_then_else__[Bool][I32](.t[Bool], .() { 1[I32] }, .() { 2[I32] }));
 }

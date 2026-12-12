@@ -7,11 +7,11 @@ build {
     out "out/python/";
     baseline v3_10;
     naming {
-      package "KIO_STATIC"
-    }
-  }
+      package "KIO_STATIC";
+    };
+  };
 }
 
 bridge {
-  main
+  main;
 }

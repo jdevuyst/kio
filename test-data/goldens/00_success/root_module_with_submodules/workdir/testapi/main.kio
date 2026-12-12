@@ -7,5 +7,5 @@ import testapi/io { fn print }
 
 pub fn main() {
   let a = identity("root module with submodules: ok\n"[String]);
-  print(keep_first(a, "unused"))
+  print(keep_first(a, "unused"));
 }

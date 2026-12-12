@@ -1,7 +1,7 @@
 dep option;
 
 source {
-  path "../../../../poc/option/workdir/option.pkg.kio"
+  path "../../../../poc/option/workdir/option.pkg.kio";
 }
 
 rehost option/macros/control to testapi;

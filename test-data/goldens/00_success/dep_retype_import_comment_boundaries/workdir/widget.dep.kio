@@ -1,7 +1,7 @@
 dep widget;
 
 source {
-  path "../library/widget.pkg.kio"
+  path "../library/widget.pkg.kio";
 }
 
 retype widget/store.A to core/a.A;

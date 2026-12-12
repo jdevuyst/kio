@@ -3,5 +3,5 @@ mod main;
 import macros { macro observe }
 
 pub fn witness() {
-  observe(.[A](value: A) { value })
+  observe(.[A](value: A) { value });
 }

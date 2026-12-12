@@ -30,9 +30,9 @@ fn wrap[A](v: A) -> Boxed[A] { widen_sum(v) }
 fn box_fn(f: I32 -> I32) -> Boxed[I32 -> I32] { widen_sum(f) }
 
 fn run_boxed(b: Boxed[I32 -> I32], x: I32) -> I32 {
-  match(b) {
-    (.(g: I32 -> I32) { g(x) }, .(n: I32) { n })
-  }
+  match (b) {
+    (.(g: I32 -> I32) { g(x) }, .(n: I32) { n });
+  };
 }
 
 pub fn main() {
@@ -46,5 +46,5 @@ pub fn main() {
   print(int_to_string(run_boxed(wrap(inc), 9)));
   print("\n");
   // Box a signature-param fn through `box_fn`, recover it, and apply.
-  print(int_to_string(run_boxed(box_fn(inc), 100)))
+  print(int_to_string(run_boxed(box_fn(inc), 100)));
 }

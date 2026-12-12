@@ -15,5 +15,5 @@ pub fn main() {
   print(report.window_line(beta));
   print(report.window_line(gamma));
   print(report.winner_line(winner));
-  print("summary release=2 frozen=1\n")
+  print("summary release=2 frozen=1\n");
 }

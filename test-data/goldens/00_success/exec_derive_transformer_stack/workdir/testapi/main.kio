@@ -33,55 +33,69 @@ pub type { Pure[*F]: [A] A -> F[A] { pub mk; pub get } }
 pub type { Monad[*F]: [A][B] (F[A] & (A -> F[B])) -> F[B] { pub mk; pub get } }
 
 fn maybe_pure() -> Pure[Maybe] {
-  Pure.mk(.[A](x) { Maybe.mk(__right__[.][A](x)) })
+  Pure.mk(.[A](x) { Maybe.mk(__right__[.][A](x)) });
 }
 
 fn maybe_monad() -> Monad[Maybe] {
-  Monad.mk[Maybe](.[A][B](m, k) {
-    __either__[.][A][Maybe[B]](Maybe.get(m), .(_u) { Maybe.mk(__left__[.][B](())) }, .(x) { k(x) })
-  })
+  Monad.mk[Maybe] (
+    , .[A][B](m, k) {
+        __either__[.][A][Maybe[B]] (
+          , Maybe.get(m)
+          , .(_u) { Maybe.mk(__left__[.][B](())) }
+          , .(x) { k(x) }
+          );
+      }
+    );
 }
 
 fn maybe_t_pure[*M](inner: Pure[M]) -> Pure[Maybe_t[M]] {
-  Pure.mk[Maybe_t[M]](.[A](x) { Maybe_t.mk[M][A](Pure.get(inner)(__right__[.][A](x))) })
+  Pure.mk[Maybe_t[M]](.[A](x) { Maybe_t.mk[M][A](Pure.get(inner)(__right__[.][A](x))) });
 }
 
 fn maybe_t_monad[*M](inner: Monad[M], inner_pure: Pure[M]) -> Monad[Maybe_t[M]] {
-  Monad.mk[Maybe_t[M]](.[A][B](m_val, k) {
-    let stepped =
-      Monad.get(inner)[. | A][. | B](
-      , Maybe_t.get[M][A](m_val)
-      , .(opt) {
-          __either__[.][A][M[. | B]](
-          , opt
-          , .(_u) { Pure.get(inner_pure)(__left__[.][B](())) }
-          , .(x) { Maybe_t.get[M][B](k(x)) }
-          )
-        }
-      );
-    Maybe_t.mk[M][B](stepped)
-  })
+  Monad.mk[Maybe_t[M]] (
+    , .[A][B](m_val, k) {
+        let stepped =
+          Monad.get(inner)[. | A][. | B] (
+            , Maybe_t.get[M][A](m_val)
+            , .(opt) {
+                __either__[.][A][M[. | B]] (
+                  , opt
+                  , .(_u) { Pure.get(inner_pure)(__left__[.][B](())) }
+                  , .(x) { Maybe_t.get[M][B](k(x)) }
+                  );
+              }
+            );
+        Maybe_t.mk[M][B](stepped);
+      }
+    );
 }
 
 fn state_t_pure[S][*M](inner: Pure[M]) -> Pure[State_t[S][M]] {
-  Pure.mk[State_t[S][M]](.[A](x) {
-    State_t.mk[S][M][A](.(st) { Pure.get(inner)(__pair__[S][A](st, x)) })
-  })
+  Pure.mk[State_t[S][M]] (
+    , .[A](x) {
+        State_t.mk[S][M][A](.(st) { Pure.get(inner)(__pair__[S][A](st, x)) });
+      }
+    );
 }
 
 fn state_t_monad[S][*M](inner: Monad[M], _inner_pure: Pure[M]) -> Monad[State_t[S][M]] {
-  Monad.mk[State_t[S][M]](.[A][B](m_val, k) {
-    State_t.mk[S][M][B](.(st) {
-      Monad.get(inner)[S & A][S & B](
-      , State_t.get[S][M][A](m_val)(st)
-      , .(pair) {
-          let st2 = __fst__[S][A](pair);
-          let x = __snd__[S][A](pair);
-          State_t.get[S][M][B](k(x))(st2)
-        }
-      )
-    })
-  })
+  Monad.mk[State_t[S][M]] (
+    , .[A][B](m_val, k) {
+        State_t.mk[S][M][B] (
+          , .(st) {
+              Monad.get(inner)[S & A][S & B] (
+                , State_t.get[S][M][A](m_val)(st)
+                , .(pair) {
+                    let st2 = __fst__[S][A](pair);
+                    let x = __snd__[S][A](pair);
+                    State_t.get[S][M][B](k(x))(st2);
+                  }
+                );
+            }
+          );
+      }
+    );
 }
 
 // Derive the `Monad` and `Pure` instances for the three-level stack, lift
@@ -100,17 +114,17 @@ fn run() -> String {
   let inner_action = run_fn(0[Int]);
   let maybe_layer = Maybe_t.get[Maybe][Int & String](inner_action);
   let outer_opt = Maybe.get(maybe_layer);
-  __either__[.][. | (Int & String)][String](
-  , outer_opt
-  , .(_u) { "empty outer\n"[String] }
-  , .(inner_opt) {
-      __either__[.][Int & String][String](
-      , inner_opt
-      , .(_u2) { "empty inner\n"[String] }
-      , .(pair) { __snd__[Int][String](pair) }
-      )
-    }
-  )
+  __either__[.][. | (Int & String)][String] (
+    , outer_opt
+    , .(_u) { "empty outer\n"[String] }
+    , .(inner_opt) {
+        __either__[.][Int & String][String] (
+          , inner_opt
+          , .(_u2) { "empty inner\n"[String] }
+          , .(pair) { __snd__[Int][String](pair) }
+          );
+      }
+    );
 }
 
 pub fn main() { print(run()) }

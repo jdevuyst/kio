@@ -4,44 +4,44 @@ v(1) {
   nonbreaking {
     add {
       mod printer {
-        host fn print()
-      }
-    }
-  }
+        host fn print();
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     add {
       mod audit {
-        host fn print()
+        host fn print();
       };
       mod main {
-        pub fn run()
-      }
-    }
-  }
+        pub fn run();
+      };
+    };
+  };
 }
 
 v(3) {
   nonbreaking {
     remove {
-      printer.print
-    }
-  }
+      printer.print;
+    };
+  };
 }
 
 v(4) {
   breaking {
     remove {
-      audit.print
-    }
+      audit.print;
+    };
   };
   nonbreaking {
     add {
       mod audit {
-        host fn print()
-      }
-    }
-  }
+        host fn print();
+      };
+    };
+  };
 }

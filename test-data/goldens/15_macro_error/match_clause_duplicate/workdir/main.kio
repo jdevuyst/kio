@@ -5,8 +5,8 @@ import macros/match { macro match }
 type { Value: .; Other: . }
 
 fn run(input: Value) {
-  match(input) {
+  match (input) {
     .(_first: Value) { () };
-    .(_second: Value) { () }
-  }
+    .(_second: Value) { () };
+  };
 }

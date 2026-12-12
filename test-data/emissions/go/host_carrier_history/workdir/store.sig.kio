@@ -8,10 +8,10 @@ v(1) {
         pub type Unsafe_box_from_native = . & .;
         pub fn consume(ready: .)(lookup: Box[. -> .]);
         pub fn detail();
-        pub fn keep[T](ready: .)(value: Box[T]) -> Box[T]
-      }
-    }
-  }
+        pub fn keep[T](ready: .)(value: Box[T]) -> Box[T];
+      };
+    };
+  };
 }
 
 v(2) {
@@ -19,14 +19,14 @@ v(2) {
     add {
       mod after {
         host type Box[T];
-        pub fn keep[T](value: Box[T]) -> Box[T]
+        pub fn keep[T](value: Box[T]) -> Box[T];
       };
       mod before {
-        pub fn consume_lookup_callback_view()
+        pub fn consume_lookup_callback_view();
       };
       mod before/detail {
-        host type Cell
-      }
-    }
-  }
+        host type Cell;
+      };
+    };
+  };
 }

@@ -10,18 +10,18 @@ v(1) {
         pub type Record = Label[.] & Rank[.];
         pub fn choose(value: Label[.] | Rank[.]) -> Label[.] | Rank[.];
         pub fn keep[A](value: A) -> A;
-        pub fn lookup(value: Record | Missing) -> Record | Missing
-      }
-    }
-  }
+        pub fn lookup(value: Record | Missing) -> Record | Missing;
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     add {
       mod api {
-        pub type Lookup_arg0_record_value = . & .
-      }
-    }
-  }
+        pub type Lookup_arg0_record_value = . & .;
+      };
+    };
+  };
 }

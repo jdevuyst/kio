@@ -12,10 +12,10 @@ rec(loop) {
     print("shared-second-before");
     let result = recur(cont) third(value);
     print("shared-second-after");
-    result
+    result;
   };
   fn third(value: .) { print("shared-third-effect"); recur fourth(value) };
-  fn fourth(value: .) { print("shared-fourth-effect"); value }
+  fn fourth(value: .) { print("shared-fourth-effect"); value };
 }
 
 pub fn main() { first(()); second(()); third(()); fourth(()) }

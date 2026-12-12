@@ -14,5 +14,5 @@ pub fn main() {
   print("\n");
   print(int_to_string(3.>mul(4).>identity));
   // mul(3, 4) = 12
-  print("\n")
+  print("\n");
 }

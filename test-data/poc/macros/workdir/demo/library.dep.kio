@@ -1,7 +1,7 @@
 dep library;
 
 source {
-  path "../macros.pkg.kio"
+  path "../macros.pkg.kio";
 }
 
 rehost library/control to testapi;

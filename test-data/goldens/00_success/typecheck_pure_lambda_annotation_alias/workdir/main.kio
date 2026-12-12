@@ -7,7 +7,7 @@ type Good = .;
 pure fn apply(f: Good -> .) { f(()) }
 
 pure fn test() {
-  apply(.(_x: Bad) -> . { () })
+  apply(.(_x: Bad) -> . { () });
 }
 
 pub fn main() { test() }

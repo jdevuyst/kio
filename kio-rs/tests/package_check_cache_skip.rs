@@ -1129,7 +1129,7 @@ fn user_macro_natural_result_memo_reuses_the_same_caller_binder() {
         .expect("read emitted same-caller natural-result calls");
     assert!(
         emitted.contains(
-            "pub fn run[A](first: A, second: A) -> A {\n  let first_result = first;\n  let second_result = second;\n  second_result\n}"
+            "pub fn run[A](first: A, second: A) -> A {\n  let first_result = first;\n  let second_result = second;\n  second_result;\n}"
         ),
         "memo replay must substitute the second call's value under the same A scope: {emitted}"
     );

@@ -21,5 +21,5 @@ pub fn main() {
   // signatures, so it stays the host type — the emitted host trait must
   // demand a `bool` here, not the `flag` structural sum.
   print(string_concat("host eq   = ", string_concat(bool_to_string(string_eq("a", "a")), "\n")));
-  print(string_concat("host neq  = ", string_concat(bool_to_string(string_eq("a", "b")), "\n")))
+  print(string_concat("host neq  = ", string_concat(bool_to_string(string_eq("a", "b")), "\n")));
 }

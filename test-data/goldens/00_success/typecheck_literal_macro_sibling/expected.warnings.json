@@ -3,12 +3,12 @@
     "reason": "The private declarations are the compiler acceptance examples for literal inference across arguments to a call.",
     "source": [
       ["main.kio", "UnusedPrivateDeclaration", 108, 120, "natural_impl"],
-      ["main.kio", "UnusedPrivateDeclaration", 311, 322, "ignore_impl"],
-      ["main.kio", "UnusedPrivateDeclaration", 537, 540, "run"],
-      ["main.kio", "UnusedPrivateDeclaration", 588, 599, "hidden_left"],
-      ["main.kio", "UnusedPrivateDeclaration", 655, 667, "hidden_right"],
-      ["main.kio", "UnusedPrivateDeclaration", 723, 739, "hidden_pair_left"],
-      ["main.kio", "UnusedPrivateDeclaration", 801, 818, "hidden_pair_right"]
+      ["main.kio", "UnusedPrivateDeclaration", 312, 323, "ignore_impl"],
+      ["main.kio", "UnusedPrivateDeclaration", 549, 552, "run"],
+      ["main.kio", "UnusedPrivateDeclaration", 600, 611, "hidden_left"],
+      ["main.kio", "UnusedPrivateDeclaration", 667, 679, "hidden_right"],
+      ["main.kio", "UnusedPrivateDeclaration", 735, 751, "hidden_pair_left"],
+      ["main.kio", "UnusedPrivateDeclaration", 813, 830, "hidden_pair_right"]
     ]
   }
 }

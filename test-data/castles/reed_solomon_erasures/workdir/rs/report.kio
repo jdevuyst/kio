@@ -17,11 +17,11 @@ import testapi/io as io;
 import testapi/text as text;
 
 fn line(prefix: String, value: String) {
-  io.print(value.>text.string_concat("\n").>>text.string_concat(prefix))
+  io.print(value.>text.string_concat("\n").>>text.string_concat(prefix));
 }
 
 fn yes_no(value: Bool) -> String {
-  if(value) { "yes" } else { "no" }
+  if (value) { "yes" } else { "no" };
 }
 
 fn integers(values: c.List[I32]) -> String { l.to_string(fmt.int_to_string, values) }
@@ -29,35 +29,35 @@ fn integers(values: c.List[I32]) -> String { l.to_string(fmt.int_to_string, valu
 fn samples(values: s.Word) -> String { l.to_string(s.show, values) }
 
 fn matches_message(message: p.Polynomial, word: s.Word) -> Bool {
-  l.foldl(
-  , .(ok, sample) {
-      if(ok) {
-        f.equal(
-        , p.horner(message, sample.>select { s.Coordinate.get })
-        , sample.>select { s.Value.get }
-        )
-      } else {
-        .f
+  l.foldl (
+    , .(ok, sample) {
+        if (ok) {
+          f.equal (
+            , p.horner(message, sample.>select { s.Coordinate.get })
+            , sample.>select { s.Value.get }
+            );
+        } else {
+          .f;
+        };
       }
-    }
-  , .t
-  , word
-  )
+    , .t
+    , word
+    );
 }
 
 fn altered_erasure(message: p.Polynomial, erased: s.Word) {
-  match(c.head(erased)) {
+  match (c.head(erased)) {
     .(sample: s.Sample) {
       let changed =
         (
-        , s.Coordinate.mk(sample.>select { s.Coordinate.get })
-        , s.Value.mk(f.add(sample.>select { s.Value.get }, 1))
-        );
-      let .(caught: Bool) = if(matches_message(message, c.singleton(changed))) { .f } else { .t };
-      line("  altered erased symbol rejected = ", yes_no(caught))
+          , s.Coordinate.mk(sample.>select { s.Coordinate.get })
+          , s.Value.mk(f.add(sample.>select { s.Value.get }, 1))
+          );
+      let .(caught: Bool) = if (matches_message(message, c.singleton(changed))) { .f } else { .t };
+      line("  altered erased symbol rejected = ", yes_no(caught));
     };
-    .{ line("  erased symbols = ", "none") }
-  }
+    .{ line("  erased symbols = ", "none") };
+  };
 }
 
 fn accepted(frame: input.Frame, decoded: recovery.Decoded) -> Bool {
@@ -69,67 +69,71 @@ fn accepted(frame: input.Frame, decoded: recovery.Decoded) -> Bool {
   line("  recovered coefficients = ", integers(decoded.>select { recovery.Coefficients.get }));
   line("  erased symbols recovered = ", samples(erased));
   line("  repaired = ", samples(repaired));
-  line(
-  , "  surviving evaluations checked = "
-  , fmt.int_to_string(decoded.>select { recovery.Verified.get })
-  );
-  line(
-  , "  surplus evaluations checked = "
-  , fmt.int_to_string(a.sub_i32(
-    , decoded.>select { recovery.Verified.get }
-    , frame.>select { input.Dimension.get }
-    ))
-  );
-  line(
-  , "  message restored = "
-  , yes_no(p.equal(message, decoded.>select { recovery.Coefficients.get }))
-  );
+  line (
+    , "  surviving evaluations checked = "
+    , fmt.int_to_string(decoded.>select { recovery.Verified.get })
+    );
+  line (
+    , "  surplus evaluations checked = "
+    , fmt.int_to_string (
+        , a.sub_i32 (
+            , decoded.>select { recovery.Verified.get }
+            , frame.>select { input.Dimension.get }
+            )
+        )
+    );
+  line (
+    , "  message restored = "
+    , yes_no(p.equal(message, decoded.>select { recovery.Coefficients.get }))
+    );
   line("  codeword restored = ", yes_no(p.equal(s.values(encoded), s.values(repaired))));
   line("  erased evaluations verified = ", yes_no(matches_message(message, erased)));
   altered_erasure(message, erased);
   line("  status = ", "recovered");
-  .t
+  .t;
 }
 
 pub fn run(frame: input.Frame) -> Bool {
   line("frame ", frame.>select { input.Name.get });
-  line(
-  , "  F17 code: k="
-  , text.string_concat(
-    , fmt.int_to_string(frame.>select { input.Dimension.get })
-    , text.string_concat(
-      , " n="
-      , fmt.int_to_string(l.length(frame.>select { input.Coordinates.get }))
-      )
-    )
-  );
+  line (
+    , "  F17 code: k="
+    , text.string_concat (
+        , fmt.int_to_string(frame.>select { input.Dimension.get })
+        , text.string_concat (
+            , " n="
+            , fmt.int_to_string(l.length(frame.>select { input.Coordinates.get }))
+            )
+        )
+    );
   line("  message coefficients = ", integers(frame.>select { input.Message.get }));
   line("  evaluation coordinates = ", integers(frame.>select { input.Coordinates.get }));
   line("  received = ", samples(frame.>select { input.Received.get }));
   let message_valid =
-    l.foldl(
-    , .(ok, value) {
-        if(ok) { f.valid(value) } else { .f }
-      }
-    , .t[Bool]
-    , frame.>select { input.Message.get }
-    );
-  if(message_valid) {
-    match(recovery.decode(
-    , frame.>select { input.Dimension.get }
-    , frame.>select { input.Coordinates.get }
-    , frame.>select { input.Received.get }
-    )) {
+    l.foldl (
+      , .(ok, value) {
+          if (ok) { f.valid(value) } else { .f };
+        }
+      , .t[Bool]
+      , frame.>select { input.Message.get }
+      );
+  if (message_valid) {
+    match (
+      , recovery.decode (
+          , frame.>select { input.Dimension.get }
+          , frame.>select { input.Coordinates.get }
+          , frame.>select { input.Received.get }
+          )
+      ) {
       .(result: recovery.Accepted) {
-        accepted(frame, result.>select { recovery.Accepted.get })
+        accepted(frame, result.>select { recovery.Accepted.get });
       };
       .(result: recovery.Rejected) {
         line("  rejected: ", result.>select { recovery.Rejected.get });
-        .f
-      }
-    }
+        .f;
+      };
+    };
   } else {
     line("  rejected: ", "message coefficient outside F17");
-    .f
-  }
+    .f;
+  };
 }

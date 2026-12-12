@@ -11,11 +11,11 @@ fn identity[A](value: A) -> A { value }
 fn pass[T](result: T, _left: I32, _right: I32) -> T { result }
 
 fn explicit_flat(left: I32, right: I32, value: N) -> N {
-  produce[[A] A -> A](left, right)[N](value)
+  produce[[A] A -> A](left, right)[N](value);
 }
 
 fn explicit_nested(left: I32, right: I32, value: N) -> N {
-  produce[[A] A -> A]((left, right))[N](value)
+  produce[[A] A -> A]((left, right))[N](value);
 }
 
 fn inferred_flat(left: I32, right: I32, value: N) -> N { pass(identity, left, right)[N](value) }
@@ -24,11 +24,11 @@ fn inferred_nested(left: I32, right: I32, value: N) -> N { pass(identity, (left,
 
 equiv explicit_packets(left: I32, right: I32, value: N) {
   explicit_flat(left, right, value);
-  explicit_nested(left, right, value)
+  explicit_nested(left, right, value);
 }
 
 equiv inferred_packets(left: I32, right: I32, value: N) {
   inferred_flat(left, right, value);
   inferred_nested(left, right, value);
-  value
+  value;
 }

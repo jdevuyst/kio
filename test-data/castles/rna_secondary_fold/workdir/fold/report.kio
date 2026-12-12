@@ -10,7 +10,7 @@ import fold/validate {
   type Legal;
   type Noncrossing;
   type Score_matches;
-  type Symmetric
+  type Symmetric;
 }
 import macros/row_macros { macro select }
 import testapi { type Array; type I32; type String }
@@ -28,7 +28,7 @@ fn report_audit(audit: validate.Audit) {
   io.print(fmt.bool_to_string(audit.>select { Brackets.get }));
   io.print(" score=");
   io.print(fmt.bool_to_string(audit.>select { Score_matches.get }));
-  io.print("\n")
+  io.print("\n");
 }
 
 pub fn run(name: String, sequence: Array[String], min_loop: I32, expected_score: I32) {
@@ -46,17 +46,17 @@ pub fn run(name: String, sequence: Array[String], min_loop: I32, expected_score:
   io.print(fmt.int_to_string(score));
   io.print(" optimum=");
   io.print(fmt.bool_to_string(numbers.equal(score, expected_score)));
-  report_audit(validate.audit(sequence, partners, min_loop, score))
+  report_audit(validate.audit(sequence, partners, min_loop, score));
 }
 
-pub fn inspect(
-, name: String
-, sequence: Array[String]
-, partners: Array[I32]
-, min_loop: I32
-, claimed_score: I32
-) {
+pub fn inspect (
+  , name: String
+  , sequence: Array[String]
+  , partners: Array[I32]
+  , min_loop: I32
+  , claimed_score: I32
+  ) {
   io.print("audit ");
   io.print(name);
-  report_audit(validate.audit(sequence, partners, min_loop, claimed_score))
+  report_audit(validate.audit(sequence, partners, min_loop, claimed_score));
 }

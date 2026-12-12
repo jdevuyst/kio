@@ -5,9 +5,9 @@ import testapi { type String }
 import testapi/io { fn print }
 
 fn classify() -> String {
-  match("ignored"[String]) {
-    .[A](_value: A) { "matched atom\n" }
-  }
+  match ("ignored"[String]) {
+    .[A](_value: A) { "matched atom\n" };
+  };
 }
 
 pub fn main() { print(classify()) }

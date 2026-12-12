@@ -21,36 +21,41 @@ type { Point: I32 & I32 { pub mk; pub get } }
 fn point(x: I32, y: I32) -> Point { Point.mk((x, y)) }
 
 fn show_point(p: Point) -> String {
-  match(p.>Point.get) {
+  match (p.>Point.get) {
     .(x: I32, y: I32) {
-      string_concat(
-      , "("
-      , string_concat(int_to_string(x), string_concat(",", string_concat(int_to_string(y), ")")))
-      )
-    }
-  }
+      string_concat (
+        , "("
+        , string_concat(int_to_string(x), string_concat(",", string_concat(int_to_string(y), ")")))
+        );
+    };
+  };
 }
 
 // Render an `Array(Point)` left-to-right as space-separated points.
 fn render_points(arr: Array[Point]) -> String {
-  loop[String & I32][String](
-  , .(state: String & I32) -> (String & I32) | String {
-      match(state) {
-        .(acc: String, i: I32) {
-          if(leq_i32(i, sub_i32(array_len(arr), 1))) {
-            widen_sum(if(leq_i32(i, 0)) {
-              (show_point(array_get(arr, i)), add_i32(i, 1))
+  loop[String & I32][String] (
+    , .(state: String & I32) -> (String & I32) | String {
+        match (state) {
+          .(acc: String, i: I32) {
+            if (leq_i32(i, sub_i32(array_len(arr), 1))) {
+              widen_sum (
+                , if (leq_i32(i, 0)) {
+                    (show_point(array_get(arr, i)), add_i32(i, 1));
+                  } else {
+                    (
+                      , string_concat(acc, string_concat(" ", show_point(array_get(arr, i))))
+                      , add_i32(i, 1)
+                      );
+                  }
+                )[(String & I32) | String];
             } else {
-              (string_concat(acc, string_concat(" ", show_point(array_get(arr, i)))), add_i32(i, 1))
-            })[(String & I32) | String]
-          } else {
-            widen_sum(acc)[(String & I32) | String]
-          }
-        }
+              widen_sum(acc)[(String & I32) | String];
+            };
+          };
+        };
       }
-    }
-  , ("", 0)
-  )
+    , ("", 0)
+    );
 }
 
 pub fn main() {
@@ -61,5 +66,5 @@ pub fn main() {
   array_push(pts, point(3, 4));
   array_push(pts, point(sub_i32(10, 1), add_i32(1, 1)));
   print(render_points(pts));
-  print("\n")
+  print("\n");
 }

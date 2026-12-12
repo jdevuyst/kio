@@ -4,10 +4,10 @@ v(1) {
   breaking {
     add {
       mod api {
-        host fn remember(other: [A] A -> .)
-      }
-    }
-  }
+        host fn remember(other: [A] A -> .);
+      };
+    };
+  };
 }
 
 v(2) {
@@ -15,36 +15,36 @@ v(2) {
     add {
       mod api {
         pub fn also(other: [A] A -> A);
-        pub fn check(f: [A] A -> A, g: [A] A -> .)
-      }
-    }
-  }
+        pub fn check(f: [A] A -> A, g: [A] A -> .);
+      };
+    };
+  };
 }
 
 v(3) {
   breaking {
     remove {
-      api.also
-    }
+      api.also;
+    };
   };
   nonbreaking {
     remove {
-      api.remember
-    }
-  }
+      api.remember;
+    };
+  };
 }
 
 v(4) {
   breaking {
     remove {
-      api.check
-    }
+      api.check;
+    };
   };
   nonbreaking {
     add {
       mod api {
-        pub fn check(f: [A] A -> A, g: [A] A -> .)
-      }
-    }
-  }
+        pub fn check(f: [A] A -> A, g: [A] A -> .);
+      };
+    };
+  };
 }

@@ -1,5 +1,5 @@
 dep textdep;
 
 source {
-  path "../depsrc/workdir/textdep.pkg.kio"
+  path "../depsrc/workdir/textdep.pkg.kio";
 }

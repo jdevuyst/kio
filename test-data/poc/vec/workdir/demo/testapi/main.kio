@@ -22,7 +22,7 @@ import library/vec {
   op _ <@> _;
   op _ <| _ |>;
   op _ ~~ _;
-  op __ +> _
+  op __ +> _;
 }
 import list/core { type List }
 import list/list as lists;
@@ -34,55 +34,59 @@ import testapi/io { fn print }
 import testapi/text { fn string_concat; fn string_eq }
 
 fn show(label: String, value: String) {
-  print(value.>string_concat("\n").>>string_concat(" = ").>>string_concat(label))
+  print(value.>string_concat("\n").>>string_concat(" = ").>>string_concat(label));
 }
 
 fn fold_result[A][B](default: B, present_value: A -> B, result: A | .) -> B {
-  match(result) {
-    (.(value: A) { present_value(value) }, .(_empty: .) { default })
-  }
+  match (result) {
+    (.(value: A) { present_value(value) }, .(_empty: .) { default });
+  };
 }
 
 fn show_result[A](label: String, result: A | ., render: A -> String) {
-  show(
-  , label
-  , fold_result(
-    , "none"
-    , .(value: A) -> String { string_concat("some(", string_concat(render(value), ")")) }
-    , result
-    )
-  )
+  show (
+    , label
+    , fold_result (
+        , "none"
+        , .(value: A) -> String { string_concat("some(", string_concat(render(value), ")")) }
+        , result
+        )
+    );
 }
 
 fn value_or[A](default: A, result: A | .) -> A {
-  fold_result(default, .(value: A) { value }, result)
+  fold_result(default, .(value: A) { value }, result);
 }
 
 fn show_result_i32(label: String, result: I32 | .) { show_result(label, result, int_to_string) }
 
 fn render_sum(value: I32 | .) -> String {
-  match(value) {
-    (.(n: I32) { int_to_string(n) }, .(_unit: .) { "unit" })
-  }
+  match (value) {
+    (.(n: I32) { int_to_string(n) }, .(_unit: .) { "unit" });
+  };
 }
 
 fn string_is_empty(s: String) -> Bool { string_eq(s, "") }
 
 fn vec_to_string(v: Vec[I32]) -> String {
   let body =
-    fold(
-    , .(acc: String, n: I32) -> String {
-        let piece = int_to_string(n);
-        if(string_is_empty(acc)) { piece } else { string_concat(acc, string_concat(", ", piece)) }
-      }
-    , ""
-    , v
-    );
-  string_concat("[", string_concat(body, "]"))
+    fold (
+      , .(acc: String, n: I32) -> String {
+          let piece = int_to_string(n);
+          if (string_is_empty(acc)) {
+            piece;
+          } else {
+            string_concat(acc, string_concat(", ", piece));
+          };
+        }
+      , ""
+      , v
+      );
+  string_concat("[", string_concat(body, "]"));
 }
 
 fn demo_vec() -> Vec[I32] {
-  fold_range(0, 20, .(acc: Vec[I32], i: I32) -> Vec[I32] { push_back(acc, mul(i, 10)) }, empty[I32])
+  fold_range(0, 20, .(acc: Vec[I32], i: I32) -> Vec[I32] { push_back(acc, mul(i, 10)) }, empty[I32]);
 }
 
 pub fn main() {
@@ -104,28 +108,31 @@ pub fn main() {
   let v4 = v +> 200;
   show("length(v +> 200)", int_to_string(length(v4)));
   show_result_i32("at(v +> 200, 20)", at(v4, 20));
-  show(
-  , "pop_back(v4) drops 200"
-  , fold_result(
-    , "none"
-    , .(p: I32 & Vec[I32]) -> String {
-        match(p) {
-          .(x: I32, rest: Vec[I32]) {
-            string_concat(
-            , "popped "
-            , string_concat(int_to_string(x), string_concat(", len ", int_to_string(length(rest))))
-            )
+  show (
+    , "pop_back(v4) drops 200"
+    , fold_result (
+        , "none"
+        , .(p: I32 & Vec[I32]) -> String {
+            match (p) {
+              .(x: I32, rest: Vec[I32]) {
+                string_concat (
+                  , "popped "
+                  , string_concat (
+                      , int_to_string(x)
+                      , string_concat(", len ", int_to_string(length(rest)))
+                      )
+                  );
+              };
+            };
           }
-        }
-      }
-    , pop_back(v4)
-    )
-  );
+        , pop_back(v4)
+        )
+    );
   show("to_list(slice(v, 0, 5))", vec_to_string(from_list(to_list(slice(v, 0, 5)))));
-  show(
-  , "map(+1, slice(v, 0, 5))"
-  , vec_to_string(map(.(n: I32) -> I32 { add(n, 1) }, slice(v, 0, 5)))
-  );
+  show (
+    , "map(+1, slice(v, 0, 5))"
+    , vec_to_string(map(.(n: I32) -> I32 { add(n, 1) }, slice(v, 0, 5)))
+    );
   let double = .(n: I32) -> I32 { mul(n, 2) };
   show("v <@> *2 (first 5)", vec_to_string(slice(v <@> double, 0, 5)));
   show("fold(+, 0, slice(v, 0, 5))", int_to_string(fold(add, 0, slice(v, 0, 5))));
@@ -150,5 +157,5 @@ pub fn main() {
   show_result("at(nested number)", at(nested, 0), render_sum);
   show_result("at(nested unit)", at(nested, 1), render_sum);
   show_result("at(nested missing)", at(nested, 2), render_sum);
-  show_result("update(v, 99) (out of bounds)", update(v, 99, 999), vec_to_string)
+  show_result("update(v, 99) (out of bounds)", update(v, 99, 999), vec_to_string);
 }

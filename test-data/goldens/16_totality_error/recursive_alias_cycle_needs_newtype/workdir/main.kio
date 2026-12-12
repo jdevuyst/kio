@@ -2,5 +2,5 @@ mod main;
 
 rec {
   type Left = Right;
-  type Right = Left
+  type Right = Left;
 }

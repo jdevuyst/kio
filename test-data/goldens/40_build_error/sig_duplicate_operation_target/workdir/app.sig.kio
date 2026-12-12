@@ -5,16 +5,16 @@ v(1) {
     mod api {
       rec {
         pub type { A: A | B { pub mk; pub get } };
-        pub type { B: B | A { pub mk; pub get } }
-      }
-    }
+        pub type { B: B | A { pub mk; pub get } };
+      };
+    };
   };
   nonbreaking {
     add {
       api.A;
-      api.B
-    }
-  }
+      api.B;
+    };
+  };
 }
 
 v(2) {
@@ -22,16 +22,16 @@ v(2) {
     mod api {
       rec {
         pub type { A: (A | B) | . { pub mk; pub get } };
-        pub type { B: B | A { pub mk; pub get } }
-      }
-    }
+        pub type { B: B | A { pub mk; pub get } };
+      };
+    };
   };
   breaking {
     modify {
       api.A;
       mod api {
-        pub type { A: (A | B) | . { pub mk; pub get } }
-      }
-    }
-  }
+        pub type { A: (A | B) | . { pub mk; pub get } };
+      };
+    };
+  };
 }

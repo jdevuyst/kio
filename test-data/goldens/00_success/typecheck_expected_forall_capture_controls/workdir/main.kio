@@ -3,14 +3,14 @@ mod main;
 fn consume[A](_seed: A, _f: [X] (A & X) -> A) { () }
 
 fn annotated[A](seed: A) {
-  consume(seed, .[A](_left, _right: A) { seed })
+  consume(seed, .[A](_left, _right: A) { seed });
 }
 
 fn inferred[A](seed: A) {
-  consume[_](seed, .[A](_left, _right) { seed })
+  consume[_](seed, .[A](_left, _right) { seed });
 }
 
 equiv inferred_callback_agrees[A](seed: A) {
   annotated(seed);
-  inferred(seed)
+  inferred(seed);
 }

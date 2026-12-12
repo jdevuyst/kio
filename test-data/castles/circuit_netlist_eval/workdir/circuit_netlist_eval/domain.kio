@@ -19,5 +19,5 @@ pub type State = {
   Checksum: I32;
   Fanout_ok: Bool;
   Truth_ok: Bool;
-  Warning_count: I32
+  Warning_count: I32;
 };

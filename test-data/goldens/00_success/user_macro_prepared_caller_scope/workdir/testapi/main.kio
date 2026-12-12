@@ -7,5 +7,5 @@ import testapi/model as model;
 
 pub fn main() {
   let result = model.Value.get(left.reduce(model.pair(model.number(2), model.number(3))));
-  print(int_to_string(result))
+  print(int_to_string(result));
 }

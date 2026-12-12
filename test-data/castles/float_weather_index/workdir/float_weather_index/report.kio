@@ -8,7 +8,7 @@ import testapi/io as io;
 fn print_value(label: String, value: F64) {
   io.print(label);
   io.print(fmt.f64_to_string(value));
-  io.print("\n")
+  io.print("\n");
 }
 
 pub fn print_report() {
@@ -19,5 +19,5 @@ pub fn print_report() {
   print_value("night_raw=", daily.night_raw());
   print_value("smoothed_index=", daily.smoothed_index());
   print_value("midday_to_night_spread=", daily.midday_to_night_spread());
-  print_value("comfort_delta=", daily.comfort_delta())
+  print_value("comfort_delta=", daily.comfort_delta());
 }

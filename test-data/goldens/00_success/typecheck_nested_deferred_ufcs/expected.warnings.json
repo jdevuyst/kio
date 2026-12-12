@@ -3,8 +3,8 @@
     "reason": "The private declarations are the compiler acceptance examples for deferred inference in nested receiver calls.",
     "source": [
       ["main.kio", "UnusedPrivateDeclaration", 46, 57, "from_marker"],
-      ["main.kio", "UnusedPrivateDeclaration", 125, 129, "view"],
-      ["main.kio", "UnusedPrivateDeclaration", 183, 186, "run"]
+      ["main.kio", "UnusedPrivateDeclaration", 126, 130, "view"],
+      ["main.kio", "UnusedPrivateDeclaration", 184, 187, "run"]
     ]
   }
 }

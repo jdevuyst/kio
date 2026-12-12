@@ -506,11 +506,13 @@ mod builtin_type_fold_example;
 import __comptime__;
 
 fn product_arity(ct: __Comptime__, typ: __Type__) -> __Type_arity__ {
-  __type_product_spine_fold__(ct)[__Type_arity__](
-  , typ
-  , __type_arity_zero__(ct)
-  , .(count: __Type_arity__, _member: __Type__) -> __Type_arity__ { __type_arity_succ__(ct, count) }
-  )
+  __type_product_spine_fold__(ct)[__Type_arity__] (
+    , typ
+    , __type_arity_zero__(ct)
+    , .(count: __Type_arity__, _member: __Type__) -> __Type_arity__ {
+        __type_arity_succ__(ct, count);
+      }
+    );
 }
 ```
 
@@ -646,11 +648,11 @@ mod builtin_comptime_conditional_example;
 import __comptime__;
 
 pure fn describe(ct: __Comptime__, condition: Comptime_bool) -> __Diagnostic_text__ {
-  __comptime_if_then_else__(ct)(
-  , condition
-  , .() -> __Diagnostic_text__ { __"yes"__(ct) }
-  , .() -> __Diagnostic_text__ { __"no"__(ct) }
-  )
+  __comptime_if_then_else__(ct) (
+    , condition
+    , .() -> __Diagnostic_text__ { __"yes"__(ct) }
+    , .() -> __Diagnostic_text__ { __"no"__(ct) }
+    );
 }
 ```
 
@@ -706,17 +708,17 @@ fn stop() -> Fuel { Fuel.mk(__left__[.][Fuel](())) }
 fn tick(rest: Fuel) -> Fuel { Fuel.mk(__right__[.][Fuel](rest)) }
 
 fn count_down(ct: __Comptime__, fuel: Fuel) -> __Type_arity__ {
-  __structural_recur__(ct)[Fuel][.][__Type_arity__](
-  , fuel
-  , ()
-  , .(recur: (Fuel & .) -> __Type_arity__, current: Fuel, _input: .) -> __Type_arity__ {
-      __either__[.][Fuel][__Type_arity__](
-      , Fuel.get(current)
-      , .(_done: .) -> __Type_arity__ { __type_arity_zero__(ct) }
-      , .(rest: Fuel) -> __Type_arity__ { __type_arity_succ__(ct, recur(rest, ())) }
-      )
-    }
-  )
+  __structural_recur__(ct)[Fuel][.][__Type_arity__] (
+    , fuel
+    , ()
+    , .(recur: (Fuel & .) -> __Type_arity__, current: Fuel, _input: .) -> __Type_arity__ {
+        __either__[.][Fuel][__Type_arity__] (
+          , Fuel.get(current)
+          , .(_done: .) -> __Type_arity__ { __type_arity_zero__(ct) }
+          , .(rest: Fuel) -> __Type_arity__ { __type_arity_succ__(ct, recur(rest, ())) }
+          );
+      }
+    );
 }
 ```
 
@@ -761,7 +763,7 @@ import __comptime__;
 
 fn identity_term(ct: __Comptime__, typ: __Type__) -> __Checked_term__ {
   let fn_type = __type_arrow__(ct, typ, typ);
-  __term_fn__(ct, fn_type, .(parameter: __Checked_term__) -> __Checked_term__ { parameter })
+  __term_fn__(ct, fn_type, .(parameter: __Checked_term__) -> __Checked_term__ { parameter });
 }
 ```
 
@@ -966,7 +968,7 @@ mod builtin_fill_example;
 import __comptime__;
 
 fn append_result(ct: __Comptime__, fills: __Fill_ctx__, destination: __Type__, candidate: __Type__) -> __Fill_ctx__ {
-  __fill__(ct, fills, destination, candidate)
+  __fill__(ct, fills, destination, candidate);
 }
 ```
 
@@ -988,6 +990,6 @@ mod builtin_fill_result_example;
 import __comptime__;
 
 fn append_result(ct: __Comptime__, fills: __Fill_ctx__, candidate: __Type__) -> __Fill_ctx__ {
-  __fill_result__(ct, fills, candidate)
+  __fill_result__(ct, fills, candidate);
 }
 ```

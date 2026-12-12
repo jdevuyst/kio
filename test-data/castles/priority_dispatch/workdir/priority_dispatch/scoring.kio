@@ -17,79 +17,79 @@ import priority_dispatch/model {
   type Slot;
   type Slot_cpu;
   type Slot_io;
-  fn choice
+  fn choice;
 }
 import testapi { type Bool; type I32 }
 import testapi/arith { fn add_i32; fn leq_i32; fn lt_i32; fn mul_i32; fn sub_i32 }
 
 pub fn and_bool(left: Bool, right: Bool) -> Bool {
-  if(left) { right } else { .f }
+  if (left) { right } else { .f };
 }
 
 pub fn not_bool(value: Bool) -> Bool {
-  if(value) { .f } else { .t }
+  if (value) { .f } else { .t };
 }
 
-pub fn all_done(
-, ingress_done: Bool
-, backup_done: Bool
-, alert_done: Bool
-, reconcile_done: Bool
-, audit_done: Bool
-) -> Bool {
-  and_bool(
-  , ingress_done
-  , and_bool(backup_done, and_bool(alert_done, and_bool(reconcile_done, audit_done)))
-  )
+pub fn all_done (
+  , ingress_done: Bool
+  , backup_done: Bool
+  , alert_done: Bool
+  , reconcile_done: Bool
+  , audit_done: Bool
+  ) -> Bool {
+  and_bool (
+    , ingress_done
+    , and_bool(backup_done, and_bool(alert_done, and_bool(reconcile_done, audit_done)))
+    );
 }
 
 fn fits(job: Job, slot: Slot) -> Bool {
-  and_bool(
-  , leq_i32(job.>select { Job_cpu.get }, slot.>select { Slot_cpu.get })
-  , leq_i32(job.>select { Job_io.get }, slot.>select { Slot_io.get })
-  )
+  and_bool (
+    , leq_i32(job.>select { Job_cpu.get }, slot.>select { Slot_cpu.get })
+    , leq_i32(job.>select { Job_io.get }, slot.>select { Slot_io.get })
+    );
 }
 
 pub fn rank_job(job: Job) -> I32 {
-  sub_i32(
-  , add_i32(
-    , mul_i32(job.>select { Job_priority.get }, 100)
-    , mul_i32(sub_i32(20, job.>select { Job_deadline.get }), 5)
-    )
-  , job.>select { Job_duration.get }
-  )
+  sub_i32 (
+    , add_i32 (
+        , mul_i32(job.>select { Job_priority.get }, 100)
+        , mul_i32(sub_i32(20, job.>select { Job_deadline.get }), 5)
+        )
+    , job.>select { Job_duration.get }
+    );
 }
 
 pub fn choose_job(job: Job, slot: Slot, done: Bool) -> Choice {
   let eligible = and_bool(not_bool(done), fits(job, slot));
-  let rank = if(eligible) { rank_job(job) } else { 0 };
-  choice(
-  , job.>select { Job_id.get }
-  , job.>select { Job_name.get }
-  , rank
-  , job.>select { Job_priority.get }
-  , job.>select { Job_deadline.get }
-  , job.>select { Job_cpu.get }
-  , job.>select { Job_io.get }
-  , job.>select { Job_duration.get }
-  , eligible
-  )
+  let rank = if (eligible) { rank_job(job) } else { 0 };
+  choice (
+    , job.>select { Job_id.get }
+    , job.>select { Job_name.get }
+    , rank
+    , job.>select { Job_priority.get }
+    , job.>select { Job_deadline.get }
+    , job.>select { Job_cpu.get }
+    , job.>select { Job_io.get }
+    , job.>select { Job_duration.get }
+    , eligible
+    );
 }
 
 pub fn better(left: Choice, right: Choice) -> Choice {
   let .(left_ok, left_rank) = left.>select { Choice_eligible.get; Choice_rank.get };
   let .(right_ok, right_rank) = right.>select { Choice_eligible.get; Choice_rank.get };
-  if(left_ok) {
-    if(right_ok) {
-      if(lt_i32(right_rank, left_rank)) { left } else { right }
+  if (left_ok) {
+    if (right_ok) {
+      if (lt_i32(right_rank, left_rank)) { left } else { right };
     } else {
-      left
-    }
+      left;
+    };
   } else {
-    right
-  }
+    right;
+  };
 }
 
 pub fn blocked_for(job: Job, slot: Slot, done: Bool) -> I32 {
-  if(done) { 0 } else if(fits(job, slot)) { 0 } else { 1 }
+  if (done) { 0 } else if (fits(job, slot)) { 0 } else { 1 };
 }

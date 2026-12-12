@@ -4,10 +4,10 @@ import macros/control { macro scope }
 
 equiv simple() {
   ();
-  ()
+  ();
 }
 
 equiv let_binding() {
   scope { let x = (); x };
-  ()
+  ();
 }

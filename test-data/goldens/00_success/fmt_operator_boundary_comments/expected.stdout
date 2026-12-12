@@ -7,8 +7,8 @@ op _ <+> _ { impl pick }
 fn example() {
   .() {
     // inside operand
-    ()
+    ();
   }()
   // before operator
-    <+> ()
+    <+> ();
 }

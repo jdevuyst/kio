@@ -11,20 +11,20 @@ type Choice = { Left: . } | { Right: . };
 fn first[A](value: A, _witness: A) -> A { value }
 
 fn describe(choice: Choice) -> String {
-  match(choice) {
+  match (choice) {
     .(_left: Left) { "left\n" };
-    .(_right: Right) { "right\n" }
-  }
+    .(_right: Right) { "right\n" };
+  };
 }
 
 pub fn main() {
   let select =
-    first(
-    , .(condition: Bool) {
-        if(condition) { widen_sum(Left.mk(())) } else { widen_sum(Right.mk(())) }
-      }
-    , .(_condition: Bool) -> Choice { widen_sum(Left.mk(())) }
-    );
+    first (
+      , .(condition: Bool) {
+          if (condition) { widen_sum(Left.mk(())) } else { widen_sum(Right.mk(())) };
+        }
+      , .(_condition: Bool) -> Choice { widen_sum(Left.mk(())) }
+      );
   io.print(describe(select(.t)));
-  io.print(describe(select(.f)))
+  io.print(describe(select(.f)));
 }

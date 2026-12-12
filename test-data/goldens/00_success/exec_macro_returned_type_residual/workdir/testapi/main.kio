@@ -6,18 +6,18 @@ import testapi/fmt { fn print_i32 }
 import testapi/io { fn print }
 
 pure fn keep_impl(_ct: __Comptime__, _source: __Type__, value: __Checked_term__, _marker: __Type__) -> __Checked_term__ {
-  value
+  value;
 }
 
 macro keep : [Source] Source -> [Marker] Source { impl keep_impl }
 
-pure fn marked_impl(
-, _ct: __Comptime__
-, fills: __Fill_ctx__
-, _source: __Type__
-, value: __Checked_term__
-, _marker: __Type__
-) -> __Checked_term__ & __Fill_ctx__ { (value, fills) }
+pure fn marked_impl (
+  , _ct: __Comptime__
+  , fills: __Fill_ctx__
+  , _source: __Type__
+  , value: __Checked_term__
+  , _marker: __Type__
+  ) -> __Checked_term__ & __Fill_ctx__ { (value, fills) }
 
 macro marked : [Source] Source -> [Marker] Source { impl(fills) marked_impl }
 
@@ -33,5 +33,5 @@ pub fn main() {
   print_i32(late(7)[String]);
   print_i32(early(8)[String]);
   print_i32(normal(9)[String]);
-  print("\n")
+  print("\n");
 }

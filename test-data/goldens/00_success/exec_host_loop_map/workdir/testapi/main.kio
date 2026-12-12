@@ -31,25 +31,25 @@ fn push[A](x: A, xs: List[A]) -> List[A] { List.mk(widen_sum((x, xs))[. | (A & L
 fn map_step[A][B](f: A -> B, processed: List[B], remaining: List[A]) ->
   (List[B] & List[A]) | List[B]
    {
-  match(remaining.>List.get) {
+  match (remaining.>List.get) {
     (
-    , .(x: A, rest: List[A]) {
-        widen_sum((push(f(x), processed), rest))[(List[B] & List[A]) | List[B]]
-      }
-    , .(_empty: .) { widen_sum(processed)[(List[B] & List[A]) | List[B]] }
-    )
-  }
+      , .(x: A, rest: List[A]) {
+          widen_sum((push(f(x), processed), rest))[(List[B] & List[A]) | List[B]];
+        }
+      , .(_empty: .) { widen_sum(processed)[(List[B] & List[A]) | List[B]] }
+      );
+  };
 }
 
 fn map_reverse[A][B](f: A -> B, xs: List[A]) -> List[B] {
-  loop[List[B] & List[A]][List[B]](
-  , .(state: List[B] & List[A]) -> (List[B] & List[A]) | List[B] {
-      match(state) {
-        .(processed: List[B], remaining: List[A]) { map_step(f, processed, remaining) }
+  loop[List[B] & List[A]][List[B]] (
+    , .(state: List[B] & List[A]) -> (List[B] & List[A]) | List[B] {
+        match (state) {
+          .(processed: List[B], remaining: List[A]) { map_step(f, processed, remaining) };
+        };
       }
-    }
-  , (nil[B](()), xs)
-  )
+    , (nil[B](()), xs)
+    );
 }
 
 // Join an `Int` list into a comma-separated string. Each step
@@ -65,27 +65,28 @@ fn map_reverse[A][B](f: A -> B, xs: List[A]) -> List[B] {
 // the `match` clause structure — instead, accept that the
 // first element gets prepended with "," and trim it on exit.
 fn join_step(processed: String, remaining: List[Int]) -> (String & List[Int]) | String {
-  match(remaining.>List.get) {
+  match (remaining.>List.get) {
     (
-    , .(x: Int, rest: List[Int]) {
-        widen_sum((string_concat(processed, string_concat(",", int_to_string(x))), rest))[| (& String
-        & List[Int])
-        | String]
-      }
-    , .(_empty: .) { widen_sum(processed)[(String & List[Int]) | String] }
-    )
-  }
+      , .(x: Int, rest: List[Int]) {
+          widen_sum((string_concat(processed, string_concat(",", int_to_string(x))), rest)) [
+            | (String & List[Int])
+            | String
+            ];
+        }
+      , .(_empty: .) { widen_sum(processed)[(String & List[Int]) | String] }
+      );
+  };
 }
 
 fn join_csv(xs: List[Int]) -> String {
-  loop[String & List[Int]][String](
-  , .(state: String & List[Int]) -> (String & List[Int]) | String {
-      match(state) {
-        .(processed: String, remaining: List[Int]) { join_step(processed, remaining) }
+  loop[String & List[Int]][String] (
+    , .(state: String & List[Int]) -> (String & List[Int]) | String {
+        match (state) {
+          .(processed: String, remaining: List[Int]) { join_step(processed, remaining) };
+        };
       }
-    }
-  , ("", xs)
-  )
+    , ("", xs)
+    );
 }
 
 fn plus_ten(n: Int) -> Int { add(n, 10) }
@@ -101,5 +102,5 @@ pub fn main() {
   // prepend rule). Print it as-is and confirm.
   let mapped = map_reverse(plus_ten, xs);
   print(join_csv(mapped));
-  print("\n")
+  print("\n");
 }

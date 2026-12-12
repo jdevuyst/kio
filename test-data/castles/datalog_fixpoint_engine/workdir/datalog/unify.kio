@@ -21,7 +21,7 @@ import datalog/atom {
   fn mk_atom;
   fn pred_of;
   fn tconst;
-  fn tvar
+  fn tvar;
 }
 import datalog/list as list;
 import datalog/subst as subst;
@@ -44,120 +44,120 @@ fn no_subst() -> Maybe_subst { (No_subst.mk(()).>widen_sum)[Maybe_subst] }
 /// reaching here would mean a non-ground atom was stored, so the term
 /// refuses to yield a code and the match fails rather than guessing.
 fn ground_code(t: Term) -> subst.Maybe_const {
-  match(t) {
+  match (t) {
     (
-    , .(k: T_const) {
-        subst.some_const(k.>select { T_const.get })
-      }
-    , .(_v: T_var) { subst.no_const() }
-    )
-  }
+      , .(k: T_const) {
+          subst.some_const(k.>select { T_const.get });
+        }
+      , .(_v: T_var) { subst.no_const() }
+      );
+  };
 }
 
 /// A constant matches only itself. A variable already bound must agree
 /// with its binding - that check is what a join is made of. An unbound
 /// variable simply takes the constant on.
 fn unify_term(goal: Term, code: I32, s: subst.Subst) -> Maybe_subst {
-  match(goal) {
+  match (goal) {
     (
-    , .(k: T_const) {
-        if(eq_i32(k.>select { T_const.get }, code)) { some_subst(s) } else { no_subst() }
-      }
-    , .(v: T_var) {
-        match(subst.lookup(s, v.>select { T_var.get })) {
-          (
-          , .(bound: subst.Some_const) {
-              if(eq_i32(bound.>select { Some_const.get }, code)) {
-                some_subst(s)
-              } else {
-                no_subst()
-              }
-            }
-          , .(_free: subst.No_const) {
-              some_subst(subst.extend(s, v.>select { T_var.get }, code))
-            }
-          )
+      , .(k: T_const) {
+          if (eq_i32(k.>select { T_const.get }, code)) { some_subst(s) } else { no_subst() };
         }
-      }
-    )
-  }
+      , .(v: T_var) {
+          match (subst.lookup(s, v.>select { T_var.get })) {
+            (
+              , .(bound: subst.Some_const) {
+                  if (eq_i32(bound.>select { Some_const.get }, code)) {
+                    some_subst(s);
+                  } else {
+                    no_subst();
+                  };
+                }
+              , .(_free: subst.No_const) {
+                  some_subst(subst.extend(s, v.>select { T_var.get }, code));
+                }
+              );
+          };
+        }
+      );
+  };
 }
 
 fn unify_slot(goal: Term, fact_arg: Term, s: subst.Subst) -> Maybe_subst {
-  match(ground_code(fact_arg)) {
+  match (ground_code(fact_arg)) {
     (
-    , .(code: subst.Some_const) {
-        unify_term(goal, code.>select { Some_const.get }, s)
-      }
-    , .(_open: subst.No_const) { no_subst() }
-    )
-  }
+      , .(code: subst.Some_const) {
+          unify_term(goal, code.>select { Some_const.get }, s);
+        }
+      , .(_open: subst.No_const) { no_subst() }
+      );
+  };
 }
 
 rec(loop) fn unify_args(goals: Args, fact_args: Args, s: subst.Subst) -> Maybe_subst {
-  match(goals.>list.List.get) {
+  match (goals.>list.List.get) {
     (
-    , .(goal: Term, goal_rest: Args) {
-        match(fact_args.>list.List.get) {
-          (
-          , .(fact_arg: Term, fact_rest: Args) {
-              match(unify_slot(goal, fact_arg, s)) {
-                (
-                , .(next: Some_subst) {
-                    recur unify_args(goal_rest, fact_rest, next.>select { Some_subst.get })
-                  }
-                , .(_none: No_subst) { no_subst() }
-                )
-              }
-            }
-          , .(_empty: .) { no_subst() }
-          )
+      , .(goal: Term, goal_rest: Args) {
+          match (fact_args.>list.List.get) {
+            (
+              , .(fact_arg: Term, fact_rest: Args) {
+                  match (unify_slot(goal, fact_arg, s)) {
+                    (
+                      , .(next: Some_subst) {
+                          recur unify_args(goal_rest, fact_rest, next.>select { Some_subst.get });
+                        }
+                      , .(_none: No_subst) { no_subst() }
+                      );
+                  };
+                }
+              , .(_empty: .) { no_subst() }
+              );
+          };
         }
-      }
-    , .(_empty: .) {
-        if(list.is_empty(fact_args)) { some_subst(s) } else { no_subst() }
-      }
-    )
-  }
+      , .(_empty: .) {
+          if (list.is_empty(fact_args)) { some_subst(s) } else { no_subst() };
+        }
+      );
+  };
 }
 
 fn match_atom(goal: Atom, fact: Atom, s: subst.Subst) -> Maybe_subst {
-  if(eq_i32(pred_of(goal), pred_of(fact))) {
-    unify_args(args_of(goal), args_of(fact), s)
+  if (eq_i32(pred_of(goal), pred_of(fact))) {
+    unify_args(args_of(goal), args_of(fact), s);
   } else {
-    no_subst()
-  }
+    no_subst();
+  };
 }
 
 rec(loop) {
   pub fn solve_all(body: Atoms, db: Atoms, s: subst.Subst) -> subst.Substs {
-    match(body.>list.List.get) {
+    match (body.>list.List.get) {
       (
-      , .(goal: Atom, rest: Atoms) { recur scan_all(goal, rest, db, db, s) }
-      , .(_empty: .) { list.of1(s) }
-      )
-    }
+        , .(goal: Atom, rest: Atoms) { recur scan_all(goal, rest, db, db, s) }
+        , .(_empty: .) { list.of1(s) }
+        );
+    };
   };
   fn scan_all(goal: Atom, rest: Atoms, facts: Atoms, db: Atoms, s: subst.Subst) -> subst.Substs {
-    match(facts.>list.List.get) {
+    match (facts.>list.List.get) {
       (
-      , .(fact: Atom, more: Atoms) {
-          match(match_atom(goal, fact, s)) {
-            (
-            , .(next: Some_subst) {
-                list.append(
-                , recur(cont) solve_all(rest, db, next.>select { Some_subst.get })
-                , recur(cont) scan_all(goal, rest, more, db, s)
-                )
-              }
-            , .(_none: No_subst) { recur scan_all(goal, rest, more, db, s) }
-            )
+        , .(fact: Atom, more: Atoms) {
+            match (match_atom(goal, fact, s)) {
+              (
+                , .(next: Some_subst) {
+                    list.append (
+                      , recur(cont) solve_all(rest, db, next.>select { Some_subst.get })
+                      , recur(cont) scan_all(goal, rest, more, db, s)
+                      );
+                  }
+                , .(_none: No_subst) { recur scan_all(goal, rest, more, db, s) }
+                );
+            };
           }
-        }
-      , .(_empty: .) { list.nil[subst.Subst] }
-      )
-    }
-  }
+        , .(_empty: .) { list.nil[subst.Subst] }
+        );
+    };
+  };
 }
 
 rec(loop) {
@@ -170,97 +170,103 @@ rec(loop) {
   /// `old` is the database as it stood before `delta` was added, so the
   /// three lists satisfy `db = old + delta`.
   pub fn solve_delta(body: Atoms, db: Atoms, old: Atoms, delta: Atoms, s: subst.Subst) -> subst.Substs {
-    match(body.>list.List.get) {
+    match (body.>list.List.get) {
       (
-      , .(goal: Atom, rest: Atoms) {
-          list.append(
-          , recur(cont) scan_new(goal, rest, delta, db, s)
-          , recur(cont) scan_old(goal, rest, old, db, old, delta, s)
-          )
-        }
-      , .(_empty: .) { list.nil[subst.Subst] }
-      )
-    }
+        , .(goal: Atom, rest: Atoms) {
+            list.append (
+              , recur(cont) scan_new(goal, rest, delta, db, s)
+              , recur(cont) scan_old(goal, rest, old, db, old, delta, s)
+              );
+          }
+        , .(_empty: .) { list.nil[subst.Subst] }
+        );
+    };
   };
   /// This goal takes a new fact, so the delta obligation is discharged
   /// and the rest of the body may match anything.
   fn scan_new(goal: Atom, rest: Atoms, facts: Atoms, db: Atoms, s: subst.Subst) -> subst.Substs {
-    match(facts.>list.List.get) {
+    match (facts.>list.List.get) {
       (
-      , .(fact: Atom, more: Atoms) {
-          match(match_atom(goal, fact, s)) {
-            (
-            , .(next: Some_subst) {
-                list.append(
-                , solve_all(rest, db, next.>select { Some_subst.get })
-                , recur(cont) scan_new(goal, rest, more, db, s)
-                )
-              }
-            , .(_none: No_subst) { recur scan_new(goal, rest, more, db, s) }
-            )
+        , .(fact: Atom, more: Atoms) {
+            match (match_atom(goal, fact, s)) {
+              (
+                , .(next: Some_subst) {
+                    list.append (
+                      , solve_all(rest, db, next.>select { Some_subst.get })
+                      , recur(cont) scan_new(goal, rest, more, db, s)
+                      );
+                  }
+                , .(_none: No_subst) { recur scan_new(goal, rest, more, db, s) }
+                );
+            };
           }
-        }
-      , .(_empty: .) { list.nil[subst.Subst] }
-      )
-    }
+        , .(_empty: .) { list.nil[subst.Subst] }
+        );
+    };
   };
   /// This goal takes an old fact, so the delta obligation passes to the
   /// goals after it. Scanning `old` rather than the whole database is
   /// exactly what stops one derivation from being attempted twice.
-  fn scan_old(
-  , goal: Atom
-  , rest: Atoms
-  , facts: Atoms
-  , db: Atoms
-  , old: Atoms
-  , delta: Atoms
-  , s: subst.Subst
-  ) -> subst.Substs {
-    match(facts.>list.List.get) {
+  fn scan_old (
+    , goal: Atom
+    , rest: Atoms
+    , facts: Atoms
+    , db: Atoms
+    , old: Atoms
+    , delta: Atoms
+    , s: subst.Subst
+    ) -> subst.Substs {
+    match (facts.>list.List.get) {
       (
-      , .(fact: Atom, more: Atoms) {
-          match(match_atom(goal, fact, s)) {
-            (
-            , .(next: Some_subst) {
-                list.append(
-                , recur(cont) solve_delta(rest, db, old, delta, next.>select { Some_subst.get })
-                , recur(cont) scan_old(goal, rest, more, db, old, delta, s)
-                )
-              }
-            , .(_none: No_subst) { recur scan_old(goal, rest, more, db, old, delta, s) }
-            )
+        , .(fact: Atom, more: Atoms) {
+            match (match_atom(goal, fact, s)) {
+              (
+                , .(next: Some_subst) {
+                    list.append (
+                      , recur(cont) solve_delta (
+                          , rest
+                          , db
+                          , old
+                          , delta
+                          , next.>select { Some_subst.get }
+                          )
+                      , recur(cont) scan_old(goal, rest, more, db, old, delta, s)
+                      );
+                  }
+                , .(_none: No_subst) { recur scan_old(goal, rest, more, db, old, delta, s) }
+                );
+            };
           }
-        }
-      , .(_empty: .) { list.nil[subst.Subst] }
-      )
-    }
-  }
+        , .(_empty: .) { list.nil[subst.Subst] }
+        );
+    };
+  };
 }
 
 fn apply_term(t: Term, s: subst.Subst) -> Term {
-  match(t) {
+  match (t) {
     (
-    , .(k: T_const) {
-        tconst(k.>select { T_const.get })
-      }
-    , .(v: T_var) {
-        match(subst.lookup(s, v.>select { T_var.get })) {
-          (
-          , .(bound: subst.Some_const) {
-              tconst(bound.>select { Some_const.get })
-            }
-          , .(_free: subst.No_const) {
-              tvar(v.>select { T_var.get })
-            }
-          )
+      , .(k: T_const) {
+          tconst(k.>select { T_const.get });
         }
-      }
-    )
-  }
+      , .(v: T_var) {
+          match (subst.lookup(s, v.>select { T_var.get })) {
+            (
+              , .(bound: subst.Some_const) {
+                  tconst(bound.>select { Some_const.get });
+                }
+              , .(_free: subst.No_const) {
+                  tvar(v.>select { T_var.get });
+                }
+              );
+          };
+        }
+      );
+  };
 }
 
 /// Every rule is range-restricted - each head variable also occurs in the
 /// body - so grounding a head against a solved body always yields a fact.
 pub fn apply_atom(a: Atom, s: subst.Subst) -> Atom {
-  mk_atom(pred_of(a), list.map(args_of(a), .(t: Term) { apply_term(t, s) }))
+  mk_atom(pred_of(a), list.map(args_of(a), .(t: Term) { apply_term(t, s) }));
 }

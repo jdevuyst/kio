@@ -26,7 +26,7 @@ import tree/node {
   fn root_of;
   fn size_of;
   fn three_node;
-  fn two_node
+  fn two_node;
 }
 import tree/tally {
   type Tally;
@@ -35,7 +35,7 @@ import tree/tally {
   fn tally_borrow_right;
   fn tally_merge;
   fn tally_root_shrink;
-  fn tally_zero
+  fn tally_zero;
 }
 
 type Del = { Held: Node } | { Deficit: Node } | { Missing: . };
@@ -61,9 +61,9 @@ fn least(k: I32, v: String) -> Successor { (Least.mk((k, v)).>widen_sum)[Success
 fn no_least() -> Successor { (No_least.mk(()).>widen_sum)[Successor] }
 
 fn del_of_shrunk(s: Shrunk) -> Del {
-  match(s) {
-    (.(h: Held) { widen_sum(h) }, .(d: Deficit) { widen_sum(d) })
-  }
+  match (s) {
+    (.(h: Held) { widen_sum(h) }, .(d: Deficit) { widen_sum(d) });
+  };
 }
 
 /// The five repairs, one per slot a deficient child can occupy. A merge under a
@@ -76,206 +76,206 @@ fn del_of_shrunk(s: Shrunk) -> Del {
 /// node its contradictory arguments describe, so it can neither drop a key nor
 /// invent one.
 fn fix_two_left(d: Node, k1: I32, v1: String, r: Node) -> Fixed {
-  match(r.>Node.get) {
+  match (r.>Node.get) {
     (
-    , .(_e: Leaf) { (held(two_node(d, k1, v1, r)), tally_zero()) }
-    , .(n: Two) {
-        let .(rl: Node, rk: I32, rv: String, rr: Node) = n.>select { Two.get };
-        (deficit(three_node(d, k1, v1, rl, rk, rv, rr)), tally_merge())
-      }
-    , .(n: Three) {
-        let .(rl: Node, rk1: I32, rv1: String, rm: Node, rk2: I32, rv2: String, rr: Node) =
-          n.>select { Three.get };
-        (
-        , held(two_node(two_node(d, k1, v1, rl), rk1, rv1, two_node(rm, rk2, rv2, rr)))
-        , tally_borrow_right()
-        )
-      }
-    )
-  }
+      , .(_e: Leaf) { (held(two_node(d, k1, v1, r)), tally_zero()) }
+      , .(n: Two) {
+          let .(rl: Node, rk: I32, rv: String, rr: Node) = n.>select { Two.get };
+          (deficit(three_node(d, k1, v1, rl, rk, rv, rr)), tally_merge());
+        }
+      , .(n: Three) {
+          let .(rl: Node, rk1: I32, rv1: String, rm: Node, rk2: I32, rv2: String, rr: Node) =
+            n.>select { Three.get };
+          (
+            , held(two_node(two_node(d, k1, v1, rl), rk1, rv1, two_node(rm, rk2, rv2, rr)))
+            , tally_borrow_right()
+            );
+        }
+      );
+  };
 }
 
 fn fix_two_right(l: Node, k1: I32, v1: String, d: Node) -> Fixed {
-  match(l.>Node.get) {
+  match (l.>Node.get) {
     (
-    , .(_e: Leaf) { (held(two_node(l, k1, v1, d)), tally_zero()) }
-    , .(n: Two) {
-        let .(ll: Node, lk: I32, lv: String, lr: Node) = n.>select { Two.get };
-        (deficit(three_node(ll, lk, lv, lr, k1, v1, d)), tally_merge())
-      }
-    , .(n: Three) {
-        let .(ll: Node, lk1: I32, lv1: String, lm: Node, lk2: I32, lv2: String, lr: Node) =
-          n.>select { Three.get };
-        (
-        , held(two_node(two_node(ll, lk1, lv1, lm), lk2, lv2, two_node(lr, k1, v1, d)))
-        , tally_borrow_left()
-        )
-      }
-    )
-  }
+      , .(_e: Leaf) { (held(two_node(l, k1, v1, d)), tally_zero()) }
+      , .(n: Two) {
+          let .(ll: Node, lk: I32, lv: String, lr: Node) = n.>select { Two.get };
+          (deficit(three_node(ll, lk, lv, lr, k1, v1, d)), tally_merge());
+        }
+      , .(n: Three) {
+          let .(ll: Node, lk1: I32, lv1: String, lm: Node, lk2: I32, lv2: String, lr: Node) =
+            n.>select { Three.get };
+          (
+            , held(two_node(two_node(ll, lk1, lv1, lm), lk2, lv2, two_node(lr, k1, v1, d)))
+            , tally_borrow_left()
+            );
+        }
+      );
+  };
 }
 
 fn fix_three_left(d: Node, k1: I32, v1: String, m: Node, k2: I32, v2: String, r: Node) -> Fixed {
-  match(m.>Node.get) {
+  match (m.>Node.get) {
     (
-    , .(_e: Leaf) { (held(three_node(d, k1, v1, m, k2, v2, r)), tally_zero()) }
-    , .(n: Two) {
-        let .(ml: Node, mk: I32, mv: String, mr: Node) = n.>select { Two.get };
-        (held(two_node(three_node(d, k1, v1, ml, mk, mv, mr), k2, v2, r)), tally_merge())
-      }
-    , .(n: Three) {
-        let .(ml: Node, mk1: I32, mv1: String, mm: Node, mk2: I32, mv2: String, mr: Node) =
-          n.>select { Three.get };
-        let borrowed =
-          three_node(two_node(d, k1, v1, ml), mk1, mv1, two_node(mm, mk2, mv2, mr), k2, v2, r);
-        (held(borrowed), tally_borrow_right())
-      }
-    )
-  }
+      , .(_e: Leaf) { (held(three_node(d, k1, v1, m, k2, v2, r)), tally_zero()) }
+      , .(n: Two) {
+          let .(ml: Node, mk: I32, mv: String, mr: Node) = n.>select { Two.get };
+          (held(two_node(three_node(d, k1, v1, ml, mk, mv, mr), k2, v2, r)), tally_merge());
+        }
+      , .(n: Three) {
+          let .(ml: Node, mk1: I32, mv1: String, mm: Node, mk2: I32, mv2: String, mr: Node) =
+            n.>select { Three.get };
+          let borrowed =
+            three_node(two_node(d, k1, v1, ml), mk1, mv1, two_node(mm, mk2, mv2, mr), k2, v2, r);
+          (held(borrowed), tally_borrow_right());
+        }
+      );
+  };
 }
 
 fn fix_three_mid(l: Node, k1: I32, v1: String, d: Node, k2: I32, v2: String, r: Node) -> Fixed {
-  match(l.>Node.get) {
+  match (l.>Node.get) {
     (
-    , .(_e: Leaf) { (held(three_node(l, k1, v1, d, k2, v2, r)), tally_zero()) }
-    , .(n: Two) {
-        let .(ll: Node, lk: I32, lv: String, lr: Node) = n.>select { Two.get };
-        (held(two_node(three_node(ll, lk, lv, lr, k1, v1, d), k2, v2, r)), tally_merge())
-      }
-    , .(n: Three) {
-        let .(ll: Node, lk1: I32, lv1: String, lm: Node, lk2: I32, lv2: String, lr: Node) =
-          n.>select { Three.get };
-        let borrowed =
-          three_node(two_node(ll, lk1, lv1, lm), lk2, lv2, two_node(lr, k1, v1, d), k2, v2, r);
-        (held(borrowed), tally_borrow_left())
-      }
-    )
-  }
+      , .(_e: Leaf) { (held(three_node(l, k1, v1, d, k2, v2, r)), tally_zero()) }
+      , .(n: Two) {
+          let .(ll: Node, lk: I32, lv: String, lr: Node) = n.>select { Two.get };
+          (held(two_node(three_node(ll, lk, lv, lr, k1, v1, d), k2, v2, r)), tally_merge());
+        }
+      , .(n: Three) {
+          let .(ll: Node, lk1: I32, lv1: String, lm: Node, lk2: I32, lv2: String, lr: Node) =
+            n.>select { Three.get };
+          let borrowed =
+            three_node(two_node(ll, lk1, lv1, lm), lk2, lv2, two_node(lr, k1, v1, d), k2, v2, r);
+          (held(borrowed), tally_borrow_left());
+        }
+      );
+  };
 }
 
 fn fix_three_right(l: Node, k1: I32, v1: String, m: Node, k2: I32, v2: String, d: Node) -> Fixed {
-  match(m.>Node.get) {
+  match (m.>Node.get) {
     (
-    , .(_e: Leaf) { (held(three_node(l, k1, v1, m, k2, v2, d)), tally_zero()) }
-    , .(n: Two) {
-        let .(ml: Node, mk: I32, mv: String, mr: Node) = n.>select { Two.get };
-        (held(two_node(l, k1, v1, three_node(ml, mk, mv, mr, k2, v2, d))), tally_merge())
-      }
-    , .(n: Three) {
-        let .(ml: Node, mk1: I32, mv1: String, mm: Node, mk2: I32, mv2: String, mr: Node) =
-          n.>select { Three.get };
-        let borrowed =
-          three_node(l, k1, v1, two_node(ml, mk1, mv1, mm), mk2, mv2, two_node(mr, k2, v2, d));
-        (held(borrowed), tally_borrow_left())
-      }
-    )
-  }
+      , .(_e: Leaf) { (held(three_node(l, k1, v1, m, k2, v2, d)), tally_zero()) }
+      , .(n: Two) {
+          let .(ml: Node, mk: I32, mv: String, mr: Node) = n.>select { Two.get };
+          (held(two_node(l, k1, v1, three_node(ml, mk, mv, mr, k2, v2, d))), tally_merge());
+        }
+      , .(n: Three) {
+          let .(ml: Node, mk1: I32, mv1: String, mm: Node, mk2: I32, mv2: String, mr: Node) =
+            n.>select { Three.get };
+          let borrowed =
+            three_node(l, k1, v1, two_node(ml, mk1, mv1, mm), mk2, mv2, two_node(mr, k2, v2, d));
+          (held(borrowed), tally_borrow_left());
+        }
+      );
+  };
 }
 
 /// Rebuild a node around a child that has come back. One that held its height
 /// slots straight back in; a deficient one goes through the repair for the slot
 /// it occupied.
 fn at_two_left(s: Shrunk, k1: I32, v1: String, r: Node) -> Fixed {
-  match(s) {
+  match (s) {
     (
-    , .(h: Held) {
-        (held(two_node(h.>select { Held.get }, k1, v1, r)), tally_zero())
-      }
-    , .(d: Deficit) {
-        fix_two_left(d.>select { Deficit.get }, k1, v1, r)
-      }
-    )
-  }
+      , .(h: Held) {
+          (held(two_node(h.>select { Held.get }, k1, v1, r)), tally_zero());
+        }
+      , .(d: Deficit) {
+          fix_two_left(d.>select { Deficit.get }, k1, v1, r);
+        }
+      );
+  };
 }
 
 fn at_two_right(l: Node, k1: I32, v1: String, s: Shrunk) -> Fixed {
-  match(s) {
+  match (s) {
     (
-    , .(h: Held) {
-        (held(two_node(l, k1, v1, h.>select { Held.get })), tally_zero())
-      }
-    , .(d: Deficit) {
-        fix_two_right(l, k1, v1, d.>select { Deficit.get })
-      }
-    )
-  }
+      , .(h: Held) {
+          (held(two_node(l, k1, v1, h.>select { Held.get })), tally_zero());
+        }
+      , .(d: Deficit) {
+          fix_two_right(l, k1, v1, d.>select { Deficit.get });
+        }
+      );
+  };
 }
 
 fn at_three_left(s: Shrunk, k1: I32, v1: String, m: Node, k2: I32, v2: String, r: Node) -> Fixed {
-  match(s) {
+  match (s) {
     (
-    , .(h: Held) {
-        (held(three_node(h.>select { Held.get }, k1, v1, m, k2, v2, r)), tally_zero())
-      }
-    , .(d: Deficit) {
-        fix_three_left(d.>select { Deficit.get }, k1, v1, m, k2, v2, r)
-      }
-    )
-  }
+      , .(h: Held) {
+          (held(three_node(h.>select { Held.get }, k1, v1, m, k2, v2, r)), tally_zero());
+        }
+      , .(d: Deficit) {
+          fix_three_left(d.>select { Deficit.get }, k1, v1, m, k2, v2, r);
+        }
+      );
+  };
 }
 
 fn at_three_mid(l: Node, k1: I32, v1: String, s: Shrunk, k2: I32, v2: String, r: Node) -> Fixed {
-  match(s) {
+  match (s) {
     (
-    , .(h: Held) {
-        (held(three_node(l, k1, v1, h.>select { Held.get }, k2, v2, r)), tally_zero())
-      }
-    , .(d: Deficit) {
-        fix_three_mid(l, k1, v1, d.>select { Deficit.get }, k2, v2, r)
-      }
-    )
-  }
+      , .(h: Held) {
+          (held(three_node(l, k1, v1, h.>select { Held.get }, k2, v2, r)), tally_zero());
+        }
+      , .(d: Deficit) {
+          fix_three_mid(l, k1, v1, d.>select { Deficit.get }, k2, v2, r);
+        }
+      );
+  };
 }
 
 fn at_three_right(l: Node, k1: I32, v1: String, m: Node, k2: I32, v2: String, s: Shrunk) -> Fixed {
-  match(s) {
+  match (s) {
     (
-    , .(h: Held) {
-        (held(three_node(l, k1, v1, m, k2, v2, h.>select { Held.get })), tally_zero())
-      }
-    , .(d: Deficit) {
-        fix_three_right(l, k1, v1, m, k2, v2, d.>select { Deficit.get })
-      }
-    )
-  }
+      , .(h: Held) {
+          (held(three_node(l, k1, v1, m, k2, v2, h.>select { Held.get })), tally_zero());
+        }
+      , .(d: Deficit) {
+          fix_three_right(l, k1, v1, m, k2, v2, d.>select { Deficit.get });
+        }
+      );
+  };
 }
 
 /// A `missing` child means the key was never in the tree: nothing is rebuilt
 /// and nothing is counted.
 fn lift(dt: Del_out, repair: Shrunk -> (Shrunk & Tally)) -> Del_out {
   let .(d: Del, acc: Tally) = dt;
-  match(d) {
+  match (d) {
     (
-    , .(h: Held) {
-        let .(s: Shrunk, ev: Tally) = repair(widen_sum(h)[Shrunk]);
-        (del_of_shrunk(s), tally_add(acc, ev))
-      }
-    , .(x: Deficit) {
-        let .(s: Shrunk, ev: Tally) = repair(widen_sum(x)[Shrunk]);
-        (del_of_shrunk(s), tally_add(acc, ev))
-      }
-    , .(m: Missing) { (widen_sum(m), acc) }
-    )
-  }
+      , .(h: Held) {
+          let .(s: Shrunk, ev: Tally) = repair(widen_sum(h)[Shrunk]);
+          (del_of_shrunk(s), tally_add(acc, ev));
+        }
+      , .(x: Deficit) {
+          let .(s: Shrunk, ev: Tally) = repair(widen_sum(x)[Shrunk]);
+          (del_of_shrunk(s), tally_add(acc, ev));
+        }
+      , .(m: Missing) { (widen_sum(m), acc) }
+      );
+  };
 }
 
 /// The smallest key of a subtree. `no_least` means the subtree is empty, which
 /// under a node means that node already sits at the bottom of the tree.
 rec(loop) fn min_key(t: Node) -> Successor {
-  match(t.>Node.get) {
+  match (t.>Node.get) {
     (
-    , .(_e: Leaf) { no_least() }
-    , .(n: Two) {
-        let .(l: Node, k: I32, v: String, _r: Node) = n.>select { Two.get };
-        if(is_leaf(l)) { least(k, v) } else { recur min_key(l) }
-      }
-    , .(n: Three) {
-        let .(l: Node, k1: I32, v1: String, _m: Node, _k2: I32, _v2: String, _r: Node) =
-          n.>select { Three.get };
-        if(is_leaf(l)) { least(k1, v1) } else { recur min_key(l) }
-      }
-    )
-  }
+      , .(_e: Leaf) { no_least() }
+      , .(n: Two) {
+          let .(l: Node, k: I32, v: String, _r: Node) = n.>select { Two.get };
+          if (is_leaf(l)) { least(k, v) } else { recur min_key(l) };
+        }
+      , .(n: Three) {
+          let .(l: Node, k1: I32, v1: String, _m: Node, _k2: I32, _v2: String, _r: Node) =
+            n.>select { Three.get };
+          if (is_leaf(l)) { least(k1, v1) } else { recur min_key(l) };
+        }
+      );
+  };
 }
 
 /// Remove `k` from a subtree.
@@ -286,85 +286,85 @@ rec(loop) fn min_key(t: Node) -> Successor {
 /// key can actually be taken out. `no_least` says that subtree is empty, which
 /// means the node already *is* the bottom and its key goes directly.
 rec(loop) fn del(t: Node, k: I32) -> Del_out {
-  match(t.>Node.get) {
+  match (t.>Node.get) {
     (
-    , .(_e: Leaf) { (missing(), tally_zero()) }
-    , .(n: Two) {
-        let .(l: Node, k1: I32, v1: String, r: Node) = n.>select { Two.get };
-        if(eq_i32(k, k1)) {
-          match(min_key(r)) {
-            (
-            , .(s: Least) {
-                let .(sk: I32, sv: String) = s.>select { Least.get };
-                let below = recur(cont) del(r, sk);
-                lift(below, .(x) { at_two_right(l, sk, sv, x) })
-              }
-            , .(_n: No_least) { (del_of_shrunk(deficit(leaf_node())), tally_zero()) }
-            )
-          }
-        } else if(lt_i32(k, k1)) {
-          let below = recur(cont) del(l, k);
-          lift(below, .(x) { at_two_left(x, k1, v1, r) })
-        } else {
-          let below = recur(cont) del(r, k);
-          lift(below, .(x) { at_two_right(l, k1, v1, x) })
+      , .(_e: Leaf) { (missing(), tally_zero()) }
+      , .(n: Two) {
+          let .(l: Node, k1: I32, v1: String, r: Node) = n.>select { Two.get };
+          if (eq_i32(k, k1)) {
+            match (min_key(r)) {
+              (
+                , .(s: Least) {
+                    let .(sk: I32, sv: String) = s.>select { Least.get };
+                    let below = recur(cont) del(r, sk);
+                    lift(below, .(x) { at_two_right(l, sk, sv, x) });
+                  }
+                , .(_n: No_least) { (del_of_shrunk(deficit(leaf_node())), tally_zero()) }
+                );
+            };
+          } else if (lt_i32(k, k1)) {
+            let below = recur(cont) del(l, k);
+            lift(below, .(x) { at_two_left(x, k1, v1, r) });
+          } else {
+            let below = recur(cont) del(r, k);
+            lift(below, .(x) { at_two_right(l, k1, v1, x) });
+          };
         }
-      }
-    , .(n: Three) {
-        let .(l: Node, k1: I32, v1: String, m: Node, k2: I32, v2: String, r: Node) =
-          n.>select { Three.get };
-        if(eq_i32(k, k1)) {
-          match(min_key(m)) {
-            (
-            , .(s: Least) {
-                let .(sk: I32, sv: String) = s.>select { Least.get };
-                let below = recur(cont) del(m, sk);
-                lift(below, .(x) { at_three_mid(l, sk, sv, x, k2, v2, r) })
-              }
-            , .(_n: No_least) { (del_of_shrunk(held(two_node(l, k2, v2, r))), tally_zero()) }
-            )
-          }
-        } else if(eq_i32(k, k2)) {
-          match(min_key(r)) {
-            (
-            , .(s: Least) {
-                let .(sk: I32, sv: String) = s.>select { Least.get };
-                let below = recur(cont) del(r, sk);
-                lift(below, .(x) { at_three_right(l, k1, v1, m, sk, sv, x) })
-              }
-            , .(_n: No_least) { (del_of_shrunk(held(two_node(l, k1, v1, m))), tally_zero()) }
-            )
-          }
-        } else if(lt_i32(k, k1)) {
-          let below = recur(cont) del(l, k);
-          lift(below, .(x) { at_three_left(x, k1, v1, m, k2, v2, r) })
-        } else if(lt_i32(k, k2)) {
-          let below = recur(cont) del(m, k);
-          lift(below, .(x) { at_three_mid(l, k1, v1, x, k2, v2, r) })
-        } else {
-          let below = recur(cont) del(r, k);
-          lift(below, .(x) { at_three_right(l, k1, v1, m, k2, v2, x) })
+      , .(n: Three) {
+          let .(l: Node, k1: I32, v1: String, m: Node, k2: I32, v2: String, r: Node) =
+            n.>select { Three.get };
+          if (eq_i32(k, k1)) {
+            match (min_key(m)) {
+              (
+                , .(s: Least) {
+                    let .(sk: I32, sv: String) = s.>select { Least.get };
+                    let below = recur(cont) del(m, sk);
+                    lift(below, .(x) { at_three_mid(l, sk, sv, x, k2, v2, r) });
+                  }
+                , .(_n: No_least) { (del_of_shrunk(held(two_node(l, k2, v2, r))), tally_zero()) }
+                );
+            };
+          } else if (eq_i32(k, k2)) {
+            match (min_key(r)) {
+              (
+                , .(s: Least) {
+                    let .(sk: I32, sv: String) = s.>select { Least.get };
+                    let below = recur(cont) del(r, sk);
+                    lift(below, .(x) { at_three_right(l, k1, v1, m, sk, sv, x) });
+                  }
+                , .(_n: No_least) { (del_of_shrunk(held(two_node(l, k1, v1, m))), tally_zero()) }
+                );
+            };
+          } else if (lt_i32(k, k1)) {
+            let below = recur(cont) del(l, k);
+            lift(below, .(x) { at_three_left(x, k1, v1, m, k2, v2, r) });
+          } else if (lt_i32(k, k2)) {
+            let below = recur(cont) del(m, k);
+            lift(below, .(x) { at_three_mid(l, k1, v1, x, k2, v2, r) });
+          } else {
+            let below = recur(cont) del(r, k);
+            lift(below, .(x) { at_three_right(l, k1, v1, m, k2, v2, x) });
+          };
         }
-      }
-    )
-  }
+      );
+  };
 }
 
 pub fn delete(t: Tree, k: I32) -> Tree & Tally {
   let size = size_of(t);
   let .(d: Del, acc: Tally) = del(root_of(t), k);
-  match(d) {
+  match (d) {
     (
-    , .(h: Held) {
-        (make_tree(h.>select { Held.get }, sub_i32(size, 1)), acc)
-      }
-    , .(x: Deficit) {
-        (
-        , make_tree(x.>select { Deficit.get }, sub_i32(size, 1))
-        , tally_add(acc, tally_root_shrink())
-        )
-      }
-    , .(_m: Missing) { (make_tree(root_of(t), size), acc) }
-    )
-  }
+      , .(h: Held) {
+          (make_tree(h.>select { Held.get }, sub_i32(size, 1)), acc);
+        }
+      , .(x: Deficit) {
+          (
+            , make_tree(x.>select { Deficit.get }, sub_i32(size, 1))
+            , tally_add(acc, tally_root_shrink())
+            );
+        }
+      , .(_m: Missing) { (make_tree(root_of(t), size), acc) }
+      );
+  };
 }

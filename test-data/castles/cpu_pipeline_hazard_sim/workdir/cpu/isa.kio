@@ -47,39 +47,39 @@ type Kind = {
   Has_dest: Bool;
   Memory_load: Bool;
   Memory_store: Bool;
-  Seals: Bool
+  Seals: Bool;
 };
 
 fn kind(rs_live: Bool, rt_live: Bool, dest_live: Bool, loads: Bool, stores: Bool, stops: Bool) -> Kind {
   (
-  , Uses_rs.mk(rs_live)
-  , Uses_rt.mk(rt_live)
-  , Has_dest.mk(dest_live)
-  , Memory_load.mk(loads)
-  , Memory_store.mk(stores)
-  , Seals.mk(stops)
-  )
+    , Uses_rs.mk(rs_live)
+    , Uses_rt.mk(rt_live)
+    , Has_dest.mk(dest_live)
+    , Memory_load.mk(loads)
+    , Memory_store.mk(stores)
+    , Seals.mk(stops)
+    );
 }
 
 fn kind_of(inst: Instr) -> Kind {
   let code = inst.>select { Code.get };
-  match(code) {
+  match (code) {
     (
-    , .(_a: Add) { kind(.t, .t, .t, .f, .f, .f) }
-    , .(_s: Sub) { kind(.t, .t, .t, .f, .f, .f) }
-    , .(_m: Mul) { kind(.t, .t, .t, .f, .f, .f) }
-    , .(_li: Loadi) { kind(.f, .f, .t, .f, .f, .f) }
-    , .(_ld: Load) { kind(.f, .f, .t, .t, .f, .f) }
-    , .(_st: Store) { kind(.t, .f, .f, .f, .t, .f) }
-    , .(_b: Beq) { kind(.t, .t, .f, .f, .f, .f) }
-    , .(_n: Nop) { kind(.f, .f, .f, .f, .f, .f) }
-    , .(_h: Halt) { kind(.f, .f, .f, .f, .f, .t) }
-    )
-  }
+      , .(_a: Add) { kind(.t, .t, .t, .f, .f, .f) }
+      , .(_s: Sub) { kind(.t, .t, .t, .f, .f, .f) }
+      , .(_m: Mul) { kind(.t, .t, .t, .f, .f, .f) }
+      , .(_li: Loadi) { kind(.f, .f, .t, .f, .f, .f) }
+      , .(_ld: Load) { kind(.f, .f, .t, .t, .f, .f) }
+      , .(_st: Store) { kind(.t, .f, .f, .f, .t, .f) }
+      , .(_b: Beq) { kind(.t, .t, .f, .f, .f, .f) }
+      , .(_n: Nop) { kind(.f, .f, .f, .f, .f, .f) }
+      , .(_h: Halt) { kind(.f, .f, .f, .f, .f, .t) }
+      );
+  };
 }
 
 fn instr(code_value: Opcode, d: I32, s: I32, t: I32, immediate: I32) -> Instr {
-  (Code.mk(code_value), Rd.mk(d), Rs.mk(s), Rt.mk(t), Imm.mk(immediate))
+  (Code.mk(code_value), Rd.mk(d), Rs.mk(s), Rt.mk(t), Imm.mk(immediate));
 }
 
 pub fn i_add(d: I32, s: I32, t: I32) -> Instr { instr((Add.mk(()).>widen_sum)[Opcode], d, s, t, 0) }
@@ -89,17 +89,17 @@ pub fn i_sub(d: I32, s: I32, t: I32) -> Instr { instr((Sub.mk(()).>widen_sum)[Op
 pub fn i_mul(d: I32, s: I32, t: I32) -> Instr { instr((Mul.mk(()).>widen_sum)[Opcode], d, s, t, 0) }
 
 pub fn i_loadi(d: I32, value: I32) -> Instr {
-  instr((Loadi.mk(()).>widen_sum)[Opcode], d, 0, 0, value)
+  instr((Loadi.mk(()).>widen_sum)[Opcode], d, 0, 0, value);
 }
 
 pub fn i_load(d: I32, addr: I32) -> Instr { instr((Load.mk(()).>widen_sum)[Opcode], d, 0, 0, addr) }
 
 pub fn i_store(s: I32, addr: I32) -> Instr {
-  instr((Store.mk(()).>widen_sum)[Opcode], 0, s, 0, addr)
+  instr((Store.mk(()).>widen_sum)[Opcode], 0, s, 0, addr);
 }
 
 pub fn i_beq(s: I32, t: I32, target: I32) -> Instr {
-  instr((Beq.mk(()).>widen_sum)[Opcode], 0, s, t, target)
+  instr((Beq.mk(()).>widen_sum)[Opcode], 0, s, t, target);
 }
 
 pub fn i_nop() -> Instr { instr((Nop.mk(()).>widen_sum)[Opcode], 0, 0, 0, 0) }
@@ -109,11 +109,11 @@ pub fn i_halt() -> Instr { instr((Halt.mk(()).>widen_sum)[Opcode], 0, 0, 0, 0) }
 /// The register this instruction writes back, if it writes one at all.
 /// The hazard unit compares consumers against exactly this.
 pub fn dest_of(inst: Instr) -> I32 | . {
-  if(kind_of(inst).>select { Has_dest.get }) {
-    widen_sum(inst.>select { Rd.get })[I32 | .]
+  if (kind_of(inst).>select { Has_dest.get }) {
+    widen_sum(inst.>select { Rd.get })[I32 | .];
   } else {
-    widen_sum(())[I32 | .]
-  }
+    widen_sum(())[I32 | .];
+  };
 }
 
 /// Does `inst` read register `r`? Only the fields the opcode actually
@@ -121,28 +121,28 @@ pub fn dest_of(inst: Instr) -> I32 | . {
 /// look like a reader of r0.
 pub fn reads_reg(inst: Instr, r: I32) -> Bool {
   let live = kind_of(inst);
-  or(
-  , and(live.>select { Uses_rs.get }, int_eq(inst.>select { Rs.get }, r))
-  , and(live.>select { Uses_rt.get }, int_eq(inst.>select { Rt.get }, r))
-  )
+  or (
+    , and(live.>select { Uses_rs.get }, int_eq(inst.>select { Rs.get }, r))
+    , and(live.>select { Uses_rt.get }, int_eq(inst.>select { Rt.get }, r))
+    );
 }
 
 pub fn writes_reg(inst: Instr, r: I32) -> Bool {
-  match(dest_of(inst)) {
-    (.(d: I32) { int_eq(d, r) }, .(_none: .) { .f })
-  }
+  match (dest_of(inst)) {
+    (.(d: I32) { int_eq(d, r) }, .(_none: .) { .f });
+  };
 }
 
 pub fn is_load(inst: Instr) -> Bool {
-  kind_of(inst).>select { Memory_load.get }
+  kind_of(inst).>select { Memory_load.get };
 }
 
 pub fn is_store(inst: Instr) -> Bool {
-  kind_of(inst).>select { Memory_store.get }
+  kind_of(inst).>select { Memory_store.get };
 }
 
 pub fn is_halt(inst: Instr) -> Bool {
-  kind_of(inst).>select { Seals.get }
+  kind_of(inst).>select { Seals.get };
 }
 
 pub fn reg_text(r: I32) -> String { cat("r", int_to_string(r)) }
@@ -152,11 +152,11 @@ pub fn slot_text(index: I32) -> String { cat("i", int_to_string(index)) }
 fn addr_text(addr: I32) -> String { cat3("[", int_to_string(addr), "]") }
 
 fn three_regs(inst: Instr) -> String {
-  cat3(
-  , cat(reg_text(inst.>select { Rd.get }), ", ")
-  , cat(reg_text(inst.>select { Rs.get }), ", ")
-  , reg_text(inst.>select { Rt.get })
-  )
+  cat3 (
+    , cat(reg_text(inst.>select { Rd.get }), ", ")
+    , cat(reg_text(inst.>select { Rs.get }), ", ")
+    , reg_text(inst.>select { Rt.get })
+    );
 }
 
 /// Disassembly. The mnemonics that take operands are padded to the width
@@ -165,41 +165,41 @@ fn three_regs(inst: Instr) -> String {
 /// are written bare rather than padded out to a trailing blank.
 pub fn instr_text(inst: Instr) -> String {
   let code = inst.>select { Code.get };
-  match(code) {
+  match (code) {
     (
-    , .(_a: Add) { cat("ADD   ", three_regs(inst)) }
-    , .(_s: Sub) { cat("SUB   ", three_regs(inst)) }
-    , .(_m: Mul) { cat("MUL   ", three_regs(inst)) }
-    , .(_li: Loadi) {
-        cat3(
-        , "LOADI "
-        , cat(reg_text(inst.>select { Rd.get }), ", ")
-        , int_to_string(inst.>select { Imm.get })
-        )
-      }
-    , .(_ld: Load) {
-        cat3(
-        , "LOAD  "
-        , cat(reg_text(inst.>select { Rd.get }), ", ")
-        , addr_text(inst.>select { Imm.get })
-        )
-      }
-    , .(_st: Store) {
-        cat3(
-        , "STORE "
-        , cat(reg_text(inst.>select { Rs.get }), ", ")
-        , addr_text(inst.>select { Imm.get })
-        )
-      }
-    , .(_b: Beq) {
-        cat3(
-        , cat("BEQ   ", cat(reg_text(inst.>select { Rs.get }), ", "))
-        , cat(reg_text(inst.>select { Rt.get }), ", ")
-        , slot_text(inst.>select { Imm.get })
-        )
-      }
-    , .(_n: Nop) { "NOP" }
-    , .(_h: Halt) { "HALT" }
-    )
-  }
+      , .(_a: Add) { cat("ADD   ", three_regs(inst)) }
+      , .(_s: Sub) { cat("SUB   ", three_regs(inst)) }
+      , .(_m: Mul) { cat("MUL   ", three_regs(inst)) }
+      , .(_li: Loadi) {
+          cat3 (
+            , "LOADI "
+            , cat(reg_text(inst.>select { Rd.get }), ", ")
+            , int_to_string(inst.>select { Imm.get })
+            );
+        }
+      , .(_ld: Load) {
+          cat3 (
+            , "LOAD  "
+            , cat(reg_text(inst.>select { Rd.get }), ", ")
+            , addr_text(inst.>select { Imm.get })
+            );
+        }
+      , .(_st: Store) {
+          cat3 (
+            , "STORE "
+            , cat(reg_text(inst.>select { Rs.get }), ", ")
+            , addr_text(inst.>select { Imm.get })
+            );
+        }
+      , .(_b: Beq) {
+          cat3 (
+            , cat("BEQ   ", cat(reg_text(inst.>select { Rs.get }), ", "))
+            , cat(reg_text(inst.>select { Rt.get }), ", ")
+            , slot_text(inst.>select { Imm.get })
+            );
+        }
+      , .(_n: Nop) { "NOP" }
+      , .(_h: Halt) { "HALT" }
+      );
+  };
 }

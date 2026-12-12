@@ -7,7 +7,7 @@ import smallint {
   fn mul_i8;
   fn print;
   fn sub_u16;
-  fn u16_to_string
+  fn u16_to_string;
 }
 import smallint { type I8; type String; type U16 }
 
@@ -19,5 +19,5 @@ pub fn main() {
   print_i8(add_i8(127[I8], 1[I8]));
   print_i8(mul_i8(50[I8], 50[I8]));
   print_u16(add_u16(65535[U16], 1[U16]));
-  print_u16(sub_u16(0[U16], 1[U16]))
+  print_u16(sub_u16(0[U16], 1[U16]));
 }

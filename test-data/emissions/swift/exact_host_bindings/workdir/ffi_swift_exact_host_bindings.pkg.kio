@@ -5,13 +5,13 @@ build {
 
   target swift {
     out "out/swift/";
-    baseline v6_3
-  }
+    baseline v6_3;
+  };
 }
 
 bridge {
   left;
   main;
   right;
-  unused
+  unused;
 }

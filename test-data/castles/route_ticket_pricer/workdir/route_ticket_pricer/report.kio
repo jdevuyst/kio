@@ -38,5 +38,5 @@ pub fn print_report() {
   print("audit.checksum.i128=");
   print_i128_line(audit.checksum_total());
   print("audit.total.i128=");
-  print_i128_line(audit.grand_audit_total())
+  print_i128_line(audit.grand_audit_total());
 }

@@ -1,5 +1,5 @@
 dep foo;
 
 source {
-  path "foo/library.pkg.kio"
+  path "foo/library.pkg.kio";
 }

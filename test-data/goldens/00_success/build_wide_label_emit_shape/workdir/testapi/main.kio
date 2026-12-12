@@ -15,17 +15,17 @@ pub type {
   I: I32 { pub mk; pub get };
   J: I32 { pub mk; pub get };
   K: I32 { pub mk; pub get };
-  L: I32 { pub mk; pub get }
+  L: I32 { pub mk; pub get };
 }
 
 pub type Wide = A & B & C & D & E & F & G & H & I & J & K & L;
 
 fn last(row: Wide) -> I32 {
-  row.>select { L.get }
+  row.>select { L.get };
 }
 
 fn revise(row: Wide) -> Wide {
-  row.>with { K.mk(120[I32]) }
+  row.>with { K.mk(120[I32]) };
 }
 
 pub fn entry(row: Wide) -> I32 { last(revise(row)) }

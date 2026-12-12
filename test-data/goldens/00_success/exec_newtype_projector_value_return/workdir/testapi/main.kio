@@ -11,5 +11,5 @@ fn projector() -> Count -> I32 { Count.get }
 pub fn main() {
   let get = projector();
   print(int_to_string(get(Count.mk(42))));
-  print("\n"[String])
+  print("\n"[String]);
 }

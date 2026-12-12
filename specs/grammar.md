@@ -567,26 +567,26 @@ leading, repeated, and trailing semicolons are syntactically admitted; the
 selected exposure determines their meaning or rejection.
 
 Every nonempty written prefix is a parenthesized value-argument list, including a
-single name, literal or expression. `outer(value) { body }` has one prefix,
-`outer(a, b) { body }` and `outer((a, b)) { body }` have one product
-prefix value. `outer(a)(b) { body }` retains `(a)` as an earlier stage and combines `(b)` with the projected block. Direct `outer() { body }` includes a unit prefix; `outer { body }` has none. Type-shaped argument roots are rejected; type arguments inside ordinary
-value expressions such as `outer(f[A]) { body }` remain admissible.
+single name, literal or expression. `outer (value) { body }` has one prefix,
+`outer (a, b) { body }` and `outer ((a, b)) { body }` have one product
+prefix value. `outer (a)(b) { body }` retains `(a)` as an earlier stage and combines `(b)` with the projected block. Direct `outer () { body }` includes a unit prefix; `outer { body }` has none. Type-shaped argument roots are rejected; type arguments inside ordinary
+value expressions such as `outer (f[A]) { body }` remain admissible.
 
 The prefix list fixes ownership of nested expressions before the following
-block. `outer(convert(value)) { body }` contains a blockless `convert` call;
-`outer(convert(value) { child }) { body }` contains a complete nested block
+block. `outer (convert(value)) { body }` contains a blockless `convert` call;
+`outer (convert (value) { child }) { body }` contains a complete nested block
 call. Operator operands obey their ordinary grouping rules within that list.
 Only the final labelled block may elide its braces, and then its whole body is
 another unspliced block call and its parent is not reverse-spliced. This gives
-`if(condition) { yes } else if(other) { maybe } else { no }` its right-nested
+`if (condition) { yes } else if (other) { maybe } else { no }` its right-nested
 ownership without reserving `if`, `do`, `else`, or any library name.
 
 Suffix ownership after an elided child remains with the outer call, but a
 reverse splice requires that call's final labelled block to have explicit
-braces. Both `outer(a) { A } label inner(b) { B }.<r` and its `.<<r`
+braces. Both `outer (a) { A } label inner (b) { B }.<r` and its `.<<r`
 counterpart are parse errors, including when parentheses group the whole call.
-Write `outer(a) { A } label { inner(b) { B } }.<r` to insert into `outer`,
-or `outer(a) { A } label { inner(b) { B }.<r }` to insert into `inner`.
+Write `outer (a) { A } label { inner (b) { B } }.<r` to insert into `outer`,
+or `outer (a) { A } label { inner (b) { B }.<r }` to insert into `inner`.
 The restriction concerns only the reverse-spliced call's own final labelled
 block: a deeper ordinary chain inside an explicit block may still elide braces.
 Direct and forward-spliced calls retain ordinary final-label elision.
@@ -647,18 +647,18 @@ At statement start, `let` is structural before a name/wildcard binder, before `.
   (`.>>` / `.<`) among the prefix values, before projection combines the final
   prefix value and whole block values into one right-associated product.
   Reverse splices follow the complete block chain, not its prefix:
-  `f(a) { B }.<r` means `f(a, r) { B }`; `f(a).<r { B }` is rejected as
+  `f (a) { B }.<r` means `f (a, r) { B }`; `f(a).<r { B }` is rejected as
   a same-call arrangement. Grouping is transparent,
-  including `((f(a) { B })).<r`.
+  including `((f (a) { B })).<r`.
   One call admits only one splice; grouping does not reset this limit.
   A following forward splice consumes the completed result.
   No further continuation labels attach after a reverse receiver, and a
   reverse splice cannot reopen a block call followed by a result application
   such as `f { B }(x)`. A reverse splice inside the prefix list remains an ordinary
-  expression, as in `f(g.<r) { B }`.
+  expression, as in `f (g.<r) { B }`.
   Empty prefix lists are rejected for every block-call splice:
-  `f() { B }.<r` rejects; use `f { B }.<r` for no additional prefix value,
-  or `f(()) { B }.<r` for an additional Unit. Direct `f() { B }` keeps its
+  `f () { B }.<r` rejects; use `f { B }.<r` for no additional prefix value,
+  or `f (()) { B }.<r` for an additional Unit. Direct `f () { B }` keeps its
   ordinary Unit meaning.
 - Non-block dot-splice value lists contain values only. Brackets on the written callee instantiate its exposed binders before receiver insertion. Forward `.>` / `.>>` select the immediately following value group; reverse `.<` / `.<<` select the immediately preceding outermost value application. Insertion is first for `.>` / `.<<`, last for `.>>` / `.<`. A trailing type application is a boundary: `f(a)[B].<r` applies the instantiated result to `r`; it never searches backward to modify `(a)`. Written stages, not declaration groups or inferred argument types, select the receiver's stage.
 - `rec(loop)` items and `recur` calls are surface-only. Groups lower to state-packet `newtype`, ordinary `fn`, closure, and call forms before Kio'; generated packets use an explicit singleton `rec type` or one minimal bare `rec { ... }` type group when their payload graph is cyclic. Compact `rec type` likewise preserves genuine recursive components through those ordinary Kio' declarations. The capability-free data forms are not recursive-function syntax. A recursive function call uses `recur`; `poly` marks a type-changing call, `cont` marks a non-tail call, and `escape` marks a call captured across an ordinary closure boundary. `escape` entails `cont`; both may be written, while canonical formatting omits the entailed `cont`. Each annotation must satisfy the contextual rules in [`language.md` § Recursive functions](language.md#recursive-functions).

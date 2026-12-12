@@ -3,24 +3,23 @@ mod testapi/main;
 import testapi/types as t;
 
 pub fn box_functor() -> t.Functor[t.Box] {
-  t.Functor.mk(.[A][B](step, boxed) {
-    let .(value, unit) = boxed.>t.Box.get;
-    t.Box.mk((step(value), unit))
-  })
+  t.Functor.mk (
+    , .[A][B](step, boxed) { let .(value, unit) = boxed.>t.Box.get; t.Box.mk((step(value), unit)) }
+    );
 }
 
 pub fn echo_functor(value: t.Functor[t.Box]) -> t.Functor[t.Box] { value }
 
 pub fn apply_functor[A][B](dict: t.Functor[t.Box], step: A -> B, value: t.Box[A]) -> t.Box[B] {
   let map = dict.>t.Functor.get;
-  map(step, value)
+  map(step, value);
 }
 
 pub fn box_monad() -> t.Monad[t.Box] {
-  t.Monad.mk(.[A][B](boxed, next) { let .(value, _unit) = boxed.>t.Box.get; next(value) })
+  t.Monad.mk(.[A][B](boxed, next) { let .(value, _unit) = boxed.>t.Box.get; next(value) });
 }
 
 pub fn apply_monad[A][B](dict: t.Monad[t.Box], value: t.Box[A], next: A -> t.Box[B]) -> t.Box[B] {
   let bind = dict.>t.Monad.get;
-  bind(value, next)
+  bind(value, next);
 }

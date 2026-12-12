@@ -8,42 +8,44 @@ import testapi/iter { fn loop }
 fn invoke(predicate: . -> Bool) -> Bool { predicate() }
 
 fn query(predicate: (Bool & Bool) -> Bool, left: Bool, right: Bool) -> Bool {
-  predicate(left, right)
+  predicate(left, right);
 }
 
 fn evaluate(factory: . -> Bool -> Bool, value: Bool) -> Bool { factory()(value) }
 
 rec(loop) fn prefix(go: Bool) -> Bool {
-  if(invoke(.{ io.print("predicate\n"); go })) { recur prefix(.f) } else { .t }
+  if (invoke(.{ io.print("predicate\n"); go })) { recur prefix(.f) } else { .t };
 }
 
 rec(loop) fn receiver(go: Bool) -> Bool {
-  if(.() -> _ { io.print("predicate\n"); go }.>invoke) { recur receiver(.f) } else { .t }
+  if (.() -> _ { io.print("predicate\n"); go }.>invoke) { recur receiver(.f) } else { .t };
 }
 
 rec(loop) fn typed(go: Bool) -> Bool {
-  if(query(.(left: Bool, _right: Bool) -> Bool { io.print("predicate\n"); left }, go, .t)) {
-    recur typed(.f)
+  if (query(.(left: Bool, _right: Bool) -> Bool { io.print("predicate\n"); left }, go, .t)) {
+    recur typed(.f);
   } else {
-    .t
-  }
+    .t;
+  };
 }
 
 rec(loop) fn contextual(go: Bool) -> Bool {
-  if(evaluate(
-  , .{
-      .(value) { io.print("predicate\n"); value }
-    }
-  , go
-  )) {
-    recur contextual(.f)
+  if (
+    , evaluate (
+        , .{
+            .(value) { io.print("predicate\n"); value };
+          }
+        , go
+        )
+    ) {
+    recur contextual(.f);
   } else {
-    .t
-  }
+    .t;
+  };
 }
 
 fn report(value: Bool) {
-  if(value) { io.print("true\n") } else { io.print("false\n") }
+  if (value) { io.print("true\n") } else { io.print("false\n") };
 }
 
 pub fn main() {
@@ -54,5 +56,5 @@ pub fn main() {
   io.print("typed\n");
   report(typed(.t));
   io.print("contextual\n");
-  report(contextual(.t))
+  report(contextual(.t));
 }

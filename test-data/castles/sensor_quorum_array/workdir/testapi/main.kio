@@ -11,7 +11,7 @@ import testapi/array {
   fn array_make_filled;
   fn array_push;
   fn array_set;
-  fn array_swap
+  fn array_swap;
 }
 import testapi/fmt { fn bool_to_string; fn int_to_string }
 import testapi/io { fn print }
@@ -25,7 +25,7 @@ fn readings() -> Array[I32] {
   array_push(values, 91);
   array_push(values, 55);
   array_push(values, 88);
-  values
+  values;
 }
 
 fn thresholds() -> Array[I32] {
@@ -35,28 +35,28 @@ fn thresholds() -> Array[I32] {
   array_push(values, 90);
   array_push(values, 60);
   array_push(values, 80);
-  values
+  values;
 }
 
-rec(loop) fn mark(
-, reads: Array[I32]
-, limits: Array[I32]
-, flags: Array[Bool]
-, index: I32
-, last: I32
-, count: I32
-) -> I32 {
-  if(leq_i32(index, last)) {
+rec(loop) fn mark (
+  , reads: Array[I32]
+  , limits: Array[I32]
+  , flags: Array[Bool]
+  , index: I32
+  , last: I32
+  , count: I32
+  ) -> I32 {
+  if (leq_i32(index, last)) {
     let ok = leq_i32(array_get(limits, index), array_get(reads, index));
     array_set(flags, index, ok);
-    if(ok) {
-      recur mark(reads, limits, flags, add_i32(index, 1), last, add_i32(count, 1))
+    if (ok) {
+      recur mark(reads, limits, flags, add_i32(index, 1), last, add_i32(count, 1));
     } else {
-      recur mark(reads, limits, flags, add_i32(index, 1), last, count)
-    }
+      recur mark(reads, limits, flags, add_i32(index, 1), last, count);
+    };
   } else {
-    count
-  }
+    count;
+  };
 }
 
 fn cat2(a: String, b: String) -> String { string_concat(a, b) }
@@ -64,19 +64,19 @@ fn cat2(a: String, b: String) -> String { string_concat(a, b) }
 fn cat3(a: String, b: String, c: String) -> String { cat2(a, cat2(b, c)) }
 
 fn row(reads: Array[I32], limits: Array[I32], flags: Array[Bool], index: I32) -> String {
-  cat3(
-  , "sensor "
-  , int_to_string(index)
-  , cat3(
-    , " reading="
-    , int_to_string(array_get(reads, index))
-    , cat3(
-      , " threshold="
-      , int_to_string(array_get(limits, index))
-      , cat3(" pass=", bool_to_string(array_get(flags, index)), "\n")
-      )
-    )
-  )
+  cat3 (
+    , "sensor "
+    , int_to_string(index)
+    , cat3 (
+        , " reading="
+        , int_to_string(array_get(reads, index))
+        , cat3 (
+            , " threshold="
+            , int_to_string(array_get(limits, index))
+            , cat3(" pass=", bool_to_string(array_get(flags, index)), "\n")
+            )
+        )
+    );
 }
 
 pub fn main() {
@@ -94,9 +94,11 @@ pub fn main() {
   print(row(reads, limits, flags, 2));
   print(row(reads, limits, flags, 3));
   print(row(reads, limits, flags, 4));
-  print(cat3(
-  , "swap-check first="
-  , bool_to_string(array_get(swapped, 0))
-  , cat3(" middle=", bool_to_string(array_get(swapped, 2)), "\n")
-  ))
+  print (
+    , cat3 (
+        , "swap-check first="
+        , bool_to_string(array_get(swapped, 0))
+        , cat3(" middle=", bool_to_string(array_get(swapped, 2)), "\n")
+        )
+    );
 }

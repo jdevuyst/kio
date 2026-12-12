@@ -28,10 +28,10 @@ pub fn main() {
   let i = onto(cnf_again)[I32];
   let inner = onto(cnf_again)[String | I32];
   let s =
-    match(inner) {
-      (.(s: String) { s }, .(_n: I32) { "wrong\n" })
+    match (inner) {
+      (.(s: String) { s }, .(_n: I32) { "wrong\n" });
     };
   print(int_to_string(i));
   print(" ");
-  print(s)
+  print(s);
 }

@@ -10,7 +10,7 @@ import testapi/array {
   fn array_len;
   fn array_make_empty;
   fn array_make_filled;
-  fn array_push
+  fn array_push;
 }
 import testapi/fmt { fn bool_to_string }
 import testapi/io { fn print }
@@ -22,24 +22,26 @@ import testapi/text { fn string_concat }
 // `A`, so the same walk serves `Array(String)` and `Array(Bool)`.
 // State is `(acc, i)`; folds until `i` reaches `array_len`.
 fn render_array[A](show: A -> String, arr: Array[A]) -> String {
-  loop[String & I32][String](
-  , .(state: String & I32) -> (String & I32) | String {
-      match(state) {
-        .(acc: String, i: I32) {
-          if(leq_i32(i, sub_i32(array_len(arr), 1))) {
-            widen_sum(if(leq_i32(i, 0)) {
-              (show(array_get(arr, i)), add_i32(i, 1))
+  loop[String & I32][String] (
+    , .(state: String & I32) -> (String & I32) | String {
+        match (state) {
+          .(acc: String, i: I32) {
+            if (leq_i32(i, sub_i32(array_len(arr), 1))) {
+              widen_sum (
+                , if (leq_i32(i, 0)) {
+                    (show(array_get(arr, i)), add_i32(i, 1));
+                  } else {
+                    (string_concat(acc, string_concat(",", show(array_get(arr, i)))), add_i32(i, 1));
+                  }
+                )[(String & I32) | String];
             } else {
-              (string_concat(acc, string_concat(",", show(array_get(arr, i)))), add_i32(i, 1))
-            })[(String & I32) | String]
-          } else {
-            widen_sum(acc)[(String & I32) | String]
-          }
-        }
+              widen_sum(acc)[(String & I32) | String];
+            };
+          };
+        };
       }
-    }
-  , ("", 0)
-  )
+    , ("", 0)
+    );
 }
 
 pub fn main() {
@@ -64,5 +66,5 @@ pub fn main() {
   // fills the array host-side; Kio consumes it via len/get.
   let filled = array_make_filled(4, "x"[String]);
   print(render_array(.(s: String) -> String { s }, filled));
-  print("\n")
+  print("\n");
 }

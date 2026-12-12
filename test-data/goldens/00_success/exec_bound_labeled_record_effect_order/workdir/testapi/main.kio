@@ -13,15 +13,15 @@ fn mark(label: String, value: I32) -> I32 { print(label); value }
 fn sum_bound_record(offset: I32) -> I32 {
   let row = (First.mk(mark("A", 1)), Second.mk(mark("B", 2)), Third.mk(mark("C", 3)));
   let later = mark("D", 4);
-  add_i32(
-  , add_i32(offset, row.>select { First.get })
-  , add_i32(row.>select { Second.get }, add_i32(row.>select { Third.get }, later))
-  )
+  add_i32 (
+    , add_i32(offset, row.>select { First.get })
+    , add_i32(row.>select { Second.get }, add_i32(row.>select { Third.get }, later))
+    );
 }
 
 pub fn main() {
   let total = sum_bound_record(0);
   print("=");
   print(int_to_string(total));
-  print("\n")
+  print("\n");
 }

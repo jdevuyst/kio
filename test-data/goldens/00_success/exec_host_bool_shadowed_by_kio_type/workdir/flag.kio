@@ -23,7 +23,7 @@ pub fn no() -> Bool { widen_sum(Bfalse.mk(())) }
 // Eliminate this module's `Bool` to a caller-chosen value, keeping the
 // underlying nominal types on this module's side of the import.
 pub fn bool_to[A](on_true: A, on_false: A, b: Bool) -> A {
-  match(b) {
-    (.(_t: Btrue) { on_true }, .(_f: Bfalse) { on_false })
-  }
+  match (b) {
+    (.(_t: Btrue) { on_true }, .(_f: Bfalse) { on_false });
+  };
 }

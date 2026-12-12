@@ -12,21 +12,21 @@ type { Box[A]: A { mk; get } }
 fn choose_box[A](_tag: I32, value: Box[A]) -> Box[A] { value }
 
 rec(loop) fn direct_partial(n: I32) -> Box[I32] {
-  if(leq_i32(n, 0)) { Box.mk(10) } else { let .(box: Box[_]) = recur(cont) direct_partial(0); box }
+  if (leq_i32(n, 0)) { Box.mk(10) } else { let .(box: Box[_]) = recur(cont) direct_partial(0); box };
 }
 
 rec(loop) fn nested_partial(n: I32) -> Box[I32] {
-  if(leq_i32(n, 0)) {
-    Box.mk(20)
+  if (leq_i32(n, 0)) {
+    Box.mk(20);
   } else {
     let .(box: Box[_]) = choose_box(0, recur(cont) nested_partial(0));
-    box
-  }
+    box;
+  };
 }
 
 pub fn main() {
   print(i32_to_string(Box.get(direct_partial(1))));
   print(",");
   print(i32_to_string(Box.get(nested_partial(1))));
-  print("\n")
+  print("\n");
 }

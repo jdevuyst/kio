@@ -23,7 +23,7 @@ import library/optics {
   fn snd_lens;
   fn swap_iso;
   fn view;
-  fn view_iso
+  fn view_iso;
 }
 import testapi { type I32; type String }
 import testapi/arith { fn add }
@@ -52,18 +52,18 @@ fn say_str(s: String) { print(s); print("\n") }
 
 // Render an `(I32 | .)` option as `Some(n)` / `None`, then a newline.
 fn say_opt_i32(x: I32 | .) {
-  match(x) {
-    (.(n: I32) { print("Some("); print(int_to_string(n)); print(")") }, .(_u: .) { print("None") })
+  match (x) {
+    (.(n: I32) { print("Some("); print(int_to_string(n)); print(")") }, .(_u: .) { print("None") });
   };
-  print("\n")
+  print("\n");
 }
 
 // Render an `(String | .)` option as `Some(s)` / `None`, then a newline.
 fn say_opt_str(x: String | .) {
-  match(x) {
-    (.(s: String) { print("Some("); print(s); print(")") }, .(_u: .) { print("None") })
+  match (x) {
+    (.(s: String) { print("Some("); print(s); print(")") }, .(_u: .) { print("None") });
   };
-  print("\n")
+  print("\n");
 }
 
 // =====================================================================
@@ -96,16 +96,16 @@ fn set_hed[R](x: Hed & R, n: I32) -> Hed & R { (Hed.mk(n), narrow_prod(x)[R]) }
 op __ %% _ { impl set_hed }
 
 fn show_hmt(x: Hed & Mid & Tal) {
-  match(x) {
+  match (x) {
     .(h: Hed, m: Mid, t: Tal) {
       print(int_to_string(h.>Hed.get));
       print(", ");
       print(m.>Mid.get);
       print(", ");
       print(int_to_string(t.>Tal.get));
-      print("\n")
-    }
-  }
+      print("\n");
+    };
+  };
 }
 
 // =====================================================================
@@ -218,15 +218,15 @@ fn tour() {
   // Map through the iso: increment the I32 component, observed back on
   // the original side via l_snd (post-swap → pre-swap).
   let bumped_via_iso =
-    over_iso(
-    , si
-    , .(q: String & I32) -> String & I32 {
-        match(q) {
-          .(s: String, n: I32) { (s, inc(n)) }
+    over_iso (
+      , si
+      , .(q: String & I32) -> String & I32 {
+          match (q) {
+            .(s: String, n: I32) { (s, inc(n)) };
+          };
         }
-      }
-    , p
-    );
+      , p
+      );
   print(int_to_string(view(l_fst, bumped_via_iso)));
   print(", ");
   say_str(view(l_snd, bumped_via_iso));
@@ -273,7 +273,7 @@ fn tour() {
   let row = (Hed.mk(7), (Mid.mk("kio"), Tal.mk(11)));
   show_hmt(row);
   show_hmt(row %% 100);
-  show_hmt(row %% 200 %% 300)
+  show_hmt(row %% 200 %% 300);
 }
 
 pub fn main() { tour() }

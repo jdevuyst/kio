@@ -20,7 +20,7 @@ import poly/laws {
   type Law;
   type Witness;
   fn all_checks;
-  fn passes
+  fn passes;
 }
 import poly/render as render;
 import testapi { type Bool; type I32; type String }
@@ -33,99 +33,118 @@ fn say(text: String) { print(render.join([* text, "\n" *])) }
 fn blank() { say("") }
 
 fn fixture(name: String, p: core.Poly) {
-  say(render.join([*
-  , "  "
-  , name
-  , " = "
-  , render.show(p)
-  , "  (deg "
-  , int_to_string(core.deg(p))
-  , ", coeffs "
-  , render.show_coeffs(p)
-  , ")"
-  *]))
+  say (
+    , render.join (
+        , [*
+            , "  "
+            , name
+            , " = "
+            , render.show(p)
+            , "  (deg "
+            , int_to_string(core.deg(p))
+            , ", coeffs "
+            , render.show_coeffs(p)
+            , ")"
+            *]
+        )
+    );
 }
 
 fn operation(name: String, p: core.Poly) {
-  say(render.join([* "  ", name, " = ", render.show(p) *]))
+  say(render.join([* "  ", name, " = ", render.show(p) *]));
 }
 
 fn evaluation(x: I32) {
   let p = fx.p();
   let q = fx.q();
-  say(render.join([*
-  , "  x = "
-  , int_to_string(x)
-  , "  ->  p(x) = "
-  , int_to_string(calculus.eval(p, x))
-  , ", q(x) = "
-  , int_to_string(calculus.eval(q, x))
-  , ", (p*q)(x) = "
-  , int_to_string(calculus.eval(arith.mul(p, q), x))
-  *]))
+  say (
+    , render.join (
+        , [*
+            , "  x = "
+            , int_to_string(x)
+            , "  ->  p(x) = "
+            , int_to_string(calculus.eval(p, x))
+            , ", q(x) = "
+            , int_to_string(calculus.eval(q, x))
+            , ", (p*q)(x) = "
+            , int_to_string(calculus.eval(arith.mul(p, q), x))
+            *]
+        )
+    );
 }
 
 fn division_case(name: String, p: core.Poly, divisor: core.Poly) {
-  match(division.divmod(p, divisor)) {
+  match (division.divmod(p, divisor)) {
     (
-    , .(result: Divided) {
-        let .(quotient: core.Poly, remainder: core.Poly) = result.>select { Divided.get };
-        say(render.join([*
-        , "  "
-        , name
-        , "  ->  quotient "
-        , render.show(quotient)
-        , ", remainder "
-        , render.show(remainder)
-        *]))
-      }
-    , .(refused: Not_divisible) {
-        say(render.join([*
-        , "  "
-        , name
-        , "  ->  not divisible: "
-        , refused.>select { Not_divisible.get }
-        *]))
-      }
-    )
-  }
+      , .(result: Divided) {
+          let .(quotient: core.Poly, remainder: core.Poly) = result.>select { Divided.get };
+          say (
+            , render.join (
+                , [*
+                    , "  "
+                    , name
+                    , "  ->  quotient "
+                    , render.show(quotient)
+                    , ", remainder "
+                    , render.show(remainder)
+                    *]
+                )
+            );
+        }
+      , .(refused: Not_divisible) {
+          say (
+            , render.join (
+                , [* "  ", name, "  ->  not divisible: ", refused.>select { Not_divisible.get } *]
+                )
+            );
+        }
+      );
+  };
 }
 
 fn verdict(holds: Bool) -> String {
-  if(holds) { "pass" } else { "FAIL" }
+  if (holds) { "pass" } else { "FAIL" };
 }
 
 fn law_line(c: Check) {
-  say(render.join([*
-  , "  ["
-  , verdict(c.>select { Holds.get })
-  , "] "
-  , c.>select { Law.get }
-  , ":  "
-  , c.>select { Claim.get }
-  , "  ==>  "
-  , c.>select { Witness.get }
-  *]))
+  say (
+    , render.join (
+        , [*
+            , "  ["
+            , verdict(c.>select { Holds.get })
+            , "] "
+            , c.>select { Law.get }
+            , ":  "
+            , c.>select { Claim.get }
+            , "  ==>  "
+            , c.>select { Witness.get }
+            *]
+        )
+    );
 }
 
 // A fold over a unit accumulator is the traversal this needs: every element is
 // visited for its printing, and nothing is carried between them.
 fn law_lines(checks: lc.List[Check]) {
-  ll.foldl(.(_carry: ., c: Check) -> . { law_line(c) }, (), checks)
+  ll.foldl(.(_carry: ., c: Check) -> . { law_line(c) }, (), checks);
 }
 
 fn tally(checks: lc.List[Check]) {
   let total = ll.length(checks);
   let held = passes(checks);
-  say(render.join([*
-  , "  5 laws, "
-  , int_to_string(total)
-  , " checks, "
-  , int_to_string(held)
-  , " pass, "
-  , int_to_string(sub_i32(total, held))
-  , " fail"
-  *]))
+  say (
+    , render.join (
+        , [*
+            , "  5 laws, "
+            , int_to_string(total)
+            , " checks, "
+            , int_to_string(held)
+            , " pass, "
+            , int_to_string(sub_i32(total, held))
+            , " fail"
+            *]
+        )
+    );
 }
 
 pub fn run() {
@@ -177,5 +196,5 @@ pub fn run() {
   let checks = all_checks();
   law_lines(checks);
   blank();
-  tally(checks)
+  tally(checks);
 }

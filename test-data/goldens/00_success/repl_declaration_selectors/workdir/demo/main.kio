@@ -7,7 +7,7 @@ import demo/other as other;
 pub fn use() {
   let value = () + choose((), ());
   let equal = value = ();
-  [* equal, arithmetic.empty() *]
+  [* equal, arithmetic.empty() *];
 }
 
 pub fn alias_use() { Field.get(Field.mk(())) }

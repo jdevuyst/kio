@@ -7,14 +7,14 @@ build {
     out "out/python/";
     baseline v3_10;
     naming {
-      package "app"
-    }
-  }
+      package "app";
+    };
+  };
 }
 
 bridge {
   api;
   api/users;
   api/kid;
-  unused
+  unused;
 }

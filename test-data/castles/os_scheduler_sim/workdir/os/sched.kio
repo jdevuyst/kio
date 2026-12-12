@@ -25,111 +25,111 @@ import testapi/array { fn array_get; fn array_len }
 import testapi/iter { fn loop }
 
 fn phase_at(programs: Array[Array[Phase]], pid: I32, pc: I32) -> Phase {
-  array_get(array_get(programs, pid), pc)
+  array_get(array_get(programs, pid), pc);
 }
 
 fn program_len(programs: Array[Array[Phase]], pid: I32) -> I32 {
-  array_len(array_get(programs, pid))
+  array_len(array_get(programs, pid));
 }
 
 rec(loop) fn admit(pcb: proc.Pcb, q: queue.Queues, tick: I32, pid: I32) {
-  if(leq_i32(config.proc_count(), pid)) {
-    ()
+  if (leq_i32(config.proc_count(), pid)) {
+    ();
   } else {
-    if(num.eq(proc.arrive_at(pcb, pid), tick)) { queue.enqueue(q, pid) } else { () };
-    recur admit(pcb, q, tick, add_i32(pid, 1))
-  }
+    if (num.eq(proc.arrive_at(pcb, pid), tick)) { queue.enqueue(q, pid) } else { () };
+    recur admit(pcb, q, tick, add_i32(pid, 1));
+  };
 }
 
 /// Every process left on the ready queue spent this tick waiting for the CPU.
 rec(loop) fn charge_queued(pcb: proc.Pcb, q: queue.Queues, i: I32) {
-  if(leq_i32(queue.ready_len(q), i)) {
-    ()
+  if (leq_i32(queue.ready_len(q), i)) {
+    ();
   } else {
     proc.add_wait_tick(pcb, queue.ready_at(q, i));
-    recur charge_queued(pcb, q, add_i32(i, 1))
-  }
+    recur charge_queued(pcb, q, add_i32(i, 1));
+  };
 }
 
 /// Every process still on the blocked list spent this tick waiting for a page.
 /// It runs before the process on the CPU can join that list, so the tick a
 /// process traps on is charged as a trap and not as blocked time.
 rec(loop) fn charge_blocked(pcb: proc.Pcb, q: queue.Queues, i: I32) {
-  if(leq_i32(queue.blocked_len(q), i)) {
-    ()
+  if (leq_i32(queue.blocked_len(q), i)) {
+    ();
   } else {
     proc.add_block_tick(pcb, queue.blocked_at(q, i));
-    recur charge_blocked(pcb, q, add_i32(i, 1))
-  }
+    recur charge_blocked(pcb, q, add_i32(i, 1));
+  };
 }
 
 rec(loop) fn all_retired(pcb: proc.Pcb, pid: I32) -> Bool {
-  if(leq_i32(config.proc_count(), pid)) {
-    .t
-  } else if(proc.is_done(pcb, pid)) {
-    recur all_retired(pcb, add_i32(pid, 1))
+  if (leq_i32(config.proc_count(), pid)) {
+    .t;
+  } else if (proc.is_done(pcb, pid)) {
+    recur all_retired(pcb, add_i32(pid, 1));
   } else {
-    .f
-  }
+    .f;
+  };
 }
 
 /// Give the CPU to the head of the ready queue when it is free. A fresh quantum
 /// starts, and the incoming process is charged the context switch.
 fn dispatch(pcb: proc.Pcb, q: queue.Queues, running: I32, quantum_left: I32) -> I32 & I32 {
-  if(num.geq(running, 0)) {
-    (running, quantum_left)
-  } else match(queue.dequeue(q)) {
+  if (num.geq(running, 0)) {
+    (running, quantum_left);
+  } else match (queue.dequeue(q)) {
     (
-    , .(pid: I32) { proc.add_switch(pcb, pid); (pid, config.quantum()) }
-    , .(_empty: .) { (config.nothing(), 0) }
-    )
-  }
+      , .(pid: I32) { proc.add_switch(pcb, pid); (pid, config.quantum()) }
+      , .(_empty: .) { (config.nothing(), 0) }
+      );
+  };
 }
 
 /// Settle the CPU after a productive tick: a process that has run out of
 /// program retires, one that has run out of quantum goes back on the queue, and
 /// anything else keeps the CPU for another tick.
-fn settle(
-, pcb: proc.Pcb
-, q: queue.Queues
-, programs: Array[Array[Phase]]
-, tick: I32
-, pid: I32
-, quantum_left: I32
-) -> trace.Outcome & I32 & I32 {
-  if(num.geq(proc.pc_at(pcb, pid), program_len(programs, pid))) {
+fn settle (
+  , pcb: proc.Pcb
+  , q: queue.Queues
+  , programs: Array[Array[Phase]]
+  , tick: I32
+  , pid: I32
+  , quantum_left: I32
+  ) -> trace.Outcome & I32 & I32 {
+  if (num.geq(proc.pc_at(pcb, pid), program_len(programs, pid))) {
     proc.set_finish(pcb, pid, tick);
     queue.retire(q, pid);
-    (trace.retired(), config.nothing(), 0)
-  } else if(leq_i32(quantum_left, 0)) {
+    (trace.retired(), config.nothing(), 0);
+  } else if (leq_i32(quantum_left, 0)) {
     queue.enqueue(q, pid);
-    (trace.preempted(), config.nothing(), 0)
+    (trace.preempted(), config.nothing(), 0);
   } else {
-    (trace.holds(), pid, quantum_left)
-  }
+    (trace.holds(), pid, quantum_left);
+  };
 }
 
 /// One tick of compute. A phase that is being entered posts its whole burst to
 /// `rem`; every tick after that pays one off, and the phase is done when the
 /// debt reaches zero.
-fn run_compute(
-, pcb: proc.Pcb
-, q: queue.Queues
-, programs: Array[Array[Phase]]
-, tick: I32
-, hand: I32
-, pid: I32
-, quantum_left: I32
-, burst: I32
-) -> trace.Event & trace.Outcome & I32 & I32 & I32 {
-  let owed = if(num.eq(proc.rem_at(pcb, pid), 0)) { burst } else { proc.rem_at(pcb, pid) };
+fn run_compute (
+  , pcb: proc.Pcb
+  , q: queue.Queues
+  , programs: Array[Array[Phase]]
+  , tick: I32
+  , hand: I32
+  , pid: I32
+  , quantum_left: I32
+  , burst: I32
+  ) -> trace.Event & trace.Outcome & I32 & I32 & I32 {
+  let owed = if (num.eq(proc.rem_at(pcb, pid), 0)) { burst } else { proc.rem_at(pcb, pid) };
   let left = sub_i32(owed, 1);
   proc.set_rem(pcb, pid, left);
   proc.add_cpu_tick(pcb, pid);
-  if(num.eq(left, 0)) { proc.set_pc(pcb, pid, add_i32(proc.pc_at(pcb, pid), 1)) } else { () };
+  if (num.eq(left, 0)) { proc.set_pc(pcb, pid, add_i32(proc.pc_at(pcb, pid), 1)) } else { () };
   let .(out: trace.Outcome, next_pid: I32, next_quantum: I32) =
     settle(pcb, q, programs, tick, pid, sub_i32(quantum_left, 1));
-  (trace.ran_event(left), out, hand, next_pid, next_quantum)
+  (trace.ran_event(left), out, hand, next_pid, next_quantum);
 }
 
 /// One page reference. A resident page costs the tick and sets its reference
@@ -137,133 +137,133 @@ fn run_compute(
 /// takes a frame for the page, and the process blocks. The program counter does
 /// not move, so the same reference is retried when the process comes back — by
 /// which time the page is usually, but not always, still there.
-fn run_touch(
-, pcb: proc.Pcb
-, mem: memory.Mem
-, q: queue.Queues
-, programs: Array[Array[Phase]]
-, tick: I32
-, hand: I32
-, pid: I32
-, quantum_left: I32
-, vp: I32
-) -> trace.Event & trace.Outcome & I32 & I32 & I32 {
+fn run_touch (
+  , pcb: proc.Pcb
+  , mem: memory.Mem
+  , q: queue.Queues
+  , programs: Array[Array[Phase]]
+  , tick: I32
+  , hand: I32
+  , pid: I32
+  , quantum_left: I32
+  , vp: I32
+  ) -> trace.Event & trace.Outcome & I32 & I32 & I32 {
   let frame = memory.frame_of(mem, pid, vp);
-  if(num.geq(frame, 0)) {
+  if (num.geq(frame, 0)) {
     memory.set_ref(mem, frame);
     proc.add_hit(pcb, pid);
     proc.add_cpu_tick(pcb, pid);
     proc.set_pc(pcb, pid, add_i32(proc.pc_at(pcb, pid), 1));
-    let .(out: trace.Outcome, next_pid: I32, next_quantum: I32) = settle(
-    , pcb
-    , q
-    , programs
-    , tick
-    , pid
-    , sub_i32(quantum_left, 1)
-    );
-    (trace.hit_event(vp, frame), out, hand, next_pid, next_quantum)
+    let .(out: trace.Outcome, next_pid: I32, next_quantum: I32) = settle (
+      , pcb
+      , q
+      , programs
+      , tick
+      , pid
+      , sub_i32(quantum_left, 1)
+      );
+    (trace.hit_event(vp, frame), out, hand, next_pid, next_quantum);
   } else {
     proc.add_fault(pcb, pid);
-    let .(got: I32, victim_pid: I32, victim_vp: I32, next_hand: I32) = memory.load_page(
-    , mem
-    , pid
-    , vp
-    , hand
-    );
+    let .(got: I32, victim_pid: I32, victim_vp: I32, next_hand: I32) = memory.load_page (
+      , mem
+      , pid
+      , vp
+      , hand
+      );
     let wake_at = add_i32(add_i32(tick, 1), config.fault_latency());
     queue.block(q, pid, wake_at);
     (
-    , trace.fault_event(vp, got, victim_pid, victim_vp)
-    , trace.blocked(wake_at)
-    , next_hand
-    , config.nothing()
-    , 0
-    )
-  }
+      , trace.fault_event(vp, got, victim_pid, victim_vp)
+      , trace.blocked(wake_at)
+      , next_hand
+      , config.nothing()
+      , 0
+      );
+  };
 }
 
-fn execute(
-, pcb: proc.Pcb
-, mem: memory.Mem
-, q: queue.Queues
-, programs: Array[Array[Phase]]
-, tick: I32
-, hand: I32
-, pid: I32
-, quantum_left: I32
-) -> trace.Event & trace.Outcome & I32 & I32 & I32 {
-  match(phase_at(programs, pid, proc.pc_at(pcb, pid))) {
+fn execute (
+  , pcb: proc.Pcb
+  , mem: memory.Mem
+  , q: queue.Queues
+  , programs: Array[Array[Phase]]
+  , tick: I32
+  , hand: I32
+  , pid: I32
+  , quantum_left: I32
+  ) -> trace.Event & trace.Outcome & I32 & I32 & I32 {
+  match (phase_at(programs, pid, proc.pc_at(pcb, pid))) {
     (
-    , .(c: Compute) {
-        run_compute(pcb, q, programs, tick, hand, pid, quantum_left, c.>select { Compute.get })
-      }
-    , .(t: Touch) {
-        run_touch(pcb, mem, q, programs, tick, hand, pid, quantum_left, t.>select { Touch.get })
-      }
-    )
-  }
+      , .(c: Compute) {
+          run_compute(pcb, q, programs, tick, hand, pid, quantum_left, c.>select { Compute.get });
+        }
+      , .(t: Touch) {
+          run_touch(pcb, mem, q, programs, tick, hand, pid, quantum_left, t.>select { Touch.get });
+        }
+      );
+  };
 }
 
-rec(loop) fn tick_loop(
-, pcb: proc.Pcb
-, mem: memory.Mem
-, q: queue.Queues
-, programs: Array[Array[Phase]]
-, tick: I32
-, hand: I32
-, running: I32
-, quantum_left: I32
-, idle: I32
-) -> I32 & I32 {
-  if(all_retired(pcb, 0)) {
-    (tick, idle)
-  } else if(leq_i32(config.tick_budget(), tick)) {
-    (tick, idle)
+rec(loop) fn tick_loop (
+  , pcb: proc.Pcb
+  , mem: memory.Mem
+  , q: queue.Queues
+  , programs: Array[Array[Phase]]
+  , tick: I32
+  , hand: I32
+  , running: I32
+  , quantum_left: I32
+  , idle: I32
+  ) -> I32 & I32 {
+  if (all_retired(pcb, 0)) {
+    (tick, idle);
+  } else if (leq_i32(config.tick_budget(), tick)) {
+    (tick, idle);
   } else {
     queue.wake_serviced(q, tick);
     admit(pcb, q, tick, 0);
     let .(on_cpu: I32, quantum: I32) = dispatch(pcb, q, running, quantum_left);
     charge_queued(pcb, q, 0);
     charge_blocked(pcb, q, 0);
-    if(num.lt(on_cpu, 0)) {
+    if (num.lt(on_cpu, 0)) {
       trace.emit(tick, config.nothing(), trace.stalled_event(), trace.nobody());
-      recur tick_loop(
-      , pcb
-      , mem
-      , q
-      , programs
-      , add_i32(tick, 1)
-      , hand
-      , config.nothing()
-      , 0
-      , add_i32(idle, 1)
-      )
+      recur tick_loop (
+        , pcb
+        , mem
+        , q
+        , programs
+        , add_i32(tick, 1)
+        , hand
+        , config.nothing()
+        , 0
+        , add_i32(idle, 1)
+        );
     } else {
-      let .(e: trace.Event, out: trace.Outcome, next_hand: I32, next_pid: I32, next_quantum: I32) = execute(
-      , pcb
-      , mem
-      , q
-      , programs
-      , tick
-      , hand
-      , on_cpu
-      , quantum
-      );
+      let .(e: trace.Event, out: trace.Outcome, next_hand: I32, next_pid: I32, next_quantum: I32) = execute (
+        , pcb
+        , mem
+        , q
+        , programs
+        , tick
+        , hand
+        , on_cpu
+        , quantum
+        );
       trace.emit(tick, on_cpu, e, out);
-      recur tick_loop(
-      , pcb
-      , mem
-      , q
-      , programs
-      , add_i32(tick, 1)
-      , next_hand
-      , next_pid
-      , next_quantum
-      , idle
-      )
-    }
-  }
+      recur tick_loop (
+        , pcb
+        , mem
+        , q
+        , programs
+        , add_i32(tick, 1)
+        , next_hand
+        , next_pid
+        , next_quantum
+        , idle
+        );
+    };
+  };
 }
 
 /// Run to completion. Yields the ticks the run took and the ticks on which no

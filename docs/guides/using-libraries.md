@@ -20,7 +20,7 @@ checkout, point `path` at the dependency's package file:
 dep macros;
 
 source {
-  path "../libs/macros/macros.pkg.kio"
+  path "../libs/macros/macros.pkg.kio";
 }
 ```
 
@@ -34,7 +34,7 @@ dep macros;
 source {
   git "https://github.com/jdevuyst/kio/";
   ref "main";
-  path "test-data/poc/macros/workdir/macros.pkg.kio"
+  path "test-data/poc/macros/workdir/macros.pkg.kio";
 }
 ```
 
@@ -147,11 +147,11 @@ For a fallback that should run only when needed, select a macro explicitly:
 `import result/result {macro or_else_lazy; macro unwrap_or_lazy; macro unwrap_err_or_lazy}`,
 or `import dict/dict {macro get_or_lazy}`. Import only the names used in a
 module; the option and result names coincide, so use an alias if both are needed.
-For example, `unwrap_or_lazy(value) { default_value() }` extracts an option's
+For example, `unwrap_or_lazy (value) { default_value() }` extracts an option's
 present value or a result's success, invoking the block only on absence or
 error. `or_else_lazy` returns an alternative of the same option or result type.
 Result's `unwrap_err_or_lazy` extracts the error or invokes the block on
-success. `get_or_lazy(compare, dictionary, key) { default_value() }` returns
+success. `get_or_lazy (compare, dictionary, key) { default_value() }` returns
 the dictionary value or invokes the block when the key is absent. The default
 must have the extracted value or error type. These calls evaluate their input
 and thunk-producing expression once; only the selected fallback body runs.
@@ -166,7 +166,7 @@ dep list;
 source {
   git "https://github.com/jdevuyst/kio/";
   ref "main";
-  path "test-data/poc/list/workdir/list.pkg.kio"
+  path "test-data/poc/list/workdir/list.pkg.kio";
 }
 ```
 
@@ -238,7 +238,7 @@ bridge {
   list/core;
   list/list;
   list/macros/control;
-  list/macros/testapi
+  list/macros/testapi;
 }
 ```
 
@@ -252,7 +252,7 @@ import list/list as traversal;
 
 pub fn subtotal(first: traversal.I32, second: traversal.I32) -> traversal.I32 {
   let prices = lists.cons(first, lists.cons(second, lists.nil[_]));
-  traversal.foldl(traversal.add_i32, 0, prices)
+  traversal.foldl(traversal.add_i32, 0, prices);
 }
 ```
 

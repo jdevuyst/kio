@@ -7,12 +7,12 @@ build {
     out "out/haskell/";
     baseline ghc9_10;
     naming {
-      module "SubstitutionStableHostShapes"
-    }
-  }
+      module "SubstitutionStableHostShapes";
+    };
+  };
 }
 
 bridge {
   api;
-  other
+  other;
 }

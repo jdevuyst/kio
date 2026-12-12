@@ -4,22 +4,22 @@ import __comptime__;
 import macros/control { macro scope }
 
 pure fn run(ct: __Comptime__, k: . -> .) {
-  __structural_recur__(ct)[__Type__][.][.](
-  , __type_unit__(ct)
-  , ()
-  , .(_recur: (__Type__ & .) -> ., _fuel: __Type__, _input: .) -> . { k(()) }
-  )
+  __structural_recur__(ct)[__Type__][.][.] (
+    , __type_unit__(ct)
+    , ()
+    , .(_recur: (__Type__ & .) -> ., _fuel: __Type__, _input: .) -> . { k(()) }
+    );
 }
 
 equiv discarded_totality(ct: __Comptime__) {
   scope {
-    let _ignored = run(
-    , ct
-    , .(_outer: .) -> . {
-        run(ct, .(_inner: .) -> . { () })
-      }
-    );
-    ()
+    let _ignored = run (
+      , ct
+      , .(_outer: .) -> . {
+          run(ct, .(_inner: .) -> . { () });
+        }
+      );
+    ();
   };
-  ()
+  ();
 }

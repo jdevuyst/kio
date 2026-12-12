@@ -13,12 +13,12 @@ pub fn cancellation() -> Fixture {
   net.connect(network, 0, 2, 1);
   net.connect(network, 1, 3, 1);
   (
-  , Title.mk("reverse-edge rerouting")
-  , Network.mk(network)
-  , Source.mk(0)
-  , Sink.mk(3)
-  , Expected.mk(2)
-  )
+    , Title.mk("reverse-edge rerouting")
+    , Network.mk(network)
+    , Source.mk(0)
+    , Sink.mk(3)
+    , Expected.mk(2)
+    );
 }
 
 pub fn parallel() -> Fixture {
@@ -29,12 +29,12 @@ pub fn parallel() -> Fixture {
   net.connect(network, 1, 0, 1);
   net.connect(network, 0, 2, 1);
   (
-  , Title.mk("parallel links and shared bottleneck")
-  , Network.mk(network)
-  , Source.mk(0)
-  , Sink.mk(2)
-  , Expected.mk(5)
-  )
+    , Title.mk("parallel links and shared bottleneck")
+    , Network.mk(network)
+    , Source.mk(0)
+    , Sink.mk(2)
+    , Expected.mk(5)
+    );
 }
 
 pub fn disconnected() -> Fixture {
@@ -45,10 +45,10 @@ pub fn disconnected() -> Fixture {
   net.connect(network, 3, 4, 5);
   net.connect(network, 0, 3, 0);
   (
-  , Title.mk("unreachable sink and zero-capacity bridge")
-  , Network.mk(network)
-  , Source.mk(0)
-  , Sink.mk(4)
-  , Expected.mk(0)
-  )
+    , Title.mk("unreachable sink and zero-capacity bridge")
+    , Network.mk(network)
+    , Source.mk(0)
+    , Sink.mk(4)
+    , Expected.mk(0)
+    );
 }

@@ -24,14 +24,14 @@ pure fn integer_nested() { let _result = same(id(42), 42[Int]); () }
 
 equiv integer_expected_result() {
   integer_expected();
-  42[Int]
+  42[Int];
 }
 
 equiv integer_siblings() {
   integer_later();
   integer_earlier();
   integer_nested();
-  ()
+  ();
 }
 
 pure fn floating_expected() -> Float { 42.0 }
@@ -44,14 +44,14 @@ pure fn floating_nested() { let _result = same(id(42.0), 42.0[Float]); () }
 
 equiv floating_expected_result() {
   floating_expected();
-  42.0[Float]
+  42.0[Float];
 }
 
 equiv floating_siblings() {
   floating_later();
   floating_earlier();
   floating_nested();
-  ()
+  ();
 }
 
 pure fn boolean_expected() -> Bool { .t }
@@ -64,14 +64,14 @@ pure fn boolean_nested() { let _result = same(id(.t), .t[Bool]); () }
 
 equiv boolean_expected_result() {
   boolean_expected();
-  .t[Bool]
+  .t[Bool];
 }
 
 equiv boolean_siblings() {
   boolean_later();
   boolean_earlier();
   boolean_nested();
-  ()
+  ();
 }
 
 pure fn string_expected() -> String { "text" }
@@ -84,12 +84,12 @@ pure fn string_nested() { let _result = same(id("text"), "text"[String]); () }
 
 equiv string_expected_result() {
   string_expected();
-  "text"[String]
+  "text"[String];
 }
 
 equiv string_siblings() {
   string_later();
   string_earlier();
   string_nested();
-  ()
+  ();
 }

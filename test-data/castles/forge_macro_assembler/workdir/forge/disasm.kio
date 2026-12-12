@@ -27,7 +27,7 @@ import forge/isa {
   type Pop;
   type Push;
   type Reg;
-  type Sub
+  type Sub;
 }
 import forge/list as l;
 import forge/program as p;
@@ -44,104 +44,105 @@ import testapi/iter { fn loop }
 /// `dst, src` - the operand pair every two-address opcode carries.
 fn two(ops: Reg & Reg) -> String {
   let .(dst: Reg, src: Reg) = ops;
-  t.cat3(isa.reg_name(dst), ", ", isa.reg_name(src))
+  t.cat3(isa.reg_name(dst), ", ", isa.reg_name(src));
 }
 
 /// One instruction's mnemonic and operands.
 fn text(i: Ins) -> String {
-  match(i) {
+  match (i) {
     (
-    , .(x: Loadi) {
-        let .(r: Reg, n: I32) = x.>select { isa.Loadi.get };
-        t.cat4("LOADI  ", isa.reg_name(r), ", ", t.num(n))
-      }
-    , .(x: Mov) {
-        t.cat("MOV    ", two(x.>select { isa.Mov.get }))
-      }
-    , .(x: Add) {
-        t.cat("ADD    ", two(x.>select { isa.Add.get }))
-      }
-    , .(x: Sub) {
-        t.cat("SUB    ", two(x.>select { isa.Sub.get }))
-      }
-    , .(x: Mul) {
-        t.cat("MUL    ", two(x.>select { isa.Mul.get }))
-      }
-    , .(x: Div) {
-        t.cat("DIV    ", two(x.>select { isa.Div.get }))
-      }
-    , .(x: Mod) {
-        t.cat("MOD    ", two(x.>select { isa.Mod.get }))
-      }
-    , .(x: Push) {
-        t.cat("PUSH   ", isa.reg_name(x.>select { isa.Push.get }))
-      }
-    , .(x: Pop) {
-        t.cat("POP    ", isa.reg_name(x.>select { isa.Pop.get }))
-      }
-    , .(x: Emit) {
-        t.cat("EMIT   ", isa.reg_name(x.>select { isa.Emit.get }))
-      }
-    , .(_x: Halt) { "HALT" }
-    , .(x: Jmp_addr) {
-        t.cat("JMP    ", t.addr(x.>select { isa.Jmp_addr.get }))
-      }
-    , .(x: Jmpz_addr) {
-        let .(r: Reg, at: I32) = x.>select { isa.Jmpz_addr.get };
-        t.cat4("JMPZ   ", isa.reg_name(r), ", ", t.addr(at))
-      }
-    )
-  }
+      , .(x: Loadi) {
+          let .(r: Reg, n: I32) = x.>select { isa.Loadi.get };
+          t.cat4("LOADI  ", isa.reg_name(r), ", ", t.num(n));
+        }
+      , .(x: Mov) {
+          t.cat("MOV    ", two(x.>select { isa.Mov.get }));
+        }
+      , .(x: Add) {
+          t.cat("ADD    ", two(x.>select { isa.Add.get }));
+        }
+      , .(x: Sub) {
+          t.cat("SUB    ", two(x.>select { isa.Sub.get }));
+        }
+      , .(x: Mul) {
+          t.cat("MUL    ", two(x.>select { isa.Mul.get }));
+        }
+      , .(x: Div) {
+          t.cat("DIV    ", two(x.>select { isa.Div.get }));
+        }
+      , .(x: Mod) {
+          t.cat("MOD    ", two(x.>select { isa.Mod.get }));
+        }
+      , .(x: Push) {
+          t.cat("PUSH   ", isa.reg_name(x.>select { isa.Push.get }));
+        }
+      , .(x: Pop) {
+          t.cat("POP    ", isa.reg_name(x.>select { isa.Pop.get }));
+        }
+      , .(x: Emit) {
+          t.cat("EMIT   ", isa.reg_name(x.>select { isa.Emit.get }));
+        }
+      , .(_x: Halt) { "HALT" }
+      , .(x: Jmp_addr) {
+          t.cat("JMP    ", t.addr(x.>select { isa.Jmp_addr.get }));
+        }
+      , .(x: Jmpz_addr) {
+          let .(r: Reg, at: I32) = x.>select { isa.Jmpz_addr.get };
+          t.cat4("JMPZ   ", isa.reg_name(r), ", ", t.addr(at));
+        }
+      );
+  };
 }
 
 rec(loop) fn marks_at(syms: Symbols, at: I32) {
-  match(l.un_cons(syms)) {
+  match (l.un_cons(syms)) {
     (
-    , .(s: Symbol, rest: Symbols) {
-        if(int_eq(s.>select { p.Sym_addr.get }, at)) {
-          t.line(t.cat3("  ", s.>select { p.Sym_name.get }, ":"));
-          recur marks_at(rest, at)
-        } else {
-          recur marks_at(rest, at)
+      , .(s: Symbol, rest: Symbols) {
+          if (int_eq(s.>select { p.Sym_addr.get }, at)) {
+            t.line(t.cat3("  ", s.>select { p.Sym_name.get }, ":"));
+            recur marks_at(rest, at);
+          } else {
+            recur marks_at(rest, at);
+          };
         }
-      }
-    , .(_empty: .) { () }
-    )
-  }
+      , .(_empty: .) { () }
+      );
+  };
 }
 
 rec(loop) fn rows(code: Prog, syms: Symbols, at: I32) {
-  match(l.un_cons(code)) {
+  match (l.un_cons(code)) {
     (
-    , .(i: Ins, rest: Prog) {
-        marks_at(syms, at);
-        t.line(t.cat4("  ", t.addr(at), "  ", text(i)));
-        recur rows(rest, syms, add_i32(at, 1))
-      }
-    , .(_empty: .) { marks_at(syms, at) }
-    )
-  }
+      , .(i: Ins, rest: Prog) {
+          marks_at(syms, at);
+          t.line(t.cat4("  ", t.addr(at), "  ", text(i)));
+          recur rows(rest, syms, add_i32(at, 1));
+        }
+      , .(_empty: .) { marks_at(syms, at) }
+      );
+  };
 }
 
 /// Print the listing.
 pub fn listing(code: Prog, syms: Symbols) { rows(code, syms, 0) }
 
 rec(loop) fn joined(syms: Symbols, acc: String, first: Bool) -> String {
-  match(l.un_cons(syms)) {
+  match (l.un_cons(syms)) {
     (
-    , .(s: Symbol, rest: Symbols) {
-        let entry = t.cat3(s.>select { p.Sym_name.get }, "=", t.addr(s.>select { p.Sym_addr.get }));
-        let next = if(first) { entry } else { t.cat3(acc, " ", entry) };
-        recur joined(rest, next, .f)
-      }
-    , .(_empty: .) { acc }
-    )
-  }
+      , .(s: Symbol, rest: Symbols) {
+          let entry =
+            t.cat3(s.>select { p.Sym_name.get }, "=", t.addr(s.>select { p.Sym_addr.get }));
+          let next = if (first) { entry } else { t.cat3(acc, " ", entry) };
+          recur joined(rest, next, .f);
+        }
+      , .(_empty: .) { acc }
+      );
+  };
 }
 
 /// The symbol table on one line.
 pub fn symbols_text(syms: Symbols) -> String {
-  match(l.un_cons(syms)) {
-    (.(_s: Symbol, _rest: Symbols) { joined(syms, "", .t) }, .(_empty: .) { "(none)" })
-  }
+  match (l.un_cons(syms)) {
+    (.(_s: Symbol, _rest: Symbols) { joined(syms, "", .t) }, .(_empty: .) { "(none)" });
+  };
 }

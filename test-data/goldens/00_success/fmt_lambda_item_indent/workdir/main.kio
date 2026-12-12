@@ -3,16 +3,16 @@ mod main;
 import macros/control { type Bool; macro if }
 
 fn fold_two[A](seed: A, first_element: A, second_element: A, step: (A & A) -> A) -> A {
-  step(step(seed, first_element), second_element)
+  step(step(seed, first_element), second_element);
 }
 
 pub fn keep_matching[A](keep: A -> Bool, seed: A, first_element: A, second_element: A) -> A {
-  fold_two(
-  , seed
-  , first_element
-  , second_element
-  , .(carry: A, element: A) -> A {
-      if(keep(element)) { element } else { carry }
-    }
-  )
+  fold_two (
+    , seed
+    , first_element
+    , second_element
+    , .(carry: A, element: A) -> A {
+        if (keep(element)) { element } else { carry };
+      }
+    );
 }

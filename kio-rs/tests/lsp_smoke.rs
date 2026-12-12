@@ -3895,78 +3895,69 @@ fn lsp_capabilities_advertise_document_formatting_provider() {
 }
 
 #[test]
-fn lsp_formatting_non_canonical_returns_single_edit() {
-    // Open a file whose body is not in canonical form (the formatter
-    // would add a blank line between the module declaration and the
-    // first fn). Formatting must return exactly one full-file
-    // replacement edit whose new_text equals `kio fmt`'s output.
-    let dir = TempDir::new("fmt-noncanonical");
-    // Non-canonical: no blank line between module header and fn.
-    let non_canonical = "mod pkg/main;\nfn run() -> . { () }\n";
-    let main_path = dir.write("pkg/main.kio", non_canonical);
-    dir.write_pkg_root_package();
-
+fn lsp_formatting_matches_cli_for_every_file_kind() {
+    let dir = TempDir::new("fmt-file-kinds");
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
-    let uri = path_to_file_uri(&main_path);
 
-    lsp.send_notification(
-        "textDocument/didOpen",
-        json!({
-            "textDocument": {
-                "uri": uri,
-                "languageId": "kio",
-                "version": 1,
-                "text": non_canonical,
-            }
-        }),
-    );
-    // Give the server time to register the overlay.
-    let _ = lsp.try_recv_for(Duration::from_millis(200));
+    for (filename, source) in [
+        (
+            "pkg/main.kio",
+            "mod pkg/main;\n\nfn run() {\n  if(ready) { yes() } else { no() }\n}\n",
+        ),
+        ("pkg.pkg.kio", "pkg pkg;\n\nbridge {\n  pkg/main\n}\n"),
+        (
+            "pkg.sig.kio",
+            "sig pkg v(1);\n\nv(1) {\n  breaking {\n    add {\n      mod api {\n        type X = .\n      }\n    }\n  }\n}\n",
+        ),
+        (
+            "lib.dep.kio",
+            "dep lib;\n\nsource {\n  path \"../lib/lib.pkg.kio\"\n}\n",
+        ),
+        (
+            "lib.lock.kio",
+            "lock lib;\n\nresolved {\n  git \"u\";\n  ref \"main\";\n  commit \"abc\";\n  sig \"d\"\n}\n",
+        ),
+    ] {
+        let path = dir.write(filename, source);
+        let output = Command::new(test_binary!("kio"))
+            .arg("fmt")
+            .arg(&path)
+            .current_dir(dir.path())
+            .output()
+            .expect("run kio fmt");
+        assert!(output.status.success(), "{filename}: {output:?}");
+        let canonical = fs::read_to_string(&path).expect("read formatted file");
+        assert_ne!(
+            source, canonical,
+            "{filename} must exercise a formatting edit"
+        );
 
-    let result = send_formatting(&mut lsp, &uri);
-    assert!(
-        !result.is_null(),
-        "formatting must return a TextEdit array, not null"
-    );
-    let edits = result.as_array().expect("result must be an array");
-    assert_eq!(
-        edits.len(),
-        1,
-        "non-canonical source must produce exactly one edit; got: {result:?}"
-    );
-    let edit = &edits[0];
-    // The range must start at (0, 0).
-    assert_eq!(
-        edit.get("range")
-            .and_then(|r| r.get("start"))
-            .and_then(|s| s.get("line"))
-            .and_then(Value::as_u64),
-        Some(0),
-        "edit range must start at line 0"
-    );
-    assert_eq!(
-        edit.get("range")
-            .and_then(|r| r.get("start"))
-            .and_then(|s| s.get("character"))
-            .and_then(Value::as_u64),
-        Some(0),
-        "edit range must start at character 0"
-    );
-    // The new text must be non-empty and differ from the input.
-    let new_text = edit
-        .get("newText")
-        .and_then(Value::as_str)
-        .expect("newText");
-    assert_ne!(
-        new_text, non_canonical,
-        "the edit must change the buffer (non-canonical → canonical)"
-    );
-    assert!(
-        !new_text.is_empty(),
-        "newText must not be empty for a non-canonical file"
-    );
-
+        let uri = path_to_file_uri(&path);
+        lsp.send_notification(
+            "textDocument/didOpen",
+            json!({ "textDocument": {
+                "uri": uri, "languageId": "kio", "version": 1, "text": source,
+            } }),
+        );
+        assert_eq!(
+            send_formatting(&mut lsp, &uri),
+            json!([{
+                "range": {
+                    "start": { "line": 0, "character": 0 },
+                    "end": { "line": source.lines().count(), "character": 0 },
+                },
+                "newText": canonical,
+            }]),
+            "{filename}: the editor's replacement must match kio fmt",
+        );
+        send_full_text_change(&mut lsp, &uri, 2, &canonical);
+        assert_eq!(send_formatting(&mut lsp, &uri), json!([]), "{filename}");
+        lsp.send_notification(
+            "textDocument/didClose",
+            json!({ "textDocument": { "uri": uri } }),
+        );
+    }
     assert_eq!(lsp.shutdown(), 0);
 }
 

@@ -8,17 +8,17 @@ v(1) {
         pub type { Pair[A]: A & A { pub mk; pub get } };
         pub type { Token[A]: A { pub mk; pub get } };
         pub fn identity[A](value: A) -> A;
-        host fn old(value: Token[.])
-      }
-    }
-  }
+        host fn old(value: Token[.]);
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     remove {
       api.Token;
-      api.old
-    }
-  }
+      api.old;
+    };
+  };
 }

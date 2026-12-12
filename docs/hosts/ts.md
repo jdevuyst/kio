@@ -38,13 +38,13 @@ build {
 
   target ts {
     out "out/ts/";
-    baseline v5_0
-  }
+    baseline v5_0;
+  };
 }
 
 bridge {
   greeter;
-  greeter/**
+  greeter/**;
 }
 ```
 
@@ -382,13 +382,13 @@ build {
 
   target ts {
     out "out/ts/";
-    baseline v5_0
-  }
+    baseline v5_0;
+  };
 }
 
 bridge {
   greeter;
-  greeter/**
+  greeter/**;
 }
 ```
 

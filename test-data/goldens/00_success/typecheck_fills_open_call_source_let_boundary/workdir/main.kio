@@ -8,5 +8,5 @@ host fn apply[A](function: . -> A) -> A;
 
 fn allowed() -> String {
   let source = apply(.(_unit: .) { "hoisted"[String] });
-  infer(source)
+  infer(source);
 }

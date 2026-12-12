@@ -19,7 +19,7 @@ import sheet/recalc {
   fn step_plan;
   fn step_recomputed;
   fn step_sheet;
-  fn step_skipped
+  fn step_skipped;
 }
 import sheet/recalc {
   type Edit;
@@ -28,7 +28,7 @@ import sheet/recalc {
   fn full_eval;
   fn plan_cycle;
   fn plan_order;
-  fn recalc
+  fn recalc;
 }
 import sheet/recalc { fn step_values }
 import sheet/render { fn addr_list; fn cell_listing; fn grid; fn render_edit }
@@ -59,20 +59,20 @@ fn report(index: I32, e: Edit, st: Step) {
   line("skipped", of_sheet(step_skipped(st)));
   cycle_line(plan_cycle(step_plan(st)));
   print("grid:\n");
-  print(grid(step_values(st)))
+  print(grid(step_values(st)));
 }
 
 rec(loop) fn run_edits(s: Sheet, vals: Values, script: List[Edit], index: I32) {
-  match(script.>List.get) {
+  match (script.>List.get) {
     (
-    , .(e: Edit, rest: List[Edit]) {
-        let st = recalc(s, vals, e);
-        report(index, e, st);
-        recur run_edits(step_sheet(st), step_values(st), rest, add_i32(index, 1))
-      }
-    , .(_empty: .) { () }
-    )
-  }
+      , .(e: Edit, rest: List[Edit]) {
+          let st = recalc(s, vals, e);
+          report(index, e, st);
+          recur run_edits(step_sheet(st), step_values(st), rest, add_i32(index, 1));
+        }
+      , .(_empty: .) { () }
+      );
+  };
 }
 
 pub fn main() {
@@ -80,10 +80,14 @@ pub fn main() {
   let p = build_plan(s);
   let vals = full_eval(s, p);
   print("spreadsheet_recalc v1\n");
-  line(
-  , "sheet"
-  , cat3(num(cols()), " columns x ", cat3(num(rows()), " rows, ", cat(num(cell_count()), " cells")))
-  );
+  line (
+    , "sheet"
+    , cat3 (
+        , num(cols())
+        , " columns x "
+        , cat3(num(rows()), " rows, ", cat(num(cell_count()), " cells"))
+        )
+    );
   print("\ncells:\n");
   print(cell_listing(s));
   print("\ngrid:\n");
@@ -91,5 +95,5 @@ pub fn main() {
   cycle_line(plan_cycle(p));
   line("topological order", addr_list(plan_order(p)));
   line("ordered", of_sheet(len(plan_order(p))));
-  run_edits(s, vals, edit_script(), 1)
+  run_edits(s, vals, edit_script(), 1);
 }

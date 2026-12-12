@@ -29,7 +29,7 @@ import rational/grader {
   type Tally;
   type Undefined_count;
   type Verdict;
-  type Wrong_count
+  type Wrong_count;
 }
 import rational/render as render;
 import rational/text as text;
@@ -55,19 +55,19 @@ fn report(index: I32, item: Exercise) -> Verdict {
   field("  submitted", render.fraction(submitted));
   field("  verdict", text.cat3(grader.verdict_text(outcome), " - ", note));
   line("");
-  outcome
+  outcome;
 }
 
 rec(loop) fn walk(index: I32, remaining: Roster, marks: Tally) -> Tally {
-  match(Roster.get(remaining)) {
+  match (Roster.get(remaining)) {
     (
-    , .(item: Exercise, rest: Roster) {
-        let verdict = report(index, item);
-        recur walk(arith.add(index, 1), rest, grader.record(marks, verdict))
-      }
-    , .(_end: .) { marks }
-    )
-  }
+      , .(item: Exercise, rest: Roster) {
+          let verdict = report(index, item);
+          recur walk(arith.add(index, 1), rest, grader.record(marks, verdict));
+        }
+      , .(_end: .) { marks }
+      );
+  };
 }
 
 pub fn main() {
@@ -81,8 +81,8 @@ pub fn main() {
   field("  equivalent", num(equivalent_count));
   field("  wrong", num(wrong_count));
   field("  undefined", num(undefined_count));
-  field(
-  , "class total"
-  , text.cat4(num(grader.earned(marks)), " of ", num(grader.possible(marks)), " points")
-  )
+  field (
+    , "class total"
+    , text.cat4(num(grader.earned(marks)), " of ", num(grader.possible(marks)), " points")
+    );
 }

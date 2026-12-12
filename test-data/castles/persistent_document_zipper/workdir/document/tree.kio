@@ -19,39 +19,39 @@ pub fn name(node: Node) -> String { let .(title, _children) = Node.get(node); ti
 
 pub fn children(node: Node) -> lists.List[Node] {
   let .(_title, descendants) = Node.get(node);
-  descendants
+  descendants;
 }
 
 pub fn rename(node: Node, title: String) -> Node { branch(title, children(node)) }
 
 pub fn append(node: Node, child: Node) -> Node {
-  branch(name(node), traversal.append(children(node), lists.singleton(child)))
+  branch(name(node), traversal.append(children(node), lists.singleton(child)));
 }
 
 type Visit = Node & String;
 
 rec(loop) fn render_pending(pending: lists.List[Visit]) {
-  match(lists.uncons(pending)) {
+  match (lists.uncons(pending)) {
     .(visit: Visit, rest: lists.List[Visit]) {
       let .(node, indent) = visit;
       io.print(name(node).>text.string_concat("\n").>>text.string_concat(indent));
       let next_indent = text.string_concat(indent, "  ");
       let next = traversal.map(.(child: Node) { (child, next_indent) }, children(node));
-      recur render_pending(traversal.append(next, rest))
+      recur render_pending(traversal.append(next, rest));
     };
-    .{ () }
-  }
+    .{ () };
+  };
 }
 
 pub fn render(node: Node) { render_pending(lists.singleton((node, "  "))) }
 
 rec(loop) fn count_pending(pending: lists.List[Node], count: I32) -> I32 {
-  match(lists.uncons(pending)) {
+  match (lists.uncons(pending)) {
     .(node: Node, rest: lists.List[Node]) {
-      recur count_pending(traversal.append(children(node), rest), arith.add_i32(count, 1))
+      recur count_pending(traversal.append(children(node), rest), arith.add_i32(count, 1));
     };
-    .{ count }
-  }
+    .{ count };
+  };
 }
 
 pub fn count(node: Node) -> I32 { count_pending(lists.singleton(node), 0) }

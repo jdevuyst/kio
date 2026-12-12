@@ -17,17 +17,19 @@ import testapi/iter { fn loop }
 // observable is the sequence of printed lines, not the final
 // `loop`-returned value.
 fn fib_step((n: I32, a: I32, b: I32)) -> (I32 & I32 & I32) | I32 {
-  reorder_sum(if(leq_i32(n, 0)) {
-    widen_sum(a)[I32 | (I32 & I32 & I32)]
-  } else {
-    print(int_to_string(a));
-    print("\n");
-    widen_sum((sub_i32(n, 1), b, add_i32(a, b)))[I32 | (I32 & I32 & I32)]
-  })
+  reorder_sum (
+    , if (leq_i32(n, 0)) {
+        widen_sum(a)[I32 | (I32 & I32 & I32)];
+      } else {
+        print(int_to_string(a));
+        print("\n");
+        widen_sum((sub_i32(n, 1), b, add_i32(a, b)))[I32 | (I32 & I32 & I32)];
+      }
+    );
 }
 
 fn fib_print(n: I32) -> I32 {
-  loop(.(state: I32 & I32 & I32) { fib_step(state) }, (n, 0, 1))
+  loop(.(state: I32 & I32 & I32) { fib_step(state) }, (n, 0, 1));
 }
 
 pub fn main() { let _last = fib_print(10); () }

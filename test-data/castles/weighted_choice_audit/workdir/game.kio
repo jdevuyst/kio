@@ -19,36 +19,36 @@ fn coin_drop() -> Loot { Coins.mk(5).>widen_sum }
 
 pub fn loot() -> choice.Choice[Loot] {
   choice.weighted(blade_drop(), 2)
-    .>choice.alternative(choice.certain(bow_drop()))
-    .>choice.alternative(choice.certain(coin_drop()))
+    .> choice.alternative(choice.certain(bow_drop()))
+    .> choice.alternative(choice.certain(coin_drop()));
 }
 
 pub fn charms() -> choice.Choice[I32] {
-  choice.weighted(0, 2).>choice.alternative(choice.certain(1))
+  choice.weighted(0, 2).>choice.alternative(choice.certain(1));
 }
 
 pub fn equip(item: Loot, bonus: I32) -> Loadout {
-  match(item) {
+  match (item) {
     .(blade: Blade) { (Attack.mk(arith.add_i32(Blade.get(blade), bonus)), Treasure.mk(0)) };
     .(bow: Bow) { (Attack.mk(arith.add_i32(Bow.get(bow), bonus)), Treasure.mk(0)) };
-    .(coins: Coins) { (Attack.mk(bonus), Treasure.mk(Coins.get(coins))) }
-  }
+    .(coins: Coins) { (Attack.mk(bonus), Treasure.mk(Coins.get(coins))) };
+  };
 }
 
 pub fn loadouts() -> choice.Choice[Loadout] { choice.independent(loot(), charms(), equip) }
 
 pub fn attack_score(loadout: Loadout) -> I32 {
-  loadout.>select { Attack.get }
+  loadout.>select { Attack.get };
 }
 
 pub fn treasure_value(loadout: Loadout) -> I32 {
-  loadout.>select { Treasure.get }
+  loadout.>select { Treasure.get };
 }
 
 pub fn ready(loadout: Loadout) -> Bool {
-  arith.leq_i32(3, loadout.>select { Attack.get })
+  arith.leq_i32(3, loadout.>select { Attack.get });
 }
 
 pub fn guaranteed() -> choice.Choice[Loadout] {
-  choice.independent(choice.certain(blade_drop()), choice.certain(1), equip)
+  choice.independent(choice.certain(blade_drop()), choice.certain(1), equip);
 }

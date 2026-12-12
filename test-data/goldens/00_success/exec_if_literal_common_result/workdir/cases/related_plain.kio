@@ -11,46 +11,50 @@ fn alias_identity[A](value: Alias[A]) -> Alias[A] { value }
 
 pub fn direct_first(witness: String) -> String {
   let selected = common(.{ from_number(1[I32])(witness) })(.{ "direct" });
-  selected()
+  selected();
 }
 
 pub fn direct_last(witness: String) -> String {
   let selected = common(.{ "direct" })(.{ from_number(1[I32])(witness) });
-  selected()
+  selected();
 }
 
 pub fn nested_first(witness: String) -> String {
   let selected =
-    common(.{
-      from_number(common(.{ 1[I32] })(.{ 2 })())(witness)
-    })(.{ "nested" });
-  selected()
+    common (
+      , .{
+          from_number(common(.{ 1[I32] })(.{ 2 })())(witness);
+        }
+      )(.{ "nested" });
+  selected();
 }
 
 pub fn nested_last(witness: String) -> String {
   let selected =
-    common(.{ "nested" })(.{
-      from_number(common(.{ 1[I32] })(.{ 2 })())(witness)
-    });
-  selected()
+    common(.{ "nested" }) (
+      , .{
+          from_number(common(.{ 1[I32] })(.{ 2 })())(witness);
+        }
+      );
+  selected();
 }
 
 pub fn identity_first(witness: String) -> String {
   let selected = common(.{ from_number(1[I32])(witness) })(.{ identity("identity") });
-  selected()
+  selected();
 }
 
 pub fn identity_last(witness: String) -> String {
   let selected = common(.{ identity("identity") })(.{ from_number(1[I32])(witness) });
-  selected()
+  selected();
 }
 
 pub fn alias_first(witness: String) -> String {
   let selected = common(.{ from_number(1[I32])(witness) })(.{ alias_identity("alias") });
-  selected()
+  selected();
 }
 
 pub fn alias_last(witness: String) -> String {
   let selected = common(.{ alias_identity("alias") })(.{ from_number(1[I32])(witness) });
-  selected()
+  selected();
 }

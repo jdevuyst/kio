@@ -5,5 +5,5 @@ import provider { macro identity }
 fn accept(_inputs: . & (. -> .)) { () }
 
 fn result() {
-  identity(accept)() { () }
+  identity (accept)() { () };
 }

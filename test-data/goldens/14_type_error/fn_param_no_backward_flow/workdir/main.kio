@@ -4,5 +4,5 @@ mod main;
 // the lambda parameter needs its own concrete annotation.
 fn caller() {
   let f = .(x) { x };
-  f(())
+  f(());
 }

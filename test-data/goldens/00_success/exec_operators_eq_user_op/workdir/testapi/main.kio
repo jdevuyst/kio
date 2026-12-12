@@ -25,5 +25,5 @@ pub fn main() {
   print(int_to_string(x));
   print("\n");
   print(int_to_string(y));
-  print("\n")
+  print("\n");
 }

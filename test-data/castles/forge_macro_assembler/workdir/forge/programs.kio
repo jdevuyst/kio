@@ -36,25 +36,25 @@ fn done(b: Items) -> Items { l.reverse(b) }
 /// the way out.
 pub fn gcd() -> Items {
   start()
-    .>ins(i.loadi(i.ra(), 252))
-    .>ins(i.loadi(i.rb(), 105))
-    .>ins(i.emit(i.ra()))
-    .>ins(i.emit(i.rb()))
-    .>at("loop")
-    .>ins(i.jmpz(i.rb(), "done"))
-    .>ins(i.mov(i.rc(), i.ra()))
-    .>ins(i.mod(i.rc(), i.rb()))
-    .>ins(i.mov(i.ra(), i.rb()))
-    .>ins(i.mov(i.rb(), i.rc()))
-    .>ins(i.emit(i.rb()))
-    .>ins(i.jmp("loop"))
-    .>at("done")
-    .>ins(i.emit(i.ra()))
-    .>ins(i.loadi(i.rd(), 252))
-    .>ins(i.div(i.rd(), i.ra()))
-    .>ins(i.emit(i.rd()))
-    .>ins(i.halt())
-    .>done
+    .> ins(i.loadi(i.ra(), 252))
+    .> ins(i.loadi(i.rb(), 105))
+    .> ins(i.emit(i.ra()))
+    .> ins(i.emit(i.rb()))
+    .> at("loop")
+    .> ins(i.jmpz(i.rb(), "done"))
+    .> ins(i.mov(i.rc(), i.ra()))
+    .> ins(i.mod(i.rc(), i.rb()))
+    .> ins(i.mov(i.ra(), i.rb()))
+    .> ins(i.mov(i.rb(), i.rc()))
+    .> ins(i.emit(i.rb()))
+    .> ins(i.jmp("loop"))
+    .> at("done")
+    .> ins(i.emit(i.ra()))
+    .> ins(i.loadi(i.rd(), 252))
+    .> ins(i.div(i.rd(), i.ra()))
+    .> ins(i.emit(i.rd()))
+    .> ins(i.halt())
+    .> done;
 }
 
 /// Squares of 5 down to 1. The first loop stacks each square and sums them
@@ -64,26 +64,26 @@ pub fn gcd() -> Items {
 /// defines.
 pub fn series() -> Items {
   start()
-    .>ins(i.loadi(i.ra(), 5))
-    .>ins(i.loadi(i.rc(), 0))
-    .>ins(i.loadi(i.rd(), 1))
-    .>at("top")
-    .>ins(i.jmpz(i.ra(), "done"))
-    .>mac("square_b")
-    .>ins(i.push(i.rb()))
-    .>ins(i.add(i.rc(), i.rb()))
-    .>mac("dec_a")
-    .>ins(i.jmp("top"))
-    .>at("done")
-    .>ins(i.loadi(i.ra(), 5))
-    .>at("drain")
-    .>ins(i.jmpz(i.ra(), "tally"))
-    .>ins(i.pop(i.rb()))
-    .>mac("drain_tail")
-    .>at("tally")
-    .>ins(i.emit(i.rc()))
-    .>ins(i.halt())
-    .>done
+    .> ins(i.loadi(i.ra(), 5))
+    .> ins(i.loadi(i.rc(), 0))
+    .> ins(i.loadi(i.rd(), 1))
+    .> at("top")
+    .> ins(i.jmpz(i.ra(), "done"))
+    .> mac("square_b")
+    .> ins(i.push(i.rb()))
+    .> ins(i.add(i.rc(), i.rb()))
+    .> mac("dec_a")
+    .> ins(i.jmp("top"))
+    .> at("done")
+    .> ins(i.loadi(i.ra(), 5))
+    .> at("drain")
+    .> ins(i.jmpz(i.ra(), "tally"))
+    .> ins(i.pop(i.rb()))
+    .> mac("drain_tail")
+    .> at("tally")
+    .> ins(i.emit(i.rc()))
+    .> ins(i.halt())
+    .> done;
 }
 
 /// A jump to itself. It cannot finish, and the fuel budget is what stops
@@ -94,29 +94,29 @@ pub fn spin() -> Items { start().>ins(i.loadi(i.ra(), 1)).>at("spin").>ins(i.jmp
 /// It also calls `dec_a`, the macro `series` uses, which is what makes that
 /// macro a shared template rather than a one-off.
 pub fn runoff() -> Items {
-  start().>ins(i.loadi(i.ra(), 3)).>ins(i.loadi(i.rd(), 1)).>mac("dec_a").>ins(i.emit(i.ra())).>done
+  start().>ins(i.loadi(i.ra(), 3)).>ins(i.loadi(i.rd(), 1)).>mac("dec_a").>ins(i.emit(i.ra())).>done;
 }
 
 /// A zero divisor. `DIV` and `MOD` share one guard, so this is the fault
 /// both of them raise.
 pub fn div_zero() -> Items {
   start()
-    .>ins(i.loadi(i.ra(), 10))
-    .>ins(i.loadi(i.rb(), 0))
-    .>ins(i.div(i.ra(), i.rb()))
-    .>ins(i.halt())
-    .>done
+    .> ins(i.loadi(i.ra(), 10))
+    .> ins(i.loadi(i.rb(), 0))
+    .> ins(i.div(i.ra(), i.rb()))
+    .> ins(i.halt())
+    .> done;
 }
 
 /// One push, two pops. The second finds the stack empty.
 pub fn pop_empty() -> Items {
   start()
-    .>ins(i.loadi(i.ra(), 5))
-    .>ins(i.push(i.ra()))
-    .>ins(i.pop(i.rb()))
-    .>ins(i.pop(i.rc()))
-    .>ins(i.halt())
-    .>done
+    .> ins(i.loadi(i.ra(), 5))
+    .> ins(i.push(i.ra()))
+    .> ins(i.pop(i.rb()))
+    .> ins(i.pop(i.rc()))
+    .> ins(i.halt())
+    .> done;
 }
 
 /// Calls a macro the table does not define.
@@ -127,5 +127,5 @@ pub fn no_label() -> Items { start().>ins(i.jmp("nowhere")).>ins(i.halt()).>done
 
 /// Marks one label twice, so no jump to it could have a single meaning.
 pub fn twice() -> Items {
-  start().>at("start").>ins(i.loadi(i.ra(), 1)).>at("start").>ins(i.halt()).>done
+  start().>at("start").>ins(i.loadi(i.ra(), 1)).>at("start").>ins(i.halt()).>done;
 }

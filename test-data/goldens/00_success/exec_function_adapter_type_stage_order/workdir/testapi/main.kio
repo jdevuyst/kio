@@ -11,15 +11,15 @@ fn run(delayed: [A][B] (B & B) -> B) {
   print("after type application\n");
   let choose = after_a[String];
   print("after source type application\n");
-  print(choose(("chosen\n", "ignored\n")))
+  print(choose(("chosen\n", "ignored\n")));
 }
 
 pub fn main() {
   let staged =
     .(_seed: .)[B] {
       print("source type stage\n");
-      .(left: B, _right: B) -> B { left }
+      .(left: B, _right: B) -> B { left };
     }(());
   let source = delay(staged);
-  run(source)
+  run(source);
 }

@@ -1,5 +1,5 @@
 dep geo;
 
 source {
-  path "../library/geo/geo.pkg.kio"
+  path "../library/geo/geo.pkg.kio";
 }

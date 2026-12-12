@@ -4,18 +4,18 @@ v(1) {
   nonbreaking {
     add {
       mod api/history_ {
-        pub fn value()
-      }
-    }
-  }
+        pub fn value();
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     add {
       mod api/history {
-        pub fn value()
-      }
-    }
-  }
+        pub fn value();
+      };
+    };
+  };
 }

@@ -31,7 +31,7 @@ fn interleaved(n: I32) -> I32 { let x = n; let y = x; let x = y; x }
 fn apply_i32(f: I32 -> I32, x: I32) -> I32 { f(x) }
 
 fn via_fn(n: I32) -> I32 {
-  apply_i32(.(x) { let x = x; x }, n)
+  apply_i32(.(x) { let x = x; x }, n);
 }
 
 pub fn main() {
@@ -42,5 +42,5 @@ pub fn main() {
   print(int_to_string(interleaved(13[I32])));
   print("\n"[String]);
   print(int_to_string(via_fn(17[I32])));
-  print("\n"[String])
+  print("\n"[String]);
 }

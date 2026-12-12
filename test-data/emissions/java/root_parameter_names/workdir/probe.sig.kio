@@ -11,14 +11,14 @@ v(1) {
         pub fn generic[Text](value: Text) -> Text;
         host fn inspect[Payload](value: Payload) -> Payload;
         pub fn literal() -> String;
-        pub fn native[String][String_](first: String, second: String_) -> String
+        pub fn native[String][String_](first: String, second: String_) -> String;
       };
       mod original {
         host type Text;
-        pub fn keep(value: Text) -> Text
-      }
-    }
-  }
+        pub fn keep(value: Text) -> Text;
+      };
+    };
+  };
 }
 
 v(2) {
@@ -27,11 +27,11 @@ v(2) {
       mod alpha {
         host type Alpha_text;
         host type Text;
-        pub fn keep(value: Text) -> Text
-      }
+        pub fn keep(value: Text) -> Text;
+      };
     };
     remove {
-      contacts.former
-    }
-  }
+      contacts.former;
+    };
+  };
 }

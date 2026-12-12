@@ -28,5 +28,5 @@ pub fn main() {
   let p = (twice, inc);
   // Project the applicator back out of the product and drive it with a
   // concrete callback: twice(inc, 40) = inc(inc(40)) = 42.
-  print(int_to_string(proj_apply(p)(inc, 40)))
+  print(int_to_string(proj_apply(p)(inc, 40)));
 }

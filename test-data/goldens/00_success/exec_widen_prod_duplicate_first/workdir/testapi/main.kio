@@ -16,16 +16,19 @@ fn render(w: String & String & String & String) -> String {
   let tail2 = __snd__[String][String & String](tail);
   let third = __fst__[String][String](tail2);
   let fourth = __snd__[String][String](tail2);
-  string_concat(
-  , first
-  , string_concat(
-    , " "
-    , string_concat(second, string_concat(" ", string_concat(third, string_concat(" ", fourth))))
-    )
-  )
+  string_concat (
+    , first
+    , string_concat (
+        , " "
+        , string_concat (
+            , second
+            , string_concat(" ", string_concat(third, string_concat(" ", fourth)))
+            )
+        )
+    );
 }
 
 pub fn main() {
   let source = __pair__[String][String]("left", "right");
-  print(render(widen_pair(source)))
+  print(render(widen_pair(source)));
 }

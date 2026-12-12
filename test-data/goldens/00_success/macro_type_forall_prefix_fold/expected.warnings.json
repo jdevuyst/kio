@@ -3,7 +3,7 @@
     "reason": "The private declarations are the compiler acceptance examples for folding the leading parameters of a generic type.",
     "source": [
       ["main.kio", "UnusedPrivateDeclaration", 41, 53, "inspect_impl"],
-      ["main.kio", "UnusedPrivateDeclaration", 1310, 1313, "run"]
+      ["main.kio", "UnusedPrivateDeclaration", 1386, 1389, "run"]
     ]
   }
 }

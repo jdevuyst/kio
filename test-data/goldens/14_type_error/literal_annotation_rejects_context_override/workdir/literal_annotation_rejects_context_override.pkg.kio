@@ -3,6 +3,6 @@ pkg literal_annotation_rejects_context_override;
 build {
   target js {
     out "out/js/";
-    baseline es2020
-  }
+    baseline es2020;
+  };
 }

@@ -23,7 +23,7 @@ pub type { Boxed <P>: Surface[P] { pub mk; pub get } }
 /// are the identity. Packing this as `Surface(P)` is the no-op
 /// existential pack.
 fn string_surface() -> Surface[String] {
-  (.(s: String) -> String { s }, .(p: String) -> String { p })
+  (.(s: String) -> String { s }, .(p: String) -> String { p });
 }
 
 /// Packs the concrete string surface behind the existential, hiding
@@ -33,9 +33,11 @@ pub fn pack() -> Boxed { Boxed.mk(string_surface()) }
 /// Opens the existential and round-trips a string through it: applies the
 /// hidden `wrap` then `unwrap`. The host never learns `P` is `String`.
 pub fn round_trip(b: Boxed, s: String) -> String {
-  Boxed.get(b)(.[P](surf: Surface[P]) {
-    let wrap = __fst__[String -> P][P -> String](surf);
-    let unwrap = __snd__[String -> P][P -> String](surf);
-    unwrap(wrap(s))
-  })
+  Boxed.get(b) (
+    , .[P](surf: Surface[P]) {
+        let wrap = __fst__[String -> P][P -> String](surf);
+        let unwrap = __snd__[String -> P][P -> String](surf);
+        unwrap(wrap(s));
+      }
+    );
 }

@@ -1,7 +1,7 @@
 mod main;
 
 fn make_poly[A](value: A) -> [B] B -> A {
-  .[B](_ignored: B) -> A { value }
+  .[B](_ignored: B) -> A { value };
 }
 
 fn identity[A](value: A) -> A { value }
@@ -20,10 +20,10 @@ fn placeholder_from_expected_polytype() { consume_poly(identity[_](make_poly(())
 
 equiv nested_polymorphic_inference_agrees() {
   inferred_from_nested_result();
-  placeholder_from_nested_result()
+  placeholder_from_nested_result();
 }
 
 equiv expected_polymorphic_inference_agrees() {
   inferred_from_expected_polytype();
-  placeholder_from_expected_polytype()
+  placeholder_from_expected_polytype();
 }

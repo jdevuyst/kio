@@ -13,53 +13,55 @@ import testapi/iter { fn loop }
 import testapi/text as text;
 
 fn enqueue(stack: Array[plan.Interval], i: I32, j: I32) {
-  if(numbers.less(i, j)) { array.array_push(stack, (Lo.mk(i), Hi.mk(j))) } else { () }
+  if (numbers.less(i, j)) { array.array_push(stack, (Lo.mk(i), Hi.mk(j))) } else { () };
 }
 
 rec(loop) fn trace(program: plan.Program, stack: Array[plan.Interval], partners: Array[I32]) -> Array[I32] {
-  match(array.array_pop_back(stack)) {
+  match (array.array_pop_back(stack)) {
     .(interval: plan.Interval) {
       let i = interval.>select { Lo.get };
       let j = interval.>select { Hi.get };
-      match(array.array_get(
-      , program.>select { Decisions.get }
-      , numbers.index(program.>select { Length.get }, i, j)
-      )) {
+      match (
+        , array.array_get (
+            , program.>select { Decisions.get }
+            , numbers.index(program.>select { Length.get }, i, j)
+            )
+        ) {
         .(_skip: plan.Unpaired) { enqueue(stack, arith.add_i32(i, 1), j) };
         .(pair: plan.Paired) {
           let k = pair.>select { Paired.get };
           array.array_set(partners, i, k);
           array.array_set(partners, k, i);
           enqueue(stack, arith.add_i32(k, 1), j);
-          enqueue(stack, arith.add_i32(i, 1), arith.sub_i32(k, 1))
-        }
+          enqueue(stack, arith.add_i32(i, 1), arith.sub_i32(k, 1));
+        };
       };
-      recur trace(program, stack, partners)
+      recur trace(program, stack, partners);
     };
-    .(_empty: .) { partners }
-  }
+    .(_empty: .) { partners };
+  };
 }
 
 pub fn partners(program: plan.Program) -> Array[I32] {
   let stack = array.array_make_empty[plan.Interval](());
   enqueue(stack, 0, arith.sub_i32(program.>select { Length.get }, 1));
-  trace(program, stack, array.array_make_filled(program.>select { Length.get }, -1))
+  trace(program, stack, array.array_make_filled(program.>select { Length.get }, -1));
 }
 
 rec(loop) fn render(partners: Array[I32], i: I32, out: String) -> String {
-  if(numbers.less(i, array.array_len(partners))) {
+  if (numbers.less(i, array.array_len(partners))) {
     let k = array.array_get(partners, i);
-    let .(symbol: String) = if(numbers.less(k, 0)) {
-      "."
-    } else if(numbers.less(i, k)) {
-      "("
+    let .(symbol: String) = if (numbers.less(k, 0)) {
+      ".";
+    } else if (numbers.less(i, k)) {
+      "(";
     } else {
-      ")"
+      ")";
     };
-    recur render(partners, arith.add_i32(i, 1), text.string_concat(out, symbol))
+    recur render(partners, arith.add_i32(i, 1), text.string_concat(out, symbol));
   } else {
-    out
-  }
+    out;
+  };
 }
 
 pub fn dot_bracket(partners: Array[I32]) -> String { render(partners, 0, "") }

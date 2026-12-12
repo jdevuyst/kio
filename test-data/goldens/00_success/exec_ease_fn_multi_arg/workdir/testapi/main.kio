@@ -10,9 +10,9 @@ type { A: String { pub mk; pub get } }
 type { B: String { pub mk; pub get } }
 
 fn show(x: A | B) -> String {
-  match(x) {
-    (.(a: A) { A.get(a) }, .(b: B) { B.get(b) })
-  }
+  match (x) {
+    (.(a: A) { A.get(a) }, .(b: B) { B.get(b) });
+  };
 }
 
 // Source: `(A | B & A | B) -> .` — both positional args were widened.
@@ -24,5 +24,5 @@ fn provider(x: A | B, y: A | B) { print(show(x)); print(show(y)) }
 
 pub fn main() {
   let narrow_call = ease(provider)[(A & A) -> .];
-  narrow_call(A.mk("ease! "), A.mk("multi arg ok\n"))
+  narrow_call(A.mk("ease! "), A.mk("multi arg ok\n"));
 }

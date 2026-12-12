@@ -4,7 +4,7 @@ host fn loop[S][R](step: S -> (S | R), state: S) -> R;
 
 rec(loop) {
   fn clash(value: .) { recur other(value) };
-  fn other(value: .) { recur clash(value) }
+  fn other(value: .) { recur clash(value) };
 }
 
 fn clash(value: .) { value }

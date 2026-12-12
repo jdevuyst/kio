@@ -2,5 +2,5 @@ mod m;
 
 equiv mismatched_arity() {
   .(x: .) { x };
-  .(x: ., y: .) { x }
+  .(x: ., y: .) { x };
 }

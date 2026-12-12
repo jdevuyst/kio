@@ -21,17 +21,17 @@ type { Ok[A]: A; Err[A]: A }
 fn summarize[A](label: String, _v: A) -> String { label }
 
 fn handle(r: Ok[I32] | Err[String]) -> String {
-  match(r) {
+  match (r) {
     (
-    , .[A](v: Ok[A]) { summarize("ok branch\n", Ok.get[A](v)) }
-    , .[A](e: Err[A]) { summarize("err branch\n", Err.get[A](e)) }
-    )
-  }
+      , .[A](v: Ok[A]) { summarize("ok branch\n", Ok.get[A](v)) }
+      , .[A](e: Err[A]) { summarize("err branch\n", Err.get[A](e)) }
+      );
+  };
 }
 
 pub fn main() {
   let v_ok = Ok.mk(42[I32]);
   let v_err = Err.mk("ignored"[String]);
   print(handle(widen_sum(v_ok)));
-  print(handle(widen_sum(v_err)))
+  print(handle(widen_sum(v_err)));
 }

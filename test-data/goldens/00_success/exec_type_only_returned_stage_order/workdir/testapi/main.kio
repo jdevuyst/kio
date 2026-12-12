@@ -7,8 +7,8 @@ host fn consume(_unit: .);
 fn staged[A] -> [B] . -> . {
   .[B] {
     observe();
-    .() { () }
-  }
+    .() { () };
+  };
 }
 
 fn argument() { consume(); () }

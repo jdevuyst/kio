@@ -5,8 +5,8 @@ build {
 
   target go {
     out "out/go/";
-    baseline v1_27
-  }
+    baseline v1_27;
+  };
 }
 
 bridge {
@@ -14,5 +14,5 @@ bridge {
   api/child;
   foo/bar/baz;
   foo_bar;
-  _foo_bar
+  _foo_bar;
 }

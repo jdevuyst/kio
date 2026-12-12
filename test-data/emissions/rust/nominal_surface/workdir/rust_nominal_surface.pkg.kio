@@ -5,8 +5,8 @@ build {
 
   target rust {
     out "out/rust/";
-    baseline v1_100
-  }
+    baseline v1_100;
+  };
 }
 
 bridge {
@@ -14,5 +14,5 @@ bridge {
   left;
   right;
   left/**;
-  right/**
+  right/**;
 }

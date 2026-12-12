@@ -6,5 +6,5 @@ host fn boxed[A](callback: . -> .) -> Box[A];
 
 fn run() {
   let _result = ignore(boxed(.{ () }));
-  ()
+  ();
 }

@@ -23,5 +23,5 @@ pub fn main() {
   // Codiagonal side-by-side with diagonal — same program structure,
   // dual operations exercised.
   print(codiagonal(lift("codiagonal: collapsed\n")));
-  print(one_prod(diagonal("diagonal: duplicated\n")))
+  print(one_prod(diagonal("diagonal: duplicated\n")));
 }

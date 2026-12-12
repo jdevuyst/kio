@@ -7,11 +7,11 @@ build {
     out "out/java/";
     baseline v21;
     naming {
-      package "shapes"
-    }
-  }
+      package "shapes";
+    };
+  };
 }
 
 bridge {
-  main
+  main;
 }

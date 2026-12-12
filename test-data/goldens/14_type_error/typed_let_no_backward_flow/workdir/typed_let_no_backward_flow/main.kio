@@ -4,5 +4,5 @@ import typed_let_no_backward_flow { type I32 }
 
 fn bad(n: I32) -> I32 {
   let f = .x. { x1 };
-  f(n)
+  f(n);
 }

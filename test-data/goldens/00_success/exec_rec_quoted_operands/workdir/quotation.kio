@@ -2,56 +2,56 @@ mod quotation;
 
 import __comptime__;
 
-pure fn second_impl(
-, _ct: __Comptime__
-, _a: __Type__
-, _b: __Type__
-, _ignored: __Checked_term__
-, result: __Checked_term__
-) -> __Checked_term__ { result }
+pure fn second_impl (
+  , _ct: __Comptime__
+  , _a: __Type__
+  , _b: __Type__
+  , _ignored: __Checked_term__
+  , result: __Checked_term__
+  ) -> __Checked_term__ { result }
 
 pure fn duplicate_impl(ct: __Comptime__, _a: __Type__, value: __Checked_term__) -> __Checked_term__ {
-  __term_let__(
-  , ct
-  , _a
-  , value
-  , .(saved: __Checked_term__) -> __Checked_term__ { __intrinsic_pair__(ct, saved, saved) }
-  )
-}
-
-pure fn marked_duplicate_impl(
-, ct: __Comptime__
-, fills: __Fill_ctx__
-, _a: __Type__
-, value: __Checked_term__
-) -> __Checked_term__ & __Fill_ctx__ {
-  (
-  , __term_let__(
+  __term_let__ (
     , ct
     , _a
     , value
     , .(saved: __Checked_term__) -> __Checked_term__ { __intrinsic_pair__(ct, saved, saved) }
-    )
-  , fills
-  )
+    );
 }
 
-pure fn swap_impl(
-, ct: __Comptime__
-, _a: __Type__
-, _b: __Type__
-, left: __Checked_term__
-, right: __Checked_term__
-) -> __Checked_term__ { __intrinsic_pair__(ct, right, left) }
+pure fn marked_duplicate_impl (
+  , ct: __Comptime__
+  , fills: __Fill_ctx__
+  , _a: __Type__
+  , value: __Checked_term__
+  ) -> __Checked_term__ & __Fill_ctx__ {
+  (
+    , __term_let__ (
+        , ct
+        , _a
+        , value
+        , .(saved: __Checked_term__) -> __Checked_term__ { __intrinsic_pair__(ct, saved, saved) }
+        )
+    , fills
+    );
+}
 
-pure fn marked_swap_impl(
-, ct: __Comptime__
-, fills: __Fill_ctx__
-, _a: __Type__
-, _b: __Type__
-, left: __Checked_term__
-, right: __Checked_term__
-) -> __Checked_term__ & __Fill_ctx__ { (__intrinsic_pair__(ct, right, left), fills) }
+pure fn swap_impl (
+  , ct: __Comptime__
+  , _a: __Type__
+  , _b: __Type__
+  , left: __Checked_term__
+  , right: __Checked_term__
+  ) -> __Checked_term__ { __intrinsic_pair__(ct, right, left) }
+
+pure fn marked_swap_impl (
+  , ct: __Comptime__
+  , fills: __Fill_ctx__
+  , _a: __Type__
+  , _b: __Type__
+  , left: __Checked_term__
+  , right: __Checked_term__
+  ) -> __Checked_term__ & __Fill_ctx__ { (__intrinsic_pair__(ct, right, left), fills) }
 
 pub macro second : [A][B] A -> B -> B { impl second_impl }
 

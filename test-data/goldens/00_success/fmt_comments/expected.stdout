@@ -21,65 +21,65 @@ fn header_paragraph() {
   // Same body paragraph.
 
   // Second body paragraph.
-  ()
+  ();
 }
 
 fn header_without_body_comments() {
   // Return contract stays adjacent.
-  ()
+  ();
 }
 
 fn empty_call() {
-  last(
-  // Inside the call.
-  )
+  last (
+    // Inside the call.
+    );
 }
 
 fn empty_unit() {
   (
-  // Inside Unit.
+    // Inside Unit.
 
-  // Between empty components.
+    // Between empty components.
 
-  // Before Unit closes.
-  )
+    // Before Unit closes.
+    );
 }
 
-fn empty_signature(
-// First signature group.
-)(
-// Second signature group.
-, x: .
-) { x }
+fn empty_signature (
+  // First signature group.
+  ) (
+  // Second signature group.
+  , x: .
+  ) { x }
 
 type Pair[A][B] = .;
 
-fn parameter(
-// Before the colon.
-, x: Pair[
-    // Inside the parameter type.
-    .
-  ][.]
-) { x }
+fn parameter (
+  // Before the colon.
+  , x: Pair [
+      // Inside the parameter type.
+      .
+      ][.]
+  ) { x }
 
 fn return_order() -> (
   // Before the arrow.
 
   // Before the return type.
-  Pair[
+  Pair [
     // Inside the return type.
     .
-  ][.]
+    ][.]
   ) {
   // Before the body.
 
   // Inside the body.
-  ()
+  ();
 }
 
 fn grouped() {
   let x = ();
-  x
+  x;
   // Inner grouping.
 
   // Outer grouping.
@@ -88,23 +88,23 @@ fn grouped() {
 }
 
 fn grouped_argument() {
-  id[.](
-  , last(
-    // Inner call.
-    )
-  // Grouped argument.
+  id[.] (
+    , last (
+        // Inner call.
+        )
+    // Grouped argument.
 
-  // Outer call.
-  )
+    // Outer call.
+    );
 }
 
 fn computed_callee() {
   (
     last
     // Grouped callee.
-    )(
-  // Its empty argument list.
-  )
+    ) (
+    // Its empty argument list.
+    );
 }
 
 // Trailing item.
@@ -132,65 +132,65 @@ fn header_paragraph() {
   // Same body paragraph.
 
   // Second body paragraph.
-  ()
+  ();
 }
 
 fn header_without_body_comments() {
   // Return contract stays adjacent.
-  ()
+  ();
 }
 
 fn empty_call() {
-  last(
-  // Inside the call.
-  )
+  last (
+    // Inside the call.
+    );
 }
 
 fn empty_unit() {
   (
-  // Inside Unit.
+    // Inside Unit.
 
-  // Between empty components.
+    // Between empty components.
 
-  // Before Unit closes.
-  )
+    // Before Unit closes.
+    );
 }
 
-fn empty_signature(
-// First signature group.
-)(
-// Second signature group.
-, x: .
-) { x }
+fn empty_signature (
+  // First signature group.
+  ) (
+  // Second signature group.
+  , x: .
+  ) { x }
 
 type Pair[A][B] = .;
 
-fn parameter(
-// Before the colon.
-, x: Pair[
-    // Inside the parameter type.
-    .
-  ][.]
-) { x }
+fn parameter (
+  // Before the colon.
+  , x: Pair [
+      // Inside the parameter type.
+      .
+      ][.]
+  ) { x }
 
 fn return_order() -> (
   // Before the arrow.
 
   // Before the return type.
-  Pair[
+  Pair [
     // Inside the return type.
     .
-  ][.]
+    ][.]
   ) {
   // Before the body.
 
   // Inside the body.
-  ()
+  ();
 }
 
 fn grouped() {
   let x = ();
-  x
+  x;
   // Inner grouping.
 
   // Outer grouping.
@@ -199,23 +199,23 @@ fn grouped() {
 }
 
 fn grouped_argument() {
-  id[.](
-  , last(
-    // Inner call.
-    )
-  // Grouped argument.
+  id[.] (
+    , last (
+        // Inner call.
+        )
+    // Grouped argument.
 
-  // Outer call.
-  )
+    // Outer call.
+    );
 }
 
 fn computed_callee() {
   (
     last
     // Grouped callee.
-    )(
-  // Its empty argument list.
-  )
+    ) (
+    // Its empty argument list.
+    );
 }
 
 // Trailing item.

@@ -22,5 +22,5 @@ pub fn main() {
   drop_sum(into("left"[String]));
   // Sum right arm → (): the `()` arm is identity.
   drop_sum(into(()));
-  print("all narrowed to unit\n")
+  print("all narrowed to unit\n");
 }

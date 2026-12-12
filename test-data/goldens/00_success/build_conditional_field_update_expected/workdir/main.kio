@@ -12,17 +12,17 @@ pub type { First: First_payload { pub mk; pub get }; Second: Second_payload { pu
 pub type State = First & Second;
 
 pub fn update_first(condition: Bool, state: State, replacement: Second_payload) -> State {
-  if(condition) {
-    state.>with { Second.mk(replacement) }
+  if (condition) {
+    state.>with { Second.mk(replacement) };
   } else {
-    state
-  }
+    state;
+  };
 }
 
 pub fn update_last(condition: Bool, state: State, replacement: Second_payload) -> State {
-  if(condition) {
-    state
+  if (condition) {
+    state;
   } else {
-    state.>with { Second.mk(replacement) }
-  }
+    state.>with { Second.mk(replacement) };
+  };
 }

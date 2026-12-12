@@ -130,12 +130,12 @@ pub type { Pure[*F]: [A] A -> F[A] }
 fn wrap[*F][A](pur: Pure[F], x: A) -> F[A] { Pure.get[F](pur)[A](x) }
 
 fn box_pure() -> Pure[Box] {
-  Pure.mk[Box](.[A](x) { Box.mk[A](x) })
+  Pure.mk[Box](.[A](x) { Box.mk[A](x) });
 }
 
 pub fn main() {
   let v = wrap[Box][String](box_pure(), "hello\n"[String]);
-  print(Box.get[String](v))
+  print(Box.get[String](v));
 }
 ```
 
@@ -183,12 +183,12 @@ pub type { Monad[*F]: [A][B] (F[A] & (A -> F[B])) -> F[B] }
 pub type { Pure[*F]: [A] A -> F[A] }
 
 fn pipeline[*F](monad: Monad[F], pur: Pure[F], seed: F[String]) -> F[String] {
-  do(Monad.get(monad)) {
+  do (Monad.get(monad)) {
     let prefix <- seed;
     let suffix = "!"[String];
     let combined <- Pure.get(pur)(string_concat(prefix, suffix));
-    Pure.get(pur)(string_concat(combined, "\n"))
-  }
+    Pure.get(pur)(string_concat(combined, "\n"));
+  };
 }
 ```
 

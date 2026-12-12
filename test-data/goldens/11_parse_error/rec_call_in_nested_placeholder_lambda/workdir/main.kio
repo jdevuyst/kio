@@ -5,5 +5,5 @@ host fn loop[S][R](step: S -> (S | R), state: S) -> R;
 fn apply(f: . -> .) { f(()) }
 
 pub rec(loop) fn spin(value: .) {
-  apply(.x. { recur spin(x1) })
+  apply(.x. { recur spin(x1) });
 }

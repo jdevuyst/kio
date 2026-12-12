@@ -2,10 +2,10 @@ pkg pkg;
 
 build {
   docs {
-    md "input"
+    md "input";
   };
 
   target js {
-    baseline es2020
-  }
+    baseline es2020;
+  };
 }

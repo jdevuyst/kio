@@ -10,17 +10,17 @@ fn product[A][B][C](a: A, b: B, c: C) -> A & B & C { __pair__[A][B & C](a, __pai
 fn middle[A][B][C](value: B) -> A | B | C { __right__[A][B | C](__left__[B][C](value)) }
 
 fn describe(value: String | . | String) -> String {
-  __either__[String][. | String][String](
-  , value
-  , .(value: String) -> String { value }
-  , .(rest: . | String) -> String {
-      __either__[.][String][String](
-      , rest
-      , .(_: .) -> String { "middle\n"[String] }
-      , .(value: String) -> String { value }
-      )
-    }
-  )
+  __either__[String][. | String][String] (
+    , value
+    , .(value: String) -> String { value }
+    , .(rest: . | String) -> String {
+        __either__[.][String][String] (
+          , rest
+          , .(_: .) -> String { "middle\n"[String] }
+          , .(value: String) -> String { value }
+          );
+      }
+    );
 }
 
 pub fn main() {
@@ -29,5 +29,5 @@ pub fn main() {
   print(__snd__[.][String](__snd__[String][. & String](triple)));
   print(describe(__left__[String][. | String]("left\n"[String])));
   print(describe(middle[String][.][String](())));
-  print(describe(__right__[String][. | String](__right__[.][String]("right\n"[String]))))
+  print(describe(__right__[String][. | String](__right__[.][String]("right\n"[String]))));
 }

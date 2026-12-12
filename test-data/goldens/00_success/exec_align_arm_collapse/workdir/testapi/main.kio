@@ -10,11 +10,13 @@ import testapi/io { fn print }
 // collapses to `String`, payload preserved (only the arm tag is
 // dropped).
 fn pick(b: Bool) -> String {
-  align(if(b) {
-    widen_sum("collapsed\n"[String])[String | String]
-  } else {
-    widen_sum("collapsed\n"[String])[String | String]
-  })
+  align (
+    , if (b) {
+        widen_sum("collapsed\n"[String])[String | String];
+      } else {
+        widen_sum("collapsed\n"[String])[String | String];
+      }
+    );
 }
 
 pub fn main() { print(pick(.t)) }

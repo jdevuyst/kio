@@ -5,20 +5,20 @@ v(1) {
     add {
       mod api {
         host fn legacy();
-        pub fn run()
+        pub fn run();
       };
       mod live {
         host fn active();
-        pub fn run()
-      }
-    }
-  }
+        pub fn run();
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     remove {
-      api.legacy
-    }
-  }
+      api.legacy;
+    };
+  };
 }

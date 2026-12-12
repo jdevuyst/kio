@@ -21,7 +21,7 @@ fn make_pack[A][U](x: A, y: U) -> Pack[A] { Pack.mk[A](__pair__[A][U](x, y)) }
 type { Box[A] <U> <V>: A & U & V { pub mk; pub get } }
 
 fn make_box[A][U][V](x: A, y: U, z: V) -> Box[A] {
-  Box.mk[A](__pair__[A][U & V](x, __pair__[U][V](y, z)))
+  Box.mk[A](__pair__[A][U & V](x, __pair__[U][V](y, z)));
 }
 
 // Zero-universals newtype. `mk`'s scheme is

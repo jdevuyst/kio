@@ -9,12 +9,12 @@ type Identity[A] = A;
 
 rec(loop) {
   fn initial(value: I32) -> I32 {
-    .[A](tail) -> I32 { tail }[Identity[I32]](recur(cont) leaf(value))
+    .[A](tail) -> I32 { tail }[Identity[I32]](recur(cont) leaf(value));
   };
   fn successor(value: I32) -> I32 {
-    .[A](_first: A)[B](tail) -> I32 { tail }[I32](value)[Identity[I32]](recur(cont) leaf(value))
+    .[A](_first: A)[B](tail) -> I32 { tail }[I32](value)[Identity[I32]](recur(cont) leaf(value));
   };
-  fn leaf(value: I32) -> I32 { value }
+  fn leaf(value: I32) -> I32 { value };
 }
 
 pub fn main() {
@@ -22,5 +22,5 @@ pub fn main() {
   io.print(fmt.int_to_string(initial(7)));
   io.print("\nsuccessor\n");
   io.print(fmt.int_to_string(successor(9)));
-  io.print("\n")
+  io.print("\n");
 }

@@ -77,51 +77,51 @@ pub fn manifests_table() -> Table_id { (T_manifests.mk(()).>widen_sum)[Table_id]
 
 fn meta(code: I32, title: String, title_width: I32, width: I32, numeric: Bool) -> Col_meta {
   (
-  , Meta_code.mk(code)
-  , Meta_title.mk(value.text_val(title, title_width))
-  , Meta_width.mk(width)
-  , Meta_numeric.mk(numeric)
-  )
+    , Meta_code.mk(code)
+    , Meta_title.mk(value.text_val(title, title_width))
+    , Meta_width.mk(width)
+    , Meta_numeric.mk(numeric)
+    );
 }
 
 /// The catalog itself. The declared width of a column is at least its
 /// title's width and at least the widest datum the fixtures put in it, so
 /// no cell ever overflows its column.
 pub fn col_meta(c: Col) -> Col_meta {
-  match(c) {
+  match (c) {
     (
-    , .(_c: C_ship_id) { meta(1, "s.id", 4, 4, .t) }
-    , .(_c: C_ship_name) { meta(2, "ship", 4, 9, .f) }
-    , .(_c: C_ship_flag) { meta(3, "flag", 4, 4, .f) }
-    , .(_c: C_ship_draft) { meta(4, "draft", 5, 5, .t) }
-    , .(_c: C_ship_berth) { meta(5, "s.berth", 7, 7, .t) }
-    , .(_c: C_berth_id) { meta(6, "b.id", 4, 4, .t) }
-    , .(_c: C_berth_depth) { meta(7, "depth", 5, 5, .t) }
-    , .(_c: C_berth_zone) { meta(8, "zone", 4, 6, .f) }
-    , .(_c: C_berth_zone_id) { meta(9, "b.zone", 6, 6, .t) }
-    , .(_c: C_mf_ship) { meta(10, "m.ship", 6, 6, .t) }
-    , .(_c: C_mf_cargo) { meta(11, "cargo", 5, 6, .f) }
-    , .(_c: C_mf_tons) { meta(12, "tons", 4, 5, .t) }
-    , .(_c: C_total) { meta(13, "total", 5, 6, .t) }
-    , .(_c: C_count) { meta(14, "count", 5, 5, .t) }
-    )
-  }
+      , .(_c: C_ship_id) { meta(1, "s.id", 4, 4, .t) }
+      , .(_c: C_ship_name) { meta(2, "ship", 4, 9, .f) }
+      , .(_c: C_ship_flag) { meta(3, "flag", 4, 4, .f) }
+      , .(_c: C_ship_draft) { meta(4, "draft", 5, 5, .t) }
+      , .(_c: C_ship_berth) { meta(5, "s.berth", 7, 7, .t) }
+      , .(_c: C_berth_id) { meta(6, "b.id", 4, 4, .t) }
+      , .(_c: C_berth_depth) { meta(7, "depth", 5, 5, .t) }
+      , .(_c: C_berth_zone) { meta(8, "zone", 4, 6, .f) }
+      , .(_c: C_berth_zone_id) { meta(9, "b.zone", 6, 6, .t) }
+      , .(_c: C_mf_ship) { meta(10, "m.ship", 6, 6, .t) }
+      , .(_c: C_mf_cargo) { meta(11, "cargo", 5, 6, .f) }
+      , .(_c: C_mf_tons) { meta(12, "tons", 4, 5, .t) }
+      , .(_c: C_total) { meta(13, "total", 5, 6, .t) }
+      , .(_c: C_count) { meta(14, "count", 5, 5, .t) }
+      );
+  };
 }
 
 pub fn col_code(c: Col) -> I32 {
-  col_meta(c).>select { Meta_code.get }
+  col_meta(c).>select { Meta_code.get };
 }
 
 pub fn col_title(c: Col) -> value.Value {
-  col_meta(c).>select { Meta_title.get }
+  col_meta(c).>select { Meta_title.get };
 }
 
 pub fn col_width(c: Col) -> I32 {
-  col_meta(c).>select { Meta_width.get }
+  col_meta(c).>select { Meta_width.get };
 }
 
 pub fn col_numeric(c: Col) -> Bool {
-  col_meta(c).>select { Meta_numeric.get }
+  col_meta(c).>select { Meta_numeric.get };
 }
 
 pub fn col_name(c: Col) -> String { value.value_text(col_title(c)) }
@@ -130,17 +130,17 @@ pub fn col_eq(a: Col, b: Col) -> Bool { eq_i32(col_code(a), col_code(b)) }
 
 /// The shape of each base table, in the order its columns print.
 pub fn table_cols(t: Table_id) -> Col_list {
-  match(t) {
+  match (t) {
     (
-    , .(_t: T_ships) { list.of5(ship_id(), ship_name(), ship_flag(), ship_draft(), ship_berth()) }
-    , .(_t: T_berths) { list.of4(berth_id(), berth_depth(), berth_zone(), berth_zone_id()) }
-    , .(_t: T_manifests) { list.of3(mf_ship(), mf_cargo(), mf_tons()) }
-    )
-  }
+      , .(_t: T_ships) { list.of5(ship_id(), ship_name(), ship_flag(), ship_draft(), ship_berth()) }
+      , .(_t: T_berths) { list.of4(berth_id(), berth_depth(), berth_zone(), berth_zone_id()) }
+      , .(_t: T_manifests) { list.of3(mf_ship(), mf_cargo(), mf_tons()) }
+      );
+  };
 }
 
 pub fn table_name(t: Table_id) -> String {
-  match(t) {
-    (.(_t: T_ships) { "ships" }, .(_t: T_berths) { "berths" }, .(_t: T_manifests) { "manifests" })
-  }
+  match (t) {
+    (.(_t: T_ships) { "ships" }, .(_t: T_berths) { "berths" }, .(_t: T_manifests) { "manifests" });
+  };
 }

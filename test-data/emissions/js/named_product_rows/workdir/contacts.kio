@@ -8,7 +8,7 @@ pub type {
   Name: Text { pub mk; pub get };
   Email: Text { pub mk; pub get };
   Token: Text { pub mk; get };
-  Readable: Text { mk; pub get }
+  Readable: Text { mk; pub get };
 }
 
 pub type Contact = Name & Email;

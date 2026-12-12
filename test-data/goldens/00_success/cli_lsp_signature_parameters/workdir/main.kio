@@ -33,7 +33,7 @@ fn aliased(packet: Pair) { () }
 fn higher[*F](packet: Higher[F]) { () }
 
 fn returned() -> . -> . {
-  .(value: .) { value }
+  .(value: .) { value };
 }
 
 fn implicit(value: .) { value }
@@ -43,7 +43,7 @@ fn empty() { () }
 fn type_only[A] { () }
 
 fn after(value: .) -> [A] . {
-  .[A] { value }
+  .[A] { value };
 }
 
 fn residual[A][B](value: A) -> A { value }

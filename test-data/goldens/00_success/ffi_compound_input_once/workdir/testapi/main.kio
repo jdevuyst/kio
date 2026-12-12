@@ -20,15 +20,15 @@ pub fn echo_choice(value: Choice) -> Choice { value }
 pub fn echo_text(value: String) -> String { value }
 
 pub fn make_outer(text: String, left: I32, right: I32) -> Outer {
-  Outer.mk((text, Inner.mk((left, right))))
+  Outer.mk((text, Inner.mk((left, right))));
 }
 
 pub fn first(value: I32) -> Choice { Choice.mk(widen_sum(value)[I32 | Inner | Outer]) }
 
 pub fn middle(left: I32, right: I32) -> Choice {
-  Choice.mk(widen_sum(Inner.mk((left, right)))[I32 | Inner | Outer])
+  Choice.mk(widen_sum(Inner.mk((left, right)))[I32 | Inner | Outer]);
 }
 
 pub fn last(text: String, left: I32, right: I32) -> Choice {
-  Choice.mk(widen_sum(make_outer(text, left, right))[I32 | Inner | Outer])
+  Choice.mk(widen_sum(make_outer(text, left, right))[I32 | Inner | Outer]);
 }

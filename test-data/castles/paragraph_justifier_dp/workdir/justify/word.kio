@@ -22,34 +22,34 @@ pub type Words = List[Word];
 pub fn make_word(text: String, width: I32) -> Word { (Text.mk(text), Width.mk(width)) }
 
 pub fn word_text(w: Word) -> String {
-  w.>select { Text.get }
+  w.>select { Text.get };
 }
 
 pub fn word_width(w: Word) -> I32 {
-  w.>select { Width.get }
+  w.>select { Width.get };
 }
 
 rec(loop) fn span_onto(xs: Words, cursor: I32, from: I32, to: I32, used: I32) -> I32 {
-  if(leq_i32(to, cursor)) {
-    used
-  } else match(xs.>List.get) {
+  if (leq_i32(to, cursor)) {
+    used;
+  } else match (xs.>List.get) {
     (
-    , .(w: Word, rest: Words) {
-        if(lt_i32(cursor, from)) {
-          recur span_onto(rest, add_i32(cursor, 1), from, to, used)
-        } else {
-          recur span_onto(
-          , rest
-          , add_i32(cursor, 1)
-          , from
-          , to
-          , add_i32(add_i32(used, 1), word_width(w))
-          )
+      , .(w: Word, rest: Words) {
+          if (lt_i32(cursor, from)) {
+            recur span_onto(rest, add_i32(cursor, 1), from, to, used);
+          } else {
+            recur span_onto (
+              , rest
+              , add_i32(cursor, 1)
+              , from
+              , to
+              , add_i32(add_i32(used, 1), word_width(w))
+              );
+          };
         }
-      }
-    , .(_empty: .) { used }
-    )
-  }
+      , .(_empty: .) { used }
+      );
+  };
 }
 
 /// The printed width of the line holding words `from .. to - 1`: their widths
@@ -59,18 +59,18 @@ rec(loop) fn span_onto(xs: Words, cursor: I32, from: I32, to: I32, used: I32) ->
 pub fn span_used(xs: Words, from: I32, to: I32) -> I32 { span_onto(xs, 0, from, to, -1) }
 
 rec(loop) fn widest_onto(xs: Words, acc: I32) -> I32 {
-  match(xs.>List.get) {
+  match (xs.>List.get) {
     (
-    , .(w: Word, rest: Words) {
-        if(lt_i32(acc, word_width(w))) {
-          recur widest_onto(rest, word_width(w))
-        } else {
-          recur widest_onto(rest, acc)
+      , .(w: Word, rest: Words) {
+          if (lt_i32(acc, word_width(w))) {
+            recur widest_onto(rest, word_width(w));
+          } else {
+            recur widest_onto(rest, acc);
+          };
         }
-      }
-    , .(_empty: .) { acc }
-    )
-  }
+      , .(_empty: .) { acc }
+      );
+  };
 }
 
 /// The widest word in the paragraph. The metrics table's text column is cut to

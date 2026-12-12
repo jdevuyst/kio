@@ -4,7 +4,7 @@ import raef { type I32; type String; fn print }
 
 equiv standard_path_failure() {
   1[I32];
-  2[I32]
+  2[I32];
 }
 
 pub fn main() { print("should not run\n"[String]) }

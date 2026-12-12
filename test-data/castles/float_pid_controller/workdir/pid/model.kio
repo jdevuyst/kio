@@ -16,7 +16,7 @@ pub type Step = {
   Proportional: F64;
   Integral_term: F64;
   Derivative_term: F64;
-  Command: F64
+  Command: F64;
 };
 
 pub type Scenario = {
@@ -26,19 +26,19 @@ pub type Scenario = {
   Raw_three: F64;
   Calibration_cfg: Calibration;
   Gains_cfg: Gains;
-  Initial_memory: Memory
+  Initial_memory: Memory;
 };
 
 pub type Timeline = { First: Step; Second: Step; Third: Step };
 
 pub fn scenario() -> Scenario {
   (
-  , Target.mk(70.0)
-  , Raw_one.mk(62.5)
-  , Raw_two.mk(66.0)
-  , Raw_three.mk(68.4)
-  , Calibration_cfg.mk((Offset.mk(0.4), Scale.mk(1.08)))
-  , Gains_cfg.mk((Kp.mk(1.25), Ki.mk(0.16), Kd.mk(0.72), Bias.mk(10.0)))
-  , Initial_memory.mk((Previous_error.mk(6.5), Accumulated_error.mk(3.0)))
-  )
+    , Target.mk(70.0)
+    , Raw_one.mk(62.5)
+    , Raw_two.mk(66.0)
+    , Raw_three.mk(68.4)
+    , Calibration_cfg.mk((Offset.mk(0.4), Scale.mk(1.08)))
+    , Gains_cfg.mk((Kp.mk(1.25), Ki.mk(0.16), Kd.mk(0.72), Bias.mk(10.0)))
+    , Initial_memory.mk((Previous_error.mk(6.5), Accumulated_error.mk(3.0)))
+    );
 }

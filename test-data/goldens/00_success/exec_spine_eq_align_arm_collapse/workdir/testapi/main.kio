@@ -11,11 +11,13 @@ import testapi/io { fn print }
 // the spine form — the operation is the codiagonal under either
 // palette.
 fn pick(b: Bool) -> String {
-  narrow_sum(if(b) {
-    widen_sum("collapsed\n"[String])[String | String]
-  } else {
-    widen_sum("collapsed\n"[String])[String | String]
-  })
+  narrow_sum (
+    , if (b) {
+        widen_sum("collapsed\n"[String])[String | String];
+      } else {
+        widen_sum("collapsed\n"[String])[String | String];
+      }
+    );
 }
 
 pub fn main() { print(pick(.t)) }

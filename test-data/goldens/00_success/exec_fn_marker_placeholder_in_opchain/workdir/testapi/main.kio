@@ -17,5 +17,5 @@ pub fn main() {
   let .(hash_lambda: I32 -> I32) = .x. { x1 ## 100 };
   print(i32_to_string(apply(amp_lambda, 1)));
   print("\n");
-  print(i32_to_string(apply(hash_lambda, 3)))
+  print(i32_to_string(apply(hash_lambda, 3)));
 }

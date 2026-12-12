@@ -109,7 +109,9 @@ fn keep[T](a: T) -> T { a }
         actual = module.read_text()
         witness = re.sub(r"\s+", "", actual.split("pub fn witness", 1)[1])
         if name == "strict-mono":
-            if "keep[.->.](.(){" not in witness or "supply(())[.]" not in witness:
+            # A wrapped argument list begins with a comma.
+            operand = witness.partition("keep[.->.](")[2].removeprefix(",")
+            if not operand.startswith(".(){") or "supply(())[.]" not in operand.partition("}")[0]:
                 raise SystemExit(f"expected specialization inside the monomorphic operand: {actual}")
         else:
             if "keep[Poly](.(){supply(())}(()))[.]" not in witness:

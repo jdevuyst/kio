@@ -3,10 +3,10 @@ pkg main;
 build {
   target go {
     out "out/go/";
-    baseline v1_27
-  }
+    baseline v1_27;
+  };
 }
 
 bridge {
-  api
+  api;
 }

@@ -3,15 +3,15 @@ mod widget/relay;
 // statement
 import core/a {
   // selection A
-  type A
+  type A;
 }
 import core/b {
   // selection B
-  type B
+  type B;
 }
 import widget/store {
   // selection C
-  type C
+  type C;
 
   // closing boundary
 }

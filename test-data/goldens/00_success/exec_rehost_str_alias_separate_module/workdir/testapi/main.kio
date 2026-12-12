@@ -14,5 +14,5 @@ pub fn main() {
   // into the host `print`, crossing the alias boundary back to the host
   // type.
   print(tag("tagged", "ok"));
-  print("\n")
+  print("\n");
 }

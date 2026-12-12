@@ -26,7 +26,7 @@ pub type Maybe_int = { Some_int: I32 } | { No_int: . };
 pub fn int_val(n: I32) -> Value { (V_int.mk(n).>widen_sum)[Value] }
 
 pub fn text_val(s: String, width: I32) -> Value {
-  ((V_text.mk(s), V_width.mk(width)).>widen_sum)[Value]
+  ((V_text.mk(s), V_width.mk(width)).>widen_sum)[Value];
 }
 
 pub fn some_int(n: I32) -> Maybe_int { (Some_int.mk(n).>widen_sum)[Maybe_int] }
@@ -34,75 +34,75 @@ pub fn some_int(n: I32) -> Maybe_int { (Some_int.mk(n).>widen_sum)[Maybe_int] }
 pub fn no_int() -> Maybe_int { (No_int.mk(()).>widen_sum)[Maybe_int] }
 
 pub fn some_int_of(n: Some_int) -> I32 {
-  n.>select { Some_int.get }
+  n.>select { Some_int.get };
 }
 
 pub fn value_int(v: Value) -> Maybe_int {
-  match(v) {
+  match (v) {
     (
-    , .(n: V_int) {
-        some_int(n.>select { V_int.get })
-      }
-    , .(_s: V_text, _w: V_width) { no_int() }
-    )
-  }
+      , .(n: V_int) {
+          some_int(n.>select { V_int.get });
+        }
+      , .(_s: V_text, _w: V_width) { no_int() }
+      );
+  };
 }
 
 pub fn value_text(v: Value) -> String {
-  match(v) {
+  match (v) {
     (
-    , .(n: V_int) {
-        int_to_string(n.>select { V_int.get })
-      }
-    , .(s: V_text, _w: V_width) {
-        s.>select { V_text.get }
-      }
-    )
-  }
+      , .(n: V_int) {
+          int_to_string(n.>select { V_int.get });
+        }
+      , .(s: V_text, _w: V_width) {
+          s.>select { V_text.get };
+        }
+      );
+  };
 }
 
 pub fn value_width(v: Value) -> I32 {
-  match(v) {
+  match (v) {
     (
-    , .(n: V_int) {
-        text.digits(n.>select { V_int.get })
-      }
-    , .(_s: V_text, w: V_width) {
-        w.>select { V_width.get }
-      }
-    )
-  }
+      , .(n: V_int) {
+          text.digits(n.>select { V_int.get });
+        }
+      , .(_s: V_text, w: V_width) {
+          w.>select { V_width.get };
+        }
+      );
+  };
 }
 
 /// Render a value into a fixed-width column: integers flush right, text
 /// flush left, the way a report column reads.
 pub fn value_cell(v: Value, width: I32) -> String {
-  match(v) {
+  match (v) {
     (
-    , .(n: V_int) {
-        let shown = int_to_string(n.>select { V_int.get });
-        text.pad_left(shown, sub_i32(width, text.digits(n.>select { V_int.get })))
-      }
-    , .(s: V_text, w: V_width) {
-        text.pad_right(s.>select { V_text.get }, sub_i32(width, w.>select { V_width.get }))
-      }
-    )
-  }
+      , .(n: V_int) {
+          let shown = int_to_string(n.>select { V_int.get });
+          text.pad_left(shown, sub_i32(width, text.digits(n.>select { V_int.get })));
+        }
+      , .(s: V_text, w: V_width) {
+          text.pad_right(s.>select { V_text.get }, sub_i32(width, w.>select { V_width.get }));
+        }
+      );
+  };
 }
 
 /// The same value in the last column of a line, where a right-hand pad
 /// would only leave trailing blanks. An integer keeps its leading pad -
 /// that is what carries it out to the rule.
 pub fn value_tail(v: Value, width: I32) -> String {
-  match(v) {
+  match (v) {
     (
-    , .(n: V_int) {
-        let shown = int_to_string(n.>select { V_int.get });
-        text.pad_left(shown, sub_i32(width, text.digits(n.>select { V_int.get })))
-      }
-    , .(s: V_text, _w: V_width) {
-        s.>select { V_text.get }
-      }
-    )
-  }
+      , .(n: V_int) {
+          let shown = int_to_string(n.>select { V_int.get });
+          text.pad_left(shown, sub_i32(width, text.digits(n.>select { V_int.get })));
+        }
+      , .(s: V_text, _w: V_width) {
+          s.>select { V_text.get };
+        }
+      );
+  };
 }

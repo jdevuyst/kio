@@ -21,15 +21,15 @@ pub fn buy_side() -> Side { (Buy.mk(()).>widen_sum)[Side] }
 pub fn sell_side() -> Side { (Sell.mk(()).>widen_sum)[Side] }
 
 pub fn is_buy(side: Side) -> Bool {
-  match(side) {
-    (.(_b: Buy) { .t }, .(_s: Sell) { .f })
-  }
+  match (side) {
+    (.(_b: Buy) { .t }, .(_s: Sell) { .f });
+  };
 }
 
 pub fn side_text(side: Side) -> String {
-  match(side) {
-    (.(_b: Buy) { "buy" }, .(_s: Sell) { "sell" })
-  }
+  match (side) {
+    (.(_b: Buy) { "buy" }, .(_s: Sell) { "sell" });
+  };
 }
 
 /// A resting order.
@@ -48,47 +48,47 @@ pub type Order = {
   Ord_price: I32;
   Ord_qty: I32;
   Ord_remaining: I32;
-  Ord_seq: I32
+  Ord_seq: I32;
 };
 
 pub fn order(id: I32, side: Side, price: I32, qty: I32, remaining: I32, seq: I32) -> Order {
   (
-  , Ord_id.mk(id)
-  , Ord_side.mk(side)
-  , Ord_price.mk(price)
-  , Ord_qty.mk(qty)
-  , Ord_remaining.mk(remaining)
-  , Ord_seq.mk(seq)
-  )
+    , Ord_id.mk(id)
+    , Ord_side.mk(side)
+    , Ord_price.mk(price)
+    , Ord_qty.mk(qty)
+    , Ord_remaining.mk(remaining)
+    , Ord_seq.mk(seq)
+    );
 }
 
 pub fn id_of(o: Order) -> I32 {
-  o.>select { Ord_id.get }
+  o.>select { Ord_id.get };
 }
 
 pub fn side_of(o: Order) -> Side {
-  o.>select { Ord_side.get }
+  o.>select { Ord_side.get };
 }
 
 pub fn price_of(o: Order) -> I32 {
-  o.>select { Ord_price.get }
+  o.>select { Ord_price.get };
 }
 
 pub fn qty_of(o: Order) -> I32 {
-  o.>select { Ord_qty.get }
+  o.>select { Ord_qty.get };
 }
 
 pub fn remaining_of(o: Order) -> I32 {
-  o.>select { Ord_remaining.get }
+  o.>select { Ord_remaining.get };
 }
 
 pub fn seq_of(o: Order) -> I32 {
-  o.>select { Ord_seq.get }
+  o.>select { Ord_seq.get };
 }
 
 /// The declared return type keeps the updated product in its record order.
 pub fn with_remaining(o: Order, remaining: I32) -> Order {
-  o.>with { Ord_remaining.mk(remaining) }
+  o.>with { Ord_remaining.mk(remaining) };
 }
 
 /// A trade prints as taker against maker: the aggressive order that took
@@ -98,23 +98,23 @@ pub fn with_remaining(o: Order, remaining: I32) -> Order {
 pub type Trade = { Tr_taker: I32; Tr_maker: I32; Tr_price: I32; Tr_qty: I32 };
 
 pub fn trade(taker: I32, maker: I32, price: I32, qty: I32) -> Trade {
-  (Tr_taker.mk(taker), Tr_maker.mk(maker), Tr_price.mk(price), Tr_qty.mk(qty))
+  (Tr_taker.mk(taker), Tr_maker.mk(maker), Tr_price.mk(price), Tr_qty.mk(qty));
 }
 
 pub fn trade_taker(t: Trade) -> I32 {
-  t.>select { Tr_taker.get }
+  t.>select { Tr_taker.get };
 }
 
 pub fn trade_maker(t: Trade) -> I32 {
-  t.>select { Tr_maker.get }
+  t.>select { Tr_maker.get };
 }
 
 pub fn trade_price(t: Trade) -> I32 {
-  t.>select { Tr_price.get }
+  t.>select { Tr_price.get };
 }
 
 pub fn trade_qty(t: Trade) -> I32 {
-  t.>select { Tr_qty.get }
+  t.>select { Tr_qty.get };
 }
 
 /// What an aggressive order is willing to pay: a limit order caps it, a
@@ -130,20 +130,20 @@ pub fn no_cap() -> Cap { (Uncapped.mk(()).>widen_sum)[Cap] }
 /// will take at most the bid. An uncapped order crosses anything the
 /// book still offers.
 pub fn crosses(taker: Side, cap: Cap, maker_price: I32) -> Bool {
-  match(cap) {
+  match (cap) {
     (
-    , .(c: Capped) {
-        let limit = c.>select { Capped.get };
-        if(is_buy(taker)) { leq_i32(maker_price, limit) } else { leq_i32(limit, maker_price) }
-      }
-    , .(_u: Uncapped) { .t }
-    )
-  }
+      , .(c: Capped) {
+          let limit = c.>select { Capped.get };
+          if (is_buy(taker)) { leq_i32(maker_price, limit) } else { leq_i32(limit, maker_price) };
+        }
+      , .(_u: Uncapped) { .t }
+      );
+  };
 }
 
 /// The strict half of price priority: bids rank by descending price,
 /// asks by ascending price. Equal prices tie here on purpose -- the tie
 /// is broken by arrival sequence, and a newcomer always loses it.
 pub fn ranks_ahead(side: Side, price: I32, resting_price: I32) -> Bool {
-  if(is_buy(side)) { int_lt(resting_price, price) } else { int_lt(price, resting_price) }
+  if (is_buy(side)) { int_lt(resting_price, price) } else { int_lt(price, resting_price) };
 }

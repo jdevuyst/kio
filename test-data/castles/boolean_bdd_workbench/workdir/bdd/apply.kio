@@ -17,21 +17,21 @@ pub type Manager = { Store: table.Store; Cache: lists.List[Cached]; Hits: I32 };
 
 pub fn empty() -> Manager { (Store.mk(table.empty()), Cache.mk(lists.nil[_]), Hits.mk(0)) }
 
-fn remember(
-, m: Manager
-, op: logic.Operation
-, a: table.Node_id
-, b: table.Node_id
-, answer: table.Node_id
-) -> Manager & table.Node_id {
+fn remember (
+  , m: Manager
+  , op: logic.Operation
+  , a: table.Node_id
+  , b: table.Node_id
+  , answer: table.Node_id
+  ) -> Manager & table.Node_id {
   (
-  , (
-    , Store.mk(m.>select { Store.get })
-    , Cache.mk(lists.cons((op, a, b, answer), m.>select { Cache.get }))
-    , Hits.mk(m.>select { Hits.get })
-    )
-  , answer
-  )
+    , (
+        , Store.mk(m.>select { Store.get })
+        , Cache.mk(lists.cons((op, a, b, answer), m.>select { Cache.get }))
+        , Hits.mk(m.>select { Hits.get })
+        )
+    , answer
+    );
 }
 
 pub fn intern(m: Manager, level: I32, low: table.Node_id, high: table.Node_id) ->
@@ -39,7 +39,7 @@ pub fn intern(m: Manager, level: I32, low: table.Node_id, high: table.Node_id) -
    {
   let .(store: table.Store, id: table.Node_id) =
     table.intern(m.>select { Store.get }, level, low, high);
-  ((Store.mk(store), Cache.mk(m.>select { Cache.get }), Hits.mk(m.>select { Hits.get })), id)
+  ((Store.mk(store), Cache.mk(m.>select { Cache.get }), Hits.mk(m.>select { Hits.get })), id);
 }
 
 pub rec(loop) fn apply(m: Manager, op: logic.Operation, left: table.Node_id, right: table.Node_id) ->
@@ -47,55 +47,57 @@ pub rec(loop) fn apply(m: Manager, op: logic.Operation, left: table.Node_id, rig
    {
   // All three supported operations commute, so one cache key covers both orders.
   let ordered = arith.leq_i32(left.>table.Node_id.get, right.>table.Node_id.get);
-  let a = if(ordered) { left } else { right };
-  let b = if(ordered) { right } else { left };
-  match(walk.find(
-  , .(
-    , saved_op: logic.Operation
-    , saved_a: table.Node_id
-    , saved_b: table.Node_id
-    , _answer: table.Node_id
+  let a = if (ordered) { left } else { right };
+  let b = if (ordered) { right } else { left };
+  match (
+    , walk.find (
+        , .(
+            , saved_op: logic.Operation
+            , saved_a: table.Node_id
+            , saved_b: table.Node_id
+            , _answer: table.Node_id
+            ) {
+            logic.and (
+              , logic.same_op(op, saved_op)
+              , logic.and(table.same_id(a, saved_a), table.same_id(b, saved_b))
+              );
+          }
+        , m.>select { Cache.get }
+        )
     ) {
-      logic.and(
-      , logic.same_op(op, saved_op)
-      , logic.and(table.same_id(a, saved_a), table.same_id(b, saved_b))
-      )
-    }
-  , m.>select { Cache.get }
-  )) {
     .(_op: logic.Operation, _a: table.Node_id, _b: table.Node_id, answer: table.Node_id) {
       (
-      , (
-        , Store.mk(m.>select { Store.get })
-        , Cache.mk(m.>select { Cache.get })
-        , Hits.mk(arith.add_i32(m.>select { Hits.get }, 1))
-        )
-      , answer
-      )
+        , (
+            , Store.mk(m.>select { Store.get })
+            , Cache.mk(m.>select { Cache.get })
+            , Hits.mk(arith.add_i32(m.>select { Hits.get }, 1))
+            )
+        , answer
+        );
     };
     .{
-      if(logic.and(table.terminal(a), table.terminal(b))) {
-        remember(m, op, a, b, table.from_bool(logic.operate(op, table.truth(a), table.truth(b))))
+      if (logic.and(table.terminal(a), table.terminal(b))) {
+        remember(m, op, a, b, table.from_bool(logic.operate(op, table.truth(a), table.truth(b))));
       } else {
         let store = m.>select { Store.get };
         let level_a = table.top(store, a);
         let level_b = table.top(store, b);
-        let level = if(arith.lt_i32(level_a, level_b)) { level_a } else { level_b };
-        let .(after_low: Manager, low: table.Node_id) = recur(cont) apply(
-        , m
-        , op
-        , table.branch(store, a, level, .f)
-        , table.branch(store, b, level, .f)
-        );
-        let .(after_high: Manager, high: table.Node_id) = recur(cont) apply(
-        , after_low
-        , op
-        , table.branch(store, a, level, .t)
-        , table.branch(store, b, level, .t)
-        );
+        let level = if (arith.lt_i32(level_a, level_b)) { level_a } else { level_b };
+        let .(after_low: Manager, low: table.Node_id) = recur(cont) apply (
+          , m
+          , op
+          , table.branch(store, a, level, .f)
+          , table.branch(store, b, level, .f)
+          );
+        let .(after_high: Manager, high: table.Node_id) = recur(cont) apply (
+          , after_low
+          , op
+          , table.branch(store, a, level, .t)
+          , table.branch(store, b, level, .t)
+          );
         let .(after_node: Manager, answer: table.Node_id) = intern(after_high, level, low, high);
-        remember(after_node, op, a, b, answer)
-      }
-    }
-  }
+        remember(after_node, op, a, b, answer);
+      };
+    };
+  };
 }

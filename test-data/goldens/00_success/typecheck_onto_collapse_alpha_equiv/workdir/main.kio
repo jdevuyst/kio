@@ -20,5 +20,5 @@ fn collapse(x: Id_a | Id_b) -> Id_a { onto(x)[_] }
 equiv left_and_right_identity(f: Id_a) {
   collapse(__left__[Id_a][Id_b](f));
   collapse(__right__[Id_a][Id_b](f));
-  f
+  f;
 }

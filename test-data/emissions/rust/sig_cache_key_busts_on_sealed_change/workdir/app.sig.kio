@@ -6,8 +6,8 @@ v(1) {
       mod api {
         host type Str role(str);
         pub fn echo(s: Str) -> Str;
-        host fn open() -> Str
-      }
-    }
-  }
+        host fn open() -> Str;
+      };
+    };
+  };
 }

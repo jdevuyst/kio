@@ -5,7 +5,7 @@ import build_rec_group_cloned_label_value_binders {
   type String;
   fn done;
   fn empty;
-  fn loop
+  fn loop;
 }
 import macros/control { macro if }
 import macros/row_macros { macro record_ }
@@ -15,11 +15,11 @@ type { Text: String { mk; get } }
 rec(loop) {
   pub fn spaces(n: I32) -> String { recur pad(n, empty()) };
   fn pad(n: I32, acc: String) -> String {
-    if(done(n)) {
+    if (done(n)) {
       let wrapped = record_ { Text.mk(acc) };
-      Text.get(wrapped)
+      Text.get(wrapped);
     } else {
-      recur pad(n, acc)
-    }
-  }
+      recur pad(n, acc);
+    };
+  };
 }

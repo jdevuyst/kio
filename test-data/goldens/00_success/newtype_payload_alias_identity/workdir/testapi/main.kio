@@ -7,7 +7,7 @@ type { Wrapper: lib.Token -> lib.Token { mk; get } }
 
 fn make() -> Wrapper {
   io.print("construct\n");
-  Wrapper.mk(.(value) { io.print("call\n"); value })
+  Wrapper.mk(.(value) { io.print("call\n"); value });
 }
 
 fn read(value: Wrapper) -> lib.Token -> lib.Token { io.print("project\n"); value.>Wrapper.get }
@@ -15,5 +15,5 @@ fn read(value: Wrapper) -> lib.Token -> lib.Token { io.print("project\n"); value
 pub fn main() {
   let callback = read(make());
   callback(lib.Token.mk(())).>lib.Token.get;
-  io.print("nominal identity\n")
+  io.print("nominal identity\n");
 }

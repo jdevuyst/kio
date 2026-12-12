@@ -9,15 +9,17 @@ fn apply[A](f: . -> A) -> A { f(()) }
 
 fn classify(source: String | .) -> String {
   let inferred =
-    apply(.(_unit: .) {
-      match(source) {
-        (.(text: String) { text }, .(_empty: .) { "unit\n" })
-      }
-    });
-  inferred
+    apply (
+      , .(_unit: .) {
+          match (source) {
+            (.(text: String) { text }, .(_empty: .) { "unit\n" });
+          };
+        }
+      );
+  inferred;
 }
 
 pub fn main() {
   print(classify(widen_sum("text\n"[String])[String | .]));
-  print(classify(widen_sum(())[String | .]))
+  print(classify(widen_sum(())[String | .]));
 }

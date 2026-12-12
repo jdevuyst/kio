@@ -4,7 +4,7 @@ import demo/ops {
   fn choose as first;
   fn choose as second;
   op _ + _ as _ ++ _;
-  op_var [* *] as [% %]
+  op_var [* *] as [% %];
 }
 
 pub fn run() { first((), ()); second((), ()); () ++ (); [% () %] }

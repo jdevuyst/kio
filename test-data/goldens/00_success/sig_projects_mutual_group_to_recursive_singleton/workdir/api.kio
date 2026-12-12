@@ -2,5 +2,5 @@ mod api;
 
 rec {
   pub type { A: A | B { pub mk; get } };
-  pub type { B: A { mk; get } }
+  pub type { B: A { mk; get } };
 }

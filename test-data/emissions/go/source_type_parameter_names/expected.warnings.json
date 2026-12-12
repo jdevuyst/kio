@@ -2,7 +2,7 @@
   "owned": {
     "reason": "The native Go documentation check verifies the source parameter labels of Repeat, including the first argument that its body discards.",
     "source": [
-      ["api.kio", "LocalBinding", 744, 749]
+      ["api.kio", "LocalBinding", 745, 750]
     ]
   }
 }

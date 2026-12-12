@@ -5,11 +5,11 @@ build {
     out "out/haskell/";
     baseline ghc9_10;
     naming {
-      module "SourceParameters"
-    }
-  }
+      module "SourceParameters";
+    };
+  };
 }
 
 bridge {
-  api
+  api;
 }

@@ -10,14 +10,14 @@ v(1) {
         host type Unused[A];
         pub fn echo(value: Str) -> Str;
         host fn old(head: Str, value: Str & Box[Token[.]]) -> Box[Token[.]];
-        host fn open() -> Str
+        host fn open() -> Str;
       };
       mod legacy {
         host type Gone;
-        host fn retired(value: Gone) -> Gone
-      }
-    }
-  }
+        host fn retired(value: Gone) -> Gone;
+      };
+    };
+  };
 }
 
 v(2) {
@@ -28,7 +28,7 @@ v(2) {
       api.Unused;
       api.old;
       legacy.Gone;
-      legacy.retired
-    }
-  }
+      legacy.retired;
+    };
+  };
 }

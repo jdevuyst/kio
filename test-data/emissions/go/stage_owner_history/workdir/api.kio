@@ -5,7 +5,7 @@ host type Label;
 pub type { Identity: [A] A -> A { pub mk; pub get } }
 
 pub fn expose() -> Identity {
-  Identity.mk(.[A](value: A) { value })
+  Identity.mk(.[A](value: A) { value });
 }
 
 pub fn expose_again() -> Identity { expose() }

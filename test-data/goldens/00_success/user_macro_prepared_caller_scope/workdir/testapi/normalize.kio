@@ -4,7 +4,7 @@ import macros/match { macro match }
 import testapi/model { type Expr; type Leaf; type Pair }
 
 pub fn normalize(value: Expr) -> Expr {
-  match(Expr.get(value)) {
-    (.(_leaf: Leaf) { value }, .(_pair: Pair) { value })
-  }
+  match (Expr.get(value)) {
+    (.(_leaf: Leaf) { value }, .(_pair: Pair) { value });
+  };
 }

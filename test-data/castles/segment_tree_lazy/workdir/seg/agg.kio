@@ -22,11 +22,11 @@ pub type Agg = { Sum: I32; Min: I32 };
 pub fn agg(total: I32, low: I32) -> Agg { (Sum.mk(total), Min.mk(low)) }
 
 pub fn agg_sum(a: Agg) -> I32 {
-  a.>select { Sum.get }
+  a.>select { Sum.get };
 }
 
 pub fn agg_min(a: Agg) -> I32 {
-  a.>select { Min.get }
+  a.>select { Min.get };
 }
 
 /// One cell's aggregate: it is its own sum and its own minimum.
@@ -37,10 +37,10 @@ pub fn leaf_agg(value: I32) -> Agg { agg(value, value) }
 pub fn neutral() -> Agg { agg(0, unreachable_high) }
 
 pub fn combine(left: Agg, right: Agg) -> Agg {
-  agg(add_i32(agg_sum(left), agg_sum(right)), int_min(agg_min(left), agg_min(right)))
+  agg(add_i32(agg_sum(left), agg_sum(right)), int_min(agg_min(left), agg_min(right)));
 }
 
 /// Fold a pending "add `x` to each of `len` cells" into an aggregate.
 pub fn shift(a: Agg, len: I32, x: I32) -> Agg {
-  agg(add_i32(agg_sum(a), mul_i32(len, x)), add_i32(agg_min(a), x))
+  agg(add_i32(agg_sum(a), mul_i32(len, x)), add_i32(agg_min(a), x));
 }

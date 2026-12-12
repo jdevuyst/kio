@@ -21,12 +21,12 @@ import testapi/arith { fn eq_i32; fn leq_i32 }
 // branch is exactly right.
 /// Boolean disjunction of two host bools (both operands already evaluated).
 pub fn or2(a: Bool, b: Bool) -> Bool {
-  if(a) { .t[Bool] } else { b }
+  if (a) { .t[Bool] } else { b };
 }
 
 /// Boolean conjunction of two host bools (both operands already evaluated).
 pub fn and2(a: Bool, b: Bool) -> Bool {
-  if(a) { b } else { .f[Bool] }
+  if (a) { b } else { .f[Bool] };
 }
 
 // --- punctuation and structural character codes ---
@@ -120,7 +120,7 @@ pub fn c_cr() -> I32 { 13[I32] }
 // --- ASCII class predicates ---
 /// Whether `c` is an ASCII space, tab, newline, or carriage return.
 pub fn is_space(c: I32) -> Bool {
-  or2(or2(eq_i32(c, c_space()), eq_i32(c, c_nl())), or2(eq_i32(c, c_tab()), eq_i32(c, c_cr())))
+  or2(or2(eq_i32(c, c_space()), eq_i32(c, c_nl())), or2(eq_i32(c, c_tab()), eq_i32(c, c_cr())));
 }
 
 /// Whether `c` is an ASCII decimal digit `0`–`9`.

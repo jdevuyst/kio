@@ -18,12 +18,12 @@ fn unit_packet(message: String) { print(message) }
 
 fn factory_a() -> A -> String {
   print("factory A\n");
-  .(value: A) -> String { print("call A\n"); A.get(value) }
+  .(value: A) -> String { print("call A\n"); A.get(value) };
 }
 
 fn factory_b() -> B -> String {
   print("factory B\n");
-  .(value: B) -> String { print("call B\n"); B.get(value) }
+  .(value: B) -> String { print("call B\n"); B.get(value) };
 }
 
 pub fn main() {
@@ -47,5 +47,5 @@ pub fn main() {
   let .(old_a, old_b) = unchanged;
   print(A.get(old_a));
   print(B.get(old_b));
-  record { unit_packet("empty record\n") }
+  record { unit_packet("empty record\n") };
 }

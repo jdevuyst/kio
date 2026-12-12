@@ -22,29 +22,29 @@ pub type Degs = Table[I32];
 
 /// A reference outside the sheet reads a blank, so it is not an edge.
 pub fn cell_precedents(s: Sheet, a: Addr) -> List[Addr] {
-  fold_content(
-  , content_at(s, a)
-  , nil[Addr]
-  , .(_n: I32) { nil[Addr] }
-  , .(e: Expr) {
-      filter(precedents(e), .(p: Addr) { in_grid(p) })
-    }
-  )
+  fold_content (
+    , content_at(s, a)
+    , nil[Addr]
+    , .(_n: I32) { nil[Addr] }
+    , .(e: Expr) {
+        filter(precedents(e), .(p: Addr) { in_grid(p) });
+      }
+    );
 }
 
 /// The cells that read `a`, in address order — the one canonical order that
 /// makes the topological order below reproducible.
 pub fn dependents_of(s: Sheet, a: Addr) -> List[Addr] {
-  filter(all_addrs(), .(c: Addr) { mem(cell_precedents(s, c), a) })
+  filter(all_addrs(), .(c: Addr) { mem(cell_precedents(s, c), a) });
 }
 
 rec(loop) fn deps_onto(s: Sheet, todo: List[Addr], acc: Deps) -> Deps {
-  match(todo.>List.get) {
+  match (todo.>List.get) {
     (
-    , .(a: Addr, rest: List[Addr]) { recur deps_onto(s, rest, put(acc, a, dependents_of(s, a))) }
-    , .(_empty: .) { acc }
-    )
-  }
+      , .(a: Addr, rest: List[Addr]) { recur deps_onto(s, rest, put(acc, a, dependents_of(s, a))) }
+      , .(_empty: .) { acc }
+      );
+  };
 }
 
 pub fn build_deps(s: Sheet) -> Deps { deps_onto(s, all_addrs(), empty[List[Addr]]) }
@@ -54,21 +54,21 @@ pub fn deps_of(deps: Deps, a: Addr) -> List[Addr] { get_or(deps, a, nil[Addr]) }
 fn deg_of(degs: Degs, a: Addr) -> I32 { get_or(degs, a, 0) }
 
 rec(loop) fn degs_onto(s: Sheet, cyc: List[Addr], todo: List[Addr], acc: Degs) -> Degs {
-  match(todo.>List.get) {
+  match (todo.>List.get) {
     (
-    , .(a: Addr, rest: List[Addr]) {
-        let live =
-          filter(
-          , cell_precedents(s, a)
-          , .(p: Addr) {
-              if(mem(cyc, p)) { .f } else { .t }
-            }
-          );
-        recur degs_onto(s, cyc, rest, put(acc, a, len(live)))
-      }
-    , .(_empty: .) { acc }
-    )
-  }
+      , .(a: Addr, rest: List[Addr]) {
+          let live =
+            filter (
+              , cell_precedents(s, a)
+              , .(p: Addr) {
+                  if (mem(cyc, p)) { .f } else { .t };
+                }
+              );
+          recur degs_onto(s, cyc, rest, put(acc, a, len(live)));
+        }
+      , .(_empty: .) { acc }
+      );
+  };
 }
 
 /// How many precedents each cell must wait for. A precedent on a cycle is
@@ -76,68 +76,68 @@ rec(loop) fn degs_onto(s: Sheet, cyc: List[Addr], todo: List[Addr], acc: Degs) -
 pub fn build_degs(s: Sheet, cyc: List[Addr]) -> Degs { degs_onto(s, cyc, all_addrs(), empty[I32]) }
 
 rec(loop) fn walk(s: Sheet, frontier: List[Addr], seen: List[Addr], target: Addr) -> Bool {
-  match(frontier.>List.get) {
+  match (frontier.>List.get) {
     (
-    , .(a: Addr, rest: List[Addr]) {
-        if(addr_eq(a, target)) {
-          .t
-        } else if(mem(seen, a)) {
-          recur walk(s, rest, seen, target)
-        } else {
-          recur walk(s, append(rest, cell_precedents(s, a)), cons(a, seen), target)
+      , .(a: Addr, rest: List[Addr]) {
+          if (addr_eq(a, target)) {
+            .t;
+          } else if (mem(seen, a)) {
+            recur walk(s, rest, seen, target);
+          } else {
+            recur walk(s, append(rest, cell_precedents(s, a)), cons(a, seen), target);
+          };
         }
-      }
-    , .(_empty: .) { .f }
-    )
-  }
+      , .(_empty: .) { .f }
+      );
+  };
 }
 
 /// Can `from` reach `target` through precedents? A cell is expanded once,
 /// so the walk terminates even when the graph cycles — the point of asking.
 fn reaches(s: Sheet, from: Addr, target: Addr) -> Bool {
-  walk(s, cell_precedents(s, from), nil[Addr], target)
+  walk(s, cell_precedents(s, from), nil[Addr], target);
 }
 
 /// The cells on a genuine cycle: exactly those that reach themselves. A cell
 /// that merely *reads* a cycling cell reaches the cycle but never comes back
 /// to itself, so it is not one of them — it picks up `#CYCLE` by evaluating.
 pub fn cycle_cells(s: Sheet) -> List[Addr] {
-  filter(all_addrs(), .(a: Addr) { reaches(s, a, a) })
+  filter(all_addrs(), .(a: Addr) { reaches(s, a, a) });
 }
 
 rec(loop) fn release(dependents: List[Addr], degs: Degs, cyc: List[Addr], ready: List[Addr]) ->
   Degs & List[Addr]
    {
-  match(dependents.>List.get) {
+  match (dependents.>List.get) {
     (
-    , .(d: Addr, rest: List[Addr]) {
-        if(mem(cyc, d)) {
-          recur release(rest, degs, cyc, ready)
-        } else {
-          let left = sub_i32(deg_of(degs, d), 1);
-          let degs2 = put(degs, d, left);
-          if(eq_i32(left, 0)) {
-            recur release(rest, degs2, cyc, cons(d, ready))
+      , .(d: Addr, rest: List[Addr]) {
+          if (mem(cyc, d)) {
+            recur release(rest, degs, cyc, ready);
           } else {
-            recur release(rest, degs2, cyc, ready)
-          }
+            let left = sub_i32(deg_of(degs, d), 1);
+            let degs2 = put(degs, d, left);
+            if (eq_i32(left, 0)) {
+              recur release(rest, degs2, cyc, cons(d, ready));
+            } else {
+              recur release(rest, degs2, cyc, ready);
+            };
+          };
         }
-      }
-    , .(_empty: .) { (degs, reverse(ready)) }
-    )
-  }
+      , .(_empty: .) { (degs, reverse(ready)) }
+      );
+  };
 }
 
 rec(loop) fn kahn(deps: Deps, degs: Degs, queue: List[Addr], cyc: List[Addr], out: List[Addr]) -> List[Addr] {
-  match(queue.>List.get) {
+  match (queue.>List.get) {
     (
-    , .(a: Addr, rest: List[Addr]) {
-        let .(degs2: Degs, freed: List[Addr]) = release(deps_of(deps, a), degs, cyc, nil[Addr]);
-        recur kahn(deps, degs2, append(rest, freed), cyc, cons(a, out))
-      }
-    , .(_empty: .) { reverse(out) }
-    )
-  }
+      , .(a: Addr, rest: List[Addr]) {
+          let .(degs2: Degs, freed: List[Addr]) = release(deps_of(deps, a), degs, cyc, nil[Addr]);
+          recur kahn(deps, degs2, append(rest, freed), cyc, cons(a, out));
+        }
+      , .(_empty: .) { reverse(out) }
+      );
+  };
 }
 
 /// Kahn's algorithm: seed the queue with the cells that wait for nobody, and
@@ -147,12 +147,12 @@ rec(loop) fn kahn(deps: Deps, degs: Degs, queue: List[Addr], cyc: List[Addr], ou
 pub fn topo_order(s: Sheet, deps: Deps, cyc: List[Addr]) -> List[Addr] {
   let degs = build_degs(s, cyc);
   let live =
-    filter(
-    , all_addrs()
-    , .(a: Addr) {
-        if(mem(cyc, a)) { .f } else { .t }
-      }
-    );
+    filter (
+      , all_addrs()
+      , .(a: Addr) {
+          if (mem(cyc, a)) { .f } else { .t };
+        }
+      );
   let seeds = filter(live, .(a: Addr) { eq_i32(deg_of(degs, a), 0) });
-  kahn(deps, degs, seeds, cyc, nil[Addr])
+  kahn(deps, degs, seeds, cyc, nil[Addr]);
 }

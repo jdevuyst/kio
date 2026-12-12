@@ -10,5 +10,5 @@ type { Foo: I32 { mk; get }; Bar: String { mk; get } }
 pub fn main() {
   let updated = Foo.mk(1).>with_ { Foo.mk(2); Bar.mk("x") };
   print(int_to_string(updated.>select { Foo.get }));
-  print(updated.>select { Bar.get })
+  print(updated.>select { Bar.get });
 }

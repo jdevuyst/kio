@@ -20,55 +20,55 @@ pub type Command =
   ;
 
 fn number() -> I32 | . {
-  match(io.read_ascii_line()) {
+  match (io.read_ascii_line()) {
     .(line: String) { fmt.string_to_int(line) };
-    .{ ().>widen_sum }
-  }
+    .{ ().>widen_sum };
+  };
 }
 
 fn event() -> m.Event | . {
   let id = number();
   let key = io.read_ascii_line();
   let time = number();
-  match((id, key, time)) {
+  match ((id, key, time)) {
     .(id: I32, key: String, time: I32) {
-      ((m.Id.mk(id), m.Key.mk(key), m.Time.mk(time)).>widen_sum)[m.Event | .]
+      ((m.Id.mk(id), m.Key.mk(key), m.Time.mk(time)).>widen_sum)[m.Event | .];
     };
-    .{ ().>widen_sum }
-  }
+    .{ ().>widen_sum };
+  };
 }
 
 fn field[A](value: A | ., wrap: A -> Command) -> . | Command {
-  match(value) {
+  match (value) {
     .(present: A) { wrap(present).>widen_sum };
-    .{ io.print("input error: missing or invalid field\n"); ().>widen_sum }
-  }
+    .{ io.print("input error: missing or invalid field\n"); ().>widen_sum };
+  };
 }
 
 pub fn next() -> . | Command {
-  match(io.read_ascii_line()) {
+  match (io.read_ascii_line()) {
     .(command: String) {
-      if(text.string_eq(command, "begin")) {
-        field(io.read_ascii_line(), .(name: String) { (Begin.mk(name).>widen_sum)[Command] })
-      } else if(text.string_eq(command, "left")) {
-        field(event(), .(value: m.Event) { (Left_event.mk(value).>widen_sum)[Command] })
-      } else if(text.string_eq(command, "right")) {
-        field(event(), .(value: m.Event) { (Right_event.mk(value).>widen_sum)[Command] })
-      } else if(text.string_eq(command, "watermark-left")) {
-        field(number(), .(value: I32) { (Left_watermark.mk(value).>widen_sum)[Command] })
-      } else if(text.string_eq(command, "watermark-right")) {
-        field(number(), .(value: I32) { (Right_watermark.mk(value).>widen_sum)[Command] })
-      } else if(text.string_eq(command, "checkpoint")) {
-        field(io.read_ascii_line(), .(name: String) { (Checkpoint.mk(name).>widen_sum)[Command] })
-      } else if(text.string_eq(command, "end")) {
-        End.mk(()).>widen_sum
+      if (text.string_eq(command, "begin")) {
+        field(io.read_ascii_line(), .(name: String) { (Begin.mk(name).>widen_sum)[Command] });
+      } else if (text.string_eq(command, "left")) {
+        field(event(), .(value: m.Event) { (Left_event.mk(value).>widen_sum)[Command] });
+      } else if (text.string_eq(command, "right")) {
+        field(event(), .(value: m.Event) { (Right_event.mk(value).>widen_sum)[Command] });
+      } else if (text.string_eq(command, "watermark-left")) {
+        field(number(), .(value: I32) { (Left_watermark.mk(value).>widen_sum)[Command] });
+      } else if (text.string_eq(command, "watermark-right")) {
+        field(number(), .(value: I32) { (Right_watermark.mk(value).>widen_sum)[Command] });
+      } else if (text.string_eq(command, "checkpoint")) {
+        field(io.read_ascii_line(), .(name: String) { (Checkpoint.mk(name).>widen_sum)[Command] });
+      } else if (text.string_eq(command, "end")) {
+        End.mk(()).>widen_sum;
       } else {
-        io.print(command
-          .>text.string_concat("\n")
-          .>>text.string_concat("input error: unknown command "));
-        ().>widen_sum
-      }
+        io.print (
+          , command.>text.string_concat("\n").>>text.string_concat("input error: unknown command ")
+          );
+        ().>widen_sum;
+      };
     };
-    .{ ().>widen_sum }
-  }
+    .{ ().>widen_sum };
+  };
 }

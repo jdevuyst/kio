@@ -35,12 +35,12 @@ pub rec type { Tree[A]: Leafopt[A] | (Tree[A] & Tree[A]) }
 /// `leaf(m)` builds a leaf carrying the result `m`; `branch(l, r)` pairs
 /// two subtrees. Both are O(1) and pure.
 pub fn leaf[A](m: A | .) -> Tree[A] {
-  Tree.mk(widen_sum(Leafopt.mk(m))[Leafopt[A] | (Tree[A] & Tree[A])])
+  Tree.mk(widen_sum(Leafopt.mk(m))[Leafopt[A] | (Tree[A] & Tree[A])]);
 }
 
 /// Builds an internal vector tree branch from two subtrees.
 pub fn branch[A](l: Tree[A], r: Tree[A]) -> Tree[A] {
-  Tree.mk(widen_sum((l, r))[Leafopt[A] | (Tree[A] & Tree[A])])
+  Tree.mk(widen_sum((l, r))[Leafopt[A] | (Tree[A] & Tree[A])]);
 }
 
 /// `untree(t)` is the pure one-step destructor: the labeled leaf, or the
@@ -51,9 +51,9 @@ pub fn untree[A](t: Tree[A]) -> Leafopt[A] | (Tree[A] & Tree[A]) { Tree.get(t) }
 /// (a branch is never the terminal of an in-bounds path, so this is the
 /// out-of-bounds fallback rather than a reachable case).
 pub fn leaf_value[A](t: Tree[A]) -> A | . {
-  match(untree(t)) {
-    (.(_pair: Tree[A] & Tree[A]) { widen_sum(())[A | .] }, .(lo: Leafopt[A]) { Leafopt.get(lo) })
-  }
+  match (untree(t)) {
+    (.(_pair: Tree[A] & Tree[A]) { widen_sum(())[A | .] }, .(lo: Leafopt[A]) { Leafopt.get(lo) });
+  };
 }
 
 // The `Vec(A)` bundle (`count` / `depth` / `root`, with host-`I32` fields)
@@ -116,9 +116,9 @@ pub fn bnd_out() -> Bounds { widen_sum(Out_bnd.mk(()))[In_bnd | Out_bnd] }
 /// this `match` in the root module is also what lets callers
 /// consume `Bounds` without matching its imported unit labels themselves.
 pub fn select[R](b: Bounds, in_val: R, out_val: R) -> R {
-  match(b) {
-    (.(_i: In_bnd) { in_val }, .(_o: Out_bnd) { out_val })
-  }
+  match (b) {
+    (.(_i: In_bnd) { in_val }, .(_o: Out_bnd) { out_val });
+  };
 }
 
 /// `go_left` / `go_right` return the raw singleton labels, not a widened
@@ -142,9 +142,9 @@ pub fn dir_right() -> Dir { widen_sum(Goright.mk(()))[Goleft | Goright] }
 
 /// `flip_dir(dir)` is the opposite direction - the path's sibling side.
 pub fn flip_dir(dir: Dir) -> Dir {
-  match(dir) {
-    (.(_l: Goleft) { widen_sum(go_right())[Dir] }, .(_r: Goright) { widen_sum(go_left())[Dir] })
-  }
+  match (dir) {
+    (.(_l: Goleft) { widen_sum(go_right())[Dir] }, .(_r: Goright) { widen_sum(go_left())[Dir] });
+  };
 }
 
 /// `descend_step(dir, t)` follows one level of the path. On a branch it
@@ -152,20 +152,20 @@ pub fn flip_dir(dir: Dir) -> Dir {
 /// so it returns the leaf untouched (the driver matches `untree` itself to
 /// detect the leaf and stops, so this leaf arm is the safe fallback).
 pub fn descend_step[A](dir: Dir, t: Tree[A]) -> Tree[A] {
-  match(untree(t)) {
+  match (untree(t)) {
     (
-    , .(pair: Tree[A] & Tree[A]) {
-        match(pair) {
-          .(l: Tree[A], r: Tree[A]) {
-            match(dir) {
-              (.(_lft: Goleft) { l }, .(_rgt: Goright) { r })
-            }
-          }
+      , .(pair: Tree[A] & Tree[A]) {
+          match (pair) {
+            .(l: Tree[A], r: Tree[A]) {
+              match (dir) {
+                (.(_lft: Goleft) { l }, .(_rgt: Goright) { r });
+              };
+            };
+          };
         }
-      }
-    , .(_lo: Leafopt[A]) { t }
-    )
-  }
+      , .(_lo: Leafopt[A]) { t }
+      );
+  };
 }
 
 /// `split_branch(dir, t)` returns `(chosen, sibling)` for a branch: the
@@ -173,7 +173,7 @@ pub fn descend_step[A](dir: Dir, t: Tree[A]) -> Tree[A] {
 /// mid-path) it returns the leaf as both - `descend_step` is the identity
 /// on a leaf, so both projections coincide there.
 pub fn split_branch[A](dir: Dir, t: Tree[A]) -> Tree[A] & Tree[A] {
-  (descend_step(dir, t), descend_step(flip_dir(dir), t))
+  (descend_step(dir, t), descend_step(flip_dir(dir), t));
 }
 
 // =====================================================================
@@ -197,13 +197,13 @@ pub fn build_frame[A](dir: Dir, sibling: Tree[A]) -> Frame[A] { Frame.mk((dir, s
 /// and the frame's preserved sibling becomes the other child, in the order
 /// the frame's `Dir` recorded (left means built is the left child).
 pub fn rebuild_step[A](built: Tree[A], fr: Frame[A]) -> Tree[A] {
-  match(Frame.get(fr)) {
+  match (Frame.get(fr)) {
     .(dir: Dir, sibling: Tree[A]) {
-      match(dir) {
-        (.(_l: Goleft) { branch(built, sibling) }, .(_r: Goright) { branch(sibling, built) })
-      }
-    }
-  }
+      match (dir) {
+        (.(_l: Goleft) { branch(built, sibling) }, .(_r: Goright) { branch(sibling, built) });
+      };
+    };
+  };
 }
 
 /// A cons-list of frames is the descent stack: pushing a frame as the
@@ -216,7 +216,7 @@ pub fn frames_nil[A] -> Frames[A] { Frames.mk(widen_sum(())[. | (Frame[A] & Fram
 
 /// Pushes one zipper frame onto a frame stack.
 pub fn frames_push[A](fr: Frame[A], rest: Frames[A]) -> Frames[A] {
-  Frames.mk(widen_sum((fr, rest))[. | (Frame[A] & Frames[A])])
+  Frames.mk(widen_sum((fr, rest))[. | (Frame[A] & Frames[A])]);
 }
 
 /// Projects one frame-stack step as empty or head-tail.
@@ -232,19 +232,19 @@ pub fn unframes[A](fs: Frames[A]) -> . | (Frame[A] & Frames[A]) { Frames.get(fs)
 // operations in `vec.kio` are assembled from, independently of any host's
 // `loop` / arithmetic.
 fn fold_result[A][B](default: B, present: A -> B, result: A | .) -> B {
-  match(result) {
-    (.(value: A) { present(value) }, .(_empty: .) { default })
-  }
+  match (result) {
+    (.(value: A) { present(value) }, .(_empty: .) { default });
+  };
 }
 
 equiv leaf_present_eliminates[A][B](default: B, present: A -> B, value: A) {
   fold_result(default, present, leaf_value(leaf(widen_sum(value)[A | .])));
-  present(value)
+  present(value);
 }
 
 equiv leaf_absent_eliminates[A][B](default: B, present: A -> B) {
   fold_result(default, present, leaf_value(leaf(widen_sum(())[A | .])));
-  default
+  default;
 }
 
 // ---- direction + descent ----
@@ -260,44 +260,44 @@ equiv leaf_absent_eliminates[A][B](default: B, present: A -> B) {
 // `flip_dir(go_left) ≡ go_right` and vice versa.
 equiv flip_left() {
   flip_dir(dir_left());
-  dir_right()
+  dir_right();
 }
 
 equiv flip_right() {
   flip_dir(dir_right());
-  dir_left()
+  dir_left();
 }
 
 // `descend_step(go_left, branch(l, r)) ≡ l` - going left selects the left
 // child.
 equiv descend_left[A](l: Tree[A], r: Tree[A]) {
   descend_step(dir_left(), branch(l, r));
-  l
+  l;
 }
 
 // `descend_step(go_right, branch(l, r)) ≡ r`.
 equiv descend_right[A](l: Tree[A], r: Tree[A]) {
   descend_step(dir_right(), branch(l, r));
-  r
+  r;
 }
 
 // `descend_step(d, leaf(m)) ≡ leaf(m)` - a leaf is the path's bottom; the
 // step is the identity there, for either direction (symbolic over `d`).
 equiv descend_leaf[A](d: Dir, m: A | .) {
   descend_step(d, leaf(m));
-  leaf(m)
+  leaf(m);
 }
 
 // `split_branch(go_left, branch(l, r)) ≡ (l, r)` - chosen-then-sibling.
 equiv split_left[A](l: Tree[A], r: Tree[A]) {
   split_branch(dir_left(), branch(l, r));
-  (l, r)
+  (l, r);
 }
 
 // `split_branch(go_right, branch(l, r)) ≡ (r, l)`.
 equiv split_right[A](l: Tree[A], r: Tree[A]) {
   split_branch(dir_right(), branch(l, r));
-  (r, l)
+  (r, l);
 }
 
 // ---- rebuild ----
@@ -306,13 +306,13 @@ equiv split_right[A](l: Tree[A], r: Tree[A]) {
 // re-attaches the rebuilt subtree as the left child.
 equiv rebuild_left[A](t: Tree[A], s: Tree[A]) {
   rebuild_step(t, build_frame(dir_left(), s));
-  branch(t, s)
+  branch(t, s);
 }
 
 // `rebuild_step(t, Frame.get(s)) ≡ branch(s, t)`.
 equiv rebuild_right[A](t: Tree[A], s: Tree[A]) {
   rebuild_step(t, build_frame(dir_right(), s));
-  branch(s, t)
+  branch(s, t);
 }
 
 // `rebuild_step` undoes one `split_branch` level: re-attaching the chosen
@@ -322,25 +322,25 @@ equiv rebuild_right[A](t: Tree[A], s: Tree[A]) {
 equiv split_rebuild_left[A](l: Tree[A], r: Tree[A]) {
   scope {
     let split_result = split_branch(dir_left(), branch(l, r));
-    match(split_result) {
+    match (split_result) {
       .(chosen: Tree[A], sibling: Tree[A]) {
-        rebuild_step(chosen, build_frame(dir_left(), sibling))
-      }
-    }
+        rebuild_step(chosen, build_frame(dir_left(), sibling));
+      };
+    };
   };
-  branch(l, r)
+  branch(l, r);
 }
 
 equiv split_rebuild_right[A](l: Tree[A], r: Tree[A]) {
   scope {
     let split_result = split_branch(dir_right(), branch(l, r));
-    match(split_result) {
+    match (split_result) {
       .(chosen: Tree[A], sibling: Tree[A]) {
-        rebuild_step(chosen, build_frame(dir_right(), sibling))
-      }
-    }
+        rebuild_step(chosen, build_frame(dir_right(), sibling));
+      };
+    };
   };
-  branch(l, r)
+  branch(l, r);
 }
 
 // ---- leaf access ----
@@ -348,14 +348,14 @@ equiv split_rebuild_right[A](l: Tree[A], r: Tree[A]) {
 // `leaf_value(leaf(m)) ≡ m` - reading a leaf returns exactly its payload.
 equiv leaf_value_leaf[A](m: A | .) {
   leaf_value(leaf(m));
-  m
+  m;
 }
 
 // `leaf_value(branch(l, r)) ≡ ()` - a branch is never an in-bounds
 // terminal, so it reads as absent.
 equiv leaf_value_branch[A](l: Tree[A], r: Tree[A]) {
   leaf_value(branch(l, r));
-  widen_sum(())[A | .]
+  widen_sum(())[A | .];
 }
 
 // ---- bounds verdict ----
@@ -364,10 +364,10 @@ equiv leaf_value_branch[A](l: Tree[A], r: Tree[A]) {
 // `Bounds` eliminator picks the matching branch.
 equiv select_yes[A](x: A, y: A) {
   select(bnd_in(), x, y);
-  x
+  x;
 }
 
 equiv select_no[A](x: A, y: A) {
   select(bnd_out(), x, y);
-  y
+  y;
 }

@@ -29,15 +29,15 @@ import testapi/text { fn string_eq }
 pub type Match = I32 & I32;
 
 pub fn base_at(pair: Match) -> I32 {
-  match(pair) {
-    .(base: I32, _other: I32) { base }
-  }
+  match (pair) {
+    .(base: I32, _other: I32) { base };
+  };
 }
 
 pub fn other_at(pair: Match) -> I32 {
-  match(pair) {
-    .(_base: I32, other: I32) { other }
-  }
+  match (pair) {
+    .(_base: I32, other: I32) { other };
+  };
 }
 
 /// A solved alignment: both documents, the table, and the two lengths.
@@ -46,42 +46,42 @@ pub type Dp = {
   Right: list.List[String];
   Table: list.List[list.List[I32]];
   Left_len: I32;
-  Right_len: I32
+  Right_len: I32;
 };
 
 /// Row `i` of the table, given row `i + 1` (`below`) as a suffix starting
 /// at the current column. Recursing to the right first means `rest` is the
 /// part of row `i` this cell depends on.
 rec(loop) fn build_row(line: String, right: list.List[String], below: list.List[I32]) -> list.List[I32] {
-  match(list.List.get(right)) {
+  match (list.List.get(right)) {
     (
-    , .(other: String, right_rest: list.List[String]) {
-        let below_rest = list.tail(below);
-        let rest = recur(cont) build_row(line, right_rest, below_rest);
-        let skip_left = list.head_or(below, 0);
-        let diagonal = list.head_or(below_rest, 0);
-        let skip_right = list.head_or(rest, 0);
-        if(string_eq(line, other)) {
-          list.cons(add_i32(diagonal, 1), rest)
-        } else {
-          list.cons(prim.int_max(skip_left, skip_right), rest)
+      , .(other: String, right_rest: list.List[String]) {
+          let below_rest = list.tail(below);
+          let rest = recur(cont) build_row(line, right_rest, below_rest);
+          let skip_left = list.head_or(below, 0);
+          let diagonal = list.head_or(below_rest, 0);
+          let skip_right = list.head_or(rest, 0);
+          if (string_eq(line, other)) {
+            list.cons(add_i32(diagonal, 1), rest);
+          } else {
+            list.cons(prim.int_max(skip_left, skip_right), rest);
+          };
         }
-      }
-    , .(_empty: .) { list.one(0) }
-    )
-  }
+      , .(_empty: .) { list.one(0) }
+      );
+  };
 }
 
 rec(loop) fn build_rows(left: list.List[String], right: list.List[String], floor: list.List[I32]) -> list.List[list.List[I32]] {
-  match(list.List.get(left)) {
+  match (list.List.get(left)) {
     (
-    , .(line: String, left_rest: list.List[String]) {
-        let below = recur(cont) build_rows(left_rest, right, floor);
-        list.cons(build_row(line, right, list.head_or(below, floor)), below)
-      }
-    , .(_empty: .) { list.one(floor) }
-    )
-  }
+      , .(line: String, left_rest: list.List[String]) {
+          let below = recur(cont) build_rows(left_rest, right, floor);
+          list.cons(build_row(line, right, list.head_or(below, floor)), below);
+        }
+      , .(_empty: .) { list.one(floor) }
+      );
+  };
 }
 
 pub fn align(left: list.List[String], right: list.List[String]) -> Dp {
@@ -91,12 +91,12 @@ pub fn align(left: list.List[String], right: list.List[String]) -> Dp {
     Right.mk(right);
     Table.mk(build_rows(left, right, list.zeros(add_i32(cols, 1))));
     Left_len.mk(list.len(left));
-    Right_len.mk(cols)
-  }
+    Right_len.mk(cols);
+  };
 }
 
 fn cell(dp: Dp, row: I32, col: I32) -> I32 {
-  list.nth_or(list.nth_or(dp.>select { Table.get }, row, list.nil[I32]), col, 0)
+  list.nth_or(list.nth_or(dp.>select { Table.get }, row, list.nil[I32]), col, 0);
 }
 
 pub fn lcs_len(dp: Dp) -> I32 { cell(dp, 0, 0) }
@@ -106,18 +106,20 @@ pub fn lcs_len(dp: Dp) -> I32 { cell(dp, 0, 0) }
 /// optimal solution that takes the match, so the traceback never needs to
 /// look back.
 rec(loop) fn trace(dp: Dp, row: I32, col: I32, acc: list.List[Match]) -> list.List[Match] {
-  if(prim.or(leq_i32(dp.>select { Left_len.get }, row), leq_i32(dp.>select { Right_len.get }, col))) {
-    list.reverse(acc)
-  } else if(string_eq(
-  , list.nth_or(dp.>select { Left.get }, row, "")
-  , list.nth_or(dp.>select { Right.get }, col, "")
-  )) {
-    recur trace(dp, add_i32(row, 1), add_i32(col, 1), list.cons((row, col), acc))
-  } else if(leq_i32(cell(dp, row, add_i32(col, 1)), cell(dp, add_i32(row, 1), col))) {
-    recur trace(dp, add_i32(row, 1), col, acc)
+  if (prim.or(leq_i32(dp.>select { Left_len.get }, row), leq_i32(dp.>select { Right_len.get }, col))) {
+    list.reverse(acc);
+  } else if (
+    , string_eq (
+        , list.nth_or(dp.>select { Left.get }, row, "")
+        , list.nth_or(dp.>select { Right.get }, col, "")
+        )
+    ) {
+    recur trace(dp, add_i32(row, 1), add_i32(col, 1), list.cons((row, col), acc));
+  } else if (leq_i32(cell(dp, row, add_i32(col, 1)), cell(dp, add_i32(row, 1), col))) {
+    recur trace(dp, add_i32(row, 1), col, acc);
   } else {
-    recur trace(dp, row, add_i32(col, 1), acc)
-  }
+    recur trace(dp, row, add_i32(col, 1), acc);
+  };
 }
 
 pub fn matches(dp: Dp) -> list.List[Match] { trace(dp, 0, 0, list.nil[Match]) }

@@ -18,5 +18,5 @@ fn evaluate(c: Cell) -> I32 { let thunk = c.>Cell.get; let run = thunk.>Thunk.ge
 
 pub fn main() {
   let cell = Cell.mk(Thunk.mk(.{ 42[I32] }));
-  print(int_to_string(evaluate(cell)))
+  print(int_to_string(evaluate(cell)));
 }

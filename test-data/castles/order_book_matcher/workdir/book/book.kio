@@ -20,7 +20,7 @@ import book/order {
   fn price_of;
   fn ranks_ahead;
   fn remaining_of;
-  fn side_of
+  fn side_of;
 }
 import macros/control { macro if }
 import macros/match { macro match }
@@ -35,7 +35,7 @@ import testapi/array {
   fn array_make_filled;
   fn array_pop_back;
   fn array_push;
-  fn array_set
+  fn array_set;
 }
 import testapi/iter { fn loop }
 
@@ -60,43 +60,43 @@ lit ledger_size = 6;
 
 pub fn new_book() -> Book {
   (
-  , Bids.mk(array_make_empty[Order](()))
-  , Asks.mk(array_make_empty[Order](()))
-  , Tape.mk(array_make_empty[Trade](()))
-  , Ledger.mk(array_make_filled(ledger_size, 0))
-  )
+    , Bids.mk(array_make_empty[Order](()))
+    , Asks.mk(array_make_empty[Order](()))
+    , Tape.mk(array_make_empty[Trade](()))
+    , Ledger.mk(array_make_filled(ledger_size, 0))
+    );
 }
 
 fn ledger_of(b: Book) -> Array[I32] {
-  b.>select { Ledger.get }
+  b.>select { Ledger.get };
 }
 
 fn tape_array(b: Book) -> Array[Trade] {
-  b.>select { Tape.get }
+  b.>select { Tape.get };
 }
 
 fn cell(b: Book, index: I32) -> I32 { array_get(ledger_of(b), index) }
 
 fn bump(b: Book, index: I32, amount: I32) {
-  array_set(ledger_of(b), index, add_i32(cell(b, index), amount))
+  array_set(ledger_of(b), index, add_i32(cell(b, index), amount));
 }
 
 pub fn bids_of(b: Book) -> Array[Order] {
-  b.>select { Bids.get }
+  b.>select { Bids.get };
 }
 
 pub fn asks_of(b: Book) -> Array[Order] {
-  b.>select { Asks.get }
+  b.>select { Asks.get };
 }
 
 /// The queue an order of this side rests on.
 pub fn own_queue(b: Book, side: Side) -> Array[Order] {
-  if(is_buy(side)) { bids_of(b) } else { asks_of(b) }
+  if (is_buy(side)) { bids_of(b) } else { asks_of(b) };
 }
 
 /// The queue an order of this side crosses against.
 pub fn facing_queue(b: Book, side: Side) -> Array[Order] {
-  if(is_buy(side)) { asks_of(b) } else { bids_of(b) }
+  if (is_buy(side)) { asks_of(b) } else { bids_of(b) };
 }
 
 pub fn depth(orders: Array[Order]) -> I32 { array_len(orders) }
@@ -110,50 +110,50 @@ pub fn set_at(orders: Array[Order], index: I32, o: Order) { array_set(orders, in
 /// The best price on a queue, or nothing when the queue is empty. The
 /// front of the queue is the best order by construction.
 pub fn best_price(orders: Array[Order]) -> I32 | . {
-  if(is_empty(orders)) {
-    widen_sum(())[I32 | .]
+  if (is_empty(orders)) {
+    widen_sum(())[I32 | .];
   } else {
-    widen_sum(price_of(at(orders, 0)))[I32 | .]
-  }
+    widen_sum(price_of(at(orders, 0)))[I32 | .];
+  };
 }
 
 rec(loop) fn shift_down(i: I32, orders: Array[Order]) {
-  if(leq_i32(sub_i32(array_len(orders), 1), i)) {
-    ()
+  if (leq_i32(sub_i32(array_len(orders), 1), i)) {
+    ();
   } else {
     array_set(orders, i, array_get(orders, add_i32(i, 1)));
-    recur shift_down(add_i32(i, 1), orders)
-  }
+    recur shift_down(add_i32(i, 1), orders);
+  };
 }
 
 /// The queue is never empty where this is called, so the popped order is
 /// always there -- but the sum still has to be consumed, and consuming it
 /// is the whole of the proof.
 fn drop_back(orders: Array[Order]) {
-  match(array_pop_back(orders)) {
-    (.(_o: Order) { () }, .(_none: .) { () })
-  }
+  match (array_pop_back(orders)) {
+    (.(_o: Order) { () }, .(_none: .) { () });
+  };
 }
 
 pub fn remove_at(orders: Array[Order], index: I32) { shift_down(index, orders); drop_back(orders) }
 
 rec(loop) fn rank_index(i: I32, side: Side, price: I32, orders: Array[Order]) -> I32 {
-  if(leq_i32(array_len(orders), i)) {
-    i
-  } else if(ranks_ahead(side, price, price_of(array_get(orders, i)))) {
-    i
+  if (leq_i32(array_len(orders), i)) {
+    i;
+  } else if (ranks_ahead(side, price, price_of(array_get(orders, i)))) {
+    i;
   } else {
-    recur rank_index(add_i32(i, 1), side, price, orders)
-  }
+    recur rank_index(add_i32(i, 1), side, price, orders);
+  };
 }
 
 rec(loop) fn shift_up(j: I32, index: I32, orders: Array[Order]) {
-  if(leq_i32(j, index)) {
-    ()
+  if (leq_i32(j, index)) {
+    ();
   } else {
     array_set(orders, j, array_get(orders, sub_i32(j, 1)));
-    recur shift_up(sub_i32(j, 1), index, orders)
-  }
+    recur shift_up(sub_i32(j, 1), index, orders);
+  };
 }
 
 /// Insert at price-time priority: ahead of the first resting order this
@@ -164,7 +164,7 @@ pub fn insert_ranked(orders: Array[Order], o: Order) {
   let index = rank_index(0, side_of(o), price_of(o), orders);
   array_push(orders, o);
   shift_up(sub_i32(array_len(orders), 1), index, orders);
-  array_set(orders, index, o)
+  array_set(orders, index, o);
 }
 
 fn not_found() -> I32 { -1 }
@@ -172,23 +172,23 @@ fn not_found() -> I32 { -1 }
 pub fn is_found(index: I32) -> Bool { not(int_eq(index, not_found())) }
 
 rec(loop) fn scan_id(i: I32, id: I32, orders: Array[Order]) -> I32 {
-  if(leq_i32(array_len(orders), i)) {
-    not_found()
-  } else if(int_eq(id_of(array_get(orders, i)), id)) {
-    i
+  if (leq_i32(array_len(orders), i)) {
+    not_found();
+  } else if (int_eq(id_of(array_get(orders, i)), id)) {
+    i;
   } else {
-    recur scan_id(add_i32(i, 1), id, orders)
-  }
+    recur scan_id(add_i32(i, 1), id, orders);
+  };
 }
 
 pub fn index_of_id(orders: Array[Order], id: I32) -> I32 { scan_id(0, id, orders) }
 
 rec(loop) fn sum_remaining(i: I32, total: I32, orders: Array[Order]) -> I32 {
-  if(leq_i32(array_len(orders), i)) {
-    total
+  if (leq_i32(array_len(orders), i)) {
+    total;
   } else {
-    recur sum_remaining(add_i32(i, 1), add_i32(total, remaining_of(array_get(orders, i))), orders)
-  }
+    recur sum_remaining(add_i32(i, 1), add_i32(total, remaining_of(array_get(orders, i))), orders);
+  };
 }
 
 /// The quantity still on offer on one queue.
@@ -208,7 +208,7 @@ pub fn note_entered(b: Book, qty: I32) { bump(b, entered_cell, qty) }
 
 pub fn note_cancelled(b: Book, qty: I32) {
   bump(b, cancelled_cell, qty);
-  bump(b, cancel_count_cell, 1)
+  bump(b, cancel_count_cell, 1);
 }
 
 pub fn note_reduced(b: Book, qty: I32) { bump(b, reduced_cell, qty) }

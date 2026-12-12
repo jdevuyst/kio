@@ -11,16 +11,18 @@ import testapi/io as io;
 import testapi/text as text;
 
 pub fn main() {
-  match(input.read()) {
+  match (input.read()) {
     .(parsed: input.Stimulus) {
       let events = parsed.>select { input.Stimulus.get };
       report.header(traversal.length(events));
-      report.summary(simulate.run(model.initial_state(events), model.circuit()))
+      report.summary(simulate.run(model.initial_state(events), model.circuit()));
     };
     .(error: input.Problem) {
-      io.print(error.>select { input.Problem.get }
-        .>text.string_concat("\n")
-        .>>text.string_concat("input error: "))
-    }
-  }
+      io.print (
+        , error.>select { input.Problem.get }
+            .> text.string_concat("\n")
+            .>> text.string_concat("input error: ")
+        );
+    };
+  };
 }

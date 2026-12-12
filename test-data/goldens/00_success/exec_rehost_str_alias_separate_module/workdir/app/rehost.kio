@@ -20,5 +20,5 @@ pub type String = testapi.String;
 // module's alias, which the typer unfolds to `testapi.String`, so the
 // host call type-checks.
 pub fn tag(label: String, body: String) -> String {
-  string_concat(label, string_concat(": ", body))
+  string_concat(label, string_concat(": ", body));
 }

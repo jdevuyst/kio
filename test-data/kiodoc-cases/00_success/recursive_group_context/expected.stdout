@@ -2,6 +2,6 @@ rendered Markdown site to out/docs-md
 Node type
 rec {
   pub type Chain = Node;
-  pub type { Node: . | Chain { pub mk; pub get } }
+  pub type { Node: . | Chain { pub mk; pub get } };
 }
 The nominal node view.

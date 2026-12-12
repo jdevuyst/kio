@@ -6,5 +6,5 @@ host fn unknown[T]() -> T;
 
 fn witness() {
   let _inspected = inspect_args(.{ unknown() });
-  ()
+  ();
 }

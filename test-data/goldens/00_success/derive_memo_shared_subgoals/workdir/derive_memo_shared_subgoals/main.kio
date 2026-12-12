@@ -12,11 +12,11 @@ pub type { Pair[A][B]: A & B { pub mk; pub get } }
 pub type { Render[A]: A -> String { pub mk; pub get } }
 
 fn render_cell_string() -> Render[Cell[String]] {
-  Render.mk(.(c) { Cell.get(c) })
+  Render.mk(.(c) { Cell.get(c) });
 }
 
 fn render_pair[A][B](ra: Render[A], _rb: Render[B]) -> Render[Pair[A][B]] {
-  Render.mk(.(p) { Render.get(ra)(__fst__[A][B](Pair.get[A][B](p))) })
+  Render.mk(.(p) { Render.get(ra)(__fst__[A][B](Pair.get[A][B](p))) });
 }
 
 fn exercise() -> Render[Pair[Cell[String]][Pair[Cell[String]][Cell[String]]]] {
@@ -32,11 +32,11 @@ fn exercise() -> Render[Pair[Cell[String]][Pair[Cell[String]][Cell[String]]]] {
     derive((render_pair, render_cell_string))[Render[Pair[Cell[String]][Pair[Cell[String]][Cell[String]]]]];
   let derived5 =
     derive((render_pair, render_cell_string))[Render[Pair[Cell[String]][Pair[Cell[String]][Cell[String]]]]];
-  derived5
+  derived5;
 }
 
 fn derived_again() -> Render[Pair[Cell[String]][Pair[Cell[String]][Cell[String]]]] {
-  derive((render_pair, render_cell_string))[Render[Pair[Cell[String]][Pair[Cell[String]][Cell[String]]]]]
+  derive((render_pair, render_cell_string))[Render[Pair[Cell[String]][Pair[Cell[String]][Cell[String]]]]];
 }
 
 pub fn main() { () }

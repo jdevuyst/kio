@@ -21,7 +21,7 @@ pub fn variable_expr(v: I32) -> Expression { Variable.mk(v).>widen_sum }
 pub fn negate(e: Expression) -> Expression { Negation.mk(e).>widen_sum }
 
 pub fn combine(op: logic.Operation, a: Expression, b: Expression) -> Expression {
-  Binary.mk((op, a, b)).>widen_sum
+  Binary.mk((op, a, b)).>widen_sum;
 }
 
 pub fn both(a: Expression, b: Expression) -> Expression { combine(logic.conjunction_op(), a, b) }
@@ -31,21 +31,21 @@ pub fn either(a: Expression, b: Expression) -> Expression { combine(logic.disjun
 pub fn xor(a: Expression, b: Expression) -> Expression { combine(logic.exclusive_op(), a, b) }
 
 pub rec(loop) fn evaluate(expr: Expression, assignment: I32 -> Bool) -> Bool {
-  match(expr) {
+  match (expr) {
     .(c: Constant) {
-      c.>select { Constant.get }
+      c.>select { Constant.get };
     };
     .(v: Variable) {
-      assignment(v.>select { Variable.get })
+      assignment(v.>select { Variable.get });
     };
     .(n: Negation) {
-      logic.not(recur(cont) evaluate(n.>select { Negation.get }, assignment))
+      logic.not(recur(cont) evaluate(n.>select { Negation.get }, assignment));
     };
     .(b: Binary) {
       let .(op: logic.Operation, left: Expression, right: Expression) = b.>select { Binary.get };
       let a = recur(cont) evaluate(left, assignment);
       let b = recur(cont) evaluate(right, assignment);
-      logic.operate(op, a, b)
-    }
-  }
+      logic.operate(op, a, b);
+    };
+  };
 }

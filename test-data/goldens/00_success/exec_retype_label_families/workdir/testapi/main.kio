@@ -8,10 +8,12 @@ import widget/store as source;
 fn read_item[A](value: target.Item[A]) -> A { value.>target.Item.get }
 
 fn inspect_packet(value: target.Pack[String]) {
-  target.Pack.get(value)(.[U](prefix: String, payload: U, format: U -> String) {
-    print(prefix);
-    print(format(payload))
-  })
+  target.Pack.get(value) (
+    , .[U](prefix: String, payload: U, format: U -> String) {
+        print(prefix);
+        print(format(payload));
+      }
+    );
 }
 
 pub fn main() {
@@ -27,5 +29,5 @@ pub fn main() {
   print(source.family_item((source.Item.mk("named-family\n"), first)));
   print(source.later_item((source.Item.mk("later-family\n"), second)));
   source.later_item((source.Item.mk(()), source.Pack.mk(((), (), .(_unit: .) { "unused" }))));
-  print("later-unit\n")
+  print("later-unit\n");
 }

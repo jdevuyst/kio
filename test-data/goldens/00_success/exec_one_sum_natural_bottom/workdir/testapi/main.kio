@@ -12,7 +12,7 @@ fn trailing_bottom[A](value: A) -> A { let collapsed = one_sum_(__left__[A][!](v
 
 fn repeated_after_bottom[A](value: A) -> A {
   let collapsed = one_sum_(__right__[!][A | A](__right__[A][A](value)));
-  collapsed
+  collapsed;
 }
 
 fn only_bottom(value: ! | !) -> ! { one_sum_(value) }
@@ -21,16 +21,16 @@ fn required_absurd[A](value: !) -> A { one_sum(value)[A] }
 
 equiv leading_bottom_law[A](value: A) {
   leading_bottom(value);
-  value
+  value;
 }
 
 equiv repeated_after_bottom_law[A](value: A) {
   repeated_after_bottom(value);
-  value
+  value;
 }
 
 pub fn main() {
   print(leading_bottom("leading Bottom removed\n"[String]));
   print(trailing_bottom("trailing Bottom removed\n"[String]));
-  print(repeated_after_bottom("repeated arm preserved\n"[String]))
+  print(repeated_after_bottom("repeated arm preserved\n"[String]));
 }

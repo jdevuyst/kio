@@ -25,7 +25,7 @@ fn first_class() -> String { call3(join3, ("s"[String], "t"[String], "u"[String]
 fn host_tuple() -> String { string_concat(("v"[String], "h"[String])) }
 
 fn indirect_lambda() -> String {
-  .(a: String, b: String, c: String) { join3(a, b, c) }(("i"[String], "l"[String], "m"[String]))
+  .(a: String, b: String, c: String) { join3(a, b, c) }(("i"[String], "l"[String], "m"[String]));
 }
 
 pub fn main() {
@@ -48,5 +48,5 @@ pub fn main() {
   print(line(mixed(("p"[String], "q"[String], "r"[String]))));
   print(line(first_class()));
   print(line(host_tuple()));
-  print(line(indirect_lambda()))
+  print(line(indirect_lambda()));
 }

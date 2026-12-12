@@ -17,7 +17,7 @@ fn through_anonymous_scheme(value: Box[String]) -> String {
   let keep = .(function: Scheme) -> Scheme { function };
   let same = keep(.[*F](item: F[String]) -> F[String] { item });
   let applied = same[Box](value);
-  Box.get[String](applied)
+  Box.get[String](applied);
 }
 
 pub fn main() { print(through_anonymous_scheme(Box.mk[String]("structural hkt\n"[String]))) }

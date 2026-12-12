@@ -3,21 +3,21 @@ mod main;
 fn empty[A] { () }
 
 fn identity[A] -> A -> A {
-  .(value: A) { value }
+  .(value: A) { value };
 }
 
 type Id[A] = A -> A;
 
 fn aliased[A] -> Id[A] {
-  .(value: A) { value }
+  .(value: A) { value };
 }
 
 fn ordinary[A](value: A) -> A { value }
 
 fn returned() -> [A] A -> A {
   .[A] {
-    .(value: A) { value }
-  }
+    .(value: A) { value };
+  };
 }
 
 fn invoke(value: [A] A -> A) { value[.](()) }
@@ -31,7 +31,7 @@ fn stored_identity() { let saved = identity[.]; saved(()) }
 fn stored_mixed() { let saved = mixed[.]; saved(())[.] }
 
 fn capture[A](value: A) -> [B] A {
-  .[B] { value }
+  .[B] { value };
 }
 
 fn forward(value: [A] .) { value[.] }
@@ -42,34 +42,34 @@ equiv named() {
   identity[.](());
   aliased[.](());
   ordinary[.](());
-  ()
+  ();
 }
 
 equiv anonymous() {
   .[A] {
-    .(value: A) { value }
+    .(value: A) { value };
   }[.](());
-  ()
+  ();
 }
 
 equiv combined_and_split() {
   identity[.](());
   stored_identity();
-  ()
+  ();
 }
 
 equiv adjacent_and_nested() {
   .[A][B] { () }[.][.];
   .[A] {
-    .[B] { () }
+    .[B] { () };
   }[.][.];
   forward(empty);
-  ()
+  ();
 }
 
 equiv captured() {
   capture[.](())[.];
-  ()
+  ();
 }
 
 equiv first_class() {
@@ -79,19 +79,21 @@ equiv first_class() {
   invoke(aliased);
   invoke(ordinary);
   invoke(returned());
-  invoke(.[A] {
-    .(value: A) { value }
-  });
-  ()
+  invoke (
+    , .[A] {
+        .(value: A) { value };
+      }
+    );
+  ();
 }
 
 equiv interleaved() {
   mixed[.](())[.];
   stored_mixed();
-  ()
+  ();
 }
 
 equiv explicit_unit() {
   delayed[.];
-  .{ () }
+  .{ () };
 }

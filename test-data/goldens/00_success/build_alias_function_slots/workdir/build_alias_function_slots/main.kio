@@ -19,11 +19,11 @@ fn first(p: Mapper_pair) -> Mapper { __fst__[Mapper][Mapper](p) }
 fn left() -> Maybe_mapper { __left__[Mapper][.](id_i32) }
 
 fn choose(m: Maybe_mapper, fallback: Mapper) -> Mapper {
-  __either__[Mapper][.][Mapper](
-  , m
-  , .(mapper: Mapper) -> Mapper { mapper }
-  , .(_unit: .) -> Mapper { fallback }
-  )
+  __either__[Mapper][.][Mapper] (
+    , m
+    , .(mapper: Mapper) -> Mapper { mapper }
+    , .(_unit: .) -> Mapper { fallback }
+    );
 }
 
 pub fn main() -> I32 { choose(left(), first(pair()))(0[I32]) }

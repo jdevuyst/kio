@@ -68,11 +68,11 @@ still an ordinary product:
 type App_deps = { Log: String -> .; Config: . -> String };
 
 fn app_log(deps: App_deps) -> String -> . {
-  deps.>select { Log.get }
+  deps.>select { Log.get };
 }
 
 fn app_config(deps: App_deps) -> . -> String {
-  deps.>select { Config.get }
+  deps.>select { Config.get };
 }
 
 fn start(deps: App_deps) { app_log(deps)(app_config(deps)()) }
@@ -97,7 +97,7 @@ bundle through the rest of the program:
 fn default_config() -> String { "production\n" }
 
 fn production_deps() -> App_deps {
-  record { Log.mk(print); Config.mk(default_config) }
+  record { Log.mk(print); Config.mk(default_config) };
 }
 
 pub fn main() { start(production_deps()) }
@@ -112,7 +112,7 @@ fn quiet_log(_s: String) { () }
 fn test_config() -> String { "test\n" }
 
 fn test_deps() -> App_deps {
-  record { Log.mk(quiet_log); Config.mk(test_config) }
+  record { Log.mk(quiet_log); Config.mk(test_config) };
 }
 ```
 
@@ -126,7 +126,7 @@ bundle with `Log` as its first slot and leave the remaining type generic:
 
 ```kio {@di}
 fn log_line[Rest](deps: Log & Rest, msg: String) {
-  (deps.>select { Log.get })(string_concat(msg, "\n"))
+  (deps.>select { Log.get })(string_concat(msg, "\n"));
 }
 
 fn call_log_line(deps: App_deps) { log_line(deps, "ready") }

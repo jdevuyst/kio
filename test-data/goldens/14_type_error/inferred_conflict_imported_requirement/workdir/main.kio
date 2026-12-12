@@ -11,5 +11,5 @@ macro choose : [R] ((. -> R) & (. -> R)) -> R { impl(fills) stop }
 
 pub fn caller() {
   let _selection = choose((.{ left() }, .{ right() }));
-  ()
+  ();
 }

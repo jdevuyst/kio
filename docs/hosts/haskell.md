@@ -39,13 +39,13 @@ build {
 
   target haskell {
     out "out/haskell/";
-    baseline ghc9_10
-  }
+    baseline ghc9_10;
+  };
 }
 
 bridge {
   greeter;
-  greeter/**
+  greeter/**;
 }
 ```
 
@@ -458,13 +458,13 @@ build {
 
   target haskell {
     out "out/haskell/";
-    baseline ghc9_10
-  }
+    baseline ghc9_10;
+  };
 }
 
 bridge {
   greeter;
-  greeter/**
+  greeter/**;
 }
 ```
 

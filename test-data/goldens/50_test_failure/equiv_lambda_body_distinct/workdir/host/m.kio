@@ -4,5 +4,5 @@ import host { fn f; fn g }
 
 equiv lam_body() {
   .(x: .) { f(x) };
-  .(x: .) { g(x) }
+  .(x: .) { g(x) };
 }

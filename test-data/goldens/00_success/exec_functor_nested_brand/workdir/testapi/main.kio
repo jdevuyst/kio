@@ -31,14 +31,16 @@ pub type { Functor[*F]: [A][B] ((A -> B) & F[A]) -> F[B] { pub mk; pub get } }
 // through the user's step function `s`, re-wrapping both legs through
 // `Either.mk` / `Wrapped.mk`.
 fn wrapped_functor() -> Functor[Wrapped] {
-  Functor.mk[Wrapped](.[A][B](s, m) {
-    let inner = Wrapped.get[A](m);
-    __either__[String][A][Wrapped[B]](
-    , Either.get[String][A](inner)
-    , .(err) { Wrapped.mk[B](Either.mk[String][B](__left__[String][B](err))) }
-    , .(av) { Wrapped.mk[B](Either.mk[String][B](__right__[String][B](s(av)))) }
-    )
-  })
+  Functor.mk[Wrapped] (
+    , .[A][B](s, m) {
+        let inner = Wrapped.get[A](m);
+        __either__[String][A][Wrapped[B]] (
+          , Either.get[String][A](inner)
+          , .(err) { Wrapped.mk[B](Either.mk[String][B](__left__[String][B](err))) }
+          , .(av) { Wrapped.mk[B](Either.mk[String][B](__right__[String][B](s(av)))) }
+          );
+      }
+    );
 }
 
 // Exercise the dictionary on a `right` value: brand a String into a
@@ -49,11 +51,11 @@ fn use_dictionary() -> String {
   let m =
     Wrapped.mk[String](Either.mk[String][String](__right__[String][String]("functor on nested brand ok\n"[String])));
   let mapped = Functor.get[Wrapped](dict)[String][String](.(s) { s }, m);
-  __either__[String][String][String](
-  , Either.get[String][String](Wrapped.get[String](mapped))
-  , .(err) { err }
-  , .(s) { s }
-  )
+  __either__[String][String][String] (
+    , Either.get[String][String](Wrapped.get[String](mapped))
+    , .(err) { err }
+    , .(s) { s }
+    );
 }
 
 pub fn main() { print(use_dictionary()) }

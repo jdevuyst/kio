@@ -27,7 +27,7 @@ pub fn success_status() -> Status { Success.mk(()).>widen_sum }
 pub fn failure_status() -> Status { Failure.mk(()).>widen_sum }
 
 fn task(id: I32, name: String, ticks: I32) -> Tree {
-  Action.mk((Task_id.mk(id), Task_name.mk(name), Duration.mk(ticks))).>widen_sum
+  Action.mk((Task_id.mk(id), Task_name.mk(name), Duration.mk(ticks))).>widen_sum;
 }
 
 fn seq(id: I32, children: lists.List[Tree]) -> Tree { Sequence.mk((id, children)).>widen_sum }
@@ -39,11 +39,11 @@ pub fn delivery_tree() -> Tree {
   let shortcut = seq(10, lists.cons(clear_door, lists.singleton(task(1, "short-route", 3))));
   let route = select(lists.cons(shortcut, lists.singleton(task(2, "detour", 2))));
   let delivery =
-    seq(
-    , 11
-    , lists.cons(route, lists.cons(task(3, "collect", 2), lists.singleton(task(4, "deliver", 2))))
-    );
+    seq (
+      , 11
+      , lists.cons(route, lists.cons(task(3, "collect", 2), lists.singleton(task(4, "deliver", 2))))
+      );
   let .(mission: Tree) = Once.mk((12, delivery)).>widen_sum;
   let .(safety: Tree) = Hazard_guard.mk(task(5, "brake", 2)).>widen_sum;
-  select(lists.cons(safety, lists.singleton(mission)))
+  select(lists.cons(safety, lists.singleton(mission)));
 }

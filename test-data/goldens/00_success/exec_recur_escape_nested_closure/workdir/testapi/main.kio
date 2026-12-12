@@ -12,53 +12,61 @@ import testapi/iter as iter;
 fn retain[A](value: A) -> A { value }
 
 rec(iter.loop_reentry) fn nested(remaining: I32) -> . -> . -> I32 {
-  match(remaining) {
+  match (remaining) {
     .(count: I32) {
-      retain(.{
-        if(arith.leq_i32(count, 0)) {
-          .{ 43 }
-        } else {
-          .{ recur(escape) nested(arith.sub_i32(count, 1))()() }
-        }
-      })
-    }
-  }
+      retain (
+        , .{
+            if (arith.leq_i32(count, 0)) {
+              .{ 43 };
+            } else {
+              .{ recur(escape) nested(arith.sub_i32(count, 1))()() };
+            };
+          }
+        );
+    };
+  };
 }
 
 rec(iter.loop_reentry) fn residual(remaining: I32) -> I32 -> . -> I32 {
-  invoke_then(.{
-    .{
-      if(arith.leq_i32(remaining, 0)) {
-        47
-      } else {
-        recur(escape) residual(arith.sub_i32(remaining, 1))(0)()
+  invoke_then (
+    , .{
+        .{
+          if (arith.leq_i32(remaining, 0)) {
+            47;
+          } else {
+            recur(escape) residual(arith.sub_i32(remaining, 1))(0)();
+          };
+        };
       }
-    }
-  })
+    );
 }
 
 rec(iter.loop_reentry) fn returned(remaining: I32) -> . -> . -> I32 {
-  if(arith.leq_i32(remaining, 0)) {
+  if (arith.leq_i32(remaining, 0)) {
     .{
-      .{ 59 }
-    }
+      .{ 59 };
+    };
   } else {
-    keep_callback(.{
-      io.print("returned outer\n");
-      .{ recur(escape) returned(0)()() }
-    })
-  }
+    keep_callback (
+      , .{
+          io.print("returned outer\n");
+          .{ recur(escape) returned(0)()() };
+        }
+      );
+  };
 }
 
 rec(iter.loop_reentry) fn mixed(remaining: I32) -> . -> I32 {
-  if(arith.leq_i32(remaining, 0)) {
-    .{ 61 }
+  if (arith.leq_i32(remaining, 0)) {
+    .{ 61 };
   } else {
-    mixed_use(.{
-      io.print("mixed outer\n");
-      .{ recur(escape) mixed(0)() }
-    })
-  }
+    mixed_use (
+      , .{
+          io.print("mixed outer\n");
+          .{ recur(escape) mixed(0)() };
+        }
+      );
+  };
 }
 
 pub fn main() {
@@ -94,5 +102,5 @@ pub fn main() {
   io.print(fmt.i32_to_string(mixed_inner()));
   io.print("\n");
   io.print(fmt.i32_to_string(mixed_inner()));
-  io.print("\n")
+  io.print("\n");
 }

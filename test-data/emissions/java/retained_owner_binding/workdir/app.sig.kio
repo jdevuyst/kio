@@ -5,16 +5,16 @@ v(1) {
     add {
       mod current {
         host fn ping();
-        pub fn run()
+        pub fn run();
       };
       mod retired {
         host type Gone;
         host type H[A];
         host type Plain;
-        host fn gone(value: H[.], other: Gone)
-      }
-    }
-  }
+        host fn gone(value: H[.], other: Gone);
+      };
+    };
+  };
 }
 
 v(2) {
@@ -22,7 +22,7 @@ v(2) {
     remove {
       retired.Gone;
       retired.H;
-      retired.gone
-    }
-  }
+      retired.gone;
+    };
+  };
 }

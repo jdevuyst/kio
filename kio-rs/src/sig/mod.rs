@@ -713,7 +713,7 @@ rec {
             "{text}"
         );
         assert!(
-            text.contains("add {\n      api.A;\n      api.B\n    }"),
+            text.contains("add {\n      api.A;\n      api.B;\n    }"),
             "{text}"
         );
         assert!(!text.contains("mod api {\n        pub type A"), "{text}");
@@ -746,7 +746,7 @@ pub rec type { List[A] : . | (A & List[A]) {
             text.contains("with {\n    mod api {\n      pub rec type { List"),
             "{text}"
         );
-        assert!(text.contains("add {\n      api.List\n    }"), "{text}");
+        assert!(text.contains("add {\n      api.List;\n    }"), "{text}");
 
         let parsed = crate::pass::parser::parse_signature_file(&text, Some("app"))
             .expect("emitted recursive singleton sig parses");
@@ -948,7 +948,7 @@ rec {
         assert_eq!(text.matches("      rec {").count(), 3, "{text}");
         let v2 = text.rsplit_once("v(2) {").expect("v2 block").1;
         assert_eq!(v2.matches("      rec {").count(), 2, "{text}");
-        assert!(v2.contains("modify {\n      api.D\n    }"), "{text}");
+        assert!(v2.contains("modify {\n      api.D;\n    }"), "{text}");
         assert!(
             !v2.lines()
                 .any(|line| line.trim().trim_end_matches(';') == "api.A"),
@@ -1020,7 +1020,7 @@ pub type A = B;
         assert!(v2.contains("pub type A = B;"), "{text}");
         assert!(v2.contains("pub type { B: C"), "{text}");
         assert!(
-            v2.contains("modify {\n      mod api {\n        pub type C = .\n      }"),
+            v2.contains("modify {\n      mod api {\n        pub type C = .;\n      }"),
             "{text}"
         );
 
@@ -1620,7 +1620,7 @@ pub type { _Box[_A] : _A { pub mk; pub get; }; };
         let plan = compute_draft("app", None, &recorded, &live).expect("compute draft");
         let text = emit_signature_file(&plan.recomputed);
         assert!(
-            text.contains("pub pure fn id[A](x: A) -> A\n      }"),
+            text.contains("pub pure fn id[A](x: A) -> A;\n      }"),
             "{text}"
         );
 

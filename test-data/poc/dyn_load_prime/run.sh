@@ -30,6 +30,7 @@ count_occurrences() {
   awk -v needle="$1" '
     {
       rest = $0
+      gsub(/[[:blank:]]+\(/, "(", rest)
       while ((at = index(rest, needle)) != 0) {
         count++
         rest = substr(rest, at + length(needle))
@@ -48,66 +49,71 @@ count_occurrences() {
 # alias is output-proportional.
 index_builds=$(count_occurrences 'exact_type_index_for_modules(ms)' "$loader_source") || exit
 resolver_region=$(awk '
-  /^fn resolve_provider_type_head\(/ { starts++; inside = 1 }
-  /^fn skip_punct_run\(/ { if (inside) { ends++; inside = 0 } }
+  /^fn resolve_provider_type_head[[:blank:]]*\(/ { starts++; inside = 1 }
+  /^fn skip_punct_run[[:blank:]]*\(/ { if (inside) { ends++; inside = 0 } }
   inside { print }
   END { if (starts != 1 || ends != 1) { exit 1 } }
 ' "$loader_source") || exit
 helper_region=$(awk '
-  /^fn type_context_find_module\(/ { inside = 1 }
+  /^fn type_context_find_module[[:blank:]]*\(/ { inside = 1 }
   /^\/\/ One lexical type binder/ { inside = 0 }
   inside { print }
 ' "$loader_source") || exit
 context_index_region=$(awk '
-  /^fn type_context_exact_index\(/ { inside = 1 }
-  /^fn type_context_for_alias\(/ { inside = 0 }
+  /^fn type_context_exact_index[[:blank:]]*\(/ { inside = 1 }
+  /^fn type_context_for_alias[[:blank:]]*\(/ { inside = 0 }
   inside { print }
 ' "$loader_source") || exit
 catalog_region=$(awk '
-  /^fn identity_alias_ref_has_exact_kinds\(/ { inside = 1 }
-  /^fn ntab_add_identity_aliases_from\(/ { inside = 0 }
+  /^fn identity_alias_ref_has_exact_kinds[[:blank:]]*\(/ { inside = 1 }
+  /^fn ntab_add_identity_aliases_from[[:blank:]]*\(/ { inside = 0 }
   inside { print }
 ' "$loader_source") || exit
 identity_shape_region=$(awk '
-  /^fn tyaliases_have_identity_member_namespace\(/ { inside = 1 }
-  /^fn ntab_add_identity_alias\(/ { inside = 0 }
+  /^fn tyaliases_have_identity_member_namespace[[:blank:]]*\(/ { inside = 1 }
+  /^fn ntab_add_identity_alias[[:blank:]]*\(/ { inside = 0 }
   inside { print }
 ' "$loader_source") || exit
 type_overlap_region=$(awk '
-  /^fn type_spelling_scan_add\(/ { inside = 1 }
+  /^fn type_spelling_scan_add[[:blank:]]*\(/ { inside = 1 }
   /^\/\/ Validate every selective import/ { inside = 0 }
   inside { print }
 ' "$loader_source") || exit
 projection_region=$(awk '
-  /^fn identity_alias_member_for_projection\(/ { inside = 1 }
-  /^fn resolve_package_with_limit\(/ { inside = 0 }
+  /^fn identity_alias_member_for_projection[[:blank:]]*\(/ { inside = 1 }
+  /^fn resolve_package_with_limit[[:blank:]]*\(/ { inside = 0 }
   inside { print }
 ' "$loader_source") || exit
 flatten_region=$(awk '
-  /^fn flatten_modules\(/ { inside = 1 }
+  /^fn flatten_modules[[:blank:]]*\(/ { inside = 1 }
   /^\/\/ ====/ { if (inside) { inside = 0 } }
   inside { print }
 ' "$loader_source") || exit
 scope_cache_region=$(awk '
-  /^fn local_hostfn_between\(/ { inside = 1 }
-  /^fn import_visibility_diag\(/ { inside = 0 }
+  /^fn local_hostfn_between[[:blank:]]*\(/ { inside = 1 }
+  /^fn import_visibility_diag[[:blank:]]*\(/ { inside = 0 }
   inside { print }
 ' "$loader_source") || exit
 load_region=$(awk '
-  /^fn resolve_package_with_limit\(/ { inside = 1 }
+  /^fn resolve_package_with_limit[[:blank:]]*\(/ { inside = 1 }
   /^\/\/ The shared lookup-failure diagnostics/ { inside = 0 }
   inside { print }
 ' "$loader_source") || exit
-resolver_compact=$(printf '%s\n' "$resolver_region" | tr -d '[:space:]') || exit
-helper_compact=$(printf '%s\n' "$helper_region" | tr -d '[:space:]') || exit
-context_index_compact=$(printf '%s\n' "$context_index_region" | tr -d '[:space:]') || exit
-catalog_compact=$(printf '%s\n' "$catalog_region" | tr -d '[:space:]') || exit
-identity_shape_compact=$(printf '%s\n' "$identity_shape_region" | tr -d '[:space:]') || exit
-type_overlap_compact=$(printf '%s\n' "$type_overlap_region" | tr -d '[:space:]') || exit
-projection_compact=$(printf '%s\n' "$projection_region" | tr -d '[:space:]') || exit
-flatten_compact=$(printf '%s\n' "$flatten_region" | tr -d '[:space:]') || exit
-scope_cache_compact=$(printf '%s\n' "$scope_cache_region" | tr -d '[:space:]') || exit
-load_compact=$(printf '%s\n' "$load_region" | tr -d '[:space:]') || exit
+# These guards compare wiring across compact and multiline layouts.
+# Ignore leading commas, leading sum separators and final block semicolons.
+compact() {
+  tr -d '[:space:]' | sed 's/(,/(/g; s/\[|/[/g; s/;}/}/g'
+}
+resolver_compact=$(printf '%s\n' "$resolver_region" | compact) || exit
+helper_compact=$(printf '%s\n' "$helper_region" | compact) || exit
+context_index_compact=$(printf '%s\n' "$context_index_region" | compact) || exit
+catalog_compact=$(printf '%s\n' "$catalog_region" | compact) || exit
+identity_shape_compact=$(printf '%s\n' "$identity_shape_region" | compact) || exit
+type_overlap_compact=$(printf '%s\n' "$type_overlap_region" | compact) || exit
+projection_compact=$(printf '%s\n' "$projection_region" | compact) || exit
+flatten_compact=$(printf '%s\n' "$flatten_region" | compact) || exit
+scope_cache_compact=$(printf '%s\n' "$scope_cache_region" | compact) || exit
+load_compact=$(printf '%s\n' "$load_region" | compact) || exit
 
 if [ "$index_builds" -ne 1 ]; then
   printf 'dyn_load_prime must build one exact type index for type-origin loading\n' >&2
@@ -201,8 +207,8 @@ for required in \
   'modules_have_identity_member_namespace(ms)' \
   'modules_have_type_spelling_overlap(ms)' \
   'exact_type_index_for_modules(ms)' \
-  'identity_alias_catalog_for_modules(,ordered,ms,types,type_index)' \
-  'ntab_for_module_with_exact_type_origins(,module,ms,types,type_index,catalog)' \
+  'identity_alias_catalog_for_modules(ordered,ms,types,type_index)' \
+  'ntab_for_module_with_exact_type_origins(module,ms,types,type_index,catalog)' \
   'ntab_for_module(module,ms)'
 do
   case "$load_compact" in
@@ -222,7 +228,7 @@ for required in \
   'type_spelling_scan_imports(module_imports(module),with_members)' \
   'if(module_has_type_spelling_overlap(module)){widen_sum(.t[Bool])[Modules|Bool]}'
 do
-  required_compact=$(printf '%s' "$required" | tr -d '[:space:]') || exit
+  required_compact=$(printf '%s' "$required" | compact) || exit
   case "$type_overlap_compact" in
     *"$required_compact"*) ;;
     *)
@@ -239,7 +245,7 @@ case "$type_overlap_compact" in
     ;;
 esac
 case "$type_overlap_compact" in
-  *'fnmodule_has_type_spelling_overlap(module:Module)->Bool{letinitial=(pnames_nil(),(0[I32],.f[Bool]));letwith_names=type_spelling_scan_names(module_typenames(module),initial);letwith_members=type_spelling_scan_members(module_members(module),with_names);match(type_spelling_scan_imports(module_imports(module),with_members)){.(_seen:Type_spelling_presence,_count:I32,overlap:Bool){overlap}}}fnmodules_have_type_spelling_overlap(modules:Modules)->Bool{loop(,.(remaining:Modules){match(un_modules(remaining)){(,.(module:Module,rest:Modules){if(module_has_type_spelling_overlap(module)){widen_sum(.t[Bool])[Modules|Bool]}else{widen_sum(rest)[Modules|Bool]}},.(_empty:.){widen_sum(.f[Bool])[Modules|Bool]})}},modules)}'*) ;;
+  *'fnmodule_has_type_spelling_overlap(module:Module)->Bool{letinitial=(pnames_nil(),(0[I32],.f[Bool]));letwith_names=type_spelling_scan_names(module_typenames(module),initial);letwith_members=type_spelling_scan_members(module_members(module),with_names);match(type_spelling_scan_imports(module_imports(module),with_members)){.(_seen:Type_spelling_presence,_count:I32,overlap:Bool){overlap}}}fnmodules_have_type_spelling_overlap(modules:Modules)->Bool{loop(.(remaining:Modules){match(un_modules(remaining)){(.(module:Module,rest:Modules){if(module_has_type_spelling_overlap(module)){widen_sum(.t[Bool])[Modules|Bool]}else{widen_sum(rest)[Modules|Bool]}},.(_empty:.){widen_sum(.f[Bool])[Modules|Bool]})}},modules)}'*) ;;
   *)
     printf 'dyn_load_prime type-origin overlap predicate must preserve firing and no-op arms\n' >&2
     exit 1
@@ -250,12 +256,12 @@ for required in \
   'validate_visible_type_binding_origins(module,index)' \
   'validate_type_spelling_names(module_typenames(module),owner,empty)' \
   'validate_type_spelling_members(module_members(module),owner,with_names)' \
-  'validate_type_spelling_imports(,module_imports(module),owner,index,with_members)' \
+  'validate_type_spelling_imports(module_imports(module),owner,index,with_members)' \
   'if(exact_type_index_has_type_binding(index,provider,import_source(one))){' \
   'validate_type_spelling_occurrence(seen,owner,name)' \
   'validate_type_spelling_occurrence(seen,owner,member_name(member))' \
   'typeValidated_type_spellings=Exact_key_catalog[Bool];' \
-  'match(exact_key_catalog_find(seen,owner,name)){(,.(_prior:Bool){widen_sum(mk_diag(string_concat(' \
+  'match(exact_key_catalog_find(seen,owner,name)){(.(_prior:Bool){widen_sum(mk_diag(string_concat(' \
   '"`introducesvisibletypebinding`"[String]' \
   'string_concat(name,"`morethanonce"[String])' \
   '.(_first:.){widen_sum(exact_key_catalog_insert(seen,owner,name,.t[Bool]))[Type_spelling_validation]}'
@@ -271,8 +277,8 @@ done
 # shellcheck disable=SC2016 # Backticks are literal diagnostic text.
 for required in \
   'identity_alias_catalog_find(catalog,module_name(owner),tyalias_name(alias))' \
-  'mk_indexed_type_context(,modules,types,module,2147483647[I32],no_recursive_type_scope(),index)' \
-  'resolve_exact_type_origin_cached(,consumer_context,spelling,' \
+  'mk_indexed_type_context(modules,types,module,2147483647[I32],no_recursive_type_scope(),index)' \
+  'resolve_exact_type_origin_cached(consumer_context,spelling,' \
   'letterminal=identity_alias_member_terminal(resolved);' \
   'type_origin_eq(origin_terminal_origin(terminal),visible_origin)' \
   'visible_type_binding_origin_diag(consumer,spelling)' \
@@ -294,7 +300,7 @@ for forbidden in \
   'Exact_key_catalog(Type_origin)' \
   'Visible_ntab_origins' \
   'visible_literal_origins_for_module' \
-  'mk_indexed_type_context(,modules,types,owner,tyalias_decl_pos(alias)'
+  'mk_indexed_type_context(modules,types,owner,tyalias_decl_pos(alias)'
 do
   case "$projection_compact" in
     *"$forbidden"*)
@@ -327,7 +333,7 @@ for required in \
   'widen_sum(rest)[Modules|Bool]' \
   '.(_empty:.){widen_sum(.f[Bool])[Modules|Bool]}'
 do
-  required_compact=$(printf '%s' "$required" | tr -d '[:space:]') || exit
+  required_compact=$(printf '%s' "$required" | compact) || exit
   case "$identity_shape_compact" in
     *"$required_compact"*) ;;
     *)
@@ -337,7 +343,7 @@ do
   esac
 done
 case "$load_compact" in
-  *'letneeds_exact_type_index=if(modules_have_identity_member_namespace(ms)){.t[Bool]}else{modules_have_type_spelling_overlap(ms)};if(needs_exact_type_index){lettype_index=exact_type_index_for_modules(ms);letcatalog=identity_alias_catalog_for_modules(,ordered,ms,types,type_index);.(module:Module){ntab_for_module_with_exact_type_origins(,module,ms,types,type_index,catalog)}}else{.(module:Module){widen_sum(ntab_for_module(module,ms))[Ntab|Diag]}}}'*) ;;
+  *'letneeds_exact_type_index=if(modules_have_identity_member_namespace(ms)){.t[Bool]}else{modules_have_type_spelling_overlap(ms)};if(needs_exact_type_index){lettype_index=exact_type_index_for_modules(ms);letcatalog=identity_alias_catalog_for_modules(ordered,ms,types,type_index);.(module:Module){ntab_for_module_with_exact_type_origins(module,ms,types,type_index,catalog)}}else{.(module:Module){widen_sum(ntab_for_module(module,ms))[Ntab|Diag]}}}'*) ;;
   *)
     printf 'dyn_load_prime must build exact type indexes only for aliases or visible type-origin overlap\n' >&2
     exit 1
@@ -364,6 +370,7 @@ do
   esac
 done
 
+main_compact=$(compact <"$main_source") || exit
 load_calls=$(count_occurrences 'load_package(' "$main_source") || exit
 default_calls=$(count_occurrences 'instantiate_default(' "$main_source") || exit
 callback_calls=$(count_occurrences 'instantiate(' "$main_source") || exit
@@ -376,7 +383,7 @@ if [ "$load_calls" -ne 1 ] \
   || [ "$ordinary_flows" -ne 14 ] \
   || ! grep -Eq '^[[:space:]]*match[[:space:]]*\(un_load_outcome\(load_package\(guest_image\(\)\)\)\)[[:space:]]*[{]$' "$main_source" \
   || ! grep -Eq '^[[:space:]]*let[[:space:]]+default_loaded[[:space:]]*=[[:space:]]*instantiate_default\(image\);$' "$main_source" \
-  || ! grep -Eq '^[[:space:]]*match[[:space:]]*\(un_inst\(instantiate\($' "$main_source" \
+  || ! printf '%s\n' "$main_compact" | grep -Fq 'match(un_inst(instantiate(adapter_with_callbacks(),' \
   || ! grep -Eq '^[[:space:]]*match[[:space:]]*\(un_inst\(instantiate_checked_default\(image,[[:space:]]*good_contract\(\)\)\)\)[[:space:]]*[{]$' "$main_source"; then
   printf 'dyn_load_prime worked example must load once and reuse its three instance paths\n' >&2
   exit 1

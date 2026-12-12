@@ -7,5 +7,5 @@ import testapi/io { fn print }
 pub fn main() {
   let after_first = staged[.]("first"[String]);
   let after_type = after_first[.];
-  print(after_type("second\n"[String]))
+  print(after_type("second\n"[String]));
 }

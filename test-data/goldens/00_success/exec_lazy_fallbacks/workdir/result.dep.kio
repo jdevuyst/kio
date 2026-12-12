@@ -1,7 +1,7 @@
 dep result;
 
 source {
-  path "../../../../poc/result/workdir/result.pkg.kio"
+  path "../../../../poc/result/workdir/result.pkg.kio";
 }
 
 rehost result/macros/control to testapi;

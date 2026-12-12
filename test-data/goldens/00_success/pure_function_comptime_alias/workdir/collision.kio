@@ -8,5 +8,5 @@ pure fn value(ct: Proof) -> Flag { let flag = make_flag(ct); flag }
 
 equiv aliased_boolean(ct: Proof) {
   value(ct);
-  make_flag(ct)
+  make_flag(ct);
 }

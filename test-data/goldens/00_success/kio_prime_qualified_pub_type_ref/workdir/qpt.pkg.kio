@@ -5,17 +5,17 @@ build {
 
   target js {
     out "out/js/";
-    baseline es2020
+    baseline es2020;
   };
 
   target kio-prime {
-    out "out/kio-prime/"
-  }
+    out "out/kio-prime/";
+  };
 }
 
 bridge {
   testapi;
   testapi/**;
   scale;
-  report
+  report;
 }

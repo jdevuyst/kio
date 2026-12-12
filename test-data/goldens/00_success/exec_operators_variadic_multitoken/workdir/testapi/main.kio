@@ -16,5 +16,5 @@ pub fn main() {
   print("\n");
   print([%? "x", "y" ?%]);
   print("\n");
-  print([! !])
+  print([! !]);
 }

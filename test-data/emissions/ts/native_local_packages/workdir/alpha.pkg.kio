@@ -5,11 +5,11 @@ build {
     out "out/ts/";
     baseline v5_0;
     naming {
-      package "kio-fs"
-    }
-  }
+      package "kio-fs";
+    };
+  };
 }
 
 bridge {
-  api
+  api;
 }

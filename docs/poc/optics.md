@@ -238,13 +238,13 @@ component of a pair:
 pub fn fst_lens[A][B] -> Lens[A & B][A] {
   let get = .((x: A, _y: B)) -> A { x };
   let put = .(new_a: A, (_x: A, y: B)) -> A & B { (new_a, y) };
-  (get, put)
+  (get, put);
 }
 
 pub fn snd_lens[A][B] -> Lens[A & B][B] {
   let get = .((_x: A, y: B)) -> B { y };
   let put = .(new_b: B, (x: A, _y: B)) -> A & B { (x, new_b) };
-  (get, put)
+  (get, put);
 }
 ```
 
@@ -263,7 +263,7 @@ container — it is the unit of lens composition:
 pub fn id_lens[A] -> Lens[A][A] {
   let get = .(x: A) -> A { x };
   let put = .(new_a: A, _old: A) -> A { new_a };
-  (get, put)
+  (get, put);
 }
 ```
 
@@ -281,7 +281,7 @@ pub fn compose_lens[S][A][B](outer: Lens[S][A], inner: Lens[A][B]) -> Lens[S][B]
   let get = .(x: S) -> B { view(inner, view(outer, x)) };
   let put =
     .(new_b: B, x: S) -> S { let focus = view(outer, x); set(outer, set(inner, new_b, focus), x) };
-  (get, put)
+  (get, put);
 }
 ```
 
@@ -321,9 +321,9 @@ eliminates the `(A | .)` that `preview` produces:
 
 ```kio {@optics}
 pub fn over_prism[S][A](p: Prism[S][A], f: A -> A, x: S) -> S {
-  match(preview(p, x)) {
-    (.(av: A) { review(p, f(av)) }, .(_u: .) { x })
-  }
+  match (preview(p, x)) {
+    (.(av: A) { review(p, f(av)) }, .(_u: .) { x });
+  };
 }
 ```
 
@@ -342,23 +342,23 @@ source's left arm to the target's `A` arm and the right arm to `()`; each
 pub fn left_prism[A][B] -> Prism[A | B][A] {
   let pre =
     .(x: A | B) -> A | . {
-      match(x) {
-        (.(av: A) { widen_sum(av)[A | .] }, .(_bv: B) { widen_sum(())[A | .] })
-      }
+      match (x) {
+        (.(av: A) { widen_sum(av)[A | .] }, .(_bv: B) { widen_sum(())[A | .] });
+      };
     };
   let rev = .(av: A) -> A | B { widen_sum(av)[A | B] };
-  (pre, rev)
+  (pre, rev);
 }
 
 pub fn right_prism[A][B] -> Prism[A | B][B] {
   let pre =
     .(x: A | B) -> B | . {
-      match(x) {
-        (.(_av: A) { widen_sum(())[B | .] }, .(bv: B) { widen_sum(bv)[B | .] })
-      }
+      match (x) {
+        (.(_av: A) { widen_sum(())[B | .] }, .(bv: B) { widen_sum(bv)[B | .] });
+      };
     };
   let rev = .(bv: B) -> A | B { widen_sum(bv)[A | B] };
-  (pre, rev)
+  (pre, rev);
 }
 ```
 
@@ -391,12 +391,12 @@ Two prisms compose into a prism for a nested focus:
 pub fn compose_prism[S][A][B](psa: Prism[S][A], pab: Prism[A][B]) -> Prism[S][B] {
   let pre =
     .(x: S) -> B | . {
-      match(preview(psa, x)) {
-        (.(av: A) { preview(pab, av) }, .(_u: .) { widen_sum(())[B | .] })
-      }
+      match (preview(psa, x)) {
+        (.(av: A) { preview(pab, av) }, .(_u: .) { widen_sum(())[B | .] });
+      };
     };
   let rev = .(bv: B) -> S { review(psa, review(pab, bv)) };
-  (pre, rev)
+  (pre, rev);
 }
 ```
 
@@ -431,24 +431,24 @@ therefore use `match` *positional* destructuring instead:
 ```kio {@optics}
 pub fn view_iso[S][A](i: Iso[S][A], x: S) -> A {
   let fwd =
-    match(i) {
-      .(f: S -> A, _b: A -> S) { f }
+    match (i) {
+      .(f: S -> A, _b: A -> S) { f };
     };
-  fwd(x)
+  fwd(x);
 }
 
 pub fn review_iso[S][A](i: Iso[S][A], v: A) -> S {
   let bwd =
-    match(i) {
-      .(_f: S -> A, b: A -> S) { b }
+    match (i) {
+      .(_f: S -> A, b: A -> S) { b };
     };
-  bwd(v)
+  bwd(v);
 }
 
 pub fn over_iso[S][A](i: Iso[S][A], f: A -> A, x: S) -> S { review_iso(i, f(view_iso(i, x))) }
 ```
 
-`match(i) { .(f: S -> A, _b: A -> S) { f } }` binds the pair positionally — `f` is the first
+`match (i) { .(f: S -> A, _b: A -> S) { f } }` binds the pair positionally — `f` is the first
 component, `_b` the second — and returns the first; `review_iso` returns the
 second. `over_iso` converts forward, applies `f` to the converted value, and
 converts back — its meaning is `over_iso(i, f, x) ≡ review_iso(i, f(view_iso(i, x)))`,
@@ -468,13 +468,13 @@ pair; `assoc_iso` re-associates a left-nested triple to the right:
 pub fn swap_iso[A][B] -> Iso[A & B][B & A] {
   let to = .((x: A, y: B)) -> B & A { (y, x) };
   let from = .((y: B, x: A)) -> A & B { (x, y) };
-  (to, from)
+  (to, from);
 }
 
 pub fn assoc_iso[A][B][C] -> Iso[(A & B) & C][A & B & C] {
   let to = .(((av: A, bv: B), cv: C)) -> A & B & C { (av, (bv, cv)) };
   let from = .((av: A, (bv: B, cv: C))) -> (A & B) & C { ((av, bv), cv) };
-  (to, from)
+  (to, from);
 }
 ```
 
@@ -494,7 +494,7 @@ forward; the backward map runs both backward, inside-out:
 pub fn compose_iso[S][A][B](isa: Iso[S][A], iab: Iso[A][B]) -> Iso[S][B] {
   let to = .(x: S) -> B { view_iso(iab, view_iso(isa, x)) };
   let from = .(v: B) -> S { review_iso(isa, review_iso(iab, v)) };
-  (to, from)
+  (to, from);
 }
 ```
 
@@ -507,13 +507,13 @@ prism. The library provides the two forward coercions:
 pub fn iso_to_lens[S][A](i: Iso[S][A]) -> Lens[S][A] {
   let get = .(x: S) -> A { view_iso(i, x) };
   let put = .(new_a: A, _old: S) -> S { review_iso(i, new_a) };
-  (get, put)
+  (get, put);
 }
 
 pub fn iso_to_prism[S][A](i: Iso[S][A]) -> Prism[S][A] {
   let pre = .(x: S) -> A | . { widen_sum(view_iso(i, x))[A | .] };
   let rev = .(v: A) -> S { review_iso(i, v) };
-  (pre, rev)
+  (pre, rev);
 }
 ```
 
@@ -624,10 +624,10 @@ fn say_i32(n: I32) { print(int_to_string(n)); print("\n") }
 fn say_str(s: String) { print(s); print("\n") }
 
 fn say_opt_i32(x: I32 | .) {
-  match(x) {
-    (.(n: I32) { print("Some("); print(int_to_string(n)); print(")") }, .(_u: .) { print("None") })
+  match (x) {
+    (.(n: I32) { print("Some("); print(int_to_string(n)); print(")") }, .(_u: .) { print("None") });
   };
-  print("\n")
+  print("\n");
 }
 ```
 
@@ -646,16 +646,16 @@ projects each field with the generated `.get` (written UFCS-style as
 
 ```kio {@optics}
 fn show_hmt(x: Hed & Mid & Tal) {
-  match(x) {
+  match (x) {
     .(h: Hed, m: Mid, t: Tal) {
       print(int_to_string(h.>Hed.get));
       print(", ");
       print(m.>Mid.get);
       print(", ");
       print(int_to_string(t.>Tal.get));
-      print("\n")
-    }
-  }
+      print("\n");
+    };
+  };
 }
 ```
 
@@ -897,7 +897,7 @@ dep optics;
 source {
   git "https://github.com/jdevuyst/kio/";
   ref "main";
-  path "test-data/poc/optics/workdir/optics.pkg.kio"
+  path "test-data/poc/optics/workdir/optics.pkg.kio";
 }
 ```
 

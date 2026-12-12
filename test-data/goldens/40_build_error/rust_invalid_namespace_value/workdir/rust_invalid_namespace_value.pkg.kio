@@ -7,11 +7,11 @@ build {
     out "out/rust/";
     baseline v1_100;
     naming {
-      crate "9lives"
-    }
-  }
+      crate "9lives";
+    };
+  };
 }
 
 bridge {
-  main
+  main;
 }

@@ -17,31 +17,33 @@ import testapi/text { fn string_concat }
 // matrix, so the same walk exercises the nested GAT
 // `H::Array<H::Array<I32>>`.
 fn render[A](sep: String, show: A -> String, arr: Array[A]) -> String {
-  loop[String & I32][String](
-  , .(state: String & I32) -> (String & I32) | String {
-      match(state) {
-        .(acc: String, i: I32) {
-          if(leq_i32(i, sub_i32(array_len(arr), 1))) {
-            widen_sum(if(leq_i32(i, 0)) {
-              (show(array_get(arr, i)), add_i32(i, 1))
+  loop[String & I32][String] (
+    , .(state: String & I32) -> (String & I32) | String {
+        match (state) {
+          .(acc: String, i: I32) {
+            if (leq_i32(i, sub_i32(array_len(arr), 1))) {
+              widen_sum (
+                , if (leq_i32(i, 0)) {
+                    (show(array_get(arr, i)), add_i32(i, 1));
+                  } else {
+                    (string_concat(acc, string_concat(sep, show(array_get(arr, i)))), add_i32(i, 1));
+                  }
+                )[(String & I32) | String];
             } else {
-              (string_concat(acc, string_concat(sep, show(array_get(arr, i)))), add_i32(i, 1))
-            })[(String & I32) | String]
-          } else {
-            widen_sum(acc)[(String & I32) | String]
-          }
-        }
+              widen_sum(acc)[(String & I32) | String];
+            };
+          };
+        };
       }
-    }
-  , ("", 0)
-  )
+    , ("", 0)
+    );
 }
 
 fn show_int(n: I32) -> String { int_to_string(n) }
 
 // Render an inner `Array(I32)` as a bracketed CSV row.
 fn show_row(row: Array[I32]) -> String {
-  string_concat("[", string_concat(render(",", show_int, row), "]"))
+  string_concat("[", string_concat(render(",", show_int, row), "]"));
 }
 
 // Build a fresh inner `Array(I32)` row from three ints. Each row is
@@ -52,7 +54,7 @@ fn make_row(a: I32, b: I32, c: I32) -> Array[I32] {
   array_push(row, a);
   array_push(row, b);
   array_push(row, c);
-  row
+  row;
 }
 
 pub fn main() {
@@ -64,5 +66,5 @@ pub fn main() {
   array_push(matrix, make_row(4, 5, 6));
   array_push(matrix, make_row(7, 8, 9));
   print(render(" ", show_row, matrix));
-  print("\n")
+  print("\n");
 }

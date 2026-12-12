@@ -86,9 +86,9 @@ pub fn s_right() -> Side { widen_sum(Side_r.mk(()))[Side_l | Side_r] }
 
 /// Eliminates a `Side` tag, choosing the left or right result.
 pub fn side_select[A](on_left: A, on_right: A, sd: Side) -> A {
-  match(sd) {
-    (.(_l: Side_l) { on_left }, .(_r: Side_r) { on_right })
-  }
+  match (sd) {
+    (.(_l: Side_l) { on_left }, .(_r: Side_r) { on_right });
+  };
 }
 
 // =====================================================================
@@ -119,7 +119,7 @@ rec {
   /// A cons-list of values: the evaluation environment, innermost binding first.
   pub type { Env: . | (Value & Env) };
   /// A reverse-ordered list of already-applied host-boundary slots.
-  pub type { Vals: . | (Value & Vals) }
+  pub type { Vals: . | (Value & Vals) };
 }
 
 /// The bare value-shape sum inside a `Value` — the widen target the
@@ -145,16 +145,16 @@ pub fn un_value(v: Value) -> Value_shape { Value.get(v) }
 // `testapi/scalar.kio`'s `scalar_of_*` lifts.
 /// Recovers the opaque host `Scalar` a `V_host` value carries, or `()` otherwise.
 pub fn value_to_scalar(v: Value) -> . | Scalar {
-  match(un_value(v)) {
+  match (un_value(v)) {
     (
-    , .(hv: V_host) { widen_sum(V_host.get(hv))[. | Scalar] }
-    , .(_c: V_closure) { widen_sum(())[. | Scalar] }
-    , .(_p: V_product) { widen_sum(())[. | Scalar] }
-    , .(_s: V_sum) { widen_sum(())[. | Scalar] }
-    , .(_u: V_unit) { widen_sum(())[. | Scalar] }
-    , .(_f: V_hostfn) { widen_sum(())[. | Scalar] }
-    )
-  }
+      , .(hv: V_host) { widen_sum(V_host.get(hv))[. | Scalar] }
+      , .(_c: V_closure) { widen_sum(())[. | Scalar] }
+      , .(_p: V_product) { widen_sum(())[. | Scalar] }
+      , .(_s: V_sum) { widen_sum(())[. | Scalar] }
+      , .(_u: V_unit) { widen_sum(())[. | Scalar] }
+      , .(_f: V_hostfn) { widen_sum(())[. | Scalar] }
+      );
+  };
 }
 
 // =====================================================================
@@ -174,17 +174,17 @@ pub fn un_vals(vs: Vals) -> . | (Value & Vals) { Vals.get(vs) }
 // =====================================================================
 /// Builds a closure value from a captured environment and a body term.
 pub fn vclosure(e: Env, body: Term) -> Value {
-  Value.mk(widen_sum(V_closure.mk((e, body)))[Value_shape])
+  Value.mk(widen_sum(V_closure.mk((e, body)))[Value_shape]);
 }
 
 /// Builds a product value from its two components.
 pub fn vproduct(a: Value, b: Value) -> Value {
-  Value.mk(widen_sum(V_product.mk((a, b)))[Value_shape])
+  Value.mk(widen_sum(V_product.mk((a, b)))[Value_shape]);
 }
 
 /// Builds a tagged-sum value from an arm tag and a payload.
 pub fn vsum(sd: Side, payload: Value) -> Value {
-  Value.mk(widen_sum(V_sum.mk((sd, payload)))[Value_shape])
+  Value.mk(widen_sum(V_sum.mk((sd, payload)))[Value_shape]);
 }
 
 /// Builds a left-injected sum value.
@@ -202,12 +202,12 @@ pub fn vhost(s: Scalar) -> Value { Value.mk(widen_sum(V_host.mk(s))[Value_shape]
 /// Builds a host-function value from its exact declaration descriptor,
 /// remaining `Group_slots`, and accumulated argument `Vals`.
 pub fn vhostfn(descriptor: Host_fn, groups: Group_slots, args: Vals) -> Value {
-  Value.mk(widen_sum(V_hostfn.mk((descriptor, (groups, args))))[Value_shape])
+  Value.mk(widen_sum(V_hostfn.mk((descriptor, (groups, args))))[Value_shape]);
 }
 
 /// Builds an unapplied host-function value.
 pub fn vhostfn_fresh(descriptor: Host_fn, groups: Group_slots) -> Value {
-  vhostfn(descriptor, groups, vals_nil())
+  vhostfn(descriptor, groups, vals_nil());
 }
 
 // =====================================================================
@@ -241,13 +241,13 @@ pub fn un_env(e: Env) -> . | (Value & Env) { Env.get(e) }
 // `side_select(l, r, s_left()) ≡ l`.
 equiv side_left[A](l: A, r: A) {
   side_select(l, r, s_left());
-  l
+  l;
 }
 
 // `side_select(l, r, s_right()) ≡ r`.
 equiv side_right[A](l: A, r: A) {
   side_select(l, r, s_right());
-  r
+  r;
 }
 
 // --- value-shape round-trips: un_value . constructor ---
@@ -255,59 +255,59 @@ equiv side_right[A](l: A, r: A) {
 // `un_value(vclosure(e, t))` recovers the closure arm.
 equiv un_closure(e: Env, t: Term) {
   un_value(vclosure(e, t));
-  widen_sum(V_closure.mk((e, t)))[Value_shape]
+  widen_sum(V_closure.mk((e, t)))[Value_shape];
 }
 
 // `un_value(vproduct(a, b))` recovers the product arm.
 equiv un_product(a: Value, b: Value) {
   un_value(vproduct(a, b));
-  widen_sum(V_product.mk((a, b)))[Value_shape]
+  widen_sum(V_product.mk((a, b)))[Value_shape];
 }
 
 // `un_value(vsum(sd, p))` recovers the sum arm.
 equiv un_sum(sd: Side, p: Value) {
   un_value(vsum(sd, p));
-  widen_sum(V_sum.mk((sd, p)))[Value_shape]
+  widen_sum(V_sum.mk((sd, p)))[Value_shape];
 }
 
 // `un_value(vleft(p))` is the left-tagged sum arm.
 equiv un_left(p: Value) {
   un_value(vleft(p));
-  widen_sum(V_sum.mk((s_left(), p)))[Value_shape]
+  widen_sum(V_sum.mk((s_left(), p)))[Value_shape];
 }
 
 // `un_value(vright(p))` is the right-tagged sum arm.
 equiv un_right(p: Value) {
   un_value(vright(p));
-  widen_sum(V_sum.mk((s_right(), p)))[Value_shape]
+  widen_sum(V_sum.mk((s_right(), p)))[Value_shape];
 }
 
 // `un_value(vunit())` recovers the unit arm.
 equiv un_unit() {
   un_value(vunit());
-  widen_sum(V_unit.mk(()))[Value_shape]
+  widen_sum(V_unit.mk(()))[Value_shape];
 }
 
 // `un_value(vhost(s))` recovers the host-value arm.
 equiv un_host_val(s: Scalar) {
   un_value(vhost(s));
-  widen_sum(V_host.mk(s))[Value_shape]
+  widen_sum(V_host.mk(s))[Value_shape];
 }
 
 // `un_value(vhostfn(descriptor, groups, args))` recovers the host-fn arm.
 equiv un_hostfn_val(descriptor: Host_fn, groups: Group_slots, args: Vals) {
   un_value(vhostfn(descriptor, groups, args));
-  widen_sum(V_hostfn.mk((descriptor, (groups, args))))[Value_shape]
+  widen_sum(V_hostfn.mk((descriptor, (groups, args))))[Value_shape];
 }
 
 equiv un_vals_push(v: Value, vs: Vals) {
   un_vals(vals_push(v, vs));
-  widen_sum((v, vs))[. | (Value & Vals)]
+  widen_sum((v, vs))[. | (Value & Vals)];
 }
 
 equiv un_vals_nil() {
   un_vals(vals_nil());
-  widen_sum(())[. | (Value & Vals)]
+  widen_sum(())[. | (Value & Vals)];
 }
 
 // --- environment round-trips ---
@@ -315,11 +315,11 @@ equiv un_vals_nil() {
 // `un_env(env_push(v, e)) ≡ (v, e)` (the non-empty arm).
 equiv un_env_push(v: Value, e: Env) {
   un_env(env_push(v, e));
-  widen_sum((v, e))[. | (Value & Env)]
+  widen_sum((v, e))[. | (Value & Env)];
 }
 
 // `un_env(env_nil()) ≡ ()` (the empty arm).
 equiv un_env_nil() {
   un_env(env_nil());
-  widen_sum(())[. | (Value & Env)]
+  widen_sum(())[. | (Value & Env)];
 }

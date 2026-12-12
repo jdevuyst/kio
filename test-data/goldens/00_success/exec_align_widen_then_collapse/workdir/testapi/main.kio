@@ -12,17 +12,19 @@ import testapi/io { fn print }
 // one and widens by adding the unused `| I32` arm. Both rules
 // (sum collapse + sum widening) fire in a single align call.
 fn convert(b: Bool) -> String | I32 {
-  align(if(b) {
-    widen_sum("widened-collapsed\n"[String])[String | String]
-  } else {
-    widen_sum("widened-collapsed\n"[String])[String | String]
-  })
+  align (
+    , if (b) {
+        widen_sum("widened-collapsed\n"[String])[String | String];
+      } else {
+        widen_sum("widened-collapsed\n"[String])[String | String];
+      }
+    );
 }
 
 pub fn main() {
   let s =
-    match(convert(.t)) {
-      (.(s: String) { s }, .(_n: I32) { "unreachable\n" })
+    match (convert(.t)) {
+      (.(s: String) { s }, .(_n: I32) { "unreachable\n" });
     };
-  print(s)
+  print(s);
 }

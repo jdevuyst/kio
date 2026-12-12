@@ -11,11 +11,11 @@ fn empty[A]() -> Box[A] { Box.mk("empty\n") }
 type State = { First: Box[.]; Second: Box[. -> .] };
 
 fn initial() -> State {
-  record { First.mk(empty()); Second.mk(empty()) }
+  record { First.mk(empty()); Second.mk(empty()) };
 }
 
 fn show(value: First) {
-  print(value.>select { First.get }.>Box.get)
+  print(value.>select { First.get }.>Box.get);
 }
 
 pub fn main() {
@@ -25,5 +25,5 @@ pub fn main() {
   let state = initial();
   print(state.>select { Second.get }.>Box.get);
   let updated = state.>with_ { First.mk(empty()) };
-  print(updated.>select { First.get }.>Box.get)
+  print(updated.>select { First.get }.>Box.get);
 }

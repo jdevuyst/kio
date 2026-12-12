@@ -9,7 +9,7 @@ fn opened() {
 
   // value binder
   let .(<Hidden> payload) = rhs;
-  payload
+  payload;
 }
 
 fn blocked() {
@@ -20,11 +20,11 @@ fn blocked() {
 
     // tuple binder
     let .(<Left> <Right> (
-    , left: Left
-    // tuple field
-    , right: Right
-    )) = // closing pattern
+      , left: Left
+      // tuple field
+      , right: Right
+      )) = // closing pattern
     rhs;
-    left
-  }
+    left;
+  };
 }

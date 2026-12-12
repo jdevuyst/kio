@@ -211,7 +211,7 @@ member:
 ```kio {@declarations}
 rec {
   type Tree[A] = Branch[A];
-  type { Branch[A]: . | (A & Tree[A] & Tree[A]) }
+  type { Branch[A]: . | (A & Tree[A] & Tree[A]) };
 }
 ```
 
@@ -232,12 +232,12 @@ type { Pack[A] <Hidden>: A & Hidden }
 fn pack_string(value: Int, hidden: String) -> Pack[Int] { Pack.mk[Int]((value, hidden)) }
 
 fn first[A](pack: Pack[A]) -> A {
-  Pack.get[A](pack)[_](.[Hidden](payload) { let .(value: A, _hidden: Hidden) = payload; value })
+  Pack.get[A](pack)[_](.[Hidden](payload) { let .(value: A, _hidden: Hidden) = payload; value });
 }
 
 fn first_pattern[A](pack: Pack[A]) -> A {
   let .(<Hidden> (value: A, _hidden: Hidden)) = Pack.get[A](pack);
-  value
+  value;
 }
 ```
 

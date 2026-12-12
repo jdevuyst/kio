@@ -13,7 +13,7 @@ pub fn hairpin() -> Array[String] {
   array.array_set(sequence, 1, "C");
   array.array_set(sequence, 5, "G");
   array.array_set(sequence, 6, "C");
-  sequence
+  sequence;
 }
 
 pub fn crossing_choice() -> Array[String] {
@@ -22,7 +22,7 @@ pub fn crossing_choice() -> Array[String] {
   array.array_push(sequence, "C");
   array.array_push(sequence, "U");
   array.array_push(sequence, "G");
-  sequence
+  sequence;
 }
 
 pub fn nested() -> Array[String] {
@@ -37,7 +37,7 @@ pub fn nested() -> Array[String] {
   array.array_push(sequence, "C");
   array.array_push(sequence, "A");
   array.array_push(sequence, "U");
-  sequence
+  sequence;
 }
 
 pub fn separate_stems() -> Array[String] {
@@ -48,7 +48,7 @@ pub fn separate_stems() -> Array[String] {
   array.array_push(sequence, "A");
   array.array_push(sequence, "A");
   array.array_push(sequence, "U");
-  sequence
+  sequence;
 }
 
 pub fn competing_blocks() -> Array[String] {
@@ -62,24 +62,24 @@ pub fn competing_blocks() -> Array[String] {
   array.array_set(sequence, 9, "U");
   array.array_set(sequence, 10, "U");
   array.array_set(sequence, 11, "U");
-  sequence
+  sequence;
 }
 
 pub fn adjacent() -> Array[String] {
   let sequence = array.array_make_empty[String](());
   array.array_push(sequence, "A");
   array.array_push(sequence, "U");
-  sequence
+  sequence;
 }
 
 pub fn pair(partners: Array[I32], i: I32, j: I32) {
   array.array_set(partners, i, j);
-  array.array_set(partners, j, i)
+  array.array_set(partners, j, i);
 }
 
 pub fn crossed_partners() -> Array[I32] {
   let .(partners: Array[I32]) = array.array_make_filled(4, -1);
   pair(partners, 0, 2);
   pair(partners, 1, 3);
-  partners
+  partners;
 }

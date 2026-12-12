@@ -20,7 +20,7 @@ import library/result {
   op _ %> _;
   op _ <*> _;
   op _ ?> _;
-  op _ ?? _
+  op _ ?? _;
 }
 // The `result` POC: a worked tour of the root module `Result` library.
 // The reusable library surface is `result.kio`; this demo entry imports
@@ -45,11 +45,11 @@ fn cat(a: String, b: String) -> String { string_concat(a, b) }
 // `"ok(<n>)"`, `err(msg)` becomes `"err(<msg>)"`. The library's own
 // `fold` does the dispatch; this wrapper only formats each arm.
 fn show(result: Result[I32][String]) -> String {
-  fold(
-  , .(v: I32) { cat("ok(", cat(int_to_string(v), ")")) }
-  , .(x: String) { cat("err(", cat(x, ")")) }
-  , result
-  )
+  fold (
+    , .(v: I32) { cat("ok(", cat(int_to_string(v), ")")) }
+    , .(x: String) { cat("err(", cat(x, ")")) }
+    , result
+    );
 }
 
 // Render the shared control Boolean as `"true"` / `"false"`.
@@ -58,11 +58,11 @@ fn show_bool(b: Bool) -> String { bool_to("true", "false", b) }
 // `swap` flips the arms, so a swapped `Result(I32, String)` is a
 // `Result(String, I32)`. Render it with the flipped formatting.
 fn show_swapped(result: Result[String][I32]) -> String {
-  fold(
-  , .(s: String) { cat("ok(", cat(s, ")")) }
-  , .(n: I32) { cat("err(", cat(int_to_string(n), ")")) }
-  , result
-  )
+  fold (
+    , .(s: String) { cat("ok(", cat(s, ")")) }
+    , .(n: I32) { cat("err(", cat(int_to_string(n), ")")) }
+    , result
+    );
 }
 
 fn line(label: String, value: String) { print(cat(label, cat(" = ", cat(value, "\n")))) }
@@ -114,7 +114,7 @@ fn run() {
   line("ok(41) ?> checked_inc", show(good ?> checked_inc));
   line("err ?> checked_inc", show(bad ?> checked_inc));
   line("err ?? 99", int_to_string(bad ?? 99));
-  line("ok(inc) <*> ok(41)", show(rf <*> good))
+  line("ok(inc) <*> ok(41)", show(rf <*> good));
 }
 
 pub fn main() { run() }

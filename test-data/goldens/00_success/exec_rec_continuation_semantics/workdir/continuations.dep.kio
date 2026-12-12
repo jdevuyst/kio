@@ -1,7 +1,7 @@
 dep continuations;
 
 source {
-  path "../../exec_rec_continuation_resume/workdir/exec_rec_continuation_resume.pkg.kio"
+  path "../../exec_rec_continuation_resume/workdir/exec_rec_continuation_resume.pkg.kio";
 }
 
 rehost continuations/macros/testapi to macros/testapi;

@@ -14,7 +14,7 @@ import river_bytecode_vm/model {
   type Pc;
   type Ticks;
   type Waits;
-  type Wolf
+  type Wolf;
 }
 import river_bytecode_vm/util as util;
 import river_bytecode_vm/vm as vm;
@@ -24,42 +24,42 @@ import testapi/fmt { fn bool_to_string; fn int_to_string }
 import testapi/text { fn string_concat }
 
 fn status(code: I32) -> String {
-  if(eq_i32(code, c.halt_success())) {
-    "success"
-  } else if(eq_i32(code, c.halt_trap())) {
-    "trap"
-  } else if(eq_i32(code, c.halt_bad_pc())) {
-    "bad-pc"
+  if (eq_i32(code, c.halt_success())) {
+    "success";
+  } else if (eq_i32(code, c.halt_trap())) {
+    "trap";
+  } else if (eq_i32(code, c.halt_bad_pc())) {
+    "bad-pc";
   } else {
-    "running"
-  }
+    "running";
+  };
 }
 
 fn actor_line(name: String, side: I32) -> String { util.line(name, util.side_name(side)) }
 
 fn counter_pair(left_label: String, left_value: I32, right_label: String, right_value: I32) -> String {
-  util.cat4(left_label, int_to_string(left_value), right_label, int_to_string(right_value))
+  util.cat4(left_label, int_to_string(left_value), right_label, int_to_string(right_value));
 }
 
 fn bool_pair(left_label: String, left_value: Bool, right_label: String, right_value: Bool) -> String {
-  util.cat4(left_label, bool_to_string(left_value), right_label, bool_to_string(right_value))
+  util.cat4(left_label, bool_to_string(left_value), right_label, bool_to_string(right_value));
 }
 
 pub fn render() -> String {
   let final_state = vm.run();
   let .(
-  , pc_value
-  , farmer_side
-  , wolf_side
-  , goat_side
-  , cabbage_side
-  , move_count
-  , wait_count
-  , alert_count
-  , tick_count
-  , checksum_value
-  , halt_value
-  ) =
+    , pc_value
+    , farmer_side
+    , wolf_side
+    , goat_side
+    , cabbage_side
+    , move_count
+    , wait_count
+    , alert_count
+    , tick_count
+    , checksum_value
+    , halt_value
+    ) =
     final_state.>select {
       Pc.get;
       Farmer.get;
@@ -71,54 +71,62 @@ pub fn render() -> String {
       Alerts.get;
       Ticks.get;
       Checksum.get;
-      Halt_code.get
+      Halt_code.get;
     };
-  string_concat(
-  , "river_bytecode_vm: v1\n"
-  , string_concat(
-    , util.line("script: ", "wait goat back wolf goat cabbage back goat")
-    , string_concat(
-      , util.line("halt: ", status(halt_value))
-      , string_concat(
-        , actor_line("farmer: ", farmer_side)
-        , string_concat(
-          , actor_line("wolf: ", wolf_side)
-          , string_concat(
-            , actor_line("goat: ", goat_side)
-            , string_concat(
-              , actor_line("cabbage: ", cabbage_side)
-              , string_concat(
-                , counter_pair("moves: ", move_count, " waits: ", wait_count)
-                , string_concat(
-                  , "\n"
-                  , string_concat(
-                    , counter_pair("alerts: ", alert_count, " ticks: ", tick_count)
-                    , string_concat(
-                      , "\n"
-                      , string_concat(
-                        , util.line("pc: ", int_to_string(pc_value))
-                        , string_concat(
-                          , util.line("checksum: ", int_to_string(checksum_value))
-                          , util.line(
-                            , "invariants: "
-                            , bool_pair(
-                              , "safe="
-                              , vm.safe(final_state)
-                              , " done="
-                              , vm.done(final_state)
-                              )
+  string_concat (
+    , "river_bytecode_vm: v1\n"
+    , string_concat (
+        , util.line("script: ", "wait goat back wolf goat cabbage back goat")
+        , string_concat (
+            , util.line("halt: ", status(halt_value))
+            , string_concat (
+                , actor_line("farmer: ", farmer_side)
+                , string_concat (
+                    , actor_line("wolf: ", wolf_side)
+                    , string_concat (
+                        , actor_line("goat: ", goat_side)
+                        , string_concat (
+                            , actor_line("cabbage: ", cabbage_side)
+                            , string_concat (
+                                , counter_pair("moves: ", move_count, " waits: ", wait_count)
+                                , string_concat (
+                                    , "\n"
+                                    , string_concat (
+                                        , counter_pair (
+                                            , "alerts: "
+                                            , alert_count
+                                            , " ticks: "
+                                            , tick_count
+                                            )
+                                        , string_concat (
+                                            , "\n"
+                                            , string_concat (
+                                                , util.line("pc: ", int_to_string(pc_value))
+                                                , string_concat (
+                                                    , util.line (
+                                                        , "checksum: "
+                                                        , int_to_string(checksum_value)
+                                                        )
+                                                    , util.line (
+                                                        , "invariants: "
+                                                        , bool_pair (
+                                                            , "safe="
+                                                            , vm.safe(final_state)
+                                                            , " done="
+                                                            , vm.done(final_state)
+                                                            )
+                                                        )
+                                                    )
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
                             )
-                          )
                         )
-                      )
                     )
-                  )
                 )
-              )
             )
-          )
         )
-      )
-    )
-  )
+    );
 }

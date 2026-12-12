@@ -12681,7 +12681,8 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
         let provider = include_str!("../../../test-data/poc/macros/workdir/control.kio")
             .replace("mod control;", "mod alternate;")
             .replace("pub macro if :", "pub macro choose :")
-            .replace("if(value)", "choose(value)");
+            .replace("if(value)", "choose(value)")
+            .replace("if (value)", "choose (value)");
         let main = "mod main; import alternate {type Bool; macro choose} host type Data; host fn loop[S][R](step: S -> (S | R), initial: S) -> R; rec(loop) fn search(outer: Bool, inner: Bool, value: Data | .) -> Data | . { choose (outer) { choose (inner) { value } else { recur search(.f, .f, value) } } else { widen_sum(()) } }";
         let package = lowered_control_package(&[("alternate.kio", &provider), ("main.kio", main)]);
         let (checked, _) = check_retained_success(&package);

@@ -14,7 +14,7 @@ pub fn traffic_risk() -> Array[I32] {
   array_set(values, 5, 3);
   array_set(values, 6, 6);
   array_set(values, 7, 5);
-  values
+  values;
 }
 
 pub fn service_cost() -> Array[I32] {
@@ -27,5 +27,5 @@ pub fn service_cost() -> Array[I32] {
   array_set(values, 5, 7);
   array_set(values, 6, 10);
   array_set(values, 7, 9);
-  values
+  values;
 }

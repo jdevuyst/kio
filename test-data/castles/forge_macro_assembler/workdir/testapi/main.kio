@@ -28,5 +28,5 @@ pub fn main() {
   let t7 = r.program("no_macro", prog.no_macro(), macros, t6);
   let t8 = r.program("no_label", prog.no_label(), macros, t7);
   let t9 = r.program("twice", prog.twice(), macros, t8);
-  r.summary(t9)
+  r.summary(t9);
 }

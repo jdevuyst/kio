@@ -2,5 +2,5 @@ mod main;
 
 rec {
   type { P: . | (Q -> .) { pub mk; pub get } };
-  type { Q: P { pub mk; pub get } }
+  type { Q: P { pub mk; pub get } };
 }

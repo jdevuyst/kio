@@ -6,7 +6,7 @@ import regex/matcher {
   fn c_dot_t;
   fn colour_optional;
   fn gray_alternation;
-  fn literal_cat
+  fn literal_cat;
 }
 import regex/result { type Verdict; fn render }
 import testapi { type String }
@@ -14,7 +14,7 @@ import testapi/fmt { fn bool_to_string }
 import testapi/io { fn print }
 
 fn print_case(pattern: String, candidate: String, result: Verdict) {
-  print(render(pattern, candidate, result))
+  print(render(pattern, candidate, result));
 }
 
 pub fn main() {
@@ -29,5 +29,5 @@ pub fn main() {
   print("summary matched=6 missed=1\n");
   print("byte-probe=");
   print(bool_to_string(byte_probe_passed()));
-  print("\n")
+  print("\n");
 }

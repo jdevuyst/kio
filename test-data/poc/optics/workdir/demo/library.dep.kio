@@ -1,7 +1,7 @@
 dep library;
 
 source {
-  path "../optics.pkg.kio"
+  path "../optics.pkg.kio";
 }
 
 rehost library/macros/testapi to testapi;

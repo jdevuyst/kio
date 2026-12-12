@@ -14,5 +14,5 @@ fn check[A](raw: A) { inspect(identity(identity(raw))) }
 
 equiv inspect_generic_input[A](raw: A) {
   check[A](raw);
-  ()
+  ();
 }

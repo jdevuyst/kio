@@ -3,21 +3,21 @@ mod api;
 import __comptime__;
 
 pure fn retain(_ct: __Comptime__, _source: __Type__, value: __Checked_term__, _result: .) -> __Checked_term__ {
-  value
+  value;
 }
 
 macro natural : [Source] Source -> [Result] Result { impl retain }
 
-pure fn apply_callback(
-, ct: __Comptime__
-, fills: __Fill_ctx__
-, _source: __Type__
-, result: __Type__
-, value: __Checked_term__
-, callback: __Checked_term__
-) -> __Checked_term__ & __Fill_ctx__ {
+pure fn apply_callback (
+  , ct: __Comptime__
+  , fills: __Fill_ctx__
+  , _source: __Type__
+  , result: __Type__
+  , value: __Checked_term__
+  , callback: __Checked_term__
+  ) -> __Checked_term__ & __Fill_ctx__ {
   let _shape = __type_view__(ct, result);
-  (__term_call__(ct, __term_type__(ct, callback), callback, value), fills)
+  (__term_call__(ct, __term_type__(ct, callback), callback, value), fills);
 }
 
 macro project : [S][R] S -> (S -> R) -> R { impl(fills) apply_callback }
@@ -28,5 +28,5 @@ fn supply() -> [A] A -> A { identity }
 
 pub fn example() {
   let selected = project(natural(()))(.(_value) { supply() });
-  selected(())
+  selected(());
 }

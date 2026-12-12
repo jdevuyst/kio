@@ -22,8 +22,8 @@ build {
   cache "out/.kio-cache/";
 
   target kio-prime {
-    out "out/kio-prime/"
-  }
+    out "out/kio-prime/";
+  };
 }
 ```
 

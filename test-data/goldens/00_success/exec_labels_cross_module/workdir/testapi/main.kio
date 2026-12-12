@@ -6,5 +6,5 @@ import testapi/labels { type Greeting }
 // Construct and project the nominal exported by the provider module.
 pub fn main() {
   let labeled = Greeting.mk("hello from cross-module label\n");
-  print(Greeting.get(labeled))
+  print(Greeting.get(labeled));
 }

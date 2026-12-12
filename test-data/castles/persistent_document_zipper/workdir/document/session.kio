@@ -17,62 +17,62 @@ type { Snapshot: String & tree.Node { mk; get } }
 pub type { Session: zipper.Cursor & lists.List[zipper.Cursor] & lists.List[Snapshot] { mk; get } }
 
 pub fn start() -> Session {
-  Session.mk((zipper.start(tree.leaf("document")), lists.nil[_], lists.nil[_]))
+  Session.mk((zipper.start(tree.leaf("document")), lists.nil[_], lists.nil[_]));
 }
 
 pub fn error(state: Session, message: String) -> Session {
   io.print(message.>text.string_concat("\n").>>text.string_concat("  error: "));
-  state
+  state;
 }
 
 fn describe_cursor(cursor: zipper.Cursor) {
-  io.print(zipper.path(cursor).>text.string_concat("\n").>>text.string_concat("  focus: "))
+  io.print(zipper.path(cursor).>text.string_concat("\n").>>text.string_concat("  focus: "));
 }
 
 pub fn where(state: Session) -> Session {
   let .(cursor, _history, _snapshots) = Session.get(state);
   describe_cursor(cursor);
-  state
+  state;
 }
 
 pub fn apply(state: Session, operation: zipper.Cursor -> (zipper.Cursor | String), edit: Bool) -> Session {
   let .(cursor, history, snapshots) = Session.get(state);
-  match(operation(cursor)) {
+  match (operation(cursor)) {
     .(changed: zipper.Cursor) {
-      let past = if(edit) { lists.cons(cursor, history) } else { history };
+      let past = if (edit) { lists.cons(cursor, history) } else { history };
       describe_cursor(changed);
-      Session.mk((changed, past, snapshots))
+      Session.mk((changed, past, snapshots));
     };
-    .(message: String) { error(state, message) }
-  }
+    .(message: String) { error(state, message) };
+  };
 }
 
 pub fn undo(state: Session) -> Session {
   let .(_cursor, history, snapshots) = Session.get(state);
-  match(lists.uncons(history)) {
+  match (lists.uncons(history)) {
     .(previous: zipper.Cursor, rest: lists.List[zipper.Cursor]) {
       describe_cursor(previous);
-      Session.mk((previous, rest, snapshots))
+      Session.mk((previous, rest, snapshots));
     };
-    .{ error(state, "no edit to undo") }
-  }
+    .{ error(state, "no edit to undo") };
+  };
 }
 
 pub fn snapshot(state: Session, title: String) -> Session {
   let .(cursor, history, snapshots) = Session.get(state);
   let existing =
-    traversal.find(
-    , .(saved: Snapshot) { let .(name, _root) = Snapshot.get(saved); text.string_eq(name, title) }
-    , snapshots
-    );
-  match(existing) {
+    traversal.find (
+      , .(saved: Snapshot) { let .(name, _root) = Snapshot.get(saved); text.string_eq(name, title) }
+      , snapshots
+      );
+  match (existing) {
     .(_saved: Snapshot) { error(state, "snapshot name already exists") };
     .{
       let saved = Snapshot.mk((title, zipper.focus(zipper.root(cursor))));
       io.print(title.>text.string_concat("\n").>>text.string_concat("  retained: "));
-      Session.mk((cursor, history, lists.cons(saved, snapshots)))
-    }
-  }
+      Session.mk((cursor, history, lists.cons(saved, snapshots)));
+    };
+  };
 }
 
 pub fn show(state: Session) -> Session {
@@ -81,36 +81,42 @@ pub fn show(state: Session) -> Session {
   io.print("current document\n");
   tree.render(root);
   describe_cursor(cursor);
-  io.print(fmt.int_to_string(tree.count(root))
-    .>text.string_concat("\n")
-    .>>text.string_concat("  nodes: "));
-  io.print(fmt.int_to_string(traversal.length(history))
-    .>text.string_concat("\n")
-    .>>text.string_concat("  undo depth: "));
-  io.print(fmt.int_to_string(traversal.length(snapshots))
-    .>text.string_concat("\n")
-    .>>text.string_concat("  snapshots: "));
-  state
+  io.print (
+    , fmt.int_to_string(tree.count(root))
+        .> text.string_concat("\n")
+        .>> text.string_concat("  nodes: ")
+    );
+  io.print (
+    , fmt.int_to_string(traversal.length(history))
+        .> text.string_concat("\n")
+        .>> text.string_concat("  undo depth: ")
+    );
+  io.print (
+    , fmt.int_to_string(traversal.length(snapshots))
+        .> text.string_concat("\n")
+        .>> text.string_concat("  snapshots: ")
+    );
+  state;
 }
 
 rec(loop) fn render_snapshots(snapshots: lists.List[Snapshot]) {
-  match(lists.uncons(snapshots)) {
+  match (lists.uncons(snapshots)) {
     .(saved: Snapshot, rest: lists.List[Snapshot]) {
       let .(title, root) = Snapshot.get(saved);
       io.print(title.>text.string_concat("\n").>>text.string_concat("snapshot "));
       tree.render(root);
-      recur render_snapshots(rest)
+      recur render_snapshots(rest);
     };
-    .{ () }
-  }
+    .{ () };
+  };
 }
 
 pub fn snapshots(state: Session) -> Session {
   let .(_cursor, _history, retained) = Session.get(state);
-  if(traversal.null(retained)) {
-    io.print("  no snapshots\n")
+  if (traversal.null(retained)) {
+    io.print("  no snapshots\n");
   } else {
-    render_snapshots(traversal.reverse(retained))
+    render_snapshots(traversal.reverse(retained));
   };
-  state
+  state;
 }

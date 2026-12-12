@@ -19,8 +19,8 @@ fn collapse(s: String | String | I32) -> String | I32 { narrow_sum(s) }
 pub fn main() {
   let r = collapse(left("narrow_sum collapsed\n"));
   let out =
-    match(r) {
-      (.(s: String) { s }, .(_n: I32) { "unreachable\n" })
+    match (r) {
+      (.(s: String) { s }, .(_n: I32) { "unreachable\n" });
     };
-  print(out)
+  print(out);
 }

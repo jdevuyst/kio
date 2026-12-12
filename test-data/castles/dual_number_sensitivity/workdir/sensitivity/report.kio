@@ -34,5 +34,5 @@ pub fn model(name: String, run: (jet.Jet & jet.Jet) -> jet.Jet, x: F64, y: F64, 
   number(slope);
   io.print(" curvature=");
   number(curvature);
-  io.print("\n")
+  io.print("\n");
 }

@@ -4,26 +4,26 @@ v(1) {
   nonbreaking {
     add {
       mod java_ {
-        pub fn old()
-      }
-    }
-  }
+        pub fn old();
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     add {
       mod java {
-        pub fn live()
-      }
-    }
-  }
+        pub fn live();
+      };
+    };
+  };
 }
 
 v(3) {
   nonbreaking {
     remove {
-      java_.old
-    }
-  }
+      java_.old;
+    };
+  };
 }

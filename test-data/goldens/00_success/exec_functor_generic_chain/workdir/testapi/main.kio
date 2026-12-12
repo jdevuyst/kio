@@ -17,13 +17,13 @@ pub type { Functor_endo[*F][A]: F[A] -> F[A] { pub mk; pub get } }
 // is applied as `F[A]`, so the Rust generic header picks up the
 // `Brand<H>` bound.
 fn chain[*F][A](d1: Functor_endo[F][A], d2: Functor_endo[F][A], x: F[A]) -> F[A] {
-  Functor_endo.get[F][A](d2)(Functor_endo.get[F][A](d1)(x))
+  Functor_endo.get[F][A](d2)(Functor_endo.get[F][A](d1)(x));
 }
 
 fn box_endo_string(x: Box[String]) -> Box[String] { Box.mk[String](Box.get[String](x)) }
 
 fn box_functor_endo_string() -> Functor_endo[Box][String] {
-  Functor_endo.mk[Box][String](.(x) { box_endo_string(x) })
+  Functor_endo.mk[Box][String](.(x) { box_endo_string(x) });
 }
 
 fn use_chain() -> String {
@@ -31,7 +31,7 @@ fn use_chain() -> String {
   let d2 = box_functor_endo_string();
   let branded = Box.mk[String]("functor generic chain ok\n"[String]);
   let chained = chain[Box][String](d1, d2, branded);
-  Box.get[String](chained)
+  Box.get[String](chained);
 }
 
 pub fn main() { print(use_chain()) }

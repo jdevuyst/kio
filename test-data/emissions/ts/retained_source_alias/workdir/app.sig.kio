@@ -8,31 +8,31 @@ v(1) {
         type Previous = Text & Text;
         host type Text role(str);
         pub fn echo(value: Current) -> Current;
-        host fn old(value: Previous) -> Previous
-      }
-    }
-  }
+        host fn old(value: Previous) -> Previous;
+      };
+    };
+  };
 }
 
 v(2) {
   breaking {
     remove {
-      api.Previous
-    }
+      api.Previous;
+    };
   };
   nonbreaking {
     remove {
-      api.old
-    }
-  }
+      api.old;
+    };
+  };
 }
 
 v(3) {
   nonbreaking {
     add {
       mod next {
-        type Previous = . | .
-      }
-    }
-  }
+        type Previous = . | .;
+      };
+    };
+  };
 }

@@ -28,7 +28,7 @@ type { Boxed_string <U>: U & String { pub mk; pub get } }
 fn box_string(s: String) -> Boxed_string { Boxed_string.mk((s, s)) }
 
 fn extract_string(b: Boxed_string) -> String {
-  Boxed_string.get(b)(.[U](pair) { __snd__[U][String](pair) })
+  Boxed_string.get(b)(.[U](pair) { __snd__[U][String](pair) });
 }
 
 pub fn main() { let b = box_string("packed-and-unpacked\n"); print(extract_string(b)) }

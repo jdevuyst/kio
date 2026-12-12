@@ -5,10 +5,10 @@ v(1) {
     add {
       mod api {
         pub type { Identity: [A] A -> A { pub mk; pub get } };
-        pub fn expose() -> Identity
-      }
-    }
-  }
+        pub fn expose() -> Identity;
+      };
+    };
+  };
 }
 
 v(2) {
@@ -17,8 +17,8 @@ v(2) {
       mod api {
         host type Label;
         pub type Select_identity = . & .;
-        pub fn expose_again() -> Identity
-      }
-    }
-  }
+        pub fn expose_again() -> Identity;
+      };
+    };
+  };
 }

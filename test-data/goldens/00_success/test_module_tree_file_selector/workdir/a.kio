@@ -4,5 +4,5 @@ pub fn ida(x: .) { x }
 
 equiv ea() {
   ida(());
-  ()
+  ();
 }

@@ -11429,7 +11429,7 @@ v(1) {
 
         let emitted = crate::sig::emit_signature_file(&file);
         assert!(emitted.contains("with {\n    mod api {\n      rec {"));
-        assert!(emitted.contains("add {\n      api.A;\n      api.B\n    }"));
+        assert!(emitted.contains("add {\n      api.A;\n      api.B;\n    }"));
         let reparsed = sig(&emitted);
         assert_eq!(reparsed.versions[0].with.len(), 1);
         assert_eq!(
@@ -11498,7 +11498,7 @@ v(1) {
 v(1) { breaking { remove {  foo/bar.A;  } } }
 ");
         let emitted = crate::sig::emit_signature_file(&file);
-        assert!(emitted.contains("remove {\n      foo/bar.A\n    }"));
+        assert!(emitted.contains("remove {\n      foo/bar.A;\n    }"));
         assert!(!emitted.contains("module foo/bar"));
     }
 
@@ -11536,7 +11536,7 @@ v(1) { nonbreaking { add { mod app { pub pure fn f() -> .; } } } }
         assert!(export.purity.is_pure());
 
         let emitted = crate::sig::emit_signature_file(&file);
-        assert!(emitted.contains("pub pure fn f()\n      }"));
+        assert!(emitted.contains("pub pure fn f();\n      }"));
         let reparsed = sig(&emitted);
         let SigItem::ExportFn(export) =
             &reparsed.versions[0].nonbreaking.as_ref().unwrap().add[0].items[0]
@@ -12232,8 +12232,14 @@ retype foobar/m.Foo to local/m;
             );
         }
         assert_eq!(crate::pretty::pretty_lock_file(&lock(&rendered)), rendered);
-        let old = "lock lib;\n\nresolved {\n  git \"repo\";\n  ref \"main\";\n  commit \"c\";\n  sig \"s\"\n}\n";
-        assert_eq!(crate::pretty::pretty_lock_file(&lock(old)), old);
+        let legacy = lock(
+            "lock lib;\n\nresolved {\n  git \"repo\";\n  ref \"main\";\n  commit \"c\";\n  sig \"s\"\n}\n",
+        );
+        assert!(legacy.manifest_path.is_none());
+        assert_eq!(
+            crate::pretty::pretty_lock_file(&legacy),
+            "lock lib;\n\nresolved {\n  git \"repo\";\n  ref \"main\";\n  commit \"c\";\n  sig \"s\";\n}\n"
+        );
     }
 
     #[test]

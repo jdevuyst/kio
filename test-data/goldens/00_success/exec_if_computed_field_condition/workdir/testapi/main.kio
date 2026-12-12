@@ -18,27 +18,27 @@ fn produced[A](make: . -> A) -> A { make(()) }
 fn identity[A](value: A) -> A { value }
 
 fn select_direct(value: Bool) -> String {
-  if(make_flag(value).>Flag.get) { "direct-true\n" } else { "direct-false\n" }
+  if (make_flag(value).>Flag.get) { "direct-true\n" } else { "direct-false\n" };
 }
 
 fn select_product(value: Bool) -> String {
-  if(make_pair(value).>select { Flag.get }) { "product-true\n" } else { "product-false\n" }
+  if (make_pair(value).>select { Flag.get }) { "product-true\n" } else { "product-false\n" };
 }
 
 fn select_callback(value: Bool) -> String {
-  if(produced(.() -> Condition_record { make_flag(value) }).>Flag.get) {
-    "callback-true\n"
+  if (produced(.() -> Condition_record { make_flag(value) }).>Flag.get) {
+    "callback-true\n";
   } else {
-    "callback-false\n"
-  }
+    "callback-false\n";
+  };
 }
 
 fn select_nested(value: Bool) -> String {
-  if(identity(produced(.() -> Condition_record { make_flag(value) }).>Flag.get)) {
-    "nested-true\n"
+  if (identity(produced(.() -> Condition_record { make_flag(value) }).>Flag.get)) {
+    "nested-true\n";
   } else {
-    "nested-false\n"
-  }
+    "nested-false\n";
+  };
 }
 
 pub fn main() {
@@ -49,5 +49,5 @@ pub fn main() {
   print(select_callback(.t));
   print(select_callback(.f));
   print(select_nested(.t));
-  print(select_nested(.f))
+  print(select_nested(.f));
 }

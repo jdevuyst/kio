@@ -3,5 +3,5 @@ mod main;
 rec {
   type Helper = .;
   type { Even: . | Odd { pub mk; pub get } };
-  type { Odd: . | Even { pub mk; pub get } }
+  type { Odd: . | Even { pub mk; pub get } };
 }

@@ -1,7 +1,7 @@
 dep library;
 
 source {
-  path "../vec.pkg.kio"
+  path "../vec.pkg.kio";
 }
 
 rehost library/list/list to vec_host;

@@ -47,11 +47,11 @@ pub fn negative_exponent_fault() -> Fault_kind { (Negative_exponent.mk(()).>wide
 pub fn fault_at(kind: Fault_kind, pos: I32) -> Failure { (Fault.mk(kind), Pos.mk(pos)) }
 
 pub fn fault_of(f: Failure) -> Fault_kind {
-  f.>select { Fault.get }
+  f.>select { Fault.get };
 }
 
 pub fn pos_of(f: Failure) -> I32 {
-  f.>select { Pos.get }
+  f.>select { Pos.get };
 }
 
 pub fn value_answer(n: I32) -> Answer { (Value.mk(n).>widen_sum)[Answer] }
@@ -65,21 +65,21 @@ pub fn failed_answer(f: Failure) -> Answer { (Failed.mk(f).>widen_sum)[Answer] }
 type Facts = { Code: I32; Text: String };
 
 fn facts(kind: Fault_kind) -> Facts {
-  match(kind) {
+  match (kind) {
     (
-    , .(_b: Bad_token) { (Code.mk(0), Text.mk("bad-token")) }
-    , .(_c: Unmatched_close) { (Code.mk(1), Text.mk("unmatched-close")) }
-    , .(_o: Unclosed_open) { (Code.mk(2), Text.mk("unclosed-open")) }
-    , .(_m: Missing_operand) { (Code.mk(3), Text.mk("missing-operand")) }
-    , .(_e: Extra_operand) { (Code.mk(4), Text.mk("extra-operand")) }
-    , .(_d: Divide_by_zero) { (Code.mk(5), Text.mk("divide-by-zero")) }
-    , .(_n: Negative_exponent) { (Code.mk(6), Text.mk("negative-exponent")) }
-    )
-  }
+      , .(_b: Bad_token) { (Code.mk(0), Text.mk("bad-token")) }
+      , .(_c: Unmatched_close) { (Code.mk(1), Text.mk("unmatched-close")) }
+      , .(_o: Unclosed_open) { (Code.mk(2), Text.mk("unclosed-open")) }
+      , .(_m: Missing_operand) { (Code.mk(3), Text.mk("missing-operand")) }
+      , .(_e: Extra_operand) { (Code.mk(4), Text.mk("extra-operand")) }
+      , .(_d: Divide_by_zero) { (Code.mk(5), Text.mk("divide-by-zero")) }
+      , .(_n: Negative_exponent) { (Code.mk(6), Text.mk("negative-exponent")) }
+      );
+  };
 }
 
 pub fn kind_name(kind: Fault_kind) -> String {
-  facts(kind).>select { Text.get }
+  facts(kind).>select { Text.get };
 }
 
 /// Every fault kind, in report order. The summary walks this rather than
@@ -91,15 +91,15 @@ pub fn all_kinds() -> List[Fault_kind] {
   let ks = cons(missing_operand_fault(), ks);
   let ks = cons(unclosed_open_fault(), ks);
   let ks = cons(unmatched_close_fault(), ks);
-  cons(bad_token_fault(), ks)
+  cons(bad_token_fault(), ks);
 }
 
 pub fn count_kind(log: List[Fault_kind], kind: Fault_kind) -> I32 {
   let wanted = facts(kind).>select { Code.get };
-  count(
-  , log
-  , .(seen: Fault_kind) {
-      int_eq(facts(seen).>select { Code.get }, wanted)
-    }
-  )
+  count (
+    , log
+    , .(seen: Fault_kind) {
+        int_eq(facts(seen).>select { Code.get }, wanted);
+      }
+    );
 }

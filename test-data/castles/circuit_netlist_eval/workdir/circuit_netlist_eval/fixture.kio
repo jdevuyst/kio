@@ -18,27 +18,27 @@ import circuit_netlist_eval/domain {
   type Stage;
   type State;
   type Truth_ok;
-  type Warning_count
+  type Warning_count;
 }
 
 pub fn initial_state() -> State {
   (
-  , Stage.mk(0)
-  , Pin_a.mk(.t)
-  , Pin_b.mk(.f)
-  , Pin_c.mk(.t)
-  , Enable.mk(.t)
-  , Gate_ab_and.mk(.f)
-  , Gate_bc_or.mk(.f)
-  , Gate_enable_a.mk(.f)
-  , Gate_xor.mk(.f)
-  , Gate_mask.mk(.f)
-  , Fanout_probe.mk(.f)
-  , Probe_carry.mk(.f)
-  , Probe_alarm.mk(.f)
-  , Checksum.mk(0)
-  , Fanout_ok.mk(.t)
-  , Truth_ok.mk(.t)
-  , Warning_count.mk(0)
-  )
+    , Stage.mk(0)
+    , Pin_a.mk(.t)
+    , Pin_b.mk(.f)
+    , Pin_c.mk(.t)
+    , Enable.mk(.t)
+    , Gate_ab_and.mk(.f)
+    , Gate_bc_or.mk(.f)
+    , Gate_enable_a.mk(.f)
+    , Gate_xor.mk(.f)
+    , Gate_mask.mk(.f)
+    , Fanout_probe.mk(.f)
+    , Probe_carry.mk(.f)
+    , Probe_alarm.mk(.f)
+    , Checksum.mk(0)
+    , Fanout_ok.mk(.t)
+    , Truth_ok.mk(.t)
+    , Warning_count.mk(0)
+    );
 }

@@ -27,5 +27,5 @@ pub fn main() {
   // this application to reach it.
   let b = make_bundle(.(s: I32) -> I32 { s });
   print(int_to_string(plus(b)(2[I32], 3[I32])));
-  print("\n"[String])
+  print("\n"[String]);
 }

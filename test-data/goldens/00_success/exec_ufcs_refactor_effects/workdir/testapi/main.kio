@@ -14,20 +14,20 @@ fn combine[A](left: String) -> String -> String {
   line("stage: ".>text.string_concat(left));
   .(right: String) -> String {
     "("
-      .>text.string_concat(left)
-      .>text.string_concat(",")
-      .>text.string_concat(right)
-      .>text.string_concat(")")
-  }
+      .> text.string_concat(left)
+      .> text.string_concat(",")
+      .> text.string_concat(right)
+      .> text.string_concat(")");
+  };
 }
 
 fn packet[A](left: String, right: String) -> String {
   line("packet: ".>text.string_concat(left));
   "("
-    .>text.string_concat(left)
-    .>text.string_concat(",")
-    .>text.string_concat(right)
-    .>text.string_concat(")")
+    .> text.string_concat(left)
+    .> text.string_concat(",")
+    .> text.string_concat(right)
+    .> text.string_concat(")");
 }
 
 pub fn main() {
@@ -54,5 +54,5 @@ pub fn main() {
   line("packet mixed prefix");
   line(packet[.](packet[.](mark("a"), packet[.](mark("b"), mark("c"))), mark("d")));
   line("packet mixed UFCS");
-  line(mark("c").>>packet[.](mark("b")).>>packet[.](mark("a")).>packet[.](mark("d")))
+  line(mark("c").>>packet[.](mark("b")).>>packet[.](mark("a")).>packet[.](mark("d")));
 }

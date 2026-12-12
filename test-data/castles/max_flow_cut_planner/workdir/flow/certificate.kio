@@ -16,125 +16,125 @@ pub type Certificate = {
   Conservation_ok: Bool;
   Boundary_ok: Bool;
   Cut_capacity: I32;
-  Source_side: Array[Bool]
+  Source_side: Array[Bool];
 };
 
 rec(loop) fn capacity_bounds(network: net.Network, residual: Array[I32], index: I32) -> Bool {
-  if(math.less(index, ar.array_len(network.>select { net.Edges.get }))) {
+  if (math.less(index, ar.array_len(network.>select { net.Edges.get }))) {
     let edge = ar.array_get(network.>select { net.Edges.get }, index);
     let remaining = ar.array_get(residual, index);
-    let bounds = if(edge.>select { net.Backward.get }) {
-      a.leq_i32(0, remaining)
+    let bounds = if (edge.>select { net.Backward.get }) {
+      a.leq_i32(0, remaining);
     } else {
-      math.both(a.leq_i32(0, remaining), a.leq_i32(remaining, edge.>select { net.Capacity.get }))
+      math.both(a.leq_i32(0, remaining), a.leq_i32(remaining, edge.>select { net.Capacity.get }));
     };
-    if(bounds) { recur capacity_bounds(network, residual, a.add_i32(index, 1)) } else { .f }
+    if (bounds) { recur capacity_bounds(network, residual, a.add_i32(index, 1)) } else { .f };
   } else {
-    .t
-  }
+    .t;
+  };
 }
 
 rec(loop) fn pairing(network: net.Network, residual: Array[I32], index: I32) -> Bool {
-  if(math.less(index, ar.array_len(network.>select { net.Edges.get }))) {
+  if (math.less(index, ar.array_len(network.>select { net.Edges.get }))) {
     let edge = ar.array_get(network.>select { net.Edges.get }, index);
     let back = ar.array_get(network.>select { net.Edges.get }, edge.>select { net.Reverse.get });
-    let endpoints = math.both(
-    , math.equal(edge.>select { net.From.get }, back.>select { net.To.get })
-    , math.equal(edge.>select { net.To.get }, back.>select { net.From.get })
-    );
+    let endpoints = math.both (
+      , math.equal(edge.>select { net.From.get }, back.>select { net.To.get })
+      , math.equal(edge.>select { net.To.get }, back.>select { net.From.get })
+      );
     let identity = math.equal(back.>select { net.Reverse.get }, index);
-    let total = math.equal(
-    , a.add_i32(
-      , ar.array_get(residual, index)
-      , ar.array_get(residual, edge.>select { net.Reverse.get })
-      )
-    , a.add_i32(edge.>select { net.Capacity.get }, back.>select { net.Capacity.get })
-    );
-    if(math.both(endpoints, math.both(identity, total))) {
-      recur pairing(network, residual, a.add_i32(index, 1))
+    let total = math.equal (
+      , a.add_i32 (
+          , ar.array_get(residual, index)
+          , ar.array_get(residual, edge.>select { net.Reverse.get })
+          )
+      , a.add_i32(edge.>select { net.Capacity.get }, back.>select { net.Capacity.get })
+      );
+    if (math.both(endpoints, math.both(identity, total))) {
+      recur pairing(network, residual, a.add_i32(index, 1));
     } else {
-      .f
-    }
+      .f;
+    };
   } else {
-    .t
-  }
+    .t;
+  };
 }
 
-rec(loop) fn accumulate(
-, network: net.Network
-, residual: Array[I32]
-, balances: Array[I32]
-, index: I32
-) {
-  if(math.less(index, ar.array_len(network.>select { net.Edges.get }))) {
+rec(loop) fn accumulate (
+  , network: net.Network
+  , residual: Array[I32]
+  , balances: Array[I32]
+  , index: I32
+  ) {
+  if (math.less(index, ar.array_len(network.>select { net.Edges.get }))) {
     let edge = ar.array_get(network.>select { net.Edges.get }, index);
-    if(edge.>select { net.Backward.get }) {
-      ()
+    if (edge.>select { net.Backward.get }) {
+      ();
     } else {
       let sent = a.sub_i32(edge.>select { net.Capacity.get }, ar.array_get(residual, index));
       let from = edge.>select { net.From.get };
       let to = edge.>select { net.To.get };
       ar.array_set(balances, from, a.sub_i32(ar.array_get(balances, from), sent));
-      ar.array_set(balances, to, a.add_i32(ar.array_get(balances, to), sent))
+      ar.array_set(balances, to, a.add_i32(ar.array_get(balances, to), sent));
     };
-    recur accumulate(network, residual, balances, a.add_i32(index, 1))
+    recur accumulate(network, residual, balances, a.add_i32(index, 1));
   } else {
-    ()
-  }
+    ();
+  };
 }
 
 rec(loop) fn balance_check(balances: Array[I32], source: I32, sink: I32, value: I32, node: I32) -> Bool {
-  if(math.less(node, ar.array_len(balances))) {
-    let expected = if(math.equal(node, source)) {
-      a.sub_i32(0, value)
-    } else if(math.equal(node, sink)) {
-      value
+  if (math.less(node, ar.array_len(balances))) {
+    let expected = if (math.equal(node, source)) {
+      a.sub_i32(0, value);
+    } else if (math.equal(node, sink)) {
+      value;
     } else {
-      0
+      0;
     };
-    if(math.equal(ar.array_get(balances, node), expected)) {
-      recur balance_check(balances, source, sink, value, a.add_i32(node, 1))
+    if (math.equal(ar.array_get(balances, node), expected)) {
+      recur balance_check(balances, source, sink, value, a.add_i32(node, 1));
     } else {
-      .f
-    }
+      .f;
+    };
   } else {
-    .t
-  }
+    .t;
+  };
 }
 
 rec(loop) fn cut_sum(network: net.Network, side: Array[Bool], index: I32, total: I32) -> I32 {
-  if(math.less(index, ar.array_len(network.>select { net.Edges.get }))) {
+  if (math.less(index, ar.array_len(network.>select { net.Edges.get }))) {
     let edge = ar.array_get(network.>select { net.Edges.get }, index);
-    let crosses = math.both(
-    , ar.array_get(side, edge.>select { net.From.get })
-    , math.invert(ar.array_get(side, edge.>select { net.To.get }))
-    );
-    let contribution = if(crosses) {
-      edge.>select { net.Capacity.get }
+    let crosses = math.both (
+      , ar.array_get(side, edge.>select { net.From.get })
+      , math.invert(ar.array_get(side, edge.>select { net.To.get }))
+      );
+    let contribution = if (crosses) {
+      edge.>select { net.Capacity.get };
     } else {
-      0
+      0;
     };
-    recur cut_sum(network, side, a.add_i32(index, 1), a.add_i32(total, contribution))
+    recur cut_sum(network, side, a.add_i32(index, 1), a.add_i32(total, contribution));
   } else {
-    total
-  }
+    total;
+  };
 }
 
 rec(loop) fn closed_cut(network: net.Network, residual: Array[I32], side: Array[Bool], index: I32) -> Bool {
-  if(math.less(index, ar.array_len(network.>select { net.Edges.get }))) {
+  if (math.less(index, ar.array_len(network.>select { net.Edges.get }))) {
     let edge = ar.array_get(network.>select { net.Edges.get }, index);
-    let crosses = math.both(
-    , ar.array_get(side, edge.>select { net.From.get })
-    , math.invert(ar.array_get(side, edge.>select { net.To.get }))
-    );
-    if(math.both(crosses, math.less(0, ar.array_get(residual, index)))) {
-      .f
+    let crosses = math.both (
+      , ar.array_get(side, edge.>select { net.From.get })
+      , math.invert(ar.array_get(side, edge.>select { net.To.get }))
+      );
+    if (math.both(crosses, math.less(0, ar.array_get(residual, index)))) {
+      .f;
     } else {
-      recur closed_cut(network, residual, side, a.add_i32(index, 1))
-    }
+      recur closed_cut(network, residual, side, a.add_i32(index, 1));
+    };
   } else {
-    .t
-  }
+    .t;
+  };
 }
 
 pub fn inspect(network: net.Network, residual: Array[I32], source: I32, sink: I32, value: I32) -> Certificate {
@@ -143,29 +143,29 @@ pub fn inspect(network: net.Network, residual: Array[I32], source: I32, sink: I3
   let source_side = search.reachable(network, residual, source);
   let cut_capacity = cut_sum(network, source_side, 0, 0);
   let boundary_ok =
-    math.both(
-    , math.invert(ar.array_get(source_side, sink))
-    , math.both(math.equal(cut_capacity, value), closed_cut(network, residual, source_side, 0))
-    );
+    math.both (
+      , math.invert(ar.array_get(source_side, sink))
+      , math.both(math.equal(cut_capacity, value), closed_cut(network, residual, source_side, 0))
+      );
   (
-  , Capacity_ok.mk(capacity_bounds(network, residual, 0))
-  , Pairing_ok.mk(pairing(network, residual, 0))
-  , Conservation_ok.mk(balance_check(balances, source, sink, value, 0))
-  , Boundary_ok.mk(boundary_ok)
-  , Cut_capacity.mk(cut_capacity)
-  , Source_side.mk(source_side)
-  )
+    , Capacity_ok.mk(capacity_bounds(network, residual, 0))
+    , Pairing_ok.mk(pairing(network, residual, 0))
+    , Conservation_ok.mk(balance_check(balances, source, sink, value, 0))
+    , Boundary_ok.mk(boundary_ok)
+    , Cut_capacity.mk(cut_capacity)
+    , Source_side.mk(source_side)
+    );
 }
 
 pub fn valid(certificate: Certificate) -> Bool {
-  math.both(
-  , certificate.>select { Capacity_ok.get }
-  , math.both(
-    , certificate.>select { Pairing_ok.get }
-    , math.both(
-      , certificate.>select { Conservation_ok.get }
-      , certificate.>select { Boundary_ok.get }
-      )
-    )
-  )
+  math.both (
+    , certificate.>select { Capacity_ok.get }
+    , math.both (
+        , certificate.>select { Pairing_ok.get }
+        , math.both (
+            , certificate.>select { Conservation_ok.get }
+            , certificate.>select { Boundary_ok.get }
+            )
+        )
+    );
 }

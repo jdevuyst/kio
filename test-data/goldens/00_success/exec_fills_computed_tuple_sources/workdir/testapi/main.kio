@@ -21,7 +21,7 @@ fn exercise(left: String, right: String) {
   let .(from_callback, from_call) =
     retain((produce(.() -> String { io.print("callback\n"); left }), identity(right)));
   io.print(from_callback);
-  io.print(from_call)
+  io.print(from_call);
 }
 
 pub fn main() { exercise("left\n", "right\n") }

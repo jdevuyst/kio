@@ -11,5 +11,5 @@ pub fn main() {
   report.model("calibration objective", models.calibration_objective, 1.0, 1.0, 0.5, -1.0);
   report.model("calibration objective", models.calibration_objective, 0.5, -1.0, 1.0, 0.5);
   report.model("coupled response", models.coupled_response, 2.0, -1.0, 1.0, 1.0);
-  report.model("coupled response", models.coupled_response, -0.5, 1.0, -1.0, 0.5)
+  report.model("coupled response", models.coupled_response, -0.5, 1.0, -1.0, 0.5);
 }

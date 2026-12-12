@@ -8,5 +8,5 @@ pub type Plan = {
   Spend: I32;
   Blocked: I32;
   Frontier_count: I32;
-  Candidate_count: I32
+  Candidate_count: I32;
 };

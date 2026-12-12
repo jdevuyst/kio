@@ -20,7 +20,7 @@ pub type { Functor[*F]: [A][B] ((A -> B) & F[A]) -> F[B] { pub mk; pub get } }
 // the user's function, re-wrap via `Identity.mk`. At every target this
 // composes to a runtime no-op around the function call.
 fn identity_functor() -> Functor[Identity] {
-  Functor.mk[Identity](.[A][B](s, m) { Identity.mk[B](s(Identity.get[A](m))) })
+  Functor.mk[Identity](.[A][B](s, m) { Identity.mk[B](s(Identity.get[A](m))) });
 }
 
 // Pass the instance as a value to a consumer. The consumer doesn't
@@ -31,7 +31,7 @@ fn use_instance() -> String {
   let inst = identity_functor();
   let branded = Identity.mk[String]("functor on identity ok\n"[String]);
   let mapped = Functor.get[Identity](inst)[String][String](.(s) { s }, branded);
-  Identity.get[String](mapped)
+  Identity.get[String](mapped);
 }
 
 pub fn main() { print(use_instance()) }

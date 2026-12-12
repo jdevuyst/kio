@@ -40,13 +40,13 @@ build {
 
   target rust {
     out "out/rust/";
-    baseline v1_100
-  }
+    baseline v1_100;
+  };
 }
 
 bridge {
   greeter;
-  greeter/**
+  greeter/**;
 }
 ```
 
@@ -575,13 +575,13 @@ build {
 
   target rust {
     out "out/rust/";
-    baseline v1_100
-  }
+    baseline v1_100;
+  };
 }
 
 bridge {
   greeter;
-  greeter/**
+  greeter/**;
 }
 ```
 

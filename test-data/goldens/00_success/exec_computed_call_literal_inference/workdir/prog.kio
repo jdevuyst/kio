@@ -4,7 +4,7 @@ import testapi { type I32 }
 import testapi/fmt { fn print_i32 }
 
 fn keep_first[A](first: A) -> A -> A {
-  .(_later: A) { first }
+  .(_later: A) { first };
 }
 
 fn argument_context() -> I32 { let result = keep_first(1)(2[I32]); result }
@@ -16,5 +16,5 @@ fn result_context() -> I32 { keep_first(6)(7) }
 pub fn main() {
   print_i32(argument_context());
   print_i32(nested_context());
-  print_i32(result_context())
+  print_i32(result_context());
 }

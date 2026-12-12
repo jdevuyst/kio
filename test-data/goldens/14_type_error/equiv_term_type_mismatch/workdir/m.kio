@@ -4,5 +4,5 @@ type { Wrapped: . { pub mk; pub get } }
 
 equiv mismatched() {
   ();
-  Wrapped.mk(())
+  Wrapped.mk(());
 }

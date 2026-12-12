@@ -4,10 +4,10 @@ v(1) {
   nonbreaking {
     add {
       mod api_child {
-        host fn old()
-      }
-    }
-  }
+        host fn old();
+      };
+    };
+  };
 }
 
 v(2) {
@@ -15,16 +15,16 @@ v(2) {
     add {
       mod api/child {
         host fn ping();
-        pub fn run()
-      }
-    }
-  }
+        pub fn run();
+      };
+    };
+  };
 }
 
 v(3) {
   nonbreaking {
     remove {
-      api_child.old
-    }
-  }
+      api_child.old;
+    };
+  };
 }

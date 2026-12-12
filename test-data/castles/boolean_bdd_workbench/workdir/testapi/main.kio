@@ -26,76 +26,79 @@ fn canonical_checks(manager: engine.Manager) -> engine.Manager {
   report.fact("distributivity-same-root", table.same_id(factored, expanded));
   report.fact("contradiction-is-false", table.same_id(impossible, table.false_id()));
   report.fact("tautology-is-true", table.same_id(certain, true_constant));
-  report.fact(
-  , "recompilation-allocates-zero"
-  , arith.eq_i32(
-    , table.size(manager.>select { engine.Store.get })
-    , table.size(e.>select { engine.Store.get })
-    )
-  );
+  report.fact (
+    , "recompilation-allocates-zero"
+    , arith.eq_i32 (
+        , table.size(manager.>select { engine.Store.get })
+        , table.size(e.>select { engine.Store.get })
+        )
+    );
   let .(f: engine.Manager, repeated: table.Node_id) =
     engine.apply(e, logic.conjunction_op(), factored, certain);
   let .(g: engine.Manager, repeated_again: table.Node_id) =
     engine.apply(f, logic.conjunction_op(), certain, factored);
-  report.fact(
-  , "apply-reuses-commuted-key"
-  , logic.and(
-    , table.same_id(repeated, repeated_again)
-    , arith.eq_i32(g.>select { engine.Hits.get }, arith.add_i32(f.>select { engine.Hits.get }, 1))
-    )
-  );
-  g
+  report.fact (
+    , "apply-reuses-commuted-key"
+    , logic.and (
+        , table.same_id(repeated, repeated_again)
+        , arith.eq_i32 (
+            , g.>select { engine.Hits.get }
+            , arith.add_i32(f.>select { engine.Hits.get }, 1)
+            )
+        )
+    );
+  g;
 }
 
 fn restrictions(manager: engine.Manager) -> table.Store {
   let .(a: engine.Manager, shared: table.Node_id) = compiler.compile(manager, fixtures.shared());
   let .(store: table.Store, z_true: table.Node_id, memo_hits: I32) =
     restriction.restrict(a.>select { engine.Store.get }, shared, 2, .t);
-  report.diagram(
-  , "shared | z=1"
-  , store
-  , z_true
-  , .(values: I32 -> Bool) {
-      expr.evaluate(
-      , fixtures.shared()
-      , .(variable: I32) {
-          if(arith.eq_i32(variable, 2)) { .t } else { values(variable) }
-        }
-      )
-    }
-  );
+  report.diagram (
+    , "shared | z=1"
+    , store
+    , z_true
+    , .(values: I32 -> Bool) {
+        expr.evaluate (
+          , fixtures.shared()
+          , .(variable: I32) {
+              if (arith.eq_i32(variable, 2)) { .t } else { values(variable) };
+            }
+          );
+      }
+    );
   report.fact("restriction-reuses-shared-subgraph", arith.lt_i32(0, memo_hits));
   let .(store: table.Store, z_false: table.Node_id, _hits: I32) =
     restriction.restrict(store, shared, 2, .f);
-  report.diagram(
-  , "shared | z=0"
-  , store
-  , z_false
-  , .(values: I32 -> Bool) {
-      expr.evaluate(
-      , fixtures.shared()
-      , .(variable: I32) {
-          if(arith.eq_i32(variable, 2)) { .f } else { values(variable) }
-        }
-      )
-    }
-  );
-  let .(b: engine.Manager, mux: table.Node_id) =
-    compiler.compile(
-    , (
-      , engine.Store.mk(store)
-      , engine.Cache.mk(a.>select { engine.Cache.get })
-      , engine.Hits.mk(a.>select { engine.Hits.get })
-      )
-    , fixtures.mux()
+  report.diagram (
+    , "shared | z=0"
+    , store
+    , z_false
+    , .(values: I32 -> Bool) {
+        expr.evaluate (
+          , fixtures.shared()
+          , .(variable: I32) {
+              if (arith.eq_i32(variable, 2)) { .f } else { values(variable) };
+            }
+          );
+      }
     );
+  let .(b: engine.Manager, mux: table.Node_id) =
+    compiler.compile (
+      , (
+          , engine.Store.mk(store)
+          , engine.Cache.mk(a.>select { engine.Cache.get })
+          , engine.Hits.mk(a.>select { engine.Hits.get })
+          )
+      , fixtures.mux()
+      );
   let .(store: table.Store, x_false: table.Node_id, _hits: I32) =
     restriction.restrict(b.>select { engine.Store.get }, mux, 0, .f);
   report.diagram("mux | x=0", store, x_false, .(values: I32 -> Bool) { values(2) });
   let .(store: table.Store, x_true: table.Node_id, _hits: I32) =
     restriction.restrict(store, mux, 0, .t);
   report.diagram("mux | x=1", store, x_true, .(values: I32 -> Bool) { values(1) });
-  store
+  store;
 }
 
 pub fn main() {
@@ -106,5 +109,5 @@ pub fn main() {
   let store = restrictions(manager);
   report.fact("unique-table-reuse-observed", arith.lt_i32(0, store.>select { table.Reused.get }));
   report.fact("equal-branches-reduced", arith.lt_i32(0, store.>select { table.Reduced.get }));
-  report.fact("ordered-reduced-unique", query.valid_store(store))
+  report.fact("ordered-reduced-unique", query.valid_store(store));
 }

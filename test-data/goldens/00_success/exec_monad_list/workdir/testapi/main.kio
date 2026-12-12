@@ -22,22 +22,22 @@ fn nil[A]() -> List[A] { List.mk(widen_sum(())[. | (A & List[A])]) }
 fn push[A](x: A, xs: List[A]) -> List[A] { List.mk(widen_sum((x, xs))[. | (A & List[A])]) }
 
 fn reverse_step[A](state: List[A] & List[A]) -> (List[A] & List[A]) | List[A] {
-  match(state) {
+  match (state) {
     .(remaining: List[A], output: List[A]) {
-      match(remaining.>List.get) {
+      match (remaining.>List.get) {
         (
-        , .(x: A, rest: List[A]) {
-            widen_sum((rest, push(x, output)))[(List[A] & List[A]) | List[A]]
-          }
-        , .(_empty: .) { widen_sum(output)[(List[A] & List[A]) | List[A]] }
-        )
-      }
-    }
-  }
+          , .(x: A, rest: List[A]) {
+              widen_sum((rest, push(x, output)))[(List[A] & List[A]) | List[A]];
+            }
+          , .(_empty: .) { widen_sum(output)[(List[A] & List[A]) | List[A]] }
+          );
+      };
+    };
+  };
 }
 
 fn reverse[A](xs: List[A]) -> List[A] {
-  loop(.(state: List[A] & List[A]) { reverse_step(state) }, (xs, nil[A](())))
+  loop(.(state: List[A] & List[A]) { reverse_step(state) }, (xs, nil[A](())));
 }
 
 // Walk `src` left-to-right, pushing each element onto `dst`.
@@ -45,20 +45,22 @@ fn reverse[A](xs: List[A]) -> List[A] {
 // (because `push` is cons-at-head). Used by the bind operation to accumulate
 // the continuation's per-element output into a reversed buffer.
 fn prepend_reversed_step[A](state: List[A] & List[A]) -> (List[A] & List[A]) | List[A] {
-  match(state) {
+  match (state) {
     .(remaining: List[A], acc: List[A]) {
-      match(remaining.>List.get) {
+      match (remaining.>List.get) {
         (
-        , .(y: A, rest: List[A]) { widen_sum((rest, push(y, acc)))[(List[A] & List[A]) | List[A]] }
-        , .(_empty: .) { widen_sum(acc)[(List[A] & List[A]) | List[A]] }
-        )
-      }
-    }
-  }
+          , .(y: A, rest: List[A]) {
+              widen_sum((rest, push(y, acc)))[(List[A] & List[A]) | List[A]];
+            }
+          , .(_empty: .) { widen_sum(acc)[(List[A] & List[A]) | List[A]] }
+          );
+      };
+    };
+  };
 }
 
 fn prepend_reversed[A](src: List[A], dst: List[A]) -> List[A] {
-  loop(.(state: List[A] & List[A]) { prepend_reversed_step(state) }, (src, dst))
+  loop(.(state: List[A] & List[A]) { prepend_reversed_step(state) }, (src, dst));
 }
 
 // A `Monad[*F]` instance with a polymorphic-function payload —
@@ -74,55 +76,61 @@ pub type { Monad[*F]: [A][B] (F[A] & (A -> F[B])) -> F[B] { pub mk; pub get } }
 // List(A)`, the result leaving as `F(B) = List(B)`) go through
 // `List.mk` / `List.get`.
 fn list_monad() -> Monad[List] {
-  Monad.mk[List](.[A][B](m, k) {
-    let reversed =
-      loop(
-      , .(state: List[A] & List[B]) {
-          match(state) {
-            .(remaining: List[A], output_reversed: List[B]) {
-              match(remaining.>List.get) {
-                (
-                , .(x: A, rest: List[A]) {
-                    widen_sum((rest, prepend_reversed(k(x), output_reversed)))[| (List[A] & List[B])
-                    | List[B]]
-                  }
-                , .(_empty: .) { widen_sum(output_reversed)[(List[A] & List[B]) | List[B]] }
-                )
+  Monad.mk[List] (
+    , .[A][B](m, k) {
+        let reversed =
+          loop (
+            , .(state: List[A] & List[B]) {
+                match (state) {
+                  .(remaining: List[A], output_reversed: List[B]) {
+                    match (remaining.>List.get) {
+                      (
+                        , .(x: A, rest: List[A]) {
+                            widen_sum((rest, prepend_reversed(k(x), output_reversed))) [
+                              | (List[A] & List[B])
+                              | List[B]
+                              ];
+                          }
+                        , .(_empty: .) { widen_sum(output_reversed)[(List[A] & List[B]) | List[B]] }
+                        );
+                    };
+                  };
+                };
               }
-            }
-          }
-        }
-      , (m, nil[B](()))
-      );
-    reverse(reversed)
-  })
+            , (m, nil[B](()))
+            );
+        reverse(reversed);
+      }
+    );
 }
 
 // Walk a `List(String)` and join the elements with "," followed
 // by a trailing "\n". Used to surface the bind result as a single
 // printable line.
 fn join_step(state: List[String] & String) -> (List[String] & String) | String {
-  match(state) {
+  match (state) {
     .(remaining: List[String], acc: String) {
-      match(remaining.>List.get) {
+      match (remaining.>List.get) {
         (
-        , .(x: String, rest: List[String]) {
-            let sep =
-              match(rest.>List.get) {
-                (.(_hd: String, _tl: List[String]) { ","[String] }, .(_empty: .) { "\n" })
-              };
-            widen_sum((rest, string_concat(acc, string_concat(x, sep))))[| (List[String] & String)
-            | String]
-          }
-        , .(_empty: .) { widen_sum(acc)[(List[String] & String) | String] }
-        )
-      }
-    }
-  }
+          , .(x: String, rest: List[String]) {
+              let sep =
+                match (rest.>List.get) {
+                  (.(_hd: String, _tl: List[String]) { ","[String] }, .(_empty: .) { "\n" });
+                };
+              widen_sum((rest, string_concat(acc, string_concat(x, sep)))) [
+                | (List[String] & String)
+                | String
+                ];
+            }
+          , .(_empty: .) { widen_sum(acc)[(List[String] & String) | String] }
+          );
+      };
+    };
+  };
 }
 
 fn join_list(xs: List[String]) -> String {
-  loop(.(state: List[String] & String) { join_step(state) }, (xs, ""))
+  loop(.(state: List[String] & String) { join_step(state) }, (xs, ""));
 }
 
 // Cartesian-style nested bind over two lists: for each `s` in
@@ -134,12 +142,12 @@ fn use_instance() -> String {
   let xs = push("a", push("b", nil[String](())));
   let ns = push("1", push("2", nil[String](())));
   let result =
-    do(Monad.get(monad)) {
+    do (Monad.get(monad)) {
       let s <- xs;
       let n <- ns;
-      push(string_concat(s, string_concat("-", n)), nil[String](()))
+      push(string_concat(s, string_concat("-", n)), nil[String](()));
     };
-  join_list(result)
+  join_list(result);
 }
 
 pub fn main() { print(use_instance()) }

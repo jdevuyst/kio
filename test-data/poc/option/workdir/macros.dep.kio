@@ -1,5 +1,5 @@
 dep macros;
 
 source {
-  path "../../macros/workdir/macros.pkg.kio"
+  path "../../macros/workdir/macros.pkg.kio";
 }

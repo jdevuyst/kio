@@ -15,7 +15,7 @@ fn pair(first: I32, second: I32) -> Pair { (First.mk(first), Second.mk(second)) 
 fn pick_second(_first: I32, second: I32) -> I32 { second }
 
 fn decrement_second(row: Pair) -> I32 {
-  pick_second(row.>select { First.get }, sub_i32(row.>select { Second.get }, 1))
+  pick_second(row.>select { First.get }, sub_i32(row.>select { Second.get }, 1));
 }
 
 pub fn main() { print(int_to_string(decrement_second(pair(10, 4)))) }

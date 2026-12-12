@@ -32,6 +32,12 @@ All four forms build the same call plan as a prefix call. The spelling controls 
 | `f[T](a).<x` | `f[T](a, x)` | last value slot |
 | `f[T](a).<<x` | `f[T](x, a)` | first value slot |
 
+A short chain keeps the splice next to its callable, as in
+`value.>first.>second`. When `kio fmt` breaks a chain, each forward
+splice begins a line two spaces farther in than the receiver. A space after
+`.>` or `.>>` separates it from the callable. A qualified name such as
+`text.concat` stays together even when its argument list wraps.
+
 The inserted value follows the same right-associated product rule as ordinary calls. If `x` has product type, it can fill a product parameter exactly as `f(x)` or `f((a, b))` would; dot-splice does not invent a separate receiver-passing rule. Receiver insertion happens before the resulting prefix call is checked.
 
 For a unary splice, omit the argument list: `x.>f` means `f(x)`. A written
@@ -61,7 +67,7 @@ With an existing argument list, the two right-callee forms and the two left-call
 
 ```kio {@module}
 fn pair(a: String, b: String) -> String {
-  string_concat("(", string_concat(a, string_concat(",", string_concat(b, ")"))))
+  string_concat("(", string_concat(a, string_concat(",", string_concat(b, ")"))));
 }
 
 fn receiver_first(a: String, b: String) -> String { a.>pair(b) }
@@ -158,7 +164,7 @@ For `.<` and `.<<`, the right-hand value is intentionally tight: it is a primary
 
 ```kio {@module}
 fn pair(a: String, b: String) -> String {
-  string_concat("(", string_concat(a, string_concat(",", string_concat(b, ")"))))
+  string_concat("(", string_concat(a, string_concat(",", string_concat(b, ")"))));
 }
 
 fn wrap(s: String) -> String { string_concat("[", string_concat(s, "]")) }
@@ -205,10 +211,10 @@ With no prefix group, insertion creates a receiver-only prefix group:
 
 | Spelling | Means |
 | --- | --- |
-| `r.>f(a) { body }` | `f(r, a) { body }` |
-| `r.>>f(a) { body }` | `f(a, r) { body }` |
-| `f(a) { body }.<<r` | `f(r, a) { body }` |
-| `f(a) { body }.<r` | `f(a, r) { body }` |
+| `r.>f (a) { body }` | `f (r, a) { body }` |
+| `r.>>f (a) { body }` | `f (a, r) { body }` |
+| `f (a) { body }.<<r` | `f (r, a) { body }` |
+| `f (a) { body }.<r` | `f (a, r) { body }` |
 
 Here `f` stands for an imported macro with the corresponding ordinary values
 and trailing block. The final prefix value and each whole projected block
@@ -231,27 +237,27 @@ host type String role(str);
 
 fn receiver_first(value: String) -> String {
   value.>match {
-    .(s: String) { s }
-  }
+    .(s: String) { s };
+  };
 }
 
 fn receiver_after_blocks(value: String) -> String {
   match {
-    .(s: String) { s }
-  }.<value
+    .(s: String) { s };
+  }.<value;
 }
 ```
 
-Prefix arguments retain their required parentheses: `r.>f(a) { body }` and `f(a) { body }.<r`.
+Prefix arguments retain their required parentheses: `r.>f (a) { body }` and `f (a) { body }.<r`.
 Put a reverse splice after **all** the labelled blocks, not between the prefix
-and the first block. Grouping the call, as in `((f(a) { body })).<r`, does not
+and the first block. Grouping the call, as in `((f (a) { body })).<r`, does not
 change the insertion. Each call takes only one splice; parentheses do not
 allow a second receiver. A following forward splice instead uses the result:
-`f(a) { body }.<r.>g` passes the completed result to `g`.
+`f (a) { body }.<r.>g` passes the completed result to `g`.
 
-The right-hand receiver is still tight. In `f(a) { body }.<r(x).>g`, it is
+The right-hand receiver is still tight. In `f (a) { body }.<r(x).>g`, it is
 `r(x)`, and `g` receives the completed call's result. Write
-`f(a) { body }.<(r.>g)` to insert `g`'s result instead.
+`f (a) { body }.<(r.>g)` to insert `g`'s result instead.
 
 A reverse splice needs explicit braces around that call's final labelled
 child. This unbraced spelling is rejected for both `.<` and `.<<`:
@@ -260,10 +266,10 @@ child. This unbraced spelling is rejected for both `.<` and `.<<`:
 outer(a) { A } label inner(b) { B }.<r
 ```
 
-Write `outer(a) { A } label { inner(b) { B } }.<r` to insert `r` into `outer`.
+Write `outer (a) { A } label { inner (b) { B } }.<r` to insert `r` into `outer`.
 The diagnostic offers those braces as a fix; it does not move the receiver.
 To insert into `inner` instead, write
-`outer(a) { A } label { inner(b) { B }.<r }`. The formatter keeps the label
+`outer (a) { A } label { inner (b) { B }.<r }`. The formatter keeps the label
 braces in both forms. Parentheses around the complete outer call do not make
 the unbraced form valid.
 
@@ -283,27 +289,27 @@ import control { type Bool; macro if }
 
 fn outer_splice[A](value: A) -> A {
   if {
-    value
+    value;
   } else {
-    if(.f[Bool]) { value } else { value }
-  }.<(.t[Bool])
+    if (.f[Bool]) { value } else { value };
+  }.<(.t[Bool]);
 }
 
 fn inner_splice[A](value: A) -> A {
-  if(.t[Bool]) {
-    value
+  if (.t[Bool]) {
+    value;
   } else {
-    if { value } else { value }.<(.f[Bool])
-  }
+    if { value } else { value }.<(.f[Bool]);
+  };
 }
 ```
 
 Labels cannot continue after a reverse receiver, and a reverse splice does
 not reopen an already applied result such as `f { body }(x)`.
 
-Empty UFCS lists remain errors: `f() { body }.<r` rejects. Use
-`f { body }.<r` for no extra prefix argument, or `f(()) { body }.<r`
-for an extra Unit. Direct `f() { body }` still passes one Unit prefix.
+Empty UFCS lists remain errors: `f () { body }.<r` rejects. Use
+`f { body }.<r` for no extra prefix argument, or `f (()) { body }.<r`
+for an extra Unit. Direct `f () { body }` still passes one Unit prefix.
 
 ## Choosing a spelling
 
@@ -314,11 +320,11 @@ original argument grouping:
 
 ```kio {@module}
 fn line_prefix(label: String, value: String) -> String {
-  string_concat(label, string_concat(value, "\n"))
+  string_concat(label, string_concat(value, "\n"));
 }
 
 fn line_ufcs(label: String, value: String) -> String {
-  value.>string_concat("\n").>>string_concat(label)
+  value.>string_concat("\n").>>string_concat(label);
 }
 ```
 

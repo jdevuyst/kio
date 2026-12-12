@@ -28,25 +28,25 @@ type { Boxed[A] <U>: A & U }
 fn box_value[A](v: A) -> Boxed[A] { Boxed.mk((v, v)) }
 
 fn extract_via_cps[T](b: Boxed[T]) -> T {
-  Boxed.get[T](b)(.[U](pair) { __fst__[T][U](pair) })
+  Boxed.get[T](b)(.[U](pair) { __fst__[T][U](pair) });
 }
 
 type Nat = [A] ((A -> A) & A) -> A;
 
 fn zero() -> Nat {
-  .[A](_f, x) { x }
+  .[A](_f, x) { x };
 }
 
 fn succ(n: Nat) -> Nat {
-  .[A](f, x) { f(n(f, x)) }
+  .[A](f, x) { f(n(f, x)) };
 }
 
 fn plus(m: Nat, n: Nat) -> Nat {
-  .[A](f, x) { m(f, n(f, x)) }
+  .[A](f, x) { m(f, n(f, x)) };
 }
 
 fn to_int(n: Nat) -> I32 {
-  n(.(x) { add_i32(x, 1[I32]) }, 0[I32])
+  n(.(x) { add_i32(x, 1[I32]) }, 0[I32]);
 }
 
 pub fn main() {
@@ -55,5 +55,5 @@ pub fn main() {
   print(int_to_string(to_int(plus(two, three))));
   print("\n"[String]);
   let b = box_value("thread-safety-send-ok\n"[String]);
-  print(extract_via_cps(b))
+  print(extract_via_cps(b));
 }

@@ -4,45 +4,45 @@ build {
   docs {
     md "docs";
     md_out ();
-    html "out/docs/"
+    html "out/docs/";
   };
 
   target js {
     out "out/js/";
-    baseline es2020
+    baseline es2020;
   };
 
   target ts {
     out "out/ts/";
     baseline v5_0;
     naming {
-      package "pinned"
-    }
+      package "pinned";
+    };
   };
 
   target go {
     out "out/go/";
-    baseline v1_27
+    baseline v1_27;
   };
 
   target python {
     out "out/python/";
-    baseline v3_10
+    baseline v3_10;
   };
 
   target java {
     out "out/java/";
-    baseline v21
+    baseline v21;
   };
 
   target swift {
     out "out/swift/";
-    baseline v6_3
+    baseline v6_3;
   };
 
   target haskell {
     out "out/haskell/";
-    baseline ghc9_10
+    baseline ghc9_10;
   };
 
   // target name
@@ -53,10 +53,10 @@ build {
     out "out/rust/";
     baseline v1_100;
     naming {};
-    thread_safety send_sync
+    thread_safety send_sync;
   };
 
   target kio-prime {
-    out "out/prime/"
-  }
+    out "out/prime/";
+  };
 }

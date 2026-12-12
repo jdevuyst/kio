@@ -10,9 +10,9 @@ pub fn cat3(a: String, b: String, c: String) -> String { cat2(a, cat2(b, c)) }
 pub fn cat4(a: String, b: String, c: String, d: String) -> String { cat2(a, cat3(b, c, d)) }
 
 pub fn cat5(a: String, b: String, c: String, d: String, e: String) -> String {
-  cat2(a, cat4(b, c, d, e))
+  cat2(a, cat4(b, c, d, e));
 }
 
 pub fn cat6(a: String, b: String, c: String, d: String, e: String, f: String) -> String {
-  cat2(a, cat5(b, c, d, e, f))
+  cat2(a, cat5(b, c, d, e, f));
 }

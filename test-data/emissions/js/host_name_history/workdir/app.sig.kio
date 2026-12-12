@@ -4,33 +4,33 @@ v(1) {
   breaking {
     add {
       mod api {
-        host fn users()
-      }
-    }
-  }
+        host fn users();
+      };
+    };
+  };
 }
 
 v(2) {
   breaking {
     add {
       mod api/users {
-        host fn echo()
-      }
-    }
+        host fn echo();
+      };
+    };
   };
   nonbreaking {
     add {
       mod api/users {
-        pub fn run()
-      }
-    }
-  }
+        pub fn run();
+      };
+    };
+  };
 }
 
 v(3) {
   nonbreaking {
     remove {
-      api.users
-    }
-  }
+      api.users;
+    };
+  };
 }

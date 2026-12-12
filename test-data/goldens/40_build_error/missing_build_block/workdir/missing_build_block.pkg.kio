@@ -1,5 +1,5 @@
 pkg missing_build_block;
 
 bridge {
-  main
+  main;
 }

@@ -19,7 +19,7 @@ pub fn read_hidden(value: Hidden) -> Number { invoked(); Hidden.get(value) }
 fn read_payload[U](value: U, reader: U -> Number) -> Number { reader(value) }
 
 pub fn make_packed(value: Number) -> Packed {
-  Packed.mk[Number](value, .(n: Number) { n })
+  Packed.mk[Number](value, .(n: Number) { n });
 }
 
 pub fn read_packed(value: Packed) -> Number { invoked(); Packed.get(value)[Number](read_payload) }

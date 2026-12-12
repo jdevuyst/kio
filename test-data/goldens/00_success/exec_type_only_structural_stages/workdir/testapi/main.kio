@@ -13,7 +13,7 @@ fn named[A] { observe() }
 
 fn nested[A] -> [B] . {
   observe();
-  .[B] { consume() }
+  .[B] { consume() };
 }
 
 fn adjacent[A][B] { consume() }
@@ -41,5 +41,5 @@ pub fn main() {
   let stored = Payload.get(__fst__[Payload][Marker](record));
   consume();
   stored[.];
-  .(_marker: .) { consume() }(Marker.get(__snd__[Payload][Marker](record)))
+  .(_marker: .) { consume() }(Marker.get(__snd__[Payload][Marker](record)));
 }

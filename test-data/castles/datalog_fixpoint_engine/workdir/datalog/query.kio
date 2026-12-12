@@ -12,7 +12,7 @@ import datalog/atom {
   type T_const;
   type T_var;
   type Term;
-  fn args_of
+  fn args_of;
 }
 import datalog/list as list;
 import datalog/subst as subst;
@@ -27,33 +27,33 @@ import testapi/iter { fn loop }
 pub type Codes = list.List[I32];
 
 pub fn answers(q: Atom, db: Atoms) -> subst.Substs {
-  unify.solve_all(list.of1(q), db, subst.empty())
+  unify.solve_all(list.of1(q), db, subst.empty());
 }
 
 fn holds_code(codes: Codes, code: I32) -> Bool {
-  list.any(codes, .(c: I32) { eq_i32(c, code) })
+  list.any(codes, .(c: I32) { eq_i32(c, code) });
 }
 
 rec(loop) fn vars_from(args: Args, acc: Codes) -> Codes {
-  match(args.>list.List.get) {
+  match (args.>list.List.get) {
     (
-    , .(t: Term, rest: Args) {
-        match(t) {
-          (
-          , .(_k: T_const) { recur vars_from(rest, acc) }
-          , .(v: T_var) {
-              if(holds_code(acc, v.>select { T_var.get })) {
-                recur vars_from(rest, acc)
-              } else {
-                recur vars_from(rest, list.snoc(acc, v.>select { T_var.get }))
-              }
-            }
-          )
+      , .(t: Term, rest: Args) {
+          match (t) {
+            (
+              , .(_k: T_const) { recur vars_from(rest, acc) }
+              , .(v: T_var) {
+                  if (holds_code(acc, v.>select { T_var.get })) {
+                    recur vars_from(rest, acc);
+                  } else {
+                    recur vars_from(rest, list.snoc(acc, v.>select { T_var.get }));
+                  };
+                }
+              );
+          };
         }
-      }
-    , .(_empty: .) { acc }
-    )
-  }
+      , .(_empty: .) { acc }
+      );
+  };
 }
 
 /// In order of first occurrence, and deduplicated - a variable written

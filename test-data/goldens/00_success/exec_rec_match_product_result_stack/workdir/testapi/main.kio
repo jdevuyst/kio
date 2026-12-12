@@ -8,11 +8,11 @@ import testapi/fmt { fn int_to_string }
 import testapi/io { fn print }
 
 fn first(report: Report) -> I32 {
-  report.>select { First.get }
+  report.>select { First.get };
 }
 
 fn second(report: Report) -> I32 {
-  report.>select { Second.get }
+  report.>select { Second.get };
 }
 
 pub fn main() {
@@ -26,5 +26,5 @@ pub fn main() {
   print(int_to_string(first(pending)));
   print(", ");
   print(int_to_string(second(pending)));
-  print("]\n")
+  print("]\n");
 }

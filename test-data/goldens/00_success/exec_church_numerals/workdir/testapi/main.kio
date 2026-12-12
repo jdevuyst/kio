@@ -13,15 +13,15 @@ import testapi/io { fn print }
 type Nat = [A] ((A -> A) & A) -> A;
 
 fn zero() -> Nat {
-  .[A](_f, x) { x }
+  .[A](_f, x) { x };
 }
 
 fn succ(n: Nat) -> Nat {
-  .[A](f, x) { f(n[A](f, x)) }
+  .[A](f, x) { f(n[A](f, x)) };
 }
 
 fn plus(m: Nat, n: Nat) -> Nat {
-  .[A](f, x) { m[A](f, n[A](f, x)) }
+  .[A](f, x) { m[A](f, n[A](f, x)) };
 }
 
 // `mul m n = ΛA. λf. λx. m A (n A f) x`. Within-layer partial
@@ -29,12 +29,12 @@ fn plus(m: Nat, n: Nat) -> Nat {
 // `.(y) { n[A](f, y) }` that applies one type and two value operands.
 fn mul(m: Nat, n: Nat) -> Nat {
   .[A](f, x) {
-    m[A](.(y) { n[A](f, y) }, x)
-  }
+    m[A](.(y) { n[A](f, y) }, x);
+  };
 }
 
 fn to_int(n: Nat) -> I32 {
-  n[I32](.(x) { add_i32(x, 1[I32]) }, 0[I32])
+  n[I32](.(x) { add_i32(x, 1[I32]) }, 0[I32]);
 }
 
 pub fn main() {
@@ -43,5 +43,5 @@ pub fn main() {
   print(int_to_string(to_int(plus(two, three))));
   print("\n"[String]);
   print(int_to_string(to_int(mul(two, three))));
-  print("\n"[String])
+  print("\n"[String]);
 }

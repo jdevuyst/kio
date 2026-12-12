@@ -27,22 +27,22 @@ type { F: I32 { pub mk; pub get } }
 // nested per-factor `__either__` sum dispatches over the scrutinee
 // spine — not a flat 8-way DNF decision.
 fn handle(p: (A | B) & (C | D) & (E | F)) -> String {
-  match(p) {
+  match (p) {
     (
-    , .(_x: A, _y: C, _z: E) { "ace\n" }
-    , .(_x: A, _y: C, _z: F) { "acf\n" }
-    , .(_x: A, _y: D, _z: E) { "ade\n" }
-    , .(_x: A, _y: D, _z: F) { "adf\n" }
-    , .(_x: B, _y: C, _z: E) { "bce\n" }
-    , .(_x: B, _y: C, _z: F) { "bcf\n" }
-    , .(_x: B, _y: D, _z: E) { "bde\n" }
-    , .(_x: B, _y: D, _z: F) { "bdf\n" }
-    )
-  }
+      , .(_x: A, _y: C, _z: E) { "ace\n" }
+      , .(_x: A, _y: C, _z: F) { "acf\n" }
+      , .(_x: A, _y: D, _z: E) { "ade\n" }
+      , .(_x: A, _y: D, _z: F) { "adf\n" }
+      , .(_x: B, _y: C, _z: E) { "bce\n" }
+      , .(_x: B, _y: C, _z: F) { "bcf\n" }
+      , .(_x: B, _y: D, _z: E) { "bde\n" }
+      , .(_x: B, _y: D, _z: F) { "bdf\n" }
+      );
+  };
 }
 
 pub fn main() {
   // Build (B, C, F) — exercises the "bcf" clause.
   let p = (widen_sum(B.mk(0))[A | B], widen_sum(C.mk(0))[C | D], widen_sum(F.mk(0))[E | F]);
-  print(handle(p))
+  print(handle(p));
 }

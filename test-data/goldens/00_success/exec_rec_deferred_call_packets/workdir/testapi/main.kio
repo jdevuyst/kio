@@ -8,8 +8,8 @@ import testapi/text { fn string_concat }
 
 rec(loop) fn render(condition: Bool) -> String {
   let children =
-    if(condition) { string_concat("(", string_concat(recur(cont) render(.f), ")")) } else { "" };
-  children
+    if (condition) { string_concat("(", string_concat(recur(cont) render(.f), ")")) } else { "" };
+  children;
 }
 
 pub fn main() { print(render(.t)); print("\n") }

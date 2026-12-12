@@ -10,5 +10,5 @@ fn witness() { same(make(0[I32]), (1[I32], ())) }
 
 equiv inferred_host_result() {
   witness();
-  ()
+  ();
 }

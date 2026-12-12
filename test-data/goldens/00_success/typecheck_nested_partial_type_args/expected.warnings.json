@@ -4,7 +4,7 @@
     "source": [
       ["main.kio", "UnusedPrivateDeclaration", 14, 18, "view"],
       ["main.kio", "UnusedPrivateDeclaration", 72, 80, "pair_fst"],
-      ["main.kio", "UnusedPrivateDeclaration", 151, 154, "run"]
+      ["main.kio", "UnusedPrivateDeclaration", 152, 155, "run"]
     ]
   }
 }

@@ -23,7 +23,7 @@ pub type Work = {
   Used_col: Array[I32];
   Used_box: Array[I32];
   Stack_cell: Array[I32];
-  Stack_digit: Array[I32]
+  Stack_digit: Array[I32];
 };
 
 /// What the search proved. `Exhausted` means the step budget ran out

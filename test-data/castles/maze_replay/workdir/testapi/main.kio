@@ -22,7 +22,7 @@ import maze/replay {
   fn py;
   fn score;
   fn start_player;
-  fn step
+  fn step;
 }
 import maze/world { fn checksum; fn goal_x; fn goal_y }
 import testapi { type Bool; type I32; type String }
@@ -46,33 +46,33 @@ fn dims(w: I32, h: I32) -> String { cat(num(w), cat("x", num(h))) }
 /// EOF or unparseable input. The fixture's settings are well-formed, so
 /// the fallback only guards against a short or malformed fixture.
 fn read_int(fallback: I32) -> I32 {
-  match(read_ascii_line()) {
+  match (read_ascii_line()) {
     (
-    , .(s: String) {
-        match(string_to_int(s)) {
-          (.(n: I32) { n }, .(_bad: .) { fallback })
+      , .(s: String) {
+          match (string_to_int(s)) {
+            (.(n: I32) { n }, .(_bad: .) { fallback });
+          };
         }
-      }
-    , .(_eof: .) { fallback }
-    )
-  }
+      , .(_eof: .) { fallback }
+      );
+  };
 }
 
 /// Replay up to `remaining` commands, reading one per line and threading
 /// the player through `maze/replay`'s pure `step`. Stops early at EOF.
 rec(loop) fn replay(seed: I32, w: I32, h: I32, remaining: I32, p: Ledger) -> Ledger {
-  if(leq_i32(remaining, 0)) {
-    p
-  } else match(read_ascii_line()) {
+  if (leq_i32(remaining, 0)) {
+    p;
+  } else match (read_ascii_line()) {
     (
-    , .(cmd: String) { recur replay(seed, w, h, sub_i32(remaining, 1), step(seed, w, h, p, cmd)) }
-    , .(_eof: .) { p }
-    )
-  }
+      , .(cmd: String) { recur replay(seed, w, h, sub_i32(remaining, 1), step(seed, w, h, p, cmd)) }
+      , .(_eof: .) { p }
+      );
+  };
 }
 
 fn yes_no(b: Bool) -> String {
-  if(b) { "escaped" } else { "stranded" }
+  if (b) { "escaped" } else { "stranded" };
 }
 
 pub fn main() {
@@ -91,5 +91,5 @@ pub fn main() {
   line("moves", num(moves(final)));
   line("bumps", num(bumps(final)));
   line("score", num(score(final)));
-  line("status", yes_no(escaped(w, h, final)))
+  line("status", yes_no(escaped(w, h, final)));
 }

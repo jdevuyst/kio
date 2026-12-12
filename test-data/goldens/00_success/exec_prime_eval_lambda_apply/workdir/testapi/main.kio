@@ -12,10 +12,10 @@ import testapi/text { fn string_concat }
 // interpreter resolves the application against the lambda's own binder, so
 // the dyn-load-prime differential agrees with compile-and-run.
 fn line(label: String, n: I32) {
-  print(string_concat(label, string_concat(int_to_string(n), "\n")))
+  print(string_concat(label, string_concat(int_to_string(n), "\n")));
 }
 
 pub fn main() {
   line("r=", .(x: I32) { add_i32(x, 1) }(41));
-  line("sum=", .(a: I32, b: I32) { add_i32(a, b) }(6, 9))
+  line("sum=", .(a: I32, b: I32) { add_i32(a, b) }(6, 9));
 }

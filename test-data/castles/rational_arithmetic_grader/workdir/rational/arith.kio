@@ -14,7 +14,7 @@ import testapi/arith as arith;
 /// evaluator thread every node through a single combinator instead of one per
 /// operator.
 fn reduced(numerator: I32, denominator: I32) -> Eval {
-  core.reduce(core.fraction(numerator, denominator))
+  core.reduce(core.fraction(numerator, denominator));
 }
 
 fn parts(value: Rational) -> I32 & I32 { (core.numerator_of(value), core.denominator_of(value)) }
@@ -25,16 +25,16 @@ fn parts(value: Rational) -> I32 & I32 { (core.numerator_of(value), core.denomin
 fn cross(left: Rational, right: Rational, join: (I32 & I32) -> I32) -> Eval {
   let .(left_num: I32, left_den: I32) = parts(left);
   let .(right_num: I32, right_den: I32) = parts(right);
-  reduced(
-  , join(arith.mul(left_num, right_den), arith.mul(right_num, left_den))
-  , arith.mul(left_den, right_den)
-  )
+  reduced (
+    , join(arith.mul(left_num, right_den), arith.mul(right_num, left_den))
+    , arith.mul(left_den, right_den)
+    );
 }
 
 /// `a/b * c/d` is `ac/bd`, multiplying the parts straight across.
 fn across(left: Rational, right_num: I32, right_den: I32) -> Eval {
   let .(left_num: I32, left_den: I32) = parts(left);
-  reduced(arith.mul(left_num, right_num), arith.mul(left_den, right_den))
+  reduced(arith.mul(left_num, right_num), arith.mul(left_den, right_den));
 }
 
 pub fn add(left: Rational, right: Rational) -> Eval { cross(left, right, arith.add) }
@@ -42,7 +42,7 @@ pub fn add(left: Rational, right: Rational) -> Eval { cross(left, right, arith.a
 pub fn sub(left: Rational, right: Rational) -> Eval { cross(left, right, arith.sub) }
 
 pub fn mul(left: Rational, right: Rational) -> Eval {
-  across(left, core.numerator_of(right), core.denominator_of(right))
+  across(left, core.numerator_of(right), core.denominator_of(right));
 }
 
 /// Dividing is multiplying by the reciprocal, which is the same operation with
@@ -50,5 +50,5 @@ pub fn mul(left: Rational, right: Rational) -> Eval {
 /// check: a zero divisor has a zero numerator, so swapping lands the zero in the
 /// denominator, where `core.reduce` already knows to report it.
 pub fn div(left: Rational, right: Rational) -> Eval {
-  across(left, core.denominator_of(right), core.numerator_of(right))
+  across(left, core.denominator_of(right), core.numerator_of(right));
 }

@@ -1,7 +1,7 @@
 dep fmtlib;
 
 source {
-  path "../library/fmtlib/fmtlib.pkg.kio"
+  path "../library/fmtlib/fmtlib.pkg.kio";
 }
 
 rehost fmtlib/show to testapi/fmt;

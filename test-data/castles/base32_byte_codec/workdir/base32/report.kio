@@ -28,49 +28,49 @@ fn num(value: I32) -> String { int_to_string(value) }
 fn field(name: String, value: String) -> String { cat3("  ", name, cat3(": ", value, "\n")) }
 
 rec(loop) fn spaced(payload: alphabet.Bytes, gap: String, done: String) -> String {
-  match(payload.>list.List.get) {
+  match (payload.>list.List.get) {
     (
-    , .(byte: I32, rest: alphabet.Bytes) { recur spaced(rest, " ", cat3(done, gap, num(byte))) }
-    , .(_empty: .) { done }
-    )
-  }
+      , .(byte: I32, rest: alphabet.Bytes) { recur spaced(rest, " ", cat3(done, gap, num(byte))) }
+      , .(_empty: .) { done }
+      );
+  };
 }
 
 /// The payload as space-separated decimals.
 fn show_bytes(payload: alphabet.Bytes) -> String { spaced(payload, "", "") }
 
 rec(loop) fn fused(glyphs: alphabet.Glyphs, done: String) -> String {
-  match(glyphs.>list.List.get) {
+  match (glyphs.>list.List.get) {
     (
-    , .(glyph: String, rest: alphabet.Glyphs) { recur fused(rest, cat(done, glyph)) }
-    , .(_empty: .) { done }
-    )
-  }
+      , .(glyph: String, rest: alphabet.Glyphs) { recur fused(rest, cat(done, glyph)) }
+      , .(_empty: .) { done }
+      );
+  };
 }
 
 /// The transmission as one run of glyphs — they carry no separator.
 fn show_glyphs(glyphs: alphabet.Glyphs) -> String { fused(glyphs, "") }
 
 fn heading(index: I32, kind: String, size: I32, unit: String) -> String {
-  cat3("packet ", num(index), cat3(": ", kind, cat3(", ", num(size), cat3(" ", unit, "\n"))))
+  cat3("packet ", num(index), cat3(": ", kind, cat3(", ", num(size), cat3(" ", unit, "\n"))));
 }
 
 fn accepted(recovered: alphabet.Bytes) -> String {
-  field(
-  , "verdict"
-  , cat3("OK, round trip verified, ", num(list.length(recovered)), " bytes recovered")
-  )
+  field (
+    , "verdict"
+    , cat3("OK, round trip verified, ", num(list.length(recovered)), " bytes recovered")
+    );
 }
 
 fn decoded_received(recovered: alphabet.Bytes) -> String {
-  field(
-  , "verdict"
-  , cat3("OK, received transmission decoded, ", num(list.length(recovered)), " bytes recovered")
-  )
+  field (
+    , "verdict"
+    , cat3("OK, received transmission decoded, ", num(list.length(recovered)), " bytes recovered")
+    );
 }
 
 fn refused(position: I32) -> String {
-  field("verdict", cat3("REJECT, glyph ", num(position), " is outside the alphabet"))
+  field("verdict", cat3("REJECT, glyph ", num(position), " is outside the alphabet"));
 }
 
 /// One fixture's block, followed by its contribution to the running
@@ -82,92 +82,92 @@ type Entry = String & I32 & I32 & I32;
 fn round_trip(index: I32, payload: alphabet.Bytes) -> Entry {
   let glyphs = encode(payload);
   let shown =
-    cat3(
-    , heading(index, "payload", list.length(payload), "bytes")
-    , field("bytes", show_bytes(payload))
-    , field("encoded", show_glyphs(glyphs))
-    );
-  match(decode(glyphs)) {
+    cat3 (
+      , heading(index, "payload", list.length(payload), "bytes")
+      , field("bytes", show_bytes(payload))
+      , field("encoded", show_glyphs(glyphs))
+      );
+  match (decode(glyphs)) {
     (
-    , .(good: Ok) {
-        let recovered = Ok.get(good);
-        if(bytes_eq(recovered, payload)) {
-          (cat3(shown, accepted(recovered), "\n"), 1, 0, list.length(recovered))
-        } else {
-          (
-          , cat3(shown, field("verdict", "MISMATCH, the round trip lost the payload"), "\n")
-          , 0
-          , 1
-          , 0
-          )
+      , .(good: Ok) {
+          let recovered = Ok.get(good);
+          if (bytes_eq(recovered, payload)) {
+            (cat3(shown, accepted(recovered), "\n"), 1, 0, list.length(recovered));
+          } else {
+            (
+              , cat3(shown, field("verdict", "MISMATCH, the round trip lost the payload"), "\n")
+              , 0
+              , 1
+              , 0
+              );
+          };
         }
-      }
-    , .(bad: Reject) { (cat3(shown, refused(Reject.get(bad)), "\n"), 0, 1, 0) }
-    )
-  }
+      , .(bad: Reject) { (cat3(shown, refused(Reject.get(bad)), "\n"), 0, 1, 0) }
+      );
+  };
 }
 
 /// Decode a transmission that arrived off the wire. There is no payload to
 /// check it against — whether it decodes at all is the whole question.
 fn as_received(index: I32, glyphs: alphabet.Glyphs) -> Entry {
   let shown =
-    cat(
-    , heading(index, "received transmission", list.length(glyphs), "glyphs")
-    , field("received", show_glyphs(glyphs))
-    );
-  match(decode(glyphs)) {
+    cat (
+      , heading(index, "received transmission", list.length(glyphs), "glyphs")
+      , field("received", show_glyphs(glyphs))
+      );
+  match (decode(glyphs)) {
     (
-    , .(good: Ok) {
-        (cat3(shown, decoded_received(Ok.get(good)), "\n"), 1, 0, list.length(Ok.get(good)))
-      }
-    , .(bad: Reject) { (cat3(shown, refused(Reject.get(bad)), "\n"), 0, 1, 0) }
-    )
-  }
+      , .(good: Ok) {
+          (cat3(shown, decoded_received(Ok.get(good)), "\n"), 1, 0, list.length(Ok.get(good)));
+        }
+      , .(bad: Reject) { (cat3(shown, refused(Reject.get(bad)), "\n"), 0, 1, 0) }
+      );
+  };
 }
 
 fn entry_for(index: I32, fixture: Fixture) -> Entry {
-  match(fixture) {
+  match (fixture) {
     (
-    , .(source: Payload) { round_trip(index, Payload.get(source)) }
-    , .(wire: Received) { as_received(index, Received.get(wire)) }
-    )
-  }
+      , .(source: Payload) { round_trip(index, Payload.get(source)) }
+      , .(wire: Received) { as_received(index, Received.get(wire)) }
+      );
+  };
 }
 
 fn summary(ok: I32, refusals: I32, bytes: I32) -> String {
-  cat3(
-  , cat3("summary: packets ok ", num(ok), ", packets rejected ")
-  , num(refusals)
-  , cat3(", bytes recovered ", num(bytes), "\n")
-  )
+  cat3 (
+    , cat3("summary: packets ok ", num(ok), ", packets rejected ")
+    , num(refusals)
+    , cat3(", bytes recovered ", num(bytes), "\n")
+    );
 }
 
 rec(loop) {
   /// Render every fixture in order, then the closing tally.
   pub fn render(fixtures: list.List[Fixture]) -> String { recur walk(fixtures, 1, "", 0, 0, 0) };
-  fn walk(
-  , fixtures: list.List[Fixture]
-  , index: I32
-  , done: String
-  , ok: I32
-  , refusals: I32
-  , bytes: I32
-  ) -> String {
-    match(fixtures.>list.List.get) {
+  fn walk (
+    , fixtures: list.List[Fixture]
+    , index: I32
+    , done: String
+    , ok: I32
+    , refusals: I32
+    , bytes: I32
+    ) -> String {
+    match (fixtures.>list.List.get) {
       (
-      , .(fixture: Fixture, rest: list.List[Fixture]) {
-          let .(block: String, hit: I32, miss: I32, recovered: I32) = entry_for(index, fixture);
-          recur walk(
-          , rest
-          , add_i32(index, 1)
-          , cat(done, block)
-          , add_i32(ok, hit)
-          , add_i32(refusals, miss)
-          , add_i32(bytes, recovered)
-          )
-        }
-      , .(_empty: .) { cat(done, summary(ok, refusals, bytes)) }
-      )
-    }
-  }
+        , .(fixture: Fixture, rest: list.List[Fixture]) {
+            let .(block: String, hit: I32, miss: I32, recovered: I32) = entry_for(index, fixture);
+            recur walk (
+              , rest
+              , add_i32(index, 1)
+              , cat(done, block)
+              , add_i32(ok, hit)
+              , add_i32(refusals, miss)
+              , add_i32(bytes, recovered)
+              );
+          }
+        , .(_empty: .) { cat(done, summary(ok, refusals, bytes)) }
+        );
+    };
+  };
 }

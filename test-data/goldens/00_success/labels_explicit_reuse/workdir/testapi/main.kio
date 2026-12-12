@@ -13,5 +13,5 @@ type Generic[A] = Item[A];
 
 pub fn main() {
   let .(item: Generic[Reused]) = Item.mk(F.mk("agree\n"));
-  print(F.get(Item.get(item)))
+  print(F.get(Item.get(item)));
 }

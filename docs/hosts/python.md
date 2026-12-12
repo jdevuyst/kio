@@ -33,13 +33,13 @@ build {
 
   target python {
     out "out/python/";
-    baseline v3_10
-  }
+    baseline v3_10;
+  };
 }
 
 bridge {
   greeter;
-  greeter/**
+  greeter/**;
 }
 ```
 
@@ -255,13 +255,13 @@ build {
 
   target python {
     out "out/python/";
-    baseline v3_10
-  }
+    baseline v3_10;
+  };
 }
 
 bridge {
   greeter;
-  greeter/**
+  greeter/**;
 }
 ```
 

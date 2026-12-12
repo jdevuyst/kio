@@ -20,10 +20,15 @@ pub fn none() -> Opt { Opt.mk(widen_sum(())) }
 // caller does the projection through the imported type
 // (`value.>Opt.get`); this helper renders the resulting sum.
 pub fn show(payload: String | .) {
-  print(string_concat(
-  , match(payload) {
-      (.(s: String) { string_concat("some(", string_concat(s, ")")) }, .(_empty: .) { "none" })
-    }
-  , "\n"
-  ))
+  print (
+    , string_concat (
+        , match (payload) {
+            (
+              , .(s: String) { string_concat("some(", string_concat(s, ")")) }
+              , .(_empty: .) { "none" }
+              );
+          }
+        , "\n"
+        )
+    );
 }

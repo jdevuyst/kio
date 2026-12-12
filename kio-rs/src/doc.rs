@@ -84,6 +84,9 @@ pub enum Doc {
     /// width plus the current column exceeds the renderer's width
     /// budget, break instead.
     Group(Rc<Doc>),
+    /// A singleton list expands only when its item would actually break.
+    /// A closing delimiter may take an otherwise compact line past the budget.
+    SingletonList { compact: Rc<Doc>, expanded: Rc<Doc> },
     /// An executable braced block. Flat candidates may contain sibling
     /// blocks, but never an executable block inside another one.
     ExecutableBlock(Rc<Doc>),
@@ -224,16 +227,58 @@ pub fn join<I: IntoIterator<Item = Doc>>(sep: Doc, parts: I) -> Doc {
     acc
 }
 
+/// The opening delimiter can attach differently in each layout. A plain
+/// delimiter uses the same spelling for both.
+pub struct ListOpener {
+    compact: Doc,
+    pub expanded: Doc,
+}
+
+impl ListOpener {
+    pub fn attached() -> Self {
+        Self {
+            compact: text("("),
+            expanded: text(" ("),
+        }
+    }
+}
+
+impl From<Doc> for ListOpener {
+    fn from(delimiter: Doc) -> Self {
+        Self {
+            compact: delimiter.clone(),
+            expanded: delimiter,
+        }
+    }
+}
+
+/// An indivisible singleton can exceed the width without acquiring a comma.
+pub fn can_break(doc: &Doc) -> bool {
+    match doc {
+        Doc::Empty | Doc::Text(_) => false,
+        Doc::Line { .. } => true,
+        Doc::FlatAlt(_, broken)
+        | Doc::SingletonList {
+            expanded: broken, ..
+        } => can_break(broken),
+        Doc::Align(child)
+        | Doc::Group(child)
+        | Doc::Nest(_, child)
+        | Doc::ExecutableBlock(child) => can_break(child),
+        Doc::Concat(parts) => parts.iter().any(can_break),
+    }
+}
+
 /// Build a comma-separated list with the canonical A1 layout —
 /// flat `(a, b, c)` if the whole group fits in the renderer's
 /// width budget, else broken to leading-comma multi-line:
 ///
 /// ```text
 /// (
-/// , a
-/// , b
-/// , c
-/// )
+///   , a
+///   , b
+///   , c
+///   )
 /// ```
 ///
 /// `open` and `close` are the opener/closer texts (typically `"("`
@@ -246,8 +291,8 @@ pub fn join<I: IntoIterator<Item = Doc>>(sep: Doc, parts: I) -> Doc {
 /// content column.
 ///
 /// **Single-element lists.** If `items.len() == 1`, the helper
-/// emits the item single-line regardless of width — A1's
-/// "single-line at 0–1 items unconditionally" rule overrides.
+/// keeps an indivisible item together, even beyond the width budget.
+/// A multiline item gives the enclosing group a broken layout too.
 /// **Empty lists** emit `open close` with no separators.
 pub fn comma_list<I: IntoIterator<Item = Doc>>(open: Doc, items: I, close: Doc) -> Doc {
     comma_list_with_padding(open, items, close, false)
@@ -256,45 +301,52 @@ pub fn comma_list<I: IntoIterator<Item = Doc>>(open: Doc, items: I, close: Doc) 
 /// Symbol-run delimiters need spaces in the flat layout to remain distinct
 /// lexical tokens. Broken layout already supplies those boundaries as newlines.
 pub fn comma_list_with_padding<I: IntoIterator<Item = Doc>>(
-    open: Doc,
+    open: impl Into<ListOpener>,
     items: I,
     close: Doc,
     padded: bool,
 ) -> Doc {
+    let open = open.into();
     let items: Vec<Doc> = items.into_iter().collect();
     let padding = if padded { text(" ") } else { empty() };
     let flat = concat_all([
-        open.clone(),
+        open.compact,
         padding.clone(),
         join(text(", "), items.clone()),
         if items.is_empty() { empty() } else { padding },
         close.clone(),
     ]);
-    if items.len() <= 1 {
-        // A1: 0 or 1 items always single-line, no width check.
+    if items.is_empty() || (items.len() == 1 && !can_break(&items[0])) {
         return flat;
     }
 
+    let singleton = items.len() == 1;
     let broken = broken_comma_list(
-        open,
+        open.expanded,
         items.into_iter().map(|item| (empty(), item)),
         empty(),
         close,
     );
 
-    group(flat_alt(flat, broken))
+    if singleton {
+        Doc::SingletonList {
+            compact: Rc::new(flat),
+            expanded: Rc::new(broken),
+        }
+    } else {
+        group(flat_alt(flat, broken))
+    }
 }
 
-/// A1's comma rail and closer inherit the introducing line's base. Only
-/// item content nests, to account for its comma-and-space prefix. Leading
-/// and closing comments occupy the same rail as their owned boundary.
+/// The commas, boundary comments and closer sit two columns inside the
+/// introducing line. A multiline item nests again after its comma and space.
 pub fn broken_comma_list(
     open: Doc,
     items: impl IntoIterator<Item = (Doc, Doc)>,
     trailing: Doc,
     close: Doc,
 ) -> Doc {
-    let mut parts = vec![open];
+    let mut parts = Vec::new();
     for (leading, item) in items {
         parts.extend([hardline(), leading, text(", "), nest(2, item)]);
     }
@@ -302,7 +354,7 @@ pub fn broken_comma_list(
         parts.extend([hardline(), trailing]);
     }
     parts.extend([hardline(), close]);
-    concat_all(parts)
+    concat(open, nest(2, concat_all(parts)))
 }
 
 // ---- rendering -----------------------------------------------------------
@@ -388,6 +440,14 @@ fn render_doc(doc: &Doc, mode: &Mode, indent: usize, width: usize, cursor: &mut 
             Mode::Flat => render_doc(flat, mode, indent, width, cursor),
             Mode::Break => render_doc(broken, mode, indent, width, cursor),
         },
+        Doc::SingletonList { compact, expanded } => {
+            let mut remaining = width.saturating_sub(cursor.col);
+            if stays_on_line(compact, Mode::Flat, &mut remaining) {
+                render_doc(compact, &Mode::Flat, indent, width, cursor);
+            } else {
+                render_doc(expanded, &Mode::Break, indent, width, cursor);
+            }
+        }
         Doc::Nest(n, inner) => render_doc(inner, mode, indent + n, width, cursor),
         Doc::Align(inner) => render_doc(inner, mode, cursor.col, width, cursor),
         Doc::ExecutableBlock(inner) => render_doc(inner, mode, indent, width, cursor),
@@ -407,6 +467,48 @@ fn render_doc(doc: &Doc, mode: &Mode, indent: usize, width: usize, cursor: &mut 
             }
         }
     }
+}
+
+/// Predict the first newline while allowing indivisible text to exceed the
+/// budget. Nested groups make the same width decision as in actual rendering.
+fn stays_on_line(doc: &Doc, mode: Mode, remaining: &mut usize) -> bool {
+    let width = match doc {
+        Doc::Empty => return true,
+        Doc::Text(value) => value.chars().count(),
+        Doc::Line { flat, hard } => {
+            if *hard || matches!(mode, Mode::Break) {
+                return false;
+            }
+            flat.chars().count()
+        }
+        Doc::FlatAlt(flat, broken) => {
+            let selected = if matches!(mode, Mode::Flat) {
+                flat
+            } else {
+                broken
+            };
+            return stays_on_line(selected, mode, remaining);
+        }
+        Doc::Group(child) => {
+            let mode = if fits(child, *remaining) {
+                Mode::Flat
+            } else {
+                Mode::Break
+            };
+            return stays_on_line(child, mode, remaining);
+        }
+        Doc::SingletonList { compact, .. } => return stays_on_line(compact, Mode::Flat, remaining),
+        Doc::Nest(_, child) | Doc::Align(child) | Doc::ExecutableBlock(child) => {
+            return stays_on_line(child, mode, remaining);
+        }
+        Doc::Concat(parts) => {
+            return parts
+                .iter()
+                .all(|piece| stays_on_line(piece, mode, remaining));
+        }
+    };
+    *remaining = remaining.saturating_sub(width);
+    true
 }
 
 /// Could `doc`'s flattened form fit in `remaining` columns? The walk
@@ -442,7 +544,9 @@ fn fits_inner(doc: &Doc, budget: &mut isize, block_depth: usize) -> bool {
         // The fits-check measures the flat (first) sub-doc; the
         // broken alternative is consulted only at render time when
         // the enclosing group has chosen to break.
-        Doc::FlatAlt(flat, _) => fits_inner(flat, budget, block_depth),
+        Doc::FlatAlt(flat, _) | Doc::SingletonList { compact: flat, .. } => {
+            fits_inner(flat, budget, block_depth)
+        }
         Doc::Nest(_, inner) | Doc::Align(inner) | Doc::Group(inner) => {
             fits_inner(inner, budget, block_depth)
         }
@@ -580,6 +684,21 @@ mod tests {
     }
 
     #[test]
+    fn singleton_expands_only_when_its_item_breaks_at_the_call_site() {
+        let inner = concat(
+            text("f"),
+            comma_list(text("("), [text("a"), text("b")], text(")")),
+        );
+        let outer = concat(
+            text("outer"),
+            comma_list_with_padding(ListOpener::attached(), [inner], text(")"), false),
+        );
+        // The inner closer fits in column 13, although the outer closer doesn't.
+        assert_eq!(render(&outer, 13), "outer(f(a, b))");
+        assert_eq!(render(&outer, 12), "outer (\n  , f(a, b)\n  )");
+    }
+
+    #[test]
     fn comma_list_fits_renders_flat() {
         let d = comma_list(text("("), vec![text("a"), text("b"), text("c")], text(")"));
         assert_eq!(render(&d, 80), "(a, b, c)");
@@ -587,13 +706,13 @@ mod tests {
 
     #[test]
     fn comma_list_overflow_breaks_to_a1() {
-        // Three 30-char items, 50-col budget — broken form fires.
+        // The three items and their separators exceed ten columns.
         let d = comma_list(
             text("("),
             vec![text("xxxx"), text("yyyy"), text("zzzz")],
             text(")"),
         );
-        assert_eq!(render(&d, 10), "(\n, xxxx\n, yyyy\n, zzzz\n)");
+        assert_eq!(render(&d, 10), "(\n  , xxxx\n  , yyyy\n  , zzzz\n  )");
     }
 
     #[test]
@@ -602,9 +721,12 @@ mod tests {
         let outer = comma_list(text("outer("), [text("a"), inner], text(")"));
         assert_eq!(
             render(&outer, 12),
-            "outer(\n, a\n, inner(\n  , first\n  , second\n  )\n)"
+            "outer(\n  , a\n  , inner(\n      , first\n      , second\n      )\n  )"
         );
-        assert_eq!(render(&outer, 24), "outer(\n, a\n, inner(first, second)\n)");
+        assert_eq!(
+            render(&outer, 24),
+            "outer(\n  , a\n  , inner(first, second)\n  )"
+        );
     }
 
     #[test]

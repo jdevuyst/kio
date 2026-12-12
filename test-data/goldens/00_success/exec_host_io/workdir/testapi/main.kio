@@ -6,5 +6,5 @@ import testapi/io { fn print }
 import testapi/text { fn string_concat }
 
 pub fn main() {
-  print(string_concat("2 + 3 = ", string_concat(int_to_string(add_i32(2, 3)), "\n")))
+  print(string_concat("2 + 3 = ", string_concat(int_to_string(add_i32(2, 3)), "\n")));
 }

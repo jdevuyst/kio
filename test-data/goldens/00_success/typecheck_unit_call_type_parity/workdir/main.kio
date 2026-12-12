@@ -48,7 +48,7 @@ fn exercise_poly_value(function: [A] A -> A) {
   ().>function[.];
   ().>>function[.];
   function[.].<();
-  function[.].<<()
+  function[.].<<();
 }
 
 fn exercise_nil_value(function: [A] . -> A) {
@@ -56,13 +56,13 @@ fn exercise_nil_value(function: [A] . -> A) {
   consume_token(host_nil[Token]());
   consume_token(function[Token]());
   consume_token(function[Token](()));
-  consume_token(().>function[Token])
+  consume_token(().>function[Token]);
 }
 
 fn exercise_unit_value(function: [A] . -> .) {
   consume_unit_function(function[Token]);
   function[Token](());
-  ().>function[Token]
+  ().>function[Token];
 }
 
 pub fn check() {
@@ -136,5 +136,5 @@ pub fn check() {
   boxed.>Box.get;
   boxed.>>Box.get;
   Box.get.<boxed;
-  Box.get.<<boxed
+  Box.get.<<boxed;
 }

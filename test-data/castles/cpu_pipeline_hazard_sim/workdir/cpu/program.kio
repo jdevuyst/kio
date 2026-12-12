@@ -29,7 +29,7 @@ import cpu/isa {
   fn i_mul;
   fn i_nop;
   fn i_store;
-  fn i_sub
+  fn i_sub;
 }
 import testapi { type Array }
 import testapi/array { fn array_make_empty; fn array_push }
@@ -53,5 +53,5 @@ pub fn build() -> Array[Instr] {
   array_push(code, i_store(7, 4));
   array_push(code, i_halt());
   array_push(code, i_loadi(7, -1));
-  code
+  code;
 }

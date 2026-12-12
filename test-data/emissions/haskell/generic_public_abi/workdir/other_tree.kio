@@ -7,5 +7,5 @@ pub rec type { Branch: . | Branch { mk; get } }
 pub rec type { Node: . | Node { pub mk; pub get } }
 
 pub fn branch_wrapped() -> Branch & . {
-  __pair__[Branch][.](Branch.mk(__left__[.][Branch](())), ())
+  __pair__[Branch][.](Branch.mk(__left__[.][Branch](())), ());
 }

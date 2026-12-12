@@ -11,7 +11,7 @@ pub type Mixed[A] = Foo[A] & Peer[A];
 
 pub fn mixed_peer[A](row: Mixed[A], next: Peer[A] -> A) -> A {
   let function = row.>select { Peer.get[A] };
-  function(next)
+  function(next);
 }
 
 pub fn read_foo[A](value: Foo[A], next: Foo[A] -> A) -> A { Foo.get(value)(next) }

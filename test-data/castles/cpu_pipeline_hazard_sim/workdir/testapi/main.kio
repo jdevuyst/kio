@@ -25,16 +25,20 @@ import cpu/report {
   fn line;
   fn pipeline_header;
   fn program_listing;
-  fn yes_no
+  fn yes_no;
 }
 
 pub fn main() {
   let prog = build();
   line("cpu_pipeline_hazard_sim");
-  line("a five-stage in-order pipeline: IF ID EX MEM WB, one instruction per "
-       "stage");
-  line("`--` in a stage column means the stage is empty that cycle: filling, "
-       "draining,");
+  line (
+    , "a five-stage in-order pipeline: IF ID EX MEM WB, one instruction per "
+      "stage"
+    );
+  line (
+    , "`--` in a stage column means the stage is empty that cycle: filling, "
+      "draining,"
+    );
   line("a bubble a stall pushed in, or a slot a taken branch squashed");
   blank();
   heading("program");
@@ -71,5 +75,5 @@ pub fn main() {
   labeled("results identical", yes_no(and(regs_agree, mem_agree)));
   blank();
   heading("headline");
-  headline(off, on)
+  headline(off, on);
 }

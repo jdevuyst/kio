@@ -9,5 +9,5 @@ pub fn main() {
   let items = array.array_make_filled(3, "filled"[String]);
   array.array_clear(items);
   io.print(fmt.int_to_string(array.array_len(items)));
-  io.print("\n")
+  io.print("\n");
 }

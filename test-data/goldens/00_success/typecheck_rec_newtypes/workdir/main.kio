@@ -12,5 +12,5 @@ fn empty() -> Tree { Tree.mk(__left__[.][Tree](())) }
 
 rec {
   type { Even: . | Odd { pub mk; pub get } };
-  type { Odd: . | Even { pub mk; pub get } }
+  type { Odd: . | Even { pub mk; pub get } };
 }

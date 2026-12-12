@@ -10,10 +10,10 @@ import testapi/io { fn print }
 type { Five: (I32 & I32 & I32 & I32 & I32) -> I32 { pub mk; pub get } }
 
 fn five_sum() -> Five {
-  Five.mk(.(a, b, c, d, e) { add_i32(add_i32(add_i32(add_i32(a, b), c), d), e) })
+  Five.mk(.(a, b, c, d, e) { add_i32(add_i32(add_i32(add_i32(a, b), c), d), e) });
 }
 
 pub fn main() {
   let f = five_sum();
-  print(int_to_string(Five.get(f)(1[I32], 2[I32], 3[I32], 4[I32], 5[I32])))
+  print(int_to_string(Five.get(f)(1[I32], 2[I32], 3[I32], 4[I32], 5[I32])));
 }

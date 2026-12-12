@@ -42,7 +42,7 @@ pub fn pad() -> String { "=" }
 pub fn is_pad(glyph: String) -> Bool { string_eq(glyph, pad()) }
 
 fn push(rest: list.List[Entry], value: I32, glyph: String) -> list.List[Entry] {
-  list.cons((value, glyph), rest)
+  list.cons((value, glyph), rest);
 }
 
 /// The alphabet, low value first. `A`-`Z` cover 0-25 and `2`-`7` cover
@@ -51,39 +51,41 @@ fn push(rest: list.List[Entry], value: I32, glyph: String) -> list.List[Entry] {
 /// 32-entry alphabet. Each `push` prepends, so the chain is written in
 /// value order and reversed once at the end.
 fn table() -> list.List[Entry] {
-  list.reverse(list.nil[Entry]
-    .>push(0, "A")
-    .>push(1, "B")
-    .>push(2, "C")
-    .>push(3, "D")
-    .>push(4, "E")
-    .>push(5, "F")
-    .>push(6, "G")
-    .>push(7, "H")
-    .>push(8, "I")
-    .>push(9, "J")
-    .>push(10, "K")
-    .>push(11, "L")
-    .>push(12, "M")
-    .>push(13, "N")
-    .>push(14, "O")
-    .>push(15, "P")
-    .>push(16, "Q")
-    .>push(17, "R")
-    .>push(18, "S")
-    .>push(19, "T")
-    .>push(20, "U")
-    .>push(21, "V")
-    .>push(22, "W")
-    .>push(23, "X")
-    .>push(24, "Y")
-    .>push(25, "Z")
-    .>push(26, "2")
-    .>push(27, "3")
-    .>push(28, "4")
-    .>push(29, "5")
-    .>push(30, "6")
-    .>push(31, "7"))
+  list.reverse (
+    , list.nil[Entry]
+        .> push(0, "A")
+        .> push(1, "B")
+        .> push(2, "C")
+        .> push(3, "D")
+        .> push(4, "E")
+        .> push(5, "F")
+        .> push(6, "G")
+        .> push(7, "H")
+        .> push(8, "I")
+        .> push(9, "J")
+        .> push(10, "K")
+        .> push(11, "L")
+        .> push(12, "M")
+        .> push(13, "N")
+        .> push(14, "O")
+        .> push(15, "P")
+        .> push(16, "Q")
+        .> push(17, "R")
+        .> push(18, "S")
+        .> push(19, "T")
+        .> push(20, "U")
+        .> push(21, "V")
+        .> push(22, "W")
+        .> push(23, "X")
+        .> push(24, "Y")
+        .> push(25, "Z")
+        .> push(26, "2")
+        .> push(27, "3")
+        .> push(28, "4")
+        .> push(29, "5")
+        .> push(30, "6")
+        .> push(31, "7")
+    );
 }
 
 rec(loop) {
@@ -96,16 +98,16 @@ rec(loop) {
   /// quietly encoding as some other valid glyph.
   pub fn glyph_of(value: I32) -> String { recur by_value(table(), value) };
   fn by_value(entries: list.List[Entry], value: I32) -> String {
-    match(entries.>list.List.get) {
+    match (entries.>list.List.get) {
       (
-      , .(head: Entry, rest: list.List[Entry]) {
-          let .(carried: I32, glyph: String) = head;
-          if(bits.int_eq(carried, value)) { glyph } else { recur by_value(rest, value) }
-        }
-      , .(_empty: .) { "#" }
-      )
-    }
-  }
+        , .(head: Entry, rest: list.List[Entry]) {
+            let .(carried: I32, glyph: String) = head;
+            if (bits.int_eq(carried, value)) { glyph } else { recur by_value(rest, value) };
+          }
+        , .(_empty: .) { "#" }
+        );
+    };
+  };
 }
 
 rec(loop) {
@@ -113,14 +115,18 @@ rec(loop) {
   /// in the alphabet at all — the corruption the decoder reports.
   pub fn value_of(glyph: String) -> I32 | . { recur by_glyph(table(), glyph) };
   fn by_glyph(entries: list.List[Entry], glyph: String) -> I32 | . {
-    match(entries.>list.List.get) {
+    match (entries.>list.List.get) {
       (
-      , .(head: Entry, rest: list.List[Entry]) {
-          let .(carried: I32, spelling: String) = head;
-          if(string_eq(spelling, glyph)) { widen_sum(carried) } else { recur by_glyph(rest, glyph) }
-        }
-      , .(_empty: .) { widen_sum(()) }
-      )
-    }
-  }
+        , .(head: Entry, rest: list.List[Entry]) {
+            let .(carried: I32, spelling: String) = head;
+            if (string_eq(spelling, glyph)) {
+              widen_sum(carried);
+            } else {
+              recur by_glyph(rest, glyph);
+            };
+          }
+        , .(_empty: .) { widen_sum(()) }
+        );
+    };
+  };
 }

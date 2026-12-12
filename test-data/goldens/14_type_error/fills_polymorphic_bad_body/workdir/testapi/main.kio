@@ -10,9 +10,9 @@ type { Box[A]: A { mk; get } }
 fn label[A](value: Box[A]) -> String { "matched\n" }
 
 fn handle(value: Box[I32] | Box[String]) -> String {
-  match(value) {
-    .[A](boxed: Box[A]) { () }
-  }
+  match (value) {
+    .[A](boxed: Box[A]) { () };
+  };
 }
 
 pub fn main() { print(handle(widen_sum(Box.mk(42)))); print(handle(widen_sum(Box.mk("text")))) }

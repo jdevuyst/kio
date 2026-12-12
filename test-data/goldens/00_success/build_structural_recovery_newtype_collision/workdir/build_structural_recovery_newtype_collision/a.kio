@@ -2,7 +2,7 @@ mod build_structural_recovery_newtype_collision/a;
 
 rec {
   pub type { Foo: Peer { pub mk; pub get } };
-  pub type { Peer: Foo { pub mk; pub get } }
+  pub type { Peer: Foo { pub mk; pub get } };
 }
 
 pub type { Hed: . { pub mk; pub get } }

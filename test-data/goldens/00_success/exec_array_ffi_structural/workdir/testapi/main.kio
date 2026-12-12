@@ -17,85 +17,90 @@ import testapi/text { fn string_concat }
 // crosses the FFI as a Rust-native record / enum (or a JS object)
 // and is reconstructed when read back via `array_get`.
 fn render_array[A](show: A -> String, arr: Array[A]) -> String {
-  loop[String & I32][String](
-  , .(state: String & I32) -> (String & I32) | String {
-      match(state) {
-        .(acc: String, i: I32) {
-          if(leq_i32(i, sub_i32(array_len(arr), 1))) {
-            widen_sum(if(leq_i32(i, 0)) {
-              (show(array_get(arr, i)), add_i32(i, 1))
+  loop[String & I32][String] (
+    , .(state: String & I32) -> (String & I32) | String {
+        match (state) {
+          .(acc: String, i: I32) {
+            if (leq_i32(i, sub_i32(array_len(arr), 1))) {
+              widen_sum (
+                , if (leq_i32(i, 0)) {
+                    (show(array_get(arr, i)), add_i32(i, 1));
+                  } else {
+                    (string_concat(acc, string_concat(";", show(array_get(arr, i)))), add_i32(i, 1));
+                  }
+                )[(String & I32) | String];
             } else {
-              (string_concat(acc, string_concat(";", show(array_get(arr, i)))), add_i32(i, 1))
-            })[(String & I32) | String]
-          } else {
-            widen_sum(acc)[(String & I32) | String]
-          }
-        }
+              widen_sum(acc)[(String & I32) | String];
+            };
+          };
+        };
       }
-    }
-  , ("", 0)
-  )
+    , ("", 0)
+    );
 }
 
 // --- Array(I32 & String): product payload. ---
 fn show_pair(p: I32 & String) -> String {
-  match(p) {
-    .(n: I32, s: String) { string_concat(int_to_string(n), string_concat("=", s)) }
-  }
+  match (p) {
+    .(n: I32, s: String) { string_concat(int_to_string(n), string_concat("=", s)) };
+  };
 }
 
 // --- Array(I32 | String): sum payload. `match` dispatches on the
 // arm that the FFI-crossed value inhabits. ---
 fn show_sum(v: I32 | String) -> String {
-  match(v) {
-    (.(n: I32) { string_concat("i:", int_to_string(n)) }, .(s: String) { string_concat("s:", s) })
-  }
+  match (v) {
+    (.(n: I32) { string_concat("i:", int_to_string(n)) }, .(s: String) { string_concat("s:", s) });
+  };
 }
 
 // --- Array((I32 & String) & Bool): nested product. ---
 fn show_nested(p: (I32 & String) & Bool) -> String {
-  match(p) {
+  match (p) {
     .(inner: I32 & String, flag: Bool) {
-      match(inner) {
+      match (inner) {
         .(n: I32, s: String) {
-          string_concat(
-          , int_to_string(n)
-          , string_concat("/", string_concat(s, if(flag) { "/T" } else { "/F" }))
-          )
-        }
-      }
-    }
-  }
+          string_concat (
+            , int_to_string(n)
+            , string_concat("/", string_concat(s, if (flag) { "/T" } else { "/F" }))
+            );
+        };
+      };
+    };
+  };
 }
 
 // --- Array((I32 & String) | (Bool & String)): sum of products. The
 // two product arms carry distinct leading components (I32 vs Bool)
 // so they remain distinguishable under product commutativity. ---
 fn show_sum_of_prod(v: (I32 & String) | (Bool & String)) -> String {
-  match(v) {
+  match (v) {
     (
-    , .(l: I32 & String) {
-        match(l) {
-          .(n: I32, s: String) {
-            string_concat(
-            , "L<"
-            , string_concat(int_to_string(n), string_concat(",", string_concat(s, ">")))
-            )
-          }
+      , .(l: I32 & String) {
+          match (l) {
+            .(n: I32, s: String) {
+              string_concat (
+                , "L<"
+                , string_concat(int_to_string(n), string_concat(",", string_concat(s, ">")))
+                );
+            };
+          };
         }
-      }
-    , .(r: Bool & String) {
-        match(r) {
-          .(b: Bool, s: String) {
-            string_concat(
-            , "R<"
-            , string_concat(if(b) { "T" } else { "F" }, string_concat(",", string_concat(s, ">")))
-            )
-          }
+      , .(r: Bool & String) {
+          match (r) {
+            .(b: Bool, s: String) {
+              string_concat (
+                , "R<"
+                , string_concat (
+                    , if (b) { "T" } else { "F" }
+                    , string_concat(",", string_concat(s, ">"))
+                    )
+                );
+            };
+          };
         }
-      }
-    )
-  }
+      );
+  };
 }
 
 pub fn main() {
@@ -124,5 +129,5 @@ pub fn main() {
   array_push(sop, widen_sum((3[I32], "three"[String]))[(I32 & String) | (Bool & String)]);
   array_push(sop, widen_sum((leq_i32(1, 2), "four"[String]))[(I32 & String) | (Bool & String)]);
   print(render_array(show_sum_of_prod, sop));
-  print("\n")
+  print("\n");
 }

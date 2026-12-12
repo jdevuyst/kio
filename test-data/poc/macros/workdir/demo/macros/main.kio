@@ -20,7 +20,7 @@ import library/algebraic_macros {
   macro ease;
   macro into;
   macro iso;
-  macro onto
+  macro onto;
 }
 import library/control { fn not; macro and; macro or; op_macro _ && .__; op_macro _ || .__ }
 import library/derive { macro derive }
@@ -43,7 +43,7 @@ import library/spine_macros {
   macro reorder_sum;
   macro spine_identity;
   macro widen_prod;
-  macro widen_sum
+  macro widen_sum;
 }
 import library/tuple_macros {
   macro concat;
@@ -55,7 +55,7 @@ import library/tuple_macros {
   macro map;
   macro split;
   macro tail;
-  macro zip
+  macro zip;
 }
 import library/type_of {
   type Rep_unit;
@@ -67,7 +67,7 @@ import library/type_of {
   fn rep_product;
   fn rep_sum;
   fn rep_unit;
-  macro type_of
+  macro type_of;
 }
 import testapi { type Bool; type I32; type String }
 import testapi/fmt { fn bool_to_string; fn i32_to_string }
@@ -105,31 +105,31 @@ fn derive_witness_rule[A]() -> Witness[A] { Witness.mk[A](()) }
 fn derive_base_rule() -> Derived_base { Derived_base.mk(()) }
 
 fn derive_split_domain_rule(_left: Derived_base, _right: Derived_base) -> Derived_wrap[Derived_base] {
-  Derived_wrap.mk[Derived_base](())
+  Derived_wrap.mk[Derived_base](());
 }
 
 fn derive_tuple_domain_rule(_pair: Derived_base & Derived_base) -> Derived_wrap[Derived_base] {
-  Derived_wrap.mk[Derived_base](())
+  Derived_wrap.mk[Derived_base](());
 }
 
 fn derive_tail_domain_rule(_first: Derived_base, _tail: Derived_base & Derived_base) -> Derived_wrap[Derived_base] {
-  Derived_wrap.mk[Derived_base](())
+  Derived_wrap.mk[Derived_base](());
 }
 
 fn derive_wrap_rule(_base: Derived_base) -> Derived_wrap[Derived_base] {
-  Derived_wrap.mk[Derived_base](())
+  Derived_wrap.mk[Derived_base](());
 }
 
 fn derive_poly_rule[A](_witness: Witness[A]) -> Derived_poly[Witness[A]] {
-  Derived_poly.mk[Witness[A]](())
+  Derived_poly.mk[Witness[A]](());
 }
 
 fn box_functor() -> Functor[Box] {
-  Functor.mk(.[A][B](step, value) { Box.mk(step(Box.get(value))) })
+  Functor.mk(.[A][B](step, value) { Box.mk(step(Box.get(value))) });
 }
 
 fn identity_functor() -> Functor[Identity] {
-  Functor.mk(.[A][B](step, value) { Identity.mk(step(Identity.get(value))) })
+  Functor.mk(.[A][B](step, value) { Identity.mk(step(Identity.get(value))) });
 }
 
 fn witness_message(_witness: Witness[String]) -> String { "derive polymorphic: ok\n" }
@@ -137,7 +137,7 @@ fn witness_message(_witness: Witness[String]) -> String { "derive polymorphic: o
 fn recursive_message(_wrapped: Derived_wrap[Derived_base]) -> String { "derive recursive: ok\n" }
 
 fn poly_recursive_message(_derived: Derived_poly[Witness[String]]) -> String {
-  "derive polymorphic recursive: ok\n"
+  "derive polymorphic recursive: ok\n";
 }
 
 fn derive_explicit_case() -> String { derive((derive_unit_rule, derive_string_rule))[String] }
@@ -145,15 +145,15 @@ fn derive_explicit_case() -> String { derive((derive_unit_rule, derive_string_ru
 fn derive_expected_case() -> String { derive((derive_unit_rule, derive_expected_rule)) }
 
 fn derive_polymorphic_case() -> String {
-  witness_message(derive((derive_unit_rule, derive_witness_rule)))
+  witness_message(derive((derive_unit_rule, derive_witness_rule)));
 }
 
 fn derive_recursive_case() -> String {
-  recursive_message(derive((derive_wrap_rule, derive_base_rule)))
+  recursive_message(derive((derive_wrap_rule, derive_base_rule)));
 }
 
 fn derive_polymorphic_recursive_case() -> String {
-  poly_recursive_message(derive((derive_poly_rule, derive_witness_rule)))
+  poly_recursive_message(derive((derive_poly_rule, derive_witness_rule)));
 }
 
 fn derived_identity_functor() -> Functor[Identity] { derive((box_functor, identity_functor)) }
@@ -162,7 +162,7 @@ fn derive_functor_case() -> String {
   let functor = derived_identity_functor();
   let branded = Identity.mk("derive functor: ok\n"[String]);
   let mapped = Functor.get(functor)[String][String]((.(value) { value }, branded));
-  Identity.get(mapped)
+  Identity.get(mapped);
 }
 
 fn keep_spine(s: String) -> String { spine_identity(s)[String] }
@@ -172,7 +172,7 @@ fn reorder_prod_case(s: String) -> String { __fst__[String][.](reorder_prod(((),
 fn narrow_prod_case(s: String) -> String { narrow_prod(((), s))[String] }
 
 fn widen_prod_case(s: String) -> String {
-  __fst__[String][. & String](widen_prod(s)[String & . & String])
+  __fst__[String][. & String](widen_prod(s)[String & . & String]);
 }
 
 fn one_prod_case(s: String) -> String { one_prod(((), s))[String] }
@@ -180,23 +180,23 @@ fn one_prod_case(s: String) -> String { one_prod(((), s))[String] }
 fn one_prod_default_case(s: String) -> String { one_prod_((s, ())) }
 
 fn flatten_prod_case(s: String) -> String {
-  __fst__[String][. & .](flatten_prod(((s, ()), ()))[String & . & .])
+  __fst__[String][. & .](flatten_prod(((s, ()), ()))[String & . & .]);
 }
 
 fn widen_sum_case(s: String) -> String {
-  __either__[.][String][String](
-  , widen_sum(s)[. | String]
-  , .(_empty: .) -> String { "widen_sum failed\n" }
-  , .(value: String) -> String { value }
-  )
+  __either__[.][String][String] (
+    , widen_sum(s)[. | String]
+    , .(_empty: .) -> String { "widen_sum failed\n" }
+    , .(value: String) -> String { value }
+    );
 }
 
 fn reorder_sum_case(s: String) -> String {
-  __either__[String][.][String](
-  , reorder_sum(__right__[.][String](s))[String | .]
-  , .(value: String) -> String { value }
-  , .(_empty: .) -> String { "reorder_sum failed\n" }
-  )
+  __either__[String][.][String] (
+    , reorder_sum(__right__[.][String](s))[String | .]
+    , .(value: String) -> String { value }
+    , .(_empty: .) -> String { "reorder_sum failed\n" }
+    );
 }
 
 fn narrow_sum_case(s: String) -> String { narrow_sum(__right__[String][String](s))[String] }
@@ -206,19 +206,19 @@ fn one_sum_case(s: String) -> String { one_sum(__left__[String][String](s))[Stri
 fn one_sum_default_case(s: String) -> String { one_sum_(__right__[String][String](s)) }
 
 fn flatten_sum_case(s: String) -> String {
-  __either__[String][. | .][String](
-  , flatten_sum(__left__[String | .][.](__left__[String][.](s)))[String | . | .]
-  , .(value: String) -> String { value }
-  , .(_rest: . | .) -> String { "flatten_sum failed\n" }
-  )
+  __either__[String][. | .][String] (
+    , flatten_sum(__left__[String | .][.](__left__[String][.](s)))[String | . | .]
+    , .(value: String) -> String { value }
+    , .(_rest: . | .) -> String { "flatten_sum failed\n" }
+    );
 }
 
 fn fit_case(s: String) -> String {
-  __either__[String][.][String](
-  , fit(s)[String | .]
-  , .(value: String) -> String { value }
-  , .(_empty: .) -> String { "fit failed\n" }
-  )
+  __either__[String][.][String] (
+    , fit(s)[String | .]
+    , .(value: String) -> String { value }
+    , .(_empty: .) -> String { "fit failed\n" }
+    );
 }
 
 fn iso_case(s: String) -> String { __fst__[String][.](iso(((), s))[String & .]) }
@@ -230,29 +230,29 @@ fn onto_case(s: String) -> String { onto((s, ()))[String] }
 fn iso_unit_absorb_case(s: String) -> String { iso((s, ()))[String] }
 
 fn into_sum_widen_case(s: String) -> String {
-  __either__[String][.][String](
-  , into(s)[String | .]
-  , .(value: String) -> String { value }
-  , .(_empty: .) -> String { "into sum failed\n" }
-  )
+  __either__[String][.][String] (
+    , into(s)[String | .]
+    , .(value: String) -> String { value }
+    , .(_empty: .) -> String { "into sum failed\n" }
+    );
 }
 
 fn onto_duplicate_collapse_case(s: String) -> String { onto((s, s))[String] }
 
 fn iso_distribute_case(s: String) -> String {
-  __either__[String & .][String & String][String](
-  , iso((s, __left__[.][String](())))[(String & .) | (String & String)]
-  , .(left: String & .) -> String { __fst__[String][.](left) }
-  , .(right: String & String) -> String { __fst__[String][String](right) }
-  )
+  __either__[String & .][String & String][String] (
+    , iso((s, __left__[.][String](())))[(String & .) | (String & String)]
+    , .(left: String & .) -> String { __fst__[String][.](left) }
+    , .(right: String & String) -> String { __fst__[String][String](right) }
+    );
 }
 
 fn align_case(s: String) -> String {
-  __either__[String][.][String](
-  , align(s)[String | .]
-  , .(value: String) -> String { value }
-  , .(_empty: .) -> String { "align failed\n" }
-  )
+  __either__[String][.][String] (
+    , align(s)[String | .]
+    , .(value: String) -> String { value }
+    , .(_empty: .) -> String { "align failed\n" }
+    );
 }
 
 fn ease_case(s: String) -> String { ease((s, ()))[String] }
@@ -260,7 +260,7 @@ fn ease_case(s: String) -> String { ease((s, ()))[String] }
 fn atom_case(s: String) -> String { atom(((), s))[String] }
 
 fn keep_algebraic(s: String) -> String {
-  atom_case(ease_case(align_case(onto_duplicate_collapse_case(onto_case(into_sum_widen_case(into_case(iso_distribute_case(iso_unit_absorb_case(iso_case(s))))))))))
+  atom_case(ease_case(align_case(onto_duplicate_collapse_case(onto_case(into_sum_widen_case(into_case(iso_distribute_case(iso_unit_absorb_case(iso_case(s))))))))));
 }
 
 fn string_clause(value: String) -> String { value }
@@ -268,565 +268,566 @@ fn string_clause(value: String) -> String { value }
 fn unit_clause(_empty: .) -> String { "match right: ok\n" }
 
 fn keep_match(s: String) -> String {
-  match(__left__[String][.](s)) { (string_clause, unit_clause) }
+  match (__left__[String][.](s)) { (string_clause, unit_clause) };
 }
 
 fn match_right_case() -> String {
-  match(__right__[String][.](())) { (string_clause, unit_clause) }
+  match (__right__[String][.](())) { (string_clause, unit_clause) };
 }
 
 fn match_infer_left_case() -> String {
-  match(__left__[String][.]("match infer left: ok\n")) { (string_clause, unit_clause) }
+  match (__left__[String][.]("match infer left: ok\n")) { (string_clause, unit_clause) };
 }
 
 fn match_infer_right_case() -> String {
-  match(__right__[String][.](())) { (string_clause, unit_clause) }
+  match (__right__[String][.](())) { (string_clause, unit_clause) };
 }
 
 fn match_polymorphic_clause_case() -> String {
-  match("ignored"[String]) {
-    .[A](_value: A) { "match polymorphic: ok\n" }
-  }
+  match ("ignored"[String]) {
+    .[A](_value: A) { "match polymorphic: ok\n" };
+  };
 }
 
 fn contains_elaborator_case() -> String {
   let value = widen_sum(Foo.mk(1))[Foo | (Bar & Flag)];
-  __either__[.][.][String](
-  , (value.>contains)[Foo]
-  , .(_yes: .) -> String { "contains macro: ok\n" }
-  , .(_no: .) -> String { "contains macro failed\n" }
-  )
+  __either__[.][.][String] (
+    , (value.>contains)[Foo]
+    , .(_yes: .) -> String { "contains macro: ok\n" }
+    , .(_no: .) -> String { "contains macro failed\n" }
+    );
 }
 
 fn type_of_case() -> String {
-  __either__[Rep_unit][Type_rep_tail1][String](
-  , Type_rep.get(type_of[.](()))
-  , .(_unit: Rep_unit) -> String { "type reflection: ok\n" }
-  , .(_tail: Type_rep_tail1) -> String { "type reflection failed\n" }
-  )
+  __either__[Rep_unit][Type_rep_tail1][String] (
+    , Type_rep.get(type_of[.](()))
+    , .(_unit: Rep_unit) -> String { "type reflection: ok\n" }
+    , .(_tail: Type_rep_tail1) -> String { "type reflection failed\n" }
+    );
 }
 
 fn tuple_macros_case() -> String { concat((((), "tuple macros: ok\n"[String]), ()))[_] }
 
 fn record_in_target_order(a: I32, b: String) -> Foo & Bar {
-  record { Bar.mk(b); Foo.mk(a) }
+  record { Bar.mk(b); Foo.mk(a) };
 }
 
 fn update_in_target_order(a: I32, b: String) -> Foo & Bar {
-  Foo.mk(a).>with { Bar.mk(b) }
+  Foo.mk(a).>with { Bar.mk(b) };
 }
 
 fn select_in_target_order(a: I32, b: String) -> String & I32 {
-  (Foo.mk(a), Bar.mk(b)).>select { Bar.get; Foo.get }
+  (Foo.mk(a), Bar.mk(b)).>select { Bar.get; Foo.get };
 }
 
 fn row_elaborators_case() -> String {
   let .(row: Foo & Bar & Flag) = record { Bar.mk("row macros: ok\n"); Flag.mk(.t); Foo.mk(41) };
   let .(updated: Foo & Bar & Flag) = row.>with { Foo.mk(42) };
-  updated.>select { Bar.get }
+  updated.>select { Bar.get };
 }
 
 fn string_to_string(value: String) -> String { value }
 
 fn show_host_converters() -> Show_host_converters {
-  (string_to_string, (i32_to_string, bool_to_string))
+  (string_to_string, (i32_to_string, bool_to_string));
 }
 
 fn show_case() -> String {
-  string_concat(
-  , show(("show"[String], (42[I32], .t[Bool])))(string_concat, show_host_converters())
-  , "\n"
-  )
+  string_concat (
+    , show(("show"[String], (42[I32], .t[Bool])))(string_concat, show_host_converters())
+    , "\n"
+    );
 }
 
 equiv spine_identity_law[A](value: A) {
   spine_identity(value)[A];
-  value
+  value;
 }
 
 equiv reorder_prod_law[A][B](a: A, b: B) {
   reorder_prod((a, b))[B & A];
-  (b, a)
+  (b, a);
 }
 
 equiv reorder_sum_left_law[A][B](a: A) {
   reorder_sum(__left__[A][B](a))[B | A];
-  __right__[B][A](a)
+  __right__[B][A](a);
 }
 
 equiv narrow_prod_law[A][B](a: A, b: B) {
   narrow_prod((a, b))[A];
-  a
+  a;
 }
 
 equiv narrow_prod_identity_target_law[A][B](a: A, b: B) {
   narrow_prod((a, b))[A & B];
-  (a, b)
+  (a, b);
 }
 
 equiv narrow_sum_left_law[A](a: A) {
   narrow_sum(__left__[A][A](a))[A];
-  a
+  a;
 }
 
 equiv narrow_sum_right_law[A](a: A) {
   narrow_sum(__right__[A][A](a))[A];
-  a
+  a;
 }
 
 equiv narrow_sum_default_law[A][B](a: A) {
   narrow_sum_(__left__[A][B](a));
-  __left__[A][B](a)
+  __left__[A][B](a);
 }
 
 equiv narrow_sum_drops_bottom_law[A](a: A) {
   narrow_sum(__left__[A][!](a))[A];
-  a
+  a;
 }
 
 equiv widen_prod_law[A](a: A) {
   widen_prod(a)[A & . & A];
-  (a, ((), a))
+  (a, ((), a));
 }
 
 equiv widen_sum_law[A][B](a: A) {
   widen_sum(a)[B | A];
-  __right__[B][A](a)
+  __right__[B][A](a);
 }
 
 equiv widen_sum_identity_target_law[A](a: A) {
   widen_sum(a)[A];
-  a
+  a;
 }
 
 equiv flatten_prod_law[A][B][C](a: A, b: B, c: C) {
   flatten_prod(((a, b), c))[A & B & C];
-  (a, (b, c))
+  (a, (b, c));
 }
 
 equiv flatten_prod_multistep_law[A][B][C][D](a: A, b: B, c: C, d: D) {
   flatten_prod((((a, b), c), d))[A & B & C & D];
-  (a, (b, (c, d)))
+  (a, (b, (c, d)));
 }
 
 equiv flatten_sum_law[A][B][C](b: B) {
   flatten_sum(__left__[A | B][C](__right__[A][B](b)))[A | B | C];
-  __right__[A][B | C](__left__[B][C](b))
+  __right__[A][B | C](__left__[B][C](b));
 }
 
 equiv flatten_sum_multistep_law[A][B][C][D](b: B) {
   flatten_sum(__left__[(A | B) | C][D](__left__[A | B][C](__right__[A][B](b))))[A | B | C | D];
-  __right__[A][B | C | D](__left__[B][C | D](b))
+  __right__[A][B | C | D](__left__[B][C | D](b));
 }
 
 equiv one_prod_law[A][B](a: A, b: B) {
   one_prod((b, a))[A];
-  a
+  a;
 }
 
 equiv one_prod_default_law[A][B](a: A, b: B) {
   one_prod_((a, b));
-  a
+  a;
 }
 
 equiv one_prod_natural_compound_slot_law[A][B][C](a: A, b: B, c: C) {
   one_prod_(((a, b), c))[A & B];
-  (a, b)
+  (a, b);
 }
 
 equiv one_prod_natural_unit_law() {
   one_prod_(())[.];
-  ()
+  ();
 }
 
 equiv one_sum_left_law[A](a: A) {
   one_sum(__left__[A][A](a))[A];
-  a
+  a;
 }
 
 equiv one_sum_right_law[A](a: A) {
   one_sum(__right__[A][A](a))[A];
-  a
+  a;
 }
 
 equiv one_sum_default_law[A](a: A) {
   one_sum_(__left__[A][A](a));
-  a
+  a;
 }
 
 equiv one_sum_ignores_bottom_law[A](a: A) {
   one_sum(__left__[A][!](a))[A];
-  a
+  a;
 }
 
 equiv one_sum_natural_leading_bottom_law[A](a: A) {
   one_sum_(__right__[!][A](a));
-  a
+  a;
 }
 
 equiv one_sum_natural_trailing_bottom_law[A](a: A) {
   one_sum_(__left__[A][!](a));
-  a
+  a;
 }
 
 equiv one_sum_natural_repeated_after_bottom_law[A](a: A) {
   one_sum_(__right__[!][A | A](__right__[A][A](a)));
-  a
+  a;
 }
 
 equiv fit_widen_sum_law[A][B](a: A) {
   fit(a)[A | B];
-  __left__[A][B](a)
+  __left__[A][B](a);
 }
 
 equiv fit_recursive_product_law[A][B][C](a: A, b: B, c: C) {
   fit(((a, b), c))[A & C];
-  (a, c)
+  (a, c);
 }
 
 equiv fit_recursive_sum_law[A][B][C](a: A, b: B) {
   fit(__left__[A & B][C]((a, b)))[A | C];
-  __left__[A][C](a)
+  __left__[A][C](a);
 }
 
 equiv fit_function_param_law[A][B](f: (A | B) -> ., a: A) {
   fit(f)[A -> .](a);
-  f(__left__[A][B](a))
+  f(__left__[A][B](a));
 }
 
 equiv fit_function_return_law[A][B](f: A -> (A & B), a: A) {
   fit(f)[A -> A](a);
-  __fst__[A][B](f(a))
+  __fst__[A][B](f(a));
 }
 
 equiv fit_bottom_law[A](impossible: !) {
   fit(impossible)[A];
-  __absurd__[A](impossible)
+  __absurd__[A](impossible);
 }
 
 equiv iso_reorder_law[A][B](a: A, b: B) {
   iso((a, b))[B & A];
-  (b, a)
+  (b, a);
 }
 
 equiv iso_distribute_law[A][B][C](a: A, b: B) {
   iso((a, __left__[B][C](b)))[(A & B) | (A & C)];
-  __left__[A & B][A & C]((a, b))
+  __left__[A & B][A & C]((a, b));
 }
 
 equiv iso_undistribute_law[A][B][C](a: A, b: B) {
   iso(__left__[A & B][A & C]((a, b)))[A & (B | C)];
-  (a, __left__[B][C](b))
+  (a, __left__[B][C](b));
 }
 
 equiv into_duplicate_law[A](a: A) {
   into(a)[A & A];
-  (a, a)
+  (a, a);
 }
 
 equiv into_like_typed_source_order_law[A][B](first: A, b: B, second: A) {
   into((first, (b, second)))[A & A & B];
-  (first, (second, b))
+  (first, (second, b));
 }
 
 equiv onto_project_law[A][B](a: A, b: B) {
   onto((a, b))[A];
-  a
+  a;
 }
 
 equiv align_sum_law[A][B](a: A) {
   align(a)[A | B];
-  __left__[A][B](a)
+  __left__[A][B](a);
 }
 
 equiv ease_project_law[A][B](a: A, b: B) {
   ease((a, b))[A];
-  a
+  a;
 }
 
 equiv atom_project_law[A][B](a: A, b: B) {
   atom((a, b))[A];
-  a
+  a;
 }
 
 equiv match_left_law[A][B](a: A) {
-  match(__left__[A][B](a)) {
-    (.(x: A) { x }, .(_y: B) { a })
+  match (__left__[A][B](a)) {
+    (.(x: A) { x }, .(_y: B) { a });
   };
-  a
+  a;
 }
 
 equiv match_right_law[A][B](b: B) {
-  match(__right__[A][B](b)) {
-    (.(_x: A) { b }, .(y: B) { y })
+  match (__right__[A][B](b)) {
+    (.(_x: A) { b }, .(y: B) { y });
   };
-  b
+  b;
 }
 
 equiv match_product_packet_law[A][B](a: A, b: B) {
-  match((a, b)) {
-    .(x: A, _y: B) { x }
+  match ((a, b)) {
+    .(x: A, _y: B) { x };
   };
-  a
+  a;
 }
 
 equiv match_reordered_packet_law[A][B](a: A, b: B) {
-  match((a, b)) {
-    .(_y: B, x: A) { x }
+  match ((a, b)) {
+    .(_y: B, x: A) { x };
   };
-  a
+  a;
 }
 
 equiv match_recursive_packet_law[A][B][C](a: A, b: B, c: C) {
-  match(((a, b), c)) {
-    .(_x: A, z: C) { z }
+  match (((a, b), c)) {
+    .(_x: A, z: C) { z };
   };
-  c
+  c;
 }
 
 equiv lookup_present_label_law(a: I32) {
   lookup(widen_sum(Foo.mk(a))[Foo | (Bar & Flag)])[Foo];
-  __left__[Foo][.](Foo.mk(a))
+  __left__[Foo][.](Foo.mk(a));
 }
 
 equiv lookup_absent_label_law(a: I32) {
   lookup(widen_sum(Foo.mk(a))[Foo | Bar])[Flag];
-  __right__[Flag][.](())
+  __right__[Flag][.](());
 }
 
 equiv lookup_multi_label_branch_law(b: String, flag: Bool) {
   lookup(widen_sum((Bar.mk(b), Flag.mk(flag)))[Foo | (Bar & Flag)])[Flag];
-  __left__[Flag][.](Flag.mk(flag))
+  __left__[Flag][.](Flag.mk(flag));
 }
 
 equiv contains_present_label_law(a: I32) {
   contains(widen_sum(Foo.mk(a))[Foo | (Bar & Flag)])[Foo];
-  __left__[.][.](())
+  __left__[.][.](());
 }
 
 equiv contains_absent_label_law(a: I32) {
   contains(widen_sum(Foo.mk(a))[Foo | Bar])[Flag];
-  __right__[.][.](())
+  __right__[.][.](());
 }
 
 equiv contains_multi_label_branch_law(b: String, flag: Bool) {
   contains(widen_sum((Bar.mk(b), Flag.mk(flag)))[Foo | (Bar & Flag)])[Flag];
-  __left__[.][.](())
+  __left__[.][.](());
 }
 
 equiv tuple_concat_law[A][B][C][D](a: A, b: B, c: C, d: D) {
   concat(((a, b), (c, d)))[A & B & C & D];
-  (a, (b, (c, d)))
+  (a, (b, (c, d)));
 }
 
 equiv tuple_flatten_law[A][B][C](a: A, b: B, c: C) {
   flatten(((a, b), c))[A & B & C];
-  (a, (b, c))
+  (a, (b, c));
 }
 
 equiv tuple_group_law[A][B][C][D](a: A, b: B, c: C, d: D) {
   group((a, (b, (c, d))))[(A & B) & C & D];
-  ((a, b), (c, d))
+  ((a, b), (c, d));
 }
 
 equiv tuple_head_law[A][B][C](a: A, b: B, c: C) {
   head((a, (b, c)))[A];
-  a
+  a;
 }
 
 equiv tuple_tail_law[A][B][C](a: A, b: B, c: C) {
   tail((a, (b, c)))[B & C];
-  (b, c)
+  (b, c);
 }
 
 equiv tuple_last_law[A][B][C](a: A, b: B, c: C) {
   last((a, (b, c)))[C];
-  c
+  c;
 }
 
 equiv tuple_split_law[A][B][C][D](a: A, b: B, c: C, d: D) {
   split((a, (b, (c, d))))[(A & B) & C & D];
-  ((a, b), (c, d))
+  ((a, b), (c, d));
 }
 
 equiv tuple_zip_law[A][B][C][D](a: A, b: B, c: C, d: D) {
   zip((a, b))((c, d))[(A & C) & B & D];
-  ((a, c), (b, d))
+  ((a, c), (b, d));
 }
 
 equiv tuple_map_law[A][B][C][D](f: A -> C, g: B -> D, a: A, b: B) {
   map((f, g))((a, b))[C & D];
-  (f(a), g(b))
+  (f(a), g(b));
 }
 
 equiv tuple_distinct_law[A][B](first: A, b: B, second: A) {
   distinct((first, (b, second)))[A & B];
-  (first, b)
+  (first, b);
 }
 
 equiv row_record_identity_default_law(a: I32, b: String) {
   record_ { Foo.mk(a); Bar.mk(b) };
-  (Foo.mk(a), Bar.mk(b))
+  (Foo.mk(a), Bar.mk(b));
 }
 
 equiv row_record_target_reorder_law(a: I32, b: String) {
   record_in_target_order(a, b);
-  (Foo.mk(a), Bar.mk(b))
+  (Foo.mk(a), Bar.mk(b));
 }
 
 equiv row_with_single_update_law(old: I32, new: I32, b: String) {
   (Foo.mk(old), Bar.mk(b)).>with_ { Foo.mk(new) };
-  (Foo.mk(new), Bar.mk(b))
+  (Foo.mk(new), Bar.mk(b));
 }
 
-equiv row_with_multi_update_law(
-, a: I32
-, old_b: String
-, new_b: String
-, old_flag: Bool
-, new_flag: Bool
-) {
+equiv row_with_multi_update_law (
+  , a: I32
+  , old_b: String
+  , new_b: String
+  , old_flag: Bool
+  , new_flag: Bool
+  ) {
   (Foo.mk(a), Bar.mk(old_b), Flag.mk(old_flag)).>with_ { Bar.mk(new_b); Flag.mk(new_flag) };
-  (Bar.mk(new_b), Flag.mk(new_flag), Foo.mk(a))
+  (Bar.mk(new_b), Flag.mk(new_flag), Foo.mk(a));
 }
 
 equiv row_with_upsert_law(a: I32, b: String) {
   Foo.mk(a).>with_ { Bar.mk(b) };
-  (Bar.mk(b), Foo.mk(a))
+  (Bar.mk(b), Foo.mk(a));
 }
 
 equiv row_with_target_reorder_law(a: I32, b: String) {
   update_in_target_order(a, b);
-  (Foo.mk(a), Bar.mk(b))
+  (Foo.mk(a), Bar.mk(b));
 }
 
 equiv row_select_single_law(a: I32, b: String) {
   (Foo.mk(a), Bar.mk(b)).>select { Foo.get };
-  a
+  a;
 }
 
 equiv row_select_multi_law(a: I32, b: String) {
   (Foo.mk(a), Bar.mk(b)).>select { Foo.get; Bar.get };
-  (a, b)
+  (a, b);
 }
 
 equiv row_select_selector_order_law(a: I32, b: String) {
   (Foo.mk(a), Bar.mk(b)).>select { Bar.get; Foo.get };
-  (b, a)
+  (b, a);
 }
 
 equiv row_select_exact_target_law(a: I32, b: String) {
   select_in_target_order(a, b);
-  (b, a)
+  (b, a);
 }
 
 equiv row_record_empty_law() {
   record_ {};
-  ()
+  ();
 }
 
 equiv row_with_empty_law[A](a: A) {
   a.>with_ {};
-  a
+  a;
 }
 
 equiv row_select_empty_law[A](a: A) {
   a.>select {};
-  ()
+  ();
 }
 
 equiv row_select_repeated_law(first: I32, second: I32) {
   (Foo.mk(first), Foo.mk(second)).>select { Foo.get; Foo.get };
-  (first, first)
+  (first, first);
 }
 
 equiv row_with_repeated_receiver_law(first: I32, second: I32, replacement: I32) {
   (Foo.mk(first), Foo.mk(second)).>with_ { Foo.mk(replacement) };
-  (Foo.mk(replacement), Foo.mk(second))
+  (Foo.mk(replacement), Foo.mk(second));
 }
 
 equiv derive_explicit_law() {
   derive((derive_unit_rule, derive_string_rule))[String];
-  derive_string_rule()
+  derive_string_rule();
 }
 
 equiv derive_expected_law() {
   derive((derive_unit_rule, derive_expected_rule))[String];
-  derive_expected_rule()
+  derive_expected_rule();
 }
 
 equiv derive_explicit_unit_law() {
   derive(derive_unit_rule)[.];
-  derive_unit_rule()
+  derive_unit_rule();
 }
 
 equiv derive_unit_parameter_law() {
   derive(derive_unit_parameter_rule)[String];
-  derive_unit_parameter_rule(())
+  derive_unit_parameter_rule(());
 }
 
 equiv derive_product_domain_law() {
   derive((derive_split_domain_rule, derive_base_rule))[Derived_wrap[Derived_base]];
   derive((derive_tuple_domain_rule, derive_base_rule))[Derived_wrap[Derived_base]];
-  derive_split_domain_rule(derive_base_rule(), derive_base_rule())
+  derive_split_domain_rule(derive_base_rule(), derive_base_rule());
 }
 
 equiv derive_grouped_tail_law() {
   derive((derive_tail_domain_rule, derive_base_rule))[Derived_wrap[Derived_base]];
-  derive_tail_domain_rule(derive_base_rule(), (derive_base_rule(), derive_base_rule()))
+  derive_tail_domain_rule(derive_base_rule(), (derive_base_rule(), derive_base_rule()));
 }
 
 equiv derive_polymorphic_law() {
   Witness.get[String](derive((derive_unit_rule, derive_witness_rule))[Witness[String]]);
-  ()
+  ();
 }
 
 equiv derive_recursive_law() {
   Derived_wrap.get[Derived_base](derive((derive_wrap_rule, derive_base_rule))[Derived_wrap[Derived_base]]);
-  ()
+  ();
 }
 
 equiv derive_polymorphic_recursive_law() {
   Derived_poly.get[Witness[String]](derive((derive_poly_rule, derive_witness_rule))[Derived_poly[Witness[String]]]);
-  ()
+  ();
 }
 
 equiv derive_functor_law() {
-  Identity.get[String](Functor.get(derive((box_functor, identity_functor))[Functor[Identity]])[String][String]((
-  , .(value) { value }
-  , Identity.mk("derive functor: ok\n")
-  )));
-  "derive functor: ok\n"[String]
+  Identity.get[String] (
+    , Functor.get(derive((box_functor, identity_functor))[Functor[Identity]])[String][String] (
+        , (.(value) { value }, Identity.mk("derive functor: ok\n"))
+        )
+    );
+  "derive functor: ok\n"[String];
 }
 
 equiv type_of_unit_law() {
   type_of[.](());
-  rep_unit()
+  rep_unit();
 }
 
 equiv type_of_bottom_law() {
   type_of[!](());
-  rep_bottom()
+  rep_bottom();
 }
 
 equiv type_of_product_law() {
   type_of[. & .](());
-  rep_product(rep_unit(), rep_unit())
+  rep_product(rep_unit(), rep_unit());
 }
 
 equiv type_of_sum_law() {
   type_of[. | !](());
-  rep_sum(rep_unit(), rep_bottom())
+  rep_sum(rep_unit(), rep_bottom());
 }
 
 equiv type_of_function_law() {
   type_of[. -> .](());
-  rep_function(rep_unit(), rep_unit())
+  rep_function(rep_unit(), rep_unit());
 }
 
 equiv type_of_opaque_law() {
   type_of[Type_rep](());
-  rep_opaque()
+  rep_opaque();
 }
 
 /// Runs every macro-demonstration case and prints its result.
@@ -852,8 +853,8 @@ pub fn main() {
   print(", ");
   print(bool_to_string(.f || .t));
   print(", ");
-  print(bool_to_string(and(.t) { .t }));
+  print(bool_to_string(and (.t) { .t }));
   print(", ");
-  print(bool_to_string(or(.f) { not(.f) }));
-  print("\n")
+  print(bool_to_string(or (.f) { not(.f) }));
+  print("\n");
 }

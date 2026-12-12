@@ -7,12 +7,12 @@ build {
     out "out/haskell/";
     baseline ghc9_10;
     naming {
-      module "Catalog"
-    }
-  }
+      module "Catalog";
+    };
+  };
 }
 
 bridge {
   api;
-  main
+  main;
 }

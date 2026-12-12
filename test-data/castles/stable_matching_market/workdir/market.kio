@@ -8,7 +8,7 @@ import testapi/array as array;
 pub type Preferences = Array[Array[I32]];
 
 pub fn equal(a: I32, b: I32) -> Bool {
-  if(arith.leq_i32(a, b)) { arith.leq_i32(b, a) } else { .f }
+  if (arith.leq_i32(a, b)) { arith.leq_i32(b, a) } else { .f };
 }
 
 pub fn less(a: I32, b: I32) -> Bool { arith.leq_i32(a, arith.sub_i32(b, 1)) }
@@ -19,7 +19,7 @@ pub fn row(a: I32, b: I32, c: I32, d: I32) -> Array[I32] {
   array.array_push(values, b);
   array.array_push(values, c);
   array.array_push(values, d);
-  values
+  values;
 }
 
 pub fn left() -> Preferences {
@@ -28,7 +28,7 @@ pub fn left() -> Preferences {
   array.array_push(rows, row(1, 3, 0, 2));
   array.array_push(rows, row(3, 0, 1, 2));
   array.array_push(rows, row(2, 1, 0, 3));
-  rows
+  rows;
 }
 
 pub fn right() -> Preferences {
@@ -37,5 +37,5 @@ pub fn right() -> Preferences {
   array.array_push(rows, row(2, 0, 3, 1));
   array.array_push(rows, row(1, 0, 3, 2));
   array.array_push(rows, row(3, 2, 1, 0));
-  rows
+  rows;
 }

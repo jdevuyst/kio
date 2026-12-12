@@ -4,38 +4,38 @@ import __comptime__;
 import testapi { type String }
 import testapi/io as io;
 
-pure fn invoke_impl(
-, ct: __Comptime__
-, function_type: __Type__
-, function: __Checked_term__
-, _argument_type: __Type__
-, argument: __Checked_term__
-) -> __Checked_term__ { __term_call__(ct, function_type, function, argument) }
+pure fn invoke_impl (
+  , ct: __Comptime__
+  , function_type: __Type__
+  , function: __Checked_term__
+  , _argument_type: __Type__
+  , argument: __Checked_term__
+  ) -> __Checked_term__ { __term_call__(ct, function_type, function, argument) }
 
 macro invoke : [Function] Function -> [Argument] Argument -> . { impl invoke_impl }
 
-pure fn generated_impl(
-, ct: __Comptime__
-, function_type: __Type__
-, function: __Checked_term__
-, maker_type: __Type__
-, maker: __Checked_term__
-) -> __Checked_term__ {
+pure fn generated_impl (
+  , ct: __Comptime__
+  , function_type: __Type__
+  , function: __Checked_term__
+  , maker_type: __Type__
+  , maker: __Checked_term__
+  ) -> __Checked_term__ {
   let argument = __term_call__(ct, maker_type, maker, __term_unit__(ct));
-  __term_call__(ct, function_type, function, argument)
+  __term_call__(ct, function_type, function, argument);
 }
 
 macro generated : [Function] Function -> [Maker] Maker -> . { impl generated_impl }
 
-pure fn projected_impl(
-, ct: __Comptime__
-, fills: __Fill_ctx__
-, function_type: __Type__
-, function: __Checked_term__
-, maker_type: __Type__
-, maker: __Checked_term__
-) -> __Checked_term__ & __Fill_ctx__ {
-  (generated_impl(ct, function_type, function, maker_type, maker), fills)
+pure fn projected_impl (
+  , ct: __Comptime__
+  , fills: __Fill_ctx__
+  , function_type: __Type__
+  , function: __Checked_term__
+  , maker_type: __Type__
+  , maker: __Checked_term__
+  ) -> __Checked_term__ & __Fill_ctx__ {
+  (generated_impl(ct, function_type, function, maker_type, maker), fills);
 }
 
 macro projected : [Function] Function -> [Maker] Maker -> . { impl(fills) projected_impl }
@@ -48,7 +48,7 @@ fn consume_tail(left: String, tail: String & String) { io.print(left); consume(t
 
 fn tail_packet() -> String & String & String {
   io.print("tail packet\n");
-  ("left\n", "middle\n", "right\n")
+  ("left\n", "middle\n", "right\n");
 }
 
 fn nullary() { io.print("called\n") }
@@ -73,5 +73,5 @@ pub fn main() {
   io.print("nullary\n");
   generated(nullary)(unit_packet);
   io.print("unary\n");
-  generated(unary)(unit_packet)
+  generated(unary)(unit_packet);
 }

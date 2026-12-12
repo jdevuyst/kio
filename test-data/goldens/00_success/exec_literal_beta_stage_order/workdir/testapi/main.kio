@@ -10,5 +10,5 @@ pub fn main() {
   leading();
   let trailing = .(_value: .)() { consume() }(observe());
   observe();
-  trailing()
+  trailing();
 }

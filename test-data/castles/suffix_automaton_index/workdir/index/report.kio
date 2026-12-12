@@ -16,13 +16,13 @@ import testapi/iter { fn loop }
 fn integer(value: I32) { io.print(fmt.int_to_string(value)) }
 
 rec(loop) fn show_symbols(symbols: Array[I32], position: I32) {
-  if(num.less(position, a.array_len(symbols))) {
-    if(num.equal(position, 0)) { () } else { io.print(" ") };
+  if (num.less(position, a.array_len(symbols))) {
+    if (num.equal(position, 0)) { () } else { io.print(" ") };
     integer(a.array_get(symbols, position));
-    recur show_symbols(symbols, n.add_i32(position, 1))
+    recur show_symbols(symbols, n.add_i32(position, 1));
   } else {
-    ()
-  }
+    ();
+  };
 }
 
 pub fn heading(name: String, source: Array[I32], index: sam.Index) {
@@ -48,7 +48,7 @@ pub fn heading(name: String, source: Array[I32], index: sam.Index) {
   integer(audit.>select { scan.Unique.get });
   io.print(" repeated=");
   integer(audit.>select { scan.Repeated.get });
-  io.print("\n")
+  io.print("\n");
 }
 
 pub fn query(source: Array[I32], index: sam.Index, symbols: Array[I32]) {
@@ -58,5 +58,5 @@ pub fn query(source: Array[I32], index: sam.Index, symbols: Array[I32]) {
   integer(analysis.occurrences(index, symbols));
   io.print(" scan=");
   integer(scan.occurrences(source, symbols));
-  io.print("\n")
+  io.print("\n");
 }

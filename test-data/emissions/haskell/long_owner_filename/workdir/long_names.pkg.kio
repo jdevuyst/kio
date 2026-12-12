@@ -7,11 +7,11 @@ build {
     out "out/haskell/";
     baseline ghc9_10;
     naming {
-      module "LongNames"
-    }
-  }
+      module "LongNames";
+    };
+  };
 }
 
 bridge {
-  long_names/**
+  long_names/**;
 }

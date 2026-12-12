@@ -5,14 +5,14 @@ build {
 
   target rust {
     out "out/rust/";
-    baseline v1_100
+    baseline v1_100;
   };
 
   target kio-prime {
-    out "out/kio-prime/"
-  }
+    out "out/kio-prime/";
+  };
 }
 
 bridge {
-  testapi/**
+  testapi/**;
 }

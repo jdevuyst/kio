@@ -18,7 +18,7 @@ pub type { Functor[*F]: [A][B] ((A -> B) & F[A]) -> F[B] { pub mk; pub get } }
 // brand via `Box.mk`. Polymorphic in `[A][B]`; the body
 // operates uniformly across instantiations.
 fn box_functor() -> Functor[Box] {
-  Functor.mk[Box](.[A][B](step, m) { Box.mk[B](step(Box.get[A](m))) })
+  Functor.mk[Box](.[A][B](step, m) { Box.mk[B](step(Box.get[A](m))) });
 }
 
 // Surface a String through the dictionary: brand a literal, lift
@@ -27,7 +27,7 @@ fn use_dictionary() -> String {
   let dict = box_functor();
   let branded = Box.mk[String]("functor dictionary ok\n"[String]);
   let mapped = Functor.get[Box](dict)[String][String](.(s) { s }, branded);
-  Box.get[String](mapped)
+  Box.get[String](mapped);
 }
 
 pub fn main() { print(use_dictionary()) }

@@ -1,7 +1,7 @@
 dep dict;
 
 source {
-  path "../../../../poc/dict/workdir/dict.pkg.kio"
+  path "../../../../poc/dict/workdir/dict.pkg.kio";
 }
 
 rehost dict/dict to dict_host;

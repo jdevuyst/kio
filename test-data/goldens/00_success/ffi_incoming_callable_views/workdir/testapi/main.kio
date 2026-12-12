@@ -26,37 +26,37 @@ fn host_getter() -> t.Box[Seal] -> Seal { h.box_get[Seal] }
 pub fn host_value_result(box: t.Box[Seal], consume: . -> .) {
   let getter = host_getter();
   let _value = getter(box);
-  consume()
+  consume();
 }
 
 pub fn receive(vault: Vault[. -> Seal], consume: . -> .) {
   let callback = vault.>Vault.get;
   let _value = callback();
-  consume()
+  consume();
 }
 
 pub fn receive_computed(vault: Vault[. -> Seal], consume: . -> .) {
   let _value = (vault.>Vault.get)(());
-  consume()
+  consume();
 }
 
 pub fn local_callback(value: Seal) -> Vault[. -> Seal] {
-  Vault.mk(.{ value })
+  Vault.mk(.{ value });
 }
 
 pub fn specialized_observer(consume: . -> .) -> Vault[Seal -> .] {
   let generic = .[A](_value: A) { consume() };
-  Vault.mk(generic[Seal])
+  Vault.mk(generic[Seal]);
 }
 
 fn apply_callback(callback: ((t.I32 & t.I32) & t.I32) -> ., value: (t.I32 & t.I32) & t.I32) ->
   (t.I32 & t.I32) & t.I32
    { callback(value); value }
 
-pub fn invoke_via_helper(
-, vault: Vault[((t.I32 & t.I32) & t.I32) -> .]
-, value: (t.I32 & t.I32) & t.I32
-) -> (t.I32 & t.I32) & t.I32 { apply_callback(vault.>Vault.get, value) }
+pub fn invoke_via_helper (
+  , vault: Vault[((t.I32 & t.I32) & t.I32) -> .]
+  , value: (t.I32 & t.I32) & t.I32
+  ) -> (t.I32 & t.I32) & t.I32 { apply_callback(vault.>Vault.get, value) }
 
 pub fn invoke_direct(vault: Vault[((t.I32 & t.I32) & t.I32) -> .], value: (t.I32 & t.I32) & t.I32) ->
   (t.I32 & t.I32) & t.I32

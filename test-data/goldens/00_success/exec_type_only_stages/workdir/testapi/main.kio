@@ -9,14 +9,14 @@ pub fn named[A] -> String { print("named\n"[String]); "named result\n"[String] }
 
 fn nested[A] -> [B] String {
   print("outer\n"[String]);
-  .[B] { print("inner\n"[String]); "nested result\n"[String] }
+  .[B] { print("inner\n"[String]); "nested result\n"[String] };
 }
 
 fn adjacent[A][B] -> String { print("adjacent\n"[String]); "adjacent result\n"[String] }
 
 fn returned() -> [A] String {
   print("returning\n"[String]);
-  .[A] { print("returned\n"[String]); "returned result\n"[String] }
+  .[A] { print("returned\n"[String]); "returned result\n"[String] };
 }
 
 fn explicit[A]() -> String { print("unit\n"[String]); "unit result\n"[String] }
@@ -46,5 +46,5 @@ pub fn main() {
   print(thunk());
   let pair = bundled();
   print("bundled\n"[String]);
-  print(__fst__[[A] String][.](pair)[.])
+  print(__fst__[[A] String][.](pair)[.]);
 }

@@ -11,7 +11,7 @@ import ballad/report {
   fn print_header;
   fn print_model;
   fn print_stats;
-  fn print_verses
+  fn print_verses;
 }
 import ballad/weave { fn weave }
 import testapi/arith { fn mul_i32 }
@@ -29,5 +29,5 @@ pub fn main() {
   print_model(model);
   print_verses(lines, lines_per_verse);
   print_first_verse_draws(lines, lines_per_verse);
-  print_stats(lines)
+  print_stats(lines);
 }

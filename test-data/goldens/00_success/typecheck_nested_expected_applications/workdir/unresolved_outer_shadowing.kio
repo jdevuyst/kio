@@ -10,5 +10,5 @@ fn separates_scopes[A](x: A) { take(x, build(x, 1[I32])) }
 
 equiv nested_binders[A](value: A) {
   separates_scopes(value);
-  ()
+  ();
 }

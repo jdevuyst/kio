@@ -7,11 +7,11 @@ build {
     out "out/java/";
     baseline v21;
     naming {
-      package "com.import.x"
-    }
-  }
+      package "com.import.x";
+    };
+  };
 }
 
 bridge {
-  main
+  main;
 }

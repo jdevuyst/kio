@@ -2,5 +2,5 @@ mod main;
 
 equiv opaque_types(f: [A] . -> (. | .)) {
   f[.](());
-  f[!](())
+  f[!](());
 }

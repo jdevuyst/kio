@@ -1,11 +1,11 @@
 mod main;
 
 fn integer() {
-  915[
+  915 [
     // before annotation
 
     // inside annotation
     I16
     // after annotation
-  ]
+    ];
 }

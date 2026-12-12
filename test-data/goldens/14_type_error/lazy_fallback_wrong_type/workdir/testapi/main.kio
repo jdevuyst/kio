@@ -6,6 +6,6 @@ import testapi { type I32; type String }
 
 pub fn main() {
   let value = o.some(1[I32]);
-  let _result = unwrap_or_lazy(value) { "wrong"[String] };
-  ()
+  let _result = unwrap_or_lazy (value) { "wrong"[String] };
+  ();
 }

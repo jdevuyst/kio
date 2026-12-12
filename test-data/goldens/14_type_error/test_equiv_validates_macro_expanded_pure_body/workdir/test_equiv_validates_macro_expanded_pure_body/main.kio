@@ -6,5 +6,5 @@ pure fn bad() { effect_call() }
 
 equiv unrelated() {
   ();
-  ()
+  ();
 }

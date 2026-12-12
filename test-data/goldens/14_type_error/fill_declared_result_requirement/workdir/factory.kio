@@ -3,14 +3,14 @@ mod factory;
 import __comptime__;
 import values { type Left; fn right }
 
-pure fn construct(
-, ct: __Comptime__
-, fills: __Fill_ctx__
-, build: __Checked_term__
-, _input: __Checked_term__
-) -> __Checked_term__ & __Fill_ctx__ {
+pure fn construct (
+  , ct: __Comptime__
+  , fills: __Fill_ctx__
+  , build: __Checked_term__
+  , _input: __Checked_term__
+  ) -> __Checked_term__ & __Fill_ctx__ {
   let term = __term_call__(ct, __term_type__(ct, build), build, __term_unit__(ct));
-  (term, __fill_result__(ct, fills, __term_type__(ct, term)))
+  (term, __fill_result__(ct, fills, __term_type__(ct, term)));
 }
 
 pub macro make : . -> Left { captures right; impl(fills) construct }

@@ -10,5 +10,5 @@ fn f() {
   // next block
 
   // body block
-  ()
+  ();
 }

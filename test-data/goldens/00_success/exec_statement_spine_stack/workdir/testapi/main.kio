@@ -131,23 +131,37 @@ fn segment(next: . -> .) {
   print(".");
   print(".");
   print(".");
-  next(())
+  next(());
 }
 
 pub fn main() {
-  segment(.{
-    segment(.{
-      segment(.{
-        segment(.{
-          segment(.{
-            segment(.{
-              segment(.{
-                segment(.{ print("\n") })
-              })
-            })
-          })
-        })
-      })
-    })
-  })
+  segment (
+    , .{
+        segment (
+          , .{
+              segment (
+                , .{
+                    segment (
+                      , .{
+                          segment (
+                            , .{
+                                segment (
+                                  , .{
+                                      segment (
+                                        , .{
+                                            segment(.{ print("\n") });
+                                          }
+                                        );
+                                    }
+                                  );
+                              }
+                            );
+                        }
+                      );
+                  }
+                );
+            }
+          );
+      }
+    );
 }

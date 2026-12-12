@@ -13,7 +13,7 @@ pure fn identity[A](value: A) -> A { value }
 pure fn text(proof: Proof) -> Comptime_str { __"content"__(identity(proof)) }
 
 pure fn message(packet: Proof & .) -> Message {
-  __"wrong conditional branch"__(__fst__[Proof][.](packet))
+  __"wrong conditional branch"__(__fst__[Proof][.](packet));
 }
 
 pure fn echo_impl(_ct: __Comptime__, value: __Checked_term__) -> __Checked_term__ { value }
@@ -25,19 +25,19 @@ pure fn echoed_false(packet: Proof & .) -> Comptime_bool { echo(__.f__(__fst__[P
 pure fn true_impl(ct: __Comptime__, _source: __Type__, value: __Checked_term__) -> __Checked_term__ {
   let _ = text(ct);
   let choose = __comptime_if_then_else__(identity(ct));
-  choose[__Checked_term__](
-  , echo(__.t__(identity(ct)))
-  , .() -> __Checked_term__ { value }
-  , .() -> __Checked_term__ { __macro_error__(ct, message((ct, ()))) }
-  )
+  choose[__Checked_term__] (
+    , echo(__.t__(identity(ct)))
+    , .() -> __Checked_term__ { value }
+    , .() -> __Checked_term__ { __macro_error__(ct, message((ct, ()))) }
+    );
 }
 
 pure fn false_impl(ct: __Comptime__, _source: __Type__, value: __Checked_term__) -> __Checked_term__ {
-  __comptime_if_then_else__(ct)(
-  , echoed_false((ct, ()))
-  , .() -> __Checked_term__ { __macro_error__(ct, message((ct, ()))) }
-  , .() -> __Checked_term__ { value }
-  )
+  __comptime_if_then_else__(ct) (
+    , echoed_false((ct, ()))
+    , .() -> __Checked_term__ { __macro_error__(ct, message((ct, ()))) }
+    , .() -> __Checked_term__ { value }
+    );
 }
 
 pub macro checked_true : [T] T -> T { impl true_impl }

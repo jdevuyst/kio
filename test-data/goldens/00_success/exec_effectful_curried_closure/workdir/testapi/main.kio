@@ -12,7 +12,7 @@ import testapi/io { fn print }
 // residual 1). Every target runs it; the effect order is the source
 // order.
 fn make_logger() -> String -> String -> . {
-  .(first: String)(second: String) -> . { print(first); print(second) }
+  .(first: String)(second: String) -> . { print(first); print(second) };
 }
 
 pub fn main() {
@@ -21,5 +21,5 @@ pub fn main() {
   log("alpha\n"[String])("beta\n"[String]);
   // Partial application: bind the first group, then apply the second.
   let log_gamma = make_logger()("gamma\n"[String]);
-  log_gamma("delta\n"[String])
+  log_gamma("delta\n"[String]);
 }

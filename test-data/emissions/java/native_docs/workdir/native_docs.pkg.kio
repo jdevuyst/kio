@@ -5,11 +5,11 @@ build {
 
   target java {
     out "out/java";
-    baseline v21
-  }
+    baseline v21;
+  };
 }
 
 bridge {
   testapi;
-  testapi/**
+  testapi/**;
 }

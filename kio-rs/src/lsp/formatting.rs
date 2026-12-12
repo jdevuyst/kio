@@ -178,7 +178,7 @@ mod tests {
         let uri = file_uri("/tmp/pkg.pkg.kio");
         let edits = handle_formatting(&uri, source);
         assert_eq!(edits.len(), 1, "a valid noncanonical package must edit");
-        assert_eq!(edits[0].new_text, "pkg pkg;\n\nbridge {\n  pkg/main\n}\n");
+        assert_eq!(edits[0].new_text, "pkg pkg;\n\nbridge {\n  pkg/main;\n}\n");
         assert!(handle_formatting(&uri, &edits[0].new_text).is_empty());
     }
 
@@ -199,7 +199,7 @@ mod tests {
         assert_eq!(edits.len(), 1, "non-canonical .dep.kio must edit");
         assert_eq!(
             edits[0].new_text,
-            "dep lib;\n\nsource {\n  path \"../lib/lib.pkg.kio\"\n}\n"
+            "dep lib;\n\nsource {\n  path \"../lib/lib.pkg.kio\";\n}\n"
         );
     }
 
@@ -212,7 +212,7 @@ mod tests {
         assert_eq!(edits.len(), 1, "non-canonical .lock.kio must edit");
         assert_eq!(
             edits[0].new_text,
-            "lock lib;\n\nresolved {\n  git \"u\";\n  ref \"main\";\n  commit \"abc\";\n  sig \"d\"\n}\n"
+            "lock lib;\n\nresolved {\n  git \"u\";\n  ref \"main\";\n  commit \"abc\";\n  sig \"d\";\n}\n"
         );
     }
 

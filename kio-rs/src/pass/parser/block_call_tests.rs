@@ -568,18 +568,21 @@ fn boolean_block_prefixes_use_the_existing_leading_dot_literal() {
 #[test]
 fn block_prefix_layout_preserves_expression_boundaries() {
     for (body, head) in [
-        ("outer(value) { b() }", "outer(value) {"),
-        ("outer(f[A](value)) { b() }", "outer(f[A](value)) {"),
-        ("outer(A.member(value)) { b() }", "outer(A.member(value)) {"),
-        ("outer(convert(value)) { b() }", "outer(convert(value)) {"),
-        ("outer(-1) { b() }", "outer(-1) {"),
-        ("outer(-1.5) { b() }", "outer(-1.5) {"),
-        ("outer(()) { b() }", "outer(()) {"),
-        ("outer() { b() }", "outer() {"),
+        ("outer(value) { b() }", "outer (value) {"),
+        ("outer(f[A](value)) { b() }", "outer (f[A](value)) {"),
+        (
+            "outer(A.member(value)) { b() }",
+            "outer (A.member(value)) {",
+        ),
+        ("outer(convert(value)) { b() }", "outer (convert(value)) {"),
+        ("outer(-1) { b() }", "outer (-1) {"),
+        ("outer(-1.5) { b() }", "outer (-1.5) {"),
+        ("outer(()) { b() }", "outer (()) {"),
+        ("outer() { b() }", "outer () {"),
         ("outer { b() }", "outer {"),
-        ("outer(left, right) { b() }", "outer(left, right) {"),
-        ("outer((left, right)) { b() }", "outer((left, right)) {"),
-        ("outer({}) { b() }", "outer(()) {"),
+        ("outer(left, right) { b() }", "outer (left, right) {"),
+        ("outer((left, right)) { b() }", "outer ((left, right)) {"),
+        ("outer({}) { b() }", "outer (()) {"),
     ] {
         roundtrip(body, "");
         let parsed = parse(&format!("mod consumer; fn subject() {{ {body} }}")).unwrap();
@@ -602,7 +605,7 @@ fn block_prefix_layout_preserves_expression_boundaries() {
             "mod consumer; {operators} fn subject() {{ outer(left + right) {{ b() }} }}"
         ))
         .unwrap();
-        assert!(crate::pretty::pretty_module(&parsed).contains("outer(left + right) {"));
+        assert!(crate::pretty::pretty_module(&parsed).contains("outer (left + right) {"));
     }
     for body in [
         "outer // prefix\n (value) { b() }",
@@ -624,7 +627,7 @@ fn final_label_elision_is_structural_and_comment_preserving() {
     roundtrip(body, "");
     let parsed = parse(&format!("mod consumer; fn subject() {{ {body} }}")).unwrap();
     let rendered = crate::pretty::pretty_module(&parsed);
-    assert!(rendered.contains("} fallback inner(next) {"), "{rendered}");
+    assert!(rendered.contains("} fallback inner (next) {"), "{rendered}");
     let reparsed = parse(&rendered).unwrap();
     let Expr::BlockCall { blocks, .. } = function(&reparsed) else {
         panic!("outer block");
@@ -795,45 +798,54 @@ fn neutral_final_separators_preserve_items_and_canonicalize() {
         *semicolon
     }
 
-    for (body, has_separator, equivalent) in [
-        ("outer { action(); }", true, "outer { action() }"),
-        ("outer { action() }", false, "outer { action() }"),
-        ("outer { ;; action();; }", true, "outer { action() }"),
+    for (body, source_separator, canonical_separator, equivalent) in [
+        ("outer { action(); }", true, false, "outer { action() }"),
+        ("outer { action() }", false, false, "outer { action() }"),
+        ("outer { ;; action();; }", true, false, "outer { action() }"),
         (
             "outer { action() // before-semi\n; }",
+            true,
             true,
             "outer { action() }",
         ),
         (
             "outer { action(); // after-semi\n }",
             true,
+            true,
             "outer { action() }",
         ),
         (
             "outer { first(); action(); }",
             true,
+            false,
             "outer { first(); action() }",
         ),
         (
             "outer { first(); action() }",
+            false,
             false,
             "outer { first(); action() }",
         ),
         (
             "outer { first() } next { action(); }",
             true,
+            false,
             "outer { first() } next { action() }",
         ),
     ] {
         let expr = roundtrip(body, "");
-        assert_eq!(final_separator(&expr).is_some(), has_separator, "{body}");
+        assert_eq!(final_separator(&expr).is_some(), source_separator, "{body}");
         let source = format!("mod consumer;  fn subject() {{ {body} }}");
         if let Some(span) = final_separator(&expr) {
             assert_eq!(&source[span.start as usize..span.end as usize], ";");
         }
         let rendered = crate::pretty::pretty_module(&parse(&source).unwrap());
         let reparsed = parse(&rendered).unwrap();
-        assert!(final_separator(function(&reparsed)).is_none(), "{rendered}");
+        assert_eq!(
+            final_separator(function(&reparsed)).is_some(),
+            canonical_separator,
+            "{rendered}"
+        );
         assert_eq!(
             topology(&expr),
             topology(&roundtrip(equivalent, "")),

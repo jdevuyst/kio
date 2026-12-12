@@ -83,7 +83,7 @@ its parameter type:
 
 ```kio {@types}
 fn identity_function() -> Int -> Int {
-  .(value) { value }
+  .(value) { value };
 }
 ```
 
@@ -99,7 +99,7 @@ Information is not limited to the argument immediately to the left:
 fn apply[A][B](f: A -> B, value: A) -> B { f(value) }
 
 fn keep_number(number: Int) -> Int {
-  apply(.(value) { value }, number)
+  apply(.(value) { value }, number);
 }
 ```
 
@@ -113,7 +113,7 @@ infer an earlier local binding or sequence action's missing type. For example:
 
 ```kio {@types}
 fn make_identity[A]() -> A -> A {
-  .(value) { value }
+  .(value) { value };
 }
 
 fn apply[A][B](f: A -> B, value: A) -> B { f(value) }
@@ -136,7 +136,7 @@ same call's arguments:
 
 ```kio {@types}
 fn immediate(number: Int) -> Int {
-  .(value) { value }(number)
+  .(value) { value }(number);
 }
 ```
 
@@ -161,7 +161,7 @@ This example is rejected even though the later call seems to explain what
 ```kio {@types check_exit_code=14}
 fn too_late(number: Int) -> Int {
   let f = .(value) { value };
-  f(number)
+  f(number);
 }
 ```
 
@@ -173,7 +173,7 @@ contract instead:
 ```kio {@types}
 fn explicit_boundary(number: Int) -> Int {
   let .(f: Int -> Int) = .(value) { value };
-  f(number)
+  f(number);
 }
 ```
 
@@ -185,7 +185,7 @@ A complete binding annotation can also solve a generic factory's result:
 
 ```kio {@types}
 fn make_identity[A]() -> A -> A {
-  .(value) { value }
+  .(value) { value };
 }
 
 fn use_factory(number: Int) -> Int { let .(f: Int -> Int) = make_identity(); f(number) }
@@ -228,12 +228,12 @@ separate clauses. The supplied bind function connects an action of type
 `F[A]` to a continuation receiving its payload `A`:
 
 ```kio {@branches}
-fn sequence_example[*F](
-, bind: [A][B] (F[A] & (A -> F[B])) -> F[B]
-, source: F[Int]
-, finish: Int -> F[String]
-) -> F[String] {
-  do(bind) { let value <- source; finish(value) }
+fn sequence_example[*F] (
+  , bind: [A][B] (F[A] & (A -> F[B])) -> F[B]
+  , source: F[Int]
+  , finish: Int -> F[String]
+  ) -> F[String] {
+  do (bind) { let value <- source; finish(value) };
 }
 ```
 
@@ -280,7 +280,7 @@ option:
 ```kio {@types}
 fn keep_both(number: Int, text: String) -> Int & String {
   let .(f: [A] A -> A) = .[A](value) { value };
-  (f(number), f(text))
+  (f(number), f(text));
 }
 ```
 
@@ -305,8 +305,8 @@ If they disagree, Kio does not silently invent a sum type:
 
 ```kio {@branches check_exit_code=14}
 fn disagree(flag: Bool, number: Int, text: String) {
-  let result = if(flag) { number } else { text };
-  ()
+  let result = if (flag) { number } else { text };
+  ();
 }
 ```
 
@@ -314,7 +314,7 @@ If a sum is what you intend, declare it and construct the alternatives:
 
 ```kio {@branches}
 fn either_value(flag: Bool, number: Int, text: String) -> Int | String {
-  if(flag) { number.>widen_sum } else { text.>widen_sum }
+  if (flag) { number.>widen_sum } else { text.>widen_sum };
 }
 ```
 
@@ -347,11 +347,11 @@ fn text_handler(_text: String) -> Int_fn { identity[Int] }
 
 fn apply_selected(source: Int | String, value: Int) -> Int {
   let selected =
-    match(source) {
+    match (source) {
       .(_number: Int) { identity[_] };
-      text_handler
+      text_handler;
     };
-  selected(value)
+  selected(value);
 }
 ```
 
@@ -369,7 +369,7 @@ handle distinct input types. See [matching a sum](sums.md#matching-a-sum).
 The later `selected(value)` call does not provide the missing type: Kio must
 finish the `let` initializer before it reaches that call. If neither clause
 determines the result, give the binding a complete annotation such as
-`let .(selected: Int_fn) = match(source) { clauses };`, or return the match
+`let .(selected: Int_fn) = match (source) { clauses };`, or return the match
 directly from a function whose return type supplies the result. If clause
 results disagree, choose the intended common type and construct it in each
 clause; Kio does not automatically combine incompatible results into a sum.

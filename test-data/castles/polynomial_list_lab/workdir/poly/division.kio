@@ -18,13 +18,13 @@ import testapi/text { fn string_concat }
 pub type Divmod = { Divided: core.Poly & core.Poly } | { Not_divisible: String };
 
 fn inexact_step(lead_remainder: I32, lead_divisor: I32) -> String {
-  string_concat(
-  , "leading coefficient "
-  , string_concat(
-    , int_to_string(lead_remainder)
-    , string_concat(" is not an exact multiple of ", int_to_string(lead_divisor))
-    )
-  )
+  string_concat (
+    , "leading coefficient "
+    , string_concat (
+        , int_to_string(lead_remainder)
+        , string_concat(" is not an exact multiple of ", int_to_string(lead_divisor))
+        )
+    );
 }
 
 // One school-book step per turn: cancel the running remainder's leading term by
@@ -33,27 +33,27 @@ fn inexact_step(lead_remainder: I32, lead_divisor: I32) -> String {
 // so the walk reaches `deg(remainder) < deg(divisor)`. The divisor is non-zero here,
 // which is what makes that stopping test reachable at all.
 rec(loop) fn long_divide(quotient: core.Poly, remainder: core.Poly, divisor: core.Poly) -> Divmod {
-  if(lt_i32(core.deg(remainder), core.deg(divisor))) {
-    widen_sum(Divided.mk((quotient, remainder)))
+  if (lt_i32(core.deg(remainder), core.deg(divisor))) {
+    widen_sum(Divided.mk((quotient, remainder)));
   } else {
     let factor = integers.exact_div(core.leading(remainder), core.leading(divisor));
-    match(factor) {
+    match (factor) {
       (
-      , .(k: I32) {
-          let term = core.monomial(k, sub_i32(core.deg(remainder), core.deg(divisor)));
-          recur long_divide(
-          , arith.add(quotient, term)
-          , arith.sub(remainder, arith.mul(term, divisor))
-          , divisor
-          )
-        }
-      , .(_inexact: .) {
-          let reason = inexact_step(core.leading(remainder), core.leading(divisor));
-          widen_sum(Not_divisible.mk(reason))
-        }
-      )
-    }
-  }
+        , .(k: I32) {
+            let term = core.monomial(k, sub_i32(core.deg(remainder), core.deg(divisor)));
+            recur long_divide (
+              , arith.add(quotient, term)
+              , arith.sub(remainder, arith.mul(term, divisor))
+              , divisor
+              );
+          }
+        , .(_inexact: .) {
+            let reason = inexact_step(core.leading(remainder), core.leading(divisor));
+            widen_sum(Not_divisible.mk(reason));
+          }
+        );
+    };
+  };
 }
 
 /// `divmod(p, divisor)` seeks `p = quotient * divisor + remainder` with
@@ -64,9 +64,9 @@ rec(loop) fn long_divide(quotient: core.Poly, remainder: core.Poly, divisor: cor
 /// monic fixture divides by 1; the successful non-monic fixture divides evenly;
 /// otherwise the workbench refuses the division rather than rounding.
 pub fn divmod(p: core.Poly, divisor: core.Poly) -> Divmod {
-  if(core.is_zero(divisor)) {
-    widen_sum(Not_divisible.mk("divisor is the zero polynomial"))
+  if (core.is_zero(divisor)) {
+    widen_sum(Not_divisible.mk("divisor is the zero polynomial"));
   } else {
-    long_divide(core.zero(), p, divisor)
-  }
+    long_divide(core.zero(), p, divisor);
+  };
 }

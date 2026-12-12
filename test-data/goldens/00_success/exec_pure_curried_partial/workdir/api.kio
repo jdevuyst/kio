@@ -19,12 +19,12 @@ pub fn value_partial() -> Result { apply(staged_value(Seed.mk(()))) }
 pub fn three_partial() -> Result {
   let middle = staged_three(());
   let later = middle(());
-  later(())
+  later(());
 }
 
 pub fn main() {
   let _first = unit_partial();
   let _second = value_partial();
   let _third = three_partial();
-  ()
+  ();
 }

@@ -3,11 +3,11 @@ pkg jrpg;
 build {
   target js {
     out "out/js/";
-    baseline es2020
-  }
+    baseline es2020;
+  };
 }
 
 bridge {
   jrpg;
-  jrpg/**
+  jrpg/**;
 }

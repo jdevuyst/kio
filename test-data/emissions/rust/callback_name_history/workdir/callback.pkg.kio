@@ -3,13 +3,13 @@ pkg callback;
 build {
   target rust {
     out "out/rust/";
-    baseline v1_100
-  }
+    baseline v1_100;
+  };
 }
 
 bridge {
   contacts;
   contacts/relay;
   contacts/refill;
-  contacts/preserved
+  contacts/preserved;
 }

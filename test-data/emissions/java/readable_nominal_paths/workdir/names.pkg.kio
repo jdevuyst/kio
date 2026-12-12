@@ -3,8 +3,8 @@ pkg names;
 build {
   target java {
     out "out/java/";
-    baseline v21
-  }
+    baseline v21;
+  };
 }
 
 bridge {
@@ -14,5 +14,5 @@ bridge {
   api/foo_bar;
   api/foobar;
   java/class;
-  a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a
+  a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a;
 }

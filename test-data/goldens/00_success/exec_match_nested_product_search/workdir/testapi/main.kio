@@ -11,23 +11,27 @@ type Version = { Value: String; Stamp: String };
 type { Tail: String; Other: String }
 
 fn handle(input: . | Other | (Version & Tail)) {
-  match(input) {
+  match (input) {
     .(unrelated: Other) {
-      io.print(unrelated.>select { Other.get })
+      io.print(unrelated.>select { Other.get });
     };
     .(head: Version, rest: Tail) {
       io.print(head.>select { Value.get });
       io.print(head.>select { Stamp.get });
-      io.print(rest.>select { Tail.get })
+      io.print(rest.>select { Tail.get });
     };
-    .(_empty: .) { io.print("empty\n") }
-  }
+    .(_empty: .) { io.print("empty\n") };
+  };
 }
 
 pub fn main() {
   handle(widen_sum(())[. | Other | (Version & Tail)]);
   handle(widen_sum(Other.mk("other\n"))[. | Other | (Version & Tail)]);
-  handle(widen_sum((record_ { Value.mk("value\n"); Stamp.mk("stamp\n") }, Tail.mk("tail\n")))[| .
-  | Other
-  | (Version & Tail)])
+  handle (
+    , widen_sum((record_ { Value.mk("value\n"); Stamp.mk("stamp\n") }, Tail.mk("tail\n"))) [
+        | .
+        | Other
+        | (Version & Tail)
+        ]
+    );
 }

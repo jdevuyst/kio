@@ -13,15 +13,15 @@ type { Wrap[A]: A { mk; get } }
 fn make_pair() -> A { ((), ()) }
 
 fn shadowed_partition[A](value: A) {
-  .(_first, _second)(tail) { tail }(value, ())(())
+  .(_first, _second)(tail) { tail }(value, ())(());
 }
 
 fn later_binder_does_not_shadow(value: N) {
-  .(_first: N)[N](_second) { () }(value)[.](())
+  .(_first: N)[N](_second) { () }(value)[.](());
 }
 
 fn repeated_binders_keep_their_layers() -> N {
-  .[T](_first: T)[T](second: T) { second }[.](())[N](N.mk(()))
+  .[T](_first: T)[T](second: T) { second }[.](())[N](N.mk(()));
 }
 
 pub fn main() {
@@ -44,5 +44,5 @@ pub fn main() {
   let wrap = Wrap.mk[.](());
   let _repeated_hkt =
     .[*F](_function, _first: F[.])[*F](second: F[.]) -> F[.] { second }(identity_hkt, box)[Wrap](wrap);
-  ()
+  ();
 }

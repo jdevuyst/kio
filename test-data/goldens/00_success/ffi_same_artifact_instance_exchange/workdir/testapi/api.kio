@@ -15,7 +15,7 @@ pub fn make_hidden(value: t.Number) -> Hidden { Hidden.mk(value) }
 pub fn read_hidden(value: Hidden) -> t.Number { mark(2); value.>Hidden.get }
 
 pub fn later(value: Hidden) -> . -> t.Number {
-  .{ mark(1); value.>Hidden.get }
+  .{ mark(1); value.>Hidden.get };
 }
 
 pub fn boxed(value: Hidden) -> t.Box[Hidden] { pack(value) }
@@ -31,7 +31,7 @@ pub type { Packed <U>: U & (U -> t.Number) { mk; get } }
 fn read_payload[U](value: U, reader: U -> t.Number) -> t.Number { reader(value) }
 
 pub fn make_packed(value: t.Number) -> Packed {
-  Packed.mk[t.Number](value, .(n: t.Number) { n })
+  Packed.mk[t.Number](value, .(n: t.Number) { n });
 }
 
 pub fn read_packed(value: Packed) -> t.Number { Packed.get(value)[t.Number](read_payload) }

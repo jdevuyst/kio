@@ -2,11 +2,11 @@ pkg header_guest;
 
 build {
   target kio-prime {
-    out "out/kio-prime"
-  }
+    out "out/kio-prime";
+  };
 }
 
 bridge {
   consumer;
-  hostapi
+  hostapi;
 }

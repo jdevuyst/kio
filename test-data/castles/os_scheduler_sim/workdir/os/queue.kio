@@ -13,7 +13,7 @@ import testapi/array {
   fn array_make_empty;
   fn array_pop_back;
   fn array_push;
-  fn array_set
+  fn array_set;
 }
 import testapi/iter { fn loop }
 
@@ -21,32 +21,32 @@ pub type Queues = { Ready: Array[I32]; Blocked: Array[I32]; Wake: Array[I32]; Re
 
 pub fn new_queues() -> Queues {
   (
-  , Ready.mk(array_make_empty[I32](()))
-  , Blocked.mk(array_make_empty[I32](()))
-  , Wake.mk(array_make_empty[I32](()))
-  , Retired.mk(array_make_empty[I32](()))
-  )
+    , Ready.mk(array_make_empty[I32](()))
+    , Blocked.mk(array_make_empty[I32](()))
+    , Wake.mk(array_make_empty[I32](()))
+    , Retired.mk(array_make_empty[I32](()))
+    );
 }
 
 pub fn ready_len(q: Queues) -> I32 {
-  array_len(q.>select { Ready.get })
+  array_len(q.>select { Ready.get });
 }
 
 pub fn ready_at(q: Queues, i: I32) -> I32 {
-  array_get(q.>select { Ready.get }, i)
+  array_get(q.>select { Ready.get }, i);
 }
 
 pub fn enqueue(q: Queues, pid: I32) {
-  array_push(q.>select { Ready.get }, pid)
+  array_push(q.>select { Ready.get }, pid);
 }
 
 rec(loop) fn shift_down(r: Array[I32], i: I32, n: I32) {
-  if(leq_i32(n, i)) {
-    ()
+  if (leq_i32(n, i)) {
+    ();
   } else {
     array_set(r, sub_i32(i, 1), array_get(r, i));
-    recur shift_down(r, add_i32(i, 1), n)
-  }
+    recur shift_down(r, add_i32(i, 1), n);
+  };
 }
 
 /// Take the head of the ready queue, or nothing when no process is runnable.
@@ -58,54 +58,54 @@ rec(loop) fn shift_down(r: Array[I32], i: I32, n: I32) {
 pub fn dequeue(q: Queues) -> I32 | . {
   let r = q.>select { Ready.get };
   let n = array_len(r);
-  if(leq_i32(n, 0)) {
-    widen_sum(())[I32 | .]
+  if (leq_i32(n, 0)) {
+    widen_sum(())[I32 | .];
   } else {
     let head = array_get(r, 0);
     shift_down(r, 1, n);
     let _duplicate = array_pop_back(r);
-    widen_sum(head)[I32 | .]
-  }
+    widen_sum(head)[I32 | .];
+  };
 }
 
 /// Park a process until its page has been fetched.
 pub fn block(q: Queues, pid: I32, wake_at: I32) {
   array_push(q.>select { Blocked.get }, pid);
-  array_push(q.>select { Wake.get }, wake_at)
+  array_push(q.>select { Wake.get }, wake_at);
 }
 
 pub fn blocked_len(q: Queues) -> I32 {
-  array_len(q.>select { Blocked.get })
+  array_len(q.>select { Blocked.get });
 }
 
 pub fn blocked_at(q: Queues, i: I32) -> I32 {
-  array_get(q.>select { Blocked.get }, i)
+  array_get(q.>select { Blocked.get }, i);
 }
 
 rec(loop) fn wake_scan(q: Queues, tick: I32, read: I32, write: I32, n: I32) -> I32 {
-  if(leq_i32(n, read)) {
-    write
+  if (leq_i32(n, read)) {
+    write;
   } else {
     let pid = array_get(q.>select { Blocked.get }, read);
     let at = array_get(q.>select { Wake.get }, read);
-    if(leq_i32(at, tick)) {
+    if (leq_i32(at, tick)) {
       enqueue(q, pid);
-      recur wake_scan(q, tick, add_i32(read, 1), write, n)
+      recur wake_scan(q, tick, add_i32(read, 1), write, n);
     } else {
       array_set(q.>select { Blocked.get }, write, pid);
       array_set(q.>select { Wake.get }, write, at);
-      recur wake_scan(q, tick, add_i32(read, 1), add_i32(write, 1), n)
-    }
-  }
+      recur wake_scan(q, tick, add_i32(read, 1), add_i32(write, 1), n);
+    };
+  };
 }
 
 rec(loop) fn truncate(a: Array[I32], keep: I32) {
-  if(leq_i32(array_len(a), keep)) {
-    ()
+  if (leq_i32(array_len(a), keep)) {
+    ();
   } else {
     let _dropped = array_pop_back(a);
-    recur truncate(a, keep)
-  }
+    recur truncate(a, keep);
+  };
 }
 
 /// Move every process whose fetch has completed onto the tail of the ready
@@ -114,17 +114,17 @@ rec(loop) fn truncate(a: Array[I32], keep: I32) {
 pub fn wake_serviced(q: Queues, tick: I32) {
   let kept = wake_scan(q, tick, 0, 0, array_len(q.>select { Blocked.get }));
   truncate(q.>select { Blocked.get }, kept);
-  truncate(q.>select { Wake.get }, kept)
+  truncate(q.>select { Wake.get }, kept);
 }
 
 pub fn retire(q: Queues, pid: I32) {
-  array_push(q.>select { Retired.get }, pid)
+  array_push(q.>select { Retired.get }, pid);
 }
 
 pub fn retired_len(q: Queues) -> I32 {
-  array_len(q.>select { Retired.get })
+  array_len(q.>select { Retired.get });
 }
 
 pub fn retired_at(q: Queues, i: I32) -> I32 {
-  array_get(q.>select { Retired.get }, i)
+  array_get(q.>select { Retired.get }, i);
 }

@@ -23,7 +23,7 @@ pub type Poly = Name & ([A] A -> A);
 pub type Poly_fields = Name & ([A] A -> A);
 
 pub fn make_poly() -> Poly {
-  (Name.mk("Polymorphic"), .[A](value: A) { value })
+  (Name.mk("Polymorphic"), .[A](value: A) { value });
 }
 
 pub type With_note[A] = Name & A;

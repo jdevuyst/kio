@@ -89,10 +89,10 @@ fn primary_channel(s: String) -> Channel { (Primary.mk(s).>widen_sum)[Channel] }
 fn fallback_channel(s: String) -> Channel { (Fallback.mk(s).>widen_sum)[Channel] }
 
 fn describe_channel(c: Channel) -> String {
-  match(c) {
+  match (c) {
     .(p: Primary) { string_concat("primary:", Primary.get(p)) };
-    .(f: Fallback) { string_concat("fallback:", Fallback.get(f)) }
-  }
+    .(f: Fallback) { string_concat("fallback:", Fallback.get(f)) };
+  };
 }
 ```
 
@@ -106,11 +106,11 @@ The same pattern scales to several alternatives:
 type Event = { Text: String } | { Code: Int } | { Done: . };
 
 fn describe_event(e: Event) -> String {
-  match(e) {
+  match (e) {
     .(t: Text) { string_concat("text:", Text.get(t)) };
     .(c: Code) { string_concat("code:", int_to_string(Code.get(c))) };
-    .(_d: Done) { "done" }
-  }
+    .(_d: Done) { "done" };
+  };
 }
 ```
 
@@ -154,10 +154,10 @@ branch shape it handles:
 
 ```kio {@module}
 fn describe(v: String | Int) -> String {
-  match(v) {
+  match (v) {
     .(s: String) { s };
-    .(n: Int) { int_to_string(n) }
-  }
+    .(n: Int) { int_to_string(n) };
+  };
 }
 ```
 
@@ -170,9 +170,9 @@ Clauses must cover the scrutinee. Leaving out the `Int` branch is a macro error:
 
 ```kio {@module check_exit_code=15}
 fn incomplete(v: String | Int) -> String {
-  match(v) {
-    .(s: String) { s }
-  }
+  match (v) {
+    .(s: String) { s };
+  };
 }
 ```
 
@@ -207,10 +207,10 @@ A clause can name multiple value parameters. That matches a product branch posit
 
 ```kio {@module}
 fn render(v: (String & Int) | String) -> String {
-  match(v) {
+  match (v) {
     .(label: String, n: Int) { string_concat(label, int_to_string(n)) };
-    .(s: String) { s }
-  }
+    .(s: String) { s };
+  };
 }
 ```
 
@@ -226,10 +226,10 @@ rec type { List[A]: . | (A & List[A]) }
 fn nil[A] -> List[A] { List.mk(widen_sum(())[. | (A & List[A])]) }
 
 fn head_or[A](xs: List[A], default: A) -> A {
-  match(List.get(xs)) {
+  match (List.get(xs)) {
     .(x: A, _rest: List[A]) { x };
-    .(_empty: .) { default }
-  }
+    .(_empty: .) { default };
+  };
 }
 ```
 
@@ -264,9 +264,9 @@ type { Box[A]: A }
 fn box_label[A](b: Box[A]) -> String { "boxed\n" }
 
 fn label(p: Box[Int] | Box[String]) -> String {
-  match(p) {
-    .[A](b: Box[A]) { box_label(b) }
-  }
+  match (p) {
+    .[A](b: Box[A]) { box_label(b) };
+  };
 }
 ```
 
@@ -294,15 +294,17 @@ product.
 
 ```kio {@module}
 fn text_clauses() -> (String -> String) & (Int -> String) {
-  (.(s: String) { s }, .(n: Int) { int_to_string(n) })
+  (.(s: String) { s }, .(n: Int) { int_to_string(n) });
 }
 
 fn describe_extended(v: String | Int | .) -> String {
   let clauses =
-    concat((text_clauses(), .(_unit: .) -> String { "unit" }))[& (String -> String)
-    & (Int -> String)
-    & (. -> String)];
-  match(v) { clauses }
+    concat((text_clauses(), .(_unit: .) -> String { "unit" })) [
+      & (String -> String)
+      & (Int -> String)
+      & (. -> String)
+      ];
+  match (v) { clauses };
 }
 ```
 
@@ -315,10 +317,10 @@ Write `match` directly with its scrutinee and clause block:
 
 ```kio {@module}
 fn direct(v: String | Int) -> String {
-  match(v) {
+  match (v) {
     .(s: String) { s };
-    .(n: Int) { int_to_string(n) }
-  }
+    .(n: Int) { int_to_string(n) };
+  };
 }
 ```
 

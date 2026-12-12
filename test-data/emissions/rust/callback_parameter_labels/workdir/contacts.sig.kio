@@ -5,16 +5,16 @@ v(1) {
     add {
       mod contacts {
         host type Text role(str);
-        host fn archived(pair: Text & Text, _pair: Text & Text) -> Text
-      }
-    }
-  }
+        host fn archived(pair: Text & Text, _pair: Text & Text) -> Text;
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     remove {
-      contacts.archived
-    }
-  }
+      contacts.archived;
+    };
+  };
 }

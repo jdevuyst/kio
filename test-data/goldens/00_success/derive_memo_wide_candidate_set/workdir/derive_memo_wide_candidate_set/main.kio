@@ -24,87 +24,95 @@ pub type { Atom4: String { pub mk; pub get } }
 pub type { Atom5: String { pub mk; pub get } }
 
 fn render_cell_string() -> Render[Cell[String]] {
-  Render.mk(.(c) { Cell.get(c) })
+  Render.mk(.(c) { Cell.get(c) });
 }
 
 fn render_atom0() -> Render[Atom0] {
-  Render.mk(.(a) { Atom0.get(a) })
+  Render.mk(.(a) { Atom0.get(a) });
 }
 
 fn render_atom1() -> Render[Atom1] {
-  Render.mk(.(a) { Atom1.get(a) })
+  Render.mk(.(a) { Atom1.get(a) });
 }
 
 fn render_atom2() -> Render[Atom2] {
-  Render.mk(.(a) { Atom2.get(a) })
+  Render.mk(.(a) { Atom2.get(a) });
 }
 
 fn render_atom3() -> Render[Atom3] {
-  Render.mk(.(a) { Atom3.get(a) })
+  Render.mk(.(a) { Atom3.get(a) });
 }
 
 fn render_atom4() -> Render[Atom4] {
-  Render.mk(.(a) { Atom4.get(a) })
+  Render.mk(.(a) { Atom4.get(a) });
 }
 
 fn render_atom5() -> Render[Atom5] {
-  Render.mk(.(a) { Atom5.get(a) })
+  Render.mk(.(a) { Atom5.get(a) });
 }
 
 fn render_pair[A][B](ra: Render[A], _rb: Render[B]) -> Render[Pair[A][B]] {
-  Render.mk(.(p) { Render.get(ra)(__fst__[A][B](Pair.get[A][B](p))) })
+  Render.mk(.(p) { Render.get(ra)(__fst__[A][B](Pair.get[A][B](p))) });
 }
 
 fn derived0() -> Render[Pair[Cell[String]][Pair[Cell[String]][Pair[Cell[String]][Cell[String]]]]] {
-  derive((
-  , render_atom0
-  , render_atom1
-  , render_atom2
-  , render_atom3
-  , render_atom4
-  , render_atom5
-  , render_pair
-  , render_cell_string
-  ))[Render[Pair[Cell[String]][Pair[Cell[String]][Pair[Cell[String]][Cell[String]]]]]]
+  derive (
+    , (
+        , render_atom0
+        , render_atom1
+        , render_atom2
+        , render_atom3
+        , render_atom4
+        , render_atom5
+        , render_pair
+        , render_cell_string
+        )
+    )[Render[Pair[Cell[String]][Pair[Cell[String]][Pair[Cell[String]][Cell[String]]]]]];
 }
 
 fn derived1() -> Render[Pair[Cell[String]][Pair[Cell[String]][Pair[Cell[String]][Cell[String]]]]] {
-  derive((
-  , render_atom0
-  , render_atom1
-  , render_atom2
-  , render_atom3
-  , render_atom4
-  , render_atom5
-  , render_pair
-  , render_cell_string
-  ))[Render[Pair[Cell[String]][Pair[Cell[String]][Pair[Cell[String]][Cell[String]]]]]]
+  derive (
+    , (
+        , render_atom0
+        , render_atom1
+        , render_atom2
+        , render_atom3
+        , render_atom4
+        , render_atom5
+        , render_pair
+        , render_cell_string
+        )
+    )[Render[Pair[Cell[String]][Pair[Cell[String]][Pair[Cell[String]][Cell[String]]]]]];
 }
 
 fn derived2() -> Render[Pair[Cell[String]][Pair[Cell[String]][Pair[Cell[String]][Cell[String]]]]] {
-  derive((
-  , render_atom0
-  , render_atom1
-  , render_atom2
-  , render_atom3
-  , render_atom4
-  , render_atom5
-  , render_pair
-  , render_cell_string
-  ))[Render[Pair[Cell[String]][Pair[Cell[String]][Pair[Cell[String]][Cell[String]]]]]]
+  derive (
+    , (
+        , render_atom0
+        , render_atom1
+        , render_atom2
+        , render_atom3
+        , render_atom4
+        , render_atom5
+        , render_pair
+        , render_cell_string
+        )
+    )[Render[Pair[Cell[String]][Pair[Cell[String]][Pair[Cell[String]][Cell[String]]]]]];
 }
 
 fn derived3() -> Render[Pair[Cell[String]][Pair[Cell[String]][Pair[Cell[String]][Cell[String]]]]] {
-  derive((
-  , render_atom0
-  , render_atom1
-  , render_atom2
-  , render_atom3
-  , render_atom4
-  , render_atom5
-  , render_pair
-  , render_cell_string
-  ))[Render[Pair[Cell[String]][Pair[Cell[String]][Pair[Cell[String]][Cell[String]]]]]]
+  derive (
+    , (
+        , render_atom0
+        , render_atom1
+        , render_atom2
+        , render_atom3
+        , render_atom4
+        , render_atom5
+        , render_pair
+        , render_cell_string
+        )
+    )[Render[Pair[Cell[String]][Pair[Cell[String]][Pair[Cell[String]][Cell[String]]]]]];
 }
 
 pub fn main() { () }

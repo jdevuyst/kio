@@ -1,7 +1,7 @@
 dep library;
 
 source {
-  path "../library/library.pkg.kio"
+  path "../library/library.pkg.kio";
 }
 
 rehost library/values to provider;

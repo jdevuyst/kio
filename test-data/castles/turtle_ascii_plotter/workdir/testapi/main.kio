@@ -32,14 +32,14 @@ fn read_header() -> I32 & I32 {
   let _kw = parse.read_word();
   let w = parse.read_number();
   let h = parse.read_number();
-  (w, h)
+  (w, h);
 }
 
 fn turtle_text(s: st.State) -> String {
   let at = text.cat4("x=", text.num(st.tx_of(s)), " y=", text.num(st.ty_of(s)));
   let facing = text.cat2(" facing=", st.facing_name(st.heading_of(s)));
   let holding = text.cat2(" pen=", st.pen_name(st.down_of(s)));
-  text.cat3(at, facing, holding)
+  text.cat3(at, facing, holding);
 }
 
 fn report(paper: canvas.Canvas, s: st.State) {
@@ -47,7 +47,7 @@ fn report(paper: canvas.Canvas, s: st.State) {
   line("commands", text.num(st.executed_of(s)));
   line("inked", text.num(canvas.inked_cells(paper)));
   line("clipped", text.num(st.clipped_of(s)));
-  line("final", turtle_text(s))
+  line("final", turtle_text(s));
 }
 
 pub fn main() {
@@ -61,5 +61,5 @@ pub fn main() {
   echo.echo_block(program, 1);
   print("plot:\n");
   canvas.plot(paper);
-  report(paper, finished)
+  report(paper, finished);
 }

@@ -59,12 +59,12 @@ Get the Kio editor extension from the [Visual Studio Marketplace](https://market
 
 ## Language Features
 
-- **Macros** — type-driven metaprograms that generate typed code. For example, `reorder_prod((a, b))[B & A]` reorders a product to match the requested type. Familiar control forms such as `if(condition) { yes() } else { no() }` are library-defined too, rather than built-in control syntax.
+- **Macros** — type-driven metaprograms that generate typed code. For example, `reorder_prod((a, b))[B & A]` reorders a product to match the requested type. Familiar control forms such as `if (condition) { yes() } else { no() }` are library-defined too, rather than built-in control syntax.
 - **Sound, decidable type system** — type inference and checking always terminate.
 - **Open-world compilation** — adding new declarations to a module body never breaks existing code that compiled before.
 - **Predictable polymorphism with opt-in relief** — bidirectional elaboration over explicit binders (rank-N permitted), no implicit generalization, no backward type flow from later uses. Relief comes in two forms: inference fills uniquely-determined type-arg slots, and macros fill in the value-level glue where writing it by hand would be tedious.
 - **Structural products, sums, and nominal types** — types compose directly with `&` and `|`. Nominal types give distinct identities to their payloads. These building blocks support recursive types, pattern matching, and row-typed records.
-- **Higher-kinded types** — kind-annotated binders (`[*F]` is kind `*→*`) and direct type application (`F[A]`), so generic code can quantify over a type-constructor — a Church-style fragment of System F-ω. Higher-kindedness enables generic code such as library-defined `do(bind) { … }` sequencing, where `bind` is a function you supply.
+- **Higher-kinded types** — kind-annotated binders (`[*F]` is kind `*→*`) and direct type application (`F[A]`), so generic code can quantify over a type-constructor — a Church-style fragment of System F-ω. Higher-kindedness enables generic code such as library-defined `do (bind) { … }` sequencing, where `bind` is a function you supply.
 - **UFCS calls** — any function or macro can be called receiver-first: `r.>f(x)` is exactly `f(r, x)`, with four dot-splice variants (`.>`, `.>>`, `.<`, `.<<`) that place the receiver in different argument slots.
 - **User-defined operators** — Kio has no built-in operators, so they are all yours to define. Fixed operators bind patterns of symbol tokens and operand slots to functions (`op`) or macros (`op_macro`), and can be prefix, infix, postfix, or n-ary — `+`, right-associating `::`, a ternary `? :`, and so on. `op_var` adds a bracketed, variadic form that folds elements through a step function, handy for lists, dicts, and other collections.
 - **Strongly normalizing core** — every well-typed program in Kio', the desugared core, terminates (excluding host execution).

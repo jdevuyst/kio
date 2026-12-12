@@ -54,7 +54,7 @@ pub fn compose_lens[S][A][B](outer: Lens[S][A], inner: Lens[A][B]) -> Lens[S][B]
   let get = .(x: S) -> B { view(inner, view(outer, x)) };
   let put =
     .(new_b: B, x: S) -> S { let focus = view(outer, x); set(outer, set(inner, new_b, focus), x) };
-  (get, put)
+  (get, put);
 }
 
 /// Concrete: focus the first component of a pair. `match` destructures
@@ -62,14 +62,14 @@ pub fn compose_lens[S][A][B](outer: Lens[S][A], inner: Lens[A][B]) -> Lens[S][B]
 pub fn fst_lens[A][B] -> Lens[A & B][A] {
   let get = .((x: A, _y: B)) -> A { x };
   let put = .(new_a: A, (_x: A, y: B)) -> A & B { (new_a, y) };
-  (get, put)
+  (get, put);
 }
 
 /// Concrete: focus the second component of a pair.
 pub fn snd_lens[A][B] -> Lens[A & B][B] {
   let get = .((_x: A, y: B)) -> B { y };
   let put = .(new_b: B, (x: A, _y: B)) -> A & B { (x, new_b) };
-  (get, put)
+  (get, put);
 }
 
 /// Concrete: the identity lens — focus the whole container. Unit of
@@ -77,7 +77,7 @@ pub fn snd_lens[A][B] -> Lens[A & B][B] {
 pub fn id_lens[A] -> Lens[A][A] {
   let get = .(x: A) -> A { x };
   let put = .(new_a: A, _old: A) -> A { new_a };
-  (get, put)
+  (get, put);
 }
 
 // =====================================================================
@@ -97,21 +97,21 @@ pub fn review[S][A](p: Prism[S][A], v: A) -> S { one_prod(p)[A -> S](v) }
 
 /// Updates a prism focus when the source is in the matching arm.
 pub fn over_prism[S][A](p: Prism[S][A], f: A -> A, x: S) -> S {
-  match(preview(p, x)) {
-    (.(av: A) { review(p, f(av)) }, .(_u: .) { x })
-  }
+  match (preview(p, x)) {
+    (.(av: A) { review(p, f(av)) }, .(_u: .) { x });
+  };
 }
 
 /// Composes two prisms into a prism for a nested focus.
 pub fn compose_prism[S][A][B](psa: Prism[S][A], pab: Prism[A][B]) -> Prism[S][B] {
   let pre =
     .(x: S) -> B | . {
-      match(preview(psa, x)) {
-        (.(av: A) { preview(pab, av) }, .(_u: .) { widen_sum(())[B | .] })
-      }
+      match (preview(psa, x)) {
+        (.(av: A) { preview(pab, av) }, .(_u: .) { widen_sum(())[B | .] });
+      };
     };
   let rev = .(bv: B) -> S { review(psa, review(pab, bv)) };
-  (pre, rev)
+  (pre, rev);
 }
 
 /// Concrete: focus the left arm of a sum. The preview maps the
@@ -129,24 +129,24 @@ pub fn compose_prism[S][A][B](psa: Prism[S][A], pab: Prism[A][B]) -> Prism[S][B]
 pub fn left_prism[A][B] -> Prism[A | B][A] {
   let pre =
     .(x: A | B) -> A | . {
-      match(x) {
-        (.(av: A) { widen_sum(av)[A | .] }, .(_bv: B) { widen_sum(())[A | .] })
-      }
+      match (x) {
+        (.(av: A) { widen_sum(av)[A | .] }, .(_bv: B) { widen_sum(())[A | .] });
+      };
     };
   let rev = .(av: A) -> A | B { widen_sum(av)[A | B] };
-  (pre, rev)
+  (pre, rev);
 }
 
 /// Concrete: focus the right arm of a sum — the mirror of `left_prism`.
 pub fn right_prism[A][B] -> Prism[A | B][B] {
   let pre =
     .(x: A | B) -> B | . {
-      match(x) {
-        (.(_av: A) { widen_sum(())[B | .] }, .(bv: B) { widen_sum(bv)[B | .] })
-      }
+      match (x) {
+        (.(_av: A) { widen_sum(())[B | .] }, .(bv: B) { widen_sum(bv)[B | .] });
+      };
     };
   let rev = .(bv: B) -> A | B { widen_sum(bv)[A | B] };
-  (pre, rev)
+  (pre, rev);
 }
 
 // =====================================================================
@@ -164,19 +164,19 @@ pub type Iso[S][A] = (S -> A) & (A -> S);
 /// Converts through the forward side of an isomorphism.
 pub fn view_iso[S][A](i: Iso[S][A], x: S) -> A {
   let fwd =
-    match(i) {
-      .(f: S -> A, _b: A -> S) { f }
+    match (i) {
+      .(f: S -> A, _b: A -> S) { f };
     };
-  fwd(x)
+  fwd(x);
 }
 
 /// Converts through the reverse side of an isomorphism.
 pub fn review_iso[S][A](i: Iso[S][A], v: A) -> S {
   let bwd =
-    match(i) {
-      .(_f: S -> A, b: A -> S) { b }
+    match (i) {
+      .(_f: S -> A, b: A -> S) { b };
     };
-  bwd(v)
+  bwd(v);
 }
 
 /// Maps through an isomorphism by converting, applying a function, and converting back.
@@ -186,21 +186,21 @@ pub fn over_iso[S][A](i: Iso[S][A], f: A -> A, x: S) -> S { review_iso(i, f(view
 pub fn compose_iso[S][A][B](isa: Iso[S][A], iab: Iso[A][B]) -> Iso[S][B] {
   let to = .(x: S) -> B { view_iso(iab, view_iso(isa, x)) };
   let from = .(v: B) -> S { review_iso(isa, review_iso(iab, v)) };
-  (to, from)
+  (to, from);
 }
 
 /// Concrete: swap the components of a pair.
 pub fn swap_iso[A][B] -> Iso[A & B][B & A] {
   let to = .((x: A, y: B)) -> B & A { (y, x) };
   let from = .((y: B, x: A)) -> A & B { (x, y) };
-  (to, from)
+  (to, from);
 }
 
 /// Concrete: re-associate a left-nested triple to the right.
 pub fn assoc_iso[A][B][C] -> Iso[(A & B) & C][A & B & C] {
   let to = .(((av: A, bv: B), cv: C)) -> A & B & C { (av, (bv, cv)) };
   let from = .((av: A, (bv: B, cv: C))) -> (A & B) & C { ((av, bv), cv) };
-  (to, from)
+  (to, from);
 }
 
 // =====================================================================
@@ -210,14 +210,14 @@ pub fn assoc_iso[A][B][C] -> Iso[(A & B) & C][A & B & C] {
 pub fn iso_to_lens[S][A](i: Iso[S][A]) -> Lens[S][A] {
   let get = .(x: S) -> A { view_iso(i, x) };
   let put = .(new_a: A, _old: S) -> S { review_iso(i, new_a) };
-  (get, put)
+  (get, put);
 }
 
 /// Treats an isomorphism as a total prism.
 pub fn iso_to_prism[S][A](i: Iso[S][A]) -> Prism[S][A] {
   let pre = .(x: S) -> A | . { widen_sum(view_iso(i, x))[A | .] };
   let rev = .(v: A) -> S { review_iso(i, v) };
-  (pre, rev)
+  (pre, rev);
 }
 
 // =====================================================================
@@ -232,127 +232,127 @@ pub fn iso_to_prism[S][A](i: Iso[S][A]) -> Prism[S][A] {
 // ---------- Lens laws (get-set / set-get / set-set) ----------
 equiv fst_get_set[A][B](x: A & B) {
   set(fst_lens[A][B], view(fst_lens[A][B], x), x);
-  x
+  x;
 }
 
 equiv fst_set_get[A][B](x: A & B, new_a: A) {
   view(fst_lens[A][B], set(fst_lens[A][B], new_a, x));
-  new_a
+  new_a;
 }
 
 equiv fst_set_set[A][B](x: A & B, a1: A, a2: A) {
   set(fst_lens[A][B], a2, set(fst_lens[A][B], a1, x));
-  set(fst_lens[A][B], a2, x)
+  set(fst_lens[A][B], a2, x);
 }
 
 equiv snd_get_set[A][B](x: A & B) {
   set(snd_lens[A][B], view(snd_lens[A][B], x), x);
-  x
+  x;
 }
 
 equiv snd_set_get[A][B](x: A & B, new_b: B) {
   view(snd_lens[A][B], set(snd_lens[A][B], new_b, x));
-  new_b
+  new_b;
 }
 
 equiv snd_set_set[A][B](x: A & B, b1: B, b2: B) {
   set(snd_lens[A][B], b2, set(snd_lens[A][B], b1, x));
-  set(snd_lens[A][B], b2, x)
+  set(snd_lens[A][B], b2, x);
 }
 
 // id_lens is a left/right unit for view and set.
 equiv id_view[A](x: A) {
   view(id_lens[A], x);
-  x
+  x;
 }
 
 equiv id_set[A](x: A, new_a: A) {
   set(id_lens[A], new_a, x);
-  new_a
+  new_a;
 }
 
 // `over(l, f)` is `set(l, f(view(l, x)))` — its defining equation, on
 // the concrete `fst_lens`.
 equiv fst_over_def[A][B](x: A & B, f: A -> A) {
   over(fst_lens[A][B], f, x);
-  set(fst_lens[A][B], f(view(fst_lens[A][B], x)), x)
+  set(fst_lens[A][B], f(view(fst_lens[A][B], x)), x);
 }
 
 // ---------- Prism laws (review-preview round trip / build-match) ----------
 // preview(p, review(p, v)) ≡ Some(v) — building then matching hits.
 equiv left_review_preview[A][B](v: A) {
   preview(left_prism[A][B], review(left_prism[A][B], v));
-  widen_sum(v)[A | .]
+  widen_sum(v)[A | .];
 }
 
 equiv right_review_preview[A][B](v: B) {
   preview(right_prism[A][B], review(right_prism[A][B], v));
-  widen_sum(v)[B | .]
+  widen_sum(v)[B | .];
 }
 
 // over_prism on a freshly-reviewed value applies f under the focus.
 equiv left_over_review[A][B](v: A, f: A -> A) {
   preview(left_prism[A][B], over_prism(left_prism[A][B], f, review(left_prism[A][B], v)));
-  widen_sum(f(v))[A | .]
+  widen_sum(f(v))[A | .];
 }
 
 // ---------- Iso laws (mutual inverse / coercion agreement) ----------
 equiv swap_view_review[A][B](y: B & A) {
   view_iso(swap_iso[A][B], review_iso(swap_iso[A][B], y));
-  y
+  y;
 }
 
 equiv swap_review_view[A][B](x: A & B) {
   review_iso(swap_iso[A][B], view_iso(swap_iso[A][B], x));
-  x
+  x;
 }
 
 // The tuple-shaped round-trip checks reconstruction of the three
 // independently supplied leaf values.
 equiv assoc_view_review[A][B][C](av: A, bv: B, cv: C) {
   view_iso(assoc_iso[A][B][C], review_iso(assoc_iso[A][B][C], (av, (bv, cv))));
-  (av, (bv, cv))
+  (av, (bv, cv));
 }
 
 equiv assoc_review_view[A][B][C](av: A, bv: B, cv: C) {
   review_iso(assoc_iso[A][B][C], view_iso(assoc_iso[A][B][C], ((av, bv), cv)));
-  ((av, bv), cv)
+  ((av, bv), cv);
 }
 
 // swap composed with swap is the identity iso (forward direction).
 equiv swap_swap_view[A][B](x: A & B) {
   view_iso(compose_iso(swap_iso[A][B], swap_iso[B][A]), x);
-  x
+  x;
 }
 
 // over_iso is review_iso . f . view_iso — its defining equation.
 equiv swap_over_def[A][B](x: A & B, f: (B & A) -> (B & A)) {
   over_iso(swap_iso[A][B], f, x);
-  review_iso(swap_iso[A][B], f(view_iso(swap_iso[A][B], x)))
+  review_iso(swap_iso[A][B], f(view_iso(swap_iso[A][B], x)));
 }
 
 // ---------- Coercion laws (iso → lens / iso → prism agree with the iso) ----------
 // The derived lens's view is the iso's forward map.
 equiv iso_lens_view[A][B](x: A & B) {
   view(iso_to_lens(swap_iso[A][B]), x);
-  view_iso(swap_iso[A][B], x)
+  view_iso(swap_iso[A][B], x);
 }
 
 // The derived lens's set ignores the old container (an iso loses no
 // information): set to `new` then view returns `new`.
 equiv iso_lens_set_view[A][B](x: A & B, new: B & A) {
   view(iso_to_lens(swap_iso[A][B]), set(iso_to_lens(swap_iso[A][B]), new, x));
-  new
+  new;
 }
 
 // The derived prism's review is the iso's backward map.
 equiv iso_prism_review[A][B](y: B & A) {
   review(iso_to_prism(swap_iso[A][B]), y);
-  review_iso(swap_iso[A][B], y)
+  review_iso(swap_iso[A][B], y);
 }
 
 // An iso-derived prism always hits on preview.
 equiv iso_prism_preview[A][B](x: A & B) {
   preview(iso_to_prism(swap_iso[A][B]), x);
-  widen_sum(view_iso(swap_iso[A][B], x))[(B & A) | .]
+  widen_sum(view_iso(swap_iso[A][B], x))[(B & A) | .];
 }

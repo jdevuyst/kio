@@ -15,7 +15,7 @@ pub type Search_state = {
   Dg: I32;
   Visited: I32;
   Relaxed: I32;
-  Blocked: I32
+  Blocked: I32;
 };
 
 pub fn inf() -> I32 { 999 }
@@ -33,24 +33,24 @@ pub fn initial() -> Search_state {
     Dg.mk(inf());
     Visited.mk(0);
     Relaxed.mk(0);
-    Blocked.mk(0)
-  }
+    Blocked.mk(0);
+  };
 }
 
-pub fn rebuild(
-, round_value: I32
-, cursor_value: I32
-, da_value: I32
-, db_value: I32
-, dc_value: I32
-, dd_value: I32
-, de_value: I32
-, df_value: I32
-, dg_value: I32
-, visited_value: I32
-, relaxed_value: I32
-, blocked_value: I32
-) -> Search_state {
+pub fn rebuild (
+  , round_value: I32
+  , cursor_value: I32
+  , da_value: I32
+  , db_value: I32
+  , dc_value: I32
+  , dd_value: I32
+  , de_value: I32
+  , df_value: I32
+  , dg_value: I32
+  , visited_value: I32
+  , relaxed_value: I32
+  , blocked_value: I32
+  ) -> Search_state {
   record {
     Round.mk(round_value);
     Cursor.mk(cursor_value);
@@ -63,6 +63,6 @@ pub fn rebuild(
     Dg.mk(dg_value);
     Visited.mk(visited_value);
     Relaxed.mk(relaxed_value);
-    Blocked.mk(blocked_value)
-  }
+    Blocked.mk(blocked_value);
+  };
 }

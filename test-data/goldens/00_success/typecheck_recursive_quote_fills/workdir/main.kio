@@ -12,19 +12,19 @@ pure fn duplicate_impl(ct: __Comptime__, fills: __Fill_ctx__, _a: __Type__, valu
   __Checked_term__ & __Fill_ctx__
    {
   (
-  , __term_let__(
-    , ct
-    , _a
-    , value
-    , .(saved: __Checked_term__) -> __Checked_term__ { __intrinsic_pair__(ct, saved, saved) }
-    )
-  , fills
-  )
+    , __term_let__ (
+        , ct
+        , _a
+        , value
+        , .(saved: __Checked_term__) -> __Checked_term__ { __intrinsic_pair__(ct, saved, saved) }
+        )
+    , fills
+    );
 }
 
 macro duplicate : [A] A -> (A & A) { impl(fills) duplicate_impl }
 
 rec(loop) {
   fn left() -> Data { source() };
-  fn run() -> Data { let _pair = duplicate(recur(cont) left()); source() }
+  fn run() -> Data { let _pair = duplicate(recur(cont) left()); source() };
 }

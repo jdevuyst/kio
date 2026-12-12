@@ -98,38 +98,38 @@ pub type Reject = Unknown_macro | Undefined_label | Duplicate_label;
 pub type Built = Image | Reject;
 
 pub rec(loop) fn find_macro(ms: Macros, name: String) -> Srcs | . {
-  match(l.un_cons(ms)) {
+  match (l.un_cons(ms)) {
     (
-    , .(m: Macro, rest: Macros) {
-        if(string_eq(m.>select { Macro_name.get }, name)) {
-          widen_sum(m.>select { Macro_body.get })
-        } else {
-          recur find_macro(rest, name)
+      , .(m: Macro, rest: Macros) {
+          if (string_eq(m.>select { Macro_name.get }, name)) {
+            widen_sum(m.>select { Macro_body.get });
+          } else {
+            recur find_macro(rest, name);
+          };
         }
-      }
-    , .(_empty: .) { widen_sum(()) }
-    )
-  }
+      , .(_empty: .) { widen_sum(()) }
+      );
+  };
 }
 
 pub rec(loop) fn find_symbol(ss: Symbols, name: String) -> I32 | . {
-  match(l.un_cons(ss)) {
+  match (l.un_cons(ss)) {
     (
-    , .(s: Symbol, rest: Symbols) {
-        if(string_eq(s.>select { Sym_name.get }, name)) {
-          widen_sum(s.>select { Sym_addr.get })
-        } else {
-          recur find_symbol(rest, name)
+      , .(s: Symbol, rest: Symbols) {
+          if (string_eq(s.>select { Sym_name.get }, name)) {
+            widen_sum(s.>select { Sym_addr.get });
+          } else {
+            recur find_symbol(rest, name);
+          };
         }
-      }
-    , .(_empty: .) { widen_sum(()) }
-    )
-  }
+      , .(_empty: .) { widen_sum(()) }
+      );
+  };
 }
 
 /// Whether `name` is already placed - pass one's duplicate-label check.
 pub fn is_placed(ss: Symbols, name: String) -> Bool {
-  match(find_symbol(ss, name)) {
-    (.(_at: I32) { .t }, .(_none: .) { .f })
-  }
+  match (find_symbol(ss, name)) {
+    (.(_at: I32) { .t }, .(_none: .) { .f });
+  };
 }

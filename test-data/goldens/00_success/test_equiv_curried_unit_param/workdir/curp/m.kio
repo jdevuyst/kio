@@ -6,5 +6,5 @@ fn pass_second(_u: .)(v: .) { v }
 
 equiv curried_unit_groups(x: .) {
   pass_second(x)(mk());
-  mk()
+  mk();
 }

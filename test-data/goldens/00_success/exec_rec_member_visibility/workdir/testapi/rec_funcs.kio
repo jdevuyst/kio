@@ -4,7 +4,7 @@ import testapi/iter { fn loop }
 
 rec(loop) {
   fn local(value: .) { recur scoped(value) };
-  pub(testapi) fn scoped(value: .) { value }
+  pub(testapi) fn scoped(value: .) { value };
 }
 
 pub fn call_local() { local(()) }

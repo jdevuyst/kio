@@ -10,14 +10,14 @@ import expression_formatter/types {
   type Literal_token;
   type Mul_token;
   type Open_token;
-  type Source_text
+  type Source_text;
 }
 import expression_formatter/types {
   type Token_depth;
   type Token_kind;
   type Token_start;
   type Token_stop;
-  type Token_text
+  type Token_text;
 }
 import testapi { type Int; type String }
 import testapi/text { fn string_slice }
@@ -26,12 +26,12 @@ fn token(src: String, kind: String, start: Int, stop: Int, depth: Int) ->
   Token_kind & Token_text & Token_start & Token_stop & Token_depth
    {
   (
-  , Token_kind.mk(kind)
-  , Token_text.mk(string_slice(src, start, stop))
-  , Token_start.mk(start)
-  , Token_stop.mk(stop)
-  , Token_depth.mk(depth)
-  )
+    , Token_kind.mk(kind)
+    , Token_text.mk(string_slice(src, start, stop))
+    , Token_start.mk(start)
+    , Token_stop.mk(stop)
+    , Token_depth.mk(depth)
+    );
 }
 
 pub fn fixture() -> String { "total=base+(tax*3)" }
@@ -50,15 +50,15 @@ pub fn scan() ->
    {
   let src = fixture();
   (
-  , Source_text.mk(src)
-  , Binding_token.mk(token(src, "identifier", 0, 5, 0))
-  , Eq_token.mk(token(src, "equals", 5, 6, 0))
-  , Left_token.mk(token(src, "identifier", 6, 10, 0))
-  , Add_token.mk(token(src, "operator", 10, 11, 0))
-  , Open_token.mk(token(src, "open", 11, 12, 1))
-  , Group_token.mk(token(src, "identifier", 12, 15, 1))
-  , Mul_token.mk(token(src, "operator", 15, 16, 1))
-  , Literal_token.mk(token(src, "number", 16, 17, 1))
-  , Close_token.mk(token(src, "close", 17, 18, 0))
-  )
+    , Source_text.mk(src)
+    , Binding_token.mk(token(src, "identifier", 0, 5, 0))
+    , Eq_token.mk(token(src, "equals", 5, 6, 0))
+    , Left_token.mk(token(src, "identifier", 6, 10, 0))
+    , Add_token.mk(token(src, "operator", 10, 11, 0))
+    , Open_token.mk(token(src, "open", 11, 12, 1))
+    , Group_token.mk(token(src, "identifier", 12, 15, 1))
+    , Mul_token.mk(token(src, "operator", 15, 16, 1))
+    , Literal_token.mk(token(src, "number", 16, 17, 1))
+    , Close_token.mk(token(src, "close", 17, 18, 0))
+    );
 }

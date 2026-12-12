@@ -24,6 +24,6 @@ rec(loop) {
   /// level, which is the whole reason the parse tree is legible on stdout.
   pub fn spaces(n: I32) -> String { recur pad(n, "") };
   fn pad(n: I32, acc: String) -> String {
-    if(leq_i32(n, 0)) { acc } else { recur pad(sub_i32(n, 1), cat2(acc, " ")) }
-  }
+    if (leq_i32(n, 0)) { acc } else { recur pad(sub_i32(n, 1), cat2(acc, " ")) };
+  };
 }

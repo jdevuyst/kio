@@ -10,7 +10,7 @@ pub type Job = {
   Job_deadline: I32;
   Job_cpu: I32;
   Job_io: I32;
-  Job_duration: I32
+  Job_duration: I32;
 };
 
 pub type Slot = { Slot_tick: I32; Slot_cpu: I32; Slot_io: I32 };
@@ -24,7 +24,7 @@ pub type Choice = {
   Choice_cpu: I32;
   Choice_io: I32;
   Choice_duration: I32;
-  Choice_eligible: Bool
+  Choice_eligible: Bool;
 };
 
 pub type Dispatch_state = {
@@ -39,7 +39,7 @@ pub type Dispatch_state = {
   State_cpu: I32;
   State_io: I32;
   State_duration: I32;
-  State_slack: I32
+  State_slack: I32;
 };
 
 pub fn job(id: I32, name: String, priority: I32, deadline: I32, cpu: I32, io: I32, duration: I32) -> Job {
@@ -50,25 +50,25 @@ pub fn job(id: I32, name: String, priority: I32, deadline: I32, cpu: I32, io: I3
     Job_deadline.mk(deadline);
     Job_cpu.mk(cpu);
     Job_io.mk(io);
-    Job_duration.mk(duration)
-  }
+    Job_duration.mk(duration);
+  };
 }
 
 pub fn slot(tick: I32, cpu: I32, io: I32) -> Slot {
-  record { Slot_tick.mk(tick); Slot_cpu.mk(cpu); Slot_io.mk(io) }
+  record { Slot_tick.mk(tick); Slot_cpu.mk(cpu); Slot_io.mk(io) };
 }
 
-pub fn choice(
-, id: I32
-, name: String
-, rank: I32
-, priority: I32
-, deadline: I32
-, cpu: I32
-, io: I32
-, duration: I32
-, eligible: Bool
-) -> Choice {
+pub fn choice (
+  , id: I32
+  , name: String
+  , rank: I32
+  , priority: I32
+  , deadline: I32
+  , cpu: I32
+  , io: I32
+  , duration: I32
+  , eligible: Bool
+  ) -> Choice {
   record {
     Choice_id.mk(id);
     Choice_name.mk(name);
@@ -78,24 +78,24 @@ pub fn choice(
     Choice_cpu.mk(cpu);
     Choice_io.mk(io);
     Choice_duration.mk(duration);
-    Choice_eligible.mk(eligible)
-  }
+    Choice_eligible.mk(eligible);
+  };
 }
 
-pub fn dispatch_state(
-, tick: I32
-, ingress_done: Bool
-, backup_done: Bool
-, alert_done: Bool
-, reconcile_done: Bool
-, audit_done: Bool
-, dispatched: I32
-, blocked: I32
-, cpu: I32
-, io: I32
-, duration: I32
-, slack: I32
-) -> Dispatch_state {
+pub fn dispatch_state (
+  , tick: I32
+  , ingress_done: Bool
+  , backup_done: Bool
+  , alert_done: Bool
+  , reconcile_done: Bool
+  , audit_done: Bool
+  , dispatched: I32
+  , blocked: I32
+  , cpu: I32
+  , io: I32
+  , duration: I32
+  , slack: I32
+  ) -> Dispatch_state {
   record {
     State_tick.mk(tick);
     State_ingress_done.mk(ingress_done);
@@ -108,8 +108,8 @@ pub fn dispatch_state(
     State_cpu.mk(cpu);
     State_io.mk(io);
     State_duration.mk(duration);
-    State_slack.mk(slack)
-  }
+    State_slack.mk(slack);
+  };
 }
 
 pub fn ingress_job() -> Job { job(1, "ingress", 4, 3, 2, 1, 2) }

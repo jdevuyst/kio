@@ -10,9 +10,11 @@ type { A: String { pub mk; pub get } }
 type { B: String { pub mk; pub get } }
 
 fn provider(x: A | B) {
-  print(match(x) {
-    (.(a: A) { A.get(a) }, .(b: B) { B.get(b) })
-  })
+  print (
+    , match (x) {
+        (.(a: A) { A.get(a) }, .(b: B) { B.get(b) });
+      }
+    );
 }
 
 // Surrounding type pins the target; `f.>ease` elides the target
@@ -25,5 +27,5 @@ pub fn main() {
   (provider.>ease)[A -> .](A.mk("explicit target ok\n"));
   // Elided-target UFCS: omit the target stage when the surrounding
   // context pins the target.
-  use_narrow(provider.>ease)
+  use_narrow(provider.>ease);
 }

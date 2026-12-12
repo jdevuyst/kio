@@ -11,10 +11,10 @@ type { Box[A]: . | A { mk; get } }
 pub fn preserve_origin[X](value: origin.Box[X]) -> origin.Box[X] { origin.preserve(value) }
 
 pub fn qualified_nodes() -> trees.Node & other.Node {
-  __pair__[trees.Node][other.Node](
-  , trees.Node.mk(__left__[.][trees.Node](()))
-  , other.Node.mk(__left__[.][other.Node](()))
-  )
+  __pair__[trees.Node][other.Node] (
+    , trees.Node.mk(__left__[.][trees.Node](()))
+    , other.Node.mk(__left__[.][other.Node](()))
+    );
 }
 
 pub fn qualified_node_payloads(left: trees.Node, right: other.Node) ->

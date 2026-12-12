@@ -1,14 +1,16 @@
 mod main;
 
-fn first((
-, x: .
-// first slot
-, y: .
-)) { x }
+fn first (
+  , (
+      , x: .
+      // first slot
+      , y: .
+      )
+  ) { x }
 
 fn local() {
   let .(x: ., y: .) =
     // after pattern
     ((), ());
-  x
+  x;
 }

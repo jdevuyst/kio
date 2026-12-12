@@ -25,7 +25,7 @@ import automata/seq {
   fn nil;
   fn nth_or;
   fn positions;
-  fn reverse
+  fn reverse;
 }
 import automata/symbol { fn width }
 import macros/control { macro if }
@@ -40,39 +40,39 @@ type Blocks = Ints;
 fn block_of(bs: Blocks, s: I32) -> I32 { nth_or(bs, s, 0) }
 
 rec(loop) fn initial(d: dfa.Dfa, s: I32, acc: Blocks) -> Blocks {
-  if(leq_i32(dfa.count(d), s)) {
-    reverse(acc)
+  if (leq_i32(dfa.count(d), s)) {
+    reverse(acc);
   } else {
-    let .(tag: I32) = if(dfa.is_accepting(d, s)) { 1 } else { 0 };
-    recur initial(d, add_i32(s, 1), cons(tag, acc))
-  }
+    let .(tag: I32) = if (dfa.is_accepting(d, s)) { 1 } else { 0 };
+    recur initial(d, add_i32(s, 1), cons(tag, acc));
+  };
 }
 
 rec(loop) fn row_blocks(d: dfa.Dfa, bs: Blocks, s: I32, sym: I32, acc: Ints) -> Ints {
-  if(leq_i32(width(), sym)) {
-    reverse(acc)
+  if (leq_i32(width(), sym)) {
+    reverse(acc);
   } else {
-    recur row_blocks(d, bs, s, add_i32(sym, 1), cons(block_of(bs, dfa.step(d, s, sym)), acc))
-  }
+    recur row_blocks(d, bs, s, add_i32(sym, 1), cons(block_of(bs, dfa.step(d, s, sym)), acc));
+  };
 }
 
 /// The state's own block leads the signature. Without it, two states in
 /// different blocks that happen to move alike would merge, undoing the split
 /// an earlier round established.
 fn signature(d: dfa.Dfa, bs: Blocks, s: I32) -> Ints {
-  cons(block_of(bs, s), row_blocks(d, bs, s, 0, empty()))
+  cons(block_of(bs, s), row_blocks(d, bs, s, 0, empty()));
 }
 
 /// One round. `bs` is the previous map and stays fixed throughout — the
 /// update is synchronous. Interning the distinct signatures both numbers the
 /// new blocks and counts them.
 rec(loop) fn relabel(d: dfa.Dfa, bs: Blocks, s: I32, seen: List[Ints], acc: Blocks) -> Blocks & I32 {
-  if(leq_i32(dfa.count(d), s)) {
-    (reverse(acc), len(seen))
+  if (leq_i32(dfa.count(d), s)) {
+    (reverse(acc), len(seen));
   } else {
     let .(grown: List[Ints], id: I32) = intern(seen, signature(d, bs, s));
-    recur relabel(d, bs, add_i32(s, 1), grown, cons(id, acc))
-  }
+    recur relabel(d, bs, add_i32(s, 1), grown, cons(id, acc));
+  };
 }
 
 /// Refine to the fixpoint. Rounds only ever split, so an unchanged block
@@ -81,42 +81,42 @@ rec(loop) fn relabel(d: dfa.Dfa, bs: Blocks, s: I32, seen: List[Ints], acc: Bloc
 /// stable one.
 rec(loop) fn refine(d: dfa.Dfa, bs: Blocks, before: I32) -> Blocks & I32 {
   let .(next: Blocks, after: I32) = relabel(d, bs, 0, nil[Ints], empty());
-  if(eq_i32(after, before)) { (next, after) } else { recur refine(d, next, after) }
+  if (eq_i32(after, before)) { (next, after) } else { recur refine(d, next, after) };
 }
 
 rec(loop) fn first_in(bs: Blocks, block: I32, at: I32) -> I32 {
-  match(bs.>List.get) {
+  match (bs.>List.get) {
     (
-    , .(x: I32, rest: Ints) {
-        if(eq_i32(x, block)) { at } else { recur first_in(rest, block, add_i32(at, 1)) }
-      }
-    , .(_empty: .) { 0 }
-    )
-  }
+      , .(x: I32, rest: Ints) {
+          if (eq_i32(x, block)) { at } else { recur first_in(rest, block, add_i32(at, 1)) };
+        }
+      , .(_empty: .) { 0 }
+      );
+  };
 }
 
 /// One representative per block, in block order. Every member of a block
 /// agrees on where each letter leads, so any one of them may speak for it.
 rec(loop) fn reps(bs: Blocks, blocks: I32, block: I32, acc: Ints) -> Ints {
-  if(leq_i32(blocks, block)) {
-    reverse(acc)
+  if (leq_i32(blocks, block)) {
+    reverse(acc);
   } else {
-    recur reps(bs, blocks, add_i32(block, 1), cons(first_in(bs, block, 0), acc))
-  }
+    recur reps(bs, blocks, add_i32(block, 1), cons(first_in(bs, block, 0), acc));
+  };
 }
 
 fn quotient_rows(d: dfa.Dfa, bs: Blocks, chosen: Ints) -> Ints {
-  fold(chosen, .(acc: Ints, rep: I32) { append(acc, row_blocks(d, bs, rep, 0, empty())) }, empty())
+  fold(chosen, .(acc: Ints, rep: I32) { append(acc, row_blocks(d, bs, rep, 0, empty())) }, empty());
 }
 
 /// The quotient automaton: one state per block.
 pub fn minimize(d: dfa.Dfa) -> dfa.Dfa {
   let .(bs: Blocks, blocks: I32) = refine(d, initial(d, 0, empty()), 0);
   let chosen = reps(bs, blocks, 0, empty());
-  dfa.make(
-  , blocks
-  , block_of(bs, dfa.start(d))
-  , positions(chosen, .(rep: I32) { dfa.is_accepting(d, rep) })
-  , quotient_rows(d, bs, chosen)
-  )
+  dfa.make (
+    , blocks
+    , block_of(bs, dfa.start(d))
+    , positions(chosen, .(rep: I32) { dfa.is_accepting(d, rep) })
+    , quotient_rows(d, bs, chosen)
+    );
 }

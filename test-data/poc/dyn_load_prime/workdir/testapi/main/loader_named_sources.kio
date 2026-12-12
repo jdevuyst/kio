@@ -10,111 +10,120 @@ import testapi { type Bool; type String }
 import testapi/text { fn string_concat; fn string_eq; fn string_len; fn string_slice }
 
 fn prefix(text: String, expected: String) -> Bool {
-  string_eq(string_slice(text, 0, string_len(expected)), expected)
+  string_eq(string_slice(text, 0, string_len(expected)), expected);
 }
 
 fn rejected_at(sources: Sources, expected: String) -> String {
-  match(un_load_outcome(load_package(sources))) {
+  match (un_load_outcome(load_package(sources))) {
     (
-    , .(_image: Lr_image) { "loader accepted malformed named source\n"[String] }
-    , .(error: Lr_diag) {
-        if(prefix(diag_message(Lr_diag.get(error)), expected)) {
-          ""[String]
-        } else {
-          string_concat("wrong source location: "[String], diag_message(Lr_diag.get(error)))
+      , .(_image: Lr_image) { "loader accepted malformed named source\n"[String] }
+      , .(error: Lr_diag) {
+          if (prefix(diag_message(Lr_diag.get(error)), expected)) {
+            ""[String];
+          } else {
+            string_concat("wrong source location: "[String], diag_message(Lr_diag.get(error)));
+          };
         }
-      }
-    )
-  }
+      );
+  };
 }
 
 fn sources(first: String, label: String) -> Sources {
-  cons(("first.kio"[String], first), cons((label, "!"[String]), nil[String & String]))
+  cons(("first.kio"[String], first), cons((label, "!"[String]), nil[String & String]));
 }
 
 pub fn named_sources_report() -> String {
   let first = rejected_at(sources("mod a;"[String], "bad.kio"[String]), "bad.kio:1:1:"[String]);
   let shifted =
-    rejected_at(
-    , sources("mod longer;\n// padded without final newline"[String], "bad.kio"[String])
-    , "bad.kio:1:1:"[String]
-    );
+    rejected_at (
+      , sources("mod longer;\n// padded without final newline"[String], "bad.kio"[String])
+      , "bad.kio:1:1:"[String]
+      );
   let renamed =
     rejected_at(sources("mod a;"[String], "renamed.kio"[String]), "renamed.kio:1:1:"[String]);
   let ordered =
-    rejected_at(
-    , cons(
-      , ("bad.kio"[String], "!"[String])
-      , cons(("first.kio"[String], "mod a;"[String]), nil[String & String])
-      )
-    , "bad.kio:1:1:"[String]
-    );
+    rejected_at (
+      , cons (
+          , ("bad.kio"[String], "!"[String])
+          , cons(("first.kio"[String], "mod a;"[String]), nil[String & String])
+          )
+      , "bad.kio:1:1:"[String]
+      );
   let truncated =
-    rejected_at(
-    , cons(
-      , ("truncated.kio"[String], "mod broken"[String])
-      , cons(("next.kio"[String], "mod next;"[String]), nil[String & String])
-      )
-    , "truncated.kio:1:1:"[String]
-    );
+    rejected_at (
+      , cons (
+          , ("truncated.kio"[String], "mod broken"[String])
+          , cons(("next.kio"[String], "mod next;"[String]), nil[String & String])
+          )
+      , "truncated.kio:1:1:"[String]
+      );
   let downstream =
-    rejected_at(
-    , cons(
-      , ("other.kio"[String], "mod other;"[String])
-      , cons(
-        , ("body.kio"[String], "mod body;\nfn f() -> . { missing() }"[String])
-        , nil[String & String]
-        )
-      )
-    , "body.kio:2:"[String]
-    );
+    rejected_at (
+      , cons (
+          , ("other.kio"[String], "mod other;"[String])
+          , cons (
+              , ("body.kio"[String], "mod body;\nfn f() -> . { missing() }"[String])
+              , nil[String & String]
+              )
+          )
+      , "body.kio:2:"[String]
+      );
   let duplicate =
-    rejected_at(
-    , cons(
-      , ("first.kio"[String], "mod a;"[String])
-      , cons(("duplicate.kio"[String], "mod a;"[String]), nil[String & String])
-      )
-    , "duplicate.kio:1:1:"[String]
-    );
+    rejected_at (
+      , cons (
+          , ("first.kio"[String], "mod a;"[String])
+          , cons(("duplicate.kio"[String], "mod a;"[String]), nil[String & String])
+          )
+      , "duplicate.kio:1:1:"[String]
+      );
   let lexical =
-    rejected_at(
-    , cons(("lexical.kio"[String], "mod a;\n\"unterminated"[String]), nil[String & String])
-    , "lexical.kio:2:"[String]
-    );
+    rejected_at (
+      , cons(("lexical.kio"[String], "mod a;\n\"unterminated"[String]), nil[String & String])
+      , "lexical.kio:2:"[String]
+      );
   let ok =
-    match(un_load_outcome(load_package(cons(
-    , ("first.kio"[String], "mod a; // no newline"[String])
-    , cons(
-      , ("second.kio"[String], "mod b;"[String])
-      , cons(
-        , (
-          , "history.sig.kio"[String]
-          , "sig example v(1);\nv(1) { nonbreaking { add { mod old { pub fn prior() } "
-            "} } }"[String]
+    match (
+      , un_load_outcome (
+          , load_package (
+              , cons (
+                  , ("first.kio"[String], "mod a; // no newline"[String])
+                  , cons (
+                      , ("second.kio"[String], "mod b;"[String])
+                      , cons (
+                          , (
+                              , "history.sig.kio"[String]
+                              , "sig example v(1);\nv(1) { nonbreaking { add { mod old { pub fn prior() } "
+                                "} } }"[String]
+                              )
+                          , nil[String & String]
+                          )
+                      )
+                  )
+              )
           )
-        , nil[String & String]
-        )
-      )
-    )))) {
+      ) {
       (
-      , .(_image: Lr_image) { ""[String] }
-      , .(_error: Lr_diag) { "loader crossed a source EOF\n"[String] }
-      )
+        , .(_image: Lr_image) { ""[String] }
+        , .(_error: Lr_diag) { "loader crossed a source EOF\n"[String] }
+        );
     };
-  string_concat(
-  , first
-  , string_concat(
-    , shifted
-    , string_concat(
-      , renamed
-      , string_concat(
-        , ordered
-        , string_concat(
-          , truncated
-          , string_concat(downstream, string_concat(duplicate, string_concat(lexical, ok)))
-          )
+  string_concat (
+    , first
+    , string_concat (
+        , shifted
+        , string_concat (
+            , renamed
+            , string_concat (
+                , ordered
+                , string_concat (
+                    , truncated
+                    , string_concat (
+                        , downstream
+                        , string_concat(duplicate, string_concat(lexical, ok))
+                        )
+                    )
+                )
+            )
         )
-      )
-    )
-  )
+    );
 }

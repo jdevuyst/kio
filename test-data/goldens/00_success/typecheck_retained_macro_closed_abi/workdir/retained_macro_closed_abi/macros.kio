@@ -3,7 +3,7 @@ mod retained_macro_closed_abi/macros;
 import __comptime__;
 
 pure fn infer_impl(_ct: __Comptime__, _source: __Type__, value: __Checked_term__, _target: .) -> __Checked_term__ {
-  value
+  value;
 }
 
 pub macro infer : [Source] Source -> [Target] Target { impl infer_impl }

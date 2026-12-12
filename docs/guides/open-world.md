@@ -141,21 +141,21 @@ shows how to add that library and import `macros/derive(derive)`.
 type { Formatter[A]: A -> String }
 
 fn apply_formatter[A](formatter: Formatter[A], value: A) -> String {
-  Formatter.get(formatter)(value)
+  Formatter.get(formatter)(value);
 }
 
 fn listed_text() -> String { "listed"[String] }
 
 fn unlisted_formatter() -> Formatter[String] {
-  Formatter.mk(.(_value: String) { "unlisted"[String] })
+  Formatter.mk(.(_value: String) { "unlisted"[String] });
 }
 
 fn formatter_from_text(text: String) -> Formatter[String] {
-  Formatter.mk(.(_value: String) { text })
+  Formatter.mk(.(_value: String) { text });
 }
 
 fn choose_string_formatter() -> Formatter[String] {
-  derive((formatter_from_text, listed_text))[Formatter[String]]
+  derive((formatter_from_text, listed_text))[Formatter[String]];
 }
 ```
 
@@ -192,7 +192,7 @@ that fact in the dependency declaration used for materialization:
 dep widget;
 
 source {
-  path "../widget/widget.pkg.kio"
+  path "../widget/widget.pkg.kio";
 }
 
 retype widget/store to core/store;

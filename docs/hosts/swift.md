@@ -37,13 +37,13 @@ build {
 
   target swift {
     out "out/swift/";
-    baseline v6_3
-  }
+    baseline v6_3;
+  };
 }
 
 bridge {
   greeter;
-  greeter/**
+  greeter/**;
 }
 ```
 
@@ -469,13 +469,13 @@ build {
 
   target swift {
     out "out/swift/";
-    baseline v6_3
-  }
+    baseline v6_3;
+  };
 }
 
 bridge {
   greeter;
-  greeter/**
+  greeter/**;
 }
 ```
 

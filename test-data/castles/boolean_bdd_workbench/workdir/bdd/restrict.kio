@@ -16,76 +16,78 @@ type State = { Store: table.Store; Cache: lists.List[Cached]; Hits: I32 };
 
 fn remember(s: State, from: table.Node_id, to: table.Node_id) -> State & table.Node_id {
   (
-  , (
-    , Store.mk(s.>select { Store.get })
-    , Cache.mk(lists.cons((from, to), s.>select { Cache.get }))
-    , Hits.mk(s.>select { Hits.get })
-    )
-  , to
-  )
+    , (
+        , Store.mk(s.>select { Store.get })
+        , Cache.mk(lists.cons((from, to), s.>select { Cache.get }))
+        , Hits.mk(s.>select { Hits.get })
+        )
+    , to
+    );
 }
 
 rec(loop) fn visit(s: State, id: table.Node_id, variable: I32, value: Bool) -> State & table.Node_id {
-  match(walk.find(
-  , .(from: table.Node_id, _to: table.Node_id) { table.same_id(from, id) }
-  , s.>select { Cache.get }
-  )) {
+  match (
+    , walk.find (
+        , .(from: table.Node_id, _to: table.Node_id) { table.same_id(from, id) }
+        , s.>select { Cache.get }
+        )
+    ) {
     .(_from: table.Node_id, to: table.Node_id) {
       (
-      , (
-        , Store.mk(s.>select { Store.get })
-        , Cache.mk(s.>select { Cache.get })
-        , Hits.mk(arith.add_i32(s.>select { Hits.get }, 1))
-        )
-      , to
-      )
+        , (
+            , Store.mk(s.>select { Store.get })
+            , Cache.mk(s.>select { Cache.get })
+            , Hits.mk(arith.add_i32(s.>select { Hits.get }, 1))
+            )
+        , to
+        );
     };
     .{
-      match(table.lookup(s.>select { Store.get }, id)) {
+      match (table.lookup(s.>select { Store.get }, id)) {
         .(node: table.Node) {
-          if(arith.eq_i32(node.>select { table.Level.get }, variable)) {
-            let answer = if(value) {
-              node.>select { table.High.get }
+          if (arith.eq_i32(node.>select { table.Level.get }, variable)) {
+            let answer = if (value) {
+              node.>select { table.High.get };
             } else {
-              node.>select { table.Low.get }
+              node.>select { table.Low.get };
             };
-            remember(s, id, answer)
-          } else if(arith.lt_i32(variable, node.>select { table.Level.get })) {
-            remember(s, id, id)
+            remember(s, id, answer);
+          } else if (arith.lt_i32(variable, node.>select { table.Level.get })) {
+            remember(s, id, id);
           } else {
-            let .(after_low: State, low: table.Node_id) = recur(cont) visit(
-            , s
-            , node.>select { table.Low.get }
-            , variable
-            , value
-            );
-            let .(after_high: State, high: table.Node_id) = recur(cont) visit(
-            , after_low
-            , node.>select { table.High.get }
-            , variable
-            , value
-            );
-            let .(store: table.Store, answer: table.Node_id) = table.intern(
-            , after_high.>select { Store.get }
-            , node.>select { table.Level.get }
-            , low
-            , high
-            );
-            remember(
-            , (
-              , Store.mk(store)
-              , Cache.mk(after_high.>select { Cache.get })
-              , Hits.mk(after_high.>select { Hits.get })
-              )
-            , id
-            , answer
-            )
-          }
+            let .(after_low: State, low: table.Node_id) = recur(cont) visit (
+              , s
+              , node.>select { table.Low.get }
+              , variable
+              , value
+              );
+            let .(after_high: State, high: table.Node_id) = recur(cont) visit (
+              , after_low
+              , node.>select { table.High.get }
+              , variable
+              , value
+              );
+            let .(store: table.Store, answer: table.Node_id) = table.intern (
+              , after_high.>select { Store.get }
+              , node.>select { table.Level.get }
+              , low
+              , high
+              );
+            remember (
+              , (
+                  , Store.mk(store)
+                  , Cache.mk(after_high.>select { Cache.get })
+                  , Hits.mk(after_high.>select { Hits.get })
+                  )
+              , id
+              , answer
+              );
+          };
         };
-        .{ remember(s, id, id) }
-      }
-    }
-  }
+        .{ remember(s, id, id) };
+      };
+    };
+  };
 }
 
 pub fn restrict(store: table.Store, id: table.Node_id, variable: I32, value: Bool) ->
@@ -93,5 +95,5 @@ pub fn restrict(store: table.Store, id: table.Node_id, variable: I32, value: Boo
    {
   let initial = (Store.mk(store), Cache.mk(lists.nil[Cached]), Hits.mk(0));
   let .(final: State, answer: table.Node_id) = visit(initial, id, variable, value);
-  (final.>select { Store.get }, answer, final.>select { Hits.get })
+  (final.>select { Store.get }, answer, final.>select { Hits.get });
 }

@@ -12,21 +12,21 @@ fn cat2(a: String, b: String) -> String { text.string_concat(a, b) }
 fn cat3(a: String, b: String, c: String) -> String { cat2(a, cat2(b, c)) }
 
 pub fn bin_line(bin: Bin) -> String {
-  cat3(
-  , "bin "
-  , bin.>select { Code.get }
-  , cat3(
-    , " expected="
-    , fmt.int_to_string(bin.>select { Expected.get })
-    , cat3(
-      , " observed="
-      , fmt.int_to_string(bin.>select { Observed.get })
-      , cat3(
-        , " delta="
-        , fmt.int_to_string(audit.delta(bin))
-        , cat3(" status=", audit.status(bin), "\n")
+  cat3 (
+    , "bin "
+    , bin.>select { Code.get }
+    , cat3 (
+        , " expected="
+        , fmt.int_to_string(bin.>select { Expected.get })
+        , cat3 (
+            , " observed="
+            , fmt.int_to_string(bin.>select { Observed.get })
+            , cat3 (
+                , " delta="
+                , fmt.int_to_string(audit.delta(bin))
+                , cat3(" status=", audit.status(bin), "\n")
+                )
+            )
         )
-      )
-    )
-  )
+    );
 }

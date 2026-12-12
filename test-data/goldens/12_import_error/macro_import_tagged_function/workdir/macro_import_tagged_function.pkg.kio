@@ -3,6 +3,6 @@ pkg macro_import_tagged_function;
 build {
   target js {
     out "out/js/";
-    baseline es2020
-  }
+    baseline es2020;
+  };
 }

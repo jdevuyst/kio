@@ -7,6 +7,6 @@ import macros/match { macro match }
 type { Foo: . { pub mk; pub get } }
 
 fn handle(p: Foo) {
-  let _r = match(p) {};
-  ()
+  let _r = match (p) {};
+  ();
 }

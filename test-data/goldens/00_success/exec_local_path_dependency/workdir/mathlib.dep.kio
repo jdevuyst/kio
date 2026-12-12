@@ -1,5 +1,5 @@
 dep mathlib;
 
 source {
-  path "../library/mathlib/mathlib.pkg.kio"
+  path "../library/mathlib/mathlib.pkg.kio";
 }

@@ -6,5 +6,5 @@ fn finish() { () }
 
 rec(loop) {
   pub fn start() { recur next() };
-  fn next() { finish() }
+  fn next() { finish() };
 }

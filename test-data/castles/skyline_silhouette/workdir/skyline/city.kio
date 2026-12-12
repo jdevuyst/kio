@@ -28,23 +28,23 @@ import testapi/iter { fn loop }
 pub type Building = { Name: String; Left: I32; Right: I32; Height: I32 };
 
 pub fn building(name: String, left: I32, right: I32, height: I32) -> Building {
-  (Name.mk(name), Left.mk(left), Right.mk(right), Height.mk(height))
+  (Name.mk(name), Left.mk(left), Right.mk(right), Height.mk(height));
 }
 
 pub fn name_of(b: Building) -> String {
-  b.>select { Name.get }
+  b.>select { Name.get };
 }
 
 pub fn left_of(b: Building) -> I32 {
-  b.>select { Left.get }
+  b.>select { Left.get };
 }
 
 pub fn right_of(b: Building) -> I32 {
-  b.>select { Right.get }
+  b.>select { Right.get };
 }
 
 pub fn height_of(b: Building) -> I32 {
-  b.>select { Height.get }
+  b.>select { Height.get };
 }
 
 /// The skyline the whole program is about. Built back to front and reversed so
@@ -58,7 +58,7 @@ pub fn buildings() -> lst.List[Building] {
   let with_depot = lst.cons(building("depot", 12, 17, 7), with_porch);
   let with_vault = lst.cons(building("vault", 14, 19, 7), with_depot);
   let with_tower = lst.cons(building("tower", 15, 16, 12), with_vault);
-  lst.reverse(with_tower)
+  lst.reverse(with_tower);
 }
 
 rec(loop) {
@@ -67,13 +67,13 @@ rec(loop) {
   /// column count.
   pub fn max_right(bs: lst.List[Building]) -> I32 { recur widest(bs, 0) };
   fn widest(bs: lst.List[Building], best: I32) -> I32 {
-    match(bs.>lst.List.get) {
+    match (bs.>lst.List.get) {
       (
-      , .(b: Building, rest: lst.List[Building]) {
-          recur widest(rest, logic.max(best, right_of(b)))
-        }
-      , .(_empty: .) { best }
-      )
-    }
-  }
+        , .(b: Building, rest: lst.List[Building]) {
+            recur widest(rest, logic.max(best, right_of(b)));
+          }
+        , .(_empty: .) { best }
+        );
+    };
+  };
 }

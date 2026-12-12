@@ -8,7 +8,7 @@ import quote {
   macro marked_repeat;
   macro marked_share;
   macro repeat;
-  macro share
+  macro share;
 }
 import testapi { type String }
 import testapi/io { fn print }
@@ -49,5 +49,5 @@ pub fn main() {
   print("\nordinary: ");
   consume(mark("direct "));
   generic(mark("generic "));
-  print("done\n")
+  print("done\n");
 }

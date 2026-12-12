@@ -13,7 +13,7 @@ pub type {
   Secret: Text { mk; get };
   Label: Text;
   Callback: . -> Text;
-  Poly_id: [A] A -> A
+  Poly_id: [A] A -> A;
 }
 
 pub type Contact = Name & Email;

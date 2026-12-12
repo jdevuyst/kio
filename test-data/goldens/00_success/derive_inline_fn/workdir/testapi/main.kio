@@ -13,12 +13,14 @@ pub type { Monad[*F]: [A][B] (F[A] & (A -> F[B])) -> F[B] { pub mk; pub get } }
 // zero-precondition base instance written inline.
 fn use_derived() -> String {
   let monad =
-    derive(.() -> Monad[Box] {
-      Monad.mk(.[A][B](m, k) { k(Box.get(m)) })
-    })[Monad[Box]];
+    derive (
+      , .() -> Monad[Box] {
+          Monad.mk(.[A][B](m, k) { k(Box.get(m)) });
+        }
+      )[Monad[Box]];
   let lifted = Box.mk("derive! inline fn: ok\n"[String]);
   let stepped = Monad.get(monad)[String][String](lifted, .(s) { Box.mk(s) });
-  Box.get(stepped)
+  Box.get(stepped);
 }
 
 pub fn main() { print(use_derived()) }

@@ -37,7 +37,7 @@ pub fn no() -> Bool { .f }
 
 /// Selects between already evaluated values.
 pub fn bool_to[A](on_true: A, on_false: A, b: Bool) -> A {
-  if(b) { on_true } else { on_false }
+  if (b) { on_true } else { on_false };
 }
 
 /// Returns the conjunction of two already evaluated values.
@@ -48,19 +48,19 @@ fn present[A](value: A) -> A | . { widen_sum(value)[A | .] }
 fn absent[A] -> A | . { widen_sum(())[A | .] }
 
 fn fold_result[A][B](default: B, present_value: A -> B, result: A | .) -> B {
-  match(result) {
-    (.(value: A) { present_value(value) }, .(_empty: .) { default })
-  }
+  match (result) {
+    (.(value: A) { present_value(value) }, .(_empty: .) { default });
+  };
 }
 
 fn has_value[A](result: A | .) -> Bool {
-  fold_result(no(), .(_value: A) -> Bool { yes() }, result)
+  fold_result(no(), .(_value: A) -> Bool { yes() }, result);
 }
 
 fn list_is_empty[A](xs: List[A]) -> Bool {
-  match(uncons(xs)) {
-    (.(_pair: A & List[A]) { no() }, .(_empty: .) { yes() })
-  }
+  match (uncons(xs)) {
+    (.(_pair: A & List[A]) { no() }, .(_empty: .) { yes() });
+  };
 }
 
 // =====================================================================
@@ -77,16 +77,16 @@ pub type { Queue[A]: List[A] & List[A] { pub mk; pub get } }
 /// the pure reads the loop-driven layer in `queue.kio` threads through
 /// `mkq` / `enqueue` / `dequeue`.
 pub fn front[A](q: Queue[A]) -> List[A] {
-  match(q.>Queue.get) {
-    .(f: List[A], _b: List[A]) { f }
-  }
+  match (q.>Queue.get) {
+    .(f: List[A], _b: List[A]) { f };
+  };
 }
 
 /// Projects the reversed back spine from a queue.
 pub fn back[A](q: Queue[A]) -> List[A] {
-  match(q.>Queue.get) {
-    .(_f: List[A], b: List[A]) { b }
-  }
+  match (q.>Queue.get) {
+    .(_f: List[A], b: List[A]) { b };
+  };
 }
 
 // =====================================================================
@@ -118,9 +118,9 @@ pub fn peek[A](q: Queue[A]) -> A | . { head(front(q)) }
 /// is paired with a `mkq` re-canonicalization in the loop-driven layer;
 /// the raw swap itself is the pure O(1) core.)
 pub fn swap_spines[A](q: Queue[A]) -> Queue[A] {
-  match(q.>Queue.get) {
-    .(f: List[A], b: List[A]) { Queue.mk((b, f)) }
-  }
+  match (q.>Queue.get) {
+    .(f: List[A], b: List[A]) { Queue.mk((b, f)) };
+  };
 }
 
 // =====================================================================
@@ -128,7 +128,7 @@ pub fn swap_spines[A](q: Queue[A]) -> Queue[A] {
 // =====================================================================
 /// Checks the two-list queue invariant: empty front implies empty back.
 pub fn well_formed[A](q: Queue[A]) -> Bool {
-  bool_to(list_is_empty(back(q)), yes(), list_is_empty(front(q)))
+  bool_to(list_is_empty(back(q)), yes(), list_is_empty(front(q)));
 }
 
 // =====================================================================
@@ -149,9 +149,9 @@ pub fn count_step[A][N](succ: N -> N, carry: N, _x: A) -> N { succ(carry) }
 /// the invariant. Pure; the only non-pure part of enqueue is the `mkq`
 /// reversal when the front is empty.
 pub fn snoc_into_back[A](x: A, q: Queue[A]) -> Queue[A] {
-  match(q.>Queue.get) {
-    .(f: List[A], b: List[A]) { Queue.mk((f, cons(x, b))) }
-  }
+  match (q.>Queue.get) {
+    .(f: List[A], b: List[A]) { Queue.mk((f, cons(x, b))) };
+  };
 }
 
 /// `pop_front(q)` removes the front head, returning the head paired with
@@ -160,20 +160,20 @@ pub fn snoc_into_back[A](x: A, q: Queue[A]) -> Queue[A] {
 /// front tail emptied); that re-canonicalization is the loop-driven part
 /// in `queue.kio`. This pure step does the O(1) head split.
 pub fn pop_front[A](q: Queue[A]) -> (A & Queue[A]) | . {
-  match(q.>Queue.get) {
+  match (q.>Queue.get) {
     .(f: List[A], b: List[A]) {
-      match(uncons(f)) {
+      match (uncons(f)) {
         (
-        , .(pair: A & List[A]) {
-            match(pair) {
-              .(h: A, t: List[A]) { present((h, Queue.mk((t, b)))) }
+          , .(pair: A & List[A]) {
+              match (pair) {
+                .(h: A, t: List[A]) { present((h, Queue.mk((t, b)))) };
+              };
             }
-          }
-        , .(_empty: .) { absent[A & Queue[A]] }
-        )
-      }
-    }
-  }
+          , .(_empty: .) { absent[A & Queue[A]] }
+          );
+      };
+    };
+  };
 }
 
 // =====================================================================
@@ -188,33 +188,33 @@ pub fn pop_front[A](q: Queue[A]) -> (A & Queue[A]) | . {
 // ---- empty / singleton invariants ----
 equiv empty_is_empty[A]() {
   is_empty(empty[A]);
-  yes()
+  yes();
 }
 
 equiv empty_well_formed[A]() {
   well_formed(empty[A]);
-  yes()
+  yes();
 }
 
 equiv singleton_not_empty[A](x: A) {
   is_empty(singleton(x));
-  no()
+  no();
 }
 
 equiv singleton_well_formed[A](x: A) {
   well_formed(singleton(x));
-  yes()
+  yes();
 }
 
 // ---- peek ----
 equiv peek_empty_is_none[A]() {
   has_value(peek(empty[A]));
-  no()
+  no();
 }
 
 equiv peek_singleton[A](x: A) {
   peek(singleton(x));
-  present(x)
+  present(x);
 }
 
 // ---- swap_spines is an involution: swap twice ≡ identity ----
@@ -222,43 +222,43 @@ equiv peek_singleton[A](x: A) {
 // constructor round-trips reduce without walking an opaque queue.
 equiv swap_spines_involution[A](f0: A, f1: A, b0: A) {
   swap_spines(swap_spines(Queue.mk((cons(f0, cons(f1, nil[A])), cons(b0, nil[A])))));
-  Queue.mk((cons(f0, cons(f1, nil[A])), cons(b0, nil[A])))
+  Queue.mk((cons(f0, cons(f1, nil[A])), cons(b0, nil[A])));
 }
 
 // ---- pop_front splits the head off a populated front (O(1), no loop) ----
 equiv pop_front_singleton[A](x: A) {
   pop_front(singleton(x));
-  present((x, Queue.mk((nil[A], nil[A]))))
+  present((x, Queue.mk((nil[A], nil[A]))));
 }
 
 equiv pop_front_empty_is_none[A]() {
   has_value(pop_front(empty[A]));
-  no()
+  no();
 }
 
 // ---- snoc_into_back conses onto the back, leaving the front intact ----
 equiv snoc_back_preserves_front[A](f0: A, x: A) {
   front(snoc_into_back(x, singleton(f0)));
-  cons(f0, nil[A])
+  cons(f0, nil[A]);
 }
 
 // ---- pure predicates and partial-read elimination ----
 equiv band_true[A](on: A, off: A) {
   bool_to(on, off, band(yes(), yes()));
-  on
+  on;
 }
 
 equiv band_false[A](on: A, off: A) {
   bool_to(on, off, band(yes(), no()));
-  off
+  off;
 }
 
 equiv peek_present_eliminates[A][B](d: B, f: A -> B, x: A) {
   fold_result(d, f, peek(singleton(x)));
-  f(x)
+  f(x);
 }
 
 equiv peek_absent_eliminates[A][B](d: B, f: A -> B) {
   fold_result(d, f, peek(empty[A]));
-  d
+  d;
 }

@@ -5,14 +5,14 @@ v(1) {
     add {
       mod retired/deep {
         host type Gone;
-        host fn archived(value: Gone) -> Gone
+        host fn archived(value: Gone) -> Gone;
       };
       mod shared/removed {
         host type Forgotten;
-        host fn forgotten(value: Forgotten) -> Forgotten
-      }
-    }
-  }
+        host fn forgotten(value: Forgotten) -> Forgotten;
+      };
+    };
+  };
 }
 
 v(2) {
@@ -21,7 +21,7 @@ v(2) {
       retired/deep.Gone;
       retired/deep.archived;
       shared/removed.Forgotten;
-      shared/removed.forgotten
-    }
-  }
+      shared/removed.forgotten;
+    };
+  };
 }

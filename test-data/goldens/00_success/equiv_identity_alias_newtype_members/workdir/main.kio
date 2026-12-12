@@ -8,5 +8,5 @@ type Alias[A] = Mid[A];
 
 equiv identity_alias_preserves_iota[A](x: A) {
   Alias.get[A](Alias.mk[A](x));
-  x
+  x;
 }

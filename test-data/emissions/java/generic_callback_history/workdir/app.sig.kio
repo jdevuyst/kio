@@ -4,23 +4,23 @@ v(1) {
   nonbreaking {
     add {
       mod api {
-        pub fn ready()
+        pub fn ready();
       };
       mod callbacks {
-        pub type { Token: . { pub mk; pub get } }
-      }
-    }
-  }
+        pub type { Token: . { pub mk; pub get } };
+      };
+    };
+  };
 }
 
 v(2) {
   breaking {
     add {
       mod api {
-        host fn previous(mapper: [A] A -> A)
-      }
-    }
-  }
+        host fn previous(mapper: [A] A -> A);
+      };
+    };
+  };
 }
 
 v(3) {
@@ -28,11 +28,11 @@ v(3) {
     add {
       mod api {
         import callbacks { type Token };
-        pub fn apply_it(mapper: [A] A -> A, value: Token) -> Token
-      }
+        pub fn apply_it(mapper: [A] A -> A, value: Token) -> Token;
+      };
     };
     remove {
-      api.previous
-    }
-  }
+      api.previous;
+    };
+  };
 }

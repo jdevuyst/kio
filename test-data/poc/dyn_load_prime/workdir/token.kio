@@ -83,7 +83,7 @@ pub fn toks_nil() -> Toks { Toks.mk(widen_sum(())[. | (Token & I32 & Toks)]) }
 
 /// Prepends one token with its source byte offset.
 pub fn toks_cons(head: Token, pos: I32, tail: Toks) -> Toks {
-  Toks.mk(widen_sum((head, (pos, tail)))[. | (Token & I32 & Toks)])
+  Toks.mk(widen_sum((head, (pos, tail)))[. | (Token & I32 & Toks)]);
 }
 
 /// One-step destructor on a token list.
@@ -98,30 +98,30 @@ pub fn un_toks(ts: Toks) -> . | (Token & I32 & Toks) { Toks.get(ts) }
 // payload in the expected arm, and the list constructors round-trip.
 equiv un_word(s: String) {
   un_token(tk_word(s));
-  widen_sum(Tk_word.mk(s))[Token_shape]
+  widen_sum(Tk_word.mk(s))[Token_shape];
 }
 
 equiv un_num_tok(s: String) {
   un_token(tk_num(s));
-  widen_sum(Tk_num.mk(s))[Token_shape]
+  widen_sum(Tk_num.mk(s))[Token_shape];
 }
 
 equiv un_str_tok(s: String) {
   un_token(tk_str(s));
-  widen_sum(Tk_str.mk(s))[Token_shape]
+  widen_sum(Tk_str.mk(s))[Token_shape];
 }
 
 equiv un_punct_tok(c: I32) {
   un_token(tk_punct(c));
-  widen_sum(Tk_punct.mk(c))[Token_shape]
+  widen_sum(Tk_punct.mk(c))[Token_shape];
 }
 
 equiv un_toks_cons(h: Token, p: I32, t: Toks) {
   un_toks(toks_cons(h, p, t));
-  widen_sum((h, (p, t)))[. | (Token & I32 & Toks)]
+  widen_sum((h, (p, t)))[. | (Token & I32 & Toks)];
 }
 
 equiv un_toks_nil() {
   un_toks(toks_nil());
-  widen_sum(())[. | (Token & I32 & Toks)]
+  widen_sum(())[. | (Token & I32 & Toks)];
 }

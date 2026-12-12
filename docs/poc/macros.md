@@ -85,7 +85,7 @@ source) and a target type-argument after that value stage, as in
 the source-to-target shape the language mechanism specifies. Not every
 macro shares that shape — `match`, `zip` / `map`, and `with` / `select`
 have different public types, and `type_of` takes a type argument and a
-Unit value. In `match(value) { clauses }`, the prefix and projected product
+Unit value. In `match (value) { clauses }`, the prefix and projected product
 block form one product argument. The direct named call (`iso`, `fit`, `match`, …)
 runs the declared `impl` over reflected source inputs. A required-result
 implementation also receives the determined target type; a natural-result
@@ -125,12 +125,12 @@ how the written body becomes an ordinary value argument:
 
 | Export | Block and behavior |
 | --- | --- |
-| `control.if` | `if(condition) { yes } else { no }` has two `thunk` blocks. Generated code evaluates the condition once and invokes only the selected branch. |
+| `control.if` | `if (condition) { yes } else { no }` has two `thunk` blocks. Generated code evaluates the condition once and invokes only the selected branch. |
 | `control.scope` | `scope { body }` has one `thunk` block. Generated code invokes that body once and returns its result. |
-| `control.and`, `control.or` | `and(left) { right }` invokes the right thunk only if left is true; `or(left) { right }` invokes it only if left is false. The skipped result is the original left value. |
+| `control.and`, `control.or` | `and (left) { right }` invokes the right thunk only if left is true; `or (left) { right }` invokes it only if left is false. The skipped result is the original left value. |
 | `control.&&`, `control.\|\|` | The operators `_ && .__` and `_ \|\| .__` give these macros right-chaining spellings with a delayed right operand. |
 | `control.not` | `not(value)` negates a `Bool`. |
-| `sequence.do` | `do(bind) { body }` has one `sequence` block. Its implementation applies that sequence to the supplied bind value. |
+| `sequence.do` | `do (bind) { body }` has one `sequence` block. Its implementation applies that sequence to the supplied bind value. |
 
 The control macros use `impl(fills)`. `if_checked` constructs a
 branching term with `__intrinsic_if_then_else__`; its operands come from the
@@ -625,7 +625,7 @@ equiv atom_project_law[A][B](a: A, b: B) {
 
 ## `match` — dispatch
 
-`match` is the dispatch macro: its direct call `match(value) { clauses }`
+`match` is the dispatch macro: its direct call `match (value) { clauses }`
 projects a `product` block into the clause value, then builds explicit
 structural dispatch over the scrutinee. A single product-valued entry may
 supply a preassembled clause tuple. Each clause is an expression
@@ -996,7 +996,7 @@ dep macros;
 source {
   git "https://github.com/jdevuyst/kio/";
   ref "main";
-  path "test-data/poc/macros/workdir/macros.pkg.kio"
+  path "test-data/poc/macros/workdir/macros.pkg.kio";
 }
 ```
 

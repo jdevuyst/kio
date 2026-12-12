@@ -9,8 +9,8 @@ fn box_pure[A](value: A) -> Box[A] { Box.mk(value) }
 fn box_bind[A][B](value: Box[A], next: A -> Box[B]) -> Box[B] { next(Box.get(value)) }
 
 fn caller() -> Box[.] {
-  do(box_bind) {
+  do (box_bind) {
     let identity <- box_pure(.(value) { value });
-    box_pure(identity(()))
-  }
+    box_pure(identity(()));
+  };
 }

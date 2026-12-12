@@ -12,7 +12,7 @@ fn three(value: String & String & String) {
   io.print(first);
   io.print(second);
   io.print(third);
-  io.print("\n")
+  io.print("\n");
 }
 
 fn four(value: Quad) {
@@ -21,7 +21,7 @@ fn four(value: Quad) {
   io.print(second);
   io.print(third);
   io.print(fourth);
-  io.print("\n")
+  io.print("\n");
 }
 
 fn nested(value: (String & String) & String & String) {
@@ -30,7 +30,7 @@ fn nested(value: (String & String) & String & String) {
   io.print(second);
   io.print(third);
   io.print(fourth);
-  io.print("\n")
+  io.print("\n");
 }
 
 fn typed(value: String & String & String) {
@@ -38,7 +38,7 @@ fn typed(value: String & String & String) {
   io.print(first);
   io.print(second);
   io.print(third);
-  io.print("\n")
+  io.print("\n");
 }
 
 fn invoke(f: (String & String & String) -> .) { f("l", "a", "mbda") }
@@ -48,14 +48,14 @@ fn existential(value: Pack) {
   let .(show, first, second) = payload;
   io.print(show(first));
   io.print(show(second));
-  io.print("\n")
+  io.print("\n");
 }
 
 fn wildcards(value: String & String & String & String) {
   let .(first, _, third, _) = value;
   io.print(first);
   io.print(third);
-  io.print("\n")
+  io.print("\n");
 }
 
 pub fn main() {
@@ -63,12 +63,14 @@ pub fn main() {
   four(Quad.mk("a", "b", "c", "d"));
   nested(("n", "e"), "s", "t");
   typed("type", "d", "!");
-  invoke(.((first, second, third)) {
-    io.print(first);
-    io.print(second);
-    io.print(third);
-    io.print("\n")
-  });
+  invoke (
+    , .((first, second, third)) {
+        io.print(first);
+        io.print(second);
+        io.print(third);
+        io.print("\n");
+      }
+    );
   existential(Pack.mk(.(value: String) { value }, "ex", "ex"));
-  wildcards("a", "b", "c", "d")
+  wildcards("a", "b", "c", "d");
 }

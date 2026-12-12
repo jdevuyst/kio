@@ -12,7 +12,7 @@ pub fn branching(root_symbol: I32, internal_symbol: I32) -> forest.Tree {
   forest.close(tree, internal);
   forest.leaf(tree, 5);
   forest.close(tree, root);
-  tree
+  tree;
 }
 
 pub fn promoted() -> forest.Tree {
@@ -22,7 +22,7 @@ pub fn promoted() -> forest.Tree {
   forest.leaf(tree, 4);
   forest.leaf(tree, 5);
   forest.close(tree, root);
-  tree
+  tree;
 }
 
 pub fn fork(first: I32, second: I32) -> forest.Tree {
@@ -31,7 +31,7 @@ pub fn fork(first: I32, second: I32) -> forest.Tree {
   forest.leaf(tree, first);
   forest.leaf(tree, second);
   forest.close(tree, root);
-  tree
+  tree;
 }
 
 pub fn chain() -> forest.Tree {
@@ -41,5 +41,5 @@ pub fn chain() -> forest.Tree {
   forest.leaf(tree, 3);
   forest.close(tree, internal);
   forest.close(tree, root);
-  tree
+  tree;
 }

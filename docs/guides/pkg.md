@@ -156,17 +156,17 @@ host fn array_set[T](a: Array[T], i: I32, v: T);
 host fn loop[S][R](step: S -> (S | R), state: S) -> R;
 
 rec(loop) fn fill_scores(i: I32, scores: Array[I32]) -> Array[I32] {
-  if(leq_i32(i, 2)) {
+  if (leq_i32(i, 2)) {
     array_set(scores, i, add_i32(i, 10));
-    recur fill_scores(add_i32(i, 1), scores)
+    recur fill_scores(add_i32(i, 1), scores);
   } else {
-    scores
-  }
+    scores;
+  };
 }
 
 pub fn build_scores() -> Array[I32] {
   let scores = array_make_filled(3, 0[I32]);
-  fill_scores(0, scores)
+  fill_scores(0, scores);
 }
 ```
 
@@ -216,7 +216,7 @@ pkg app;
 bridge {
   app;
   app/**;
-  util/**
+  util/**;
 }
 ```
 
@@ -274,7 +274,7 @@ relative `/`-separated `path`:
 dep macros;
 
 source {
-  path "../libs/macros/macros.pkg.kio"
+  path "../libs/macros/macros.pkg.kio";
 }
 ```
 
@@ -289,7 +289,7 @@ dep macros;
 source {
   git "https://example.com/libraries.git";
   ref "main";
-  path "packages/macros/macros.pkg.kio"
+  path "packages/macros/macros.pkg.kio";
 }
 ```
 
@@ -330,7 +330,7 @@ pkg app;
 bridge {
   app;
   app/**;
-  macros/testapi
+  macros/testapi;
 }
 ```
 
@@ -354,7 +354,7 @@ resolved {
   ref "main";
   path "packages/macros/macros.pkg.kio";
   commit "0123456789abcdef0123456789abcdef01234567";
-  sig "3f9c1e…"
+  sig "3f9c1e…";
 }
 ```
 
@@ -548,7 +548,7 @@ duplicate copies into one:
 dep widget;
 
 source {
-  path "../widget/widget.pkg.kio"
+  path "../widget/widget.pkg.kio";
 }
 
 retype widget/store to core/store;
@@ -620,7 +620,7 @@ module that supplies replacements, sharing the consumer's type identities:
 dep foobar;
 
 source {
-  path "../foobar/foobar.pkg.kio"
+  path "../foobar/foobar.pkg.kio";
 }
 
 rehost foobar/io to testapi/io;
@@ -737,18 +737,18 @@ build {
 
   target js {
     out "out/js/";
-    baseline es2020
+    baseline es2020;
   };
 
   target rust {
     out "out/rust/";
-    baseline v1_100
-  }
+    baseline v1_100;
+  };
 }
 
 bridge {
   app;
-  app/**
+  app/**;
 }
 ```
 
@@ -786,17 +786,17 @@ build {
     out "out/web/";
     baseline es2020;
     naming {
-      package "web-app"
-    }
+      package "web-app";
+    };
   };
 
   target (js, "worker") {
     out "out/worker/";
     baseline es2020;
     naming {
-      package "worker-app"
-    }
-  }
+      package "worker-app";
+    };
+  };
 }
 ```
 

@@ -19,30 +19,30 @@ fn bare_forms() {
   transform.<<receiver;
   receiver.>call(());
   call(()).<receiver;
-  ()
+  ();
 }
 
 fn wide_chain() {
   let r =
     some_long_receiver_expression_value
-      .>first_step_with_a_long_name(arg_one, arg_two)
-      .>second_step_with_a_long_name(arg_three)
-      .>final_step_with_a_long_name(arg_four);
-  r
+      .> first_step_with_a_long_name(arg_one, arg_two)
+      .> second_step_with_a_long_name(arg_three)
+      .> final_step_with_a_long_name(arg_four);
+  r;
 }
 
 fn wide_args_in_segment() {
   let r =
     receiver
-      .>one(x)
-      .>two(
-      , arg_one_with_a_long_name
-      , arg_two_with_a_long_name
-      , arg_three_with_a_long_name
-      , arg_four_with_a_long_name
-      )
-      .>three(y);
-  r
+      .> one(x)
+      .> two (
+        , arg_one_with_a_long_name
+        , arg_two_with_a_long_name
+        , arg_three_with_a_long_name
+        , arg_four_with_a_long_name
+        )
+      .> three(y);
+  r;
 }
 mod main;
 
@@ -65,28 +65,28 @@ fn bare_forms() {
   transform.<<receiver;
   receiver.>call(());
   call(()).<receiver;
-  ()
+  ();
 }
 
 fn wide_chain() {
   let r =
     some_long_receiver_expression_value
-      .>first_step_with_a_long_name(arg_one, arg_two)
-      .>second_step_with_a_long_name(arg_three)
-      .>final_step_with_a_long_name(arg_four);
-  r
+      .> first_step_with_a_long_name(arg_one, arg_two)
+      .> second_step_with_a_long_name(arg_three)
+      .> final_step_with_a_long_name(arg_four);
+  r;
 }
 
 fn wide_args_in_segment() {
   let r =
     receiver
-      .>one(x)
-      .>two(
-      , arg_one_with_a_long_name
-      , arg_two_with_a_long_name
-      , arg_three_with_a_long_name
-      , arg_four_with_a_long_name
-      )
-      .>three(y);
-  r
+      .> one(x)
+      .> two (
+        , arg_one_with_a_long_name
+        , arg_two_with_a_long_name
+        , arg_three_with_a_long_name
+        , arg_four_with_a_long_name
+        )
+      .> three(y);
+  r;
 }

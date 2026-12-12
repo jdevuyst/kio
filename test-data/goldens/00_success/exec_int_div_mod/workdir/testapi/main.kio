@@ -11,5 +11,5 @@ pub fn main() {
   let _a = print_int(div(17[Int], 5[Int]));
   let _b = print_int(mod(17[Int], 5[Int]));
   let _c = print_int(div(-17[Int], 5[Int]));
-  print_int(mod(-17[Int], 5[Int]))
+  print_int(mod(-17[Int], 5[Int]));
 }

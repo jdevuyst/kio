@@ -24,20 +24,20 @@ pure fn text() -> String { let value = "alias"[String]; value }
 equiv int_annotated() {
   integer();
   42[Imported_int];
-  42[Same_int]
+  42[Same_int];
 }
 
 equiv float_annotated() {
   float();
-  42.0[n.Float]
+  42.0[n.Float];
 }
 
 equiv bool_annotated() {
   flag();
-  .t[n.Bool]
+  .t[n.Bool];
 }
 
 equiv string_annotated() {
   text();
-  "alias"[n.String]
+  "alias"[n.String];
 }

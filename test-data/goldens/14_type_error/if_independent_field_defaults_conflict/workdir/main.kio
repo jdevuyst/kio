@@ -12,9 +12,11 @@ type State = { First: First_payload; Second: Second_payload };
 fn ignore[A](_value: A) { () }
 
 fn run(condition: Bool, state: State, first: First_payload, second: Second_payload) {
-  ignore(if(condition) {
-    state.>with_ { Second.mk(second) }
-  } else {
-    state.>with_ { First.mk(first) }
-  })
+  ignore (
+    , if (condition) {
+        state.>with_ { Second.mk(second) };
+      } else {
+        state.>with_ { First.mk(first) };
+      }
+    );
 }

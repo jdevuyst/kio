@@ -29,11 +29,13 @@ pub type { Monad[*F]: [A][B] (F[A] & (A -> F[B])) -> F[B] { pub mk; pub get } }
 // continuation `k`), and re-wraps the continuation's result via
 // `Either.mk`.
 fn either_string_monad() -> Monad[Either[String]] {
-  Monad.mk[Either[String]](.[A][B](m, k) {
-    match(Either.get[String][A](m)) {
-      (.(e: String) { Either.mk[String][B](widen_sum(e)[String | B]) }, .(av: A) { k(av) })
-    }
-  })
+  Monad.mk[Either[String]] (
+    , .[A][B](m, k) {
+        match (Either.get[String][A](m)) {
+          (.(e: String) { Either.mk[String][B](widen_sum(e)[String | B]) }, .(av: A) { k(av) });
+        };
+      }
+    );
 }
 
 // The success payload is wrapped in a distinct `Ok` newtype, so an
@@ -52,10 +54,10 @@ fn use_dictionary() -> String {
   let monad = either_string_monad();
   let just_hello = Either.mk[String][Ok](widen_sum(Ok.mk("monad on either ok\n"))[String | Ok]);
   let result =
-    do(Monad.get(monad)) { let x <- just_hello; Either.mk[String][Ok](widen_sum(x)[String | Ok]) };
-  match(Either.get[String][Ok](result)) {
-    (.(err: String) { err }, .(s: Ok) { Ok.get(s) })
-  }
+    do (Monad.get(monad)) { let x <- just_hello; Either.mk[String][Ok](widen_sum(x)[String | Ok]) };
+  match (Either.get[String][Ok](result)) {
+    (.(err: String) { err }, .(s: Ok) { Ok.get(s) });
+  };
 }
 
 pub fn main() { print(use_dictionary()) }

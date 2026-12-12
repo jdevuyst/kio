@@ -20,8 +20,8 @@ pub fn main() {
   // single String via `match`: each clause destructures one
   // product branch and yields a String.
   let label_only =
-    match(lifted) {
-      (.(s: String, _i: I32) { s }, .(_s1: String, s2: String) { s2 })
+    match (lifted) {
+      (.(s: String, _i: I32) { s }, .(_s1: String, s2: String) { s2 });
     };
-  print(label_only)
+  print(label_only);
 }

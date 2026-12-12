@@ -9,7 +9,7 @@ build {
     md "docs";
     support "first";
     support "second";
-    html "out/docs"
+    html "out/docs";
 
     // docs tail
 
@@ -20,13 +20,13 @@ build {
     out "out/js/";
     baseline es2020;
     naming {
-      package "example"
-    }
+      package "example";
+    };
 
     // target tail
 
     // target close
-  }
+  };
 
   // cache tail
 
@@ -34,7 +34,7 @@ build {
 }
 
 bridge {
-  fmt_named_entry_order/**
+  fmt_named_entry_order/**;
 
   // bridge tail
 
@@ -47,7 +47,7 @@ op_var [* *] {
   // fold tail
 
   // varop close
-  foldl step base; finalize finish
+  foldl step base; finalize finish;
 }
 
 // varop outer
@@ -55,18 +55,18 @@ macro make : . {
   // capture tail
 
   // elab close
-  captures (first, second); impl run
+  captures (first, second); impl run;
 }
 
 // elab outer
 type {
   Box: . {
     mk;
-    get
+    get;
     // constructor tail
 
     // newtype close
-  }
+  };
 }
 
 // newtype outer
@@ -74,7 +74,7 @@ op _ + _ {
   // implementation tail
 
   // op close
-  impl step
+  impl step;
 }
 
 // op outer
@@ -82,7 +82,7 @@ dep lib;
 
 source {
   git "https://example.invalid/lib";
-  ref "main"
+  ref "main";
 
   // source tail
 
@@ -99,7 +99,7 @@ resolved {
   git "https://example.invalid/lib";
   ref "main";
   commit "revision";
-  sig "digest"
+  sig "digest";
 
   // resolved tail
 
@@ -113,10 +113,10 @@ v(1) {
     add {
       mod api {
         pub type Gone = .;
-        pub type Old = .
-      }
-    }
-  }
+        pub type Old = .;
+      };
+    };
+  };
 }
 
 v(2) {
@@ -127,40 +127,40 @@ v(2) {
           . | Fresh
           {
             pub mk;
-            pub get
+            pub get;
             // member tail
 
             // member close
-          }
-      }
-    }
+          };
+      };
+    };
   };
   breaking {
     add {
       mod api {
-        host type H
-      }
-    }
+        host type H;
+      };
+    };
   };
   nonbreaking {
     add {
-      api.Fresh
+      api.Fresh;
       // reference tail
 
       // add close
     };
     modify {
       mod api {
-        pub type Old = !
-      }
+        pub type Old = !;
+      };
     };
     remove {
-      api.Gone
+      api.Gone;
       // removed tail
 
       // removed close
-    }
-  }
+    };
+  };
   // with tail
 
   // version close

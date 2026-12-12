@@ -38,7 +38,7 @@ import sudoku/model {
   type Steps;
   type Unsolvable;
   type Verdict;
-  type Work
+  type Work;
 }
 import sudoku/num as num;
 import testapi { type Bool; type I32 }
@@ -51,25 +51,25 @@ import testapi/iter { fn loop }
 fn no_candidate_count() -> I32 { 10 }
 
 fn depth(work: Work) -> I32 {
-  array_len(work.>row_select { Stack_cell.get })
+  array_len(work.>row_select { Stack_cell.get });
 }
 
 fn top_cell(work: Work) -> I32 {
-  array_get(work.>row_select { Stack_cell.get }, sub_i32(depth(work), 1))
+  array_get(work.>row_select { Stack_cell.get }, sub_i32(depth(work), 1));
 }
 
 fn top_digit(work: Work) -> I32 {
-  array_get(work.>row_select { Stack_digit.get }, sub_i32(depth(work), 1))
+  array_get(work.>row_select { Stack_digit.get }, sub_i32(depth(work), 1));
 }
 
 fn set_top_digit(work: Work, digit: I32) {
-  array_set(work.>row_select { Stack_digit.get }, sub_i32(depth(work), 1), digit)
+  array_set(work.>row_select { Stack_digit.get }, sub_i32(depth(work), 1), digit);
 }
 
 /// Open a frame on `cell` with no digit tried yet.
 fn push_frame(work: Work, cell: I32) {
   array_push(work.>row_select { Stack_cell.get }, cell);
-  array_push(work.>row_select { Stack_digit.get }, 0)
+  array_push(work.>row_select { Stack_digit.get }, 0);
 }
 
 /// Drop the top frame. `array_pop_back` reports the empty stack as the `.`
@@ -78,15 +78,15 @@ fn push_frame(work: Work, cell: I32) {
 fn pop_frame(work: Work) {
   let popped_cell = array_pop_back(work.>row_select { Stack_cell.get });
   let _cell =
-    match(popped_cell) {
-      (.(value: I32) { value }, .(_empty: .) { 0 })
+    match (popped_cell) {
+      (.(value: I32) { value }, .(_empty: .) { 0 });
     };
   let popped_digit = array_pop_back(work.>row_select { Stack_digit.get });
   let _digit =
-    match(popped_digit) {
-      (.(value: I32) { value }, .(_empty: .) { 0 })
+    match (popped_digit) {
+      (.(value: I32) { value }, .(_empty: .) { 0 });
     };
-  ()
+  ();
 }
 
 /// Minimum remaining values. Walk the cells in index order, keep the first
@@ -94,76 +94,84 @@ fn pop_frame(work: Work) {
 /// cell is forced (one candidate) or dead (none) — no later cell can beat
 /// that, so the rest of the scan would be wasted work.
 rec(loop) fn scan(work: Work, cell: I32, best: I32, best_count: I32) -> Pick {
-  if(leq_i32(cell, geo.last_cell())) {
-    if(num.is_zero(array_get(work.>row_select { Board.get }, cell))) {
+  if (leq_i32(cell, geo.last_cell())) {
+    if (num.is_zero(array_get(work.>row_select { Board.get }, cell))) {
       let count = constraints.candidate_count(work, cell);
-      if(num.lt_i32(count, best_count)) {
-        if(leq_i32(count, 1)) {
-          widen_sum((Pick_cell.mk(cell), Pick_count.mk(count)))
+      if (num.lt_i32(count, best_count)) {
+        if (leq_i32(count, 1)) {
+          widen_sum((Pick_cell.mk(cell), Pick_count.mk(count)));
         } else {
-          recur scan(work, add_i32(cell, 1), cell, count)
-        }
+          recur scan(work, add_i32(cell, 1), cell, count);
+        };
       } else {
-        recur scan(work, add_i32(cell, 1), best, best_count)
-      }
+        recur scan(work, add_i32(cell, 1), best, best_count);
+      };
     } else {
-      recur scan(work, add_i32(cell, 1), best, best_count)
-    }
-  } else if(leq_i32(no_candidate_count(), best_count)) {
-    widen_sum(Complete.mk(()))
+      recur scan(work, add_i32(cell, 1), best, best_count);
+    };
+  } else if (leq_i32(no_candidate_count(), best_count)) {
+    widen_sum(Complete.mk(()));
   } else {
-    widen_sum((Pick_cell.mk(best), Pick_count.mk(best_count)))
-  }
+    widen_sum((Pick_cell.mk(best), Pick_count.mk(best_count)));
+  };
 }
 
 fn select(work: Work) -> Pick { scan(work, 0, 0, no_candidate_count()) }
 
 fn report(outcome: Outcome, steps_taken: I32, placed: I32, undone: I32, deepest: I32) -> Report {
   (
-  , Verdict.mk(outcome)
-  , Placements.mk(placed)
-  , Backtracks.mk(undone)
-  , Max_depth.mk(deepest)
-  , Steps.mk(steps_taken)
-  )
+    , Verdict.mk(outcome)
+    , Placements.mk(placed)
+    , Backtracks.mk(undone)
+    , Max_depth.mk(deepest)
+    , Steps.mk(steps_taken)
+    );
 }
 
 /// The search itself. `descending` selects the phase; every other piece of
 /// loop state is either the mutable bundle or a statistic.
-rec(loop) fn drive(
-, work: Work
-, descending: Bool
-, budget: I32
-, steps_taken: I32
-, placed: I32
-, undone: I32
-, deepest: I32
-) -> Report {
-  if(leq_i32(budget, steps_taken)) {
-    report(widen_sum(Exhausted.mk(()))[Outcome], steps_taken, placed, undone, deepest)
-  } else if(descending) {
+rec(loop) fn drive (
+  , work: Work
+  , descending: Bool
+  , budget: I32
+  , steps_taken: I32
+  , placed: I32
+  , undone: I32
+  , deepest: I32
+  ) -> Report {
+  if (leq_i32(budget, steps_taken)) {
+    report(widen_sum(Exhausted.mk(()))[Outcome], steps_taken, placed, undone, deepest);
+  } else if (descending) {
     let taken = add_i32(steps_taken, 1);
-    match(select(work)) {
+    match (select(work)) {
       (
-      , .(_done: Complete) {
-          report(widen_sum(Solved.mk(()))[Outcome], taken, placed, undone, deepest)
-        }
-      , .(pick: Pick_cell & Pick_count) {
-          if(num.is_zero(pick.>row_select { Pick_count.get })) {
-            if(num.is_zero(depth(work))) {
-              report(widen_sum(Unsolvable.mk(()))[Outcome], taken, placed, undone, deepest)
-            } else {
-              recur drive(work, .f, budget, taken, placed, undone, deepest)
-            }
-          } else {
-            push_frame(work, pick.>row_select { Pick_cell.get });
-            recur drive(work, .f, budget, taken, placed, undone, num.max_i32(deepest, depth(work)))
+        , .(_done: Complete) {
+            report(widen_sum(Solved.mk(()))[Outcome], taken, placed, undone, deepest);
           }
-        }
-      )
-    }
-  } else if(num.is_zero(depth(work))) {
-    report(widen_sum(Unsolvable.mk(()))[Outcome], add_i32(steps_taken, 1), placed, undone, deepest)
+        , .(pick: Pick_cell & Pick_count) {
+            if (num.is_zero(pick.>row_select { Pick_count.get })) {
+              if (num.is_zero(depth(work))) {
+                report(widen_sum(Unsolvable.mk(()))[Outcome], taken, placed, undone, deepest);
+              } else {
+                recur drive(work, .f, budget, taken, placed, undone, deepest);
+              };
+            } else {
+              push_frame(work, pick.>row_select { Pick_cell.get });
+              recur drive (
+                , work
+                , .f
+                , budget
+                , taken
+                , placed
+                , undone
+                , num.max_i32(deepest, depth(work))
+                );
+            };
+          }
+        );
+    };
+  } else if (num.is_zero(depth(work))) {
+    report(widen_sum(Unsolvable.mk(()))[Outcome], add_i32(steps_taken, 1), placed, undone, deepest);
   } else {
     let taken = add_i32(steps_taken, 1);
     let cell = top_cell(work);
@@ -171,22 +179,22 @@ rec(loop) fn drive(
     // Retract before probing: the digit this frame is holding has to go
     // back into circulation, or the next candidate is judged against a
     // table that still claims the cell.
-    let retracted = if(num.is_zero(tried)) {
-      undone
+    let retracted = if (num.is_zero(tried)) {
+      undone;
     } else {
       constraints.unplace(work, cell, tried);
-      add_i32(undone, 1)
+      add_i32(undone, 1);
     };
     let next = constraints.first_legal_from(work, cell, add_i32(tried, 1));
-    if(num.is_zero(next)) {
+    if (num.is_zero(next)) {
       pop_frame(work);
-      recur drive(work, .f, budget, taken, placed, retracted, deepest)
+      recur drive(work, .f, budget, taken, placed, retracted, deepest);
     } else {
       constraints.place(work, cell, next);
       set_top_digit(work, next);
-      recur drive(work, .t, budget, taken, add_i32(placed, 1), retracted, deepest)
-    }
-  }
+      recur drive(work, .t, budget, taken, add_i32(placed, 1), retracted, deepest);
+    };
+  };
 }
 
 pub fn solve(work: Work, budget: I32) -> Report { drive(work, .t, budget, 0, 0, 0, 0) }

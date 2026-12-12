@@ -1,2 +1,2 @@
 no match clause accepts `main[.]Bar`
-match\(p\) \{
+match \(p\) \{

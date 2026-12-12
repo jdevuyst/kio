@@ -32,20 +32,20 @@ pub fn empty() -> Subst { list.nil[Bind] }
 /// Bindings are only ever added, never overwritten: the matcher extends
 /// the environment exclusively for a variable it has just found unbound.
 pub fn extend(s: Subst, v: I32, code: I32) -> Subst {
-  list.cons((B_var.mk(v), B_const.mk(code)), s)
+  list.cons((B_var.mk(v), B_const.mk(code)), s);
 }
 
 pub rec(loop) fn lookup(s: Subst, v: I32) -> Maybe_const {
-  match(s.>list.List.get) {
+  match (s.>list.List.get) {
     (
-    , .(b: Bind, rest: Subst) {
-        if(eq_i32(b.>select { B_var.get }, v)) {
-          some_const(b.>select { B_const.get })
-        } else {
-          recur lookup(rest, v)
+      , .(b: Bind, rest: Subst) {
+          if (eq_i32(b.>select { B_var.get }, v)) {
+            some_const(b.>select { B_const.get });
+          } else {
+            recur lookup(rest, v);
+          };
         }
-      }
-    , .(_empty: .) { no_const() }
-    )
-  }
+      , .(_empty: .) { no_const() }
+      );
+  };
 }

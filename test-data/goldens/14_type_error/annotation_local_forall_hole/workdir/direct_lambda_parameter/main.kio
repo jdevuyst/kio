@@ -3,5 +3,5 @@ mod main;
 fn consume(wrapper: ([A] A -> A) -> .) { () }
 
 fn partial() {
-  consume(.(function: [B] _) { () })
+  consume(.(function: [B] _) { () });
 }

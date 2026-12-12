@@ -20,11 +20,11 @@ pub fn cat3(a: String, b: String, c: String) -> String { cat2(a, cat2(b, c)) }
 pub fn cat4(a: String, b: String, c: String, d: String) -> String { cat2(a, cat3(b, c, d)) }
 
 pub fn cat5(a: String, b: String, c: String, d: String, e: String) -> String {
-  cat2(a, cat4(b, c, d, e))
+  cat2(a, cat4(b, c, d, e));
 }
 
 rec(loop) fn repeat_onto(unit: String, n: I32, acc: String) -> String {
-  if(leq_i32(n, 0)) { acc } else { recur repeat_onto(unit, sub_i32(n, 1), cat2(acc, unit)) }
+  if (leq_i32(n, 0)) { acc } else { recur repeat_onto(unit, sub_i32(n, 1), cat2(acc, unit)) };
 }
 
 pub fn repeat(unit: String, n: I32) -> String { repeat_onto(unit, n, "") }
@@ -41,16 +41,16 @@ pub fn pad_right(s: String, n: I32) -> String { cat2(s, spaces(n)) }
 /// directly: multiplying a bound past 10^9 would overflow the 32-bit host
 /// type before the comparison that consumes it could run.
 rec(loop) fn digits_from(n: I32, bound: I32, acc: I32) -> I32 {
-  if(lt_i32(n, bound)) {
-    acc
-  } else if(leq_i32(1000000000, bound)) {
-    add_i32(acc, 1)
+  if (lt_i32(n, bound)) {
+    acc;
+  } else if (leq_i32(1000000000, bound)) {
+    add_i32(acc, 1);
   } else {
-    recur digits_from(n, mul_i32(bound, 10), add_i32(acc, 1))
-  }
+    recur digits_from(n, mul_i32(bound, 10), add_i32(acc, 1));
+  };
 }
 
 /// The printed width of an integer, sign included.
 pub fn digits(n: I32) -> I32 {
-  if(lt_i32(n, 0)) { add_i32(1, digits_from(sub_i32(0, n), 10, 1)) } else { digits_from(n, 10, 1) }
+  if (lt_i32(n, 0)) { add_i32(1, digits_from(sub_i32(0, n), 10, 1)) } else { digits_from(n, 10, 1) };
 }

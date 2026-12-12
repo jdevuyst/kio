@@ -14,5 +14,5 @@ pub fn main() {
   print(source.still_box(source.Box.mk("unselected-origin\n")));
   source.later_box((source.Foo.mk(()), source.Box.mk(())));
   source.still_box(source.Box.mk(()));
-  print("generic-unit\n")
+  print("generic-unit\n");
 }

@@ -25,7 +25,7 @@ pub fn seed_state(seed: I32) -> I32 { mod_i32(seed, modulus()) }
 /// intermediate product is overflow-free by construction, so the result
 /// is always in `[0, modulus)`.
 pub fn next(state: I32) -> I32 {
-  mod_i32(add_i32(mul_i32(multiplier(), state), increment()), modulus())
+  mod_i32(add_i32(mul_i32(multiplier(), state), increment()), modulus());
 }
 
 /// A reproducible value in `[0, bound)` derived from `state`, for a
@@ -36,7 +36,7 @@ pub fn bounded(state: I32, bound: I32) -> I32 { mod_i32(state, bound) }
 /// fresh state. Each coordinate is folded in through the LCG step so
 /// nearby cells diverge, with extra steps to decorrelate the low bits.
 pub fn mix(state: I32, x: I32, y: I32) -> I32 {
-  next(add_i32(next(next(next(add_i32(state, x)))), y))
+  next(add_i32(next(next(next(add_i32(state, x)))), y));
 }
 
 /// True when `n <= 0`. The replay loops bottom out on a zero counter,

@@ -1,5 +1,5 @@
 pkg lsp_pkg;
 
 bridge {
-  main
+  main;
 }

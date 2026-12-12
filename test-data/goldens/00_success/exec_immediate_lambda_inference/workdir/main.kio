@@ -11,5 +11,5 @@ pub fn main() {
   let _rank_n = .(_function) { () }(identity);
   let _rank_n_called = .(function) { function[.](()) }(identity);
   let _partial_mid_binder = .(_first)[A](second: A) { second }(())[.](());
-  ()
+  ();
 }

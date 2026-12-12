@@ -2,43 +2,43 @@ mod main;
 
 fn right(input: .) {
   input
-    .>staged[
+    .> staged [
       // before arguments
       String
-    ](
-    // first argument
-    , "value"
-    // closing
-    )
+      ] (
+      // first argument
+      , "value"
+      // closing
+      );
 }
 
 fn bang(input: .) {
   input
-    .>>staged(
-    // before bang arguments
-    , value
-    )
+    .>> staged (
+      // before bang arguments
+      , value
+      );
 }
 
 fn empty() {
   (
     e
     // before empty arguments
-    )(
-  // inside empty arguments
-  )
+    ) (
+    // inside empty arguments
+    );
 }
 
 fn recursive() {
-  recur(poly) loop(
-  // before modes
+  recur(poly) loop (
+    // before modes
 
-  // after mode
+    // after mode
 
-  // before callee
+    // before callee
 
-  // before recursive arguments
-  )
+    // before recursive arguments
+    );
 }
 
 fn left() {
@@ -50,5 +50,5 @@ fn left() {
 
     // before inserted argument
     value
-    )
+    );
 }

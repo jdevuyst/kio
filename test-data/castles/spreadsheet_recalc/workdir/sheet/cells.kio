@@ -36,29 +36,29 @@ pub fn void_value() -> Value { (Void.mk(()).>widen_sum)[Value] }
 pub fn cycle_value() -> Value { (Cycle.mk(()).>widen_sum)[Value] }
 
 pub fn fold_content[R](c: Content, on_blank: R, on_number: I32 -> R, on_formula: Expr -> R) -> R {
-  match(c) {
+  match (c) {
     (
-    , .(_b: Blank) { on_blank }
-    , .(n: Number) {
-        on_number(n.>select { Number.get })
-      }
-    , .(f: Formula) {
-        on_formula(f.>select { Formula.get })
-      }
-    )
-  }
+      , .(_b: Blank) { on_blank }
+      , .(n: Number) {
+          on_number(n.>select { Number.get });
+        }
+      , .(f: Formula) {
+          on_formula(f.>select { Formula.get });
+        }
+      );
+  };
 }
 
 pub fn fold_value[R](v: Value, on_num: I32 -> R, on_void: R, on_cycle: R) -> R {
-  match(v) {
+  match (v) {
     (
-    , .(n: Num) {
-        on_num(n.>select { Num.get })
-      }
-    , .(_v: Void) { on_void }
-    , .(_c: Cycle) { on_cycle }
-    )
-  }
+      , .(n: Num) {
+          on_num(n.>select { Num.get });
+        }
+      , .(_v: Void) { on_void }
+      , .(_c: Cycle) { on_cycle }
+      );
+  };
 }
 
 pub fn empty_sheet() -> Sheet { empty[Content] }

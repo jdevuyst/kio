@@ -17,9 +17,9 @@ type { Pair[A][B] <U>: A & B & U { pub mk; pub get } }
 // continuation closure references the newtype's declaration-level
 // binders.
 fn extract_first[A][B](p: Pair[A][B]) -> A {
-  Pair.get[A][B](p)[A](.[U](trip) { __fst__[A][B & U](trip) })
+  Pair.get[A][B](p)[A](.[U](trip) { __fst__[A][B & U](trip) });
 }
 
 fn extract_second[A][B](p: Pair[A][B]) -> B {
-  Pair.get[A][B](p)[B](.[U](trip) { __fst__[B][U](__snd__[A][B & U](trip)) })
+  Pair.get[A][B](p)[B](.[U](trip) { __fst__[B][U](__snd__[A][B & U](trip)) });
 }

@@ -40,123 +40,127 @@ pub rec type { Roster: . | (Exercise & Roster) { mk; pub get } }
 pub type Tally = { Exact_count: I32; Equivalent_count: I32; Wrong_count: I32; Undefined_count: I32 };
 
 pub fn exercise(question: Expr, submitted: Fraction) -> Exercise {
-  (Question.mk(question), Submitted.mk(submitted))
+  (Question.mk(question), Submitted.mk(submitted));
 }
 
 pub fn no_exercises() -> Roster { Roster.mk(widen_sum(())[. | (Exercise & Roster)]) }
 
 pub fn with_exercise(head: Exercise, rest: Roster) -> Roster {
-  Roster.mk(widen_sum((head, rest))[. | (Exercise & Roster)])
+  Roster.mk(widen_sum((head, rest))[. | (Exercise & Roster)]);
 }
 
 fn exact_mark(note: String) -> Report {
-  (Outcome.mk(widen_sum(Exact.mk(()))[Verdict]), Note.mk(note))
+  (Outcome.mk(widen_sum(Exact.mk(()))[Verdict]), Note.mk(note));
 }
 
 fn equivalent_mark(note: String) -> Report {
-  (Outcome.mk(widen_sum(Equivalent.mk(()))[Verdict]), Note.mk(note))
+  (Outcome.mk(widen_sum(Equivalent.mk(()))[Verdict]), Note.mk(note));
 }
 
 fn wrong_mark(note: String) -> Report {
-  (Outcome.mk(widen_sum(Wrong.mk(()))[Verdict]), Note.mk(note))
+  (Outcome.mk(widen_sum(Wrong.mk(()))[Verdict]), Note.mk(note));
 }
 
 fn undefined_mark(note: String) -> Report {
-  (Outcome.mk(widen_sum(Undefined.mk(()))[Verdict]), Note.mk(note))
+  (Outcome.mk(widen_sum(Undefined.mk(()))[Verdict]), Note.mk(note));
 }
 
 /// Which way the student missed. Nothing else needs an ordering on rationals,
 /// but a grader that can only say "no" is less use than one that can say "high".
 fn direction(student: Rational, correct: Rational) -> String {
-  if(core.less(student, correct)) { "below the correct value" } else { "above the correct value" }
+  if (core.less(student, correct)) { "below the correct value" } else { "above the correct value" };
 }
 
 /// Mark a submission against the value the question actually has.
 fn judge(correct: Rational, submitted: Fraction) -> Report {
-  match(core.reduce(submitted)) {
+  match (core.reduce(submitted)) {
     (
-    , .(student: Rational) {
-        if(core.equal(student, correct)) {
-          if(core.is_canonical(submitted, student)) {
-            exact_mark("in lowest terms")
+      , .(student: Rational) {
+          if (core.equal(student, correct)) {
+            if (core.is_canonical(submitted, student)) {
+              exact_mark("in lowest terms");
+            } else {
+              equivalent_mark (
+                , text.cat4 (
+                    , "accepted, "
+                    , render.fraction(submitted)
+                    , " reduces to "
+                    , render.rational(student)
+                    )
+                );
+            };
           } else {
-            equivalent_mark(text.cat4(
-            , "accepted, "
-            , render.fraction(submitted)
-            , " reduces to "
-            , render.rational(student)
-            ))
-          }
-        } else {
-          wrong_mark(direction(student, correct))
+            wrong_mark(direction(student, correct));
+          };
         }
-      }
-    , .(_fault: Division_by_zero) { wrong_mark("not a number, the submitted denominator is zero") }
-    )
-  }
+      , .(_fault: Division_by_zero) {
+          wrong_mark("not a number, the submitted denominator is zero");
+        }
+      );
+  };
 }
 
 /// A question that cannot be evaluated is undefined whatever the student wrote:
 /// there is no value to have got right.
 pub fn assess(correct: Eval, submitted: Fraction) -> Report {
-  match(correct) {
+  match (correct) {
     (
-    , .(number: Rational) { judge(number, submitted) }
-    , .(_fault: Division_by_zero) {
-        undefined_mark("the question divides by zero, so it has no answer")
-      }
-    )
-  }
+      , .(number: Rational) { judge(number, submitted) }
+      , .(_fault: Division_by_zero) {
+          undefined_mark("the question divides by zero, so it has no answer");
+        }
+      );
+  };
 }
 
 pub fn verdict_text(outcome: Verdict) -> String {
-  match(outcome) {
+  match (outcome) {
     (
-    , .(_v: Exact) { "exact" }
-    , .(_v: Equivalent) { "equivalent" }
-    , .(_v: Wrong) { "wrong" }
-    , .(_v: Undefined) { "undefined" }
-    )
-  }
+      , .(_v: Exact) { "exact" }
+      , .(_v: Equivalent) { "equivalent" }
+      , .(_v: Wrong) { "wrong" }
+      , .(_v: Undefined) { "undefined" }
+      );
+  };
 }
 
 pub fn no_marks() -> Tally {
-  (Exact_count.mk(0), Equivalent_count.mk(0), Wrong_count.mk(0), Undefined_count.mk(0))
+  (Exact_count.mk(0), Equivalent_count.mk(0), Wrong_count.mk(0), Undefined_count.mk(0));
 }
 
 fn bump_exact(marks: Tally) -> Tally {
   marks.>with {
-    Exact_count.mk(arith.add(marks.>select { Exact_count.get }, 1))
-  }
+    Exact_count.mk(arith.add(marks.>select { Exact_count.get }, 1));
+  };
 }
 
 fn bump_equivalent(marks: Tally) -> Tally {
   marks.>with {
-    Equivalent_count.mk(arith.add(marks.>select { Equivalent_count.get }, 1))
-  }
+    Equivalent_count.mk(arith.add(marks.>select { Equivalent_count.get }, 1));
+  };
 }
 
 fn bump_wrong(marks: Tally) -> Tally {
   marks.>with {
-    Wrong_count.mk(arith.add(marks.>select { Wrong_count.get }, 1))
-  }
+    Wrong_count.mk(arith.add(marks.>select { Wrong_count.get }, 1));
+  };
 }
 
 fn bump_undefined(marks: Tally) -> Tally {
   marks.>with {
-    Undefined_count.mk(arith.add(marks.>select { Undefined_count.get }, 1))
-  }
+    Undefined_count.mk(arith.add(marks.>select { Undefined_count.get }, 1));
+  };
 }
 
 pub fn record(marks: Tally, outcome: Verdict) -> Tally {
-  match(outcome) {
+  match (outcome) {
     (
-    , .(_v: Exact) { bump_exact(marks) }
-    , .(_v: Equivalent) { bump_equivalent(marks) }
-    , .(_v: Wrong) { bump_wrong(marks) }
-    , .(_v: Undefined) { bump_undefined(marks) }
-    )
-  }
+      , .(_v: Exact) { bump_exact(marks) }
+      , .(_v: Equivalent) { bump_equivalent(marks) }
+      , .(_v: Wrong) { bump_wrong(marks) }
+      , .(_v: Undefined) { bump_undefined(marks) }
+      );
+  };
 }
 
 /// The rubric: a fully reduced correct answer scores two points, an accepted
@@ -165,11 +169,11 @@ pub fn record(marks: Tally, outcome: Verdict) -> Tally {
 /// allowed to count against the class.
 pub fn earned(marks: Tally) -> I32 {
   let .(exact_count, equivalent_count) = marks.>select { Exact_count.get; Equivalent_count.get };
-  arith.add(arith.mul(exact_count, 2), equivalent_count)
+  arith.add(arith.mul(exact_count, 2), equivalent_count);
 }
 
 pub fn possible(marks: Tally) -> I32 {
   let .(exact_count, equivalent_count, wrong_count) =
     marks.>select { Exact_count.get; Equivalent_count.get; Wrong_count.get };
-  arith.mul(2, arith.add(exact_count, arith.add(equivalent_count, wrong_count)))
+  arith.mul(2, arith.add(exact_count, arith.add(equivalent_count, wrong_count)));
 }

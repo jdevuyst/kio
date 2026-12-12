@@ -37,12 +37,12 @@ pub fn relay_packed[A](value: Pack[A] & A) -> A | Pack[A] { relay_pack(value) }
 pub fn keep_nested_pack(value: Pack[. & .]) -> Pack[. & .] { value }
 
 pub fn apply_given[*F][A][B](dictionary: Pair_endo[F][A][B], value: F[A & B]) -> F[A & B] {
-  Pair_endo.get[F][A][B](dictionary)(value)
+  Pair_endo.get[F][A][B](dictionary)(value);
 }
 
 pub fn run_pair_endo[*F][A][B](value: F[A & B]) -> F[A & B] {
   let dictionary = Pair_endo.mk[F][A][B](.(item) { item });
-  Pair_endo.get[F][A][B](dictionary)(value)
+  Pair_endo.get[F][A][B](dictionary)(value);
 }
 
 pub type { Write_only: . { pub mk; get } }

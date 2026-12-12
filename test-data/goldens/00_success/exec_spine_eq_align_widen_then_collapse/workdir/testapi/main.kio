@@ -13,17 +13,19 @@ import testapi/io { fn print }
 // the algebraic version used `align`'s combined rule set. The
 // outward behavior is identical.
 fn convert(b: Bool) -> String | I32 {
-  fit(if(b) {
-    widen_sum("widened-collapsed\n"[String])[String | String]
-  } else {
-    widen_sum("widened-collapsed\n"[String])[String | String]
-  })
+  fit (
+    , if (b) {
+        widen_sum("widened-collapsed\n"[String])[String | String];
+      } else {
+        widen_sum("widened-collapsed\n"[String])[String | String];
+      }
+    );
 }
 
 pub fn main() {
   let s =
-    match(convert(.t)) {
-      (.(s: String) { s }, .(_n: I32) { "unreachable\n" })
+    match (convert(.t)) {
+      (.(s: String) { s }, .(_n: I32) { "unreachable\n" });
     };
-  print(s)
+  print(s);
 }

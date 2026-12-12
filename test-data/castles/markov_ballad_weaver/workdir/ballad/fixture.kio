@@ -25,42 +25,42 @@ fn is_blank(s: String) -> Bool { string_eq(s, "") }
 /// unparseable text. The checked-in fixture is well formed, so the fallback
 /// only guards a short or malformed one.
 pub fn read_int(fallback: I32) -> I32 {
-  match(read_ascii_line()) {
+  match (read_ascii_line()) {
     (
-    , .(s: String) {
-        match(string_to_int(s)) {
-          (.(n: I32) { n }, .(_bad: .) { fallback })
+      , .(s: String) {
+          match (string_to_int(s)) {
+            (.(n: I32) { n }, .(_bad: .) { fallback });
+          };
         }
-      }
-    , .(_eof: .) { fallback }
-    )
-  }
+      , .(_eof: .) { fallback }
+      );
+  };
 }
 
 /// Close the phrase under construction. `words` is accumulated backwards, so
 /// a non-empty phrase is reversed on the way out; a blank run of lines closes
 /// nothing.
 fn close_phrase(words: List[String], acc: List[List[String]]) -> List[List[String]] {
-  match(words.>List.get) {
-    (.(_head: String, _rest: List[String]) { cons(reverse(words), acc) }, .(_empty: .) { acc })
-  }
+  match (words.>List.get) {
+    (.(_head: String, _rest: List[String]) { cons(reverse(words), acc) }, .(_empty: .) { acc });
+  };
 }
 
 rec(loop) fn read_onto(words: List[String], acc: List[List[String]]) -> List[List[String]] {
-  match(read_ascii_line()) {
+  match (read_ascii_line()) {
     (
-    , .(s: String) {
-        if(string_eq(s, sentinel())) {
-          reverse(close_phrase(words, acc))
-        } else if(is_blank(s)) {
-          recur read_onto(nil[String], close_phrase(words, acc))
-        } else {
-          recur read_onto(cons(s, words), acc)
+      , .(s: String) {
+          if (string_eq(s, sentinel())) {
+            reverse(close_phrase(words, acc));
+          } else if (is_blank(s)) {
+            recur read_onto(nil[String], close_phrase(words, acc));
+          } else {
+            recur read_onto(cons(s, words), acc);
+          };
         }
-      }
-    , .(_eof: .) { reverse(close_phrase(words, acc)) }
-    )
-  }
+      , .(_eof: .) { reverse(close_phrase(words, acc)) }
+      );
+  };
 }
 
 /// The training corpus: one phrase per blank-line-delimited group, each a
