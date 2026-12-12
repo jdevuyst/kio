@@ -1,215 +1,177 @@
-//! Implementation of `kio init`.
+//! Package creation and project integrations use the same edit plan.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+mod files;
+pub(super) mod options;
+mod project;
+mod starter;
 
+use std::io::{self, IsTerminal, Write};
+use std::path::Path;
+
+use crate::diagnostic::{ColorMode, style_inline_code};
 use crate::exit_code::ExitCode;
-use crate::path_display::DisplayPath;
+use options::{Command, Options};
+use project::Project;
 
-const HELP_TEMPLATE: &str = "Usage: kio init [<package-name>]
+#[derive(Debug)]
+struct Error {
+    code: ExitCode,
+    message: String,
+}
 
-Scaffold a new Kio package in the current directory.
+impl Error {
+    fn usage(message: impl Into<String>) -> Self {
+        Self {
+            code: ExitCode::Usage,
+            message: message.into(),
+        }
+    }
 
-With no package name, the current directory name is used. The package
-name must be a Kio value-name identifier: lowercase or `_` initial,
-then lowercase letters, digits, or `_`, and it may not begin with `__`.
-It must contain at least one ASCII letter.
+    fn io(message: impl Into<String>) -> Self {
+        Self {
+            code: ExitCode::Internal,
+            message: message.into(),
+        }
+    }
+}
 
-The command writes:
-  <package-name>.pkg.kio
-  main.kio
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        Self::io(error.to_string())
+    }
+}
 
-It refuses to overwrite existing package files.
-
-Options:
-  -h, --help    Show this help and exit.
-
-Exit codes (per {base}/specs/exit-codes.md): 0 on success; 2 on CLI
-usage error; 1 on filesystem errors.
-
-See {base}/specs/cli.md#kio-init-package-name for full command behavior.";
+type Result<T> = std::result::Result<T, Error>;
 
 pub fn run(args: &[String]) -> ExitCode {
+    dispatch(Command::Init, args)
+}
+
+pub(crate) fn setup(args: &[String]) -> ExitCode {
+    dispatch(Command::Setup, args)
+}
+
+fn dispatch(command: Command, args: &[String]) -> ExitCode {
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        crate::help::print(HELP_TEMPLATE, false);
+        crate::help::print(&command.help(), false);
         return ExitCode::Success;
     }
-    let package_name = match args {
-        [] => match default_package_name() {
-            Ok(name) => name,
-            Err(code) => return code,
-        },
-        [name] if !name.starts_with('-') => name.clone(),
-        [flag] if flag.starts_with('-') => {
-            eprintln!("error: unknown flag for `kio init`: {flag}");
-            return ExitCode::Usage;
+    match execute(command, args) {
+        Ok(()) => ExitCode::Success,
+        Err(error) => {
+            eprintln!("error: {}", error.message);
+            error.code
         }
-        _ => {
-            eprintln!("error: `kio init` accepts at most one package name");
-            return ExitCode::Usage;
-        }
-    };
-
-    if let Err(message) = validate_package_name(&package_name) {
-        eprintln!("error: invalid package name `{package_name}`: {message}");
-        return ExitCode::Usage;
     }
-
-    let cwd = match std::env::current_dir() {
-        Ok(cwd) => cwd,
-        Err(e) => {
-            eprintln!("error: cannot read current directory: {e}");
-            return ExitCode::Internal;
-        }
-    };
-    init_at(&cwd, &package_name)
 }
 
-fn default_package_name() -> Result<String, ExitCode> {
-    let cwd = match std::env::current_dir() {
-        Ok(cwd) => cwd,
-        Err(e) => {
-            eprintln!("error: cannot read current directory: {e}");
-            return Err(ExitCode::Internal);
+fn execute(command: Command, args: &[String]) -> Result<()> {
+    let mut options = Options::parse(command, args)?;
+    let root = std::env::current_dir()?;
+    let project = Project::inspect(&root, command)?;
+    if command == Command::Setup && args.is_empty() {
+        project.status(&root);
+        return Ok(());
+    }
+    if options.interactive {
+        if !io::stdin().is_terminal() || !io::stdout().is_terminal() || !io::stderr().is_terminal()
+        {
+            return Err(Error::usage(
+                "interactive setup needs a terminal. Use explicit options in a script.",
+            ));
         }
-    };
-    let Some(name) = cwd.file_name().and_then(|s| s.to_str()) else {
-        eprintln!("error: cannot infer package name from the current directory");
-        return Err(ExitCode::Usage);
-    };
-    Ok(name.to_owned())
-}
-
-fn init_at(root: &Path, package_name: &str) -> ExitCode {
-    let package_file = root.join(format!("{package_name}.pkg.kio"));
-    let module = root.join("main.kio");
-
-    if let Some(existing) = existing_package_file(root, &package_file, &module) {
-        eprintln!(
-            "error: refusing to overwrite existing package file {}",
-            DisplayPath(&existing)
+        options.guide(&root, &project)?;
+    }
+    let plan = project.plan(&root, options.resolve(&root)?)?;
+    if options.dry_run {
+        plan.show("Preview", false);
+        return Ok(());
+    }
+    if options.interactive {
+        plan.show("Review changes", false);
+        if plan.is_empty() {
+            return Ok(());
+        }
+        io::stdout().flush()?;
+        if !confirm("Apply these changes?", false)? {
+            println!("Cancelled. Nothing changed.");
+            return Ok(());
+        }
+    }
+    plan.apply(&root)?;
+    if !options.interactive {
+        plan.show(
+            if command == Command::Init {
+                "Package created"
+            } else {
+                "Project setup"
+            },
+            true,
         );
-        return ExitCode::Usage;
+    } else {
+        println!("Done.");
     }
-
-    if let Err(e) = fs::write(&package_file, package_source(package_name)) {
-        eprintln!("error: cannot write {}: {e}", DisplayPath(&package_file));
-        return ExitCode::Internal;
+    if command == Command::Init {
+        println!();
+        hint("Run `kio setup` to see what’s installed, or `kio setup -i` to make changes.");
     }
-    if let Err(e) = fs::write(&module, main_source()) {
-        eprintln!("error: cannot write {}: {e}", DisplayPath(&module));
-        return ExitCode::Internal;
-    }
-
-    println!("created Kio package `{package_name}`");
-    println!("  {}", DisplayPath(&package_file));
-    println!("  {}", DisplayPath(&module));
-    ExitCode::Success
+    Ok(())
 }
 
-fn existing_package_file(root: &Path, package_file: &Path, module: &Path) -> Option<PathBuf> {
-    if package_file.exists() {
-        return Some(package_file.to_path_buf());
+fn hint(text: &str) {
+    println!("{}", style_inline_code(text, ColorMode::for_stdout()));
+}
+
+fn row(label: &str, name: &str) {
+    let label = format!("{label:<9}");
+    if ColorMode::for_stdout() == ColorMode::Always {
+        let color = match label.trim() {
+            "Add" | "Added" => 32,
+            "Remove" | "Removed" | "Review" => 33,
+            _ => 36,
+        };
+        println!("  \x1b[1;{color}m{label}\x1b[0m{name}");
+    } else {
+        println!("  {label}{name}");
     }
-    if module.exists() {
-        return Some(module.to_path_buf());
+}
+
+fn ask(label: &str, default: &str) -> Result<String> {
+    eprint!("{label} [{}] ", default.escape_debug());
+    io::stderr().flush()?;
+    let mut text = String::new();
+    if io::stdin().read_line(&mut text)? == 0 {
+        return Err(Error::usage("input closed. No changes made."));
     }
-    match fs::read_dir(root) {
-        Ok(entries) => {
-            let mut hits = entries
-                .filter_map(Result::ok)
-                .map(|entry| entry.path())
-                .filter(|path| {
-                    path.file_name()
-                        .and_then(|s| s.to_str())
-                        .is_some_and(crate::file_kind::is_package_file)
-                })
-                .collect::<Vec<_>>();
-            hits.sort();
-            hits.into_iter().next()
+    let answer = text.trim();
+    Ok(if answer.is_empty() { default } else { answer }.to_owned())
+}
+
+fn confirm(label: &str, default: bool) -> Result<bool> {
+    loop {
+        let answer = ask(label, if default { "Y/n" } else { "y/N" })?;
+        match answer.to_ascii_lowercase().as_str() {
+            "yes" | "y" => return Ok(true),
+            "no" | "n" => return Ok(false),
+            "y/n" => return Ok(default),
+            _ => eprintln!("Please enter y or n."),
         }
-        Err(_) => None,
     }
 }
 
-fn validate_package_name(name: &str) -> Result<(), &'static str> {
+fn default_name(root: &Path) -> Result<&str> {
+    root.file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| Error::usage("cannot infer package name from the current directory"))
+}
+
+fn validate_package_name(name: &str) -> Result<()> {
     let role = crate::naming::NameRole::Package;
-    crate::naming::validate_user_name(name, role).map_err(|violation| violation.explanation(role))
-}
-
-fn package_source(package_name: &str) -> String {
-    format!(
-        concat!(
-            "pkg {};\n\n",
-            "build {{\n",
-            "  cache \"out/.kio-cache/\";\n\n",
-            "  target js {{\n",
-            "    out \"out/js/\";\n",
-            "    baseline {};\n",
-            "  }};\n",
-            "}}\n\n",
-            "bridge {{\n",
-            "  main;\n",
-            "}}\n",
-        ),
-        package_name,
-        crate::build_target::BuildTarget::Js
-            .latest_baseline()
-            .expect("the JS backend has a generation baseline"),
-    )
-}
-
-fn main_source() -> String {
-    concat!(
-        "mod main;\n\n",
-        "host type String role(str);\n\n",
-        "host fn print(p0: String);\n\n",
-        "pub fn main() { print(\"hello from Kio\\n\") }\n",
-    )
-    .to_owned()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn init_package_source_is_canonical_and_preserves_ordinary_omitted_settings() {
-        for name in ["hello", "_a", "constructor"] {
-            let source = package_source(name);
-            let package = crate::pass::parser::parse_package_file(&source, Some(name)).unwrap();
-            assert_eq!(crate::pretty::pretty_package_file(&package), source);
-            assert!(!source.contains("namespace"), "{source}");
-        }
-    }
-
-    #[test]
-    fn validates_package_names() {
-        assert!(validate_package_name("hello").is_ok());
-        assert!(validate_package_name("hello_world1").is_ok());
-        assert!(validate_package_name("_a").is_ok());
-        assert!(validate_package_name("_1a").is_err());
-        assert!(validate_package_name("_").is_err());
-        assert!(validate_package_name("_1").is_err());
-        assert!(validate_package_name("_1_2").is_err());
-        assert!(validate_package_name("").is_err());
-        assert!(validate_package_name("Hello").is_err());
-        assert!(validate_package_name("hello-world").is_err());
-        assert!(validate_package_name("__internal").is_err());
-    }
-
-    #[test]
-    fn init_writes_package_files() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        assert_eq!(init_at(dir.path(), "hello"), ExitCode::Success);
-        assert!(dir.path().join("hello.pkg.kio").is_file());
-        assert!(dir.path().join("main.kio").is_file());
-    }
-
-    #[test]
-    fn init_refuses_existing_package_file() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        fs::write(dir.path().join("hello.pkg.kio"), "").expect("write");
-        assert_eq!(init_at(dir.path(), "hello"), ExitCode::Usage);
-    }
+    crate::naming::validate_user_name(name, role).map_err(|violation| {
+        Error::usage(format!(
+            "invalid package name `{}`: {}",
+            name.escape_debug(),
+            violation.explanation(role)
+        ))
+    })
 }

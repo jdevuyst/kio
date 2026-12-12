@@ -196,6 +196,16 @@ inspecting its renderer.
   Compare the preview and resulting files. Try closed stdin and redirected
   streams. Verify that absent input and cancellation leave the project intact.
 
+Check `init` with and without targets, including a package inside a Git
+repository. Compare the README action in the preview, wizard and actual run.
+Exercise `--no-readme` and an existing README with another case or extension.
+Compare guided and explicit setup with equivalent choices. Use a local Git
+fixture for `--starter-deps`. Check the release tag, lock, importable modules,
+preview, cancellation, changed destinations and a missing tag. No project
+files or shared cache entries should appear after a preview or cancellation.
+Verify `setup --defaults` leaves the README alone. Review the generated text
+with [audit-readme](../audit-readme/SKILL.md).
+
 ## C. `--help` structural conformance (vs `specs/cli.md`)
 
 `kio --help` and `kio <subcommand> --help` are the user's first contact
@@ -236,6 +246,14 @@ applicable binary. Use the executable and full command path in each check.
    verify every offline operand with `kio manual cat`. Bare relative paths
    alone are insufficient. Issue trackers and dependency URLs remain web
    references, not manual commands.
+
+For `init` and `setup`, use disposable projects in and outside an existing Git
+working tree. Check the post-creation hint against both advertised commands.
+Compare explicit choices with the guided defaults, including removing an
+installed item and cancelling after review. A preview must describe the
+actual operation, including whether only a section of a file changes. Compare
+file contents before and after preview, cancellation, repetition and an edit
+to a managed file. Check that scripts never wait for a prompt.
 
 ### C3. Flag / identifier agreement
 

@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { siteUrl } from '../.vitepress/site.mjs'
 import { headingIds } from '../.vitepress/search-content.mjs'
 
 const websiteDir = fileURLToPath(new URL('..', import.meta.url))
@@ -152,6 +153,22 @@ if (!(magic[0] === 0x00 && magic[1] === 0x61 && magic[2] === 0x73 && magic[3] ==
   fail('wasm bundle does not start with wasm magic bytes')
 }
 assertFile('wasm/kio_repl_wasm.js')
+
+// A new package points to this build, which can differ from the live site.
+const starter = read(path.join(repoRoot, 'kio-rs/src/cmd/init/package-readme.md'))
+const links = [...starter.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)]
+if (!links.length) fail('no links found in the package README')
+for (const [, href] of links) {
+  if (!href.startsWith(`${siteUrl}/`)) fail(`unexpected package README destination ${href}`)
+  const { pathname, hash } = new URL(href)
+  const page = localHrefCandidates('index.html', pathname)
+    .find(candidate => fs.existsSync(path.join(distDir, candidate)))
+  if (!page) fail(`package README links to missing page ${href}`)
+  const file = assertFile(page)
+  if (hash && !headingIds(read(file)).has(safeDecode(hash.slice(1)))) {
+    fail(`package README links to missing heading ${href}`)
+  }
+}
 
 const htmlFiles = walkHtml(distDir)
 const searchIndexes = fs.readdirSync(path.join(distDir, 'assets'), { recursive: true })

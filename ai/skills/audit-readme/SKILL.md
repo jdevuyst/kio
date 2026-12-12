@@ -14,6 +14,17 @@ verifies each.
 
 Read [`ai/topics/readme.md`](../../topics/readme.md), AGENTS.md § About Kio, and [`ai/topics/specs.md`](../../topics/specs.md) before starting.
 
+## Generated package README
+
+Compare the result of `kio init` with the [approved template](../../../kio-rs/src/cmd/init/package-readme.md)
+after substituting only the package name. Check the commands and independence
+from starter filenames and target selection. Use the website smoke check to
+resolve every link against the local build, including fragments. Check that
+installation instructions and all host guides are reachable at those destinations.
+The published site need not be online for this audit. Check
+exact wording approval for any change, including changes in the renderer.
+Check the CLI audit's creation and preservation cases.
+
 ## 1. Documentation section: top-level-home index
 
 The README's § Documentation is a **top-level-home index** — one bullet per important entry-point location in the repo, each with a one-line gloss. The canonical homes are `docs/` (pedagogical material), `specs/` (authoritative contracts), and `test-data/poc/` (reference modules adopters can copy verbatim). Bullets do not duplicate the per-home README's own subarticle enumeration — readers click through to see what each home contains.

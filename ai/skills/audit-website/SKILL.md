@@ -28,6 +28,8 @@ If `website/` is absent, report that there is nothing to audit yet.
 - Derive the canonical host-language set from `specs/backends/*.md`, excluding `specs/backends/README.md`.
 - Confirm `README.md` mentions the derived count and links to `docs/hosts/`.
 - Confirm `website/.vitepress/generated/languages.mjs` derives the same count.
+- Run the built-site smoke check on the [starter README](../../../kio-rs/src/cmd/init/package-readme.md).
+  Verify its local pages and heading targets, including the host guide index.
 - Confirm `docs/README.md` § Host integrations has one guide for every backend page, or reports an explicit exclusion.
 
 ## 4. Deploy workflow

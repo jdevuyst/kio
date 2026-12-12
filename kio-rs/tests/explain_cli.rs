@@ -80,12 +80,14 @@ fn invalid_operands_are_usage_errors() {
     for args in [
         &["explain"][..],
         &["explain", "not-a-code"],
+        &["explain", "bad\x1b[92m"],
         &["explain", "999"],
         &["explain", "14", "15"],
     ] {
         let result = kio(args);
         assert_eq!(result.status.code(), Some(2), "{args:?}");
         assert!(result.stdout.is_empty());
+        assert!(!result.stderr.contains(&0x1b), "{args:?}");
     }
 }
 

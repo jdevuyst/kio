@@ -460,12 +460,14 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
             println!("{}", version_line(prime_only));
             ExitCode::Success
         }
-        "init" => {
+        "init" | "setup" => {
             if prime_only {
-                eprintln!("error: unknown subcommand: init");
+                eprintln!("error: unknown subcommand: {first}");
                 eprintln!();
                 eprintln!("{}", usage());
                 ExitCode::Usage
+            } else if first == "setup" {
+                cmd::init::setup(&args[1..])
             } else {
                 cmd::init::run(&args[1..])
             }

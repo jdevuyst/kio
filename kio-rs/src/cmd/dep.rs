@@ -26,7 +26,7 @@
 //!   unchanged).
 //! - `kio dep clean [<name>...]` — remove the materialized module trees.
 //!
-//! `fetch` and `update` are the only commands that materialize:
+//! `init --starter-deps` uses the same fetch plan in a staged package.
 //! `kio build` / `kio check` / `kio test` consume the re-rooted trees
 //! as ordinary source, so the analysis pipeline stays
 //! dependency-agnostic. They run from a package

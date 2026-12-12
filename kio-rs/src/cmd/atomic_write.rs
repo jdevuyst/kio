@@ -40,6 +40,36 @@ fn create_temporary(
 /// leave a renamed-but-empty file. On any failure the temp file is
 /// cleaned up.
 pub fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    publish(target, bytes, None, |tmp| fs::rename(tmp, target))
+}
+
+pub(super) fn replace_preserving_permissions(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    let permissions = target.symlink_metadata()?.permissions();
+    publish(target, bytes, Some(permissions), |tmp| {
+        fs::rename(tmp, target)
+    })
+}
+
+/// Publish a complete new file only if the destination is still vacant.
+pub(super) fn create_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    publish(target, bytes, None, |tmp| {
+        fs::hard_link(tmp, target)?;
+        if let Err(err) = fs::remove_file(tmp) {
+            eprintln!(
+                "warning: cannot remove temporary file {}: {err}",
+                crate::path_display::DisplayPath(tmp)
+            );
+        }
+        Ok(())
+    })
+}
+
+fn publish(
+    target: &Path,
+    bytes: &[u8],
+    permissions: Option<fs::Permissions>,
+    commit: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     let parent = target.parent().unwrap_or_else(|| Path::new("."));
     target
         .file_name()
@@ -48,6 +78,9 @@ pub fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
         create_temporary(parent, || TEMP_COUNTER.fetch_add(1, Ordering::Relaxed))?;
 
     let write_result = (|| -> io::Result<()> {
+        if let Some(perms) = permissions {
+            file.set_permissions(perms)?;
+        }
         file.write_all(bytes)?;
         file.sync_all()?;
         Ok(())
@@ -58,7 +91,7 @@ pub fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
         return Err(e);
     }
 
-    if let Err(e) = fs::rename(&tmp_path, target) {
+    if let Err(e) = commit(&tmp_path) {
         let _ = fs::remove_file(&tmp_path);
         return Err(e);
     }

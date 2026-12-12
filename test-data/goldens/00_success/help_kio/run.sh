@@ -189,7 +189,7 @@ subs=$(printf '%s\n' "$top" | awk '/^Subcommands:/{f=1;next} /^Options:/{f=0} f 
 # A help-parse regression would silently empty the loop, so require the
 # always-present core subcommands (lsp / repl are feature-gated and only
 # checked when the binary ships them).
-for want in init manual explain check build fmt test sig doc cache dep completions; do
+for want in init setup manual explain check build fmt test sig doc cache dep completions; do
   printf '%s\n' "$subs" | grep -qxF "$want" \
     || fail "Subcommands: block missing core subcommand '$want' (help-parse regression?)"
 done

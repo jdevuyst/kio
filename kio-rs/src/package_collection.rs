@@ -889,8 +889,8 @@ pub enum MaterializeOutcome {
 
 #[cfg(feature = "cli")]
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum MaterializationMode {
-    Fetch,
+enum MaterializationMode<'a> {
+    Fetch(Option<&'a Path>),
     Preview,
     Update,
 }
@@ -906,7 +906,7 @@ pub fn materialize_dependencies_filtered(
     let mode = if force {
         MaterializationMode::Update
     } else {
-        MaterializationMode::Fetch
+        MaterializationMode::Fetch(None)
     };
     let (root, parsed) = prepare_materialization(root, only, mode)?;
     materialize_selected_dependencies(&root, &parsed, only, mode).map(|reports| {
@@ -946,7 +946,7 @@ impl<'a> PreparedFetch<'a> {
         root: &Path,
         only: Option<&'a BTreeSet<String>>,
     ) -> Result<Self, LocatedError> {
-        let (root, parsed) = prepare_materialization(root, only, MaterializationMode::Fetch)?;
+        let (root, parsed) = prepare_materialization(root, only, MaterializationMode::Fetch(None))?;
         Ok(Self { root, parsed, only })
     }
 
@@ -981,9 +981,18 @@ impl<'a> PreparedFetch<'a> {
         let mode = if dry_run {
             MaterializationMode::Preview
         } else {
-            MaterializationMode::Fetch
+            MaterializationMode::Fetch(None)
         };
-        let ownership = self.check_ownership(dry_run)?;
+        self.execute(mode)
+    }
+
+    /// Fill a staged package without updating the user's dependency cache.
+    pub(crate) fn fetch_in(self, cache_home: &Path) -> Result<FetchResult, LocatedError> {
+        self.execute(MaterializationMode::Fetch(Some(cache_home)))
+    }
+
+    fn execute(self, mode: MaterializationMode<'_>) -> Result<FetchResult, LocatedError> {
+        let ownership = self.check_ownership(mode == MaterializationMode::Preview)?;
         let dependencies =
             materialize_selected_dependencies(&self.root, &self.parsed, self.only, mode)?;
         Ok(FetchResult {
@@ -1011,7 +1020,7 @@ pub(crate) struct FetchResult {
 fn prepare_materialization(
     root: &Path,
     only: Option<&BTreeSet<String>>,
-    mode: MaterializationMode,
+    mode: MaterializationMode<'_>,
 ) -> Result<(PathBuf, ParsedPackage), LocatedError> {
     let root = canonicalize(root).map_err(|source| LocatedError {
         file_path: root.to_path_buf(),
@@ -1037,7 +1046,7 @@ fn materialize_selected_dependencies(
     root: &Path,
     parsed: &ParsedPackage,
     only: Option<&BTreeSet<String>>,
-    mode: MaterializationMode,
+    mode: MaterializationMode<'_>,
 ) -> Result<BTreeMap<String, DependencyMaterialization>, LocatedError> {
     if parsed.dep_files.is_empty() {
         return Ok(BTreeMap::new());
@@ -3803,7 +3812,7 @@ fn materialize_one_dependency(
     local_modules: &[(String, PathBuf)],
     retype_graph: &mut RetypeGraph,
     validation: &mut DependencyValidationState,
-    mode: MaterializationMode,
+    mode: MaterializationMode<'_>,
 ) -> Result<DependencyMaterialization, LocatedError> {
     validate_rehost_selectors(&dependency.rehost).map_err(|error| LocatedError {
         file_path: dep_file_path.to_path_buf(),
@@ -3884,12 +3893,23 @@ fn materialize_one_dependency(
             (pkg_file, None, None)
         }
         crate::ast::SourceOrigin::Git(source) => {
-            let resolved = crate::git_dep::prepare_git_dependency(
-                consumer_root,
-                dep_file_path,
-                &local_name,
-                source,
-            )?;
+            let resolved = match mode {
+                MaterializationMode::Fetch(Some(home)) => {
+                    crate::git_dep::prepare_git_dependency_in(
+                        consumer_root,
+                        dep_file_path,
+                        &local_name,
+                        source,
+                        home,
+                    )
+                }
+                _ => crate::git_dep::prepare_git_dependency(
+                    consumer_root,
+                    dep_file_path,
+                    &local_name,
+                    source,
+                ),
+            }?;
             (
                 resolved.package_file,
                 Some(DependencyGitSource {

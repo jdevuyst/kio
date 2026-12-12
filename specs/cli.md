@@ -175,6 +175,11 @@ words. One leading underscore and any trailing underscores are allowed;
    exists at the root, exit with a usage error and name the existing
    file.
 4. Create `<package-name>.pkg.kio` and `main.kio`.
+5. Create a package-local `README.md` by default, including in an existing
+   repository. Skip it for `--no-readme` or if any directory entry here is
+   named `README` or starts with `README.` (ASCII case-insensitive).
+   When creation is possible, `-i` offers it with a default of yes.
+   `--dry-run` previews the same decision. `kio setup` never creates a README.
 
 The generated package file declares a JS build target under
 `out/js/` with the compiler's latest concrete generation baseline,
@@ -184,15 +189,71 @@ a package cache under `out/.kio-cache/`, and a
 a `print(p0: String)` host fn, and a `pub fn main` that prints
 a hello-world string. No other host declarations are generated.
 
-`kio init` accepts at most one positional package name and no flags
-other than `-h` / `--help`.
+An explicit `--target <name>` replaces the default target. Repeat it to select
+several, in order of first occurrence. Each uses `out/<name>/` and the latest
+generation baseline when applicable. `--no-targets` omits all targets but
+keeps the cache. These two options conflict. The package name and targets
+belong to `init` alone.
 
-**Exit codes.** Per [`exit-codes.md`](exit-codes.md):
+`--starter-deps` is an opt-in `init` option. The wizard offers it with a
+negative default. Fetch the `macros` library from Kio's Git repository at
+`releases/v<compiler-version>` using the ordinary dependency workflow. The
+version is the package version without development build metadata. Create
+`macros.dep.kio`, `macros.lock.kio` and the `macros/` source tree. Preserve the
+starter's imports and bridge. An existing destination or `macros.kio` blocks
+initialization. A fetch error leaves the project untouched. Preview and
+interactive planning use temporary download storage. Both may need network
+access. Apply the exact files shown for review without fetching again.
 
-- `0` — the package files were created.
-- `2` — CLI usage error: invalid package name, unknown flag, too many
-  positional arguments, or existing package files would be overwritten.
-- `1` — internal error: current directory or filesystem operations failed.
+Apply the same defaults as [`kio setup --defaults`](#kio-setup) and accept
+the integration options below. `-i` also asks for the package name and targets
+when omitted. After creating the package, point to `kio setup` for status and
+`kio setup -i` for changes. Omit the success hint on preview, cancellation
+or error. An existing destination, including a dangling link, blocks creation.
+
+## `kio setup`
+
+Configure integrations with other tools in the current directory. With no
+arguments, show the current settings, the effect of the defaults and how to
+change them. This inspection makes no changes. Explicit options request only
+the named integrations. Combine them in one invocation. `--defaults` selects
+the same integrations as `kio init`, with any explicit overrides.
+
+| Option | Behavior | Included in defaults |
+| --- | --- | --- |
+| `--git` | Initialize Git unless already in a working tree. | Yes, when available. Report a missing Git executable and skip this step unless explicitly requested. |
+| `--skill` | Install the exact output of `kio manual skill` at `.agents/skills/kio/SKILL.md`. | Yes |
+| `--agents-md` | Append a marked Kio section to `AGENTS.md` or create the file. Preserve existing instructions and avoid duplicate pointers. | No |
+
+Use `--no-git` or `--no-skill` to skip a default. Skipping leaves existing
+integrations in place. Conflicting requests fail regardless of option order.
+Neither command adds package-level Git ignore rules.
+
+`kio setup --remove` requires one or more removable integrations. Select
+`--skill` or `--agents-md`, or both. Removal only affects the unchanged
+skill or Kio section. Preserve the rest of `AGENTS.md`. An edited installation
+requires review. Default installation skips a conflicting skill and reports it.
+An explicit installation or removal conflict prevents the whole request.
+Removal cannot delete a repository or be combined with `--defaults`.
+
+Both commands accept `--dry-run` to show the validated plan without writing
+files or changing Git settings. Only `-i` or `--interactive` enables prompts.
+It requires a terminal and asks for confirmation after showing the changes.
+During guided setup, keep installed items by default and allow their removal.
+Cancel without making changes. Explicit flags take precedence over prompts.
+Reapplying the same choices makes no further changes.
+
+Check all requested operations before writing. Refuse to follow links when
+installing or removing project files. Recheck file contents before applying
+edits. If a later operation fails, attempt to restore earlier edits that still
+match what Kio wrote and report any remaining changes. This does not guarantee
+atomicity across files or protect against concurrent filesystem changes.
+
+**Exit codes for both commands.** See [exit codes](exit-codes.md).
+
+- `0` — success, including status, preview and cancellation.
+- `2` — usage error, invalid name, conflicting request or existing file conflict.
+- `1` — filesystem or tool failure.
 
 ## `kio check [<module>...]`
 

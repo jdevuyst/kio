@@ -24,14 +24,20 @@ Run `kio manual skill` to print a complete [Agent Skill](https://agentskills.io/
 It tells the agent to read the guide from the project’s installed Kio
 compiler, so the guidance follows the compiler version.
 
-Save the output as `kio/SKILL.md` under a directory your agent scans
-for skills. For example, for a project that uses `.agents/skills/`, first
-check that you will not overwrite an existing skill, then run:
+By default, `kio init` installs the skill in `.agents/skills/kio/SKILL.md`.
+To add it to an existing project, run `kio setup --skill`. Add
+`--agents-md` to put a short pointer to the same guide in `AGENTS.md`.
+You can use both options together.
 
 ```sh
-mkdir -p .agents/skills/kio
-kio manual skill > .agents/skills/kio/SKILL.md
+kio setup --skill --agents-md --dry-run
+kio setup --skill --agents-md
 ```
+
+Run `kio setup -i` to review the current choices. To remove just the skill,
+run `kio setup --remove --skill`. Use `kio setup --remove --agents-md` to
+remove Kio’s section and keep your other instructions. Kio leaves an edited
+skill or section for you to review.
 
 The agent needs access to the project’s `kio` executable. You can also
 read the guide directly with `kio manual cat KIO-FOR-AGENTS.md`.

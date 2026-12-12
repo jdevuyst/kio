@@ -33,25 +33,36 @@ cd greeter
 kio init
 ```
 
-With no argument, `kio init` uses the current directory name. Pass a name to override it, as in `kio init greeter`. Each word in a package name consists of lowercase ASCII letters followed by optional digits. Separate words with an underscore. Names may also have one leading underscore and any number of trailing underscores. For example, `_a` and `a1_b2` are valid. The command rejects `_`, `_1` and `_1a` before creating any files.
+The directory supplies the default package name. Pass a name to override it, for example `kio init greeter`. Use lowercase words such as `greeting_card`. A word can end in digits, so `card2` works. A leading underscore is allowed in `_a`. Names such as `_`, `_1` and `_1a` are invalid.
 
-The command writes two files at the package root and prints their absolute paths. Running it in `/projects/greeter` produces this output.
-
-```text
-created Kio package `greeter`
-  /projects/greeter/greeter.pkg.kio
-  /projects/greeter/main.kio
-```
-
-So the package starts as:
+In a new directory with Git available, the result looks like this.
 
 ```text
-greeter/
-├── greeter.pkg.kio
-└── main.kio
+Package created  greeter
+  Targets  js
+  Added    greeter.pkg.kio
+  Added    main.kio
+  Added    README.md
+  Added    .agents/skills/kio/SKILL.md
+  Added    Git repository
+
+See the js host guide with `kio manual cat docs/hosts/js.md`.
+Run `kio setup` to see what’s installed, or `kio setup -i` to make changes.
 ```
 
-`kio init` refuses to overwrite an existing package file, so it is safe to run in an empty directory and loud in one that already looks like a package.
+The two Kio files are the package. The README introduces the package to new contributors. The skill points coding agents to Kio’s bundled guide. Git initialization only runs outside an existing repository. To create just the Kio files, use `kio init --no-git --no-skill --no-readme`.
+
+For a guided start, use `kio init -i`. You can also choose targets directly. For example, `kio init --target js --target rust` configures both. Use `--no-targets` to defer that choice and keep the build cache. Add `--dry-run` to preview any of these commands.
+
+If a package file or `main.kio` already exists, `init` stops before making changes. Use `kio setup` in an existing project. It shows which integrations are installed and what the defaults would add. Try `kio setup --defaults --dry-run` to preview them. The [agent guide instructions](../guides/manual.md#giving-a-coding-agent-the-kio-guide) explain how to add and remove the skill or the Kio section of `AGENTS.md`.
+
+### Starting with a library
+
+The greeting needs no external libraries. For a new package that uses
+`if` or `match`, you can run `kio init --starter-deps` instead of plain
+`kio init`. The wizard (`kio init -i`) offers the same choice. Kio fetches
+the macro library with Git, which may need network access. You can also
+[add it later](language.md#adding-the-macro-library).
 
 ### What the package file declares
 

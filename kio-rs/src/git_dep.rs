@@ -88,7 +88,7 @@ pub(crate) fn prepare_git_dependency(
     )
 }
 
-fn prepare_git_dependency_in(
+pub(crate) fn prepare_git_dependency_in(
     consumer_root: &Path,
     dep_file_path: &Path,
     local_name: &str,

@@ -25,7 +25,15 @@ pub(super) const COMMANDS: &[Subcommand] = &[
         group: Group::Package,
         summary: "Create a Kio package",
         prime: false,
-        flags: &[],
+        flags: super::init::options::INIT_FLAGS,
+        subs: &[],
+    },
+    Subcommand {
+        name: "setup",
+        group: Group::Package,
+        summary: "Inspect or change project integrations",
+        prime: false,
+        flags: super::init::options::SETUP_FLAGS,
         subs: &[],
     },
     Subcommand {

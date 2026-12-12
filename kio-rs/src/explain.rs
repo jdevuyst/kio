@@ -124,7 +124,10 @@ pub(crate) fn run(args: &[String]) -> i32 {
             }
         }
         Ok(None) => {
-            eprintln!("error: unknown diagnostic keyword or exit status: {query}");
+            eprintln!(
+                "error: unknown diagnostic keyword or exit status: {}",
+                query.escape_debug()
+            );
             2
         }
         Err(error) => {

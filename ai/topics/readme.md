@@ -1,7 +1,12 @@
 # `README.md`
 
 Trigger: editing `README.md`, `website/.vitepress/theme/components/Landing.vue`,
-or its displayed examples under `website/examples/`.
+its displayed examples under `website/examples/`, or the `kio init` README.
+
+The [package README template](../../kio-rs/src/cmd/init/package-readme.md)
+is also public copy. Obtain exact-text approval for every revision, including
+changes to how the CLI renders it. Show the complete result with an example
+package name. Keep it useful as the package's modules and targets change.
 
 `README.md` is the public entry point on GitHub. Rules:
 
