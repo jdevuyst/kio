@@ -13,8 +13,8 @@
 //!   appears.
 //! - Output fences (`stdout` / `stderr` on a non-`kio` fence) must
 //!   have a preceding snippet that declared the matching attribute.
-//! - Unknown attributes, multi-`@NAME`, repeated attributes, bare
-//!   ` ```kio ` without `{}` — all surface here.
+//! - Unknown attributes, multiple harness references and repeated attributes
+//!   are rejected.
 //!
 //! Snippet validation against `kio check` lives in
 //! [`super::validate`]; this module just decides *which* snippets to
@@ -379,27 +379,10 @@ fn classify_fence(
 
     let is_kio = fence.lang == "kio";
 
-    let attrs_owned;
     let parsed = if let Some(text) = &fence.attrs_text {
-        match attrs::parse(text) {
-            Ok(mut a) => {
-                a.span = fence.span;
-                attrs_owned = a;
-                Some(&attrs_owned)
-            }
-            Err(err) => {
-                return Err(attr_error_to_doc(&fence, err));
-            }
-        }
-    } else if is_kio {
-        // Bare ` ```kio ` is a runner error per the contract.
-        return Err(DocError {
-            span: fence.span,
-            message: "bare ```kio fence: write `kio {}` for standalone, \
-                      `kio {@harness}` for harness-wrapped, or `kio {ignore}` \
-                      to skip"
-                .to_owned(),
-        });
+        let mut attrs = attrs::parse(text).map_err(|err| attr_error_to_doc(&fence, err))?;
+        attrs.span = fence.span;
+        Some(attrs)
     } else {
         None
     };
@@ -463,8 +446,7 @@ fn classify_fence(
         return Ok(DocumentFence::Ignored);
     }
 
-    // `kio` fence — attrs are present per the bare-fence guard above.
-    let p = parsed.expect("kio fence has attrs by the bare-fence guard");
+    let p = parsed.unwrap_or_default();
 
     // The bare `@` names the snippet's surrounding module as its
     // harness. A `.md` file has no surrounding module, so the form is
@@ -1085,9 +1067,8 @@ fn line_col(source: &str, offset: u32) -> (usize, usize) {
 ///
 /// The scanner respects Kio's `//` line comments and string-literal
 /// `"…"` quotes so a `{` inside a string or comment doesn't count.
-/// Block-comment `/* … */` is also skipped for the same reason — the
-/// language supports it (per `specs/grammar.md`), and a `{` inside
-/// one shouldn't influence classification.
+/// In bridge globs such as `api/*` and `api/**`, the closing brace
+/// still counts toward the depth at the marker.
 ///
 /// When the marker isn't present in the body, the caller has already
 /// rejected the declaration; the function still returns a sensible
@@ -1107,18 +1088,6 @@ pub fn classify_marker_position(body: &str, placeholder: &str) -> MarkerPosition
         if b == b'/' && idx + 1 < bytes.len() && bytes[idx + 1] == b'/' {
             idx += 2;
             while idx < bytes.len() && bytes[idx] != b'\n' {
-                idx += 1;
-            }
-            continue;
-        }
-        // Block comment: `/*…*/` — skip until the closing pair.
-        if b == b'/' && idx + 1 < bytes.len() && bytes[idx + 1] == b'*' {
-            idx += 2;
-            while idx + 1 < bytes.len() {
-                if bytes[idx] == b'*' && bytes[idx + 1] == b'/' {
-                    idx += 2;
-                    break;
-                }
                 idx += 1;
             }
             continue;
@@ -1235,12 +1204,21 @@ mod tests {
 
     #[test]
     fn standalone_snippet_recognized() {
-        let src = "```kio {}\nbody\n```\n";
-        let d = build_from(src).unwrap();
-        let snip: Vec<_> = d.snippets().collect();
-        assert_eq!(snip.len(), 1);
-        assert!(snip[0].harness_ref.is_none());
-        assert!(!snip[0].ignored);
+        for source in [
+            "```kio\nbody\n```\n",
+            "```kio {}\nbody\n```\n",
+            "<!--kio\nbody\n-->\n",
+        ] {
+            let document = build_from(source).unwrap();
+            let snippets: Vec<_> = document.snippets().collect();
+            assert_eq!(snippets.len(), 1);
+            let snippet = snippets[0];
+            assert_eq!(snippet.body, "body");
+            assert!(snippet.harness_ref.is_none());
+            assert!(!snippet.ignored);
+            assert_eq!(snippet.check_exit_code, 0);
+            assert_eq!(snippet.variant, KioFileKind::Module);
+        }
     }
 
     #[test]
@@ -1387,13 +1365,6 @@ mod tests {
         assert!(err.message.contains("no matching output fence") || err.message.contains("orphan"));
     }
 
-    #[test]
-    fn bare_kio_fence_without_attrs_errors() {
-        let src = "```kio\nlet x = 1\n```\n";
-        let err = build_from(src).unwrap_err();
-        assert!(err.message.contains("bare ```kio"));
-    }
-
     // ---- Position auto-detection ----------------------------------------
 
     #[test]
@@ -1444,12 +1415,22 @@ mod tests {
     }
 
     #[test]
-    fn classify_top_level_ignores_brace_in_block_comment() {
-        let body = "/* { not a real brace */\nmod x/main;\n\n__INSERT_CODE_HERE__\n";
-        assert_eq!(
-            classify_marker_position(body, "__INSERT_CODE_HERE__"),
-            MarkerPosition::TopLevel
-        );
+    fn bridge_globs_keep_the_harness_marker_at_its_written_depth() {
+        for target in ["api/main", "api/*", "api/**"] {
+            for (body, expected) in [
+                ("__INSERT__", MarkerPosition::TopLevel),
+                ("pub fn first() { __INSERT__ }", MarkerPosition::Block),
+            ] {
+                let source = format!(
+                    "```kio {{harness=m placeholder=\"__INSERT__\"}}\nbridge {{ {target}; }}\nmod api/main;\n{body}\n```\n"
+                );
+                let document = build_from(&source).unwrap();
+                assert_eq!(
+                    document.harnesses["m"].marker_position, expected,
+                    "{source}"
+                );
+            }
+        }
     }
 
     #[test]

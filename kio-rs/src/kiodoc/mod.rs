@@ -1808,10 +1808,14 @@ mod tests {
     }
 
     #[test]
-    fn bare_kio_fence_without_attrs_is_error() {
+    fn bare_kio_fence_checks_a_standalone_module() {
         let dir = tempdir();
-        let md = write_tempfile(dir.path(), "x.md", "```kio\nlet x = 1\n```\n");
-        assert!(check_file(&md).is_err());
+        let md = write_tempfile(
+            dir.path(),
+            "x.md",
+            "```kio\nmod sample;\npub fn identity(x: .) { x }\n```\n",
+        );
+        assert_eq!(check_file(&md), Ok(()));
     }
 
     #[test]

@@ -24,3 +24,9 @@ pub fn greet()-> .{print("hi\n")}
 pkg fmtcase;
 build{cache();}
 ```
+
+```kio
+mod sample;
+
+pub fn identity(x:.){x}
+```

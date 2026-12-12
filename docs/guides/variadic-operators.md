@@ -192,7 +192,7 @@ below. In a consumer package, add it as a dependency named `dict` using the
 linked setup, then use
 `import dict/dict {type Compare; type Dict; op _ => _; op_var [% %]}` instead.
 
-```kio {}
+```kio
 mod dictionary_example;
 
 import dict { type Compare; type Dict; op _ => _; op_var [% %] }

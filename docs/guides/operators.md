@@ -199,7 +199,7 @@ below. To consume it as a dependency named `dict`, follow the
 [collection-library setup](using-libraries.md#collection-and-value-libraries)
 and use `import dict/dict {op _ => _}` instead.
 
-```kio {}
+```kio
 mod entry_example;
 
 import dict { op _ => _ }

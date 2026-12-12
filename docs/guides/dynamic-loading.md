@@ -134,7 +134,7 @@ source {
 Then run `kio dep fetch` from that root and commit the dependency file, lock,
 and materialized `docs_loader/` tree. The local alias determines your imports:
 
-```kio {}
+```kio
 mod consumer/loader_api;
 
 import docs_loader/defaults { fn instantiate_default }

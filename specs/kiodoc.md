@@ -580,7 +580,8 @@ The runner's parser does *not* skip past HTML-comment content —
 comments can carry directive-bearing material that participates in
 the same machinery as visible fences. But the parser only *acts*
 on comments that exactly match the hidden-fence shape
-`<!--LANG {attrs}\n<body>\n-->`. Anything else — ordinary prose
+`<!--LANG {attrs}\n<body>\n-->`. A hidden `kio` fence may also omit
+the empty attribute list. Anything else — ordinary prose
 comments (`<!-- TODO: rewrite -->`), near-miss typos of the
 hidden-fence shape — is treated as opaque prose. A mistyped
 hidden-harness declaration therefore surfaces later as a "no such
@@ -732,13 +733,13 @@ print(x)
 
 ### Standalone snippet
 
-A standalone module needs no named harness. `{}` (the empty attribute list,
-with no `@NAME` and no `ignore`) makes this choice explicit. Package files
+A fence labeled `kio` in a Markdown file checks its body as a standalone
+module. The empty attribute list in `kio {}` has the same meaning. Package files
 use `variant=package`; a package and several modules use separate
 [document-scoped file fences](#document-scoped-files), not concatenated headers.
 
 ````markdown
-```kio {}
+```kio
 mod tutorial_intro;
 
 host type I32 role(i32);
@@ -887,7 +888,7 @@ for supported queries and commands.
 For example, save this module as `repl_example.kio` and run `kio repl` from
 its directory:
 
-```kio {}
+```kio
 mod repl_example;
 
 pure fn identity[A](value: A) -> A { value }
@@ -1107,10 +1108,10 @@ Rules:
   name, any unknown key in `key=value` form, or any `@NAME`
   referencing an undeclared harness fails immediately. Catches typos at the first opportunity instead of
   letting a snippet silently skip its pairing or validation.
-- **An attribute-less ` ```kio ` fence is a runner error.**
-  Authors must write at least `{}` to make the choice explicit.
-  `{}` itself is the empty attribute list — no `@NAME`, no
-  `ignore` — meaning the snippet is standalone.
+- **The attribute list is optional on a Markdown `kio` fence.**
+  Omitting it has the same effect as writing `{}`. Both forms check
+  the snippet as a standalone module. Inside a `///` comment, a `kio` fence
+  still requires `{@}` or `{ignore}`.
 
 Names (in any of the three forms) follow Kio's value-identifier
 rule

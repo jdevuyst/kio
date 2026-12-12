@@ -438,9 +438,8 @@ format are specified in [`kiodoc.md`](kiodoc.md) § Rendered output.
   harness, multi-`@NAME` on one fence, forward harness reference,
   duplicate harness declaration, repeated attribute, unknown
   attribute, missing or orphan output fence, intervening fence
-  between snippet and output, attribute-less ` ```kio ` fence,
-  `{@NAME}` / `{}` / attribute-less ` ```kio ` inside a `///`
-  doc-comment, unresolved intra-doc link or directive term,
+  between snippet and output, `{@NAME}` / `{}` / attribute-less
+  ` ```kio ` inside a `///` doc-comment, unresolved intra-doc link or directive term,
   snippet whose `kio check` exit didn't match `check_exit_code`,
   or `kio doc fmt` found an invalid or unmappable Markdown snippet).
 - `60` — `kio doc fmt --check` found at least one Markdown file

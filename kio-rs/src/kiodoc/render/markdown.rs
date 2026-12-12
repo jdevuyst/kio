@@ -104,12 +104,7 @@ pub(super) fn render_html_with_context(
     module_source: Option<&str>,
     source_tokens: &std::collections::HashMap<u32, Vec<crate::tokens::ClassifiedToken>>,
 ) -> String {
-    let mut contextual = super::highlight::fences(markdown, module_source);
-    contextual.extend(
-        source_tokens
-            .iter()
-            .map(|(span, tokens)| (*span, tokens.clone())),
-    );
+    let contextual = super::highlight::fences(markdown, module_source, source_tokens.clone());
     use crate::doc_markup::blocks::{self, Kind};
     let mut out = String::new();
     for block in blocks::parse(markdown) {

@@ -9,8 +9,8 @@ use crate::tokens::{ClassifiedToken, TokenKind};
 pub(super) fn fences(
     markdown: &str,
     module_source: Option<&str>,
+    mut result: HashMap<u32, Vec<ClassifiedToken>>,
 ) -> HashMap<u32, Vec<ClassifiedToken>> {
-    let mut result = HashMap::new();
     let mut fences = crate::kiodoc::parse::scan(markdown);
     for fence in &mut fences {
         if fence.lang != "kio" {
@@ -26,11 +26,9 @@ pub(super) fn fences(
                 fence.span.start,
                 crate::tokens::dump_doc_code_with_module(&fence.body, true, module_source),
             );
-            // Self harnesses are supplied by the enclosing module, not a named
-            // harness in the Markdown document model.
-            fence.attrs_text = Some("{ignore}".to_owned());
-        } else if fence.attrs_text.is_none() {
-            // Directive-generated source fences have no validation attributes.
+        }
+        if result.contains_key(&fence.span.start) {
+            // The declaration or self harness already supplied tokens in its own scope.
             fence.attrs_text = Some("{ignore}".to_owned());
         }
     }
@@ -171,14 +169,14 @@ mod tests {
     #[test]
     fn accumulated_harness_classifies_exact_display_ranges_and_retracts_edits() {
         let markdown = "```kio {harness=steps placeholder=\"__INSERT_CODE_HERE__\" accumulate}\nmod app;\n__INSERT_CODE_HERE__\n```\n\n```kio {@steps}\nimport provider { macro make as selected }\n```\n\n```kio {@steps}\nfn run() { selected(()) }\n```\n";
-        let tokens = fences(markdown, None);
+        let tokens = fences(markdown, None, HashMap::new());
         let parsed = crate::kiodoc::parse::scan(markdown);
         assert_eq!(
             macro_names(&parsed[2].body, &tokens[&parsed[2].span.start]),
             ["selected"]
         );
         let edited = markdown.replace("macro make", "make");
-        let tokens = fences(&edited, None);
+        let tokens = fences(&edited, None, HashMap::new());
         let parsed = crate::kiodoc::parse::scan(&edited);
         assert!(macro_names(&parsed[2].body, &tokens[&parsed[2].span.start]).is_empty());
     }
@@ -188,12 +186,21 @@ mod tests {
         let module = "mod app; fn early() { () } macro later : . -> . { impl implementation; };";
         let markdown =
             "```kio {@}\nlater(()); (.(later: . -> .) { later(()) })(.(x: .) { x })\n```";
-        let tokens = fences(markdown, Some(module));
+        let tokens = fences(markdown, Some(module), HashMap::new());
         let parsed = crate::kiodoc::parse::scan(markdown);
         assert_eq!(
             macro_names(&parsed[0].body, &tokens[&parsed[0].span.start]),
             ["later"]
         );
+    }
+
+    #[test]
+    fn standalone_fence_highlighting_accepts_both_spellings() {
+        let source = "mod app;\nimport provider { macro make }\nfn run() { make(()) }";
+        let markdown = format!("```kio\n{source}\n```\n\n```kio {{}}\n{source}\n```");
+        let parsed = crate::kiodoc::parse::scan(&markdown);
+        let tokens = fences(&markdown, None, HashMap::new());
+        assert_eq!(tokens[&parsed[0].span.start], tokens[&parsed[1].span.start]);
     }
 
     #[test]

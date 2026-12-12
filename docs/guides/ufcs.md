@@ -222,7 +222,7 @@ Here its module is available as `match`; use your configured dependency path
 when [adopting the library](using-libraries.md#the-macro-library).
 This complete module defines two functions that supply exactly the same arguments:
 
-```kio {}
+```kio
 mod block_splices;
 
 import match { macro match }
@@ -276,7 +276,7 @@ Both return `value`, but the first inserts the outer condition and the second
 inserts the inner condition. As with `match` above, adjust the module path to
 your configured library dependency:
 
-```kio {}
+```kio
 mod nested_block_splices;
 
 import control { type Bool; macro if }

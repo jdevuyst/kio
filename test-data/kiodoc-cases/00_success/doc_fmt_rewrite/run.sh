@@ -22,3 +22,5 @@ grep -Fx input.md dirty.out >/dev/null
 
 grep -F 'pub fn greet() { print("hi\n") }' input.md >/dev/null
 grep -F 'build {' input.md >/dev/null
+grep -Fx '```kio' input.md >/dev/null
+grep -Fx 'pub fn identity(x: .) { x }' input.md >/dev/null

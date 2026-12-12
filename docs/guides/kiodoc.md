@@ -120,8 +120,10 @@ operators with the same displayed token.
 
 ## Kio snippets
 
-A Markdown guide can contain checked Kio fences. Use a harness when the
-snippet needs surrounding declarations: declare it once with
+For a standalone module in a Markdown guide, label the fence `kio`.
+Writing `kio {}` checks the same module.
+
+Use a harness when the snippet needs surrounding declarations. Declare it once with
 `harness=NAME` and a `placeholder=...` marker, then reference it from
 snippets with `{@NAME}`. Here the marker is inside a function, because the
 snippet contains statements and a result expression:

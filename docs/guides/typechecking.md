@@ -449,7 +449,7 @@ A scalar literal needs one concrete carrier. An explicit annotation such as
 `42[Small]` selects it directly. Otherwise, a concrete expected return,
 argument or binding type can determine it through ordinary local inference:
 
-```kio {}
+```kio
 mod literal_choices;
 
 host type Int role(i32);

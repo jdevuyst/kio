@@ -1,9 +1,10 @@
-# Bare kio fence
-
-A bare ` ```kio ` fence (no attribute list) is a runner error —
-authors must write `{}` for standalone, `{@harness}` for
-harness-wrapped, or `{ignore}` to skip.
+# Invalid standalone module
 
 ```kio
-let x = 1
+mod sample;
+
+host type S role(str);
+host type I role(i32);
+
+pub fn greet() -> S { 42[I] }
 ```

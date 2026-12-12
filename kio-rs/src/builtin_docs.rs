@@ -166,7 +166,7 @@ fn render_module_section(out: &mut String, module: BuiltinModule) {
         let _ = writeln!(out, "{}\n", doc.details);
         if let Some(example) = doc.example {
             let _ = writeln!(out, "##### Checked example: `{}`\n", doc.name);
-            push_fence(out, "kio {}", example);
+            push_fence(out, "kio", example);
             out.push('\n');
         }
     }
@@ -797,8 +797,8 @@ mod tests {
 
         let guide = render_markdown_guide();
         assert!(guide.contains("```kio {ignore}\n"));
-        assert!(!guide.contains("```kio\n"));
-        assert_eq!(guide.matches("```kio {}\n").count(), 7);
+        assert!(!guide.contains("```kio {}\n"));
+        assert_eq!(guide.matches("```kio\n").count(), 7);
         assert!(guide.contains(BuiltinModule::Intrinsics.name()));
         assert!(guide.contains(BuiltinModule::Comptime.name()));
         assert!(guide.contains("higher-order use"));
