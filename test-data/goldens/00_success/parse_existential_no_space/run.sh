@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Existential-binder closer `>` parses even when greedy lexer
 # fusion absorbed it into a longer `SymbolRun`. The parser's
 # `expect_existential_close` peels `>` off the leading byte via

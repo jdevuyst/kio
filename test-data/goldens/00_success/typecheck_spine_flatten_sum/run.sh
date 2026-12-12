@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: flatten_sum! — iterative outer-axis associativity on the
 # sum axis (specs/language.md § Spine-based elaborator palette, specs/
 # formal/elaborator.md § 12.4.1 — R-Assoc-Sum oriented left-to-right).

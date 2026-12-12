@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Cross-package nominal distinctness through a HOST FN's SIGNATURE:
 # the consumer and its `bdep` dependency each declare a
 # same-named `String` host type. A cross-module host fn's signature is

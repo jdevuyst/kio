@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: existential newtype with a polymorphic-arrow payload
 # (specs/language.md § Existential type binders; specs/formal/
 # elaboration.md § 7.5 Existential newtype CPS projector + § 2

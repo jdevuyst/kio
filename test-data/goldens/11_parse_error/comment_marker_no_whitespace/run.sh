@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # A comment marker (`//` or `///`) must be followed immediately by
 # whitespace, end-of-line, or end-of-file. A non-whitespace character
 # flush against the marker — here `//note` — is a lex error, with no

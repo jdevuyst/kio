@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: E-FnSynth (specs/formal/elaboration.md § 4.2).
 # A lambda literal in a synthesis-only position, where every
 # value-parameter slot carries a concrete annotation. The rule

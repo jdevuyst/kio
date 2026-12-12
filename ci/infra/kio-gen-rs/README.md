@@ -29,7 +29,8 @@ Each generated case is a directory mirroring the case-directory shape `ci/run-te
     prog.pkg.kio               # five targets; invoked control probes declare all eight
     prog.kio                   # mod prog; generated host mirror + helpers + fn gen(...)
     *.kio         # macro support files in surface-mode cases
-  run.args                     # exact generated core, surface, control, or recursion protocol
+  run.check-only               # invalid frontend input: check the predicted rejection
+  run.args                     # accepted program with a generated runner protocol
   run.sh                       # valid I32 results: capture execution, then kio test
   expected.stdout              # independently modelled control trace, otherwise empty
   expected.exit                # single integer exit code
@@ -42,7 +43,7 @@ The batch directory also gets a `README.md` describing the seed, the generator v
 
 ## Encoding the oracle
 
-For invalid programs, the oracle is the expected exit code (in `expected.exit`); stderr wording is ignored. For valid programs, the harness discharges surface-mode `equiv` claims, builds the selected target, invokes `prog.main`, and compares stdout and exit against the independent expectations.
+For frontend rejections, `kio check` runs once per selected compiler binary and must return the predicted `expected.exit` category. The stderr policy allows each compiler its own diagnostic wording. For valid programs, the harness discharges surface-mode `equiv` claims, builds the selected target, invokes `prog.main`, and compares stdout and exit against the independent expectations.
 
 `generated-core-main` supplies the fourteen role types in `prog` and the
 standard `prog.print_i32` capability; `generated-surface-main` replaces

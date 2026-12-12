@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Repeated `derive!` sites over a nested recursive target with a wider
 # candidate tuple. Normal CI treats this as correctness coverage; manual
 # debug runs make rule-set reuse and candidate-scan counts visible on a

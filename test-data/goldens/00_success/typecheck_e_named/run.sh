@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: E-Named (specs/formal/elaboration.md § 3).
 # A registry-keyed identifier — top-level fn, intrinsic, or
 # elaborator name — synthesizes its scheme from the named-callable

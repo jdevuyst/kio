@@ -110,16 +110,31 @@ function inventory([goldens, pocs, out]) {
   write(path.join(out, "poc-selectors.txt"), selectors(pocNames));
 }
 
-function summary([file, expectedText, label]) {
+function summary([file, expectedText, label, selection]) {
   const expected = Number(expectedText);
   integer(expected, "expected summary count", true);
   const log = text(file).replace(/\r/g, "");
-  const rows = log.split("\n").filter((line) => line.startsWith("  kio@js:"));
-  need(rows.length === 1, `${label}: expected one kio@js summary, got ${rows.length}`);
-  const match = /^  kio@js: ([0-9]+) passed, ([0-9]+) failed(?:, ([0-9]+) known-failing)?$/.exec(rows[0]);
-  need(match, `${label}: malformed kio@js summary`);
-  need(Number(match[1]) === expected && match[2] === "0" && !match[3] && !/^warn \[/m.test(log),
-    `${label}: expected ${expected} passed, 0 failed, 0 warnings`);
+  // The harness assigns each body to either the JS runner or the compiler
+  // alone. Warning checks and invariants do not execute another case body.
+  const pending = new Set(text(selection).trimEnd().split(/\r?\n/));
+  need(pending.size === expected, `${label}: expected ${expected} distinct cases`);
+  const counts = new Map([["kio@js", 0], ["check@kio", 0]]);
+  const lines = log.split("\n");
+  for (const line of lines) {
+    need(!/^(?:warn|FAIL) \[/.test(line), `${label}: ${line}`);
+    const match = /^pass \[(kio@js|check@kio)\] (.+)$/.exec(line);
+    if (!match) continue;
+    const [, lane, name] = match;
+    need(pending.delete(name), `${label}: unexpected or repeated case: ${name}`);
+    counts.set(lane, counts.get(lane) + 1);
+  }
+  need(!pending.size, `${label}: missing case results: ${[...pending].join(", ")}`);
+  for (const [lane, count] of counts) {
+    const rows = lines.filter((line) => line.startsWith(`  ${lane}:`));
+    if (lane === "check@kio" && !count && !rows.length) continue;
+    const wanted = `  ${lane}: ${count} passed, 0 failed`;
+    need(rows.length === 1 && rows[0] === wanted, `${label}: expected one summary:${wanted}`);
+  }
 }
 
 // Cargo can put test binaries under build/<crate>/<hash>/out. The pinned
@@ -438,6 +453,32 @@ function testGoldenSelection() {
     write(path.join(cases, "00_success/unrelated/out/generated.kio"), "equiv generated() {}\n");
     const expected = ["00_success/equiv_example", "00_success/ordinary", PARITY];
     need(discoverGoldens(cases).join("\n") === expected.join("\n"), "incorrect reachability golden selection");
+    const selection = path.join(cases, "selected.txt");
+    const file = path.join(cases, "results.log");
+    write(selection, expected.join("\n") + "\n");
+    const check = (log) => {
+      write(file, log);
+      summary([file, "3", "fixture", selection]);
+    };
+    const mixed = [
+      `pass [kio@js] ${PARITY}`,
+      "pass [check@kio] 00_success/equiv_example",
+      "PASS [warnings@kio] 00_success/equiv_example",
+      "pass [kio@js] 00_success/ordinary",
+      "  kio@js: 2 passed, 0 failed",
+      "  check@kio: 1 passed, 0 failed",
+    ].join("\n");
+    check(mixed);
+    for (const invalid of [
+      mixed.replace("00_success/ordinary", PARITY),
+      mixed.replace("1 passed", "2 passed"),
+      mixed.replace("0 failed", "1 failed"),
+      mixed.replace("pass [check@", "warn [check@"),
+    ]) {
+      let rejected = false;
+      try { check(invalid); } catch { rejected = true; }
+      need(rejected, "accepted inconsistent coverage execution evidence");
+    }
   } finally {
     fs.rmSync(cases, { recursive: true, force: true });
   }

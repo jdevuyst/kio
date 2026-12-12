@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: `ease!` — no-duplication structural coercion
 # (specs/formal/elaborator.md § 3 — Soundness — ease!).
 #

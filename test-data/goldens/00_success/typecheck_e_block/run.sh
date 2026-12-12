@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: § 7.2 Blocks (specs/formal/elaboration.md).
 #
 # A block `{ stmt₁; …; stmtₖ; e }` desugars to a chain of E-Let

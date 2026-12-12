@@ -350,8 +350,10 @@ coverage_report() {
 
 record_selection() {
   log_base=$1
-  awk '/^(pass|warn) \[kio@/ { print }' "$log_base.log" | LC_ALL=C sort >"$log_base-selected.txt"
-  [ -s "$log_base-selected.txt" ] || { printf 'error: no successful %s rows\n' "$2" >&2; exit 1; }
+  awk '/^(pass|warn) \[(kio|check)@/ { print }' "$log_base.log" | LC_ALL=C sort >"$log_base-selected.txt"
+  grep -Eq '^(pass|warn) \[kio@' "$log_base-selected.txt" || {
+    printf 'error: no successful %s rows\n' "$2" >&2; exit 1
+  }
 }
 
 build_instrumented_kio

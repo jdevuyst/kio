@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `widen_sum!` extends the target — source's arm-type multiset must
 # be a sub-multiset of target's. Source `(A | B)`, target `(A)` —
 # B is in source but not target, so this is narrowing, not widening.

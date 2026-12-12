@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Typechecks host-declared arithmetic over small-integer roles without
 # relying on runner-supplied bodies for those host functions. Four wrap
 # cases:

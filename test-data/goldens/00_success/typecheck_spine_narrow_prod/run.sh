@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: narrow_prod! — product-axis truncation (specs/language.md
 # § Spine-based elaborator palette, specs/formal/elaborator.md § 12.4 —
 # R-Project-Prod + R-Identity-Prod-elim).

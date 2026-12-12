@@ -5,7 +5,8 @@
 # Walks a directory of test cases and runs each case against one or
 # more implementations. Each case directory contains expected.* golden
 # files plus exactly one execution contract: run.args for the standard
-# test+build+runner path, run.sh for a custom script, or run.test-only
+# test+build+runner path, run.sh for a custom script, run.check-only for
+# frontend checking, or run.test-only
 # for a library (kio test + kio build, no runner). A KNOWN_FAILING marker
 # inverts the verdict: the case is expected to fail (an expected failure
 # warns and stays green; an unexpected pass fails, flagging a stale
@@ -30,6 +31,8 @@
 #                                # no runner, no protocol, nothing executed
 #                                # (a case needing its program run uses
 #                                # run.args). Mutually exclusive.
+#     run.check-only             # empty marker: kio check in workdir, once per
+#                                # selected compiler binary, with no target.
 #     expected.stdout            # stdout golden
 #     expected.stderr            # exact stderr golden; rare, whole-stream contract
 #     expected.exit              # single line: integer exit code
@@ -430,6 +433,12 @@ unsupported; tab characters in any field are unsupported.
 Path-bearing relative executable values are resolved against the directory
 from which ci/run-tests.sh was invoked.
 
+A run.check-only case executes kio check once per selected case and compiler
+binary, including packages without targets. A trusted run.sh may opt into
+this routing with \`# ROUTING: case-binary\`. Case sampling still applies
+to its body. Independent source and applicable target checks retain their
+own verdicts. Neither frontend body receives KIO_TARGET or KIO_RUNNER.
+
 Execution is (case, binary)-major: impls sharing a binary on the
 same case serialize so they share a warm package-local Kio-semantic cache,
 with \`<binary> cache clear\` run once at the start of each unit. Harness-owned
@@ -504,7 +513,8 @@ Flags:
                          declared in the script via a \`# ROUTING:\`
                          marker (case-binary | impl, default impl). See
                          ci/checks/per-case/. An impl check declaring
-                         \`# REQUIRES: runner\` skips runner=SKIP rows.
+                         \`# REQUIRES: runner\` skips runner=SKIP rows. Checks
+                         requiring a build declare \`# REQUIRES: target-artifact\`.
   --prime-only           only visit cases that carry an IS_KIO_PRIME
                          marker; non-marked cases are silently skipped.
   --dyn-load-prime-only
@@ -807,8 +817,10 @@ index_case_targets() {
 assert_every_case_has_build_block() {
   aebb_metadata_file=$1
   aebb_bad_file=$TMPDIR_RUN/missing-build-block-cases
-  LC_ALL=C awk -F"$TAB" '$2 == "" { print $1 }' \
-    "$aebb_metadata_file" >"$aebb_bad_file" || return 2
+  LC_ALL=C awk -F"$TAB" -v modes="$2" '
+    FILENAME == modes { source_body[$1] = ($2 == "run.check-only" || $2 == "case-binary-script"); next }
+    $2 == "" && !source_body[$1] { print $1 }
+  ' "$2" "$aebb_metadata_file" >"$aebb_bad_file" || return 2
   [ ! -s "$aebb_bad_file" ] || {
     while IFS= read -r aebb_dir; do
       [ -n "$aebb_dir" ] || continue
@@ -1059,10 +1071,9 @@ setup_kio_compiler_proxy() {
 }
 
 # assert_case_run_contract cases_file modes_file
-# Enforces the case execution contract: exactly one of run.args, run.sh,
-# or run.test-only must exist. run.args selects the standard harness-owned
-# test+build+runner path; run.sh is for custom scripts; run.test-only is
-# a library (no main) validated by kio test + kio build with no runner.
+# Each case declares one execution file. Goldens and generated cases may
+# select frontend checking with run.check-only; an explicitly routed
+# custom script supplies its own target-independent body.
 # Record the execution mode and whether this case can vary its target-language
 # baseline. Package shape and expected status complete the baseline decision.
 assert_case_run_contract() {
@@ -1074,32 +1085,34 @@ assert_case_run_contract() {
     [ -n "$acrc_dir" ] || continue
     acrc_modes=0
     acrc_mode=
-    if [ -f "$acrc_dir/run.args" ]; then
-      acrc_modes=$((acrc_modes + 1))
-      acrc_mode=run.args
-    fi
-    if [ -f "$acrc_dir/run.sh" ]; then
-      acrc_modes=$((acrc_modes + 1))
-      acrc_mode=run.sh
-    fi
-    if [ -f "$acrc_dir/run.test-only" ]; then
-      acrc_modes=$((acrc_modes + 1))
-      acrc_mode=run.test-only
-    fi
+    for acrc_file in run.args run.sh run.test-only run.check-only; do
+      if [ -f "$acrc_dir/$acrc_file" ]; then
+        acrc_modes=$((acrc_modes + 1))
+        acrc_mode=$acrc_file
+      fi
+    done
     if [ "$acrc_modes" -gt 1 ]; then
-      printf 'error: %s: case has multiple execution files (run.args, run.sh, run.test-only); keep exactly one\n' \
+      printf 'error: %s: case has multiple execution files (run.args, run.sh, run.test-only, run.check-only); keep exactly one\n' \
         "$acrc_dir" >&2
       acrc_bad=1
     elif [ "$acrc_modes" = 0 ]; then
-      printf 'error: %s: case has no execution file; add run.args (standard test+build+runner), run.sh (custom), or run.test-only (library: kio test + kio build, no runner)\n' \
-        "$acrc_dir" >&2
+      printf 'error: %s: case has no execution file; add run.args, run.sh, run.test-only, or run.check-only\n' "$acrc_dir" >&2
       acrc_bad=1
     else
       acrc_baseline=preserve
-      if [ "$BASELINE_ENVIRONMENTS" = 1 ] && [ "$acrc_mode" != run.sh ] &&
-         [ ! -e "$acrc_dir/FIXED_BASELINE" ] && [ ! -e "$acrc_dir/KNOWN_FAILING" ]; then
-        acrc_baseline=eligible
-      fi
+      case "$acrc_mode" in
+        run.check-only)
+          if [ -s "$acrc_dir/run.check-only" ]; then
+            printf 'error: %s/run.check-only must be empty\n' "$acrc_dir" >&2
+            acrc_bad=1
+          fi ;;
+        run.sh) ;;
+        run.args|run.test-only)
+          if [ "$BASELINE_ENVIRONMENTS" = 1 ] &&
+             [ ! -e "$acrc_dir/FIXED_BASELINE" ] && [ ! -e "$acrc_dir/KNOWN_FAILING" ]; then
+            acrc_baseline=eligible
+          fi ;;
+      esac
       printf '%s\t%s\t%s\n' "$acrc_dir" "$acrc_mode" "$acrc_baseline" >>"$acrc_modes_file"
     fi
     if [ -f "$acrc_dir/UNKNOWN_BUILD_TARGET" ] &&
@@ -1110,7 +1123,29 @@ assert_case_run_contract() {
       acrc_bad=1
     fi
   done <"$acrc_cases_file"
-  return "$acrc_bad"
+  [ "$acrc_bad" = 0 ] || return 1
+  # Read the routing header once per trusted script in a single process.
+  # A target-bound corpus cannot opt out of its required native observer.
+  LC_ALL=C awk -F "$TAB" -v OFS="$TAB" -v target_bound="$TARGET_BOUND_CORPUS" '
+    $2 == "run.sh" {
+      path = $1 "/run.sh"
+      for (i = 0; i < 40 && (getline line < path) > 0; i++) {
+        if (line !~ /^[[:space:]]*(#|$)/) break
+        if (line ~ /^#[[:space:]]*ROUTING:[[:space:]]*case-binary[[:space:]]*$/) {
+          $2 = "case-binary-script"
+          break
+        }
+      }
+      close(path)
+    }
+    target_bound && ($2 == "case-binary-script" || $2 == "run.check-only") {
+      print "error: " $1 ": this corpus requires a target execution" | "cat >&2"
+      bad = 1
+    }
+    { print }
+    END { exit bad }
+  ' "$acrc_modes_file" >"$acrc_modes_file.routed" &&
+    mv "$acrc_modes_file.routed" "$acrc_modes_file"
 }
 
 execute_case() {
@@ -1126,6 +1161,12 @@ execute_case() {
   ec_equiv_scope=${10}
 
   cd "$ec_case_dir" || exit 1
+  if [ "$ec_run_mode" = check-only ]; then
+    unset KIO_TARGET KIO_RUNNER
+    cd workdir || exit 1
+    "$ec_kio" check
+    return $?
+  fi
   if [ "$ec_run_mode" = "standard" ]; then
     cd workdir || exit 1
     if [ ! -f ../IS_KIO_PRIME ]; then
@@ -1176,11 +1217,15 @@ execute_case() {
     exit 0
   else
     ec_kio_proxy_dir=${ec_kio%/*}
+    if [ -n "$ec_target" ]; then
+      KIO_RUNNER=$ec_runner KIO_TARGET=$ec_target
+      export KIO_RUNNER KIO_TARGET
+    else
+      unset KIO_RUNNER KIO_TARGET
+    fi
     PATH="$ec_kio_proxy_dir:$COMPILER_PROXY_DIR:$PATH" \
       KIO_DEBUG_TYPED_CACHE_ROOT="$ec_typed_cache_root" \
-      KIO_TEST_EQUIV_SCOPE="$ec_equiv_scope" \
-      KIO_BIN="$ec_kio" KIO_RUNNER="$ec_runner" KIO_TARGET="$ec_target" \
-      sh "$ec_run_script"
+      KIO_TEST_EQUIV_SCOPE="$ec_equiv_scope" KIO_BIN="$ec_kio" sh "$ec_run_script"
   fi
 }
 
@@ -1393,6 +1438,7 @@ run_one_case() {
   rc_baseline=${16:-}
   rc_environment=${17:-}
   rc_rewrite_baseline=${18:-0}
+  rc_verify_only=${19:-0}
   [ "$rc_package_name" != "*" ] || rc_package_name=
 
   # Preserve the debug observer's set-vs-unset state for checks, custom
@@ -1456,6 +1502,8 @@ run_one_case() {
       printf '%s\t%s\t%s\n' "$rc_impl_name" "FAIL" "$rc_name" >>"$rc_results_file"
       return 0
     fi
+  elif [ -f "$rc_case_dir/run.check-only" ]; then
+    rc_run_mode=check-only
   elif [ -f "$rc_case_dir/run.test-only" ]; then
     # A library (no `main`): kio test + kio build, no runner. Like a
     # compile-only impl, but for every impl and with the source-level
@@ -1484,23 +1532,24 @@ run_one_case() {
   # multi-package scripts pass repeated --package-name / configured namespace
   # arguments themselves.
   rc_effective_runner=$rc_impl_runner
-  if [ "$rc_impl_runner" != SKIP ]; then
+  if [ -n "$rc_impl_runner" ] && [ "$rc_impl_runner" != SKIP ]; then
     rc_effective_runner=$rc_scratch/kio-runner
     cp "$TEST_RUNNER_IDENTITY_PROXY" "$rc_effective_runner"
     printf '%s\n%s\n' "$rc_impl_runner" "$rc_package_name" >"$rc_effective_runner.config"
   fi
 
-  # A compile-only impl (runner=SKIP) runs kio test + kio build but never a
-  # runner; the worklist excludes custom (run.sh) cases from it, so every
-  # case reaching here in SKIP mode uses run.args or run.test-only. Impl checks
-  # remain applicable unless they explicitly declare `# REQUIRES: runner`.
-  # A run.test-only case is compile-only on every impl (rc_test_only).
+  # A compile-only target row can build programs or libraries and run
+  # independent checks that do not need a host runner. The frontend body
+  # has its own target-free row, including when a compile-only implementation
+  # was the only one to select its compiler.
   rc_skip_runner=0
   [ "$rc_impl_runner" = SKIP ] && rc_skip_runner=1
   rc_test_only=0
   [ "$rc_run_mode" = test-only ] && rc_test_only=1
   if [ -n "$rc_baseline" ]; then
-    if [ "$rc_skip_runner" = 1 ] || [ "$rc_test_only" = 1 ]; then
+    if [ "$rc_verify_only" = 1 ]; then
+      printf 'baseline-runtime: independent target checks only\n'
+    elif [ "$rc_skip_runner" = 1 ] || [ "$rc_test_only" = 1 ]; then
       printf 'baseline-runtime: compile-only; no host runtime execution\n'
     elif [ "$rc_run_mode" = custom ]; then
       printf 'baseline-runtime: custom host script; no ordinary runner runtime claim\n'
@@ -1599,6 +1648,17 @@ run_one_case() {
         sed 's/^/    /' "$rc_check_log"
       fi
     done <"$rc_checks_file"
+  fi
+
+  if [ "$rc_verify_only" = 1 ]; then
+    if [ "$rc_ok" = 1 ]; then
+      printf 'pass [%s] %s\n' "$rc_impl_name" "$rc_name"
+      printf '%s\tPASS\t%s\n' "$rc_impl_name" "$rc_name" >>"$rc_results_file"
+    else
+      printf 'FAIL [%s] %s\n' "$rc_impl_name" "$rc_name"
+      printf '%s\tFAIL\t%s\n' "$rc_impl_name" "$rc_name" >>"$rc_results_file"
+    fi
+    return 0
   fi
 
   # Stderr-assertion mode selection. Exactly one of the three
@@ -1706,6 +1766,11 @@ run_one_case() {
   fi
 
   rc_equiv_scope=
+  if [ "$rc_run_mode" = check-only ] && [ -s "$rou_scratch/equiv-sources" ]; then
+    printf '  [%s/%s] reachable equiv laws need kio test; choose an execution file that discharges them\n' \
+      "$rc_impl_name" "$rc_name"
+    rc_ok=0
+  fi
   if [ -s "$rou_scratch/equiv-sources" ] && [ "$rc_run_mode" = custom ]; then
     rc_equiv_scope="$rc_scratch/equiv"
     mkdir -p "$rc_equiv_scope" || return 1
@@ -1909,7 +1974,7 @@ run_one_unit() {
   # Put optional fields before the binary path so empty fields survive
   # command substitution. One line per field preserves spaces and backslashes.
   rou_fields=$(awk -F"$TAB" -v k="$rou_key" '
-    $1 == k { print $4; print $5; print $2; print $3; exit }
+    $1 == k { print $4; print $5; print $6; print $7; print $2; print $3; exit }
   ' "$UNITS_FILE")
   if [ -z "$rou_fields" ]; then
     printf 'error: worker: no row in worklist for key=%s\n' "$rou_key" >&2
@@ -1918,6 +1983,8 @@ run_one_unit() {
   {
     IFS= read -r rou_impls_blob
     IFS= read -r rou_package_name
+    IFS= read -r rou_frontend
+    IFS= read -r rou_binary_label
     IFS= read -r rou_case_dir
     IFS= read -r rou_binary_kio
   } <<EOF
@@ -1925,6 +1992,7 @@ $rou_fields
 EOF
 
   rou_name=${rou_case_dir#"$CASES_DIR"/}
+  rou_selected=$rou_impls_blob$rou_frontend
   rou_scratch="$UNIT_SCRATCH_BASE/$rou_key"
   mkdir -p "$rou_scratch"
   # Source warnings belong to the five behavioral corpora. Each compiler
@@ -2057,13 +2125,12 @@ EOF
           # about to run (the same `<tag>@<binary>` rows
           # run_case_binary_checks would have written), falling back to the
           # default tag when no check is configured.
-          rou_df_binary_label=$(basename "$rou_binary_kio")
           rou_df_tags=$(awk -F"$TAB" '!seen[$1]++ { print $1 }' "$CASE_BINARY_CHECKS_FILE" 2>/dev/null)
           [ -n "$rou_df_tags" ] || rou_df_tags=invariants
           printf '%s\n' "$rou_df_tags" | while IFS= read -r rou_df_tag; do
             [ -n "$rou_df_tag" ] || continue
-            printf 'FAIL [%s@%s] %s\n' "$rou_df_tag" "$rou_df_binary_label" "$rou_name"
-            printf '%s@%s\t%s\t%s\n' "$rou_df_tag" "$rou_df_binary_label" "FAIL" "$rou_name" \
+            printf 'FAIL [%s@%s] %s\n' "$rou_df_tag" "$rou_binary_label" "$rou_name"
+            printf '%s@%s\t%s\t%s\n' "$rou_df_tag" "$rou_binary_label" "FAIL" "$rou_name" \
               >>"$RESULTS_FILE"
           done
         fi
@@ -2082,15 +2149,15 @@ EOF
   # cleanly, so the case-binary checks (fmt / prime-marker / dep-canonical)
   # would fail on it — skip them; run_one_case inverts the case verdict.
   if [ ! -f "$rou_case_dir/KNOWN_FAILING" ]; then
-    rou_binary_label=$(basename "$rou_binary_kio")
     run_case_binary_checks \
       "$rou_case_dir" "$rou_name" "$rou_binary_label" "$rou_proxy_kio" \
       "$rou_scratch" "$UPDATE_FLAG" \
       "$CASE_BINARY_CHECKS_FILE" "$RESULTS_FILE" || :
   fi
 
-  if [ "$CHECK_GOLDEN_EQUIV" = 1 ] && [ -n "$rou_impls_blob" ] &&
-     [ -f "$rou_case_dir/run.sh" ] && [ ! -f "$rou_case_dir/IS_KIO_PRIME" ] && [ ! -f "$rou_case_dir/KNOWN_FAILING" ]; then
+  if [ "$CHECK_GOLDEN_EQUIV" = 1 ] && [ -n "$rou_selected" ] &&
+     { [ -f "$rou_case_dir/run.sh" ] || [ -f "$rou_case_dir/run.check-only" ]; } &&
+     [ ! -f "$rou_case_dir/IS_KIO_PRIME" ] && [ ! -f "$rou_case_dir/KNOWN_FAILING" ]; then
     rou_equiv_exit=0
     if [ -r "$rou_case_dir/expected.exit" ]; then
       IFS= read -r rou_equiv_exit <"$rou_case_dir/expected.exit" || :
@@ -2112,9 +2179,19 @@ EOF
     esac
   fi
 
+  if [ -n "$rou_frontend" ]; then
+    rou_front_scratch=$rou_scratch/frontend
+    mkdir -p "$rou_front_scratch" || return 1
+    ( run_one_case "check@$rou_binary_label" "$rou_binary_kio" "" "" "" "" \
+        "$rou_case_dir" "$rou_name" "$rou_front_scratch" "$UPDATE_FLAG" "$SHOW_OUTPUT_FLAG" \
+        "$RESULTS_FILE" "" "$rou_package_name" "$rou_clear_binary" )
+  fi
+
   # Step 3: sequential impls on this (case, binary) unit. Column four of
   # the worklist joins fixed nine-field implementation tuples with ';'.
   # Ignore any remainder, as the previous field-by-field extraction did.
+  rou_impl_checks=$IMPL_CHECKS_FILE
+  if [ "$rou_frontend" = check-without-artifact ]; then rou_impl_checks=$SOURCE_IMPL_CHECKS_FILE; fi
   rou_impl_idx=0
   printf '%s\n' "$rou_impls_blob" | tr ';' '\n' | while IFS= read -r rou_tuple; do
     [ -n "$rou_tuple" ] || continue
@@ -2136,16 +2213,16 @@ EOF
       "$rou_iname" "$rou_binary_kio" "$rou_irunner" "$rou_itarget" "$rou_iprime" "$rou_icache_kind" \
       "$rou_case_dir" "$rou_name" "$rou_impl_scratch" \
       "$UPDATE_FLAG" "$SHOW_OUTPUT_FLAG" \
-      "$RESULTS_FILE" "$IMPL_CHECKS_FILE" "$rou_package_name" "$rou_clear_binary" \
-      "$rou_ibaseline" "$rou_ienvironment" "$rou_irewrite"
+      "$RESULTS_FILE" "$rou_impl_checks" "$rou_package_name" "$rou_clear_binary" \
+      "$rou_ibaseline" "$rou_ienvironment" "$rou_irewrite" "${rou_frontend:+1}"
     )
   done
 
   if [ -n "${KIO_TEST_WARNING_DIR:-}" ]; then
-    rou_warning_label="warnings@${rou_binary_kio##*/}"
+    rou_warning_label="warnings@$rou_binary_label"
     rou_warning_verdict=PASS
     set -- unit "$KIO_TEST_WARNING_CASE" "$KIO_TEST_WARNING_DIR" "$rou_proxy_kio"
-    if [ -z "$rou_impls_blob" ]; then
+    if [ -z "$rou_selected" ]; then
       set -- "$@" --checks-only
     fi
     if [ "$CORPUS_WARNINGS" = castle ] || [ "$rou_cache_authored_workdir" = 1 ]; then
@@ -2205,6 +2282,7 @@ if [ "${1:-}" = "--__worker" ]; then
   UNIT_SCRATCH_BASE="$KIO_TEST_WORKER_SCRATCH_BASE"
   CASE_BINARY_CHECKS_FILE="${KIO_TEST_WORKER_CB_CHECKS_FILE:-}"
   IMPL_CHECKS_FILE="${KIO_TEST_WORKER_IMPL_CHECKS_FILE:-}"
+  SOURCE_IMPL_CHECKS_FILE="${KIO_TEST_WORKER_SOURCE_IMPL_CHECKS_FILE:-}"
   COMPILER_PROXY_DIR="$KIO_TEST_WORKER_COMPILER_PROXY_DIR"
   CLEAR_BINARY_FILE="$KIO_TEST_WORKER_CLEAR_BINARY_FILE"
   UPDATE_FLAG="$KIO_TEST_WORKER_UPDATE"
@@ -2221,7 +2299,7 @@ if [ "${1:-}" = "--__worker" ]; then
   unset KIO_TEST_WORKER_CHECK_GOLDEN_EQUIV
   unset KIO_TEST_WORKER_KEEP_CACHE KIO_TEST_WORKER_UNITS_FILE
   unset KIO_TEST_WORKER_RESULTS_FILE KIO_TEST_WORKER_SCRATCH_BASE
-  unset KIO_TEST_WORKER_CB_CHECKS_FILE KIO_TEST_WORKER_IMPL_CHECKS_FILE
+  unset KIO_TEST_WORKER_CB_CHECKS_FILE KIO_TEST_WORKER_IMPL_CHECKS_FILE KIO_TEST_WORKER_SOURCE_IMPL_CHECKS_FILE
   unset KIO_TEST_WORKER_COMPILER_PROXY_DIR KIO_TEST_WORKER_CLEAR_BINARY_FILE
   unset KIO_TEST_WORKER_UPDATE KIO_TEST_WORKER_SHOW_OUTPUT
   unset KIO_TEST_WORKER_CUSTOM_TYPED_CACHE_COHORT_FILE
@@ -2995,43 +3073,6 @@ while IFS=$TAB read -r impl_name impl_kio impl_runner impl_target impl_runner_ca
     >>"$resolved_impls_file"
 done <"$impls_file"
 
-# Probe each distinct binary across the resolved impls for `cache
-# clear` support. Build a binary→clear-binary map (`$CLEAR_BINARY_FILE`):
-# binaries that support the subcommand map to themselves; binaries
-# that don't fall back to another resolved binary that does (same
-# build block → same `cache ...` directive → either binary clears
-# the same on-disk path).
-clear_binary_file="$TMPDIR_RUN/clear_binary.tsv"
-: >"$clear_binary_file"
-distinct_binaries_file="$TMPDIR_RUN/binaries.distinct"
-: >"$distinct_binaries_file"
-awk -F"$TAB" '{print $2}' "$resolved_impls_file" | sort -u >"$distinct_binaries_file"
-
-cache_clear_fallback=
-while IFS= read -r bin; do
-  [ -n "$bin" ] || continue
-  if "$bin" cache --help >/dev/null 2>&1; then
-    printf '%s\t%s\n' "$bin" "$bin" >>"$clear_binary_file"
-    if [ -z "$cache_clear_fallback" ]; then
-      cache_clear_fallback=$bin
-    fi
-  fi
-done <"$distinct_binaries_file"
-
-while IFS= read -r bin; do
-  [ -n "$bin" ] || continue
-  if ! grep -Fq -- "$bin$TAB" "$clear_binary_file"; then
-    if [ -n "$cache_clear_fallback" ]; then
-      printf '%s\t%s\n' "$bin" "$cache_clear_fallback" >>"$clear_binary_file"
-    else
-      # shellcheck disable=SC2016 # backticks are literal text
-      printf 'error: no configured binary supports `cache clear` (probed: %s)\n' \
-        "$bin" >&2
-      exit 2
-    fi
-  fi
-done <"$distinct_binaries_file"
-
 # Print configured impls.
 printf 'configured implementations:\n'
 while IFS=$TAB read -r impl_name impl_kio impl_runner impl_target _impl_cache_kind impl_prime_kio; do
@@ -3062,6 +3103,10 @@ printf '\n'
 # records stay path-only.
 cb_checks_file="$TMPDIR_RUN/checks.case-binary"
 impl_checks_file="$TMPDIR_RUN/checks.impl"
+source_impl_checks_file="$TMPDIR_RUN/checks.impl-without-artifact"
+runnerless_checks=0
+runnerless_source_checks=0
+: >"$source_impl_checks_file"
 : >"$cb_checks_file"
 : >"$impl_checks_file"
 if [ -s "$checks_file" ]; then
@@ -3073,6 +3118,15 @@ if [ -s "$checks_file" ]; then
       printf '%s\t%s\n' "$synth_tag" "$check_path" >>"$cb_checks_file"
     else
       printf '%s\n' "$check_path" >>"$impl_checks_file"
+      accepts_skip=0
+      if ! grep -q '^# REQUIRES: runner$' "$check_path"; then
+        accepts_skip=1
+        runnerless_checks=1
+      fi
+      if ! grep -q '^# REQUIRES: target-artifact$' "$check_path"; then
+        printf '%s\n' "$check_path" >>"$source_impl_checks_file"
+        [ "$accepts_skip" = 0 ] || runnerless_source_checks=1
+      fi
     fi
   done <"$checks_file"
 fi
@@ -3160,7 +3214,8 @@ if [ -n "$CUSTOM_TYPED_CACHE_COHORT_FILE" ]; then
        [ ! -f "$trusted_case_dir/run.sh" ] ||
        [ -L "$trusted_case_dir/run.sh" ] ||
        [ -e "$trusted_case_dir/run.args" ] ||
-       [ -e "$trusted_case_dir/run.test-only" ]; then
+       [ -e "$trusted_case_dir/run.test-only" ] ||
+       [ -e "$trusted_case_dir/run.check-only" ]; then
       printf 'error: trusted custom typed-cache entry is not an exact custom case: %s\n' \
         "$trusted_script" >&2
       exit 2
@@ -3381,6 +3436,14 @@ filter_count=$requested_filter_count
 # applicability join and be silently skipped on every impl — a
 # regression-hiding hole. Fail loudly here rather than quietly drop the
 # case from every worklist.
+corpus_root=$(CDPATH='' cd -- "$RUN_TESTS_CI_DIR/../test-data" && pwd -P)
+corpus_cases=$(CDPATH='' cd -- "$CASES_DIR" && pwd -P)
+TARGET_BOUND_CORPUS=0
+case "$corpus_cases" in
+  "$corpus_root/castles"|"$corpus_root/castles/"*|"$corpus_root/contrib"|"$corpus_root/contrib/"*|\
+  "$corpus_root/emissions"|"$corpus_root/emissions/"*|"$corpus_root/poc"|"$corpus_root/poc/"*)
+    TARGET_BOUND_CORPUS=1 ;;
+esac
 case_modes_file="$TMPDIR_RUN/case-modes.tsv"
 if ! assert_case_run_contract "$filtered_cases_file" "$case_modes_file"; then
   exit 1
@@ -3397,11 +3460,48 @@ if ! assert_standard_case_package_shape \
   "$case_targets_file" "$case_modes_file"; then
   exit 1
 fi
-if ! assert_every_case_has_build_block "$case_targets_file"; then
+if ! assert_every_case_has_build_block "$case_targets_file" "$case_modes_file"; then
   # shellcheck disable=SC2016 # backticks are literal text
   printf 'error: one or more golden cases declare no `build` block; aborting (see messages above)\n' >&2
   exit 1
 fi
+
+# Probe each distinct binary across the resolved impls for `cache
+# clear` support. Build a binary→clear-binary map (`$CLEAR_BINARY_FILE`):
+# binaries that support the subcommand map to themselves; binaries
+# that don't fall back to another resolved binary that does (same
+# build block → same `cache ...` directive → either binary clears
+# the same on-disk path).
+clear_binary_file="$TMPDIR_RUN/clear_binary.tsv"
+: >"$clear_binary_file"
+distinct_binaries_file="$TMPDIR_RUN/binaries.distinct"
+: >"$distinct_binaries_file"
+awk -F"$TAB" '{print $2}' "$resolved_impls_file" | sort -u >"$distinct_binaries_file"
+
+cache_clear_fallback=
+while IFS= read -r bin; do
+  [ -n "$bin" ] || continue
+  if "$bin" cache --help >/dev/null 2>&1; then
+    printf '%s\t%s\n' "$bin" "$bin" >>"$clear_binary_file"
+    if [ -z "$cache_clear_fallback" ]; then
+      cache_clear_fallback=$bin
+    fi
+  fi
+done <"$distinct_binaries_file"
+
+while IFS= read -r bin; do
+  [ -n "$bin" ] || continue
+  if ! grep -Fq -- "$bin$TAB" "$clear_binary_file"; then
+    if [ -n "$cache_clear_fallback" ]; then
+      printf '%s\t%s\n' "$bin" "$cache_clear_fallback" >>"$clear_binary_file"
+    else
+      # shellcheck disable=SC2016 # backticks are literal text
+      printf 'error: no configured binary supports `cache clear` (probed: %s)\n' \
+        "$bin" >&2
+      exit 2
+    fi
+  fi
+done <"$distinct_binaries_file"
 
 # Case narrowing decides which cases run their impls this pass. A named set
 # selects exact canonical names; --sample-cases=<N> selects a deterministic
@@ -3536,15 +3636,21 @@ fi
 # compile-only/custom-run exclusion. Sampling and unit construction consume
 # this canonical relation instead of re-probing package files.
 applicability_rows_file="$TMPDIR_RUN/applicability-rows.tsv"
+frontend_parts="$TMPDIR_RUN/frontend-parts.tsv"
+: >"$frontend_parts"
 LC_ALL=C awk -F"$TAB" \
   -v targets_file="$case_targets_file" \
   -v modes_file="$case_modes_file" \
+  -v frontend_parts="$frontend_parts" -v has_checks="$([ -s "$impl_checks_file" ] && printf 1)" \
+  -v has_source_checks="$([ -s "$source_impl_checks_file" ] && printf 1)" \
+  -v runnerless_checks="$runnerless_checks" -v runnerless_source_checks="$runnerless_source_checks" \
   -v empty_impl_field="$IMPL_EMPTY" \
   -v impls_file="$resolved_impls_file" '
   FILENAME == targets_file {
     case_dir = $1
     cases[++case_count] = case_dir
     target_list = $2
+    missing_package[case_dir] = ($4 == "missing")
     package_name[case_dir] = $3
     if (target_list == "*") {
       target_agnostic[case_dir] = 1
@@ -3573,13 +3679,36 @@ LC_ALL=C awk -F"$TAB" \
   END {
     for (case_index = 1; case_index <= case_count; case_index++) {
       case_dir = cases[case_index]
+      frontend = (mode[case_dir] == "run.check-only" || mode[case_dir] == "case-binary-script")
+      verify = has_checks
+      verify_without_runner = runnerless_checks
+      body_mode = mode[case_dir]
+      if (frontend && mode[case_dir] == "run.check-only") {
+        path = case_dir "/expected.exit"
+        read_status = (getline code < path)
+        if (missing_package[case_dir] ||
+            (read_status > 0 && code ~ /^[[:space:]]*(10|11|12|13|14|15|16|20|30)[[:space:]]*$/)) {
+          body_mode = "check-without-artifact"
+          verify = has_source_checks
+          verify_without_runner = runnerless_source_checks
+        }
+        close(path)
+      }
       for (impl_index = 1; impl_index <= impl_count; impl_index++) {
+        binary = impl_kio[impl_index]
+        if (frontend && !body[case_dir, binary]++) {
+          print case_index "\t" case_dir "\t" binary "\t" package_name[case_dir] "\t" body_mode > frontend_parts
+        }
+        # The frontend body retains its own verdict when no target verifier
+        # applies. Other checks can still inspect a rejection or bare tree.
+        if (frontend && (!verify || (impl_runner[impl_index] == "SKIP" && !verify_without_runner)))
+          continue
         target = impl_target[impl_index]
         if (!(case_dir in target_agnostic) && !((case_dir SUBSEP target) in supports)) {
           continue
         }
         if (impl_runner[impl_index] == "SKIP" &&
-            mode[case_dir] != "run.args" && mode[case_dir] != "run.test-only") {
+            !frontend && mode[case_dir] != "run.args" && mode[case_dir] != "run.test-only") {
           continue
         }
         printf "%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
@@ -3824,7 +3953,7 @@ fi
 # Build the (case, binary) worklist.
 #
 # Each row in $UNITS_FILE has the shape
-#   <unit_key>\t<case_dir>\t<binary_kio>\t<impls_blob>\t<package-name-or-*>
+#   <unit_key>\t<case_dir>\t<binary_kio>\t<impls_blob>\t<package-name-or-*>\t<frontend-body>\t<binary-label>
 # where <unit_key> = <safe_case>__<safe_binary> and <impls_blob> is a
 # `;`-joined list of
 # `<impl_name>|<runner>|<target>|<prime-kio>|<runner-cache-kind>` tuples,
@@ -3855,10 +3984,16 @@ case_sampling=0
 [ -n "$SAMPLE_CASES$IMPL_CASE_SET_FILE" ] && case_sampling=1
 awk -F"$TAB" \
   -v sampled_file="$sampled_names_file" \
-  -v sampling="$case_sampling" \
+  -v sampling="$case_sampling" -v frontend_parts="$frontend_parts" \
   -v cases_dir="$CASES_DIR" '
   FILENAME == sampled_file {
     sampled[$0] = 1
+    next
+  }
+  FILENAME == frontend_parts {
+    name = substr($2, length(cases_dir) + 2)
+    sampled_out = sampling && !(name in sampled)
+    printf "%s\t%s\t%s\t0\t\t\t\t\t\t%s\t%d\t\t\t\t\t%s\n", $1, $2, $3, $4, sampled_out, $5
     next
   }
   {
@@ -3867,7 +4002,8 @@ awk -F"$TAB" \
     printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n",
       $1, $3, $5, $2, $4, $6, $7, $8, $9, $10, sampled_out, $11, $12, $13, $14
   }
-' "$sampled_names_file" "$selected_applicability_rows_file" \
+
+' "$sampled_names_file" "$selected_applicability_rows_file" "$frontend_parts" \
   >"$unit_parts_unsorted_file" || {
     printf 'error: cannot construct worklist unit parts\n' >&2
     exit 2
@@ -3878,7 +4014,14 @@ sort -t"$TAB" -k1,1n -k3,3 -k4,4n "$unit_parts_unsorted_file" \
     exit 2
   }
 
-awk -F"$TAB" -v cases_dir="$CASES_DIR" '
+awk -F"$TAB" -v cases_dir="$CASES_DIR" -v binaries="$distinct_binaries_file" '
+  FILENAME == binaries {
+    base = $0
+    sub(/^.*\//, "", base)
+    basename[$0] = base
+    names[base]++
+    next
+  }
   function flush() {
     if (!have_unit) return
     name = substr(case_dir, length(cases_dir) + 2)
@@ -3891,7 +4034,17 @@ awk -F"$TAB" -v cases_dir="$CASES_DIR" '
     # newline to `_`; preserve the resulting key spelling exactly.
     safe_bin = safe_bin "_"
     unit_key = safe_case "__" safe_bin
-    print unit_key "\t" case_dir "\t" binary "\t" blob "\t" package_name
+    while (unit_key in used_keys) unit_key = unit_key "_"
+    used_keys[unit_key] = 1
+    label = basename[binary]
+    if (names[label] > 1) {
+      if (!(binary in aliases)) {
+        do { candidate = label "#" ++sequence[label] } while (candidate in names)
+        aliases[binary] = candidate
+      }
+      label = aliases[binary]
+    }
+    print unit_key "\t" case_dir "\t" binary "\t" blob "\t" package_name "\t" frontend "\t" label
   }
   {
     if (!have_unit || $2 != case_dir || $3 != binary) {
@@ -3902,14 +4055,20 @@ awk -F"$TAB" -v cases_dir="$CASES_DIR" '
       package_name = $10
       sampled_out = $11
       blob = ""
+      frontend = ""
+    }
+    if ($16 != "") {
+      if (!sampled_out) frontend = $16
+      next
     }
     if (!sampled_out) {
-      tuple = $5 "|" $6 "|" $7 "|" $8 "|" $9 "|" $12 "|" $13 "|" $14 "|" $15
+      label = (frontend == "" ? $5 : "verify@" $5)
+      tuple = label "|" $6 "|" $7 "|" $8 "|" $9 "|" $12 "|" $13 "|" $14 "|" $15
       blob = blob (blob == "" ? "" : ";") tuple
     }
   }
   END { flush() }
-' "$unit_parts_file" >"$units_file" || {
+' "$distinct_binaries_file" "$unit_parts_file" >"$units_file" || {
   printf 'error: cannot assemble worklist units\n' >&2
   exit 2
 }
@@ -3941,10 +4100,10 @@ LC_ALL=C sort -t"$TAB" -k1,1n -k2,2n "$dispatch_rows_file" \
 
 unit_count=$(wc -l <"$units_file" | tr -d ' ')
 impl_unit_keys_file="$TMPDIR_RUN/units.impl.keys"
-awk -F"$TAB" '$4 != "" { print $1 }' "$units_file" >"$impl_unit_keys_file"
+awk -F"$TAB" '$4 != "" || $6 != "" { print $1 }' "$units_file" >"$impl_unit_keys_file"
 impl_unit_count=$(wc -l <"$impl_unit_keys_file" | tr -d ' ')
 checks_only_unit_keys_file="$TMPDIR_RUN/units.checks-only.keys"
-awk -F"$TAB" '$4 == "" { print $1 }' "$units_file" \
+awk -F"$TAB" '$4 == "" && $6 == "" { print $1 }' "$units_file" \
   >"$checks_only_unit_keys_file"
 checks_only_unit_count=$(wc -l <"$checks_only_unit_keys_file" | tr -d ' ')
 
@@ -4025,6 +4184,7 @@ UNIT_SCRATCH_BASE="$TMPDIR_RUN/scratch"
 mkdir -p "$UNIT_SCRATCH_BASE"
 CASE_BINARY_CHECKS_FILE=$cb_checks_file
 IMPL_CHECKS_FILE=$impl_checks_file
+SOURCE_IMPL_CHECKS_FILE=$source_impl_checks_file
 CLEAR_BINARY_FILE=$clear_binary_file
 UPDATE_FLAG=$UPDATE
 SHOW_OUTPUT_FLAG=$SHOW_OUTPUT
@@ -4042,8 +4202,6 @@ export KIO_TEST_WORKER_RESULTS_FILE="$results_file"
 export KIO_TEST_WORKER_SCRATCH_BASE="$UNIT_SCRATCH_BASE"
 export KIO_TEST_WORKER_BUFFER_DIR="$buffer_dir"
 export KIO_TEST_WORKER_DONE_DIR="$done_dir"
-corpus_root=$(CDPATH='' cd -- "$RUN_TESTS_CI_DIR/../test-data" && pwd -P)
-corpus_cases=$(CDPATH='' cd -- "$CASES_DIR" && pwd -P)
 case "$corpus_cases" in
   "$corpus_root/castles") export KIO_TEST_WORKER_CORPUS_WARNINGS=castle ;;
   "$corpus_root/goldens")
@@ -4070,6 +4228,7 @@ export KIO_TEST_WORKER_UNITS_FILE="$units_file"
 export KIO_TEST_WORKER_CLEAR_BINARY_FILE="$clear_binary_file"
 export KIO_TEST_WORKER_CB_CHECKS_FILE="$cb_checks_file"
 export KIO_TEST_WORKER_IMPL_CHECKS_FILE="$impl_checks_file"
+export KIO_TEST_WORKER_SOURCE_IMPL_CHECKS_FILE="$source_impl_checks_file"
 export KIO_TEST_WORKER_COMPILER_PROXY_DIR="$COMPILER_PROXY_DIR"
 export KIO_TEST_WORKER_UPDATE="$UPDATE"
 export KIO_TEST_WORKER_SHOW_OUTPUT="$SHOW_OUTPUT"
@@ -4338,6 +4497,32 @@ while IFS=$TAB read -r impl_name _impl_kio _impl_runner _impl_target _impl_cache
     overall_fail=1
   fi
 done <"$resolved_impls_file"
+
+if ! awk -F"$TAB" -v units="$units_file" -v cases_dir="$CASES_DIR" '
+  FILENAME == units && $6 != "" {
+    name = $2
+    name = substr(name, length(cases_dir) + 2)
+    wanted["check@" $7, name] = 1
+    n = split($4, tuples, ";")
+    for (j = 1; j <= n; j++) {
+      if (tuples[j] == "") continue
+      split(tuples[j], rec, "|")
+      wanted[rec[1], name] = 1
+    }
+    next
+  }
+  FILENAME != units { delete wanted[$1, $3] }
+  END {
+    for (key in wanted) {
+      split(key, fields, SUBSEP)
+      print "  !! missing frontend or verifier result: " fields[1] " " fields[2]
+      bad = 1
+    }
+    exit bad
+  }
+ ' "$units_file" "$results_file"; then
+  overall_fail=1
+fi
 
 # Roll every non-impl row into the summary so its failures land in the
 # overall fail tally. The population is defined by complement — any row

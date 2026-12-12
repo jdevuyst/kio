@@ -126,6 +126,7 @@ case "${SCENARIO:-}:$name" in
   no-golden-rows:golden|no-gen-rows:generated) ;;
   *) printf 'pass [kio@js] %s\n  kio@js: 1 passed, 0 failed\n' "$name" ;;
 esac
+if [ "$name" = golden ]; then printf 'pass [check@kio] rejection\n'; fi
 printf 'pass [invariants@%s] %s\n' "$(basename "$compiler")" "$name"
 EOF
 
@@ -149,6 +150,8 @@ for SCENARIO in good zero-count wrong-target no-profiles no-gen-profiles no-gold
     printf 'golden\n' >"$scratch/expected-selection"
     run_dir=$(sed -n 's/^  logs: //p' "$scratch/$SCENARIO.log")
     grep -Fxq 'pass [kio@js] golden' "$run_dir/baseline-goldens-selected.txt"
+    grep -Fxq 'pass [check@kio] rejection' "$run_dir/baseline-goldens-selected.txt"
+    [ "$(wc -l <"$run_dir/baseline-goldens-selected.txt")" -eq 2 ]
     grep -Fxq 'golden' "$run_dir/baseline-profiles/"*.profraw
     if [ "$SCENARIO" = good ]; then
       printf 'generated\n' >>"$scratch/expected-selection"

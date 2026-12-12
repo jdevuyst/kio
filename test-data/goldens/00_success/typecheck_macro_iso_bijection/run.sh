@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: `iso!` — bijection (specs/formal/elaborator.md § 3 — Soundness — iso!).
 #
 #     Γ ⊢ S ⇒_iso T ↪ e            S elaborates to T via iso!  glue e

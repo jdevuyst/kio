@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `into!` rejects product projection — `(A & B) → A` would drop
 # the `B` component, which only `onto!` is allowed to do. Mirror
 # of `project_sum_narrowing` (the one rule `onto!` doesn't

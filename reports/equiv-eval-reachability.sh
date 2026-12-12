@@ -184,7 +184,7 @@ run_cohort() {
   if ! (cd "$REPO_ROOT" && sh ci/run-tests.sh "$@") >"$RUN_DIR/$prefix.log" 2>&1; then
     cat "$RUN_DIR/$prefix.log" >&2; return 1
   fi
-  node "$ANALYZER" summary "$RUN_DIR/$prefix.log" "$expected" "$label"
+  node "$ANALYZER" summary "$RUN_DIR/$prefix.log" "$expected" "$label" "$RUN_DIR/selected-${prefix}s.txt"
 }
 run_cohort focused-equiv-goldens test-data/goldens "$RUN_DIR/golden-selectors.txt" "$GOLDENS" golden
 run_cohort all-pocs test-data/poc "$RUN_DIR/poc-selectors.txt" "$POCS" poc

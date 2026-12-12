@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: E-Let polytype carry-through (specs/formal/elaboration.md
 # § 6 — "A polymorphic RHS yields a polymorphic local only when
 # the RHS itself synthesizes a polytype").

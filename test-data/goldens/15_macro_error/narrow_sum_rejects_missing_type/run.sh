@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `narrow_sum!` requires type-set equality on non-`!` types — every
 # non-`!` arm type in the source must appear in the target. Source
 # `(A | B)`, target `(C)` — C is not in source, and B is not in

@@ -1,5 +1,6 @@
 #!/bin/sh
 # ROUTING: impl
+# REQUIRES: target-artifact
 #
 # Per-case Python typed-stub type-check.
 #

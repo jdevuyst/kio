@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # A `bridge { … }` glob names module-path-shaped value entries
 # (`<module>` or `<module>.<leaf>`). A bare uppercase type name like
 # `Widget` is not a value-name-shaped segment, so it fails the

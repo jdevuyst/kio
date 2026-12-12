@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Module-completeness bridge check: bridged `app` reaches host-bearing `cap` through a qualified import.
 set -u
 cd workdir || exit

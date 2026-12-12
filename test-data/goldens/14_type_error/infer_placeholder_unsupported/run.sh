@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `_` placeholders are legal only in `fn` signatures and call
 # type-argument lists. Top-level binding positions (fn / host
 # fn / fn / type / newtype / etc.) carry public

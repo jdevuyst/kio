@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # A misspelled value reference (`greetin` for the in-scope `greeting`)
 # is the standard unbound-name error (exit 13), enriched with a
 # `did you mean …?` near-miss suggestion. The stderr-grep checks the

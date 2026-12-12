@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `iso!` rejects sum collapse — `A | A → A` identifies the two
 # source branches, so the map isn't a bijection (two source values
 # share one target value). Sum collapse is `onto!`-only per spec

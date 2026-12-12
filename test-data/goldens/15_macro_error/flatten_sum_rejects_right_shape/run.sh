@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `flatten_sum!` rewrites only the outer-axis position
 # (`Sum(Sum(L1, L2), R) → Sum(L1, Sum(L2, R))`); structure inside
 # a right slot is left untouched. Source `(A | B) | (C | D)` and

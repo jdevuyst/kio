@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `reorder_prod!` is pure permutation — source and target spines
 # must have the same length. Source `(A & B)` (2 slots), target
 # `(A & B & C)` (3 slots) — different spine lengths, so reorder

@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 set -eu
 
 cd workdir

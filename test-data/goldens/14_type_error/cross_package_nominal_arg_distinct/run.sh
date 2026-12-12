@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Cross-package nominal distinctness in a fn ARGUMENT slot:
 # the consumer and its `bdep` dependency each declare a same-named
 # `Meters` newtype over a shared `Float`. A cross-module fn's signature

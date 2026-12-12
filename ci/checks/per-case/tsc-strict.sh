@@ -1,5 +1,6 @@
 #!/bin/sh
 # ROUTING: impl
+# REQUIRES: target-artifact
 #
 # Per-case TypeScript skin type-check.
 #

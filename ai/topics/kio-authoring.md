@@ -17,8 +17,9 @@ compiler-repository obligations.
 - A golden is a cross-implementation language, diagnostic, or runtime case.
   Follow [`TESTING.md`](../../TESTING.md) and
   [`test-data/README.md`](../../test-data/README.md) for its execution contract.
-  Prefer `run.args` or `run.test-only`; `run.sh` is for nonstandard CLI or
-  language workflows. Case-owned code treats generated host files as opaque.
+  Choose `run.args` for host execution, `run.test-only` for law discharge
+  and a target build, or `run.check-only` for a golden whose entire body is
+  frontend checking. Use `run.sh` for nonstandard CLI or language workflows. Case-owned code treats generated host files as opaque.
   Durable generated-artifact assertions and independently authored public-host
   consumers belong under [`test-data/emissions/`](../../test-data/emissions/README.md);
   private compiler invariants belong in unit or mutation tests. Kio' remains

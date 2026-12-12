@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # A module at `workdir/main.kio` declaring `mod main;` is admissible
 # even though its single-segment name differs from the package name
 # `pkg`. The only constraint on the declaration is rule 1 of

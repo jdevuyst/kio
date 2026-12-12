@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `reorder_sum!` requires source and target spines to have
 # identical multisets of arm types. Source `(A | B)`, target
 # `(A | A)` — different multisets (B vs second A), so reorder

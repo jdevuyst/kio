@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Cross-package nominal distinctness: the consumer and its
 # `textdep` dependency each declare a `String` host type. Identity-exact
 # nominal identity keys on (module, name), so the two are distinct and

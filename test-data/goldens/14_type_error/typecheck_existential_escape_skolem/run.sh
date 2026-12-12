@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: existential-skolem escape rejection (specs/formal/
 # elaboration.md § 4.1 E-FnCheck escape check; § 7.5 Existential
 # newtype CPS projector).

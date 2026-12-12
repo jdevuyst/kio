@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: narrow_sum! — codiagonal collapse on the sum axis
 # (specs/language.md § Spine-based elaborator palette, specs/formal/
 # elaborator.md § 12.4 — R-Comm + R-Collapse-Sum + R-Identity-Sum-elim).

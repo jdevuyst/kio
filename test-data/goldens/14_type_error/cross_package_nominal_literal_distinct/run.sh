@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Cross-package nominal distinctness through a LITERAL ANNOTATION:
 # the consumer and its `bdep` dependency each declare a
 # same-named `String` host type. A string literal annotated with the

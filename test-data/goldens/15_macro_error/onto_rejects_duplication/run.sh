@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `onto!` rejects product duplication — `A → A & A` (the diagonal)
 # adds a target slot the source has no second factor for. The map
 # isn't a surjection of the *target* (the off-diagonal pairs `(a₁,

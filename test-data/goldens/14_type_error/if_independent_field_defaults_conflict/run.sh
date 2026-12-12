@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Branch-local field updates choose their own product order; the incompatible
 # branch results must not be coerced into a common default.
 set -u

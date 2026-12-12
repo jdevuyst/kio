@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `flatten_sum!` preserves the fully-flattened arm multiset
 # exactly — R-Assoc-Sum is the associativity rewrite and leaves
 # are invariant under it. Source `(A | B) | C` has leaves

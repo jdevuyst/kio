@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # A `pub(P)`-scoped `rec`-group member of a path dependency, re-rooted
 # under the consumer, stays sealed — a consumer outside its subtree cannot
 # import it (exit 12).

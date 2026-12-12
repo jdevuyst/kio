@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `align!` rejects product duplication — `A → A & A` (the
 # diagonal) is `into!`-only per spec § iso! / into! / onto! /
 # align! mechanics. align! omits dup deliberately (the diagonal

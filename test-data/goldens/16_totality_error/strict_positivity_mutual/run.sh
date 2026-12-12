@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Strict positivity ranges over the newtype SCC, not one declaration.
 # `Na` and `Nb` mutually recur; each appears under the other's arrow
 # LHS, so the pair unfolds to a self-reference in a negative position

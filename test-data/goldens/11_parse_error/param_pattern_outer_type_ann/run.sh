@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # The pattern's slot types already define the product type;
 # pinning an outer `: T` is redundant and rejected by the
 # parser. The fix is the as-pattern form `name: (...)` (binds

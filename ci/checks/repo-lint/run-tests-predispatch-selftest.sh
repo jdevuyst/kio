@@ -223,6 +223,12 @@ EOF
 cat >"$scratch/bin/kio-a" <<'EOF'
 #!/bin/sh
 [ -z "${KIO_TEST_KIO_CALL_LOG:-}" ] || printf '%s\n' "$*" >>"$KIO_TEST_KIO_CALL_LOG"
+if [ "${1:-}" = check ] && [ -n "${KIO_TEST_FRONTEND_CALLS:-}" ]; then
+  printf '%s/%s\n' "${0##*/}" "${PWD%/workdir}" >>"$KIO_TEST_FRONTEND_CALLS"
+  [ -z "${KIO_TARGET+x}${KIO_RUNNER+x}" ] || exit 97
+  printf 'expected frontend diagnostic\n' >&2
+  exit "$(cat frontend-status)"
+fi
 exit 0
 EOF
 cp "$scratch/bin/kio-a" "$scratch/bin/kio-b"
@@ -743,6 +749,142 @@ run_harness() {
       --impl-def="name=rust-skip,kio=$scratch/bin/kio-b,runner=SKIP,target=rust" \
       "$@" >"$rh_log" 2>&1
 }
+
+(
+# The frontend body belongs to the selected case and compiler, independently
+# of the targets available to separate implementation checks.
+frontend_cases=$scratch/frontend
+for frontend_case in two_targets targetless tagged; do
+  dir=$frontend_cases/14_type_error/$frontend_case
+  mkdir -p "$dir/workdir"
+  printf '14\n' >"$dir/expected.exit"
+  printf '14\n' >"$dir/workdir/frontend-status"
+  printf 'expected frontend diagnostic\n' >"$dir/expected.stderr.grep"
+  : >"$dir/expected.stdout"
+  if [ "$frontend_case" = tagged ]; then
+    cat >"$dir/run.sh" <<'EOF'
+#!/bin/sh
+# ROUTING: case-binary
+set -eu
+[ -z "${KIO_TARGET+x}${KIO_RUNNER+x}" ] || exit 96
+cd workdir
+exec "$KIO_BIN" check
+EOF
+  else
+    : >"$dir/run.check-only"
+  fi
+  printf 'pkg fixture;\n' >"$dir/workdir/fixture.pkg.kio"
+done
+cat >>"$frontend_cases/14_type_error/two_targets/workdir/fixture.pkg.kio" <<'EOF'
+build {
+  target js { out "out/js" }
+  target rust { out "out/rust" }
+}
+EOF
+frontend_check=$scratch/frontend-invariant.sh
+cat >"$frontend_check" <<'EOF'
+#!/bin/sh
+# ROUTING: case-binary
+exit 0
+EOF
+chmod +x "$frontend_check"
+run_frontend_harness() {
+  : >"$scratch/frontend.calls"
+  KIO_TEST_FRONTEND_CALLS="$scratch/frontend.calls" \
+    KIO_TEST_CASES_DIR="$frontend_cases" \
+    run_harness "$scratch/frontend.log" "$scratch/frontend.find" "$scratch/frontend.runner" \
+      "--check=$frontend_check" "$@"
+}
+for frontend_mode in full sample; do
+  if [ "$frontend_mode" = full ]; then set --; else set -- --impls=SAMPLE_IMPL --impl-seed=7; fi
+  run_frontend_harness "$@" --baseline-environments || { cat "$scratch/frontend.log" >&2; exit 1; }
+  if [ "$(wc -l <"$scratch/frontend.calls")" -ne 6 ] ||
+     [ "$(sort -u "$scratch/frontend.calls" | wc -l)" -ne 6 ] ||
+     [ "$(grep -c '^pass \[check@' "$scratch/frontend.log")" -ne 6 ] ||
+     [ -s "$scratch/frontend.runner" ] || grep -q '^baseline-impl-map:' "$scratch/frontend.log"; then
+    cat "$scratch/frontend.log" >&2; exit 1
+  fi
+done
+printf '14_type_error/targetless\n' >"$scratch/frontend.names"
+run_frontend_harness "--impl-case-set-file=$scratch/frontend.names" || { cat "$scratch/frontend.log" >&2; exit 1; }
+if [ "$(wc -l <"$scratch/frontend.calls")" -ne 2 ] ||
+   [ "$(grep -c '/targetless$' "$scratch/frontend.calls")" -ne 2 ] ||
+   [ "$(grep -c '^pass \[invariants@' "$scratch/frontend.log")" -ne 6 ]; then
+  cat "$scratch/frontend.log" >&2; exit 1
+fi
+printf '0\n' >"$frontend_cases/14_type_error/targetless/workdir/frontend-status"
+if run_frontend_harness '^14_type_error/targetless$' ||
+   [ "$(grep -c '^FAIL \[check@' "$scratch/frontend.log")" -ne 2 ]; then
+  cat "$scratch/frontend.log" >&2; exit 1
+fi
+for other in run.args run.test-only run.sh; do
+  : >"$frontend_cases/14_type_error/targetless/$other"
+  : >"$scratch/conflict.compiler"
+  if KIO_TEST_KIO_CALL_LOG="$scratch/conflict.compiler" run_frontend_harness ||
+     [ -s "$scratch/conflict.compiler" ] ||
+     ! grep -q 'multiple execution files' "$scratch/frontend.log"; then
+    cat "$scratch/frontend.log" >&2; exit 1
+  fi
+  rm "$frontend_cases/14_type_error/targetless/$other"
+done
+# An independent implementation check still sees each selected target.
+# Artifact checks need a source that can build. Each verifier has its own
+# verdict alongside the frontend exit and diagnostic.
+frontend_impl=$scratch/frontend-impl.sh
+cat >"$frontend_impl" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$KIO_TARGET" >>"$KIO_TEST_FRONTEND_IMPL_LOG"
+EOF
+frontend_artifact=$scratch/frontend-artifact.sh
+cat >"$frontend_artifact" <<'EOF'
+#!/bin/sh
+# REQUIRES: target-artifact
+printf '%s\n' "$KIO_TARGET" >>"$KIO_TEST_FRONTEND_ARTIFACT_LOG"
+EOF
+chmod +x "$frontend_impl" "$frontend_artifact"
+export KIO_TEST_FRONTEND_IMPL_LOG=$scratch/frontend-impl.calls
+export KIO_TEST_FRONTEND_ARTIFACT_LOG=$scratch/frontend-artifact.calls
+for expected in 14 0; do
+  dir=$frontend_cases/14_type_error/two_targets
+  printf '%s\n' "$expected" >"$dir/workdir/frontend-status"
+  printf '%s\n' "$expected" >"$dir/expected.exit"
+  : >"$KIO_TEST_FRONTEND_IMPL_LOG"
+  : >"$KIO_TEST_FRONTEND_ARTIFACT_LOG"
+  run_frontend_harness "--check=$frontend_impl" "--check=$frontend_artifact" '^14_type_error/two_targets$' ||
+    { cat "$scratch/frontend.log" >&2; exit 1; }
+  [ "$(wc -l <"$scratch/frontend.calls")" -eq 2 ]
+  [ "$(grep -c '^pass \[verify@' "$scratch/frontend.log")" -eq 4 ]
+  printf 'js\njs\nrust\nrust\n' >"$scratch/frontend-targets.expected"
+  sort "$KIO_TEST_FRONTEND_IMPL_LOG" | diff -u "$scratch/frontend-targets.expected" -
+  if [ "$expected" = 0 ]; then
+    sort "$KIO_TEST_FRONTEND_ARTIFACT_LOG" | diff -u "$scratch/frontend-targets.expected" -
+  else
+    [ ! -s "$KIO_TEST_FRONTEND_ARTIFACT_LOG" ]
+  fi
+done
+# A compile-only implementation cannot run a verifier requiring a host runner.
+frontend_runner_check=$scratch/frontend-runner-verify.sh
+cat >"$frontend_runner_check" <<'EOF'
+#!/bin/sh
+# REQUIRES: runner
+[ -x "$KIO_RUNNER" ]
+EOF
+chmod +x "$frontend_runner_check"
+run_frontend_harness "--check=$frontend_runner_check" '^14_type_error/two_targets$' ||
+  { cat "$scratch/frontend.log" >&2; exit 1; }
+[ "$(grep -c '^pass \[verify@' "$scratch/frontend.log")" -eq 3 ] ||
+  { cat "$scratch/frontend.log" >&2; exit 1; }
+# Different toolchain directories may both install a binary called kio.
+mkdir -p "$scratch/other"
+cp "$scratch/bin/kio-a" "$scratch/other/kio-a"
+run_frontend_harness \
+  "--impl-def=name=other,kio=$scratch/other/kio-a,runner=SKIP,target=js" \
+  '^14_type_error/two_targets$' || { cat "$scratch/frontend.log" >&2; exit 1; }
+[ "$(wc -l <"$scratch/frontend.calls")" -eq 3 ]
+[ "$(grep -c '^pass \[check@kio-a#' "$scratch/frontend.log")" -eq 2 ]
+[ "$(grep -c '^pass \[check@kio-b\]' "$scratch/frontend.log")" -eq 1 ]
+)
+printf 'run-tests-predispatch-selftest: backend-free bodies, independent verifiers, selection and conflicts passed\n'
 
 run_package_shape_harness() {
   rpsh_label=$1

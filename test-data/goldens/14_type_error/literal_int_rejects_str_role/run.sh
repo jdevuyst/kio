@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Literal-role admission (specs/language.md § Literals): integer
 # literals admit integer-shaped roles only. Annotating `42` as `Str`
 # (role(str)) keeps the incompatible string-shaped role explicit.

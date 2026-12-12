@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `flatten_prod!` rewrites only the outer-axis position
 # (`Prod(Prod(L1, L2), R) → Prod(L1, Prod(L2, R))`); structure
 # inside a right slot is left untouched. Source `(A & B) & (C & D)`

@@ -11,6 +11,7 @@
 # clear`, then the source-level checks (fmt-canonical, prime-marker;
 # marked `# ROUTING: case-binary`), then each impl on that
 # (case, binary) sequentially against the case's real directory.
+# Frontend bodies run once per selected compiler and keep their own verdict.
 # Per-impl checks (kio-prime-roundtrip, rlib-cache-second-run-hits)
 # fire inside the impl step. Failures are reported alongside the
 # case-run outcome for that impl.

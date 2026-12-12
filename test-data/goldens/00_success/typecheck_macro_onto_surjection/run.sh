@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: `onto!` — surjection (specs/formal/elaborator.md § 3 — Soundness — onto!).
 #
 #     Γ ⊢ S ⇒_onto T ↪ e            S elaborates to T via onto!  glue e

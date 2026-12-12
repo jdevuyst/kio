@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # A bridged module declaring two top-level items with the same leaf
 # name `foo` (here `host fn foo` + `pub fn foo`) is rejected at name
 # resolution (exit 13) — the per-module top-level scope keys on the leaf

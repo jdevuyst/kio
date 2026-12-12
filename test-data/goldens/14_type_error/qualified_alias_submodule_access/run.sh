@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Sub-module access through a qualified-import alias
 # (`<alias>.<sub>.<fn>`) is rejected: an `import m as m;` binds one
 # module's surface, not a tree of sub-modules. The only valid

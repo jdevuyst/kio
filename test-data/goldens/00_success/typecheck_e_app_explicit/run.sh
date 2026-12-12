@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: E-App (specs/formal/elaboration.md § 5) — fully
 # explicit type-arguments at every call site.
 #

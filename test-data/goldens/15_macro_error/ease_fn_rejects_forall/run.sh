@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `ease!`'s function-arrow walk rejects polymorphic function
 # sources or targets. Coercing under a `[A]`-binder needs
 # instantiation machinery the elaborator doesn't have — out of scope by

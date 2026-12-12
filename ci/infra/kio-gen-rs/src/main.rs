@@ -203,7 +203,7 @@ fn main() -> ExitCode {
                     &files,
                     (exit_code, ""),
                     is_kio_prime,
-                    emit::runner_protocol(to_mutate.surface_mode),
+                    None,
                 )
                 .map_err(|e| format!("case {category}/{case_name}: {e}"))
             } else {

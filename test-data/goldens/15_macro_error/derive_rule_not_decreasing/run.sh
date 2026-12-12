@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # A candidate whose precondition is not structurally smaller than its
 # result (a self-feeding loop) is rejected at the derive! site (the
 # derive_rule_not_decreasing condition), an elaborator error (exit 15).

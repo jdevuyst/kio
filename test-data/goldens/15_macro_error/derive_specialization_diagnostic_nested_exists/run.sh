@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # After one derivation succeeds, a fatal specialization diagnostic in a later
 # rule's recursive subgoal reaches the existence-only ambiguity-counting path.
 set -u

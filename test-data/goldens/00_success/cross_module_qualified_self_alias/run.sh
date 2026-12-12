@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Regression: a cross-module transparent type alias whose body is the
 # QUALIFIED, same-named type (`cmqsa/n` declares `pub type A = m.A`,
 # where `m.A` is the root module's `A`; the alias `A` shadows the leaf

@@ -56,10 +56,11 @@ Every case chooses exactly one execution contract:
 
 - `run.args` for the standard harness-owned path: build `workdir/` for `$KIO_TARGET`, then invoke `$KIO_RUNNER` with the listed args followed by the output directory. Preferred for a program.
 - `run.test-only` for a library (no `main`): the harness runs `kio test` + `kio build` with no runner. Preferred over a `run.sh` that only discharges laws.
+- Empty `run.check-only` for a golden whose complete subject is frontend checking. Verify the authored input, exit category and diagnostic oracles, and check that a success case has no reachable `equiv` left undischarged.
 - `run.sh` for custom language-corpus execution: CLI behavior, formatter assertions, specified Kio'-artifact round trips, multi-step package flows, or the POC contract (`kio check` + `kio test` + build + run) — behavior the standard paths cannot express.
-- `run.sh` is mandatory for every emission because the case, rather than `$KIO_RUNNER`, owns its public-host or artifact-shape assertion. Emissions have no `run.args` or `run.test-only`.
+- `run.sh` is mandatory for every emission because the case, rather than `$KIO_RUNNER`, owns its public-host or artifact-shape assertion. Emissions have no `run.args`, `run.test-only` or `run.check-only`.
 
-Outside emissions and the POC workflow, the preference is `run.args` / `run.test-only` over `run.sh`; a `run.sh` should exist only when there is a real nonstandard assertion the declarative paths cannot express (§ 4). Castles never carry a `run.sh` at all (§ Castle 3); contrib `run.sh` cases are maintainer-review-gated.
+Outside emissions and the POC workflow, prefer the applicable declarative execution file; a `run.sh` should exist only when there is a real nonstandard assertion the declarative paths cannot express (§ 4). Castles never carry a `run.sh` at all (§ Castle 3); contrib `run.sh` cases are maintainer-review-gated.
 
 ### Path portability and self-containment
 
@@ -140,9 +141,14 @@ A hit is a candidate finding — read the comment in context. A comment explaini
 
 For each candidate, the finding is only confirmed if the scaffolding's purpose is to dodge a backend / inference shortcoming rather than to demonstrate the case's stated subject. When a build is available, the decisive test is: does removing the scaffolding produce an emitter / inference failure? If so, the scaffolding is masking a bug — the fix is to make the emitter capable and let the source read naturally, per "Goldens demonstrate behavior, not workarounds." List candidates you couldn't disprove statically separately so the user can confirm with a build.
 
-### 4. Custom runner scripts that should be `run.args` or `run.test-only`
+### 4. Custom scripts and their execution scopes
 
-Per § Exec-file discipline, a language-corpus case chooses exactly one contract. A `run.sh` whose whole body is `cd workdir` then `kio test` (or `kio check` + `kio test`), with no `$KIO_RUNNER` invocation, is a library discharge that `run.test-only` expresses declaratively — flag it as a `run.test-only` candidate (existing cases needn't be converted, but new ones should prefer it). Emissions are excluded from this preference because every emission requires its own `run.sh`; audit them under § Emissions instead. Then audit every non-emission `run.sh` that invokes `$KIO_RUNNER`:
+Per § Exec-file discipline, a language-corpus case chooses exactly one contract.
+A golden script that only invokes `kio check` in `workdir` can use
+`run.check-only`. For a trusted script with setup or additional assertions,
+`# ROUTING: case-binary` requires that every command and observation be
+independent of the host target and runner. Review the whole script before
+changing its routing. Preserve its expected results and independent checks. A `run.sh` whose whole body is `cd workdir` then `kio test` (or `kio check` + `kio test`), with no `$KIO_RUNNER` invocation, is a library discharge that `run.test-only` expresses declaratively — flag it as a `run.test-only` candidate (existing cases needn't be converted, but new ones should prefer it). Emissions are excluded from this preference because every emission requires its own `run.sh`; audit them under § Emissions instead. Then audit every non-emission `run.sh` that invokes `$KIO_RUNNER`:
 
 ```bash
 find test-data -name run.sh ! -path 'test-data/emissions/*' ! -path '*/out/*' \
@@ -349,7 +355,7 @@ language-neutral bucket is a finding.
 Each case has exactly one empty `HOST_INTERFACE` or `ARTIFACT_SHAPE` marker,
 one `run.sh`, one `workdir/`, `expected.stdout`, `expected.exit` containing
 exactly `0`, and exactly one stderr-policy file. It has no `run.args`,
-`run.test-only`, `KNOWN_FAILING`, or `oracles/`. `workdir/` has exactly one root
+`run.test-only`, `run.check-only`, `KNOWN_FAILING`, or `oracles/`. `workdir/` has exactly one root
 `*.pkg.kio`, and that package has exactly one build target matching its backend
 bucket. Run the orchestrator's static contract validation and manually inspect
 any disagreement rather than creating a second registry.
@@ -366,7 +372,7 @@ for case in test-data/emissions/*/*/; do
     fi
   done
   [ "$markers" = 1 ] || printf '%s: expected exactly one subject marker\n' "$case"
-  find "$case" -maxdepth 1 \( -name run.args -o -name run.test-only \
+  find "$case" -maxdepth 1 \( -name run.args -o -name run.test-only -o -name run.check-only \
     -o -name KNOWN_FAILING -o -name oracles \) -print
 done
 ```

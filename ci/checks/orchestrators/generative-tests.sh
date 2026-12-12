@@ -2,7 +2,8 @@
 # shellcheck disable=SC2034 # Capacity-explicitness is read by sourced common.sh.
 #
 # Generate a batch of Kio test cases and run the goldens
-# harness against every configured implementation.
+# harness against the configured implementations. Valid programs run on their
+# selected targets. Frontend rejections run once per selected compiler.
 #
 # kio-rs produces two release binaries: `kio` (the CLI) and
 # `kio-test-runner`. kio-gen (private crate at ci/infra/kio-gen-rs/)

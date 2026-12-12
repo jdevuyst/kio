@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `narrow_prod!` rejects sum narrowing — `(A | B) -> A` is not a
 # product-axis coercion (it's a partial operation that belongs to
 # `match!` or, with constraints, to `narrow_sum!`). Exit 15.

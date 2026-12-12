@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Cross-package nominal distinctness through a newtype's MEMBER PAYLOAD:
 # the consumer and its `bdep` dependency each declare a
 # same-named `String` host type. A cross-module newtype's constructor /

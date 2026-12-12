@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `into!` rejects sum collapse — `A | A → A` identifies the two
 # source branches, dropping the information about which branch
 # the source landed in. `into!` is information-preserving; sum

@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: existential-newtype construction (specs/language.md
 # § Existential type binders — *Construction inference*; specs/
 # formal/elaboration.md § 7.4 + § 5 Function application).

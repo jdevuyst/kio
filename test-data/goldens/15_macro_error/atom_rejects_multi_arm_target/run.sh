@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `atom!`'s target must DNF-normalize to a single arm; a multi-arm
 # sum target is rejected. Sum-to-smaller-sum narrowing is `onto!` /
 # `align!`'s job. Exit 15 (elaborator error).

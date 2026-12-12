@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # A wide candidate tuple where two candidates derive the requested
 # brand. This keeps ambiguity diagnostics stable while exercising the
 # resolver's candidate scan with irrelevant candidates around the two

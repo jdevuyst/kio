@@ -62,6 +62,7 @@ fn batch_in_memory(seed: u64, count: u64) -> Vec<Vec<(String, String)>> {
                 // (say) Parse to NameRes shows up bytewise even if
                 // the rendered .kio happens to match.
                 let mut out = files;
+                out.push(("run.check-only".into(), String::new()));
                 out.insert(0, ("__category".to_string(), category.to_string()));
                 out.insert(1, ("__exit_code".to_string(), exit_code.to_string()));
                 out
@@ -112,6 +113,7 @@ fn batch_in_memory_par(seed: u64, count: u64, threads: usize) -> Vec<Vec<(String
                     let to_mutate = shrink::minimize_body(&prog);
                     let (files, exit_code, category) = mutate::apply(&to_mutate, m);
                     let mut out = files;
+                    out.push(("run.check-only".into(), String::new()));
                     out.insert(0, ("__category".to_string(), category.to_string()));
                     out.insert(1, ("__exit_code".to_string(), exit_code.to_string()));
                     out
@@ -252,7 +254,7 @@ fn different_seeds_produce_different_batches() {
 /// with `--seed 42 --count 16`, walk its output directory, and
 /// assert byte-equality across a handful of runs. This gates the
 /// filesystem-write path (`emit::write_case`'s `fs::write` calls,
-/// directory creation, `run.args` / `IS_KIO_PRIME` / `expected.*`
+/// directory creation, execution file / `IS_KIO_PRIME` / `expected.*`
 /// marker writes) that the in-memory tests don't exercise.
 ///
 /// Iteration count is deliberately small (5) — each subprocess
@@ -333,6 +335,31 @@ fn build_kio_gen_release() -> std::path::PathBuf {
         bin.display()
     );
     bin
+}
+
+#[test]
+fn regenerating_a_frontend_rejection_replaces_the_old_runner_protocol() {
+    let tmp = tempdir();
+    let case = tmp.path().join("14_type_error/old");
+    fs::create_dir_all(&case).unwrap();
+    fs::write(case.join("run.args"), "--protocol\ngenerated-core-main\n").unwrap();
+
+    emit::write_case(
+        tmp.path(),
+        "14_type_error",
+        "old",
+        &[],
+        (14, ""),
+        false,
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(
+        fs::read(case.join("run.check-only")).unwrap(),
+        Vec::<u8>::new()
+    );
+    assert!(!case.join("run.args").exists());
 }
 
 /// Minimal tempdir helper: create a unique directory under

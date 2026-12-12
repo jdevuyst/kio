@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `flatten_sum!` is oriented left-to-right: `Sum(Sum(L1, L2), R)`
 # is the *source* shape and `Sum(L1, Sum(L2, R))` is the result.
 # The inverse rewrite (re-nesting) is not in scope. Source

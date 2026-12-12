@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Tier 1 of literal resolution (specs/language.md § Literals): an
 # explicit `(Type)` annotation on the literal pins its type
 # directly, independent of the surrounding context. Exercises every

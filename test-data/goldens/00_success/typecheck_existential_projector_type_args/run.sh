@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: type-args on the CPS projector apply
 # (specs/formal/elaboration.md § 7.5 + § 9 IR-preservation
 # contract for projector type-args).

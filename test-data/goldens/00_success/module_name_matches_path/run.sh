@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `kio check` succeeds for a module at `workdir/util/list.kio` declaring
 # `mod util/list;`. Per rule 1 of `specs/package.md` § Module-Name
 # Rules, the declared path must equal the file's path relative to the

@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Pins the four literal shapes documented in `specs/language.md`
 # (Literals): String (with every JSON-style escape), Bool (.t/.f),
 # Integer (signed/unsigned across sizes, with `_` digit separators),

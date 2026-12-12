@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `ease!`'s function-arrow walk over `->` rejects parameter-sum-
 # narrowing. Source `A -> .`, target `(A | B) -> .`: the call
 # site wants a *wider* parameter than the source accepts, so the

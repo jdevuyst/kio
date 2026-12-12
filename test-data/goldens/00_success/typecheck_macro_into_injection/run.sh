@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: `into!` — injection (specs/formal/elaborator.md § 3 — Soundness — into!).
 #
 #     Γ ⊢ S ⇒_into T ↪ e            S elaborates to T via into!  glue e

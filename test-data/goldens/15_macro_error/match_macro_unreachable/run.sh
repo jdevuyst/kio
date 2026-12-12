@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # The zero-argument catch-all leaves no source branch for the later clause.
 set -u
 cd workdir || exit

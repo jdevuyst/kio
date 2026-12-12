@@ -1,5 +1,6 @@
 #!/bin/sh
 # ROUTING: impl
+# REQUIRES: target-artifact
 # REQUIRES: prime-kio
 #
 # Per-case deterministic-compilation check. For every case that the selected

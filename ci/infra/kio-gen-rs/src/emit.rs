@@ -8,7 +8,8 @@
 //!   expected.stderr.ignore   (empty marker — no portable stderr oracle)
 //!   expected.exit            (single line: integer)
 //!   expected.stdout          (finite control trace, otherwise empty)
-//!   run.args                 (generator-selected exact runner protocol)
+//!   run.check-only           (frontend rejection)
+//!   run.args                 (valid program using its exact runner protocol)
 //!   run.sh                   (valid I32 results: runtime observation + equiv)
 //!   workdir/
 //!     prog.pkg.kio       (`pkg prog;`, cache and five base targets;
@@ -677,7 +678,7 @@ pub fn observation_call(prog: &Program) -> Option<String> {
 
 /// Write a case directory under `<out_root>/<category>/<case_name>/`,
 /// laying down the package files plus the expected.* / IS_KIO_PRIME
-/// markers (including `expected.stderr.ignore`) and run.args.
+/// markers and one execution file. A frontend rejection has no runner protocol.
 ///
 /// `is_kio_prime` decides whether the `IS_KIO_PRIME` marker is
 /// dropped.
@@ -688,7 +689,7 @@ pub fn write_case(
     files: &[(String, String)],
     expected: (u32, &str),
     is_kio_prime: bool,
-    runner_protocol: &str,
+    runner_protocol: Option<&str>,
 ) -> io::Result<()> {
     let (exit_code, expected_stdout) = expected;
     let case_dir = out_root.join(category).join(case_name);
@@ -701,10 +702,20 @@ pub fn write_case(
     fs::write(case_dir.join("expected.exit"), format!("{exit_code}\n"))?;
     fs::write(case_dir.join("expected.stdout"), expected_stdout)?;
 
-    fs::write(
-        case_dir.join("run.args"),
-        format!("--protocol\n{runner_protocol}\n"),
-    )?;
+    if let Some(protocol) = runner_protocol {
+        fs::write(
+            case_dir.join("run.args"),
+            format!("--protocol\n{protocol}\n"),
+        )?;
+    } else {
+        // Older generated rejection cases used the ordinary runner protocol.
+        match fs::remove_file(case_dir.join("run.args")) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        fs::write(case_dir.join("run.check-only"), "")?;
+    }
 
     for (rel, content) in files {
         let path = case_dir.join(rel);
@@ -734,7 +745,7 @@ pub fn write_valid_case(out_root: &Path, case_name: &str, prog: &Program) -> io:
                 .unwrap_or_default(),
         ),
         !prog.surface_mode,
-        program_protocol(prog),
+        Some(program_protocol(prog)),
     )?;
     if observation_call(prog).is_some() {
         let case_dir = out_root.join("00_success").join(case_name);

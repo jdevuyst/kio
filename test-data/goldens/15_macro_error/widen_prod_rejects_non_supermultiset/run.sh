@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `widen_prod!` requires the source's non-`()` factor-type multiset
 # to be ≤ the target's: every non-`()` slot type the source has,
 # the target must have at least as many of. Source `(A & B)`,

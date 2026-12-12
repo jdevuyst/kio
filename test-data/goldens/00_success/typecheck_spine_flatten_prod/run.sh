@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: flatten_prod! — iterative outer-axis associativity on the
 # product axis (specs/language.md § Spine-based elaborator palette,
 # specs/formal/elaborator.md § 12.4.1 — R-Assoc-Prod oriented left-to-

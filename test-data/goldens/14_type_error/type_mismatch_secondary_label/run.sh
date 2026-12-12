@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # A return-type mismatch: `convert` is annotated `-> Bar` but its body has
 # type `Foo`. Beyond the primary `type mismatch` diagnostic (exit 14), the
 # typer attaches a secondary label at the annotation that pins the expected

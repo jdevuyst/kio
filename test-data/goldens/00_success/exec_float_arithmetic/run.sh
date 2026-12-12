@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Typechecks host-declared floating-point arithmetic without relying
 # on runner-supplied bodies for those host functions. Three cases:
 #

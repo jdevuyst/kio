@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: E-Var (specs/formal/elaboration.md § 3).
 # A local binder synthesizes its bound type from Γ.
 #

@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `ease!` rejects product duplication — `A → A & A` (the diagonal)
 # is `into!`-only per spec § iso! / into! / onto! / align! / ease!
 # / atom! mechanics. Excluding `R-Diag-Prod` is what defines `ease!`'s

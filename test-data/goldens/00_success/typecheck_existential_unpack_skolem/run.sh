@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: existential newtype open / unpack (specs/formal/
 # elaboration.md § 7.5 Existential newtype CPS projector; § 4.1
 # E-FnCheck skolemization).

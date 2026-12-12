@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # A non-negative occurrence smuggled through a wrapper newtype.
 # `P` puts `Q` under an arrow LHS; `Q` is a transparent wrapper of
 # `P`. The pair unfolds to `P = . | (P -> .)` -- the direct form

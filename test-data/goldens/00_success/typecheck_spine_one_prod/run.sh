@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: one_prod! — focused product-slot picker (specs/language.md
 # § Spine-based elaborator palette, specs/formal/elaborator.md § 12.4 —
 # R-Project-Prod restricted to a single kept slot).

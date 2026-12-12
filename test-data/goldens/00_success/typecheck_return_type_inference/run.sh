@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Return-type-driven type-argument inference. language.md § Type
 # system: elided / `_`-marked type-args at a call site are solved
 # by unifying both the value-arg types AND the call's expected

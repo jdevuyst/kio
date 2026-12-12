@@ -1,5 +1,6 @@
 #!/bin/sh
 # ROUTING: impl
+# REQUIRES: target-artifact
 # REQUIRES: runner
 #
 # Per-case runner build-cache warm-hit check.

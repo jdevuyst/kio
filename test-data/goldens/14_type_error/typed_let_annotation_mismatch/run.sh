@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # A fully concrete typed `let` checks its RHS against the annotation
 # (specs/language.md § Bindings and expressions). `let .(x: W) = ();`
 # checks `()` (unit) against the nominal newtype `W`; the types differ,

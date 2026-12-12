@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: widen_prod! — the diagonal (specs/language.md § Spine-
 # based elaborator palette, specs/formal/elaborator.md § 12.4 — R-Diag-Prod +
 # R-Identity-Prod-intro).

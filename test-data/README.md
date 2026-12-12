@@ -118,8 +118,17 @@ Each case is a directory containing:
     `"$KIO_BIN" build "$KIO_TARGET"`, but invokes no `$KIO_RUNNER` —
     nothing is executed. For a case whose subject is `kio test` + codegen
     validation, with no program to run.
+  - `run.check-only` — an empty golden execution file. The harness runs
+    `kio check` in `workdir/` once per selected case and compiler binary,
+    with the authored sources and the ordinary exit, output and warning
+    assertions. A package can declare zero targets. Choose a test or runner
+    mode if the case has reachable `equiv` laws to discharge.
   - `run.sh` — custom execution script for cases that are not expressible
-    as the standard test+build+runner path. The harness exports `$KIO_BIN`,
+    as the standard test+build+runner path. A trusted golden script whose
+    entire execution is independent of the target can declare
+    `# ROUTING: case-binary` in its opening comments. It receives `$KIO_BIN`
+    once per case and compiler and runs without `$KIO_TARGET` or `$KIO_RUNNER`.
+    For the default per-target routing the harness exports `$KIO_BIN`,
     `$KIO_RUNNER`, and `$KIO_TARGET`; `$KIO_BIN` is the configured Kio
     implementation routed through the harness's shared compiler admission.
     `$KIO_RUNNER` is the identity proxy described above. It supplies a default

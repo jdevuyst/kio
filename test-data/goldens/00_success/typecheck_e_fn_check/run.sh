@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: E-FnCheck (specs/formal/elaboration.md § 4.1).
 # A lambda literal checked against an expected polytype
 # `∀ᾱ. (T₁, …, Tₙ) → R`. The rule:

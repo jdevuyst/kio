@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # The surface form is syntactically admissible — every nested
 # `_` parses cleanly in any type-annotation slot. The rejection
 # here is purely semantic: a nested `_` placeholder in a value-

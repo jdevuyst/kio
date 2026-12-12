@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: E-App § 5.2 (`specs/formal/elaboration.md`) —
 # value-argument checking against a polytype slot, for the
 # **non-lambda-literal** branch.

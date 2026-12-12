@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Repeated `derive!` sites over the same recursive target. This is a
 # correctness golden in normal CI, and a focused operation-count
 # fixture for derive-memo measurement: the repeated sites exercise

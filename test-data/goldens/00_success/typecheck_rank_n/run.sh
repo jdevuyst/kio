@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Rank-N polymorphism positive case. Exercises:
 #   - `[U] U -> U` as a parameter type (rank-2).
 #   - Passing an inline polymorphic `fn` against a forall-shaped

@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # A type-parameter that appears in NEITHER the value-arg types
 # NOR the callee's return type cannot be inferred — not from
 # value-arg unification, not from the call's expected return type.

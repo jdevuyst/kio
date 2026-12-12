@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: `atom!` — focused single-arm picker
 # (specs/formal/elaborator.md § 3 — Soundness — atom!).
 #

@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `iso!` rejects product projection — `A & B → A` drops the `B`
 # component, so the map isn't information-preserving. Projection
 # is `onto!`-only per spec § iso! / into! / onto! mechanics.

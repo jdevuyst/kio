@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: § 7.7 Bottom and `__absurd__` (specs/formal/elaboration.md).
 #
 # `__absurd__`'s scheme is `∀α. (!) → α`. The single binder `[α]`

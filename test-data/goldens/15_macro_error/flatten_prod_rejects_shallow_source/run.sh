@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `flatten_prod!` is oriented left-to-right (`Prod(Prod(L1, L2), R)
 # → Prod(L1, Prod(L2, R))`). The inverse rewrite (re-nesting) is
 # not in scope. Source `A & (B & C)` has `assoc_depth = 0`

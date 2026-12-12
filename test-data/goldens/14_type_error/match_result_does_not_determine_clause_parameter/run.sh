@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # An explicit `match!` result checks clause bodies but does not determine an
 # omitted dispatch-pattern parameter type.
 set -u

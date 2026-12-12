@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: E-Let (specs/formal/elaboration.md § 6).
 #
 #     Γ ⊢ e ⇑ T ↪ e′

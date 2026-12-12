@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: E-Unit (specs/formal/elaboration.md § 7.1).
 #
 #   ──────────────────

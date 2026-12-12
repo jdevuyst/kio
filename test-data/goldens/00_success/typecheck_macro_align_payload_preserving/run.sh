@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: `align!` — payload-preserving sum-shape rearrangement
 # (specs/formal/elaborator.md § 3 — Soundness — align!).
 #

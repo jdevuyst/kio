@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Subject: fit! — the recursive composer, function-arrow-aware
 # (specs/language.md § Spine-based elaborator palette, specs/formal/
 # elaborator.md § 12.6 — WK-FitFnFn, WK-FitProd, WK-FitSum, WK-FitNarrow

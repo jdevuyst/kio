@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # A user macro imported across a module boundary raises a
 # diagnostic (`__macro_error__`) when its consumer cannot supply the
 # requested target. The defining module typechecks and is cached; the

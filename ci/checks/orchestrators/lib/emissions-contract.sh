@@ -147,7 +147,8 @@ emissions_validate_case() {
   fi
 
   if [ ! -f "$emissions_case/run.sh" ] || [ -L "$emissions_case/run.sh" ] \
-    || [ -e "$emissions_case/run.args" ] || [ -e "$emissions_case/run.test-only" ]; then
+    || [ -e "$emissions_case/run.args" ] || [ -e "$emissions_case/run.test-only" ] \
+    || [ -e "$emissions_case/run.check-only" ]; then
     emissions_contract_fail "$emissions_rel must use run.sh only"
   else
     emissions_validate_run_script "$emissions_case/run.sh" "$emissions_rel/run.sh"

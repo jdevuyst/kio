@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # Over-application: `f` has one value slot (`fn f(x: A)`); the call
 # passes two value arguments. The remaining argument is rejected as a
 # type error rather than reaching the internal-error tier. The dual

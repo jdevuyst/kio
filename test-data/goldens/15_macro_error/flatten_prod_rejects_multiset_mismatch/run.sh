@@ -1,4 +1,5 @@
 #!/bin/sh
+# ROUTING: case-binary
 # `flatten_prod!` preserves the fully-flattened factor multiset
 # exactly — R-Assoc-Prod is the associativity rewrite and leaves
 # are invariant under it. Source `(A & B) & C` has leaves
