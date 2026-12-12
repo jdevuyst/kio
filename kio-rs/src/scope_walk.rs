@@ -28,7 +28,7 @@ mod qualified;
 #[cfg(feature = "lsp")]
 pub(crate) use blocks::{BlockHeader, selected_block_header};
 #[cfg(feature = "lsp")]
-pub(crate) use qualified::{qualified_candidates, qualified_providers};
+pub(crate) use qualified::{QualifiedCandidate, qualified_candidates, qualified_providers};
 mod macro_scope;
 mod macros;
 mod source_references;
@@ -110,6 +110,15 @@ pub fn in_scope_candidates(module: &Module<Surface>, byte_offset: u32) -> Vec<Ca
 /// Type names at the cursor, innermost first and shadow-deduplicated.
 pub fn type_candidates(module: &Module<Surface>, byte_offset: u32) -> Vec<Candidate> {
     candidates(module, byte_offset, Namespace::Type)
+}
+
+/// Resolve a value occurrence against the same current scope as completion.
+#[cfg(feature = "lsp")]
+pub(crate) fn tooling_value_candidates(
+    probe: &crate::pass::parser::ToolingProbe<'_>,
+    offset: u32,
+) -> Vec<Candidate> {
+    tooling::namespace_candidates(probe, offset, Namespace::Value)
 }
 
 /// Type scope from the same parser facts used by interactive completion.

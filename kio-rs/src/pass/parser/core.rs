@@ -773,6 +773,16 @@ pub(crate) struct CursorContext {
     pub(crate) target_ids: Vec<String>,
     pub(crate) operator_prefix: Option<Vec<String>>,
     pub(crate) recursive_annotations: Option<RecursiveAnnotationCursor>,
+    pub(crate) ufcs: Option<UfcsCursor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UfcsCursor {
+    pub(crate) receiver: std::sync::Arc<Expr>,
+    pub(crate) flavor: UfcsFlavor,
+    /// A completed written value group fixes the position of the receiver.
+    pub(crate) arguments: Option<std::sync::Arc<[CallArg]>>,
+    pub(crate) type_arguments: Vec<Type>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -907,6 +917,8 @@ pub(crate) enum ScopeSyntax {
     TypeDeclarations(Vec<PathSegment>),
     Binding {
         name: Option<(String, Span)>,
+        annotation: Option<std::sync::Arc<Type>>,
+        initializer: Option<std::sync::Arc<Expr>>,
         pattern: Option<ParamPattern>,
         type_params: Vec<TypeParam>,
     },
@@ -2027,8 +2039,15 @@ impl<'a> Parser<'a> {
     }
 
     fn skip_commas_with_trivia(&mut self, pending: &mut Vec<Trivia>) -> bool {
+        self.skip_comma_separators(pending, false)
+    }
+
+    fn skip_comma_separators(&mut self, pending: &mut Vec<Trivia>, value_slots: bool) -> bool {
         let mut any = false;
         while matches!(self.peek(), Some(TokenKind::Comma)) {
+            if value_slots && any {
+                self.cursor_choices(CursorSlot::Value, &["recur"]);
+            }
             self.advance();
             any = true;
             append_relocated_trivia(pending, self.peek_leading_trivia());
@@ -10337,6 +10356,7 @@ impl<'a> Parser<'a> {
             target_ids: Vec::new(),
             operator_prefix: None,
             recursive_annotations: None,
+            ufcs: None,
         });
     }
 
@@ -10559,6 +10579,7 @@ impl<'a> Parser<'a> {
                 target_ids: Vec::new(),
                 operator_prefix: None,
                 recursive_annotations: None,
+                ufcs: None,
             });
         }
     }
@@ -10732,8 +10753,20 @@ impl<'a> Parser<'a> {
         let mut pending_trivia = frame.opening_trivia.clone();
         append_relocated_trivia(&mut pending_trivia, self.peek_leading_trivia());
         loop {
-            self.skip_commas_with_trivia(&mut pending_trivia);
+            if elements.is_empty() && matches!(self.peek(), Some(TokenKind::Comma)) {
+                self.cursor_choices(CursorSlot::Value, &["recur"]);
+            }
+            let separated = self.skip_comma_separators(&mut pending_trivia, true);
             if self.peek().is_none() {
+                if (separated || elements.is_empty())
+                    && self
+                        .tooling
+                        .as_ref()
+                        .and_then(|tooling| tooling.cursor)
+                        .is_some_and(|cursor| cursor <= frame.region_end)
+                {
+                    self.cursor_choices(CursorSlot::Value, &["recur"]);
+                }
                 break;
             }
             let mut element = self.expr()?;
@@ -10832,13 +10865,29 @@ impl<'a> Parser<'a> {
                     self.advance(); // consume `.>` / `.>>`
                     let mut callee_tokens = self.cursor.clone();
                     let block_call = self.block_call_starts_here();
-                    let (segments, callee_span_end) = if block_call {
-                        let (name, span) =
-                            self.grouped_reference(|parser| parser.expect_ident())?;
-                        (vec![PathSegment::new(name, span)], self.syntax_end)
+                    let path = if block_call {
+                        self.block_call_head().map(|(name, span)| {
+                            (vec![PathSegment::new(name, span)], self.syntax_end)
+                        })
                     } else {
-                        self.ufcs_callee_path()?
+                        self.ufcs_callee_path()
                     };
+                    // The path production also owns an empty or unfinished callee.
+                    if !block_call
+                        && let Some(context) =
+                            self.tooling.as_mut().and_then(|t| t.facts.cursor.as_mut())
+                        && context.slot == CursorSlot::Value
+                        && context.span.start >= arrow_end
+                        && context.ufcs.is_none()
+                    {
+                        context.ufcs = Some(UfcsCursor {
+                            receiver: std::sync::Arc::new(e.clone()),
+                            flavor,
+                            arguments: None,
+                            type_arguments: Vec::new(),
+                        });
+                    }
+                    let (segments, callee_span_end) = path?;
                     Self::collect_line_comments(
                         &mut callee_tokens,
                         callee_span_end,
@@ -10866,6 +10915,14 @@ impl<'a> Parser<'a> {
                     };
                     while self.at_sym("[") {
                         let (ty, end) = self.type_argument_bracket()?;
+                        if let Some(context) =
+                            self.tooling.as_mut().and_then(|t| t.facts.cursor.as_mut())
+                            && context.span.start >= arrow_end
+                            && context.atom.replacement.end <= callee_span.end
+                            && let Some(ufcs) = &mut context.ufcs
+                        {
+                            ufcs.type_arguments.push(ty.clone());
+                        }
                         callee = Expr::synth_call(
                             callee,
                             vec![CallArg::Type(ty)],
@@ -10888,6 +10945,15 @@ impl<'a> Parser<'a> {
                         } else {
                             (Vec::new(), callee_span_end, None)
                         };
+                    if !args.is_empty()
+                        && let Some(context) =
+                            self.tooling.as_mut().and_then(|t| t.facts.cursor.as_mut())
+                        && context.span.start >= arrow_end
+                        && context.atom.replacement.end <= callee_span.end
+                        && let Some(ufcs) = &mut context.ufcs
+                    {
+                        ufcs.arguments = Some(args.as_slice().into());
+                    }
                     let id = self.fresh_node_id();
                     e = Expr::Ufcs {
                         source_trivia,
@@ -11267,11 +11333,18 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn block_call_head(&mut self) -> Result<(String, Span), Error> {
+        self.grouped_reference(|parser| {
+            parser.cursor_choices(CursorSlot::Value, &[]);
+            parser.expect_ident()
+        })
+    }
+
     fn block_call(&mut self) -> Result<Expr, Error> {
         let start = self.peek_span().start;
         let mut comments = self.cursor.clone();
         comments.advance();
-        let (name, head_span) = self.grouped_reference(|parser| parser.expect_ident())?;
+        let (name, head_span) = self.block_call_head()?;
         let mut leading = Vec::new();
         Self::collect_line_comments(&mut comments, self.syntax_end, &mut leading);
         let mut call = self.block_call_tail(name, head_span)?;
@@ -11583,6 +11656,8 @@ impl<'a> Parser<'a> {
             Binder::Value(name, name_span, ty, pattern) => {
                 self.record_scope_prefix(|| ScopeSyntax::Binding {
                     name: Some((name.clone(), name_span)),
+                    annotation: ty.clone().map(std::sync::Arc::new),
+                    initializer: (!bind && name != "_").then(|| std::sync::Arc::new(value.clone())),
                     pattern: pattern.clone(),
                     type_params: Vec::new(),
                 });
@@ -11599,6 +11674,8 @@ impl<'a> Parser<'a> {
             Binder::Existential(type_params, name, name_span, pattern) => {
                 self.record_scope_prefix(|| ScopeSyntax::Binding {
                     name: Some((name.clone(), name_span)),
+                    annotation: None,
+                    initializer: None,
                     pattern: pattern.clone(),
                     type_params: type_params.clone(),
                 });
@@ -12624,6 +12701,8 @@ impl<'a> Parser<'a> {
         self.expect_expression_semicolon(&mut value, "`;` after the numbered binding")?;
         self.record_scope_prefix(|| ScopeSyntax::Binding {
             name: None,
+            annotation: None,
+            initializer: None,
             pattern: Some(pattern.clone()),
             type_params: Vec::new(),
         });
@@ -12716,6 +12795,8 @@ impl<'a> Parser<'a> {
         self.expect_expression_semicolon(&mut value, "`;` after the let binding")?;
         self.record_scope_prefix(|| ScopeSyntax::Binding {
             name: Some((name.clone(), name_span)),
+            annotation: None,
+            initializer: (name != "_").then(|| std::sync::Arc::new(value.clone())),
             pattern: None,
             type_params: Vec::new(),
         });
@@ -12755,6 +12836,8 @@ impl<'a> Parser<'a> {
         self.expect_expression_semicolon(&mut value, "`;` after the destructuring let binding")?;
         self.record_scope_prefix(|| ScopeSyntax::Binding {
             name: None,
+            annotation: None,
+            initializer: None,
             pattern: Some(pattern.clone()),
             type_params: Vec::new(),
         });
@@ -12872,6 +12955,8 @@ impl<'a> Parser<'a> {
         )?;
         self.record_scope_prefix(|| ScopeSyntax::Binding {
             name: Some((binder_name.clone(), binder_span)),
+            annotation: None,
+            initializer: None,
             pattern: binder_pattern.clone(),
             type_params: binders.clone(),
         });
@@ -12940,7 +13025,10 @@ impl<'a> Parser<'a> {
         // A compact call head can transfer its comments into the list;
         // expression callees and block prefixes keep their own trivia owner.
         append_relocated_trivia(&mut pending_trivia, self.peek_leading_trivia());
-        self.skip_commas_with_trivia(&mut pending_trivia);
+        if matches!(self.peek(), Some(TokenKind::Comma)) {
+            self.cursor_choices(CursorSlot::Value, &["recur"]);
+        }
+        self.skip_comma_separators(&mut pending_trivia, true);
         if matches!(self.peek(), Some(TokenKind::RParen)) {
             self.cursor_choices(CursorSlot::Value, &["recur"]);
         }
@@ -12952,7 +13040,7 @@ impl<'a> Parser<'a> {
             // Capture trivia between this arg and the next arg /
             // closer, eating any number of `,` separators on the way.
             pending_trivia = self.peek_leading_trivia();
-            let saw_comma = self.skip_commas_with_trivia(&mut pending_trivia);
+            let saw_comma = self.skip_comma_separators(&mut pending_trivia, true);
             if matches!(self.peek(), Some(TokenKind::RParen)) {
                 if saw_comma {
                     self.cursor_choices(CursorSlot::Value, &["recur"]);

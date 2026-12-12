@@ -62,3 +62,440 @@ fn lsp_protocol_completion_argument_slot_follows_its_delimiter() {
     }
     assert_eq!(lsp.shutdown(), 0);
 }
+
+#[test]
+fn lsp_protocol_completion_filters_values_by_the_current_checking_position() {
+    let dir = TempDir::new("completion-expected-value");
+    dir.write_pkg_root_package();
+    let provider = "mod pkg/api; host type A; host type B; host fn accept(x: A) -> A;";
+    let api = dir.write("pkg/api.kio", provider);
+    let header = "mod pkg/main; import pkg/api as api; import pkg/api {type A; type B}
+        pure fn identity[T](x: T) -> T { x }
+        host fn accept(x: A) -> A;
+        host fn callback(f: A -> A) -> A;
+        host fn packed(first: B, rest: B & A) -> A;
+        pure fn first[T](left: T, _right: T) -> T { left }
+        pure fn mapped[T](value: T, callback: T -> T) -> T { callback(value) }
+        host fn choose[T]() -> T;
+        host fn fixed_b() -> B;
+        pub fn run(pick_a: A, pick_b: B, pick_aa: A -> A, pick_bb: B -> B,
+                   pick_unit: ., pick_ba: B & A) -> A { ";
+    let initial = format!("{header}pick_a }}");
+    let path = dir.write("pkg/main.kio", &initial);
+    let uri = path_to_file_uri(&path);
+    let mut lsp = LspProcess::spawn();
+    lsp.initialize(&path_to_file_uri(dir.path()));
+    open_and_wait_for_analysis(&mut lsp, &path_to_file_uri(&api), provider);
+    open_and_wait_for_analysis(&mut lsp, &uri, &initial);
+
+    // Each request replaces a currently unresolved name; no synthesized type
+    // for that name can be used to decide which replacements are eligible.
+    let any = &[
+        "pick_a",
+        "pick_aa",
+        "pick_b",
+        "pick_ba",
+        "pick_bb",
+        "pick_unit",
+    ];
+    let cases: &[(&str, &[&str], &str)] = &[
+        ("pick_?unused", &["pick_a"], "pick_a"),
+        ("accept(pick_?unused)", &["pick_a"], "pick_a"),
+        ("api.accept(pick_?unused)", &["pick_a"], "pick_a"),
+        ("identity[A](pick_?unused)", &["pick_a"], "pick_a"),
+        ("identity(pick_?unused)", &["pick_a"], "pick_a"),
+        ("let _ = first(?, pick_b); pick_a", &["pick_b"], "pick_b"),
+        ("let _ = first(?, fixed_b()); pick_a", &["pick_b"], "pick_b"),
+        (
+            "let _ = first(pick_a, pick_?unused); pick_a",
+            &["pick_a"],
+            "pick_a",
+        ),
+        (
+            "let _ = first(pick_?unused, fixed_b()); pick_a",
+            &["pick_b"],
+            "pick_b",
+        ),
+        ("first(pick_?unused, choose())", &["pick_a"], "pick_a"),
+        (
+            "let _ = first(pick_?unused, choose()); pick_a",
+            any,
+            "pick_b",
+        ),
+        (
+            "let _ = mapped(pick_?unused, .(x) { x }); pick_a",
+            any,
+            "pick_b",
+        ),
+        (
+            "let _ = mapped(pick_?unused, .(x: B) { x }); pick_a",
+            &["pick_b"],
+            "pick_b",
+        ),
+        (
+            "let _ = first(identity(pick_?unused), pick_b); pick_a",
+            &["pick_b"],
+            "pick_b",
+        ),
+        (
+            "let _ = first((pick_a, pick_?unused), (pick_a, pick_b)); pick_a",
+            &["pick_b"],
+            "pick_b",
+        ),
+        ("let .(x: A) = pick_?unused; x", &["pick_a"], "pick_a"),
+        ("callback(pick_?unused)", &["pick_aa"], "pick_aa"),
+        ("callback(.(x: A) { pick_?unused })", &["pick_a"], "pick_a"),
+        ("pick_?unused; pick_a", &["pick_unit"], "pick_unit"),
+        ("pick_?unused(pick_a)", &["pick_aa"], "pick_aa"),
+        ("packed(pick_b, pick_?unused)", &["pick_ba"], "pick_ba"),
+        (
+            "packed(pick_b, (pick_?unused, pick_a))",
+            &["pick_b"],
+            "pick_b",
+        ),
+        (
+            "packed(pick_b, pick_b, pick_?unused)",
+            &["pick_a"],
+            "pick_a",
+        ),
+        (
+            "let .(x: B, y: A) = pick_?unused; y",
+            &["pick_ba"],
+            "pick_ba",
+        ),
+        ("let _ = pick_?unused; pick_a", any, "pick_b"),
+    ];
+    let mut version = 1;
+    for (body, expected, replacement) in cases {
+        let marked = format!("{header}{body} }}");
+        let offset = marked.find('?').unwrap();
+        let source = marked.replace('?', "");
+        version += 1;
+        send_full_text_change(&mut lsp, &uri, version, &source);
+        let (line, character) = source_position(&source, offset);
+        let result = send_completion(&mut lsp, &uri, line, character);
+        let mut choices: Vec<_> = completion_labels(&result)
+            .into_iter()
+            .filter(|label| label.starts_with("pick_"))
+            .collect();
+        choices.sort_unstable();
+        assert_eq!(&choices, expected, "{body}: {result}");
+        let item = result["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["label"] == *replacement)
+            .unwrap();
+        let applied = apply_lsp_text_edits(&source, std::slice::from_ref(&item["textEdit"]));
+        let marked_atom = if marked.contains("pick_?unused") {
+            "pick_?unused"
+        } else {
+            "?"
+        };
+        assert_eq!(applied, marked.replacen(marked_atom, replacement, 1));
+        version += 1;
+        send_full_text_change(&mut lsp, &uri, version, &applied);
+        let diagnostics = wait_for_publish_version(&mut lsp, &uri, i64::from(version));
+        assert!(
+            !diagnostics["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|diagnostic| diagnostic["severity"] == 1),
+            "{body}: {diagnostics}"
+        );
+    }
+    for (body, name, eligible) in [
+        ("accept(?missing(pick_b))", "identity", false),
+        ("accept(?missing(pick_a))", "identity", true),
+        ("let _ = ?missing(pick_a, pick_b); pick_a", "first", false),
+        ("let _ = ?missing(pick_b, pick_b); pick_a", "first", true),
+        ("accept(?missing(pick_bb)(pick_a))", "identity", false),
+        ("accept(?missing(pick_aa)(pick_a))", "identity", true),
+        ("accept(?missing(choose()))", "identity", true),
+        ("accept(?missing(pick_b, choose()))", "first", false),
+        ("accept(?missing(choose(), pick_a))", "first", true),
+        (
+            "let _ = ?missing((pick_b, choose()), (pick_b, pick_a)); pick_a",
+            "first",
+            true,
+        ),
+        (
+            "let _ = ?missing((pick_a, choose()), (pick_b, pick_a)); pick_a",
+            "first",
+            false,
+        ),
+    ] {
+        let marked = format!("{header}{body} }}");
+        let offset = marked.find('?').unwrap();
+        let source = marked.replace('?', "");
+        version += 1;
+        send_full_text_change(&mut lsp, &uri, version, &source);
+        let (line, character) = source_position(&source, offset);
+        let result = send_completion(&mut lsp, &uri, line, character);
+        let item = result["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["label"] == name);
+        assert_eq!(item.is_some(), eligible, "{body}: {result}");
+        if let Some(item) = item {
+            let applied = apply_lsp_text_edits(&source, std::slice::from_ref(&item["textEdit"]));
+            assert_eq!(applied, source.replace("missing", name));
+            version += 1;
+            send_full_text_change(&mut lsp, &uri, version, &applied);
+            let diagnostics = wait_for_publish_version(&mut lsp, &uri, i64::from(version));
+            assert!(
+                !diagnostics["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|d| d["severity"] == 1),
+                "{body}: {diagnostics}"
+            );
+        }
+    }
+    assert_eq!(lsp.shutdown(), 0);
+}
+
+#[test]
+fn lsp_protocol_completion_keeps_macro_invocations_and_existing_arguments() {
+    let dir = TempDir::new("completion-macro-value");
+    dir.write_pkg_root_package();
+    let header = "mod pkg/main; import __comptime__;
+        host type A; host type B;
+        pure fn quote_term(_ct: __Comptime__, input: __Checked_term__) -> __Checked_term__ { input }
+        pure fn quote_typed(_ct: __Comptime__, _ty: __Type__, input: __Checked_term__) -> __Checked_term__ { input }
+        pure fn second_term(ct: __Comptime__, input: __Checked_term__) -> __Checked_term__ {
+            __intrinsic_snd__(ct, __term_type__(ct, input), input) }
+        macro with_a : (A & A) -> A { block product; impl second_term }
+        macro with_b : (B & A) -> A { block product; impl second_term }
+        macro plain : A -> A { impl quote_term }
+        macro generic : [T] T -> T { impl quote_typed }
+        macro braced : A -> A { block product; impl quote_term }
+        host fn wants_callback(f: A -> A) -> A;
+        pub fn run(a: A, b: B) -> A { ";
+    let initial = format!("{header}a }}");
+    let file = dir.write("pkg/main.kio", &initial);
+    let uri = path_to_file_uri(&file);
+    for snippets in [false, true] {
+        let mut lsp = LspProcess::spawn();
+        lsp.initialize_with_capabilities(
+            &path_to_file_uri(dir.path()),
+            json!({
+                "textDocument": {"completion": {"completionItem": {"snippetSupport": snippets}}}
+            }),
+        );
+        open_and_wait_for_analysis(&mut lsp, &uri, &initial);
+        let mut version = 1;
+        for (body, name, eligible, scaffold) in [
+            ("wants_callback(?missing)", "plain", false, false),
+            ("wants_callback(?missing[A])", "generic", true, false),
+            ("?missing(a)", "plain", true, false),
+            ("?missing(a)", "braced", true, false),
+            ("?missing { a }", "braced", true, false),
+            ("?missing { a }", "plain", false, false),
+            ("a.>?missing { a }", "with_a", true, false),
+            ("a.>?missing { a }", "with_b", false, false),
+            ("b.>?missing { a }", "with_b", true, false),
+            ("?missing { a }.<a", "with_b", false, false),
+            ("?missing", "braced", snippets, true),
+            ("wants_callback(?missing)", "braced", false, false),
+        ] {
+            let marked = format!("{header}{body} }}");
+            let offset = marked.find('?').unwrap();
+            let source = marked.replace('?', "");
+            version += 1;
+            send_full_text_change(&mut lsp, &uri, version, &source);
+            let (line, character) = source_position(&source, offset);
+            let result = send_completion(&mut lsp, &uri, line, character);
+            let item = result["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["label"] == name);
+            assert_eq!(
+                item.is_some(),
+                eligible,
+                "{snippets} {body} {name}: {result}"
+            );
+            let Some(item) = item else {
+                continue;
+            };
+            let mut edit = item["textEdit"].clone();
+            if scaffold {
+                assert_eq!(item["insertTextFormat"], 2);
+                edit["newText"] = json!(
+                    edit["newText"]
+                        .as_str()
+                        .unwrap()
+                        .replace("${1}", "")
+                        .replace("${2}", "a")
+                        .replace("$0", "")
+                );
+            } else {
+                assert_eq!(edit["newText"], name);
+            }
+            let applied = apply_lsp_text_edits(&source, std::slice::from_ref(&edit));
+            version += 1;
+            send_full_text_change(&mut lsp, &uri, version, &applied);
+            let diagnostics = wait_for_publish_version(&mut lsp, &uri, i64::from(version));
+            assert!(
+                !diagnostics["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|diagnostic| diagnostic["severity"] == 1),
+                "{body}: {diagnostics}"
+            );
+        }
+        assert_eq!(lsp.shutdown(), 0);
+    }
+}
+
+#[test]
+fn lsp_protocol_completion_projects_trailing_block_arguments() {
+    let dir = TempDir::new("completion-projected-block-values");
+    dir.write_pkg_root_package();
+    let header = "mod pkg/main; import __comptime__;
+        host type A; host type B;
+        pure fn keep(_ct: __Comptime__, input: __Checked_term__) -> __Checked_term__ { input }
+        pure fn make_unit(ct: __Comptime__, _input: __Checked_term__) -> __Checked_term__ { __term_unit__(ct) }
+        pure fn second(ct: __Comptime__, input: __Checked_term__) -> __Checked_term__ {
+            __intrinsic_snd__(ct, __term_type__(ct, input), input) }
+        macro tail : (B & A) -> A { block product; impl second }
+        macro pair : (A & B) -> (A & B) { block product; impl keep }
+        macro thunk : (. -> A) -> . { block thunk; impl make_unit }
+        macro either : (B & A) -> A { block product; block product last; impl second }";
+    let source = |body: &str, ret: &str| {
+        format!("{header} fn run(pick_a:A, pick_b:B, pick_unit:.) -> {ret} {{ {body} }}")
+    };
+    let initial = source("pick_a", "A");
+    let file = dir.write("pkg/main.kio", &initial);
+    let uri = path_to_file_uri(&file);
+    let mut lsp = LspProcess::spawn();
+    lsp.initialize(&path_to_file_uri(dir.path()));
+    open_and_wait_for_analysis(&mut lsp, &uri, &initial);
+    let mut version = 1;
+    for (body, ret, wanted) in [
+        ("tail(?missing) { pick_a }", "A", "pick_b"),
+        ("tail(pick_b) { ?missing }", "A", "pick_a"),
+        ("pair { pick_a; ?missing }", "A & B", "pick_b"),
+        ("thunk { ?missing }", ".", "pick_a"),
+        ("thunk { ?missing; pick_a }", ".", "pick_unit"),
+        ("thunk { let x = pick_b; ?missing }", ".", "pick_a"),
+        ("either { pick_b } last { ?missing }", "A", "pick_a"),
+        ("?missing.>tail { pick_a }", "A", "pick_b"),
+        ("tail { pick_a }.<?missing", "A", "pick_b"),
+    ] {
+        let marked = source(body, ret);
+        let offset = marked.find('?').unwrap();
+        let text = marked.replace('?', "");
+        version += 1;
+        send_full_text_change(&mut lsp, &uri, version, &text);
+        let (line, character) = source_position(&text, offset);
+        let result = send_completion(&mut lsp, &uri, line, character);
+        let choices: Vec<_> = completion_labels(&result)
+            .into_iter()
+            .filter(|label| label.starts_with("pick_"))
+            .collect();
+        assert_eq!(choices, [wanted], "{body}: {result}");
+        let item = result["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["label"] == wanted)
+            .unwrap();
+        let applied = apply_lsp_text_edits(&text, std::slice::from_ref(&item["textEdit"]));
+        assert_eq!(applied, text.replace("missing", wanted));
+        version += 1;
+        send_full_text_change(&mut lsp, &uri, version, &applied);
+        let diagnostics = wait_for_publish_version(&mut lsp, &uri, i64::from(version));
+        assert!(
+            !diagnostics["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["severity"] == 1),
+            "{body}: {diagnostics}"
+        );
+    }
+    assert_eq!(lsp.shutdown(), 0);
+}
+
+#[test]
+fn lsp_protocol_sequence_binding_completion_uses_the_continuation() {
+    let dir = TempDir::new("completion-sequence-source");
+    dir.write_pkg_root_package();
+    let sequence = include_str!("../../../test-data/poc/macros/workdir/sequence.kio");
+    dir.write(
+        "pkg/sequence.kio",
+        &sequence.replace("mod sequence;", "mod pkg/sequence;"),
+    );
+    let source = |body: &str| {
+        format!(
+            "mod pkg/main;
+        import pkg/sequence {{ macro do }};
+        host type A; host type B;
+        type {{ Box[T]: T {{ mk; get }} }}
+        fn pack[T](v:T) -> Box[T] {{ Box.mk(v) }}
+        fn join[X][Y](v:Box[X], k:X -> Box[Y]) -> Box[Y] {{ k(Box.get(v)) }}
+        fn run(a:A, pick_a:Box[A], pick_b:Box[B], pick_unit:.) -> Box[A] {{
+            do(join) {{ {body} }}
+        }}"
+        )
+    };
+    let initial = source("pack(a)");
+    let file = dir.write("pkg/main.kio", &initial);
+    let uri = path_to_file_uri(&file);
+    let mut lsp = LspProcess::spawn();
+    lsp.initialize(&path_to_file_uri(dir.path()));
+    open_and_wait_for_analysis(&mut lsp, &uri, &initial);
+    let mut version = 1;
+    for (body, wanted) in [
+        ("let v <- ?missing; pack(v)", &["pick_a"][..]),
+        ("let v <- ?missing; pack(a)", &["pick_a", "pick_b"]),
+        ("let v <- ?missing; let x = v; pack(x)", &["pick_a"]),
+        ("let .(v: B) <- ?missing; pack(a)", &["pick_b"]),
+        ("let v <- ?; pack(v)", &["pick_a"]),
+    ] {
+        let marked = source(body);
+        let offset = marked.find('?').unwrap();
+        let text = marked.replace('?', "");
+        version += 1;
+        send_full_text_change(&mut lsp, &uri, version, &text);
+        let (line, character) = source_position(&text, offset);
+        let result = send_completion(&mut lsp, &uri, line, character);
+        let mut choices: Vec<_> = completion_labels(&result)
+            .into_iter()
+            .filter(|name| name.starts_with("pick_"))
+            .collect();
+        choices.sort_unstable();
+        assert_eq!(choices, wanted, "{body}");
+        for label in wanted {
+            let item = result["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["label"] == *label)
+                .unwrap();
+            let applied = apply_lsp_text_edits(&text, std::slice::from_ref(&item["textEdit"]));
+            assert_eq!(
+                applied,
+                marked.replace("?missing", label).replace('?', label)
+            );
+            version += 1;
+            send_full_text_change(&mut lsp, &uri, version, &applied);
+            let diagnostics = wait_for_publish_version(&mut lsp, &uri, version.into());
+            assert!(
+                !diagnostics["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|d| d["severity"] == 1),
+                "{body} with {label}: {diagnostics}"
+            );
+        }
+    }
+    assert_eq!(lsp.shutdown(), 0);
+}

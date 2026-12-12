@@ -142,7 +142,7 @@ fn bounded_doc_and_ordinary_completion_requests() {
         ));
     }
     let doc = format!("{source}/// [`value1|`]\nfn documented() {{}}\n");
-    let ordinary = format!("{source}fn ordinary() {{ val| }}");
+    let ordinary = format!("{source}fn ordinary() {{ val|() }}");
     for (label, marked_source) in [("doc", doc), ("ordinary", ordinary)] {
         let start = std::time::Instant::now();
         for _ in 0..20 {

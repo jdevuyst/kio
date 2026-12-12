@@ -290,21 +290,7 @@ impl Projection<'_> {
                 return Err(error);
             }
             let mut stages = prefix;
-            let has_final_prefix = stages
-                .last()
-                .is_some_and(|stage| !matches!(stage.args.first(), Some(CallArg::Type(_))));
-            let mut combined = if has_final_prefix {
-                let mut stage = stages.pop().unwrap();
-                Self::pack_value_stage(&mut stage);
-                stage
-            } else {
-                CallStage {
-                    occurrence: Default::default(),
-                    args: Vec::new(),
-                    source_trivia: None,
-                    meta: Meta::new(span),
-                }
-            };
+            let (has_final_prefix, mut combined) = take_block_prefix(&mut stages, span);
             for (index, (block, descriptor)) in
                 blocks.into_iter().zip(&declaration.blocks).enumerate()
             {
@@ -329,7 +315,8 @@ impl Projection<'_> {
                     }
                     return Err(error);
                 }
-                let value = project_block(block, descriptor.exposure, declaration, id, index)?;
+                let value = project_block(block, descriptor.exposure, id, index)
+                    .map_err(|(span, reason)| block_error(declaration, span, reason))?;
                 combined.args.push(CallArg::Value(value));
             }
             combined.meta.span = span;
@@ -471,13 +458,35 @@ fn call(callee: Expr<Surface>, args: Vec<CallArg<Surface>>, span: Span) -> Expr<
     }
 }
 
-fn project_block(
+/// The final written value group forms one component of the block packet.
+pub(crate) fn take_block_prefix(
+    stages: &mut Vec<CallStage<Surface>>,
+    span: Span,
+) -> (bool, CallStage<Surface>) {
+    let has_final_prefix = stages
+        .last()
+        .is_some_and(|stage| !matches!(stage.args.first(), Some(CallArg::Type(_))));
+    let combined = if has_final_prefix {
+        let mut stage = stages.pop().unwrap();
+        Projection::pack_value_stage(&mut stage);
+        stage
+    } else {
+        CallStage {
+            occurrence: Default::default(),
+            args: Vec::new(),
+            source_trivia: None,
+            meta: Meta::new(span),
+        }
+    };
+    (has_final_prefix, combined)
+}
+
+pub(crate) fn project_block(
     block: NeutralBlock<Surface>,
     exposure: BlockExposure,
-    declaration: &BlockDeclaration,
     id: NodeId,
     index: usize,
-) -> Result<Expr<Surface>, Error> {
+) -> Result<Expr<Surface>, (Span, &'static str)> {
     let span = Span::new(block.open.start, block.close.end);
     let step_span = block.open;
     let mut items = block.items;
@@ -487,8 +496,7 @@ fn project_block(
             .map(|item| match item {
                 NeutralItem::Expression { value, .. } => Ok(value),
                 NeutralItem::Binding { meta, .. }
-                | NeutralItem::ExistentialBinding { meta, .. } => Err(block_error(
-                    declaration,
+                | NeutralItem::ExistentialBinding { meta, .. } => Err((
                     meta.span,
                     "a product block contains independent expressions, not bindings",
                 )),
@@ -511,8 +519,7 @@ fn project_block(
         Some(NeutralItem::Expression { value, .. }) => value,
         None if !sequence => unit(span),
         _ => {
-            return Err(block_error(
-                declaration,
+            return Err((
                 block.close,
                 if sequence {
                     "a sequence block requires a final expression"
@@ -569,11 +576,7 @@ fn project_block(
                 meta,
             } => {
                 if !sequence {
-                    return Err(block_error(
-                        declaration,
-                        meta.span,
-                        "`<-` is admitted only in a sequence block",
-                    ));
+                    return Err((meta.span, "`<-` is admitted only in a sequence block"));
                 }
                 let payload = ty
                     .clone()

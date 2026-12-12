@@ -104,6 +104,42 @@ impl Fixture {
 }
 
 #[test]
+fn ufcs_tracks_a_type_only_provider_and_its_current_alias_body() {
+    let mut fixture = Fixture::new(false);
+    let source = "mod app; import provider {type First; type Second} host type Local; host fn take_first(x: First) -> Local; host fn take_second(x: Second) -> Local; fn run(x: First) { let _ = x.>";
+    fixture
+        .state
+        .open(fixture.consumer_uri.clone(), source.to_owned(), 2);
+    let choices = |fixture: &Fixture| {
+        handle_completion_request(
+            &fixture.consumer_uri,
+            &Position::new(0, source.len() as u32),
+            Some(&fixture.root),
+            &fixture.state,
+            None,
+        )
+        .unwrap()
+        .list
+        .items
+        .into_iter()
+        .map(|i| i.label)
+        .collect::<Vec<_>>()
+    };
+    fixture.replace_provider("mod provider; host type First; host type Second;");
+    let separate = choices(&fixture);
+    assert!(separate.iter().any(|n| n == "take_first"));
+    assert!(!separate.iter().any(|n| n == "take_second"));
+    fixture.state.open(
+        fixture.provider_uri.clone(),
+        "mod provider; host type First; pub type Second = First;".into(),
+        3,
+    );
+    let aliased = choices(&fixture);
+    assert!(aliased.iter().any(|n| n == "take_first"));
+    assert!(aliased.iter().any(|n| n == "take_second"));
+}
+
+#[test]
 fn current_provider_header_does_not_require_current_typed_facts() {
     let mut fixture = Fixture::new(false);
     assert_eq!(fixture.labels(), ["fallback"]);

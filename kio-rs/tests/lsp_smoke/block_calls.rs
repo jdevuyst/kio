@@ -349,7 +349,7 @@ fn lsp_block_snippets_require_client_capability() {
     lsp.initialize(&path_to_file_uri(dir.path()));
     open_and_wait_for_analysis(&mut lsp, &path_to_file_uri(&provider_file), provider);
     open_and_wait_for_analysis(&mut lsp, &uri, valid);
-    let incomplete = "mod app; import provider {macro two} fn run() { tw";
+    let incomplete = "mod app; import provider {macro two} fn run() { tw { () } fallback { () } }";
     send_full_text_change(&mut lsp, &uri, 2, incomplete);
     assert!(
         !wait_for_publish_version(&mut lsp, &uri, 2)["diagnostics"]
@@ -357,7 +357,7 @@ fn lsp_block_snippets_require_client_capability() {
             .unwrap()
             .is_empty()
     );
-    let pos = source_position(incomplete, incomplete.len());
+    let pos = source_position(incomplete, incomplete.rfind("tw {").unwrap() + 2);
     let completion = send_completion(&mut lsp, &uri, pos.0, pos.1);
     let item = completion["items"]
         .as_array()
@@ -370,7 +370,19 @@ fn lsp_block_snippets_require_client_capability() {
     assert_eq!(item["textEdit"]["newText"], "two");
     assert_eq!(
         apply_lsp_text_edits(incomplete, &[item["textEdit"].clone()]),
-        "mod app; import provider {macro two} fn run() { two"
+        valid
+    );
+    let bare = "mod app; import provider {macro two} fn run() { tw";
+    send_full_text_change(&mut lsp, &uri, 3, bare);
+    let pos = source_position(bare, bare.len());
+    let completion = send_completion(&mut lsp, &uri, pos.0, pos.1);
+    assert!(
+        completion["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["label"] != "two"),
+        "{completion}"
     );
     assert_eq!(lsp.shutdown(), 0);
 }

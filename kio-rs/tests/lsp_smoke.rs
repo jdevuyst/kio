@@ -4116,6 +4116,8 @@ mod completion_closed;
 
 #[path = "lsp_smoke/completion_calls.rs"]
 mod completion_calls;
+#[path = "lsp_smoke/completion_operators.rs"]
+mod completion_operators;
 
 #[path = "lsp_smoke/identifier_names.rs"]
 mod identifier_names;

@@ -74,6 +74,24 @@ separate contracts. A public macro alone does not require a public helper.
 Do not classify candidates solely by a `_checked` suffix or remove an exported
 API without the required behavioral authority.
 
+## 5. Language server features
+
+Compare [the language server contract](../../../specs/cli.md#kio-lsp) with
+[capabilities and dispatch](../../../kio-rs/src/lsp/mod.rs) and follow the
+handlers to the features they expose. Reuse the
+[editor inventory](../audit-editor-tooling/SKILL.md#1-contract-and-consumer-inventory)
+when current. Include completion, published diagnostics, and each distinct
+refactoring or fix workflow behind a shared request or action kind. Check
+both actions returned immediately and those that require resolution.
+
+Map every user-facing feature to concrete advice in
+[the portable guide](../../../KIO-FOR-AGENTS.md#available-language-server-features).
+Check the reverse direction for stale advice. Group related operations by
+task, including the effect of open buffers on analysis. Protocol handshakes
+and message formats belong in the specification. Verify that the language
+server is optional and the CLI workflow stands on its own. Report missing
+and obsolete guidance even when the advertised method list is unchanged.
+
 ## Reporting
 
 Lead with broken links or commands, then portability/split findings, learning

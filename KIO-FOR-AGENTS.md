@@ -32,8 +32,8 @@ or export the tree for browsing and searching with local tools. Run
 
 - Learn the package layout from [the package guide](docs/guides/pkg.md), and
   use [the tooling tutorial](docs/tutorials/tooling.md) for the development loop.
-  Check changes with `kio check`, format with `kio fmt`, and verify laws with
-  `kio test` as appropriate to the project.
+  Check saved files with `kio check`, format with `kio fmt`, and verify laws
+  with `kio test` as appropriate to the project.
 - Prefer surface syntax in ordinary programs. Use the tutorials and guides
   for tuples, nominal types, rows, branching, recursion, and imported macros;
   raw intrinsics belong in investigations of the explicit core.
@@ -78,6 +78,31 @@ or export the tree for browsing and searching with local tools. Run
 - When source behavior is surprising, inspect the explicit Kio' output using
   [the debugging guide](docs/guides/debugging-with-kio-prime.md). Keep ordinary
   source readable rather than copying lowered intrinsic trees back into it.
+
+## Available language server features
+
+Consider using Kio’s built-in [language server](specs/cli.md#kio-lsp) to
+explore or refactor a package. Configure your LSP client to run `kio lsp`
+for `.kio` files. The server sees unsaved edits sent by that client. Save
+the changes you want `kio check` to verify.
+
+- **Explore a file.** Use document symbols for an outline, folding ranges
+  to collapse blocks, and semantic tokens to distinguish kinds of names.
+  Document highlights show uses of the same binding in the current file.
+- **Trace a name.** Use Go to Definition to resolve a name and Find References
+  to locate its uses across the package. Prepare Rename checks the selected
+  name before Rename proposes edits to the declaration and its uses.
+- **Understand a call.** Hover shows types and documentation. Inlay hints
+  reveal inferred types and type arguments. Use completion to find names in
+  scope and signature help to identify the active parameter.
+- **Fix a problem.** Check live diagnostics and request quick fixes. Some
+  actions include their edits immediately. Resolve others, such as adding
+  an import or a declaration, to see the edits. **Fix all Kio diagnostics**
+  combines compatible fixes.
+- **Refactor and format.** Request code actions for a selection even when
+  there are no diagnostics. **Convert nested calls to UFCS** can rewrite a
+  chain of calls. Review edits before applying them. Document formatting
+  uses the same rules as `kio fmt`.
 
 ## Resolving uncertainty
 

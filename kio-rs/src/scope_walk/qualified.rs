@@ -129,6 +129,7 @@ pub(crate) struct QualifiedCandidate {
     pub(crate) label: String,
     pub(crate) kind: CandidateKind,
     pub(crate) owner: String,
+    pub(crate) member_type: Option<Type>,
     pub(crate) detail: Option<String>,
     pub(crate) doc: Option<crate::ast::DocComment>,
 }
@@ -245,6 +246,17 @@ pub(crate) fn qualified_candidates(
                 label: member.name.clone(),
                 kind: CandidateKind::Function,
                 owner: terminal_owner.clone(),
+                member_type: crate::pass::typecheck_core::newtype_member_scheme(
+                    newtype,
+                    &member.name,
+                    &[crate::ast::PathSegment::new(
+                        newtype.name.clone(),
+                        newtype.name_span,
+                    )],
+                    newtype.name_span,
+                )
+                .ok()
+                .map(|scheme| scheme.ty.as_type().clone()),
                 detail: None,
                 doc: entry.doc().cloned(),
             })
@@ -281,6 +293,7 @@ fn ordinary_candidate(
         label,
         kind,
         owner: owner.to_owned(),
+        member_type: None,
         detail: match entry {
             DocEntry::Macro(macro_def) => Some(crate::pretty::pretty_type(&macro_def.call_ty)),
             _ => entry.ty(),

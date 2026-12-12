@@ -48,7 +48,7 @@ fn structured_doc_completion_protocol_edits_and_retraction() {
         ("[`@unknown va¦lue`]", vec![]),
         ("[`@type.va¦lue`]", vec![]),
         ("```kio {ignore}\r\n/// va¦\r\n/// ```", vec![]),
-        ("```kio {@}\r\n/// va¦\r\n/// ```", vec!["value"]),
+        ("```kio {@}\r\n/// va¦()\r\n/// ```", vec!["value"]),
     ]
     .into_iter()
     .enumerate()
@@ -58,7 +58,6 @@ fn structured_doc_completion_protocol_edits_and_retraction() {
         );
         let (source, response) = replace_and_complete(&mut lsp, &uri, index as i32 + 2, &marked);
         let labels = completion_labels(&response);
-        // Ordinary Kio completion returns its complete lexical menu.
         if body.starts_with("```kio {@}") {
             assert!(labels.contains(&"value"), "{body}: {response}");
             assert!(!labels.contains(&"parameter"), "{response}");

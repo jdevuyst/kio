@@ -2819,6 +2819,19 @@ impl GoalStore {
         Self::default()
     }
 
+    #[cfg(feature = "lsp")]
+    pub(crate) fn isolated_application(span: Span) -> Result<(Self, GoalDelta), Error> {
+        let mut store = Self::new();
+        let scope = RigidScope::empty(
+            store.nonce,
+            GoalContextCapability::isolated_specialization(),
+            String::new(),
+        );
+        let owner = store.begin_owner(None, scope, GoalOwnerKind::Application, span)?;
+        let delta = store.begin_delta(owner, span)?;
+        Ok((store, delta))
+    }
+
     fn new_isolated() -> Self {
         Self {
             nonce: TypeGoalStoreIdentity::ISOLATED,

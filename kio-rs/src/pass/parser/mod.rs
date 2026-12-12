@@ -1096,7 +1096,7 @@ mod tests {
             (
                 Module,
                 "mod app; macro make: . { impl run; ".to_owned(),
-                vec!["captures", "block"],
+                vec!["block", "captures"],
             ),
             (
                 Signature,

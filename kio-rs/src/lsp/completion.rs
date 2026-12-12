@@ -52,6 +52,8 @@ use crate::scope_walk::{
 
 mod block_calls;
 mod doc_comments;
+mod eligibility;
+mod expected;
 pub(crate) use block_calls::handle_signature_request as handle_block_signature_request;
 #[cfg(test)]
 mod context_tests;
@@ -419,24 +421,114 @@ fn complete_source(
             &probe, module, &sources,
         )));
     }
+    let entries = crate::scope_walk::tooling_candidates(&probe);
+    let needs_local_metadata = entries.iter().any(|entry| {
+        matches!(
+            entry.origin,
+            CandidateOrigin::Local(_) | CandidateOrigin::Declaration(_)
+        )
+    });
+    let mut metadata = CompletionMetadata::empty();
+    let mut imported_modules = Vec::new();
+    if let Some(path) = &probe.facts.module_path {
+        if let Some(local) = sources.local
+            && let Some(typed) = CompletionMetadata::new(uri, source, path, local)
+        {
+            metadata = typed;
+        }
+        imported_modules = metadata.add_imports(path, &entries, &sources);
+    }
+    let (qualified, incomplete) = if let Some(path) = &cursor.path
+        && let Some(module) = module
+        && crate::scope_walk::tooling_path_allowed(&probe, None)
+    {
+        crate::scope_walk::qualified_providers(module, &path.prefix, cursor.slot, |name| {
+            sources.provider(name)
+        })
+    } else {
+        Default::default()
+    };
+    result.is_incomplete |= incomplete;
+    let mut modules: Vec<_> = qualified.values().map(|(_, m)| m).collect();
+    modules.extend(
+        imported_modules
+            .iter()
+            .filter(|m| !qualified.contains_key(&m.path.segments.join("/"))),
+    );
+    let load = |name: &str| sources.provider_syntax(name);
+    let types = module
+        .filter(|_| cursor.slot == crate::pass::parser::CursorSlot::Value)
+        .map(|module| eligibility::CompletionTypes::new(&probe, module, &modules, &load));
+    let receiver = types
+        .as_ref()
+        .zip(cursor.ufcs.as_ref())
+        .map(|(types, call)| {
+            let receiver = types.expression(&call.receiver);
+            let packet = call.arguments.as_ref().map(|args| {
+                let mut written: Vec<_> = args
+                    .iter()
+                    .map(|arg| match arg {
+                        crate::ast::CallArg::Value(value) => types.expression(value),
+                        crate::ast::CallArg::Type(_) => eligibility::TypeEvidence::Unknown,
+                    })
+                    .collect();
+                call.flavor.insert_receiver(&mut written, receiver.clone());
+                eligibility::TypeEvidence::packet(written.into_iter())
+            });
+            (
+                receiver,
+                call.flavor,
+                packet,
+                call.type_arguments.iter().collect::<Vec<_>>(),
+            )
+        });
+    let expectation = types
+        .as_ref()
+        .zip(module)
+        .filter(|_| receiver.is_none())
+        .and_then(|(types, module)| expected::at_cursor(&probe, module, types));
+    let eligible = |types: &eligibility::CompletionTypes, ty: Option<&crate::ast::Type>| {
+        if let Some((receiver, flavor, packet, arguments)) = &receiver {
+            if matches!(receiver, eligibility::TypeEvidence::Unknown) {
+                return true;
+            }
+            let applied = types.applied(ty, arguments);
+            (arguments.is_empty() || types.applied(ty, &[]).allows_brackets(arguments.len()))
+                && applied.accepts_receiver(receiver, *flavor, packet.as_ref())
+                && (!matches!(applied, eligibility::TypeEvidence::Forall(_))
+                    || packet.as_ref().is_none_or(|packet| {
+                        types.allows_generic_call(
+                            ty,
+                            arguments,
+                            packet,
+                            &eligibility::TypeEvidence::Unknown,
+                        )
+                    }))
+        } else {
+            expectation
+                .as_ref()
+                .is_none_or(|goal| goal.accepts(types, ty))
+        }
+    };
     if let Some(path) = &cursor.path
         && let Some(module) = module
         && crate::scope_walk::tooling_path_allowed(&probe, None)
     {
-        let (providers, incomplete) =
-            crate::scope_walk::qualified_providers(module, &path.prefix, cursor.slot, |name| {
-                sources.provider(name)
-            });
-        result.is_incomplete |= incomplete;
-        let modules: Vec<_> = providers.values().map(|(_, module)| module).collect();
         result.items.extend(
             crate::scope_walk::qualified_candidates(module, &path.prefix, cursor.slot, &modules)
                 .into_iter()
+                .filter(|candidate| {
+                    types.as_ref().is_none_or(|types| {
+                        let owner = qualified.get(&candidate.owner).map_or(module, |(_, m)| m);
+                        let ty = types.qualified_type(owner, candidate);
+                        eligible(types, ty.as_ref())
+                    })
+                })
                 .map(|candidate| CompletionItem {
                     label: candidate.label,
                     kind: Some(to_lsp_kind(candidate.kind)),
                     detail: candidate.detail,
-                    documentation: providers
+                    documentation: qualified
                         .get(&candidate.owner)
                         .map(|(source, _)| source.as_ref())
                         .or_else(|| {
@@ -449,34 +541,60 @@ fn complete_source(
                 }),
         );
     }
-    let entries = crate::scope_walk::tooling_candidates(&probe);
-    let needs_local_metadata = entries.iter().any(|entry| {
-        matches!(
-            entry.origin,
-            CandidateOrigin::Local(_) | CandidateOrigin::Declaration(_)
-        )
-    });
-    let mut metadata = CompletionMetadata::empty();
-    if let Some(path) = &probe.facts.module_path {
-        if let Some(local) = sources.local
-            && let Some(typed) = CompletionMetadata::new(uri, source, path, local)
-        {
-            metadata = typed;
-        }
-        metadata.add_imports(path, &entries, &sources);
-    }
+    let snippets = sources.state.is_none_or(|state| state.completion_snippets);
     result.items.extend(entries.into_iter().filter_map(|entry| {
-        if let CandidateOrigin::Import {
+        let value = types
+            .as_ref()
+            .and_then(|types| types.candidate_type(&entry));
+        let ty = value.as_ref().map(|v| &v.ty);
+        let macro_blocks = value.as_ref().and_then(|v| v.macro_blocks.as_deref());
+        if let Some(written) = expectation
+            .as_ref()
+            .and_then(expected::ExpectedValue::written_block_labels)
+            && value.is_some()
+            && macro_blocks != Some(written)
+        {
+            return None;
+        }
+        let is_macro = macro_blocks.is_some();
+        let mut item = if let CandidateOrigin::Import {
             provider, source, ..
         } = &entry.origin
             && let Some(items) = metadata.imports.get(provider)
         {
-            return items
-                .get(source)
-                .and_then(Option::as_ref)
-                .map(|item| imported_completion(item, source, &entry.label));
+            let item = items.get(source).and_then(Option::as_ref)?;
+            imported_completion(item, source, &entry.label)
+        } else {
+            entry_to_lsp(entry, Some(source), module, Some(&metadata))
+        };
+        if is_macro
+            && item.insert_text_format == Some(lsp_types::InsertTextFormat::SNIPPET)
+            && (expectation
+                .as_ref()
+                .is_some_and(expected::ExpectedValue::has_application)
+                || cursor.ufcs.as_ref().is_some_and(|call| {
+                    call.arguments.is_some() || !call.type_arguments.is_empty()
+                }))
+        {
+            item.insert_text = None;
+            item.insert_text_format = None;
         }
-        Some(entry_to_lsp(entry, Some(source), module, Some(&metadata)))
+        if let Some(types) = &types {
+            let allowed = if is_macro && let Some(goal) = &expectation {
+                if snippets && item.insert_text_format == Some(lsp_types::InsertTextFormat::SNIPPET)
+                {
+                    goal.accepts_block_snippet(&types.applied(ty, &[]))
+                } else {
+                    goal.has_application() && goal.accepts(types, ty)
+                }
+            } else {
+                eligible(types, ty)
+            };
+            if !allowed {
+                return None;
+            }
+        }
+        Some(item)
     }));
     result.items.extend(
         crate::scope_walk::tooling_comptime_literals(&probe, module)
@@ -981,7 +1099,8 @@ impl<'a> CompletionMetadata<'a> {
         importer: &crate::ast::ModulePath,
         candidates: &[CompletionEntry],
         sources: &CompletionSources<'_>,
-    ) {
+    ) -> Vec<Module> {
+        let mut modules = Vec::new();
         let providers: std::collections::HashSet<_> = candidates
             .iter()
             .filter_map(|candidate| {
@@ -1046,7 +1165,9 @@ impl<'a> CompletionMetadata<'a> {
                     .and_modify(|ambiguous| *ambiguous = None)
                     .or_insert(Some(item));
             }
+            modules.push(provider);
         }
+        modules
     }
 
     fn type_detail(&self, candidate: &CompletionEntry) -> Option<String> {
@@ -1118,6 +1239,87 @@ fn parse_module(source: &str) -> Option<Module<Surface>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ufcs_filters_the_selected_public_domain_in_current_incomplete_source() {
+        let headers = "mod m; host type A; host type B; type Alias = A; host fn take_a(x: Alias) -> B; host fn take_b(x: B) -> A; host fn first(x: A, y: B) -> A; host fn last(x: B, y: A) -> A; fn identity[T](x: T) -> T { x } host fn on_a(f: A -> A) -> A; host fn on_b(f: B -> B) -> B; fn same[T](left: T, right: T) -> T { left } ";
+        let cases: &[(&str, &str, &[&str], &[&str])] = &[
+            (
+                "x.>",
+                "x.>",
+                &["take_a", "first", "identity", "callback", "alias"],
+                &["take_b", "last", "x", "other"],
+            ),
+            (
+                "x.>>",
+                "x.>>",
+                &["take_a", "last", "identity", "callback"],
+                &["take_b", "first", "x"],
+            ),
+            (
+                "x.>fizz(other)",
+                "x.>fi",
+                &["first"],
+                &["last", "take_a", "take_b"],
+            ),
+            (
+                "x.>>lazz(other)",
+                "x.>>la",
+                &["last"],
+                &["first", "take_a", "take_b"],
+            ),
+            (
+                "x.>take_a.>",
+                "take_a.>",
+                &["take_b", "last"],
+                &["take_a", "first"],
+            ),
+            ("identity(x).>", "identity(x).>", &["take_a"], &["take_b"]),
+            ("x.>identity.>", "x.>identity.>", &["take_a"], &["take_b"]),
+            ("via_identity.>", "via_identity.>", &["take_a"], &["take_b"]),
+            (
+                ".(p) { p }.>",
+                ".(p) { p }.>",
+                &["on_a", "on_b"],
+                &["take_a", "take_b"],
+            ),
+            (".(p: A) { p }.>", ".(p: A) { p }.>", &["on_a"], &["on_b"]),
+            ("x.>sazz(other)", "x.>sa", &[], &["same"]),
+            ("x.>sazz(x)", "x.>sa", &["same"], &[]),
+            ("x.>idzz[B]", "x.>id", &[], &["identity", "take_a"]),
+            ("x.>fizz(x)", "x.>fi", &[], &["first"]),
+            (
+                "prepared.>",
+                "prepared.>",
+                &["take_b", "last"],
+                &["take_a", "first"],
+            ),
+            (
+                "mystery.>",
+                "mystery.>",
+                &["take_a", "take_b", "x", "other"],
+                &[],
+            ),
+        ];
+        for (body, marker, accepted, rejected) in cases {
+            let source = format!(
+                "{headers}fn demo(x: A, other: B, callback: A -> B) {{ let alias = callback; let prepared = take_a(x); let via_identity = identity(x); let _ = {body}; () }}"
+            );
+            let items = complete_at_marker(&source, marker);
+            for &name in *accepted {
+                assert!(
+                    items.iter().any(|i| i.label == name),
+                    "{body} missing {name}"
+                );
+            }
+            for &name in *rejected {
+                assert!(
+                    !items.iter().any(|i| i.label == name),
+                    "{body} wrongly offered {name}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn block_snippet_uses_an_editable_prefix_region_and_ordered_descriptors() {
         let source = "mod app; macro choose : (. & (. -> .)) -> . { block product; block thunk fallback; impl implementation } fn run() { cho }";
@@ -1514,7 +1716,8 @@ mod tests {
             ("selected.", vec!["visible"]),
             ("selected.Box.", vec!["mk"]),
         ] {
-            let source = format!("mod app; import syntax as selected; fn run() {{ {fragment}");
+            let source =
+                format!("mod app; import syntax as selected; fn run() {{ let _ = {fragment}");
             let uri: Uri = test_file_uri("/app.kio");
             let position = LineIndex::new(&source).to_position(source.len() as u32);
             let result = handle_completion(
@@ -1526,7 +1729,7 @@ mod tests {
             .unwrap();
             assert_eq!(labels(&result.items), expected, "{fragment}");
         }
-        let source = "mod app; import syntax as selected; fn run(selected: .) { selected.";
+        let source = "mod app; import syntax as selected; fn run(selected: .) { let _ = selected.";
         let uri: Uri = test_file_uri("/app.kio");
         let position = LineIndex::new(source).to_position(source.len() as u32);
         assert!(
@@ -1562,7 +1765,7 @@ mod tests {
             ("Alias.", vec!["syntax", "terminal"], vec!["get", "mk"]),
         ] {
             let source = format!(
-                "mod app; import syntax as selected; import missing as unused; type Alias = selected.Forward; type {{ Box: . {{ mk; get; }}; }}; fn run() {{ {fragment}"
+                "mod app; import syntax as selected; import missing as unused; type Alias = selected.Forward; type {{ Box: . {{ mk; get; }}; }}; fn run() {{ let _ = {fragment}"
             );
             let uri: Uri = test_file_uri("/app.kio");
             let position = LineIndex::new(&source).to_position(source.len() as u32);

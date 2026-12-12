@@ -13,6 +13,9 @@
 //! pass allocates collision-free aliases for module members and keeps builtin
 //! values under their ordinary builtin import.
 //!
+#[cfg(feature = "lsp")]
+pub(crate) mod completion;
+
 // `maybe_par_iter!` / `maybe_into_par_iter!` (`src/par.rs`) leave the
 // trailing `.map(â¦)` to resolve `ParallelIterator` at the call site,
 // so the prelude is imported here under `parallel`; with the feature

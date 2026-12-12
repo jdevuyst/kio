@@ -335,6 +335,11 @@ fn lsp_protocol_completion_preserves_scope_and_recursive_identity_after_open_and
     for (source, included, excluded) in [
         (
             "mod app; fn earlier() { () } fn run(value: .) { let local = value; |",
+            vec!["value", "local"],
+            vec!["earlier", "run"],
+        ),
+        (
+            "mod app; fn earlier() { () } fn run(value: .) { let local = value; let _ = |",
             vec!["earlier", "value", "local"],
             vec!["run"],
         ),

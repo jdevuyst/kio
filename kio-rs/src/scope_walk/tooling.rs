@@ -379,6 +379,7 @@ pub(super) fn namespace_candidates(
                 name,
                 pattern,
                 type_params: params,
+                ..
             } => {
                 if seen_placeholder
                     && pattern

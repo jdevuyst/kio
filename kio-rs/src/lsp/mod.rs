@@ -283,7 +283,7 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 /// - `foldingRangeProvider = true` — respond to
 ///   `textDocument/foldingRange` with one range per multi-line
 ///   `{ … }` brace group.
-/// - `completionProvider = { triggerCharacters: [":", "[", "(", ","], resolveProvider: false }`
+/// - `completionProvider` advertises identifier, path and UFCS triggers without item resolution.
 ///   — respond to `textDocument/completion` with in-scope identifiers,
 ///   type-position names, and available Markdown docs.
 /// - `documentFormattingProvider = true` — respond to
@@ -346,6 +346,7 @@ fn server_capabilities() -> ServerCapabilities {
                 "`".to_owned(),
                 "@".to_owned(),
                 ".".to_owned(),
+                ">".to_owned(),
             ]),
             all_commit_characters: None,
             work_done_progress_options: Default::default(),
@@ -2056,7 +2057,7 @@ mod tests {
         let provider_path = workspace_path("provider.kio");
         let provider_uri = workspace_uri("provider.kio");
         let consumer = "mod app; import provider {macro expand} fn run() { expand() }";
-        let changed = "mod app; import provider {macro expand} fn run() { ex";
+        let changed = "mod app; import provider {macro expand} fn run() { ex()";
         let provider =
             "mod provider; /// Current expansion.\npub macro expand : . -> . { impl build }";
         let mut analysis = analysis_for_file(&consumer_path, "app", consumer);
@@ -2089,7 +2090,7 @@ mod tests {
                 CompletionRequest::METHOD.to_owned(),
                 serde_json::json!({
                     "textDocument": {"uri": consumer_uri},
-                    "position": {"line": 0, "character": changed.len()},
+                    "position": {"line": 0, "character": changed.find("ex()").unwrap() + 2},
                 }),
             ),
             &mut state,
@@ -2171,7 +2172,7 @@ mod tests {
         publish_worker_result(&server, &mut state, initial, None).unwrap();
         let request = |state: &mut ServerState| {
             let pos = positions::LineIndex::new(consumer)
-                .to_position((consumer.rfind("()").unwrap()) as u32);
+                .to_position((consumer.rfind("value;").unwrap()) as u32);
             let response = dispatch_request(
                 lsp_server::Request::new(
                     1.into(),
@@ -2316,7 +2317,7 @@ mod tests {
         let consumer_uri = workspace_uri("app/main.kio");
         let provider_path = workspace_path("provider.kio");
         let provider_uri = workspace_uri("provider.kio");
-        let consumer = "mod app/main; import provider {fn produce; macro expand; lit answer} fn f() -> . { let value = produce(); let _ = value; () }";
+        let consumer = "mod app/main; import provider {fn produce; macro expand; lit answer} host type Int role(i32); fn f() -> . { let value = produce(); let _ = value; let _ = answer[Int]; expand() }";
         let provider = |item: &str, body: &str, doc: &str| {
             format!(
                 "mod provider; import __comptime__; pub fn produce() -> {item} {{ {body} }}
@@ -2345,9 +2346,9 @@ mod tests {
         state.open(consumer_uri.clone(), consumer.into(), 1);
         let (mut scheduler, _results) = Scheduler::spawn();
         let ids = SnapshotIdGen::new();
-        let request = |state: &mut ServerState| {
+        let request = |state: &mut ServerState, at: &str| {
             let position = crate::lsp::positions::LineIndex::new(consumer)
-                .to_position(consumer.rfind("()").unwrap() as u32);
+                .to_position(consumer.rfind(at).unwrap() as u32);
             let response = dispatch_request(
                 lsp_server::Request::new(
                     1.into(),
@@ -2378,7 +2379,7 @@ mod tests {
             ])),
             analyze(&old_provider),
         );
-        let old = request(&mut state);
+        let old = request(&mut state, "value;");
         let old_detail = old
             .items
             .iter()
@@ -2390,7 +2391,7 @@ mod tests {
 
         let new_provider = provider(". -> .", ".(x: .) -> . { x }", "Current expansion.");
         state.open(provider_uri.clone(), new_provider.clone(), 2);
-        let stale = request(&mut state);
+        let stale = request(&mut state, "value;");
         assert!(!stale.is_incomplete);
         assert!(stale.items.iter().any(|item| item.label == "value"));
         assert!(
@@ -2403,7 +2404,8 @@ mod tests {
                 .is_none(),
             "{stale:?}"
         );
-        let current_import = stale
+        let call = request(&mut state, "expand()");
+        let current_import = call
             .items
             .iter()
             .find(|item| item.label == "expand")
@@ -2421,7 +2423,7 @@ mod tests {
             ])),
             analyze(&new_provider),
         );
-        let fresh = request(&mut state);
+        let fresh = request(&mut state, "value;");
         let local = fresh
             .items
             .iter()
@@ -2429,7 +2431,8 @@ mod tests {
             .unwrap();
         assert!(local.detail.is_some());
         assert_ne!(local.detail, old_detail);
-        let macro_def = fresh
+        let call = request(&mut state, "expand()");
+        let macro_def = call
             .items
             .iter()
             .find(|item| item.label == "expand")
@@ -2441,7 +2444,7 @@ mod tests {
         assert_eq!(macro_def.detail.as_deref(), Some("macro: . -> ."));
         assert!(format!("{:?}", macro_def.documentation).contains("Current expansion."));
         assert_eq!(
-            fresh
+            request(&mut state, "answer[Int]")
                 .items
                 .iter()
                 .find(|item| item.label == "answer")
@@ -2451,7 +2454,7 @@ mod tests {
         );
 
         state.close(&provider_uri);
-        let closed = request(&mut state);
+        let closed = request(&mut state, "value;");
         assert!(
             closed.items.iter().all(|item| item.detail.is_none()),
             "{closed:?}"
@@ -2923,7 +2926,8 @@ mod tests {
                 ",".to_owned(),
                 "`".to_owned(),
                 "@".to_owned(),
-                ".".to_owned()
+                ".".to_owned(),
+                ">".to_owned()
             ])
         );
     }

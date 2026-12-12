@@ -523,7 +523,7 @@ fn parser_context_qualified_nominals_keep_scope_order_and_identity_aliases() {
         let (_, result) = complete_marked(
             "",
             &format!(
-                "mod app; type {{ Box[A]: A {{ mk; get; }}; }}; type Alias[A] = Box[A]; fn run() {{ {head}.|"
+                "mod app; type {{ Box[A]: A {{ mk; get; }}; }}; type Alias[A] = Box[A]; fn run() {{ let _ = {head}.|"
             ),
         );
         assert_eq!(
@@ -537,7 +537,7 @@ fn parser_context_qualified_nominals_keep_scope_order_and_identity_aliases() {
     }
     let (_, result) = complete_marked(
         "",
-        "mod app; fn run() { Later.| } type { Later: . { mk; get; }; };",
+        "mod app; fn run() { let _ = Later.|; () } type { Later: . { mk; get; }; };",
     );
     assert!(
         result.items.is_empty(),
@@ -546,7 +546,7 @@ fn parser_context_qualified_nominals_keep_scope_order_and_identity_aliases() {
     );
     let (_, result) = complete_marked(
         "",
-        "mod app; type Record = { Field: .; }; fn run() { Record.|",
+        "mod app; type Record = { Field: .; }; fn run() { let _ = Record.|",
     );
     assert_eq!(
         result
@@ -578,6 +578,11 @@ fn parser_context_incomplete_scope_and_type_namespace_are_exact() {
     for (source, included, excluded) in [
         (
             "mod app; fn earlier() { () } fn run(value: .) { let local = value; |",
+            vec!["value", "local"],
+            vec!["earlier", "run"],
+        ),
+        (
+            "mod app; fn earlier() { () } fn run(value: .) { let local = value; let _ = |",
             vec!["earlier", "value", "local"],
             vec!["run"],
         ),

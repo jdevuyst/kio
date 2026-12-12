@@ -34,6 +34,8 @@ handler, source/typed-snapshot dependency, applicable file kinds and clients,
 and existing positive/refusal evidence. Capability advertisement must agree
 with actual handling; do not freeze the inventory to a count in this skill.
 
+Use this inventory for the
+[agent guide coverage check](../audit-kio-guide/SKILL.md#5-language-server-features).
 Follow handlers in `kio-rs/src/lsp/`, shared identity/scope providers, and
 `kio-rs/src/tokens.rs`. Use `kio-rs/src/file_kind.rs` for the complete file-kind
 set. Inspect the VS Code manifest and `tools/vscode-kio/src/extension.ts` and

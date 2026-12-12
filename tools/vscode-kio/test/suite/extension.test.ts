@@ -534,6 +534,18 @@ suite("Kio extension — LSP client", () => {
 // actual `kio lsp` against a real package and waits for its verdict.
 if (MODE === "real")
 suite("Kio extension — real kio lsp", () => {
+  async function nativeHovers(doc: vscode.TextDocument, at: vscode.Position): Promise<vscode.Hover[]> {
+    const deadline = Date.now() + 20_000;
+    do {
+      const hovers = await completeEditorRequest(() => vscode.commands.executeCommand<vscode.Hover[]>(
+        "vscode.executeHoverProvider", doc.uri, at,
+      ), () => doc.version, deadline);
+      if (hovers?.length) return hovers;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    } while (Date.now() < deadline);
+    assert.fail("the native hover provider responds for the valid fixture");
+  }
+
   test("composed hover and inlay types keep each provider's written binders", async () => {
     const root = path.join(workspaceDir(), "composed-binders");
     fs.mkdirSync(root);
@@ -555,15 +567,7 @@ suite("Kio extension — real kio lsp", () => {
     ];
     for (const [index, name] of ["forward", "backward"].entries()) {
       const at = doc.positionAt(source.lastIndexOf(name));
-      const deadline = Date.now() + 20_000;
-      let hovers: vscode.Hover[] | undefined;
-      while (!hovers?.length && Date.now() < deadline) {
-        hovers = await completeEditorRequest(() => vscode.commands.executeCommand<vscode.Hover[]>(
-          "vscode.executeHoverProvider", doc.uri, at,
-        ), () => doc.version, deadline);
-        if (!hovers?.length) await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      assert.ok(hovers?.length, `hover for ${name} is available`);
+      const hovers = await nativeHovers(doc, at);
       assert.deepStrictEqual(hovers.flatMap((hover) => hover.contents.map((content) =>
         typeof content === "string" ? content : content.value)), [`\`\`\`kio\n${expected[index]}\n\`\`\``]);
     }
@@ -577,6 +581,85 @@ suite("Kio extension — real kio lsp", () => {
     }
     assert.ok(!vscode.languages.getDiagnostics(doc.uri).some((diagnostic) =>
       diagnostic.source === "kio" && diagnostic.severity === vscode.DiagnosticSeverity.Error));
+  });
+
+  test("forward UFCS completion uses the current receiver and replaces the whole name", async () => {
+    const fixture = "ufcs-completion";
+    const root = path.join(workspaceDir(), fixture);
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, "probe.pkg.kio"), "pkg probe;\n");
+    const header = "mod main; host type A; host type B; host fn first(x: A, y: B) -> B; host fn last(x: B, y: A) -> B; ";
+    const prefix = header + "fn test(a: A, b: B) -> B { a";
+    const original = prefix + ".>first(b) }\n";
+    fs.writeFileSync(path.join(root, "main.kio"), original);
+    const doc = await openFixture(fixture + "/main.kio");
+    const editor = await vscode.window.showTextDocument(doc);
+    await nativeHovers(doc, doc.positionAt(original.lastIndexOf("first")));
+    for (const [operator, valid, wrong] of [[".>", "first", "last"], [".>>", "last", "first"]] as const) {
+      const text = prefix + operator + "partword(b) }\n";
+      const whole = new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
+      assert.ok(await editor.edit(edit => edit.replace(whole, text)));
+      const start = prefix.length + operator.length;
+      const result = await completeEditorRequest(() => vscode.commands.executeCommand<vscode.CompletionList>(
+        "vscode.executeCompletionItemProvider", doc.uri, doc.positionAt(start + 2),
+      ), () => doc.version, Date.now() + 20_000);
+      assert.ok(result);
+      const item = result.items.find(item => item.label === valid);
+      assert.ok(item, valid);
+      assert.ok(!result.items.some(item => item.label === wrong), wrong);
+      assert.ok(item.range);
+      const range = item.range instanceof vscode.Range ? item.range : item.range.replacing;
+      assert.strictEqual(doc.getText(range), "partword");
+      assert.ok(typeof item.insertText === "string");
+      const inserted = item.insertText;
+      assert.ok(await editor.edit(edit => edit.replace(range, inserted)));
+      assert.strictEqual(doc.getText(), text.replace("partword", valid));
+    }
+  });
+
+  test("operator operand completion follows an unsaved provider edit", async () => {
+    const root = path.join(workspaceDir(), "operator-operand-completion");
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, "probe.pkg.kio"), "pkg probe;\n");
+    const providerSource = "mod ops; host type A; host type B;\n"
+      + "pub pure fn choose(left: B, next: . -> A) -> B { let _ = next(); left }\n"
+      + "pub op _ @@ ._ { impl choose }\n";
+    fs.writeFileSync(path.join(root, "ops.kio"), providerSource);
+    const source = "mod main; import ops { type A; type B; op _ @@ ._ }\n"
+      + "fn run(candidate_a: A, candidate_b: B) -> B { candidate_b @@ candidate_a }\n";
+    fs.writeFileSync(path.join(root, "main.kio"), source);
+    const provider = await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(root, "ops.kio")));
+    const consumer = await openFixture("operator-operand-completion/main.kio");
+    const editor = await vscode.window.showTextDocument(consumer);
+    const version = consumer.version;
+    const cursor = consumer.positionAt(source.lastIndexOf("candidate_a") + "candidate_".length);
+    await nativeHovers(consumer, cursor);
+    const operand = async (wanted: string) => {
+      const result = await completeEditorRequest(() => vscode.commands.executeCommand<vscode.CompletionList>(
+        "vscode.executeCompletionItemProvider", consumer.uri, cursor,
+      ), () => consumer.version, Date.now() + 20_000);
+      assert.ok(result);
+      const locals = result.items.filter(item => item.label === "candidate_a" || item.label === "candidate_b");
+      assert.deepStrictEqual(locals.map(item => item.label), [wanted]);
+      return locals[0]!;
+    };
+
+    await operand("candidate_a");
+    const typeAt = providerSource.indexOf(". -> A") + ". -> ".length;
+    const edit = new vscode.WorkspaceEdit();
+    edit.replace(provider.uri, new vscode.Range(provider.positionAt(typeAt), provider.positionAt(typeAt + 1)), "B");
+    assert.ok(await vscode.workspace.applyEdit(edit));
+    assert.ok(provider.isDirty);
+    assert.strictEqual(consumer.version, version);
+
+    const item = await operand("candidate_b");
+    assert.ok(item.range);
+    const range = item.range instanceof vscode.Range ? item.range : item.range.replacing;
+    assert.strictEqual(consumer.getText(range), "candidate_a");
+    assert.ok(typeof item.insertText === "string");
+    const inserted = item.insertText;
+    assert.ok(await editor.edit(change => change.replace(range, inserted)));
+    assert.strictEqual(consumer.getText(), source.replace("@@ candidate_a", "@@ candidate_b"));
   });
 
   test("recursive annotation completion removes the implied continuation mode", async () => {
