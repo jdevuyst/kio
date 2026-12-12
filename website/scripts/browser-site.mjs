@@ -215,9 +215,42 @@ export async function smokeRepl(page, origin) {
   const candidate = page.locator('.repl-completion-item').filter({ has: page.locator('.repl-completion-label', { hasText: 'filter' }) }).first()
   await candidate.waitFor({ state: 'visible' })
   assert.match(await candidate.locator('.repl-completion-detail').innerText(), /fn filter/)
+  // Hold real completion requests at the worker boundary so keyboard timing
+  // cannot decide whether this test exercises the old or the current range.
+  await page.evaluate(() => {
+    const send = Worker.prototype.postMessage
+    const held = []
+    Worker.prototype.postMessage = function (message, ...options) {
+      if (message.type !== 'complete') return send.call(this, message, ...options)
+      held.push({ worker: this, message, options })
+    }
+    window.releaseCompletions = async () => {
+      Worker.prototype.postMessage = send
+      const replies = held.map(({ worker, message, options }) => new Promise(resolve => {
+        const received = event => {
+          if (event.data.id !== message.id) return
+          worker.removeEventListener('message', received)
+          resolve()
+        }
+        worker.addEventListener('message', received)
+        send.call(worker, message, ...options)
+      }))
+      await Promise.all(replies)
+      return held.length
+    }
+  })
+  await page.keyboard.type('t')
+  assert.equal(await candidate.count(), 0, 'editing must immediately hide the old range')
+  await page.keyboard.press('Tab')
   await page.keyboard.press('Escape')
-  for (const _ of 'fil') await page.keyboard.press('Backspace')
-
+  assert.equal(await page.evaluate(() => window.releaseCompletions()), 2)
+  assert.equal(await candidate.count(), 0, 'dismissed worker replies reopened the menu')
+  await page.keyboard.press('Tab')
+  await candidate.waitFor({ state: 'visible' })
+  await candidate.click()
+  await page.waitForFunction(() => [...document.querySelectorAll('.xterm-rows > div')]
+    .some(row => row.textContent.trim() === 'kio> filter'))
+  for (const _ of 'filter') await page.keyboard.press('Backspace')
 }
 
 export async function capturePage(page, url, directory, { fullPage = false } = {}) {

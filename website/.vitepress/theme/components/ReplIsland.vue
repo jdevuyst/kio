@@ -163,6 +163,7 @@ async function highlightLine() {
 }
 
 function setLine(next: string) {
+  closeCompletion()
   line = next
   cursor = next.length
   renderLine()
@@ -344,8 +345,9 @@ function toggleExpanded() {
 
 function onExpandKeydown(event: KeyboardEvent) {
   if (event.key !== 'Escape') return
-  if (completionOpen.value) {
-    closeCompletion()
+  const wasOpen = completionOpen.value
+  closeCompletion()
+  if (wasOpen) {
     event.preventDefault()
     event.stopPropagation()
     return
@@ -373,6 +375,7 @@ onBeforeUnmount(() => {
 
 async function selectPoc(id: string) {
   if (!term || status.value !== 'ready' || id === activePoc.value || switchingPoc.value) return
+  closeCompletion()
   switchingPoc.value = id
   status.value = 'loading'
   await nextTick()
@@ -393,6 +396,7 @@ async function selectPoc(id: string) {
 }
 
 function closeCompletion() {
+  completionSeq++
   completionOpen.value = false
   completionItems.value = []
   completionIndex.value = 0
@@ -445,7 +449,8 @@ async function requestCompletion() {
   const forLine = line
   const forCursor = cursor
   const pos = cursorByteOffset()
-  const seq = ++completionSeq
+  closeCompletion()
+  const seq = completionSeq
   try {
     const result = await callWorker<CompletionResult>('complete', { input: forLine, pos })
     // Drop a stale response: a newer request superseded it, or the line /
@@ -462,7 +467,7 @@ async function requestCompletion() {
     completionOpen.value = true
     void nextTick(positionCompletion)
   } catch {
-    closeCompletion()
+    if (seq === completionSeq) closeCompletion()
   }
 }
 
@@ -558,7 +563,7 @@ function handleEscapeSequence(data: string) {
       return
     case '\x1b[3~':
       deleteForward()
-      if (completionOpen.value) void requestCompletion()
+      void requestCompletion()
       return
     case '\x1b':
       closeCompletion()
@@ -640,6 +645,7 @@ onActivated(() => {
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
+  closeCompletion()
   rejectWorkerPending(new Error('REPL unmounted'))
   worker?.terminate()
   term?.dispose()
