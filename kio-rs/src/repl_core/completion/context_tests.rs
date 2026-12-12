@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn block_ufcs_labels_complete_before_the_receiver_suffix() {
-    let source = "mod provider; pub macro choose : (. & . & .) -> . { trailing product; trailing product otherwise; impl implementation }";
+    let source = "mod provider; pub macro choose : (. & . & .) -> . { block product; block product otherwise; impl implementation }";
     let mut names = NameSet {
         current_module_src: Some("mod app; import provider {macro choose}".to_owned()),
         expression_provider_sources: std::collections::BTreeMap::from([(
@@ -49,7 +49,7 @@ fn block_ufcs_labels_complete_before_the_receiver_suffix() {
 
 #[test]
 fn neutral_block_labels_use_only_the_current_selected_header() {
-    let source = "mod provider; pub macro choose : (. & .) -> . { trailing product; trailing product otherwise; impl implementation }";
+    let source = "mod provider; pub macro choose : (. & .) -> . { block product; block product otherwise; impl implementation }";
     let mut names = NameSet {
         current_module_src: Some("mod app; import provider {macro choose}".to_owned()),
         expression_provider_sources: std::collections::BTreeMap::from([(

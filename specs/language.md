@@ -634,11 +634,11 @@ normally. A `let` ends the connected unit. These rules grant no first-class
 macro value or implementation-derived public call shape.
 
 **Trailing-block declarations.** A macro may declare one or more block
-projections with `trailing product;`, `trailing thunk;`, or
-`trailing sequence;`. The first descriptor is unlabelled; every later descriptor
-has a distinct value-shaped label, for example `trailing thunk else;`.
+projections with `block product;`, `block thunk;`, or
+`block sequence;`. The first descriptor is unlabelled; every later descriptor
+has a distinct value-shaped label, for example `block thunk else;`.
 `impl` and `captures` retain their unordered entry policy; the relative order
-of the `trailing` entries determines the order of blocks. Each descriptor
+of the `block` entries determines the order of blocks. Each descriptor
 selects a projection from block syntax to one value. Declaration checking
 validates descriptor structure; the projected call is checked against the
 public type at each invocation. Descriptors impose no additional predicate on
@@ -1361,7 +1361,7 @@ Per-keyword semantics are documented at the declaration sites; this is the conso
 - **Module-header words** (recognized at the start of a `*.kio` module file): `mod` for a module declaration.
 - **Recursive-call introducer**: `recur` introduces a recursive callee, with optional call annotations before that callee: `recur step(x)` or `recur(cont) step(x)`. Without a following callee, a bare `recur` reference or an ordinary call such as `recur(x)` uses the ordinary identifier. Both `rec` and `recur` remain ordinary names outside their grammatical positions; `fn id(rec: .) { rec }` is an ordinary function.
 - **Statement-leading word**: `let` introduces a binding only when the following tokens prove the binding form. Macro names such as `if`, `do`, `scope`, and `match` are ordinary identifiers; their direct calls become macro calls only through ordinary lexical ownership of an explicit macro binding. Continuation labels such as `else` are ordinary value-shaped names in the block-call grammar. Dot-lambdas use punctuation-led forms (`.(...) { ... }` and `.stem. { ... }`).
-- **Inside macro declarations**: `impl`, `captures`, and `trailing` introduce entries; `product`, `thunk`, and `sequence` select the descriptor after `trailing`.
+- **Inside macro declarations**: `impl`, `captures`, and `block` introduce entries; `product`, `thunk`, and `sequence` select the descriptor after `block`.
 - **Import-leading and import-context words**: `import` begins a module's
   leading import clause; `as` introduces a module or selective alias. Inside a
   selective list, `fn`, `type`, `lit`, `macro`, `op`, `op_macro`, and `op_var`
@@ -2269,7 +2269,7 @@ if(cond) { a } else { b }
 
 Its public type is `[Result] (Bool & (. -> Result) &
 (. -> Result)) -> Result`, with an unlabelled `thunk` descriptor followed by
-`trailing thunk else;`. Its implementation constructs ordinary
+`block thunk else;`. Its implementation constructs ordinary
 `__if_then_else__` glue from the checked condition and the two projected
 thunks. The library declares its own concrete `Bool` host type with
 `role(bool)` and checks the condition against that type. Consumers can import
@@ -2565,7 +2565,7 @@ pub type Sequence[*F][R] = Bind[F] -> F[R];
 ```
 
 Its public type is `[Receiver][Result] (Receiver & (Receiver -> Result)) -> Result`,
-with one `trailing sequence;` descriptor. Sequence projection requires the
+with one `block sequence;` descriptor. Sequence projection requires the
 receiver's structural type to be `[A][B] (M[A] & (A -> M[B])) -> M[B]` for
 one fixed carrier `M`, and the block's final result to have that same carrier.
 `A` and `B` remain independently polymorphic at each bind call. `M` may be a

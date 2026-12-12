@@ -268,7 +268,7 @@ The symbols `< > [ ] = ! : . / -> .? .! .> .>> .< .<<` have fixed native roles i
 
 In addition to Kio''s contextual keywords, Kio surface recognizes:
 
-- `trailing`, `product`, `thunk`, `sequence` — trailing-block descriptor entries in a macro declaration.
+- `block`, `product`, `thunk`, `sequence` — trailing-block descriptor entries in a macro declaration.
 - `rec` — the recursive-declaration marker. Explicit singleton `rec type { N: Payload { mk; get; }; }` and bare `rec { ... }` retain their Kio' meanings; compact `rec type` declarations and `rec(loop)` are surface additions.
 - `recur` — the surface recursive-call introducer, optionally followed by call annotations and then a group-local callee. Outside that grammatical position it is an ordinary identifier.
 - `type`, `lit`, `macro`, `op`, `op_macro`, `op_var`, `equiv` — top-level item leads (after declaration modifiers where admitted). A singleton recursive declaration admits leading visibility (`pub rec type` or `pub rec(loop) fn`); either braced `rec` group carries no visibility, so visibility stays on each member.
@@ -305,7 +305,7 @@ MacroEntry ::= MacroCaptures | MacroImpl | TrailingBlockDecl
 MacroImpl ::= 'impl' GroupedValuePath
                  | 'impl' '(' 'fills' ')' GroupedValuePath
 MacroCaptures ::= 'captures' (GroupedCapturePath | '(' GroupedCapturePath (',' GroupedCapturePath)* ','? ')')
-TrailingBlockDecl ::= 'trailing' BlockExposure IDENT?
+TrailingBlockDecl ::= 'block' BlockExposure IDENT?
 BlockExposure  ::= 'product' | 'thunk' | 'sequence'
 CapturePath    ::= IDENT ('.' IDENT)*
 GroupedCapturePath ::= CapturePath | '(' GroupedCapturePath ')'

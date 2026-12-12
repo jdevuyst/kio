@@ -352,7 +352,7 @@ fn repl_block_ufcs_types_and_normalizes_all_four_directions() {
     package.write(
         "provider.kio",
         &format!(
-            "{}\npub macro prefixed : ((. & .) & . & .) -> . {{ trailing product; trailing product fallback; impl first_checked }}",
+            "{}\npub macro prefixed : ((. & .) & . & .) -> . {{ block product; block product fallback; impl first_checked }}",
             include_str!("fixtures/trailing-blocks/provider.kio")
         ),
     );

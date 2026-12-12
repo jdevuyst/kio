@@ -10953,7 +10953,7 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
                     }}
                     pure fn scope_impl(ct: __Comptime__, {extra_param} _result: __Type__, body: __Checked_term__) -> {result} {{ {returned} }}
                     pub macro scope : [Result] (. -> Result) -> Result {{
-                        trailing thunk; {schedule} scope_impl;
+                        block thunk; {schedule} scope_impl;
                     }};
                 "#
                 );

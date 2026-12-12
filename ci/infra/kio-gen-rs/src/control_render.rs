@@ -101,7 +101,7 @@ fn observe(b: &Block, name: &str) -> String {
 
 fn declaration(name: &str, first: Descriptor, second: Descriptor, label: &str) -> String {
     format!(
-        "pub macro {name} : [Left][Right] ((Left -> Right -> .) & Left & Right) -> . {{ trailing {}; trailing {} {label}; impl(fills) apply }}\n",
+        "pub macro {name} : [Left][Right] ((Left -> Right -> .) & Left & Right) -> . {{ block {}; block {} {label}; impl(fills) apply }}\n",
         descriptor(first),
         descriptor(second)
     )

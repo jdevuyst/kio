@@ -15,4 +15,4 @@ pure fn scope_checked(
 ) -> __Checked_term__ & __Fill_ctx__ { (invoke(ct, body), fills) }
 
 /// Evaluates a scoped body once and returns its final expression.
-pub macro scope : [Result] (. -> Result) -> Result { trailing thunk; impl(fills) scope_checked }
+pub macro scope : [Result] (. -> Result) -> Result { block thunk; impl(fills) scope_checked }

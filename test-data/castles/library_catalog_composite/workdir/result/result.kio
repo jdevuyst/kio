@@ -186,13 +186,13 @@ pure fn unwrap_err_or_lazy_checked(
 }
 
 /// Keeps a success or calls the alternative thunk on error.
-pub macro or_else_lazy : [T][E] (Result[T][E] & (. -> Result[T][E])) -> Result[T][E] { trailing thunk; impl(fills) or_else_lazy_checked }
+pub macro or_else_lazy : [T][E] (Result[T][E] & (. -> Result[T][E])) -> Result[T][E] { block thunk; impl(fills) or_else_lazy_checked }
 
 /// Extracts a success or calls the default thunk on error.
-pub macro unwrap_or_lazy : [T][E] (Result[T][E] & (. -> T)) -> T { trailing thunk; impl(fills) unwrap_or_lazy_checked }
+pub macro unwrap_or_lazy : [T][E] (Result[T][E] & (. -> T)) -> T { block thunk; impl(fills) unwrap_or_lazy_checked }
 
 /// Extracts an error or calls the default thunk on success.
-pub macro unwrap_err_or_lazy : [T][E] (Result[T][E] & (. -> E)) -> E { trailing thunk; impl(fills) unwrap_err_or_lazy_checked }
+pub macro unwrap_err_or_lazy : [T][E] (Result[T][E] & (. -> E)) -> E { block thunk; impl(fills) unwrap_err_or_lazy_checked }
 
 // =====================================================================
 // Bridge

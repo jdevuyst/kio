@@ -572,13 +572,13 @@ fn closed_cases() -> Vec<ClosedCase> {
         &[
             ("captures", " (run); impl run; };"),
             ("impl", " run; };"),
-            ("trailing", " product; impl run; };"),
+            ("block", " product; impl run; };"),
         ],
     );
     add(
         "",
         "mod app; macro make: . -> . { captures (run); ",
-        &[("impl", " run; };"), ("trailing", " product; impl run; };")],
+        &[("impl", " run; };"), ("block", " product; impl run; };")],
     );
     add(
         "",
@@ -588,18 +588,18 @@ fn closed_cases() -> Vec<ClosedCase> {
     add(
         "",
         "mod app; macro make: . -> . { impl run; ",
-        &[("captures", " (run); };"), ("trailing", " product; };")],
+        &[("captures", " (run); };"), ("block", " product; };")],
     );
     add(
         "",
-        "mod app; macro make: [A] A -> . { trailing ",
+        "mod app; macro make: [A] A -> . { block ",
         &[
             ("product", "; impl run; };"),
             ("thunk", "; impl run; };"),
             ("sequence", "; impl run; };"),
         ],
     );
-    add("", "mod app; macro make: . -> . { trailing product ", &[]);
+    add("", "mod app; macro make: . -> . { block product ", &[]);
     add("", "mod app; op ~ _ { ", &[("impl", " run; };")]);
     add("", "mod app; op ~ _ { impl run; ", &[]);
     add(
@@ -637,7 +637,7 @@ fn closed_cases() -> Vec<ClosedCase> {
     }
     add(
         "",
-        "mod app; macro choose : (. & .) -> . { trailing product; trailing product otherwise; impl implementation } fn run() { choose { () } ",
+        "mod app; macro choose : (. & .) -> . { block product; block product otherwise; impl implementation } fn run() { choose { () } ",
         &[("otherwise", " { () } }")],
     );
     add(

@@ -556,7 +556,7 @@ mod tests {
     #[test]
     fn route_preserves_trailing_label_replacement_and_keyword_description() {
         let completer = completer_with(NameSet {
-            current_module_src: Some("mod app; macro choose : (. & .) -> . { trailing product; trailing product otherwise; impl implementation }".to_owned()),
+            current_module_src: Some("mod app; macro choose : (. & .) -> . { block product; block product otherwise; impl implementation }".to_owned()),
             ..NameSet::default()
         });
         let input = "choose { () } oth";

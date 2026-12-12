@@ -893,7 +893,7 @@ fn doc_macro_public_entries<P: crate::ast::Phase>(s: &crate::ast::UserMacroDef<P
     }
     for block in &s.trailing_blocks {
         entries.push(text(format!(
-            "trailing {}{}",
+            "block {}{}",
             match block.exposure {
                 crate::ast::BlockExposure::Product => "product",
                 crate::ast::BlockExposure::Thunk => "thunk",

@@ -4,7 +4,7 @@ use crate::lsp::state::ServerState;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
-const PROVIDER: &str = "mod provider; pub macro choose : (. & .) -> . { trailing product; trailing product fallback; impl build }";
+const PROVIDER: &str = "mod provider; pub macro choose : (. & .) -> . { block product; block product fallback; impl build }";
 const CONSUMER: &str = "mod app; import provider {macro choose} fn run() { choose { () } ";
 
 struct Fixture {
@@ -248,7 +248,7 @@ fn invalid_current_provider_headers_never_fall_back_to_old_labels() {
             "{PROVIDER} {}",
             PROVIDER.strip_prefix("mod provider;").unwrap()
         ),
-        &PROVIDER.replace("trailing product;", "trailing product fallback;"),
+        &PROVIDER.replace("block product;", "block product fallback;"),
     ] {
         let mut fixture = Fixture::new(false);
         fixture.replace_provider(source);

@@ -415,7 +415,7 @@ pure fn get_or_lazy_checked(
 }
 
 /// Returns the value at the target key, or calls the default thunk when absent.
-pub macro get_or_lazy : [K][V] (Compare[K] & Dict[K][V] & K & (. -> V)) -> V { captures get; trailing thunk; impl(fills) get_or_lazy_checked }
+pub macro get_or_lazy : [K][V] (Compare[K] & Dict[K][V] & K & (. -> V)) -> V { captures get; block thunk; impl(fills) get_or_lazy_checked }
 
 // Insertion records only the ancestors and sibling subtrees needed to
 // rebuild one search path, then restores the black root invariant.

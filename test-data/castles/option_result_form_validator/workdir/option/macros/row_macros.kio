@@ -492,10 +492,10 @@ pure fn record_natural_checked(
 }
 
 /// Permutes written fields to the exact requested product type.
-pub macro record : [Source] Source -> [Target] Target { trailing product; impl record_checked }
+pub macro record : [Source] Source -> [Target] Target { block product; impl record_checked }
 
 /// Builds a product in written order.
-pub macro record_ : [Source] Source -> [Target] Target { trailing product; impl record_natural_checked }
+pub macro record_ : [Source] Source -> [Target] Target { block product; impl record_natural_checked }
 
 pure fn with_impl(
 , ct: __Comptime__
@@ -569,10 +569,10 @@ pure fn with_natural_checked(
 
 /// Places distinct updates first, removes their first exact receiver matches, and retains other fields.
 /// Permutes the resulting product to the requested type without changing evaluation order.
-pub macro with : [Source][Patches] (Source & Patches) -> [Target] Target { trailing product; impl with_checked }
+pub macro with : [Source][Patches] (Source & Patches) -> [Target] Target { block product; impl with_checked }
 
 /// Places distinct updates first and preserves the remaining receiver order.
-pub macro with_ : [Source][Patches] (Source & Patches) -> [Target] Target { trailing product; impl with_natural_checked }
+pub macro with_ : [Source][Patches] (Source & Patches) -> [Target] Target { block product; impl with_natural_checked }
 
 pure fn select_checked(
 , ct: __Comptime__
@@ -619,4 +619,4 @@ pure fn select_checked(
 
 /// Applies each supplied function to the first field of its exact input type, preserving selector order.
 /// The receiver and all selector factories run once before the selected functions are called.
-pub macro select : [Source][Selectors] (Source & Selectors) -> [Target] Target { trailing product; impl select_checked }
+pub macro select : [Source][Selectors] (Source & Selectors) -> [Target] Target { block product; impl select_checked }

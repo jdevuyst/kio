@@ -381,8 +381,8 @@ bakes the escape-checking continuation into the projector itself. There is no se
 These features live only in `language.md`; each one either desugars to Kio' or runs an elaborator pass on top:
 
 - **Macro declarations and compile-time implementation modes** — both
-  `impl <ValuePath>` and `impl(fills) <ValuePath>`, plus `trailing product`,
-  `trailing thunk`, and `trailing sequence`, are full-language declaration
+  `impl <ValuePath>` and `impl(fills) <ValuePath>`, plus `block product`,
+  `block thunk`, and `block sequence`, are full-language declaration
   forms. Their lexical value paths, block labels and descriptors, implementation ABI,
   `import __comptime__;` block, `__Comptime__` proof, `__Fill_ctx__`,
   fill/specialization helpers, and provisional staging state are consumed

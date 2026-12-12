@@ -656,7 +656,7 @@ fn final_label_elision_is_structural_and_comment_preserving() {
 
 #[test]
 fn descriptors_keep_relative_order_in_eager_and_lazy_headers() {
-    let source = "mod consumer; macro choose: . -> . { impl impl_choose; trailing thunk; captures captured; trailing thunk else; trailing product finally }";
+    let source = "mod consumer; macro choose: . -> . { impl impl_choose; block thunk; captures captured; block thunk else; block product finally }";
     let parsed = parse(source).unwrap();
     let lazy = parse_lazy(source).unwrap();
     let Item::Macro(eager, _) = &parsed.items[0] else {

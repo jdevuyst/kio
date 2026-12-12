@@ -85,7 +85,7 @@ pure fn twice_impl(ct: __Comptime__, source: __Type__, value: __Checked_term__) 
 
 pub macro twice : [A] A -> (A & A) { impl twice_impl }
 
-pub macro twice_block : [A] A -> (A & A) { trailing product; impl twice_impl }
+pub macro twice_block : [A] A -> (A & A) { block product; impl twice_impl }
 ```
 
 The declaration has two call slots: the type `A` and its value. Consequently,
@@ -550,7 +550,7 @@ pure fn scope_impl(ct: __Comptime__, _result: __Type__, body: __Checked_term__) 
   __term_call__(ct, __term_type__(ct, body), body, __term_unit__(ct))
 }
 
-pub macro scope : [Result] (. -> Result) -> Result { trailing thunk; impl scope_impl }
+pub macro scope : [Result] (. -> Result) -> Result { block thunk; impl scope_impl }
 
 pure fn sequence_impl(
   , ct: __Comptime__
@@ -574,7 +574,7 @@ pure fn sequence_impl(
 }
 
 pub macro sequence : [Receiver][Result] (Receiver & (Receiver -> Result)) -> Result {
-  trailing sequence;
+  block sequence;
   impl(fills) sequence_impl
 }
 ```

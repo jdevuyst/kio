@@ -18,6 +18,6 @@ pure fn marked_impl(
 , body: __Checked_term__
 ) -> __Checked_term__ & __Fill_ctx__ { (invoke(ct, body), fills) }
 
-pub macro ordinary : [Result] (. -> Result) -> Result { trailing thunk; impl ordinary_impl }
+pub macro ordinary : [Result] (. -> Result) -> Result { block thunk; impl ordinary_impl }
 
-pub macro marked : [Result] (. -> Result) -> Result { trailing thunk; impl(fills) marked_impl }
+pub macro marked : [Result] (. -> Result) -> Result { block thunk; impl(fills) marked_impl }

@@ -9132,18 +9132,18 @@ pub macro poc : [A] A -> [B] B { impl other_helper; };
                 sources: BTreeMap::from([(path, source)]),
             })
         }
-        let baseline = surface("trailing thunk; trailing product else;");
+        let baseline = surface("block thunk; block product else;");
         for changed in [
             "",
-            "trailing product; trailing product else;",
-            "trailing thunk; trailing product otherwise;",
-            "trailing product else; trailing thunk;",
+            "block product; block product else;",
+            "block thunk; block product otherwise;",
+            "block product else; block thunk;",
         ] {
             assert_ne!(baseline, surface(changed), "{changed}");
         }
         assert_eq!(
             baseline,
-            surface("trailing thunk; // descriptor comment\ntrailing product else;")
+            surface("block thunk; // descriptor comment\nblock product else;")
         );
     }
 }

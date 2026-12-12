@@ -8,4 +8,4 @@ pure fn identity_impl(_ct: __Comptime__, _type: __Type__, value: __Checked_term_
 
 pub macro keep : [A] A -> A { impl identity_impl }
 
-pub macro block : [A] A -> A { trailing product; impl identity_impl }
+pub macro block : [A] A -> A { block product; impl identity_impl }

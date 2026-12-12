@@ -1942,7 +1942,7 @@ PatternLet ::= 'let' ('.' ParamPatternTuple | DotPlaceholderIntro) '=' Expr ';'
 ParamPatternElem ::= IDENT (':' Type)? | '_' (':' Type)? | ParamPatternTuple | IDENT ':' ParamPatternTuple
 ExistentialLet ::= 'let' '.' '(' ExistsBinder+ ExistentialLetBinder ')' '=' Expr ';'
 ExistentialLetBinder ::= IDENT | ParamPatternTuple
-TrailingBlockDecl ::= 'trailing' BlockExposure IDENT?
+TrailingBlockDecl ::= 'block' BlockExposure IDENT?
 BlockExposure ::= 'product' | 'thunk' | 'sequence'
 BlockPrefix ::= BlockValueArgs+
 BlockValueArgs ::= '(' (Expr (',' Expr)*)? ','? ')'

@@ -5037,7 +5037,7 @@ mod tests {
     fn natural_match_and_user_named_equivalent_recover_one_dispatch() {
         let m = optimize_one(
             "x/main",
-            "mod x/main; import match {macro match; fn match_checked} macro choose : [Source][Clauses] (Source & Clauses) -> [Target] Target { trailing product; impl(fills) match_checked } host type Left; host type Middle; host type Right; host fn chosen[A](payload: A) -> .; fn ordinary(value: Left | Middle | Right) { match (value) { (.(left: Left) { chosen(left) }, .(middle: Middle) { chosen(middle) }, .(right: Right) { chosen(right) }) } } fn renamed(value: Left | Middle | Right) { choose (value) { (.(left: Left) { chosen(left) }, .(middle: Middle) { chosen(middle) }, .(right: Right) { chosen(right) }) } }",
+            "mod x/main; import match {macro match; fn match_checked} macro choose : [Source][Clauses] (Source & Clauses) -> [Target] Target { block product; impl(fills) match_checked } host type Left; host type Middle; host type Right; host fn chosen[A](payload: A) -> .; fn ordinary(value: Left | Middle | Right) { match (value) { (.(left: Left) { chosen(left) }, .(middle: Middle) { chosen(middle) }, .(right: Right) { chosen(right) }) } } fn renamed(value: Left | Middle | Right) { choose (value) { (.(left: Left) { chosen(left) }, .(middle: Middle) { chosen(middle) }, .(right: Right) { chosen(right) }) } }",
         );
         for name in ["ordinary", "renamed"] {
             let body = fn_body(&m, name);

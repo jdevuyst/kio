@@ -32,4 +32,4 @@ pure fn do_checked(
 }
 
 /// Evaluates the receiver expression exactly once, then runs its sequence.
-pub macro do : [Receiver][Result] (Receiver & (Receiver -> Result)) -> Result { trailing sequence; impl(fills) do_checked }
+pub macro do : [Receiver][Result] (Receiver & (Receiver -> Result)) -> Result { block sequence; impl(fills) do_checked }

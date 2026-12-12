@@ -274,7 +274,7 @@ fn ufcs_refactor_finds_calls_inside_stages_and_reverse_computed_callees() {
     for source in [
         "mod m; fn run() { factory(f(f(a, b), c))(d).<r }",
         "mod m; macro wrap : . -> . { impl implementation } fn run() { wrap(f(f(a, b), c))(d) }",
-        "mod m; macro wrap : . -> . { trailing product; impl implementation } fn run() { wrap(f(f(a, b), c))(d) { () } }",
+        "mod m; macro wrap : . -> . { block product; impl implementation } fn run() { wrap(f(f(a, b), c))(d) { () } }",
     ] {
         let parsed = crate::pass::parser::parse(source).unwrap();
         let written = calls(&parsed);

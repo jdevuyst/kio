@@ -67,12 +67,12 @@ fixture("marked blocks multiline and comments", "mod controls; fn f() { outer\n 
   ["outer\n", "outer", identifier],
   ["fallback //", "fallback", identifier],
 ]);
-fixture("trailing descriptors are declaration local", "mod controls; macro form: . -> . { trailing thunk; impl helper; trailing product fallback; trailing sequence cleanup } fn f(trailing: ., sequence: .) { trailing; sequence }", [
-  ["trailing thunk", "trailing", keyword], ["thunk;", "thunk", keyword],
-  ["trailing product", "product", keyword], ["fallback;", "fallback", "keyword.control.kio"],
-  ["trailing sequence", "sequence", keyword], ["cleanup }", "cleanup", "keyword.control.kio"],
-  ["trailing: .", "trailing", identifier], ["sequence: .", "sequence", identifier],
-  ["{ trailing;", "trailing", identifier], ["; sequence }", "sequence", identifier],
+fixture("block descriptors are declaration local", "mod controls; macro form: . -> . { block thunk; impl helper; block product fallback; block sequence cleanup } fn f(block: ., trailing: ., sequence: .) { block; trailing; sequence }", [
+  ["block thunk", "block", keyword], ["thunk;", "thunk", keyword],
+  ["block product", "product", keyword], ["fallback;", "fallback", "keyword.control.kio"],
+  ["block sequence", "sequence", keyword], ["cleanup }", "cleanup", "keyword.control.kio"],
+  ["block: .", "block", identifier], ["trailing: .", "trailing", identifier], ["sequence: .", "sequence", identifier],
+  ["{ block;", "block", identifier], ["; trailing;", "trailing", identifier], ["; sequence }", "sequence", identifier],
 ]);
 fixture("unmarked control spellings are ordinary", "mod controls; fn f() { if(value); do(value); else(value) }", [
   ["if(value)", "if", functionName], ["do(value)", "do", functionName],

@@ -11152,7 +11152,7 @@
               "value": 2,
               "content": {
                 "type": "STRING",
-                "value": "trailing"
+                "value": "block"
               }
             }
           },

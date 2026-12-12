@@ -11,3 +11,7 @@ fn row(row: .) -> . {
   let local = row;
   local
 }
+
+macro form: . -> . { block product; impl helper; block thunk fallback }
+
+fn names(block: ., trailing: .) { block; trailing }

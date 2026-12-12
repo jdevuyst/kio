@@ -954,12 +954,12 @@ mod tests {
             (
                 Module,
                 "mod app; macro make: . { impl run; ",
-                vec!["captures", "trailing"],
+                vec!["captures", "block"],
             ),
             (
                 Module,
                 "mod app; macro make: . { impl run; captures name; ",
-                vec!["trailing"],
+                vec!["block"],
             ),
             (
                 Module,
@@ -1021,11 +1021,11 @@ mod tests {
             ("mod app; op _ + _ { ", vec!["impl"]),
             (
                 "mod app; macro make: . { ",
-                vec!["captures", "impl", "trailing"],
+                vec!["captures", "impl", "block"],
             ),
             (
                 "mod app; macro make: . { captures name; ",
-                vec!["impl", "trailing"],
+                vec!["impl", "block"],
             ),
             (
                 "mod app; op_var [* *] { ",
@@ -1096,7 +1096,7 @@ mod tests {
             (
                 Module,
                 "mod app; macro make: . { impl run; ".to_owned(),
-                vec!["captures", "trailing"],
+                vec!["captures", "block"],
             ),
             (
                 Signature,

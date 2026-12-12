@@ -8643,7 +8643,7 @@ next
     #[test]
     fn projected_user_call_survives_desugar_with_ordinary_children() {
         let mut module = parsed(
-            "mod x; macro invoke : (. -> .) -> . { trailing thunk; impl implementation } fn f() -> . { invoke { (); () } }",
+            "mod x; macro invoke : (. -> .) -> . { block thunk; impl implementation } fn f() -> . { invoke { (); () } }",
         );
         let scope = crate::pass::surface_registry::PackageBlockScope::from_modules(&[(
             std::path::PathBuf::from("x.kio"),

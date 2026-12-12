@@ -348,7 +348,7 @@ pub macro matching : [Source] Source -> [Target] Target { impl(fills) matching_i
 
 The call type is rendered by the ordinary type printer. Mixed value/type-binder function types keep the ordinary prefix-binder function-type spelling (`A -> [B] B -> A`); there is no separate macro-signature syntax.
 
-Declaration entries use semicolon separators. Canonical order is `captures`, then every `trailing` descriptor in its original relative order, then `impl`. The descriptor spells `trailing product`, `trailing thunk`, or `trailing sequence`, followed by its label when present. Other declaration entries may move around the descriptors in source, but the descriptors' relative order defines the call's block order and is never sorted.
+Declaration entries use semicolon separators. Canonical order is `captures`, then every `block` descriptor in its original relative order, then `impl`. The descriptor spells `block product`, `block thunk`, or `block sequence`, followed by its label when present. Other declaration entries may move around the descriptors in source, but the descriptors' relative order defines the call's block order and is never sorted.
 
 The fills marker is rendered as `impl(fills)` followed by exactly one space and
 the implementation's lexical value path. Ordinary mode renders `impl` followed

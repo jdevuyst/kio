@@ -6,4 +6,4 @@ pure fn identity_checked(_ct: __Comptime__, _type: __Type__, value: __Checked_te
   value
 }
 
-pub macro identity : [A] A -> A { trailing thunk; impl identity_checked }
+pub macro identity : [A] A -> A { block thunk; impl identity_checked }

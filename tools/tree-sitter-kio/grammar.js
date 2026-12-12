@@ -1201,7 +1201,7 @@ module.exports = grammar({
       )),
 
     trailing_block_clause: ($) => seq(
-      alias(kw("trailing"), $.keyword_declaration),
+      alias(kw("block"), $.keyword_declaration),
       alias(kw(choice("product", "thunk", "sequence")), $.keyword_declaration),
       optional(field("label", alias($.identifier, $.block_label))),
     ),

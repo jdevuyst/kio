@@ -1,0 +1,3 @@
+mod main;
+
+macro choose : (. -> .) -> . { trailing thunk; impl choose_impl }

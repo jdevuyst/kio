@@ -72,7 +72,7 @@ pure fn checked_impl(
 pub macro identity : [Source] Source -> [Target] Target { impl checked_impl }
 
 pub macro identity_block : [Source] Source -> [Target] Target {
-  trailing product;
+  block product;
   impl checked_impl
 }
 ```
@@ -127,7 +127,7 @@ pure fn keep_block(value: .) {
 }
 ```
 
-`trailing product` collects the block's expressions into one ordinary value:
+`block product` collects the block's expressions into one ordinary value:
 an empty block supplies unit, one entry supplies that entry unchanged, and
 several entries supply a product. The implementation receives the checked
 value, not a syntax tree. For example:
@@ -146,17 +146,17 @@ product layer.
 
 There are three ways for a declaration to expose a block:
 
-- `trailing product` supplies the expression value or product described above.
-- `trailing thunk` supplies an ordinary zero-argument function. Its local
+- `block product` supplies the expression value or product described above.
+- `block thunk` supplies an ordinary zero-argument function. Its local
   bindings and final expression form the function body; an empty block returns
   unit. The macro decides where that function is called.
-- `trailing sequence` supplies an ordinary polymorphic sequencing function.
+- `block sequence` supplies an ordinary polymorphic sequencing function.
   It receives a supplied step function and uses it for each `let x <- action;`
   binding or non-final action. Pure `let` bindings remain local, and the block
   ends with an explicit final action.
 
 Descriptors select how each block becomes a value. The first is unlabelled;
-later descriptors have distinct labels, such as `trailing thunk else`. Other
+later descriptors have distinct labels, such as `block thunk else`. Other
 declaration entries can appear between descriptors without changing their order.
 A block call supplies every declared block. Its final prefix value, if present,
 and the projected block values form one right-associated product for one

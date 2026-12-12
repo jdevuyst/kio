@@ -2870,7 +2870,7 @@
           "include": "#macro-captures"
         },
         {
-          "include": "#macro-trailing"
+          "include": "#macro-block-descriptor"
         },
         {
           "include": "#macro-impl"
@@ -2883,8 +2883,8 @@
         }
       ]
     },
-    "macro-trailing": {
-      "begin": "\\btrailing\\b",
+    "macro-block-descriptor": {
+      "begin": "\\bblock\\b",
       "beginCaptures": {
         "0": {
           "name": "keyword.declaration.kio"

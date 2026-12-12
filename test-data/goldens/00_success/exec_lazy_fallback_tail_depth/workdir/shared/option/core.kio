@@ -153,10 +153,10 @@ pure fn unwrap_or_lazy_checked(
 }
 
 /// Keeps a present value or calls the alternative thunk when absent.
-pub macro or_else_lazy : [A] (Option[A] & (. -> Option[A])) -> Option[A] { trailing thunk; impl(fills) or_else_lazy_checked }
+pub macro or_else_lazy : [A] (Option[A] & (. -> Option[A])) -> Option[A] { block thunk; impl(fills) or_else_lazy_checked }
 
 /// Extracts a present value or calls the default thunk when absent.
-pub macro unwrap_or_lazy : [A] (Option[A] & (. -> A)) -> A { captures Present.get; trailing thunk; impl(fills) unwrap_or_lazy_checked }
+pub macro unwrap_or_lazy : [A] (Option[A] & (. -> A)) -> A { captures Present.get; block thunk; impl(fills) unwrap_or_lazy_checked }
 
 /// `and_then` is `bind` with the arguments named for the fluent
 /// "if present, continue with" reading common at callsites.

@@ -12,4 +12,4 @@ pure fn relay_checked(
   (value, __fill__(ct, fills, result, __term_type__(ct, value)))
 }
 
-pub macro relay : [Input] Input -> [Result] Result { trailing product; impl(fills) relay_checked }
+pub macro relay : [Input] Input -> [Result] Result { block product; impl(fills) relay_checked }

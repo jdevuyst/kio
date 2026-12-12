@@ -39,7 +39,7 @@ pub(super) fn enrich(item: &mut CompletionItem, declaration: &UserMacroDef) {
             .blocks
             .iter()
             .map(|(kind, label)| format!(
-                "trailing {}{}",
+                "block {}{}",
                 exposure(*kind),
                 label
                     .as_ref()
@@ -93,7 +93,7 @@ pub(super) fn complete_labels(
         result.items.push(CompletionItem {
             label: label.clone(),
             kind: Some(CompletionItemKind::KEYWORD),
-            detail: Some(format!("trailing {} {label}", exposure(*kind))),
+            detail: Some(format!("block {} {label}", exposure(*kind))),
             text_edit: Some(CompletionTextEdit::Edit(TextEdit {
                 range: lsp_types::Range::new(
                     Position::new(range.start.line, range.start.character),

@@ -6407,9 +6407,9 @@ impl<'a> Parser<'a> {
                     implementation.is_none(),
                     "duplicate `impl` field in `macro` body",
                 ),
-                ("trailing", true, "trailing block descriptor"),
+                ("block", true, "trailing block descriptor"),
             ],
-            "expected `captures`, `impl`, or `trailing` field in `macro` body",
+            "expected `captures`, `impl`, or `block` field in `macro` body",
         )? {
             match field {
                 "captures" => {
@@ -6420,10 +6420,10 @@ impl<'a> Parser<'a> {
                     let (schedule, path, _) = self.parse_macro_implementation()?;
                     implementation = Some((schedule, path));
                 }
-                "trailing" => trailing_blocks.push(self.trailing_block_descriptor()?),
+                "block" => trailing_blocks.push(self.trailing_block_descriptor()?),
                 _ => unreachable!("named-entry dispatch selected a macro field"),
             }
-            self.block_separator(false, false, &["captures", "impl", "trailing"])?;
+            self.block_separator(false, false, &["captures", "impl", "block"])?;
         }
         let Some((schedule, implementation)) = implementation else {
             return Err(self.err_here("`macro` body requires an `impl` field"));
@@ -6438,7 +6438,7 @@ impl<'a> Parser<'a> {
     }
 
     fn trailing_block_descriptor(&mut self) -> Result<crate::ast::TrailingBlockDecl, Error> {
-        let start = self.expect_ident_named("trailing")?.start;
+        let start = self.expect_ident_named("block")?.start;
         self.cursor_choices(CursorSlot::Grammar, &["product", "thunk", "sequence"]);
         let (kind, span) = self.expect_ident()?;
         let exposure = match kind.as_str() {
@@ -6448,7 +6448,7 @@ impl<'a> Parser<'a> {
             _ => {
                 return Err(self.err(
                     span,
-                    "expected `product`, `thunk`, or `sequence` after `trailing`",
+                    "expected `product`, `thunk`, or `sequence` after `block`",
                 ));
             }
         };

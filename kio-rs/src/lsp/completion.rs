@@ -1120,7 +1120,7 @@ fn parse_module(source: &str) -> Option<Module<Surface>> {
 mod tests {
     #[test]
     fn block_snippet_uses_an_editable_prefix_region_and_ordered_descriptors() {
-        let source = "mod app; macro choose : (. & (. -> .)) -> . { trailing product; trailing thunk fallback; impl implementation } fn run() { cho }";
+        let source = "mod app; macro choose : (. & (. -> .)) -> . { block product; block thunk fallback; impl implementation } fn run() { cho }";
         let items = complete_at_marker(source, "{ cho");
         let item = items.iter().find(|item| item.label == "choose").unwrap();
         assert_eq!(
@@ -1139,7 +1139,7 @@ mod tests {
             item.detail
                 .as_ref()
                 .unwrap()
-                .contains("trailing thunk fallback")
+                .contains("block thunk fallback")
         );
         let shadowed = source.replace("fn run()", "fn run(choose: .)");
         let items = complete_at_marker(&shadowed, "{ cho");
@@ -1149,7 +1149,7 @@ mod tests {
             !local
                 .detail
                 .as_deref()
-                .is_some_and(|detail| detail.contains("trailing"))
+                .is_some_and(|detail| detail.contains("block "))
         );
         assert!(!items.iter().any(|item| item.label == "choose"
             && item.insert_text_format == Some(lsp_types::InsertTextFormat::SNIPPET)));
@@ -1157,7 +1157,7 @@ mod tests {
 
     #[test]
     fn block_snippet_defaults_to_no_prefix_and_edits_a_whole_argument_list() {
-        let source = "mod app; macro record : . -> . { trailing product; impl implementation } fn run() { rec }";
+        let source = "mod app; macro record : . -> . { block product; impl implementation } fn run() { rec }";
         let items = complete_at_marker(source, "{ rec");
         let snippet = items
             .iter()

@@ -11,4 +11,4 @@ pure fn arrange_impl(
 , inputs: __Checked_term__
 ) -> __Checked_term__ { __intrinsic_pair__(ct, left, inputs) }
 
-pub macro arrange : [A][B][C] A -> (B & C) -> (A & (B & C)) { trailing product; impl arrange_impl }
+pub macro arrange : [A][B][C] A -> (B & C) -> (A & (B & C)) { block product; impl arrange_impl }

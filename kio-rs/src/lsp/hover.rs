@@ -189,7 +189,7 @@ pub(crate) fn handle_hover_with_current(
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
                 value: format!(
-                    "```kio\ntrailing {kind} {name}\n```\n\nContinuation label of `{macro_name}`."
+                    "```kio\nblock {kind} {name}\n```\n\nContinuation label of `{macro_name}`."
                 ),
             }),
             range: Some(span_to_lsp_range(span, &line_index)),

@@ -1238,7 +1238,7 @@ fn walk_item(item: &ast::Item<ast::Surface>, raw: &[LexToken], overrides: &mut A
                 mark_leading_keyword(
                     raw,
                     block.meta.span,
-                    "trailing",
+                    "block",
                     TokenKind::KeywordDeclaration,
                     overrides,
                 );

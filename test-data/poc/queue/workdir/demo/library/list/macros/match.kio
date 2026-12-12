@@ -1330,4 +1330,4 @@ pure fn natural_match_checked(
 
 /// Selects a clause by the type of its parameter.
 /// For a value of type `A | B`, write `match(value) { .(a: A) { handle_a(a) }; .(b: B) { handle_b(b) } }`.
-pub macro match : [Source][Clauses] (Source & Clauses) -> [Target] Target { trailing product; impl(fills) natural_match_checked }
+pub macro match : [Source][Clauses] (Source & Clauses) -> [Target] Target { block product; impl(fills) natural_match_checked }

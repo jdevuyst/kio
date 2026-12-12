@@ -34,12 +34,12 @@ pure fn sequence_checked(ct: __Comptime__, _constructor: __Type__, _result: __Ty
   let body = __intrinsic_snd__(ct, __term_type__(ct, packet), packet);
   __term_call__(ct, __term_type__(ct, body), body, receiver)
 }
-pub macro packet : [A] A -> A { trailing product; impl identity_checked }
-pub macro packet_three : Triple -> Triple { trailing product; impl fixed_checked }
-pub macro curried : . -> (. & .) -> (. & .) { trailing product; impl curried_checked }
-pub macro curried_three : . -> (. & .) -> Triple { trailing product; impl pair_checked }
-pub macro enter : [R] Scope[R] { trailing thunk; impl(fills) enter_checked }
-pub macro sequence : [*F][R] (Bind[F] & Sequence[F][R]) -> F[R] { trailing sequence; impl sequence_checked }
+pub macro packet : [A] A -> A { block product; impl identity_checked }
+pub macro packet_three : Triple -> Triple { block product; impl fixed_checked }
+pub macro curried : . -> (. & .) -> (. & .) { block product; impl curried_checked }
+pub macro curried_three : . -> (. & .) -> Triple { block product; impl pair_checked }
+pub macro enter : [R] Scope[R] { block thunk; impl(fills) enter_checked }
+pub macro sequence : [*F][R] (Bind[F] & Sequence[F][R]) -> F[R] { block sequence; impl sequence_checked }
 "#;
 
 fn modules(consumer: &str) -> Vec<(PathBuf, Module<Surface>)> {
@@ -146,7 +146,7 @@ fn block_splices_project_prefix_values_before_every_block_argument() {
 #[test]
 fn block_splices_use_the_same_public_product_type_and_sequence_projection() {
     let provider = format!(
-        "{PROVIDER}\npub type Packet = Box[.] & . & (. -> .);\npub macro packed : ((Box[.] & .) & (. -> .)) -> Packet {{ trailing thunk; impl append_thunk_checked }}"
+        "{PROVIDER}\npub type Packet = Box[.] & . & (. -> .);\npub macro packed : ((Box[.] & .) & (. -> .)) -> Packet {{ block thunk; impl append_thunk_checked }}"
     );
     for body in [
         "box_pure(()).>packed(()) { () }",
@@ -176,7 +176,7 @@ fn block_splices_use_the_same_public_product_type_and_sequence_projection() {
 #[test]
 fn reverse_block_splice_scaffold_is_inserted_before_the_receiver() {
     let provider = format!(
-        "{PROVIDER}\npub macro two : Triple -> Triple {{ trailing product; trailing product next; impl fixed_checked }}"
+        "{PROVIDER}\npub macro two : Triple -> Triple {{ block product; block product next; impl fixed_checked }}"
     );
     let source =
         "mod consumer; import provider {macro two} fn result() -> . & . & . { two { () }.<() }";
@@ -528,12 +528,12 @@ fn prime_roundtrip(checked: &crate::prime::typer::ValidatedPrimePackage) {
 fn descriptor_labels_are_ordered_and_selected_by_exact_import() {
     let source = "mod consumer; import provider {macro packet} fn result() -> . { packet { () } }";
     for descriptor in [
-        "trailing product first;",
-        "trailing product; trailing product;",
-        "trailing product; trailing product next; trailing product next;",
+        "block product first;",
+        "block product; block product;",
+        "block product; block product next; block product next;",
     ] {
         let provider = PROVIDER.replace(
-            "[A] A -> A { trailing product;",
+            "[A] A -> A { block product;",
             &format!("[A] A -> A {{ {descriptor}"),
         );
         let mut input = modules(source);
@@ -548,8 +548,8 @@ fn descriptor_labels_are_ordered_and_selected_by_exact_import() {
         PathBuf::from("unrelated.kio"),
         parse(
             &PROVIDER.replace("mod provider;", "mod unrelated;").replace(
-                "[A] A -> A { trailing product;",
-                "[A] A -> A { trailing thunk;",
+                "[A] A -> A { block product;",
+                "[A] A -> A { block thunk;",
             ),
         )
         .unwrap(),
@@ -673,12 +673,12 @@ fn nonempty_thunk_requires_a_final_expression() {
 #[test]
 fn unused_descriptors_do_not_restrict_ordinary_public_calls() {
     for declaration in [
-        "pub macro unused : . -> . { trailing thunk; impl unit_checked }",
-        "pub macro unused : . -> . { trailing sequence; impl unit_checked }",
-        "pub macro unused : (. | .) -> . { trailing thunk; impl fixed_checked }",
-        "pub macro unused : (. -> .) -> . { trailing sequence; impl fixed_checked }",
-        "pub type Input = . -> .; pub macro unused : Input { trailing thunk; impl unit_checked }",
-        "pub macro unused : [R] Scope[R] { trailing thunk; trailing thunk else; impl(fills) enter_checked }",
+        "pub macro unused : . -> . { block thunk; impl unit_checked }",
+        "pub macro unused : . -> . { block sequence; impl unit_checked }",
+        "pub macro unused : (. | .) -> . { block thunk; impl fixed_checked }",
+        "pub macro unused : (. -> .) -> . { block sequence; impl fixed_checked }",
+        "pub type Input = . -> .; pub macro unused : Input { block thunk; impl unit_checked }",
+        "pub macro unused : [R] Scope[R] { block thunk; block thunk else; impl(fills) enter_checked }",
     ] {
         let provider = format!(
             "{PROVIDER}\npure fn unit_checked(ct: __Comptime__, _unit: __Checked_term__) -> __Checked_term__ {{ __term_unit__(ct) }}\n{declaration}"
@@ -688,7 +688,7 @@ fn unused_descriptors_do_not_restrict_ordinary_public_calls() {
         check_modules(input).unwrap_or_else(|error| panic!("{declaration}\n{error:?}"));
     }
     let provider = format!(
-        "{PROVIDER}\npure fn unit_checked(ct: __Comptime__, _unit: __Checked_term__) -> __Checked_term__ {{ __term_unit__(ct) }}\npub macro direct : . -> . {{ trailing thunk; trailing sequence next; impl unit_checked }}"
+        "{PROVIDER}\npure fn unit_checked(ct: __Comptime__, _unit: __Checked_term__) -> __Checked_term__ {{ __term_unit__(ct) }}\npub macro direct : . -> . {{ block thunk; block sequence next; impl unit_checked }}"
     );
     let mut input =
         modules("mod consumer; import provider {macro direct} fn result() { direct() }");
@@ -709,7 +709,7 @@ fn final_prefix_and_each_projected_product_stay_whole() {
         prime_roundtrip(&check(source).unwrap_or_else(|error| panic!("{source}\n{error:?}")));
     }
     let provider = format!(
-        "{PROVIDER}\npub macro two : [A] A -> A {{ trailing product; trailing product next; impl identity_checked }}"
+        "{PROVIDER}\npub macro two : [A] A -> A {{ block product; block product next; impl identity_checked }}"
     );
     for (body, result) in [
         ("two {} next {}", ". & ."),
@@ -730,7 +730,7 @@ fn final_prefix_and_each_projected_product_stay_whole() {
 #[test]
 fn projected_lambdas_use_their_product_components_expected_types() {
     let provider = format!(
-        "{PROVIDER}\npub type Packet[R] = . & (. -> R) & . & .;\npub macro packed : [R] Packet[R] -> Packet[R] {{ trailing thunk; trailing product after; impl identity_checked }}"
+        "{PROVIDER}\npub type Packet[R] = . & (. -> R) & . & .;\npub macro packed : [R] Packet[R] -> Packet[R] {{ block thunk; block product after; impl identity_checked }}"
     );
     let mut input = modules(
         "mod consumer; import provider {type Packet; macro packed} fn result() -> Packet[.] { packed() { () } after { (); () } }",
@@ -742,7 +742,7 @@ fn projected_lambdas_use_their_product_components_expected_types() {
 #[test]
 fn open_projected_types_keep_ordinary_call_constraints() {
     let provider = format!(
-        "{PROVIDER}\npub macro open_thunk : [A] A -> A {{ trailing thunk; impl identity_checked }}\npub macro open_sequence : [A] A -> A {{ trailing sequence; impl identity_checked }}"
+        "{PROVIDER}\npub macro open_thunk : [A] A -> A {{ block thunk; impl identity_checked }}\npub macro open_sequence : [A] A -> A {{ block sequence; impl identity_checked }}"
     );
     for consumer in [
         "mod consumer; import provider {macro open_thunk} fn result() -> . -> . { open_thunk { () } }",
@@ -761,7 +761,7 @@ fn open_projected_types_keep_ordinary_call_constraints() {
 #[test]
 fn zero_step_sequence_checks_its_projected_type_without_restricting_direct_calls() {
     let provider = format!(
-        "{PROVIDER}\npub macro open_sequence : [A] A -> A {{ trailing sequence; impl identity_checked }}"
+        "{PROVIDER}\npub macro open_sequence : [A] A -> A {{ block sequence; impl identity_checked }}"
     );
     for (bind, result, body) in [
         (".", ".", "()"),
@@ -804,7 +804,7 @@ fn zero_step_sequence_checks_its_projected_type_without_restricting_direct_calls
 #[test]
 fn mixed_descriptors_share_ordinary_goals_but_keep_sequence_shape() {
     let provider = format!(
-        "{PROVIDER}\npub type Twice[X] = X & X;\npub macro twice : [X] Twice[X] -> Twice[X] {{ trailing thunk; trailing thunk else; impl identity_checked }}\npub macro mixed : [X] Twice[X] -> Twice[X] {{ trailing thunk; trailing sequence next; impl identity_checked }}"
+        "{PROVIDER}\npub type Twice[X] = X & X;\npub macro twice : [X] Twice[X] -> Twice[X] {{ block thunk; block thunk else; impl identity_checked }}\npub macro mixed : [X] Twice[X] -> Twice[X] {{ block thunk; block sequence next; impl identity_checked }}"
     );
     let mut input = modules(
         "mod consumer; import provider {macro twice} fn result() -> (. -> .) & (. -> .) { twice { () } else { () } }",
@@ -825,7 +825,7 @@ fn mixed_descriptors_share_ordinary_goals_but_keep_sequence_shape() {
 #[test]
 fn earlier_value_and_forall_stages_remain_distinct() {
     let provider = format!(
-        "{PROVIDER}\npure fn first_checked(ct: __Comptime__, _a: __Type__, _source: __Checked_term__, _b: __Type__, packet: __Checked_term__) -> __Checked_term__ {{ __intrinsic_fst__(ct, __term_type__(ct, packet), packet) }}\npub macro staged : [A] A -> [B] (B & (. -> B)) -> B {{ trailing thunk; impl first_checked }}"
+        "{PROVIDER}\npure fn first_checked(ct: __Comptime__, _a: __Type__, _source: __Checked_term__, _b: __Type__, packet: __Checked_term__) -> __Checked_term__ {{ __intrinsic_fst__(ct, __term_type__(ct, packet), packet) }}\npub macro staged : [A] A -> [B] (B & (. -> B)) -> B {{ block thunk; impl first_checked }}"
     );
     for body in [
         "staged()(box_pure(())) { box_pure(()) }",
@@ -856,10 +856,10 @@ pure fn delayed_sequence_fills(ct: __Comptime__, fills: __Fill_ctx__, constructo
 pure fn delayed_sequence_checked(ct: __Comptime__, constructor: __Type__, result: __Type__, packet: __Checked_term__, _unit: __Checked_term__) -> __Checked_term__ {{
   sequence_checked(ct, constructor, result, packet)
 }}
-pub macro thunk_late : [R] (. & (. -> R)) -> . -> R {{ trailing thunk; impl delayed_thunk_checked }}
-pub macro thunk_fills : [R] (. & (. -> R)) -> . -> R {{ trailing thunk; impl(fills) delayed_thunk_fills }}
-pub macro sequence_late : [*F][R] (Bind[F] & Sequence[F][R]) -> . -> F[R] {{ trailing sequence; impl delayed_sequence_checked }}
-pub macro sequence_fills : [*F][R] (Bind[F] & Sequence[F][R]) -> . -> F[R] {{ trailing sequence; impl(fills) delayed_sequence_fills }}
+pub macro thunk_late : [R] (. & (. -> R)) -> . -> R {{ block thunk; impl delayed_thunk_checked }}
+pub macro thunk_fills : [R] (. & (. -> R)) -> . -> R {{ block thunk; impl(fills) delayed_thunk_fills }}
+pub macro sequence_late : [*F][R] (Bind[F] & Sequence[F][R]) -> . -> F[R] {{ block sequence; impl delayed_sequence_checked }}
+pub macro sequence_fills : [*F][R] (Bind[F] & Sequence[F][R]) -> . -> F[R] {{ block sequence; impl(fills) delayed_sequence_fills }}
 "#
     );
     for (name, prefix) in [
@@ -882,7 +882,7 @@ pub macro sequence_fills : [*F][R] (Bind[F] & Sequence[F][R]) -> . -> F[R] {{ tr
 #[test]
 fn sequence_projection_accepts_identity_and_constant_carriers() {
     let provider = format!(
-        "{PROVIDER}\npub type Identity_sequence[R] = ([A][B] (A & (A -> B)) -> B) -> R;\npub type Constant_sequence = ([A][B] (. & (A -> .)) -> .) -> .;\npub macro open_sequence : [A] A -> A {{ trailing sequence; impl identity_checked }}"
+        "{PROVIDER}\npub type Identity_sequence[R] = ([A][B] (A & (A -> B)) -> B) -> R;\npub type Constant_sequence = ([A][B] (. & (A -> .)) -> .) -> .;\npub macro open_sequence : [A] A -> A {{ block sequence; impl identity_checked }}"
     );
     for (result, body) in [
         ("Identity_sequence[.]", "()"),
@@ -903,7 +903,7 @@ fn sequence_projection_accepts_identity_and_constant_carriers() {
 #[test]
 fn constant_sequence_step_keeps_ordinary_unresolved_type_error() {
     let provider = format!(
-        "{PROVIDER}\npub type Identity_sequence[R] = ([A][B] (A & (A -> B)) -> B) -> R;\npub type Constant_sequence = ([A][B] (. & (A -> .)) -> .) -> .;\npub macro open_sequence : [A] A -> A {{ trailing sequence; impl identity_checked }}"
+        "{PROVIDER}\npub type Identity_sequence[R] = ([A][B] (A & (A -> B)) -> B) -> R;\npub type Constant_sequence = ([A][B] (. & (A -> .)) -> .) -> .;\npub macro open_sequence : [A] A -> A {{ block sequence; impl identity_checked }}"
     );
     // The constant carrier erases B from every argument and result equation.
     for source in [
@@ -931,10 +931,10 @@ fn projected_blocks_validate_on_ordinary_macro_output_applications() {
     let provider = format!(
         r#"{PROVIDER}
 pure fn identity_fills(_ct: __Comptime__, fills: __Fill_ctx__, _ty: __Type__, value: __Checked_term__) -> __Checked_term__ & __Fill_ctx__ {{ (value, fills) }}
-pub macro thunk_late : [A] A -> A {{ trailing thunk; impl identity_checked }}
-pub macro thunk_fills : [A] A -> A {{ trailing thunk; impl(fills) identity_fills }}
-pub macro sequence_late : [A] A -> A {{ trailing sequence; impl identity_checked }}
-pub macro sequence_fills : [A] A -> A {{ trailing sequence; impl(fills) identity_fills }}
+pub macro thunk_late : [A] A -> A {{ block thunk; impl identity_checked }}
+pub macro thunk_fills : [A] A -> A {{ block thunk; impl(fills) identity_fills }}
+pub macro sequence_late : [A] A -> A {{ block sequence; impl identity_checked }}
+pub macro sequence_fills : [A] A -> A {{ block sequence; impl(fills) identity_fills }}
 "#
     );
     for (name, block_type, body) in [
@@ -1012,8 +1012,8 @@ fn ignored_thunk_results_keep_ordinary_source_admission() {
         r#"{PROVIDER}
 pure fn ignore_checked(ct: __Comptime__, _result: __Type__, _body: __Checked_term__) -> __Checked_term__ {{ __term_unit__(ct) }}
 pure fn ignore_fills(ct: __Comptime__, fills: __Fill_ctx__, _result: __Type__, _body: __Checked_term__) -> __Checked_term__ & __Fill_ctx__ {{ (__term_unit__(ct), fills) }}
-pub macro ignored_late : [R] (. -> R) -> . {{ trailing thunk; impl ignore_checked }}
-pub macro ignored_fills : [R] (. -> R) -> . {{ trailing thunk; impl(fills) ignore_fills }}
+pub macro ignored_late : [R] (. -> R) -> . {{ block thunk; impl ignore_checked }}
+pub macro ignored_fills : [R] (. -> R) -> . {{ block thunk; impl(fills) ignore_fills }}
 "#
     );
     for name in ["ignored_late", "ignored_fills"] {

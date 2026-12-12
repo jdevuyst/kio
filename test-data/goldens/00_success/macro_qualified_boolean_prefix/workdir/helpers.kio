@@ -7,7 +7,7 @@ pure fn choose_impl(ct: __Comptime__, _inputs: __Checked_term__) -> __Checked_te
   __term_unit__(ct)
 }
 
-pub macro choose : (Bool & .) -> . { trailing product; impl choose_impl }
+pub macro choose : (Bool & .) -> . { block product; impl choose_impl }
 
 pub fn f(value: .) { value }
 

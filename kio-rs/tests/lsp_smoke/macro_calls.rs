@@ -254,7 +254,7 @@ fn lsp_macro_hover_and_signature_follow_provider_edits() {
         }
         let hover = send_hover(&mut lsp, &uri, line, head);
         let help = send_signature_help(&mut lsp, &uri, line, argument);
-        let descriptor = format!("trailing product {label}");
+        let descriptor = format!("block product {label}");
         let displayed = hover["contents"]["value"].as_str().expect("macro hover");
         assert!(
             displayed.contains(&descriptor) && displayed.contains(docs),

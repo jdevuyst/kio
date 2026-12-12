@@ -1,7 +1,7 @@
 ================================================================================
 block declarations preserve descriptor order around implementation
 ================================================================================
-macro choose: . -> . { trailing thunk; impl implementation; trailing thunk else }
+macro choose: . -> . { block thunk; impl implementation; block thunk else }
 --------------------------------------------------------------------------------
 
 (source_file
