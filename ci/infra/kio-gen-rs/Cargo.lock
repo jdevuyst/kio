@@ -52,7 +52,7 @@ dependencies = [
 
 [[package]]
 name = "kio-gen"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "rand",
  "rand_chacha",
