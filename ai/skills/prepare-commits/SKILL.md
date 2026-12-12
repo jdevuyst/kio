@@ -37,6 +37,37 @@ Keep a trailer for each human co-author and one per contributing agent type. Use
 
 Identify branches/worktrees/tags and later tasks that depend on old commits; propose how their references and evidence remain usable. State the recovery archive, author/committer timestamp policy, verification plan and any uncertain merge/reorder boundary. Ask for explicit approval of this exact rewrite range/grouping/order/messages; until approved, return the proposal without creating commits, rewriting refs or changing worktrees. A proposal-only request ends here.
 
+## Preserve published blog revisions
+
+Start with the proposed rewrite range. Inspect its commits and paths with
+`git log --full-history --name-status --find-renames <base>..<old-tip> -- docs/blog/`,
+including earlier names for a renamed post. If it contains an addition or edit
+already pushed to GitHub `main`, determine which revisions of that post reached
+readers before approving the grouping.
+
+Inspect the relevant successful `github-pages` deployments from standalone
+website and release workflows. Paginate the environment's deployments and
+their status histories. A deployment marked inactive can have an earlier
+success. Confirm which source revision supplied the deployed artifact. Compare
+the post's blob there (`git rev-parse <source>:<path>`) with its path history
+to identify the original commit that supplied each deployed revision. Follow
+renames and distinguish a later restoration of the same bytes from the earlier
+edit. Record the deployment and the supplying commit for each affected revision,
+including revisions since replaced on the site.
+
+Keep every supplying commit reachable by its original ID from `main`. If the
+deployment history or the source of a revision cannot be established cheaply
+and reliably, protect the affected commits that added or edited the post on
+GitHub `main`. A later edit awaiting its first deployment remains eligible for
+regrouping under the ordinary shared-history approval rules. Plan the rewrite
+after the protected commits or use a follow-up commit. Corrections to a post
+follow the [blog editorial rules](../../topics/docs.md#blog-posts).
+
+Check `git merge-base --is-ancestor <supplying-commit> <proposed-tip>` for
+every protected ID before updating `main`, then repeat against the verified
+remote `main` tip after the push. A tag, an archive or a replacement commit
+with identical post contents can survive even when this ancestry check fails.
+
 ## Execute only the approved preparation
 
 Use one local recovery archive per consolidation, named

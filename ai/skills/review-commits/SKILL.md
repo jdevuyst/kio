@@ -41,6 +41,10 @@ For each commit in the window:
 Verify each blog post occupies its own publication commit, with only directly
 related assets or harnesses. Other posts and unrelated changes belong separately.
 
+For rewritten history, apply the [published blog ancestry check](../prepare-commits/SKILL.md#preserve-published-blog-revisions)
+even when the final post text is identical. Verify the original commits that
+supplied deployed revisions against the proposed tip.
+
 For publication commits introducing or changing blog posts, verify that
 [`review-blog-post`](../review-blog-post/SKILL.md) succeeded on the final post
 contents before DCO sign-off.

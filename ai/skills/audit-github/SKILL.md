@@ -169,6 +169,17 @@ recovery machinery retained after its stated purpose has ended.
   the published source and its runs. Test the distinction between tags and branch
   history: a proposed `main` that drops a previous release commit must fail the
   ancestry check even if every release tag is intact.
+- Exercise the [published blog ancestry check](../prepare-commits/SKILL.md#preserve-published-blog-revisions)
+  with a post's first deployment, a deployed edit and a later pushed edit
+  awaiting deployment. Include a superseded successful deployment. Check that
+  a rewrite dropping either published revision's original commit fails even
+  with identical final contents and a recovery ref. Verify that an ordinary
+  authorized rewrite can regroup the undeployed edit, and that unavailable
+  deployment evidence protects the affected edits on GitHub `main`.
+- Exercise pre-publication cleanup with a superseded SHA, a new dispatch on
+  the same SHA, and a successful retry within the original run. Verify that
+  only fully superseded separate runs qualify for deletion. A partial replacement
+  can leave the old run as the sole evidence for another platform.
 - Check the point-of-no-return guidance against a partially published release.
   Can the user tell which artifacts are already public and decide whether to
   interrupt the remaining uploads?

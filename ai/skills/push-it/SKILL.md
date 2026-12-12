@@ -38,4 +38,6 @@ No `--force`. An exact `--force-with-lease` requires a separately approved
 range/ref/dependent-consumer plan: either a shared development branch, or the
 suffix of a shared branch covered by the [unreleased-candidate repair policy](../publish-release/SKILL.md#repairing-an-unreleased-candidate).
 For a release repair, recheck channel occupancy and match the remote tip to the
-approved lease immediately before pushing.
+approved lease immediately before pushing. When the approved rewrite includes
+blog changes on `main`, run the [published blog ancestry check](../prepare-commits/SKILL.md#preserve-published-blog-revisions)
+before the push and against the actual remote tip afterward.

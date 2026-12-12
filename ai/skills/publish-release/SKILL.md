@@ -364,6 +364,9 @@ contains. Resolve each published release to its source commit (peel annotated
 tags) and check `git merge-base --is-ancestor` against the proposed tip before
 pushing and the actual remote `main` tip afterward. Verify the release refs
 also retain their object IDs. Preserve their artifacts and publication records.
+Apply the [published blog ancestry check](../prepare-commits/SKILL.md#preserve-published-blog-revisions)
+to the proposed suffix as well. A website deployment can publish a post or an
+edit between Kio releases.
 Reuse the consolidation archive, preserve attribution and verify the final tree
 against the tested repair. Before updating a shared
 ref, obtain explicit approval for the range, destination, dependent-ref handling
@@ -374,12 +377,21 @@ including the preparation and credential preflights. A focused rerun can
 diagnose the original failure. It does not validate the rest of the replacement
 candidate.
 
-Include obsolete candidate runs in the cleanup proposal for either amendment.
-After replacement validation succeeds, preserve useful failure evidence and any
-needed artifacts, then delete the authorized runs for the superseded SHAs,
-including successful preflights whose only purpose was to validate that candidate.
-Keep unrelated runs and publication provenance. Verify the resulting run list and
-report any residue.
+#### Superseded validation runs
+
+Once replacement validation succeeds, clean up the separate runs it superseded.
+After a force-push this can include successful preflights for the old candidate.
+On the same SHA, a fresh dispatch can supersede an earlier failed or cancelled
+run if it covers all the checks for which that run still provides evidence.
+For example, a successful macOS-only run still needs the original run if that
+is where Linux and Windows passed.
+
+GitHub's **Re-run jobs** adds an attempt to the same run ID. Keep the whole run
+when a later attempt supplies the accepted result. Before deleting a separate
+run, verify what it actually published, preserve useful failure evidence and
+needed artifacts, and confirm deletion authority for that run ID. Retain every
+run that performed an irreversible publication. Verify the resulting run list
+and report any residue.
 
 #### Aborting a release attempt
 
