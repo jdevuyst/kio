@@ -60,7 +60,7 @@ Subcommands:
   fmt [--check] [<path>...]
                        Format formattable Markdown Kiodoc snippets
                        using their Kiodoc harness context.
-  build [--md] [--html]
+  build [--md] [--html] [--check]
                        Validate, then render a per-module documentation
                        site. --html (default) renders HTML; --md renders
                        Markdown; both may be passed.
@@ -137,18 +137,20 @@ error.
 See {base}/specs/cli.md#kio-doc-fmt---check-path for full command
 behavior.";
 
-const HELP_BUILD_TEMPLATE: &str = "Usage: kio doc build [--md] [--html]
+const HELP_BUILD_TEMPLATE: &str = "Usage: kio doc build [--md] [--html] [--check]
 
 Validate the current package's Kiodoc content (as `kio doc check`),
 then render a per-module documentation site.
 
+  --check  compare selected sites without writing them. Report missing,
+           changed and extra files. Exit 41 if they differ.
   --html   render an HTML site to the build block's `docs.html`
            directory (default `out/docs/`). This is the default
            when no format flag is given.
   --md     render a Markdown site to the build block's `docs.md_out`
            directory (default `out/docs-md/`).
 
-Both flags may be passed; both formats are then rendered. Reads the
+Pass both format flags to render both sites. Reads the
 `docs` field of the `build { ... }` block in the package's
 <name>.pkg.kio. Validation and rendering always cover the whole
 package — `kio doc build` deliberately takes no <path> filter, because
@@ -159,8 +161,8 @@ Options:
 
 Exit codes (per {base}/specs/exit-codes.md): 0 on validation pass and
 successful rendering; 70 on Kiodoc contract violation or snippet check
-exit mismatch; 40 when the package file is missing, its build block
-declares no `docs` field, or rendering fails; 2 on CLI usage error.
+exit mismatch. A missing package or rendering error returns 40.
+Packages without a `docs` field are skipped. Invalid usage returns 2.
 
 See {base}/specs/cli.md#kio-doc-build---md---html for full command behavior.";
 
@@ -430,6 +432,7 @@ fn find_package_file(dir: &Path) -> Option<PathBuf> {
 
 /// `kio doc build` — validate, then render the documentation site.
 fn run_build(args: &[String]) -> ExitCode {
+    let mut check = false;
     let mut want_html = false;
     let mut want_md = false;
     for arg in args {
@@ -438,6 +441,7 @@ fn run_build(args: &[String]) -> ExitCode {
                 crate::help::print(HELP_BUILD_TEMPLATE, false);
                 return ExitCode::Success;
             }
+            "--check" => check = true,
             "--html" => want_html = true,
             "--md" => want_md = true,
             other => {
@@ -454,6 +458,9 @@ fn run_build(args: &[String]) -> ExitCode {
                 return ExitCode::Usage;
             }
         }
+    }
+    if check {
+        crate::cache::policy::disable_for_process();
     }
     // HTML is the default when no format flag is given.
     if !want_html && !want_md {
@@ -513,10 +520,8 @@ fn run_build(args: &[String]) -> ExitCode {
     crate::cmd::package_fanout::run(
         &dirs,
         "kio doc build",
-        |dir, cap| doc_build_one_package(dir, want_html, want_md, cap),
-        |acc, next| {
-            if acc != ExitCode::Success { acc } else { next }
-        },
+        |dir, cap| doc_build_one_package(dir, want_html, want_md, check, cap),
+        crate::cmd::output_check::combine,
     )
 }
 
@@ -527,6 +532,7 @@ fn doc_build_one_package(
     package_root: &Path,
     want_html: bool,
     want_md: bool,
+    check: bool,
     cap: &mut CapturedOutput,
 ) -> ExitCode {
     let config = match resolve_docs_config_at(package_root, false) {
@@ -554,8 +560,18 @@ fn doc_build_one_package(
 
     let html_out = want_html.then_some(config.html_out.as_path());
     let md_out = want_md.then_some(config.md_out.as_path());
-    match render::build(&config.package_root, &config.md_dir, html_out, md_out) {
+    let expected = check.then(crate::cmd::output_check::Generated::default);
+    match render::render(
+        &config.package_root,
+        &config.md_dir,
+        html_out,
+        md_out,
+        expected.as_ref(),
+    ) {
         Ok(()) => {
+            if let Some(outputs) = expected {
+                return outputs.compare(package_root, cap, "kio doc build");
+            }
             // Report the output directories package-relative — a
             // machine-independent message that golden tests can pin.
             let rel = |p: &Path| -> PathBuf {

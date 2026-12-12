@@ -43,6 +43,7 @@ fn every_published_exit_code_has_its_own_section() {
         ExitCode::Bridge,
         ExitCode::Dep,
         ExitCode::Build,
+        ExitCode::BuildDiff,
         ExitCode::TestFailure,
         ExitCode::FmtDiff,
         ExitCode::DocError,

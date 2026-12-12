@@ -343,6 +343,7 @@ fn render_zsh() -> String {
             ));
             out.push_str("\\\n");
             out.push_str("                        '--skip-unsupported-targets[skip unavailable backends in default selection]' \\\n");
+            out.push_str("                        '--check[compare generated files without writing them]' \\\n");
             out.push_str("                        '-h[show help]' '--help[show help]' \\\n");
             out.push_str("                        '*:target name:'\n");
         } else if s.subs.is_empty() {
@@ -527,6 +528,7 @@ mod tests {
                 "--package",
                 "--pkg",
                 "--skip-unsupported-targets",
+                "--check",
                 "--ignore-warning"
             ]
         );

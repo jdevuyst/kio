@@ -15,6 +15,7 @@ The following rules specify which category applies when a condition could plausi
 - Totality errors include strict-positivity violations, alias-only cycles within recursive groups, and structural recursion that fails to decrease.
 - Bridge errors concern the current package’s host contract. Examples include a glob matching no module, an omitted host-bearing module, or an exposed signature reaching an unexposed type. A dependency error concerns resolution of a cross-package dependency, including an invalid path to its package file, a local module-root collision, or failure to collect or parse that dependency. See [Dependency files](package.md#dependency-files).
 - Build errors include invalid target settings, missing package or build declarations, duplicate targets, unavailable explicitly selected targets, and failures during backend emission.
+- A successful generation with missing, changed or extra files under `kio build --check` or `kio doc build --check` returns `41`. A build or validation failure keeps its own status even when another package has stale output.
 - A failed equivalence check has the test-failure status. A malformed Kiodoc harness, directive, fence or output binding, or an example that returns a different status than declared, has the documentation-check status. See the [Kiodoc contract](kiodoc.md).
 
 <!-- markdownlint-disable-next-line MD033 -->
@@ -55,7 +56,7 @@ Codes are grouped by concern, not by pipeline position:
 - `1x` — compile errors (single-package: parse, import, name-res, type, macro, totality).
 - `2x` — bridge errors (issues with the current package's `<name>.pkg.kio`).
 - `3x` — dependency / resolution errors (resolving a `<local>.dep.kio` cross-package dependency into the consumer package). Code `30` is the reserved code for this tier; `31`–`39` are reserved for later finer-grained distinctions.
-- `4x` — build errors (target resolution and backend failures in `kio build`).
+- `4x` — build errors (`40`) and generated output differences (`41`).
 - `5x` — test errors (`kio test` runtime failures: an `equiv` block didn't verify, etc.).
 - `6x` — fmt-check tier (`kio fmt --check` found differences). Code `60` is defined; `61`–`69` are reserved.
 - `7x` — doc-check tier (`kio doc` found a markdown / snippet-validation failure). Code `70` is defined; `71`–`79` are reserved.

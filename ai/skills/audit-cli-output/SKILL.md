@@ -171,6 +171,11 @@ surface-vocabulary rule.
 
 ### B4. Terminal behavior and redirected streams
 
+Check `build --check` and `doc build --check` on matching, missing, changed
+and extra files. Check format and target selection, stable path order and
+status 41. Verify the outputs remain untouched, including a missing output
+directory. A generation or validation failure must keep its own status.
+
 Use the [implementation checklist](../../topics/implementation.md#cli-presentation)
 for each changed command family. Record the executable, destination streams,
 environment and observed exit status. Exercise the installed CLI as well as

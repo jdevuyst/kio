@@ -67,6 +67,16 @@ pub fn build(
     html_out: Option<&Path>,
     md_out: Option<&Path>,
 ) -> Result<(), RenderError> {
+    render(package_root, md_dir, html_out, md_out, None)
+}
+
+pub(super) fn render(
+    package_root: &Path,
+    md_dir: &Path,
+    html_out: Option<&Path>,
+    md_out: Option<&Path>,
+    expected: Option<&crate::cmd::output_check::Generated>,
+) -> Result<(), RenderError> {
     let site = site::build_site(package_root, md_dir).map_err(RenderError::Site)?;
     let package_file_source = read_package_file_source(package_root);
 
@@ -75,7 +85,10 @@ pub fn build(
             &site,
             md_dir,
             package_file_source.as_deref(),
-            out,
+            SiteOutput {
+                root: out,
+                expected,
+            },
             Format::Html,
         )?;
     }
@@ -84,7 +97,10 @@ pub fn build(
             &site,
             md_dir,
             package_file_source.as_deref(),
-            out,
+            SiteOutput {
+                root: out,
+                expected,
+            },
             Format::Markdown,
         )?;
     }
@@ -121,11 +137,10 @@ fn write_site(
     site: &Site,
     md_dir: &Path,
     package_file_source: Option<&str>,
-    out_dir: &Path,
+    out: SiteOutput<'_>,
     format: Format,
 ) -> Result<(), RenderError> {
-    fs::create_dir_all(out_dir)
-        .map_err(|e| RenderError::Io(format!("creating {}: {e}", out_dir.display())))?;
+    out.directory(out.root)?;
 
     // Build the navigation model once — shared across every page.
     let nav = build_nav(site);
@@ -148,8 +163,7 @@ fn write_site(
 
     // Index page.
     let index_body = render_index(site, format);
-    write_page(
-        out_dir,
+    out.page(
         "index",
         &nav_wrap(&index_body, &nav, "index", format),
         format,
@@ -165,8 +179,7 @@ fn write_site(
             "package-boundary",
             format,
         );
-        write_page(
-            out_dir,
+        out.page(
             "package-boundary",
             &nav_wrap(&body, &nav, "package-boundary", format),
             format,
@@ -177,8 +190,7 @@ fn write_site(
     for module in &site.modules {
         let scope = &module_scopes[module.module_path.as_str()];
         let body = render_module_page(module, &site.index, Some(scope), format);
-        write_page(
-            out_dir,
+        out.page(
             &module.url_stem,
             &nav_wrap(&body, &nav, &module.url_stem, format),
             format,
@@ -194,8 +206,7 @@ fn write_site(
             &boundary_scope,
             format,
         );
-        write_page(
-            out_dir,
+        out.page(
             &tutorial.url_stem,
             &nav_wrap(&body, &nav, &tutorial.url_stem, format),
             format,
@@ -204,7 +215,7 @@ fn write_site(
 
     // HTML: ship the static assets (or the author's override).
     if format == Format::Html {
-        write_assets(md_dir, out_dir)?;
+        out.assets(md_dir)?;
     }
     Ok(())
 }
@@ -273,65 +284,71 @@ fn url_prefix(url_stem: &str) -> String {
     "../".repeat(depth)
 }
 
-/// Write one page file under `out_dir`, creating parent directories.
-fn write_page(
-    out_dir: &Path,
-    url_stem: &str,
-    content: &str,
-    format: Format,
-) -> Result<(), RenderError> {
-    let rel = format!("{url_stem}{}", format.ext());
-    let path = out_dir.join(&rel);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| RenderError::Io(format!("creating {}: {e}", parent.display())))?;
-    }
-    fs::write(&path, content)
-        .map_err(|e| RenderError::Io(format!("writing {}: {e}", path.display())))?;
-    Ok(())
+/// Both modes consume the same pages, built-in assets and author overrides.
+struct SiteOutput<'a> {
+    root: &'a Path,
+    expected: Option<&'a crate::cmd::output_check::Generated>,
 }
 
-/// Write the HTML site's static assets to `<out_dir>/_assets/`. If
-/// the markdown source tree carries a `_assets/` directory, its
-/// files override the built-in defaults.
-fn write_assets(md_dir: &Path, out_dir: &Path) -> Result<(), RenderError> {
-    let assets_dir = out_dir.join("_assets");
-    fs::create_dir_all(&assets_dir)
-        .map_err(|e| RenderError::Io(format!("creating {}: {e}", assets_dir.display())))?;
-    fs::write(assets_dir.join("style.css"), assets::STYLE_CSS)
-        .map_err(|e| RenderError::Io(format!("writing style.css: {e}")))?;
-    fs::write(assets_dir.join("nav.js"), assets::NAV_JS)
-        .map_err(|e| RenderError::Io(format!("writing nav.js: {e}")))?;
-    // Author override: copy any files from a source `_assets/` dir
-    // on top of the defaults.
-    let src_assets = md_dir.join("_assets");
-    if src_assets.is_dir() {
-        copy_dir_flat(&src_assets, &assets_dir)?;
-    }
-    Ok(())
-}
-
-/// Copy every regular file from `src` into `dst` (one level; nested
-/// directories under `_assets/` are copied recursively).
-fn copy_dir_flat(src: &Path, dst: &Path) -> Result<(), RenderError> {
-    for entry in
-        fs::read_dir(src).map_err(|e| RenderError::Io(format!("reading {}: {e}", src.display())))?
-    {
-        let entry =
-            entry.map_err(|e| RenderError::Io(format!("reading {}: {e}", src.display())))?;
-        let path = entry.path();
-        let name = path.file_name().unwrap_or_default();
-        let target = dst.join(name);
-        if path.is_dir() {
-            fs::create_dir_all(&target)
-                .map_err(|e| RenderError::Io(format!("creating {}: {e}", target.display())))?;
-            copy_dir_flat(&path, &target)?;
-        } else {
-            fs::copy(&path, &target)
-                .map_err(|e| RenderError::Io(format!("copying {}: {e}", path.display())))?;
+impl SiteOutput<'_> {
+    fn directory(&self, path: &Path) -> Result<(), RenderError> {
+        if self.expected.is_none() {
+            fs::create_dir_all(path)
+                .map_err(|e| RenderError::Io(format!("creating {}: {e}", path.display())))?;
         }
+        Ok(())
     }
-    Ok(())
+
+    fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), RenderError> {
+        if let Some(expected) = self.expected {
+            expected.write(self.root, path, bytes);
+        } else {
+            fs::write(path, bytes)
+                .map_err(|e| RenderError::Io(format!("writing {}: {e}", path.display())))?;
+        }
+        Ok(())
+    }
+
+    fn page(&self, url_stem: &str, content: &str, format: Format) -> Result<(), RenderError> {
+        let path = self.root.join(format!("{url_stem}{}", format.ext()));
+        if let Some(parent) = path.parent() {
+            self.directory(parent)?;
+        }
+        self.write(&path, content.as_bytes())
+    }
+
+    fn assets(&self, md_dir: &Path) -> Result<(), RenderError> {
+        let dst = self.root.join("_assets");
+        self.directory(&dst)?;
+        self.write(&dst.join("style.css"), assets::STYLE_CSS.as_bytes())?;
+        self.write(&dst.join("nav.js"), assets::NAV_JS.as_bytes())?;
+        let src = md_dir.join("_assets");
+        if src.is_dir() {
+            self.copy_assets(&src, &dst)?;
+        }
+        Ok(())
+    }
+
+    fn copy_assets(&self, src: &Path, dst: &Path) -> Result<(), RenderError> {
+        let reading = |e| RenderError::Io(format!("reading {}: {e}", src.display()));
+        for entry in fs::read_dir(src).map_err(reading)? {
+            let entry = entry.map_err(reading)?;
+            let path = entry.path();
+            let target = dst.join(entry.file_name());
+            if path.is_dir() {
+                self.directory(&target)?;
+                self.copy_assets(&path, &target)?;
+            } else if self.expected.is_some() {
+                let bytes = fs::read(&path)
+                    .map_err(|e| RenderError::Io(format!("reading {}: {e}", path.display())))?;
+                self.write(&target, &bytes)?;
+            } else {
+                fs::copy(&path, &target)
+                    .map_err(|e| RenderError::Io(format!("copying {}: {e}", path.display())))?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Read the package's `*.pkg.kio` source, if present.

@@ -327,7 +327,7 @@ The signature advisory applies only to a whole-package check.
 Transpiles one or more packages to one or more compilation targets declared in the `build { ... }` block of `<name>.pkg.kio`.
 
 ```text
-kio build [--package NAME]... [--skip-unsupported-targets] [TARGET]...
+kio build [--check] [--package NAME]... [--skip-unsupported-targets] [TARGET]...
 ```
 
 Every positional argument is a target name. `--package` is repeatable and
@@ -371,6 +371,20 @@ either package. Repeated names select the same package or target only once.
 3. For each selected target, hand the target block's key/value map to the backend explicitly named in its header, independently of the target name.
 4. Each backend validates its keys (unknown keys are an error) and writes output under the target's `out` directory (relative to the package root).
 5. `--skip-unsupported-targets` only affects implicit selection (no target names). When set, a target whose backend isn't recognized by this build of `kio` is skipped instead of erroring; each skip emits `warning[skipped-unsupported-target]: skipping target '<name>': no backend in this kio build` on stderr unless that warning is ignored. Control characters in the target name are escaped. Exit 0 if every target that did run succeeded, including the case where every target was skipped. Explicitly selected targets with an unsupported backend still error. The flag suppresses unsupported-backend skips only — other build-time failures remain errors: duplicate target names, key-validation errors, codegen errors, and runtime audits. Malformed manifests and module parse / use / type errors retain their corresponding compile-time error categories.
+
+With `--check`, Kio generates the selected targets in memory and compares
+their files with the selected output directories on disk. The same package
+and target selectors, signatures and source checks apply. Kio leaves the
+outputs and caches untouched. It skips the write probes used to reserve
+output directories. A successful comparison does not establish that the
+caller has permission to write there.
+
+The comparison reports each missing, changed or extra file on standard
+output, in path order within each package. File contents must match byte
+for byte. Empty directories and file timestamps do not affect the result.
+A symbolic link in an output tree is a difference. Kio does not descend
+through it. The command returns `0` for a match and `41` for differences.
+An error building or reading a selected target takes precedence over `41`.
 
 The contract for per-backend output layout and incremental behavior is backend-specific and documented alongside each backend in [`specs/backends/`](backends/) ([`backends/js.md`](backends/js.md), [`backends/rust.md`](backends/rust.md)).
 
@@ -544,13 +558,16 @@ site.
 - `--md` renders a Markdown site to the build block's `docs.md_out`
   directory (default `out/docs-md/`).
 
-Both flags may be passed in one invocation; both formats are then
-rendered. The rendered site's structure, URL scheme, and anchor
+Pass both format flags to render both sites. Add `--check` to validate
+and compare each selected site using the [build comparison rules](#kio-build).
+This includes the final HTML assets after any overrides in the source tree.
+An unselected format has no effect on the comparison. The rendered site's structure, URL scheme, and anchor
 format are specified in [`kiodoc.md`](kiodoc.md) § Rendered output.
 
 **Exit codes.** Per [`exit-codes.md`](exit-codes.md):
 
-- `0` — validation passed, and (for `build`) rendering succeeded.
+- `0` — validation passed, rendering succeeded when requested and any selected checks matched.
+- `41` — `kio doc build --check` found missing, changed or extra output files.
 - `70` — at least one Kiodoc contract violation (undeclared
   harness, multi-`@NAME` on one fence, forward harness reference,
   duplicate harness declaration, repeated attribute, unknown
@@ -561,8 +578,7 @@ format are specified in [`kiodoc.md`](kiodoc.md) § Rendered output.
   or `kio doc fmt` found an invalid or unmappable Markdown snippet).
 - `60` — `kio doc fmt --check` found at least one Markdown file
   whose formattable snippets are not canonical.
-- `40` — build error: the package has no package file, or its
-  build block declares no `docs` field, or rendering failed.
+- `40` — no package was found or the site could not be rendered. The build skips packages without a `docs` field.
 - `2` — CLI usage error (an unknown flag or subcommand).
 
 **Diagnostics map back to source.** When a snippet's `kio check`

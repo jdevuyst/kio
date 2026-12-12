@@ -60,6 +60,162 @@ fn assert_success(label: &str, output: &Output) {
     );
 }
 
+#[test]
+fn build_comparison_errors_take_precedence_over_differences() {
+    for (name, binary) in binaries() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        write_skip_package(&root.join("a"), "a", r#"target js { out "out/js" }"#);
+        write_skip_package(
+            &root.join("b"),
+            "b",
+            r#"target unsupported { out "out/b" }"#,
+        );
+        let result = run(&binary, root, &["build", "--check"]);
+        assert_eq!(result.status.code(), Some(40), "{name} {result:?}");
+        assert!(!root.join("a/out").exists());
+        assert!(!root.join("b/out").exists());
+    }
+}
+
+fn expect_differences(output: &Output, words: &[&str]) {
+    let report = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(41), "{report}");
+    for word in words {
+        assert!(report.contains(word), "{report} should mention {word}");
+    }
+}
+
+#[test]
+fn build_comparison_preserves_the_selected_outputs() {
+    for (name, binary) in binaries() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        write_skip_package(
+            root,
+            "app",
+            r#"
+            target js { out "generated/js" };
+            target kio-prime { out "generated/prime" }
+        "#,
+        );
+        expect_differences(
+            &run(&binary, root, &["build", "--check", "js"]),
+            &["missing", "generated", "js"],
+        );
+        assert!(!root.join("generated").exists());
+        assert_success(name, &run(&binary, root, &["build"]));
+        assert_success(name, &run(&binary, root, &["build", "--check"]));
+        let extra = root.join("generated/js/sub/extra.txt");
+        write(&extra, "user");
+        assert_success(
+            name,
+            &run(&binary, root, &["build", "kio-prime", "--check"]),
+        );
+        let output = root.join("generated/js");
+        let file = fs::read_dir(&output)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.is_file() && p.extension().is_some())
+            .min()
+            .unwrap();
+        write(&file, "old");
+        let compare = || {
+            run(
+                &binary,
+                root,
+                &["build", "--package", "app", "--check", "js"],
+            )
+        };
+        expect_differences(
+            &compare(),
+            &[
+                "changed",
+                "extra",
+                "extra.txt",
+                file.file_name().unwrap().to_str().unwrap(),
+            ],
+        );
+        assert_eq!(fs::read(&file).unwrap(), b"old");
+        fs::remove_file(&file).unwrap();
+        expect_differences(&compare(), &["missing", "extra.txt"]);
+        assert!(!file.exists());
+        assert_eq!(fs::read(&extra).unwrap(), b"user");
+        assert_eq!(
+            run(&binary, root, &["build", "--check", "absent"])
+                .status
+                .code(),
+            Some(40)
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn compare_reports_links_without_entering_them() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let binary = test_binary!("kio");
+    write_skip_package(root, "app", r#"target js { out "out/js/" }"#);
+    assert_success("build", &run(&binary, root, &["build"]));
+    std::os::unix::fs::symlink(root, root.join("out/js/cycle")).unwrap();
+    let diff = run(&binary, root, &["build", "--check"]);
+    expect_differences(&diff, &["extra", "cycle"]);
+    assert_eq!(String::from_utf8(diff.stdout).unwrap().lines().count(), 1);
+    assert!(root.join("out/js/cycle").is_symlink());
+}
+
+#[test]
+fn doc_build_comparison_includes_assets_and_only_selected_formats() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let binary = test_binary!("kio");
+    write_skip_package(
+        root,
+        "app",
+        r#"docs { md "docs"; html "site"; md_out "book" }"#,
+    );
+    write(&root.join("docs/guide.md"), "# Hello\n");
+    write(&root.join("docs/_assets/style.css"), "custom");
+    let html = || run(&binary, root, &["doc", "build", "--check"]);
+    let both = || {
+        run(
+            &binary,
+            root,
+            &["doc", "build", "--md", "--check", "--html"],
+        )
+    };
+    expect_differences(&both(), &["missing", "index.md", "index.html", "style.css"]);
+    assert!(!root.join("site").exists() && !root.join("book").exists());
+    assert_success(
+        "doc build",
+        &run(&binary, root, &["doc", "build", "--html", "--md"]),
+    );
+    assert_success("matching", &both());
+    write(&root.join("book/index.md"), "outdated");
+    assert_success("default HTML", &html());
+    write(&root.join("site/old.html"), "unrelated");
+    fs::remove_file(root.join("site/_assets/style.css")).unwrap();
+    expect_differences(
+        &both(),
+        &[
+            "missing",
+            "style.css",
+            "extra",
+            "old.html",
+            "changed",
+            "index.md",
+        ],
+    );
+    assert_eq!(fs::read(root.join("site/old.html")).unwrap(), b"unrelated");
+    assert_eq!(fs::read(root.join("book/index.md")).unwrap(), b"outdated");
+    assert!(!root.join("site/_assets/style.css").exists());
+}
+
 fn public_files(dir: &Path) -> Vec<String> {
     let mut files = fs::read_dir(dir)
         .unwrap_or_else(|error| panic!("read {}: {error}", dir.display()))

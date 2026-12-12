@@ -69,6 +69,7 @@ pub(super) const COMMANDS: &[Subcommand] = &[
             "--package",
             "--pkg",
             "--skip-unsupported-targets",
+            "--check",
             "--ignore-warning",
         ],
         subs: &[],
@@ -157,7 +158,7 @@ pub(super) const COMMANDS: &[Subcommand] = &[
 ];
 
 pub(super) const DOC_FMT_FLAGS: &[&str] = &["--check"];
-pub(super) const DOC_BUILD_FLAGS: &[&str] = &["--md", "--html"];
+pub(super) const DOC_BUILD_FLAGS: &[&str] = &["--md", "--html", "--check"];
 
 fn visible(prime_only: bool) -> impl Iterator<Item = &'static Subcommand> {
     COMMANDS

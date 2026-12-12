@@ -28,6 +28,8 @@ pub enum ExitCode {
     /// Finer `31`–`39` can factor out later.
     Dep,
     Build,
+    /// Code or documentation rendered successfully but differs from disk.
+    BuildDiff,
     /// `kio test`: at least one `equiv` block did not verify (its
     /// `term`s reduced to ≥2 distinct normal forms, or otherwise
     /// failed cleanly). Per `specs/exit-codes.md`'s `5x` tier.
@@ -77,6 +79,7 @@ impl ExitCode {
             ExitCode::Bridge => 20,
             ExitCode::Dep => 30,
             ExitCode::Build => 40,
+            ExitCode::BuildDiff => 41,
             ExitCode::TestFailure => 50,
             ExitCode::FmtDiff => 60,
             ExitCode::DocError => 70,

@@ -34,6 +34,10 @@ or export the tree for browsing and searching with local tools. Run
   use [the tooling tutorial](docs/tutorials/tooling.md) for the development loop.
   Check saved files with `kio check`, format with `kio fmt`, and verify laws
   with `kio test` as appropriate to the project.
+- If the project commits generated files, consider `kio build --check` and
+  `kio doc build --check` with the project's targets and site formats.
+  Status `41` means the generated files differ. Review extra files before
+  removing them.
 - Prefer surface syntax in ordinary programs. Use the tutorials and guides
   for tuples, nominal types, rows, branching, recursion, and imported macros;
   raw intrinsics belong in investigations of the explicit core.

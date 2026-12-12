@@ -17,6 +17,7 @@ pub mod fmt;
 pub(crate) mod grammar;
 pub mod init;
 pub mod module_selector;
+pub(crate) mod output_check;
 pub mod package_fanout;
 pub(crate) mod progress;
 

@@ -285,7 +285,17 @@ fn first_signature_describes_the_empty_baseline_and_keeps_the_statuses() {
 fn selected_targets_are_canonical_and_buildable() {
     let dir = TempPkg::new();
     let root = dir.path();
-    let targets = ["js", "rust", "kio-prime"];
+    let targets = [
+        "js",
+        "ts",
+        "python",
+        "go",
+        "java",
+        "haskell",
+        "rust",
+        "swift",
+        "kio-prime",
+    ];
     let mut args = vec!["init", "sample", "--no-git", "--no-skill", "--target=rust"];
     for target in targets {
         args.extend(["--target", target]);
@@ -293,6 +303,11 @@ fn selected_targets_are_canonical_and_buildable() {
     success(root, &args);
     success(root, &["fmt", "--check"]);
     success(root, &["build"]);
+    success(root, &["build", "--check"]);
+    success(root, &["sig", "stage", "--force"]);
+    success(root, &["sig", "commit"]);
+    success(root, &["build"]);
+    success(root, &["build", "--check"]);
     for target in targets {
         assert!(root.join("out").join(target).is_dir());
     }

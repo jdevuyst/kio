@@ -104,7 +104,7 @@ mod cache_work_counters {
 }
 
 const HELP_TEMPLATE: &str =
-    "Usage: kio build [--ignore-warning KEYWORD]... [--package NAME]... [--skip-unsupported-targets] [TARGET]...
+    "Usage: kio build [--check] [--ignore-warning KEYWORD]... [--package NAME]... [--skip-unsupported-targets] [TARGET]...
 
 Transpile package(s) to one or more compilation targets.
 
@@ -122,6 +122,8 @@ between target names; all selectors apply to the whole invocation.
 Use -- before a target name beginning with a hyphen.
 
 Options:
+  --check         Compare selected outputs without writing them. Report missing,
+                  changed and extra files. Exit 41 if they differ.
   --package NAME  Select a discovered package by name; repeatable.
   --pkg NAME      Alias for --package.
   --ignore-warning KEYWORD  Hide this warning kind; repeatable.
@@ -148,6 +150,7 @@ struct BuildOptions {
     help: bool,
     warnings: WarningPolicy,
     skip_unsupported: bool,
+    check: bool,
     targets: Vec<String>,
     packages: Vec<String>,
 }
@@ -173,6 +176,10 @@ fn parse_options(args: &[String]) -> Result<BuildOptions, String> {
                 }
                 "--ignore-warning" => {
                     options.warnings.ignore(args.next().map(String::as_str))?;
+                    continue;
+                }
+                "--check" => {
+                    options.check = true;
                     continue;
                 }
                 "--skip-unsupported-targets" => {
@@ -216,6 +223,10 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         crate::help::print(HELP_TEMPLATE, prime_only);
         return ExitCode::Success;
     }
+    if options.check {
+        // A package may put the cache inside a selected output.
+        crate::cache::policy::disable_for_process();
+    }
     let target_ids = &options.targets;
 
     let cwd = match std::env::current_dir() {
@@ -249,14 +260,19 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         eprintln!("error: {message}");
         return ExitCode::Build;
     }
-    let output_guard =
-        match output_guard::validate(&plans).and_then(output_guard::OutputGuard::admit) {
-            Ok(guard) => guard,
-            Err(message) => {
-                eprintln!("error: {message}");
-                return ExitCode::Build;
-            }
-        };
+    let output_guard = match output_guard::validate(&plans).and_then(|guard| {
+        if options.check {
+            Ok(guard)
+        } else {
+            guard.admit()
+        }
+    }) {
+        Ok(guard) => guard,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return ExitCode::Build;
+        }
+    };
 
     crate::cmd::package_fanout::run(
         &package_dirs,
@@ -288,6 +304,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         |acc, next| match (acc, next) {
             (ExitCode::Success, _) => next,
             (ExitCode::WarningsDenied, code) if code != ExitCode::Success => code,
+            (ExitCode::BuildDiff, _) => super::output_check::combine(acc, next),
             _ => acc,
         },
     )
@@ -510,7 +527,7 @@ fn build_one_package(
         root_pkg.package(),
         pkg_dir,
         &selected,
-        TargetIo::DISK,
+        TargetIo::Disk,
     );
 
     let advisory = if let Some(prepared) = &prepared_build_signature {
@@ -560,8 +577,12 @@ fn build_one_package(
     // `SharedRoutedPackage`. Each
     // backend that recovers consumes this shared `Package<Routed>` instead
     // of recomputing the route + capability passes per target.
-    let routed = SharedRoutedPackage::new(root_pkg, &enriched_cache, &root_label)
+    let expected = options.check.then(super::output_check::Generated::default);
+    let mut routed = SharedRoutedPackage::new(root_pkg, &enriched_cache, &root_label)
         .with_signature(prepared_build_signature.as_ref());
+    if let Some(outputs) = &expected {
+        routed.io = TargetIo::Compare(outputs);
+    }
 
     // Compute the shared routed package on this thread, up front,
     // whenever more than one target is selected — before the rayon
@@ -670,13 +691,27 @@ fn build_one_package(
         }
     }
 
-    workspace.operational_warnings.finish(
+    let status = workspace.operational_warnings.finish(
         &workspace.root_key.package_name,
         pkg_dir,
         &workspace.warnings,
         false,
         policy,
-    )
+    );
+    if status == ExitCode::Success
+        && let Some(outputs) = expected
+    {
+        return outputs.compare(
+            pkg_dir,
+            cap,
+            if prime_only {
+                "kio-prime build"
+            } else {
+                "kio build"
+            },
+        );
+    }
+    status
 }
 
 // =========================================================================
@@ -795,7 +830,7 @@ impl<'a> SharedRoutedPackage<'a> {
             package_label,
             routed: std::sync::OnceLock::new(),
             signature: None,
-            io: TargetIo::DISK,
+            io: TargetIo::Disk,
         }
     }
 
@@ -901,8 +936,10 @@ pub(crate) fn target_naming_advisories(target: &TargetBlock) -> Vec<(NativeNamin
 /// A target's signature input and output destination. The disk path keeps
 /// the existing cache and preflight; a collected target touches neither.
 #[derive(Clone, Copy)]
-struct TargetIo<'a> {
-    memory: Option<&'a MemoryOutput<'a>>,
+enum TargetIo<'a> {
+    Disk,
+    Collect(&'a MemoryOutput<'a>),
+    Compare(&'a super::output_check::Generated),
 }
 
 #[derive(Default)]
@@ -912,24 +949,30 @@ struct MemoryOutput<'a> {
 }
 
 impl TargetIo<'_> {
-    const DISK: Self = Self { memory: None };
-
     fn read_signature(self, cwd: &Path, package: &str) -> Result<Option<String>, BackendError> {
-        if let Some(output) = self.memory {
+        if let Self::Collect(output) = self {
             return Ok(output.signature.map(str::to_owned));
         }
         read_sig_content(cwd, package)
     }
 
     fn prepare(self, path: &Path) -> Result<(), BackendError> {
-        if self.memory.is_none() {
-            prepare_target_dir(path)?;
+        match self {
+            Self::Disk => prepare_target_dir(path)?,
+            Self::Compare(generated) => {
+                generated.write(
+                    path,
+                    &path.join(crate::package_collection::DISCOVERY_SKIP_MARKER),
+                    b"",
+                );
+            }
+            Self::Collect(_) => {}
         }
         Ok(())
     }
 
     fn create_dir(self, path: &Path) -> Result<(), BackendError> {
-        if self.memory.is_none() {
+        if matches!(self, Self::Disk) {
             fs::create_dir_all(path).map_err(|error| {
                 BackendError::Build(format!("cannot create `{}`: {error}", DisplayPath(path)))
             })?;
@@ -943,7 +986,11 @@ impl TargetIo<'_> {
         path: &Path,
         content: impl AsRef<[u8]>,
     ) -> Result<(), BackendError> {
-        if let Some(output) = self.memory {
+        if let Self::Compare(generated) = self {
+            generated.write(root, path, content.as_ref());
+            return Ok(());
+        }
+        if let Self::Collect(output) = self {
             let relative = path
                 .strip_prefix(root)
                 .expect("emitted file belongs to this target");
@@ -1076,9 +1123,7 @@ pub(crate) fn collect_target(
         signature,
         ..MemoryOutput::default()
     };
-    let io = TargetIo {
-        memory: Some(&output),
-    };
+    let io = TargetIo::Collect(&output);
     let prepared = prepare_signature_for_selected_targets(root.package(), cwd, &[target], io);
     let mut routed =
         SharedRoutedPackage::new(root, &enriched_cache, &label).with_signature(prepared.as_ref());

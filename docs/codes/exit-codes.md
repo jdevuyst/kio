@@ -57,6 +57,10 @@ Kio could not resolve a dependency of the package. Check the dependency source, 
 
 Kio could not build a selected target. Check the package file, target name, backend options and output paths in the report. See [Package files and bridges](../guides/pkg.md).
 
+## 41. Generated files differ
+
+`kio build --check` or `kio doc build --check` found missing, changed or extra files. Review extra files first. A normal code build replaces the selected output directories. Run the same command without `--check` to regenerate the selected outputs.
+
 ## 50. Test failure
 
 `kio test` could not verify an equivalence claim. Compare the residual terms printed for the failing claim. See [Testing with equiv](../guides/equiv.md).
