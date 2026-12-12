@@ -2207,7 +2207,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     /// Derive the on-disk file path for a module from its declared
-    /// `module a/b;` path: `a/b.kio`. Per `specs/package.md`
+    /// `mod a/b;` path: `a/b.kio`. Per `specs/package.md`
     /// § Module-name rules, the declared segments equal the file's
     /// path relative to the package root, with `.kio` stripped — the
     /// package name is not prepended.

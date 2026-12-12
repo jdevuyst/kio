@@ -276,7 +276,7 @@ pub fn parse_lazy(source: &str) -> Result<LazyModule, Error> {
     Ok(module)
 }
 
-/// Lex and parse a `.kio` module file: a single `module <path>;`
+/// Lex and parse a `.kio` module file: a single `mod <path>;`
 /// module.
 pub fn parse_module_file(source: &str) -> Result<ModuleFile, Error> {
     let skeleton = lex_and_build(source)?;
@@ -4491,10 +4491,8 @@ pub fn main() -> . { () }
 
     #[test]
     fn malformed_brace_body_in_package_style_module() {
-        // Same case as above but with a package-qualified module
-        // path (`module a/b/c/main`) and longer surrounding text.
-        // Verifies the recovery error span is still anchored to
-        // the malformed `{` and not to position 0.
+        // A longer module path must not shift the span away from
+        // the malformed opening brace.
         let source = "mod parser_recovery_localized/main;
 
 fn broken() -> . { (
@@ -5897,12 +5895,40 @@ fn ok() -> . { () }
     }
 
     #[test]
+    fn boolean_aliases_share_the_expression_marker_and_span() {
+        for (marker, expected) in [(".t", true), (".f", false)] {
+            let declaration = format!("lit flag = {marker};");
+            let source = format!("mod x; {declaration}");
+            for module in [p(&source), p_header(&source)] {
+                let Item::LiteralAlias(alias, _) = &module.items[0] else {
+                    panic!("expected a literal alias");
+                };
+                let crate::ast::LiteralAliasValue::Bool { value, span } = &alias.value else {
+                    panic!("expected a Boolean literal");
+                };
+                assert_eq!(*value, expected);
+                assert_eq!(&source[span.start as usize..span.end as usize], marker);
+                assert!(crate::pretty::pretty_module(&module).contains(&declaration));
+            }
+        }
+        for rhs in [
+            ". t",
+            ".\nf",
+            ".// keep\nt",
+            ".other",
+            "true",
+            "false",
+            ".t[Bool]",
+        ] {
+            let source = format!("mod x; lit flag = {rhs};");
+            p_err(&source);
+        }
+    }
+
+    #[test]
     fn literal_alias_rejects_expression_body() {
         let msg = p_err("mod x; lit logger = ();");
-        assert!(
-            msg.contains("expected a bare literal token"),
-            "unexpected: {msg}"
-        );
+        assert!(msg.contains("expected a bare literal"), "unexpected: {msg}");
     }
 
     #[test]
@@ -8975,7 +9001,7 @@ op_var [* *] {{ foldr cons nil; }};"
 
     #[test]
     fn block_unit_prefix_can_be_parenthesized() {
-        let m = p("mod x; fn f() -> . { do({}) { () } }");
+        let m = p("mod x; fn f() -> . { do(()) { () } }");
         let Item::FnDef(d) = &m.items[0] else {
             panic!("expected fn");
         };
@@ -9746,12 +9772,19 @@ op_var [* *] {{ foldr cons nil; }};"
     }
 
     #[test]
-    fn empty_braces_are_unit() {
-        let m = p("mod x; fn make() -> . { {} }");
-        let Item::FnDef(d) = &m.items[0] else {
+    fn parenthesized_unit_and_empty_trailing_blocks_have_distinct_syntax() {
+        for expression in ["()", "(,,)"] {
+            let module = p(&format!("mod x; fn make() {{ {expression} }}"));
+            let Item::FnDef(def) = &module.items[0] else {
+                panic!("expected fn");
+            };
+            assert!(matches!(def.body, Expr::Unit { .. }));
+        }
+        let module = p("mod x; fn make() { collect {} }");
+        let Item::FnDef(def) = &module.items[0] else {
             panic!("expected fn");
         };
-        assert!(matches!(d.body, Expr::Unit { .. }));
+        assert!(matches!(def.body, Expr::BlockCall { .. }));
     }
 
     fn assert_user_macro_name(src: &str, expected: &str) {

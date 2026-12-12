@@ -250,14 +250,6 @@ const EXPR_FORMS: &[ExprForm] = &[
         root_tag: "tuple",
     },
     ExprForm {
-        id: "empty-braces",
-        grammar: "BraceUnit",
-        declarations: "",
-        source: "{}",
-        // Empty braces denote unit.
-        root_tag: "unit",
-    },
-    ExprForm {
         id: "conditional",
         grammar: "BlockMacroCall",
         declarations: "",
@@ -1471,7 +1463,7 @@ fn precedence_and_scope_boundaries_accept_only_explicit_composition() {
     }
 
     let grouped = parse_eager_and_lazy(
-        "mod matrix; fn subject() -> . { do({}) { context_final } }",
+        "mod matrix; fn subject() -> . { do(()) { context_final } }",
         "grouped-unit-prefix",
     );
     assert!(matches!(
@@ -1768,7 +1760,6 @@ const MONITORED_GRAMMAR: &[&str] = &[
     "FixedOperatorUse",
     "OpUsePart",
     "TupleLit",
-    "BraceUnit",
     "BlockMacroCall",
     "NeutralBlock",
     "NeutralBinding",
@@ -1895,7 +1886,7 @@ ExprSuffix += DotSpliceSuffix | ReverseSpliceSuffix | OperatorTail
 ValueApplication ::= '(' (Expr (',' Expr)*)? ')'
 TypeApplication ::= '[' Type ']'
 ExprAtom ::= LiteralCall | '(' ')' | '(' Expr ')' | ValuePath | FnExpr
-ExprAtom += Thunk | TupleLit | BraceUnit | MacroCall | BlockMacroCall | PlaceholderLambda | RecCall | ComptimeLiteral
+ExprAtom += Thunk | TupleLit | MacroCall | BlockMacroCall | PlaceholderLambda | RecCall | ComptimeLiteral
 ExprAtom += VariadicLiteral | ClosedFixedOpExpr
 ComptimeLiteral ::= '__' (BoolLit | STR_LIT) '__' '(' Expr ')'
 LiteralCall ::= (INT_LIT | FLOAT_LIT | STR_LIT+ | BoolLit) '[' Type ']'
@@ -1918,7 +1909,6 @@ ClosedFixedOpExpr ::= FixedOperatorUse
 FixedOperatorUse ::= OpUsePart+
 OpUsePart ::= FixedOpToken | Expr
 TupleLit ::= '(' Expr ',' Expr (',' Expr)* ','? ')'
-BraceUnit ::= '{' ','* '}'
 BlockMacroCall ::= MacroHead BlockPrefix? NeutralBlock LabelledBlock* FinalElidedBlock?
 NeutralBlock ::= '{' ';'* ((NeutralBinding | Expr ';') ';'*)* Expr? '}'
 NeutralBinding ::= LetStmt | PatternLet | ExistentialLet | NeutralBind

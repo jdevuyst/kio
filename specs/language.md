@@ -430,8 +430,10 @@ Commas are not product type syntax. `A & B` is the type of the two-component pro
 
 **Same call to a known callee.** `foo(3, 5)` and `foo((3, 5))` both pass `Product(3, 5)` to `foo`. Likewise `baz(3, 5)` and `baz((3, 5))`. Call sites are structural, not name-driven. Higher-order positions use the product-domain function type; ABI wrappers may still adapt between a backend's positional call convention and the local product value.
 
-The zero-component product is the unit value `()`, whose type is `.`. A
-completely empty direct/prefix argument list contributes that Unit value. A
+The zero-component product is the unit value `()`, whose type is `.`.
+The comma rule also admits `(,,)`. Empty braces and comma-only braces
+are invalid in expression position.
+A completely empty direct/prefix argument list contributes that Unit value. A
 function type `. -> R` has unit domain, so direct `f()` and `f(())` both pass
 the unit product to a monomorphic unit-domain function. UFCS has no written
 empty-list form: omit the list when the receiver is the only value, or write
@@ -1455,7 +1457,7 @@ The top level of a module supports these declaration forms:
 - **`fn`** — function bindings.
 - **`rec(loop)`** — surface-only recursive function groups that lower to an ordinary loop function (see [Recursive functions](#recursive-functions)).
 - **`type`** — transparent type aliases (see [Type and literal aliases](#type-and-literal-aliases)).
-- **`lit`** — literal aliases, a surface-only way to name bare literal tokens (see [Type and literal aliases](#type-and-literal-aliases)).
+- **`lit`** — literal aliases, a surface-only way to name unannotated literals (see [Type and literal aliases](#type-and-literal-aliases)).
 - **`macro`** — user-defined macros selected explicitly and called by local name (see [User-defined macros](#user-defined-macros)).
 - **`op` and `op_var`** — user-defined fixed and variadic operator bindings (see [Operators](#operators)).
 - **`equiv`** — compile-time equivalence checks consumed by `kio test` (see [Equivalence claims](#equivalence-claims-equiv)).
@@ -1486,7 +1488,7 @@ A direct consequence: an ordinary **`fn` cannot refer to itself**, because its o
 Kio has two transparent alias forms:
 
 - **`type`** names a structural type expression.
-- **`lit`** names one bare literal token for reuse in expression position.
+- **`lit`** names one unannotated literal for reuse in expression position.
 
 Both forms end with a semicolon and are private by default; prefix with **`pub`** to export.
 
@@ -1522,7 +1524,7 @@ alias does not mint a new member or change reduction.
 
 *Surface only; desugars to Kio'.*
 
-A **literal alias** binds a lowercase name to one bare literal token. A bare reference expands to the stored literal; `name[Type]` expands to the stored literal carrying the written literal-call annotation. Expansion happens at the Surface → Desugared boundary, before Kio' reaches the resolver or typer.
+A **literal alias** binds a lowercase name to one unannotated literal. A bare reference expands to the stored literal; `name[Type]` expands to the stored literal carrying the written literal-call annotation. Expansion happens at the Surface → Desugared boundary, before Kio' reaches the resolver or typer.
 
 ```kio
 lit max_size = 100;
@@ -1533,13 +1535,12 @@ fn hello() -> String { greeting[String] }
 ```
 
 After expansion, `hello` is identical to one where `"hello"[String]` is written directly. A literal alias declaration itself carries no type; the literal is typed only after expansion, using its explicit annotation or
-concrete context at the use site. The provider contributes the token, not a
-preselected carrier.
+concrete context at the use site. The provider supplies the literal. Its carrier is determined at the use site.
 
 **Restrictions** (parser-enforced):
 
 - The declaration name follows the value-name rule.
-- The right-hand side is exactly one literal token: string, integer, float, or bool.
+- The right-hand side is one string, integer, floating-point, or Boolean literal. For a Boolean, write `.t` or `.f` with no space between the dot and the letter.
 - Adjacent string-literal folding does not apply in a `lit` declaration body; write the complete string in one token.
 - A literal alias is referenced bare or with one singleton carrier annotation,
   `x[T]`. Value calls `x()` and `x(y)` are errors. Empty `x[]` and comma-list
@@ -1564,7 +1565,7 @@ an existing expansion.
 
 **Shadowing.** A local binder (`let`, `fn` value-parameter, `match` clause parameter) with the same name as a literal alias shadows the alias within the binder's scope; references to that name inside the scope are the local, not the alias.
 
-**Hygiene.** A literal alias body has no free names. Imported literal aliases expand from the exported declaration's stored literal token, so adding declarations to a module body cannot change the meaning of an existing consumer's literal-alias expansion.
+**Hygiene.** A literal alias body has no free names. Imported literal aliases expand from the exported declaration's stored literal, so adding declarations to a module body cannot change the meaning of an existing consumer's literal-alias expansion.
 
 **Why not a general value-binding form?** A literal alias is deliberately narrower than a transparent source rewrite for arbitrary expressions. Users wanting an evaluation-bearing "constant" or shared computation reach for a `fn` — already exists, already pins evaluation semantics, already runs at well-defined sites (every call is explicit).
 

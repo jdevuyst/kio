@@ -11,7 +11,8 @@ trap 'rm -rf "$scratch"' EXIT INT TERM HUP
 REAL_GIT=$(command -v git)
 REAL_FIND=$(command -v find)
 REAL_AWK=$(command -v awk)
-export REAL_GIT REAL_FIND REAL_AWK
+REAL_SED=$(command -v sed)
+export REAL_GIT REAL_FIND REAL_AWK REAL_SED
 mkdir -p "$scratch/bin" "$scratch/tracked/workdir/out" \
   "$scratch/generated/workdir" "$scratch/empty/workdir" "$scratch/absent" \
   "$scratch/tracked/draft/workdir" "$scratch/tmp space\\literal"
@@ -52,6 +53,12 @@ printf 'awk\n' >> "$TRACE/awk"
 [ "${FAULT:-}" != classify ] || exit 2
 exec "$REAL_AWK" "$@"
 EOF
+cat > "$scratch/bin/sed" <<'EOF'
+#!/bin/sh
+printf 'sed\n' >> "$TRACE/sed"
+[ "${FAULT:-}" != locale-classify ] || exit 2
+exec "$REAL_SED" "$@"
+EOF
 cat > "$scratch/bin/verify" <<'EOF'
 #!/bin/sh
 test "$#" -eq 1 || exit 2
@@ -59,7 +66,7 @@ printf '%s\n' "$1" >> "$TRACE/verified"
 [ "$1" != "${REJECT_FILE:-}" ] || exit 1
 [ "${REJECT:-0}" = 0 ]
 EOF
-chmod +x "$scratch/bin/git" "$scratch/bin/find" "$scratch/bin/awk" "$scratch/bin/verify"
+chmod +x "$scratch/bin/git" "$scratch/bin/find" "$scratch/bin/awk" "$scratch/bin/sed" "$scratch/bin/verify"
 
 # Header classification is intentionally lexical: a later module line and a
 # leading block comment are not selected. Files after a blank/line comment are.
@@ -88,6 +95,7 @@ run_check() {
   case_root=$1 expected=$2
   : > "$TRACE/git"
   : > "$TRACE/awk"
+  : > "$TRACE/sed"
   : > "$TRACE/verified"
   : > "$TRACE/found"
   actual=0
@@ -166,7 +174,8 @@ if [ -s "$TRACE/stdout" ] || [ -s "$TRACE/stderr" ]; then
   fail 'unexpected successful output'
 fi
 [ "$(wc -l < "$TRACE/git" | tr -d ' ')" -eq 2 ] || fail 'per-file Git queries returned'
-[ "$(wc -l < "$TRACE/awk" | tr -d ' ')" -eq 1 ] || fail 'header classification is not one pass'
+[ "$(wc -l < "$TRACE/awk" | tr -d ' ')" -eq 1 ] || fail 'header discovery is not one pass'
+[ "$(wc -l < "$TRACE/sed" | tr -d ' ')" -eq 1 ] || fail 'header classification is not one pass'
 # Expected identities come from the fixture, not the production header filter.
 # shellcheck disable=SC2016 # This is an awk program, not shell interpolation.
 "$REAL_AWK" '
@@ -223,6 +232,7 @@ expect_fault git-list "$scratch/tracked" 'cannot list tracked'
 expect_fault traversal "$scratch/tracked" 'cannot discover'
 expect_fault read "$scratch/generated" 'cannot read'
 expect_fault classify "$scratch/tracked" 'cannot classify'
+expect_fault locale-classify "$scratch/tracked" 'cannot classify'
 
 # C-quoted Git records take exact literal queries, not a pathname decoder.
 printf 'mod quoted;\n' > "$scratch/tracked/workdir/quote\"name.kio"
@@ -266,11 +276,11 @@ unset MODEL_PRECOMPOSE NFC NFD
 
 # Exercise available caller locales without changing the check's environment.
 mkdir -p "$scratch/locale/workdir"
-printf '\342\200\203mod spaced;\n' > "$scratch/locale/workdir/unicode.kio"
 for locale_name in C C.UTF-8; do
   if LC_ALL="$locale_name" locale charmap >/dev/null 2>&1; then
     LC_ALL=$locale_name
     export LC_ALL
+    printf '\342\200\203mod spaced;\n' > "$scratch/locale/workdir/unicode.kio"
     # POSIX sed supplies the independent character-class oracle used by the
     # original first-line filter, including non-ASCII leading whitespace.
     first_line=$(sed -n 's/^[[:space:]]*//; p; q' "$scratch/locale/workdir/unicode.kio")
@@ -278,7 +288,27 @@ for locale_name in C C.UTF-8; do
     case "$first_line" in 'mod '*) : > "$scratch/locale/IS_KIO_PRIME" ;; esac
     run_check "$scratch/locale" 0
     case "$first_line" in
-      'mod '*) expect_verified workdir/unicode.kio ;;
+      'mod '*)
+        expect_verified workdir/unicode.kio
+        # Locale whitespace can also hide blank lines or comments, or
+        # separate the module keyword from its name.
+        printf '\342\200\203\n\342\200\203// header\nmod\342\200\203spaced;\n' > "$scratch/locale/workdir/unicode.kio"
+        run_check "$scratch/locale" 0
+        expect_verified workdir/unicode.kio
+        # An accepted ASCII module cannot mask a rejected Unicode header.
+        printf 'mod ordinary;\n' > "$scratch/locale/workdir/ordinary.kio"
+        REJECT_FILE=workdir/unicode.kio
+        export REJECT_FILE
+        run_check "$scratch/locale" 1
+        grep -Fx workdir/unicode.kio "$TRACE/verified" >/dev/null || fail 'mixed Unicode rejection was not verified'
+        unset REJECT_FILE
+        rm "$scratch/locale/workdir/ordinary.kio"
+        # Only the first meaningful line can identify a module.
+        printf '\342\200\203not_a_module\nmod later;\n' > "$scratch/locale/workdir/unicode.kio"
+        rm "$scratch/locale/IS_KIO_PRIME"
+        run_check "$scratch/locale" 0
+        expect_no_verifier
+        ;;
       *) expect_no_verifier ;;
     esac
   fi

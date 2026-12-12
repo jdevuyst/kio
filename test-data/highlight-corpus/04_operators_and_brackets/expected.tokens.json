@@ -75,5 +75,17 @@
   {"start": 251, "end": 252, "kind": "punctuation.separator"},
   {"start": 252, "end": 253, "kind": "punctuation.bracket"},
   {"start": 253, "end": 256, "kind": "operator.user"},
-  {"start": 256, "end": 257, "kind": "operator.user"}
+  {"start": 256, "end": 257, "kind": "operator.user"},
+  {"start": 258, "end": 259, "kind": "punctuation.separator"},
+  {"start": 259, "end": 260, "kind": "operator.user"},
+  {"start": 261, "end": 262, "kind": "punctuation.separator"},
+  {"start": 262, "end": 263, "kind": "operator.builtin"},
+  {"start": 264, "end": 265, "kind": "punctuation.separator"},
+  {"start": 265, "end": 267, "kind": "operator.user"},
+  {"start": 268, "end": 269, "kind": "punctuation.separator"},
+  {"start": 269, "end": 271, "kind": "operator.user"},
+  {"start": 272, "end": 275, "kind": "operator.builtin"},
+  {"start": 275, "end": 276, "kind": "operator.user"},
+  {"start": 277, "end": 280, "kind": "operator.builtin"},
+  {"start": 280, "end": 281, "kind": "operator.builtin"}
 ]

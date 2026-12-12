@@ -691,12 +691,8 @@ mod tests {
     use crate::pipeline::Pipeline;
     use std::path::{Path, PathBuf};
 
-    /// Derive the on-disk file path a module must live at from its
-    /// declared `module a/b;` path: `a/b.kio` (per the new spec, the
-    /// declared segments equal the file's path relative to the
-    /// package root; the package name is not prepended), so the
-    /// `Package::build` path-coherence check is satisfied with an
-    /// empty package root.
+    /// A fixture with an empty package root still has to satisfy
+    /// path coherence (`mod a/b;` in `a/b.kio`).
     fn module_file_path(module: &crate::ast::Module<crate::ast::Surface>) -> PathBuf {
         let segs = &module.path.segments;
         let mut path = PathBuf::new();

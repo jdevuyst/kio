@@ -796,8 +796,7 @@ static bool scan(Scanner *state, TSLexer *lexer, const bool *valid) {
     }
     if (!word_start && !after_digit && lexer->lookahead == '.') {
       lexer->advance(lexer, false);
-      if (lexer->lookahead == '>' || lexer->lookahead == '<' ||
-          lexer->lookahead == '?' || lexer->lookahead == '!') return false;
+      if (lexer->lookahead == '>' || lexer->lookahead == '<') return false;
       if (!skip_trivia_comments(lexer)) return false;
       // A following name continues a qualified path such as `let.x.y`.
       if ((lexer->lookahead >= 'a' && lexer->lookahead <= 'z') ||
@@ -810,7 +809,7 @@ static bool scan(Scanner *state, TSLexer *lexer, const bool *valid) {
     }
     return false;
   }
-  // Builtin punctuation and UFCS/row arrows retain their grammar tokens.
+  // Builtin punctuation and UFCS arrows retain their grammar tokens.
   // Minus is shared by signed literals and ordinary operator expressions.
   if (count == 1 && (first == '/' || first == '.' ||
       first == '=' || first == '!' || first == '&' || first == '|' || first == ':')) return false;

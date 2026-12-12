@@ -355,7 +355,11 @@ A function is a `fn` at module level (or a `fn` expression inline).
 fn double(n: Int) -> Int { add(n, n) }
 ```
 
-Parameters are `name: Type` pairs; a written return type follows `->`. An omitted return type on a named `fn` or `host fn` means unit (`.`). The `double` example writes `-> Int` because it does not return unit. A block is one or more statements separated by `;`, ending in a trailing expression whose value is the block's value.
+Parameters are `name: Type` pairs. A written return type follows `->`. An omitted return type on a named `fn` or `host fn` means unit (`.`). The `double` example writes `-> Int` because it does not return unit.
+
+A function body ends with an expression that supplies its result. For a function
+that simply returns unit, write `fn noop() { () }`. The braces enclose the body.
+The parentheses inside them spell the unit value.
 
 ### let bindings
 

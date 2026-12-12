@@ -1,47 +1,14 @@
-//! Snippet validation — substitute the snippet's body into its
-//! referenced harness (or pass it through for the standalone form),
-//! then drive `kio check` against the synthesized source.
+//! Snippet validation checks assembled packages or parses individual
+//! file variants. A file-backed harness retains the paths declared in
+//! the document. An implicit package moves leading `build` and `bridge`
+//! sections into its manifest and derives the module path from `mod`,
+//! defaulting to `mod kiodoc/main;`.
 //!
-//! The validator constructs a per-snippet scratch directory and lays
-//! out a minimal Kio package inside it:
-//!
-//! ```text
-//! <scratch>/
-//!   <pkg>.pkg.kio          — package sections extracted from the program text
-//!   *.kio                  — package-root support modules imported by
-//!                             the assembled program
-//!   <pkg>/
-//!     main.kio             — the program body (less the package sections)
-//! ```
-//!
-//! The split is the simplest convention that lets Kiodoc's
-//! single-blob harness shape coexist with Kio's
-//! file-split-package model:
-//!
-//! - Any leading `build { ... }` or `bridge { ... }` section is
-//!   siphoned out into the package file.
-//! - The remainder is written into `<pkg>/main.kio` — the file the
-//!   `module <pkg>/main;` declaration's path implies relative to the
-//!   package root, per `specs/package.md` § Module-name rules. If
-//!   the body doesn't start with a `module …;` line, one is
-//!   prepended.
-//!
-//! `kio check` is invoked in-process via
-//! [`crate::cmd::check::compile_workspace_at_buffered`], which takes the
-//! scratch directory as an explicit argument. The validator never mutates
-//! the process's current working directory, so concurrent snippet
-//! validations under a rayon `par_iter` (the parent
-//! [`super::run`] driver fans out across snippets) don't race.
-//!
-//! The `_buffered` form captures the typechecker's diagnostic instead of
-//! letting it reach the process's real stderr. A snippet declaring a
-//! non-zero `check_exit_code` *expects* to be rejected, so its diagnostic
-//! is not an error to report; and the parallel fan-out would interleave
-//! per-worker stderr writes with the driver's ordered error replay. The
-//! validator surfaces the captured diagnostic only when the exit code
-//! contradicts the snippet's declaration, alongside its own message —
-//! which names the markdown file + line and prints the assembled source,
-//! so the author can correlate the scratch path the diagnostic cites.
+//! A cached exit code that matches the expected status suffices. If
+//! the status differs from the expectation, the diagnostic must use
+//! fresh scratch paths. [`crate::cmd::check::compile_workspace_at_buffered`]
+//! captures it so expected errors stay silent and workers cannot
+//! interleave diagnostics on stderr.
 
 use crate::path_display::DisplayPath;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -557,8 +524,6 @@ pub(super) fn assemble_with_snippet_body(
             return assemble_file_backed(document, harness, snippet_body);
         }
     }
-    // Step 1: assemble the raw program text — harness substitution
-    // (or pass-through for standalone).
     let program = match &snippet.harness_ref {
         Some(name) => {
             let harness = document
@@ -570,10 +535,8 @@ pub(super) fn assemble_with_snippet_body(
         None => snippet_body.to_owned(),
     };
 
-    // Step 2: split into (package-file, module-file).
     let (package_body, module_body) = split_package_and_module(&program);
 
-    // Step 3: ensure the module file starts with `module <pkg>/main;`.
     let package_name = synthesize_pkg_name(snippet.open_line);
     let module_header = format!("mod {package_name}/main;\n");
     let needs_header = !body_declares_module(&module_body);
@@ -583,9 +546,6 @@ pub(super) fn assemble_with_snippet_body(
         module_body
     };
 
-    // The synthesized package file always carries the required
-    // `package <pkg>;` directive, ahead of any extracted package
-    // sections.
     let package_file = synthesize_package_file(&package_name, &package_body, &module_file);
 
     Ok(assembled_implicit_package(
@@ -926,10 +886,6 @@ fn package_section_len(source: &str) -> usize {
 /// scratch-dir isolation prevents collisions across snippets.
 const SCRATCH_PKG_NAME: &str = "kiodoc";
 
-/// Return the validator's per-snippet package name. The argument is
-/// unused today (snippet open-line); kept for forward compatibility
-/// in case a per-snippet differentiation becomes useful (e.g. when
-/// snippets within one batch reuse a single scratch root).
 fn synthesize_pkg_name(_open_line: usize) -> String {
     SCRATCH_PKG_NAME.to_owned()
 }

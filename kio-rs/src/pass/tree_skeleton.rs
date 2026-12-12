@@ -704,12 +704,7 @@ mod tests {
 
     #[test]
     fn module_header_then_item_groups_pair() {
-        // A small `module X; fn foo() -> . { () }` file: the
-        // skeleton has a sequence of leaf tokens for the header
-        // and the fn signature, then a Brace group for the body
-        // containing a Paren group for `()`.
         let file = build_str("mod x; fn foo() -> . { () }");
-        // The brace group is the last child.
         let brace = file
             .children
             .iter()

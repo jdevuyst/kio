@@ -19,11 +19,9 @@
 //! The printer builds a [`crate::doc::Doc`] tree (Wadler-Leijen
 //! combinators) and renders it with [`crate::doc::render`] at the
 //! canonical 100-column budget. [`comma_list`](crate::doc::comma_list)
-//! drives the width-driven A1 break for every comma-separated list
-//! (parameter lists, member lists, call args, tuples,
-//! macro / `equiv` arm lists, etc.) — flat when it fits, leading-
-//! comma multi-line when it doesn't or when an inner unconditional
-//! break cascades out. [`align`](crate::doc::align) pins continuation
+//! keeps parameter lists, call arguments and tuples flat when they fit.
+//! An inner hard line break or an overlong flat form forces the
+//! multiline layout with leading commas. [`align`](crate::doc::align) pins continuation
 //! chunks of a reflowed string literal to the column of the first
 //! `"`. Comments are preserved everywhere they are legal: at node /
 //! container / element boundaries they emit in place, and genuinely
@@ -50,7 +48,7 @@ use crate::doc::{
 use crate::pass::lexer::Trivia;
 
 /// Canonical line-width budget used by every entry point, consumed by
-/// [`crate::doc::Group`] fits-checks: `comma_list`'s width-driven A1
+/// [`crate::doc::Doc::Group`] fits-checks: `comma_list`'s width-driven A1
 /// break flattens a comma-separated list when the flat form fits this
 /// budget and breaks to the leading-comma layout when it doesn't
 /// (`specs/style.md`'s 100-column rules).
@@ -458,9 +456,8 @@ fn doc_doc_comment(dc: &DocComment) -> Doc {
     concat_all(parts)
 }
 
-/// Render a pure module reference: every segment joined with the
-/// module-path separator `/` (`mod a/b/c;`, `import a/b/c { … }`,
-/// `module m = a/b/c;` in an export block).
+/// Module declarations and imports share the same slash-separated
+/// path spelling (`mod a/b/c;`, `import a/b/c as m;`).
 fn module_path_surface_str<S: AsRef<str>>(segs: &[S]) -> String {
     segs.iter()
         .map(|s| s.as_ref())
@@ -1533,8 +1530,8 @@ fn doc_label_entry(entry: &crate::ast::LabelEntry, terminated: bool) -> Doc {
 
 /// Render a universal binder `[A]`, prefixing one `*` per arrow in
 /// the binder's kind (`[*F]` for kind `*→*`, `[**G]` for `*→*→*`;
-/// see [`specs/grammar.md` § Kind grammar]). An unannotated / kind-`*`
-/// binder renders with no stars.
+/// see [Kind grammar](../../specs/grammar.md#kind-grammar)). A binder
+/// of kind `*` needs no prefix.
 fn type_binder_text(p: &TypeParam) -> String {
     let stars = "*".repeat(p.effective_kind().arity());
     format!("[{stars}{}]", p.name)
@@ -6569,8 +6566,8 @@ mk; }; };",
     }
 
     #[test]
-    fn empty_brace_unit_keeps_inside_and_outside_comments_distinct() {
-        let expression = "{ // inside\n}";
+    fn unit_keeps_inside_and_outside_comments_distinct() {
+        let expression = "(, // inside\n,)";
         for body in [
             expression.to_owned(),
             format!("({expression} // outside\n)"),
@@ -6598,7 +6595,7 @@ mk; }; };",
             }
         }
         assert_eq!(
-            roundtrip("mod x; fn f() { {} }"),
+            roundtrip("mod x; fn f() { (,,) }"),
             "mod x;\n\nfn f() { () }\n"
         );
     }
@@ -7814,7 +7811,7 @@ Next: . // after next
 
     #[test]
     fn block_unit_prefix_keeps_required_grouping() {
-        let output = roundtrip("mod x; fn f() -> . { do({}) { final_value } }");
+        let output = roundtrip("mod x; fn f() -> . { do((,,)) { final_value } }");
         assert!(
             output.contains("do (()) {"),
             "unit prefix lost its disambiguating parentheses:\n{output}"
@@ -8194,7 +8191,7 @@ fn id() -> . { () }
                 "fn f() {\n  (\n    // unit\n    );\n}",
             ),
             (
-                "fn f() { { // unit\n} }",
+                "fn f() { (, // unit\n) }",
                 "fn f() {\n  (\n    // unit\n    );\n}",
             ),
             (

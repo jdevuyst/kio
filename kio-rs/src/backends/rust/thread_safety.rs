@@ -34,8 +34,8 @@
 //! covers its `as_any<T: 'static>` payload as well as generated marker,
 //! callable, forall, and host-storage bounds.
 //!
-//! See [`specs/package.md` § Per-target keys](../../../../../specs/package.md)
-//! and [`specs/backends/rust.md` § Output layout](../../../../../specs/backends/rust.md).
+//! See [`specs/package.md` § Per-target keys](../../../../specs/package.md)
+//! and [`specs/backends/rust.md` § Output layout](../../../../specs/backends/rust.md).
 
 use super::emit::RustCrate;
 

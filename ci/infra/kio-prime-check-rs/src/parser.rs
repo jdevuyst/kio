@@ -82,24 +82,6 @@ struct Parser {
     import_doc_comments: Vec<(usize, usize)>,
 }
 
-/// Length of the leading `sep`-run of a `SymbolRun` when it is an
-/// admissible type-chain separator: the whole run is `sep`
-/// (`&` / `&&` / `&&&` / …, which collapse to one separator), or the
-/// `sep`-run is immediately followed by `.` (a `sep`-prefixed run such
-/// as `&.` whose `.` continues the next type atom). Returns `None`
-/// otherwise. Mirrors the kio-rs parser's `chain_sep_prefix_len`.
-fn chain_sep_prefix_len(run: &str, sep: char) -> Option<usize> {
-    let len = run.chars().take_while(|c| *c == sep).count();
-    if len == 0 {
-        return None;
-    }
-    if len == run.chars().count() || run.chars().nth(len) == Some('.') {
-        Some(len)
-    } else {
-        None
-    }
-}
-
 impl Parser {
     fn peek_kind(&self) -> Option<&TokenKind> {
         self.current_residual
@@ -230,45 +212,24 @@ impl Parser {
         any
     }
 
-    /// Type contexts peel one structural bracket from a maximal symbol run.
     fn peek_starts_type_bracket(&self) -> bool {
-        matches!(self.peek_kind(), Some(TokenKind::SymbolRun(run)) if run.starts_with('['))
+        self.at_sym("[")
     }
 
     fn expect_type_bracket_open(&mut self) -> Result<(), ParseError> {
-        match self.peek_kind() {
-            Some(TokenKind::SymbolRun(run)) if run == "[" => {
-                self.advance();
-                Ok(())
-            }
-            Some(TokenKind::SymbolRun(run)) if run.starts_with('[') => {
-                self.split_current_sym(1);
-                Ok(())
-            }
-            _ => self.err("expected `[` opening a type bracket"),
-        }
+        self.expect_sym("[", "`[` opening a type bracket")
     }
 
     fn expect_type_bracket_close(&mut self) -> Result<(), ParseError> {
-        match self.peek_kind() {
-            Some(TokenKind::SymbolRun(run)) if run == "]" => {
-                self.advance();
-                Ok(())
-            }
-            Some(TokenKind::SymbolRun(run)) if run.starts_with(']') => {
-                self.split_current_sym(1);
-                Ok(())
-            }
-            _ => self.err("expected `]` after one type or binder"),
-        }
+        self.expect_sym("]", "`]` after one type or binder")
     }
 
     fn lookahead_is_empty_or_value_group(&self) -> bool {
         matches!(self.peek_kind(), Some(TokenKind::LParen))
-            && !matches!(
-                self.tokens.get(self.pos + 1).map(|t| &t.kind),
-                Some(TokenKind::SymbolRun(run)) if run.starts_with('[')
-            )
+            && !self
+                .tokens
+                .get(self.pos + 1)
+                .is_some_and(|t| t.kind.is_sym("["))
     }
 
     /// Each square pair binds one name; leading stars encode its kind.
@@ -410,7 +371,7 @@ impl Parser {
 
     /// True iff the current token is a `SymbolRun` beginning with
     /// `->` — a standalone arrow or one greedy fusion has absorbed
-    /// into a longer run (`->!`, `->.`, …).
+    /// into a longer run such as `->!`.
     fn at_arrow(&self) -> bool {
         matches!(self.peek_kind(), Some(TokenKind::SymbolRun(s)) if s.starts_with("->"))
     }
@@ -476,26 +437,8 @@ impl Parser {
         }
     }
 
-    /// True iff the current token opens a type atom that begins with a
-    /// `.` unit — a standalone `.` or a `.` fused with the start of the
-    /// following construct (`.->`, `.&`, `.|`). Mirrors kio-rs's
-    /// `at_unit_type_dot`.
-    fn at_unit_type_dot(&self) -> bool {
-        matches!(
-            self.peek_kind(),
-            Some(TokenKind::SymbolRun(run))
-                if run == "."
-                    || run.starts_with(".->")
-                    || run.starts_with(".&")
-                    || run.starts_with(".|")
-        )
-    }
-
-    /// True iff the current token is an admissible `sep`-chain
-    /// separator: a `SymbolRun` whose `sep` prefix collapses to one
-    /// separator (`&`, `&&`, …, or a `sep`-run followed by `.`).
     fn is_chain_sep(&self, sep: char) -> bool {
-        matches!(self.peek_kind(), Some(TokenKind::SymbolRun(s)) if chain_sep_prefix_len(s, sep).is_some())
+        matches!(self.peek_kind(), Some(TokenKind::SymbolRun(s)) if !s.is_empty() && s.chars().all(|c| c == sep))
     }
 
     /// True iff the current token is an admissible `&`-product chain
@@ -510,29 +453,10 @@ impl Parser {
         self.is_chain_sep('|')
     }
 
-    /// Consume a run of `sep`-chain separators. A separator may be a
-    /// standalone `sep`, a fused all-`sep` run (`&&&`), or several
-    /// spaced `sep` tokens; a `sep`-prefixed run whose remainder starts
-    /// with `.` (`&.`) has the `.` residual left as the next atom.
-    /// Returns `true` if at least one separator was consumed. Mirrors
-    /// the kio-rs parser's chain-separator collapse.
-    fn skip_chain_seps(&mut self, sep: char) -> bool {
-        let mut any = false;
-        while let Some(TokenKind::SymbolRun(run)) = self.peek_kind() {
-            match chain_sep_prefix_len(run, sep) {
-                Some(len) if len == run.chars().count() => {
-                    self.advance();
-                    any = true;
-                }
-                Some(len) => {
-                    self.split_current_sym(len);
-                    any = true;
-                    break;
-                }
-                None => break,
-            }
+    fn skip_chain_seps(&mut self, sep: char) {
+        while self.is_chain_sep(sep) {
+            self.advance();
         }
-        any
     }
 
     fn expect_ident_with_span(&mut self, what: &str) -> Result<(String, Span), ParseError> {
@@ -1300,7 +1224,7 @@ impl Parser {
     /// True iff the next token can begin a `type_atom`. Mirrors
     /// `kio-rs/src/parser.rs::peek_starts_type_atom`.
     fn peek_starts_type_atom(&self) -> bool {
-        self.at_unit_type_dot()
+        self.at_sym(".")
             || self.at_sym("!")
             || self.peek_starts_type_bracket()
             || matches!(
@@ -1312,20 +1236,11 @@ impl Parser {
     /// One atom in a type expression. Handles all paren-prefixed forms
     /// by one-token lookahead after `(`.
     fn type_atom(&mut self) -> Result<(), ParseError> {
-        if self.at_unit_type_dot() {
-            // Unit `.` — standalone, or a `.` greedy fusion joined to
-            // the start of the following construct (`.->`, `.&`, `.|`);
-            // peel the `.` and leave the residual for the next
-            // production.
-            match self.peek_kind() {
-                Some(TokenKind::SymbolRun(run)) if run == "." => {
-                    self.advance();
-                }
-                _ => self.split_current_sym(1),
-            }
-            return Ok(());
-        }
         match self.peek_kind() {
+            Some(k) if k.is_sym(".") => {
+                self.advance();
+                Ok(())
+            }
             Some(k) if k.is_sym("!") => {
                 self.advance();
                 Ok(())
@@ -1708,16 +1623,9 @@ impl Parser {
                 self.expect_literal_annotation("string")
             }
             Some(TokenKind::LParen) => self.paren_expr().map(|_| ()),
-            Some(TokenKind::SymbolRun(run)) if run == "." || run.starts_with(".[") => {
+            Some(k) if k.is_sym(".") => {
                 let dot_end = self.current_offset() + 1;
-                if run == "." {
-                    self.advance();
-                } else {
-                    // The maximal operator run for a compact polymorphic
-                    // lambda starts `.[` (or `.[*`). Peel the lambda's
-                    // structural dot and let the forall parser peel `[`.
-                    self.split_current_sym(1);
-                }
+                self.advance();
                 match self.peek_kind() {
                     Some(TokenKind::Ident(s)) if s == "t" || s == "f" => {
                         if self.current_offset() != dot_end {
@@ -2212,18 +2120,14 @@ mod tests {
     }
 
     #[test]
-    fn fused_unit_dot_before_chain_op_peeled() {
-        // `.&` / `.|` fuse the unit atom with the chain separator; the
-        // parser peels the `.` — mirrors kio-rs's `at_unit_type_dot`.
+    fn unit_dot_next_to_chain_separators() {
         ok("mod m; type P = (.& A);");
         ok("mod m; type S = (.| A);");
         ok("mod m; type P2 = (A &.);");
     }
 
     #[test]
-    fn fused_arrow_after_unit_dot_peeled() {
-        // `.->` fuses the unit domain with the function arrow; peeling
-        // the `.` leaves `->` for the arrow consumer.
+    fn unit_dot_next_to_arrow() {
         ok("mod m; type F = .-> .;");
     }
 
@@ -2314,6 +2218,14 @@ mod tests {
     #[test]
     fn fn_def_unit_returns_unit() {
         ok("mod m; fn main() -> . { () }");
+    }
+
+    #[test]
+    fn unit_values_use_parentheses_inside_blocks() {
+        ok("mod m; fn f() { (,,); (); }");
+        for expression in ["{}", "{,,}", "({ // comment\n});", "let u = {}; u"] {
+            err(&format!("mod m; fn f() {{ {expression} }}"));
+        }
     }
 
     #[test]

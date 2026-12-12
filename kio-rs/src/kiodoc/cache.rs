@@ -264,9 +264,8 @@ impl DocCacheKey {
 /// Exit code of a completed snippet validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CachedResult {
-    /// The exit code `compile_workspace_at` returned (or `0` for a
-    /// success). Stored as i32 so the on-disk format mirrors what
-    /// `ExitCode::as_i32` produces.
+    /// The package check or variant parser status, encoded with
+    /// `ExitCode::as_i32` for comparison with `check_exit_code`.
     pub check_exit_code: i32,
 }
 

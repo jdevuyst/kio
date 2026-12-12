@@ -107,7 +107,6 @@ pub enum TokenKind {
     FloatLit {
         digits: String,
     }, // digit separators stripped; includes the `.` and exponent
-    BoolLit(bool),
 
     // Pure-structural punctuators. These never fuse with adjacent
     // characters and keep dedicated token kinds.
@@ -120,7 +119,7 @@ pub enum TokenKind {
 
     /// An ordinary maximal punctuation word, or a native structural symbol.
     /// Square brackets and dots never join ordinary words. The native dot
-    /// compounds `.>`, `.>>`, `.<`, `.<<`, `.?`, and `.!` stay indivisible.
+    /// compounds `.>`, `.>>`, `.<`, and `.<<` stay indivisible.
     SymbolRun(String),
 
     /// `_` — plain slot token, recognized at slot positions
@@ -490,8 +489,6 @@ impl<'a> Lexer<'a> {
                     if self.peek() == Some(next) {
                         self.bump();
                     }
-                } else if matches!(self.peek(), Some(b'?' | b'!')) {
-                    self.bump();
                 }
                 TokenKind::sym(std::str::from_utf8(&self.bytes[start..self.pos]).unwrap())
             }
@@ -807,7 +804,7 @@ impl<'a> Lexer<'a> {
 /// **Expression-ending** kinds:
 /// - any identifier (`Ident(_)`) — value reference / contextual
 ///   keyword in expression-tail position (`a-1` is subtraction);
-/// - any literal (`IntLit`, `FloatLit`, `StrLit`, `BoolLit`) —
+/// - a numeric or string literal —
 ///   `1-2` is subtraction;
 /// - closing structural brackets `)`, `}`, and `]`.
 ///
@@ -829,10 +826,7 @@ impl<'a> Lexer<'a> {
 fn token_ends_expression(kind: &TokenKind) -> bool {
     match kind {
         TokenKind::Ident(_) => true,
-        TokenKind::IntLit { .. }
-        | TokenKind::FloatLit { .. }
-        | TokenKind::StrLit(_)
-        | TokenKind::BoolLit(_) => true,
+        TokenKind::IntLit { .. } | TokenKind::FloatLit { .. } | TokenKind::StrLit(_) => true,
         TokenKind::RParen | TokenKind::RBrace => true,
         TokenKind::SymbolRun(run) if run == "]" => true,
         TokenKind::LParen
@@ -1265,6 +1259,18 @@ mod tests {
         let toks = lex(".>>").unwrap();
         assert_eq!(toks.len(), 1);
         assert!(toks[0].kind.is_sym(".>>"));
+    }
+
+    #[test]
+    fn only_ufcs_punctuation_joins_a_dot() {
+        assert_eq!(
+            kinds(".? .! .?! .!?"),
+            [".", "?", ".", "!", ".", "?!", ".", "!?"].map(TokenKind::sym)
+        );
+        assert_eq!(
+            kinds(".> .>> .< .<<"),
+            [".>", ".>>", ".<", ".<<"].map(TokenKind::sym)
+        );
     }
 
     #[test]

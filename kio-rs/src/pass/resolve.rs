@@ -3858,9 +3858,8 @@ pub struct ModuleEntry<P: Phase = Lowered> {
     pub scope: TopLevelScope,
 }
 
-/// All modules in a single package, indexed by their declared `module
-/// <path>;` path. Optionally also carries the parsed `<name>.pkg.kio`
-/// — the package's boundary contract.
+/// Modules indexed by their declared `mod` paths alongside the
+/// optional `<name>.pkg.kio` boundary contract.
 /// Uses a `BTreeMap` so iteration order is deterministic — important
 /// for stable diagnostics (cycle reports name the first back-edge in
 /// alphabetical-walk order).
@@ -5117,14 +5116,14 @@ impl<P: ResolvePhase> Package<P> {
 /// the segment list its `mod` declaration must carry. The segments
 /// are the relative path's directory components plus the filename stem
 /// (the `.kio` extension stripped). The package name is **not**
-/// prepended — see [`specs/package.md`](../../specs/package.md)
+/// prepended — see [`specs/package.md`](../../../specs/package.md)
 /// § Module-name rules.
 ///
 /// A regular module at `<root>/util/list.kio` must declare
-/// `module util/list;` — so this returns `["util", "list"]`. A
+/// `mod util/list;` — so this returns `["util", "list"]`. A
 /// regular module at `<root>/main.kio` returns `["main"]`. A
 /// host-using module under `<root>/<pkg>/main.kio` returns
-/// `["<pkg>", "main"]` and must declare `module <pkg>/main;`.
+/// `["<pkg>", "main"]` and must declare `mod <pkg>/main;`.
 ///
 /// Returns `None` when `file_path` is not under `package_root`, or
 /// when a path component is not valid UTF-8 — neither of which the
@@ -5149,34 +5148,11 @@ fn module_fs_segments(package_root: &Path, file_path: &Path) -> Option<Vec<Strin
 }
 
 impl<P: ResolvePhase> Package<P> {
-    /// Build a package from a list of parsed modules and an optional
-    /// parsed package file. Returns `LocatedError` on the first per-
-    /// module top-level scope failure (duplicate top-level decl), on a
-    /// `module <path>;` declaration that doesn't satisfy the
-    /// module-name rules from [`specs/package.md`](../../specs/package.md)
-    /// § Module-name rules, or on a duplicate declaration across files.
-    ///
-    /// `package_root` is the directory the module paths are rooted at.
-    /// Two rules apply per spec:
-    ///
-    /// 1. **Path coherence.** The `/`-separated segments of `module
-    ///    <path>;` must equal the file's location relative to
-    ///    `package_root`, with `.kio` stripped. The package
-    ///    name is **not** prepended at the declaration or at
-    ///    module `import` paths.
-    ///
-    /// Violations are `Error::Parse` (exit code 11). The checks
-    /// are local to each file's declaration + own `import` statements;
-    /// open-world compilation is preserved (no module body can make
-    /// another module's coherence check pass or fail).
-    ///
-    /// Modules are stored under their declared slash path.
-    ///
-    /// Phase-polymorphic — the builder only consults names, paths,
-    /// and per-module scopes, none of which depend on the phase, so
-    /// the same constructor serves the full pipeline
-    /// (`Module<Lowered>`) and the kio-prime pipeline
-    /// (`Module<Prime>`).
+    /// Both pipelines check module paths against the supplied package
+    /// root. The [module-name rules](../../../specs/package.md#module-name-rules)
+    /// require `mod a/b;` in `a/b.kio`, with no implicit package prefix.
+    /// Path coherence depends only on the file and its declaration, so
+    /// adding declarations in other modules cannot change the result.
     fn build_with_validation_mode(
         package_root: &Path,
         parsed: Vec<(PathBuf, crate::ast::Module<P>)>,
@@ -5193,10 +5169,6 @@ impl<P: ResolvePhase> Package<P> {
                 error,
             })?;
             let declared_str = module_path_str(&module.path);
-            // Rule 1: declared segments must equal the file's path
-            // relative to the package root (`/`-separated, with `.kio`
-            // stripped). The package name is not prepended
-            // at the declaration site.
             if let Some(fs_segments) = module_fs_segments(package_root, &file_path) {
                 let declared: Vec<&str> = module
                     .path
@@ -7633,7 +7605,7 @@ pub type Tag = .;";
     // ---- Package tests --------------------------------------------------
 
     /// Derive the on-disk file path a module must live at, given its
-    /// declared `module a/b;` path: `a/b.kio` — per
+    /// declared `mod a/b;` path: `a/b.kio` — per
     /// `specs/package.md` § Module-name rules, the declared
     /// `/`-separated segments are the file path relative to the package
     /// root, with `.kio` stripped. The package name is
@@ -8717,9 +8689,6 @@ pub type Tag = .;";
 
     #[test]
     fn module_decl_matching_file_path_builds() {
-        // `module utils/string;` at `utils/string.kio` (relative to
-        // the package root) — the declared path equals the relative
-        // file path, with `/` as `.` and `.kio` stripped.
         let module = parse_module("mod utils/string;");
         let parsed = vec![(PathBuf::from("utils/string.kio"), module)];
         Package::build(Path::new(""), parsed, None).unwrap();
@@ -8727,8 +8696,6 @@ pub type Tag = .;";
 
     #[test]
     fn module_decl_root_level_module_builds() {
-        // `module main;` directly at `main.kio` (package root). With
-        // no package file, no host-namespace check applies.
         let module = parse_module("mod main;");
         let parsed = vec![(PathBuf::from("main.kio"), module)];
         Package::build(Path::new(""), parsed, None).unwrap();
@@ -8736,9 +8703,6 @@ pub type Tag = .;";
 
     #[test]
     fn module_decl_wrong_subdirectory_is_parse_error() {
-        // `module foo/bar;` declared in a file living at
-        // `subdir/helper.kio` — the file path implies
-        // `module subdir/helper;`.
         let module = parse_module("mod foo/bar;");
         let parsed = vec![(PathBuf::from("subdir/helper.kio"), module)];
         let err = Package::build(Path::new(""), parsed, None).unwrap_err();
@@ -8756,7 +8720,6 @@ pub type Tag = .;";
 
     #[test]
     fn module_decl_wrong_filename_stem_is_parse_error() {
-        // `module main;` declared in a file living at `other.kio`.
         let module = parse_module("mod main;");
         let parsed = vec![(PathBuf::from("other.kio"), module)];
         let err = Package::build(Path::new(""), parsed, None).unwrap_err();
@@ -8774,12 +8737,8 @@ pub type Tag = .;";
 
     #[test]
     fn module_decl_package_prefix_at_root_is_parse_error() {
-        // Under the new spec, `module pkg/main;` at `main.kio` (with
-        // a package file naming the package `pkg`) is no longer
-        // accepted — the declaration must be `module main;` (and the
-        // file would have to move to `pkg/main.kio` for the
-        // pkg-prefix form to be coherent). The error is rule (1): the
-        // declared segments don't match the file path.
+        // The package name is not an implicit directory. `mod pkg/main;`
+        // requires `pkg/main.kio` even when the package is named `pkg`.
         let module = parse_module("mod pkg/main;");
         let parsed = vec![(PathBuf::from("main.kio"), module)];
         let package_file = crate::pass::parser::parse_package_file(

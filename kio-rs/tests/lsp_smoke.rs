@@ -10420,6 +10420,13 @@ fn lsp_module_header_diagnostic_describes_the_local_header_shape() {
 fn lsp_unit_and_product_type_repairs_apply_and_reanalyse() {
     for (case, source, expected, message, title) in [
         (
+            "braced-unit-value",
+            "mod pkg/main;\npub fn f() { {, // keep\n,} }\n",
+            "mod pkg/main;\npub fn f() { ( // keep\n) }\n",
+            "in expression position, write `()` for the unit value",
+            "Use `()` for the unit value",
+        ),
+        (
             "unit",
             "mod pkg/main;\npub type U=();\n",
             "mod pkg/main;\npub type U= . ;\n",

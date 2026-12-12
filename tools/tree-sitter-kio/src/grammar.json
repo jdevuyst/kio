@@ -8883,31 +8883,22 @@
       ]
     },
     "unit_expression": {
-      "type": "CHOICE",
+      "type": "SEQ",
       "members": [
         {
           "type": "SYMBOL",
-          "name": "_parenthesized_unit"
+          "name": "bracket_lparen"
         },
         {
-          "type": "SEQ",
-          "members": [
-            {
-              "type": "SYMBOL",
-              "name": "bracket_lbrace"
-            },
-            {
-              "type": "REPEAT",
-              "content": {
-                "type": "SYMBOL",
-                "name": "separator_comma"
-              }
-            },
-            {
-              "type": "SYMBOL",
-              "name": "bracket_rbrace"
-            }
-          ]
+          "type": "REPEAT",
+          "content": {
+            "type": "SYMBOL",
+            "name": "separator_comma"
+          }
+        },
+        {
+          "type": "SYMBOL",
+          "name": "bracket_rparen"
         }
       ]
     },
@@ -12585,10 +12576,6 @@
     ],
     [
       "recursive_call_annotation"
-    ],
-    [
-      "_complete_expression_block",
-      "unit_expression"
     ],
     [
       "expression_block",

@@ -1,0 +1,5 @@
+pkg example;
+
+bridge {
+  main;
+}

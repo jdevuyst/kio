@@ -131,10 +131,7 @@ pub(super) fn token_cursor_suppression(token: &Token, cursor: u32) -> Option<Cur
     trivia_cursor_suppression(&token.leading_trivia, cursor).or_else(|| {
         (matches!(
             token.kind,
-            TokenKind::StrLit(_)
-                | TokenKind::IntLit { .. }
-                | TokenKind::FloatLit { .. }
-                | TokenKind::BoolLit(_)
+            TokenKind::StrLit(_) | TokenKind::IntLit { .. } | TokenKind::FloatLit { .. }
         ) && token.span.start <= cursor
             && cursor <= token.span.end)
             .then_some(CursorSuppression {
@@ -1448,31 +1445,14 @@ enum LeadingOp {
     Chain(ChainKind),
 }
 
-/// True iff `t` is an admissible product-chain separator: a
-/// [`TokenKind::SymbolRun`] whose content is all `&` characters
-/// (the run-collapse rule per `specs/grammar.md` — `&` / `&&` /
-/// `&&&` / … in type position collapse to a single product
-/// separator).
-fn chain_sep_prefix_len(run: &str, sep: char) -> Option<usize> {
-    let len = run.chars().take_while(|c| *c == sep).count();
-    if len == 0 {
-        return None;
-    }
-    if len == run.chars().count() || run.chars().nth(len) == Some('.') {
-        Some(len)
-    } else {
-        None
-    }
-}
-
+/// A repeated separator is one punctuation word. Dots and brackets
+/// always begin a separate token, including in compact types such as `.&.`.
 fn is_amp_chain_sep(t: &TokenKind) -> bool {
-    matches!(t, TokenKind::SymbolRun(s) if chain_sep_prefix_len(s, '&').is_some())
+    matches!(t, TokenKind::SymbolRun(run) if !run.is_empty() && run.bytes().all(|c| c == b'&'))
 }
 
-/// True iff `t` is an admissible sum-chain separator. Mirrors
-/// [`is_amp_chain_sep`] but for `|`.
 fn is_pipe_chain_sep(t: &TokenKind) -> bool {
-    matches!(t, TokenKind::SymbolRun(s) if chain_sep_prefix_len(s, '|').is_some())
+    matches!(t, TokenKind::SymbolRun(run) if !run.is_empty() && run.bytes().all(|c| c == b'|'))
 }
 
 /// The op-string a token contributes to an operator pattern. Every
@@ -2223,7 +2203,6 @@ impl<'a> Parser<'a> {
     /// - `()` — the explicit no-value form for an optional field;
     /// - a string literal;
     /// - a number literal (integer or float);
-    /// - a boolean literal;
     /// - a bare word — a value-level identifier or a field's closed choice.
     ///
     /// Per [`grammar.md` § Package files](../../../../specs/grammar.md#package-files).
@@ -2261,11 +2240,6 @@ impl<'a> Parser<'a> {
                     _ => unreachable!("peeked IntLit/FloatLit"),
                 };
                 Ok((BlockFieldValue::Num(digits), tok.span))
-            }
-            Some(TokenKind::BoolLit(value)) => {
-                let value = *value;
-                let tok = self.advance();
-                Ok((BlockFieldValue::Bool(value), tok.span))
             }
             Some(TokenKind::Ident(_)) => {
                 let (word, span) = self.expect_ident()?;
@@ -4870,7 +4844,7 @@ impl<'a> Parser<'a> {
         Ok((sections, refs, pending))
     }
 
-    /// One `module <path> { <import clauses> <signature-only items> }`
+    /// One `mod <path> { <import clauses> <signature-only items> }`
     /// section inside an `add` / `modify` block.
     fn sig_module_section(
         &mut self,
@@ -7377,17 +7351,12 @@ impl<'a> Parser<'a> {
                     span: tok.span,
                 })
             }
-            Some(TokenKind::BoolLit(_)) => {
-                let tok = self.advance();
-                let TokenKind::BoolLit(value) = tok.kind else {
-                    unreachable!()
-                };
-                Ok(LiteralAliasValue::Bool {
-                    value,
-                    span: tok.span,
-                })
+            Some(kind) if kind.is_sym(".") => {
+                let dot = self.advance().span;
+                let (value, span) = self.boolean_after_dot(dot)?;
+                Ok(LiteralAliasValue::Bool { value, span })
             }
-            _ => Err(self.err_here("expected a bare literal token after `=`")),
+            _ => Err(self.err_here("expected a bare literal after `=`")),
         }
     }
 
@@ -7994,7 +7963,6 @@ impl<'a> Parser<'a> {
                         TokenKind::IntLit { .. }
                             | TokenKind::FloatLit { .. }
                             | TokenKind::StrLit(_)
-                            | TokenKind::BoolLit(_)
                     )
                 ) {
                     return Err(parser.err_here("type RHS must be a type expression"));
@@ -9346,33 +9314,23 @@ impl<'a> Parser<'a> {
         ))
     }
 
-    fn skip_amp_chain_ops(&mut self) -> Option<u32> {
+    fn skip_chain_ops(&mut self, kind: ChainKind) -> Option<u32> {
+        let is_separator = match kind {
+            ChainKind::Amp => is_amp_chain_sep,
+            ChainKind::Pipe => is_pipe_chain_sep,
+        };
         let mut end = None;
-        while self.peek().is_some_and(is_amp_chain_sep) {
-            let tok = self.peek().cloned();
-            end = Some(match tok {
-                Some(TokenKind::SymbolRun(run)) => {
-                    let len =
-                        chain_sep_prefix_len(&run, '&').expect("caller checked product chain sep");
-                    if len == run.len() {
-                        self.advance().span.end
-                    } else {
-                        self.split_current_sym(len).span.end
-                    }
-                }
-                _ => unreachable!("caller checked product chain sep"),
-            });
+        while self.peek().is_some_and(is_separator) {
+            end = Some(self.advance().span.end);
         }
         end
     }
 
     fn type_chain_separator_trivia(&mut self, kind: ChainKind) -> (Vec<Trivia>, u32) {
         let mut cursor = self.cursor.clone();
-        let end = match kind {
-            ChainKind::Amp => self.skip_amp_chain_ops(),
-            ChainKind::Pipe => self.skip_pipe_chain_ops(),
-        }
-        .expect("type-chain separator parser starts on a separator");
+        let end = self
+            .skip_chain_ops(kind)
+            .expect("type-chain separator parser starts on a separator");
         let mut leading = Vec::new();
         while let Some(token) = cursor.peek_token() {
             if token.span.start >= self.peek_span().start {
@@ -9384,44 +9342,13 @@ impl<'a> Parser<'a> {
         (leading, end)
     }
 
-    fn skip_pipe_chain_ops(&mut self) -> Option<u32> {
-        let mut end = None;
-        while self.peek().is_some_and(is_pipe_chain_sep) {
-            let tok = self.peek().cloned();
-            end = Some(match tok {
-                Some(TokenKind::SymbolRun(run)) => {
-                    let len =
-                        chain_sep_prefix_len(&run, '|').expect("caller checked sum chain sep");
-                    if len == run.len() {
-                        self.advance().span.end
-                    } else {
-                        self.split_current_sym(len).span.end
-                    }
-                }
-                _ => unreachable!("caller checked sum chain sep"),
-            });
-        }
-        end
-    }
-
-    fn at_unit_type_dot(&self) -> bool {
-        matches!(
-            self.peek(),
-            Some(TokenKind::SymbolRun(run))
-                if run == "."
-                    || run.starts_with(".->")
-                    || run.starts_with(".&")
-                    || run.starts_with(".|")
-        )
-    }
-
     /// True iff the next token can begin a `type_atom`. Used by
     /// the chain loop to recognize a trailing-operator run that
     /// absorbs into the chain's terminator (mirrors the inside-
     /// paren rule from `language.md` § Comma-separated lists and
     /// operator chains).
     fn peek_starts_type_atom(&self) -> bool {
-        self.at_unit_type_dot()
+        self.at_sym(".")
             || self.at_sym("!")
             || self.peek_starts_type_param()
             || matches!(
@@ -9440,16 +9367,9 @@ impl<'a> Parser<'a> {
     /// the mixing rule must be enforced at each chain step.
     fn type_atom(&mut self) -> Result<Type, Error> {
         match self.peek() {
-            Some(_) if self.at_unit_type_dot() => {
-                let tok = match self.peek() {
-                    Some(TokenKind::SymbolRun(run)) if run == "." => self.advance(),
-                    Some(TokenKind::SymbolRun(_)) => self.split_current_sym(1),
-                    _ => unreachable!("caller checked a type-level dot"),
-                };
-                Ok(Type::Unit {
-                    meta: Meta::new(tok.span),
-                })
-            }
+            Some(k) if k.is_sym(".") => Ok(Type::Unit {
+                meta: Meta::new(self.advance().span),
+            }),
             Some(k) if k.is_sym("!") => {
                 let span = self.peek_span();
                 self.advance();
@@ -9474,12 +9394,9 @@ impl<'a> Parser<'a> {
             Some(TokenKind::Ident(_)) => self.type_path(),
             Some(_) if self.peek_starts_type_param() => self.type_prefix_signature(),
             Some(TokenKind::LParen) => self.type_paren(),
-            Some(
-                TokenKind::StrLit(_)
-                | TokenKind::IntLit { .. }
-                | TokenKind::FloatLit { .. }
-                | TokenKind::BoolLit(_),
-            ) => Err(self.err_here("expected a type, found a value literal")),
+            Some(TokenKind::StrLit(_) | TokenKind::IntLit { .. } | TokenKind::FloatLit { .. }) => {
+                Err(self.err_here("expected a type, found a value literal"))
+            }
             _ => Err(self.err_here("expected type expression")),
         }
     }
@@ -9768,11 +9685,11 @@ impl<'a> Parser<'a> {
         // Each leading token is consumed plus any immediate repeats.
         let leading_chain_op: Option<LeadingOp> = match self.peek() {
             Some(t) if is_amp_chain_sep(t) => {
-                self.skip_amp_chain_ops();
+                self.skip_chain_ops(ChainKind::Amp);
                 Some(LeadingOp::Chain(ChainKind::Amp))
             }
             Some(t) if is_pipe_chain_sep(t) => {
-                self.skip_pipe_chain_ops();
+                self.skip_chain_ops(ChainKind::Pipe);
                 Some(LeadingOp::Chain(ChainKind::Pipe))
             }
             Some(TokenKind::Comma) => {
@@ -11846,19 +11763,6 @@ impl<'a> Parser<'a> {
                     meta: Meta::new(tok.span),
                 })
             }
-            Some(TokenKind::BoolLit(_)) => {
-                let tok = self.advance();
-                let TokenKind::BoolLit(value) = tok.kind else {
-                    unreachable!()
-                };
-                let annotation = self.parse_literal_annotation()?;
-                Ok(Expr::BoolLit {
-                    occurrence: Default::default(),
-                    value,
-                    annotation,
-                    meta: Meta::new(tok.span),
-                })
-            }
             // Expression-leading words are contextual keywords — they
             // arrive as Ident tokens and we route them by text. The
             // generic `Ident(_) => expr_path` arm handles every other
@@ -11870,7 +11774,7 @@ impl<'a> Parser<'a> {
             Some(TokenKind::Ident(s)) if s == "recur" && rec_call => self.rec_call_expr(),
             Some(TokenKind::Ident(_)) => self.expr_path(),
             Some(TokenKind::LParen) => self.expr_paren(),
-            Some(TokenKind::LBrace) => self.empty_brace_unit_expr(),
+            Some(TokenKind::LBrace) => Err(self.braced_expression_error()),
             _ => Err(self.err_here("expected expression")),
         }
     }
@@ -12092,6 +11996,18 @@ impl<'a> Parser<'a> {
         Ok((modes, tokens))
     }
 
+    fn boolean_after_dot(&mut self, dot: Span) -> Result<(bool, Span), Error> {
+        let marker = self.peek_span();
+        if marker.start != dot.end || !(self.peek_ident_named("t") || self.peek_ident_named("f")) {
+            return Err(
+                self.err_here("a boolean literal requires `t` or `f` immediately after `.`")
+            );
+        }
+        let value = self.peek_ident_named("t");
+        self.advance();
+        Ok((value, Span::new(dot.start, marker.end)))
+    }
+
     fn leading_dot_expr(&mut self) -> Result<Expr, Error> {
         let dot_span = self.expect_leading_dot()?;
         let starts_polymorphic_lambda = self.peek_starts_polymorphic_lambda_signature();
@@ -12104,20 +12020,13 @@ impl<'a> Parser<'a> {
                 self.fn_placeholder_expr(dot_span.start, stem)
             }
             Some(TokenKind::Ident(s)) if s == "t" || s == "f" => {
-                if self.peek_span().start != dot_span.end {
-                    return Err(self
-                        .err_here("a boolean literal requires `t` or `f` immediately after `.`"));
-                }
-                let tok = self.advance();
-                let TokenKind::Ident(name) = tok.kind else {
-                    unreachable!("just matched Ident")
-                };
+                let (value, span) = self.boolean_after_dot(dot_span)?;
                 let annotation = self.parse_literal_annotation()?;
                 Ok(Expr::BoolLit {
                     occurrence: Default::default(),
-                    value: name == "t",
+                    value,
                     annotation,
-                    meta: Meta::new(Span::new(dot_span.start, tok.span.end)),
+                    meta: Meta::new(span),
                 })
             }
             Some(TokenKind::LParen | TokenKind::LBrace) => self.fn_expr_after_intro(dot_span.start),
@@ -12433,17 +12342,38 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn empty_brace_unit_expr(&mut self) -> Result<Expr, Error> {
-        let start = self.peek_span().start;
-        self.expect_kind(TokenKind::LBrace, "`{`")?;
-        let mut closing_trivia = self.peek_leading_trivia();
-        self.skip_commas_with_trivia(&mut closing_trivia);
-        let end = self.expect_kind(TokenKind::RBrace, "`}`")?.end;
-        Ok(Expr::Unit {
-            source_trivia: DelimitedTrivia::from_closing(closing_trivia),
-            occurrence: Default::default(),
-            meta: Meta::new(Span::new(start, end)),
-        })
+    fn braced_expression_error(&self) -> Error {
+        let Some(SkeletonNode::Group {
+            open,
+            children,
+            close: Some(close),
+            recovered: false,
+            ..
+        }) = self.cursor.remaining_current_frame().first()
+        else {
+            return self.err_here("expected expression");
+        };
+        let mut edits = vec![FixEdit::new(open.span, "(")];
+        for child in children {
+            let SkeletonNode::Leaf(Token {
+                kind: TokenKind::Comma,
+                span,
+                ..
+            }) = child
+            else {
+                return self.err_here("expected expression");
+            };
+            edits.push(FixEdit::new(*span, ""));
+        }
+        edits.push(FixEdit::new(close.span, ")"));
+        Error::parse(
+            Span::new(open.span.start, close.span.end),
+            "in expression position, write `()` for the unit value",
+        )
+        .with_fix(Fix::machine_applicable(
+            "Use `()` for the unit value",
+            edits,
+        ))
     }
 
     fn fn_placeholder_expr(&mut self, start: u32, stem: PathSegment) -> Result<Expr, Error> {

@@ -611,6 +611,39 @@ fn value_syntax_in_a_type_argument_identifies_the_offending_expression() {
 }
 
 #[test]
+fn braced_unit_repairs_preserve_comments_and_require_an_empty_group() {
+    for (expression, repaired) in [
+        ("{}", "()"),
+        ("{,,}", "()"),
+        ("call({, // keep\n,})", "call(( // keep\n))"),
+        ("let u = {}; u", "let u = (); u"),
+    ] {
+        let source = format!("mod x; fn f() {{ {expression} }}");
+        let eager = parse(&source).expect_err("braces do not spell the unit value");
+        let lazy = parse_lazy(&source)
+            .and_then(|module| module.force_all())
+            .unwrap_err();
+        assert_eq!(eager.diagnostic(), lazy.diagnostic());
+        assert_eq!(eager.exit_code(), crate::exit_code::ExitCode::Parse);
+        let [fix] = eager.diagnostic().fixes() else {
+            panic!("expected one unit repair: {eager:?}")
+        };
+        assert_eq!(fix.applicability, Applicability::MachineApplicable);
+        let applied = apply_fix(&source, fix);
+        assert_eq!(applied, format!("mod x; fn f() {{ {repaired} }}"));
+        parse(&applied).expect("the repaired expression parses");
+    }
+    for source in [
+        "mod x; fn f() { { () } }",
+        "mod x; fn f() { {",
+        "mod x; fn f() {}",
+    ] {
+        let error = parse(source).expect_err("invalid block or expression");
+        assert!(error.diagnostic().fixes().is_empty(), "{error:?}");
+    }
+}
+
+#[test]
 fn unit_type_repairs_preserve_complete_spans_and_token_boundaries() {
     for (source, repaired, shape) in [
         ("mod m; type U=();", "mod m; type U= . ;", "."),

@@ -110,7 +110,10 @@ slots/elements value-only, with explicit type arguments confined to their
 singleton bracket stages.
 The shared lexical rules also apply to independent Prime parsing and all five
 file kinds; dot/bracket roles, signed literals and comment ownership need
-their own witnesses.
+their own witnesses. When introducing a token kind or a special spelling,
+exercise its intended use in a complete source file. When removing syntax,
+check for leftover lexer rules and parser branches in both implementations.
+See the [lexer and parser coverage check](../skills/audit-prime-grammar/SKILL.md#check-lexer-and-parser-coverage-in-both-directions).
 
 ## Call stages and bracket ownership
 

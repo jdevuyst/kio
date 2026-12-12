@@ -2454,28 +2454,9 @@ fn haskell_backend(
     Ok(())
 }
 
-/// Kio' backend. Validates the output
-/// directory, and emits one `*.kio` file per source module under
-/// that directory plus the re-emitted package file (which carries
-/// its `build { ... }` block verbatim). The emitted regular-module
-/// files are required to be valid Kio' — `ci/infra/kio-prime-check-rs`
-/// accepts them without modification.
-///
-/// The input is `Module<Prime>`, so the AST is already strictly
-/// Kio'-shaped: every surface-only variant is uninhabited at the
-/// type level, and the emit module reuses `pretty.rs` after a
-/// mechanical `Prime → Surface` embed.
-///
-/// Map a module's **declared** `module a/b;` path to the relative
-/// file path its declaration implies under the package root. Under
-/// the new spec (per `specs/package.md` § Module-name rules), the
-/// declared segments equal the file's path relative to the package
-/// root, with `.` as the directory separator and the `.kio`
-/// extension stripped: `module util/list;` lives at `util/list.kio`,
-/// `module main;` lives at `main.kio`, and a host-using
-/// `module pkg/main;` lives at `pkg/main.kio`. The package name is
-/// not stripped here — it's already part of the declared name when
-/// it appears (rule 2), and absent from it otherwise (rule 1).
+/// Preserve the relative path required by `mod a/b;` so the emitted
+/// `a/b.kio` passes the [module-name rules](../../../specs/package.md#module-name-rules)
+/// when the output directory is checked as a fresh package.
 fn module_file_relpath(declared_path: &crate::ast::ModulePath) -> PathBuf {
     let segs: Vec<&str> = declared_path
         .segments
@@ -3175,18 +3156,9 @@ fn kio_prime_backend(
     io.prepare(&target_dir)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
-    // One `*.kio` file per regular module. The file lives at the
-    // path the module's declaration implies relative to the package
-    // root: `module util/list;` → `util/list.kio`, `module main;` →
-    // `main.kio`, `module pkg/main;` (host-using) → `pkg/main.kio`
-    // (see `specs/package.md` § Module-name rules). The
-    // path-coherence check in `Package::build` requires this, so the
-    // emitted directory re-builds as a fresh package. `emit_module`
-    // is pure on one `Module<Prime>` and each output file
-    // is independent of every other, so the per-module emit + write
-    // fans out across rayon (gated on the `parallel` feature — see
-    // `maybe_into_par_iter!`). Each checked Prime module carries every
-    // exact nominal owner needed to render independently.
+    // Distinct module paths give each worker a separate file. Each
+    // checked Prime module carries the exact nominal owners it needs
+    // to render independently.
     let shape_start = Instant::now();
     build_timing::log_package_shape(
         &package_label,

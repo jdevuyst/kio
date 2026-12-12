@@ -18512,7 +18512,7 @@ fn generic_last() -> . {
         // segments equal the file's path relative to the package
         // root. With no package file, the storage key is the
         // declared name verbatim — consumer-side `import pkg/aliases { type Same }`
-        // finds the module declared `module pkg/aliases;`
+        // finds the module declared `mod pkg/aliases;`
         // at `pkg/aliases.kio`.
         let helper = lowered_module("mod pkg/aliases; pub type Same = .;");
         let consumer = lowered_module(
@@ -20006,11 +20006,8 @@ fn generic_last() -> . {
         use crate::pass::resolve::Package;
         use std::path::{Path, PathBuf};
         let m = lowered_module(src);
-        // The file path must match the `module …;` declaration so the
-        // `Package::build` path-coherence check is satisfied. The path
-        // relative to the (empty) package root is the segments after
-        // the package name; a single-segment `module pkg;` lives at
-        // `pkg.kio`.
+        // The fixture declares a top-level module, so its name is
+        // also the file stem at the package root.
         let segs = &m.path.segments;
         let rest = &segs[1.min(segs.len())..];
         let mut file_path = PathBuf::new();

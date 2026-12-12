@@ -2128,7 +2128,7 @@ pub enum Item<P: Phase = Surface> {
     TypeRecGroup(TypeRecGroup<P>),
     /// `type NAME = Type;` — a transparent type synonym.
     TypeAlias(TypeAlias<P>),
-    /// `lit name = 1;` — a surface-only literal token alias.
+    /// `lit name = 1;` — a surface-only literal alias.
     LiteralAlias(LiteralAlias<P>, P::ItemLiteralAlias),
     Newtype(Newtype<P>),
     /// Compact nominal declarations, lowered to ordinary `Item::Newtype`
@@ -2547,7 +2547,7 @@ impl<P: Phase> TypeAlias<P> {
 }
 
 /// `pub? lit name = <literal>;` — a surface-only alias for a
-/// single unannotated literal token.
+/// single unannotated literal.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LiteralAlias<P: Phase = Surface> {
     pub vis: Visibility,
@@ -2558,7 +2558,7 @@ pub struct LiteralAlias<P: Phase = Surface> {
     pub doc: Option<DocComment>,
 }
 
-/// The literal token stored by a [`LiteralAlias`].
+/// The literal stored by a [`LiteralAlias`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum LiteralAliasValue {
     Str {
@@ -4097,7 +4097,7 @@ pub struct PackageFile<P: Phase = Surface> {
 /// synthetic module root under which the dependency's tree re-roots.
 ///
 /// Opens with a `dep <local>;` header (its `<local>` matches the
-/// filename stem, the same coherence check `package <name>;` runs),
+/// filename stem, the same coherence check `pkg <name>;` runs),
 /// followed by exactly one [`SourceBlock`] naming the dependency's
 /// `*.pkg.kio` file. A file-shape node sibling to [`PackageFile`] /
 /// [`SignatureFile`]; carries a `Meta<P>` so it round-trips like them.
@@ -6047,7 +6047,7 @@ impl TargetEntry {
 pub struct SignatureFile<P: Phase = Surface> {
     /// The package name from the `sig <pkg> v(<N>);` header. Must
     /// match the filename stem (`<pkg>.sig.kio`), checked the same way
-    /// `package <name>;` matches its `.pkg.kio` stem.
+    /// `pkg <name>;` matches its `.pkg.kio` stem.
     pub pkg: String,
     /// The current contract generation `N` from the header `v(<N>)`.
     /// Author/CI/changelog bookkeeping only — neither the loader nor the
@@ -6135,7 +6135,7 @@ pub struct SigItemRef {
     pub span: Span,
 }
 
-/// One `module <path> { <import clauses> <signature-only items> }` section
+/// One `mod <path> { <import clauses> <signature-only items> }` section
 /// inside an `add` / `modify` block. The braces make each module's
 /// boundary explicit in the nested structure; the section carries its
 /// own `import` clauses so a reference resolves at *its* version even when a

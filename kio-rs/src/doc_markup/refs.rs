@@ -6,7 +6,7 @@
 //! surrounding module's name resolution rules for `///` doc-comments, and
 //! against the package's exported names for `.md` files.
 //!
-//! See [`specs/kiodoc.md`](../../../../specs/kiodoc.md) §
+//! See [`specs/kiodoc.md`](../../../specs/kiodoc.md) §
 //! "Intra-doc references" for the full contract.
 //!
 //! ## Syntax

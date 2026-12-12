@@ -6290,15 +6290,7 @@
       "required": true,
       "types": [
         {
-          "type": "bracket_lbrace",
-          "named": true
-        },
-        {
           "type": "bracket_lparen",
-          "named": true
-        },
-        {
-          "type": "bracket_rbrace",
           "named": true
         },
         {

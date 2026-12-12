@@ -51,8 +51,8 @@ SemiRunEntries<Entry> ::= ';'* (Entry (';'+ Entry)* ';'*)?
 optional use of that whole production admits an empty body, not a
 semicolon-only body. `SemiRunEntries<Entry>` admits runs, including in an
 otherwise empty body. The enclosing construct's required entries, uniqueness,
-and minimum cardinality still apply. Canonical formatting emits separators
-between entries, with none at either edge; see [style.md](style.md#semicolon-clause-blocks).
+and minimum cardinality still apply. For canonical separator placement,
+see [Semicolon clause blocks](style.md#semicolon-clause-blocks).
 
 ## Kio' grammar
 
@@ -74,7 +74,7 @@ The Kio' grammar covers the **regular-module** file shape — every `*.kio` file
   Neither `.5` nor `1.` is a numeric literal. There is no width suffix.
 - **Negative-literal carve-out.** A leading `-` flush against the first digit of an integer or float is part of the literal only when the prior token is not expression-ending. Identifiers, literals, `)`, `}`, and `]` end expressions; start-of-file and ordinary symbol words do not. Thus `a-1`, `(x)-1`, and `[a, b]-1` have binary-subtraction shape, while `[-1]` and `[* -1 *]` contain signed literals. Whitespace in `- 40` always separates the sign. This shared rule applies in full Kio and Kio'.
 - `STR_LIT` — `"…"` with JSON-style escapes: `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, and `\uXXXX` for code points in the Basic Multilingual Plane.
-- Structural punctuation: `(` `)` `{` `}` `[` `]` `,` `;` and `.`. Dot-led native compounds `.>`, `.>>`, `.<`, `.<<`, `.?`, and `.!` retain their specified adjacent spelling; decimal dots are part of numeric tokens.
+- Structural punctuation: `(` `)` `{` `}` `[` `]` `,` `;` and `.`. Only the four UFCS operators `.>`, `.>>`, `.<`, and `.<<` join punctuation to a leading dot. Decimal dots are part of numeric tokens.
 - Symbol words use one shared lexical rule in Kio and Kio': an `OpToken` is a maximal contiguous run from ``+ - * / % ^ ~ ? @ # $ \ ' ` < > = ! & | :``, subject to comment and slash restrictions. Dots and brackets terminate a word. Kio' admits words only in its fixed native grammatical roles: arrows, existential delimiters, annotations, binding separators, type chains, kind stars, bottom, and module paths. A required native structural prefix may be consumed from a word in that grammatical context; user-operator matching never splits words. Structural dots and brackets keep `type A=.;`, `[*F]`, `[A][B]`, and `.[*F]` valid without consulting an operator binding.
 
 **No user-operator productions in Kio'.** Kio' shares full Kio's lexical rules and structural delimiters, but has no fixed or variadic declaration, tagged operator import, or operator expression production. Native parsing cannot create such a production.
@@ -262,7 +262,7 @@ Kio surface admits everything Kio' admits plus:
 - `OpToken` — the shared maximal symbol-word class over ``+ - * / % ^ ~ ? @ # $ \ ' ` < > = ! & | :``. Whitespace, identifiers, digits, dots, brackets, and other structural punctuation end a word. Each fixed component is one complete word; `!?` and `! ?` are different sequences. Dots and brackets are not operator-word characters. See [`language.md` § Operators](language.md#operators).
 - Placeholder stems and numbered references are ordinary `IDENT` tokens. The adjacent `.stem.` introduction establishes source-local ownership; no operator-character marker or indexed-token fusion participates.
 
-The symbols `< > [ ] = ! : . / -> .? .! .> .>> .< .<<` have fixed native roles in their grammatical contexts. Square brackets and dots are structural boundaries; their roles do not depend on imported operators. Native arrows, existential delimiters, kind stars, and type-chain separators retain their required structural-prefix handling. Fixed-operator matching consumes complete ordinary words; variadic framing instead uses the written square pair and its mirrored marker.
+The symbols `< > [ ] = ! : . / -> .> .>> .< .<<` have fixed native roles in their grammatical contexts. Square brackets and dots are structural boundaries; their roles do not depend on imported operators. Native arrows, existential delimiters, kind stars, and type-chain separators retain their required structural-prefix handling. Fixed-operator matching consumes complete ordinary words; variadic framing instead uses the written square pair and its mirrored marker.
 
 ### Contextual keywords (Kio surface)
 
@@ -407,7 +407,7 @@ The Kio' item grammar has no `macro`, `impl`, or `impl(fills)` production.
 
 `OpPattern` requires alternating single words and value slots, with at least one of each. Adjacent slots, adjacent words, zero-slot patterns, and pattern parentheses containing slots are rejected. Arbitrary numbers of `_`, `__`, and `___` are admitted subject to [`language.md` § Operators](language.md#operators): every `__` must be useful, and an operand-ending non-prefix pattern cannot have chain permission at both exposed ends. Dots and square brackets are forbidden in quoted and unquoted words. A word contains at most one `/`; comment spellings do not become operator words.
 
-The `type` declaration is a Kio' type alias. The `lit` declaration is surface-only: it binds a lowercase name to one bare literal token and is expanded by the desugar pass at reference sites. A bare reference expands to the stored literal; `name[Type]` expands to the stored literal carrying that annotation. See [`language.md` § Type and literal aliases](language.md#type-and-literal-aliases).
+The `type` declaration is a Kio' type alias. The `lit` declaration is surface-only: it binds a lowercase name to one unannotated literal and is expanded by the desugar pass at reference sites. A bare reference expands to the stored literal; `name[Type]` expands to the stored literal carrying that annotation. See [`language.md` § Type and literal aliases](language.md#type-and-literal-aliases).
 
 ### Surface parameter additions
 
@@ -526,14 +526,13 @@ from Kio'.
 ```ebnf
 LiteralCall += (INT_LIT | FLOAT_LIT | STR_LIT+ | BoolLit)                    (* unannotated literal — surface only *)
 
-ExprAtom += Thunk | TupleLit | BraceUnit | MacroCall | BlockMacroCall | PlaceholderLambda | RecCall | ComptimeLiteral
+ExprAtom += Thunk | TupleLit | MacroCall | BlockMacroCall | PlaceholderLambda | RecCall | ComptimeLiteral
 
 Thunk             ::= '.' Block
 
 ComptimeLiteral  ::= '__' (BoolLit | STR_LIT) '__' '(' Expr ')'
 
 TupleLit          ::= '(' Expr ',' Expr (',' Expr)* ','? ')'                  (* n-ary tuple; n >= 2 *)
-BraceUnit         ::= '{' ','* '}'                                            (* unit value *)
 
 MacroHead         ::= IDENT | '(' MacroHead ')'
 MacroCall         ::= MacroHead (TypeApplication | ValueApplication)+
@@ -640,7 +639,7 @@ At statement start, `let` is structural before a name/wildcard binder, before `.
 ### Notes (Kio surface)
 
 - The surface `LiteralCall` extension makes the trailing `'[' Type ']'` annotation optional — the unannotated literal is admissible in any expression position. The literal-type selection rule in [`language.md` § Literals](language.md#literals) uses an explicit annotation or concrete contextual inference while checking the Lowered tree. Kio' requires the annotation; the Lowered → Prime substitute pass materializes the typer's recorded resolution, so the Prime artifact is fully annotated.
-- A `LiteralAliasValue` accepts exactly one bare literal token. Adjacent string-literal folding applies to expression literals, not to `lit` declaration bodies; write the complete literal in one string token.
+- A `LiteralAliasValue` accepts one unannotated literal. In `.t` and `.f` the dot and the following identifier must be adjacent, just as in an expression. Adjacent string-literal folding applies to expression literals, not to `lit` declaration bodies; write the complete literal in one string token.
 - The dot-splice forms are one syntax family. Forward forms take a path-shaped callee with optional explicit type applications and select its immediately following value group. Reverse forms are suffixes on the preceding expression and select its outermost value application. Whole-expression grouping is transparent; a trailing type application is a boundary that makes the receiver a new value stage. Complete block calls instead use first/last prefix insertion. An omitted selected UFCS value group is receiver-only; a present selected group must be nonempty. `r.>f()`, `r.>>f()`, `f().<r` and `f().<<r` reject, including member/macro analogues. An earlier ordinary empty group is unaffected: `factory()(b).<r` modifies `(b)`. The forward callee's adjacent group belongs to that splice, and cannot be reinterpreted as a call on its result. A tight reverse receiver stops before another splice: `f.<x.>g` means `(f.<x).>g`; use `f.<(x.>g)` to insert a splice result.
 
 - A block-call splice inserts its receiver first (`.>` / `.<<`) or last

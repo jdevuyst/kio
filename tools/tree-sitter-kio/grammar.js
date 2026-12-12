@@ -136,7 +136,6 @@ module.exports = grammar({
     [$.expression_path, $._recursive_annotation_tail],
     [$.expression_path, $._star_type_param_binder],
     [$.recursive_call_annotation],
-    [$._complete_expression_block, $.unit_expression],
     [$.expression_block, $.unowned_function],
     [$._token, $.call_callee, $._visibility_modifier],
     [$.call_callee, $._visibility_modifier],
@@ -922,10 +921,7 @@ module.exports = grammar({
 
     grouped_expression: ($) => seq($.bracket_lparen, sep1($._expression, $.separator_comma), $.bracket_rparen),
     _parenthesized_unit: ($) => seq($.bracket_lparen, $.bracket_rparen),
-    unit_expression: ($) => choice(
-      $._parenthesized_unit,
-      seq($.bracket_lbrace, repeat($.separator_comma), $.bracket_rbrace),
-    ),
+    unit_expression: ($) => seq($.bracket_lparen, repeat($.separator_comma), $.bracket_rparen),
 
     type_alias_decl_head: ($) => seq($._type_alias_decl_body, $.separator_semicolon),
     incomplete_nominal_alias: ($) => prec.dynamic(-1, seq(

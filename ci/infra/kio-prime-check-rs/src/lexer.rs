@@ -192,8 +192,6 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
                 if bytes.get(i) == Some(&next) {
                     i += 1;
                 }
-            } else if matches!(bytes.get(i), Some(b'?' | b'!')) {
-                i += 1;
             }
             tokens.push(Token {
                 kind: TokenKind::sym(&src[start..i]),
@@ -721,6 +719,18 @@ mod tests {
         assert_eq!(kinds("->"), vec![TokenKind::sym("->")]);
         assert_eq!(kinds(">:"), vec![TokenKind::sym(">:")]);
         assert_eq!(kinds("><"), vec![TokenKind::sym("><")]);
+    }
+
+    #[test]
+    fn only_ufcs_punctuation_joins_a_dot() {
+        assert_eq!(
+            kinds(".? .! .?! .!?"),
+            [".", "?", ".", "!", ".", "?!", ".", "!?"].map(TokenKind::sym)
+        );
+        assert_eq!(
+            kinds(".> .>> .< .<<"),
+            [".>", ".>>", ".<", ".<<"].map(TokenKind::sym)
+        );
     }
 
     #[test]

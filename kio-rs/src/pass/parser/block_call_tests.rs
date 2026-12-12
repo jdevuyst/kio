@@ -582,7 +582,7 @@ fn block_prefix_layout_preserves_expression_boundaries() {
         ("outer { b() }", "outer {"),
         ("outer(left, right) { b() }", "outer (left, right) {"),
         ("outer((left, right)) { b() }", "outer ((left, right)) {"),
-        ("outer({}) { b() }", "outer (()) {"),
+        ("outer((,,)) { b() }", "outer (()) {"),
     ] {
         roundtrip(body, "");
         let parsed = parse(&format!("mod consumer; fn subject() {{ {body} }}")).unwrap();
@@ -739,7 +739,7 @@ fn slot_chain_extent_does_not_steal_enclosing_body() {
             "outer (left + value) { b() }",
             "outer (left + (inner (value) { a() })) { b() }",
             "outer (left + <| inner (value) { a() } |>) { b() }",
-            "outer(left + value) { b() } + {}",
+            "outer(left + value) { b() } + ()",
         ] {
             let expr = roundtrip(body, &operators);
             if body.ends_with("{ b() }") {

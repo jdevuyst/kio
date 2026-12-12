@@ -1198,11 +1198,8 @@ mod tests {
     fn build_package(src: &str) -> Package<Prime> {
         let parsed = parse(src).expect("parse");
         let m = crate::prime::lower::lower_module(parsed).expect("prime::lower");
-        // The file path must match the `module …;` declaration so the
-        // `Package::build` path-coherence check is satisfied. The path
-        // relative to the (empty) package root is the segments after
-        // the package name; a single-segment `module pkg;` lives at
-        // `pkg.kio`.
+        // The fixture declares a top-level module, so its name is
+        // also the file stem at the package root.
         let segs = &m.path.segments;
         let rest = &segs[1.min(segs.len())..];
         let mut file_path = PathBuf::new();

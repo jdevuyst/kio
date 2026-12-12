@@ -823,7 +823,7 @@ fn parse_package_file_list_with_parser(
 ///
 /// **Re-rooting.** A dependency is an ordinary Kio package. Each of its
 /// module's declared paths gains the local name as a new leading
-/// segment — `module app;` becomes `module <local>/app;` — and that
+/// segment — `mod app;` becomes `mod <local>/app;` — and that
 /// module's source is written to `<root>/<local>/app.kio`. The on-disk
 /// path matches the re-rooted module path, so `Package::build`'s
 /// FS-path-coherence check passes the materialized files exactly as it
@@ -1736,7 +1736,7 @@ fn nominal_group_visibilities_mut<P: Phase>(
 
 /// Prepend the dependency's local name as a new leading segment of a
 /// module path, namespacing it under the dependency. Applied to a
-/// dependency module's own declaration (`module app;` → `<local>/app`)
+/// dependency module's own declaration (`mod app;` → `<local>/app`)
 /// and to each intra-dependency module-path reference (`import helper { … }`
 /// → `import <local>/helper(…);`) so a re-rooted module's
 /// references still resolve to its sibling modules.

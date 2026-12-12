@@ -96,9 +96,11 @@ the changes you want `kio check` to verify.
   reveal inferred types and type arguments. Use completion to find names in
   scope and signature help to identify the active parameter.
 - **Fix a problem.** Check live diagnostics and request quick fixes. Some
-  actions include their edits immediately. Resolve others, such as adding
-  an import or a declaration, to see the edits. **Fix all Kio diagnostics**
-  combines compatible fixes.
+  actions include their edits immediately. For example, **Use `()` for the
+  unit value** replaces `{}` in expression position and preserves comments
+  inside the braces. Resolve other actions, such as adding an import or a
+  declaration, to see the edits. **Fix all Kio diagnostics** combines
+  compatible fixes.
 - **Refactor and format.** Request code actions for a selection even when
   there are no diagnostics. **Convert nested calls to UFCS** can rewrite a
   chain of calls. Review edits before applying them. Document formatting

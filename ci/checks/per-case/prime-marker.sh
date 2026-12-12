@@ -114,10 +114,11 @@ if [ -d "$src_dir" ]; then
       ;;
   esac
 
-  # Keep find order and the caller's character classes. This is a
-  # first-meaningful-token filter, not a Kio parser; the verifier below remains
-  # responsible for every selected module and retains its early-stop order.
-  if ! awk -v tracked_only="$tracked_only" '
+  # Read headers in find order. In the C locale, a printable ASCII first
+  # byte after blank lines and line comments ends the search. A non-ASCII
+  # prefix may be whitespace in the caller's locale, so retain those lines
+  # until the next definite token or EOF.
+  if ! LC_ALL=C awk -v tracked_only="$tracked_only" '
       BEGIN {
         tracked_file = ARGV[1]; read_error = ARGV[2]
         delete ARGV[1]; delete ARGV[2]
@@ -128,22 +129,39 @@ if [ -d "$src_dir" ]; then
       {
         path = $0
         if (tracked_only && !(path in tracked)) next
+        print "F" path
         while ((status = (getline line < path)) > 0) {
           sub(/^[[:space:]]*/, "", line)
           if (line == "" || line ~ /^\/\//) continue
-          if (line ~ /^mod([[:space:]]|\/\/|$)/) print path
-          break
+          print "L" line
+          if (line ~ /^[!-~]/) break
         }
         close(path)
         if (status < 0) { print path > read_error; exit 1 }
       }
-    ' "$tracked" "$discovery/read-error" < "$files" > "$candidates"; then
+    ' "$tracked" "$discovery/read-error" < "$files" > "$discovery/headers"; then
     if [ -s "$discovery/read-error" ]; then
       printf 'prime-marker: cannot read source inventory or module: %s\n' \
         "$(cat "$discovery/read-error")" >&2
     else
       printf 'prime-marker: cannot classify source files\n' >&2
     fi
+    exit 1
+  fi
+
+  # Keep the current path in sed's hold space. Consume it on the first
+  # meaningful source line. sed honors the caller's whitespace class on
+  # platforms whose awk treats a UTF-8 space as several non-space bytes.
+  if ! sed -nE '
+    /^F/ { h; d; }
+    s/^L[[:space:]]*//
+    /^$/d
+    /^\/\//d
+    /^mod([[:space:]]|\/\/|$)/ { x; s/^F//p; d; }
+    s/^/L/
+    h
+  ' "$discovery/headers" > "$candidates"; then
+    printf 'prime-marker: cannot classify source files\n' >&2
     exit 1
   fi
 

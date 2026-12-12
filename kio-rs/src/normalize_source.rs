@@ -65,8 +65,8 @@ use std::path::{Path, PathBuf};
 /// rendered residual normal form of its `main` binding.
 ///
 /// `package_src` is the package's `<pkg>.pkg.kio` contract, headed by
-/// `package <name>;`. `module_src` is one regular module (a
-/// `module <path>;` header plus `fn` definitions) that defines
+/// `pkg <name>;`. `module_src` is one regular module (a
+/// `mod <path>;` header plus `fn` definitions) that defines
 /// `fn main`. Both are fed in memory; nothing is read from or written
 /// to disk.
 ///
@@ -78,7 +78,7 @@ use std::path::{Path, PathBuf};
 pub fn normalize_source(package_src: &str, module_src: &str) -> Result<String, Error> {
     // Parse the two files (Surface phase). `parse_package_file`'s
     // `stem = None` takes the package name from the file's
-    // `package <name>;` header rather than checking it against
+    // `pkg <name>;` header rather than checking it against
     // a filename — there is no filename here.
     let surface_module = crate::pass::parser::parse(module_src)?;
     let surface_package_file = crate::pass::parser::parse_package_file(package_src, None)?;
@@ -88,7 +88,7 @@ pub fn normalize_source(package_src: &str, module_src: &str) -> Result<String, E
     // `FullPipeline` the `kio` binary runs. Lowering maps a
     // front-end error to a `LocatedError`; surface its inner `Error`.
     // The synthetic file path must match the module's declared path:
-    // `Package::build` checks that a module declared `module a/b;` lives
+    // `Package::build` checks that a module declared `mod a/b;` lives
     // at file `a/b.kio` (the declared name is the file path relative to
     // the package root, `.kio` stripped, `/`-separated). Derive the path
     // from the parsed module so the two always agree — no fs access; the

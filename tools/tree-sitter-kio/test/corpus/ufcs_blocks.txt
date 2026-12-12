@@ -394,7 +394,7 @@ tight reverse receivers include Unit and closed operators
 ================================================================================
 import ops {op <| _ |>}
 fn subject() {
-  outer { body }.<{};
+  outer { body }.<();
   outer { body }.<< <|value|>
 }
 --------------------------------------------------------------------------------
@@ -432,8 +432,8 @@ fn subject() {
             (bracket_rbrace)))
         (operator_arrow_ufcs)
         (unit_expression
-          (bracket_lbrace)
-          (bracket_rbrace)))
+          (bracket_lparen)
+          (bracket_rparen)))
       (separator_semicolon)
       (block_ufcs_expr
         (block_call

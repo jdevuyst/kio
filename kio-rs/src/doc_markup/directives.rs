@@ -32,7 +32,7 @@
 //! `` [`@signaure foo`] ``) are runner errors — they are not silently
 //! ignored, which catches typos at the first opportunity.
 //!
-//! See [`specs/kiodoc.md`](../../../../specs/kiodoc.md)
+//! See [`specs/kiodoc.md`](../../../specs/kiodoc.md)
 //! § "Code-embedding directives" for the full contract.
 
 use crate::doc_markup::generated::DirectiveKeyword;

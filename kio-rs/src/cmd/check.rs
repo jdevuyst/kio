@@ -418,12 +418,6 @@ pub fn compile_workspace(
 /// As [`compile_workspace`], but takes the workspace root directory
 /// as an explicit argument instead of consulting the process's
 /// current working directory.
-///
-/// The CLI entry points still read `cwd` and call
-/// [`compile_workspace`]; this variant exists so in-process callers
-/// (notably `kio doc`'s per-snippet validator) can run multiple
-/// concurrent compiles against per-call scratch directories without
-/// serializing on process-global `cwd` state.
 pub fn compile_workspace_at(
     root: &Path,
     prime_only: bool,

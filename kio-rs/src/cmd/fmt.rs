@@ -99,9 +99,9 @@ Options:
 
 Exit codes (per {base}/specs/exit-codes.md): 0 when every visited file
 is canonical (rewrite mode also exits 0 after writing); 60 in --check
-mode when at least one file is not canonical; the matching parse-error
-category code for malformed input; 2 on CLI usage error; 1 on I/O or
-internal error.
+mode when at least one file is not canonical. Malformed input, including
+invalid UTF-8, returns 11. Invalid arguments return 2. I/O and internal
+errors return 1.
 
 See {base}/specs/cli.md#kio-fmt for the underlying subcommand behavior.";
 
@@ -226,7 +226,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
             };
             let source = match String::from_utf8(bytes) {
                 Ok(s) => s,
-                Err(_) => return FileResult::Utf8Err(display_path),
+                Err(error) => return FileResult::Utf8Err(display_path, error),
             };
             let formatted = match format_one_with_file_context(path, &source, prime_only) {
                 Ok(s) => s,
@@ -256,13 +256,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
                 eprintln!("error: cannot read {}: {}", DisplayPath(&display), e);
                 return ExitCode::Internal;
             }
-            FileResult::Utf8Err(display) => {
-                eprintln!(
-                    "error: {} is not valid UTF-8 (kio fmt requires UTF-8 source)",
-                    DisplayPath(&display)
-                );
-                return ExitCode::Internal;
-            }
+            FileResult::Utf8Err(display, error) => return report_invalid_utf8(&display, &error),
             FileResult::ParseErr(display, source, err) => {
                 eprint_parse_error(&display, &source, &err);
                 return err.exit_code();
@@ -289,7 +283,7 @@ enum FileResult {
     Clean,
     Dirty(PathBuf),
     IoErr(PathBuf, std::io::Error),
-    Utf8Err(PathBuf),
+    Utf8Err(PathBuf, std::string::FromUtf8Error),
     ParseErr(PathBuf, String, Error),
     WriteErr(PathBuf, std::io::Error),
 }
@@ -303,14 +297,11 @@ fn run_stdin(prime_only: bool, mode: Mode) -> ExitCode {
         eprintln!("error: cannot read stdin: {e}");
         return ExitCode::Internal;
     }
+    let display = PathBuf::from("<stdin>");
     let source = match String::from_utf8(buf) {
         Ok(s) => s,
-        Err(_) => {
-            eprintln!("error: stdin is not valid UTF-8 (kio fmt requires UTF-8 source)");
-            return ExitCode::Internal;
-        }
+        Err(error) => return report_invalid_utf8(&display, &error),
     };
-    let display = PathBuf::from("<stdin>");
     let formatted = match format_one(&display, &source, prime_only) {
         Ok(s) => s,
         Err(err) => {
@@ -503,6 +494,25 @@ fn collect_kio_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> 
 /// concurrent invocations from clobbering each other.
 fn atomic_write(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     crate::cmd::atomic_write::write_atomic(target, bytes)
+}
+
+fn report_invalid_utf8(path: &Path, error: &std::string::FromUtf8Error) -> ExitCode {
+    // Lossy decoding is only for the excerpt. The prefix before the first
+    // invalid sequence has the same byte offsets as the original input.
+    let start = error.utf8_error().valid_up_to();
+    let Ok(offset) = u32::try_from(start) else {
+        eprintln!(
+            "{}: error[parse-error]: invalid UTF-8 at byte {start}",
+            DisplayPath(path)
+        );
+        return ExitCode::Parse;
+    };
+    let source = String::from_utf8_lossy(error.as_bytes());
+    let span = crate::span::Span::new(offset, offset);
+    let diagnostic = Error::parse(span, "invalid UTF-8 in source")
+        .with_help("save the source as UTF-8 before formatting");
+    eprint_parse_error(path, &source, &diagnostic);
+    diagnostic.exit_code()
 }
 
 fn eprint_parse_error(path: &Path, source: &str, err: &Error) {

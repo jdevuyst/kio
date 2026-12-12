@@ -1,7 +1,7 @@
 //! Rust backend — IR → Rust crate lowering.
 //!
 //! Implements the contract in
-//! [`specs/backends/rust.md`](../../../../../specs/backends/rust.md):
+//! [`specs/backends/rust.md`](../../../../specs/backends/rust.md):
 //! consumes a `Package<Routed>` (post-recovery + post-resolution-
 //! lowering — see [`crate::pass::structural_recovery`] and
 //! [`crate::pass::route`]) and produces a self-contained Cargo
@@ -11976,7 +11976,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
     }
 
     /// Derive the on-disk file path for a module from its declared
-    /// `module a/b;` path: `a/b.kio`. Per `specs/package.md`
+    /// `mod a/b;` path: `a/b.kio`. Per `specs/package.md`
     /// § Module-name rules, the declared segments equal the file's
     /// path relative to the package root — the package name is not
     /// prepended.
@@ -12156,7 +12156,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
     }
 
     /// Like [`build_package`] but for a package spanning several module
-    /// sources — each `src` is one `module …;` file. Used to exercise
+    /// sources — each `src` is one `mod …;` file. Used to exercise
     /// cross-module shapes (e.g. two bridged modules declaring the same
     /// host-type leaf) the single-module helper cannot express.
     fn build_multi_module_package(

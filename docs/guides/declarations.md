@@ -1,7 +1,7 @@
 # Aliases, nominal types, visibility, and purity
 
 Kio has two ways to name a type shape. A `type` alias gives an existing type another spelling; a nominal
-entry in a `type` declaration creates a distinct boundary. Literal aliases name literal tokens rather than values. Visibility
+entry in a `type` declaration creates a distinct boundary. Literal aliases give names to unannotated literals. Visibility
 and ordinary-function purity are separate parts of a function's contract.
 
 The examples assume host-provided `Int` and `String` types, with the `i32`
@@ -103,8 +103,9 @@ does not inherit its payload's literal capability. See
 
 ## Literal aliases
 
-A `lit` declaration stores exactly one string, number, or boolean token.
-It acquires a type only where it is used:
+A `lit` declaration names one string, number, or Boolean literal.
+For example, `lit enabled = .t;` names a Boolean literal. The literal
+acquires a type where the alias is used.
 
 ```kio {@declarations}
 lit greeting = "hello";
@@ -117,9 +118,8 @@ fn explicit_limit() -> Int { limit[Int] }
 ```
 
 The bare `greeting` is checked against the function's `String` return type.
-`limit[Int]` supplies the same annotation as `100[Int]`. A literal alias is
-not a cached value or an arbitrary expression binding: expansion substitutes
-the stored token at each use. Use a zero-argument `fn` when evaluation itself
+`limit[Int]` supplies the same annotation as `100[Int]`. The compiler substitutes
+the stored literal at each use. Use a zero-argument `fn` when evaluation itself
 is part of the abstraction.
 
 A literal alias keeps its lexical category: `lit count = 2000;` stores an
@@ -127,7 +127,7 @@ integer token, while `lit scale = 2.0e3;` stores a float token. Its expected
 type or annotation at the use does not convert one category
 into the other. After expansion, an explicit literal annotation or the
 concrete local context at the use site determines its carrier; the provider
-contributes the token without a preselected type.
+supplies the literal without a preselected type.
 
 Prefix a literal alias with `pub` to import it from another module with
 `import module { lit name }`. Write that import once: repeating it is a

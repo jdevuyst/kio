@@ -2,7 +2,7 @@
 //!
 //! Extends the Kiodoc validation to `///` doc-comments attached to
 //! module-level declarations inside `.kio` source files. See
-//! [`specs/kiodoc.md`](../../../../specs/kiodoc.md) §
+//! [`specs/kiodoc.md`](../../../specs/kiodoc.md) §
 //! "Doc-comment input surface" for the contract.
 //!
 //! ## Pipeline
@@ -639,7 +639,7 @@ fn doc_comment_package_files<S>(
 
 /// Ensure the package body's `bridge { … }` block selects the package's
 /// root module and its submodules, so the assembled doc-comment module
-/// (`module <pkg>;` or `module <pkg>/…;`) is bridged. Inserts the
+/// (`mod <pkg>;` or `mod <pkg>/…;`) is bridged. Inserts the
 /// `<pkg>;` and `<pkg>/**;` globs that aren't already present,
 /// synthesizing the `bridge { … }` block when the package file carries
 /// none. Reuses the glob-insertion machinery the `.md` snippet
@@ -673,9 +673,8 @@ fn bridge_lists_glob_literal(package_file: &str, glob: &str) -> bool {
 /// `kio_path` is in a subdirectory like `<root>/<pkg>/main.kio` and
 /// the package file is at `<root>/<pkg>.pkg.kio`).
 ///
-/// Returns the package file's contents, or an empty string if not
-/// found or unreadable. An empty package file is valid Kio — the
-/// `compile_workspace_at` call just won't resolve any host items.
+/// An empty result, including a missing or unreadable file, lets
+/// the caller synthesize a minimal `pkg <name>;` manifest.
 fn find_and_read_package_file(kio_path: &Path, pkg_name: &str, overlay: &SourceOverlay) -> String {
     let export_name = format!("{pkg_name}.pkg.kio");
 

@@ -50,6 +50,22 @@ Findings:
 - **Verifier admits a Kio extension** — the verifier and `kio-prime` agree on a form the full pipeline rejects or interprets differently. This is still a hard failure: two implementations agreeing cannot override the strict-subset contract.
 - **Spec production no implementation accepts** — a dead EBNF rule.
 
+### Check lexer and parser coverage in both directions
+
+For each lexer, inventory the token kinds and the fixed spellings that receive
+special treatment inside a general kind such as `SymbolRun`. Find source that
+emits each one and parses successfully in its intended context. Exercise
+shared forms in all three consumers. For surface forms such as UFCS, require
+full Kio acceptance and Kio′ rejection. Check each character of the open
+operator alphabet in a legal role, subject to the comment and slash rules.
+
+Trace the reverse direction too. For each parser branch that expects a
+particular token or splits a prefix, show how real source produces that input
+through lexing or an earlier structural split. A hand-built token or an error
+recovery path cannot establish that a production works. Check all uses of
+a literal spelling, including declarations as well as expressions. Report
+unused tokens, unreachable branches and unsupported productions separately.
+
 ## 4. Corpus probe
 
 Run `sh ci/checks/orchestrators/golden-tests.sh` if the working tree builds it, and look at the kio-prime-marked cases: every `IS_KIO_PRIME` case under `test-data/goldens/` should parse identically under full `kio`, `kio-prime`, and the verifier. Any mismatch is a hard finding. Add a focused direct probe for each identifier/import/declaration class even when the corpus harness cannot route one source through all three consumers.

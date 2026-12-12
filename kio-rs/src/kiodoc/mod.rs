@@ -1,5 +1,5 @@
-//! `kio doc` subcommand: validates Kiodoc directives and embedded
-//! Kio snippets in one or more Markdown files.
+//! `kio doc` validates Kiodoc directives and embedded Kio snippets
+//! in Markdown files and source documentation comments.
 //!
 //! See [`specs/kiodoc.md`](../../../specs/kiodoc.md) for the
 //! directive contract and [`specs/cli.md`](../../../specs/cli.md)
@@ -7,45 +7,16 @@
 //!
 //! ## Pipeline
 //!
-//! 1. [`parse`] scans a markdown file's bytes and yields a stream of
-//!    [`parse::Fence`] records (visible ` ```LANG {attrs} ``` ` and
-//!    the hidden `<!--LANG {attrs}\n<body>\n-->` form).
-//! 2. [`attrs`] parses each fence's `{...}` attribute list into a
-//!    [`attrs::FenceAttrs`] value (harness reference, bare flags,
-//!    key-value attributes).
-//! 3. [`document`] walks the fence stream in source order, building
-//!    a [`document::Document`] — harness declarations indexed by
-//!    name (with forward-reference detection), snippets, and
-//!    snippet-to-output pairings.
-//! 4. [`validate`] iterates the document's snippets, substitutes
-//!    each into its harness (or takes it as-is for the standalone
-//!    `{}` form), and invokes `kio check` in-process against a
-//!    synthesized scratch package. Snippet `kio check` exits are
-//!    compared against the snippet's declared `check_exit_code`
-//!    (default `0`).
+//! [`parse`], [`attrs`] and [`document`] pair each Markdown snippet
+//! with its harness and expected output. [`validate`] compares its
+//! result with `check_exit_code` (default `0`). A standalone fence
+//! can omit its empty attribute list.
 //!
-//! ## Parallelism
-//!
-//! The driver fans the per-snippet validation step out across rayon
-//! workers — every snippet across every markdown file is a node in
-//! one flat `par_iter`. Each worker runs an independent
-//! `check::compile_workspace_at` against its per-snippet scratch
-//! directory; no shared state is mutated. After the parallel region
-//! the driver sorts the collected errors by `(file_path, span.start)`
-//! and emits them in that order, so user-facing stderr is byte
-//! identical across thread counts.
-//!
-//! Document-build errors (parse, attribute, pairing) and snippet
-//! validation errors share the same sort domain — each carries the
-//! source file path and a byte-offset span, so a multi-error run
-//! prints in source order.
-//!
-//! ## Errors
-//!
-//! Every Kiodoc-level violation surfaces as a [`DocError`] carrying
-//! the markdown file path and the source location of the offending
-//! fence. Snippet `kio check` failures are wrapped as well, with the
-//! synthesized program included for the author to inspect.
+//! Markdown snippets, accumulating harnesses and source documentation
+//! comments form separate batches. Workers can validate packages
+//! concurrently because each compilation takes an explicit scratch
+//! directory. Collect all errors before sorting by file and byte offset
+//! so output follows source order across batches and thread counts.
 
 pub use crate::doc_markup::attrs;
 pub mod directives;
@@ -1121,9 +1092,6 @@ fn check_docs(
         }
     }
 
-    // Fan the per-snippet validation out across rayon workers.
-    // Both .md snippets and .kio doc-comment snippets share one
-    // rayon pass so their errors can be merged and sorted together.
     let md_validation_errors: Vec<KiodocError> = crate::maybe_par_iter!(work)
         .filter_map(|item| {
             match validate::validate_snippet(

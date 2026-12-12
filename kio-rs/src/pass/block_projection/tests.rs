@@ -547,10 +547,9 @@ fn descriptor_labels_are_ordered_and_selected_by_exact_import() {
     input.push((
         PathBuf::from("unrelated.kio"),
         parse(
-            &PROVIDER.replace("mod provider;", "mod unrelated;").replace(
-                "[A] A -> A { block product;",
-                "[A] A -> A { block thunk;",
-            ),
+            &PROVIDER
+                .replace("mod provider;", "mod unrelated;")
+                .replace("[A] A -> A { block product;", "[A] A -> A { block thunk;"),
         )
         .unwrap(),
     ));

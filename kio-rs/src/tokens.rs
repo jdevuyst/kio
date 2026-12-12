@@ -184,7 +184,7 @@ pub enum TokenKind {
     PunctuationBracket,
     PunctuationSeparator,
     Slot,
-    /// Module-path segments (the IDENTs in `module a/b/c;`, in
+    /// Module-path segments (the IDENTs in `mod a/b/c;`, in
     /// `import a/b { fn item }`'s path, in `import a/b/c as m;`, and the
     /// alias target). Reserved builtin providers such as
     /// `import __intrinsics__;` occupy the same module-name slot.
@@ -1037,7 +1037,6 @@ fn classify(kind: &LexTokenKind) -> TokenKind {
         LexTokenKind::Ident(_) => TokenKind::Identifier,
         LexTokenKind::StrLit(_) => TokenKind::LiteralString,
         LexTokenKind::IntLit { .. } | LexTokenKind::FloatLit { .. } => TokenKind::LiteralNumber,
-        LexTokenKind::BoolLit(_) => TokenKind::LiteralBool,
         LexTokenKind::LParen
         | LexTokenKind::RParen
         | LexTokenKind::LBrace
