@@ -408,6 +408,32 @@ if python3 "$checker" check "$warning_case" "$reports/report.check.authored" 2>/
   printf 'unexpected authored source warning was accepted\n' >&2
   exit 1
 fi
+# An ignored warning can leave the real compiler successful. Its raw record
+# still needs the ordinary authored-warning expectation at the proxy boundary.
+proxy=$scratch/warning-proxy
+mkdir -p "$proxy/bin" "$proxy/real" "$proxy/infra" "$proxy/reports"
+cp "$REPO_ROOT/ci/infra/kio-compiler-proxy.sh" "$proxy/bin/kio"
+cp "$checker" "$proxy/infra/corpus-warnings.py"
+printf '%s\n' "$proxy/compiler" >"$proxy/real/kio.path"
+printf '%s\n' "$proxy/admission" >"$proxy/admission-path"
+cat >"$proxy/admission" <<'EOF'
+#!/bin/sh
+shift 3
+exec "$@"
+EOF
+cat >"$proxy/compiler" <<'EOF'
+#!/bin/sh
+cp "$KIO_TEST_RAW_WARNING_FIXTURE" "$KIO_DEBUG_CORPUS_WARNING_REPORT"
+EOF
+chmod +x "$proxy/bin/kio" "$proxy/compiler"
+status=0
+KIO_TEST_RAW_WARNING_FIXTURE="$reports/report.check.authored" \
+  KIO_TEST_WARNING_DIR="$proxy/reports" KIO_TEST_WARNING_CASE="$warning_case" \
+  "$proxy/bin/kio" check --deny-warnings --ignore-warning unused-binding 2>"$proxy/stderr" || status=$?
+[ "$status" -eq 1 ] && grep -q 'warning set differs' "$proxy/stderr" || {
+  printf 'ignored authored warning bypassed the corpus inventory\n' >&2
+  exit 1
+}
 mv "$reports/report.check.authored" "$reports/emitted.build.prime"
 python3 "$checker" build "$warning_case" "$reports/emitted.build.prime"
 printf '%s\n' '{"sample":{"reason":"The fixture tests a named unused binding.","source":[["sample.kio","LocalBinding",4,5]]}}' >"$warning_case/expected.warnings.json"

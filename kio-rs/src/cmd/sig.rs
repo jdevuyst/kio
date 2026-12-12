@@ -27,8 +27,10 @@
 //! no cross-package rollback); explicit package-path arguments scope a
 //! subset — mirroring `kio build`.
 
+use super::compilation_warnings::WarningPolicy;
 use crate::ast::{SigVersion, SignatureFile, Surface};
 use crate::cmd::package_fanout::CapturedOutput;
+use crate::codes::ProblemCode;
 use crate::exit_code::ExitCode;
 use crate::package_collection;
 use crate::pass::resolve::Package;
@@ -71,6 +73,7 @@ Options:
                 section, and only their breaking entries.
   --since <version>
                 (`{command} sig log` only) show only versions after <version>.
+  --ignore-warning KEYWORD  Hide this warning kind; repeatable.
   --stdout      (write-path commands) print the recomputed changelog to
                 stdout instead of writing the `*.sig.kio` file.
   -h, --help    Show this help and exit.
@@ -89,6 +92,7 @@ pub fn run(args: &[String]) -> ExitCode {
 }
 
 enum ValueOption {
+    IgnoreWarning,
     Message,
     Since,
 }
@@ -96,6 +100,7 @@ enum ValueOption {
 impl ValueOption {
     fn from_arg(arg: &str) -> Option<Self> {
         match arg {
+            "--ignore-warning" => Some(Self::IgnoreWarning),
             "-m" | "--message" => Some(Self::Message),
             "--since" => Some(Self::Since),
             _ => None,
@@ -113,6 +118,7 @@ pub(crate) fn run_in_mode(args: &[String], prime_only: bool) -> ExitCode {
     // reserved keywords; a bare `kio sig` (no subcommand) is a
     // non-mutating status summary.
     let mut subcommand = SigCommand::Status;
+    let mut policy = WarningPolicy::default();
     let mut stdout = false;
     let mut force = false;
     let mut message: Option<String> = None;
@@ -127,6 +133,7 @@ pub(crate) fn run_in_mode(args: &[String], prime_only: bool) -> ExitCode {
             i += 1;
             let Some(value) = args.get(i) else {
                 let operand = match option {
+                    ValueOption::IgnoreWarning => "warning keyword",
                     ValueOption::Message => "message",
                     ValueOption::Since => "<version>",
                 };
@@ -134,6 +141,12 @@ pub(crate) fn run_in_mode(args: &[String], prime_only: bool) -> ExitCode {
                 return ExitCode::Usage;
             };
             match option {
+                ValueOption::IgnoreWarning => {
+                    if let Err(message) = policy.ignore(Some(value)) {
+                        eprintln!("error: {message}");
+                        return ExitCode::Usage;
+                    }
+                }
                 ValueOption::Message => match &mut message {
                     Some(existing) => {
                         existing.push('\n');
@@ -244,9 +257,15 @@ pub(crate) fn run_in_mode(args: &[String], prime_only: bool) -> ExitCode {
         Err(code) => return code,
     };
 
-    let log_filter = LogFilter {
-        breaking: log_breaking,
-        since: log_since,
+    let options = SigOptions {
+        stdout,
+        message,
+        log: LogFilter {
+            breaking: log_breaking,
+            since: log_since,
+        },
+        warnings: policy,
+        prime_only,
     };
 
     // Each package is independent — own `*.sig.kio`, own typecheck, no
@@ -259,19 +278,18 @@ pub(crate) fn run_in_mode(args: &[String], prime_only: bool) -> ExitCode {
     crate::cmd::package_fanout::run(
         &package_dirs,
         "kio sig",
-        |dir, cap| {
-            run_one(
-                dir,
-                &subcommand,
-                stdout,
-                message.as_deref(),
-                &log_filter,
-                prime_only,
-                cap,
-            )
-        },
+        |dir, cap| run_one(dir, &subcommand, &options, cap),
         |acc, next| combine_exit(acc, next, &subcommand),
     )
+}
+
+#[derive(Default)]
+struct SigOptions {
+    stdout: bool,
+    message: Option<String>,
+    log: LogFilter,
+    warnings: WarningPolicy,
+    prime_only: bool,
 }
 
 /// The read-only display filters for `kio sig log`.
@@ -426,10 +444,7 @@ fn dedup_dirs(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
 fn run_one(
     pkg_dir: &Path,
     command: &SigCommand,
-    stdout: bool,
-    message: Option<&str>,
-    log_filter: &LogFilter,
-    prime_only: bool,
+    options: &SigOptions,
     cap: &mut CapturedOutput,
 ) -> ExitCode {
     // Find the package file + name first; every subcommand needs it.
@@ -440,7 +455,7 @@ fn run_one(
 
     // `log` reads only the on-disk changelog (no typecheck needed).
     if let SigCommand::Log = command {
-        return run_log(pkg_dir, &package_name, log_filter, cap);
+        return run_log(pkg_dir, &package_name, &options.log, cap);
     }
 
     // Read + parse the on-disk changelog (if any). Header-coherence
@@ -452,7 +467,7 @@ fn run_one(
 
     // The remaining commands need the typechecked package. The `1x`
     // typecheck cascade short-circuits here, before any sig comparison.
-    let validated = match typecheck_package(pkg_dir, prime_only, cap) {
+    let validated = match typecheck_package(pkg_dir, options.prime_only, &options.warnings, cap) {
         Ok(p) => p,
         Err(code) => return code,
     };
@@ -482,7 +497,7 @@ fn run_one(
             existing.as_ref(),
             &plan,
             *force,
-            stdout,
+            options,
             cap,
         ),
         SigCommand::Commit => run_commit(
@@ -490,8 +505,8 @@ fn run_one(
             &package_name,
             existing.as_ref(),
             &plan,
-            stdout,
-            message,
+            options.stdout,
+            options.message.as_deref(),
             cap,
         ),
         SigCommand::Uncommit { force } => run_uncommit(
@@ -501,7 +516,7 @@ fn run_one(
             &recorded,
             &live,
             *force,
-            stdout,
+            options.stdout,
             cap,
         ),
         SigCommand::Status => run_status(&package_name, existing.as_ref(), &plan, cap),
@@ -517,7 +532,7 @@ fn run_record(
     existing: Option<&SignatureFile<Surface>>,
     plan: &sig::DraftPlan,
     force: bool,
-    stdout: bool,
+    options: &SigOptions,
     cap: &mut CapturedOutput,
 ) -> ExitCode {
     // Intra-draft net-out advisory: an item that the previous on-disk
@@ -527,7 +542,9 @@ fn run_record(
     // sealing. The recompute correctly nets it out; this names it so the
     // churn is not silent. Derived by diffing the on-disk draft against
     // the recomputed one (presentational), not a persisted op-log.
-    warn_intra_draft_net_out(existing, &plan.recomputed, cap);
+    if options.warnings.visible(ProblemCode::SignatureDraftNetZero) {
+        warn_intra_draft_net_out(existing, &plan.recomputed, cap);
+    }
 
     if plan.report.is_empty() {
         // Nothing changed vs the sealed contract; the draft already
@@ -538,7 +555,7 @@ fn run_record(
                 pkg_dir,
                 package_name,
                 &plan.recomputed,
-                stdout,
+                options.stdout,
                 "recorded",
                 cap,
             );
@@ -569,7 +586,7 @@ fn run_record(
         pkg_dir,
         package_name,
         &plan.recomputed,
-        stdout,
+        options.stdout,
         "recorded",
         cap,
     )
@@ -1744,56 +1761,48 @@ fn sig_change_set_names(
 /// Warn when the live package breaks the last sealed contract and the draft
 /// has not recorded the break. Returns whether the warning was emitted.
 pub fn warn_if_unrecorded_breaking(package: &Package<crate::ast::Prime>, pkg_dir: &Path) -> bool {
-    let Some(lines) = unrecorded_breaking_advisory(package, pkg_dir) else {
-        return false;
-    };
-    for line in lines {
-        eprintln!("{line}");
-    }
-    true
+    let mut output = String::new();
+    let found = warn_if_unrecorded_breaking_buffered(package, pkg_dir, &mut output);
+    eprint!("{output}");
+    found
 }
 
-/// As [`warn_if_unrecorded_breaking`], but writes the advisory into
-/// `buf` (a captured stderr buffer) rather than printing. Used by the
-/// `kio build` multi-package fan-out so the advisory replays in input
-/// order alongside the package's other diagnostics
-/// (`cmd::package_fanout`).
 pub fn warn_if_unrecorded_breaking_buffered(
     package: &Package<crate::ast::Prime>,
     pkg_dir: &Path,
     buf: &mut String,
 ) -> bool {
-    use std::fmt::Write as _;
-    if let Some(lines) = unrecorded_breaking_advisory(package, pkg_dir) {
-        for line in lines {
-            let _ = writeln!(buf, "{line}");
-        }
-        return true;
-    }
-    false
+    write_breaking_advisory(
+        unrecorded_breaking_advisory(package, pkg_dir),
+        &WarningPolicy::default(),
+        buf,
+    )
 }
 
-pub(crate) fn warn_if_unrecorded_breaking_with_prefix_buffered(
-    package: &Package<crate::ast::Prime>,
-    existing: &SignatureFile<Surface>,
-    prefix: &sig::ValidatedSignaturePrefix,
+/// Report the raw finding even when this invocation hides its display.
+pub(crate) fn write_breaking_advisory(
+    lines: Option<Vec<String>>,
+    policy: &WarningPolicy,
     buf: &mut String,
 ) -> bool {
-    use std::fmt::Write as _;
-    if let Some(lines) = unrecorded_breaking_for_existing(package, existing, Some(prefix)) {
-        for line in lines {
-            let _ = writeln!(buf, "{line}");
-        }
-        return true;
+    let Some(lines) = lines else {
+        return false;
+    };
+    if policy.visible(ProblemCode::UnrecordedSignatureBreak) {
+        policy.write(
+            buf,
+            ProblemCode::UnrecordedSignatureBreak,
+            format_args!("{}", lines.join("\n")),
+        );
     }
-    false
+    true
 }
 
 /// Compute the unrecorded-breaking advisory lines, or `None` when the
 /// package has no changelog, the drift is compatible, or the break is
 /// already recorded (open-world: silent). Shared by the printing and
 /// buffered entry points so they never diverge.
-fn unrecorded_breaking_advisory(
+pub(crate) fn unrecorded_breaking_advisory(
     package: &Package<crate::ast::Prime>,
     pkg_dir: &Path,
 ) -> Option<Vec<String>> {
@@ -1807,7 +1816,7 @@ fn unrecorded_breaking_advisory(
     unrecorded_breaking_for_existing(package, &existing, None)
 }
 
-fn unrecorded_breaking_for_existing(
+pub(crate) fn unrecorded_breaking_for_existing(
     package: &Package<crate::ast::Prime>,
     existing: &SignatureFile<Surface>,
     prefix: Option<&sig::ValidatedSignaturePrefix>,
@@ -1833,7 +1842,7 @@ fn unrecorded_breaking_for_existing(
     }
 
     let mut lines = vec![format!(
-        "warning: `{package_name}` breaks its last recorded contract — the live surface drops or narrows a sealed export, or adds a host requirement:"
+        "`{package_name}` breaks its last recorded contract — the live surface drops or narrows a sealed export, or adds a host requirement:"
     )];
     for change in plan.report.breaking() {
         lines.push(format!("  - {}", change.detail));
@@ -1891,7 +1900,8 @@ fn warn_intra_draft_net_out(
     for (module, leaf) in netted_out {
         cap_errln!(
             cap,
-            "warning: `{module}.{leaf}` was added then removed within v({version}) before sealing — the draft records no change for it"
+            "warning[{}]: `{module}.{leaf}` was added then removed within v({version}) before sealing — the draft records no change for it",
+            ProblemCode::SignatureDraftNetZero.keyword()
         );
     }
 }
@@ -2169,14 +2179,14 @@ fn load_sig_file(
 fn typecheck_package(
     pkg_dir: &Path,
     prime_only: bool,
+    policy: &WarningPolicy,
     cap: &mut CapturedOutput,
 ) -> Result<crate::prime::typer::ValidatedPrimePackage, ExitCode> {
-    let workspace = crate::cmd::check::compile_workspace_at_buffered(
-        pkg_dir,
-        prime_only,
-        false,
-        &mut cap.stderr,
-    )?;
+    let workspace = crate::cmd::check::analyze_workspace_in_mode(pkg_dir, prime_only, false)
+        .map_err(|failure| crate::cmd::check::render_analysis_failure(&failure, &mut cap.stderr))?;
+    workspace
+        .operational_warnings
+        .write_cache_diagnostics(&mut cap.stderr, policy);
     // `skip_ok = false` always materializes the root.
     workspace.root_package.ok_or(ExitCode::Internal)
 }
@@ -2718,10 +2728,10 @@ v(2) {
             let code = run_one(
                 tmp.path(),
                 &command,
-                false,
-                None,
-                &LogFilter::default(),
-                cfg!(not(feature = "surface")),
+                &SigOptions {
+                    prime_only: cfg!(not(feature = "surface")),
+                    ..SigOptions::default()
+                },
                 &mut output,
             );
             assert_eq!(code, expected, "{}\n{}", output.stdout, output.stderr);
@@ -2801,10 +2811,10 @@ v(1) {
         let code = run_one(
             &tmp,
             &SigCommand::Status,
-            false,
-            None,
-            &LogFilter::default(),
-            cfg!(not(feature = "surface")),
+            &SigOptions {
+                prime_only: cfg!(not(feature = "surface")),
+                ..SigOptions::default()
+            },
             &mut output,
         );
         assert_eq!(code, ExitCode::Build, "{}", output.stderr);

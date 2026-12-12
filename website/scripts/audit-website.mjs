@@ -84,6 +84,7 @@ function stripMdExt(value) {
 
 function docsLink(href) {
   if (href === 'README.md') return '/docs/'
+  if (href === 'codes/README.md') return '/docs/codes/'
   return `/docs/${stripMdExt(href)}`
 }
 

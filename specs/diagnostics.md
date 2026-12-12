@@ -20,7 +20,7 @@ styling. To keep the contract testable across implementations, this
 page draws a line:
 
 - **Structured content** — the fields below (primary span, message,
-  secondary labels, help, notes, fixes). Two conformant
+  keyword, secondary labels, help, notes, fixes). Two conformant
   implementations diagnosing the same ill-formed program must agree on
   this content up to incidental wording: the *same* spans carry labels,
   a help line is present when the rule says one is, and a fix offers the
@@ -41,6 +41,7 @@ A diagnostic carries:
 
 | Field | Type | Meaning |
 |---|---|---|
+| **keyword** | published string | identifies the reported condition in the [code index](../docs/codes/README.md) |
 | **primary span** | a source span | the offending location — where the caret points |
 | **message** | text | names the problem in the user's surface vocabulary, not implementation internals |
 | **secondary labels** | list of (optional file, span, text) | the *other* load-bearing locations: the binding site, the expected-type source, the conflicting declaration. No file means the diagnostic's primary file. |
@@ -48,9 +49,7 @@ A diagnostic carries:
 | **notes** | list of text | clarifying context that is neither the primary message nor tied to a span |
 | **fixes** | list of fixes | zero or more alternative edits. Each fix has a title, an applicability (`machine-applicable` or `maybe-incorrect`), and one or more text edits. Each edit carries an optional file, a source span, and replacement text; no file means the diagnostic's own file. |
 
-The **primary span** and **message** are mandatory; every other field
-is optional and defaults to empty. A minimal diagnostic is exactly the
-`{primary span, message}` pair.
+Every source diagnostic carries its keyword, primary span and message. The other fields are optional. A general family keyword such as `type-error` covers reports without a more specific entry. The compiler assigns `literal-type-needed` when it cannot determine a literal’s concrete carrier. A known carrier that rejects the literal has a different cause and retains the general type-error keyword.
 
 A **fix** is distinct from **help**. Help is prose the user reads; a fix
 is a structured edit a tool can apply. The `did you mean <name>?` shape
@@ -145,7 +144,7 @@ The recommended rendering, and the one kio-rs emits, draws the
 structured content as:
 
 ```
-<path>:<line>:<col>: <message>
+<path>:<line>:<col>: error[<keyword>]: <message>
   |
 N |     <the offending source line>
   |     <spaces>^^^^ <primary label, if any>
@@ -161,7 +160,7 @@ N |     <a source line carrying a secondary label>
 The following conventions describe the recommended rendering, not additional
 cross-implementation structured-content requirements:
 
-- The **header** is `path:line:col: message`, with `line`/`col`
+- The **header** is `path:line:col: error[keyword]: message`, with `line`/`col`
   1-based, the column counting Unicode scalar values (a multibyte
   character is one column).
 - Each **source-line block** prints the gutter (`` ` N | ` ``) followed

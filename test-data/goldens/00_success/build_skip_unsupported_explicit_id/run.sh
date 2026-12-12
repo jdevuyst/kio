@@ -11,7 +11,7 @@ output=$("$KIO_BIN" build wasm --skip-unsupported-targets 2>&1 >/dev/null)
 status=$?
 set -e
 case "$output" in
-  *"warning: skipping target"*)
+  *"warning[skipped-unsupported-target]: skipping target"*)
     printf 'unexpected skip warning for an explicit target: %s\n' "$output" >&2
     exit 1
     ;;

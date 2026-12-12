@@ -23,6 +23,7 @@
 
 use std::path::PathBuf;
 
+use crate::codes::ProblemCode;
 use crate::exit_code::ExitCode;
 use crate::span::Span;
 
@@ -223,6 +224,7 @@ fn rec_loop_diagnostic_error_carrier_preserves_operation_identity() {
 /// an enrichment is attached.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DiagExtra {
+    specific_code: Option<ProblemCode>,
     #[cfg(feature = "surface")]
     type_failure_origin: Option<TypeFailureOrigin>,
     /// An established primary file carried through nested, unlocated checking.
@@ -386,18 +388,28 @@ impl Error {
             .and_then(|extra| extra.source_file.take())
     }
 
-    pub fn exit_code(&self) -> ExitCode {
+    pub fn code(&self) -> ProblemCode {
         match self {
-            Error::Parse(_) => ExitCode::Parse,
-            Error::Import(_) => ExitCode::Import,
-            Error::NameRes(_) => ExitCode::NameRes,
-            Error::Type(_) => ExitCode::Type,
-            Error::Macro(_) => ExitCode::Macro,
-            Error::Totality(_) => ExitCode::Totality,
-            Error::Bridge(_) => ExitCode::Bridge,
-            Error::Dep(_) => ExitCode::Dep,
-            Error::Internal(_) => ExitCode::Internal,
+            Error::Parse(_) => ProblemCode::ParseError,
+            Error::Import(_) => ProblemCode::ImportError,
+            Error::NameRes(_) => ProblemCode::NameResolutionError,
+            Error::Type(diagnostic) => diagnostic
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.specific_code)
+                .unwrap_or(ProblemCode::TypeError),
+            Error::Macro(_) => ProblemCode::MacroError,
+            Error::Totality(_) => ProblemCode::TotalityError,
+            Error::Bridge(_) => ProblemCode::BridgeError,
+            Error::Dep(_) => ProblemCode::DependencyError,
+            Error::Internal(_) => ProblemCode::InternalError,
         }
+    }
+
+    pub fn exit_code(&self) -> ExitCode {
+        self.code()
+            .exit_category()
+            .expect("compiler errors have an exit category")
     }
 
     /// The variant's [`Diagnostic`] payload.
@@ -464,7 +476,9 @@ impl Error {
             format!("the selected `rec` loop has incompatible type `{actual_type}`"),
         );
         diagnostic.span = selected_path;
-        diagnostic.extra_mut().notes.push(original);
+        let extra = diagnostic.extra_mut();
+        extra.specific_code = None;
+        extra.notes.push(original);
         self.with_note("`rec` requires a loop compatible with `[State][Result] (State -> (State | Result), State) -> Result`")
     }
 
@@ -481,6 +495,7 @@ impl Error {
             "the selected `rec` loop cannot provide recursive re-entry; found `{actual_type}`"
         );
         let extra = diagnostic.extra_mut();
+        extra.specific_code = None;
         extra.notes.clear();
         extra.secondary.clear();
         extra.fixes.clear();
@@ -538,13 +553,19 @@ impl Error {
     }
 
     /// Re-anchor a diagnostic at another source file's call site. Source-bound
-    /// enrichments cannot be rendered against that file, so only the category
+    /// enrichments cannot be rendered against that file, so only the problem code
     /// and message survive. Chainable.
     #[cfg(feature = "surface")]
     pub(crate) fn reanchored_at(mut self, span: Span) -> Self {
         let diagnostic = self.diagnostic_mut();
         diagnostic.span = span;
-        diagnostic.extra = None;
+        if let Some(code) = diagnostic
+            .extra
+            .take()
+            .and_then(|extra| extra.specific_code)
+        {
+            diagnostic.extra_mut().specific_code = Some(code);
+        }
         self
     }
 
@@ -597,6 +618,11 @@ impl Error {
     }
     pub fn type_(span: Span, message: impl Into<String>) -> Self {
         Error::Type(Diagnostic::new(span, message))
+    }
+    pub(crate) fn literal_type_needed(span: Span, message: impl Into<String>) -> Self {
+        let mut diagnostic = Diagnostic::new(span, message);
+        diagnostic.extra_mut().specific_code = Some(ProblemCode::LiteralTypeNeeded);
+        Error::Type(diagnostic)
     }
     pub fn macro_error(span: Span, message: impl Into<String>) -> Self {
         Error::Macro(Diagnostic::new(span, message))

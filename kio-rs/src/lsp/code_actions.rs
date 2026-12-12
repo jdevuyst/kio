@@ -15,11 +15,12 @@ use std::path::{Path, PathBuf};
 
 use lsp_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, CodeActionParams, CodeActionResponse,
-    Diagnostic, Position, Range, TextEdit, Uri,
+    Diagnostic, DiagnosticSeverity, NumberOrString, Position, Range, TextEdit, Uri,
 };
 
 use crate::ast::{ImportKind, Module, Surface};
 use crate::cmd::check::LspAnalysis;
+use crate::codes::ProblemCode;
 use crate::lsp::positions::{LineIndex, LspPosition};
 use crate::lsp::util::workspace_edit_from_changes;
 use crate::package_collection::SourceOverlay;
@@ -351,7 +352,7 @@ fn add_fix_all_action<'s>(
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RecheckedDiagnostic {
     file: PathBuf,
-    code: Option<i32>,
+    code: Option<ProblemCode>,
     message: String,
     span: crate::span::Span,
 }
@@ -400,16 +401,18 @@ fn fix_rechecks<'s>(
     // validate the repair. This permits one quick fix to coexist with other
     // independent current errors, without accepting a repair that introduces
     // a new error or merely moves the target diagnostic.
-    let targets_are_warnings = targets.iter().all(|target| target.code.is_none());
-    if targets
-        .iter()
-        .any(|target| target.code.is_none() != targets_are_warnings)
+    let severity = targets.first().and_then(|target| target.severity);
+    if !matches!(
+        severity,
+        Some(DiagnosticSeverity::ERROR | DiagnosticSeverity::WARNING)
+    ) || targets.iter().any(|target| target.severity != severity)
     {
         // A successful analysis publishes warnings; a failed analysis
         // publishes errors. One authentic response therefore never mixes the
         // two channels.
         return FixCheck::Invalid;
     }
+    let targets_are_warnings = severity == Some(DiagnosticSeverity::WARNING);
     let original = if targets_are_warnings {
         crate::cmd::check::analyze_workspace_at_with_overlay_lsp(
             validation.package_root,
@@ -679,7 +682,7 @@ fn rechecked_located_diagnostic(
     let (span, message) = located.error.diag();
     RecheckedDiagnostic {
         file: absolute_diagnostic_path(package_root, &located.file_path),
-        code: Some(located.error.exit_code().as_i32()),
+        code: Some(located.error.code()),
         message: message.to_owned(),
         span,
     }
@@ -691,7 +694,7 @@ fn rechecked_warning(
 ) -> RecheckedDiagnostic {
     RecheckedDiagnostic {
         file: absolute_diagnostic_path(package_root, &warning.file_path),
-        code: None,
+        code: Some(warning.kind.code()),
         message: warning.message.clone(),
         span: warning.span,
     }
@@ -729,10 +732,18 @@ fn located_matches_lsp_diagnostic(
         && diagnostic.range.start.character == range.start.character
         && diagnostic.range.end.line == range.end.line
         && diagnostic.range.end.character == range.end.character
-        && diagnostic.code.as_ref().is_none_or(|code| match code {
-            lsp_types::NumberOrString::Number(code) => *code == located.error.exit_code().as_i32(),
-            lsp_types::NumberOrString::String(_) => false,
-        })
+        && has_problem_code(diagnostic, located.error.code())
+}
+
+fn has_problem_code(diagnostic: &Diagnostic, code: ProblemCode) -> bool {
+    let severity = if code.is_warning() {
+        DiagnosticSeverity::WARNING
+    } else {
+        DiagnosticSeverity::ERROR
+    };
+    diagnostic.severity == Some(severity)
+        && diagnostic.source.as_deref() == Some(super::diagnostics::DIAG_SOURCE)
+        && matches!(&diagnostic.code, Some(NumberOrString::String(keyword)) if keyword == code.keyword())
 }
 
 fn warning_matches_lsp_diagnostic(
@@ -745,7 +756,7 @@ fn warning_matches_lsp_diagnostic(
     if !same_path(
         &absolute_diagnostic_path(package_root, &warning.file_path),
         focus_file,
-    ) || diagnostic.code.is_some()
+    ) || !has_problem_code(diagnostic, warning.kind.code())
         || diagnostic.message != warning.message
     {
         return false;
@@ -1443,8 +1454,11 @@ mod tests {
         assert_eq!(authenticate(&warning, &target, &extra), None);
 
         warning.kind = LspWarningKind::LocalBinding;
+        target = super::super::diagnostics::warning_to_diagnostic(&warning, &index);
         assert_eq!(authenticate(&warning, &target, &edits), None);
         warning.kind = LspWarningKind::UnusedImport;
+        assert_eq!(authenticate(&warning, &target, &edits), None);
+        target = super::super::diagnostics::warning_to_diagnostic(&warning, &index);
         assert_eq!(authenticate(&warning, &target, &edits), Some(Vec::new()));
         warning.fixes.clear();
         assert_eq!(authenticate(&warning, &target, &edits), None);

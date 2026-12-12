@@ -2615,7 +2615,7 @@ where
     {
         return check_literal_annotation(shape, annot, span, numeric, tcx);
     }
-    let mut error = Error::type_(
+    let mut error = Error::literal_type_needed(
         span,
         format!("cannot determine the type of this {} literal", literal_shape_noun(shape)),
     ).with_help("annotate this literal with `<literal>[T]`, or supply an expected type in its enclosing expression");
@@ -2768,7 +2768,7 @@ where
     Err(Error::type_(
         span,
         format!(
-            "a {} literal cannot have the expected type `{}`: it requires an admitting role-bearing host type",
+            "this {} literal cannot have the expected type `{}`: it requires an admitting role-bearing host type",
             literal_shape_noun(shape),
             super::display_type(expected.as_type()),
         ),
@@ -2838,7 +2838,7 @@ where
         return Err(Error::type_(
             annot.span(),
             format!(
-                "a {} literal cannot be typed as `{name}` — `{name}` carries `role({})`, \
+                "this {} literal cannot be typed as `{name}` — `{name}` carries `role({})`, \
                  which this literal's shape does not admit",
                 literal_shape_noun(shape),
                 role.as_str()

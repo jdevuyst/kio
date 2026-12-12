@@ -86,6 +86,16 @@ fn entries() -> Vec<Entry<'static>> {
         .collect()
 }
 
+pub(crate) fn read_file(name: &str) -> io::Result<Vec<u8>> {
+    let entry = entries()
+        .into_iter()
+        .find(|entry| entry.path == name)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "bundled manual entry missing"))?;
+    let mut bytes = Vec::new();
+    cat(&entry, PAYLOAD, &mut bytes)?;
+    Ok(bytes)
+}
+
 fn path(input: &str) -> Result<&str, String> {
     if input.starts_with('/') {
         return Err(format!(

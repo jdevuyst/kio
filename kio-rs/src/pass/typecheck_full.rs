@@ -9229,16 +9229,14 @@ mod tests {
         let error = check_package_sources(&[r#"mod main;
             import __comptime__;
             pure fn implementation(proof: __Comptime__, _unit: __Checked_term__) -> __Checked_term__ {
-                __macro_error__(proof, __"constructed diagnostic"__(proof))
+                __macro_error__(proof, __"literal-type-needed"__(proof))
             }
             macro make : . -> . { impl implementation }
             fn run() -> . { make(()) }
         "#])
         .expect_err("the constructed diagnostic must reach the macro error operation");
-        assert!(
-            error.diag().1.contains("constructed diagnostic"),
-            "{error:?}"
-        );
+        assert!(error.diag().1.contains("literal-type-needed"), "{error:?}");
+        assert_eq!(error.code(), crate::codes::ProblemCode::MacroError);
         assert_eq!(error.exit_code(), crate::exit_code::ExitCode::Macro);
     }
 
@@ -15400,7 +15398,7 @@ fn explicit(value: Token) -> Token { generic[Token](value) }
             error
                 .diag()
                 .1
-                .contains("integer literal cannot have the expected type"),
+                .contains("this integer literal cannot have the expected type"),
             "{error:?}"
         );
         assert_eq!(scope.memo().user_macro_template_executions(), 1);

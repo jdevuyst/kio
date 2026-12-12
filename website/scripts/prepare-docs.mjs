@@ -389,7 +389,7 @@ function repoUrlFor(repoRelative) {
 
 function routeHref(fromHtmlRel, targetHtmlRel) {
   const fromDir = path.posix.dirname(fromHtmlRel)
-  let targetRoute = targetHtmlRel === 'README.html' ? 'index.html' : targetHtmlRel
+  let targetRoute = targetHtmlRel === 'README.html' ? 'index.html' : targetHtmlRel === 'codes/README.html' ? 'codes/index.html' : targetHtmlRel
   let targetIsDirectoryIndex = false
   if (targetRoute.endsWith('/index.html')) {
     targetRoute = targetRoute.slice(0, -'index.html'.length)
@@ -480,6 +480,17 @@ export function generateDocsPages(sections, { output = generatedDocsDir, rendere
   const importedHtml = new Set(navItems.map((item) => `${stripMdExt(item.href)}.html`))
   importedHtml.add('README.html')
   importedHtml.add('package-boundary.html')
+  const handbookHtml = []
+  function collectHandbook(dir, relative = 'codes') {
+    if (!fs.existsSync(dir)) return
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const rel = path.posix.join(relative, entry.name)
+      if (entry.isDirectory()) collectHandbook(path.join(dir, entry.name), rel)
+      else if (entry.name.endsWith('.html')) handbookHtml.push(rel)
+    }
+  }
+  collectHandbook(path.join(rendered, 'codes'))
+  for (const file of handbookHtml) importedHtml.add(file)
   for (const section of sections.values()) {
     importedHtml.add(`${section.route}/index.html`)
   }
@@ -503,8 +514,16 @@ export function generateDocsPages(sections, { output = generatedDocsDir, rendere
     }
     const body = rewriteLinks(restoreRenderedMarkdownTables(stripRenderedHtmlComments(extractMain(htmlFile))), htmlRel, importedHtml)
     const title = extractTitle(body, item.text)
-    const outRel = item.href === 'README.md' ? 'index.md' : item.href
+    const outRel = item.href === 'README.md' ? 'index.md' : item.href === 'codes/README.md' ? 'codes/index.md' : item.href
     writePage(outRel, title, body, `docs/${item.href}`)
+  }
+
+  for (const htmlRel of handbookHtml) {
+    if (navItems.some((item) => `${stripMdExt(item.href)}.html` === htmlRel)) continue
+    const body = rewriteLinks(restoreRenderedMarkdownTables(stripRenderedHtmlComments(extractMain(path.join(rendered, htmlRel)))), htmlRel, importedHtml)
+    const source = `docs/${htmlRel.replace(/\.html$/, '.md')}`
+    const outputRel = htmlRel === 'codes/README.html' ? 'codes/index.md' : htmlRel.replace(/\.html$/, '.md')
+    writePage(outputRel, extractTitle(body, 'Diagnostic handbook'), body, source)
   }
 
   const packageBoundary = path.join(rendered, 'package-boundary.html')
@@ -644,8 +663,9 @@ ${items}
   writeText(path.join(websiteDir, '.vitepress', 'public', 'blog', 'feed.xml'), xml)
 }
 
-function sidebarLink(item) {
+export function sidebarLink(item) {
   if (item.href === 'README.md') return '/docs/'
+  if (item.href === 'codes/README.md') return '/docs/codes/'
   return `/docs/${stripMdExt(item.href)}`
 }
 

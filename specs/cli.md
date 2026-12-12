@@ -12,6 +12,16 @@ Exit codes signal the **category** of an error (parse, type, macro, …) so that
 
 - `-V` / `--version` — Recognized at the top level, before any subcommand. Prints the binary name and version (`kio <version>`) and exits `0`. A build ahead of its release tag appends a `-dev (<commit>)` provenance marker — with `-dirty` when the working tree carries uncommitted tracked changes; a released build, or a build from a published crate, prints the bare version.
 
+## Error and warning keywords
+
+Kio reports a compiler error as `error[keyword]` and a warning as `warning[keyword]`. Source locations, messages, related spans and suggested edits describe the individual occurrence. The keyword identifies a documented condition across the CLI and language server. An error without a more specific keyword uses its family, such as `type-error`. The process exit status identifies the command outcome. Several keywords can share an error category. The [code index](../docs/codes/README.md) lists the published keywords.
+
+Commands that report warnings (`check`, `build`, `test`, `sig` and `dep update`) accept the repeatable option `--ignore-warning KEYWORD`. Each occurrence suppresses that kind for this invocation. An unknown keyword, error keyword, number or missing argument is a usage error (status 2), checked before the command changes files. Suppression affects reporting and strict warning counts. All other validation, including authorization for a breaking dependency update, still applies.
+
+## `kio explain`
+
+`kio explain <keyword|number>` writes the installed version’s explanation to standard output. A keyword selects its article. A decimal process status selects its section of the [exit-code reference](../docs/codes/exit-codes.md). The full CLI reads the bundled manual offline. Reports from the standalone checker use the same keywords and can be looked up with the full CLI. Success returns 0. An unknown identifier, unknown number, or wrong number of operands returns 2.
+
 ## `kio manual`
 
 Reads documentation bundled with the executable, without a source checkout,
@@ -189,7 +199,8 @@ a documentation link that refers to the declaration or its import. Use
 `kio doc check` to validate documentation links and examples.
 
 Pass `--deny-warnings` to make a successful check exit with code 90 if it
-emitted any warning, including a signature advisory or a cache-write warning.
+emitted any warning after applying the invocation’s `--ignore-warning` options,
+including a signature advisory or a cache-write warning.
 Compilation and usage errors keep their own exit codes. A module selector
 validates membership. Unused-code warnings still cover the whole selected package.
 The signature advisory applies only to a whole-package check.
@@ -242,7 +253,7 @@ either package. Repeated names select the same package or target only once.
 2. Read the `build { ... }` block off the parsed package file. With no target names, a package file with no build block is a build error with a message pointing at how to add one.
 3. For each selected target, hand the target block's key/value map to the backend explicitly named in its header, independently of the target name.
 4. Each backend validates its keys (unknown keys are an error) and writes output under the target's `out` directory (relative to the package root).
-5. `--skip-unsupported-targets` only affects implicit selection (no target names). When set, a target whose backend isn't recognized by this build of `kio` is skipped instead of erroring; one warning per skip is printed to stderr in the form `warning: skipping target '<name>': no backend in this kio build`, with control characters escaped. Exit 0 if every target that did run succeeded, including the case where every target was skipped. Explicitly selected targets with an unsupported backend still error. The flag suppresses unsupported-backend skips only — other build-time failures remain errors: duplicate target names, key-validation errors, codegen errors, and runtime audits. Malformed manifests and module parse / use / type errors retain their corresponding compile-time error categories.
+5. `--skip-unsupported-targets` only affects implicit selection (no target names). When set, a target whose backend isn't recognized by this build of `kio` is skipped instead of erroring; each skip emits `warning[skipped-unsupported-target]: skipping target '<name>': no backend in this kio build` on stderr unless that warning is ignored. Control characters in the target name are escaped. Exit 0 if every target that did run succeeded, including the case where every target was skipped. Explicitly selected targets with an unsupported backend still error. The flag suppresses unsupported-backend skips only — other build-time failures remain errors: duplicate target names, key-validation errors, codegen errors, and runtime audits. Malformed manifests and module parse / use / type errors retain their corresponding compile-time error categories.
 
 The contract for per-backend output layout and incremental behavior is backend-specific and documented alongside each backend in [`specs/backends/`](backends/) ([`backends/js.md`](backends/js.md), [`backends/rust.md`](backends/rust.md)).
 
@@ -466,7 +477,7 @@ The write-path subcommands (`stage`, `commit`, `uncommit`) accept `--stdout` to 
 
 **Package scope.** `kio sig` operates per package: an argument that names an existing path (a directory or a `*.pkg.kio` file) is a **package selector**, anything else is not a valid `kio sig` positional. With no selector it discovers and processes every package in the current directory's subtree, each with its own changelog and generation (no cross-package rollback); with selectors it scopes a subset.
 
-**Build-time staleness warning.** When a package has a `<pkg>.sig.kio`, checking the whole package or building it warns about an unrecorded break against its last sealed contract. The same rule applies to `kio-prime check` and `kio-prime build`. By default the command succeeds with the warning. With `check --deny-warnings`, it exits with code 90. Use `kio sig status` for the detailed compatibility verdict. See [Build-time staleness warning](versioning.md#build-time-staleness-warning).
+**Build-time staleness warning.** When a package has a `<pkg>.sig.kio`, checking the whole package or building it warns about an unrecorded break against its last sealed contract. The same rule applies to `kio-prime check` and `kio-prime build`. By default the command succeeds with the warning. With `check --deny-warnings`, a visible warning makes a successful check exit with code 90. Use `kio sig status` for the detailed compatibility verdict. See [Build-time staleness warning](versioning.md#build-time-staleness-warning).
 
 ## `kio lsp`
 
@@ -708,14 +719,7 @@ Other requests return an LSP `MethodNotFound` error so the client can recover.
 
 ### Diagnostic mapping
 
-Each parse, import, name-resolution, type, macro, totality, bridge, or
-dependency error becomes one LSP `Diagnostic` with:
-
-- `severity = Error` and `source = "kio"`;
-- the original error message and its source span converted to an LSP `Range`;
-- `code` set to the error's numeric exit-code category: `11` parse, `12` import,
-  `13` name resolution, `14` type, `15` macro, `16` totality, `20` bridge,
-  or `30` dependency.
+An error or source warning carries the original message and its source span converted to an LSP `Range`. The server sets `source` to `"kio"`, `severity` to `Error` or `Warning`, and `code` to the same string keyword the CLI prints. For example, an undetermined literal carrier has code `"literal-type-needed"`. An unused import has code `"unused-import"`. When the client supports code descriptions, `codeDescription.href` links to the corresponding article for the installed compiler release. Command exit statuses and JSON-RPC errors retain their own numeric conventions.
 
 Secondary labels use standard `relatedInformation`, without a protocol
 extension. A same-file label uses the primary URI and line index; a

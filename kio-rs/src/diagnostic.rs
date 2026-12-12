@@ -2,7 +2,7 @@
 //! diagnostic — the caret/snippet layout specified in
 //! `specs/diagnostics.md`.
 //!
-//! A diagnostic is drawn as a header (`path:line:col: message`), then a
+//! A diagnostic is drawn as a header (`path:line:col: error[keyword]: message`), then a
 //! source-snippet block for the primary span and each secondary label
 //! (the offending line with a caret/underline beneath it), then a
 //! trailer of `help` / `note` / `suggestion` lines. The structured
@@ -23,7 +23,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use crate::error::{Applicability, Diagnostic, Error, SecondaryLabel};
+use crate::error::{Applicability, Error, SecondaryLabel};
 use crate::path_display::display_path_from_root;
 
 #[cfg(test)]
@@ -205,7 +205,7 @@ const CODE: &str = "\x1b[1;36m";
 /// multi-line rendering, no trailing newline — the caller adds one (via
 /// `eprintln!`) so the output composes with surrounding lines.
 pub fn render(path: &str, source: &str, err: &Error, color: ColorMode) -> String {
-    render_diagnostic(path, None, source, err.diagnostic(), color, None, None)
+    render_diagnostic(path, None, source, err, color, None, None)
 }
 
 /// Render an [`Error`] with the exact related sources carried by its
@@ -225,7 +225,7 @@ pub fn render_with_sources(
         &display_path,
         Some(path),
         source,
-        err.diagnostic(),
+        err,
         color,
         Some(related_sources),
         display_root,
@@ -236,17 +236,16 @@ fn render_diagnostic(
     path: &str,
     primary_file: Option<&Path>,
     source: &str,
-    diag: &Diagnostic,
+    err: &Error,
     color: ColorMode,
     related_sources: Option<&HashMap<PathBuf, String>>,
     related_display_root: Option<&Path>,
 ) -> String {
+    let diag = err.diagnostic();
     let c = Palette::new(color);
     let mut out = String::new();
 
-    // Header: `path:line:col: error: message`. The message is bold,
-    // with any inline `code` spans in bold cyan (re-opening the bold
-    // after each so the rest of the message stays bold).
+    // Reopen bold after each cyan inline code span in the primary message.
     let (line, col) = line_col(source, diag.span.start);
     let message = if c.on {
         format!("{BOLD}{}{RESET}", c.style_code_within(&diag.message, BOLD))
@@ -254,8 +253,10 @@ fn render_diagnostic(
         diag.message.clone()
     };
     out.push_str(&format!(
-        "{path}:{line}:{col}: {}{}{}: {message}",
-        c.error, "error", c.reset,
+        "{path}:{line}:{col}: {}error[{}]{}: {message}",
+        c.error,
+        err.code().keyword(),
+        c.reset,
     ));
 
     // The gutter width is sized to the widest line number any block
@@ -701,7 +702,7 @@ mod tests {
             !out.contains('\x1b'),
             "plain render must carry no ANSI: {out:?}"
         );
-        assert!(out.starts_with("main.kio:2:27: error: type mismatch"));
+        assert!(out.starts_with("main.kio:2:27: error[type-error]: type mismatch"));
         assert!(out.contains("2 | fn wrong(z: Foo) -> Foo { id }"));
         assert!(out.contains("^^"), "caret run under the span: {out}");
     }
@@ -913,7 +914,7 @@ mod tests {
             &err,
             ColorMode::Never,
         );
-        assert!(out.starts_with("caller.kio:1:1: error: invalid placeholder"));
+        assert!(out.starts_with("caller.kio:1:1: error[type-error]: invalid placeholder"));
         assert!(
             !out.contains("1 | \n"),
             "the missing primary has no snippet: {out}"
@@ -1018,7 +1019,7 @@ mod tests {
     fn empty_source_renders_header_only() {
         let err = type_err(Span::new(0, 0), "no source here");
         let out = render("m.kio", "", &err, ColorMode::Never);
-        assert_eq!(out, "m.kio:1:1: error: no source here");
+        assert_eq!(out, "m.kio:1:1: error[type-error]: no source here");
     }
 
     #[test]

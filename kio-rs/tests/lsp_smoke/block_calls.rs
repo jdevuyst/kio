@@ -32,7 +32,7 @@ fn lsp_reverse_block_ufcs_brace_fix_applies_without_a_parsed_module() {
             let diagnostics = published["diagnostics"].as_array().unwrap();
             assert_eq!(diagnostics.len(), 1, "{published}");
             let diagnostic = &diagnostics[0];
-            assert_eq!(diagnostic["code"], 11, "{published}");
+            assert_eq!(diagnostic["code"], "parse-error", "{published}");
             assert_eq!(
                 diagnostic["message"],
                 "reverse UFCS requires braces around the final labelled block"
@@ -62,7 +62,10 @@ fn lsp_reverse_block_ufcs_brace_fix_applies_without_a_parsed_module() {
             let current = format!("// edited document\n{source}");
             send_full_text_change(&mut lsp, &uri, 2, &current);
             let published = wait_for_publish_version(&mut lsp, &uri, 2);
-            assert_eq!(published["diagnostics"][0]["code"], 11, "{published}");
+            assert_eq!(
+                published["diagnostics"][0]["code"], "parse-error",
+                "{published}"
+            );
             assert_eq!(
                 send_code_action(&mut lsp, &uri, diagnostic)["result"],
                 json!([]),
@@ -310,7 +313,7 @@ fn lsp_block_ufcs_missing_blocks_insert_before_reverse_receiver() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|diagnostic| diagnostic["code"] == 14)
+        .find(|diagnostic| diagnostic["code"] == "type-error")
         .unwrap_or_else(|| panic!("{published}"));
     let response = send_code_action(&mut lsp, &uri, diagnostic);
     let action = response["result"]
@@ -628,7 +631,7 @@ fn lsp_block_label_repairs_and_missing_block_scaffolds_reanalyse() {
     send_full_text_change(&mut lsp, &uri, 4, &scaffold);
     let still_incomplete = wait_for_publish_version(&mut lsp, &uri, 4);
     assert_eq!(
-        still_incomplete["diagnostics"][0]["code"], 14,
+        still_incomplete["diagnostics"][0]["code"], "type-error",
         "{still_incomplete}"
     );
     let filled = scaffold.replace("after { }", "after { box_pure(()) }");

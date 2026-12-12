@@ -60,12 +60,12 @@ fn lsp_missing_dot_fixes_preserve_literal_spelling_and_refuse_stale_edits() {
         json!({"textDocument": {"uri": uri, "languageId": "kio", "version": 1, "text": initial}}),
     );
     for (ordinal, (literal, fixed, code)) in [
-        ("-4_2E-0[Float]", "-4_2.0E-0[Float]", 11),
-        ("42e-3", "42.0e-3", 11),
-        ("42[Float]", "42.0[Float]", 14),
-        ("42", "42.0", 14),
-        ("4_2E+3", "4_2.0E+3", 11),
-        ("4_2E+3[Float]", "4_2.0E+3[Float]", 11),
+        ("-4_2E-0[Float]", "-4_2.0E-0[Float]", "parse-error"),
+        ("42e-3", "42.0e-3", "parse-error"),
+        ("42[Float]", "42.0[Float]", "type-error"),
+        ("42", "42.0", "type-error"),
+        ("4_2E+3", "4_2.0E+3", "parse-error"),
+        ("4_2E+3[Float]", "4_2.0E+3[Float]", "parse-error"),
     ]
     .into_iter()
     .enumerate()
@@ -157,7 +157,7 @@ fn lsp_explicit_literal_annotations_are_checked_against_expected_types() {
         );
         let published = wait_for_publish_version(&mut lsp, &uri, 1);
         let diagnostic = &published["diagnostics"][0];
-        assert_eq!(diagnostic["code"], 14, "{published}");
+        assert_eq!(diagnostic["code"], "type-error", "{published}");
         let message = diagnostic["message"].as_str().unwrap();
         assert!(message.contains("type mismatch"), "{published}");
         assert!(
@@ -196,7 +196,7 @@ fn lsp_unanchored_exponent_keeps_its_literal_annotation_requirement() {
     );
     let published = wait_for_publish_version(&mut lsp, &uri, 1);
     let diagnostic = &published["diagnostics"][0];
-    assert_eq!(diagnostic["code"], 11, "{published}");
+    assert_eq!(diagnostic["code"], "parse-error", "{published}");
     assert!(
         diagnostic["message"]
             .as_str()
@@ -251,12 +251,47 @@ fn lsp_literal_annotation_choices_are_explicit_and_source_current() {
     let file = dir.write("app.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
-    lsp.initialize(&path_to_file_uri(dir.path()));
+    lsp.initialize_with_capabilities(
+        &path_to_file_uri(dir.path()),
+        json!({"textDocument": {"publishDiagnostics": {"codeDescriptionSupport": true}}}),
+    );
     lsp.send_notification(
         "textDocument/didOpen",
         json!({"textDocument": {"uri": uri, "languageId": "kio", "version": 1, "text": source}}),
     );
     let diagnostic = literal_diagnostic(&wait_for_publish_version(&mut lsp, &uri, 1), "integer");
+    assert_eq!(diagnostic["code"], "literal-type-needed");
+    assert_eq!(diagnostic["severity"], 1);
+    assert_eq!(
+        diagnostic["codeDescription"]["href"],
+        format!(
+            "{}/docs/codes/entries/literal-type-needed.md",
+            kio_lang::KIO_DOCS_BASE_URL
+        )
+    );
+    assert!(diagnostic["data"].get("category").is_none());
+    let check = Command::new(test_binary!("kio"))
+        .arg("check")
+        .current_dir(dir.path())
+        .output()
+        .expect("check the same literal in the CLI");
+    assert_eq!(check.status.code(), Some(14));
+    assert!(String::from_utf8_lossy(&check.stderr).contains("error[literal-type-needed]:"));
+    let mut without_data = diagnostic.clone();
+    without_data.as_object_mut().unwrap().remove("data");
+    assert_eq!(
+        send_code_action(&mut lsp, &uri, &without_data)["result"],
+        json!([])
+    );
+    for (field, value) in [("code", json!("type-error")), ("severity", json!(2))] {
+        let mut altered = diagnostic.clone();
+        altered[field] = value;
+        assert_eq!(
+            send_code_action(&mut lsp, &uri, &altered)["result"],
+            json!([]),
+            "a changed {field} must fail authentication"
+        );
+    }
     let response = send_code_action(&mut lsp, &uri, &diagnostic);
     for name in ["Int", "Narrow"] {
         let action = named_action(&response, &format!("Annotate this literal with {name}"));
@@ -266,10 +301,19 @@ fn lsp_literal_annotation_choices_are_explicit_and_source_current() {
         assert_eq!(edits.len(), 1);
         assert_eq!(edits[0]["newText"], format!("[{name}]"));
     }
+    let narrow = named_action(&response, "Annotate this literal with Narrow");
+    let (edits, _) = action_edits_for_uri(narrow, &uri);
+    let narrow_source = apply_lsp_text_edits(source, edits);
+    assert_eq!(narrow_source, source.replace("42", "42[Narrow]"));
+    send_full_text_change(&mut lsp, &uri, 2, &narrow_source);
+    assert_eq!(
+        wait_for_publish_version(&mut lsp, &uri, 2)["diagnostics"],
+        json!([])
+    );
     let current = format!("// retained policy comment\n{source}");
-    send_full_text_change(&mut lsp, &uri, 2, &current);
+    send_full_text_change(&mut lsp, &uri, 3, &current);
     let current_diagnostic =
-        literal_diagnostic(&wait_for_publish_version(&mut lsp, &uri, 2), "integer");
+        literal_diagnostic(&wait_for_publish_version(&mut lsp, &uri, 3), "integer");
     assert_eq!(
         send_code_action(&mut lsp, &uri, &diagnostic)["result"],
         json!([])
@@ -277,13 +321,20 @@ fn lsp_literal_annotation_choices_are_explicit_and_source_current() {
     let response = send_code_action(&mut lsp, &uri, &current_diagnostic);
     let action = named_action(&response, "Annotate this literal with Int");
     let (edits, version) = action_edits_for_uri(action, &uri);
-    assert_eq!(version, Some(2));
+    assert_eq!(version, Some(3));
     let applied = apply_lsp_text_edits(&current, edits);
     assert_eq!(applied, current.replace("42", "42[Int]"));
-    send_full_text_change(&mut lsp, &uri, 3, &applied);
+    send_full_text_change(&mut lsp, &uri, 4, &applied);
     assert_eq!(
-        wait_for_publish_version(&mut lsp, &uri, 3)["diagnostics"],
+        wait_for_publish_version(&mut lsp, &uri, 4)["diagnostics"],
         json!([])
+    );
+    let overflow = source.replace("42", "2147483648[Narrow]");
+    send_full_text_change(&mut lsp, &uri, 5, &overflow);
+    let rejected = wait_for_publish_version(&mut lsp, &uri, 5);
+    assert_eq!(
+        rejected["diagnostics"][0]["code"], "type-error",
+        "{rejected}"
     );
     assert_eq!(lsp.shutdown(), 0);
 }
@@ -514,7 +565,7 @@ fn lsp_alias_missing_dot_fix_expands_only_the_selected_use() {
     );
     let published = wait_for_publish_version(&mut lsp, &uri, 1);
     let diagnostic = &published["diagnostics"][0];
-    assert_eq!(diagnostic["code"], 14, "{published}");
+    assert_eq!(diagnostic["code"], "type-error", "{published}");
     assert!(
         diagnostic["relatedInformation"]
             .as_array()

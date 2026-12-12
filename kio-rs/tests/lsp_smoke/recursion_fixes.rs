@@ -22,7 +22,7 @@ fn assert_recursion_repair(body: &str, repaired_body: &str) {
     let publish = wait_for_publish_version(&mut lsp, &uri, 1);
     let diagnostics = publish["diagnostics"].as_array().unwrap();
     assert_eq!(diagnostics.len(), 1, "{publish}");
-    assert_eq!(diagnostics[0]["code"], 11, "{publish}");
+    assert_eq!(diagnostics[0]["code"], "parse-error", "{publish}");
     let response = send_code_action(&mut lsp, &uri, &diagnostics[0]);
     let actions = response["result"].as_array().unwrap();
     assert_eq!(

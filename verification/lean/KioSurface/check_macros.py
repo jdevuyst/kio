@@ -1,5 +1,6 @@
 """Compare fixed, user-written macro implementations with the Lean elaborator."""
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -92,7 +93,8 @@ def run(args, cwd, expected=0, contains=None, diagnostic=()):
     completed = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True)
     matched = not diagnostic or any(
-        "error:" in line and all(fragment in line for fragment in diagnostic)
+        re.match(r"^.*:\d+:\d+: error\[[a-z][a-z0-9-]*\]: ", line)
+        and all(fragment in line for fragment in diagnostic)
         for line in completed.stdout.splitlines())
     if completed.returncode != expected or (contains and contains not in completed.stdout) or not matched:
         raise SystemExit(f"{cwd.name}: {args} expected exit {expected}, evidence {contains!r}; "

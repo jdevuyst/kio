@@ -1,6 +1,6 @@
 use super::*;
 
-fn open_case(source: &str, provider: &str, code: i32) -> (TempDir, LspProcess, String, Value) {
+fn open_case(source: &str, provider: &str, code: &str) -> (TempDir, LspProcess, String, Value) {
     let dir = TempDir::new("name-fix");
     dir.write("probe.pkg.kio", "pkg probe;\n");
     dir.write("support.kio", provider);
@@ -71,7 +71,8 @@ fn ordinary_value_and_type_alias_ties_keep_help_without_choosing_an_edit() {
         "mod main; fn helper() { () } fn heaper() { () } pub fn main() { heper() }",
         "mod main; pub type Helper = .; pub type Heaper = .; pub fn main(value: Heper) { value }",
     ] {
-        let (_dir, mut lsp, uri, diagnostic) = open_case(source, "mod support;", 13);
+        let (_dir, mut lsp, uri, diagnostic) =
+            open_case(source, "mod support;", "name-resolution-error");
         assert!(
             diagnostic["data"]["help"]
                 .as_str()
@@ -107,8 +108,11 @@ fn ordinary_alias_and_qualified_heads_replace_only_the_selected_identifier() {
             "Alias.",
         ),
     ] {
-        let (_dir, mut lsp, uri, diagnostic) =
-            open_case(source, "mod support; pub fn helper() { () }", 13);
+        let (_dir, mut lsp, uri, diagnostic) = open_case(
+            source,
+            "mod support; pub fn helper() { () }",
+            "name-resolution-error",
+        );
         assert_repair(&mut lsp, &uri, &diagnostic, source, typo, replacement);
         assert_eq!(lsp.shutdown(), 0);
     }
@@ -118,7 +122,8 @@ fn ordinary_alias_and_qualified_heads_replace_only_the_selected_identifier() {
 fn nominal_reference_ties_keep_help_without_choosing_an_edit() {
     let source =
         "mod main; pub type { Helper: .; Heaper: . } pub fn main(value: Heper) -> Helper { value }";
-    let (_dir, mut lsp, uri, diagnostic) = open_case(source, "mod support;", 13);
+    let (_dir, mut lsp, uri, diagnostic) =
+        open_case(source, "mod support;", "name-resolution-error");
     assert!(
         diagnostic["data"]["help"]
             .as_str()
@@ -135,28 +140,28 @@ fn unique_nominal_reference_and_selective_import_edits_apply_and_recheck() {
         (
             "mod main; pub type { Helper: . } pub fn main(value: Hepler) -> Helper { value }",
             "mod support;",
-            13,
+            "name-resolution-error",
             "Hepler",
             "Helper",
         ),
         (
             "mod main; import support as support; pub fn main(value: suport.Helper) -> support.Helper { value }",
             "mod support; pub type { Helper: . }",
-            13,
+            "name-resolution-error",
             "suport",
             "support",
         ),
         (
             "mod main; import support as support; pub fn main(value: suport. // 😀 preserve\nHelper) -> support.Helper { value }",
             "mod support; pub type { Helper: . }",
-            13,
+            "name-resolution-error",
             "suport",
             "support",
         ),
         (
             "mod main;\r\nimport support { // 😀 preserve selection\r\n type Hepler // and trailing comment\r\n}\r\npub fn main(value: Helper) -> Helper { value }\r\n",
             "mod support; pub type { Helper: . }",
-            12,
+            "import-error",
             "Hepler",
             "Helper",
         ),
@@ -176,7 +181,7 @@ fn selective_nominal_import_preserves_visibility_and_tie_boundaries() {
         "mod support; pub type { Helper: .; Heaper: . }",
     ] {
         let source = "mod main; import support {type Heper} pub fn main() { () }";
-        let (_dir, mut lsp, uri, diagnostic) = open_case(source, provider, 12);
+        let (_dir, mut lsp, uri, diagnostic) = open_case(source, provider, "import-error");
         assert_no_eager_fix(&mut lsp, &uri, &diagnostic);
         assert_eq!(lsp.shutdown(), 0);
     }
@@ -186,8 +191,11 @@ fn provider_growth_rejects_nominal_import_fix(typo: &str, added: &str) {
     let source = format!(
         "mod main; import support {{type {typo}}} pub fn main(value: Helper) -> Helper {{ value }}"
     );
-    let (dir, mut lsp, uri, diagnostic) =
-        open_case(&source, "mod support; pub type { Helper: . }", 12);
+    let (dir, mut lsp, uri, diagnostic) = open_case(
+        &source,
+        "mod support; pub type { Helper: . }",
+        "import-error",
+    );
     let initial = send_code_action(&mut lsp, &uri, &diagnostic);
     assert_eq!(initial["result"].as_array().unwrap().len(), 1, "{initial}");
     let provider_uri = path_to_file_uri(&dir.path().join("support.kio"));
@@ -208,8 +216,11 @@ fn provider_growth_rejects_nominal_import_fix(typo: &str, added: &str) {
 fn nominal_reference_fix_survives_unrelated_provider_growth() {
     let source = "mod main; import support {type Helper} \
                   pub fn main(value: Heper) -> Helper { value }";
-    let (dir, mut lsp, uri, diagnostic) =
-        open_case(source, "mod support; pub type { Helper: . }", 13);
+    let (dir, mut lsp, uri, diagnostic) = open_case(
+        source,
+        "mod support; pub type { Helper: . }",
+        "name-resolution-error",
+    );
     let initial = send_code_action(&mut lsp, &uri, &diagnostic);
     let initial_actions = initial["result"].as_array().unwrap();
     assert_eq!(initial_actions.len(), 2, "{initial}");

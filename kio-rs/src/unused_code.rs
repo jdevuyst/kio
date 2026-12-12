@@ -9,6 +9,8 @@ use reachability::finish_package_warnings;
 use reachability::{ModuleWarnings, finish_package_warning_facts};
 
 use crate::ast::{Import, ImportItem, ImportKind, Item, Module};
+use crate::cmd::compilation_warnings::WarningPolicy;
+use crate::codes::ProblemCode;
 use crate::error::{Fix, FixEdit};
 use crate::pass::lexer::{Token, TokenKind, Trivia};
 use crate::span::Span;
@@ -23,6 +25,17 @@ pub enum SourceWarningKind {
     UnusedImport,
     UnusedPrivateDeclaration,
     UnusedScopedDeclaration,
+}
+
+impl SourceWarningKind {
+    pub(crate) fn code(self) -> ProblemCode {
+        match self {
+            Self::LocalBinding => ProblemCode::UnusedBinding,
+            Self::UnusedImport => ProblemCode::UnusedImport,
+            Self::UnusedPrivateDeclaration => ProblemCode::UnusedPrivateDeclaration,
+            Self::UnusedScopedDeclaration => ProblemCode::UnusedScopedDeclaration,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -133,15 +146,24 @@ pub(crate) fn package_warnings<P: crate::ast::Phase>(
     .collect()
 }
 
-pub(crate) fn write_source_warnings(warnings: &[PackageWarning], output: &mut String) {
+pub(crate) fn write_source_warnings(
+    warnings: &[PackageWarning],
+    output: &mut String,
+    policy: &WarningPolicy,
+) {
     use std::fmt::Write as _;
     for warning in warnings {
+        let code = warning.kind.code();
+        if !policy.visible(code) {
+            continue;
+        }
         writeln!(
             output,
-            "{}:{}:{}: warning: {}",
+            "{}:{}:{}: warning[{}]: {}",
             crate::path_display::DisplayPath(&warning.path),
             warning.line,
             warning.column,
+            code.keyword(),
             warning.message
         )
         .expect("writing to a String succeeds");

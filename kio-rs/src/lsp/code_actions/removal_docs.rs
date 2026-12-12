@@ -18,7 +18,12 @@ use std::path::Path;
 pub(super) struct RemovalDocChecks<'s> {
     single_edits: HashMap<Vec<(lsp_types::Range, String)>, FixCheck>,
     original: OnceCell<Option<CheckedDocs<'s>>>,
-    original_examples: HashMap<usize, Vec<RecheckedDiagnostic>>,
+    original_examples: HashMap<usize, CheckedExample>,
+}
+
+struct CheckedExample {
+    exit: crate::exit_code::ExitCode,
+    diagnostics: Vec<RecheckedDiagnostic>,
 }
 
 struct CheckedDocs<'s> {
@@ -182,13 +187,13 @@ impl<'s> RemovalDocChecks<'s> {
             let example = &before.examples[i];
             let revised = &after.examples[j];
             let new = check_example(revised, validation.package_root, overlay);
-            if example.check_exit_code == 0 && new.is_empty() {
+            if example.check_exit_code == 0 && new.exit == crate::exit_code::ExitCode::Success {
                 continue;
             }
             let old = self.original_examples.entry(i).or_insert_with(|| {
                 check_example(example, validation.package_root, validation.overlay)
             });
-            if old.first().and_then(|e| e.code).unwrap_or(0) != example.check_exit_code {
+            if old.exit.as_i32() != example.check_exit_code {
                 continue;
             }
             // Compare every reported rejection by file, category, message and
@@ -205,7 +210,7 @@ impl<'s> RemovalDocChecks<'s> {
             let augmented_file = validation
                 .package_root
                 .join(format!("{}.kio", example.module_name));
-            let mut expected = old.clone();
+            let mut expected = old.diagnostics.clone();
             for diag in &mut expected {
                 if same_path(&diag.file, &augmented_file) {
                     let Some(span) = map_unaffected_span(diag.span, &augmented_edits) else {
@@ -214,7 +219,7 @@ impl<'s> RemovalDocChecks<'s> {
                     diag.span = span;
                 }
             }
-            if new != expected {
+            if new.exit != old.exit || new.diagnostics != expected {
                 return FixCheck::ChangesDocs(span);
             }
         }
@@ -226,7 +231,7 @@ fn check_example(
     example: &DocCommentSnippet<&str>,
     root: &Path,
     overlay: &SourceOverlay,
-) -> Vec<RecheckedDiagnostic> {
+) -> CheckedExample {
     let (augmented, support) = doc_comments::snippet_package(example, overlay);
     // Kiodoc's self harness contains only these files. Real workspace siblings
     // must not change its result, particularly for expected import failures.
@@ -244,6 +249,11 @@ fn check_example(
             start.elapsed().as_secs_f64() * 1000.0
         );
     }
+    let exit = failure
+        .as_ref()
+        .map_or(crate::exit_code::ExitCode::Success, |failure| {
+            failure.primary_error().error.exit_code()
+        });
     let mut diagnostics = Vec::new();
     for error in failure.into_iter().flat_map(|failure| failure.errors) {
         diagnostics.push(rechecked_located_diagnostic(root, &error));
@@ -259,5 +269,5 @@ fn check_example(
             });
         }
     }
-    diagnostics
+    CheckedExample { exit, diagnostics }
 }

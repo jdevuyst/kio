@@ -62,7 +62,7 @@ pub fn run() {\n\
             .as_array()
             .unwrap()
             .iter()
-            .any(|diagnostic| diagnostic["severity"] == 1 && diagnostic["code"] == 11),
+            .any(|diagnostic| diagnostic["severity"] == 1 && diagnostic["code"] == "parse-error"),
         "{initial}"
     );
     send_full_text_change(&mut lsp, &uri, 2, source);

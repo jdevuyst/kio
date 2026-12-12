@@ -25,9 +25,9 @@ def field(choice, prefix):
 
 
 def selects(output, hole, column):
-    primary = [line for line in output.splitlines() if ": error:" in line]
+    primary = [line for line in output.splitlines() if ": error[" in line]
     providers = [line.strip() for line in output.splitlines() if line.strip().startswith("--> ")]
-    return (len(primary) == 1 and primary[0].startswith(f"api.kio:4:{hole}: error:")
+    return (len(primary) == 1 and primary[0].startswith(f"api.kio:4:{hole}: error[type-error]:")
             and "cannot appear beneath a `forall`" in primary[0]
             and providers == [f"--> provider.kio:2:{column}"])
 

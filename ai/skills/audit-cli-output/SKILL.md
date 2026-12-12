@@ -27,6 +27,8 @@ layout; `cli.md` pins the command surface).
 
 ## A. Diagnostics (errors and warnings)
 
+Trace a published keyword from a real failing input or warning through the terminal, the editor where applicable, and `kio explain`. Check the reported condition against its handbook article. For a selective warning, verify that ignoring it leaves independent warnings, validation rules and cached results intact. The catalogue inventory checks coverage of articles and numeric status links.
+
 ### The diagnostic rubric
 
 A great Kio diagnostic:

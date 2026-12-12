@@ -2,22 +2,22 @@ kio repl — the module inspector
 loaded: demo
 type `:help` for commands, `:quit` to leave
 `index(x., 0)` is not a name or a Kio expression — type `:help` for the command list
-<repl>:1:9: error: expected identifier
+<repl>:1:9: error[parse-error]: expected identifier
   |
 1 | index(x., 0)
   |         ^
 `index(x., 0)` is not a name or a Kio expression — type `:help` for the command list
-<repl>:1:9: error: expected identifier
+<repl>:1:9: error[parse-error]: expected identifier
   |
 1 | index(x., 0)
   |         ^
 `index(x., 0)` is not a name or a Kio expression — type `:help` for the command list
-<repl>:1:9: error: expected identifier
+<repl>:1:9: error[parse-error]: expected identifier
   |
 1 | index(x., 0)
   |         ^
 `index(x., 0)` is not a name or a Kio expression — type `:help` for the command list
-<repl>:1:9: error: expected identifier
+<repl>:1:9: error[parse-error]: expected identifier
   |
 1 | index(x., 0)
   |         ^

@@ -1,2 +1,2 @@
-ifnobool/main.kio:8:4: warning: private function `pick` is unused by package code
+ifnobool/main.kio:8:4: warning[unused-private-declaration]: private function `pick` is unused by package code
   help: If you remove this declaration, update any documentation that uses it

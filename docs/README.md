@@ -42,6 +42,7 @@ authors, not the starting point for products and sums.
 
 ### Testing, documentation, and debugging
 
+- [Error and warning codes](codes/README.md) — look up a compiler or editor keyword, a warning you can silence, or a command’s exit status.
 - [Testing with `equiv`](guides/equiv.md) — symbolic partial evaluation, residual normal forms, and `kio test`.
 - [Writing Kiodoc](guides/kiodoc.md) — checked Markdown snippets, `///` comments, references, and item directives.
 - [Exploring a package with `kio repl`](guides/repl.md) — load, query, browse, and navigate modules interactively.

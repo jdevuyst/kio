@@ -6235,7 +6235,9 @@ fn second(value: .) -> . { recur first(value) }
                     "{output}"
                 );
                 assert!(
-                    output.contains(&format!("<repl>:{location}: error: expected identifier")),
+                    output.contains(&format!(
+                        "<repl>:{location}: error[parse-error]: expected identifier"
+                    )),
                     "{output}"
                 );
                 assert!(output.contains('^'), "{output}");
@@ -6263,7 +6265,7 @@ fn second(value: .) -> . { recur first(value) }
                 .run(&mut session, Palette::Plain)
                 .output;
             assert!(
-                unclosed.contains("<repl>:1:5: error: unterminated `(`"),
+                unclosed.contains("<repl>:1:5: error[parse-error]: unterminated `(`"),
                 "{unclosed}"
             );
             let incomplete = parse_command(&format!("{prefix}call."))
@@ -6271,7 +6273,7 @@ fn second(value: .) -> . { recur first(value) }
                 .run(&mut session, Palette::Plain)
                 .output;
             assert!(
-                incomplete.contains("<repl>:1:6: error: the input is incomplete"),
+                incomplete.contains("<repl>:1:6: error[parse-error]: the input is incomplete"),
                 "{incomplete}"
             );
             assert!(incomplete.contains("  |      ^"), "{incomplete}");
@@ -6297,7 +6299,9 @@ fn second(value: .) -> . { recur first(value) }
                 .run(&mut session, Palette::Plain)
                 .output;
             assert!(
-                output.contains("<repl>:1:4: error: unexpected token after the expression"),
+                output.contains(
+                    "<repl>:1:4: error[parse-error]: unexpected token after the expression"
+                ),
                 "{output}"
             );
             assert!(

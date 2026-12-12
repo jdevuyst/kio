@@ -386,6 +386,7 @@ struct FocusedAnalysisState {
 pub struct ServerState {
     pub(super) completion_snippets: bool,
     pub(super) signature_label_offsets: bool,
+    pub(super) diagnostic_code_descriptions: bool,
     pub(super) editor_revision: u64,
     /// Overlay store: one entry per URI the editor has opened (and
     /// not yet closed). The entry's text overrides disk for analysis;

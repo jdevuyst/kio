@@ -233,13 +233,13 @@ fn check_replays_and_reports_warnings_from_a_non_unicode_package_root() {
         assert_eq!(
             output
                 .lines()
-                .filter(|line| line.contains("warning:"))
+                .filter(|line| line.contains("warning["))
                 .count(),
             1,
             "{output}"
         );
         assert!(
-            output.contains("warning: unused binding `unused`"),
+            output.contains("warning[unused-binding]: unused binding `unused`"),
             "{output}"
         );
     }

@@ -4,8 +4,9 @@ A successful check reports the selected package's unused-code diagnostics. For
 fixed inputs, a package-check hit must reproduce the fresh vector in the same
 order, including an empty vector. Each element includes its relative path,
 byte span, line, Unicode-scalar column, category, declaration, message, hint
-and optional documentation-link location. The command applies today's warning policy to that vector. A strict
-check returns exit 90 for warnings on an otherwise successful check.
+and optional documentation-link location. The command applies the invocation's warning policy after selecting that
+vector. A strict check returns exit 90 when an otherwise successful check has
+at least one visible advisory.
 [CLI contract](../../../specs/cli.md#kio-check) · [Warning payload](../../../kio-rs/src/unused_code.rs)
 
 ## Why a hit may stand in for fresh collection
@@ -51,8 +52,15 @@ check returns exit 90 for warnings on an otherwise successful check.
    operational warnings. Cache-write failures, signature staleness and build
    warnings such as selected-output portability belong to the invocation
    that observes them. They can differ independently of the unused-code
-   warning vector. Frontend errors return
-   before successful warning reporting. [Warning policy](../../../kio-rs/src/cmd/compilation_warnings.rs)
+   warning vector. `finish` passes the full source vector and all operational
+   fields to the structured report before it decides the strict exit status.
+   Human diagnostics and that verdict use the invocation's ignored-code set.
+   Source and native naming records carry a code per entry. Each other
+   operational field carries one code for the whole category. A visible
+   advisory can therefore trigger strict failure independently of suppressed
+   advisories in the same report. An all-suppressed report retains every raw
+   record and the check succeeds. Frontend errors return before successful
+   warning reporting. [Warning policy](../../../kio-rs/src/cmd/compilation_warnings.rs)
 
 For a fixed host and toolchain, the key hashes each native `OsStr` byte
 sequence in its own length-framed field. Two names can have the same display
@@ -115,20 +123,30 @@ The native comparisons exercise both sources of facts. Verus establishes that
 the header accepts exactly the declared identities, that disabled or missing
 entries request fresh analysis, and that accepted vectors are returned
 unchanged through both skip and typed-package paths. The combined theorem
-assumes the admitted decoded vector agrees with the fresh vector. Its separate
-exit-policy proof begins after successful report handling and valid frontend
-results. It derives the expected presence of operational warnings from every
-field declared in `OperationalWarnings`. A vector contributes when nonempty
-and a Boolean contributes when true. The projection separately extracts the
-exit decision from `finish` and requires review for unfamiliar field
-declarations. [Production projection](check.py) · [Verification statements](guard.rs)
+assumes the admitted decoded vector agrees with the fresh vector. The separate
+exit-policy proof takes the invocation's ignored codes and begins after
+successful report handling and valid frontend results. It abstracts the code
+of each source or native naming record as an input. It derives the expected
+operational conditions from every field declared in `OperationalWarnings`
+and its expected code source. A fixed-code vector contributes when nonempty
+and visible, and a Boolean contributes when true and visible. A per-record
+vector contributes when any record has an unignored code. The projection
+reads the membership and verdict separately from that inventory. Its raw
+report source check guards the handoff of the full vector and operational
+record to serialization. CLI comparisons below check actual serialized
+records and diagnostics. Keyword parsing, record-to-code mapping, rendering
+and encoding are outside the Verus exit theorem.
+[Production projection](check.py) · [Verification statements](guard.rs)
 
 The mutation checks remove the source guard or body guard, convert a cached
 empty vector to a miss, discard a replayed warning vector, disable lookup of
 module facts, omit forcing or collecting required module facts, disable strict
-behavior for a requested report, or ignore selected-output portability
-warnings. Adding a declared warning field without handling it in `finish`
-also fails the proof. Handling that same new field restores verification.
+behavior for a requested report, or omit selected-output portability
+warnings. Counting a suppressed source, native naming or cache-write
+advisory also falsifies the exit theorem. The source check rejects losing
+either raw inventory during report construction. A new field first requires
+an explicit policy entry; giving it a policy without handling it in `finish`
+fails the theorem. Handling that same new field restores verification.
 
 The compiler comparison separately checks complete structured warning records,
 human diagnostics and exit status on cache-disabled, first-write and hit
@@ -142,6 +160,11 @@ the package entry again forces fresh collection on both typed hits. The
 comparison checks each complete diagnostic vector against uncached output.
 The standalone compiler uses a separate phase-specific entry. A final source error
 keeps its error category and leaves the prior successful entry untouched.
+A separate comparison for both compilers suppresses a source advisory before
+first publication and re-enables it on a cache hit. A forced cache-write
+failure supplies a second advisory. Suppressing either advisory or both
+checks the visible keywords and exit status while comparing the complete raw
+source and operational payloads against independent expectations.
 [Compiler comparison](native.py)
 
 The Python corpus harness has its own check using a recording compiler. It

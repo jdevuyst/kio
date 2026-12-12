@@ -17,6 +17,7 @@ use lsp_types::{
 };
 
 use crate::cmd::check::{LspWarning, LspWarningKind};
+use crate::codes::ProblemCode;
 use crate::diagnostic::group_secondary_labels;
 use crate::error::Applicability;
 use crate::error::{Error, Fix, FixReplacementPart, SecondaryLabel};
@@ -99,8 +100,10 @@ fn locate_to_diagnostic_inner(
     (
         Diagnostic {
             range,
-            severity: Some(severity_for(&error.error)),
-            code: Some(NumberOrString::Number(error.error.exit_code().as_i32())),
+            severity: Some(DiagnosticSeverity::ERROR),
+            code: Some(NumberOrString::String(
+                error.error.code().keyword().to_owned(),
+            )),
             code_description: None,
             source: Some(DIAG_SOURCE.to_owned()),
             message: message.to_owned(),
@@ -122,7 +125,9 @@ pub fn warning_to_diagnostic(warning: &LspWarning, line_index: &LineIndex) -> Di
     Diagnostic {
         range,
         severity: Some(DiagnosticSeverity::WARNING),
-        code: None,
+        code: Some(NumberOrString::String(
+            warning.kind.code().keyword().to_owned(),
+        )),
         code_description: None,
         source: Some(DIAG_SOURCE.to_owned()),
         message: warning.message.clone(),
@@ -137,13 +142,11 @@ pub fn warning_to_diagnostic(warning: &LspWarning, line_index: &LineIndex) -> Di
     }
 }
 
-/// Severity for an `Error` variant. v1 maps every analysis-pipeline
-/// error to `Error` severity — every variant here is a hard
-/// compile-time failure that prevents `kio check` from exiting 0.
-/// Warnings (e.g. unused-variable) ride a separate channel and land
-/// later.
-fn severity_for(_err: &Error) -> DiagnosticSeverity {
-    DiagnosticSeverity::ERROR
+pub(super) fn code_description(code: ProblemCode) -> lsp_types::CodeDescription {
+    let url = format!("{}/{}", crate::KIO_DOCS_BASE_URL, code.manual_path());
+    lsp_types::CodeDescription {
+        href: Uri::from_str_lossy(&url).expect("a catalogue entry has a valid release URL"),
+    }
 }
 
 fn related_information(
@@ -424,12 +427,19 @@ mod tests {
     use std::str::FromStr;
 
     #[test]
-    fn only_import_and_private_declaration_warnings_are_unnecessary() {
+    fn source_warning_codes_and_unnecessary_tags() {
         let source = "fn dead() { () }";
-        for kind in [
-            LspWarningKind::LocalBinding,
-            LspWarningKind::UnusedImport,
-            LspWarningKind::UnusedPrivateDeclaration,
+        for (kind, keyword) in [
+            (LspWarningKind::LocalBinding, "unused-binding"),
+            (LspWarningKind::UnusedImport, "unused-import"),
+            (
+                LspWarningKind::UnusedPrivateDeclaration,
+                "unused-private-declaration",
+            ),
+            (
+                LspWarningKind::UnusedScopedDeclaration,
+                "unused-scoped-declaration",
+            ),
         ] {
             let warning = LspWarning {
                 documentation_link: None,
@@ -442,7 +452,10 @@ mod tests {
             };
             let diagnostic = warning_to_diagnostic(&warning, &LineIndex::new(source));
             assert_eq!(diagnostic.severity, Some(DiagnosticSeverity::WARNING));
-            assert_eq!(diagnostic.code, None);
+            assert_eq!(
+                diagnostic.code,
+                Some(NumberOrString::String(keyword.into()))
+            );
             assert_eq!(
                 diagnostic.tags,
                 (kind != LspWarningKind::LocalBinding).then(|| vec![DiagnosticTag::UNNECESSARY]),
@@ -471,7 +484,7 @@ mod tests {
         assert_eq!(diag.range.end.line, 0);
         assert_eq!(diag.range.end.character, 16);
         assert_eq!(diag.severity, Some(DiagnosticSeverity::ERROR));
-        assert_eq!(diag.code, Some(NumberOrString::Number(14)));
+        assert_eq!(diag.code, Some(NumberOrString::String("type-error".into())));
         assert_eq!(diag.source.as_deref(), Some("kio"));
         assert_eq!(diag.message, "expected () but found I32");
     }
@@ -487,7 +500,10 @@ mod tests {
         let diag = locate_to_diagnostic(&err, &idx, &uri("file:///tmp/foo.kio"));
         assert_eq!(diag.range.start.character, 7);
         assert_eq!(diag.severity, Some(DiagnosticSeverity::ERROR));
-        assert_eq!(diag.code, Some(NumberOrString::Number(11)));
+        assert_eq!(
+            diag.code,
+            Some(NumberOrString::String("parse-error".into()))
+        );
     }
 
     #[test]

@@ -5,7 +5,10 @@ fn open(dir: &TempDir, source: &str) -> (LspProcess, String) {
     let file = dir.write("pkg/main.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
-    lsp.initialize(&path_to_file_uri(dir.path()));
+    lsp.initialize_with_capabilities(
+        &path_to_file_uri(dir.path()),
+        json!({"textDocument": {"publishDiagnostics": {"codeDescriptionSupport": true}}}),
+    );
     lsp.send_notification(
         "textDocument/didOpen",
         json!({"textDocument": {"uri": uri, "languageId": "kio", "version": 1, "text": source}}),
@@ -41,6 +44,21 @@ fn selective_import_removal_is_exact_and_rechecks_cleanly() {
     let diagnostics = publish["diagnostics"].as_array().unwrap();
     assert_eq!(diagnostics.len(), 1, "{publish}");
     assert_warning_range(&diagnostics[0], source, "fn unused");
+    assert_eq!(diagnostics[0]["code"], "unused-import");
+    assert_eq!(
+        diagnostics[0]["codeDescription"]["href"],
+        format!(
+            "{}/docs/codes/entries/unused-import.md",
+            kio_lang::KIO_DOCS_BASE_URL
+        )
+    );
+    let check = Command::new(test_binary!("kio"))
+        .arg("check")
+        .current_dir(dir.path())
+        .output()
+        .expect("check the same unused import in the CLI");
+    assert!(check.status.success());
+    assert!(String::from_utf8_lossy(&check.stderr).contains("warning[unused-import]:"));
     let response = send_code_action(&mut lsp, &uri, &diagnostics[0]);
     let actions = response["result"].as_array().unwrap();
     assert_eq!(actions.len(), 1, "{response}");

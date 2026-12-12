@@ -38,6 +38,7 @@
 // trailing `.map(…)` to resolve `ParallelIterator` at the call site,
 // so the prelude is imported here under `parallel`; with the feature
 // off the sequential arm needs no import and rayon is absent.
+use super::compilation_warnings::WarningPolicy;
 use crate::ast::{Expr, Item, Lowered, UncheckedPrime};
 use crate::cache::keys::{DeclaredModulePath, EquivRenderMode};
 use crate::cmd::check::{
@@ -55,7 +56,7 @@ use crate::pass::typecheck_full::check_normalized_package_collect_errors;
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
-const HELP_TEMPLATE: &str = "Usage: kio test [<module>...]
+const HELP_TEMPLATE: &str = "Usage: kio test [--ignore-warning KEYWORD]... [<module>...]
 
 Discharge every `equiv` declaration in the current package by
 partial-evaluating each `term` body and reporting whether they all
@@ -72,6 +73,7 @@ the current package, not its dependencies' internals. Pass
 --include-deps to discharge them too.
 
 Options:
+  --ignore-warning KEYWORD  Hide this warning kind; repeatable.
   --include-deps    Also discharge equiv blocks in dependency modules.
   -h, --help        Show this help and exit.
 
@@ -123,6 +125,10 @@ impl EquivDischargeResult {
 }
 
 pub fn run(args: &[String], prime_only: bool) -> ExitCode {
+    let (policy, args) = match WarningPolicy::extract(args) {
+        Ok(parsed) => parsed,
+        Err(code) => return code,
+    };
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!("{}", crate::documentation_help(HELP_TEMPLATE));
         return ExitCode::Success;
@@ -139,7 +145,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
     // rejected up front; positional selectors are accepted.
     let mut include_deps = false;
     let mut selector_args: Vec<&String> = Vec::new();
-    for a in args {
+    for a in &args {
         if a == "--include-deps" {
             include_deps = true;
         } else if a.starts_with('-') {
@@ -171,7 +177,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
     {
         return code;
     }
-    match run_inner(&selectors, include_deps, &cwd) {
+    match run_inner(&selectors, include_deps, &cwd, &policy) {
         Ok(()) => ExitCode::Success,
         Err(code) => code,
     }
@@ -181,6 +187,7 @@ fn run_inner(
     selectors: &[crate::cmd::module_selector::Selector],
     include_deps: bool,
     cwd: &std::path::Path,
+    policy: &WarningPolicy,
 ) -> Result<(), ExitCode> {
     // Dependencies are materialized at `kio dep fetch`/`update` and committed;
     // the prep walk consumes their re-rooted modules as ordinary source.
@@ -236,8 +243,8 @@ fn run_inner(
                 caches_enabled,
             )
             .map_err(|failure| report_analysis_failure(&failure))?;
-            checked.operational_warnings.emit_cache_diagnostics();
-            checked.emit_source_warnings();
+            checked.operational_warnings.emit_cache_diagnostics(policy);
+            checked.emit_source_warnings(policy);
             eprint_dependency_skip_note(skipped_dep);
             println!("{NO_EQUIV_BLOCKS_REPORT}");
             let status = checked.operational_warnings.finish(
@@ -245,6 +252,7 @@ fn run_inner(
                 cwd,
                 &checked.warnings,
                 false,
+                policy,
             );
             return if status == ExitCode::Success {
                 Ok(())
@@ -305,7 +313,7 @@ fn run_inner(
         }
     };
     let mut warning_output = String::new();
-    crate::unused_code::write_source_warnings(&prepared.warnings, &mut warning_output);
+    crate::unused_code::write_source_warnings(&prepared.warnings, &mut warning_output, policy);
     eprint!("{warning_output}");
     let eval_package = match completed.eval_artifact() {
         Ok(package) => package,
@@ -325,6 +333,7 @@ fn run_inner(
         cwd,
         &prepared.warnings,
         false,
+        policy,
     );
     if status == ExitCode::Success {
         Ok(())

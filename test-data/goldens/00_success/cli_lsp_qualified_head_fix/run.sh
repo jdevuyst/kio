@@ -56,7 +56,7 @@ function receive(message) {
       && message.params.uri === uri && message.params.version === 1) {
     const diagnostics = message.params.diagnostics;
     assert.equal(diagnostics.length, 1, JSON.stringify(message));
-    assert.equal(diagnostics[0].code, 13);
+    assert.equal(diagnostics[0].code, "name-resolution-error");
     assert.match(diagnostics[0].message, /unbound name/);
     stage = 'action';
     send('textDocument/codeAction', {

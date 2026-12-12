@@ -51,7 +51,9 @@ fn independent_results_report_the_incoming_expression_as_found() {
         let column = line.rfind(&format!("{second_value}()")).unwrap() + 1;
         let line_number = source.lines().count();
         assert!(
-            stderr.starts_with(&format!("main.kio:{line_number}:{column}: error:")),
+            stderr.starts_with(&format!(
+                "main.kio:{line_number}:{column}: error[type-error]:"
+            )),
             "{stderr}"
         );
         assert!(
@@ -77,7 +79,10 @@ fn ordinary_shared_arguments_keep_their_directional_requirement() {
         let first_column = line.find("same(").unwrap() + "same(".len();
         let second_column = first_column + arguments.split_once(", ").unwrap().0.len() + 2;
         assert!(
-            stderr.starts_with(&format!("main.kio:4:{}: error:", second_column + 1)),
+            stderr.starts_with(&format!(
+                "main.kio:4:{}: error[type-error]:",
+                second_column + 1
+            )),
             "{stderr}"
         );
         let cause = stderr
@@ -125,7 +130,7 @@ fn unresolved_call_results_point_to_the_parameter_that_needs_a_type() {
         let column = 3 + expression.find(span).unwrap();
         assert!(
             stderr.starts_with(&format!(
-                "main.kio:7:{column}: error: cannot infer type argument `{parameter}`"
+                "main.kio:7:{column}: error[type-error]: cannot infer type argument `{parameter}`"
             )),
             "{stderr}"
         );

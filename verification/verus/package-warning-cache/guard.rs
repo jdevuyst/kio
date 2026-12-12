@@ -109,6 +109,22 @@ proof fn first_location(first: Location, location: Location) -> (chosen: Locatio
     if earlier INSERT_ORDER 0 { location } else { first }
 }
 
+// A source or native-naming record supplies its decoded warning code. The
+// other operational fields have their own fixed codes in the policy.
+enum Code { Record(u64), INSERT_CODES }
+
+spec fn visible(ignored: Seq<Code>, code: Code) -> bool {
+    INSERT_VISIBLE
+}
+
+spec fn has_visible(codes: Seq<Code>, ignored: Seq<Code>) -> bool {
+    exists|index: int| 0 <= index < codes.len() && visible(ignored, #[trigger] codes[index])
+}
+
+spec fn has_unignored(codes: Seq<Code>, ignored: Seq<Code>) -> bool {
+    exists|i: int| 0 <= i < codes.len() && !ignored.contains(#[trigger] codes[i])
+}
+
 struct Operational {
     INSERT_OPERATIONAL_FIELDS
 }
@@ -116,10 +132,10 @@ struct Operational {
 enum ExitCode { Success, WarningsDenied }
 
 proof fn warning_exit(
-    deny: bool, report: Option<()>, warnings: Seq<u64>, operational: Operational,
+    deny: bool, report: Option<()>, warnings: Seq<Code>, operational: Operational, ignored: Seq<Code>,
 ) -> (status: ExitCode)
     ensures (status == ExitCode::WarningsDenied) == (
-        (deny || report.is_some()) && (warnings.len() > 0 || INSERT_OPERATIONAL_PRESENCE)
+        (deny || report.is_some()) && (has_unignored(warnings, ignored) || INSERT_OPERATIONAL_PRESENCE)
     ),
 {
     INSERT_WARNING_EXIT

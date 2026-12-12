@@ -118,6 +118,7 @@ pub mod ast;
 pub(crate) mod build_target;
 #[cfg(all(feature = "surface", feature = "cli"))]
 pub(crate) mod builtin_docs;
+pub mod codes;
 pub mod comptime;
 pub(crate) mod config_fields;
 // `package_collection` holds core type definitions and the workspace-walk
@@ -295,6 +296,7 @@ const USAGE_KIO: &str = "Usage: kio <subcommand> [args]
 
 Subcommands:
   manual                     Read bundled documentation offline.
+  explain <keyword|number>   Explain a diagnostic or exit status offline.
   init [<package-name>]       Scaffold a new package in the current
                               directory.
   check                       Typecheck the current package.
@@ -671,6 +673,7 @@ fn strip_no_cache_flags(args: &[String]) -> Vec<String> {
                     ended = arg.as_str() == "--";
                 }
                 Some("sig") => value = cmd::sig::is_value_option(arg),
+                Some("check" | "test" | "dep") => value = arg.as_str() == "--ignore-warning",
                 _ => {}
             }
             arg.as_str() != "--no-cache"

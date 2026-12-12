@@ -29,7 +29,8 @@ use crate::cache::keys::{
 };
 use crate::cmd::build_timing;
 use crate::cmd::check;
-use crate::cmd::compilation_warnings::{NativeNamingIssue, NativeNamingWarning};
+use crate::cmd::compilation_warnings::{NativeNamingIssue, NativeNamingWarning, WarningPolicy};
+use crate::codes::ProblemCode;
 use crate::exit_code::ExitCode;
 use crate::pass::resolve::Package;
 
@@ -103,7 +104,7 @@ mod cache_work_counters {
 }
 
 const HELP_TEMPLATE: &str =
-    "Usage: kio build [--package NAME]... [--skip-unsupported-targets] [TARGET]...
+    "Usage: kio build [--ignore-warning KEYWORD]... [--package NAME]... [--skip-unsupported-targets] [TARGET]...
 
 Transpile package(s) to one or more compilation targets.
 
@@ -123,6 +124,7 @@ Use -- before a target name beginning with a hyphen.
 Options:
   --package NAME  Select a discovered package by name; repeatable.
   --pkg NAME      Alias for --package.
+  --ignore-warning KEYWORD  Hide this warning kind; repeatable.
   --skip-unsupported-targets
                    Treat targets in the build block whose backend this
                    build of kio doesn't recognize as no-ops (warn on
@@ -145,13 +147,14 @@ See {base}/specs/cli.md#kio-build for full command behavior.";
 #[derive(Default)]
 struct BuildOptions {
     help: bool,
+    warnings: WarningPolicy,
     skip_unsupported: bool,
     targets: Vec<String>,
     packages: Vec<String>,
 }
 
 pub(crate) fn is_value_option(arg: &str) -> bool {
-    matches!(arg, "--package" | "--pkg")
+    matches!(arg, "--package" | "--pkg" | "--ignore-warning")
 }
 
 fn parse_options(args: &[String]) -> Result<BuildOptions, String> {
@@ -169,6 +172,10 @@ fn parse_options(args: &[String]) -> Result<BuildOptions, String> {
                     ended = true;
                     continue;
                 }
+                "--ignore-warning" => {
+                    options.warnings.ignore(args.next().map(String::as_str))?;
+                    continue;
+                }
                 "--skip-unsupported-targets" => {
                     options.skip_unsupported = true;
                     continue;
@@ -178,7 +185,7 @@ fn parse_options(args: &[String]) -> Result<BuildOptions, String> {
             let (option, inline) = arg
                 .split_once('=')
                 .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
-            if is_value_option(option) {
+            if matches!(option, "--package" | "--pkg") {
                 let value = inline
                     .or_else(|| args.next().map(String::as_str))
                     .ok_or_else(|| format!("option `{option}` requires a name"))?;
@@ -210,7 +217,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         println!("{}", crate::documentation_help(HELP_TEMPLATE));
         return ExitCode::Success;
     }
-    let target_ids = options.targets;
+    let target_ids = &options.targets;
 
     let cwd = match std::env::current_dir() {
         Ok(c) => c,
@@ -228,9 +235,9 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
     // Every output must be checked before any package starts emission. Only
     // paths and manifests cross this barrier; scheduled source parsing stays lazy.
     let plans: std::collections::BTreeMap<_, _> = crate::maybe_par_iter!(&package_dirs)
-        .map(|dir| (dir.clone(), output_guard::prepare(dir, &target_ids)))
+        .map(|dir| (dir.clone(), output_guard::prepare(dir, target_ids)))
         .collect();
-    if let Err(message) = output_guard::validate_target_names(&plans, &target_ids) {
+    if let Err(message) = output_guard::validate_target_names(&plans, target_ids) {
         // A malformed manifest cannot establish whether a requested target
         // exists. Report that input error before any output is written.
         if let Some(output_guard::PackagePlan::Failed { code, stderr, .. }) = plans
@@ -273,7 +280,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
                 inputs,
                 selected,
                 &output_guard,
-                options.skip_unsupported && target_ids.is_empty(),
+                &options,
                 prime_only,
                 build_total_start,
                 cap,
@@ -429,12 +436,13 @@ fn build_one_package(
     inputs: &crate::package_collection::PreparedBuildInputs,
     selected_indices: &[usize],
     output_guard: &output_guard::OutputGuard,
-    skip_unsupported: bool,
+    options: &BuildOptions,
     prime_only: bool,
     build_total_start: Instant,
     cap: &mut CapturedOutput,
 ) -> ExitCode {
     let pkg_dir = &inputs.root;
+    let policy = &options.warnings;
 
     // Dependencies are materialized at `kio dep fetch`/`update` and committed,
     // so the build consumes their re-rooted `.kio` modules as ordinary source
@@ -456,7 +464,10 @@ fn build_one_package(
             Ok(w) => w,
             Err(code) => return code,
         };
-    workspace.write_source_warnings(&mut cap.stderr);
+    workspace
+        .operational_warnings
+        .write_cache_diagnostics(&mut cap.stderr, policy);
+    workspace.write_source_warnings(&mut cap.stderr, policy);
     let typecheck_ms = build_timing::elapsed_ms(typecheck_start);
 
     // Scope the build to the bridge: emit and the host interface are the
@@ -541,20 +552,17 @@ fn build_one_package(
         None
     };
 
-    workspace.operational_warnings.signature = if let Some(prepared) = &prepared_build_signature {
-        crate::cmd::sig::warn_if_unrecorded_breaking_with_prefix_buffered(
+    let advisory = if let Some(prepared) = &prepared_build_signature {
+        crate::cmd::sig::unrecorded_breaking_for_existing(
             root_pkg.package(),
             &prepared.file,
-            &prepared.prefix,
-            &mut cap.stderr,
+            Some(&prepared.prefix),
         )
     } else {
-        crate::cmd::sig::warn_if_unrecorded_breaking_buffered(
-            root_pkg.package(),
-            pkg_dir,
-            &mut cap.stderr,
-        )
+        crate::cmd::sig::unrecorded_breaking_advisory(root_pkg.package(), pkg_dir)
     };
+    workspace.operational_warnings.signature =
+        crate::cmd::sig::write_breaking_advisory(advisory, policy, &mut cap.stderr);
 
     // Phase 4b: resolve the enriched-IR cache from the build block's
     // `cache` field. `cache "<path>";` activates every on-disk
@@ -646,15 +654,13 @@ fn build_one_package(
         match result {
             Ok(portability_warnings) => {
                 for warning in portability_warnings {
-                    cap_errln!(
-                        cap,
-                        "warning: target `{}` (out `{}`) and target `{}` in `{}` (out `{}`) have output paths that coincide or nest under Unicode case-insensitive comparison. Choose distinct directory names for a portable build.",
+                    policy.write(&mut cap.stderr, ProblemCode::NonportableOutputPath, format_args!("target `{}` (out `{}`) and target `{}` in `{}` (out `{}`) have output paths that coincide or nest under Unicode case-insensitive comparison. Choose distinct directory names for a portable build.",
                         warning.target.escape_debug(),
                         warning.out.escape_debug(),
                         warning.other_target.escape_debug(),
                         DisplayPath(&warning.other_root),
                         warning.other_out.escape_debug()
-                    );
+                    ));
                     workspace
                         .operational_warnings
                         .output_portability
@@ -675,12 +681,10 @@ fn build_one_package(
                                     issue: NativeNamingIssue::Import,
                                 },
                             );
-                            cap_errln!(
-                                cap,
-                                "warning: target `{}`: {reason}. Choose a different `{field}` in the `naming` block to import this library normally (configured: `{}`).",
+                            policy.write(&mut cap.stderr, NativeNamingIssue::Import.code(), format_args!("target `{}`: {reason}. Choose a different `{field}` in the `naming` block to import this library normally (configured: `{}`).",
                                 target.name().escape_debug(),
                                 name.escape_debug()
-                            );
+                            ));
                         }
                         if let Some(reason) =
                             native_package::explicit_windows_issue(&target.backend, field, name)
@@ -693,26 +697,27 @@ fn build_one_package(
                                     issue: NativeNamingIssue::Windows,
                                 },
                             );
-                            cap_errln!(
-                                cap,
-                                "warning: target `{}`: {reason}. Choose a different `{field}` in the `naming` block for portable use (configured: `{}`).",
+                            policy.write(&mut cap.stderr, NativeNamingIssue::Windows.code(), format_args!("target `{}`: {reason}. Choose a different `{field}` in the `naming` block for portable use (configured: `{}`).",
                                 target.name().escape_debug(),
                                 name.escape_debug()
-                            );
+                            ));
                         }
                     }
                 }
             }
             Err(BackendError::UnknownBackend(msg)) => {
-                if skip_unsupported {
+                if options.skip_unsupported && options.targets.is_empty() {
                     workspace
                         .operational_warnings
                         .skipped_targets
                         .push(target.name().to_owned());
-                    cap_errln!(
-                        cap,
-                        "warning: skipping target '{}': no backend in this kio build",
-                        target.name().escape_debug()
+                    policy.write(
+                        &mut cap.stderr,
+                        ProblemCode::SkippedUnsupportedTarget,
+                        format_args!(
+                            "skipping target '{}': no backend in this kio build",
+                            target.name().escape_debug()
+                        ),
                     );
                     continue;
                 }
@@ -739,6 +744,7 @@ fn build_one_package(
         pkg_dir,
         &workspace.warnings,
         false,
+        policy,
     )
 }
 
@@ -4120,14 +4126,17 @@ v(2) { breaking { remove { api.ghost; } } }";
             &dir,
             &mut old_advisory,
         );
-        crate::cmd::sig::warn_if_unrecorded_breaking_with_prefix_buffered(
-            root.package(),
-            &prepared.file,
-            &prepared.prefix,
+        crate::cmd::sig::write_breaking_advisory(
+            crate::cmd::sig::unrecorded_breaking_for_existing(
+                root.package(),
+                &prepared.file,
+                Some(&prepared.prefix),
+            ),
+            &WarningPolicy::default(),
             &mut reused_advisory,
         );
         assert!(
-            old_advisory.contains("warning:"),
+            old_advisory.contains("warning[unrecorded-signature-break]:"),
             "the advisory must actually fire"
         );
         assert_eq!(old_advisory, reused_advisory);

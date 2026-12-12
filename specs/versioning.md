@@ -631,8 +631,10 @@ deliberately narrow and quiet:
 - a merely **nonbreaking** unrecorded drift is **silent** (it is not a
   correctness concern — only `kio sig status` reports it, as exit `81`).
 
-By default, the command succeeds with the warning. With `check --deny-warnings`,
-it exits with code 90. The warning itself leaves emitted artifacts unchanged.
+By default, the command succeeds with the [unrecorded-signature-break warning](../docs/codes/entries/unrecorded-signature-break.md).
+A successful `check --deny-warnings` exits with code 90 when this warning is visible.
+The invocation can suppress it with `--ignore-warning unrecorded-signature-break`.
+The warning itself leaves emitted artifacts unchanged.
 The changelog is a [package build input](#the-signature-artifact-pkgsigkio) for
 backends that use its history. `kio sig status` reports the specific
 compatibility verdict.

@@ -407,7 +407,7 @@ exports.run = async function run() {
   const start = document.getText().lastIndexOf('identity(())');
   edit.replace(document.uri, new vscode.Range(document.positionAt(start), document.positionAt(start + 'identity(())'.length)), 'identity(identity)');
   assert.ok(await vscode.workspace.applyEdit(edit));
-  await waitFor(() => vscode.languages.getDiagnostics(document.uri).some(diag => diag.source === 'kio' && diag.code === 14 && /type mismatch/.test(diag.message)), 'real type diagnostic');
+  await waitFor(() => vscode.languages.getDiagnostics(document.uri).some(diag => diag.source === 'kio' && diag.severity === vscode.DiagnosticSeverity.Error && /type mismatch/.test(diag.message)), 'real type diagnostic');
   const diagnostics = vscode.languages.getDiagnostics(document.uri);
   const restore = new vscode.WorkspaceEdit();
   restore.replace(document.uri, new vscode.Range(document.positionAt(start), document.positionAt(start + 'identity(identity)'.length)), 'identity(())');

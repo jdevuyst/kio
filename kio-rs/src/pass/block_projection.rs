@@ -5,6 +5,7 @@ mod tests;
 
 use crate::ast::*;
 use crate::error::Error;
+use crate::pass::resolve::macro_import_help;
 use crate::pass::surface_registry::{BlockDeclaration, PackageBlockScope};
 use crate::span::Span;
 
@@ -223,10 +224,7 @@ impl Projection<'_> {
                     head.span,
                     format!("`{}` is not a macro in this lexical scope", head.as_str()),
                 )
-                .with_help(format!(
-                    "import it with `import <module>(macro {});`",
-                    head.as_str()
-                )));
+                .with_help(macro_import_help(head.as_str())));
             }
             let declaration = self
                 .scope
@@ -236,10 +234,7 @@ impl Projection<'_> {
                         head.span,
                         format!("macro `{}` is not in scope", head.as_str()),
                     )
-                    .with_help(format!(
-                        "import it with `import <module>(macro {});`",
-                        head.as_str()
-                    ))
+                    .with_help(macro_import_help(head.as_str()))
                 })?;
             if declaration.module == self.module && declaration.span.start > head.span.start {
                 return Err(Error::name_res(

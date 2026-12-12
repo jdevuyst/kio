@@ -211,8 +211,27 @@ fn unresolved_block_heads_keep_the_ordinary_macro_import_hint() {
         );
         assert_eq!(
             error.error.diagnostic().help(),
-            Some(format!("import it with `import <module>(macro {name});`").as_str())
+            Some(format!("import it with `import <module> {{ macro {name} }}`").as_str())
         );
+    }
+}
+
+#[test]
+fn suggested_block_macro_import_typechecks_when_the_provider_is_supplied() {
+    for name in ["packet", "enter"] {
+        let body = format!("fn result() {{ {name} {{ () }} }}");
+        let error = check(&format!("mod consumer; {body}")).expect_err("unimported macro");
+        let import = error
+            .error
+            .diagnostic()
+            .help()
+            .unwrap()
+            .strip_prefix("import it with `")
+            .unwrap()
+            .strip_suffix('`')
+            .unwrap()
+            .replace("<module>", "provider");
+        check(&format!("mod consumer; {import} {body}")).expect("suggested import");
     }
 }
 

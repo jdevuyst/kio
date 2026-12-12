@@ -83,18 +83,28 @@ mod grammar {
                 subs: &[],
             },
             Subcommand {
+                name: "explain",
+                flags: &[],
+                subs: &[],
+            },
+            Subcommand {
                 name: "manual",
                 flags: &[],
                 subs: &["ls", "tree", "cat", "export"],
             },
             Subcommand {
                 name: "check",
-                flags: &["--deny-warnings"],
+                flags: &["--deny-warnings", "--ignore-warning"],
                 subs: &[],
             },
             Subcommand {
                 name: "build",
-                flags: &["--package", "--pkg", "--skip-unsupported-targets"],
+                flags: &[
+                    "--package",
+                    "--pkg",
+                    "--skip-unsupported-targets",
+                    "--ignore-warning",
+                ],
                 subs: &[],
             },
             Subcommand {
@@ -104,12 +114,19 @@ mod grammar {
             },
             Subcommand {
                 name: "test",
-                flags: &["--include-deps"],
+                flags: &["--include-deps", "--ignore-warning"],
                 subs: &[],
             },
             Subcommand {
                 name: "sig",
-                flags: &["--force", "--stdout", "--message", "--breaking", "--since"],
+                flags: &[
+                    "--force",
+                    "--stdout",
+                    "--message",
+                    "--breaking",
+                    "--since",
+                    "--ignore-warning",
+                ],
                 subs: &["stage", "commit", "uncommit", "status", "log"],
             },
             Subcommand {
@@ -204,6 +221,15 @@ fn subcommand_words() -> String {
         .join(" ")
 }
 
+fn warning_keywords() -> String {
+    crate::codes::ProblemCode::ALL
+        .iter()
+        .filter(|code| code.is_warning())
+        .map(|code| code.keyword())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Render the bash completion script.
 ///
 /// The function name (`_kio`) is the conventional `_<prog>` form
@@ -273,24 +299,33 @@ fn render_bash() -> String {
         words.push("-h".to_owned());
         words.push("--help".to_owned());
         out.push_str(&format!("        {})\n", s.name));
-        if s.name == "build" {
-            out.push_str("            local name_value=0 ended=0\n");
+        if matches!(s.name, "build" | "sig") {
+            out.push_str("            local operand=''\n");
             out.push_str("            for ((i=i+1; i < cword; i++)); do\n");
-            out.push_str(
-                "                if [ \"$name_value\" = 1 ]; then name_value=0; continue; fi\n",
-            );
+            out.push_str("                if [ -n \"$operand\" ]; then operand=''; continue; fi\n");
             out.push_str("                case \"${words[i]}\" in\n");
-            out.push_str("                    --) ended=1; break ;;\n");
-            out.push_str("                    --package|--pkg) name_value=1 ;;\n");
-            out.push_str("                esac\n");
-            out.push_str("            done\n");
+            if s.name == "build" {
+                out.push_str("                    --) COMPREPLY=(); return 0 ;;\n");
+                out.push_str("                    --package|--pkg) operand=name ;;\n");
+            } else {
+                out.push_str("                    -m|--message|--since) operand=value ;;\n");
+            }
+            out.push_str("                    --ignore-warning) operand=warning ;;\n");
+            out.push_str("                esac\n            done\n");
+            out.push_str("            case \"$operand\" in\n");
+            out.push_str(&format!("                warning) COMPREPLY=( $(compgen -W '{}' -- \"$cur\" || true) ); return 0 ;;\n", warning_keywords()));
             out.push_str(
-                "            if [ \"$name_value\" = 1 ]; then COMPREPLY=(); return 0; fi\n",
+                "                name|value) COMPREPLY=(); return 0 ;;\n            esac\n",
             );
-            out.push_str("            if [ \"$ended\" = 1 ]; then\n");
-            out.push_str("                COMPREPLY=()\n");
-            out.push_str("                return 0\n");
-            out.push_str("            fi\n");
+        } else if s.flags.contains(&"--ignore-warning") || s.name == "dep" {
+            if s.name == "dep" {
+                out.push_str("            if [ \"${words[i+1]}\" = update ]; then\n");
+                out.push_str("                if [ \"$prev\" != --ignore-warning ]; then COMPREPLY=( $(compgen -W '--allow-breaking --ignore-warning -h --help' -- \"$cur\" || true) ); return 0; fi\n");
+            }
+            out.push_str(&format!("            if [ \"$prev\" = --ignore-warning ]; then COMPREPLY=( $(compgen -W '{}' -- \"$cur\" || true) ); return 0; fi\n", warning_keywords()));
+            if s.name == "dep" {
+                out.push_str("            fi\n");
+            }
         }
         // An unmatched target prefix is a valid empty completion under errexit.
         let empty_match = if s.name == "build" { " || true" } else { "" };
@@ -367,14 +402,41 @@ fn render_zsh() -> String {
             out.push_str("                    fi\n                    ;;\n");
             continue;
         }
+        if s.flags.contains(&"--ignore-warning") && s.name != "build" || s.name == "dep" {
+            let when = if s.name == "dep" {
+                " && ${original_words[(i)update]} -lt $original_current"
+            } else {
+                ""
+            };
+            out.push_str(&format!("                    if [[ $original_words[original_current-1] == --ignore-warning{when} ]]; then\n"));
+            out.push_str(&format!(
+                "                        _values 'warning keyword' {}\n",
+                warning_keywords()
+            ));
+            out.push_str("                        return\n                    fi\n");
+            out.push_str(&format!(
+                "                    if [[ $original_words[original_current] == -*{when} ]]; then\n"
+            ));
+            let flags = if s.name == "dep" {
+                "--allow-breaking --ignore-warning".to_owned()
+            } else {
+                s.flags.join(" ")
+            };
+            out.push_str(&format!("                        compadd -- {flags} -h --help\n                        return\n                    fi\n"));
+        }
         if s.name == "build" {
             out.push_str("                    _arguments -S \\\n");
             out.push_str(
-                "                        '*--package=[select a package by name]:package name:' \\n",
+                "                        '*--package=[select a package by name]:package name:' \\\n",
             );
             out.push_str(
-                "                        '*--pkg=[select a package by name]:package name:' \\n",
+                "                        '*--pkg=[select a package by name]:package name:' \\\n",
             );
+            out.push_str(&format!(
+                "                        '*--ignore-warning[hide a warning kind]:keyword:({})' ",
+                warning_keywords()
+            ));
+            out.push_str("\\\n");
             out.push_str("                        '--skip-unsupported-targets[skip unavailable backends in default selection]' \\\n");
             out.push_str("                        '-h[show help]' '--help[show help]' \\\n");
             out.push_str("                        '*:target name:'\n");
@@ -432,6 +494,9 @@ fn render_fish() -> String {
             out.push_str("complete -c kio -n '__fish_seen_subcommand_from manual; and __fish_seen_subcommand_from export' -l format -r -a 'tar.gz-concat tar tar.gz'\n");
             continue;
         }
+        if s.name == "dep" {
+            out.push_str(&format!("complete -c kio -n '__fish_seen_subcommand_from dep; and __fish_seen_subcommand_from update' -l ignore-warning -r -f -a '{}'\n", warning_keywords()));
+        }
         for w in s.subs {
             out.push_str(&format!(
                 "complete -c kio -n '__fish_seen_subcommand_from {}' -a '{}'\n",
@@ -445,6 +510,10 @@ fn render_fish() -> String {
             // is a positional sentinel, not a flag — skip it here so
             // fish doesn't render a spurious option.
             if let Some(long) = f.strip_prefix("--") {
+                if *f == "--ignore-warning" {
+                    out.push_str(&format!("complete -c kio -n '__fish_seen_subcommand_from {}' -l ignore-warning -r -f -a '{}'\n", s.name, warning_keywords()));
+                    continue;
+                }
                 let argument = if s.name == "build" && matches!(*f, "--package" | "--pkg") {
                     " -r"
                 } else {
@@ -549,7 +618,12 @@ mod tests {
             .unwrap();
         assert_eq!(
             build.flags,
-            ["--package", "--pkg", "--skip-unsupported-targets"]
+            [
+                "--package",
+                "--pkg",
+                "--skip-unsupported-targets",
+                "--ignore-warning"
+            ]
         );
         assert!(render_bash().contains("--package|--pkg) name_value=1"));
         assert!(render_bash().contains("--) ended=1; break"));

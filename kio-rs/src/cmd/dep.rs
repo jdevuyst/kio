@@ -42,6 +42,8 @@
 //! root (the directory holding the `<local>.dep.kio` files); a directory
 //! that declares no dependency is a 0-exit no-op with a note.
 
+use super::compilation_warnings::WarningPolicy;
+use crate::codes::ProblemCode;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -79,6 +81,7 @@ Subcommands:
 Options:
   --force            (fetch) re-materialize even dependencies already up
                      to date, instead of skipping them.
+  --ignore-warning KEYWORD  (update) Hide this warning kind; repeatable.
   --allow-breaking   (update) downgrade a sealed-contract break to a
                      warning and proceed, instead of erroring.
   -h, --help         Show this help and exit.
@@ -151,6 +154,7 @@ dependency's resulting `old -> new` commit move (or `unchanged`) is
 reported. Must be run from a package root.
 
 Options:
+  --ignore-warning KEYWORD  Hide this warning kind; repeatable.
   --allow-breaking   Downgrade a sealed-contract break to a warning and
                      proceed with the re-pin, instead of erroring.
   -h, --help         Show this help and exit.
@@ -230,7 +234,11 @@ fn run_fetch(args: &[String]) -> ExitCode {
 
 /// `kio dep update [--allow-breaking] [<name>...]`.
 fn run_update(args: &[String]) -> ExitCode {
-    let (names, allow_breaking) = match parse_update_args(args) {
+    let (policy, args) = match WarningPolicy::extract(args) {
+        Ok(parsed) => parsed,
+        Err(code) => return code,
+    };
+    let (names, allow_breaking) = match parse_update_args(&args) {
         Ok(Some(parsed)) => parsed,
         Ok(None) => return ExitCode::Success, // --help
         Err(code) => return code,
@@ -242,7 +250,7 @@ fn run_update(args: &[String]) -> ExitCode {
             return ExitCode::Internal;
         }
     };
-    update_at(&cwd, &names, allow_breaking)
+    update_with_policy(&cwd, &names, allow_breaking, &policy)
 }
 
 /// Materialize the package rooted at `root`. When `names` is empty every
@@ -323,6 +331,15 @@ fn parse_fetch_args(args: &[String]) -> Result<Option<(Vec<String>, bool)>, Exit
 /// so tests can drive the command against a temp package without changing
 /// the process `cwd`.
 pub fn update_at(root: &Path, names: &[String], allow_breaking: bool) -> ExitCode {
+    update_with_policy(root, names, allow_breaking, &WarningPolicy::default())
+}
+
+fn update_with_policy(
+    root: &Path,
+    names: &[String],
+    allow_breaking: bool,
+    policy: &WarningPolicy,
+) -> ExitCode {
     let declared = match package_collection::read_dependency_files(root) {
         Ok(d) => d,
         Err(diag) => return report_dep_error(&diag),
@@ -396,7 +413,7 @@ pub fn update_at(root: &Path, names: &[String], allow_breaking: bool) -> ExitCod
     // Report only after the locks and trees are both committed, so the
     // printed outcome matches disk.
     for (name, update) in &updates {
-        report_update(name, update);
+        report_update(name, update, policy);
     }
     for d in &declared {
         if !names.is_empty() && !selected.contains(&d.dependency.name) {
@@ -478,16 +495,20 @@ pub fn clean_at(root: &Path, names: &[String]) -> ExitCode {
 /// re-pin adopted a breaking contract change — an unsealed break, or a
 /// sealed break overridden by `--allow-breaking` — a warning naming the
 /// breaking changes is printed to stderr first.
-fn report_update(name: &str, update: &crate::git_dep::LockUpdate) {
+fn report_update(name: &str, update: &crate::git_dep::LockUpdate, policy: &WarningPolicy) {
     if let Some(gate) = &update.gate
         && gate.breaking
+        && policy.visible(ProblemCode::BreakingDependencyUpdate)
     {
         let qualifier = if gate.sealed {
             "sealed contract (adopted with --allow-breaking)"
         } else {
             "unsealed contract"
         };
-        eprintln!("warning: `{name}` (git): re-pin adopts a breaking change to its {qualifier}:");
+        eprintln!(
+            "warning[{}]: `{name}` (git): re-pin adopts a breaking change to its {qualifier}:",
+            ProblemCode::BreakingDependencyUpdate.keyword()
+        );
         for reason in &gate.reasons {
             eprintln!("  - {reason}");
         }

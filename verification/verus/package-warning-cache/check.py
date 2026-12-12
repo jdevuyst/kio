@@ -21,6 +21,17 @@ IDENTITIES = {
 }
 
 
+# Expected policy by declared field. Native naming entries carry an issue-specific
+# code; each other operational category has one fixed code for all its entries.
+OPERATIONAL_CODES = {
+    "cache_write": ("Vec<CacheWriteWarning>", "CacheWriteFailed"),
+    "native_naming": ("Vec<NativeNamingWarning>", None),
+    "output_portability": ("Vec<OutputPortabilityWarning>", "NonportableOutputPath"),
+    "signature": ("bool", "UnrecordedSignatureBreak"),
+    "skipped_targets": ("Vec<String>", "SkippedUnsupportedTarget"),
+}
+
+
 def compact(text):
     return " ".join(text.split())
 
@@ -104,11 +115,34 @@ def module_fact_decision():
     return f"let force = {force};\n    (force, force && ({collect}))"
 
 
+def check_raw_report(source):
+    finish = source.split(once(source, "    pub fn finish(\n"), 1)[1]
+    before_verdict = finish.split(once(finish, "        if strict\n"), 1)[0]
+    record = section(compact(before_verdict), "let record = WarningReport { ",
+                     " }; if let Err(error) = append_report(Path::new(&path), &record)")
+    if not (re.search(r"(?:^|, )warnings,", record)
+            and re.search(r"(?:^|, )operational: self(?:,|$)", record)):
+        raise ValueError("warning report must receive the complete source and operational inventories")
+    once(source, "let mut data = serde_json::to_vec(report)?;")
+
+
 def warning_exit(source):
     strict = re.search(r"let strict = [^;]+;", source)[0]
-    verdict = section(source, "        if strict\n", "\n    }\n}")
-    verdict = re.sub(r"!([\w.]+)\.is_empty\(\)", r"\1.len() != 0", verdict)
-    return strict + "\n    if strict\n" + verdict.replace("self.", "operational.")
+    start = once(source, "        if strict\n")
+    body = source.split(start, 1)[1].rstrip()
+    end = "\n    }\n}"
+    if not body.endswith(end):
+        raise ValueError("review changed finish boundary")
+    verdict = compact(body.removesuffix(end))
+    for incoming, projected in (
+        ("warnings.iter().any(|w| policy.visible(w.kind.code()))", "has_visible(warnings, ignored)"),
+        ("self .native_naming .iter() .any(|w| policy.visible(w.issue.code()))",
+         "has_visible(operational.native_naming, ignored)"),
+    ):
+        verdict = verdict.replace(incoming, projected)
+    verdict = re.sub(r"policy\.visible\(ProblemCode::(\w+)\)", r"visible(ignored, Code::\1)", verdict)
+    verdict = re.sub(r"!(self\.\w+)\.is_empty\(\)", r"\1.len() != 0", verdict)
+    return strict + "\n    if strict " + verdict.replace("self.", "operational.")
 
 
 def declaration_policy(source):
@@ -143,9 +177,13 @@ def declaration_policy(source):
     return declaration + " Some((kind, note))", comparison
 
 
-def warning_model(template, source):
-    # Derive the expected rule from the declared warning categories. The
-    # implementation tested against it comes separately from finish.
+def warning_model(template, source, categories=OPERATIONAL_CODES):
+    # The oracle combines the declared field inventory with its expected codes.
+    # Extraction of the actual membership, report and exit uses separate bodies.
+    check_raw_report(source)
+    visible = section(compact(source), "fn visible(&self, code: ProblemCode) -> bool { ", " } pub(crate) fn write(")
+    if visible != "!self.ignored.contains(&code)":
+        raise ValueError("review changed warning membership decision")
     start = "pub(crate) struct OperationalWarnings {\n"
     declaration, end, _ = source.split(once(source, start), 1)[1].partition("\n}")
     if not end:
@@ -160,19 +198,30 @@ def warning_model(template, source):
         if not field or field[1] in fields:
             raise ValueError(f"review changed OperationalWarnings field: {line!r}")
         name, kind = field.groups()
-        fields[name] = "bool" if kind == "bool" else "Seq<u64>"
+        if name not in categories or categories[name][0] != kind:
+            raise ValueError(f"review missing warning policy for {name}: {kind}")
+        code = categories[name][1]
         member = f"operational.{name}"
-        presence.append(member if kind == "bool" else f"{member}.len() > 0")
-    if not fields:
-        raise ValueError("review empty OperationalWarnings declaration")
+        if code is None:
+            fields[name] = "Seq<Code>"
+            presence.append(f"has_unignored({member}, ignored)")
+        else:
+            fields[name] = "bool" if kind == "bool" else "Seq<u64>"
+            present = member if kind == "bool" else f"{member}.len() > 0"
+            presence.append(f"({present} && !ignored.contains(Code::{code}))")
+    if fields.keys() != categories.keys():
+        raise ValueError("review changed OperationalWarnings inventory")
+    codes = dict.fromkeys(code for _, code in categories.values() if code is not None)
     return (
-        template.replace("INSERT_OPERATIONAL_FIELDS", "\n    ".join(f"{name}: {kind}," for name, kind in fields.items()))
+        template.replace("INSERT_CODES", ", ".join(codes))
+        .replace("INSERT_OPERATIONAL_FIELDS", "\n    ".join(f"{name}: {kind}," for name, kind in fields.items()))
         .replace("INSERT_OPERATIONAL_PRESENCE", " || ".join(presence))
+        .replace("INSERT_VISIBLE", visible.replace("self.", "").replace("&code", "code"))
         .replace("INSERT_WARNING_EXIT", warning_exit(source))
     )
 
 
-def verify(verus, root, name, model, valid):
+def verify(verus, root, name, model, valid, *, expected_goal=None):
     path = root / f"{name}.rs"
     path.write_text(model)
     result = subprocess.run([verus, "--crate-type=lib", "--triggers-mode", "silent", str(path)], cwd=root, text=True,
@@ -184,6 +233,8 @@ def verify(verus, root, name, model, valid):
     else:
         if result.returncode == 0 or "postcondition not satisfied" not in result.stdout:
             sys.exit(f"{name}: expected a failed postcondition\n{result.stdout}")
+        if expected_goal and expected_goal not in result.stdout:
+            sys.exit(f"{name}: failed at a different obligation\n{result.stdout}")
         print(f"{name}: rejected at proof obligation")
 
 
@@ -214,7 +265,8 @@ def main():
             ("drop_module_collection", "force && (collect_warnings && !has_facts)", "false"),
             ("drop_replay", "Some(warnings) => warnings, None => fresh_warnings", "_ => fresh_warnings"),
             ("report_is_informational", "let strict = deny || report.is_some();", "let strict = deny;"),
-            ("omit_output_portability", "|| operational.output_portability.len() != 0", ""),
+            ("omit_output_portability",
+             "|| (visible(ignored, Code::NonportableOutputPath) && operational.output_portability.len() != 0) ", ""),
         ):
             verify(verus, root, name, model.replace(once(model, old), new), False)
 
@@ -229,12 +281,44 @@ def main():
         else:
             sys.exit("a documentation root escaped the source boundary")
 
+
+        for name, old, new in (
+            ("count_ignored_source", "warnings.iter().any(|w| policy.visible(w.kind.code()))",
+             "warnings.len() > 0"),
+            ("count_ignored_native_naming", "self\n                    .native_naming\n                    .iter()"
+             "\n                    .any(|w| policy.visible(w.issue.code()))", "self.native_naming.len() > 0"),
+            ("count_ignored_cache_write", "policy.visible(ProblemCode::CacheWriteFailed) && ", ""),
+        ):
+            changed = source.replace(once(source, old), new)
+            verify(verus, root, name, warning_model(template, changed), False,
+                   expected_goal="ensures (status == ExitCode::WarningsDenied)")
+
+        def rejects_projection(changed, reason):
+            try:
+                warning_model(template, changed)
+            except ValueError as error:
+                if str(error).startswith(reason):
+                    print(f"{reason}: rejected at source boundary")
+                    return
+                raise
+            sys.exit(f"{reason}: modified source unexpectedly projected")
+
+        record = "                warnings,\n                operational: self,"
+        rejects_projection(source.replace(once(source, record), record.replace("warnings,", "warnings: &[],")),
+                           "warning report must receive the complete source and operational inventories")
+        rejects_projection(source.replace(once(source, record), record.replace("self,", "&empty,")),
+                           "warning report must receive the complete source and operational inventories")
+
         field = "    pub signature: bool,\n"
         added = source.replace(once(source, field), field + "    pub future_warning: Vec<String>,\n")
-        verify(verus, root, "unhandled_warning_field", warning_model(template, added), False)
-        guard = "|| !self.output_portability.is_empty()"
-        handled = added.replace(once(added, guard), guard + "\n                || !self.future_warning.is_empty()")
-        verify(verus, root, "handled_warning_field", warning_model(template, handled), True)
+        rejects_projection(added, "review missing warning policy for future_warning")
+        future = {**OPERATIONAL_CODES, "future_warning": ("Vec<String>", "FutureWarning")}
+        verify(verus, root, "unhandled_warning_field", warning_model(template, added, future), False,
+               expected_goal="ensures (status == ExitCode::WarningsDenied)")
+        guard = "&& !self.skipped_targets.is_empty())"
+        handled = added.replace(once(added, guard), guard + "\n                || (policy.visible(ProblemCode::FutureWarning) && !self.future_warning.is_empty())")
+        verify(verus, root, "handled_warning_field", warning_model(template, handled, future), True)
+
 
 
 if __name__ == "__main__":

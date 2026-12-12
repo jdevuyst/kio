@@ -6,6 +6,8 @@ The `docs/` directory holds **pedagogical material** for Kio — tutorials, topi
 
 The current layout is one cluster per kind under `docs/`: `tutorials/` for learning-oriented walkthroughs, `guides/` for topic- and task-oriented pieces, `poc/` for case studies, `hosts/` for per-host integration guides. The catalog of specific files is [`docs/README.md`](../../docs/README.md).
 
+The [error and warning reference](../../docs/codes/README.md) serves readers who have a CLI or editor keyword or a numeric process status. Give each published keyword one linked article in `entries/`, register the problem at its reporting site and exercise the real condition. Keep an error’s family and numeric lookup in agreement. CI checks the catalogue against the handbook.
+
 ## Terminology
 
 [`TERMINOLOGY.md`](../../TERMINOLOGY.md) is the priority vocabulary reference

@@ -1,4 +1,4 @@
-outer\.kio:7:17: error: pure function cannot reference host fn `effect`
+outer\.kio:7:17: error\[type-error\]: pure function cannot reference host fn `effect`
 let ignored = effect_call\(\);
 --> main\.kio:5:13
 fn main\(\) \{ outer\(\) \}

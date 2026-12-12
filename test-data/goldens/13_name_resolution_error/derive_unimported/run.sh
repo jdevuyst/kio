@@ -1,5 +1,5 @@
 #!/bin/sh
-# `derive` called with no `import <module>(macro derive);` declaration. Like
+# `derive` called with no `import <module> { macro derive }` declaration. Like
 # the other macros, `derive` must be explicitly imported; the call
 # site is the standard unresolved-name error (exit 13).
 set -u

@@ -17,7 +17,7 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def run(compiler, cwd, args, expected, report=None, event=None, timing=False):
+def run(compiler, cwd, args, expected, report=None, event=None, timing=False, *, operational=None):
     env = os.environ.copy()
     env.pop("KIO_DEBUG_TYPED_CACHE_ROOT", None)
     env["KIO_DEBUG_PACKAGE_CHECK_CACHE"] = "1"
@@ -47,7 +47,8 @@ def run(compiler, cwd, args, expected, report=None, event=None, timing=False):
         require(record.pop("arguments") == list(args), f"{args}: report arguments did not reflect the invocation")
         require(record["package"] == "app" and Path(record["root"]).resolve() == cwd.resolve(),
                 f"{args}: wrong report root or package")
-        require(not any(record["operational"].values()), f"{args}: unexpected operational warnings")
+        actual = {name: entries for name, entries in record["operational"].items() if entries}
+        require(actual == (operational or {}), f"{args}: wrong operational inventory: {actual}")
     return (result.stdout, stderr, record), metrics
 
 
@@ -252,10 +253,51 @@ def check_documentation(compiler, root):
     compare(compiler, root, report, [], first="miss")
 
 
+def check_policy(compiler, root):
+    root.mkdir()
+    (root / "app.pkg.kio").write_text(MANIFEST, encoding="utf-8")
+    (root / "api.kio").write_text(
+        "mod api; host fn effect() -> .; pub fn run() -> . { let kept = effect(); () }\n",
+        encoding="utf-8",
+    )
+    report = root.parent / f"{root.name}-warnings.jsonl"
+    ignore_binding = ["--ignore-warning", "unused-binding"]
+    ignore_write = ["--ignore-warning", "cache-write-failed"]
+    wanted = [warning(root, "api.kio", "kept")]
+
+    def check(args, expected, visible, event=None, operational=None):
+        (_, stderr, record), _ = run(compiler, root, ["check", *args], expected, report,
+                                     event=event, operational=operational)
+        codes = re.findall(r"warning\[([^\]]+)\]:", stderr)
+        require(codes == visible, f"{args}: wrong visible advisories: {codes}\n{stderr}")
+        require(record["warnings"] == wanted, f"{args}: altered raw source inventory: {record}")
+
+    # The first publication occurs with suppression enabled. Turning it off
+    # must recover the same raw warning from the cached vector.
+    check([*ignore_binding, "--no-cache"], 0, [], "disabled")
+    check(ignore_binding, 0, [], "first-write:")
+    check(ignore_binding, 0, [], "hit:")
+    check([], 90, ["unused-binding"], "hit:")
+
+    # Make the next cache write fail on any host by replacing its destination
+    # directory with a file. The reporter still holds both raw inventories.
+    cache = root / "out/cache/package-check/app"
+    [entry] = list(cache.glob("*.bin"))
+    entry.unlink()
+    cache.rmdir()
+    cache.write_text("blocks cache publication", encoding="utf-8")
+    raw_write = {"cache_write": [{"package": "app"}]}
+    check(ignore_binding, 90, ["cache-write-failed"], operational=raw_write)
+    check(ignore_write, 90, ["unused-binding"], operational=raw_write)
+    check([*ignore_binding, *ignore_write], 0, [], operational=raw_write)
+
+
 if __name__ == "__main__":
     full, prime = map(Path, sys.argv[1:])
     with tempfile.TemporaryDirectory(prefix="kio-package-warning-native-") as temp:
-        check_native(full.resolve(), prime.resolve(), Path(temp))
+        work = Path(temp)
+        check_native(full.resolve(), prime.resolve(), work)
         for name, compiler in [("full", full), ("prime", prime)]:
-            check_documentation(compiler.resolve(), Path(temp) / (name + "-links"))
-    print("package warnings: cold and warm reports, source eligibility, both locations and exit policy agree")
+            check_documentation(compiler.resolve(), work / (name + "-links"))
+            check_policy(compiler.resolve(), work / name)
+    print("package warnings: cold and warm raw inventories, suppression, locations and exit policy agree")

@@ -43,7 +43,7 @@ mv changed guide/topic.kio
 check first-rejection 70 doc check guide/topic.kio
 check repeated-rejection 70 doc check guide/topic.kio
 for label in first-rejection repeated-rejection; do
-  sed -n 's/^.*: error: /error: /p' "$label.stderr" >"$label.reason"
+  sed -n 's/^.*: error\[type-error\]: \(..*\)$/\1/p' "$label.stderr" >"$label.reason"
 done
 if [ ! -s first-rejection.reason ] || ! cmp -s first-rejection.reason repeated-rejection.reason; then
   printf 'cold and warm doc-comment checks must report the compiler reason\n' >&2

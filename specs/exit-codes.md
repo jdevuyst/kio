@@ -2,34 +2,20 @@
 
 This document specifies the Unix **exit status** (the integer returned by `exit(3)` / read by the shell from `$?`) that a Kio implementation should return on completion — `0` on success, and a distinct non-zero code per error category on failure.
 
-Kio's error **messages** are implementation-specific: different implementations will phrase the same underlying error differently, and the language does not dictate their wording. To keep tests portable across implementations, Kio implementations instead report the **category** of an error through their exit code.
-
-The table below is a **convention**, not a hard requirement of the language. Implementations are strongly encouraged to follow it so that implementation-agnostic tests (see `test-data/goldens/`) can assert "this program should fail with a type error" without pinning a specific error message.
-
 ## The codes
 
-| Code | Category | When it fires |
-|---|---|---|
-| 0  | success                  | the command completed successfully |
-| 1  | internal error           | an unexpected condition the implementation didn't plan for — a bug |
-| 2  | CLI usage error          | bad flags, unknown subcommand, missing required argument |
-| 10 | compile error (non-specific) | a compile-time error the implementation cannot assign a more specific 1x code to |
-| 11 | parse error              | unexpected token, unterminated string, invalid or missing literal suffix, malformed syntax (including forbidden `rec type`, a redundant singleton `rec`, or an ill-formed/non-minimal bare type `rec` group), identifier-spelling violation (a type name outside `_?[A-Z][a-z0-9_]*`, or a value name with an uppercase initial), a letterless name (a value name with no letter, such as `_1`; bare `_` is the wildcard binder, not a name), or a user identifier that begins with two consecutive underscores (the `__name__` reserved shape) |
-| 12 | import error             | the module named by an `import` statement cannot be found, the module does not export the requested `pub` identifier, the intra-package `import` graph contains a cycle, or package source walking finds multiple package files |
-| 13 | name resolution error    | unbound identifier (including a recursive singleton missing its required `rec` marker or an ordinary reference to a declaration that appears later), duplicate declaration, two distinct source identities bound to one visible name, shadowing a reserved word |
-| 14 | type error               | type mismatch, wrong arity, an invalid `host type` parameter list (a higher-kinded parameter, or any parameters on a role-bearing type), an unresolved literal carrier or inadmissible literal annotation, a literal category or range mismatch, a branching intrinsic without a concrete Boolean-role specialization, or a user-defined macro returning `__type_error__(message)` from the generated checked term |
-| 15 | macro error         | an imported macro rejects its input or cannot derive its result, reported through `__macro_error__` in the generated checked term; see [Macro failures](#macro-failures). `__type_error__` reports under code 14 instead. |
-| 16 | totality error           | strict-positivity violation in a recursive nominal type component, an alias-only cycle (including an alias-only subcycle inside a nominal group), or a `__structural_recur__` evaluation that gets stuck because its fuel is not structurally decreasing (a loop-via-arrow that does not decrease). `match` non-exhaustiveness, an unreachable `match` clause, and a `match` clause that covers no scrutinee branch are **not** here: `match` is a user-defined macro, so those surface as macro errors (code 15) via `__macro_error__` |
-| 20 | bridge error (non-specific)  | an error in the package's host contract surface the implementation cannot assign a more specific 2x code to — e.g. a `bridge` glob matching no module (dead glob), a host-bearing module reachable from a bridged module but selected by no glob (module completeness), or a type a bridged signature reaches that is not itself exposed (type closure) |
-| 30 | dependency / resolution error (non-specific) | a cross-package dependency declared by a `<local>.dep.kio` file (see [`package.md` § Dependency files](package.md#dependency-files)) cannot be resolved into the consumer package, and the implementation cannot assign a more specific 3x code to it — e.g. the `source { path ... }` does not resolve to an existing `*.pkg.kio` package file, the dependency's local name collides with the first path segment of a local module (local-name / local-root collision), or the resolved dependency does not itself collect / parse |
-| 40 | build error (non-specific)   | a build-time error the implementation cannot assign a more specific 4x code to — e.g. a missing `<name>.pkg.kio` package marker, a package file with no `build { ... }` block, a build block with duplicate target names; a target whose backend is unknown or an unknown explicit target name on the CLI; invalid keys for a backend; backend transpilation failure |
-| 50 | test failure (non-specific)  | a `kio test` run found at least one `equiv` block whose `term`s did not all reduce to the same residual normal form, or otherwise failed to verify cleanly. Finer-grained `51`–`59` are reserved for later (e.g. property-test counterexample, evaluator runtime error) |
-| 60 | fmt check                    | `kio fmt --check` found at least one file whose canonical form differs from disk. Distinct from `gofmt -l` / `cargo fmt --check`, both of which use `1` (Kio reserves `1` for the internal-error category — see § Tiers). The dirty path list is printed on stdout per `cli.md` § `kio fmt`. |
-| 70 | doc error (non-specific)     | `kio doc` (see [`kiodoc.md`](kiodoc.md)) found a contract violation in a markdown file — undeclared harness, multi-`@NAME` on one fence, forward harness reference, duplicate harness declaration, repeated attribute, unknown attribute, missing output fence, orphan output fence, intervening fence between a snippet and its declared output fence, attribute-less ` ```kio ` fence — or a snippet whose `kio check` invocation exited with a code other than its declared `check_exit_code` (default `0`). Finer-grained `71`–`79` are reserved for later. |
-| 80 | sig incompatibility          | `kio sig status` (see [`versioning.md` § The `kio sig` command](versioning.md#the-kio-sig-command)) found that the source breaks the last **sealed** contract and the break is unrecorded. Acknowledge it with `kio sig stage --force` or reconcile the source. |
-| 81 | sig stale-but-compatible     | `kio sig status` found an unrecorded **compatible** contract-surface delta. Run `kio sig stage` to record it. |
-| 82 | sig unsealed-break-pending   | `kio sig status` found a recorded break that has not yet been sealed by `kio sig commit`. Run `kio sig commit` to seal it. |
-| 90 | warnings denied | A successful `kio check --deny-warnings` emitted one or more warnings. |
+The [exit-status reference](../docs/codes/exit-codes.md) lists the assigned numbers and command outcomes. Implementations are encouraged to follow these assignments so a test can distinguish categories across implementations. The language does not prescribe diagnostic prose.
+
+The following rules specify which category applies when a condition could plausibly fit more than one.
+
+- Syntax errors include unexpected tokens, unterminated strings, malformed literal syntax, invalid identifier spellings and malformed recursive groups. The [grammar](grammar.md) defines the admitted forms, including the singleton recursive-data marker.
+- Import errors include missing modules, unavailable exports, import cycles and discovery of multiple package files during a package walk. An unbound name, a duplicate declaration, conflicting bindings, and a reference to an ordinary declaration before its scope begins are name-resolution errors.
+- Type errors include incompatible types, wrong application arity, invalid host type parameter lists, missing or inadmissible literal carriers, range and category mismatches, and branching intrinsics without a concrete Boolean-role specialization.
+- A macro reporting `__type_error__` in its generated term produces a type error. An imported macro reporting `__macro_error__` produces a macro error. Non-exhaustive or unreachable clauses diagnosed by the library’s `match` belong to this latter category. See [Macro failures](#macro-failures).
+- Totality errors include strict-positivity violations, alias-only cycles within recursive groups, and structural recursion that fails to decrease.
+- Bridge errors concern the current package’s host contract. Examples include a glob matching no module, an omitted host-bearing module, or an exposed signature reaching an unexposed type. A dependency error concerns resolution of a cross-package dependency, including an invalid path to its package file, a local module-root collision, or failure to collect or parse that dependency. See [Dependency files](package.md#dependency-files).
+- Build errors include invalid target settings, missing package or build declarations, duplicate targets, unavailable explicitly selected targets, and failures during backend emission.
+- A failed equivalence check has the test-failure status. A malformed Kiodoc harness, directive, fence or output binding, or an example that returns a different status than declared, has the documentation-check status. See the [Kiodoc contract](kiodoc.md).
 
 <!-- markdownlint-disable-next-line MD033 -->
 <a id="macro-failures"></a>
@@ -93,7 +79,7 @@ own overlapping states; `kio sig status` does so for `80` / `81` / `82`.
 
 ## Runtime exit codes
 
-The table above categorizes a Kio **tool** run — `kio build`, `kio check`,
+The [exit-status reference](../docs/codes/exit-codes.md) categorizes a Kio **tool** run — `kio build`, `kio check`,
 `kio test`, and the rest of the CLI. A built Kio package runs inside a host;
 the host process controls termination and its exit status. That status is
 not a compiler category, and Kio imposes no panic-status convention. A host

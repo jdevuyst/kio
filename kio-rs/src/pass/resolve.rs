@@ -46,6 +46,10 @@ use crate::ast::{
 use crate::error::{Error, Fix, FixEdit, FixReplacementPart};
 use crate::span::Span;
 
+pub(super) fn macro_import_help(name: &str) -> String {
+    format!("import it with `import <module> {{ macro {name} }}`")
+}
+
 /// Kio'-core intrinsics — recognized in both the full Kio surface and
 /// the standalone Kio' (kio-prime) pipeline. Brought into scope by
 /// `import __intrinsics__;`.
@@ -6765,9 +6769,7 @@ impl<'m> Resolver<'m> {
                         meta.span,
                         format!("macro `{name}` is not in scope"),
                     )
-                    .with_help(format!(
-                        "import it with `import <module> {{ macro {name} }}`"
-                    )));
+                    .with_help(macro_import_help(name.as_str())));
                 }
                 for stage in stages {
                     for arg in &stage.args {
@@ -6803,9 +6805,7 @@ impl<'m> Resolver<'m> {
                             head.span,
                             format!("macro `{name}` is not in scope"),
                         )
-                        .with_help(format!(
-                            "import it with `import <module> {{ macro {name} }}`"
-                        )));
+                        .with_help(macro_import_help(name)));
                     }
                 } else {
                     self.check_expr(callee, locals)?;

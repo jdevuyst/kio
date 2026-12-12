@@ -1,10 +1,10 @@
-contacts.kio:5:26: warning: unused binding `right`
+contacts.kio:5:26: warning[unused-binding]: unused binding `right`
   help: Prefix `right` with `_`
-contacts.kio:7:14: warning: unused binding `pair`
+contacts.kio:7:14: warning[unused-binding]: unused binding `pair`
   help: Prefix `pair` with `_`
-contacts.kio:7:21: warning: unused binding `left`
+contacts.kio:7:21: warning[unused-binding]: unused binding `left`
   help: Prefix `left` with `_`
-contacts.kio:9:64: warning: unused binding `right`
+contacts.kio:9:64: warning[unused-binding]: unused binding `right`
   help: Prefix `right` with `_`
-contacts.kio:11:17: warning: unused binding `first`
+contacts.kio:11:17: warning[unused-binding]: unused binding `first`
   help: Prefix `first` with `_`

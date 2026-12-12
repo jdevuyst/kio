@@ -545,6 +545,8 @@ fn lsp_reports_type_error_for_open_document() {
     assert_eq!(arr.len(), 1, "expected one diagnostic, got {diags:?}");
     let d = &arr[0];
     assert_eq!(d.get("source").and_then(Value::as_str), Some("kio"));
+    assert_eq!(d["code"], "type-error");
+    assert!(d.get("codeDescription").is_none());
     assert_eq!(d.get("severity").and_then(Value::as_i64), Some(1)); // 1 = Error
     // The error spans the `1` literal at byte 36 in the source.
     let range = d.get("range").expect("range");
@@ -789,7 +791,7 @@ fn lsp_publish_diagnostics_groups_multiple_errors_for_one_file() {
     );
     for diagnostic in diagnostics {
         assert_eq!(diagnostic.get("severity").and_then(Value::as_i64), Some(1));
-        assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(14));
+        assert_eq!(diagnostic["code"], "type-error");
     }
     assert_ne!(
         diagnostics[0].get("range"),
@@ -834,7 +836,7 @@ fn lsp_diagnostic_suggestion_produces_quickfix_code_action() {
         .expect("diagnostics array");
     assert_eq!(diagnostics.len(), 1, "expected one name error: {publish:?}");
     let diagnostic = &diagnostics[0];
-    assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(13));
+    assert_eq!(diagnostic["code"], "name-resolution-error");
     let data = diagnostic.get("data").expect("diagnostic data");
     assert_eq!(
         data.get("fixes")
@@ -940,7 +942,7 @@ fn lsp_code_action_resolve_auto_import_inserts_use_and_qualifies_call() {
         .and_then(Value::as_array)
         .and_then(|diagnostics| diagnostics.first())
         .expect("name diagnostic");
-    assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(13));
+    assert_eq!(diagnostic["code"], "name-resolution-error");
 
     let action_resp = send_code_action(&mut lsp, &uri, diagnostic);
     let actions = action_resp
@@ -1854,7 +1856,7 @@ fn lsp_reports_declared_dependency_that_is_not_materialized() {
         .and_then(|diagnostics| diagnostics.first())
         .expect("dependency diagnostic");
     assert_eq!(diagnostic.get("severity").and_then(Value::as_i64), Some(1));
-    assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(30));
+    assert_eq!(diagnostic["code"], "dependency-error");
     assert_eq!(
         diagnostic.get("message").and_then(Value::as_str),
         Some("dependency `foo` is declared but not materialized")
@@ -2468,7 +2470,10 @@ fn assert_unused_private_diagnostics(diagnostics: &Value, expected: &[(&str, &st
         .map(|diagnostic| {
             assert_eq!(diagnostic["severity"], 2, "{diagnostic}");
             assert_eq!(diagnostic["tags"], json!([1]), "{diagnostic}");
-            assert!(diagnostic.get("code").is_none(), "{diagnostic}");
+            assert_eq!(
+                diagnostic["code"], "unused-private-declaration",
+                "{diagnostic}"
+            );
             diagnostic["message"].as_str().unwrap().to_owned()
         })
         .collect::<Vec<_>>();
@@ -5396,7 +5401,7 @@ fn lsp_later_type_diagnostic_does_not_create_navigation_authority() {
         .and_then(Value::as_array)
         .and_then(|diagnostics| diagnostics.first())
         .unwrap_or_else(|| panic!("expected directed later-type diagnostic: {publish:?}"));
-    assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(13));
+    assert_eq!(diagnostic["code"], "name-resolution-error");
     assert_eq!(
         diagnostic.get("message").and_then(Value::as_str),
         Some("`Later` is declared later and is not visible here"),
@@ -5472,7 +5477,7 @@ fn lsp_alias_only_recursive_components_publish_totality_diagnostics() {
             .and_then(Value::as_array)
             .and_then(|diagnostics| diagnostics.first())
             .unwrap_or_else(|| panic!("{case}: expected alias-only diagnostic: {publish:?}"));
-        assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(16));
+        assert_eq!(diagnostic["code"], "totality-error");
         assert_eq!(
             diagnostic.get("message").and_then(Value::as_str),
             Some("recursive type component has no `newtype` boundary"),
@@ -5529,7 +5534,7 @@ fn lsp_forbidden_recursive_type_spellings_offer_no_unsound_rewrite() {
             .and_then(Value::as_array)
             .and_then(|diagnostics| diagnostics.first())
             .unwrap_or_else(|| panic!("expected {case} diagnostic: {publish:?}"));
-        assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(11));
+        assert_eq!(diagnostic["code"], "parse-error");
         assert_eq!(
             diagnostic.get("message").and_then(Value::as_str),
             Some(expected_message),
@@ -5596,7 +5601,7 @@ fn lsp_type_group_visibility_diagnostic_highlights_only_the_modifier() {
             .and_then(Value::as_array)
             .and_then(|diagnostics| diagnostics.first())
             .unwrap_or_else(|| panic!("expected group-visibility diagnostic: {publish:?}"));
-        assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(11));
+        assert_eq!(diagnostic["code"], "parse-error");
         assert_eq!(
             diagnostic.get("message").and_then(Value::as_str),
             Some("a bare `rec { ... }` type group has no leading visibility"),
@@ -6098,7 +6103,7 @@ fn lsp_unmarked_labels_keep_only_earlier_generated_heads_in_scope() {
         .and_then(Value::as_array)
         .and_then(|diagnostics| diagnostics.first())
         .unwrap_or_else(|| panic!("expected generated-head source-order diagnostic: {publish:?}"));
-    assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(13));
+    assert_eq!(diagnostic["code"], "name-resolution-error");
     assert_eq!(
         diagnostic.get("message").and_then(Value::as_str),
         Some("`Later` is declared later and is not visible here")
@@ -8037,7 +8042,7 @@ fn lsp_recursive_newtype_marker_fix_applies_and_retracts_the_diagnostic() {
         "expected missing-marker diagnostic: {publish:?}"
     );
     let diagnostic = &diagnostics[0];
-    assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(13));
+    assert_eq!(diagnostic["code"], "name-resolution-error");
     assert_eq!(
         diagnostic.get("message").and_then(Value::as_str),
         Some("recursive data declaration requires `rec`")
@@ -8419,7 +8424,7 @@ fn lsp_recursive_labels_marker_fix_applies_and_retracts_the_diagnostic() {
         .and_then(Value::as_array)
         .and_then(|diagnostics| diagnostics.first())
         .unwrap_or_else(|| panic!("expected missing-marker diagnostic: {publish:?}"));
-    assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(13));
+    assert_eq!(diagnostic["code"], "name-resolution-error");
     let invalid_use = source
         .find("Branch: Tree")
         .expect("unmarked recursive alias use")
@@ -8501,7 +8506,7 @@ fn lsp_anonymous_recursive_labels_marker_fix_applies_and_retracts_the_diagnostic
         .unwrap_or_else(|| {
             panic!("expected anonymous-label missing-marker diagnostic: {publish:?}")
         });
-    assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(13));
+    assert_eq!(diagnostic["code"], "name-resolution-error");
     assert_eq!(
         diagnostic.get("message").and_then(Value::as_str),
         Some("recursive data declaration requires `rec`")
@@ -8594,7 +8599,7 @@ fn lsp_mutual_type_group_fix_applies_and_retracts_the_diagnostic() {
         .and_then(Value::as_array)
         .and_then(|diagnostics| diagnostics.first())
         .unwrap_or_else(|| panic!("expected missing-group diagnostic: {publish:?}"));
-    assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(13));
+    assert_eq!(diagnostic["code"], "name-resolution-error");
     assert_eq!(
         diagnostic.get("message").and_then(Value::as_str),
         Some("mutually recursive data declarations require `rec { ... }`")
@@ -9165,7 +9170,7 @@ fn lsp_acyclic_type_group_unwrap_preserves_text_and_retracts_the_diagnostic() {
         .and_then(Value::as_array)
         .and_then(|diagnostics| diagnostics.first())
         .unwrap_or_else(|| panic!("expected acyclic-group diagnostic: {publish:?}"));
-    assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(11));
+    assert_eq!(diagnostic["code"], "parse-error");
     assert_eq!(
         diagnostic.get("message").and_then(Value::as_str),
         Some("this `rec` group contains no recursive cycle"),
@@ -9310,7 +9315,7 @@ fn lsp_later_type_move_is_versioned_applied_and_retracted() {
         .and_then(Value::as_array)
         .and_then(|diagnostics| diagnostics.first())
         .unwrap_or_else(|| panic!("expected directed source-order diagnostic: {publish:?}"));
-    assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(13));
+    assert_eq!(diagnostic["code"], "name-resolution-error");
     assert_eq!(
         diagnostic.get("message").and_then(Value::as_str),
         Some("`Dependency` is declared later and is not visible here"),
@@ -9383,7 +9388,7 @@ fn lsp_later_newtype_member_move_is_versioned_applied_and_retracted() {
         .and_then(Value::as_array)
         .and_then(|diagnostics| diagnostics.first())
         .unwrap_or_else(|| panic!("expected directed source-order diagnostic: {publish:?}"));
-    assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(13));
+    assert_eq!(diagnostic["code"], "name-resolution-error");
     assert_eq!(
         diagnostic.get("message").and_then(Value::as_str),
         Some("`Later` is declared later and is not visible here"),
@@ -9476,7 +9481,7 @@ fn lsp_later_compact_nominal_member_move_is_versioned_applied_and_retracted() {
         .and_then(Value::as_array)
         .and_then(|diagnostics| diagnostics.first())
         .unwrap_or_else(|| panic!("expected directed source-order diagnostic: {publish:?}"));
-    assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(13));
+    assert_eq!(diagnostic["code"], "name-resolution-error");
     assert_eq!(
         diagnostic.get("message").and_then(Value::as_str),
         Some("`Later` is declared later and is not visible here"),
@@ -9577,7 +9582,7 @@ fn lsp_later_identity_alias_member_move_is_versioned_applied_and_retracted() {
         .and_then(Value::as_array)
         .and_then(|diagnostics| diagnostics.first())
         .unwrap_or_else(|| panic!("expected directed source-order diagnostic: {publish:?}"));
-    assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(13));
+    assert_eq!(diagnostic["code"], "name-resolution-error");
     assert_eq!(
         diagnostic.get("message").and_then(Value::as_str),
         Some("`Later` is declared later and is not visible here"),
@@ -9713,7 +9718,7 @@ fn lsp_invalid_later_alias_member_heads_have_no_move_action() {
             .and_then(Value::as_array)
             .and_then(|diagnostics| diagnostics.first())
             .unwrap_or_else(|| panic!("expected directed diagnostic for {case}: {publish:?}"));
-        assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(13));
+        assert_eq!(diagnostic["code"], "name-resolution-error");
         assert_eq!(
             diagnostic.get("message").and_then(Value::as_str),
             Some("`Later` is declared later and is not visible here"),
@@ -9775,7 +9780,7 @@ fn lsp_later_generated_label_member_has_no_partial_move_action() {
         .and_then(Value::as_array)
         .and_then(|diagnostics| diagnostics.first())
         .unwrap_or_else(|| panic!("expected directed source-order diagnostic: {publish:?}"));
-    assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(13));
+    assert_eq!(diagnostic["code"], "name-resolution-error");
     assert_eq!(
         diagnostic.get("message").and_then(Value::as_str),
         Some("`Foo` is declared later and is not visible here"),
@@ -9842,7 +9847,10 @@ fn lsp_later_compact_nominal_move_is_withheld_for_ambiguous_owners() {
             .unwrap()
             .first()
             .unwrap_or_else(|| panic!("{case}: missing source-order diagnostic: {publish:?}"));
-        assert_eq!(diagnostic["code"], 13, "{case}: {publish:?}");
+        assert_eq!(
+            diagnostic["code"], "name-resolution-error",
+            "{case}: {publish:?}"
+        );
         assert_eq!(
             diagnostic["message"],
             "`Later` is declared later and is not visible here"
@@ -10060,7 +10068,7 @@ fn lsp_host_source_order_diagnostics_retract_after_declaration_reorder() {
         assert!(seed["diagnostics"].as_array().is_some_and(|diagnostics| {
             diagnostics
                 .iter()
-                .any(|diagnostic| diagnostic["code"] == 13)
+                .any(|diagnostic| diagnostic["code"] == "name-resolution-error")
         }));
         send_full_text_change(&mut lsp, &uri, 2, source);
         let publish = wait_for_publish_version(&mut lsp, &uri, 2);
@@ -10069,7 +10077,7 @@ fn lsp_host_source_order_diagnostics_retract_after_declaration_reorder() {
             .expect("diagnostics array");
         let diagnostic = diagnostics
             .iter()
-            .find(|diagnostic| diagnostic["code"] == 13)
+            .find(|diagnostic| diagnostic["code"] == "name-resolution-error")
             .unwrap_or_else(|| panic!("later {case} must be a name error: {publish:?}"));
         assert_eq!(diagnostic["message"], format!("unbound name `{name}`"));
         let reference = source.find(use_fragment).expect("original reference");
@@ -10130,7 +10138,7 @@ fn lsp_owned_parse_context_preserves_the_error_range() {
     let diagnostics = publish["diagnostics"].as_array().unwrap();
     assert_eq!(diagnostics.len(), 1, "{publish:?}");
     let diagnostic = &diagnostics[0];
-    assert_eq!(diagnostic["code"], 11);
+    assert_eq!(diagnostic["code"], "parse-error");
     assert_eq!(
         diagnostic["message"],
         "a `host fn` declares a function supplied by the host, not a Kio function body"
@@ -10164,7 +10172,7 @@ fn lsp_type_as_value_preserves_the_inner_binding_and_has_no_missing_name_fix() {
         .iter()
         .find(|diagnostic| diagnostic["message"] == "`A` is a type, not a value")
         .unwrap_or_else(|| panic!("missing known-binding diagnostic: {publish:?}"));
-    assert_eq!(diagnostic["code"], 13);
+    assert_eq!(diagnostic["code"], "name-resolution-error");
     let primary = source.rfind("A }").unwrap();
     let (line, column) = source_position(source, primary);
     assert_eq!(
@@ -10195,7 +10203,7 @@ fn lsp_type_as_value_preserves_the_inner_binding_and_has_no_missing_name_fix() {
         .iter()
         .find(|diagnostic| diagnostic["message"] == "`p.Value` is a type, not a value")
         .unwrap_or_else(|| panic!("missing imported type diagnostic: {publish:?}"));
-    assert_eq!(diagnostic["code"], 14);
+    assert_eq!(diagnostic["code"], "type-error");
     let (line, column) = source_position(imported, imported.find("p.Value").unwrap());
     assert_eq!(
         json_range(&diagnostic["range"]),
@@ -10257,7 +10265,7 @@ fn lsp_imported_parameter_diagnostics_retain_signature_owner_across_overlays() {
             assert_eq!(publish["version"], 1, "{publish:?}");
             let errors = publish["diagnostics"].as_array().unwrap();
             assert_eq!(errors.len(), 1, "{publish:?}");
-            assert_eq!(errors[0]["code"], 14, "{publish:?}");
+            assert_eq!(errors[0]["code"], "type-error", "{publish:?}");
             assert_eq!(
                 json_range(&errors[0]["range"]),
                 source_range(&source, source.rfind("()").unwrap(), 2)
@@ -10328,7 +10336,7 @@ fn lsp_rec_loop_diagnostics_select_written_path_and_related_signature() {
             .collect();
         assert_eq!(errors.len(), 1, "{publish:?}");
         let diagnostic = errors[0];
-        assert_eq!(diagnostic["code"], 14);
+        assert_eq!(diagnostic["code"], "type-error");
         assert!(
             diagnostic["message"]
                 .as_str()
@@ -10398,7 +10406,7 @@ fn lsp_module_header_diagnostic_describes_the_local_header_shape() {
         Some(uri.as_str())
     );
     let diagnostic = publish["diagnostics"].as_array().unwrap().first().unwrap();
-    assert_eq!(diagnostic["code"], 11);
+    assert_eq!(diagnostic["code"], "parse-error");
     assert_eq!(
         diagnostic["message"],
         "`mod` must be followed by one module path, not adjacent names"
@@ -10459,7 +10467,10 @@ fn lsp_unit_and_product_type_repairs_apply_and_reanalyse() {
         );
         let publish = wait_for_publish(&mut lsp, &uri);
         let diagnostic = publish["diagnostics"].as_array().unwrap().first().unwrap();
-        assert_eq!(diagnostic["code"], 11, "wrong category for {case}");
+        assert_eq!(
+            diagnostic["code"], "parse-error",
+            "wrong category for {case}"
+        );
         assert_eq!(
             diagnostic["message"], message,
             "wrong diagnostic for {case}"
@@ -10537,8 +10548,8 @@ fn lsp_redundant_recursive_data_markers_are_removed_and_reanalysed() {
             .and_then(|diagnostics| diagnostics.first())
             .unwrap_or_else(|| panic!("expected redundant-marker diagnostic: {publish:?}"));
         assert_eq!(
-            diagnostic.get("code").and_then(Value::as_i64),
-            Some(11),
+            diagnostic.get("code").and_then(Value::as_str),
+            Some("parse-error"),
             "wrong diagnostic category for {case}"
         );
         assert_eq!(
@@ -10657,7 +10668,7 @@ fn lsp_one_member_type_groups_unwrap_to_the_canonical_singleton_form() {
             .and_then(Value::as_array)
             .and_then(|diagnostics| diagnostics.first())
             .unwrap_or_else(|| panic!("expected singleton-group diagnostic: {publish:?}"));
-        assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(11));
+        assert_eq!(diagnostic["code"], "parse-error");
         assert_eq!(
             diagnostic.get("message").and_then(Value::as_str),
             Some("one recursive data declaration uses a `rec` modifier, not a group")
@@ -10754,7 +10765,7 @@ fn lsp_nested_recursive_markers_are_removed_from_mutual_type_groups() {
             .and_then(Value::as_array)
             .and_then(|diagnostics| diagnostics.first())
             .unwrap_or_else(|| panic!("expected nested-marker diagnostic: {publish:?}"));
-        assert_eq!(diagnostic.get("code").and_then(Value::as_i64), Some(11));
+        assert_eq!(diagnostic["code"], "parse-error");
         assert_eq!(
             diagnostic.get("message").and_then(Value::as_str),
             Some("the enclosing `rec { ... }` already supplies recursive scope")

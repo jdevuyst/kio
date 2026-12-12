@@ -14,7 +14,7 @@ fn open_import_case(source: &str, provider: &str) -> (TempDir, LspProcess, Strin
     );
     let publish = wait_for_publish_version(&mut lsp, &uri, 1);
     let diagnostic = publish["diagnostics"][0].clone();
-    assert_eq!(diagnostic["code"], 12, "{publish}");
+    assert_eq!(diagnostic["code"], "import-error", "{publish}");
     (dir, lsp, uri, diagnostic)
 }
 

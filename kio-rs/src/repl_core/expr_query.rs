@@ -1024,7 +1024,7 @@ mod tests {
         let prompt = PromptSyntaxError::new(source, original.len(), &error);
         let rendered = prompt.render();
         assert!(
-            rendered.contains("<repl>:1:8: error: expected identifier"),
+            rendered.contains("<repl>:1:8: error[parse-error]: expected identifier"),
             "{rendered}"
         );
         assert!(

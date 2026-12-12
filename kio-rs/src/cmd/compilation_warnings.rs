@@ -1,10 +1,76 @@
 //! Final warning accounting for a successful compiler command.
 
+use crate::codes::ProblemCode;
 use crate::exit_code::ExitCode;
 use crate::unused_code::PackageWarning;
+use std::fmt::{self, Write as _};
 use std::io::{self, Write};
 use std::path::Path;
 use std::sync::Mutex;
+
+/// The warnings a caller suppresses for one command invocation.
+#[derive(Default)]
+pub(crate) struct WarningPolicy {
+    ignored: Vec<ProblemCode>,
+}
+
+impl WarningPolicy {
+    pub(crate) fn ignore(&mut self, value: Option<&str>) -> Result<(), String> {
+        let value =
+            value.ok_or_else(|| "`--ignore-warning` requires a warning keyword".to_owned())?;
+        let code = ProblemCode::from_keyword(value).ok_or_else(|| {
+            format!(
+                "unknown warning keyword `{}`; see `kio manual cat docs/codes/README.md`",
+                value.escape_debug()
+            )
+        })?;
+        if !code.is_warning() {
+            return Err(format!(
+                "`{}` names an error; --ignore-warning takes a warning keyword",
+                code.keyword()
+            ));
+        }
+        if !self.ignored.contains(&code) {
+            self.ignored.push(code);
+        }
+        Ok(())
+    }
+
+    /// Check, test and dependency update have only switches and positional operands.
+    pub(crate) fn extract(args: &[String]) -> Result<(Self, Vec<String>), ExitCode> {
+        let mut policy = Self::default();
+        let mut remaining = Vec::new();
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
+            if arg == "--ignore-warning" {
+                policy
+                    .ignore(args.next().map(String::as_str))
+                    .map_err(|message| {
+                        eprintln!("error: {message}");
+                        ExitCode::Usage
+                    })?;
+            } else {
+                remaining.push(arg.clone());
+            }
+        }
+        Ok((policy, remaining))
+    }
+
+    pub(crate) fn visible(&self, code: ProblemCode) -> bool {
+        !self.ignored.contains(&code)
+    }
+
+    pub(crate) fn write(
+        &self,
+        output: &mut String,
+        code: ProblemCode,
+        message: fmt::Arguments<'_>,
+    ) {
+        if self.visible(code) {
+            writeln!(output, "warning[{}]: {message}", code.keyword()).expect("write to string");
+        }
+    }
+}
 
 #[derive(serde::Serialize)]
 pub(crate) struct CacheWriteWarning {
@@ -18,6 +84,15 @@ pub(crate) struct CacheWriteWarning {
 pub(crate) enum NativeNamingIssue {
     Import,
     Windows,
+}
+
+impl NativeNamingIssue {
+    pub(crate) fn code(&self) -> ProblemCode {
+        match self {
+            Self::Import => ProblemCode::UnimportableTargetName,
+            Self::Windows => ProblemCode::NonportableTargetName,
+        }
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -74,17 +149,20 @@ fn append_report(path: &Path, report: &WarningReport<'_>) -> io::Result<()> {
 }
 
 impl OperationalWarnings {
-    pub fn write_cache_diagnostics(&self, output: &mut String) {
+    pub fn write_cache_diagnostics(&self, output: &mut String, policy: &WarningPolicy) {
         for warning in &self.cache_write {
-            output.push_str(&warning.message);
-            output.push('\n');
+            policy.write(
+                output,
+                ProblemCode::CacheWriteFailed,
+                format_args!("{}", warning.message),
+            );
         }
     }
 
-    pub fn emit_cache_diagnostics(&self) {
-        for warning in &self.cache_write {
-            eprintln!("{}", warning.message);
-        }
+    pub fn emit_cache_diagnostics(&self, policy: &WarningPolicy) {
+        let mut output = String::new();
+        self.write_cache_diagnostics(&mut output, policy);
+        eprint!("{output}");
     }
 
     pub fn finish(
@@ -93,6 +171,7 @@ impl OperationalWarnings {
         root: &Path,
         warnings: &[PackageWarning],
         deny: bool,
+        policy: &WarningPolicy,
     ) -> ExitCode {
         let report = std::env::var_os("KIO_DEBUG_CORPUS_WARNING_REPORT");
         let strict = deny || report.is_some();
@@ -116,12 +195,17 @@ impl OperationalWarnings {
             }
         }
         if strict
-            && (!warnings.is_empty()
-                || !self.cache_write.is_empty()
-                || !self.native_naming.is_empty()
-                || !self.output_portability.is_empty()
-                || self.signature
-                || !self.skipped_targets.is_empty())
+            && (warnings.iter().any(|w| policy.visible(w.kind.code()))
+                || (policy.visible(ProblemCode::CacheWriteFailed) && !self.cache_write.is_empty())
+                || self
+                    .native_naming
+                    .iter()
+                    .any(|w| policy.visible(w.issue.code()))
+                || (policy.visible(ProblemCode::NonportableOutputPath)
+                    && !self.output_portability.is_empty())
+                || (policy.visible(ProblemCode::UnrecordedSignatureBreak) && self.signature)
+                || (policy.visible(ProblemCode::SkippedUnsupportedTarget)
+                    && !self.skipped_targets.is_empty()))
         {
             ExitCode::WarningsDenied
         } else {

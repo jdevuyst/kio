@@ -7,7 +7,7 @@ cp -R workdir "$scratch/project"
 cd "$scratch/project"
 
 "$KIO_BIN" check --deny-warnings >/dev/null 2>"$scratch/check.stderr"
-if grep -q '^warning:' "$scratch/check.stderr"; then
+if grep -q '^warning\[' "$scratch/check.stderr"; then
     cat "$scratch/check.stderr" >&2
     exit 1
 fi
@@ -27,8 +27,8 @@ for cache_status in miss hit; do
         }
     ' "$scratch/stderr" >&2
     awk '
-        /^warning:/ {
-            if (index($0, "`reserved`") && index($0, "java.acme") &&
+        /^warning\[/ {
+            if (index($0, "warning[unimportable-target-name]:") && index($0, "`reserved`") && index($0, "java.acme") &&
                 index($0, "JVM") && index($0, "`package`")) {
                 found++
             } else {

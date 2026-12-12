@@ -20,6 +20,7 @@
 // trailing `.map(…)` to resolve `ParallelIterator` at the call site,
 // so the prelude is imported here under `parallel`; with the feature
 // off the sequential arm needs no import and rayon is absent.
+use super::compilation_warnings::WarningPolicy;
 use crate::path_display::{DisplayPath, display_path_from_root};
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
@@ -210,7 +211,8 @@ use crate::pipeline::Pipeline;
 #[cfg(feature = "prime")]
 use crate::prime::pipeline::PrimePipeline;
 
-const HELP_TEMPLATE: &str = "Usage: kio check [--deny-warnings] [<module>...]
+const HELP_TEMPLATE: &str =
+    "Usage: kio check [--deny-warnings] [--ignore-warning KEYWORD]... [<module>...]
 
 Typecheck the current package.
 
@@ -228,18 +230,23 @@ error (unknown selector, or no .kio files in the current directory);
 1 on I/O or internal error.
 
 Options:
+  --ignore-warning KEYWORD  Hide this warning kind and exclude it from --deny-warnings; repeatable.
   --deny-warnings    Exit with status 90 if a successful check emits warnings.
   -h, --help    Show this help and exit.
 
 See {base}/specs/cli.md#kio-check-module for full command behavior.";
 
 pub fn run(args: &[String], prime_only: bool) -> ExitCode {
+    let (policy, args) = match WarningPolicy::extract(args) {
+        Ok(parsed) => parsed,
+        Err(code) => return code,
+    };
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!("{}", crate::documentation_help(HELP_TEMPLATE));
         return ExitCode::Success;
     }
     let deny_warnings = args.iter().any(|a| a == "--deny-warnings");
-    for a in args {
+    for a in &args {
         if a.starts_with('-') && a != "--deny-warnings" {
             eprintln!("error: unknown flag for `kio check`: {a}");
             return ExitCode::Usage;
@@ -285,10 +292,11 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
     // Dependencies are materialized at `kio dep fetch`/`update` and committed;
     // analysis walks their re-rooted modules as ordinary source. `check` does
     // not re-materialize.
-    let typed = match compile_workspace(prime_only, skip_ok) {
+    let typed = match analyze_workspace_in_mode(&cwd, prime_only, skip_ok) {
         Ok(typed) => typed,
-        Err(code) => return code,
+        Err(failure) => return report_analysis_failure(&failure),
     };
+    typed.operational_warnings.emit_cache_diagnostics(&policy);
     if !selectors.is_empty() {
         let root = typed
             .root_package
@@ -310,10 +318,14 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
                 .and_then(|f| f.entry().file_path.parent())
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(&cwd);
-            super::sig::warn_if_unrecorded_breaking(root.package(), pkg_dir)
+            let advisory = super::sig::unrecorded_breaking_advisory(root.package(), pkg_dir);
+            let mut output = String::new();
+            let found = super::sig::write_breaking_advisory(advisory, &policy, &mut output);
+            eprint!("{output}");
+            found
         });
 
-    typed.emit_source_warnings();
+    typed.emit_source_warnings(&policy);
     let mut operational = typed.operational_warnings;
     operational.signature = signature_warning;
     operational.finish(
@@ -321,6 +333,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         &cwd,
         &typed.warnings,
         deny_warnings,
+        &policy,
     )
 }
 
@@ -414,17 +427,28 @@ pub fn compile_workspace_at(
     prime_only: bool,
     skip_ok: bool,
 ) -> Result<TypedPackageCollection, ExitCode> {
+    analyze_workspace_in_mode(root, prime_only, skip_ok)
+        .inspect(|typed| {
+            typed
+                .operational_warnings
+                .emit_cache_diagnostics(&WarningPolicy::default())
+        })
+        .map_err(|fail| report_analysis_failure(&fail))
+}
+
+pub(crate) fn analyze_workspace_in_mode(
+    root: &Path,
+    prime_only: bool,
+    skip_ok: bool,
+) -> Result<TypedPackageCollection, AnalysisFailure> {
+    let overlay = package_collection::SourceOverlay::empty();
     match prime_only {
         #[cfg(feature = "prime")]
-        true => compile_workspace_with_at::<PrimePipeline>(root, skip_ok),
+        true => analyze_workspace_with_at::<PrimePipeline>(root, skip_ok, &overlay),
         #[cfg(feature = "surface")]
-        false => compile_workspace_with_at::<FullPipeline>(root, skip_ok),
+        false => analyze_workspace_with_at::<FullPipeline>(root, skip_ok, &overlay),
         #[cfg(not(all(feature = "surface", feature = "prime")))]
-        _ => panic!(
-            "compile_workspace_at(prime_only={prime_only}) called in a build that doesn't \
-             include the matching feature — the binaries are gated by `required-features` \
-             so reaching this branch implies the lib API was called with the wrong flag"
-        ),
+        _ => panic!("compiler selected a pipeline absent from this build"),
     }
 }
 
@@ -439,19 +463,12 @@ pub fn compile_workspace_at_buffered(
     skip_ok: bool,
     buf: &mut String,
 ) -> Result<TypedPackageCollection, ExitCode> {
-    match prime_only {
-        #[cfg(feature = "prime")]
-        true => compile_workspace_with_at_buffered::<PrimePipeline>(root, skip_ok, buf),
-        #[cfg(feature = "surface")]
-        false => compile_workspace_with_at_buffered::<FullPipeline>(root, skip_ok, buf),
-        #[cfg(not(all(feature = "surface", feature = "prime")))]
-        _ => panic!(
-            "compile_workspace_at_buffered(prime_only={prime_only}) called in a build that \
-             doesn't include the matching feature — the binaries are gated by \
-             `required-features` so reaching this branch implies the lib API was called with \
-             the wrong flag"
-        ),
-    }
+    let typed = analyze_workspace_in_mode(root, prime_only, skip_ok)
+        .map_err(|fail| render_analysis_failure(&fail, buf))?;
+    typed
+        .operational_warnings
+        .write_cache_diagnostics(buf, &WarningPolicy::default());
+    Ok(typed)
 }
 
 pub(crate) fn compile_prepared_build_buffered(
@@ -482,9 +499,7 @@ pub(crate) fn compile_prepared_build_buffered(
         #[cfg(not(all(feature = "surface", feature = "prime")))]
         _ => unreachable!("build selected a pipeline absent from this compiler"),
     };
-    let typed = result.map_err(|failure| render_analysis_failure(&failure, buf))?;
-    typed.operational_warnings.write_cache_diagnostics(buf);
-    Ok(typed)
+    result.map_err(|failure| render_analysis_failure(&failure, buf))
 }
 
 /// In-process variant of [`compile_workspace_at`]: same pipeline,
@@ -2864,14 +2879,14 @@ pub struct TypedPackageCollection {
 }
 
 impl TypedPackageCollection {
-    pub(crate) fn emit_source_warnings(&self) {
+    pub(crate) fn emit_source_warnings(&self, policy: &WarningPolicy) {
         let mut output = String::new();
-        self.write_source_warnings(&mut output);
+        self.write_source_warnings(&mut output, policy);
         eprint!("{output}");
     }
 
-    pub(crate) fn write_source_warnings(&self, output: &mut String) {
-        crate::unused_code::write_source_warnings(&self.warnings, output);
+    pub(crate) fn write_source_warnings(&self, output: &mut String, policy: &WarningPolicy) {
+        crate::unused_code::write_source_warnings(&self.warnings, output, policy);
     }
 }
 
@@ -6990,7 +7005,11 @@ where
         crate::ast::PhaseBridge<<P::LoweredPhase as crate::ast::Phase>::FnPurity>,
 {
     analyze_workspace_with_at::<P>(root, skip_ok, &package_collection::SourceOverlay::empty())
-        .inspect(|typed| typed.operational_warnings.emit_cache_diagnostics())
+        .inspect(|typed| {
+            typed
+                .operational_warnings
+                .emit_cache_diagnostics(&WarningPolicy::default())
+        })
         .map_err(|fail| report_analysis_failure(&fail))
 }
 
@@ -7017,7 +7036,9 @@ where
     let typed =
         analyze_workspace_with_at::<P>(root, skip_ok, &package_collection::SourceOverlay::empty())
             .map_err(|fail| render_analysis_failure(&fail, buf))?;
-    typed.operational_warnings.write_cache_diagnostics(buf);
+    typed
+        .operational_warnings
+        .write_cache_diagnostics(buf, &WarningPolicy::default());
     Ok(typed)
 }
 
@@ -7342,7 +7363,7 @@ where
                             .entry_path(&cache_key)
                             .map(|p| DisplayPath(&p).to_string())
                             .unwrap_or_else(|| "<disabled>".to_owned());
-                        format!("warning: could not write package-check cache `{path}`: {e}")
+                        format!("could not write package-check cache `{path}`: {e}")
                     });
                     Some(PackageCheckStoreResult {
                         key: key.clone(),

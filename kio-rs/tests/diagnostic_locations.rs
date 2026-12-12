@@ -10,6 +10,25 @@ use support::test_binary;
 use tempfile::TempDir;
 
 #[test]
+fn an_unavailable_package_root_reports_the_internal_error_code() {
+    let fixture = TempDir::new().expect("create package root parent");
+    let missing = fixture.path().join("missing");
+    let failure = kio_lang::package_collection::materialize_dependencies(&missing)
+        .expect_err("the package root does not exist");
+    assert_eq!(failure.error.exit_code(), kio_lang::ExitCode::Internal);
+    let output = kio_lang::diagnostic::render(
+        "missing",
+        "",
+        &failure.error,
+        kio_lang::diagnostic::ColorMode::Never,
+    );
+    assert!(
+        output.contains("error[internal-error]: cannot resolve package root"),
+        "{output}"
+    );
+}
+
+#[test]
 fn operator_links_and_builtin_links_identify_their_enabling_declarations_and_imports() {
     let fixture = TempDir::new().unwrap();
     let root = fixture.path();
@@ -59,7 +78,7 @@ pub fn run() { () }
     let mut subject = "";
     let mut notes = Vec::new();
     for line in stderr.lines() {
-        if let Some((location, _)) = line.split_once(": warning: ") {
+        if let Some((location, _)) = line.split_once(": warning[") {
             subject = file_line(location);
         } else if line.trim_start().starts_with("note:") {
             notes.push((subject, file_line(line.split_whitespace().last().unwrap())));
@@ -110,7 +129,7 @@ fn tabbed_type_mismatch_excerpts_align_without_changing_source_columns() {
                 "tabs must not depend on the terminal: {stderr}"
             );
             assert!(
-                stderr.contains(&format!("main.kio:4:{expected_column}: error:")),
+                stderr.contains(&format!("main.kio:4:{expected_column}: error[type-error]:")),
                 "{stderr}"
             );
             let lines = stderr.lines().collect::<Vec<_>>();
@@ -178,15 +197,15 @@ fn scoped_nominal_payload_uses_belong_to_the_nested_declarations() {
     assert_eq!(
         stderr
             .lines()
-            .filter(|line| line.contains(": warning: "))
+            .filter(|line| line.contains(": warning["))
             .collect::<Vec<_>>(),
         [
-            "app/detail.kio:3:15: warning: scoped-public type `Dead_payload` is unused by package code",
-            "app/detail.kio:4:15: warning: scoped-public type `Choice` is unused by package code",
-            "app/detail.kio:4:26: warning: scoped-public projector `Live.get` is unused by package code",
-            "app/detail.kio:4:51: warning: scoped-public type `Dead` is unused by package code",
-            "app/detail.kio:4:51: warning: scoped-public constructor `Dead.mk` is unused by package code",
-            "app/detail.kio:4:51: warning: scoped-public projector `Dead.get` is unused by package code",
+            "app/detail.kio:3:15: warning[unused-scoped-declaration]: scoped-public type `Dead_payload` is unused by package code",
+            "app/detail.kio:4:15: warning[unused-scoped-declaration]: scoped-public type `Choice` is unused by package code",
+            "app/detail.kio:4:26: warning[unused-scoped-declaration]: scoped-public projector `Live.get` is unused by package code",
+            "app/detail.kio:4:51: warning[unused-scoped-declaration]: scoped-public type `Dead` is unused by package code",
+            "app/detail.kio:4:51: warning[unused-scoped-declaration]: scoped-public constructor `Dead.mk` is unused by package code",
+            "app/detail.kio:4:51: warning[unused-scoped-declaration]: scoped-public projector `Dead.get` is unused by package code",
         ]
     );
 
@@ -204,7 +223,7 @@ fn scoped_nominal_payload_uses_belong_to_the_nested_declarations() {
     let subjects = |diagnostics: &str| {
         let mut subjects: Vec<_> = diagnostics
             .lines()
-            .filter_map(|line| line.split_once(": warning: "))
+            .filter_map(|line| line.split_once(": warning[unused-scoped-declaration]: "))
             .map(|(_, subject)| subject.to_owned())
             .collect();
         subjects.sort();

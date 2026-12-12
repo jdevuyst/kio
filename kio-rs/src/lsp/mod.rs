@@ -203,6 +203,13 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let workspace_root = resolve_workspace_root(&init_params);
     let mut state = ServerState::new();
+    state.diagnostic_code_descriptions = init_params
+        .capabilities
+        .text_document
+        .as_ref()
+        .and_then(|document| document.publish_diagnostics.as_ref())
+        .and_then(|diagnostics| diagnostics.code_description_support)
+        .unwrap_or(false);
     state.completion_snippets = init_params
         .capabilities
         .text_document
@@ -1736,7 +1743,12 @@ fn publish_worker_result(
         WorkerOutcome::Full(Ok(lsp_analysis)) => {
             // Typecheck clean: store the position index for upcoming
             // hover / goto-definition / references requests.
-            collect_worker_warnings(&package_root, &lsp_analysis, &mut new_diags);
+            collect_worker_warnings(
+                &package_root,
+                &lsp_analysis,
+                state.diagnostic_code_descriptions,
+                &mut new_diags,
+            );
             reparented = state.take_reparented_publications(
                 &package_root,
                 workspace_root,
@@ -1747,8 +1759,13 @@ fn publish_worker_result(
             true
         }
         WorkerOutcome::Full(Err(AnalysisFailure { errors, sources })) => {
-            related_invariant_count =
-                collect_worker_diagnostics(&package_root, errors, *sources, &mut new_diags);
+            related_invariant_count = collect_worker_diagnostics(
+                &package_root,
+                errors,
+                *sources,
+                state.diagnostic_code_descriptions,
+                &mut new_diags,
+            );
             true
         }
         WorkerOutcome::Focused {
@@ -1837,6 +1854,7 @@ fn collect_worker_diagnostics(
     package_root: &Path,
     errors: Vec<crate::pass::resolve::LocatedError>,
     sources: HashMap<PathBuf, String>,
+    code_descriptions: bool,
     new_diags: &mut BTreeMap<Uri, Vec<Diagnostic>>,
 ) -> usize {
     let mut related_invariant_count = 0;
@@ -1850,13 +1868,16 @@ fn collect_worker_diagnostics(
         if let Some(source) = sources.get(err_path) {
             let line_index = LineIndex::new(source);
             if let Some(uri) = path_to_uri(err_path, package_root) {
-                let (diag, omitted) = locate_to_diagnostic_with_sources_counted(
+                let (mut diag, omitted) = locate_to_diagnostic_with_sources_counted(
                     &error,
                     &line_index,
                     &uri,
                     package_root,
                     &sources,
                 );
+                if code_descriptions {
+                    diag.code_description = Some(diagnostics::code_description(error.error.code()));
+                }
                 related_invariant_count += omitted;
                 new_diags.entry(uri).or_default().push(diag);
             }
@@ -1868,6 +1889,7 @@ fn collect_worker_diagnostics(
 fn collect_worker_warnings(
     package_root: &Path,
     analysis: &LspAnalysis,
+    code_descriptions: bool,
     new_diags: &mut BTreeMap<Uri, Vec<Diagnostic>>,
 ) {
     let mut related_indexes = HashMap::new();
@@ -1885,6 +1907,9 @@ fn collect_worker_warnings(
         let diagnostics = new_diags.entry(uri).or_default();
         for warning in group {
             let mut diagnostic = warning_to_diagnostic(warning, &index);
+            if code_descriptions {
+                diagnostic.code_description = Some(diagnostics::code_description(warning.kind.code()));
+            }
             if let Some(link) = &warning.documentation_link
                 && let Some(link_source) = analysis.sources.get(&link.path)
                 && let Some(uri) = path_to_uri(&link.path, package_root)
@@ -3722,6 +3747,7 @@ mod tests {
                 &package_root,
                 vec![located()],
                 sources.clone(),
+                false,
                 &mut collected,
             ),
             1,

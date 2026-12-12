@@ -14,6 +14,8 @@ kio manual cat TERMINOLOGY.md
 Start with the documentation catalog for tutorials and topic guides. The
 portable agent instructions help an AI assistant navigate the same material.
 The terminology reference explains Kio-specific terms and distinctions.
+For a keyword from the terminal or editor, run `kio explain unused-import` with that keyword. For a shell status, use its number, for example `kio explain 14`. Both read the bundled [error and warning reference](../codes/README.md).
+
 For precise language rules, read `kio manual cat specs/language.md`.
 
 ## Discovering and reading files

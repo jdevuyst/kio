@@ -26,7 +26,7 @@ fn assert_local_repair(
     );
     let publish = wait_for_publish_version(&mut lsp, &uri, 1);
     let diagnostic = publish["diagnostics"].as_array().unwrap().first().unwrap();
-    assert_eq!(diagnostic["code"], 11, "{publish:?}");
+    assert_eq!(diagnostic["code"], "parse-error", "{publish:?}");
     assert!(
         diagnostic["message"]
             .as_str()
@@ -169,7 +169,7 @@ fn invalid_name_repairs_withhold_collisions_and_letterless_guesses() {
             json!({"textDocument": {"uri": uri, "languageId": "kio", "version": 1, "text": source}}));
         let publish = wait_for_publish_version(&mut lsp, &uri, 1);
         let diagnostic = publish["diagnostics"].as_array().unwrap().first().unwrap();
-        assert_eq!(diagnostic["code"], 11);
+        assert_eq!(diagnostic["code"], "parse-error");
         let actions = send_code_action(&mut lsp, &uri, diagnostic);
         assert!(
             actions["result"].as_array().is_some_and(Vec::is_empty),
@@ -193,7 +193,10 @@ fn marked_type_and_numbered_words_are_valid_without_a_naming_action() {
         json!({"textDocument": {"uri": uri, "languageId": "kio", "version": 1, "text": invalid_source}}),
     );
     let initial = wait_for_publish_version(&mut lsp, &uri, 1);
-    assert_eq!(initial["diagnostics"][0]["code"], 11, "{initial:?}");
+    assert_eq!(
+        initial["diagnostics"][0]["code"], "parse-error",
+        "{initial:?}"
+    );
     send_full_text_change(&mut lsp, &uri, 2, source);
     let publish = wait_for_publish_version(&mut lsp, &uri, 2);
     assert!(

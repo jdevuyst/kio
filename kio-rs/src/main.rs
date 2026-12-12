@@ -12,6 +12,7 @@
 use std::env;
 use std::process;
 
+mod explain;
 mod manual;
 
 fn main() {
@@ -21,6 +22,9 @@ fn main() {
         .filter(|arg| arg.as_str() != "--no-cache")
         .cloned()
         .collect();
+    if manual_args.first().is_some_and(|arg| arg == "explain") {
+        process::exit(explain::run(&manual_args[1..]));
+    }
     if manual_args.first().is_some_and(|arg| arg == "manual") {
         process::exit(manual::run(&manual_args[1..]));
     }

@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { generateDocsPages } from './prepare-docs.mjs'
+import { generateDocsPages, sidebarLink } from './prepare-docs.mjs'
 import { docsReference } from './docs-reference.mjs'
 
 const repoRoot = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
@@ -36,6 +36,25 @@ test('source metadata follows real docs and package inputs while synthetic catal
   assert.equal(sources.get('index.md'), 'docs/README.md')
   assert.equal(sources.get('guides/index.md'), undefined)
   assert.equal(sources.get('package-boundary.md'), 'docs/docs.pkg.kio')
+})
+
+test('handbook pages are generated with local links and source metadata', t => {
+  assert.equal(sidebarLink({ href: 'codes/README.md' }), '/docs/codes/')
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'website-handbook.'))
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }))
+  const rendered = path.join(scratch, 'rendered')
+  fs.mkdirSync(path.join(rendered, 'codes', 'entries'), { recursive: true })
+  fs.writeFileSync(path.join(rendered, 'README.html'), '<main>\n<h1>Docs</h1>\n</main>')
+  fs.writeFileSync(path.join(rendered, 'codes', 'README.html'), '<main>\n<h1>Codes</h1><a href="entries/type-error.html">Type</a>\n</main>')
+  fs.writeFileSync(path.join(rendered, 'codes', 'entries', 'type-error.html'), '<main>\n<h1>Type</h1><a href="../README.html">Index</a>\n</main>')
+  const pages = new Map()
+  const sections = new Map([['guides', { route: 'guides', title: 'Guides', items: [] }]])
+  generateDocsPages(sections, { output: path.join(scratch, 'output'), rendered,
+    writePage: (page, title, body, source) => pages.set(page, { body, source }) })
+  assert.equal(pages.get('codes/index.md').source, 'docs/codes/README.md')
+  assert.match(pages.get('codes/index.md').body, /href="\.\/entries\/type-error\.html"/)
+  assert.equal(pages.get('codes/entries/type-error.md').source, 'docs/codes/entries/type-error.md')
+  assert.match(pages.get('codes/entries/type-error.md').body, /href="\.\.\/"/)
 })
 
 function invoke(t, expression, status = 0, entry = false, compiler = '') {

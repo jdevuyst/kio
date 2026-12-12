@@ -604,7 +604,7 @@ suite("Kio extension — real compiler recovery", () => {
       assert.strictEqual(running.diagnostics.size, 0, "the unavailable client cannot analyze the document");
       await running.configure(binary);
       const recovered = () => running.diagnostics.get(document.uri.toString())?.some((diagnostic) =>
-        diagnostic.source === "kio" && diagnostic.code === 14 && /type mismatch/.test(diagnostic.message)) ?? false;
+        diagnostic.source === "kio" && typeof diagnostic.code === "object" && diagnostic.code.value === "type-error" && /type mismatch/.test(diagnostic.message)) ?? false;
       await until(recovered, "configured compiler publishes its type error", 20_000);
       running.diagnostics.clear();
       await running.commands.get("kio.restartLanguageServer")!();

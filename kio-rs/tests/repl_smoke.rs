@@ -1583,7 +1583,7 @@ fn repl_parse_cause_marks_the_actual_prompt_in_all_expression_views() {
         );
         assert!(out.contains("not a name or a Kio expression"), "{out}");
         assert!(
-            out.contains("<repl>:1:9: error: expected identifier"),
+            out.contains("<repl>:1:9: error[parse-error]: expected identifier"),
             "{out}"
         );
         assert!(out.contains("1 | index(x., 0)\n  |         ^"), "{out}");
@@ -2055,7 +2055,7 @@ fn repl_multiline_normalize_match_block() {
     // about an unexpected end of input / unclosed brace. The clean run
     // shows no such diagnostic.
     assert!(
-        !out.contains("error:"),
+        !out.contains("error["),
         "no parse error should fire on the partial first line, got:\n{out}"
     );
 }

@@ -631,7 +631,17 @@ suite("Kio extension — real kio lsp", () => {
   });
 
   test("native quick fixes apply without an AI extension and leave capability choices explicit", async () => {
+    const literalSource = "mod main; pub host type Int role(i64); pub host type Narrow role(i32); "
+      + "pub fn main() { let _value = 42; () }\n";
     for (const [name, source, expected, title] of [
+      [
+        "unused-import",
+        "mod main; import support {fn helper; type Mark} pub fn main() { helper() }\n",
+        "mod main; import support {fn helper} pub fn main() { helper() }\n",
+        "Remove unused import",
+      ],
+      ["literal-int", literalSource, literalSource.replace("42", "42[Int]"), "Annotate this literal with Int"],
+      ["literal-narrow", literalSource, literalSource.replace("42", "42[Narrow]"), "Annotate this literal with Narrow"],
       [
         "import",
         "mod main; import support {\n// 😀 preserve this comment\nfn hepler} pub fn main() { helper() }\n",
@@ -689,19 +699,27 @@ suite("Kio extension — real kio lsp", () => {
         "mod support; pub fn helper() { () } pub type { Mark: .; }; host fn drive[S][R](step: S -> (S | R), state: S) -> R; host fn reenter[S][R](step: ((S -> R) & S) -> (S | R), state: S) -> R; host fn after(value: .) -> .; host fn retain(callback: . -> .) -> .;\n");
       fs.writeFileSync(path.join(root, "main.kio"), source);
       const doc = await openFixture(`${relative}/main.kio`);
-      const errors = (): vscode.Diagnostic[] => vscode.languages.getDiagnostics(doc.uri)
+      const severity = name === "unused-import" ? vscode.DiagnosticSeverity.Warning : vscode.DiagnosticSeverity.Error;
+      const diagnostics = (): vscode.Diagnostic[] => vscode.languages.getDiagnostics(doc.uri)
         .filter((diagnostic) => diagnostic.source === "kio"
-          && diagnostic.severity === vscode.DiagnosticSeverity.Error);
-      await waitFor(() => errors().length > 0, 20_000, `${name} diagnostic`);
-      assert.strictEqual(errors().length, 1);
+          && diagnostic.severity === severity);
+      await waitFor(() => diagnostics().length > 0, 20_000, `${name} diagnostic`);
+      assert.strictEqual(diagnostics().length, 1);
+      if (name === "unused-import" || name.startsWith("literal-")) {
+        const keyword = name === "unused-import" ? "unused-import" : "literal-type-needed";
+        const code = diagnostics()[0].code;
+        assert.ok(typeof code === "object", `${name} has a linked code`);
+        assert.strictEqual(code.value, keyword);
+        assert.ok(code.target.path.endsWith(`/docs/codes/entries/${keyword}.md`));
+      }
       let requestSnapshot: string | undefined;
       const actions = await completeEditorRequest(() => {
-        const requestedRange = errors()[0].range;
+        const requestedRange = diagnostics()[0].range;
         requestSnapshot = JSON.stringify({
           uri: doc.uri.toString(),
           version: doc.version,
           range: requestedRange,
-          diagnostics: errors(),
+          diagnostics: diagnostics(),
         });
         return vscode.commands.executeCommand<vscode.CodeAction[]>(
           "vscode.executeCodeActionProvider", doc.uri, requestedRange,
@@ -710,7 +728,7 @@ suite("Kio extension — real kio lsp", () => {
       }, () => doc.version, Date.now() + 5_000);
       assert.ok(Array.isArray(actions), "the native provider completes the request");
       if (expected === undefined) {
-        assert.match(errors()[0].message, /only allowed inside a `rec\(loop\)` function/);
+        assert.match(diagnostics()[0].message, /only allowed inside a `rec\(loop\)` function/);
         assert.deepStrictEqual(actions, [], "a function definition needs the author's loop capability");
         assert.strictEqual(doc.getText(), source);
         continue;
@@ -722,7 +740,7 @@ suite("Kio extension — real kio lsp", () => {
         request: requestSnapshot,
         response: {
           version: doc.version,
-          diagnostics: errors(),
+          diagnostics: diagnostics(),
           actions: actions.map((candidate) => ({
             title: candidate.title,
             kind: candidate.kind?.value,
@@ -738,7 +756,7 @@ suite("Kio extension — real kio lsp", () => {
       assert.strictEqual(action.command, undefined, "applying the fix needs no command or AI service");
       assert.strictEqual(await vscode.workspace.applyEdit(action.edit), true);
       assert.strictEqual(doc.getText(), expected);
-      await waitFor(() => errors().length === 0, 20_000, `${name} repair reanalysis`);
+      await waitFor(() => diagnostics().length === 0, 20_000, `${name} repair reanalysis`);
     }
   });
 
@@ -822,8 +840,11 @@ suite("Kio extension — real kio lsp", () => {
     const diags = fromKio();
     assert.strictEqual(diags.length, 1, "expected exactly one diagnostic");
     assert.strictEqual(diags[0]!.severity, vscode.DiagnosticSeverity.Error);
-    // `code` is kio's exit code for the error class; 14 is a type error.
-    assert.strictEqual(diags[0]!.code, 14);
+    const code = diags[0]!.code;
+    assert.ok(typeof code === "object", "the editor receives a linked problem code");
+    assert.strictEqual(code.value, "type-error");
+    assert.strictEqual(code.target.scheme, "https");
+    assert.ok(code.target.path.endsWith("/docs/codes/entries/type-error.md"));
     assert.match(diags[0]!.message, /type mismatch/);
   });
 });

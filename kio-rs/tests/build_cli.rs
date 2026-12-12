@@ -100,7 +100,7 @@ fn write_skip_package(root: &Path, package: &str, targets: &str) {
 
 fn warning_count(stderr: &str) -> usize {
     stderr
-        .matches("warning: skipping target 'wasm': no backend in this kio build")
+        .matches("warning[skipped-unsupported-target]: skipping target 'wasm': no backend in this kio build")
         .count()
 }
 
@@ -370,6 +370,22 @@ COMP_WORDS=(kio build -- path)
 COMP_CWORD=3
 _kio
 test -z "${COMPREPLY[*]-}"
+COMP_WORDS=(kio build --ignore-warning unused-import)
+COMP_CWORD=3
+_kio
+test "${COMPREPLY[*]}" = unused-import
+COMP_WORDS=(kio build -- --ignore-warning unused-import)
+COMP_CWORD=4
+_kio
+test -z "${COMPREPLY[*]-}"
+COMP_WORDS=(kio build --pkg --ignore-warning unused-import)
+COMP_CWORD=4
+_kio
+test -z "${COMPREPLY[*]-}"
+COMP_WORDS=(kio dep update --ignore-warning breaking-dep)
+COMP_CWORD=4
+_kio
+test "${COMPREPLY[*]}" = breaking-dependency-update
 COMP_WORDS=(kio build --pkg app web --p)
 COMP_CWORD=5
 _kio
@@ -486,6 +502,19 @@ fn skip_unsupported_allows_zero_built_targets() {
         assert_success(label, &output);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(warning_count(&stderr), 1, "{label}: stderr={stderr}");
+        let hidden = run(
+            &binary,
+            package.path(),
+            &[
+                "build",
+                "--skip-unsupported-targets",
+                "--ignore-warning",
+                "skipped-unsupported-target",
+                "--no-cache",
+            ],
+        );
+        assert_success(label, &hidden);
+        assert_eq!(warning_count(&String::from_utf8_lossy(&hidden.stderr)), 0);
         assert!(!package.path().join("out").exists());
     }
 }
@@ -503,7 +532,14 @@ fn skip_unsupported_does_not_apply_to_explicit_target() {
         let output = run(
             &binary,
             package.path(),
-            &["build", "wasm", "--skip-unsupported-targets", "--no-cache"],
+            &[
+                "build",
+                "wasm",
+                "--skip-unsupported-targets",
+                "--ignore-warning",
+                "skipped-unsupported-target",
+                "--no-cache",
+            ],
         );
         assert_eq!(
             output.status.code(),
@@ -513,8 +549,43 @@ fn skip_unsupported_does_not_apply_to_explicit_target() {
             String::from_utf8_lossy(&output.stderr),
         );
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(!stderr.contains("warning: skipping target"));
+        assert!(!stderr.contains("warning[skipped-unsupported-target]: skipping target"));
         assert!(!package.path().join("out").exists());
+    }
+}
+
+#[test]
+fn build_filters_native_naming_warnings_independently() {
+    for (label, binary) in binaries() {
+        let work = TempDir::new().unwrap();
+        write_skip_package(
+            work.path(),
+            "app",
+            r#"
+          target java { out "out/java"; baseline v21; naming { package "java.acme" } };
+          target js { out "out/js"; naming { package "con" } }
+        "#,
+        );
+        let build = |args: &[&str]| {
+            let output = run(&binary, work.path(), args);
+            assert_success(label, &output);
+            String::from_utf8(output.stderr).unwrap()
+        };
+        let shown = build(&["build"]);
+        assert!(
+            shown.contains("warning[unimportable-target-name]:"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("warning[nonportable-target-name]:"),
+            "{shown}"
+        );
+        let hidden = build(&["build", "--ignore-warning", "nonportable-target-name"]);
+        assert!(
+            hidden.contains("warning[unimportable-target-name]:"),
+            "{hidden}"
+        );
+        assert!(!hidden.contains("nonportable-target-name"), "{hidden}");
     }
 }
 
@@ -637,7 +708,17 @@ fn selected_outputs_follow_the_destination_filesystem_even_on_cache_hits() {
             write(&upper.join("keep"), "first");
             assert_build_rejected(
                 label,
-                &run(&binary, root, &["build", "upper", "lower"]),
+                &run(
+                    &binary,
+                    root,
+                    &[
+                        "build",
+                        "upper",
+                        "lower",
+                        "--ignore-warning",
+                        "nonportable-output-path",
+                    ],
+                ),
                 "conflicting output directories",
             );
             assert_eq!(fs::read(upper.join("keep")).unwrap(), b"first");
@@ -647,9 +728,25 @@ fn selected_outputs_follow_the_destination_filesystem_even_on_cache_hits() {
             assert!(stderr.contains("artifact_hit=1"), "{label}: {stderr}");
             assert!(lower.join("app.js").is_file());
             assert_eq!(
-                stderr.matches("portable build").count(),
+                stderr.matches("warning[nonportable-output-path]:").count(),
                 1,
                 "{label}: {stderr}"
+            );
+            let hidden = run(
+                &binary,
+                root,
+                &[
+                    "build",
+                    "upper",
+                    "lower",
+                    "--ignore-warning",
+                    "nonportable-output-path",
+                ],
+            );
+            assert_success(label, &hidden);
+            assert!(
+                !String::from_utf8_lossy(&hidden.stderr)
+                    .contains("warning[nonportable-output-path]:")
             );
             let report = root.join("warnings.jsonl");
             let strict = Command::new(&binary)
@@ -780,7 +877,7 @@ fn cross_package_portable_ancestors_are_checked_before_publication() {
                 );
                 assert!(root.join("out").join(second).join("b.pkg.kio").is_file());
                 assert_eq!(
-                    stderr.matches("portable build").count(),
+                    stderr.matches("warning[nonportable-output-path]:").count(),
                     1,
                     "{label}: {stderr}"
                 );

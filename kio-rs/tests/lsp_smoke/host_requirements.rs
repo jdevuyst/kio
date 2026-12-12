@@ -75,7 +75,7 @@ fn host_requirement_locations_follow_provider_only_overlays() {
             assert_eq!(publish["version"], 1, "{publish:?}");
             let errors = publish["diagnostics"].as_array().unwrap();
             assert_eq!(errors.len(), 1, "{publish:?}");
-            assert_eq!(errors[0]["code"], 14, "{publish:?}");
+            assert_eq!(errors[0]["code"], "type-error", "{publish:?}");
             let (argument, width) = if requirement == "W" {
                 (source.rfind("()").unwrap(), 2)
             } else {

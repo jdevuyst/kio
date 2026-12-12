@@ -111,8 +111,18 @@ record_equiv_test() {
 case "$subcommand" in
   check|build|test)
     if [ -n "${KIO_TEST_WARNING_DIR:-}" ]; then
+      check_raw=0
+      deny_warnings=0
+      value=0
       for arg do
-        case "$arg" in --help|-h) exec sh "$admission" --resource compiler -- "$real_tool" "$@" ;; esac
+        if [ "$value" -eq 1 ]; then value=0; continue; fi
+        case "$subcommand:$arg" in
+          build:--) break ;;
+          build:--package|build:--pkg) value=1 ;;
+          *:--ignore-warning) check_raw=1; value=1 ;;
+          check:--deny-warnings) deny_warnings=1 ;;
+          *:--help|*:-h) exec sh "$admission" --resource compiler -- "$real_tool" "$@" ;;
+        esac
       done
       report_kind=report
       if [ "${KIO_TEST_WARNING_INPUT:-}" = emitted-prime ]; then
@@ -124,7 +134,7 @@ case "$subcommand" in
       KIO_DEBUG_CORPUS_WARNING_REPORT="$report" \
         sh "$admission" --resource compiler -- "$real_tool" "$@" || status=$?
       if [ -s "$report" ]; then
-        if [ "$status" -ne 0 ] || [ -f "$KIO_TEST_WARNING_CASE/expected.warnings.json" ]; then
+        if [ "$status" -ne 0 ] || [ "$check_raw" -eq 1 ] || [ -f "$KIO_TEST_WARNING_CASE/expected.warnings.json" ]; then
           checker=${admission%/*}/infra/corpus-warnings.py
           if ! details=$(python3 "$checker" "$subcommand" "$KIO_TEST_WARNING_CASE" "$report" 2>&1); then
             failure="$KIO_TEST_WARNING_DIR/failed.${report##*.}"
@@ -133,9 +143,7 @@ case "$subcommand" in
             exit 1
           fi
           if [ "$status" -eq 90 ]; then
-            for arg do
-              [ "$arg" != --deny-warnings ] || exit 90
-            done
+            [ "$deny_warnings" -eq 0 ] || exit 90
             status=0
           fi
         fi
