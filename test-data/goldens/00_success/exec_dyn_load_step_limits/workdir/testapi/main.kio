@@ -4,6 +4,7 @@ import defaults { fn default_host_adapter }
 import eval { fn prime_eval_in_fuel_remaining }
 import host_descriptor { type Host_fn; fn mk_host_fn; fn mk_host_id }
 import hostrec { fn make_lit_default; fn serve_default; fn test_bool_default }
+import list/core as source_list;
 import loader {
   type Diag;
   type Image;
@@ -15,7 +16,7 @@ import loader {
   fn un_load_outcome
 }
 import loader { type Apply; type Apply_fuel; type Lookup; type Surface; type Unit_in }
-import loader/scan { fn load_package_fuel }
+import loader/scan { type Sources; fn load_package_fuel }
 import macros/match { macro match }
 import macros/row_macros { macro select }
 import prime {
@@ -59,7 +60,7 @@ fn show_eval(call: (Host_fn & Value) -> Call_result, term: Term, fuel: I32) {
   print("\n"[String])
 }
 
-fn show_load(src: String, fuel: I32) {
+fn show_load(src: Sources, fuel: I32) {
   match(un_load_outcome(load_package_fuel(src, fuel))) {
     (
     , .(_im: Lr_image) { print("parsed\n"[String]) }
@@ -114,7 +115,7 @@ fn show_init(im: Image, fuel: I32, on_success: Loaded -> .) {
 }
 
 fn check_initializers(
-, src: String
+, src: Sources
 , parser_steps: I32
 , initializer_steps: I32
 , on_success: Loaded -> .
@@ -128,10 +129,22 @@ fn check_initializers(
 }
 
 pub fn main() {
-  let empty = "mod mini;\npkg mini_pkg; bridge { mini; }\n"[String];
+  let empty =
+    source_list.cons(
+    , ("mini.kio", "mod mini;\n")
+    , source_list.singleton[String & String]((
+      , "mini_pkg.pkg.kio"
+      , "pkg mini_pkg; bridge { mini; }\n"
+      ))
+    );
   let two =
-    "mod mini; pub fn a() -> . { () } pub fn b() -> . { () }\npkg mini_pkg; "
-    "bridge { mini; }\n"[String];
+    source_list.cons(
+    , ("mini.kio", "mod mini; pub fn a() -> . { () } pub fn b() -> . { () }\n")
+    , source_list.singleton[String & String]((
+      , "mini_pkg.pkg.kio"
+      , "pkg mini_pkg; bridge { mini; }\n"
+      ))
+    );
   check_initializers(empty, 0, 0, report_load);
   show_load(two, 0);
   show_load(two, 5);

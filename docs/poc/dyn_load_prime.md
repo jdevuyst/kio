@@ -52,9 +52,9 @@ loader split across focused modules:
   (higher-order call-result adaptation), `hostrec` (the standard `call`,
   `make_lit`, and `test_bool` capabilities), `loader` (resolved images,
   instantiation, and loaded surfaces), `loader/scan` (the public
-  `load_package` source-text entry point), `defaults` (the
-  standard-capability entry points), and `imageio` (reading an image from
-  the host's input channel).
+  `load_package` entry point for named sources), `defaults` (the
+  standard-capability entry points), and `imageio` (reading one ASCII text stream
+  from the host's input channel).
 - `testapi.kio` and `testapi/{arith,fmt,io,iter,scalar,text}.kio` —
   host-boundary scaffolding (`host type` / `host fn` declarations) standing
   in for the capabilities a real host supplies. A user replaces this
@@ -77,11 +77,13 @@ shown at the end of this page.
 ## The image: the whole `kio-prime` build output
 
 The package a host loads is the output of compiling a package to the
-`kio-prime` target. `load_package` consumes that tree **as-is**: the
-concatenated text of every emitted `.kio` file — regular modules, host
-modules, the `.pkg.kio` manifest, and any `.sig.kio` history, in any order:
+`kio-prime` target. `load_package` takes a list of named source units:
+the logical label and complete text of each emitted `.kio` file, including
+regular modules, host modules, the `.pkg.kio` manifest, and any `.sig.kio`
+history, in any order. Labels identify diagnostics and are not filesystem
+paths. Each source is lexed independently through its own end of input.
 
-- A `mod`, `pkg`, or `sig` header starts a new file. The loader orders the
+- Each source has its own `mod`, `pkg`, or `sig` header. The loader orders
   modules by their imports and skips the signature history.
 - A **host module** — all `host fn` / `host type` declarations, no bodies —
   contributes no guest code; its declarations tell the loader which
@@ -93,7 +95,7 @@ modules, the `.pkg.kio` manifest, and any `.sig.kio` history, in any order:
   An unmatched module's items are internal and unreachable from the host,
   under both their bare and their module-qualified names
   ([`specs/package.md` § The bridge block](../../specs/package.md#the-bridge-block)).
-  A concatenation with no manifest still loads, treating every module as
+  A source list with no manifest still loads, treating every module as
   bridged when deriving that public callable and type surface.
 
 The worked example exercises the whole contract: its guest image is a
@@ -102,8 +104,8 @@ assembled exactly as the emitter writes it.
 
 ## Loading: image text in, a resolved image out
 
-`loader/scan.load_package` is the public source-text entry point. It turns raw
-image text into module records, then calls the resolver scoped to
+`loader/scan.load_package` is the public source-list entry point. It turns
+the named source units into module records, then calls the resolver scoped to
 `loader.kio`; hosts do not receive either intermediate surface.
 The loading pipeline lexes the text, scans each module's headers and
 declarations, topologically sorts the modules, builds each module's visibility

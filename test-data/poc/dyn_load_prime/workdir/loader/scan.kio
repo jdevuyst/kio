@@ -24,6 +24,7 @@ import chars {
   fn is_upper
 }
 import lex { type Lex_err; fn lex; fn lex_err_message; fn lex_err_pos }
+import list/core { type List; fn uncons }
 import list/list { fn append; fn reverse }
 import loader {
   fn imports_cons;
@@ -89,7 +90,13 @@ import testapi { type Bool; type I32; type String }
 import testapi/arith { fn add_i32; fn eq_i32; fn leq_i32; fn lt_i32; fn sub_i32 }
 import testapi/fmt { fn int_to_string }
 import testapi/iter { fn loop }
-import testapi/text { fn string_code_at; fn string_concat; fn string_eq; fn string_slice }
+import testapi/text {
+  fn string_code_at;
+  fn string_concat;
+  fn string_eq;
+  fn string_len;
+  fn string_slice
+}
 import token { fn toks_cons; fn toks_nil; fn un_token; fn un_toks }
 import token { type Tk_num; type Tk_punct; type Tk_str; type Tk_word }
 import token { type Token; type Toks }
@@ -3208,20 +3215,27 @@ fn pscan_step(st: Pscan_state) -> Pscan_step {
                 (
                 , .(p: Mod_path) {
                     match(Mod_path.get(p)) {
-                      .(modname: String, _after: Toks) {
-                        if(module_name_seen(w, ms_rev, modname)) {
+                      .(modname: String, after: Toks) {
+                        if(head_is(after, c_semi())) {
+                          if(module_name_seen(w, ms_rev, modname)) {
+                            widen_sum(pscan_err(mk_diag_at(
+                            , string_concat(
+                              , "dyn_load_prime: malformed image — duplicate module `"[String]
+                              , string_concat(modname, "`"[String])
+                              )
+                            , head_pos(ts)
+                            )))[Pscan_state | Pscan_outcome]
+                          } else {
+                            widen_sum((
+                            , skip_to_semi(ts)
+                            , (fresh_wip(modname), (flush_wip(w, ms_rev), bridge))
+                            ))[Pscan_state | Pscan_outcome]
+                          }
+                        } else {
                           widen_sum(pscan_err(mk_diag_at(
-                          , string_concat(
-                            , "dyn_load_prime: malformed image — duplicate module `"[String]
-                            , string_concat(modname, "`"[String])
-                            )
+                          , "dyn_load_prime: malformed image — `mod` header requires `;`"[String]
                           , head_pos(ts)
                           )))[Pscan_state | Pscan_outcome]
-                        } else {
-                          widen_sum((
-                          , skip_to_semi(ts)
-                          , (fresh_wip(modname), (flush_wip(w, ms_rev), bridge))
-                          ))[Pscan_state | Pscan_outcome]
                         }
                       }
                     }
@@ -3240,8 +3254,15 @@ fn pscan_step(st: Pscan_state) -> Pscan_step {
               match(head_word(rest(ts))) {
                 (
                 , .(_pkgname: String) {
-                    widen_sum((skip_to_semi(ts), (w, (ms_rev, bridge_scan_note_manifest(bridge)))))[| Pscan_state
-                    | Pscan_outcome]
+                    if(head_is(rest(rest(ts)), c_semi())) {
+                      widen_sum((skip_to_semi(ts), (w, (ms_rev, bridge_scan_note_manifest(bridge)))))[| Pscan_state
+                      | Pscan_outcome]
+                    } else {
+                      widen_sum(pscan_err(mk_diag_at(
+                      , "dyn_load_prime: malformed image — `pkg` header requires `;`"[String]
+                      , head_pos(ts)
+                      )))[Pscan_state | Pscan_outcome]
+                    }
                   }
                 , .(_noname: .) {
                     widen_sum(pscan_err(mk_diag_at(
@@ -3330,28 +3351,6 @@ fn pscan_step(st: Pscan_state) -> Pscan_step {
   }
 }
 
-/// Scans a whole-package image (several modules' emitted Kio' text, plus
-/// the emitted `.pkg.kio` manifest when present) into its module records
-/// and bridge surface, or a diagnostic when malformed.
-fn scan_package(source: String) -> Pscan_outcome {
-  match(lex(source)) {
-    (
-    , .(ts: Toks) {
-        loop(
-        , .(st: Pscan_state) { pscan_step(st) }
-        , (ts, (fresh_wip(""[String]), (modules_nil(), bridge_scan_no_manifest())))
-        )
-      }
-    , .(e: Lex_err) {
-        pscan_err(mk_diag_at(
-        , string_concat("dyn_load_prime: malformed image — "[String], lex_err_message(e))
-        , widen_sum(lex_err_pos(e))[. | I32]
-        ))
-      }
-    )
-  }
-}
-
 // =====================================================================
 // Offset localization — byte offsets to line and column
 // =====================================================================
@@ -3399,68 +3398,274 @@ fn line_col(source: String, off: I32) -> I32 & I32 {
   }
 }
 
-// Rewrite a diagnostic's carried byte offset into `at line L, column C`.
-fn localize_diag(source: String, d: Diag) -> Diag {
-  match(diag_pos(d)) {
-    (
-    , .(off: I32) {
-        match(line_col(source, off)) {
-          .(line: I32, col: I32) {
-            mk_diag(string_concat(
-            , diag_bare_message(d)
-            , string_concat(
-              , " at line "[String]
-              , string_concat(
-                , int_to_string(line)
-                , string_concat(", column "[String], int_to_string(col))
-                )
-              )
-            ))
+// Resolve a source-local coordinate before presenting it to the caller.
+fn localize_file(label: String, source: String, base: I32, d: Diag) -> Diag {
+  let off =
+    match(diag_pos(d)) {
+      (.(pos: I32) { sub_i32(pos, base) }, .(_none: .) { string_len(source) })
+    };
+  match(line_col(source, off)) {
+    .(line: I32, col: I32) {
+      mk_diag(string_concat(
+      , label
+      , string_concat(
+        , ":"[String]
+        , string_concat(
+          , int_to_string(line)
+          , string_concat(
+            , ":"[String]
+            , string_concat(int_to_string(col), string_concat(": "[String], diag_bare_message(d)))
+            )
+          )
+        )
+      ))
+    }
+  }
+}
+
+/// Named complete source units. Labels are diagnostic names, not filesystem paths.
+pub type Sources = List[String & String];
+
+type { File_ok: Modules & Bridge_scan }
+
+type File_outcome = File_ok | Pscan_err;
+
+type File_state = Toks & Wip & Modules & Bridge_scan & Bool;
+
+// Positions share one disjoint coordinate space while resolving; the original
+// source list maps that coordinate back to its own label and local offset.
+fn shift_toks(ts: Toks, base: I32) -> Toks {
+  toks_rev(loop(
+  , .(st: Toks & Toks) {
+      match(st) {
+        .(rest_ts: Toks, acc: Toks) {
+          match(un_toks(rest_ts)) {
+            (
+            , .(token: Token, pos: I32, tail: Toks) {
+                widen_sum((tail, toks_cons(token, add_i32(base, pos), acc)))[(Toks & Toks) | Toks]
+              }
+            , .(_empty: .) { widen_sum(acc)[(Toks & Toks) | Toks] }
+            )
           }
         }
+      }
+    }
+  , (ts, toks_nil())
+  ))
+}
+
+fn scan_file(ts: Toks, ms: Modules, bridge: Bridge_scan) -> File_outcome {
+  loop(
+  , .(st: File_state) {
+      match(st) {
+        .(tokens: Toks, w: Wip, modules: Modules, bridges: Bridge_scan, started: Bool) {
+          match(peek(tokens)) {
+            (
+            , .(_token: Token) {
+                let header =
+                  if(head_word_is(tokens, "mod"[String])) {
+                    .t[Bool]
+                  } else if(head_word_is(tokens, "pkg"[String])) {
+                    .t[Bool]
+                  } else {
+                    head_word_is(tokens, "sig"[String])
+                  };
+                if(if(started) { header } else if(header) { .f[Bool] } else { .t[Bool] }) {
+                  widen_sum(widen_sum(Pscan_err.mk(mk_diag_at(
+                  , "dyn_load_prime: malformed image — expected exactly one source header"[String]
+                  , head_pos(tokens)
+                  )))[File_outcome])[File_state | File_outcome]
+                } else match(pscan_step((tokens, (w, (modules, bridges))))) {
+                  (
+                  , .(next: Pscan_state) {
+                      match(next) {
+                        .(tail: Toks, next_w: Wip, next_ms: Modules, next_bridge: Bridge_scan) {
+                          widen_sum((tail, (next_w, (next_ms, (next_bridge, .t[Bool])))))[| File_state
+                          | File_outcome]
+                        }
+                      }
+                    }
+                  , .(done: Pscan_outcome) {
+                      match(un_pscan_outcome(done)) {
+                        (
+                        , .(err: Pscan_err) {
+                            widen_sum(widen_sum(err)[File_outcome])[File_state | File_outcome]
+                          }
+                        , .(_ok: Pscan_ok) {
+                            widen_sum(widen_sum(Pscan_err.mk(mk_diag("dyn_load_prime: unexpected scanner state"[String])))[File_outcome])[| File_state
+                            | File_outcome]
+                          }
+                        )
+                      }
+                    }
+                  )
+                }
+              }
+            , .(_empty: .) {
+                if(started) {
+                  widen_sum(widen_sum(File_ok.mk((flush_wip(w, modules), bridges)))[File_outcome])[| File_state
+                  | File_outcome]
+                } else {
+                  widen_sum(widen_sum(Pscan_err.mk(mk_diag("dyn_load_prime: empty source"[String])))[File_outcome])[| File_state
+                  | File_outcome]
+                }
+              }
+            )
+          }
+        }
+      }
+    }
+  , (ts, (fresh_wip(""[String]), (ms, (bridge, .f[Bool]))))
+  )
+}
+
+// Scan each input with a fresh lexer and scanner at its own EOF.
+fn scan_package(sources: Sources) -> Pscan_outcome {
+  loop(
+  , .(st: Sources & I32 & Modules & Bridge_scan) {
+      match(st) {
+        .(remaining: Sources, base: I32, modules: Modules, bridges: Bridge_scan) {
+          match(uncons(remaining)) {
+            (
+            , .(source: String & String, tail: Sources) {
+                match(source) {
+                  .(label: String, text: String) {
+                    let next = add_i32(base, add_i32(string_len(text), 1[I32]));
+                    if(lt_i32(next, base)) {
+                      widen_sum(pscan_err(mk_diag("dyn_load_prime: source offsets exceed supported range"[String])))[| (& Sources
+                      & I32
+                      & Modules
+                      & Bridge_scan)
+                      | Pscan_outcome]
+                    } else match(lex(text)) {
+                      (
+                      , .(ts: Toks) {
+                          match(scan_file(shift_toks(ts, base), modules, bridges)) {
+                            (
+                            , .(ok: File_ok) {
+                                match(File_ok.get(ok)) {
+                                  .(new_modules: Modules, new_bridges: Bridge_scan) {
+                                    widen_sum((tail, (next, (new_modules, new_bridges))))[| (& Sources
+                                    & I32
+                                    & Modules
+                                    & Bridge_scan)
+                                    | Pscan_outcome]
+                                  }
+                                }
+                              }
+                            , .(err: Pscan_err) {
+                                widen_sum(pscan_err(localize_file(
+                                , label
+                                , text
+                                , base
+                                , Pscan_err.get(err)
+                                )))[(Sources & I32 & Modules & Bridge_scan) | Pscan_outcome]
+                              }
+                            )
+                          }
+                        }
+                      , .(e: Lex_err) {
+                          widen_sum(pscan_err(localize_file(
+                          , label
+                          , text
+                          , 0[I32]
+                          , mk_diag_at(
+                            , string_concat(
+                              , "dyn_load_prime: malformed image — "[String]
+                              , lex_err_message(e)
+                              )
+                            , widen_sum(lex_err_pos(e))[. | I32]
+                            )
+                          )))[(Sources & I32 & Modules & Bridge_scan) | Pscan_outcome]
+                        }
+                      )
+                    }
+                  }
+                }
+              }
+            , .(_empty: .) {
+                widen_sum(pscan_ok(modules_reverse(modules), bridge_scan_finish(bridges)))[| (& Sources
+                & I32
+                & Modules
+                & Bridge_scan)
+                | Pscan_outcome]
+              }
+            )
+          }
+        }
+      }
+    }
+  , (sources, (0[I32], (modules_nil(), bridge_scan_no_manifest())))
+  )
+}
+
+fn localize_sources(sources: Sources, d: Diag) -> Diag {
+  match(diag_pos(d)) {
+    (
+    , .(offset: I32) {
+        loop(
+        , .(st: Sources & I32) {
+            match(st) {
+              .(remaining: Sources, base: I32) {
+                match(uncons(remaining)) {
+                  (
+                  , .(source: String & String, tail: Sources) {
+                      match(source) {
+                        .(label: String, text: String) {
+                          let end = add_i32(base, string_len(text));
+                          if(leq_i32(offset, end)) {
+                            widen_sum(localize_file(label, text, base, d))[(Sources & I32) | Diag]
+                          } else {
+                            widen_sum((tail, add_i32(end, 1[I32])))[(Sources & I32) | Diag]
+                          }
+                        }
+                      }
+                    }
+                  , .(_empty: .) { widen_sum(d)[(Sources & I32) | Diag] }
+                  )
+                }
+              }
+            }
+          }
+        , (sources, 0[I32])
+        )
       }
     , .(_none: .) { d }
     )
   }
 }
 
-// Localize a load outcome's diagnostic arm.
-fn localize(source: String, out: Load_outcome) -> Load_outcome {
+fn localize(sources: Sources, out: Load_outcome) -> Load_outcome {
   match(un_load_outcome(out)) {
     (
     , .(im: Lr_image) { widen_sum(im)[Load_outcome] }
-    , .(d: Lr_diag) { lr_diag(localize_diag(source, Lr_diag.get(d))) }
+    , .(d: Lr_diag) { lr_diag(localize_sources(sources, Lr_diag.get(d))) }
     )
   }
 }
 
-fn load_package_with(source: String, resolve: (Modules & Bridge) -> Load_outcome) -> Load_outcome {
-  match(un_pscan_outcome(scan_package(source))) {
+fn load_package_with(sources: Sources, resolve: (Modules & Bridge) -> Load_outcome) -> Load_outcome {
+  match(un_pscan_outcome(scan_package(sources))) {
     (
     , .(ok: Pscan_ok) {
         match(Pscan_ok.get(ok)) {
-          .(ms: Modules, bridge: Bridge) { localize(source, resolve(ms, bridge)) }
+          .(ms: Modules, bridge: Bridge) { localize(sources, resolve(ms, bridge)) }
         }
       }
-    , .(d: Pscan_err) { lr_diag(localize_diag(source, Pscan_err.get(d))) }
+    , .(d: Pscan_err) { lr_diag(Pscan_err.get(d)) }
     )
   }
 }
 
-// =====================================================================
-// The source-text entry point
-// =====================================================================
-/// Loads a whole-package image — the emitted tree as-is: every module's
-/// text (host modules included) plus the `.pkg.kio` manifest — scanning
-/// its module records and bridge surface, then resolving them
-/// (topo-sorted, per-module-scoped, host fns derived from the image's own
-/// declarations) into an image, or a localized diagnostic.
-pub fn load_package(source: String) -> Load_outcome { load_package_with(source, resolve_package) }
+/// Loads named, complete source units as one package.
+pub fn load_package(sources: Sources) -> Load_outcome {
+  load_package_with(sources, resolve_package)
+}
 
 /// Loads a package with one parser transition budget shared by all declaration bodies.
-pub fn load_package_fuel(source: String, fuel: I32) -> Load_outcome {
+pub fn load_package_fuel(sources: Sources, fuel: I32) -> Load_outcome {
   load_package_with(
-  , source
+  , sources
   , .(ms: Modules, bridge: Bridge) { resolve_package_fuel(ms, bridge, fuel) }
   )
 }

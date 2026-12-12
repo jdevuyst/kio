@@ -4,6 +4,7 @@ import defaults { fn default_host_adapter }
 import host_descriptor { fn host_types_cons; fn mk_host_id; fn mk_role_host_type }
 import host_descriptor { type Host_type; fn bool_role; fn host_id_eq; fn host_type_id }
 import hostrec { fn make_lit_default; fn serve_default; fn test_bool_default }
+import list/core as source_list;
 import loader {
   fn host_adapter_functions;
   fn host_adapter_types;
@@ -19,7 +20,7 @@ import loader {
   fn un_load_outcome
 }
 import loader { type Diag; type Image; type Loaded; type Lr_diag; type Lr_image; type Surface }
-import loader/scan { fn load_package }
+import loader/scan { type Sources; fn load_package }
 import macros/control { macro if }
 import macros/match { macro match }
 import macros/row_macros { macro select }
@@ -127,7 +128,7 @@ fn run_image(image: Image) -> String {
   }
 }
 
-fn report_value(name: String, source: String) {
+fn report_value(name: String, source: Sources) {
   print(name);
   print(": "[String]);
   match(un_load_outcome(load_package(source))) {
@@ -139,7 +140,7 @@ fn report_value(name: String, source: String) {
   print("\n"[String])
 }
 
-fn report_rejected(name: String, source: String, reason: String) {
+fn report_rejected(name: String, source: Sources, reason: String) {
   print(name);
   print(": "[String]);
   match(un_load_outcome(load_package(source))) {
@@ -154,7 +155,7 @@ fn report_rejected(name: String, source: String, reason: String) {
   print("\n"[String])
 }
 
-fn report_accepted(name: String, source: String) {
+fn report_accepted(name: String, source: Sources) {
   print(name);
   print(": "[String]);
   match(un_load_outcome(load_package(source))) {
@@ -169,123 +170,234 @@ fn report_accepted(name: String, source: String) {
 pub fn main() {
   report_value(
   , "local host"[String]
-  , "mod hostapi; import __intrinsics__; host type Bool role(bool); host type "
-    "I32 role(i32); pub fn value() -> I32 { "
-    "__if_then_else__[Bool][I32](.t[Bool], .() { 11[I32] }, .() { 19[I32] }) "
-    "} pkg guest; bridge { hostapi; }"[String]
+  , source_list.cons(
+    , (
+      , "hostapi.kio"
+      , "mod hostapi; import __intrinsics__; host type Bool role(bool); host type "
+        "I32 role(i32); pub fn value() -> I32 { "
+        "__if_then_else__[Bool][I32](.t[Bool], .() { 11[I32] }, .() { 19[I32] }) "
+        "} "
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest; bridge { hostapi; }"))
+    )
   );
   report_value(
   , "renamed import"[String]
-  , "mod hostapi; host type Bool role(bool); host type I32 role(i32); mod "
-    "guest; import __intrinsics__; import hostapi {type Bool as Truth; type "
-    "I32} pub fn value() -> I32 { __if_then_else__[Truth][I32](.t[Truth], .() "
-    "{ 31[I32] }, .() { 37[I32] }) } pkg guest; bridge { guest; hostapi; }"[String]
+  , source_list.cons(
+    , ("hostapi.kio", "mod hostapi; host type Bool role(bool); host type I32 role(i32); ")
+    , source_list.cons(
+      , (
+        , "guest.kio"
+        , "mod guest; import __intrinsics__; import hostapi {type Bool as Truth; "
+          "type I32} pub fn value() -> I32 { "
+          "__if_then_else__[Truth][I32](.t[Truth], .() { 31[I32] }, .() { 37[I32] "
+          "}) } "
+        )
+      , source_list.singleton[String & String]((
+        , "guest.pkg.kio"
+        , "pkg guest; bridge { guest; hostapi; }"
+        ))
+      )
+    )
   );
   report_value(
   , "applied aliases"[String]
-  , "mod hostapi; host type Bool role(bool); host type I32 role(i32); mod "
-    "alternate; host type Bool role(bool); mod guest; import __intrinsics__; "
-    "import hostapi {type Bool; type I32} import alternate {type Bool as "
-    "Other} type Identity[A] = A; type Truth = Identity[Bool]; type "
-    "Same_truth = Truth; pub fn value() -> I32 { "
-    "__if_then_else__[Same_truth][I32](.f[Truth], .() { 17[I32] }, .() { "
-    "29[I32] }) } pkg guest; bridge { guest; hostapi; alternate; }"[String]
+  , source_list.cons(
+    , ("hostapi.kio", "mod hostapi; host type Bool role(bool); host type I32 role(i32); ")
+    , source_list.cons(
+      , ("alternate.kio", "mod alternate; host type Bool role(bool); ")
+      , source_list.cons(
+        , (
+          , "guest.kio"
+          , "mod guest; import __intrinsics__; import hostapi {type Bool; type I32} "
+            "import alternate {type Bool as Other} type Identity[A] = A; type Truth = "
+            "Identity[Bool]; type Same_truth = Truth; pub fn value() -> I32 { "
+            "__if_then_else__[Same_truth][I32](.f[Truth], .() { 17[I32] }, .() { "
+            "29[I32] }) } "
+          )
+        , source_list.singleton[String & String]((
+          , "guest.pkg.kio"
+          , "pkg guest; bridge { guest; hostapi; alternate; }"
+          ))
+        )
+      )
+    )
   );
   report_value(
   , "separate categories"[String]
-  , "mod hostapi; host type I32 role(i32); host type F64 role(f64); host type "
-    "String role(str); host type Bool role(bool); pub fn value() -> I32 { "
-    "42000[I32] } pkg guest; bridge { hostapi; }"[String]
+  , source_list.cons(
+    , (
+      , "hostapi.kio"
+      , "mod hostapi; host type I32 role(i32); host type F64 role(f64); host type "
+        "String role(str); host type Bool role(bool); pub fn value() -> I32 { "
+        "42000[I32] } "
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest; bridge { hostapi; }"))
+    )
   );
   report_value(
   , "ordinary import"[String]
-  , "mod hostapi; host type Bool role(bool); host type I32 role(i32); mod "
-    "guest; import __intrinsics__; import hostapi {type Bool; type I32} pub "
-    "fn value() -> I32 { __if_then_else__[Bool][I32](.t[Bool], .() { 41[I32] "
-    "}, .() { 43[I32] }) } pkg guest; bridge { guest; hostapi; }"[String]
+  , source_list.cons(
+    , ("hostapi.kio", "mod hostapi; host type Bool role(bool); host type I32 role(i32); ")
+    , source_list.cons(
+      , (
+        , "guest.kio"
+        , "mod guest; import __intrinsics__; import hostapi {type Bool; type I32} "
+          "pub fn value() -> I32 { __if_then_else__[Bool][I32](.t[Bool], .() { "
+          "41[I32] }, .() { 43[I32] }) } "
+        )
+      , source_list.singleton[String & String]((
+        , "guest.pkg.kio"
+        , "pkg guest; bridge { guest; hostapi; }"
+        ))
+      )
+    )
   );
   report_accepted(
   , "integer coexistence"[String]
-  , "mod numbers; host type Signed role(i32); host type Unsigned role(u64); "
-    "mod guest; import numbers {type Signed; type Unsigned} pkg guest; bridge "
-    "{ guest; numbers; }"[String]
+  , source_list.cons(
+    , ("numbers.kio", "mod numbers; host type Signed role(i32); host type Unsigned role(u64); ")
+    , source_list.cons(
+      , ("guest.kio", "mod guest; import numbers {type Signed; type Unsigned} ")
+      , source_list.singleton[String & String]((
+        , "guest.pkg.kio"
+        , "pkg guest; bridge { guest; numbers; }"
+        ))
+      )
+    )
   );
   report_accepted(
   , "float coexistence"[String]
-  , "mod guest; host type Narrow role(f32); host type Wide role(f64); pkg "
-    "guest; bridge { guest; }"[String]
+  , source_list.cons(
+    , ("guest.kio", "mod guest; host type Narrow role(f32); host type Wide role(f64); ")
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest; bridge { guest; }"))
+    )
   );
   report_rejected(
   , "roleless specialization"[String]
-  , "mod guest; import __intrinsics__; host type Opaque; pub fn value(b: "
-    "Opaque) { __if_then_else__[Opaque][.](b, .() { () }, .() { () }) } pkg "
-    "guest; bridge { guest; }"[String]
+  , source_list.cons(
+    , (
+      , "guest.kio"
+      , "mod guest; import __intrinsics__; host type Opaque; pub fn value(b: "
+        "Opaque) { __if_then_else__[Opaque][.](b, .() { () }, .() { () }) } "
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest; bridge { guest; }"))
+    )
   , "role(bool)"[String]
   );
   report_rejected(
   , "structural alias"[String]
-  , "mod guest; import __intrinsics__; host type Bool role(bool); type Pair = "
-    "Bool & Bool; pub fn value(b: Pair) { __if_then_else__[Pair][.](b, .() { "
-    "() }, .() { () }) } pkg guest; bridge { guest; }"[String]
+  , source_list.cons(
+    , (
+      , "guest.kio"
+      , "mod guest; import __intrinsics__; host type Bool role(bool); type Pair = "
+        "Bool & Bool; pub fn value(b: Pair) { __if_then_else__[Pair][.](b, .() { "
+        "() }, .() { () }) } "
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest; bridge { guest; }"))
+    )
   , "type argument does not resolve to one exact host type"[String]
   );
   report_rejected(
   , "unsaturated alias"[String]
-  , "mod guest; import __intrinsics__; type Identity[A] = A; pub fn value() { "
-    "__if_then_else__[Identity][.]((), .() { () }, .() { () }) } pkg guest; "
-    "bridge { guest; }"[String]
+  , source_list.cons(
+    , (
+      , "guest.kio"
+      , "mod guest; import __intrinsics__; type Identity[A] = A; pub fn value() { "
+        "__if_then_else__[Identity][.]((), .() { () }, .() { () }) } "
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest; bridge { guest; }"))
+    )
   , "type argument"[String]
   );
   report_value(
   , "late alias"[String]
-  , "mod hostapi; host type Bool role(bool); host type I32 role(i32); mod "
-    "guest; import __intrinsics__; import hostapi {type Bool; type I32} pub "
-    "fn value() -> I32 { __if_then_else__[Bool][I32](.t[Bool], .() { 53[I32] "
-    "}, .() { 59[I32] }) } type Truth = Bool; pkg guest; bridge { guest; "
-    "hostapi; }"[String]
+  , source_list.cons(
+    , ("hostapi.kio", "mod hostapi; host type Bool role(bool); host type I32 role(i32); ")
+    , source_list.cons(
+      , (
+        , "guest.kio"
+        , "mod guest; import __intrinsics__; import hostapi {type Bool; type I32} "
+          "pub fn value() -> I32 { __if_then_else__[Bool][I32](.t[Bool], .() { "
+          "53[I32] }, .() { 59[I32] }) } type Truth = Bool; "
+        )
+      , source_list.singleton[String & String]((
+        , "guest.pkg.kio"
+        , "pkg guest; bridge { guest; hostapi; }"
+        ))
+      )
+    )
   );
   report_rejected(
   , "late host"[String]
-  , "mod guest; import __intrinsics__; pub fn value() { "
-    "__if_then_else__[Truth][.](.t[Truth], .() { () }, .() { () }) } host "
-    "type Truth role(bool); pkg guest; bridge { guest; }"[String]
+  , source_list.cons(
+    , (
+      , "guest.kio"
+      , "mod guest; import __intrinsics__; pub fn value() { "
+        "__if_then_else__[Truth][.](.t[Truth], .() { () }, .() { () }) } host "
+        "type Truth role(bool); "
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest; bridge { guest; }"))
+    )
   , "cannot resolve exact type `Truth`: no type binding has that spelling"[String]
   );
   report_rejected(
   , "late alias dependency"[String]
-  , "mod guest; import __intrinsics__; type Truth = Later; host type Later "
-    "role(bool); pub fn value(b: Truth) { __if_then_else__[Truth][.](b, .() { "
-    "() }, .() { () }) } pkg guest; bridge { guest; }"[String]
+  , source_list.cons(
+    , (
+      , "guest.kio"
+      , "mod guest; import __intrinsics__; type Truth = Later; host type Later "
+        "role(bool); pub fn value(b: Truth) { __if_then_else__[Truth][.](b, .() { "
+        "() }, .() { () }) } "
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest; bridge { guest; }"))
+    )
   , "Later"[String]
   );
   report_rejected(
   , "integer exponent"[String]
-  , "mod guest; host type Int role(i32); pub fn value() -> Int { 42e+3[Int] } "
-    "pkg guest; bridge { guest; }"[String]
+  , source_list.cons(
+    , ("guest.kio", "mod guest; host type Int role(i32); pub fn value() -> Int { 42e+3[Int] } ")
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest; bridge { guest; }"))
+    )
   , "exponent notation is not supported for integer literals"[String]
   );
   report_rejected(
   , "negative exponent"[String]
-  , "mod guest; host type Int role(i32); pub fn value() -> Int { 42e-0[Int] } "
-    "pkg guest; bridge { guest; }"[String]
+  , source_list.cons(
+    , ("guest.kio", "mod guest; host type Int role(i32); pub fn value() -> Int { 42e-0[Int] } ")
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest; bridge { guest; }"))
+    )
   , "exponent notation is not supported for integer literals"[String]
   );
   report_rejected(
   , "removed host modifier"[String]
-  , "mod guest; default host type Bool role(bool); pkg guest; bridge { guest; "
-    "}"[String]
+  , source_list.cons(
+    , ("guest.kio", "mod guest; default host type Bool role(bool); ")
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest; bridge { guest; }"))
+    )
   , "malformed image"[String]
   );
   report_rejected(
   , "removed import modifier"[String]
-  , "mod hostapi; host type Bool role(bool); mod guest; import hostapi {fn "
-    "default Bool} pkg guest; bridge { guest; hostapi; }"[String]
+  , source_list.cons(
+    , ("hostapi.kio", "mod hostapi; host type Bool role(bool); ")
+    , source_list.cons(
+      , ("guest.kio", "mod guest; import hostapi {fn default Bool} ")
+      , source_list.singleton[String & String]((
+        , "guest.pkg.kio"
+        , "pkg guest; bridge { guest; hostapi; }"
+        ))
+      )
+    )
   , "malformed image"[String]
   );
   report_rejected(
   , "removed alias modifier"[String]
-  , "mod guest; host type Bool role(bool); default type Truth = Bool; pkg "
-    "guest; bridge { guest; }"[String]
+  , source_list.cons(
+    , ("guest.kio", "mod guest; host type Bool role(bool); default type Truth = Bool; ")
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest; bridge { guest; }"))
+    )
   , "malformed image"[String]
   )
 }

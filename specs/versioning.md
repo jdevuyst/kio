@@ -152,10 +152,11 @@ section; it is *derived by replaying* the blocks in version order.
 
 Building the `kio-prime` target includes this file unchanged when the source
 package supplies it. A host backend rebuilding from that output therefore sees
-the same history as a direct build. The runtime loader uses the current package
-manifest and modules. When given the concatenated files, the loader skips the
-changelog’s version blocks. Historical declarations contribute no host requirements
-or exports to the running package.
+the same history as a direct build. The
+[runtime loader](../docs/guides/dynamic-loading.md#what-the-loader-consumes)
+reads each file as a named source unit and skips the changelog’s version blocks.
+Only the current manifest and modules determine the running package’s host
+requirements and exports.
 
 Properties:
 

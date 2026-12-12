@@ -1,5 +1,6 @@
 mod testapi/main;
 
+import list/core as source_list;
 import loader {
   type Import;
   type Lr_diag;
@@ -10,7 +11,7 @@ import loader {
   fn un_import;
   fn un_load_outcome
 }
-import loader/scan { fn load_package }
+import loader/scan { type Sources; fn load_package }
 import macros/match { macro match }
 import testapi { type String }
 import testapi/io { fn print }
@@ -28,7 +29,7 @@ fn show(entry: Import) {
   }
 }
 
-fn load_result(source: String) {
+fn load_result(source: Sources) {
   match(un_load_outcome(load_package(source))) {
     (
     , .(_loaded: Lr_image) { print("ok\n"[String]) }
@@ -53,24 +54,80 @@ pub fn main() {
       print("\n"[String])
     }
   };
-  load_result("mod origin; pub fn source() { () } mod consumer; import origin {fn "
-              "source as first; fn source as second} pub fn run() { first(); second() } "
-              "pkg guest; bridge { consumer; }"[String]);
-  load_result("mod origin; pub fn op() { () } pub fn source() { () } mod consumer; "
-              "import origin {fn op as local; fn source as op} pub fn run() { local(); "
-              "op() } pkg guest; bridge { consumer; }"[String]);
-  load_result("mod origin; pub fn source() { () } mod consumer; import origin {fn "
-              "source as local; fn source as local} pub fn run() { local() } pkg guest; "
-              "bridge { consumer; }"[String]);
-  load_result("mod origin; fn hidden() { () } pub fn local() { () } mod consumer; "
-              "import origin {fn hidden as local} pub fn run() { local() } pkg guest; "
-              "bridge { consumer; }"[String]);
-  load_result("mod origin; pub fn local() { () } mod consumer; import origin {fn "
-              "missing as local} pub fn run() { local() } pkg guest; bridge { consumer; "
-              "}"[String]);
-  load_result("mod origin; pub fn default() { () } mod consumer; import origin {fn "
-              "default} pub fn run() { default() } pkg guest; bridge { consumer; }"[String]);
-  load_result("mod origin; host type Number role(i32); mod consumer; import origin {fn "
-              "default Number} pub fn run(value: Number) -> Number { value } pkg guest; "
-              "bridge { origin; consumer; }"[String])
+  load_result(source_list.cons(
+  , ("origin.kio", "mod origin; pub fn source() { () } ")
+  , source_list.cons(
+    , (
+      , "consumer.kio"
+      , "mod consumer; import origin {fn source as first; fn source as second} "
+        "pub fn run() { first(); second() } "
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest; bridge { consumer; }"))
+    )
+  ));
+  load_result(source_list.cons(
+  , ("origin.kio", "mod origin; pub fn op() { () } pub fn source() { () } ")
+  , source_list.cons(
+    , (
+      , "consumer.kio"
+      , "mod consumer; import origin {fn op as local; fn source as op} pub fn "
+        "run() { local(); op() } "
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest; bridge { consumer; }"))
+    )
+  ));
+  load_result(source_list.cons(
+  , ("origin.kio", "mod origin; pub fn source() { () } ")
+  , source_list.cons(
+    , (
+      , "consumer.kio"
+      , "mod consumer; import origin {fn source as local; fn source as local} pub "
+        "fn run() { local() } "
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest; bridge { consumer; }"))
+    )
+  ));
+  load_result(source_list.cons(
+  , ("origin.kio", "mod origin; fn hidden() { () } pub fn local() { () } ")
+  , source_list.cons(
+    , (
+      , "consumer.kio"
+      , "mod consumer; import origin {fn hidden as local} pub fn run() { local() "
+        "} "
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest; bridge { consumer; }"))
+    )
+  ));
+  load_result(source_list.cons(
+  , ("origin.kio", "mod origin; pub fn local() { () } ")
+  , source_list.cons(
+    , (
+      , "consumer.kio"
+      , "mod consumer; import origin {fn missing as local} pub fn run() { local() "
+        "} "
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest; bridge { consumer; }"))
+    )
+  ));
+  load_result(source_list.cons(
+  , ("origin.kio", "mod origin; pub fn default() { () } ")
+  , source_list.cons(
+    , ("consumer.kio", "mod consumer; import origin {fn default} pub fn run() { default() } ")
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest; bridge { consumer; }"))
+    )
+  ));
+  load_result(source_list.cons(
+  , ("origin.kio", "mod origin; host type Number role(i32); ")
+  , source_list.cons(
+    , (
+      , "consumer.kio"
+      , "mod consumer; import origin {fn default Number} pub fn run(value: "
+        "Number) -> Number { value } "
+      )
+    , source_list.singleton[String & String]((
+      , "guest.pkg.kio"
+      , "pkg guest; bridge { origin; consumer; }"
+      ))
+    )
+  ))
 }

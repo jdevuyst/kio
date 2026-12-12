@@ -61,13 +61,16 @@ inspect, not an opaque blob. The same source text is what the loader reads.
 
 ## What the loader consumes
 
-`load_package` takes the emitted tree **as-is**: the concatenated
-text of every `.kio` file under the image directory — regular modules,
-host modules, the manifest, and any signature history. You do not curate a
+`load_package` takes the emitted tree **as-is** as a list of named source
+units: a logical label and the complete text of each `.kio` file under the
+image directory, including regular modules, host modules, the manifest, and
+any signature history. Labels are diagnostic names, not filesystem paths;
+each source is lexed independently through its own end of input. You do not curate a
 module subset, strip host declarations, or feed an entry point; the loader
 sorts out the roles itself:
 
-- **Module boundaries and order.** A `mod`, `pkg`, or `sig` header starts a new file, and the loader topologically orders the modules from
+- **Module boundaries and order.** Each source carries its own `mod`, `pkg`, or
+  `sig` header, and the loader topologically orders the modules from
   their `import` headers — the files may arrive in any order.
 - **Signature history.** The loader skips the version blocks in a `.sig.kio` file.
   Host requirements and exports come from the current modules and manifest.
@@ -76,7 +79,7 @@ sorts out the roles itself:
   imported names are host capabilities the instantiating host must serve,
   rather than guest functions to resolve.
 - **The manifest.** The `.pkg.kio` manifest's `bridge { … }` block defines
-  the package's contract surface (see the next section). A concatenation
+  the package's contract surface (see the next section). A source list
   without a manifest still loads — every module is then treated as bridged
   when deriving its public callable and type surface.
 
@@ -174,12 +177,11 @@ custom guest vocabulary.
 <!--kio {harness=load_image placeholder="__INSERT_CODE_HERE__"}
 mod guide/load;
 
-import docs_loader/loader/scan {fn load_package}
+import docs_loader/loader/scan {type Sources; fn load_package}
 import docs_loader/loader {type Lr_image; type Lr_diag; fn un_load_outcome}
-import docs_loader/testapi {type String}
 import macros/match {macro match}
 
-fn check_load(image_text: String) {
+fn check_load(image_sources: Sources) {
   __INSERT_CODE_HERE__
 }
 -->
@@ -198,13 +200,13 @@ fn check_instantiate(im: Image) {
 
 ## Load the image text
 
-Read the image's emitted Kio' source text — the bytes from
-`out/kio-prime/` — and hand it to the loader. You get back a **load
+Read each emitted Kio' source under `out/kio-prime/` and supply its label
+and complete text together in a `Sources` list. You get back a **load
 outcome**: a loaded image, or a diagnostic when the text is malformed.
 
 ```kio {@load_image}
-// `image_text` is the emitted tree the host read from out/kio-prime/.
-match(un_load_outcome(load_package(image_text))) {
+// `image_sources` contains the named emitted files read by the host.
+match(un_load_outcome(load_package(image_sources))) {
   .(im: Lr_image) { () };
   // check and instantiate the loaded image below
   .(d: Lr_diag) { () }
@@ -212,7 +214,7 @@ match(un_load_outcome(load_package(image_text))) {
 }
 ```
 
-Loading does not run the package. It lexes the image text, scans each
+Loading does not run the package. It lexes each source, scans each
 module's top-level declarations, resolves every body into the core terms
 the evaluator consumes, and records the host requirements and the bridge
 surface — producing an **image** value you go on to instantiate. A
@@ -334,7 +336,7 @@ hand back a usable handle on a full match.
 The instantiated surface's `exports` field carries the same listing for code
 that has already opened a loaded handle.
 
-For a finite parser budget, call `load_package_fuel(source, steps)`. The
+For a finite parser budget, call `load_package_fuel(sources, steps)`. The
 parser shares that budget across all declaration bodies. After checking the
 contract, a host can use `instantiate_fuel` to bound the combined evaluation
 of the top-level initializers. The ordinary `load_package` and `instantiate`

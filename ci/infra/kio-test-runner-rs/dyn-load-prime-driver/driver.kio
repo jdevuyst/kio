@@ -25,6 +25,7 @@ import host_descriptor {
 import host_descriptor { fn base_kind; fn host_types_cons; fn host_types_nil; fn mk_role_host_type }
 import host_descriptor { fn host_type_id; fn mk_host_fn; fn mk_host_id }
 import hostrec { fn serve_default; fn test_bool_default }
+import list/core { fn cons; fn nil }
 import loader {
   fn diag_message;
   fn image_hostfns;
@@ -64,7 +65,7 @@ import loader {
 import loader { fn host_fn_binding_descriptor; fn host_fn_binding_groups; fn un_host_fn_bindings }
 import loader { fn hostfn_descriptor; fn hostfn_groups; fn un_hostfns }
 import loader { type Diag; type Image; type Loaded; type Lr_diag; type Lr_image; type Surface }
-import loader/scan { fn load_package_fuel }
+import loader/scan { type Sources; fn load_package_fuel }
 import macros/control { macro if }
 import macros/match { macro match }
 import macros/row_macros { macro select }
@@ -103,9 +104,9 @@ import value { type V_closure; type V_host; type V_hostfn; type V_product; type 
 // `driver.kio` — the host the dyn-load-prime test runner compiles and reuses.
 //
 // The runner supplies the guest's emitted Kio' image text through the
-// `read_guest_image` host capability — the whole `kio build kio-prime`
-// output tree concatenated, host modules and the `.pkg.kio` manifest
-// included — plus the case's exact shared protocol name and execution mode.
+// `guest_source_count`, `guest_source_label` and `guest_source_text` host
+// capabilities — the whole `kio build kio-prime` output tree, with each
+// host module and the `.pkg.kio` manifest supplied as a separate source — plus the case's exact shared protocol name and execution mode.
 // The driver loads the image with a finite parser budget (the whole-package loader: topo-sorted
 // open-world cross-module resolution, declaration- and manifest-based host
 // awareness) and then follows that protocol-owned mode:
@@ -134,7 +135,31 @@ import value { type V_closure; type V_host; type V_hostfn; type V_product; type 
 // A load failure, missing export, or stuck evaluation calls the runner's
 // failure capability, so the harness observes a non-zero runner failure rather
 // than a silent no-op.
-host fn read_guest_image() -> String;
+host fn guest_source_count() -> I32;
+
+host fn guest_source_label(index: I32) -> String;
+
+host fn guest_source_text(index: I32) -> String;
+
+fn guest_sources() -> Sources {
+  loop(
+  , .(state: I32 & Sources) {
+      match(state) {
+        .(remaining: I32, sources: Sources) {
+          if(eq_i32(remaining, 0[I32])) {
+            widen_sum(sources)[(I32 & Sources) | Sources]
+          } else {
+            let index = sub_i32(remaining, 1[I32]);
+            widen_sum((index, cons((guest_source_label(index), guest_source_text(index)), sources)))[| (& I32
+            & Sources)
+            | Sources]
+          }
+        }
+      }
+    }
+  , (guest_source_count(), nil[String & String])
+  )
+}
 
 host fn protocol_name() -> String;
 
@@ -2059,7 +2084,7 @@ fn run_protocol_script(im: Image, proto: String) {
 /// Loads the guest image the runner supplies, then follows the exact shared
 /// protocol's load, construct, main, or export-script execution mode.
 pub fn main() {
-  let src = read_guest_image();
+  let src = guest_sources();
   match(un_load_outcome(load_package_fuel(src, parse_fuel_default()))) {
     (
     , .(im: Lr_image) {

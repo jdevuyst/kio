@@ -1,4 +1,4 @@
-/// Host-side plumbing for getting an image's text into the loader: read the whole standard input as one string.
+/// Reads the host's ASCII input channel as a single text stream.
 mod docs_loader/imageio;
 
 import docs_loader/macros/control { macro if }
@@ -10,15 +10,10 @@ import docs_loader/testapi/io { fn read_ascii_line }
 import docs_loader/testapi/iter { fn loop }
 import docs_loader/testapi/text { fn string_concat }
 
-// `imageio.kio` — the one piece of host plumbing a loading host always
-// needs beyond the loader itself: the image text. A host that ships
-// images as files pipes one in and reads it here; the newline-joined
-// result is the concatenated emitted tree `load_package` consumes.
 /// Wraps the accumulated text so the read loop's exit arm is nominal.
 type { Image_text: String }
 
-/// Reads the whole standard input (newline-joined) — the image text a
-/// host pipes in.
+/// Joins the lines on standard input with a newline between successive lines.
 pub fn read_image_stdin() -> String {
   Image_text.get(loop(
   , .(st: I32 & String) {

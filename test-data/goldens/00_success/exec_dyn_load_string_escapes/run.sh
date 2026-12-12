@@ -36,6 +36,7 @@ for f in "$PKG_SRC"/*.kio; do
   esac
   cp "$f" "$work/$base"
 done
+cp "$REPO_ROOT/ci/infra/dyn-load-golden/guest_sources.kio" "$work/guest_sources.kio"
 mkdir -p "$work/testapi"
 cp "$PKG_SRC"/testapi/*.kio "$work/testapi/"
 cp -R "$PKG_SRC/list" "$work/list"
@@ -58,6 +59,12 @@ cp -R "$CASE_DIR/workdir/guest/." "$guestwork/"
 
 ( cd "$work" && "$KIO_BIN" build "$KIO_TARGET" ) >&2
 
-find "$guestwork/out/kio-prime" -name '*.kio' | LC_ALL=C sort | xargs cat \
-  | "$KIO_RUNNER" --package-name exec_dyn_load_string_escapes \
-      --protocol testapi-dyn-load "$work/out/$KIO_TARGET"
+# Keep the encoder executed by this authenticated script fixed for this run.
+cp "$REPO_ROOT/ci/infra/dyn-load-golden/encode.py" "$guestwork/encode.py"
+if [ "$(git hash-object --no-filters "$guestwork/encode.py")" != "eadf190f83924ef617aa1b7006ef768137e5ae81" ]; then
+  printf 'unexpected named-source fixture encoder contents\n' >&2
+  exit 2
+fi
+python3 -I "$guestwork/encode.py" "$guestwork/out/kio-prime" > "$guestwork/named-sources.stdin"
+"$KIO_RUNNER" --package-name exec_dyn_load_string_escapes \
+      --protocol testapi-dyn-load "$work/out/$KIO_TARGET" < "$guestwork/named-sources.stdin"

@@ -1,6 +1,7 @@
 mod testapi/main;
 
 import host_descriptor { fn host_fn_signature }
+import list/core as source_list;
 import loader { fn hostfn_descriptor; fn image_hostfns; fn un_hostfns; fn un_load_outcome }
 import loader { type Hostfn; type Hostfns; type Lr_diag; type Lr_image }
 import loader/scan { fn load_package }
@@ -12,7 +13,7 @@ import testapi/text { fn string_concat }
 fn show(label: String, declaration: String) {
   let source = string_concat("mod api; "[String], declaration);
   let result =
-    match(un_load_outcome(load_package(source))) {
+    match(un_load_outcome(load_package(source_list.singleton[String & String](("api.kio", source))))) {
       (
       , .(loaded: Lr_image) {
           match(un_hostfns(image_hostfns(Lr_image.get(loaded)))) {

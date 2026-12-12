@@ -1,6 +1,7 @@
 mod testapi/main;
 
 import defaults { fn instantiate_default }
+import list/core { fn cons; fn nil }
 import loader {
   type Apply;
   type I32_out;
@@ -10,7 +11,7 @@ import loader {
   fn un_load_outcome
 }
 import loader { type Diag; type Loaded; type Lr_diag; type Lr_image; type Surface }
-import loader/scan { fn load_package }
+import loader/scan { type Sources; fn load_package }
 import macros/match { macro match }
 import macros/row_macros { macro select }
 import testapi { type I32; type String }
@@ -37,10 +38,10 @@ fn call_value[P](surface: Surface[P]) -> String {
   }
 }
 
-fn rejected(name: String, source: String) {
+fn rejected(name: String, sources: Sources) {
   print(name);
   print(": "[String]);
-  match(un_load_outcome(load_package(source))) {
+  match(un_load_outcome(load_package(sources))) {
     (
     , .(_image: Lr_image) { print("unexpected acceptance"[String]) }
     , .(_diag: Lr_diag) { print("rejected"[String]) }
@@ -50,9 +51,20 @@ fn rejected(name: String, source: String) {
 }
 
 pub fn main() {
-  match(un_load_outcome(load_package("mod hostapi; host type I32 role(i32); mod guest; import hostapi {type "
-                                     "I32} type Identity[A] = A; type Number = Identity[I32]; pub fn value() "
-                                     "-> I32 { 73[Number] } pkg guest; bridge { guest; hostapi; }"[String]))) {
+  match(un_load_outcome(load_package(cons(
+  , ("hostapi.kio"[String], "mod hostapi; host type I32 role(i32);"[String])
+  , cons(
+    , (
+      , "guest.kio"[String]
+      , "mod guest; import hostapi {type I32} type Identity[A] = A; type Number = "
+        "Identity[I32]; pub fn value() -> I32 { 73[Number] }"[String]
+      )
+    , cons(
+      , ("guest.pkg.kio"[String], "pkg guest; bridge { guest; hostapi; }"[String])
+      , nil[String & String]
+      )
+    )
+  )))) {
     (
     , .(image: Lr_image) {
         match(instantiate_default(Lr_image.get(image))) {
@@ -70,27 +82,77 @@ pub fn main() {
   print("\n"[String]);
   rejected(
   , "underapplied"[String]
-  , "mod hostapi; host type I32 role(i32); mod guest; import hostapi {type "
-    "I32} type Number[A] = A; pub fn value() -> I32 { 73[Number] } pkg guest; "
-    "bridge { guest; hostapi; }"[String]
+  , cons(
+    , ("hostapi.kio"[String], "mod hostapi; host type I32 role(i32);"[String])
+    , cons(
+      , (
+        , "guest.kio"[String]
+        , "mod guest; import hostapi {type I32} type Number[A] = A; pub fn value() "
+          "-> I32 { 73[Number] }"[String]
+        )
+      , cons(
+        , ("guest.pkg.kio"[String], "pkg guest; bridge { guest; hostapi; }"[String])
+        , nil[String & String]
+        )
+      )
+    )
   );
   rejected(
   , "nonhost"[String]
-  , "mod hostapi; host type I32 role(i32); mod guest; import hostapi {type "
-    "I32} type Number = I32 & I32; pub fn value() -> I32 { 73[Number] } pkg "
-    "guest; bridge { guest; hostapi; }"[String]
+  , cons(
+    , ("hostapi.kio"[String], "mod hostapi; host type I32 role(i32);"[String])
+    , cons(
+      , (
+        , "guest.kio"[String]
+        , "mod guest; import hostapi {type I32} type Number = I32 & I32; pub fn "
+          "value() -> I32 { 73[Number] }"[String]
+        )
+      , cons(
+        , ("guest.pkg.kio"[String], "pkg guest; bridge { guest; hostapi; }"[String])
+        , nil[String & String]
+        )
+      )
+    )
   );
   rejected(
   , "private"[String]
-  , "mod hostapi; host type I32 role(i32); mod secret; import hostapi {type "
-    "I32} type Identity[A] = A; type Number = Identity[I32]; mod guest; "
-    "import hostapi {type I32} import secret as hidden; pub fn value() -> I32 "
-    "{ 73[hidden.Number] } pkg guest; bridge { guest; hostapi; secret; }"[String]
+  , cons(
+    , ("hostapi.kio"[String], "mod hostapi; host type I32 role(i32);"[String])
+    , cons(
+      , (
+        , "secret.kio"[String]
+        , "mod secret; import hostapi {type I32} type Identity[A] = A; type Number "
+          "= Identity[I32];"[String]
+        )
+      , cons(
+        , (
+          , "guest.kio"[String]
+          , "mod guest; import hostapi {type I32} import secret as hidden; pub fn "
+            "value() -> I32 { 73[hidden.Number] }"[String]
+          )
+        , cons(
+          , ("guest.pkg.kio"[String], "pkg guest; bridge { guest; hostapi; secret; }"[String])
+          , nil[String & String]
+          )
+        )
+      )
+    )
   );
   rejected(
   , "late"[String]
-  , "mod hostapi; host type I32 role(i32); mod guest; import hostapi {type "
-    "I32} type Identity[A] = A; pub fn value() -> I32 { 73[Number] } type "
-    "Number = Identity[I32]; pkg guest; bridge { guest; hostapi; }"[String]
+  , cons(
+    , ("hostapi.kio"[String], "mod hostapi; host type I32 role(i32);"[String])
+    , cons(
+      , (
+        , "guest.kio"[String]
+        , "mod guest; import hostapi {type I32} type Identity[A] = A; pub fn "
+          "value() -> I32 { 73[Number] } type Number = Identity[I32];"[String]
+        )
+      , cons(
+        , ("guest.pkg.kio"[String], "pkg guest; bridge { guest; hostapi; }"[String])
+        , nil[String & String]
+        )
+      )
+    )
   )
 }

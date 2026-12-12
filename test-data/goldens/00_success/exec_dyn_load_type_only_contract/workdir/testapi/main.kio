@@ -1,6 +1,7 @@
 /// Validates ordinary exported headers from untrusted Prime text.
 mod testapi/main;
 
+import list/core as source_list;
 import loader as l;
 import loader/scan as scan;
 import macros/match { macro match }
@@ -8,7 +9,7 @@ import testapi as t;
 import testapi/io as io;
 import testapi/text as text;
 
-fn describe(source: t.String) -> t.String {
+fn describe(source: scan.Sources) -> t.String {
   match(l.un_load_outcome(scan.load_package(source))) {
     (
     , .(_loaded: l.Lr_image) { "accepted"[t.String] }
@@ -17,7 +18,7 @@ fn describe(source: t.String) -> t.String {
   }
 }
 
-fn signature(source: t.String) -> t.String {
+fn signature(source: scan.Sources) -> t.String {
   match(l.un_load_outcome(scan.load_package(source))) {
     (
     , .(loaded: l.Lr_image) {
@@ -36,7 +37,13 @@ fn signature(source: t.String) -> t.String {
 fn report(label: t.String, body: t.String) {
   io.print(text.string_concat(
   , label
-  , text.string_concat(describe(text.string_concat("mod guest;\n"[t.String], body)), "\n"[t.String])
+  , text.string_concat(
+    , describe(source_list.singleton[t.String & t.String]((
+      , "guest.kio"
+      , text.string_concat("mod guest;\n"[t.String], body)
+      )))
+    , "\n"[t.String]
+    )
   ))
 }
 
@@ -64,12 +71,21 @@ pub fn main() {
   report("explicit Unit: "[t.String], "pub fn unit[A]() -> . { () }\n"[t.String]);
   io.print(text.string_concat(
   , "base signature: "[t.String]
-  , text.string_concat(signature("mod guest; pub fn base[A] -> . { () }"[t.String]), "\n"[t.String])
+  , text.string_concat(
+    , signature(source_list.singleton[t.String & t.String]((
+      , "guest.kio"
+      , "mod guest; pub fn base[A] -> . { () }"
+      )))
+    , "\n"[t.String]
+    )
   ));
   io.print(text.string_concat(
   , "Unit signature: "[t.String]
   , text.string_concat(
-    , signature("mod guest; pub fn unit[A]() -> . { () }"[t.String])
+    , signature(source_list.singleton[t.String & t.String]((
+      , "guest.kio"
+      , "mod guest; pub fn unit[A]() -> . { () }"
+      )))
     , "\n"[t.String]
     )
   ));

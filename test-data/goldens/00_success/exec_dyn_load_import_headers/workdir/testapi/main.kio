@@ -2,7 +2,8 @@
 mod testapi/main;
 
 import defaults as defaults;
-import imageio as imageio;
+import guest_sources { fn with_guest_sources }
+import list/core as source_list;
 import loader as loader;
 import loader/scan as scan;
 import macros/match { macro match }
@@ -54,7 +55,7 @@ fn invoke(image: loader.Image, name: testapi.String) -> testapi.String {
   }
 }
 
-fn report_values(label: testapi.String, source: testapi.String) {
+fn report_values(label: testapi.String, source: scan.Sources) {
   match(loader.un_load_outcome(scan.load_package(source))) {
     (
     , .(loaded: loader.Lr_image) {
@@ -86,33 +87,46 @@ fn report_values(label: testapi.String, source: testapi.String) {
   }
 }
 
-fn provider_image() -> testapi.String {
-  "mod provider/names;\nimport hostapi {type I32}\npub fn from() -> I32 { "
-  "7[I32] }\npub fn op() -> I32 { 11[I32] }\nmod hostapi;\nhost type I32 "
-  "role(i32);\n"[testapi.String]
-}
-
-fn semicolon_image() -> testapi.String {
-  text.string_concat(
-  , provider_image()
-  , "mod consumer;\nimport hostapi {type I32}\nimport provider/names {\n  ; fn "
-    "from;\n  ; fn op; ;\n};\npub fn first() -> I32 { from() }\npub fn second() "
-    "-> I32 { op() }\npkg header_guest;\nbridge { consumer; hostapi; }\n"[testapi.String]
+fn provider_image(tail: scan.Sources) -> scan.Sources {
+  source_list.cons(
+  , (
+    , "provider/names.kio"
+    , "mod provider/names;\nimport hostapi {type I32}\npub fn from() -> I32 { "
+      "7[I32] }\npub fn op() -> I32 { 11[I32] }\n"
+    )
+  , source_list.cons(("hostapi.kio", "mod hostapi;\nhost type I32 role(i32);\n"), tail)
   )
 }
 
-fn header_image(header: testapi.String) -> testapi.String {
-  text.string_concat(
-  , provider_image()
-  , text.string_concat(
-    , "mod consumer;\n"[testapi.String]
+fn semicolon_image() -> scan.Sources {
+  provider_image(source_list.cons(
+  , (
+    , "consumer.kio"
+    , "mod consumer;\nimport hostapi {type I32}\nimport provider/names {\n  ; fn "
+      "from;\n  ; fn op; ;\n};\npub fn first() -> I32 { from() }\npub fn second() "
+      "-> I32 { op() }\n"
+    )
+  , source_list.singleton[testapi.String & testapi.String]((
+    , "header_guest.pkg.kio"
+    , "pkg header_guest;\nbridge { consumer; hostapi; }\n"
+    ))
+  ))
+}
+
+fn header_image(header: testapi.String) -> scan.Sources {
+  provider_image(source_list.cons(
+  , (
+    , "consumer.kio"
     , text.string_concat(
-      , header
-      , "\npub fn run() -> . { () }\npkg header_probe;\nbridge { consumer; hostapi; "
-        "}\n"[testapi.String]
+      , "mod consumer;\n"
+      , text.string_concat(header, "\npub fn run() -> . { () }\n")
       )
     )
-  )
+  , source_list.singleton[testapi.String & testapi.String]((
+    , "header_probe.pkg.kio"
+    , "pkg header_probe;\nbridge { consumer; hostapi; }\n"
+    ))
+  ))
 }
 
 fn report_header(label: testapi.String, header: testapi.String) {
@@ -126,8 +140,8 @@ fn report_header(label: testapi.String, header: testapi.String) {
   io.print(text.string_concat(label, text.string_concat(outcome, "\n"[testapi.String])))
 }
 
-pub fn main() {
-  report_values("emitted: "[testapi.String], imageio.read_image_stdin());
+fn run_guest(sources: scan.Sources) {
+  report_values("emitted: "[testapi.String], sources);
   report_values("semicolon list: "[testapi.String], semicolon_image());
   report_header(
   , "selective control: "[testapi.String]
@@ -167,3 +181,5 @@ pub fn main() {
   );
   report_header("comptime import: "[testapi.String], "import __comptime__;"[testapi.String])
 }
+
+pub fn main() { with_guest_sources(run_guest) }

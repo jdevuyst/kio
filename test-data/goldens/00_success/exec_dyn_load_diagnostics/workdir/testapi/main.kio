@@ -9,6 +9,7 @@ import host_descriptor {
   fn mk_role_host_type
 }
 import lex { type Lex_err; fn lex }
+import list/core as source_list;
 import loader { fn diag_message; fn un_load_outcome }
 import loader { type Load_outcome; type Lr_diag; type Lr_image }
 import loader/scan { fn load_package }
@@ -102,73 +103,157 @@ fn fuel_diag() -> String {
 pub fn main() {
   print(diag_of(
   , "fractional signature generation: "[String]
-  , load_package("sig app v(1.5); mod a;"[String])
+  , load_package(source_list.cons(
+    , ("app.sig.kio", "sig app v(1.5); ")
+    , source_list.singleton[String & String](("a.kio", "mod a;"))
+    ))
   ));
   print(diag_of(
   , "truncated body: "[String]
-  , load_package("mod hostapi;\n\nhost type I32 role(i32);\n\nhost fn add_i32(p0: I32, p1: "
-                 "I32) -> I32;\nmod a;\n\nimport hostapi {type I32; fn add_i32}\n\npub fn ok(x: "
-                 "I32) -> I32 { x }\n\nmod b;\n\nimport hostapi {type I32; fn add_i32}\n\npub fn "
-                 "broken(x: I32) -> I32 { add_i32(x"[String])
+  , load_package(source_list.cons(
+    , (
+      , "hostapi.kio"
+      , "mod hostapi;\n\nhost type I32 role(i32);\n\nhost fn add_i32(p0: I32, p1: "
+        "I32) -> I32;\n"
+      )
+    , source_list.cons(
+      , (
+        , "a.kio"
+        , "mod a;\n\nimport hostapi {type I32; fn add_i32}\n\npub fn ok(x: I32) -> I32 "
+          "{ x }\n\n"
+        )
+      , source_list.singleton[String & String]((
+        , "b.kio"
+        , "mod b;\n\nimport hostapi {type I32; fn add_i32}\n\npub fn broken(x: I32) -> "
+          "I32 { add_i32(x"
+        ))
+      )
+    ))
   ));
   print(diag_of(
   , "import cycle: "[String]
-  , load_package("mod hostapi;\n\nhost type I32 role(i32);\n\nmod a;\n\nimport hostapi {type "
-                 "I32}\nimport b {fn pong}\n\npub fn ping(x: I32) -> I32 { pong(x) }\n\nmod b;\n\n"
-                 "import hostapi {type I32}\nimport a {fn ping}\n\npub fn pong(x: I32) -> I32 "
-                 "{ ping(x) }\n"[String])
+  , load_package(source_list.cons(
+    , ("hostapi.kio", "mod hostapi;\n\nhost type I32 role(i32);\n\n")
+    , source_list.cons(
+      , (
+        , "a.kio"
+        , "mod a;\n\nimport hostapi {type I32}\nimport b {fn pong}\n\npub fn ping(x: "
+          "I32) -> I32 { pong(x) }\n\n"
+        )
+      , source_list.singleton[String & String]((
+        , "b.kio"
+        , "mod b;\n\nimport hostapi {type I32}\nimport a {fn ping}\n\npub fn pong(x: "
+          "I32) -> I32 { ping(x) }\n"
+        ))
+      )
+    ))
   ));
   print(diag_of(
   , "unresolvable import: "[String]
-  , load_package("mod hostapi;\n\nhost type I32 role(i32);\n\nhost fn add_i32(p0: I32, p1: "
-                 "I32) -> I32;\nmod a;\n\nimport hostapi {type I32}\n\npub fn one() -> I32 { "
-                 "1[I32] }\n\nmod b;\n\nimport hostapi {type I32}\nimport a {fn nope}\n\npub fn "
-                 "go() -> I32 { nope() }\n"[String])
+  , load_package(source_list.cons(
+    , (
+      , "hostapi.kio"
+      , "mod hostapi;\n\nhost type I32 role(i32);\n\nhost fn add_i32(p0: I32, p1: "
+        "I32) -> I32;\n"
+      )
+    , source_list.cons(
+      , ("a.kio", "mod a;\n\nimport hostapi {type I32}\n\npub fn one() -> I32 { 1[I32] }\n\n")
+      , source_list.singleton[String & String]((
+        , "b.kio"
+        , "mod b;\n\nimport hostapi {type I32}\nimport a {fn nope}\n\npub fn go() -> I32 "
+          "{ nope() }\n"
+        ))
+      )
+    ))
   ));
   print(diag_of(
   , "declaration before module header: "[String]
-  , load_package("pub fn stray() -> I32 { 1[I32] }\nmod a;\n"[String])
+  , load_package(source_list.singleton[String & String]((
+    , "a.kio"
+    , "pub fn stray() -> I32 { 1[I32] }\nmod a;\n"
+    )))
   ));
   print(diag_of(
   , "unterminated string: "[String]
-  , load_package("mod hostapi;\n\nhost type I32 role(i32);\n\nhost fn add_i32(p0: I32, p1: "
-                 "I32) -> I32;\nmod a;\n\nimport hostapi {type I32}\n\npub fn s() -> I32 { "
-                 "\"oops }\n"[String])
+  , load_package(source_list.cons(
+    , (
+      , "hostapi.kio"
+      , "mod hostapi;\n\nhost type I32 role(i32);\n\nhost fn add_i32(p0: I32, p1: "
+        "I32) -> I32;\n"
+      )
+    , source_list.singleton[String & String]((
+      , "a.kio"
+      , "mod a;\n\nimport hostapi {type I32}\n\npub fn s() -> I32 { \"oops }\n"
+      ))
+    ))
   ));
   print(diag_of(
   , "empty type application: "[String]
-  , load_package("mod hostapi;\n\nhost type I32 role(i32);\n\nhost fn add_i32(p0: I32, p1: "
-                 "I32) -> I32;\nmod a;\n\nimport __intrinsics__;\n\nimport hostapi {type I32}\n\n"
-                 "pub fn p(x: I32) -> I32 { __fst__[](x) }\n"[String])
+  , load_package(source_list.cons(
+    , (
+      , "hostapi.kio"
+      , "mod hostapi;\n\nhost type I32 role(i32);\n\nhost fn add_i32(p0: I32, p1: "
+        "I32) -> I32;\n"
+      )
+    , source_list.singleton[String & String]((
+      , "a.kio"
+      , "mod a;\n\nimport __intrinsics__;\n\nimport hostapi {type I32}\n\npub fn p(x: "
+        "I32) -> I32 { __fst__[](x) }\n"
+      ))
+    ))
   ));
   print(diag_of(
   , "type argument list: "[String]
-  , load_package("mod a; fn id[A](x: A) -> A { x } pub fn bad[A](x: A) -> A { id[A, A](x) "
-                 "}"[String])
+  , load_package(source_list.singleton[String & String]((
+    , "a.kio"
+    , "mod a; fn id[A](x: A) -> A { x } pub fn bad[A](x: A) -> A { id[A, A](x) "
+      "}"
+    )))
   ));
   print(diag_of(
   , "type binder list: "[String]
-  , load_package("mod a; pub fn id[A, B](x: A) -> A { x }"[String])
+  , load_package(source_list.singleton[String & String]((
+    , "a.kio"
+    , "mod a; pub fn id[A, B](x: A) -> A { x }"
+    )))
   ));
   print(diag_of(
   , "parenthesized literal type: "[String]
-  , load_package("mod a; host type I32 role(i32); pub fn bad() -> I32 { 1(I32) }"[String])
+  , load_package(source_list.singleton[String & String]((
+    , "a.kio"
+    , "mod a; host type I32 role(i32); pub fn bad() -> I32 { 1(I32) }"
+    )))
   ));
   print(diag_of(
   , "type constructor argument list: "[String]
-  , load_package("mod a; import __intrinsics__; host type Bool role(bool); type "
-                 "Carrier[A][B] = A; pub fn bad(b: Bool) { __if_then_else__[Carrier[Bool, "
-                 "Bool]][.](b, .() { () }, .() { () }) }"[String])
+  , load_package(source_list.singleton[String & String]((
+    , "a.kio"
+    , "mod a; import __intrinsics__; host type Bool role(bool); type "
+      "Carrier[A][B] = A; pub fn bad(b: Bool) { __if_then_else__[Carrier[Bool, "
+      "Bool]][.](b, .() { () }, .() { () }) }"
+    )))
   ));
   print(diag_of(
   , "unbound name: "[String]
-  , load_package("mod hostapi;\n\nhost type I32 role(i32);\n\nhost fn add_i32(p0: I32, p1: "
-                 "I32) -> I32;\nmod a;\n\nimport hostapi {type I32}\n\npub fn u(x: I32) -> I32 "
-                 "{ missing(x) }\n"[String])
+  , load_package(source_list.cons(
+    , (
+      , "hostapi.kio"
+      , "mod hostapi;\n\nhost type I32 role(i32);\n\nhost fn add_i32(p0: I32, p1: "
+        "I32) -> I32;\n"
+      )
+    , source_list.singleton[String & String]((
+      , "a.kio"
+      , "mod a;\n\nimport hostapi {type I32}\n\npub fn u(x: I32) -> I32 { missing(x) "
+        "}\n"
+      ))
+    ))
   ));
   print(diag_of(
   , "higher-kinded host type binder: "[String]
-  , load_package("mod hostapi;\n\nhost type Wrapper[*F];\n"[String])
+  , load_package(source_list.singleton[String & String]((
+    , "hostapi.kio"
+    , "mod hostapi;\n\nhost type Wrapper[*F];\n"
+    )))
   ));
   print(string_concat("parser fuel: "[String], fuel_diag()))
 }

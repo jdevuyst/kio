@@ -1,17 +1,18 @@
 /// Revalidates package bridge globs and transitive host-module completeness.
 mod testapi/main;
 
+import list/core as source_list;
 import loader { fn diag_message; fn un_load_outcome }
 import loader { fn export_info_name; fn image_exports; fn un_export_infos }
 import loader { type Export_info; type Export_infos }
 import loader { type Lr_diag; type Lr_image }
-import loader/scan { fn load_package }
+import loader/scan { type Sources; fn load_package }
 import macros/match { macro match }
 import testapi { type String }
 import testapi/io { fn print }
 import testapi/text { fn string_concat }
 
-fn describe(source: String) -> String {
+fn describe(source: Sources) -> String {
   match(un_load_outcome(load_package(source))) {
     (
     , .(_loaded: Lr_image) { "accepted"[String] }
@@ -20,11 +21,11 @@ fn describe(source: String) -> String {
   }
 }
 
-fn result_line(label: String, source: String) -> String {
+fn result_line(label: String, source: Sources) -> String {
   string_concat(label, string_concat(describe(source), "\n"[String]))
 }
 
-fn first_export(source: String) -> String {
+fn first_export(source: Sources) -> String {
   match(un_load_outcome(load_package(source))) {
     (
     , .(loaded: Lr_image) {
@@ -40,41 +41,83 @@ fn first_export(source: String) -> String {
   }
 }
 
-fn export_line(label: String, source: String) -> String {
+fn export_line(label: String, source: Sources) -> String {
   string_concat(label, string_concat(first_export(source), "\n"[String]))
 }
 
 pub fn main() {
   print(result_line(
   , "dead glob: "[String]
-  , "mod present;\npub fn entry() -> . { () }\npkg guest;\nbridge { "
-    "missing/first/**; missing/second/**; }\n"[String]
+  , source_list.cons(
+    , ("present.kio", "mod present;\npub fn entry() -> . { () }\n")
+    , source_list.singleton[String & String]((
+      , "guest.pkg.kio"
+      , "pkg guest;\nbridge { missing/first/**; missing/second/**; }\n"
+      ))
+    )
   ));
   print(result_line(
   , "transitive hidden host: "[String]
-  , "mod host;\nhost type Number role(i32);\nmod mid;\nimport host as h;\npub fn "
-    "helper() -> . { () }\nmod main;\nimport mid {fn helper}\npub fn entry() -> "
-    ". { helper() }\npkg guest;\nbridge { main; }\n"[String]
+  , source_list.cons(
+    , ("host.kio", "mod host;\nhost type Number role(i32);\n")
+    , source_list.cons(
+      , ("mid.kio", "mod mid;\nimport host as h;\npub fn helper() -> . { () }\n")
+      , source_list.cons(
+        , ("main.kio", "mod main;\nimport mid {fn helper}\npub fn entry() -> . { helper() }\n")
+        , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { main; }\n"))
+        )
+      )
+    )
   ));
   print(result_line(
   , "stable hidden host: "[String]
-  , "mod alpha;\nhost type Early role(i32);\nmod zeta;\nhost type Later "
-    "role(i32);\nmod main;\nimport zeta {type Later}\nimport alpha as a;\npub fn "
-    "entry() -> . { () }\npkg guest;\nbridge { main; }\n"[String]
+  , source_list.cons(
+    , ("alpha.kio", "mod alpha;\nhost type Early role(i32);\n")
+    , source_list.cons(
+      , ("zeta.kio", "mod zeta;\nhost type Later role(i32);\n")
+      , source_list.cons(
+        , (
+          , "main.kio"
+          , "mod main;\nimport zeta {type Later}\nimport alpha as a;\npub fn entry() -> "
+            ". { () }\n"
+          )
+        , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { main; }\n"))
+        )
+      )
+    )
   ));
   print(result_line(
   , "accepted control: "[String]
-  , "mod host;\nhost type Number role(i32);\nmod mid;\nimport host as h;\npub fn "
-    "helper() -> . { () }\nmod main;\nimport mid {fn helper}\npub fn entry() -> "
-    ". { helper() }\npkg guest;\nbridge { main; host; }\n"[String]
+  , source_list.cons(
+    , ("host.kio", "mod host;\nhost type Number role(i32);\n")
+    , source_list.cons(
+      , ("mid.kio", "mod mid;\nimport host as h;\npub fn helper() -> . { () }\n")
+      , source_list.cons(
+        , ("main.kio", "mod main;\nimport mid {fn helper}\npub fn entry() -> . { helper() }\n")
+        , source_list.singleton[String & String]((
+          , "guest.pkg.kio"
+          , "pkg guest;\nbridge { main; host; }\n"
+          ))
+        )
+      )
+    )
   ));
   print(export_line(
   , "manifest without bridge: "[String]
-  , "mod main;\npub fn entry() -> . { () }\npkg guest;\n"[String]
+  , source_list.cons(
+    , ("main.kio", "mod main;\npub fn entry() -> . { () }\n")
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\n"))
+    )
   ));
   print(export_line(
   , "empty bridge: "[String]
-  , "mod main;\npub fn entry() -> . { () }\npkg guest;\nbridge {}\n"[String]
+  , source_list.cons(
+    , ("main.kio", "mod main;\npub fn entry() -> . { () }\n")
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge {}\n"))
+    )
   ));
-  print(export_line("no manifest: "[String], "mod main;\npub fn entry() -> . { () }\n"[String]))
+  print(export_line(
+  , "no manifest: "[String]
+  , source_list.singleton[String & String](("main.kio", "mod main;\npub fn entry() -> . { () }\n"))
+  ))
 }

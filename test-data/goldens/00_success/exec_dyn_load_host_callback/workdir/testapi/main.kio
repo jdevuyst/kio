@@ -4,10 +4,10 @@
 mod testapi/main;
 
 import defaults { fn default_host_adapter }
+import guest_sources { fn with_guest_sources }
 import host_descriptor { fn host_fn_eq; fn mk_host_fn; fn mk_host_id }
 import host_descriptor { type Host_fn }
 import hostrec { fn make_lit_default; fn serve_default; fn test_bool_default }
-import imageio { fn read_image_stdin }
 import loader {
   type Apply;
   type Hostfn_in;
@@ -28,7 +28,7 @@ import loader {
 import loader { fn host_adapter_functions; fn host_adapter_types }
 import loader { fn host_fn_bindings_cons; fn mk_host_adapter; fn mk_host_fn_binding }
 import loader { fn instantiate; fn un_load_outcome }
-import loader/scan { fn load_package }
+import loader/scan { type Sources; fn load_package }
 import macros/control { macro if }
 import macros/match { macro match }
 import macros/row_macros { macro select }
@@ -164,8 +164,8 @@ fn un_inst(r: Loaded | Diag) -> Loaded | Diag { r }
 /// Loads the piped-in image, instantiates it with the callback-advertising
 /// adapter and matching `call` capability, and drives the higher-order
 /// exports; a load or instantiation failure prints the diagnostic instead.
-pub fn main() {
-  match(un_load_outcome(load_package(read_image_stdin()))) {
+fn run_guest(sources: Sources) {
+  match(un_load_outcome(load_package(sources))) {
     (
     , .(im0: Lr_image) {
         match(un_inst(instantiate(
@@ -197,3 +197,5 @@ pub fn main() {
     )
   }
 }
+
+pub fn main() { with_guest_sources(run_guest) }

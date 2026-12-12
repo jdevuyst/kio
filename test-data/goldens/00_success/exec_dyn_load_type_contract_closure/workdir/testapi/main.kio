@@ -1,6 +1,7 @@
 /// Checks that every visible type contract closes over exact dependencies.
 mod testapi/main;
 
+import list/core as source_list;
 import loader {
   fn contract_check;
   fn contract_cons;
@@ -10,7 +11,7 @@ import loader {
   fn un_load_outcome
 }
 import loader { type Diag; type Image; type Load_outcome; type Lr_diag; type Lr_image }
-import loader/scan { fn load_package }
+import loader/scan { type Sources; fn load_package }
 import macros/match { macro match }
 import testapi { type String }
 import testapi/io { fn print }
@@ -25,7 +26,7 @@ fn describe(outcome: Load_outcome) -> String {
   }
 }
 
-fn line(label: String, source: String) -> String {
+fn line(label: String, source: Sources) -> String {
   string_concat(label, string_concat(describe(load_package(source)), "\n"[String]))
 }
 
@@ -36,7 +37,7 @@ fn checked_image(image: Image, name: String, signature: String) -> String {
   }
 }
 
-fn contract_line(label: String, source: String, name: String, signature: String) -> String {
+fn contract_line(label: String, source: Sources, name: String, signature: String) -> String {
   let result =
     match(un_load_outcome(load_package(source))) {
       (
@@ -50,47 +51,109 @@ fn contract_line(label: String, source: String, name: String, signature: String)
 pub fn main() {
   print(line(
   , "private alias in export: "[String]
-  , "mod guest;\ntype Secret = .;\npub fn expose(value: Secret) -> . { () }\npkg "
-    "guest;\nbridge { guest; }\n"[String]
+  , source_list.cons(
+    , ("guest.kio", "mod guest;\ntype Secret = .;\npub fn expose(value: Secret) -> . { () }\n")
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+    )
   ));
   print(line(
   , "unbridged alias in export: "[String]
-  , "mod provider;\npub type Public = .;\nmod guest;\nimport provider {type "
-    "Public}\npub fn expose(value: Public) -> . { () }\npkg guest;\nbridge { "
-    "guest; }\n"[String]
+  , source_list.cons(
+    , ("provider.kio", "mod provider;\npub type Public = .;\n")
+    , source_list.cons(
+      , (
+        , "guest.kio"
+        , "mod guest;\nimport provider {type Public}\npub fn expose(value: Public) -> "
+          ". { () }\n"
+        )
+      , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+      )
+    )
   ));
   print(line(
   , "phantom alias argument: "[String]
-  , "mod hidden;\npub type { Hidden: . { pub mk; pub get; }; };\nmod aliases;\n"
-    "pub type Drop[A] = .;\nmod guest;\nimport hidden {type Hidden}\nimport "
-    "aliases {type Drop}\npub fn expose(value: Drop[Hidden]) -> . { () }\npkg "
-    "guest;\nbridge { guest; aliases; }\n"[String]
+  , source_list.cons(
+    , ("hidden.kio", "mod hidden;\npub type { Hidden: . { pub mk; pub get; }; };\n")
+    , source_list.cons(
+      , ("aliases.kio", "mod aliases;\npub type Drop[A] = .;\n")
+      , source_list.cons(
+        , (
+          , "guest.kio"
+          , "mod guest;\nimport hidden {type Hidden}\nimport aliases {type Drop}\npub fn "
+            "expose(value: Drop[Hidden]) -> . { () }\n"
+          )
+        , source_list.singleton[String & String]((
+          , "guest.pkg.kio"
+          , "pkg guest;\nbridge { guest; aliases; }\n"
+          ))
+        )
+      )
+    )
   ));
   print(line(
   , "private identity-forwarding alias in export: "[String]
-  , "mod guest;\npub type Base[A] = A;\ntype Secret[A] = Base[A];\npub fn "
-    "expose(value: Secret[.]) -> . { () }\npkg guest;\nbridge { guest; }\n"[String]
+  , source_list.cons(
+    , (
+      , "guest.kio"
+      , "mod guest;\npub type Base[A] = A;\ntype Secret[A] = Base[A];\npub fn "
+        "expose(value: Secret[.]) -> . { () }\n"
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+    )
   ));
   print(line(
   , "unbridged identity-forwarding alias in export: "[String]
-  , "mod base;\npub type Base[A] = A;\nmod provider;\nimport base {type Base}\n"
-    "pub type Public[A] = Base[A];\nmod guest;\nimport provider {type Public}\n"
-    "pub fn expose(value: Public[.]) -> . { () }\npkg guest;\nbridge { guest; "
-    "base; }\n"[String]
+  , source_list.cons(
+    , ("base.kio", "mod base;\npub type Base[A] = A;\n")
+    , source_list.cons(
+      , ("provider.kio", "mod provider;\nimport base {type Base}\npub type Public[A] = Base[A];\n")
+      , source_list.cons(
+        , (
+          , "guest.kio"
+          , "mod guest;\nimport provider {type Public}\npub fn expose(value: Public[.]) "
+            "-> . { () }\n"
+          )
+        , source_list.singleton[String & String]((
+          , "guest.pkg.kio"
+          , "pkg guest;\nbridge { guest; base; }\n"
+          ))
+        )
+      )
+    )
   ));
   print(line(
   , "chained identity-forwarding aliases: "[String]
-  , "mod guest;\npub type Base[A] = A;\ntype Secret[A] = Base[A];\npub type "
-    "Public[A] = Secret[A];\npub fn expose(value: Public[.]) -> . { () }\npkg "
-    "guest;\nbridge { guest; }\n"[String]
+  , source_list.cons(
+    , (
+      , "guest.kio"
+      , "mod guest;\npub type Base[A] = A;\ntype Secret[A] = Base[A];\npub type "
+        "Public[A] = Secret[A];\npub fn expose(value: Public[.]) -> . { () }\n"
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+    )
   ));
   print(contract_line(
   , "public bridged identity-forwarding aliases: "[String]
-  , "mod base;\nhost type Value;\nmod first;\nimport base {type Value}\npub type "
-    "First = Value;\nmod second;\nimport first {type First}\npub type Second = "
-    "First;\nmod guest;\nimport second {type Second}\npub fn expose(value: "
-    "Second) -> Second { value }\npkg guest;\nbridge { base; first; second; "
-    "guest; }\n"[String]
+  , source_list.cons(
+    , ("base.kio", "mod base;\nhost type Value;\n")
+    , source_list.cons(
+      , ("first.kio", "mod first;\nimport base {type Value}\npub type First = Value;\n")
+      , source_list.cons(
+        , ("second.kio", "mod second;\nimport first {type First}\npub type Second = First;\n")
+        , source_list.cons(
+          , (
+            , "guest.kio"
+            , "mod guest;\nimport second {type Second}\npub fn expose(value: Second) -> "
+              "Second { value }\n"
+            )
+          , source_list.singleton[String & String]((
+            , "guest.pkg.kio"
+            , "pkg guest;\nbridge { base; first; second; guest; }\n"
+            ))
+          )
+        )
+      )
+    )
   , "expose"[String]
   , "(h{base.Value}) -> h{base.Value}"[String]
   ))

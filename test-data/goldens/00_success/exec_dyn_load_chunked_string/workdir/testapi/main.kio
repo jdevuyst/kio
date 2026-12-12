@@ -2,10 +2,10 @@
 mod testapi/main;
 
 import defaults { fn apply_default; fn eval_default }
-import imageio { fn read_image_stdin }
+import guest_sources { fn with_guest_sources }
 import loader { fn diag_message; fn export_term; fn un_load_outcome }
 import loader { type Image; type Lr_diag; type Lr_image }
-import loader/scan { fn load_package }
+import loader/scan { type Sources; fn load_package }
 import macros/match { macro match }
 import macros/spine_macros { macro widen_sum }
 import prime { type Term }
@@ -100,8 +100,8 @@ fn show_str(label: String, r: . | Value) -> String {
 
 /// Loads the piped-in image and prints each probed export's result; a
 /// load failure prints the diagnostic instead.
-pub fn main() {
-  match(un_load_outcome(load_package(read_image_stdin()))) {
+fn run_guest(sources: Sources) {
+  match(un_load_outcome(load_package(sources))) {
     (
     , .(im0: Lr_image) {
         let im = Lr_image.get(im0);
@@ -116,3 +116,5 @@ pub fn main() {
     )
   }
 }
+
+pub fn main() { with_guest_sources(run_guest) }

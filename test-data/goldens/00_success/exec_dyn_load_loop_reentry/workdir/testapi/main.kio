@@ -2,10 +2,11 @@
 mod testapi/main;
 
 import defaults { fn instantiate_default }
+import list/core as source_list;
 import loader { type Apply; type I32_in; type I32_out; type Lookup }
 import loader { type Diag; type Loaded; type Surface }
 import loader { type Lr_diag; type Lr_image; fn un_load_outcome }
-import loader/scan { fn load_package }
+import loader/scan { type Sources; fn load_package }
 import macros/control { macro if }
 import macros/match { macro match }
 import macros/row_macros { macro select }
@@ -15,45 +16,68 @@ import testapi/fmt { fn int_to_string }
 import testapi/io { fn print }
 import testapi/text { fn string_concat; fn string_eq }
 
-fn guest_image() -> String {
-  "mod hostapi;\n\nhost type Bool role(bool);\nhost type I32 role(i32);\n\nmod "
-  "hostapi/arith;\n\nimport hostapi {type Bool; type I32}\nhost fn add_i32(p0: "
-  "I32, p1: I32) -> I32;\nhost fn leq_i32(p0: I32, p1: I32) -> Bool;\nhost fn "
-  "mul_i32(p0: I32, p1: I32) -> I32;\nhost fn sub_i32(p0: I32, p1: I32) -> "
-  "I32;\n\nmod hostapi/iter;\n\nhost fn loop[S][R](step: S -> (S | R), state: "
-  "S) -> R;\n\nmod g;\n\nimport __intrinsics__;\n\nimport hostapi {type Bool; "
-  "type I32}\nimport hostapi/arith {fn add_i32; fn leq_i32; fn mul_i32; fn "
-  "sub_i32}\nimport hostapi/iter {fn loop}\n\npub fn sum_to(n: I32) -> I32 {\n  "
-  "loop[I32 & I32][I32](.(st: I32 & I32) {\n      .(i: I32, acc: I32) {\n        "
-  "__if_then_else__[Bool][(I32 & I32) | I32](leq_i32(i, 0[I32]), .() { "
-  "__right__[I32 & I32][I32](acc) }, .() {\n            __left__[I32 & "
-  "I32][I32](__pair__[I32][I32](sub_i32(i, 1[I32]), add_i32(acc, i)))\n          "
-  "})\n      }(\n        , "
-  "__fst__[I32][I32](__pair__[I32][I32](__fst__[I32][I32](st), "
-  "__snd__[I32][I32](st)))\n        , "
-  "__snd__[I32][I32](__pair__[I32][I32](__fst__[I32][I32](st), "
-  "__snd__[I32][I32](st)))\n        )\n    }, __pair__[I32][I32](n, 0[I32]))\n"
-  "}\n\nfn row_sum(row: I32) -> I32 {\n  loop[I32 & I32][I32](.(st: I32 & I32) "
-  "{\n      .(col: I32, acc: I32) {\n        __if_then_else__[Bool][(I32 & "
-  "I32) | I32](leq_i32(col, 0[I32]), .() { __right__[I32 & I32][I32](acc) "
-  "}, .() {\n            __left__[I32 & "
-  "I32][I32](__pair__[I32][I32](sub_i32(col, 1[I32]), add_i32(acc, "
-  "mul_i32(row, col))))\n          })\n      }(\n        , "
-  "__fst__[I32][I32](__pair__[I32][I32](__fst__[I32][I32](st), "
-  "__snd__[I32][I32](st)))\n        , "
-  "__snd__[I32][I32](__pair__[I32][I32](__fst__[I32][I32](st), "
-  "__snd__[I32][I32](st)))\n        )\n    }, __pair__[I32][I32](row, "
-  "0[I32]))\n}\n\npub fn grid_sum(n: I32) -> I32 {\n  loop[I32 & "
-  "I32][I32](.(st: I32 & I32) {\n      .(row: I32, acc: I32) {\n        "
-  "__if_then_else__[Bool][(I32 & I32) | I32](leq_i32(row, 0[I32]), .() { "
-  "__right__[I32 & I32][I32](acc) }, .() {\n            __left__[I32 & "
-  "I32][I32](__pair__[I32][I32](sub_i32(row, 1[I32]), add_i32(acc, "
-  "row_sum(row))))\n          })\n      }(\n        , "
-  "__fst__[I32][I32](__pair__[I32][I32](__fst__[I32][I32](st), "
-  "__snd__[I32][I32](st)))\n        , "
-  "__snd__[I32][I32](__pair__[I32][I32](__fst__[I32][I32](st), "
-  "__snd__[I32][I32](st)))\n        )\n    }, __pair__[I32][I32](n, 0[I32]))\n"
-  "}\n\npkg guest;\n\nbridge { hostapi; hostapi/**; g; }\n"
+fn guest_image() -> Sources {
+  source_list.cons(
+  , ("hostapi.kio", "mod hostapi;\n\nhost type Bool role(bool);\nhost type I32 role(i32);\n\n")
+  , source_list.cons(
+    , (
+      , "hostapi/arith.kio"
+      , "mod hostapi/arith;\n\nimport hostapi {type Bool; type I32}\nhost fn "
+        "add_i32(p0: I32, p1: I32) -> I32;\nhost fn leq_i32(p0: I32, p1: I32) -> "
+        "Bool;\nhost fn mul_i32(p0: I32, p1: I32) -> I32;\nhost fn sub_i32(p0: I32, "
+        "p1: I32) -> I32;\n\n"
+      )
+    , source_list.cons(
+      , (
+        , "hostapi/iter.kio"
+        , "mod hostapi/iter;\n\nhost fn loop[S][R](step: S -> (S | R), state: S) -> "
+          "R;\n\n"
+        )
+      , source_list.cons(
+        , (
+          , "g.kio"
+          , "mod g;\n\nimport __intrinsics__;\n\nimport hostapi {type Bool; type I32}\n"
+            "import hostapi/arith {fn add_i32; fn leq_i32; fn mul_i32; fn sub_i32}\n"
+            "import hostapi/iter {fn loop}\n\npub fn sum_to(n: I32) -> I32 {\n  loop[I32 "
+            "& I32][I32](.(st: I32 & I32) {\n      .(i: I32, acc: I32) {\n        "
+            "__if_then_else__[Bool][(I32 & I32) | I32](leq_i32(i, 0[I32]), .() { "
+            "__right__[I32 & I32][I32](acc) }, .() {\n            __left__[I32 & "
+            "I32][I32](__pair__[I32][I32](sub_i32(i, 1[I32]), add_i32(acc, i)))\n          "
+            "})\n      }(\n        , "
+            "__fst__[I32][I32](__pair__[I32][I32](__fst__[I32][I32](st), "
+            "__snd__[I32][I32](st)))\n        , "
+            "__snd__[I32][I32](__pair__[I32][I32](__fst__[I32][I32](st), "
+            "__snd__[I32][I32](st)))\n        )\n    }, __pair__[I32][I32](n, 0[I32]))\n"
+            "}\n\nfn row_sum(row: I32) -> I32 {\n  loop[I32 & I32][I32](.(st: I32 & I32) "
+            "{\n      .(col: I32, acc: I32) {\n        __if_then_else__[Bool][(I32 & "
+            "I32) | I32](leq_i32(col, 0[I32]), .() { __right__[I32 & I32][I32](acc) "
+            "}, .() {\n            __left__[I32 & "
+            "I32][I32](__pair__[I32][I32](sub_i32(col, 1[I32]), add_i32(acc, "
+            "mul_i32(row, col))))\n          })\n      }(\n        , "
+            "__fst__[I32][I32](__pair__[I32][I32](__fst__[I32][I32](st), "
+            "__snd__[I32][I32](st)))\n        , "
+            "__snd__[I32][I32](__pair__[I32][I32](__fst__[I32][I32](st), "
+            "__snd__[I32][I32](st)))\n        )\n    }, __pair__[I32][I32](row, "
+            "0[I32]))\n}\n\npub fn grid_sum(n: I32) -> I32 {\n  loop[I32 & "
+            "I32][I32](.(st: I32 & I32) {\n      .(row: I32, acc: I32) {\n        "
+            "__if_then_else__[Bool][(I32 & I32) | I32](leq_i32(row, 0[I32]), .() { "
+            "__right__[I32 & I32][I32](acc) }, .() {\n            __left__[I32 & "
+            "I32][I32](__pair__[I32][I32](sub_i32(row, 1[I32]), add_i32(acc, "
+            "row_sum(row))))\n          })\n      }(\n        , "
+            "__fst__[I32][I32](__pair__[I32][I32](__fst__[I32][I32](st), "
+            "__snd__[I32][I32](st)))\n        , "
+            "__snd__[I32][I32](__pair__[I32][I32](__fst__[I32][I32](st), "
+            "__snd__[I32][I32](st)))\n        )\n    }, __pair__[I32][I32](n, 0[I32]))\n"
+            "}\n\n"
+          )
+        , source_list.singleton[String & String]((
+          , "guest.pkg.kio"
+          , "pkg guest;\n\nbridge { hostapi; hostapi/**; g; }\n"
+          ))
+        )
+      )
+    )
+  )
 }
 
 // Apply an `I32 -> I32` export named `name` to `arg` through the record

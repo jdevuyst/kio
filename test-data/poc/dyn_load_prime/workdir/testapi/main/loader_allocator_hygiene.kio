@@ -1,5 +1,6 @@
 mod testapi/main/loader_allocator_hygiene;
 
+import list/core { fn cons; fn nil }
 import loader {
   type Lr_diag;
   type Lr_image;
@@ -9,450 +10,1449 @@ import loader {
 }
 import loader { fn un_export_infos; fn un_load_outcome }
 import loader { type Export_info; type Export_infos; fn export_info_name; fn export_info_sig }
-import loader/scan { fn load_package }
+import loader/scan { type Sources; fn load_package }
 import macros/control { macro if }
 import macros/match { macro match }
 import testapi { type String }
 import testapi/text { fn string_concat; fn string_eq }
 
-fn probe_image() -> String {
-  "mod allocator_probe;\n\nimport hostapi {type Zzcps_r}\n\npub type { "
-  "Outer[Zzcps_r][Zzcps_rx] <U> : (Zzcps_r & Zzcps_rx) & U {\n  mk;\n  pub "
-  "get;\n  }; };\n\npub type { Free <U> : Zzcps_r & U {\n  mk;\n  pub get;\n  }; "
-  "};\n\npkg allocator_probe_pkg;\n\nbridge { allocator_probe; hostapi; }\n\nmod "
-  "hostapi;\n\nhost type Zzcps_r;\n"[String]
+fn probe_image() -> Sources {
+  cons(
+  , (
+    , "probe_image-0.kio"[String]
+    , "mod allocator_probe;\n\nimport hostapi {type Zzcps_r}\n\npub type { "
+      "Outer[Zzcps_r][Zzcps_rx] <U> : (Zzcps_r & Zzcps_rx) & U {\n  mk;\n  pub "
+      "get;\n  }; };\n\npub type { Free <U> : Zzcps_r & U {\n  mk;\n  pub get;\n  }; "
+      "};"[String]
+    )
+  , cons(
+    , (
+      , "probe_image-1.kio"[String]
+      , "pkg allocator_probe_pkg;\n\nbridge { allocator_probe; hostapi; }"[String]
+      )
+    , cons(
+      , ("probe_image-2.kio"[String], "mod hostapi;\n\nhost type Zzcps_r;\n"[String])
+      , nil[String & String]
+      )
+    )
+  )
 }
 
 // An unused private alias whose target cannot be resolved is outside the
 // loader's documented validation boundary. The valid identity alias beside it
 // exercises the same discovery pass through a qualified provider import.
-fn unused_malformed_alias_image() -> String {
-  "mod alias_probe;\n\nimport provider as p;\n\ntype Bad = missing.Missing;\n"
-  "type Good = p.Good;\n\npub fn ok() -> . { () }\n\npkg alias_probe_pkg;\n\n"
-  "bridge { alias_probe; provider; }\n\nmod provider;\n\npub type { Good : . { "
-  "pub mk; pub get; }; };\n"[String]
+fn unused_malformed_alias_image() -> Sources {
+  cons(
+  , (
+    , "unused_malformed_alias_image-0.kio"[String]
+    , "mod alias_probe;\n\nimport provider as p;\n\ntype Bad = missing.Missing;\n"
+      "type Good = p.Good;\n\npub fn ok() -> . { () }"[String]
+    )
+  , cons(
+    , (
+      , "unused_malformed_alias_image-1.kio"[String]
+      , "pkg alias_probe_pkg;\n\nbridge { alias_probe; provider; }"[String]
+      )
+    , cons(
+      , (
+        , "unused_malformed_alias_image-2.kio"[String]
+        , "mod provider;\n\npub type { Good : . { pub mk; pub get; }; };\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
 // Selecting the malformed alias as a callable member head is different: body
 // parsing needs a concrete terminal nominal and must reject the image.
-fn used_malformed_alias_image() -> String {
-  "mod alias_probe;\n\ntype Bad = missing.Missing;\n\npub fn broken() -> . { "
-  "Bad.mk(()) }\n\npkg alias_probe_pkg;\n\nbridge { alias_probe; }\n"[String]
+fn used_malformed_alias_image() -> Sources {
+  cons(
+  , (
+    , "used_malformed_alias_image-0.kio"[String]
+    , "mod alias_probe;\n\ntype Bad = missing.Missing;\n\npub fn broken() -> . { "
+      "Bad.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "used_malformed_alias_image-1.kio"[String]
+      , "pkg alias_probe_pkg;\n\nbridge { alias_probe; }\n"[String]
+      )
+    , nil[String & String]
+    )
+  )
 }
 
 // The declarations are written in legal lexical order. Resolving the final
 // alias still crosses every preceding identity-only edge.
-fn long_identity_alias_chain_image() -> String {
-  "mod alias_chain;\n\nimport provider as p;\n\ntype Forward0 = p.Terminal;\n"
-  "type Forward1 = Forward0;\ntype Forward2 = Forward1;\ntype Forward3 = "
-  "Forward2;\ntype Forward4 = Forward3;\ntype Forward5 = Forward4;\ntype "
-  "Forward6 = Forward5;\ntype Forward7 = Forward6;\ntype Forward8 = Forward7;\n"
-  "type Forward9 = Forward8;\ntype Forward10 = Forward9;\ntype Forward11 = "
-  "Forward10;\ntype Forward12 = Forward11;\ntype Forward13 = Forward12;\ntype "
-  "Forward14 = Forward13;\ntype Forward15 = Forward14;\ntype Forward16 = "
-  "Forward15;\ntype Forward17 = Forward16;\ntype Forward18 = Forward17;\ntype "
-  "Forward19 = Forward18;\ntype Forward20 = Forward19;\ntype Forward21 = "
-  "Forward20;\ntype Forward22 = Forward21;\ntype Forward23 = Forward22;\ntype "
-  "Forward24 = Forward23;\ntype Forward25 = Forward24;\ntype Forward26 = "
-  "Forward25;\ntype Forward27 = Forward26;\ntype Forward28 = Forward27;\ntype "
-  "Forward29 = Forward28;\ntype Forward30 = Forward29;\ntype Forward31 = "
-  "Forward30;\ntype Forward32 = Forward31;\ntype Forward33 = Forward32;\ntype "
-  "Forward34 = Forward33;\ntype Forward35 = Forward34;\ntype Forward36 = "
-  "Forward35;\ntype Forward37 = Forward36;\ntype Forward38 = Forward37;\ntype "
-  "Forward39 = Forward38;\ntype Forward40 = Forward39;\ntype Forward41 = "
-  "Forward40;\ntype Forward42 = Forward41;\ntype Forward43 = Forward42;\ntype "
-  "Forward44 = Forward43;\ntype Forward45 = Forward44;\ntype Forward46 = "
-  "Forward45;\ntype Forward47 = Forward46;\ntype Forward48 = Forward47;\ntype "
-  "Forward49 = Forward48;\ntype Forward50 = Forward49;\ntype Forward51 = "
-  "Forward50;\ntype Forward52 = Forward51;\ntype Forward53 = Forward52;\ntype "
-  "Forward54 = Forward53;\ntype Forward55 = Forward54;\ntype Forward56 = "
-  "Forward55;\ntype Forward57 = Forward56;\ntype Forward58 = Forward57;\ntype "
-  "Forward59 = Forward58;\ntype Forward60 = Forward59;\ntype Forward61 = "
-  "Forward60;\ntype Forward62 = Forward61;\ntype Forward63 = Forward62;\n\npub "
-  "fn run() -> . { Forward63.mk(()) }\n\npkg alias_chain_pkg;\n\nbridge { "
-  "alias_chain; provider; }\n\nmod provider;\n\npub type { Terminal : . { pub "
-  "mk; pub get; }; };\n"[String]
+fn long_identity_alias_chain_image() -> Sources {
+  cons(
+  , (
+    , "long_identity_alias_chain_image-0.kio"[String]
+    , "mod alias_chain;\n\nimport provider as p;\n\ntype Forward0 = p.Terminal;\n"
+      "type Forward1 = Forward0;\ntype Forward2 = Forward1;\ntype Forward3 = "
+      "Forward2;\ntype Forward4 = Forward3;\ntype Forward5 = Forward4;\ntype "
+      "Forward6 = Forward5;\ntype Forward7 = Forward6;\ntype Forward8 = Forward7;\n"
+      "type Forward9 = Forward8;\ntype Forward10 = Forward9;\ntype Forward11 = "
+      "Forward10;\ntype Forward12 = Forward11;\ntype Forward13 = Forward12;\ntype "
+      "Forward14 = Forward13;\ntype Forward15 = Forward14;\ntype Forward16 = "
+      "Forward15;\ntype Forward17 = Forward16;\ntype Forward18 = Forward17;\ntype "
+      "Forward19 = Forward18;\ntype Forward20 = Forward19;\ntype Forward21 = "
+      "Forward20;\ntype Forward22 = Forward21;\ntype Forward23 = Forward22;\ntype "
+      "Forward24 = Forward23;\ntype Forward25 = Forward24;\ntype Forward26 = "
+      "Forward25;\ntype Forward27 = Forward26;\ntype Forward28 = Forward27;\ntype "
+      "Forward29 = Forward28;\ntype Forward30 = Forward29;\ntype Forward31 = "
+      "Forward30;\ntype Forward32 = Forward31;\ntype Forward33 = Forward32;\ntype "
+      "Forward34 = Forward33;\ntype Forward35 = Forward34;\ntype Forward36 = "
+      "Forward35;\ntype Forward37 = Forward36;\ntype Forward38 = Forward37;\ntype "
+      "Forward39 = Forward38;\ntype Forward40 = Forward39;\ntype Forward41 = "
+      "Forward40;\ntype Forward42 = Forward41;\ntype Forward43 = Forward42;\ntype "
+      "Forward44 = Forward43;\ntype Forward45 = Forward44;\ntype Forward46 = "
+      "Forward45;\ntype Forward47 = Forward46;\ntype Forward48 = Forward47;\ntype "
+      "Forward49 = Forward48;\ntype Forward50 = Forward49;\ntype Forward51 = "
+      "Forward50;\ntype Forward52 = Forward51;\ntype Forward53 = Forward52;\ntype "
+      "Forward54 = Forward53;\ntype Forward55 = Forward54;\ntype Forward56 = "
+      "Forward55;\ntype Forward57 = Forward56;\ntype Forward58 = Forward57;\ntype "
+      "Forward59 = Forward58;\ntype Forward60 = Forward59;\ntype Forward61 = "
+      "Forward60;\ntype Forward62 = Forward61;\ntype Forward63 = Forward62;\n\npub "
+      "fn run() -> . { Forward63.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "long_identity_alias_chain_image-1.kio"[String]
+      , "pkg alias_chain_pkg;\n\nbridge { alias_chain; provider; }"[String]
+      )
+    , cons(
+      , (
+        , "long_identity_alias_chain_image-2.kio"[String]
+        , "mod provider;\n\npub type { Terminal : . { pub mk; pub get; }; };\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn unused_identity_alias_cycle_image() -> String {
-  "mod alias_cycle;\n\nrec { type Left = Right; type Right = Left; }\n\npub fn "
-  "ok() -> . { () }\n\npkg alias_cycle_pkg;\n\nbridge { alias_cycle; }\n"[String]
+fn unused_identity_alias_cycle_image() -> Sources {
+  cons(
+  , (
+    , "unused_identity_alias_cycle_image-0.kio"[String]
+    , "mod alias_cycle;\n\nrec { type Left = Right; type Right = Left; }\n\npub fn "
+      "ok() -> . { () }"[String]
+    )
+  , cons(
+    , (
+      , "unused_identity_alias_cycle_image-1.kio"[String]
+      , "pkg alias_cycle_pkg;\n\nbridge { alias_cycle; }\n"[String]
+      )
+    , nil[String & String]
+    )
+  )
 }
 
-fn used_identity_alias_cycle_image() -> String {
-  "mod alias_cycle;\n\nrec { type Left = Right; type Right = Left; }\n\npub fn "
-  "broken() -> . { Left.mk(()) }\n\npkg alias_cycle_pkg;\n\nbridge { "
-  "alias_cycle; }\n"[String]
+fn used_identity_alias_cycle_image() -> Sources {
+  cons(
+  , (
+    , "used_identity_alias_cycle_image-0.kio"[String]
+    , "mod alias_cycle;\n\nrec { type Left = Right; type Right = Left; }\n\npub fn "
+      "broken() -> . { Left.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "used_identity_alias_cycle_image-1.kio"[String]
+      , "pkg alias_cycle_pkg;\n\nbridge { alias_cycle; }\n"[String]
+      )
+    , nil[String & String]
+    )
+  )
 }
 
-fn parenthesized_identity_alias_image() -> String {
-  "mod alias_grouped;\n\nimport provider as p;\n\ntype Wrapped[A] = "
-  "((p.Terminal[((A))]));\n\npub fn run() -> . { "
-  "Wrapped.get[.](Wrapped.mk[.](())) }\n\npkg alias_grouped_pkg;\n\nbridge { "
-  "alias_grouped; provider; }\n\nmod provider;\n\npub type { Terminal[A] : A { "
-  "pub mk; pub get; }; };\n"[String]
+fn parenthesized_identity_alias_image() -> Sources {
+  cons(
+  , (
+    , "parenthesized_identity_alias_image-0.kio"[String]
+    , "mod alias_grouped;\n\nimport provider as p;\n\ntype Wrapped[A] = "
+      "((p.Terminal[((A))]));\n\npub fn run() -> . { "
+      "Wrapped.get[.](Wrapped.mk[.](())) }"[String]
+    )
+  , cons(
+    , (
+      , "parenthesized_identity_alias_image-1.kio"[String]
+      , "pkg alias_grouped_pkg;\n\nbridge { alias_grouped; provider; }"[String]
+      )
+    , cons(
+      , (
+        , "parenthesized_identity_alias_image-2.kio"[String]
+        , "mod provider;\n\npub type { Terminal[A] : A { pub mk; pub get; }; };\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn grouped_structural_alias_image() -> String {
-  "mod alias_grouped_bad;\n\nimport provider as p;\n\ntype Wrapped = "
-  "((p.Terminal & .));\n\npub fn broken() -> . { Wrapped.mk(()) }\n\npkg "
-  "alias_grouped_bad_pkg;\n\nbridge { alias_grouped_bad; provider; }\n\nmod "
-  "provider;\n\npub type { Terminal : . { pub mk; pub get; }; };\n"[String]
+fn grouped_structural_alias_image() -> Sources {
+  cons(
+  , (
+    , "grouped_structural_alias_image-0.kio"[String]
+    , "mod alias_grouped_bad;\n\nimport provider as p;\n\ntype Wrapped = "
+      "((p.Terminal & .));\n\npub fn broken() -> . { Wrapped.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "grouped_structural_alias_image-1.kio"[String]
+      , "pkg alias_grouped_bad_pkg;\n\nbridge { alias_grouped_bad; provider; }"[String]
+      )
+    , cons(
+      , (
+        , "grouped_structural_alias_image-2.kio"[String]
+        , "mod provider;\n\npub type { Terminal : . { pub mk; pub get; }; };\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn grouped_partial_alias_image() -> String {
-  "mod alias_grouped_partial;\n\nimport provider as p;\n\ntype Wrapped[A][B] = "
-  "((p.Terminal[A]));\n\npub fn broken() -> . { Wrapped.mk[.][.](()) }\n\npkg "
-  "alias_grouped_partial_pkg;\n\nbridge { alias_grouped_partial; provider; }\n\n"
-  "mod provider;\n\npub type { Terminal[A][B] : . { pub mk; pub get; }; };\n"[String]
+fn grouped_partial_alias_image() -> Sources {
+  cons(
+  , (
+    , "grouped_partial_alias_image-0.kio"[String]
+    , "mod alias_grouped_partial;\n\nimport provider as p;\n\ntype Wrapped[A][B] = "
+      "((p.Terminal[A]));\n\npub fn broken() -> . { Wrapped.mk[.][.](()) }"[String]
+    )
+  , cons(
+    , (
+      , "grouped_partial_alias_image-1.kio"[String]
+      , "pkg alias_grouped_partial_pkg;\n\nbridge { alias_grouped_partial; "
+        "provider; }"[String]
+      )
+    , cons(
+      , (
+        , "grouped_partial_alias_image-2.kio"[String]
+        , "mod provider;\n\npub type { Terminal[A][B] : . { pub mk; pub get; }; };\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn grouped_reordered_alias_image() -> String {
-  "mod alias_grouped_reordered;\n\nimport provider as p;\n\ntype Wrapped[A][B] "
-  "= ((p.Terminal[B][A]));\n\npub fn broken() -> . { Wrapped.mk[.][.](()) }\n\n"
-  "pkg alias_grouped_reordered_pkg;\n\nbridge { alias_grouped_reordered; "
-  "provider; }\n\nmod provider;\n\npub type { Terminal[A][B] : . { pub mk; pub "
-  "get; }; };\n"[String]
+fn grouped_reordered_alias_image() -> Sources {
+  cons(
+  , (
+    , "grouped_reordered_alias_image-0.kio"[String]
+    , "mod alias_grouped_reordered;\n\nimport provider as p;\n\ntype Wrapped[A][B] "
+      "= ((p.Terminal[B][A]));\n\npub fn broken() -> . { Wrapped.mk[.][.](()) }"[String]
+    )
+  , cons(
+    , (
+      , "grouped_reordered_alias_image-1.kio"[String]
+      , "pkg alias_grouped_reordered_pkg;\n\nbridge { alias_grouped_reordered; "
+        "provider; }"[String]
+      )
+    , cons(
+      , (
+        , "grouped_reordered_alias_image-2.kio"[String]
+        , "mod provider;\n\npub type { Terminal[A][B] : . { pub mk; pub get; }; };\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn higher_kind_identity_alias_image() -> String {
-  "mod alias_higher; import provider as p; type Wrapped[*F] = "
-  "p.Terminal[F]; fn run[*G]() -> . { Wrapped.get[G](Wrapped.mk[G](())) } "
-  "pkg alias_higher_pkg; bridge { alias_higher; provider; } mod provider; "
-  "pub type { Terminal[*F] : . { pub mk; pub get; }; };"[String]
+fn higher_kind_identity_alias_image() -> Sources {
+  cons(
+  , (
+    , "higher_kind_identity_alias_image-0.kio"[String]
+    , "mod alias_higher; import provider as p; type Wrapped[*F] = "
+      "p.Terminal[F]; fn run[*G]() -> . { Wrapped.get[G](Wrapped.mk[G](())) }"[String]
+    )
+  , cons(
+    , (
+      , "higher_kind_identity_alias_image-1.kio"[String]
+      , "pkg alias_higher_pkg; bridge { alias_higher; provider; }"[String]
+      )
+    , cons(
+      , (
+        , "higher_kind_identity_alias_image-2.kio"[String]
+        , "mod provider; pub type { Terminal[*F] : . { pub mk; pub get; }; };"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn mismatched_kind_identity_alias_image() -> String {
-  "mod alias_wrong_kind; import provider as p; type Wrapped[F] = "
-  "p.Terminal[F]; fn run() -> . { Wrapped.mk[.](()) } pkg "
-  "alias_wrong_kind_pkg; bridge { alias_wrong_kind; provider; } mod "
-  "provider; pub type { Terminal[*F] : . { pub mk; pub get; }; };"[String]
+fn mismatched_kind_identity_alias_image() -> Sources {
+  cons(
+  , (
+    , "mismatched_kind_identity_alias_image-0.kio"[String]
+    , "mod alias_wrong_kind; import provider as p; type Wrapped[F] = "
+      "p.Terminal[F]; fn run() -> . { Wrapped.mk[.](()) }"[String]
+    )
+  , cons(
+    , (
+      , "mismatched_kind_identity_alias_image-1.kio"[String]
+      , "pkg alias_wrong_kind_pkg; bridge { alias_wrong_kind; provider; }"[String]
+      )
+    , cons(
+      , (
+        , "mismatched_kind_identity_alias_image-2.kio"[String]
+        , "mod provider; pub type { Terminal[*F] : . { pub mk; pub get; }; };"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn extra_identity_alias_argument_image() -> String {
-  "mod alias_extra; import provider as p; type Wrapped[A] = "
-  "p.Terminal[A][A]; fn run() -> . { Wrapped.mk[.](()) } pkg "
-  "alias_extra_pkg; bridge { alias_extra; provider; } mod provider; pub "
-  "type { Terminal[A] : . { pub mk; pub get; }; };"[String]
+fn extra_identity_alias_argument_image() -> Sources {
+  cons(
+  , (
+    , "extra_identity_alias_argument_image-0.kio"[String]
+    , "mod alias_extra; import provider as p; type Wrapped[A] = "
+      "p.Terminal[A][A]; fn run() -> . { Wrapped.mk[.](()) }"[String]
+    )
+  , cons(
+    , (
+      , "extra_identity_alias_argument_image-1.kio"[String]
+      , "pkg alias_extra_pkg; bridge { alias_extra; provider; }"[String]
+      )
+    , cons(
+      , (
+        , "extra_identity_alias_argument_image-2.kio"[String]
+        , "mod provider; pub type { Terminal[A] : . { pub mk; pub get; }; };"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn empty_identity_alias_argument_image() -> String {
-  "mod alias_empty; import provider as p; type Wrapped[A] = p.Terminal[]; "
-  "fn run() -> . { Wrapped.mk[.](()) } pkg alias_empty_pkg; bridge { "
-  "alias_empty; provider; } mod provider; pub type { Terminal[A] : . { pub "
-  "mk; pub get; }; };"[String]
+fn empty_identity_alias_argument_image() -> Sources {
+  cons(
+  , (
+    , "empty_identity_alias_argument_image-0.kio"[String]
+    , "mod alias_empty; import provider as p; type Wrapped[A] = p.Terminal[]; "
+      "fn run() -> . { Wrapped.mk[.](()) }"[String]
+    )
+  , cons(
+    , (
+      , "empty_identity_alias_argument_image-1.kio"[String]
+      , "pkg alias_empty_pkg; bridge { alias_empty; provider; }"[String]
+      )
+    , cons(
+      , (
+        , "empty_identity_alias_argument_image-2.kio"[String]
+        , "mod provider; pub type { Terminal[A] : . { pub mk; pub get; }; };"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn multiple_identity_alias_arguments_image() -> String {
-  "mod alias_multiple; import provider as p; type Wrapped[A][B] = "
-  "p.Terminal[A, B]; fn run() -> . { Wrapped.mk[.][.](()) } pkg "
-  "alias_multiple_pkg; bridge { alias_multiple; provider; } mod provider; "
-  "pub type { Terminal[A][B] : . { pub mk; pub get; }; };"[String]
+fn multiple_identity_alias_arguments_image() -> Sources {
+  cons(
+  , (
+    , "multiple_identity_alias_arguments_image-0.kio"[String]
+    , "mod alias_multiple; import provider as p; type Wrapped[A][B] = "
+      "p.Terminal[A, B]; fn run() -> . { Wrapped.mk[.][.](()) }"[String]
+    )
+  , cons(
+    , (
+      , "multiple_identity_alias_arguments_image-1.kio"[String]
+      , "pkg alias_multiple_pkg; bridge { alias_multiple; provider; }"[String]
+      )
+    , cons(
+      , (
+        , "multiple_identity_alias_arguments_image-2.kio"[String]
+        , "mod provider; pub type { Terminal[A][B] : . { pub mk; pub get; }; };"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn private_source_alias_image() -> String {
-  "mod alias_private_source;\n\nimport provider as p;\n\npub fn broken() -> . { "
-  "p.Wrapped.mk(()) }\n\npkg alias_private_source_pkg;\n\nbridge { "
-  "alias_private_source; provider; }\n\nmod provider;\n\npub type { Terminal : "
-  ". { pub mk; pub get; }; };\ntype Wrapped = Terminal;\n"[String]
+fn private_source_alias_image() -> Sources {
+  cons(
+  , (
+    , "private_source_alias_image-0.kio"[String]
+    , "mod alias_private_source;\n\nimport provider as p;\n\npub fn broken() -> . { "
+      "p.Wrapped.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "private_source_alias_image-1.kio"[String]
+      , "pkg alias_private_source_pkg;\n\nbridge { alias_private_source; provider; "
+        "}"[String]
+      )
+    , cons(
+      , (
+        , "private_source_alias_image-2.kio"[String]
+        , "mod provider;\n\npub type { Terminal : . { pub mk; pub get; }; };\ntype "
+          "Wrapped = Terminal;\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn private_terminal_constructor_image() -> String {
-  "mod alias_private_constructor;\n\nimport provider as p;\n\npub fn broken() "
-  "-> . { p.Wrapped.mk(()) }\n\npkg alias_private_constructor_pkg;\n\nbridge { "
-  "alias_private_constructor; provider; }\n\nmod provider;\n\npub type { "
-  "Terminal : . { mk; pub get; }; };\npub type Wrapped = Terminal;\n"[String]
+fn private_terminal_constructor_image() -> Sources {
+  cons(
+  , (
+    , "private_terminal_constructor_image-0.kio"[String]
+    , "mod alias_private_constructor;\n\nimport provider as p;\n\npub fn broken() "
+      "-> . { p.Wrapped.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "private_terminal_constructor_image-1.kio"[String]
+      , "pkg alias_private_constructor_pkg;\n\nbridge { alias_private_constructor; "
+        "provider; }"[String]
+      )
+    , cons(
+      , (
+        , "private_terminal_constructor_image-2.kio"[String]
+        , "mod provider;\n\npub type { Terminal : . { mk; pub get; }; };\npub type "
+          "Wrapped = Terminal;\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn public_terminal_projector_image() -> String {
-  "mod alias_public_projector;\n\nimport provider as p;\n\npub fn run() -> . { "
-  "p.Wrapped.get(p.seed()) }\n\npkg alias_public_projector_pkg;\n\nbridge { "
-  "alias_public_projector; provider; }\n\nmod provider;\n\npub type { Terminal "
-  ": . { mk; pub get; }; };\npub type Wrapped = Terminal;\npub fn seed() -> "
-  "Terminal { Terminal.mk(()) }\n"[String]
+fn public_terminal_projector_image() -> Sources {
+  cons(
+  , (
+    , "public_terminal_projector_image-0.kio"[String]
+    , "mod alias_public_projector;\n\nimport provider as p;\n\npub fn run() -> . { "
+      "p.Wrapped.get(p.seed()) }"[String]
+    )
+  , cons(
+    , (
+      , "public_terminal_projector_image-1.kio"[String]
+      , "pkg alias_public_projector_pkg;\n\nbridge { alias_public_projector; "
+        "provider; }"[String]
+      )
+    , cons(
+      , (
+        , "public_terminal_projector_image-2.kio"[String]
+        , "mod provider;\n\npub type { Terminal : . { mk; pub get; }; };\npub type "
+          "Wrapped = Terminal;\npub fn seed() -> Terminal { Terminal.mk(()) }\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn structural_alias_collision_image() -> String {
-  "mod structural_alias_collision;\n\nimport provider {type T}\n\ntype T = . & "
-  ".;\n\npub fn broken() -> . { T.mk(()) }\n\npkg "
-  "structural_alias_collision_pkg;\n\nbridge { structural_alias_collision; "
-  "provider; }\n\nmod provider;\n\npub type { Remote : . { pub mk; pub get; }; "
-  "};\npub type T = Remote;\n"[String]
+fn structural_alias_collision_image() -> Sources {
+  cons(
+  , (
+    , "structural_alias_collision_image-0.kio"[String]
+    , "mod structural_alias_collision;\n\nimport provider {type T}\n\ntype T = . & "
+      ".;\n\npub fn broken() -> . { T.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "structural_alias_collision_image-1.kio"[String]
+      , "pkg structural_alias_collision_pkg;\n\nbridge { "
+        "structural_alias_collision; provider; }"[String]
+      )
+    , cons(
+      , (
+        , "structural_alias_collision_image-2.kio"[String]
+        , "mod provider;\n\npub type { Remote : . { pub mk; pub get; }; };\npub type T "
+          "= Remote;\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn partial_alias_collision_image() -> String {
-  "mod partial_alias_collision;\n\nimport provider {type T}\nimport local as "
-  "l;\n\ntype T[A][B] = l.Local[A];\n\npub fn broken() -> . { T.mk[.][.](()) }\n\n"
-  "pkg partial_alias_collision_pkg;\n\nbridge { partial_alias_collision; "
-  "provider; local; }\n\nmod provider;\n\npub type { Remote[A][B] : . { pub mk; "
-  "pub get; }; };\npub type T[A][B] = Remote[A][B];\n\nmod local;\n\npub type { "
-  "Local[A][B] : . { pub mk; pub get; }; };\n"[String]
+fn partial_alias_collision_image() -> Sources {
+  cons(
+  , (
+    , "partial_alias_collision_image-0.kio"[String]
+    , "mod partial_alias_collision;\n\nimport provider {type T}\nimport local as "
+      "l;\n\ntype T[A][B] = l.Local[A];\n\npub fn broken() -> . { T.mk[.][.](()) }"[String]
+    )
+  , cons(
+    , (
+      , "partial_alias_collision_image-1.kio"[String]
+      , "pkg partial_alias_collision_pkg;\n\nbridge { partial_alias_collision; "
+        "provider; local; }"[String]
+      )
+    , cons(
+      , (
+        , "partial_alias_collision_image-2.kio"[String]
+        , "mod provider;\n\npub type { Remote[A][B] : . { pub mk; pub get; }; };\npub "
+          "type T[A][B] = Remote[A][B];"[String]
+        )
+      , cons(
+        , (
+          , "partial_alias_collision_image-3.kio"[String]
+          , "mod local;\n\npub type { Local[A][B] : . { pub mk; pub get; }; };\n"[String]
+          )
+        , nil[String & String]
+        )
+      )
+    )
+  )
 }
 
-fn reordered_alias_collision_image() -> String {
-  "mod reordered_alias_collision;\n\nimport provider {type T}\nimport local as "
-  "l;\n\ntype T[A][B] = l.Local[B][A];\n\npub fn broken() -> . { T.mk[.][.](()) "
-  "}\n\npkg reordered_alias_collision_pkg;\n\nbridge { "
-  "reordered_alias_collision; provider; local; }\n\nmod provider;\n\npub type { "
-  "Remote[A][B] : . { pub mk; pub get; }; };\npub type T[A][B] = "
-  "Remote[A][B];\n\nmod local;\n\npub type { Local[A][B] : . { pub mk; pub get; "
-  "}; };\n"[String]
+fn reordered_alias_collision_image() -> Sources {
+  cons(
+  , (
+    , "reordered_alias_collision_image-0.kio"[String]
+    , "mod reordered_alias_collision;\n\nimport provider {type T}\nimport local as "
+      "l;\n\ntype T[A][B] = l.Local[B][A];\n\npub fn broken() -> . { T.mk[.][.](()) "
+      "}"[String]
+    )
+  , cons(
+    , (
+      , "reordered_alias_collision_image-1.kio"[String]
+      , "pkg reordered_alias_collision_pkg;\n\nbridge { reordered_alias_collision; "
+        "provider; local; }"[String]
+      )
+    , cons(
+      , (
+        , "reordered_alias_collision_image-2.kio"[String]
+        , "mod provider;\n\npub type { Remote[A][B] : . { pub mk; pub get; }; };\npub "
+          "type T[A][B] = Remote[A][B];"[String]
+        )
+      , cons(
+        , (
+          , "reordered_alias_collision_image-3.kio"[String]
+          , "mod local;\n\npub type { Local[A][B] : . { pub mk; pub get; }; };\n"[String]
+          )
+        , nil[String & String]
+        )
+      )
+    )
+  )
 }
 
-fn host_type_collision_image() -> String {
-  "mod host_type_collision;\n\nimport provider {type T}\n\nhost type T;\n\npub fn "
-  "broken() -> . { T.mk(()) }\n\npkg host_type_collision_pkg;\n\nbridge { "
-  "host_type_collision; provider; }\n\nmod provider;\n\npub type { Remote : . { "
-  "pub mk; pub get; }; };\npub type T = Remote;\n"[String]
+fn host_type_collision_image() -> Sources {
+  cons(
+  , (
+    , "host_type_collision_image-0.kio"[String]
+    , "mod host_type_collision;\n\nimport provider {type T}\n\nhost type T;\n\npub fn "
+      "broken() -> . { T.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "host_type_collision_image-1.kio"[String]
+      , "pkg host_type_collision_pkg;\n\nbridge { host_type_collision; provider; }"[String]
+      )
+    , cons(
+      , (
+        , "host_type_collision_image-2.kio"[String]
+        , "mod provider;\n\npub type { Remote : . { pub mk; pub get; }; };\npub type T "
+          "= Remote;\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn selective_literal_newtype_conflict_image() -> String {
-  "mod literal_conflict;\n\nimport p1 {type T}\nimport p2 {type T}\n\npub fn "
-  "broken() -> . { T.mk(()) }\n\npkg literal_conflict_pkg;\n\nbridge { "
-  "literal_conflict; p1; p2; }\n\nmod p1;\n\npub type { T : . { pub mk; pub "
-  "get; }; };\n\nmod p2;\n\npub type { T : . { pub mk; pub get; }; };\n"[String]
+fn selective_literal_newtype_conflict_image() -> Sources {
+  cons(
+  , (
+    , "selective_literal_newtype_conflict_image-0.kio"[String]
+    , "mod literal_conflict;\n\nimport p1 {type T}\nimport p2 {type T}\n\npub fn "
+      "broken() -> . { T.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "selective_literal_newtype_conflict_image-1.kio"[String]
+      , "pkg literal_conflict_pkg;\n\nbridge { literal_conflict; p1; p2; }"[String]
+      )
+    , cons(
+      , (
+        , "selective_literal_newtype_conflict_image-2.kio"[String]
+        , "mod p1;\n\npub type { T : . { pub mk; pub get; }; };"[String]
+        )
+      , cons(
+        , (
+          , "selective_literal_newtype_conflict_image-3.kio"[String]
+          , "mod p2;\n\npub type { T : . { pub mk; pub get; }; };\n"[String]
+          )
+        , nil[String & String]
+        )
+      )
+    )
+  )
 }
 
-fn repeated_literal_newtype_origin_image() -> String {
-  "mod repeated_literal;\n\nimport provider {type T}\nimport provider {type T}\n\n"
-  "pub fn run() -> . { T.get(T.mk(())) }\n\npkg repeated_literal_pkg;\n\nbridge "
-  "{ repeated_literal; provider; }\n\nmod provider;\n\npub type { T : . { pub "
-  "mk; pub get; }; };\n"[String]
+fn repeated_literal_newtype_origin_image() -> Sources {
+  cons(
+  , (
+    , "repeated_literal_newtype_origin_image-0.kio"[String]
+    , "mod repeated_literal;\n\nimport provider {type T}\nimport provider {type T}\n\n"
+      "pub fn run() -> . { T.get(T.mk(())) }"[String]
+    )
+  , cons(
+    , (
+      , "repeated_literal_newtype_origin_image-1.kio"[String]
+      , "pkg repeated_literal_pkg;\n\nbridge { repeated_literal; provider; }"[String]
+      )
+    , cons(
+      , (
+        , "repeated_literal_newtype_origin_image-2.kio"[String]
+        , "mod provider;\n\npub type { T : . { pub mk; pub get; }; };\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn local_import_literal_newtype_conflict_image() -> String {
-  "mod local_literal_conflict;\n\nimport provider {type T}\n\ntype { T : . { "
-  "mk; get; }; };\n\npub fn broken() -> . { T.mk(()) }\n\npkg "
-  "local_literal_conflict_pkg;\n\nbridge { local_literal_conflict; provider; "
-  "}\n\nmod provider;\n\npub type { T : . { pub mk; pub get; }; };\n"[String]
+fn local_import_literal_newtype_conflict_image() -> Sources {
+  cons(
+  , (
+    , "local_import_literal_newtype_conflict_image-0.kio"[String]
+    , "mod local_literal_conflict;\n\nimport provider {type T}\n\ntype { T : . { "
+      "mk; get; }; };\n\npub fn broken() -> . { T.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "local_import_literal_newtype_conflict_image-1.kio"[String]
+      , "pkg local_literal_conflict_pkg;\n\nbridge { local_literal_conflict; "
+        "provider; }"[String]
+      )
+    , cons(
+      , (
+        , "local_import_literal_newtype_conflict_image-2.kio"[String]
+        , "mod provider;\n\npub type { T : . { pub mk; pub get; }; };\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn duplicate_local_literal_newtype_image() -> String {
-  "mod duplicate_local_literal;\n\ntype { T : . { mk; get; }; };\ntype { T : . "
-  "{ mk; get; }; };\n\npub fn broken() -> . { T.mk(()) }\n\npkg "
-  "duplicate_local_literal_pkg;\n\nbridge { duplicate_local_literal; }\n"[String]
+fn duplicate_local_literal_newtype_image() -> Sources {
+  cons(
+  , (
+    , "duplicate_local_literal_newtype_image-0.kio"[String]
+    , "mod duplicate_local_literal;\n\ntype { T : . { mk; get; }; };\ntype { T : . "
+      "{ mk; get; }; };\n\npub fn broken() -> . { T.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "duplicate_local_literal_newtype_image-1.kio"[String]
+      , "pkg duplicate_local_literal_pkg;\n\nbridge { duplicate_local_literal; }\n"[String]
+      )
+    , nil[String & String]
+    )
+  )
 }
 
-fn distinct_local_literal_newtypes_image() -> String {
-  "mod distinct_local_literals;\n\ntype { Left : . { mk; get; }; };\ntype { "
-  "Right : . { mk; get; }; };\n\npub fn run() -> . { Left.get(Left.mk(())); "
-  "Right.get(Right.mk(())); () }\n\npkg distinct_local_literals_pkg;\n\nbridge "
-  "{ distinct_local_literals; }\n"[String]
+fn distinct_local_literal_newtypes_image() -> Sources {
+  cons(
+  , (
+    , "distinct_local_literal_newtypes_image-0.kio"[String]
+    , "mod distinct_local_literals;\n\ntype { Left : . { mk; get; }; };\ntype { "
+      "Right : . { mk; get; }; };\n\npub fn run() -> . { Left.get(Left.mk(())); "
+      "Right.get(Right.mk(())); () }"[String]
+    )
+  , cons(
+    , (
+      , "distinct_local_literal_newtypes_image-1.kio"[String]
+      , "pkg distinct_local_literals_pkg;\n\nbridge { distinct_local_literals; }\n"[String]
+      )
+    , nil[String & String]
+    )
+  )
 }
 
-fn structural_local_import_literal_collision_image() -> String {
-  "mod structural_local_literal_import;\n\nimport provider {type T}\n\ntype T = "
-  ". & .;\n\npub fn broken() -> . { T.mk(()) }\n\npkg "
-  "structural_local_literal_import_pkg;\n\nbridge { "
-  "structural_local_literal_import; provider; }\n\nmod provider;\n\npub type { "
-  "T : . { pub mk; pub get; }; };\n"[String]
+fn structural_local_import_literal_collision_image() -> Sources {
+  cons(
+  , (
+    , "structural_local_import_literal_collision_image-0.kio"[String]
+    , "mod structural_local_literal_import;\n\nimport provider {type T}\n\ntype T = "
+      ". & .;\n\npub fn broken() -> . { T.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "structural_local_import_literal_collision_image-1.kio"[String]
+      , "pkg structural_local_literal_import_pkg;\n\nbridge { "
+        "structural_local_literal_import; provider; }"[String]
+      )
+    , cons(
+      , (
+        , "structural_local_import_literal_collision_image-2.kio"[String]
+        , "mod provider;\n\npub type { T : . { pub mk; pub get; }; };\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn literal_local_import_structural_collision_image() -> String {
-  "mod literal_local_structural_import;\n\nimport provider {type T}\n\ntype { T "
-  ": . { mk; get; }; };\n\npub fn broken() -> . { T.mk(()) }\n\npkg "
-  "literal_local_structural_import_pkg;\n\nbridge { "
-  "literal_local_structural_import; provider; }\n\nmod provider;\n\npub type T "
-  "= . & .;\n"[String]
+fn literal_local_import_structural_collision_image() -> Sources {
+  cons(
+  , (
+    , "literal_local_import_structural_collision_image-0.kio"[String]
+    , "mod literal_local_structural_import;\n\nimport provider {type T}\n\ntype { T "
+      ": . { mk; get; }; };\n\npub fn broken() -> . { T.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "literal_local_import_structural_collision_image-1.kio"[String]
+      , "pkg literal_local_structural_import_pkg;\n\nbridge { "
+        "literal_local_structural_import; provider; }"[String]
+      )
+    , cons(
+      , (
+        , "literal_local_import_structural_collision_image-2.kio"[String]
+        , "mod provider;\n\npub type T = . & .;\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn host_local_import_literal_collision_image() -> String {
-  "mod host_local_literal_import;\n\nimport provider {type T}\n\nhost type T;\n\n"
-  "pub fn broken() -> . { T.mk(()) }\n\npkg host_local_literal_import_pkg;\n\n"
-  "bridge { host_local_literal_import; provider; }\n\nmod provider;\n\npub type "
-  "{ T : . { pub mk; pub get; }; };\n"[String]
+fn host_local_import_literal_collision_image() -> Sources {
+  cons(
+  , (
+    , "host_local_import_literal_collision_image-0.kio"[String]
+    , "mod host_local_literal_import;\n\nimport provider {type T}\n\nhost type T;\n\n"
+      "pub fn broken() -> . { T.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "host_local_import_literal_collision_image-1.kio"[String]
+      , "pkg host_local_literal_import_pkg;\n\nbridge { host_local_literal_import; "
+        "provider; }"[String]
+      )
+    , cons(
+      , (
+        , "host_local_import_literal_collision_image-2.kio"[String]
+        , "mod provider;\n\npub type { T : . { pub mk; pub get; }; };\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn literal_local_import_host_collision_image() -> String {
-  "mod literal_local_host_import;\n\nimport provider {type T}\n\ntype { T : . { "
-  "mk; get; }; };\n\npub fn broken() -> . { T.mk(()) }\n\npkg "
-  "literal_local_host_import_pkg;\n\nbridge { literal_local_host_import; "
-  "provider; }\n\nmod provider;\n\npub host type T;\n"[String]
+fn literal_local_import_host_collision_image() -> Sources {
+  cons(
+  , (
+    , "literal_local_import_host_collision_image-0.kio"[String]
+    , "mod literal_local_host_import;\n\nimport provider {type T}\n\ntype { T : . { "
+      "mk; get; }; };\n\npub fn broken() -> . { T.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "literal_local_import_host_collision_image-1.kio"[String]
+      , "pkg literal_local_host_import_pkg;\n\nbridge { literal_local_host_import; "
+        "provider; }"[String]
+      )
+    , cons(
+      , (
+        , "literal_local_import_host_collision_image-2.kio"[String]
+        , "mod provider;\n\npub host type T;\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn imported_literal_host_collision_image() -> String {
-  "mod imported_literal_host;\n\nimport literal_provider {type T}\nimport "
-  "host_provider {type T}\n\npub fn broken() -> . { T.mk(()) }\n\npkg "
-  "imported_literal_host_pkg;\n\nbridge { imported_literal_host; "
-  "host_provider; }\n\nmod literal_provider;\n\npub type { T : . { pub mk; pub "
-  "get; }; };\n\nmod host_provider;\n\npub host type T;\n"[String]
+fn imported_literal_host_collision_image() -> Sources {
+  cons(
+  , (
+    , "imported_literal_host_collision_image-0.kio"[String]
+    , "mod imported_literal_host;\n\nimport literal_provider {type T}\nimport "
+      "host_provider {type T}\n\npub fn broken() -> . { T.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "imported_literal_host_collision_image-1.kio"[String]
+      , "pkg imported_literal_host_pkg;\n\nbridge { imported_literal_host; "
+        "host_provider; }"[String]
+      )
+    , cons(
+      , (
+        , "imported_literal_host_collision_image-2.kio"[String]
+        , "mod literal_provider;\n\npub type { T : . { pub mk; pub get; }; };"[String]
+        )
+      , cons(
+        , (
+          , "imported_literal_host_collision_image-3.kio"[String]
+          , "mod host_provider;\n\npub host type T;\n"[String]
+          )
+        , nil[String & String]
+        )
+      )
+    )
+  )
 }
 
-fn imported_literal_structural_collision_image() -> String {
-  "mod imported_literal_structural;\n\nimport literal_provider {type T}\n"
-  "import structural_provider {type T}\n\npub fn broken() -> . { T.mk(()) }\n\n"
-  "pkg imported_literal_structural_pkg;\n\nbridge { "
-  "imported_literal_structural; }\n\nmod literal_provider;\n\npub type { T : . "
-  "{ pub mk; pub get; }; };\n\nmod structural_provider;\n\npub type T = . & .;\n"[String]
+fn imported_literal_structural_collision_image() -> Sources {
+  cons(
+  , (
+    , "imported_literal_structural_collision_image-0.kio"[String]
+    , "mod imported_literal_structural;\n\nimport literal_provider {type T}\n"
+      "import structural_provider {type T}\n\npub fn broken() -> . { T.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "imported_literal_structural_collision_image-1.kio"[String]
+      , "pkg imported_literal_structural_pkg;\n\nbridge { "
+        "imported_literal_structural; }"[String]
+      )
+    , cons(
+      , (
+        , "imported_literal_structural_collision_image-2.kio"[String]
+        , "mod literal_provider;\n\npub type { T : . { pub mk; pub get; }; };"[String]
+        )
+      , cons(
+        , (
+          , "imported_literal_structural_collision_image-3.kio"[String]
+          , "mod structural_provider;\n\npub type T = . & .;\n"[String]
+          )
+        , nil[String & String]
+        )
+      )
+    )
+  )
 }
 
-fn nonconflicting_structural_and_host_imports_image() -> String {
-  "mod nonconflicting_types;\n\nimport structural_provider {type Structural}\n"
-  "import host_provider {type Hosted}\n\ntype Local = . | .;\n\npub fn run() -> "
-  ". { () }\n\npkg nonconflicting_types_pkg;\n\nbridge { nonconflicting_types; "
-  "host_provider; }\n\nmod structural_provider;\n\npub type Structural = . & .;\n\n"
-  "mod host_provider;\n\npub host type Hosted;\n"[String]
+fn nonconflicting_structural_and_host_imports_image() -> Sources {
+  cons(
+  , (
+    , "nonconflicting_structural_and_host_imports_image-0.kio"[String]
+    , "mod nonconflicting_types;\n\nimport structural_provider {type Structural}\n"
+      "import host_provider {type Hosted}\n\ntype Local = . | .;\n\npub fn run() -> "
+      ". { () }"[String]
+    )
+  , cons(
+    , (
+      , "nonconflicting_structural_and_host_imports_image-1.kio"[String]
+      , "pkg nonconflicting_types_pkg;\n\nbridge { nonconflicting_types; "
+        "host_provider; }"[String]
+      )
+    , cons(
+      , (
+        , "nonconflicting_structural_and_host_imports_image-2.kio"[String]
+        , "mod structural_provider;\n\npub type Structural = . & .;"[String]
+        )
+      , cons(
+        , (
+          , "nonconflicting_structural_and_host_imports_image-3.kio"[String]
+          , "mod host_provider;\n\npub host type Hosted;\n"[String]
+          )
+        , nil[String & String]
+        )
+      )
+    )
+  )
 }
 
-fn selective_alias_conflict_image() -> String {
-  "mod alias_conflict;\n\nimport p1 {type T}\nimport p2 {type T}\n\npub fn "
-  "broken() -> . { T.mk(()) }\n\npkg alias_conflict_pkg;\n\nbridge { "
-  "alias_conflict; p1; p2; }\n\nmod p1;\n\npub type { Base1 : . { pub mk; pub "
-  "get; }; };\npub type T = Base1;\n\nmod p2;\n\npub type { Base2 : . { pub mk; "
-  "pub get; }; };\npub type T = Base2;\n"[String]
+fn selective_alias_conflict_image() -> Sources {
+  cons(
+  , (
+    , "selective_alias_conflict_image-0.kio"[String]
+    , "mod alias_conflict;\n\nimport p1 {type T}\nimport p2 {type T}\n\npub fn "
+      "broken() -> . { T.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "selective_alias_conflict_image-1.kio"[String]
+      , "pkg alias_conflict_pkg;\n\nbridge { alias_conflict; p1; p2; }"[String]
+      )
+    , cons(
+      , (
+        , "selective_alias_conflict_image-2.kio"[String]
+        , "mod p1;\n\npub type { Base1 : . { pub mk; pub get; }; };\npub type T = "
+          "Base1;"[String]
+        )
+      , cons(
+        , (
+          , "selective_alias_conflict_image-3.kio"[String]
+          , "mod p2;\n\npub type { Base2 : . { pub mk; pub get; }; };\npub type T = "
+            "Base2;\n"[String]
+          )
+        , nil[String & String]
+        )
+      )
+    )
+  )
 }
 
-fn selective_alias_literal_conflict_image() -> String {
-  "mod alias_literal_conflict;\n\nimport p1 {type T}\nimport p2 {type T}\n\npub "
-  "fn broken() -> . { T.mk(()) }\n\npkg alias_literal_conflict_pkg;\n\nbridge { "
-  "alias_literal_conflict; p1; p2; }\n\nmod p1;\n\npub type { Base1 : . { pub "
-  "mk; pub get; }; };\npub type T = Base1;\n\nmod p2;\n\npub type { T : . { pub "
-  "mk; pub get; }; };\n"[String]
+fn selective_alias_literal_conflict_image() -> Sources {
+  cons(
+  , (
+    , "selective_alias_literal_conflict_image-0.kio"[String]
+    , "mod alias_literal_conflict;\n\nimport p1 {type T}\nimport p2 {type T}\n\npub "
+      "fn broken() -> . { T.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "selective_alias_literal_conflict_image-1.kio"[String]
+      , "pkg alias_literal_conflict_pkg;\n\nbridge { alias_literal_conflict; p1; "
+        "p2; }"[String]
+      )
+    , cons(
+      , (
+        , "selective_alias_literal_conflict_image-2.kio"[String]
+        , "mod p1;\n\npub type { Base1 : . { pub mk; pub get; }; };\npub type T = "
+          "Base1;"[String]
+        )
+      , cons(
+        , (
+          , "selective_alias_literal_conflict_image-3.kio"[String]
+          , "mod p2;\n\npub type { T : . { pub mk; pub get; }; };\n"[String]
+          )
+        , nil[String & String]
+        )
+      )
+    )
+  )
 }
 
-fn three_way_alias_literal_conflict_image() -> String {
-  "mod three_way_alias_literal_conflict;\n\nimport p1 {type T}\nimport p2 "
-  "{type T}\nimport p3 {type T}\n\npub fn broken() -> . { T.mk(()) }\n\npkg "
-  "three_way_alias_literal_conflict_pkg;\n\nbridge { "
-  "three_way_alias_literal_conflict; p1; p2; p3; }\n\nmod p1;\n\npub type { T : "
-  ". { pub mk; pub get; }; };\n\nmod p2;\n\npub type { T : . { pub mk; pub get; "
-  "}; };\n\nmod p3;\n\nimport p2 as origin;\npub type T = origin.T;\n"[String]
+fn three_way_alias_literal_conflict_image() -> Sources {
+  cons(
+  , (
+    , "three_way_alias_literal_conflict_image-0.kio"[String]
+    , "mod three_way_alias_literal_conflict;\n\nimport p1 {type T}\nimport p2 "
+      "{type T}\nimport p3 {type T}\n\npub fn broken() -> . { T.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "three_way_alias_literal_conflict_image-1.kio"[String]
+      , "pkg three_way_alias_literal_conflict_pkg;\n\nbridge { "
+        "three_way_alias_literal_conflict; p1; p2; p3; }"[String]
+      )
+    , cons(
+      , (
+        , "three_way_alias_literal_conflict_image-2.kio"[String]
+        , "mod p1;\n\npub type { T : . { pub mk; pub get; }; };"[String]
+        )
+      , cons(
+        , (
+          , "three_way_alias_literal_conflict_image-3.kio"[String]
+          , "mod p2;\n\npub type { T : . { pub mk; pub get; }; };"[String]
+          )
+        , cons(
+          , (
+            , "three_way_alias_literal_conflict_image-4.kio"[String]
+            , "mod p3;\n\nimport p2 as origin;\npub type T = origin.T;\n"[String]
+            )
+          , nil[String & String]
+          )
+        )
+      )
+    )
+  )
 }
 
-fn three_way_alias_literal_conflict_reversed_image() -> String {
-  "mod three_way_alias_literal_conflict_reversed;\n\nimport p2 {type T}\n"
-  "import p1 {type T}\nimport p3 {type T}\n\npub fn broken() -> . { T.mk(()) }\n\n"
-  "pkg three_way_alias_literal_conflict_reversed_pkg;\n\nbridge { "
-  "three_way_alias_literal_conflict_reversed; p1; p2; p3; }\n\nmod p1;\n\npub "
-  "type { T : . { pub mk; pub get; }; };\n\nmod p2;\n\npub type { T : . { pub "
-  "mk; pub get; }; };\n\nmod p3;\n\nimport p2 as origin;\npub type T = origin.T;\n"[String]
+fn three_way_alias_literal_conflict_reversed_image() -> Sources {
+  cons(
+  , (
+    , "three_way_alias_literal_conflict_reversed_image-0.kio"[String]
+    , "mod three_way_alias_literal_conflict_reversed;\n\nimport p2 {type T}\n"
+      "import p1 {type T}\nimport p3 {type T}\n\npub fn broken() -> . { T.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "three_way_alias_literal_conflict_reversed_image-1.kio"[String]
+      , "pkg three_way_alias_literal_conflict_reversed_pkg;\n\nbridge { "
+        "three_way_alias_literal_conflict_reversed; p1; p2; p3; }"[String]
+      )
+    , cons(
+      , (
+        , "three_way_alias_literal_conflict_reversed_image-2.kio"[String]
+        , "mod p1;\n\npub type { T : . { pub mk; pub get; }; };"[String]
+        )
+      , cons(
+        , (
+          , "three_way_alias_literal_conflict_reversed_image-3.kio"[String]
+          , "mod p2;\n\npub type { T : . { pub mk; pub get; }; };"[String]
+          )
+        , cons(
+          , (
+            , "three_way_alias_literal_conflict_reversed_image-4.kio"[String]
+            , "mod p3;\n\nimport p2 as origin;\npub type T = origin.T;\n"[String]
+            )
+          , nil[String & String]
+          )
+        )
+      )
+    )
+  )
 }
 
-fn qualified_alias_conflict_image() -> String {
-  "mod qualified_alias_conflict;\n\nimport p1 as q;\nimport p2 as q;\n\npub fn "
-  "broken() -> . { q.T.mk(()) }\n\npkg qualified_alias_conflict_pkg;\n\nbridge "
-  "{ qualified_alias_conflict; p1; p2; shared; }\n\nmod p1;\n\nimport shared as "
-  "origin;\npub type T = origin.Base;\n\nmod p2;\n\nimport shared as origin;\npub "
-  "type T = origin.Base;\n\nmod shared;\n\npub type { Base : . { pub mk; pub "
-  "get; }; };\n"[String]
+fn qualified_alias_conflict_image() -> Sources {
+  cons(
+  , (
+    , "qualified_alias_conflict_image-0.kio"[String]
+    , "mod qualified_alias_conflict;\n\nimport p1 as q;\nimport p2 as q;\n\npub fn "
+      "broken() -> . { q.T.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "qualified_alias_conflict_image-1.kio"[String]
+      , "pkg qualified_alias_conflict_pkg;\n\nbridge { qualified_alias_conflict; "
+        "p1; p2; shared; }"[String]
+      )
+    , cons(
+      , (
+        , "qualified_alias_conflict_image-2.kio"[String]
+        , "mod p1;\n\nimport shared as origin;\npub type T = origin.Base;"[String]
+        )
+      , cons(
+        , (
+          , "qualified_alias_conflict_image-3.kio"[String]
+          , "mod p2;\n\nimport shared as origin;\npub type T = origin.Base;"[String]
+          )
+        , cons(
+          , (
+            , "qualified_alias_conflict_image-4.kio"[String]
+            , "mod shared;\n\npub type { Base : . { pub mk; pub get; }; };\n"[String]
+            )
+          , nil[String & String]
+          )
+        )
+      )
+    )
+  )
 }
 
-fn repeated_alias_origin_image() -> String {
-  "mod repeated_alias_origin;\n\nimport p1 {type T}\nimport p2 {type T}\n\npub "
-  "fn run() -> . { T.get(T.mk(())) }\n\npkg repeated_alias_origin_pkg;\n\n"
-  "bridge { repeated_alias_origin; p1; p2; }\n\nmod p1;\n\npub type { Base : . "
-  "{ pub mk; pub get; }; };\npub type T = Base;\n\nmod p2;\n\nimport p1 as "
-  "source;\npub type T = source.Base;\n"[String]
+fn repeated_alias_origin_image() -> Sources {
+  cons(
+  , (
+    , "repeated_alias_origin_image-0.kio"[String]
+    , "mod repeated_alias_origin;\n\nimport p1 {type T}\nimport p2 {type T}\n\npub "
+      "fn run() -> . { T.get(T.mk(())) }"[String]
+    )
+  , cons(
+    , (
+      , "repeated_alias_origin_image-1.kio"[String]
+      , "pkg repeated_alias_origin_pkg;\n\nbridge { repeated_alias_origin; p1; p2; "
+        "}"[String]
+      )
+    , cons(
+      , (
+        , "repeated_alias_origin_image-2.kio"[String]
+        , "mod p1;\n\npub type { Base : . { pub mk; pub get; }; };\npub type T = Base;"[String]
+        )
+      , cons(
+        , (
+          , "repeated_alias_origin_image-3.kio"[String]
+          , "mod p2;\n\nimport p1 as source;\npub type T = source.Base;\n"[String]
+          )
+        , nil[String & String]
+        )
+      )
+    )
+  )
 }
 
-fn repeated_alias_literal_origin_image() -> String {
-  "mod repeated_alias_literal;\n\nimport p1 {type T}\nimport p2 {type T}\n\npub "
-  "fn run() -> . { T.get(T.mk(())) }\n\npkg repeated_alias_literal_pkg;\n\n"
-  "bridge { repeated_alias_literal; p1; p2; }\n\nmod p1;\n\nimport p2 as "
-  "source;\npub type T = source.T;\n\nmod p2;\n\npub type { T : . { pub mk; pub "
-  "get; }; };\n"[String]
+fn repeated_alias_literal_origin_image() -> Sources {
+  cons(
+  , (
+    , "repeated_alias_literal_origin_image-0.kio"[String]
+    , "mod repeated_alias_literal;\n\nimport p1 {type T}\nimport p2 {type T}\n\npub "
+      "fn run() -> . { T.get(T.mk(())) }"[String]
+    )
+  , cons(
+    , (
+      , "repeated_alias_literal_origin_image-1.kio"[String]
+      , "pkg repeated_alias_literal_pkg;\n\nbridge { repeated_alias_literal; p1; "
+        "p2; }"[String]
+      )
+    , cons(
+      , (
+        , "repeated_alias_literal_origin_image-2.kio"[String]
+        , "mod p1;\n\nimport p2 as source;\npub type T = source.T;"[String]
+        )
+      , cons(
+        , (
+          , "repeated_alias_literal_origin_image-3.kio"[String]
+          , "mod p2;\n\npub type { T : . { pub mk; pub get; }; };\n"[String]
+          )
+        , nil[String & String]
+        )
+      )
+    )
+  )
 }
 
-fn repeated_qualified_alias_image() -> String {
-  "mod repeated_qualified_alias;\n\nimport p1 as q;\nimport p1 as q;\n\npub fn "
-  "run() -> . { q.T.get(q.T.mk(())) }\n\npkg repeated_qualified_alias_pkg;\n\n"
-  "bridge { repeated_qualified_alias; p1; }\n\nmod p1;\n\npub type { Base : . { "
-  "pub mk; pub get; }; };\npub type T = Base;\n"[String]
+fn repeated_qualified_alias_image() -> Sources {
+  cons(
+  , (
+    , "repeated_qualified_alias_image-0.kio"[String]
+    , "mod repeated_qualified_alias;\n\nimport p1 as q;\nimport p1 as q;\n\npub fn "
+      "run() -> . { q.T.get(q.T.mk(())) }"[String]
+    )
+  , cons(
+    , (
+      , "repeated_qualified_alias_image-1.kio"[String]
+      , "pkg repeated_qualified_alias_pkg;\n\nbridge { repeated_qualified_alias; "
+        "p1; }"[String]
+      )
+    , cons(
+      , (
+        , "repeated_qualified_alias_image-2.kio"[String]
+        , "mod p1;\n\npub type { Base : . { pub mk; pub get; }; };\npub type T = Base;\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn local_import_alias_conflict_image() -> String {
-  "mod local_import_alias_conflict;\n\nimport p2 {type T}\nimport p1 as "
-  "source;\n\ntype T = source.Base1;\n\npub fn broken() -> . { T.mk(()) }\n\npkg "
-  "local_import_alias_conflict_pkg;\n\nbridge { local_import_alias_conflict; "
-  "p1; p2; }\n\nmod p1;\n\npub type { Base1 : . { pub mk; pub get; }; };\n\nmod "
-  "p2;\n\npub type { Base2 : . { pub mk; pub get; }; };\npub type T = Base2;\n"[String]
+fn local_import_alias_conflict_image() -> Sources {
+  cons(
+  , (
+    , "local_import_alias_conflict_image-0.kio"[String]
+    , "mod local_import_alias_conflict;\n\nimport p2 {type T}\nimport p1 as "
+      "source;\n\ntype T = source.Base1;\n\npub fn broken() -> . { T.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "local_import_alias_conflict_image-1.kio"[String]
+      , "pkg local_import_alias_conflict_pkg;\n\nbridge { "
+        "local_import_alias_conflict; p1; p2; }"[String]
+      )
+    , cons(
+      , (
+        , "local_import_alias_conflict_image-2.kio"[String]
+        , "mod p1;\n\npub type { Base1 : . { pub mk; pub get; }; };"[String]
+        )
+      , cons(
+        , (
+          , "local_import_alias_conflict_image-3.kio"[String]
+          , "mod p2;\n\npub type { Base2 : . { pub mk; pub get; }; };\npub type T = "
+            "Base2;\n"[String]
+          )
+        , nil[String & String]
+        )
+      )
+    )
+  )
 }
 
-fn repeated_local_import_alias_origin_image() -> String {
-  "mod repeated_local_import_alias;\n\nimport p1 {type T}\nimport p1 as "
-  "source;\n\ntype T = source.Base;\n\npub fn run() -> . { T.get(T.mk(())) }\n\n"
-  "pkg repeated_local_import_alias_pkg;\n\nbridge { "
-  "repeated_local_import_alias; p1; }\n\nmod p1;\n\npub type { Base : . { pub "
-  "mk; pub get; }; };\npub type T = Base;\n"[String]
+fn repeated_local_import_alias_origin_image() -> Sources {
+  cons(
+  , (
+    , "repeated_local_import_alias_origin_image-0.kio"[String]
+    , "mod repeated_local_import_alias;\n\nimport p1 {type T}\nimport p1 as "
+      "source;\n\ntype T = source.Base;\n\npub fn run() -> . { T.get(T.mk(())) }"[String]
+    )
+  , cons(
+    , (
+      , "repeated_local_import_alias_origin_image-1.kio"[String]
+      , "pkg repeated_local_import_alias_pkg;\n\nbridge { "
+        "repeated_local_import_alias; p1; }"[String]
+      )
+    , cons(
+      , (
+        , "repeated_local_import_alias_origin_image-2.kio"[String]
+        , "mod p1;\n\npub type { Base : . { pub mk; pub get; }; };\npub type T = Base;\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn local_literal_import_alias_conflict_image() -> String {
-  "mod local_literal_import_alias_conflict;\n\nimport p2 {type T}\n\ntype { T : "
-  ". { mk; get; }; };\n\npub fn broken() -> . { T.mk(()) }\n\npkg "
-  "local_literal_import_alias_conflict_pkg;\n\nbridge { "
-  "local_literal_import_alias_conflict; p2; }\n\nmod p2;\n\npub type { Base2 : "
-  ". { pub mk; pub get; }; };\npub type T = Base2;\n"[String]
+fn local_literal_import_alias_conflict_image() -> Sources {
+  cons(
+  , (
+    , "local_literal_import_alias_conflict_image-0.kio"[String]
+    , "mod local_literal_import_alias_conflict;\n\nimport p2 {type T}\n\ntype { T : "
+      ". { mk; get; }; };\n\npub fn broken() -> . { T.mk(()) }"[String]
+    )
+  , cons(
+    , (
+      , "local_literal_import_alias_conflict_image-1.kio"[String]
+      , "pkg local_literal_import_alias_conflict_pkg;\n\nbridge { "
+        "local_literal_import_alias_conflict; p2; }"[String]
+      )
+    , cons(
+      , (
+        , "local_literal_import_alias_conflict_image-2.kio"[String]
+        , "mod p2;\n\npub type { Base2 : . { pub mk; pub get; }; };\npub type T = "
+          "Base2;\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn distinct_ordinary_import_origins_image() -> String {
-  "mod value_import_conflict;\n\nimport p1 {fn f}\nimport p2 {fn f}\n\npub fn "
-  "broken() -> . { missing() }\n\npkg value_import_conflict_pkg;\n\nbridge { "
-  "value_import_conflict; }\n\nmod p1;\n\npub fn f() -> . { () }\n\nmod p2;\n\npub "
-  "fn f() -> . { () }\n"[String]
+fn distinct_ordinary_import_origins_image() -> Sources {
+  cons(
+  , (
+    , "distinct_ordinary_import_origins_image-0.kio"[String]
+    , "mod value_import_conflict;\n\nimport p1 {fn f}\nimport p2 {fn f}\n\npub fn "
+      "broken() -> . { missing() }"[String]
+    )
+  , cons(
+    , (
+      , "distinct_ordinary_import_origins_image-1.kio"[String]
+      , "pkg value_import_conflict_pkg;\n\nbridge { value_import_conflict; }"[String]
+      )
+    , cons(
+      , (
+        , "distinct_ordinary_import_origins_image-2.kio"[String]
+        , "mod p1;\n\npub fn f() -> . { () }"[String]
+        )
+      , cons(
+        , (
+          , "distinct_ordinary_import_origins_image-3.kio"[String]
+          , "mod p2;\n\npub fn f() -> . { () }\n"[String]
+          )
+        , nil[String & String]
+        )
+      )
+    )
+  )
 }
 
-fn repeated_ordinary_import_origin_image() -> String {
-  "mod repeated_value_import;\n\nimport provider {fn f}\nimport provider {fn "
-  "f}\n\npub fn ok() -> . { () }\n\npkg repeated_value_import_pkg;\n\nbridge { "
-  "repeated_value_import; }\n\nmod provider;\n\npub fn f() -> . { () }\n"[String]
+fn repeated_ordinary_import_origin_image() -> Sources {
+  cons(
+  , (
+    , "repeated_ordinary_import_origin_image-0.kio"[String]
+    , "mod repeated_value_import;\n\nimport provider {fn f}\nimport provider {fn "
+      "f}\n\npub fn ok() -> . { () }"[String]
+    )
+  , cons(
+    , (
+      , "repeated_ordinary_import_origin_image-1.kio"[String]
+      , "pkg repeated_value_import_pkg;\n\nbridge { repeated_value_import; }"[String]
+      )
+    , cons(
+      , (
+        , "repeated_ordinary_import_origin_image-2.kio"[String]
+        , "mod provider;\n\npub fn f() -> . { () }\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn local_ordinary_import_conflict_image() -> String {
-  "mod local_value_import_conflict;\n\nimport provider {fn f}\n\nfn f() -> . { "
-  "() }\n\npub fn broken() -> . { missing() }\n\npkg "
-  "local_value_import_conflict_pkg;\n\nbridge { local_value_import_conflict; "
-  "}\n\nmod provider;\n\npub fn f() -> . { () }\n"[String]
+fn local_ordinary_import_conflict_image() -> Sources {
+  cons(
+  , (
+    , "local_ordinary_import_conflict_image-0.kio"[String]
+    , "mod local_value_import_conflict;\n\nimport provider {fn f}\n\nfn f() -> . { "
+      "() }\n\npub fn broken() -> . { missing() }"[String]
+    )
+  , cons(
+    , (
+      , "local_ordinary_import_conflict_image-1.kio"[String]
+      , "pkg local_value_import_conflict_pkg;\n\nbridge { "
+        "local_value_import_conflict; }"[String]
+      )
+    , cons(
+      , (
+        , "local_ordinary_import_conflict_image-2.kio"[String]
+        , "mod provider;\n\npub fn f() -> . { () }\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn distinct_host_import_origins_image() -> String {
-  "mod host_import_conflict;\n\nimport p1 {fn f}\nimport p2 {fn f}\n\npub fn "
-  "broken() -> . { missing() }\n\npkg host_import_conflict_pkg;\n\nbridge { "
-  "host_import_conflict; p1; p2; }\n\nmod p1;\n\nhost fn f() -> .;\n\nmod p2;\n\n"
-  "host fn f() -> .;\n"[String]
+fn distinct_host_import_origins_image() -> Sources {
+  cons(
+  , (
+    , "distinct_host_import_origins_image-0.kio"[String]
+    , "mod host_import_conflict;\n\nimport p1 {fn f}\nimport p2 {fn f}\n\npub fn "
+      "broken() -> . { missing() }"[String]
+    )
+  , cons(
+    , (
+      , "distinct_host_import_origins_image-1.kio"[String]
+      , "pkg host_import_conflict_pkg;\n\nbridge { host_import_conflict; p1; p2; }"[String]
+      )
+    , cons(
+      , ("distinct_host_import_origins_image-2.kio"[String], "mod p1;\n\nhost fn f() -> .;"[String])
+      , cons(
+        , (
+          , "distinct_host_import_origins_image-3.kio"[String]
+          , "mod p2;\n\nhost fn f() -> .;\n"[String]
+          )
+        , nil[String & String]
+        )
+      )
+    )
+  )
 }
 
-fn repeated_host_import_origin_image() -> String {
-  "mod repeated_host_import;\n\nimport provider {fn f}\nimport provider {fn f}\n\n"
-  "pub fn ok() -> . { () }\n\npkg repeated_host_import_pkg;\n\nbridge { "
-  "repeated_host_import; provider; }\n\nmod provider;\n\nhost fn f() -> .;\n"[String]
+fn repeated_host_import_origin_image() -> Sources {
+  cons(
+  , (
+    , "repeated_host_import_origin_image-0.kio"[String]
+    , "mod repeated_host_import;\n\nimport provider {fn f}\nimport provider {fn f}\n\n"
+      "pub fn ok() -> . { () }"[String]
+    )
+  , cons(
+    , (
+      , "repeated_host_import_origin_image-1.kio"[String]
+      , "pkg repeated_host_import_pkg;\n\nbridge { repeated_host_import; provider; "
+        "}"[String]
+      )
+    , cons(
+      , (
+        , "repeated_host_import_origin_image-2.kio"[String]
+        , "mod provider;\n\nhost fn f() -> .;\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn local_host_import_conflict_image() -> String {
-  "mod local_host_import_conflict;\n\nimport provider {fn f}\n\nhost fn f() -> "
-  ".;\n\npub fn broken() -> . { missing() }\n\npkg "
-  "local_host_import_conflict_pkg;\n\nbridge { local_host_import_conflict; }\n\n"
-  "mod provider;\n\npub fn f() -> . { () }\n"[String]
+fn local_host_import_conflict_image() -> Sources {
+  cons(
+  , (
+    , "local_host_import_conflict_image-0.kio"[String]
+    , "mod local_host_import_conflict;\n\nimport provider {fn f}\n\nhost fn f() -> "
+      ".;\n\npub fn broken() -> . { missing() }"[String]
+    )
+  , cons(
+    , (
+      , "local_host_import_conflict_image-1.kio"[String]
+      , "pkg local_host_import_conflict_pkg;\n\nbridge { "
+        "local_host_import_conflict; }"[String]
+      )
+    , cons(
+      , (
+        , "local_host_import_conflict_image-2.kio"[String]
+        , "mod provider;\n\npub fn f() -> . { () }\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn distinct_module_alias_origins_image() -> String {
-  "mod module_alias_conflict;\n\nimport p1 as q;\nimport p2 as q;\n\npub fn "
-  "broken() -> . { missing() }\n\npkg module_alias_conflict_pkg;\n\nbridge { "
-  "module_alias_conflict; }\n\nmod p1;\n\npub fn first() -> . { () }\n\nmod p2;\n\n"
-  "pub fn second() -> . { () }\n"[String]
+fn distinct_module_alias_origins_image() -> Sources {
+  cons(
+  , (
+    , "distinct_module_alias_origins_image-0.kio"[String]
+    , "mod module_alias_conflict;\n\nimport p1 as q;\nimport p2 as q;\n\npub fn "
+      "broken() -> . { missing() }"[String]
+    )
+  , cons(
+    , (
+      , "distinct_module_alias_origins_image-1.kio"[String]
+      , "pkg module_alias_conflict_pkg;\n\nbridge { module_alias_conflict; }"[String]
+      )
+    , cons(
+      , (
+        , "distinct_module_alias_origins_image-2.kio"[String]
+        , "mod p1;\n\npub fn first() -> . { () }"[String]
+        )
+      , cons(
+        , (
+          , "distinct_module_alias_origins_image-3.kio"[String]
+          , "mod p2;\n\npub fn second() -> . { () }\n"[String]
+          )
+        , nil[String & String]
+        )
+      )
+    )
+  )
 }
 
-fn repeated_module_alias_origin_image() -> String {
-  "mod repeated_module_alias;\n\nimport provider as q;\nimport provider as q;\n\n"
-  "pub fn ok() -> . { () }\n\npkg repeated_module_alias_pkg;\n\nbridge { "
-  "repeated_module_alias; }\n\nmod provider;\n\npub fn value() -> . { () }\n"[String]
+fn repeated_module_alias_origin_image() -> Sources {
+  cons(
+  , (
+    , "repeated_module_alias_origin_image-0.kio"[String]
+    , "mod repeated_module_alias;\n\nimport provider as q;\nimport provider as q;\n\n"
+      "pub fn ok() -> . { () }"[String]
+    )
+  , cons(
+    , (
+      , "repeated_module_alias_origin_image-1.kio"[String]
+      , "pkg repeated_module_alias_pkg;\n\nbridge { repeated_module_alias; }"[String]
+      )
+    , cons(
+      , (
+        , "repeated_module_alias_origin_image-2.kio"[String]
+        , "mod provider;\n\npub fn value() -> . { () }\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn local_ordinary_module_alias_conflict_image() -> String {
-  "mod local_value_alias_conflict;\n\nimport provider as f;\n\nfn f() -> . { () "
-  "}\n\npub fn broken() -> . { missing() }\n\npkg "
-  "local_value_alias_conflict_pkg;\n\nbridge { local_value_alias_conflict; }\n\n"
-  "mod provider;\n\npub fn value() -> . { () }\n"[String]
+fn local_ordinary_module_alias_conflict_image() -> Sources {
+  cons(
+  , (
+    , "local_ordinary_module_alias_conflict_image-0.kio"[String]
+    , "mod local_value_alias_conflict;\n\nimport provider as f;\n\nfn f() -> . { () "
+      "}\n\npub fn broken() -> . { missing() }"[String]
+    )
+  , cons(
+    , (
+      , "local_ordinary_module_alias_conflict_image-1.kio"[String]
+      , "pkg local_value_alias_conflict_pkg;\n\nbridge { "
+        "local_value_alias_conflict; }"[String]
+      )
+    , cons(
+      , (
+        , "local_ordinary_module_alias_conflict_image-2.kio"[String]
+        , "mod provider;\n\npub fn value() -> . { () }\n"[String]
+        )
+      , nil[String & String]
+      )
+    )
+  )
 }
 
-fn separate_value_type_namespaces_image() -> String {
-  "mod separate_value_type_namespaces;\n\nimport values {fn f}\nimport types "
-  "{type F}\n\npub fn ok() -> . { () }\n\npkg "
-  "separate_value_type_namespaces_pkg;\n\nbridge { "
-  "separate_value_type_namespaces; }\n\nmod values;\n\npub fn f() -> . { () }\n\n"
-  "mod types;\n\npub type F = .;\n"[String]
+fn separate_value_type_namespaces_image() -> Sources {
+  cons(
+  , (
+    , "separate_value_type_namespaces_image-0.kio"[String]
+    , "mod separate_value_type_namespaces;\n\nimport values {fn f}\nimport types "
+      "{type F}\n\npub fn ok() -> . { () }"[String]
+    )
+  , cons(
+    , (
+      , "separate_value_type_namespaces_image-1.kio"[String]
+      , "pkg separate_value_type_namespaces_pkg;\n\nbridge { "
+        "separate_value_type_namespaces; }"[String]
+      )
+    , cons(
+      , (
+        , "separate_value_type_namespaces_image-2.kio"[String]
+        , "mod values;\n\npub fn f() -> . { () }"[String]
+        )
+      , cons(
+        , (
+          , "separate_value_type_namespaces_image-3.kio"[String]
+          , "mod types;\n\npub type F = .;\n"[String]
+          )
+        , nil[String & String]
+        )
+      )
+    )
+  )
 }
 
-fn expect_loaded(image: String, failure: String) -> String {
+fn expect_loaded(image: Sources, failure: String) -> String {
   match(un_load_outcome(load_package(image))) {
     (
     , .(_loaded: Lr_image) { ""[String] }
@@ -469,7 +1469,7 @@ fn expect_loaded(image: String, failure: String) -> String {
   }
 }
 
-fn expect_rejected(image: String, failure: String) -> String {
+fn expect_rejected(image: Sources, failure: String) -> String {
   match(un_load_outcome(load_package(image))) {
     (
     , .(_loaded: Lr_image) { string_concat(failure, "\n"[String]) }
@@ -478,7 +1478,7 @@ fn expect_rejected(image: String, failure: String) -> String {
   }
 }
 
-fn expect_type_binding_rejected(image: String, consumer: String, name: String, failure: String) -> String {
+fn expect_type_binding_rejected(image: Sources, consumer: String, name: String, failure: String) -> String {
   match(un_load_outcome(load_package(image))) {
     (
     , .(_loaded: Lr_image) { string_concat(failure, "\n"[String]) }
@@ -521,7 +1521,7 @@ fn value_binding_origin_message(consumer: String, name: String) -> String {
   )
 }
 
-fn expect_value_origin_rejected(image: String, consumer: String, name: String, failure: String) -> String {
+fn expect_value_origin_rejected(image: Sources, consumer: String, name: String, failure: String) -> String {
   match(un_load_outcome(load_package(image))) {
     (
     , .(_loaded: Lr_image) { string_concat(failure, "\n"[String]) }
@@ -1075,26 +2075,50 @@ fn inspect_exports(exports: Export_infos) -> String {
   }
 }
 
-fn macro_import_image(selector: String) -> String {
-  string_concat(
-  , "mod macro_import_probe;\n\nimport provider { "[String]
-  , string_concat(
-    , selector
-    , " }\n\npub fn run() -> . { call() }\n\npkg macro_import_probe_pkg;\n\nbridge { "
-      "macro_import_probe; provider; }\n\nmod provider;\n\npub fn macro() -> . { () "
-      "}\npub fn choose() -> . { () }\n"[String]
+fn macro_import_image(selector: String) -> Sources {
+  cons(
+  , (
+    , "macro.kio"[String]
+    , string_concat(
+      , "mod macro_import_probe;\nimport provider { "[String]
+      , string_concat(selector, " }\npub fn run() -> . { call() }\n"[String])
+      )
+    )
+  , cons(
+    , (
+      , "macro.pkg.kio"[String]
+      , "pkg macro_import_probe_pkg;\nbridge { macro_import_probe; provider; }\n"[String]
+      )
+    , cons(
+      , (
+        , "provider.kio"[String]
+        , "mod provider;\npub fn macro() -> . { () }\npub fn choose() -> . { () }\n"[String]
+        )
+      , nil[String & String]
+      )
     )
   )
 }
 
-fn ordinary_import_image(selector: String) -> String {
-  string_concat(
-  , "mod ordinary_import_probe;\nimport provider { "[String]
-  , string_concat(
-    , selector
-    , " }\npub fn run() -> . { () }\npkg ordinary_import_probe_pkg;\nbridge { "
-      "ordinary_import_probe; provider; }\nmod provider;\npub fn choose() -> . { "
-      "() }\n"[String]
+fn ordinary_import_image(selector: String) -> Sources {
+  cons(
+  , (
+    , "ordinary.kio"[String]
+    , string_concat(
+      , "mod ordinary_import_probe;\nimport provider { "[String]
+      , string_concat(selector, " }\npub fn run() -> . { () }\n"[String])
+      )
+    )
+  , cons(
+    , (
+      , "ordinary.pkg.kio"[String]
+      , "pkg ordinary_import_probe_pkg;\nbridge { ordinary_import_probe; provider; "
+        "}\n"[String]
+      )
+    , cons(
+      , ("provider.kio"[String], "mod provider;\npub fn choose() -> . { () }\n"[String])
+      , nil[String & String]
+      )
     )
   )
 }
@@ -1126,8 +2150,8 @@ fn macro_import_boundary_report() -> String {
           let actual = diag_bare_message(Lr_diag.get(diagnostic));
           if(string_eq(
           , actual
-          , "dyn_load_prime: malformed image — expected fn or type import selector at "
-            "line 3, column 19"[String]
+          , "macro.kio:2:19: dyn_load_prime: malformed image — expected fn or type "
+            "import selector"[String]
           )) {
             ""[String]
           } else {
@@ -1197,13 +2221,21 @@ fn existing_loader_hygiene_report() -> String {
 }
 
 // Exercise the emitted nominal grammar through the public loading boundary.
-fn nominal_grammar_image(declarations: String) -> String {
-  string_concat(
-  , "mod nominal_grammar;\n"[String]
-  , string_concat(
-    , declarations
-    , "\npub fn run() -> . { () }\npkg nominal_grammar_probe;\nbridge { "
-      "nominal_grammar; }\n"[String]
+fn nominal_grammar_image(declarations: String) -> Sources {
+  cons(
+  , (
+    , "nominal.kio"[String]
+    , string_concat(
+      , "mod nominal_grammar;\n"[String]
+      , string_concat(declarations, "\npub fn run() -> . { () }\n"[String])
+      )
+    )
+  , cons(
+    , (
+      , "nominal.pkg.kio"[String]
+      , "pkg nominal_grammar_probe;\nbridge { nominal_grammar; }\n"[String]
+      )
+    , nil[String & String]
     )
   )
 }

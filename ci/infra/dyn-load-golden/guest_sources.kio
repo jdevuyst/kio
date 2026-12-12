@@ -1,0 +1,105 @@
+/// Reads pairs of JSON-quoted ASCII lines written by the golden fixture encoder.
+mod guest_sources;
+
+import lex { type Lex_err; fn lex }
+import list/core { fn cons; fn nil }
+import list/list { fn reverse }
+import loader/scan { type Sources }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type I32; type String }
+import testapi/io { fn print; fn read_ascii_line }
+import testapi/iter { fn loop }
+import token {
+  type Tk_num;
+  type Tk_punct;
+  type Tk_str;
+  type Tk_word;
+  type Token;
+  type Toks;
+  fn un_token;
+  fn un_toks;
+}
+
+type Read_result = Sources | .;
+
+type { Complete: Read_result }
+
+fn malformed() -> Sources | Complete {
+  widen_sum(Complete.mk(widen_sum(())[Read_result]))[Sources | Complete];
+}
+
+fn quoted_string(line: String) -> String | . {
+  match (lex(line)) {
+    (
+      , .(tokens: Toks) {
+          match (un_toks(tokens)) {
+            (
+              , .(token: Token, _offset: I32, rest: Toks) {
+                  match (un_toks(rest)) {
+                    (
+                      , .(_extra: Token, _position: I32, _tail: Toks) { widen_sum(())[String | .] }
+                      , .(_end: .) {
+                          match (un_token(token)) {
+                            (
+                              , .(_word: Tk_word) { widen_sum(())[String | .] }
+                              , .(_number: Tk_num) { widen_sum(())[String | .] }
+                              , .(text: Tk_str) { widen_sum(Tk_str.get(text))[String | .] }
+                              , .(_punctuation: Tk_punct) { widen_sum(())[String | .] }
+                              );
+                          };
+                        }
+                      );
+                  };
+                }
+              , .(_empty: .) { widen_sum(())[String | .] }
+              );
+          };
+        }
+      , .(_error: Lex_err) { widen_sum(())[String | .] }
+      );
+  };
+}
+
+fn next_source(sources: Sources) -> Sources | Complete {
+  match (read_ascii_line()) {
+    (
+      , .(label_line: String) {
+          match (quoted_string(label_line)) {
+            (
+              , .(label: String) {
+                  match (read_ascii_line()) {
+                    (
+                      , .(body_line: String) {
+                          match (quoted_string(body_line)) {
+                            (
+                              , .(body: String) {
+                                  widen_sum(cons((label, body), sources))[Sources | Complete];
+                                }
+                              , .(_invalid: .) { malformed() }
+                              );
+                          };
+                        }
+                      , .(_missing: .) { malformed() }
+                      );
+                  };
+                }
+              , .(_invalid: .) { malformed() }
+              );
+          };
+        }
+      , .(_eof: .) {
+          widen_sum(Complete.mk(widen_sum(reverse(sources))[Read_result]))[Sources | Complete];
+        }
+      );
+  };
+}
+
+pub fn with_guest_sources(visit: Sources -> .) {
+  match (Complete.get(loop(next_source, nil[String & String]))) {
+    (
+      , .(sources: Sources) { visit(sources) }
+      , .(_malformed: .) { print("invalid named-source fixture input\n") }
+      );
+  };
+}

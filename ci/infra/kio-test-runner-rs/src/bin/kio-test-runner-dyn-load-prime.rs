@@ -10,7 +10,7 @@
 //! module, built once to JS by
 //! `ci/infra/kio-test-runner-rs/dyn-load-prime-driver/build-driver.sh`). The
 //! driver's `main` reads a guest's emitted Kio' image text from the
-//! `read_guest_image` host capability and loads it. The selected shared runner
+//! named-source host capabilities and loads it. The selected shared runner
 //! protocol determines whether the driver stops after loading, instantiates
 //! the selected exact host without invoking an export, invokes `main` in its
 //! exact declaring module, or runs an export-surface script. The
@@ -32,9 +32,9 @@
 //! 2. The runner reads `KIO_DYN_LOAD_PRIME_DRIVER_JS` — the path to the
 //!    once-compiled driver JS module the orchestrator built up front —
 //!    and the guest image from the image directory: the whole emitted tree's
-//!    `.kio` text concatenated, including every regular module, every host
-//!    module, and the `.pkg.kio` manifest. The whole-package loader scans the
-//!    concatenation and resolves cross-module references. `compile-only`
+//!    `.kio` files as named source units, including every regular module,
+//!    host module, and `.pkg.kio` manifest. The whole-package loader scans
+//!    each source separately and resolves cross-module references. `compile-only`
 //!    stops there. Loading checks structural, import, host-contract, and
 //!    export-contract edges but trusts function-body typing. `construct-only`
 //!    instantiates the exact empty host without invoking an export. Every main
@@ -43,8 +43,7 @@
 //!    surface; export drivers operate on that surface directly.
 //! 3. It evaluates the driver module under rquickjs, builds the driver's
 //!    driver host record with the guest image and selected protocol projection
-//!    injected into
-//!    `read_guest_image`, calls the driver's `create` factory, and invokes
+//!    injected into the source accessors, calls the driver's `create` factory, and invokes
 //!    the driver's `main`. The guest's `print`
 //!    reaches this process's stdout.
 //!
@@ -306,10 +305,10 @@ fn execute(
     }
     let guest_image = read_guest_image(image_dir)?;
     // KIO_DEBUG_DYN_LOAD_PRIME_IMAGE dumps the assembled guest image (all
-    // units in the complete emitted package, concatenated) to stderr — a
+    // named units in the complete emitted package) to stderr — a
     // diagnostic for loader development, not part of the runner's contract.
     if env::var("KIO_DEBUG_DYN_LOAD_PRIME_IMAGE").is_ok() {
-        eprintln!("--- guest image ---\n{guest_image}\n--- end guest image ---");
+        eprintln!("--- guest image ---\n{guest_image:#?}\n--- end guest image ---");
     }
     let driver_src = fs::read_to_string(driver_js)
         .map_err(|e| format!("cannot read driver JS {}: {e}", driver_js.display()))?;
@@ -367,16 +366,9 @@ fn execute(
     })
 }
 
-/// Read the guest image from a `kio build kio-prime` output directory: the
-/// whole emitted tree — every module, host modules and the `.pkg.kio`
-/// manifest included — concatenated in path order. This is
-/// `dyn_load_prime`'s `load_package` input contract: the loader scans
-/// the concatenation (each `mod` / `pkg` header delimits a unit),
-/// topo-sorts the modules itself, reads host-fn declarations and the
-/// manifest for host awareness, and resolves cross-module references with
-/// open-world per-module scoping — so the runner passes the emit through
-/// verbatim rather than re-deriving a module subset.
-fn read_guest_image(image_dir: &Path) -> Result<String, String> {
+/// Read every emitted Kio' file as a separate named source, in path order.
+/// The loader resolves modules and host contracts from their declared identities.
+fn read_guest_image(image_dir: &Path) -> Result<Vec<(String, String)>, String> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     collect_kio_modules(image_dir, &mut candidates)?;
     candidates.sort();
@@ -387,13 +379,18 @@ fn read_guest_image(image_dir: &Path) -> Result<String, String> {
         ));
     }
 
-    let mut texts: Vec<String> = Vec::new();
+    let mut texts: Vec<(String, String)> = Vec::new();
     for path in &candidates {
         let text =
             fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        texts.push(text);
+        let label = path
+            .strip_prefix(image_dir)
+            .map_err(|e| e.to_string())?
+            .to_string_lossy()
+            .replace('\\', "/");
+        texts.push((label, text));
     }
-    Ok(texts.join("\n"))
+    Ok(texts)
 }
 
 /// Collect every `.kio` file (recursively) under an image directory —
@@ -520,8 +517,8 @@ fn protocol_host_functions_expression(protocol: RunnerProtocol) -> String {
 /// driver package's emitted JS looks each host item up at
 /// `__host__.<module-key>.<member-key>`, so the record nests each fn under its
 /// declaring module's JS namespace — the `dyn_load_prime` package's `testapi/*`
-/// capabilities plus the driver's own `read_guest_image`. The guest image
-/// text is injected as the `read_guest_image` body; every other body is
+/// capabilities plus the driver's source accessors. The guest source list
+/// is injected into those accessors; every other body is
 /// the canonical shape the js / rust runners use, so a guest's host
 /// effects evaluate identically to compile-and-run.
 ///
@@ -536,12 +533,16 @@ fn protocol_host_functions_expression(protocol: RunnerProtocol) -> String {
 /// representation. The interpreter never parses the scalar or chooses its
 /// representation.
 fn build_host_record_expression(
-    guest_image: &str,
+    guest_image: &[(String, String)],
     protocol: RunnerProtocol,
     execution_mode: &str,
     entry_module: &str,
 ) -> String {
-    let img = js_string_literal(guest_image);
+    let img = guest_image
+        .iter()
+        .map(|(label, text)| format!("[{},{}]", js_string_literal(label), js_string_literal(text)))
+        .collect::<Vec<_>>()
+        .join(",");
     let proto = js_string_literal(protocol.name());
     let mode = js_string_literal(execution_mode);
     let entry = js_string_literal(entry_module);
@@ -549,12 +550,15 @@ fn build_host_record_expression(
     let protocol_functions = protocol_host_functions_expression(protocol);
     format!(
         r#"(() => {{
+  const guestSources = [{img}];
   const protocolHostTypes = {protocol_types};
   const protocolHostFunctions = {protocol_functions};
   let packedEvent = 0;
   return {{
   driver: {{
-    readGuestImage: () => {img},
+    guestSourceCount: () => guestSources.length,
+    guestSourceLabel: (index) => guestSources[index][0],
+    guestSourceText: (index) => guestSources[index][1],
     protocolName: () => {proto},
     protocolExecutionMode: () => {mode},
     protocolEntryModule: () => {entry},
@@ -803,7 +807,7 @@ mod tests {
     }
 
     #[test]
-    fn read_guest_image_concatenates_the_whole_tree() {
+    fn read_guest_image_preserves_the_whole_tree() {
         let dir = ScratchDir::new("whole-tree");
         fs::write(
             dir.path().join("nums.kio"),
@@ -829,23 +833,50 @@ mod tests {
         )
         .unwrap();
         fs::write(dir.path().join("g.pkg.kio"), "pkg g;\n").unwrap();
+        fs::write(
+            dir.path().join("z_λ.kio"),
+            "mod z; // café λ without final newline",
+        )
+        .unwrap();
         let img = read_guest_image(dir.path()).expect("read tree");
-        assert!(img.contains("mod nums;"), "nums included: {img}");
-        assert!(img.contains("mod main;"), "main included: {img}");
-        assert!(img.contains("mod macros;"), "macro included: {img}");
-        assert!(img.contains("mod hostapi;"), "host included: {img}");
-        assert!(img.contains("pkg g;"), "manifest included: {img}");
+        assert_eq!(
+            img.last().unwrap(),
+            &(
+                "z_λ.kio".into(),
+                "mod z; // café λ without final newline".into()
+            )
+        );
+        assert!(
+            img.iter().any(|(_, text)| text.contains("mod nums;")),
+            "nums included: {img:?}"
+        );
+        assert!(
+            img.iter().any(|(_, text)| text.contains("mod main;")),
+            "main included: {img:?}"
+        );
+        assert!(
+            img.iter().any(|(_, text)| text.contains("mod macros;")),
+            "macro included: {img:?}"
+        );
+        assert!(
+            img.iter().any(|(_, text)| text.contains("mod hostapi;")),
+            "host included: {img:?}"
+        );
+        assert!(
+            img.iter().any(|(_, text)| text.contains("pkg g;")),
+            "manifest included: {img:?}"
+        );
     }
 
     #[test]
     fn host_record_injects_image_and_canonical_bodies() {
         let s = build_host_record_expression(
-            "mod g;\npub fn main() -> . { () }\n",
+            &[("g.kio".into(), "mod g;\npub fn main() -> . { () }\n".into())],
             RunnerProtocol::TestApiIo,
             "main",
             "testapi/main",
         );
-        assert!(s.contains("readGuestImage: () => \"mod g;"));
+        assert!(s.contains("guestSourceCount: () => guestSources.length"));
         assert!(s.contains("protocolName: () => \"testapi-io\""));
         assert!(s.contains("protocolExecutionMode: () => \"main\""));
         assert!(s.contains("protocolEntryModule: () => \"testapi/main\""));
@@ -871,13 +902,15 @@ mod tests {
     #[test]
     fn driver_host_uses_exact_public_module_and_member_names() {
         let expression = build_host_record_expression(
-            "mod guest_source;",
+            &[("guest.kio".into(), "mod guest_source;".into())],
             RunnerProtocol::TestApiIo,
             "main",
             "testapi/main",
         );
         let driver_members = [
-            "readGuestImage",
+            "guestSourceCount",
+            "guestSourceLabel",
+            "guestSourceText",
             "protocolName",
             "protocolExecutionMode",
             "protocolEntryModule",
@@ -994,8 +1027,12 @@ mod tests {
             for member in driver_members {
                 let _: Function<'_> = driver.get(member).expect("callable driver member");
             }
-            let image: Function<'_> = driver.get("readGuestImage").unwrap();
-            assert_eq!(image.call::<_, String>(()).unwrap(), "mod guest_source;");
+            let count: Function<'_> = driver.get("guestSourceCount").unwrap();
+            let label: Function<'_> = driver.get("guestSourceLabel").unwrap();
+            let source: Function<'_> = driver.get("guestSourceText").unwrap();
+            assert_eq!(count.call::<_, i32>(()).unwrap(), 1);
+            assert_eq!(label.call::<_, String>((0,)).unwrap(), "guest.kio");
+            assert_eq!(source.call::<_, String>((0,)).unwrap(), "mod guest_source;");
             let entry: Function<'_> = driver.get("protocolEntryModule").unwrap();
             assert_eq!(entry.call::<_, String>(()).unwrap(), "testapi/main");
         });

@@ -2,12 +2,12 @@
 mod testapi/main;
 
 import defaults { fn apply_default; fn eval_default }
-import imageio { fn read_image_stdin }
+import guest_sources { fn with_guest_sources }
 import loader { fn diag_message; fn export_term; fn un_load_outcome }
 import loader { fn export_info_name; fn export_info_sig; fn image_exports; fn un_export_infos }
 import loader { type Export_info; type Export_infos }
 import loader { type Image; type Lr_diag; type Lr_image }
-import loader/scan { fn load_package }
+import loader/scan { type Sources; fn load_package }
 import macros/match { macro match }
 import macros/spine_macros { macro widen_sum }
 import prime { type Term; fn fst; fn nz; fn snd; fn var }
@@ -170,8 +170,8 @@ fn cps_via_ctor(im: Image) -> . | Value {
 
 /// Loads the piped-in image, lists the export surface, and prints each
 /// probed member export's result; a load failure prints the diagnostic.
-pub fn main() {
-  match(un_load_outcome(load_package(read_image_stdin()))) {
+fn run_guest(sources: Sources) {
+  match(un_load_outcome(load_package(sources))) {
     (
     , .(im0: Lr_image) {
         let im = Lr_image.get(im0);
@@ -218,3 +218,5 @@ pub fn main() {
     )
   }
 }
+
+pub fn main() { with_guest_sources(run_guest) }

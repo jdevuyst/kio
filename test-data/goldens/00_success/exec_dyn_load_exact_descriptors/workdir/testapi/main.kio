@@ -4,6 +4,7 @@ mod testapi/main;
 
 import defaults { fn eval_default }
 import eval { fn prime_apply }
+import guest_sources { fn with_guest_sources }
 import host_descriptor {
   fn find_host_function;
   fn find_host_type;
@@ -37,7 +38,7 @@ import host_descriptor { type Host_function_lookup; type Host_type_lookup }
 import host_descriptor { type Host_types }
 import host_descriptor { type Missing_host_function; type Missing_host_type }
 import hostrec { fn make_lit_default; fn serve_default; fn test_bool_default }
-import imageio { fn read_image_stdin }
+import list/core as source_list;
 import loader {
   fn image_exports;
   fn image_hostfns;
@@ -79,7 +80,7 @@ import loader { fn host_contract_functions; fn host_contract_types; fn image_hos
 import loader { fn host_fn_binding_descriptor; fn host_fn_binding_groups; fn un_host_fn_bindings }
 import loader { fn host_fn_bindings_cons; fn host_fn_bindings_nil }
 import loader { fn un_export_infos; fn un_hostfns; fn un_load_outcome }
-import loader/scan { fn load_package }
+import loader/scan { type Sources; fn load_package }
 import macros/control { macro if }
 import macros/match { macro match }
 import macros/row_macros { macro select }
@@ -138,7 +139,7 @@ fn describe_host_function_lookup(result: Host_function_lookup) -> String {
   }
 }
 
-fn describe_duplicate_image(source: String) -> String {
+fn describe_duplicate_image(source: Sources) -> String {
   match(un_load_outcome(load_package(source))) {
     (
     , .(_loaded: Lr_image) { "accepted"[String] }
@@ -150,12 +151,21 @@ fn describe_duplicate_image(source: String) -> String {
 fn print_duplicate_image_results() {
   print(string_concat(
   , "duplicate module identity: "[String]
-  , string_concat(describe_duplicate_image("mod same;\nmod same;\n"[String]), "\n"[String])
+  , string_concat(
+    , describe_duplicate_image(source_list.cons(
+      , ("first.kio", "mod same;\n")
+      , source_list.singleton[String & String](("second.kio", "mod same;\n"))
+      ))
+    , "\n"[String]
+    )
   ));
   print(string_concat(
   , "duplicate host declaration identity: "[String]
   , string_concat(
-    , describe_duplicate_image("mod same;\nhost type Value role(i32);\nhost type Value role(i32);\n"[String])
+    , describe_duplicate_image(source_list.singleton[String & String]((
+      , "same.kio"
+      , "mod same;\nhost type Value role(i32);\nhost type Value role(i32);\n"
+      )))
     , "\n"[String]
     )
   ))
@@ -164,156 +174,277 @@ fn print_duplicate_image_results() {
 fn print_malformed_host_descriptor_results() {
   print(string_concat(
   , "malformed host type binder: "[String]
-  , string_concat(describe_duplicate_image("mod same;\nhost type Box[A;\n"[String]), "\n"[String])
+  , string_concat(
+    , describe_duplicate_image(source_list.singleton[String & String]((
+      , "same.kio"
+      , "mod same;\nhost type Box[A;\n"
+      )))
+    , "\n"[String]
+    )
   ))
 }
 
-fn source_result_line(label: String, source: String) -> String {
+fn source_result_line(label: String, source: Sources) -> String {
   string_concat(label, string_concat(describe_duplicate_image(source), "\n"[String]))
 }
 
 fn print_source_derivation_results() {
   print(source_result_line(
   , "later local host type in literal: "[String]
-  , "mod later_literal;\nimport __intrinsics__;\npub fn literal() -> . { let n "
-    "= 1[Number]; () }\nhost type Number role(i32);\n"[String]
+  , source_list.singleton[String & String]((
+    , "later_literal.kio"
+    , "mod later_literal;\nimport __intrinsics__;\npub fn literal() -> . { let n "
+      "= 1[Number]; () }\nhost type Number role(i32);\n"
+    ))
   ));
   print(source_result_line(
   , "later local host type in host function signature: "[String]
-  , "mod later_host_signature;\nhost fn consume(x: Number) -> .;\nhost type "
-    "Number role(i32);\n"[String]
+  , source_list.singleton[String & String]((
+    , "later_host_signature.kio"
+    , "mod later_host_signature;\nhost fn consume(x: Number) -> .;\nhost type "
+      "Number role(i32);\n"
+    ))
   ));
   print(source_result_line(
   , "alias reaching later local host type: "[String]
-  , "mod later_alias;\ntype Number_alias = Number;\nhost fn consume(x: "
-    "Number_alias) -> .;\nhost type Number role(i32);\n"[String]
+  , source_list.singleton[String & String]((
+    , "later_alias.kio"
+    , "mod later_alias;\ntype Number_alias = Number;\nhost fn consume(x: "
+      "Number_alias) -> .;\nhost type Number role(i32);\n"
+    ))
   ));
   print(source_result_line(
   , "earlier local host function: "[String]
-  , "mod earlier_function;\nhost fn ping() -> .;\npub fn call() -> . { ping() }\n"[String]
+  , source_list.singleton[String & String]((
+    , "earlier_function.kio"
+    , "mod earlier_function;\nhost fn ping() -> .;\npub fn call() -> . { ping() }\n"
+    ))
   ));
   print(source_result_line(
   , "later local host function: "[String]
-  , "mod later_function;\npub fn call() -> . { ping() }\nhost fn ping() -> .;\n"[String]
+  , source_list.singleton[String & String]((
+    , "later_function.kio"
+    , "mod later_function;\npub fn call() -> . { ping() }\nhost fn ping() -> .;\n"
+    ))
   ));
   print(source_result_line(
   , "omitted host result: "[String]
-  , "mod unit_default;\nhost fn effect();\n"[String]
+  , source_list.singleton[String & String]((
+    , "unit_default.kio"
+    , "mod unit_default;\nhost fn effect();\n"
+    ))
   ));
   print(source_result_line(
   , "unterminated declaration type binders: "[String]
-  , "mod bad;\npub fn broken[A)() -> . { () }\n"[String]
+  , source_list.singleton[String & String](("bad.kio", "mod bad;\npub fn broken[A)() -> . { () }\n"))
   ));
   print(source_result_line(
   , "unterminated lambda type binders: "[String]
-  , "mod bad;\npub fn broken() -> . { .[A)() { () } }\n"[String]
+  , source_list.singleton[String & String]((
+    , "bad.kio"
+    , "mod bad;\npub fn broken() -> . { .[A)() { () } }\n"
+    ))
   ));
   print(source_result_line(
   , "type-only lambda: "[String]
-  , "mod valid;\npub fn returned() -> [A] . { .[A] { () } }\n"[String]
+  , source_list.singleton[String & String]((
+    , "valid.kio"
+    , "mod valid;\npub fn returned() -> [A] . { .[A] { () } }\n"
+    ))
   ));
   print(source_result_line(
   , "bare transparent alias: "[String]
-  , "mod alias_bare;\ntype Pair[A][B] = A & B;\nhost fn rejected(x: Pair) -> .;\n"[String]
+  , source_list.singleton[String & String]((
+    , "alias_bare.kio"
+    , "mod alias_bare;\ntype Pair[A][B] = A & B;\nhost fn rejected(x: Pair) -> .;\n"
+    ))
   ));
   print(source_result_line(
   , "local undersaturated transparent alias: "[String]
-  , "mod alias_partial;\ntype { Higher[*F]: . { mk; get; }; };\ntype Pair[A][B] "
-    "= A & B;\nhost fn rejected(x: Higher[Pair[.]]) -> .;\n"[String]
+  , source_list.singleton[String & String]((
+    , "alias_partial.kio"
+    , "mod alias_partial;\ntype { Higher[*F]: . { mk; get; }; };\ntype Pair[A][B] "
+      "= A & B;\nhost fn rejected(x: Higher[Pair[.]]) -> .;\n"
+    ))
   ));
   print(source_result_line(
   , "selective undersaturated transparent alias: "[String]
-  , "mod selective_decoy;\npub type Pair[A] = A;\nmod selective_provider;\npub "
-    "type Pair[A][B] = A & B;\nmod selective_consumer;\nimport "
-    "selective_provider {type Pair}\nimport selective_decoy as decoy;\ntype { "
-    "Higher[*F]: . { mk; get; }; };\nhost fn rejected(x: Higher[Pair[.]]) -> "
-    ".;\n"[String]
+  , source_list.cons(
+    , ("selective_decoy.kio", "mod selective_decoy;\npub type Pair[A] = A;\n")
+    , source_list.cons(
+      , ("selective_provider.kio", "mod selective_provider;\npub type Pair[A][B] = A & B;\n")
+      , source_list.singleton[String & String]((
+        , "selective_consumer.kio"
+        , "mod selective_consumer;\nimport selective_provider {type Pair}\nimport "
+          "selective_decoy as decoy;\ntype { Higher[*F]: . { mk; get; }; };\nhost fn "
+          "rejected(x: Higher[Pair[.]]) -> .;\n"
+        ))
+      )
+    )
   ));
   print(source_result_line(
   , "qualified undersaturated transparent alias: "[String]
-  , "mod qualified_provider;\npub type Pair[A][B] = A & B;\nmod "
-    "qualified_consumer;\nimport qualified_provider as provider;\ntype Pair[A] "
-    "= A;\ntype { Higher[*F]: . { mk; get; }; };\nhost fn rejected(x: "
-    "Higher[provider.Pair[.]]) -> .;\n"[String]
+  , source_list.cons(
+    , ("qualified_provider.kio", "mod qualified_provider;\npub type Pair[A][B] = A & B;\n")
+    , source_list.singleton[String & String]((
+      , "qualified_consumer.kio"
+      , "mod qualified_consumer;\nimport qualified_provider as provider;\ntype "
+        "Pair[A] = A;\ntype { Higher[*F]: . { mk; get; }; };\nhost fn rejected(x: "
+        "Higher[provider.Pair[.]]) -> .;\n"
+      ))
+    )
   ));
   print(source_result_line(
   , "saturated transparent alias: "[String]
-  , "mod alias_saturated;\npub type Pair[A][B] = A & B;\nhost fn accepted(x: "
-    "Pair[.][.]) -> .;\n"[String]
+  , source_list.singleton[String & String]((
+    , "alias_saturated.kio"
+    , "mod alias_saturated;\npub type Pair[A][B] = A & B;\nhost fn accepted(x: "
+      "Pair[.][.]) -> .;\n"
+    ))
   ));
   print(source_result_line(
   , "partially applied newtype: "[String]
-  , "mod nominal_partial;\npub type { Higher[*F]: . { mk; get; }; };\npub type "
-    "{ Pair[A][B]: A & B { pub mk; pub get; }; };\nhost fn accepted(x: "
-    "Higher[Pair[.]]) -> .;\npkg nominal_partial;\nbridge { nominal_partial; }\n"[String]
+  , source_list.cons(
+    , (
+      , "nominal_partial.kio"
+      , "mod nominal_partial;\npub type { Higher[*F]: . { mk; get; }; };\npub type "
+        "{ Pair[A][B]: A & B { pub mk; pub get; }; };\nhost fn accepted(x: "
+        "Higher[Pair[.]]) -> .;\n"
+      )
+    , source_list.singleton[String & String]((
+      , "nominal_partial.pkg.kio"
+      , "pkg nominal_partial;\nbridge { nominal_partial; }\n"
+      ))
+    )
   ));
   print(source_result_line(
   , "opaque nominal with private payload: "[String]
-  , "mod guest;\ntype { Hidden: . { mk; get; }; };\npub type { Box: Hidden { "
-    "mk; get; }; };\npub fn keep(value: Box) -> Box { value }\npkg guest;\n"
-    "bridge { guest; }\n"[String]
+  , source_list.cons(
+    , (
+      , "guest.kio"
+      , "mod guest;\ntype { Hidden: . { mk; get; }; };\npub type { Box: Hidden { "
+        "mk; get; }; };\npub fn keep(value: Box) -> Box { value }\n"
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+    )
   ));
   print(source_result_line(
   , "opaque self-shadowing nominal header: "[String]
-  , "mod guest;\npub type { A[A]: . { mk; get; }; };\npkg guest;\nbridge { "
-    "guest; }\n"[String]
+  , source_list.cons(
+    , ("guest.kio", "mod guest;\npub type { A[A]: . { mk; get; }; };\n")
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+    )
   ));
   print(source_result_line(
   , "construct-only self-shadowing nominal header: "[String]
-  , "mod guest;\npub type { B[B]: . { pub mk; get; }; };\npkg guest;\nbridge { "
-    "guest; }\n"[String]
+  , source_list.cons(
+    , ("guest.kio", "mod guest;\npub type { B[B]: . { pub mk; get; }; };\n")
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+    )
   ));
   print(source_result_line(
   , "inspect-only self-shadowing nominal header: "[String]
-  , "mod guest;\npub type { C[C]: . { mk; pub get; }; };\npkg guest;\nbridge { "
-    "guest; }\n"[String]
+  , source_list.cons(
+    , ("guest.kio", "mod guest;\npub type { C[C]: . { mk; pub get; }; };\n")
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+    )
   ));
   print(source_result_line(
   , "public-member self-shadowing nominal header: "[String]
-  , "mod guest;\npub type { D[D]: . { pub mk; pub get; }; };\npkg guest;\nbridge "
-    "{ guest; }\n"[String]
+  , source_list.cons(
+    , ("guest.kio", "mod guest;\npub type { D[D]: . { pub mk; pub get; }; };\n")
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+    )
   ));
   print(source_result_line(
   , "ambient-decoy self-shadowing nominal header: "[String]
-  , "mod guest;\ntype { Zzcps_n: . { mk; get; }; };\npub type { E[E]: . { pub "
-    "mk; pub get; }; };\npkg guest;\nbridge { guest; }\n"[String]
+  , source_list.cons(
+    , (
+      , "guest.kio"
+      , "mod guest;\ntype { Zzcps_n: . { mk; get; }; };\npub type { E[E]: . { pub "
+        "mk; pub get; }; };\n"
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+    )
   ));
   print(source_result_line(
   , "malformed opaque nominal header: "[String]
-  , "mod guest;\npub type { Box[A B]: . { mk; get; }; };\npkg guest;\nbridge { "
-    "guest; }\n"[String]
+  , source_list.cons(
+    , ("guest.kio", "mod guest;\npub type { Box[A B]: . { mk; get; }; };\n")
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+    )
   ));
   print(source_result_line(
   , "private nominal in export signature: "[String]
-  , "mod guest;\ntype { Hidden: . { mk; get; }; };\npub fn expose(value: "
-    "Hidden) -> Hidden { value }\npkg guest;\nbridge { guest; }\n"[String]
+  , source_list.cons(
+    , (
+      , "guest.kio"
+      , "mod guest;\ntype { Hidden: . { mk; get; }; };\npub fn expose(value: "
+        "Hidden) -> Hidden { value }\n"
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+    )
   ));
   print(source_result_line(
   , "scoped nominal in export signature: "[String]
-  , "mod guest;\npub(guest) type { Hidden: . { mk; get; }; };\npub fn "
-    "expose(value: Hidden) -> Hidden { value }\npkg guest;\nbridge { guest; }\n"[String]
+  , source_list.cons(
+    , (
+      , "guest.kio"
+      , "mod guest;\npub(guest) type { Hidden: . { mk; get; }; };\npub fn "
+        "expose(value: Hidden) -> Hidden { value }\n"
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+    )
   ));
   print(source_result_line(
   , "unbridged nominal in export signature: "[String]
-  , "mod hidden;\npub type { Hidden: . { pub mk; pub get; }; };\nmod guest;\n"
-    "import hidden {type Hidden}\npub fn expose(value: Hidden) -> Hidden { "
-    "value }\npkg guest;\nbridge { guest; }\n"[String]
+  , source_list.cons(
+    , ("hidden.kio", "mod hidden;\npub type { Hidden: . { pub mk; pub get; }; };\n")
+    , source_list.cons(
+      , (
+        , "guest.kio"
+        , "mod guest;\nimport hidden {type Hidden}\npub fn expose(value: Hidden) -> "
+          "Hidden { value }\n"
+        )
+      , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+      )
+    )
   ));
   print(source_result_line(
   , "private nominal in member signature: "[String]
-  , "mod guest;\ntype { Hidden: . { mk; get; }; };\npub type { Box: Hidden { "
-    "pub mk; pub get; }; };\npkg guest;\nbridge { guest; }\n"[String]
+  , source_list.cons(
+    , (
+      , "guest.kio"
+      , "mod guest;\ntype { Hidden: . { mk; get; }; };\npub type { Box: Hidden { "
+        "pub mk; pub get; }; };\n"
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+    )
   ));
   print(source_result_line(
   , "scoped nominal in member signature: "[String]
-  , "mod guest;\npub(guest) type { Hidden: . { mk; get; }; };\npub type { Box: "
-    "Hidden { pub mk; pub get; }; };\npkg guest;\nbridge { guest; }\n"[String]
+  , source_list.cons(
+    , (
+      , "guest.kio"
+      , "mod guest;\npub(guest) type { Hidden: . { mk; get; }; };\npub type { Box: "
+        "Hidden { pub mk; pub get; }; };\n"
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+    )
   ));
   print(source_result_line(
   , "unbridged nominal in member signature: "[String]
-  , "mod hidden;\npub type { Hidden: . { pub mk; pub get; }; };\nmod guest;\n"
-    "import hidden {type Hidden}\npub type { Box: Hidden { pub mk; pub get; }; "
-    "};\npkg guest;\nbridge { guest; }\n"[String]
+  , source_list.cons(
+    , ("hidden.kio", "mod hidden;\npub type { Hidden: . { pub mk; pub get; }; };\n")
+    , source_list.cons(
+      , (
+        , "guest.kio"
+        , "mod guest;\nimport hidden {type Hidden}\npub type { Box: Hidden { pub mk; "
+          "pub get; }; };\n"
+        )
+      , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+      )
+    )
   ));
   ()
 }
@@ -357,10 +488,13 @@ fn bindings_match_group(bindings: Host_fn_bindings, descriptor: Host_fn, expecte
 
 fn group_shape_result() -> String {
   let source =
-    "mod shape;\nhost type A;\nhost type B;\nhost type C;\npub type Unit_alias = "
-    ".;\nhost fn one(x: A & B) -> .;\nhost fn two(x: A, y: B) -> .;\nhost fn "
-    "zero(x: Unit_alias) -> .;\nhost fn left(x: (A & B) & C) -> .;\nhost fn "
-    "right(x: A & (B & C)) -> .;\n"[String];
+    source_list.singleton[String & String]((
+    , "shape.kio"
+    , "mod shape;\nhost type A;\nhost type B;\nhost type C;\npub type Unit_alias = "
+      ".;\nhost fn one(x: A & B) -> .;\nhost fn two(x: A, y: B) -> .;\nhost fn "
+      "zero(x: Unit_alias) -> .;\nhost fn left(x: (A & B) & C) -> .;\nhost fn "
+      "right(x: A & (B & C)) -> .;\n"
+    ));
   match(un_load_outcome(load_package(source))) {
     (
     , .(loaded: Lr_image) {
@@ -1494,7 +1628,7 @@ fn describe_exact_callback_results(im: Image) -> String {
   }
 }
 
-fn source_host_type_matches(source: String, expected: Host_type) -> Bool {
+fn source_host_type_matches(source: Sources, expected: Host_type) -> Bool {
   match(un_load_outcome(load_package(source))) {
     (
     , .(loaded: Lr_image) {
@@ -1517,12 +1651,15 @@ fn source_host_type_matches(source: String, expected: Host_type) -> Bool {
 fn owned_descriptor_result() -> String {
   let role_neutral =
     source_host_type_matches(
-    , "mod owned;\nhost type Text role(str) ;\n"[String]
+    , source_list.singleton[String & String]((
+      , "owned.kio"
+      , "mod owned;\nhost type Text role(str) ;\n"
+      ))
     , mk_role_host_type(mk_host_id("owned"[String], "Text"[String]), str_role())
     );
   let roleless_neutral =
     source_host_type_matches(
-    , "mod owned;\nhost type Box[A] ;\n"[String]
+    , source_list.singleton[String & String](("owned.kio", "mod owned;\nhost type Box[A] ;\n"))
     , mk_roleless_host_type(
       , mk_host_id("owned"[String], "Box"[String])
       , param_kinds_cons(base_kind(), param_kinds_nil())
@@ -1541,13 +1678,13 @@ fn owned_descriptor_result() -> String {
   }
 }
 
-pub fn main() {
+fn run_guest(sources: Sources) {
   print_duplicate_image_results();
   print_malformed_host_descriptor_results();
   print_source_derivation_results();
   print(group_shape_result());
   print_descriptor_lookup_results();
-  match(un_load_outcome(load_package(read_image_stdin()))) {
+  match(un_load_outcome(load_package(sources))) {
     (
     , .(loaded: Lr_image) {
         let image = Lr_image.get(loaded);
@@ -1570,3 +1707,5 @@ pub fn main() {
     )
   }
 }
+
+pub fn main() { with_guest_sources(run_guest) }

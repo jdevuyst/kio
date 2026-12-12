@@ -1,6 +1,7 @@
 /// Exercises direct arrow-result chains at the loader's public-type boundary.
 mod testapi/main;
 
+import list/core as source_list;
 import loader as l;
 import loader/scan as scan;
 import macros/match { macro match }
@@ -8,7 +9,7 @@ import testapi as t;
 import testapi/io as io;
 import testapi/text as text;
 
-fn show(label: t.String, source: t.String) {
+fn show(label: t.String, source: scan.Sources) {
   let result =
     match(l.un_load_outcome(scan.load_package(source))) {
       (
@@ -20,25 +21,73 @@ fn show(label: t.String, source: t.String) {
 }
 
 pub fn main() {
-  show("grouped product: "[t.String], "mod a; host fn f(cb: . -> (. & .)) -> .;"[t.String]);
-  show("grouped sum: "[t.String], "mod a; host fn f(cb: . -> (. | .)) -> .;"[t.String]);
-  show("bare product: "[t.String], "mod a; host fn f(cb: . -> . & .) -> .;"[t.String]);
-  show("bare sum: "[t.String], "mod a; host fn f(cb: . -> . | .) -> .;"[t.String]);
-  show("leading product: "[t.String], "mod a; host fn f(cb: . -> & .) -> .;"[t.String]);
-  show("empty sum: "[t.String], "mod a; host fn f(cb: . -> |) -> .;"[t.String]);
-  show("trailing product: "[t.String], "mod a; host fn f(cb: . -> . &) -> .;"[t.String]);
-  show("nested result: "[t.String], "mod a; host fn f() -> . -> . & .;"[t.String]);
-  show("grouped nested result: "[t.String], "mod a; host fn f() -> . -> (. & .);"[t.String]);
-  show("own product return: "[t.String], "mod a; host fn f() -> . & .;"[t.String]);
-  show("own sum return: "[t.String], "mod a; host fn f() -> . | .;"[t.String]);
-  show("arrows only: "[t.String], "mod a; host fn f(cb: . -> . -> .) -> .;"[t.String]);
-  show("forall result scope: "[t.String], "mod a; host fn f(cb: . -> [A] A & A) -> .;"[t.String]);
+  show(
+  , "grouped product: "[t.String]
+  , source_list.singleton[t.String & t.String](("a.kio", "mod a; host fn f(cb: . -> (. & .)) -> .;"))
+  );
+  show(
+  , "grouped sum: "[t.String]
+  , source_list.singleton[t.String & t.String](("a.kio", "mod a; host fn f(cb: . -> (. | .)) -> .;"))
+  );
+  show(
+  , "bare product: "[t.String]
+  , source_list.singleton[t.String & t.String](("a.kio", "mod a; host fn f(cb: . -> . & .) -> .;"))
+  );
+  show(
+  , "bare sum: "[t.String]
+  , source_list.singleton[t.String & t.String](("a.kio", "mod a; host fn f(cb: . -> . | .) -> .;"))
+  );
+  show(
+  , "leading product: "[t.String]
+  , source_list.singleton[t.String & t.String](("a.kio", "mod a; host fn f(cb: . -> & .) -> .;"))
+  );
+  show(
+  , "empty sum: "[t.String]
+  , source_list.singleton[t.String & t.String](("a.kio", "mod a; host fn f(cb: . -> |) -> .;"))
+  );
+  show(
+  , "trailing product: "[t.String]
+  , source_list.singleton[t.String & t.String](("a.kio", "mod a; host fn f(cb: . -> . &) -> .;"))
+  );
+  show(
+  , "nested result: "[t.String]
+  , source_list.singleton[t.String & t.String](("a.kio", "mod a; host fn f() -> . -> . & .;"))
+  );
+  show(
+  , "grouped nested result: "[t.String]
+  , source_list.singleton[t.String & t.String](("a.kio", "mod a; host fn f() -> . -> (. & .);"))
+  );
+  show(
+  , "own product return: "[t.String]
+  , source_list.singleton[t.String & t.String](("a.kio", "mod a; host fn f() -> . & .;"))
+  );
+  show(
+  , "own sum return: "[t.String]
+  , source_list.singleton[t.String & t.String](("a.kio", "mod a; host fn f() -> . | .;"))
+  );
+  show(
+  , "arrows only: "[t.String]
+  , source_list.singleton[t.String & t.String](("a.kio", "mod a; host fn f(cb: . -> . -> .) -> .;"))
+  );
+  show(
+  , "forall result scope: "[t.String]
+  , source_list.singleton[t.String & t.String]((
+    , "a.kio"
+    , "mod a; host fn f(cb: . -> [A] A & A) -> .;"
+    ))
+  );
   show(
   , "export grouped result: "[t.String]
-  , "mod a; pub fn f(cb: . -> (. & .)) { () } pkg p; bridge { a; }"[t.String]
+  , source_list.cons(
+    , ("a.kio", "mod a; pub fn f(cb: . -> (. & .)) { () } ")
+    , source_list.singleton[t.String & t.String](("p.pkg.kio", "pkg p; bridge { a; }"))
+    )
   );
   show(
   , "export bare result: "[t.String]
-  , "mod a; pub fn f(cb: . -> . & .) { () } pkg p; bridge { a; }"[t.String]
+  , source_list.cons(
+    , ("a.kio", "mod a; pub fn f(cb: . -> . & .) { () } ")
+    , source_list.singleton[t.String & t.String](("p.pkg.kio", "pkg p; bridge { a; }"))
+    )
   )
 }

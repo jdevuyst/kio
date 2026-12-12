@@ -1,5 +1,6 @@
 mod testapi/main;
 
+import list/core as source_list;
 import loader {
   type Load_outcome;
   type Lr_diag;
@@ -7,18 +8,28 @@ import loader {
   fn diag_message;
   fn un_load_outcome
 }
-import loader/scan { fn load_package }
+import loader/scan { type Sources; fn load_package }
 import macros/match { macro match }
 import testapi { type String }
 import testapi/io { fn print }
 import testapi/text { fn string_concat }
 
-fn image() -> String {
-  "mod guest;\n\nimport provider as source;\n\ntype Mid[A][B] = "
-  "source.Box[A][B];\ntype Alias[A][B] = Mid[A][B];\n\npub fn run() -> . & . { "
-  "Alias.get[.][.](Alias.mk[.][.]((), ())) }\n\npkg alias_image;\n\nbridge { "
-  "guest; provider; }\n\nmod provider;\n\npub type { Box[A][B]: A & B { pub mk; "
-  "pub get; }; };\n"[String]
+fn image() -> Sources {
+  source_list.cons(
+  , (
+    , "guest.kio"
+    , "mod guest;\n\nimport provider as source;\n\ntype Mid[A][B] = "
+      "source.Box[A][B];\ntype Alias[A][B] = Mid[A][B];\n\npub fn run() -> . & . { "
+      "Alias.get[.][.](Alias.mk[.][.]((), ())) }\n\n"
+    )
+  , source_list.cons(
+    , ("alias_image.pkg.kio", "pkg alias_image;\n\nbridge { guest; provider; }\n\n")
+    , source_list.singleton[String & String]((
+      , "provider.kio"
+      , "mod provider;\n\npub type { Box[A][B]: A & B { pub mk; pub get; }; };\n"
+      ))
+    )
+  )
 }
 
 fn outcome(loaded: Load_outcome) -> String {

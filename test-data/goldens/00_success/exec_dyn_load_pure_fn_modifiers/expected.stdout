@@ -1,17 +1,17 @@
 host visibility: loaded
-duplicate host type visibility: dyn_load_prime: malformed image — duplicate `pub` declaration modifier at line 2, column 10
-duplicate host fn visibility: dyn_load_prime: malformed image — duplicate `pub` declaration modifier at line 2, column 10
-repeated prefix visibility: dyn_load_prime: malformed image — duplicate `pub` declaration modifier at line 2, column 5
-repeated ordinary visibility: dyn_load_prime: malformed image — duplicate `pub` declaration modifier at line 2, column 5
-repeated suffix visibility: dyn_load_prime: malformed image — duplicate `pub` declaration modifier at line 2, column 10
+duplicate host type visibility: a.kio:2:10: dyn_load_prime: malformed image — duplicate `pub` declaration modifier
+duplicate host fn visibility: a.kio:2:10: dyn_load_prime: malformed image — duplicate `pub` declaration modifier
+repeated prefix visibility: a.kio:2:5: dyn_load_prime: malformed image — duplicate `pub` declaration modifier
+repeated ordinary visibility: a.kio:2:5: dyn_load_prime: malformed image — duplicate `pub` declaration modifier
+repeated suffix visibility: a.kio:2:10: dyn_load_prime: malformed image — duplicate `pub` declaration modifier
 pub pure fn: loaded
 pure pub fn: loaded
 pub(scope) pure fn: loaded
 pure pub(scope) fn: loaded
 pure fn: loaded
 trusted pure body: loaded
-duplicate pure: dyn_load_prime: malformed image — duplicate `pure` declaration modifier at line 3, column 6
-pure host fn: dyn_load_prime: malformed image — `pure` is valid only on ordinary `fn` declarations at line 3, column 6
-pure rec: dyn_load_prime: malformed image — `pure` is valid only on ordinary `fn` declarations at line 3, column 6
-pure type: dyn_load_prime: malformed image — `pure` is valid only on ordinary `fn` declarations at line 3, column 6
-pure newtype: dyn_load_prime: malformed image — `pure` is valid only on ordinary `fn` declarations at line 3, column 6
+duplicate pure: a.kio:3:6: dyn_load_prime: malformed image — duplicate `pure` declaration modifier
+pure host fn: a.kio:3:6: dyn_load_prime: malformed image — `pure` is valid only on ordinary `fn` declarations
+pure rec: a.kio:3:6: dyn_load_prime: malformed image — `pure` is valid only on ordinary `fn` declarations
+pure type: a.kio:3:6: dyn_load_prime: malformed image — `pure` is valid only on ordinary `fn` declarations
+pure newtype: a.kio:3:6: dyn_load_prime: malformed image — `pure` is valid only on ordinary `fn` declarations

@@ -6,7 +6,7 @@
 # test-data/poc/dyn_load_prime/workdir/, the single source of truth — no
 # vendored fork) plus this directory's `driver.kio` host module and `dyn_load_prime_driver.pkg.kio`
 # manifest. The driver's `main` loads a guest's emitted Kio' image from
-# the runner-supplied `read_guest_image` host capability, then follows the
+# the runner-supplied named-source host capabilities, then follows the
 # selected shared protocol's load-only, construct-only, exact
 # module-qualified main, or supported export-script mode while observing the
 # guest's host effects. The

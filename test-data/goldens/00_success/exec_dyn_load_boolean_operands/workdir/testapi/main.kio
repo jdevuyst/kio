@@ -8,6 +8,7 @@ import host_descriptor {
 }
 import host_descriptor { type Host_type; fn bool_role; fn host_id_local; fn host_type_id }
 import hostrec { fn serve_default }
+import list/core as source_list;
 import loader {
   type Apply;
   type Lookup;
@@ -87,11 +88,22 @@ fn call_value[P](surface: Surface[P], input: String) -> String {
 
 fn evaluated(body: String, input: String) {
   let source =
-    string_concat(
-    , "mod hostapi; host type Flag role(bool); host type Other role(bool); mod "
-      "guest; import __intrinsics__; import hostapi {type Flag; type Other} "
-      "type Alias = Flag; pub fn value(left: Flag) -> Flag { "
-    , string_concat(body, " } pkg guest; bridge { guest; hostapi; }")
+    source_list.cons(
+    , ("hostapi.kio", "mod hostapi; host type Flag role(bool); host type Other role(bool); ")
+    , source_list.cons(
+      , (
+        , "guest.kio"
+        , string_concat(
+          , "mod guest; import __intrinsics__; import hostapi {type Flag; type Other} "
+            "type Alias = Flag; pub fn value(left: Flag) -> Flag { "
+          , string_concat(body, " } ")
+          )
+        )
+      , source_list.singleton[String & String]((
+        , "guest.pkg.kio"
+        , "pkg guest; bridge { guest; hostapi; }"
+        ))
+      )
     );
   match(un_load_outcome(load_package(source))) {
     (
@@ -113,10 +125,22 @@ fn evaluated(body: String, input: String) {
 
 fn rejected(body: String) {
   let source =
-    string_concat(
-    , "mod hostapi; host type Flag role(bool); mod guest; import "
-      "__intrinsics__; import hostapi {type Flag} fn invalid[B](left: B) -> B { "
-    , string_concat(body, " } pkg guest; bridge { guest; hostapi; }")
+    source_list.cons(
+    , ("hostapi.kio", "mod hostapi; host type Flag role(bool); ")
+    , source_list.cons(
+      , (
+        , "guest.kio"
+        , string_concat(
+          , "mod guest; import __intrinsics__; import hostapi {type Flag} fn "
+            "invalid[B](left: B) -> B { "
+          , string_concat(body, " } ")
+          )
+        )
+      , source_list.singleton[String & String]((
+        , "guest.pkg.kio"
+        , "pkg guest; bridge { guest; hostapi; }"
+        ))
+      )
     );
   match(un_load_outcome(load_package(source))) {
     (

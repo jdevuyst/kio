@@ -1,9 +1,10 @@
 /// Rejects raw images whose earlier declarations refer to a later local newtype.
 mod testapi/main;
 
+import list/core as source_list;
 import loader { fn diag_message; fn un_load_outcome }
 import loader { type Load_outcome; type Lr_diag; type Lr_image }
-import loader/scan { fn load_package }
+import loader/scan { type Sources; fn load_package }
 import macros/match { macro match }
 import testapi { type String }
 import testapi/io { fn print }
@@ -18,38 +19,67 @@ fn describe(outcome: Load_outcome) -> String {
   }
 }
 
-fn line(label: String, source: String) -> String {
+fn line(label: String, source: Sources) -> String {
   string_concat(label, string_concat(describe(load_package(source)), "\n"[String]))
 }
 
 pub fn main() {
   print(line(
   , "host fn before newtype: "[String]
-  , "mod guest;\nhost fn consume(value: Later) -> .;\npub type { Later: . { pub "
-    "mk; pub get; }; };\npkg guest;\nbridge { guest; }\n"[String]
+  , source_list.cons(
+    , (
+      , "guest.kio"
+      , "mod guest;\nhost fn consume(value: Later) -> .;\npub type { Later: . { pub "
+        "mk; pub get; }; };\n"
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+    )
   ));
   print(line(
   , "alias before newtype: "[String]
-  , "mod guest;\npub type Before = Later;\npub fn expose(value: Before) -> "
-    "Before { value }\npub type { Later: . { pub mk; pub get; }; };\npkg guest;\n"
-    "bridge { guest; }\n"[String]
+  , source_list.cons(
+    , (
+      , "guest.kio"
+      , "mod guest;\npub type Before = Later;\npub fn expose(value: Before) -> "
+        "Before { value }\npub type { Later: . { pub mk; pub get; }; };\n"
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+    )
   ));
   print(line(
   , "self-recursive newtype: "[String]
-  , "mod guest;\npub rec type { Loop: . | Loop { pub mk; pub get; }; };\npkg "
-    "guest;\nbridge { guest; }\n"[String]
+  , source_list.cons(
+    , ("guest.kio", "mod guest;\npub rec type { Loop: . | Loop { pub mk; pub get; }; };\n")
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+    )
   ));
   print(line(
   , "mutually recursive newtypes: "[String]
-  , "mod guest;\nrec {\npub type { First: Second { pub mk; pub get; }; };\npub "
-    "type { Second: . | First { pub mk; pub get; }; };\n}\npkg guest;\nbridge { "
-    "guest; }\n"[String]
+  , source_list.cons(
+    , (
+      , "guest.kio"
+      , "mod guest;\nrec {\npub type { First: Second { pub mk; pub get; }; };\npub "
+        "type { Second: . | First { pub mk; pub get; }; };\n}\n"
+      )
+    , source_list.singleton[String & String](("guest.pkg.kio", "pkg guest;\nbridge { guest; }\n"))
+    )
   ));
   print(line(
   , "later provider newtype: "[String]
-  , "mod guest;\nimport provider {type Later}\nimport provider as p;\npub fn "
-    "selective(value: Later) -> Later { value }\npub fn qualified(value: "
-    "p.Later) -> p.Later { value }\nmod provider;\npub type { Later: . { pub "
-    "mk; pub get; }; };\npkg guest;\nbridge { guest; provider; }\n"[String]
+  , source_list.cons(
+    , (
+      , "guest.kio"
+      , "mod guest;\nimport provider {type Later}\nimport provider as p;\npub fn "
+        "selective(value: Later) -> Later { value }\npub fn qualified(value: "
+        "p.Later) -> p.Later { value }\n"
+      )
+    , source_list.cons(
+      , ("provider.kio", "mod provider;\npub type { Later: . { pub mk; pub get; }; };\n")
+      , source_list.singleton[String & String]((
+        , "guest.pkg.kio"
+        , "pkg guest;\nbridge { guest; provider; }\n"
+        ))
+      )
+    )
   ))
 }

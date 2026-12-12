@@ -13,8 +13,8 @@ construct-only, module-qualified-main, or export-script execution mode.
 ## What's here
 
 - `driver.kio` — the driver module. Its `main` reads a guest's emitted
-  Kio' image text from the `read_guest_image` host capability — the whole
-  `kio build kio-prime` output tree concatenated, host modules and the
+  Kio' image through the named-source host capabilities — the whole
+  `kio build kio-prime` output tree as named source units, host modules and the
   `.pkg.kio` manifest included — loads it with `load_package_fuel`, and dispatches
   on the case's validated protocol name and protocol-derived execution mode:
   `compile-only` returns after loading, `construct-only` instantiates the exact
@@ -47,7 +47,7 @@ budget across all initializers, and each export call receives a fresh budget.
 `KIO_DYN_LOAD_PRIME_DRIVER_JS` to the runner. Per case, the harness builds the
 case to the `kio-prime` target and invokes the runner with that output
 directory; the runner reads the guest image text from it, injects it into
-the driver's `read_guest_image`, evaluates the driver under QuickJS, and
+the driver's named-source accessors, evaluates the driver under QuickJS, and
 captures the guest's observable behaviour. The golden harness's
 stdout / exit diff against `expected.*` is the interpreter-vs-compile-and-
 run differential.

@@ -3,13 +3,13 @@ semicolon list: 7, 11
 selective control: loaded
 alias control: loaded
 intrinsics control: loaded
-missing provider: dyn_load_prime: malformed image — expected a provider after import at line 8, column 8
-missing opener: dyn_load_prime: malformed image — expected `{` or `as` after import provider at line 8, column 23
-empty list: dyn_load_prime: malformed image — expected at least one imported identifier at line 8, column 28
-missing separator: dyn_load_prime: malformed image — expected semicolon or closing brace in import list at line 8, column 33
-missing closer: dyn_load_prime: malformed image — expected fn or type import selector at line 9, column 1
-missing kind: dyn_load_prime: malformed image — expected fn or type import selector at line 8, column 25
-missing alias: dyn_load_prime: malformed image — expected a value-shaped alias after `as` at line 8, column 26
-selective intrinsics: dyn_load_prime: malformed image — expected semicolon after import __intrinsics__ at line 8, column 23
-operator entry: dyn_load_prime: malformed image — expected fn or type import selector at line 8, column 25
-comptime import: dyn_load_prime: malformed image — import __comptime__ is not in Kio' at line 8, column 8
+missing provider: consumer.kio:2:8: dyn_load_prime: malformed image — expected a provider after import
+missing opener: consumer.kio:2:23: dyn_load_prime: malformed image — expected `{` or `as` after import provider
+empty list: consumer.kio:2:28: dyn_load_prime: malformed image — expected at least one imported identifier
+missing separator: consumer.kio:2:33: dyn_load_prime: malformed image — expected semicolon or closing brace in import list
+missing closer: consumer.kio:3:1: dyn_load_prime: malformed image — expected fn or type import selector
+missing kind: consumer.kio:2:25: dyn_load_prime: malformed image — expected fn or type import selector
+missing alias: consumer.kio:2:26: dyn_load_prime: malformed image — expected a value-shaped alias after `as`
+selective intrinsics: consumer.kio:2:23: dyn_load_prime: malformed image — expected semicolon after import __intrinsics__
+operator entry: consumer.kio:2:25: dyn_load_prime: malformed image — expected fn or type import selector
+comptime import: consumer.kio:2:8: dyn_load_prime: malformed image — import __comptime__ is not in Kio'
