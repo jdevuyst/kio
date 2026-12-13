@@ -41,6 +41,7 @@ If `website/` is absent, report that there is nothing to audit yet.
 ## 5. Website E2E orchestrator
 
 - Verify `ci/checks/orchestrators/website-e2e.sh` exists, is executable, supports `-h|--help`, and runs `npm ci`, wasm bundle build through `npm run build`, `npm run audit`, artifact `npm run smoke`, and real-browser `npm run browser:smoke` against that same build.
+- Check both the website build and the Node REPL tests use [the wasm-pack wrapper](../../../ci/wasm-pack.sh). Its Cargo subprocesses need shared compiler admission. Run the [scheduler entry test](../../../ci/checks/repo-lint/schedule-entry-selftest.sh) when changing either route.
 - Confirm the core mise list, Dockerfile, CI runtime libraries and INSTALL/install-dev-env setup pair the same checksum-pinned Firefox revision on supported Linux/macOS/Windows routes with its exact Playwright driver. A missing browser, sandbox failure, or unsupported runtime is a visible setup failure, never a silent skip or sandbox opt-out.
 - Run `sh ci/checks/orchestrators/website-e2e.sh` when the local toolchain has `node`, `npm`, `cargo`, `wasm-pack`, and the managed browser. Report missing runtime evidence explicitly otherwise.
 - The smoke must exercise actual page/worker/WASM startup and keyboard input, assert a distinct rendered result plus returned prompt, and reuse state-based bounded waits with diagnostics. Readiness or echoed input alone is not the result oracle; check running negative controls when changing that oracle.

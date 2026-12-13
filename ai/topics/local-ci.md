@@ -461,16 +461,18 @@ Do not run a broad hygiene script as a prewarm before `ci/all.sh`; that just ser
   selectors and partitioning them across commands do not make that work focused.
   An agent-authored checklist or a changed-file count does not authorize it.
 
-- **Whether to kill one already in flight.** Default to *not* killing it. `ci/all.sh` fans out to long-lived children — the per-bucket orchestrators, their `ci/run-tests.sh` workers, and the `kio` build/test processes underneath. A *catchable* signal to the top-level process (`SIGTERM`/`SIGINT`/`SIGHUP`, including a terminal Ctrl-C) now tears that subtree down with it: each task runs in its own process group under `setsid`, and `ci/all.sh`'s abort handler reaps every recorded group, so the workers do not orphan to init. A `SIGKILL` (`kill -9`) cannot be trapped, so it still orphans the subtree — reserve it for a genuinely wedged top-level process, and tear down the whole tree yourself if you use it. Either way, killing rarely pays: an in-flight run almost always completes sooner than a kill-and-restart cycle would, and under `--keep-logs` its per-task results stay readable even if the top-level process is gone — so reading the logs is usually the answer, not a restart. Kill only for a concrete reason (a wedged/hung task — see the `0.0s cpu` hang signal in § Verifying the result). Beware that a bare `pkill -f <pattern>` can match the killing shell's own command line and take itself out before reaching the targets.
+- **Whether to kill one already in flight.** Default to *not* killing it. `ci/all.sh` fans out to long-lived children — the per-bucket orchestrators, their `ci/run-tests.sh` workers, and the `kio` build/test processes underneath. A *catchable* signal to the top-level process (`SIGTERM`/`SIGINT`/`SIGHUP`, including a terminal Ctrl-C) now tears that subtree down with it: the scheduler supervises each task tree. The abort handler requests cancellation and waits for the wrappers before reporting the terminal result. A `SIGKILL` (`kill -9`) cannot be trapped, so it still orphans the subtree — reserve it for a genuinely wedged top-level process, and tear down the whole tree yourself if you use it. Either way, killing rarely pays: an in-flight run almost always completes sooner than a kill-and-restart cycle would, and under `--keep-logs` its per-task results stay readable even if the top-level process is gone — so reading the logs is usually the answer, not a restart. Kill only for a concrete reason (a wedged/hung task — see the `0.0s cpu` hang signal in § Verifying the result). Beware that a bare `pkill -f <pattern>` can match the killing shell's own command line and take itself out before reaching the targets.
 
-Abort cleanup accepts only canonical decimal process-group records from 2
-through 2147483647, the supported signed process-identifier range. It ignores
-malformed, zero, one, and overflowing records before either signal pass.
-This validates the numeric operand; ownership still comes from the worker's
-isolated launch. Self-tests that replace that launch use nonnumeric group
-records, so cancellation cannot turn a fake identifier into a real target.
-`ci-all-cancellation-selftest.sh` exercises the actual abort handler with
-signal calls intercepted and checks the fake record independently.
+The task wrappers use `ci/schedule.sh --supervise` without acquiring a
+scheduler slot. They share a cancellation file in the run directory and
+each has a separate drained marker. An interrupted launch sees the same
+request as a running task. A supervisor must confirm cleanup before its
+task can pass. The launcher gives each task a private directory under
+the checkout's `target/`. Only a confirmed drain permits the wrapper to
+remove temporary files left by an interrupted orchestrator. Keeping logs
+does not keep those files. The forwarding self-test checks supervision of every
+selected task. The cancellation self-test checks the order of cancellation,
+waiting and reporting, including the treatment of stale log entries.
 
 ## Local gate coverage
 

@@ -553,6 +553,7 @@ LOGS_KEEP=
 # still emit no line — a watcher must fall back to a liveness/timeout
 # check for those.
 done_status=
+gate_scratch=
 emit_done() {
   if [ -n "$done_status" ]; then return 0; fi
   done_status=$1
@@ -564,46 +565,20 @@ emit_done() {
 # trap string) keeps the exit-code capture visible to static analysis.
 on_exit() {
   exit_st=$?
-  rm -rf "${policy_tmp:-}"
   if [ -z "$done_status" ]; then
     # Ignore further catchable signals while we tear down, so a repeated
     # Ctrl-C (or a TERM storm) cannot interrupt the reap mid-pass and leave
     # half the worker groups alive. ci/all.sh is already exiting.
     trap '' INT TERM HUP
-    # Abort path (a catchable signal or a `set -e` crash skipped the normal
-    # summary). Reap every worker process group whose leader recorded its id
-    # during the spawn phase, so the task scripts and their `run.sh` /
-    # `kio build` / `kio-prime build` descendants die with us instead of
-    # reparenting to init and racing a later run in this worktree. Each id
-    # names a group distinct from this run's own group (the tasks ran under
-    # `setsid`), so signalling the group never reaches ci/all.sh or its
-    # caller. A second KILL pass covers any descendant that ignores TERM. The
-    # normal pass/fail path never enters this branch, so a clean run is
-    # unaffected.
-    #
-    # Negating zero targets the caller's group; negating one broadcasts.
-    # Validate canonical decimal within the supported signed pid_t range
-    # before the shell builtin can parse or narrow the operand.
-    reap_groups() {
-      reap_sig=$1
-      for reap_f in "$TMPDIR_LOGS"/logs/*.pgid; do
-        [ -f "$reap_f" ] || continue
-        reap_pgid=$(cat "$reap_f" 2>/dev/null) || continue
-        case "$reap_pgid" in ''|0*|1|*[!0-9]*) continue ;; esac
-        [ "${#reap_pgid}" -le 10 ] || continue
-        [ "$reap_pgid" -le 2147483647 ] 2>/dev/null || continue
-        kill "-$reap_sig" "-$reap_pgid" 2>/dev/null || true
-      done
-    }
-    if [ -n "${TMPDIR_LOGS:-}" ] && [ -d "$TMPDIR_LOGS/logs" ]; then
-      reap_groups TERM
-      sleep 0.2
-      reap_groups KILL
-    fi
+    # The same cancellation request reaches running supervisors and ones
+    # that have not started their child yet. Keep it until every wrapper
+    # has exited, including a launch interrupted before we saved its PID.
+    : >"$TMPDIR_LOGS/cancel"
     if [ -n "${progress_pid:-}" ]; then
       kill "$progress_pid" 2>/dev/null || true
     fi
-    exec 3>&- 2>/dev/null || true
+    exec 3>&-
+    wait || :
     emit_done "aborted (exit $exit_st)"
     if [ -n "${KEEP_LOGS:-}" ]; then
       LOGS_KEEP=1
@@ -618,6 +593,12 @@ on_exit() {
     else
       rm -rf "$TMPDIR_LOGS"
     fi
+  fi
+  rm -rf "${policy_tmp:-}"
+  # Each wrapper removes only its own drained subtree. Leave unconfirmed
+  # tasks alone, even when the launcher itself was interrupted.
+  if [ -n "${gate_scratch:-}" ]; then
+    rmdir "$gate_scratch" || printf 'retained task scratch in %s\n' "$gate_scratch" >&2
   fi
 }
 trap on_exit EXIT
@@ -776,6 +757,11 @@ pid_list="$TMPDIR_LOGS/pids"
   find "$SCRIPT_DIR/checks/hygiene"       -mindepth 1 -maxdepth 1 -name '*.sh' -type f
 } | sort >"$script_list"
 
+# Keep task scratch on the worktree volume, independently of log retention.
+mkdir -p "${SCRIPT_DIR%/ci}/target"
+gate_scratch=$(mktemp -d "${SCRIPT_DIR%/ci}/target/ci.XXXXXX")
+task_number=0
+
 # Spawn phase.
 while IFS= read -r script; do
   [ -n "$script" ] || continue
@@ -802,12 +788,14 @@ while IFS= read -r script; do
   time_file="$TMPDIR_LOGS/logs/$safe.time"
   cpu_file="$TMPDIR_LOGS/logs/$safe.cpu"
   : >"$cpu_file"
-  # The task's setsid worker records its own process-group id here so the
-  # abort path can reap the worker subtree (see the spawn block below and the
-  # reap loop in on_exit).
-  pgid_file="$TMPDIR_LOGS/logs/$safe.pgid"
+  drained="$TMPDIR_LOGS/logs/$safe.drained"
+  task_number=$((task_number + 1))
+  task_scratch="$gate_scratch/$task_number"
   printf '%s: TASK start %s\n' "$PROG" "$name" >&3 || :
   (
+    # Keep the wrapper alive through a terminal hangup. The supervisor
+    # must drain its children before the parent's wait can finish.
+    trap ':' INT TERM HUP
     set +e
     if [ "$debug_sample_impl_seed_set" -eq 1 ]; then
       case "$name" in
@@ -876,42 +864,23 @@ while IFS= read -r script; do
       *) ;;
     esac
     start=$(date +%s)
-    # Run the script in its own process group so the abort path can reap the
-    # script and its `run.sh` / `kio build` / `kio-prime build` descendants as
-    # a unit instead of letting them orphan to init and race a later run in
-    # this worktree. `setsid` runs the work as a fresh session+group leader.
-    # We can't read that leader's pgid reliably from here (a foreground
-    # `setsid` forks, and whether `$!` of a backgrounded one is the leader is
-    # racy), so the leader records its OWN pgid to "$pgid_file" before exec'ing
-    # the work. The group is distinct from this run's own group, so reaping it
-    # never signals ci/all.sh or its caller. The work runs in the foreground,
-    # so this subshell's status/timing capture below is unchanged from a plain
-    # synchronous invocation — the normal pass/fail path is unaffected.
-    #
-    # The inner script is single-quoted on purpose — `$$`, `$1`, `$@` must
-    # expand in the setsid worker, not here (shellcheck SC2016 flags the intent,
-    # hence the disable). Its positional parameters are the pgid file, then (for
-    # the timed branch) the cpu file, then the script and the script's own args.
+    # Supervision owns the task tree without taking a slot that a nested
+    # compiler command might need. Preserve the task's progress channel.
+    set -- sh "$script" "$@"
     if [ -n "$HAS_GNU_TIME" ]; then
-      # shellcheck disable=SC2016
-      KIO_CI_PROGRESS_FD=3 KIO_CI_TASK_NAME=$name \
-        setsid -w sh -c '
-          pgid=$(sed -n "s/^.*) //p" "/proc/$$/stat" | cut -d" " -f3)
-          printf "%s\n" "$pgid" >"$1"
-          cpu_file=$2; script=$3; shift 3
-          exec /usr/bin/time -o "$cpu_file" -f "KIO_CI_CPU %U %S" sh "$script" "$@"
-        ' sh "$pgid_file" "$cpu_file" "$script" "$@" >"$log" 2>&1
-    else
-      # shellcheck disable=SC2016
-      KIO_CI_PROGRESS_FD=3 KIO_CI_TASK_NAME=$name \
-        setsid -w sh -c '
-          pgid=$(sed -n "s/^.*) //p" "/proc/$$/stat" | cut -d" " -f3)
-          printf "%s\n" "$pgid" >"$1"
-          script=$2; shift 2
-          exec sh "$script" "$@"
-        ' sh "$pgid_file" "$script" "$@" >"$log" 2>&1
+      set -- /usr/bin/time -o "$cpu_file" -f "KIO_CI_CPU %U %S" "$@"
     fi
+    KIO_CI_TASK_TMP_PARENT="$task_scratch" KIO_CI_PROGRESS_FD=3 KIO_CI_TASK_NAME=$name \
+      sh "$SCRIPT_DIR/schedule.sh" --supervise --drained-marker "$drained" \
+        --cancel-file "$TMPDIR_LOGS/cancel" -- "$@" >"$log" 2>&1
     status=$?
+    if [ ! -f "$drained" ]; then
+      printf 'error: supervisor did not confirm task cleanup for %s\n' "$name" >>"$log"
+      if [ "$status" -eq 0 ]; then status=1; fi
+    elif [ -d "$task_scratch" ]; then
+      # A forced stop can prevent the orchestrator's EXIT trap from running.
+      rm -rf "$task_scratch" || status=1
+    fi
     end=$(date +%s)
     cpu='-'
     if [ -s "$cpu_file" ]; then

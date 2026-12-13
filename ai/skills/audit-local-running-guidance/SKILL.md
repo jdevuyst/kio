@@ -305,6 +305,22 @@ done
 
 Report a hit either way. Then read the prose around each surviving reference: a mechanical check confirms a flag *exists*, never that the sentence describing it is still true (a corpus whose default flipped from whole to sampled keeps every flag name valid while every claim about its coverage goes stale).
 
+## 7. Check the shared launcher on its supported platforms
+
+Follow [Script portability](../../topics/local-tools.md#script-portability)
+through the actual task launch, status reporting and cancellation paths in
+`ci/all.sh`, `ci/schedule.sh` and `ci/run-tests.sh`. Check existing dependencies
+as well as changes. Trace platform-specific commands, flags and process data
+to a capability check and an equivalent fallback or to a platform-specific
+caller. Optional telemetry may be unavailable without preventing work.
+
+Compare what each hosted job invokes with the entry points contributors
+run locally. A job that calls a child directly leaves its parent untested.
+Identify what the fixtures replace. Exercise the real launch and cleanup
+with small isolated tasks on each available supported host. Check a success,
+a failing sibling, progress reporting and cancellation with a live child.
+Report gaps in native evidence separately from observed failures.
+
 ## How to report
 
 Group findings by severity:
@@ -316,7 +332,8 @@ Group findings by severity:
 5. **Machine leak** — a local-* topic pins concrete machine/worktree detail.
 6. **Caches-index drift** — an index row whose owning-doc citation doesn't resolve, a cache documented in an owning home with no row, index content teaching mechanics instead of routing, or a runner toolchain cache left unpinned / unaccounted-for / unprobed (the hermeticity static half).
 7. **CI CLI / instruction drift** — a `ci/all.sh` flag no guidance names, a documented orchestrator flag the script no longer accepts, or a prose claim about coverage (including local-all / GitHub one-per-backend emissions) that the scripts' current defaults contradict.
-8. **Scheduler-contract drift** — more than one scheduling authority, a stale external-lock/platform-bypass claim, a hidden tool-name special case, or native platform behavior credited only from cross-target compilation.
+8. **Platform coverage** — shared scripts assume a particular OS or the available evidence bypasses a supported path.
+9. **Scheduler-contract drift** — more than one scheduling authority, a stale external-lock/platform-bypass claim, a hidden tool-name special case, or native platform behavior credited only from cross-target compilation.
 
 For each finding, cite `file:line` and quote the offending text. Distinguish genuine findings from benign keyword/reference hits; the greps over-match by design.
 

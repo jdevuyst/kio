@@ -163,6 +163,11 @@ For each hit, read the script header and body:
 
 This is a hygiene heuristic, not a harness law: a custom script may legitimately invoke `$KIO_RUNNER`, but the invocation should not be the only reason the script exists. A `run.sh` found under `test-data/castles/` is a § Castle 3 finding independently (castles are `run.args`-only).
 
+When a script installs an exit trap to remove a temporary build, check that
+the shell reaches the trap on both success and failure. A successful
+`exec "$KIO_RUNNER"` replaces that shell and discards its trap. Check that the
+script returns the runner's status and invokes it only once.
+
 Also inspect every custom `run.sh` that invokes `cargo`, `rustc`, `go`, `javac`,
 `swiftc`, or `ghc`, and every one that assigns `PATH`. The harness prefixes
 `PATH` with compiler-admission proxies; a script must preserve that prefix and

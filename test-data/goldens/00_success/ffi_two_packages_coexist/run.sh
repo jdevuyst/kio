@@ -44,16 +44,17 @@ for pkg in pkg_alpha pkg_beta; do
 done
 
 if [ "$KIO_TARGET" = haskell ]; then
-  exec "$KIO_RUNNER" \
+  "$KIO_RUNNER" \
     --package-name pkg_alpha \
     --artifact-namespace KioRunnerHostA \
     --package-name pkg_beta \
     --protocol coexist \
     "$scratch/pkg_alpha/out/$KIO_TARGET" \
     "$scratch/pkg_beta/out/$KIO_TARGET"
+  exit
 fi
 
-exec "$KIO_RUNNER" \
+"$KIO_RUNNER" \
   --package-name pkg_alpha \
   --package-name pkg_beta \
   --protocol coexist \

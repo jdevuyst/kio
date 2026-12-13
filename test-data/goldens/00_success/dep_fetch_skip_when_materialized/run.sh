@@ -70,7 +70,9 @@ mat="greetlib/greet.kio"
 "$KIO_BIN" dep fetch --dry-run >preview.out || fail "initial preview failed"
 grep -Fq "lock greetlib.lock.kio at " preview.out || fail "preview omitted the initial lock"
 grep -Fq "write $mat" preview.out || fail "preview omitted the missing module"
-[ ! -e greetlib.lock.kio ] && [ ! -e greetlib ] || fail "preview modified the package"
+if [ -e greetlib.lock.kio ] || [ -e greetlib ]; then
+  fail "preview modified the package"
+fi
 
 "$KIO_BIN" dep fetch >f1.out 2>f1.err || {
   printf 'first dep fetch failed:\n' >&2
@@ -106,7 +108,9 @@ printf 'mod greetlib/stale;\n' >greetlib/stale.kio || fail "cannot prepare stale
 grep -Fq 'cached commit ' preview.out || fail "preview omitted its cached source"
 grep -Fq "write $mat" preview.out || fail "preview omitted the write"
 grep -Fq 'remove greetlib/stale.kio' preview.out || fail "preview omitted the removal"
-[ ! -e "$mat" ] && [ -f greetlib/stale.kio ] || fail "preview changed the module tree"
+if [ -e "$mat" ] || [ ! -f greetlib/stale.kio ]; then
+  fail "preview changed the module tree"
+fi
 "$KIO_BIN" dep fetch >repair.out || fail "offline repair failed"
 [ ! -e greetlib/stale.kio ] || fail "stale module survived fetch"
 "$KIO_BIN" dep clean greetlib >/dev/null || fail "cannot clean dependency"
@@ -129,4 +133,4 @@ cmp "$mat" "$scratch/original.kio" || fail "regenerated module differs from the 
   exit 1
 }
 
-exec "$KIO_RUNNER" --protocol testapi-print "out/$KIO_TARGET"
+"$KIO_RUNNER" --protocol testapi-print "out/$KIO_TARGET"

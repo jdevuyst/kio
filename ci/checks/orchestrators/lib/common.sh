@@ -37,7 +37,7 @@ init_orchestrator_tmp() {
       exit 2
       ;;
   esac
-  iot_parent="$REPO_ROOT/target"
+  iot_parent=${KIO_CI_TASK_TMP_PARENT:-"$REPO_ROOT/target"}
   mkdir -p "$iot_parent"
   ORCHESTRATOR_TMP=$(mktemp -d "$iot_parent/$iot_name.XXXXXX")
   TMPDIR="$ORCHESTRATOR_TMP/tmp"

@@ -275,12 +275,16 @@ line_count() {
   wc -l <"$1" | tr -d ' '
 }
 
-cold_bin=$(KIO_CI_SCHEDULER_BIN=$scratch/bin/rustc \
-  KIO_CI_SCHEDULE_DIR=$scratch/outer-state \
-  KIO_CI_SCHEDULE_HELD=work \
-  KIO_CI_SCHEDULE_LEASE_FDS=999 \
-  KIO_CI_SERIALIZE_CARGO=1 \
-  prepare)
+# Assign the outer values in the subshell. With a temporary assignment on
+# the function call, unset can reveal the parent gate's live scheduler.
+cold_bin=$(
+  export KIO_CI_SCHEDULER_BIN="$scratch/bin/rustc" \
+    KIO_CI_SCHEDULE_DIR="$scratch/outer-state" \
+    KIO_CI_SCHEDULE_HELD=work \
+    KIO_CI_SCHEDULE_LEASE_FDS=999 \
+    KIO_CI_SERIALIZE_CARGO=1
+  prepare
+)
 [ -x "$cold_bin" ] || {
   printf 'scheduler-bootstrap-selftest: cold prepare returned no executable\n' >&2
   exit 1

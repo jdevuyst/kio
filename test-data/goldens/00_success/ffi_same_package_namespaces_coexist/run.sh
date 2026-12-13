@@ -45,7 +45,7 @@ case "$KIO_TARGET" in
     ;;
 esac
 
-exec "$KIO_RUNNER" \
+"$KIO_RUNNER" \
   --package-name shared_pkg \
   --artifact-namespace "$namespace_a" \
   --package-name shared_pkg \

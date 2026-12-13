@@ -111,4 +111,4 @@ $(cat "$lock")"
 grep -q 'ref "main";' "$lock" || fail "lockfile did not record ref \"main\""
 
 # Run the built package; its stdout is the golden's expected.stdout.
-exec "$KIO_RUNNER" --protocol testapi-print "out/$KIO_TARGET"
+"$KIO_RUNNER" --protocol testapi-print "out/$KIO_TARGET"

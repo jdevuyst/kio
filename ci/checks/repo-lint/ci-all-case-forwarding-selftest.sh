@@ -33,7 +33,7 @@ WORKFLOW=$REPO_ROOT/.github/workflows/ci.yml
 
 scratch_parent=${TMPDIR:-"$REPO_ROOT/target"}
 mkdir -p "$scratch_parent"
-scratch=$(mktemp -d "$scratch_parent/ci-all-case-forwarding-selftest.XXXXXX") || {
+scratch=$(mktemp -d "${scratch_parent%/}/ci-all-case-forwarding-selftest.XXXXXX") || {
   printf 'ci-all-case-forwarding-selftest: cannot create scratch directory\n' >&2
   exit 2
 }
@@ -65,7 +65,7 @@ mkdir -p \
   "$scratch/tmp"
 cp "$ALL_SH" "$fixture/ci/all.sh"
 cp "$CPU_SUM" "$fixture/ci/infra/ci-time-cpu-sum.sh"
-cp "$REPO_ROOT/ci/checks/orchestrators/lib/coverage-policy.sh" \
+cp "$REPO_ROOT/ci/checks/orchestrators/lib/coverage-policy.sh" "$REPO_ROOT/ci/checks/orchestrators/lib/common.sh" \
   "$REPO_ROOT/ci/checks/orchestrators/lib/orchestrator-registry.tsv" \
   "$REPO_ROOT/ci/checks/orchestrators/lib/verification-scopes.tsv" \
   "$REPO_ROOT/ci/checks/orchestrators/lib/named-sets.tsv" \
@@ -92,6 +92,14 @@ cat >"$fixture/fake-corpus-job.sh" <<'EOF'
 set -eu
 name=${0##*/}
 name=${name%.sh}
+if [ "$name" = golden-tests ]; then
+  # Simulate an interrupted orchestrator that could not run its exit trap.
+  REPO_ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/../../.." && pwd)
+  . "$REPO_ROOT/ci/checks/orchestrators/lib/common.sh"
+  init_orchestrator_tmp golden-tests
+  touch "$ORCHESTRATOR_TMP/unfinished"
+  printf '%s\n' "$ORCHESTRATOR_TMP" >"$KIO_TEST_ARG_DIR/fixture-path"
+fi
 : >"$KIO_TEST_ARG_DIR/$name.args"
 for job_arg in "$@"; do
   printf '%s\n' "$job_arg" >>"$KIO_TEST_ARG_DIR/$name.args"
@@ -121,6 +129,17 @@ schedule_dir=${KIO_TEST_SCHEDULE_DIR:-$script_dir/../git-common/kio-ci-schedule}
 case "${1:-}" in
   --prepare) printf '%s\n' "$scheduler_bin" ;;
   --self-test) : ;;
+  --supervise)
+    [ "$2" = --drained-marker ] && [ "$4" = --cancel-file ] && [ "$6" = -- ] || exit 97
+    marker=$3
+    root=${marker%/logs/*}
+    [ "$5" = "$root/cancel" ] && [ ! -e "$5" ] || exit 97
+    shift 6
+    task_exit=0
+    "$@" || task_exit=$?
+    : >"$marker"
+    exit "$task_exit"
+    ;;
   --readiness)
     [ "${2:-}" = -- ] && [ "$#" -gt 2 ] || exit 97
     ;;
@@ -136,15 +155,6 @@ EOF
 cat >"$fixture/bin/fake-scheduler" <<'EOF'
 #!/bin/sh
 exit 98
-EOF
-
-# Keep the fixture portable to hosts without setsid. These workers share the
-# fixture's group; the fake /proc record below supplies no signalable group.
-cat >"$fixture/bin/setsid" <<'EOF'
-#!/bin/sh
-set -eu
-[ "${1:-}" != -w ] || shift
-exec "$@"
 EOF
 
 cat >"$fixture/bin/gnu-time" <<'EOF'
@@ -174,32 +184,13 @@ set -eu
 exit 1
 EOF
 
-# ci/all.sh reads /proc only to record the worker process group for abort
-# cleanup. A nonnumeric group prevents this fixture from issuing real group
-# signals when an enclosing gate is cancelled. Delegate other sed invocations.
-cat >"$fixture/bin/sed" <<'EOF'
-#!/bin/sh
-set -eu
-last=
-for arg in "$@"; do
-  last=$arg
-done
-case "$last" in
-  /proc/*/stat) printf 'S 1 fixture\n' ;;
-  *) exec "$KIO_TEST_REAL_SED" "$@" ;;
-esac
-EOF
-
 chmod +x \
   "$fixture/fake-corpus-job.sh" \
   "$fixture/ci/schedule.sh" \
   "$fixture/bin/fake-scheduler" \
-  "$fixture/bin/setsid" \
-  "$fixture/bin/sed" \
   "$fixture/bin/gnu-time" \
   "$fixture/bin/non-gnu-time"
 
-real_sed=$(command -v sed)
 # The fixture creates one job per registered orchestrator. Five of those jobs
 # take only ordinary implementations and are skipped for a fixed-only selector.
 registered_tasks=$(awk 'END { print NR - 1 }' "$fixture/ci/checks/orchestrators/lib/orchestrator-registry.tsv")
@@ -243,7 +234,6 @@ run_all() {
     KIO_TEST_SCHEDULER_BIN="$fixture/bin/fake-scheduler" \
     KIO_TEST_SCHEDULE_DIR="$fixture/git-common/kio-ci-schedule" \
     KIO_TEST_SCHEDULE_CALLS="$LAST_SCHEDULE_CALLS" \
-    KIO_TEST_REAL_SED="$real_sed" \
     KIO_TEST_TIME="$ra_time" \
     sh "$fixture/ci/all-controlled-time.sh" "$@" >"$ra_log" 2>&1; then
     cat "$ra_log" >&2
@@ -251,10 +241,21 @@ run_all() {
       "$ra_label" >&2
     exit 1
   fi
+  if [ -f "$LAST_ARG_DIR/golden-tests.args" ]; then
+    IFS= read -r orphan <"$LAST_ARG_DIR/fixture-path"
+    if [ -z "$orphan" ] || [ -e "$orphan" ]; then
+      echo "ci-all-case-forwarding-selftest: drained task left scratch at $orphan" >&2
+      exit 1
+    fi
+  fi
   if [ "$(grep -Fxc -- --prepare "$LAST_SCHEDULE_CALLS" || :)" -ne 1 ]; then
     cat "$LAST_SCHEDULE_CALLS" >&2
     printf 'ci-all-case-forwarding-selftest: %s did not prepare the scheduler exactly once\n' \
       "$ra_label" >&2
+    exit 1
+  fi
+  if [ "$(grep -Fxc -- --supervise "$LAST_SCHEDULE_CALLS" || :)" -ne "$ra_tasks" ]; then
+    printf 'ci-all-case-forwarding-selftest: %s requires one supervisor per task\n' "$ra_label" >&2
     exit 1
   fi
   if ! grep -Eq ': DONE pass( |$)' "$ra_log"; then
@@ -417,8 +418,16 @@ done
 # Execute the portability step's real shell body with fake Cargo and harness
 # entry points. This checks the shared macOS/Windows case policy without
 # compiling a package or walking the golden corpus.
+# Some mktemp implementations choose a system directory for bare -d
+# even when TMPDIR is set. Confine the workflow fixture to its own tree.
+cat >"$scratch/workflow-portability.sh" <<'EOF'
+mktemp() {
+  [ "$#" -eq 1 ] && [ "$1" = -d ] || exit 97
+  command mktemp -d "$TMPDIR/tmp.XXXXXXXXXX"
+}
+EOF
 workflow_run_body 'Golden compile checks — test + build, no run' \
-  >"$scratch/workflow-portability.sh"
+  >>"$scratch/workflow-portability.sh"
 awk '
   /^      - name: Golden compile checks / { step = 1; next }
   step && /^        run: \|$/ { exit }
@@ -580,7 +589,6 @@ if ! (
   cd /
   PATH="$fixture/bin:$PATH" \
     KIO_TEST_ARG_DIR="$arbitrary_arg_dir" \
-    KIO_TEST_REAL_SED="$real_sed" \
     KIO_TEST_TIME="$fixture/bin/gnu-time" \
     sh "$fixture/ci/all-controlled-time.sh" \
       kio@js --sample-cases --case-seed=fixed \
@@ -614,7 +622,6 @@ mkdir "$mutant_arg_dir"
 if ! PATH="$fixture/bin:$PATH" \
   TMPDIR="$scratch/tmp" \
   KIO_TEST_ARG_DIR="$mutant_arg_dir" \
-  KIO_TEST_REAL_SED="$real_sed" \
   KIO_TEST_TIME="$fixture/bin/gnu-time" \
   sh "$fixture/ci/all-controlled-time.sh" \
     kio@js --sample-cases --case-seed=fixed \
@@ -843,7 +850,6 @@ PATH="$fixture/bin:$PATH" \
   KIO_TEST_ARG_DIR="$invalid_seed_args" \
   KIO_TEST_SCHEDULER_BIN="$fixture/bin/fake-scheduler" \
   KIO_TEST_SCHEDULE_DIR="$fixture/git-common/kio-ci-schedule" \
-  KIO_TEST_REAL_SED="$real_sed" \
   KIO_TEST_TIME="$fixture/bin/gnu-time" \
   sh "$fixture/ci/all-controlled-time.sh" SAMPLE_IMPL --no-live \
     >"$invalid_seed_log" 2>&1
@@ -868,7 +874,6 @@ PATH="$fixture/bin:$PATH" \
   KIO_TEST_ARG_DIR="$wrong_mode_seed_args" \
   KIO_TEST_SCHEDULER_BIN="$fixture/bin/fake-scheduler" \
   KIO_TEST_SCHEDULE_DIR="$fixture/git-common/kio-ci-schedule" \
-  KIO_TEST_REAL_SED="$real_sed" \
   KIO_TEST_TIME="$fixture/bin/gnu-time" \
   sh "$fixture/ci/all-controlled-time.sh" FULL_IMPL_MATRIX --no-live \
     >"$wrong_mode_seed_log" 2>&1
@@ -955,7 +960,6 @@ run_all_rejected() {
   PATH="$fixture/bin:$PATH" \
     TMPDIR="$scratch/tmp" \
     KIO_TEST_ARG_DIR="$rar_args" \
-    KIO_TEST_REAL_SED="$real_sed" \
     KIO_TEST_TIME="$fixture/bin/gnu-time" \
     sh "$fixture/ci/all-controlled-time.sh" "$@" >"$rar_log" 2>&1
   rar_status=$?

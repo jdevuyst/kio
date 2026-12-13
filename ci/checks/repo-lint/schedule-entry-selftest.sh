@@ -97,6 +97,8 @@ for fs_arg in "$@"; do
   if [ -n "$expect_resource" ]; then
     resource=$fs_arg
     expect_resource=
+  elif [ "$fs_arg" = -- ]; then
+    break
   elif [ "$fs_arg" = --resource ]; then
     expect_resource=1
   fi
@@ -643,6 +645,30 @@ EOF
   fi
 }
 
+test_website_compiler_admission() (
+  cd "$REPO_ROOT/website"
+  cat >"$scratch/bin/wasm-pack" <<'EOF'
+#!/bin/sh
+printf '%s\n' "${KIO_CI_SCHEDULE_HELD:-}" "$@"
+exit 17
+EOF
+  chmod +x "$scratch/bin/wasm-pack"
+  build=$(node -p 'require("./package.json").scripts["build:wasm"]')
+  for serialized in '' 1; do
+    expected=compiler
+    if [ "$serialized" = 1 ]; then expected=cargo,compiler; fi
+    status=0
+    PATH="$scratch/bin:$PATH" KIO_CI_SCHEDULER_BIN="$scratch/fake-scheduler" \
+      KIO_CI_SCHEDULE_DIR="$scratch/website-state" KIO_TEST_SCHEDULER_LOG_BASE="$scratch/website" \
+      KIO_CI_SERIALIZE_CARGO=$serialized sh -c "$build" >"$scratch/website-actual" || status=$?
+    [ "$status" = 17 ] || fail 'website lost the wasm-pack exit status'
+    printf '%s\n' "$expected" build ../kio-repl-wasm --target web --out-dir \
+      ../website/.vitepress/public/wasm >"$scratch/website-expected"
+    assert_same "$scratch/website-expected" "$scratch/website-actual" \
+      'website wasm-pack resources or arguments changed'
+  done
+)
+
 test_cargo_facade() {
   tcf_cwd=$scratch/cargo-cwd
   tcf_state=$scratch/cargo-state
@@ -992,6 +1018,7 @@ test_windows_state_bridge
 test_explicit_bypass
 test_worker_marker_validation
 test_cargo_facade
+test_website_compiler_admission
 test_stable_corpus_tool_target
 test_windows_smoke_compiler_admission
 printf 'schedule-entry-selftest: ok\n'

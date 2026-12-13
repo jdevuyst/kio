@@ -25,13 +25,5 @@ sh "$REPO_ROOT/ci/cargo.sh" clippy --all-targets -- -D warnings
 sh "$REPO_ROOT/ci/cargo.sh" test
 sh "$REPO_ROOT/ci/cargo.sh" build --target wasm32-unknown-unknown
 
-# wasm-pack supplies the runner matching this crate's wasm-bindgen version;
-# its Cargo subprocesses share the enclosing compiler admission.
-if [ "${KIO_CI_SERIALIZE_CARGO:-}" = 1 ]; then
-  sh "$REPO_ROOT/ci/schedule.sh" --resource cargo -- \
-    sh "$REPO_ROOT/ci/schedule.sh" --resource compiler -- \
-    wasm-pack test --node . --lib
-else
-  sh "$REPO_ROOT/ci/schedule.sh" --resource compiler -- \
-    wasm-pack test --node . --lib
-fi
+# wasm-pack supplies the runner matching this crate's wasm-bindgen version.
+sh "$REPO_ROOT/ci/wasm-pack.sh" test --node . --lib

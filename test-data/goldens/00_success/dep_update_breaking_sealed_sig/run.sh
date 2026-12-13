@@ -157,4 +157,4 @@ $(cat "$lock")"
   cat build.err >&2
   exit 1
 }
-exec "$KIO_RUNNER" --protocol testapi-print "out/$KIO_TARGET"
+"$KIO_RUNNER" --protocol testapi-print "out/$KIO_TARGET"
