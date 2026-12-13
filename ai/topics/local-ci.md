@@ -517,6 +517,25 @@ defect. The normal exact-case gate still covers every applicable row of the
 stress case and its new or behaviorally edited semantic companions; it does
 not require running a deliberately excluded dynamic stress row.
 
+### Running from macOS
+
+Start ordinary checks natively. Use `sh ci/all.sh --sample-impls` to draw one
+available backend per case, or omit `--sample-impls` to run every available
+backend. Check the reported tools and cover each affected backend explicitly.
+Before a broad run, verify that `lean --version` and `${VERUS:-verus} --version`
+match the repository pins in the environment that will run the gate.
+
+Use `--keep-logs=DIR` and retain the revision, command and seeds. After a
+disconnect, check whether the original run is alive before restarting it. Use
+its exit status and per-check logs to distinguish completed work from
+unfinished checks. Preserve successful results when rerunning a failed check
+on the same inputs.
+
+On Apple Silicon, prefer native ARM64 when using Linux. If a required tool or
+version is unavailable there, isolate that check in a suitable environment
+and report the architecture actually tested. Translation can change which
+executable the operating system reports.
+
 ### Proof-carrying bulk corpus migrations
 
 A large source diff neither weakens coverage nor automatically requires every

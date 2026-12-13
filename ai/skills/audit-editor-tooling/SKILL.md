@@ -36,6 +36,14 @@ with actual handling; do not freeze the inventory to a count in this skill.
 
 Use this inventory for the
 [agent guide coverage check](../audit-kio-guide/SKILL.md#5-language-server-features).
+Follow dispatch into the individual features behind each request. For example,
+enumerate the refactorings that code-action handlers can offer or resolve,
+including actions sharing one advertised kind. For each applicable
+[proof requirement](../../topics/specs.md#proof-obligations), check the actual
+action against its proof, including where it turns a rewrite into source edits.
+Flag an action omitted from required coverage even if other actions under
+the same request have proofs.
+
 Follow handlers in `kio-rs/src/lsp/`, shared identity/scope providers, and
 `kio-rs/src/tokens.rs`. Use `kio-rs/src/file_kind.rs` for the complete file-kind
 set. Inspect the VS Code manifest and `tools/vscode-kio/src/extension.ts` and

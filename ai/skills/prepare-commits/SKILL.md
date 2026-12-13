@@ -12,6 +12,33 @@ Anchor: [`AGENTS.md`](../../../AGENTS.md) § Universal rules — Commits, sign-o
 
 Authenticate the working-tree state, intended branch/remote and published boundary. Inspect local and remote branches/tags and relevant other publication destinations; an upstream tracking ref alone does not establish that commits are unpublished everywhere. Use read-only remote queries when needed. Normally consolidate unpublished history. For a repair to a candidate already on `main`, follow the [unreleased-candidate policy](../publish-release/SKILL.md#repairing-an-unreleased-candidate). A shared-development-branch rewrite likewise needs explicit approval of its exact range, refs and dependent-consumer handling. If the boundary is uncertain, identify the uncertainty for the user before mutation.
 
+### Check recent validation
+
+Before proposing commits, tell the user which recent checks still apply,
+what they covered and what remains open. Compare the source, tools and
+workloads with the proposed changes. Reuse applicable results without asking
+again. For missing coverage, run checks already requested and offer the rest
+in this order by default.
+
+1. **Audit.** Suggest a [full audit](../audit/SKILL.md). Its optional reports
+   remain opt-in. After a recent audit, focus on subsequent changes and their
+   effects on other areas.
+2. **Performance.** If compiler, tooling or generated program performance could
+   change, suggest [improve-performance](../improve-performance/SKILL.md) for
+   the affected workflows. Compare after audit fixes. Capture the baseline
+   earlier if a fix could change the workload or erase the comparison.
+   Recheck the audit areas affected by performance fixes.
+3. **Local CI.** Suggest a full local gate when warranted. For ordinary
+   integrated work, `sh ci/all.sh --sample-impls` samples discovered backends
+   while running all check categories. Follow [local gate coverage](../../topics/local-ci.md#local-gate-coverage)
+   for changes that need specific cases or backends.
+
+If a relevant compiler is unavailable locally, offer to run the affected cases
+in a container alongside or in place of the local run. Explain which coverage
+that adds. Preserve any stronger push or release requirements.
+
+### Group the changes
+
 Inventory subjects, authors, net diffs and dependencies economically. Prefer far fewer large coherent commits while keeping the major outcomes below separate. Other related fixes, optimizations and refactors can share one reviewed outcome; separate unrelated compiler/CI changes when useful. Local checkpoint or finding counts do not dictate publication commit counts. Include paired specs/docs/tests/migrations with their implementation, and retain mandated metadata such as Host API stability transition trailers. Reorder within the proposed unpublished range when useful, preserving dependencies and meaningful intermediate states; do not hide unsupported partial work or erase behavioral authority.
 
 Each major new feature or major change gets its own standalone publication

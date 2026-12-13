@@ -48,6 +48,16 @@ In rare cases a maintainer may explicitly invite a PR on a specific issue by lab
 
 A non-draft PR that is neither a contrib-lane PR (it touches only `test-data/contrib/`, and either links its issue or updates a case directory that already exists — a follow-up) nor linked to an issue labeled `accepting prs` is closed automatically — immediately when it's opened or updated, and otherwise by a weekly scan once it's at least 48 hours old. Sanctioned PRs get their sanctioning label mirrored onto the PR by the status check (`contrib case` or `accepting prs`), so standing is visible at a glance. Bot-authored PRs are exempt. If a close crosses paths with a just-applied label or a just-linked issue, reopen the PR and it'll be re-checked.
 
+## Maintenance
+
+When working in a Kio checkout, maintainers can ask their coding agent to use these skills by name.
+
+- `audit` reviews the repository and brings the findings together in one report.
+- `improve-performance` tracks down and fixes performance regressions in the compiler and CI, and measures the effect on the workloads that exposed them.
+- `prepare-commits` proposes how to group unpublished changes and consolidates the commits after approval.
+- `review-commits` checks a set of commits for correctness, scope, and supporting tests and documentation.
+- `publish-release` prepares a release candidate, coordinates publication, and verifies the published artifacts.
+
 ## Developer Certificate of Origin (DCO)
 
 Every submitted commit must be signed off under the [Developer Certificate of Origin] version 1.1. Sign-off is your statement that you have the right to submit the change under this project's license; it is not a copyright assignment.

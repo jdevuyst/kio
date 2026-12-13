@@ -317,6 +317,21 @@ a Swift change whose regression case ran only on Rust. Even if other cases
 passed on Swift, the guidance must require the regression on Swift and keep
 the gap visible until that run passes.
 
+Exercise [commit preparation](../prepare-commits/SKILL.md#check-recent-validation)
+in three situations.
+
+- With no recent results, expect an offer of a full audit with optional reports
+  left out by default. For a compiler change, expect a performance comparison
+  after audit fixes and a local gate on the resulting tree. Allow an earlier
+  baseline when the workload could change.
+- With a recent audit, performance comparison and full local gate sampling
+  discovered backends, expect the agent to report and reuse all three when
+  inputs are unchanged.
+- If a performance fix changes the Swift emitter and Swift was unavailable,
+  expect a focused review of the affected areas and measurements and an offer
+  to run the missing Swift checks in a container. Check that existing push
+  and release requirements still apply.
+
 ## 7. Check the shared launcher on its supported platforms
 
 Follow [Script portability](../../topics/local-tools.md#script-portability)

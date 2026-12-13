@@ -57,6 +57,12 @@ Follow claims to their owners, including library arguments in the
    assumptions, bounds and trusted components. Check whether changes to the
    model, compiler or dependencies invalidate the evidence. Report which
    parts of the claim the available evidence establishes.
+   For a requirement shared by a class of features, enumerate its members
+   from the specification and production entry points independently of the
+   proof inventory. Match each member to a proof of the required form,
+   checking its production path and the premises of any shared theorem.
+   Report each uncovered member, including new cases absent from a passing
+   verification target.
    For caches, compare the live reuse paths with the cases actually exercised
    by applicable verification targets. A checked helper can have a caller
    that bypasses it. Trace both a cache hit and an invalidation or stale result

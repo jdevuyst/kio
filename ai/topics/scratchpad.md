@@ -10,6 +10,22 @@ Use `scratchpad/ai/` for an agent's own observations worth revisiting. Describe 
 
 Use `scratchpad/orphaned/` for shelved proposals and notes whose original work has finished. Preserve their decision history, including any hold on implementation. When moving a note, update the local links that lead to it. If part of it informs an issue, summarize the relevant finding in the issue's private notes and cite the source section. Distinguish an observed result from a proposal or a superseded decision.
 
+## CI machines
+
+Keep machine-specific CI notes in the local checkout under
+`scratchpad/ci/<machine>/`. Use one directory per runner host. For a local
+engine or a VM managed on this computer, use the computer's short hostname.
+For a remote runner, use its SSH alias. For example, a run over `ssh builder`
+uses `scratchpad/ci/builder/containers.md` in the checkout you started from.
+
+Use `containers.md` for the last verified container setup, architecture,
+toolchain exceptions and the user's cleanup preferences on that host.
+Keep preferences separate from observations. Verify the host, engine and
+current resources before reuse or cleanup. A saved note grants no permission
+to connect or delete anything. Keep credentials out of notes and store run
+identifiers, logs and cleanup receipts with the run. The workflow must also
+work without saved notes.
+
 ## Notes about issues
 
 Ideas and open debates may stay private indefinitely. Under `scratchpad/issues/`, group an issue’s local material in a folder named for the topic. Prefix the folder with its issue number after publication and update incoming links. A simple GitHub issue may need no local folder.

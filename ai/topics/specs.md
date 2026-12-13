@@ -74,15 +74,18 @@ paths it covers, where their callers establish the premises, and any part
 of the promise still open. Record input or scheduling bounds for a bounded
 check. Examples can expose a false claim or test the connection to the code.
 
+When adopting a proof requirement for a class of features, state the class,
+the property and the required form of proof in the owning guidance. Apply it
+to every new or changed member in the same change. Show that the production
+path satisfies the premises of a shared proof, or supply the missing argument
+in the required form. Include new machine-checked cases in the owning
+verification target. A gap in a required proof remains open until covered.
+
 For a new cache, state when reuse is equivalent to recomputation. Revisit the
-argument when its keys, dependencies, invalidation, or publication rules
-change. Where an adopted verification check covers that class of cache, add
-the production reuse path to the check and exercise it under the owning
-verification target. Check that the assumptions hold at the callers. If a
-claim falls outside the method's scope, record the uncovered property and
-identify a method that establishes it. Where static verification is an
-acceptance condition, an unproved cache remains an open obligation. A passing
-suite for other caches cannot discharge it.
+argument when its keys, dependencies, invalidation or publication rules
+change. Check each reuse path and its callers against the applicable cache
+proof. If the method covers only part of the claim, identify what remains
+and which method can establish it.
 
 Keep one maintained proof per claim and set of assumptions by default. Apply
 this rule across written arguments, Lean and Verus. Before replacing one

@@ -59,25 +59,21 @@ omitted. A run with a numeric `--jobs` or `--compiler-jobs` value is a useful
 controlled diagnostic, but it cannot establish the performance of the default
 scheduler path.
 
-`--sample-impls` normally chooses a fresh random applicable implementation for
-each case. When a same-tree or A/B performance comparison needs that
-implementation assignment held constant, set
-`KIO_DEBUG_SAMPLE_IMPL_SEED=<0..4294967295>` on every compared invocation of
-`sh ci/all.sh --sample-impls`. Use canonical unsigned decimal (for example `0`,
-not `00`). The seed keys each choice by corpus, regular/direct-Prime/dynamic-
-Prime phase, and relative case name; every selected mapping is printed as a
-`sample-impl-map:` line in the owning task log. With `--keep-logs`, compare
-those lines exactly before crediting a timing result. Mapping equality proves
-only the implementation assignment. Every arm must also use the same explicit
-`--case-seed`, `--gen-seed`, generated-case count, and case-coverage policy;
-retain and compare the printed selected-case blocks and the `kio-gen:`
-seed/count/Prime-mode record to prove the executed workload matches. The
-variable is an internal performance-replay probe, not ordinary coverage
-policy: it is rejected outside `--sample-impls` and is mutually exclusive with the
-ordinary `--impl-seed` replay flag. Compare `baseline-impl-map:` rows and tool
-identity records as well as backend maps: matched backends alone do not prove
-the same baseline and endpoint executed. It does not justify a numeric
-scheduler override.
+For a same-tree repeat or an A/B comparison, give every
+`sh ci/all.sh --sample-impls` run the same `--impl-seed=<S>` and keep the
+logs. Use the [replay rules](local-ci.md#flags-vs-environment)
+for the implementation pool and versions. The internal
+`KIO_DEBUG_SAMPLE_IMPL_SEED` probe also works with `--sample-impls` and
+conflicts with `--impl-seed`. Neither seed sets scheduler capacity.
+
+Compare the `sample-impl-map:` lines exactly for each corpus and phase
+(regular, direct Prime and dynamic Prime). The seed keys each backend draw
+by corpus, phase and relative case name. Compare `baseline-impl-map:`,
+`baseline-execution:` and tool identities too. The same backend can run
+different baselines or toolchains. Match the explicit `--case-seed`,
+`--gen-seed`, generated-case count and case-coverage policy. Check the
+printed case selections and `kio-gen:` seed, count and Prime mode before
+attributing a timing difference to a code change.
 
 When `sccache` is the compiler wrapper, read those per-task CPU rows with one caveat: the measurement counts only a task's own process-tree CPU, and `sccache` hands each compile to a long-lived shared daemon outside that tree. A compile-bound task — one that builds many crates, such as the golden suite's emitted-Rust cases — then reports high wall time with near-zero CPU, which is indistinguishable in the rows from a task waiting on a lock, I/O, or memory. Check whether the task is actually compiling before reading its low CPU as contention; the daemon's compile cost is real, only attributed elsewhere. Without `sccache`, `rustc` runs inside the task tree and that CPU is counted normally. The shared daemon also means per-task compile CPU cannot be cleanly attributed under a concurrent fan-out — only in a fully serial run.
 

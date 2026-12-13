@@ -84,6 +84,14 @@ Findings:
 
 If a change adds only another instance of an existing class, extend the existing row only when it adds a new anchor or changes the hot path materially. If it adds a new class of optimization, add a row and a matching audit check in the same change.
 
+### User workflows covered by the performance skill
+
+Review the [performance skill’s user stories](../improve-performance/SKILL.md#user-stories) against the current public workflows and recorded performance incidents. Identify any significant wait that none of the stories would observe. Trace a relevant recorded change or incident from the person’s action to the result they needed. Check that the measurement supports the claimed benefit at that boundary. Where the change shifts work, look for evidence of the competing cost, such as first-error latency on invalid input when successful builds get faster. For each gap, identify the affected workflow and the smallest useful revision. Flag obsolete or duplicate stories. Use existing evidence where sufficient and take new timings only to resolve a specific finding.
+
+Check that [workload selection](../improve-performance/SKILL.md#choose-a-workload-from-the-diff) follows the changed paths. For sampled runs, verify the actual cases, backends and versions on both revisions. Check what was excluded and why. A compiler timing alone cannot establish the speed of generated code. Where output can change, look for matched host execution or evidence that the relevant emitted files and host inputs were identical. Keep release validation independent of the timing sample.
+
+For claims that span machines, check which differences in available cores or memory could change the result, and whether the evidence covers them. A worker-count comparison on one machine can show a parallelism tradeoff while leaving behavior under memory pressure untested.
+
 ## 2. Parallel Fan-Out
 
 Confirm the default feature set still includes `parallel`, `parallel` still depends on rayon, and `src/par.rs` remains the central shim from `maybe_par_iter!` / `maybe_par_iter_mut!` / `maybe_into_par_iter!` to rayon or sequential iterators.
@@ -429,7 +437,7 @@ Findings:
   native execution. The macOS and Windows jobs run the same native self-test
   and crate tests; cross-target checks remain compile evidence only.
 
-End-to-end performance evidence must exercise the invocation agents are
+Evidence for total CI time must exercise the invocation agents are
 actually instructed to use, resolved from `AGENTS.md` and
 [`ai/topics/local-ci.md`](../../topics/local-ci.md) at measurement time. For the
 ordinary broad gate, run `ci/all.sh --sample-impls` with neither `--jobs` nor
@@ -439,17 +447,14 @@ deliberate constraint, but they earn no credit for default-path performance and
 must not become a magic number in routine agent guidance. The production
 default is responsible for selecting capacity automatically.
 
-For a same-tree repeat or A/B comparison of a `--sample-impls` broad gate, use one
-canonical `KIO_DEBUG_SAMPLE_IMPL_SEED` value across every arm and retain the
-logs. Require byte-identical `sample-impl-map:` lines for each matching corpus
-and regular/direct-Prime/dynamic-Prime phase before attributing a timing
-difference. That proves only implementation assignment: require identical
-explicit `--case-seed`, `--gen-seed`, generated-case count, and case-coverage
-policy too, then compare the printed selected-case blocks and `kio-gen:`
-seed/count/Prime-mode records. Verify that the unset path still obtains
-entropy, emits no mapping lines, and retains the ordinary invocation and
-output; the probe must remain debug-only and must not become a public flag or
-a substitute for automatic scheduler capacity.
+For a same-tree repeat or A/B comparison, verify
+[matched execution](../../topics/local-performance.md#machine-shape-and-contention)
+in the retained logs. Check the actual backend, baseline and toolchain
+assignments as well as the case and generator records. When the caller
+omits both `--impl-seed` and `KIO_DEBUG_SAMPLE_IMPL_SEED`, check that
+`ci/all.sh --sample-impls` draws a fresh seed, prints the replay command
+and records the assignments in the corpus logs. Replay it with the same
+tools and case selection. Verify that supplying both seeds fails.
 
 ## 8. Optimization Justification
 
