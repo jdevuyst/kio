@@ -86,20 +86,15 @@ check_anchors() {
 # `check` or `doc build`.
 check_surface() {
   cs_words=$1
-  cs_head=${cs_words%% *}
   # shellcheck disable=SC2086 # cs_words is a controlled subcommand path.
   cs_out=$("$KIO_BIN" $cs_words --help) || fail "kio $cs_words --help: non-zero exit"
   [ -n "$cs_out" ] || fail "kio $cs_words --help: empty stdout"
 
-  # §C2.1 — first line is a `Usage: kio …` synopsis. A container child that
-  # routes to its parent's umbrella help (e.g. `kio sig stage`) opens with
-  # the container synopsis `Usage: kio <container> …`; a subcommand with its
-  # own synopsis opens with `Usage: kio <words> …`. Accept either.
+  # A child command needs its own synopsis, including the full command path.
   cs_first=$(printf '%s\n' "$cs_out" | sed -n '1p')
   case "$cs_first" in
-    "Usage: kio $cs_words"*) ;;
-    "Usage: kio $cs_head"*) ;;
-    *) fail "kio $cs_words --help: first line is not a 'Usage: kio $cs_head …' synopsis" ;;
+    "Usage: kio $cs_words"|"Usage: kio $cs_words "*) ;;
+    *) fail "kio $cs_words --help: missing command-specific usage" ;;
   esac
 
   # §C2.2 — offline command first, matching pinned URL retained.
@@ -108,8 +103,15 @@ check_surface() {
 
   cs_codes=
   case "$cs_words" in
-    fmt | sig | 'sig '*) cs_codes='1 2' ;;
-    build | check | test) cs_codes=1 ;;
+    fmt) cs_codes='1 2' ;;
+    check) cs_codes='1 2 20 90' ;;
+    build | sig | 'sig '*) cs_codes='1 2 20 40' ;;
+    test)
+      cs_codes='1 2 16 20 50'
+      case "$cs_first" in
+        *--include-deps*) ;;
+        *) fail 'kio test --help: synopsis omits --include-deps' ;;
+      esac ;;
   esac
   cs_exit=$(printf '%s\n' "$cs_out" | sed -n '/^Exit codes/,/^$/p')
   for cs_code in $cs_codes; do
@@ -187,7 +189,7 @@ subs=$(printf '%s\n' "$top" | awk '/^Subcommands:/{f=1;next} /^Options:/{f=0} f 
 # A help-parse regression would silently empty the loop, so require the
 # always-present core subcommands (lsp / repl are feature-gated and only
 # checked when the binary ships them).
-for want in init manual check build fmt test sig doc cache dep completions; do
+for want in init manual explain check build fmt test sig doc cache dep completions; do
   printf '%s\n' "$subs" | grep -qxF "$want" \
     || fail "Subcommands: block missing core subcommand '$want' (help-parse regression?)"
 done

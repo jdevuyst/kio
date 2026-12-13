@@ -79,13 +79,75 @@ Options:
   -h, --help    Show this help and exit.
 
 Exit codes (per {base}/specs/exit-codes.md): `{command} sig status` reports 0
-(clean), 80 (breaks the last sealed contract, unrecorded), 81 (stale-
-but-compatible drift), or 82 (a recorded break, not yet sealed). The
-other subcommands exit 0 on success, 40 on a recording / build error,
-or the matching `1x` category for a package that doesn't typecheck.
-Invalid command-line arguments exit 2; I/O or internal errors exit 1.
+(clean), 80 (unrecorded break), 81 (unrecorded compatible change), or
+82 (recorded but unsealed break). The other subcommands exit 0 on
+success. Source errors return 11–16 and bridge errors return 20 before
+comparison. Recording and build errors return 40. Invalid arguments
+return 2. I/O and internal errors return 1.
 
 See {base}/specs/cli.md#kio-sig-subcommand for full command behavior.";
+
+fn command_help(verb: Option<&SigCommand>, prime_only: bool) -> String {
+    let command = if prime_only { "kio-prime" } else { "kio" };
+    let Some(verb) = verb else {
+        return crate::help::render(
+            &HELP_TEMPLATE.replace("{command}", command),
+            prime_only,
+            crate::diagnostic::ColorMode::for_stdout(),
+        );
+    };
+    let (usage, purpose, options) = match verb {
+        SigCommand::Record { .. } => (
+            "stage [--force] [--stdout]",
+            "Record changes to the public interface in the current draft.",
+            "  --force       Acknowledge breaking changes, including the first host requirements.",
+        ),
+        SigCommand::Commit => (
+            "commit [-m <message>] [--stdout]",
+            "Seal the current draft. Stage every change before committing.",
+            "  -m, --message <message>  Describe this version. Repeat for more lines.",
+        ),
+        SigCommand::Uncommit { .. } => (
+            "uncommit [--force] [--stdout]",
+            "Reopen the last sealed version as a draft.",
+            "  --force       Allow rewriting a version that may already have shipped.",
+        ),
+        SigCommand::Status => (
+            "status",
+            "Compare the package with its last sealed interface. Before the first seal,\nthe interface is empty. Adding a host requirement counts as a break.",
+            "",
+        ),
+        SigCommand::Log => (
+            "log [--breaking] [--since <version>]",
+            "Print the recorded history without changing it.",
+            "  --breaking    Only show breaking changes.\n  --since <version>  Only show later versions.",
+        ),
+    };
+    let mut page = format!(
+        "Usage: {command} sig {usage} [<package-path>...]\n\n{purpose}\n\nWith no paths, select all packages under the current directory.\n\nOptions:\n"
+    );
+    if !options.is_empty() {
+        page.push_str(options);
+        page.push('\n');
+    }
+    if matches!(
+        verb,
+        SigCommand::Record { .. } | SigCommand::Commit | SigCommand::Uncommit { .. }
+    ) {
+        page.push_str("  --stdout      Print the result instead of writing the changelog.\n");
+    }
+    page.push_str("  --ignore-warning KEYWORD  Hide this warning kind. Repeat as needed.\n  -h, --help    Show help.\n\n");
+    page.push_str("Exit codes (per {base}/specs/exit-codes.md): 0 on success.\n");
+    if matches!(verb, SigCommand::Status) {
+        page.push_str("80 for an unrecorded break, 81 for unrecorded compatible changes,\n82 for a recorded break awaiting a seal.\n");
+    }
+    page.push_str("Source errors return 11–16, bridge errors 20 and build errors 40.\nInvalid arguments return 2. I/O and internal errors return 1.\n\nSee {base}/specs/cli.md#kio-sig-subcommand for full command behavior.");
+    crate::help::render(
+        &page,
+        prime_only,
+        crate::diagnostic::ColorMode::for_stdout(),
+    )
+}
 
 pub fn run(args: &[String]) -> ExitCode {
     run_in_mode(args, cfg!(not(feature = "surface")))
@@ -169,9 +231,10 @@ pub(crate) fn run_in_mode(args: &[String], prime_only: bool) -> ExitCode {
         }
         match arg.as_str() {
             "-h" | "--help" => {
-                let command = if prime_only { "kio-prime" } else { "kio" };
-                let help = HELP_TEMPLATE.replace("{command}", command);
-                println!("{}", crate::documentation_help(&help));
+                println!(
+                    "{}",
+                    command_help(parsed_subcommand.then_some(&subcommand), prime_only)
+                );
                 return ExitCode::Success;
             }
             "--force" => force = true,
@@ -568,16 +631,23 @@ fn run_record(
     }
 
     if plan.report.is_breaking() && !force {
-        cap_errln!(
-            cap,
-            "error: recording the contract of `{package_name}` would break the last sealed contract:"
-        );
+        if plan.recomputed.version == 1 {
+            cap_errln!(
+                cap,
+                "error: the first contract of `{package_name}` adds host requirements to an empty interface"
+            );
+        } else {
+            cap_errln!(
+                cap,
+                "error: recording the contract of `{package_name}` would break the last sealed contract:"
+            );
+        }
         for change in plan.report.breaking() {
             cap_errln!(cap, "  - {}", change.detail);
         }
         cap_errln!(
             cap,
-            "re-run with `kio sig stage --force` to record the break (it stays unsealed-pending until `kio sig commit`)"
+            "Review the changes, then run `kio sig stage --force` to acknowledge them and `kio sig commit` to seal the draft"
         );
         return ExitCode::Build;
     }
@@ -773,23 +843,34 @@ fn run_status(
     let code = status_exit_code(existing, plan);
     match code {
         ExitCode::Success if existing.is_none() => {
-            // Point-of-intent discoverability: a clean status on a
-            // package that has never recorded a contract means there is
-            // simply nothing to gate. Print a friendly, single-line note
-            // pointing at the first step rather than a bare "is clean".
             cap_outln!(
                 cap,
-                "kio sig: `{package_name}` has no compatibility changelog yet — `kio sig commit` seals the first version"
+                "kio sig: `{package_name}` has no contract changes to record"
             );
         }
         ExitCode::Success => {
-            cap_outln!(cap, "kio sig: `{package_name}` is clean");
+            cap_outln!(
+                cap,
+                "kio sig: `{package_name}` is {}",
+                crate::diagnostic::style_pass("clean", crate::diagnostic::ColorMode::for_stdout())
+            );
         }
         ExitCode::SigIncompatible => {
-            cap_errln!(
-                cap,
-                "kio sig status: `{package_name}` breaks the last sealed contract (unrecorded):"
-            );
+            if plan.recomputed.version == 1 {
+                cap_errln!(
+                    cap,
+                    "kio sig status: `{package_name}` adds host requirements to the empty initial interface"
+                );
+                cap_errln!(
+                    cap,
+                    "Review these requirements before running `kio sig stage --force`"
+                );
+            } else {
+                cap_errln!(
+                    cap,
+                    "kio sig status: `{package_name}` breaks the last sealed contract (unrecorded):"
+                );
+            }
             for change in plan.report.breaking() {
                 cap_errln!(cap, "  - {}", change.detail);
             }
@@ -2073,7 +2154,8 @@ fn write_or_print(
         Ok(()) => {
             cap_outln!(
                 cap,
-                "kio sig: {verb} contract for `{package_name}` to {}",
+                "kio sig: {} contract for `{package_name}` to {}",
+                crate::diagnostic::style_pass(verb, crate::diagnostic::ColorMode::for_stdout()),
                 DisplayPath(&path)
             );
             ExitCode::Success

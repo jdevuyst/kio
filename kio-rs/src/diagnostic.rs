@@ -116,7 +116,7 @@ pub(crate) fn group_secondary_labels<'a>(
 ///
 /// Color is incidental styling, never load-bearing: the plain-text
 /// rendering is unambiguous on its own. We emit color only when the
-/// destination is an interactive terminal *and* `NO_COLOR` is unset,
+/// destination is a capable terminal and `NO_COLOR` is unset,
 /// per `specs/diagnostics.md` § Color and TTY.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum ColorMode {
@@ -125,30 +125,30 @@ pub enum ColorMode {
 }
 
 impl ColorMode {
-    /// Resolve the color mode for stderr from the environment: never
-    /// when `NO_COLOR` is set (any value) or when stderr is not a
-    /// terminal, always otherwise.
-    pub fn for_stderr() -> Self {
-        use std::io::IsTerminal;
-        if std::env::var_os("NO_COLOR").is_some() || !std::io::stderr().is_terminal() {
-            ColorMode::Never
+    pub(crate) fn classify(terminal: bool, no_color: bool, dumb: bool) -> Self {
+        if terminal && !no_color && !dumb {
+            Self::Always
         } else {
-            ColorMode::Always
+            Self::Never
         }
     }
 
-    /// Resolve the color mode for stdout — the happy-path status /
-    /// result channel (`kio test`, `kio build`, `kio fmt`). Same
-    /// `NO_COLOR` + TTY gate as [`for_stderr`](Self::for_stderr), keyed
-    /// to stdout's terminal-ness so piped / captured output (every
-    /// stdout golden) stays plain.
+    fn for_stream(stream: impl std::io::IsTerminal) -> Self {
+        Self::classify(
+            stream.is_terminal(),
+            std::env::var_os("NO_COLOR").is_some(),
+            std::env::var_os("TERM").as_deref() == Some(std::ffi::OsStr::new("dumb")),
+        )
+    }
+
+    /// Select styling for diagnostics independently of stdout redirection.
+    pub fn for_stderr() -> Self {
+        Self::for_stream(std::io::stderr())
+    }
+
+    /// Select styling for human reports on stdout.
     pub fn for_stdout() -> Self {
-        use std::io::IsTerminal;
-        if std::env::var_os("NO_COLOR").is_some() || !std::io::stdout().is_terminal() {
-            ColorMode::Never
-        } else {
-            ColorMode::Always
-        }
+        Self::for_stream(std::io::stdout())
     }
 }
 
@@ -689,6 +689,24 @@ mod tests {
         let b = source.find('b').unwrap() as u32;
         assert_eq!(cursor.advance(b), (3, 1));
         assert_eq!(cursor.advance(b + 2), (3, 3));
+    }
+
+    #[test]
+    fn plain_streams_never_receive_terminal_controls() {
+        for terminal in [false, true] {
+            for no_color in [false, true] {
+                for dumb in [false, true] {
+                    let mode = ColorMode::classify(terminal, no_color, dumb);
+                    if terminal && !no_color && !dumb {
+                        assert_eq!(mode, ColorMode::Always);
+                    } else {
+                        assert_eq!(style_pass("done", mode), "done");
+                        assert_eq!(style_fail("failed", mode), "failed");
+                        assert_eq!(style_inline_code("`code`", mode), "`code`");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

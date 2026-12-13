@@ -102,10 +102,17 @@ where
         let code = worker(dir, &mut cap);
         (i, code, cap)
     };
-    let mut results: Vec<_> = crate::maybe_par_iter!(package_dirs)
-        .enumerate()
-        .map(visit)
-        .collect();
+    let operation = if multi {
+        format!("{banner_verb} · {total} packages")
+    } else {
+        banner_verb.to_owned()
+    };
+    let mut results: Vec<_> = super::progress::during(&operation, || {
+        crate::maybe_par_iter!(package_dirs)
+            .enumerate()
+            .map(visit)
+            .collect()
+    });
 
     results.sort_by_key(|(i, _, _)| *i);
 

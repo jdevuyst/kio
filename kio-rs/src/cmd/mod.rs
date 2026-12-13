@@ -14,9 +14,11 @@ pub mod completions;
 pub mod debug;
 pub mod dep;
 pub mod fmt;
+pub(crate) mod grammar;
 pub mod init;
 pub mod module_selector;
 pub mod package_fanout;
+pub(crate) mod progress;
 
 pub mod sig;
 

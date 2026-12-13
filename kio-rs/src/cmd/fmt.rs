@@ -117,7 +117,7 @@ enum Mode {
 
 pub fn run(args: &[String], prime_only: bool) -> ExitCode {
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("{}", crate::documentation_help(HELP_TEMPLATE));
+        crate::help::print(HELP_TEMPLATE, prime_only);
         return ExitCode::Success;
     }
 
@@ -134,7 +134,14 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
             other if other.starts_with('-') && other != "-" => {
                 eprintln!("error: unknown flag: {other}");
                 eprintln!();
-                eprintln!("{}", crate::documentation_help(HELP_TEMPLATE));
+                eprintln!(
+                    "{}",
+                    crate::help::render(
+                        HELP_TEMPLATE,
+                        prime_only,
+                        crate::diagnostic::ColorMode::for_stderr()
+                    )
+                );
                 return ExitCode::Usage;
             }
             other => paths.push(other.to_owned()),

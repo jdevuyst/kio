@@ -20,8 +20,9 @@ impl WarningPolicy {
             value.ok_or_else(|| "`--ignore-warning` requires a warning keyword".to_owned())?;
         let code = ProblemCode::from_keyword(value).ok_or_else(|| {
             format!(
-                "unknown warning keyword `{}`; see `kio manual cat docs/codes/README.md`",
-                value.escape_debug()
+                "unknown warning keyword `{}`. See {}",
+                value.escape_debug(),
+                crate::documentation_help("{base}/docs/codes/README.md")
             )
         })?;
         if !code.is_warning() {

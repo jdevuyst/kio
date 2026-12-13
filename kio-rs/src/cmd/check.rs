@@ -217,18 +217,19 @@ const HELP_TEMPLATE: &str =
 
 Typecheck the current package.
 
-Walks the cwd's Kio source tree (parse → use resolution → name
-resolution → type check) and exits 0 if everything checks.
+Parses the Kio source tree in the current directory, resolves imports
+and names, and checks types.
 
 With no positional argument, the whole package is checked. With one or
 more <module> selectors, the package is still checked but the selectors
 are validated against its module set. A selector is either a module
 path (`pkg/utils/string`) or a filename path (`src/utils.kio`).
 
-Exit codes (per {base}/specs/exit-codes.md): 0 on success; the matching
-category code (`1x` parse / use / type / …) on failure; 2 on CLI usage
-error (unknown selector, or no .kio files in the current directory);
-1 on I/O or internal error.
+Exit codes (per {base}/specs/exit-codes.md): 0 on success, or 90 if
+--deny-warnings is set and the check reports warnings. Source errors
+return 11–16 and bridge errors return 20. Invalid arguments, unknown
+selectors and an empty source tree return 2. I/O and internal errors
+return 1.
 
 Options:
   --ignore-warning KEYWORD  Hide this warning kind and exclude it from --deny-warnings; repeatable.
@@ -243,7 +244,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         Err(code) => return code,
     };
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("{}", crate::documentation_help(HELP_TEMPLATE));
+        crate::help::print(HELP_TEMPLATE, prime_only);
         return ExitCode::Success;
     }
     let deny_warnings = args.iter().any(|a| a == "--deny-warnings");
@@ -293,11 +294,12 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
     // Dependencies are materialized at `kio dep fetch`/`update` and committed;
     // analysis walks their re-rooted modules as ordinary source. `check` does
     // not re-materialize.
-    let typed =
-        match analyze_workspace_in_mode(&cwd, prime_only, skip_ok, policy.source_selection()) {
-            Ok(typed) => typed,
-            Err(failure) => return report_analysis_failure(&failure),
-        };
+    let typed = match super::progress::during("Checking package", || {
+        analyze_workspace_in_mode(&cwd, prime_only, skip_ok, policy.source_selection())
+    }) {
+        Ok(typed) => typed,
+        Err(failure) => return report_analysis_failure(&failure),
+    };
     typed.operational_warnings.emit_cache_diagnostics(&policy);
     if !selectors.is_empty() {
         let root = typed

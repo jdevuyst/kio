@@ -241,26 +241,32 @@ The package's **contract surface** is everything its `bridge` block exposes: the
 
 Backends also use the sealed history in `greeter.sig.kio` when two entries would have the same name in the host language. The earlier entry keeps its name.
 
-Run it bare first. With no changelog yet, `kio sig` is non-mutating and points you at the first step:
-
-```sh
-kio sig
-```
-
-```text
-kio sig: `greeter` has no compatibility changelog yet — `kio sig commit` seals the first version
-```
+Start with `kio sig status`. Before the first version, the host interface
+is empty. Our greeter needs the host to supply `String`, `print` and
+`string_concat`. Adding requirements to the empty interface counts as
+a breaking change, so the first status check exits with `80`.
 
 ### Stage, then commit
 
-A version is a mutable **draft** until you seal it. `kio sig stage` records the current surface as a compatible delta into that draft; `kio sig commit` seals it and bumps the version number.
+Review the listed host requirements. If they match the interface you
+intend to publish, acknowledge them with `--force` and inspect the draft.
 
 ```sh
-kio sig stage
-kio sig commit -m "Initial contract: String, print, string_concat, main."
+kio sig stage --force
+kio sig status
 ```
 
-`stage` writes the draft (the host type `String`, the host fns `print` and `string_concat`, and the export `main`). `commit` seals it as `v(1)`; the `-m` message is stored with the version and shown by the log. A bare `kio sig stage` only ever records a *compatible* change — if your edit **broke** the last sealed surface, it errors until you acknowledge the break with `kio sig stage --force`.
+The second status check returns `82`. The draft records the change and
+still needs a seal. Commit it and check again.
+
+```sh
+kio sig commit -m "Initial greeter contract"
+kio sig status
+```
+
+The first version is now sealed as `v(1)` and the status is `0`.
+A package that only adds exports can use `kio sig stage` without
+`--force`. If there are no changes, there is nothing to seal.
 
 ### Review the history
 

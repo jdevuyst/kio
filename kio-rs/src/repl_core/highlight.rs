@@ -121,7 +121,9 @@ impl Palette {
         dumb: bool,
         truecolor: bool,
     ) -> Self {
-        if no_color.is_some() || dumb || !is_terminal {
+        if crate::diagnostic::ColorMode::classify(is_terminal, no_color.is_some(), dumb)
+            == crate::diagnostic::ColorMode::Never
+        {
             return Palette::Plain;
         }
         if truecolor {

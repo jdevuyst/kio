@@ -41,6 +41,18 @@ impl<P: AsRef<Path>> fmt::Display for DisplayPath<P> {
     }
 }
 
+/// Show a filesystem path in a human report without interpreting control
+/// characters. Commands that return paths as data must retain the original.
+#[cfg(feature = "cli")]
+pub(crate) fn report_path(path: impl AsRef<Path>) -> String {
+    let text = DisplayPath(path).to_string();
+    if text.chars().any(char::is_control) {
+        text.escape_debug().to_string()
+    } else {
+        text
+    }
+}
+
 /// Render `path` relative to an already-selected display root when possible.
 ///
 /// This helper is deliberately lexical and performs no filesystem access.

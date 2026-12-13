@@ -87,5 +87,40 @@ fn invalid_operands_are_usage_errors() {
         assert_eq!(result.status.code(), Some(2), "{args:?}");
         assert!(result.stdout.is_empty());
     }
-    assert!(kio(&["explain", "--help"]).status.success());
+}
+
+#[test]
+fn help_names_the_offline_exit_table_and_command_specification() {
+    for flag in ["-h", "--help"] {
+        let help = kio(&["explain", flag]);
+        assert!(help.status.success());
+        let text = String::from_utf8(help.stdout).unwrap();
+        assert!(text.starts_with("Usage: kio explain <keyword|number>"));
+        for (file, anchor) in [
+            ("specs/exit-codes.md", ""),
+            ("specs/cli.md", "#kio-explain"),
+        ] {
+            let link = format!(
+                "kio manual cat {file} ({}/{file}{anchor})",
+                kio_lang::KIO_DOCS_BASE_URL
+            );
+            assert!(text.contains(&link), "{text}");
+            assert!(kio(&["manual", "cat", file]).status.success());
+        }
+    }
+}
+
+#[test]
+fn misspelled_manual_commands_suggest_the_advertised_name() {
+    for (typo, command) in [("manua", "manual"), ("explan", "explain")] {
+        let result = kio(&[typo]);
+        assert_eq!(result.status.code(), Some(2));
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert!(
+            stderr
+                .lines()
+                .any(|line| line == format!("did you mean `{command}`?")),
+            "{stderr}"
+        );
+    }
 }

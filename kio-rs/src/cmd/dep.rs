@@ -177,36 +177,40 @@ See {base}/specs/cli.md#kio-dep-clean-name for full command behavior.";
 /// Dispatch for `kio dep <subcommand>`. The container alone is a usage
 /// error — same shape as `kio cache` / `kio doc` with no subcommand.
 pub fn run(args: &[String]) -> ExitCode {
+    run_in_mode(args, cfg!(not(feature = "surface")))
+}
+
+pub(crate) fn run_in_mode(args: &[String], prime_only: bool) -> ExitCode {
     if let Some(first) = args.first() {
         match first.as_str() {
             "-h" | "--help" => {
-                print_help(HELP_DEP_TEMPLATE);
+                print_help(prime_only, HELP_DEP_TEMPLATE);
                 return ExitCode::Success;
             }
-            "fetch" => return run_fetch(&args[1..]),
-            "update" => return run_update(&args[1..]),
-            "clean" => return run_clean(&args[1..]),
+            "fetch" => return run_fetch(prime_only, &args[1..]),
+            "update" => return run_update(prime_only, &args[1..]),
+            "clean" => return run_clean(prime_only, &args[1..]),
             other => {
                 eprintln!("error: unknown subcommand: kio dep {other}");
                 eprintln!();
-                print_help_err(HELP_DEP_TEMPLATE);
+                print_help_err(prime_only, HELP_DEP_TEMPLATE);
                 return ExitCode::Usage;
             }
         }
     }
     eprintln!("error: `kio dep` requires a subcommand");
     eprintln!();
-    print_help_err(HELP_DEP_TEMPLATE);
+    print_help_err(prime_only, HELP_DEP_TEMPLATE);
     ExitCode::Usage
 }
 
 /// `kio dep fetch [--dry-run] [<name>...]`.
-fn run_fetch(args: &[String]) -> ExitCode {
+fn run_fetch(prime_only: bool, args: &[String]) -> ExitCode {
     let (policy, args) = match WarningPolicy::extract(args) {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
-    let (names, dry_run) = match parse_fetch_args(&args) {
+    let (names, dry_run) = match parse_fetch_args(prime_only, &args) {
         Ok(Some(parsed)) => parsed,
         Ok(None) => return ExitCode::Success, // --help
         Err(code) => return code,
@@ -222,12 +226,12 @@ fn run_fetch(args: &[String]) -> ExitCode {
 }
 
 /// `kio dep update [--allow-breaking] [<name>...]`.
-fn run_update(args: &[String]) -> ExitCode {
+fn run_update(prime_only: bool, args: &[String]) -> ExitCode {
     let (policy, args) = match WarningPolicy::extract(args) {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
-    let (names, allow_breaking) = match parse_update_args(&args) {
+    let (names, allow_breaking) = match parse_update_args(prime_only, &args) {
         Ok(Some(parsed)) => parsed,
         Ok(None) => return ExitCode::Success, // --help
         Err(code) => return code,
@@ -266,13 +270,26 @@ fn fetch_with_policy(
         return code;
     }
 
-    let result = match fetch.apply(dry_run) {
+    let result = match super::progress::during(
+        if dry_run {
+            "Checking dependencies"
+        } else {
+            "Fetching dependencies"
+        },
+        || fetch.apply(dry_run),
+    ) {
         Ok(result) => result,
         Err(diag) => return report_dep_error(&diag),
     };
     report_ownership(&result.ownership, policy);
     for (name, report) in result.dependencies {
-        print!("{}", format_fetch_report(&name, dry_run, &report));
+        print!(
+            "{}",
+            crate::diagnostic::style_inline_code(
+                &format_fetch_report(&name, dry_run, &report),
+                crate::diagnostic::ColorMode::for_stdout()
+            )
+        );
     }
     ExitCode::Success
 }
@@ -325,9 +342,12 @@ fn format_fetch_report(name: &str, dry_run: bool, report: &DependencyMaterializa
 }
 
 /// Parse the positional names and the optional preview flag.
-fn parse_fetch_args(args: &[String]) -> Result<Option<(Vec<String>, bool)>, ExitCode> {
+fn parse_fetch_args(
+    prime_only: bool,
+    args: &[String],
+) -> Result<Option<(Vec<String>, bool)>, ExitCode> {
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        print_help(HELP_FETCH_TEMPLATE);
+        print_help(prime_only, HELP_FETCH_TEMPLATE);
         return Ok(None);
     }
     let mut names = Vec::new();
@@ -338,7 +358,7 @@ fn parse_fetch_args(args: &[String]) -> Result<Option<(Vec<String>, bool)>, Exit
             _ if arg.starts_with('-') => {
                 eprintln!("error: unknown flag: {arg}");
                 eprintln!();
-                print_help_err(HELP_FETCH_TEMPLATE);
+                print_help_err(prime_only, HELP_FETCH_TEMPLATE);
                 return Err(ExitCode::Usage);
             }
             _ => names.push(arg.clone()),
@@ -406,13 +426,15 @@ fn update_with_policy(
             continue;
         }
         if let crate::ast::SourceOrigin::Git(source) = &d.dependency.source.origin {
-            let update = match crate::git_dep::update_git_lock(
-                root,
-                &d.dep_file_path,
-                &d.dependency.name,
-                source,
-                allow_breaking,
-            ) {
+            let update = match super::progress::during("Updating Git dependency", || {
+                crate::git_dep::update_git_lock(
+                    root,
+                    &d.dep_file_path,
+                    &d.dependency.name,
+                    source,
+                    allow_breaking,
+                )
+            }) {
                 Ok(u) => u,
                 // A blocked break (or any re-pin error) aborts before any
                 // lock is written: every dependency stays on its old commit
@@ -439,9 +461,9 @@ fn update_with_policy(
     // re-rooted trees are committed (a consumer ships its dependency's
     // materialized closure), and `update` rewrites them in place to the
     // current source.
-    if let Err(diag) =
+    if let Err(diag) = super::progress::during("Updating dependencies", || {
         package_collection::materialize_dependencies_filtered(root, filter.as_ref(), true)
-    {
+    }) {
         return report_dep_error(&diag);
     }
 
@@ -466,12 +488,12 @@ fn update_with_policy(
 }
 
 /// `kio dep clean [<name>...]`.
-fn run_clean(args: &[String]) -> ExitCode {
+fn run_clean(prime_only: bool, args: &[String]) -> ExitCode {
     let (policy, args) = match WarningPolicy::extract(args) {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
-    let names = match parse_names(&args, HELP_CLEAN_TEMPLATE) {
+    let names = match parse_names(prime_only, &args, HELP_CLEAN_TEMPLATE) {
         Ok(Some(names)) => names,
         Ok(None) => return ExitCode::Success, // --help
         Err(code) => return code,
@@ -648,9 +670,13 @@ fn select<'a>(
 /// `update`, handling `-h` / `--help` (printing `help` and returning
 /// `Ok(None)` for the caller to exit 0) and rejecting unknown flags.
 /// Returns `Ok(Some(names))` with the positional dependency names.
-fn parse_names(args: &[String], help: &str) -> Result<Option<Vec<String>>, ExitCode> {
+fn parse_names(
+    prime_only: bool,
+    args: &[String],
+    help: &str,
+) -> Result<Option<Vec<String>>, ExitCode> {
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        print_help(help);
+        print_help(prime_only, help);
         return Ok(None);
     }
     let mut names = Vec::new();
@@ -658,7 +684,7 @@ fn parse_names(args: &[String], help: &str) -> Result<Option<Vec<String>>, ExitC
         if arg.starts_with('-') {
             eprintln!("error: unknown flag: {arg}");
             eprintln!();
-            print_help_err(help);
+            print_help_err(prime_only, help);
             return Err(ExitCode::Usage);
         }
         names.push(arg.clone());
@@ -671,9 +697,12 @@ fn parse_names(args: &[String], help: &str) -> Result<Option<Vec<String>>, ExitC
 /// blocking error to a warning). Handles `-h` / `--help` (returning
 /// `Ok(None)`) and rejects any other unknown flag. Returns `Ok(Some((names,
 /// allow_breaking)))` on success.
-fn parse_update_args(args: &[String]) -> Result<Option<(Vec<String>, bool)>, ExitCode> {
+fn parse_update_args(
+    prime_only: bool,
+    args: &[String],
+) -> Result<Option<(Vec<String>, bool)>, ExitCode> {
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        print_help(HELP_UPDATE_TEMPLATE);
+        print_help(prime_only, HELP_UPDATE_TEMPLATE);
         return Ok(None);
     }
     let mut names = Vec::new();
@@ -684,7 +713,7 @@ fn parse_update_args(args: &[String]) -> Result<Option<(Vec<String>, bool)>, Exi
             _ if arg.starts_with('-') => {
                 eprintln!("error: unknown flag: {arg}");
                 eprintln!();
-                print_help_err(HELP_UPDATE_TEMPLATE);
+                print_help_err(prime_only, HELP_UPDATE_TEMPLATE);
                 return Err(ExitCode::Usage);
             }
             _ => names.push(arg.clone()),
@@ -701,12 +730,19 @@ fn report_dep_error(diag: &crate::pass::resolve::LocatedError) -> ExitCode {
     diag.error.exit_code()
 }
 
-fn print_help(template: &str) {
-    println!("{}", crate::documentation_help(template));
+fn print_help(prime_only: bool, template: &str) {
+    crate::help::print(template, prime_only);
 }
 
-fn print_help_err(template: &str) {
-    eprintln!("{}", crate::documentation_help(template));
+fn print_help_err(prime_only: bool, template: &str) {
+    eprintln!(
+        "{}",
+        crate::help::render(
+            template,
+            prime_only,
+            crate::diagnostic::ColorMode::for_stderr()
+        )
+    );
 }
 
 #[cfg(test)]
@@ -745,9 +781,9 @@ mod tests {
     /// before any filesystem read (so it needs no package on disk).
     #[test]
     fn unknown_flag_exits_usage() {
-        assert_eq!(run_fetch(&argv(&["--bogus"])), ExitCode::Usage);
-        assert_eq!(run_fetch(&argv(&["--force"])), ExitCode::Usage);
-        assert_eq!(run_update(&argv(&["--bogus"])), ExitCode::Usage);
+        assert_eq!(run_fetch(false, &argv(&["--bogus"])), ExitCode::Usage);
+        assert_eq!(run_fetch(false, &argv(&["--force"])), ExitCode::Usage);
+        assert_eq!(run_update(false, &argv(&["--bogus"])), ExitCode::Usage);
     }
 
     /// A package with no `*.dep.kio` files: fetch / update both exit 0

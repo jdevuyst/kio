@@ -169,6 +169,33 @@ The REPL inspector (`:scope`, `:doc`, `:ls`, type/normalize output),
 first-class output surfaces — hold them to B1/B2 and the
 surface-vocabulary rule.
 
+### B4. Terminal behavior and redirected streams
+
+Use the [implementation checklist](../../topics/implementation.md#cli-presentation)
+for each changed command family. Record the executable, destination streams,
+environment and observed exit status. Exercise the installed CLI as well as
+inspecting its renderer.
+
+- Compare a real terminal or pseudo-terminal with pipes. Redirect stdout
+  and stderr separately and together. Repeat with empty and nonempty
+  `NO_COLOR` and with `TERM=dumb`. Inspect a narrow window. Check readability,
+  wrapping and copyable commands. Confirm a diagnostic or test result still
+  carries the same information when styling is stripped.
+- Check quiet success, a populated result and failure. Include control
+  characters in a displayed input where the platform allows it. Check that
+  terminal controls from a path or external message cannot alter the display.
+- For byte-oriented output compare bytes with the source or a known-good
+  consumer, including on a terminal where permitted. Cover formatted source,
+  signature history, manual files, skills, archives, completions and language
+  server messages where applicable. Preserve intentional terminal refusals.
+- Exercise both fast and slow paths. Check that progress clears before
+  warnings, normal output, errors and cancellation. A captured stream must
+  contain no cursor motion, transient lines or extra success banners. In
+  automated tests drive elapsed time explicitly instead of racing a timeout.
+- For guided commands use the same choices interactively and in flags.
+  Compare the preview and resulting files. Try closed stdin and redirected
+  streams. Verify that absent input and cancellation leave the project intact.
+
 ## C. `--help` structural conformance (vs `specs/cli.md`)
 
 `kio --help` and `kio <subcommand> --help` are the user's first contact
@@ -191,9 +218,10 @@ A subcommand missing from either side is a finding.
 
 ### C2. Per-subcommand `--help` shape
 
-For each `kio <name> --help` (and each child of `kio doc` / `kio cache`):
+For each public command and each nested command, run `--help` in every
+applicable binary. Use the executable and full command path in each check.
 
-1. **Synopsis line** — first line begins `Usage: kio <name>` with the
+1. **Synopsis line** — first line begins with `Usage:` and the invoked command with the
    same flag/positional shape the spec's per-subcommand header advertises.
 2. **Exit-code block** — present, starts with the offline command
    `kio manual cat specs/exit-codes.md`, retains the pinned
@@ -221,8 +249,10 @@ one-sided (per-subcommand blocks may but need not repeat it).
 ### C4. Top-level `kio --help` / `kio-prime --help`
 
 Every dispatcher-accepted subcommand (excluding `debug` / `host-shape`)
-appears under "Subcommands:"; the offline-first documentation footer is present;
-`--no-cache` and `-V` / `--version` are under "Options:". Internal/debug
+appears once in a relevant command group. Confirm that optional features
+and Prime restrictions match the actual binary. Check that the offline-first
+documentation footer is present and the options include `--no-cache`,
+`-h` / `--help` and `-V` / `--version`. Internal/debug
 subcommands stay undocumented in both `--help` and `cli.md` — confirm they
 did not leak.
 

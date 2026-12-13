@@ -536,14 +536,13 @@ by a use-alias to a second live definition.
 mutable **draft** until `kio sig commit` **seals** it; the compatibility check
 is always against the **last sealed version**, never the open draft.
 
-Bare **`kio sig`** is **non-mutating**: it prints the status summary for the
-package — the same compatibility state `kio sig status` gates on. On a package
-that has no `<pkg>.sig.kio` yet it prints a friendly discoverability line
-instead:
-
-```text
-kio sig: `app` has no compatibility changelog yet — `kio sig commit` seals the first version
-```
+Bare **`kio sig`** reports the same status as `kio sig status` and
+leaves the package untouched. Before the first seal the baseline is
+empty. New host requirements give status `80` and require review and
+`kio sig stage --force`. The recorded break gives status `82` until
+`kio sig commit` seals the draft. An initial addition of exports alone
+gives status `81` and permits ordinary staging. An empty interface with
+no draft gives status `0` and has nothing to seal.
 
 The mutating work is in subcommands:
 

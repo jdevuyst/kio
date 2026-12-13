@@ -344,135 +344,8 @@ fn documentation_routes_share_targets_and_keep_fragments_web_only() {
     assert_eq!(documentation_help(external), external);
 }
 
-// The usage / help text and `run` dispatch are the CLI surface; they
-// share the `cli` gate (a host embedding the eval core uses the lib API,
-// not `run`).
 #[cfg(feature = "cli")]
-const USAGE_KIO: &str = "Usage: kio <subcommand> [args]
-
-Subcommands:
-  manual                     Read bundled documentation offline.
-  explain <keyword|number>   Explain a diagnostic or exit status offline.
-  init [<package-name>]       Scaffold a new package in the current
-                              directory.
-  check                       Typecheck the current package.
-  build [--package NAME]... [TARGET]...
-                              Transpile selected packages and named targets.
-                              `--pkg` aliases `--package`;
-                              `--skip-unsupported-targets` skips unsupported
-                              backends when no target name is supplied.
-  fmt [<path>...]             Format Kio source files in place.
-  test                        Discharge every `equiv` declaration in the
-                              current package via partial evaluation.
-  sig [<subcommand>]          Record and gate the package's versioned
-                              contract changelog (`*.sig.kio`). Bare
-                              `sig` prints a non-mutating status summary;
-                              `sig stage` records a compatible delta into
-                              the draft (`--force` records a break);
-                              `sig commit` seals + increments the version;
-                              `sig status` is the CI gate (exit 80/81/82);
-                              `sig log` pretty-prints the changelog.
-  doc <subcommand>            Validate and render the package's Kiodoc.
-                              `doc check` validates Kiodoc
-                              directives and embedded snippets;
-                              `doc fmt` formats formattable Markdown
-                              Kiodoc snippets;
-                              `doc build` validates, then renders an
-                              HTML / Markdown documentation site.
-  cache <subcommand>          Manage the package's Kio-semantic on-disk
-                              caches. `cache clear` removes the
-                              contents of the build block's
-                              `cache \"<path>\";` directory, `cache gc`
-                              prunes stale semantic entries, and
-                              `cache path` prints the resolved root.
-  dep <subcommand>            Manage the package's declared dependencies
-                              (`<local>.dep.kio`). `dep fetch` materializes
-                              them without building (honoring existing
-                              locks); `dep update` re-pins git dependencies
-                              by re-resolving each `ref` and rewriting its
-                              `<local>.lock.kio`.
-  completions <shell>         Print a shell completion script to stdout.
-                              `<shell>` is one of `bash`, `zsh`, `fish`.
-                              Install per your shell's convention.";
-
-// Help line appended only when the `lsp` feature is on. The kio
-// binary still builds with `--features surface` alone (no lsp) for
-// hosts that don't want the LSP dependency; the help text reflects
-// what's actually wired up so a user invoking `kio lsp` against a
-// lsp-less build sees the same "unknown subcommand" path other
-// gated subcommands do.
-#[cfg(all(feature = "cli", feature = "lsp"))]
-const USAGE_KIO_LSP: &str = "
-  lsp                         Run the language server (JSON-RPC over
-                              stdio). Publishes diagnostics and serves
-                              hover, goto, references, completion,
-                              symbols, folding, formatting, semantic
-                              tokens, and rename.";
-#[cfg(all(feature = "cli", not(feature = "lsp")))]
-const USAGE_KIO_LSP: &str = "";
-
-// Help line appended only when the `repl` feature is on — same
-// gating rationale as `USAGE_KIO_LSP`.
-#[cfg(all(feature = "cli", feature = "repl"))]
-const USAGE_KIO_REPL: &str = "
-  repl [<selector>...]        Open the module inspector — an interactive
-                              prompt for loading package modules and
-                              querying types, docs, and cross-references.
-                              Selectors (module name like `op/main`, or
-                              filename) restrict the initial load to a
-                              subset; with no selector, every regular
-                              module is loaded.";
-#[cfg(all(feature = "cli", not(feature = "repl")))]
-const USAGE_KIO_REPL: &str = "";
-
-#[cfg(feature = "cli")]
-const USAGE_KIO_TAIL_TEMPLATE: &str = "
-
-Options:
-  --no-cache                  Disable the Kio-semantic on-disk caches
-                              (package-check, typed-module,
-                              enriched-IR, emit/artifact, equiv,
-                              Kiodoc snippet)
-                              for this invocation — both reads and
-                              writes. Useful when iterating on the
-                              compiler logic where the version-based
-                              key inputs can't catch logic drift. The
-                              rlib cache is unaffected.
-  -h, --help                  Show this help and exit.
-  -V, --version               Show version information and exit.
-
-See {base}/specs/cli.md for full command behavior.";
-
-#[cfg(feature = "cli")]
-const USAGE_KIO_PRIME_TEMPLATE: &str = "\
-Usage: kio-prime <subcommand> [args]
-
-The kio-prime binary is a Kio'-only compiler: every subcommand parses
-the input as Kio and rejects any surface-only form (tuple literals,
-compact nominal declarations, macro declarations and imports, trailing-block
-calls, UFCS, `.stem. { ... }`, `lit`, `op`, `equiv`) with a parse error.
-Pass-through Kio' programs
-typecheck and build identically to the `kio` binary.
-
-Subcommands:
-  check                       Typecheck the current package.
-  build [--package NAME]... [TARGET]...
-                              Transpile selected packages and named targets.
-  fmt [<path>...]             Format Kio' source files in place.
-  cache <subcommand>          Manage the package's Kio-semantic on-disk
-                              caches — see `kio --help`.
-  sig [<subcommand>]          Inspect, stage, or seal the package's signature history.
-  dep <subcommand>            Manage the package's declared dependencies
-                              (`dep fetch` / `dep update`) — see
-                              `kio --help`.
-
-Options:
-  --no-cache                  Disable the Kio-semantic on-disk caches
-                              for this invocation — see `kio --help`.
-  -h, --help                  Show this help and exit.
-  -V, --version               Show version information and exit.
-
-See {base}/specs/cli.md for the underlying subcommand behavior.";
+mod help;
 
 /// The worker-thread stack size, in bytes, that [`run_on_worker`]
 /// allocates for the compiler's recursive passes. The default is large
@@ -568,27 +441,19 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
     }
     let args: &[String] = &owned_args;
 
-    // The kio binary's usage text is assembled at runtime so the
-    // `lsp` subcommand line appears only when the `lsp` feature is
-    // on. `USAGE_KIO_LSP` resolves to `""` otherwise. The `{base}`
-    // placeholder in the tail templates is substituted with the
-    // pinned-release docs URL — see [`KIO_DOCS_BASE_URL`].
-    let usage_owned: String = if prime_only {
-        documentation_help(USAGE_KIO_PRIME_TEMPLATE)
-    } else {
-        let tail = documentation_help(USAGE_KIO_TAIL_TEMPLATE);
-        format!("{USAGE_KIO}{USAGE_KIO_LSP}{USAGE_KIO_REPL}{tail}")
+    let usage = || {
+        let template = cmd::grammar::usage(prime_only);
+        help::render(&template, prime_only, diagnostic::ColorMode::for_stderr())
     };
-    let usage: &str = &usage_owned;
 
     let Some(first) = args.first() else {
-        eprintln!("{usage}");
+        eprintln!("{}", usage());
         return ExitCode::Usage;
     };
 
     let code = match first.as_str() {
         "-h" | "--help" => {
-            println!("{usage}");
+            help::print(&cmd::grammar::usage(prime_only), prime_only);
             ExitCode::Success
         }
         "-V" | "--version" => {
@@ -599,7 +464,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
             if prime_only {
                 eprintln!("error: unknown subcommand: init");
                 eprintln!();
-                eprintln!("{usage}");
+                eprintln!("{}", usage());
                 ExitCode::Usage
             } else {
                 cmd::init::run(&args[1..])
@@ -608,13 +473,13 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         "check" => cmd::check::run(&args[1..], prime_only),
         "build" => cmd::build::run(&args[1..], prime_only),
         "fmt" => cmd::fmt::run(&args[1..], prime_only),
-        "cache" => cmd::cache::run(&args[1..]),
+        "cache" => cmd::cache::run_in_mode(&args[1..], prime_only),
         // Dependency management is shared by both binaries, like `build` /
         // `check` / `cache`: materialization is a command-level fetch /
         // re-root / pin step that observes no surface-vs-Kio' distinction
         // (a `kio-prime` build already materializes git dependencies the
         // same way), so `kio-prime dep` runs the identical resolver.
-        "dep" => cmd::dep::run(&args[1..]),
+        "dep" => cmd::dep::run_in_mode(&args[1..], prime_only),
         #[cfg(feature = "surface")]
         "test" => cmd::test::run(&args[1..], prime_only),
         "sig" => cmd::sig::run_in_mode(&args[1..], prime_only),
@@ -623,7 +488,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
             if prime_only {
                 eprintln!("error: unknown subcommand: doc");
                 eprintln!();
-                eprintln!("{usage}");
+                eprintln!("{}", usage());
                 ExitCode::Usage
             } else {
                 kiodoc::run(&args[1..])
@@ -634,7 +499,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
             if prime_only {
                 eprintln!("error: unknown subcommand: lsp");
                 eprintln!();
-                eprintln!("{usage}");
+                eprintln!("{}", usage());
                 ExitCode::Usage
             } else {
                 lsp::run(&args[1..])
@@ -645,7 +510,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
             if prime_only {
                 eprintln!("error: unknown subcommand: repl");
                 eprintln!();
-                eprintln!("{usage}");
+                eprintln!("{}", usage());
                 ExitCode::Usage
             } else {
                 repl::run(&args[1..])
@@ -660,7 +525,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
             if prime_only {
                 eprintln!("error: unknown subcommand: completions");
                 eprintln!();
-                eprintln!("{usage}");
+                eprintln!("{}", usage());
                 ExitCode::Usage
             } else {
                 cmd::completions::run(&args[1..])
@@ -680,24 +545,13 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
             // mirrors the dispatch arms reachable in this mode/build
             // (the prime binary advertises a smaller set); `debug`
             // stays unadvertised, so it's excluded.
-            let mut candidates: Vec<&str> = vec!["check", "build", "fmt", "cache", "dep", "sig"];
-            if !prime_only {
-                candidates.extend(["init", "completions"]);
-                #[cfg(feature = "surface")]
-                candidates.push("test");
-                #[cfg(feature = "surface")]
-                candidates.push("doc");
-                #[cfg(all(feature = "surface", feature = "lsp"))]
-                candidates.push("lsp");
-                #[cfg(feature = "repl")]
-                candidates.push("repl");
-            }
+            let mut candidates = cmd::grammar::names(prime_only);
             candidates.sort_unstable();
             if let Some(near) = crate::error::closest_name(other, candidates) {
                 eprintln!("did you mean `{near}`?");
             }
             eprintln!();
-            eprintln!("{usage}");
+            eprintln!("{}", usage());
             ExitCode::Usage
         }
     };

@@ -134,13 +134,12 @@ Options:
                    is unsupported still error.
   -h, --help       Show this help and exit.
 
-Exit codes (per {base}/specs/exit-codes.md): 0 on success; 2 for invalid
-options or a missing package-option value; 40 (build
-error) for a missing package file, a package file with no
-`build { ... }` block, unknown or ambiguous package name, unknown target
-name, key validation, codegen, or
-runtime-audit failures; 1 on I/O or internal error; the matching `1x`
-category code for Phase-1 parse / use / type errors.
+Exit codes (per {base}/specs/exit-codes.md): 0 on success, 2 for invalid
+options or a missing package name after --package. Source errors return
+11–16 and bridge errors return 20. A missing package file or build block,
+unknown or ambiguous package, unknown target, invalid setting, code
+generation failure or runtime audit failure returns 40. I/O and
+internal errors return 1.
 
 See {base}/specs/cli.md#kio-build for full command behavior.";
 
@@ -214,7 +213,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         }
     };
     if options.help {
-        println!("{}", crate::documentation_help(HELP_TEMPLATE));
+        crate::help::print(HELP_TEMPLATE, prime_only);
         return ExitCode::Success;
     }
     let target_ids = &options.targets;

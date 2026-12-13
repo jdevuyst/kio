@@ -7,6 +7,29 @@ Trigger: editing under `kio-rs/`.
 - Standard Rust tooling applies; from inside `kio-rs/`, invoke it through the repository wrapper (`sh ../ci/cargo.sh build`, `test`, `fmt`, or `clippy`) so concurrent work shares the configured scheduler resources.
 - When adding or changing actionable diagnostics, follow [the native-fix assessment and evidence requirements](language-surface-tooling.md#actionable-diagnostics-and-native-fixes).
 
+## CLI presentation
+
+Before changing a command, identify which streams carry human reports and
+which carry data. Follow the [CLI contract](../../specs/cli.md) and the
+[diagnostic rendering rules](../../specs/diagnostics.md#color-and-tty).
+
+- Base styling on the destination stream. Reuse the shared terminal policy.
+  Keep essential information visible without color. Treat names, paths and
+  external text as data when displaying them. Escape terminal controls in
+  human reports and preserve the exact bytes of machine-readable output.
+- Keep a quiet success quiet. For slow work, use one delayed status line on
+  terminal stderr. Clear it before reporting results or errors and on early
+  return. Show a count only when the work supplies it. Keep progress out of
+  worker output, logs, files and protocol streams.
+- Require an explicit interactive mode for setup questions. A script must
+  never wait for an answer. Give the user a copyable way to supply missing
+  values. Derive previews, prompts and execution from the same choices.
+- Keep top-level help easy to scan. Put examples and details in the relevant
+  command's help. Use the invoked executable in examples, including the
+  Prime compiler where applicable. Check related completions and manual links.
+
+Exercise the changed paths using the [CLI output audit](../skills/audit-cli-output/SKILL.md#b-general-output-status-progress-result-repl-doclsp).
+
 ## Filesystem path conflicts
 
 Commands that guard outputs or protect input files use the [shared filesystem

@@ -52,130 +52,12 @@ extra arguments).
 
 See {base}/specs/cli.md#kio-completions-shell for full command behavior.";
 
-/// A top-level subcommand and the static grammar that follows it.
-struct Subcommand {
-    /// The subcommand word (`build`, `doc`, …).
-    name: &'static str,
-    /// Flags the subcommand accepts (excluding the universal `-h` /
-    /// `--help`, which every node carries — the per-shell emitters add
-    /// those uniformly).
-    flags: &'static [&'static str],
-    /// Sub-subcommand words (`doc` → `check` / `fmt` / `build`). Empty for a
-    /// leaf subcommand.
-    subs: &'static [&'static str],
-}
-
-/// The completed CLI grammar, assembled at runtime so it tracks the
-/// cfg-gated subcommands. Mirrors the dispatch arms in
-/// [`crate::run`]; the unadvertised `debug` namespace is
-/// intentionally excluded, the same way it is absent from `--help`.
-mod grammar {
-    use super::Subcommand;
-
-    /// Build the subcommand table for this build of `kio`. The `lsp`
-    /// and `repl` rows are present only when their cargo feature is
-    /// compiled in.
-    pub fn subcommands() -> Vec<Subcommand> {
-        let mut subs = vec![
-            Subcommand {
-                name: "init",
-                flags: &[],
-                subs: &[],
-            },
-            Subcommand {
-                name: "explain",
-                flags: &[],
-                subs: &[],
-            },
-            Subcommand {
-                name: "manual",
-                flags: &[],
-                subs: &["ls", "tree", "cat", "export"],
-            },
-            Subcommand {
-                name: "check",
-                flags: &["--deny-warnings", "--ignore-warning"],
-                subs: &[],
-            },
-            Subcommand {
-                name: "build",
-                flags: &[
-                    "--package",
-                    "--pkg",
-                    "--skip-unsupported-targets",
-                    "--ignore-warning",
-                ],
-                subs: &[],
-            },
-            Subcommand {
-                name: "fmt",
-                flags: &["--check", "-"],
-                subs: &[],
-            },
-            Subcommand {
-                name: "test",
-                flags: &["--include-deps", "--ignore-warning"],
-                subs: &[],
-            },
-            Subcommand {
-                name: "sig",
-                flags: &[
-                    "--force",
-                    "--stdout",
-                    "--message",
-                    "--breaking",
-                    "--since",
-                    "--ignore-warning",
-                ],
-                subs: &["stage", "commit", "uncommit", "status", "log"],
-            },
-            Subcommand {
-                name: "doc",
-                flags: &[],
-                subs: &["check", "fmt", "build"],
-            },
-            Subcommand {
-                name: "cache",
-                flags: &[],
-                subs: &["clear", "path", "gc"],
-            },
-            Subcommand {
-                name: "dep",
-                flags: &[],
-                subs: &["fetch", "update", "clean"],
-            },
-        ];
-        #[cfg(feature = "lsp")]
-        subs.push(Subcommand {
-            name: "lsp",
-            flags: &[],
-            subs: &[],
-        });
-        #[cfg(feature = "repl")]
-        subs.push(Subcommand {
-            name: "repl",
-            flags: &[],
-            subs: &[],
-        });
-        subs.push(Subcommand {
-            name: "completions",
-            flags: &[],
-            subs: &["bash", "zsh", "fish"],
-        });
-        subs
-    }
-
-    /// Flags `doc fmt` and `doc build` accept. Surfaced here so the
-    /// per-shell emitters can special-case doc sub-subcommand slots
-    /// without threading per-sub flag tables through the whole grammar.
-    pub const DOC_FMT_FLAGS: &[&str] = &["--check"];
-    pub const DOC_BUILD_FLAGS: &[&str] = &["--md", "--html"];
-}
+use super::grammar;
 
 /// Dispatch for `kio completions <shell>`.
 pub fn run(args: &[String]) -> ExitCode {
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("{}", crate::documentation_help(HELP_TEMPLATE));
+        crate::help::print(HELP_TEMPLATE, false);
         return ExitCode::Success;
     }
     let positional: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -184,7 +66,14 @@ pub fn run(args: &[String]) -> ExitCode {
         [] => {
             eprintln!("error: `kio completions` requires a shell argument (bash, zsh, or fish)");
             eprintln!();
-            eprintln!("{}", crate::documentation_help(HELP_TEMPLATE));
+            eprintln!(
+                "{}",
+                crate::help::render(
+                    HELP_TEMPLATE,
+                    false,
+                    crate::diagnostic::ColorMode::for_stderr()
+                )
+            );
             return ExitCode::Usage;
         }
         _ => {
@@ -193,7 +82,14 @@ pub fn run(args: &[String]) -> ExitCode {
                 positional.len()
             );
             eprintln!();
-            eprintln!("{}", crate::documentation_help(HELP_TEMPLATE));
+            eprintln!(
+                "{}",
+                crate::help::render(
+                    HELP_TEMPLATE,
+                    false,
+                    crate::diagnostic::ColorMode::for_stderr()
+                )
+            );
             return ExitCode::Usage;
         }
     };
@@ -204,7 +100,14 @@ pub fn run(args: &[String]) -> ExitCode {
         other => {
             eprintln!("error: unknown shell: {other} (expected bash, zsh, or fish)");
             eprintln!();
-            eprintln!("{}", crate::documentation_help(HELP_TEMPLATE));
+            eprintln!(
+                "{}",
+                crate::help::render(
+                    HELP_TEMPLATE,
+                    false,
+                    crate::diagnostic::ColorMode::for_stderr()
+                )
+            );
             return ExitCode::Usage;
         }
     };
@@ -214,7 +117,7 @@ pub fn run(args: &[String]) -> ExitCode {
 
 /// The top-level subcommand words, space-joined, for this build.
 fn subcommand_words() -> String {
-    grammar::subcommands()
+    grammar::COMMANDS
         .iter()
         .map(|s| s.name)
         .collect::<Vec<_>>()
@@ -269,7 +172,7 @@ fn render_bash() -> String {
     out.push_str("        return 0\n");
     out.push_str("    fi\n\n");
     out.push_str("    case \"$sub\" in\n");
-    for s in grammar::subcommands() {
+    for s in grammar::COMMANDS {
         if s.name == "manual" {
             out.push_str("        manual)\n");
             out.push_str("            if (( cword == i + 1 )); then\n");
@@ -360,7 +263,7 @@ fn render_zsh() -> String {
     out.push_str("_kio() {\n");
     out.push_str("    local -a subcommands\n");
     out.push_str("    subcommands=(\n");
-    for s in grammar::subcommands() {
+    for s in grammar::COMMANDS {
         out.push_str(&format!("        '{}'\n", s.name));
     }
     out.push_str("    )\n");
@@ -377,7 +280,7 @@ fn render_zsh() -> String {
     out.push_str("            ;;\n");
     out.push_str("        args)\n");
     out.push_str("            case $line[1] in\n");
-    for s in grammar::subcommands() {
+    for s in grammar::COMMANDS {
         out.push_str(&format!("                {})\n", s.name));
         if s.name == "manual" {
             out.push_str("                    local manual_index=${original_words[(i)manual]}\n");
@@ -484,13 +387,13 @@ fn render_fish() -> String {
     out.push_str("# fish completion for kio. Install at\n");
     out.push_str("# ~/.config/fish/completions/kio.fish (fish autoloads it).\n");
     out.push_str("complete -c kio -f\n");
-    for s in grammar::subcommands() {
+    for s in grammar::COMMANDS {
         out.push_str(&format!(
             "complete -c kio -n '__fish_use_subcommand' -a '{}'\n",
             s.name
         ));
     }
-    for s in grammar::subcommands() {
+    for s in grammar::COMMANDS {
         if s.name == "manual" {
             out.push_str("complete -c kio -n '__fish_seen_subcommand_from manual; and not __fish_seen_subcommand_from ls tree cat skill export' -a 'ls tree cat skill export'\n");
             out.push_str("complete -c kio -n '__fish_seen_subcommand_from manual; and __fish_seen_subcommand_from export' -l format -r -a 'tar.gz-concat tar tar.gz'\n");
@@ -614,8 +517,8 @@ mod tests {
 
     #[test]
     fn named_build_completion_tracks_package_value_arity_and_end_options() {
-        let build = grammar::subcommands()
-            .into_iter()
+        let build = grammar::COMMANDS
+            .iter()
             .find(|s| s.name == "build")
             .unwrap();
         assert_eq!(
@@ -627,8 +530,10 @@ mod tests {
                 "--ignore-warning"
             ]
         );
-        assert!(render_bash().contains("--package|--pkg) name_value=1"));
-        assert!(render_bash().contains("--) ended=1; break"));
+        let bash = render_bash();
+        assert!(bash.contains("--package|--pkg) operand=name ;;"));
+        assert!(bash.contains("name|value) COMPREPLY=(); return 0 ;;"));
+        assert!(bash.contains("--) COMPREPLY=(); return 0 ;;"));
         assert!(render_zsh().contains("_arguments -S"));
         assert!(render_zsh().contains("*--package=[select a package by name]:package name:"));
         assert!(render_zsh().contains("*:target name:'"));

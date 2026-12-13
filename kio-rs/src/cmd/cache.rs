@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use crate::ast::{BuildBlock, BuildBlockCache};
 use crate::exit_code::ExitCode;
 use crate::pass::parser::parse_package_file;
-use crate::path_display::DisplayPath;
+use crate::path_display::{DisplayPath, report_path};
 
 const HELP_CACHE_TEMPLATE: &str = "\
 Usage: kio cache <subcommand>
@@ -138,26 +138,44 @@ See {base}/specs/cli.md#kio-cache-gc for full command behavior.";
 /// Dispatch for `kio cache <subcommand>`. The container alone is a
 /// usage error — same shape as `kio doc` with no subcommand.
 pub fn run(args: &[String]) -> ExitCode {
+    run_in_mode(args, cfg!(not(feature = "surface")))
+}
+
+pub(crate) fn run_in_mode(args: &[String], prime_only: bool) -> ExitCode {
     if let Some(first) = args.first() {
         match first.as_str() {
             "-h" | "--help" => {
-                println!("{}", crate::documentation_help(HELP_CACHE_TEMPLATE));
+                crate::help::print(HELP_CACHE_TEMPLATE, prime_only);
                 return ExitCode::Success;
             }
-            "clear" => return run_clear(&args[1..]),
-            "path" => return run_path(&args[1..]),
-            "gc" => return run_gc(&args[1..]),
+            "clear" => return run_clear(prime_only, &args[1..]),
+            "path" => return run_path(prime_only, &args[1..]),
+            "gc" => return run_gc(prime_only, &args[1..]),
             other => {
                 eprintln!("error: unknown subcommand: kio cache {other}");
                 eprintln!();
-                eprintln!("{}", crate::documentation_help(HELP_CACHE_TEMPLATE));
+                eprintln!(
+                    "{}",
+                    crate::help::render(
+                        HELP_CACHE_TEMPLATE,
+                        prime_only,
+                        crate::diagnostic::ColorMode::for_stderr()
+                    )
+                );
                 return ExitCode::Usage;
             }
         }
     }
     eprintln!("error: `kio cache` requires a subcommand");
     eprintln!();
-    eprintln!("{}", crate::documentation_help(HELP_CACHE_TEMPLATE));
+    eprintln!(
+        "{}",
+        crate::help::render(
+            HELP_CACHE_TEMPLATE,
+            prime_only,
+            crate::diagnostic::ColorMode::for_stderr()
+        )
+    );
     ExitCode::Usage
 }
 
@@ -168,9 +186,9 @@ pub fn run(args: &[String]) -> ExitCode {
 /// rather than printing nothing — external consumers (CI scripts,
 /// profilers) want a loud signal that the package opted out, not an
 /// empty string they might misinterpret as the cwd.
-fn run_path(args: &[String]) -> ExitCode {
+fn run_path(prime_only: bool, args: &[String]) -> ExitCode {
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("{}", crate::documentation_help(HELP_PATH_TEMPLATE));
+        crate::help::print(HELP_PATH_TEMPLATE, prime_only);
         return ExitCode::Success;
     }
     if !args.is_empty() {
@@ -228,9 +246,9 @@ pub fn path_at(package_root: &Path) -> ExitCode {
 /// `build { cache "<path>"; }` directive, and clears the directory's
 /// contents (preserving the rlib subdirectory and the cache root's
 /// `.gitignore`).
-fn run_clear(args: &[String]) -> ExitCode {
+fn run_clear(prime_only: bool, args: &[String]) -> ExitCode {
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("{}", crate::documentation_help(HELP_CLEAR_TEMPLATE));
+        crate::help::print(HELP_CLEAR_TEMPLATE, prime_only);
         return ExitCode::Success;
     }
     if !args.is_empty() {
@@ -247,9 +265,9 @@ fn run_clear(args: &[String]) -> ExitCode {
     clear_at(&cwd)
 }
 
-fn run_gc(args: &[String]) -> ExitCode {
+fn run_gc(prime_only: bool, args: &[String]) -> ExitCode {
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("{}", crate::documentation_help(HELP_GC_TEMPLATE));
+        crate::help::print(HELP_GC_TEMPLATE, prime_only);
         return ExitCode::Success;
     }
     if !args.is_empty() {
@@ -423,7 +441,7 @@ impl LocateError {
             LocateError::Missing => {
                 eprintln!(
                     "error: no `<name>.pkg.kio` in {} — {missing_hint} a package directory; run `kio init` to scaffold one (see {})",
-                    DisplayPath(package_root),
+                    report_path(package_root),
                     crate::documentation_help("{base}/specs/package.md#package-file")
                 );
                 missing_tier
@@ -438,11 +456,11 @@ impl LocateError {
                 missing_tier
             }
             LocateError::Io(e) => {
-                eprintln!("error: reading {}: {e}", DisplayPath(package_root));
+                eprintln!("error: reading {}: {e}", report_path(package_root));
                 ExitCode::Internal
             }
             LocateError::Read(path, e) => {
-                eprintln!("error: cannot read {}: {e}", DisplayPath(path));
+                eprintln!("error: cannot read {}: {e}", report_path(path));
                 ExitCode::Internal
             }
             LocateError::Parse(path, source, error) => {
@@ -664,14 +682,17 @@ mod tests {
     /// before the no-arguments check.
     #[test]
     fn cache_clear_help_succeeds() {
-        assert_eq!(run_clear(&["--help".to_owned()]), ExitCode::Success);
-        assert_eq!(run_clear(&["-h".to_owned()]), ExitCode::Success);
+        assert_eq!(run_clear(false, &["--help".to_owned()]), ExitCode::Success);
+        assert_eq!(run_clear(false, &["-h".to_owned()]), ExitCode::Success);
     }
 
     /// `kio cache clear <extra-arg>` exits with the usage code.
     #[test]
     fn cache_clear_with_positional_args_exits_usage() {
-        assert_eq!(run_clear(&["unexpected".to_owned()]), ExitCode::Usage);
+        assert_eq!(
+            run_clear(false, &["unexpected".to_owned()]),
+            ExitCode::Usage
+        );
     }
 
     /// `kio cache path` on a package whose build block declares a
@@ -720,13 +741,13 @@ mod tests {
     /// `kio cache path --help` and `-h` both succeed.
     #[test]
     fn cache_path_help_succeeds() {
-        assert_eq!(run_path(&["--help".to_owned()]), ExitCode::Success);
-        assert_eq!(run_path(&["-h".to_owned()]), ExitCode::Success);
+        assert_eq!(run_path(false, &["--help".to_owned()]), ExitCode::Success);
+        assert_eq!(run_path(false, &["-h".to_owned()]), ExitCode::Success);
     }
 
     /// `kio cache path <extra-arg>` exits with the usage code.
     #[test]
     fn cache_path_with_positional_args_exits_usage() {
-        assert_eq!(run_path(&["unexpected".to_owned()]), ExitCode::Usage);
+        assert_eq!(run_path(false, &["unexpected".to_owned()]), ExitCode::Usage);
     }
 }

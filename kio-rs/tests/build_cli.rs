@@ -22,6 +22,20 @@ fn binaries() -> [(&'static str, PathBuf); 2] {
     ]
 }
 
+#[test]
+fn build_help_names_the_invoked_compiler_and_the_offline_reader() {
+    let dir = TempDir::new().unwrap();
+    for (name, binary) in binaries() {
+        let result = run(&binary, dir.path(), &["build", "--help"]);
+        assert_success(name, &result);
+        let help = String::from_utf8(result.stdout).unwrap();
+        assert!(help.starts_with(&format!("Usage: {name} build ")), "{help}");
+        assert!(help.contains("kio manual cat specs/cli.md"), "{help}");
+        assert!(!help.contains("kio-prime manual"), "{help}");
+        assert!(!help.contains('\x1b'));
+    }
+}
+
 fn write(path: &Path, contents: &str) {
     fs::create_dir_all(path.parent().expect("fixture file has a parent"))
         .expect("create fixture directory");

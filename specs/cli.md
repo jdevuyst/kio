@@ -6,6 +6,22 @@ For the underlying data model — `<name>.pkg.kio` and its optional `build { ...
 
 Exit codes signal the **category** of an error (parse, type, macro, …) so that tests can assert implementation-agnostically; see [`exit-codes.md`](exit-codes.md) for the table.
 
+## Terminal output
+
+Human-readable reports use emphasis on capable terminals. Every result
+remains understandable in plain text. Kio checks stdout and stderr
+independently. A redirected stream, `TERM=dumb`, or `NO_COLOR` set to
+any value (including the empty string) disables styling on that stream.
+See [diagnostic formatting](diagnostics.md#color-and-tty).
+
+Long checks, builds, tests, documentation tasks and transfers can show
+a temporary progress line on an interactive stderr after a short delay.
+It clears before the command reports the result.
+
+Commands that return source, paths, scripts, archives or protocol messages
+preserve their documented output format. Terminal styling never becomes
+part of those bytes.
+
 ## Global options
 
 - `--no-cache` — Accepted by every subcommand and may appear before, between, or after positional arguments. In `kio build`, a token consumed as a package-option value or appearing after `--` is literal, not a global option. Disable every persistent on-disk Kio cache for this invocation: both reads and writes. An implementation that keeps no such caches treats the flag as a no-op. The intent is to force a cold semantic run for diagnosis or benchmarking while leaving host-toolchain caches alone. The caches that fall under this contract are Kio-semantic by definition (package-check, typed-module, enriched-IR, emit/artifact, equiv, doc-snippet, …); host-toolchain caches that are content-addressed by their host inputs (e.g., `cargo`'s `target/`, `rustc`'s incremental cache, an emitted Rust crate's compiled artifacts) are outside the scope of this flag and remain on.
@@ -21,6 +37,10 @@ Commands that report warnings (`check`, `build`, `test`, `sig`, `dep fetch`, `de
 ## `kio explain`
 
 `kio explain <keyword|number>` writes the installed version’s explanation to standard output. A keyword selects its article. A decimal process status selects its section of the [exit-code reference](../docs/codes/exit-codes.md). The full CLI reads the bundled manual offline. Reports from the standalone checker use the same keywords and can be looked up with the full CLI. Success returns 0. An unknown identifier, unknown number, or wrong number of operands returns 2.
+
+On a capable terminal, `kio explain` emphasizes the heading and inline
+code and resolves article links to offline reading commands and versioned
+web links. A pipe receives the original Markdown.
 
 ## `kio manual`
 
@@ -469,7 +489,11 @@ Both `kio sig` and `kio-prime sig` inspect and manage a package's history. Comma
 
 The command records and gates the package's versioned **contract-surface changelog** (`<pkg>.sig.kio`). The full contract — the compatibility relation, the changelog grammar, and the per-subcommand semantics — is specified in [`versioning.md`](versioning.md); this section is the command-line surface.
 
-Bare `kio sig` is **non-mutating**: it prints the status summary for the package (the same compatibility state `kio sig status` gates on). On a package with no `<pkg>.sig.kio` yet it prints a discoverability line pointing at `kio sig commit` to seal `v(1)`.
+Bare `kio sig` reports the same state as `kio sig status` without changing
+files. Before the first seal the baseline is empty. Review initial host
+requirements (`80`) before using `kio sig stage --force`. Initial exports
+alone (`81`) need only `kio sig stage`. An unchanged empty interface (`0`)
+has nothing to seal.
 
 **Subcommands:**
 

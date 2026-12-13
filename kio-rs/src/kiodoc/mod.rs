@@ -169,7 +169,7 @@ See {base}/specs/cli.md#kio-doc-build---md---html for full command behavior.";
 /// `specs/exit-codes.md`.
 pub fn run(args: &[String]) -> ExitCode {
     if args.first().map(|a| a == "-h" || a == "--help") == Some(true) {
-        println!("{}", crate::documentation_help(HELP_TEMPLATE));
+        crate::help::print(HELP_TEMPLATE, false);
         return ExitCode::Success;
     }
     match args.first().map(String::as_str) {
@@ -179,13 +179,27 @@ pub fn run(args: &[String]) -> ExitCode {
         Some(other) => {
             eprintln!("error: kio doc: unknown subcommand: {other}");
             eprintln!();
-            eprintln!("{}", crate::documentation_help(HELP_TEMPLATE));
+            eprintln!(
+                "{}",
+                crate::help::render(
+                    HELP_TEMPLATE,
+                    false,
+                    crate::diagnostic::ColorMode::for_stderr()
+                )
+            );
             ExitCode::Usage
         }
         None => {
             eprintln!("error: kio doc: missing subcommand (expected `check`, `fmt`, or `build`)");
             eprintln!();
-            eprintln!("{}", crate::documentation_help(HELP_TEMPLATE));
+            eprintln!(
+                "{}",
+                crate::help::render(
+                    HELP_TEMPLATE,
+                    false,
+                    crate::diagnostic::ColorMode::for_stderr()
+                )
+            );
             ExitCode::Usage
         }
     }
@@ -421,7 +435,7 @@ fn run_build(args: &[String]) -> ExitCode {
     for arg in args {
         match arg.as_str() {
             "-h" | "--help" => {
-                println!("{}", crate::documentation_help(HELP_BUILD_TEMPLATE));
+                crate::help::print(HELP_BUILD_TEMPLATE, false);
                 return ExitCode::Success;
             }
             "--html" => want_html = true,
@@ -429,7 +443,14 @@ fn run_build(args: &[String]) -> ExitCode {
             other => {
                 eprintln!("error: kio doc build: unexpected argument: {other}");
                 eprintln!();
-                eprintln!("{}", crate::documentation_help(HELP_BUILD_TEMPLATE));
+                eprintln!(
+                    "{}",
+                    crate::help::render(
+                        HELP_BUILD_TEMPLATE,
+                        false,
+                        crate::diagnostic::ColorMode::for_stderr()
+                    )
+                );
                 return ExitCode::Usage;
             }
         }
@@ -543,10 +564,26 @@ fn doc_build_one_package(
                     .unwrap_or_else(|_| p.to_path_buf())
             };
             if let Some(p) = html_out {
-                cap_outln!(cap, "rendered HTML site to {}", DisplayPath(rel(p)));
+                cap_outln!(
+                    cap,
+                    "{} HTML site to {}",
+                    crate::diagnostic::style_pass(
+                        "rendered",
+                        crate::diagnostic::ColorMode::for_stdout()
+                    ),
+                    DisplayPath(rel(p))
+                );
             }
             if let Some(p) = md_out {
-                cap_outln!(cap, "rendered Markdown site to {}", DisplayPath(rel(p)));
+                cap_outln!(
+                    cap,
+                    "{} Markdown site to {}",
+                    crate::diagnostic::style_pass(
+                        "rendered",
+                        crate::diagnostic::ColorMode::for_stdout()
+                    ),
+                    DisplayPath(rel(p))
+                );
             }
             ExitCode::Success
         }
@@ -566,14 +603,21 @@ fn doc_build_one_package(
 /// and forcing a single dispatch surface keeps the contract obvious.
 fn run_check(args: &[String]) -> ExitCode {
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("{}", crate::documentation_help(HELP_CHECK_TEMPLATE));
+        crate::help::print(HELP_CHECK_TEMPLATE, false);
         return ExitCode::Success;
     }
     for a in args {
         if a.starts_with("--") {
             eprintln!("error: kio doc check: unknown flag: {a}");
             eprintln!();
-            eprintln!("{}", crate::documentation_help(HELP_CHECK_TEMPLATE));
+            eprintln!(
+                "{}",
+                crate::help::render(
+                    HELP_CHECK_TEMPLATE,
+                    false,
+                    crate::diagnostic::ColorMode::for_stderr()
+                )
+            );
             return ExitCode::Usage;
         }
     }
@@ -613,13 +657,15 @@ fn run_check(args: &[String]) -> ExitCode {
     // replay it immediately since there is no parallel sibling to
     // interleave with.
     let mut cap = CapturedOutput::new();
-    let code = check_docs(
-        &config.package_root,
-        &config.md_dir,
-        &config.support_dirs,
-        &selectors,
-        &mut cap,
-    );
+    let code = crate::cmd::progress::during("Checking documentation", || {
+        check_docs(
+            &config.package_root,
+            &config.md_dir,
+            &config.support_dirs,
+            &selectors,
+            &mut cap,
+        )
+    });
     cap.replay_now();
     code
 }
@@ -633,7 +679,7 @@ enum DocFmtMode {
 /// `kio doc fmt` — format Markdown Kiodoc snippets in place.
 fn run_fmt(args: &[String]) -> ExitCode {
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("{}", crate::documentation_help(HELP_FMT_TEMPLATE));
+        crate::help::print(HELP_FMT_TEMPLATE, false);
         return ExitCode::Success;
     }
 
@@ -645,7 +691,14 @@ fn run_fmt(args: &[String]) -> ExitCode {
             other if other.starts_with("--") => {
                 eprintln!("error: kio doc fmt: unknown flag: {other}");
                 eprintln!();
-                eprintln!("{}", crate::documentation_help(HELP_FMT_TEMPLATE));
+                eprintln!(
+                    "{}",
+                    crate::help::render(
+                        HELP_FMT_TEMPLATE,
+                        false,
+                        crate::diagnostic::ColorMode::for_stderr()
+                    )
+                );
                 return ExitCode::Usage;
             }
             other => paths.push(other.to_owned()),

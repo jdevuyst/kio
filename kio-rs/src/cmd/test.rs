@@ -56,7 +56,8 @@ use crate::pass::typecheck_full::check_normalized_package_collect_errors;
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
-const HELP_TEMPLATE: &str = "Usage: kio test [--ignore-warning KEYWORD]... [<module>...]
+const HELP_TEMPLATE: &str =
+    "Usage: kio test [--include-deps] [--ignore-warning KEYWORD]... [<module>...]
 
 Discharge every `equiv` declaration in the current package by
 partial-evaluating each `term` body and reporting whether they all
@@ -78,12 +79,11 @@ Options:
   -h, --help        Show this help and exit.
 
 Exit codes (per {base}/specs/exit-codes.md): 0 if every equiv passes
-(or the source tree declares none); 50 if any equiv splits into ≥2
-normal-form groups; 16 if evaluated structural recursion fails its Totality
-check; another matching `1x` category code for compile-time failures
-(parse / use / name-res / type errors); 2 on CLI usage error
-(unknown selector, or no .kio files in the current directory);
-1 on I/O or internal error.
+or none are declared, 50 if any equiv splits into multiple normal-form
+groups. Source errors return 11–16 and bridge errors return 20. A failed
+totality check during evaluation also returns 16. Invalid arguments,
+unknown selectors and an empty source tree return 2. I/O and internal
+errors return 1.
 
 See {base}/specs/cli.md#kio-test-module for full command behavior.";
 
@@ -130,7 +130,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         Err(code) => return code,
     };
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("{}", crate::documentation_help(HELP_TEMPLATE));
+        crate::help::print(HELP_TEMPLATE, false);
         return ExitCode::Success;
     }
     if prime_only {
@@ -236,13 +236,15 @@ fn run_inner(
             // advisory and discards the typed result, so it honors the
             // package-check cache whenever caches are enabled.
             let caches_enabled = crate::cache::policy::caches_enabled();
-            let checked = analyze_parsed_workspace_with::<FullPipeline>(
-                &parsed_ws,
-                caches_enabled,
-                walk_elapsed,
-                caches_enabled,
-                policy.source_selection(),
-            )
+            let checked = super::progress::during("Checking package", || {
+                analyze_parsed_workspace_with::<FullPipeline>(
+                    &parsed_ws,
+                    caches_enabled,
+                    walk_elapsed,
+                    caches_enabled,
+                    policy.source_selection(),
+                )
+            })
             .map_err(|failure| report_analysis_failure(&failure))?;
             checked.operational_warnings.emit_cache_diagnostics(policy);
             checked.emit_source_warnings(policy);
@@ -274,7 +276,9 @@ fn run_inner(
     )?;
     let package = prepared.package;
     let sources = prepared.sources;
-    let checked = match check_normalized_package_collect_errors(package) {
+    let checked = match super::progress::during("Checking tests", || {
+        check_normalized_package_collect_errors(package)
+    }) {
         Ok(checked) => checked,
         Err(errors) => {
             let diag = errors
@@ -553,54 +557,65 @@ fn discharge_equivs(
     // references on different sides compare equal. Type parameters
     // are erased and need no binding.
     let mut results: Vec<(usize, std::path::PathBuf, EquivDischargeResult)> =
-        crate::maybe_par_iter!(jobs)
-            .enumerate()
-            .map(|(source_index, job)| {
-                let module_path = DeclaredModulePath::new(job.path_str);
-                if let Some(prelude) = key_prelude.as_ref()
-                    && let Some(key) =
-                        equiv_cache.key_for(crate::cache::equiv::EquivCacheKeyInput {
-                            prelude,
-                            module_path: &module_path,
-                            name: &job.name,
-                            sig: &job.sig,
-                            terms: &job.terms,
-                            package: eval_package.package(),
-                            module: job.module.module(),
-                        })
-                {
-                    if let Some(entry) = equiv_cache.lookup(&key, module_path.as_str(), &job.name) {
-                        return (
+        super::progress::during(
+            &format!(
+                "Testing {total} equiv {}",
+                if total == 1 { "block" } else { "blocks" }
+            ),
+            || {
+                crate::maybe_par_iter!(jobs)
+                    .enumerate()
+                    .map(|(source_index, job)| {
+                        let module_path = DeclaredModulePath::new(job.path_str);
+                        if let Some(prelude) = key_prelude.as_ref()
+                            && let Some(key) =
+                                equiv_cache.key_for(crate::cache::equiv::EquivCacheKeyInput {
+                                    prelude,
+                                    module_path: &module_path,
+                                    name: &job.name,
+                                    sig: &job.sig,
+                                    terms: &job.terms,
+                                    package: eval_package.package(),
+                                    module: job.module.module(),
+                                })
+                        {
+                            if let Some(entry) =
+                                equiv_cache.lookup(&key, module_path.as_str(), &job.name)
+                            {
+                                return (
+                                    source_index,
+                                    job.file_path.clone(),
+                                    EquivDischargeResult::Completed {
+                                        passed: entry.passed,
+                                        output: entry.output,
+                                        metrics: EvalMetricsSnapshot::default(),
+                                    },
+                                );
+                            }
+                            let result = discharge_one_equiv(job, color);
+                            if let EquivDischargeResult::Completed { passed, output, .. } = &result
+                            {
+                                equiv_cache.store(
+                                    &key,
+                                    module_path.as_str(),
+                                    &job.name,
+                                    &crate::cache::equiv::EquivCacheEntry {
+                                        passed: *passed,
+                                        output: output.clone(),
+                                    },
+                                );
+                            }
+                            return (source_index, job.file_path.clone(), result);
+                        }
+                        (
                             source_index,
                             job.file_path.clone(),
-                            EquivDischargeResult::Completed {
-                                passed: entry.passed,
-                                output: entry.output,
-                                metrics: EvalMetricsSnapshot::default(),
-                            },
-                        );
-                    }
-                    let result = discharge_one_equiv(job, color);
-                    if let EquivDischargeResult::Completed { passed, output, .. } = &result {
-                        equiv_cache.store(
-                            &key,
-                            module_path.as_str(),
-                            &job.name,
-                            &crate::cache::equiv::EquivCacheEntry {
-                                passed: *passed,
-                                output: output.clone(),
-                            },
-                        );
-                    }
-                    return (source_index, job.file_path.clone(), result);
-                }
-                (
-                    source_index,
-                    job.file_path.clone(),
-                    discharge_one_equiv(job, color),
-                )
-            })
-            .collect();
+                            discharge_one_equiv(job, color),
+                        )
+                    })
+                    .collect()
+            },
+        );
 
     results.sort_by_key(|(source_index, _, _)| *source_index);
 

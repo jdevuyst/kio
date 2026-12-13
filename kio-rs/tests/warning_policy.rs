@@ -106,6 +106,25 @@ fn check_filters_raw_findings_from_the_cold_and_warm_package() {
 }
 
 #[test]
+fn unknown_warning_links_to_the_offline_and_online_code_index() {
+    let root = TempDir::new().unwrap();
+    let path = "docs/codes/README.md";
+    let link = format!(
+        "kio manual cat {path} ({}/{path})",
+        kio_lang::KIO_DOCS_BASE_URL
+    );
+    for binary in [test_binary!("kio"), test_binary!("kio-prime")] {
+        let error = kio(
+            &binary,
+            root.path(),
+            &["check", "--ignore-warning", "unused-improt"],
+            2,
+        );
+        assert!(error.contains(&link), "{error}");
+    }
+}
+
+#[test]
 fn unknown_error_numeric_and_missing_selectors_fail_before_output_or_mutation() {
     let root = TempDir::new().unwrap();
     fs::write(

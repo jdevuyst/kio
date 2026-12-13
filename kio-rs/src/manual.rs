@@ -284,29 +284,59 @@ Agent workflow: {base}/KIO-FOR-AGENTS.md
 Discover: kio manual tree
 Help: kio manual --help",
         );
+        let version = kio_lang::version_line(false);
+        if kio_lang::diagnostic::ColorMode::for_stdout() == kio_lang::diagnostic::ColorMode::Always
+        {
+            writeln!(
+                output,
+                "\x1b[1mBundled documentation for {version}\x1b[0m\nBundle  {identity}\n"
+            )
+            .map_err(io_error)?;
+            for row in entry.lines() {
+                if let Some((key, value)) = row.split_once(": ") {
+                    writeln!(output, "\x1b[1;36m{key:14}\x1b[0m  {value}").map_err(io_error)?;
+                }
+            }
+            return Ok(());
+        }
         writeln!(
             output,
-            "Bundled documentation for {} (bundle {identity})\n\n{entry}",
-            kio_lang::version_line(false)
+            "Bundled documentation for {version} (bundle {identity})\n\n{entry}"
         )
         .map_err(io_error)?;
         return Ok(());
     };
     if matches!(operation, "-h" | "--help") && args.len() == 1 {
-        writeln!(output, "{}", help(None)).map_err(io_error)?;
+        writeln!(
+            output,
+            "{}",
+            crate::help::render(
+                &help(None),
+                false,
+                kio_lang::diagnostic::ColorMode::for_stdout()
+            )
+        )
+        .map_err(io_error)?;
         return Ok(());
     }
     if args.len() == 2 && matches!(args[1].as_str(), "-h" | "--help") {
         if !matches!(operation, "export" | "ls" | "tree" | "cat" | "skill") {
             return Err(usage(format!("unknown manual operation {operation:?}")));
         }
-        writeln!(output, "{}", help(Some(operation))).map_err(io_error)?;
+        writeln!(
+            output,
+            "{}",
+            crate::help::render(
+                &help(Some(operation)),
+                false,
+                kio_lang::diagnostic::ColorMode::for_stdout()
+            )
+        )
+        .map_err(io_error)?;
         return Ok(());
     }
     if operation == "skill" && args.len() == 1 {
-        return output
-            .write_all(KIO_SKILL.as_bytes())
-            .map_err(io_error);
+        return output.write_all(KIO_SKILL.as_bytes()).map_err(io_error);
     }
     let entries = entries();
     match operation {

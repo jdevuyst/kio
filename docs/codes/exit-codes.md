@@ -71,7 +71,7 @@ Kio could not build a selected target. Check the package file, target name, back
 
 ## 80. Unrecorded breaking change
 
-`kio sig status` found a break against the last sealed contract. Restore the compatible source, or review the change and acknowledge it with `kio sig stage --force` if you intend to publish it.
+`kio sig status` found an unrecorded break. Before the first seal, Kio compares the package with an empty interface. Adding the first host requirement already counts as a break. Restore the compatible source, or review the change and acknowledge it with `kio sig stage --force` if you intend to publish it.
 
 ## 81. Unrecorded compatible change
 

@@ -204,6 +204,7 @@ colors its output:
   redirected, captured by a test harness), so captured output is plain;
 - emits no color when the **`NO_COLOR`** environment variable is set
   to any value, honoring <https://no-color.org/>;
+- emits no color when `TERM=dumb` identifies a terminal without styling support,
 - otherwise may style the header, carets, and labels.
 
 Inline `` `code` `` spans inside the message, help, note, and label text
