@@ -84,14 +84,14 @@ build_corpus_tool_binary() {
       ;;
   esac
 
-  # Repeated compiler execution amortizes package-only optimization. Keep the
-  # ordinary dev dependency artifacts and all assertion/overflow behavior.
+  # Repeated builds hash whole rendered packages for the artifact cache.
   case "$bctb_key" in
     kio-lsp-cli|kio-prime)
       set -- "$@" \
         --config 'profile.dev.package.kio-lang.opt-level=2' \
         --config 'profile.dev.package.kio-lang.debug-assertions=true' \
-        --config 'profile.dev.package.kio-lang.overflow-checks=true'
+        --config 'profile.dev.package.kio-lang.overflow-checks=true' \
+        --config 'profile.dev.package.blake3.opt-level=2'
       ;;
   esac
 

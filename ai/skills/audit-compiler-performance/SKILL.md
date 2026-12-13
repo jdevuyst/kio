@@ -389,7 +389,7 @@ grep -nE 'function edit|private-helper edit|alias edit|qualified-alias/local edi
 grep -nE 'test_stable_corpus_tool_target|build_corpus_tool_binary|kio-corpus-tools' \
   ci/checks/repo-lint/schedule-entry-selftest.sh \
   ci/checks/orchestrators/lib/common.sh
-grep -nE 'kio-lsp-cli\|kio-prime|profile.dev.package.kio-lang|expected-compiler-profile|changed compiler profile' \
+grep -nE 'kio-lsp-cli\|kio-prime|profile.dev.package.(kio-lang|blake3)|expected-compiler-profile|changed compiler profile' \
   ci/checks/orchestrators/lib/common.sh \
   ci/checks/repo-lint/schedule-entry-selftest.sh
 grep -nE 'profile.test.package.kio-lang|profile.test.debug-assertions|profile.test.overflow-checks|hygiene_test|test --test lsp_smoke' \
@@ -745,17 +745,16 @@ retain the measurement's stated limits.
   and discovery failures. Restoring the per-file loop makes its unchanged
   bounded-work assertion fail. [Recorded comparison and controls](../../../evidence/ci-performance.md#batched-prime-marker-source-discovery).
 
-- **Package-only optimization of CI compiler snapshots**
-  (`ci/checks/orchestrators/lib/common.sh`) — the `kio-lsp-cli` and `kio-prime`
-  tool keys compile only `kio-lang` at dev opt-level 2, with debug assertions
-  and overflow checks enabled. Dependencies, runners, verifiers and ordinary
-  developer/test/Clippy/release builds retain their existing profiles. Both
-  scheduled and bypass routes use the same three overrides; persistent targets
-  and Cargo fingerprints retain their existing ownership. This is perf-only.
-  `schedule-entry-selftest.sh` checks both compiler keys on both routes and
-  the verifier no-op control. Disabling the profile branch makes its unchanged
-  exact-argv assertion fail; restoring the branch passes.
-  The opt2 expectation also fails against the opt1 helper and passes with opt2.
+- **CI compiler snapshots** (`ci/checks/orchestrators/lib/common.sh`) —
+  the `kio-lsp-cli` and `kio-prime` tool keys optimize `kio-lang` and `blake3`
+  at dev opt-level 2. Keep debug assertions, overflow checks, existing Cargo
+  targets and fingerprints. Check the exact overrides on both scheduled and
+  bypass routes with `schedule-entry-selftest.sh`. Dropping either optimization
+  must fail the check. The verifier, runners, other dependencies and ordinary
+  developer, test, Clippy and release profiles keep their settings.
+  Compare [artifact hashing](../../../evidence/ci-performance.md#hashing-rendered-packages)
+  and total build time on the same inputs, including the cost of rebuilding
+  each snapshot separately.
   [Recorded comparison and controls](../../../evidence/ci-performance.md#package-only-optimization-of-ci-compiler-snapshots).
 
 - **Package-only optimization of CI hygiene tests** (`ci/checks/hygiene/kio-rs.sh`)

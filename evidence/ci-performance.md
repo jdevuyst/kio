@@ -12,6 +12,85 @@ location. An omitted identifier or setting remains unrecorded; it must not be
 inferred from the current checkout. Claims apply to the stated experiment and
 assumptions, not to an unspecified current toolchain or whole-gate comparison.
 
+## Hashing rendered packages
+
+The corpus compilers hash rendered Kio′ modules when constructing artifact
+keys. The named-import loader comparison used the 0.3.4 input to
+`exec_dyn_load_named_import_records`, changing only the macro projection
+keyword and retaining source offsets. A layout change increased the
+rendered size from 19.2 MB to 55.9 MB. Haskell target dispatch rose from
+8.33 s to 8.80 s on average, with most of the difference outside the emitter.
+
+A probe called `ArtifactInputFingerprint::from_parts` on the rendered files
+with representative module headers. The same bytes gave identical digests
+with both profiles. Each mean covers two sets of five hashes following a
+warm-up, reversing the input order between sets.
+
+| Input | Default dev BLAKE3 | BLAKE3 at opt-level 2 |
+| --- | ---: | ---: |
+| Earlier layout | 240 ms | 12 ms |
+| Revised layout | 712 ms | 33 ms |
+
+For a whole-command comparison, both full snapshots used the
+[revised renderer](compiler-performance.md#rendering-large-prime-modules),
+Rust 1.100.1 on arm64 macOS, dev opt-level 2 for `kio-lang`, debug assertions
+and overflow checks. Only the `blake3` override differed. The test ran
+`kio build haskell` in fresh package directories with the same inputs,
+using the default dependency setting first and last. It took 25.77 and
+25.48 s with the default, 24.24 and 23.32 s with the override. All 38 Haskell
+files and a separate emission of 24 Kio′ files matched byte for byte.
+The fingerprint probe isolates one hashing cost. The command exercises
+other hashes too.
+
+In a separate release comparison the loader test followed by its Haskell
+build averaged 42.31 s on 0.3.4 and 40.85 s with both optimizations.
+The same loader sources were used with the keyword adjustment above.
+The order was revised, release, release, revised. This comparison
+excludes changes to the loader fixture itself.
+
+Changing the profile rebuilt BLAKE3 and the full compiler in 7 min 38 s
+with one Cargo build job. Rebuilding the compiler for the renderer edit had
+taken 7 min 29 s. These are preparation costs for distinct edits. Neither
+isolates the incremental cost of optimizing BLAKE3. The command timings
+exclude preparation and apply to the full compiler. The reduced compiler
+uses the same cache keys and profile controls.
+
+The shared build helper restricts the override to the two compiler keys.
+The schedule entry, LSP snapshot, emission sampling and host documentation
+self-tests rejected the missing argument and passed with it. The verifier
+and ordinary test controls retain their own profiles.
+
+## Compiler admission on macOS
+
+On macOS, counting only free pages held the adaptive compiler limit at one
+for all 798 observations in a warm golden run. The scheduler now uses the
+kernel's available memory percentage and pressure level. The comparison
+changed the scheduler alone, with eight logical CPUs and 8 GiB of memory.
+No run set a fixed worker or compiler limit.
+
+| Memory signal | Elapsed seconds | User plus system CPU seconds |
+| --- | ---: | ---: |
+| Free pages | 242.02 | 695.79 |
+| Available percentage and pressure, first run | 183.81 | 849.66 |
+| Available percentage and pressure, repeat | 181.13 | 852.80 |
+
+The higher concurrency cut elapsed time by about a quarter and consumed
+more CPU time. Memory pressure remained normal at 20-second intervals.
+The swap-out counter did not increase. One control run and two runs of
+the revised policy establish a result for this workload only.
+
+The test used the 0.3.4 golden case layout with the updated compiler and
+compatible source spellings. From 1,835 regular cases the sample covered
+all 19 categories, with 88 successes including four dynamic loaders and 40
+other cases. Cases were ranked within each group by SHA-256 of the UTF-8
+string `1797135991:<case-name>`. The launcher used case seed `1797135991`,
+implementation seed `1270882427` and
+`--all-impls --sample-impls --impl-version=sample`. The eight host languages
+contributed 21 distinct backend, generation baseline and toolchain combinations.
+All three runs matched on actual assignments, 128 regular executions, 36
+direct Kio′ executions, 46 dynamic Kio′ executions and their 210 invariant
+and 210 warning checks. No Cargo target needed rebuilding.
+
 ## Compiler demand after short idle periods
 
 A warm corpus worker spent most of six seconds waiting to start four short

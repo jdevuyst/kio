@@ -964,6 +964,7 @@ EOF
     profile.dev.package.kio-lang.opt-level=2 \
     profile.dev.package.kio-lang.debug-assertions=true \
     profile.dev.package.kio-lang.overflow-checks=true \
+    profile.dev.package.blake3.opt-level=2 \
     >"$scratch/expected-compiler-profile"
   for tsct_profile_key in kio-lsp-cli kio-prime kio-prime-check; do
     for tsct_profile_route in scheduled bypass; do

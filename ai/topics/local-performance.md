@@ -85,12 +85,12 @@ When `sccache` is the compiler wrapper, read those per-task CPU rows with one ca
 
 Cargo's worktree-local `target/` cache is the main accelerator for repeated Rust checks in one worktree. `cargo build` and `cargo test` share dependency artifacts at the default `dev` profile, and a populated `target/` lets Cargo skip most local crate rebuilds and link work on reruns.
 
-CI-prepared full and reduced compiler snapshots use package-only `kio-lang`
-opt-level 2 with debug assertions and overflow checks enabled. The shared
-`build_corpus_tool_binary` helper owns this choice. The all-features `kio-rs`
-hygiene test invocation also optimizes only `kio-lang`, retaining debug assertions
-and overflow checks; ordinary developer builds and Cargo tests, Clippy,
-dependencies and release profiles are unchanged. Keeping
+The shared `build_corpus_tool_binary` helper builds full and reduced
+compiler snapshots with dev opt-level 2 for `kio-lang` and `blake3`. The
+compiler hashes every rendered module for the artifact key. The
+all-features `kio-rs` hygiene test optimizes only `kio-lang`. Both paths
+keep debug assertions and overflow checks. Ordinary developer builds and
+Cargo tests, Clippy and release profiles are unchanged. Keeping
 the dev output layout reuses each tool's existing persistent target without a
 second dependency tree. A warm target can retain package artifacts for multiple
 optimization levels, so compiler preparation still needs disk and rebuild accounting.

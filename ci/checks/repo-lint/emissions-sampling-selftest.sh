@@ -99,6 +99,7 @@ expected='--all-features --bins'
 expected="$expected --config profile.dev.package.kio-lang.opt-level=2"
 expected="$expected --config profile.dev.package.kio-lang.debug-assertions=true"
 expected="$expected --config profile.dev.package.kio-lang.overflow-checks=true"
+expected="$expected --config profile.dev.package.blake3.opt-level=2"
 [ "$*" = "$expected" ]
 [ "${KIO_CI_SCHEDULE_HELD:-}" = cargo ]
 mkdir -p "$target_dir/debug"

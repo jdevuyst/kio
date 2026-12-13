@@ -160,10 +160,10 @@ jobs do not install that helper pool. Swift's SDK selection remains explicit.
 No account config copies or ambient compiler fallback supply version authority.
 
 Cargo invocations in `ci/` scripts use the `dev` or `test` profile (output under
-`target/debug/`). The shared corpus-tool helper gives only its full and reduced
-compiler keys (`kio-lsp-cli`, `kio-prime`) package-scoped `kio-lang` opt-level 2,
-with debug assertions and overflow checks enabled. This applies to CI-prepared
-compiler snapshots, including those used by LSP/editor and subprocess tests;
+`target/debug/`). The shared corpus-tool helper uses dev opt-level 2 for `kio-lang`
+and `blake3` when building full and reduced compiler snapshots (`kio-lsp-cli`
+and `kio-prime`). It keeps debug assertions and overflow checks enabled.
+This also covers editor and subprocess tests using those snapshots. Other
 dependencies, runners and verifiers retain their ordinary dev settings.
 The all-features `kio-rs` hygiene test invocation likewise uses package-only
 `kio-lang` opt-level 2 with debug assertions and overflow checks enabled.

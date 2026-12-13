@@ -75,6 +75,7 @@ case "$1" in
     expected="$expected --config profile.dev.package.kio-lang.opt-level=2"
     expected="$expected --config profile.dev.package.kio-lang.debug-assertions=true"
     expected="$expected --config profile.dev.package.kio-lang.overflow-checks=true"
+    expected="$expected --config profile.dev.package.blake3.opt-level=2"
     [ "$*" = "$expected" ] || {
       printf 'snapshot build changed the full cohort or compiler profile\n' >&2
       exit 95

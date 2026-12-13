@@ -117,6 +117,7 @@ expected='--all-features --bins'
 expected="$expected --config profile.dev.package.kio-lang.opt-level=2"
 expected="$expected --config profile.dev.package.kio-lang.debug-assertions=true"
 expected="$expected --config profile.dev.package.kio-lang.overflow-checks=true"
+expected="$expected --config profile.dev.package.blake3.opt-level=2"
 [ "$*" = "$expected" ]
 case ",${KIO_CI_SCHEDULE_HELD:-}," in
   *,cargo,*) ;;
